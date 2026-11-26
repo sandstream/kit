@@ -381,3 +381,70 @@ it("keeps indexed artifacts distinct when they share supplementary labels", () =
     reported: [{ file: "src/indexed.ts", pattern: "js/rule" }, { file: "summary.txt" }],
   });
 });
+
+it("round-trips archive bytes as nested evidence without a SARIF physical line", () => {
+  const file = "dist/app  archive.asar";
+  const sources = [
+    {
+      evidence: { status: "missing" as const, reported: [{ file, pattern: "stripe-key" }] },
+      archiveEvidence: { file, byteOffset: 55, pattern: "stripe-key" },
+    },
+  ];
+  const exported = toSarif([
+    {
+      category: "exposure",
+      name: "client built bundle",
+      status: "fail",
+      detail: "A bundled credential shape",
+      findingSources: sources,
+    },
+  ]) as { runs: { results: { locations?: unknown[] }[] }[] };
+  assert.equal(exported.runs[0].results[0].locations, undefined);
+  const result = ingestStrict("sarif", JSON.stringify(exported));
+  assert.ok(result.ok);
+  assert.equal(result.coverage, undefined);
+  assert.deepEqual(result.findings[0].findingSources, sources);
+});
+
+it("keeps valid nested source evidence if the associated archive offset is malformed", () => {
+  const evidence = {
+    status: "missing",
+    reported: [{ file: "dist/app.asar", pattern: "stripe-key" }],
+  };
+  const result = importResults([
+    {
+      ruleId: "stripe-key",
+      properties: {
+        "sandstreamKit/findingSources": [
+          {
+            evidence,
+            archiveEvidence: { file: "dist/app.asar", byteOffset: -1, pattern: "stripe-key" },
+          },
+        ],
+      },
+    },
+  ]);
+  assert.equal(result.coverage, "partial");
+  assert.equal(result.reportGap, "malformed");
+  assert.deepEqual(result.findings[0].findingSources, [{ evidence }]);
+});
+
+it("keeps verified archive bytes when the line-evidence envelope is missing", () => {
+  const archiveEvidence = { file: "dist/app.asar", byteOffset: 0, pattern: "stripe-key" };
+  const result = importResults([
+    {
+      ruleId: "stripe-key",
+      properties: { "sandstreamKit/findingSources": [{ archiveEvidence }] },
+    },
+  ]);
+  assert.equal(result.coverage, "partial");
+  assert.deepEqual(result.findings[0].findingSources, [
+    {
+      archiveEvidence,
+      evidence: {
+        status: "invalid",
+        reported: [{ file: archiveEvidence.file, pattern: archiveEvidence.pattern }],
+      },
+    },
+  ]);
+});

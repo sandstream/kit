@@ -32,6 +32,7 @@ import {
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
 import {
+  reportedFindingLabels,
   reportedSourcePosition,
   type FindingSeverity,
   type FindingSource,
@@ -160,8 +161,9 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
   evidenceSources?: AlpineSourceEvidence[];
   sourceEvidence?: SourceEvidence;
   findingSources?: FindingSource[];
-  /** Count detected by a local check before it attaches one source record per finding. */
+  /** Counts of physical lines or archive byte positions the local detector found before projection. */
   expectedLocatedFindingCount?: number;
+  expectedArchiveFindingCount?: number;
   /**
    * An out-of-verdict advisory riding on this result. Some signals must NOT move
    * pass/fail — catalog age is a function of the wall clock, an upstream release is a
@@ -1113,7 +1115,7 @@ function workspaceMemberNames(cwd: string): Set<string> {
  * an unparseable package.json, there is nothing to vouch for, so it never claims "pinned".
  */
 export async function checkPinnedVersions(root: string): Promise<SecurityCheckResult> {
-  const unpinned: string[] = [];
+  let unpinnedNode = 0;
   const checked: string[] = [];
   let staleLock: string | undefined;
   const result = (status: "pass" | "warn" | "skip", detail: string): SecurityCheckResult => ({
@@ -1152,7 +1154,7 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
         `package.json: ${ranges.length} range${s} resolved by the committed ${cover.covered}`,
       );
     } else {
-      unpinned.push(...ranges);
+      unpinnedNode = ranges.length;
       checked.push("package.json");
       if (cover.reason) staleLock = cover.reason;
     }
@@ -1161,14 +1163,23 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
   const requirements = await readFile(resolve(root, "requirements.txt"), "utf-8").catch(
     () => undefined,
   );
-  if (requirements !== undefined) {
-    unpinned.push(...unpinnedRequirements(requirements));
-    checked.push("requirements.txt");
-  }
+  const unpinnedPython = requirements === undefined ? [] : unpinnedRequirements(requirements);
+  if (requirements !== undefined) checked.push("requirements.txt");
 
-  if (unpinned.length > 0) {
+  const count = unpinnedNode + unpinnedPython.length;
+  if (count > 0) {
     const note = staleLock ? ` (${staleLock})` : "";
-    return result("warn", `${unpinned.length} unpinned dependencies${note}`);
+    const nodeSources = unpinnedNode
+      ? [{ evidence: reportedFindingLabels("package.json", "unpinned-node-range") }]
+      : [];
+    const pythonSources = unpinnedPython.map(({ line }) => ({
+      evidence: reportedSourcePosition("requirements.txt", line, "unpinned-python-requirement"),
+    }));
+    return {
+      ...result("warn", `${count} unpinned dependencies${note}`),
+      findingSources: [...nodeSources, ...pythonSources],
+      ...(unpinnedNode === 0 ? { expectedLocatedFindingCount: unpinnedPython.length } : {}),
+    };
   }
   if (checked.length === 0) return result("skip", "no package.json or requirements.txt to check");
   return result("pass", `all dependencies pinned (${checked.join(", ")})`);

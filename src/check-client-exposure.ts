@@ -32,8 +32,11 @@ import type { SecurityCheckResult } from "./check-security.js";
 import { scannerRecord } from "./check-scanner-evidence.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import { falsePositiveMarkSchema } from "./finding-evidence.js";
+import type { BuildHit } from "./scan-build.js";
 import {
   collectSourceEvidence,
+  reportedFindingLabels,
+  reportedSourceEvidence,
   reportedSourcePosition,
   type SourceEvidence,
 } from "./reported-source-evidence.js";
@@ -465,7 +468,7 @@ async function presentBuildDirs(root: string, builds: ClientBuild[]): Promise<st
 function incompleteBundleResult(
   base: Omit<SecurityCheckResult, "status" | "detail">,
   reason: string,
-  known: Array<{ file: string }>,
+  known: BuildHit[],
 ): SecurityCheckResult {
   return {
     ...base,
@@ -473,9 +476,36 @@ function incompleteBundleResult(
     severity: known.length ? "critical" : "medium",
     didNotRun: true,
     scanIncomplete: true,
-    ...(known.length ? { hasFindings: true } : {}),
+    ...bundleFindingEvidence(known),
     detail: `bundle scan could not finish: ${reason.slice(0, 80)}${known.length ? `; credentials also found in ${known.map((h) => h.file).join(", ")}` : ""}`,
     ...(known.length ? { files: known.map((h) => h.file) } : {}),
+  };
+}
+
+function bundleFindingEvidence(hits: BuildHit[]): Partial<SecurityCheckResult> {
+  if (!hits.length) return {};
+  let lines = 0;
+  let archives = 0;
+  const findingSources = hits.flatMap(({ findings }) =>
+    findings.map(({ evidence }) => {
+      const severity = "critical" as const;
+      if ("byteOffset" in evidence) {
+        archives++;
+        return {
+          severity,
+          evidence: reportedFindingLabels(evidence.file, evidence.pattern),
+          archiveEvidence: evidence,
+        };
+      }
+      lines++;
+      return { severity, evidence: reportedSourceEvidence(evidence) };
+    }),
+  );
+  return {
+    hasFindings: true,
+    expectedLocatedFindingCount: lines,
+    expectedArchiveFindingCount: archives,
+    findingSources,
   };
 }
 
@@ -573,6 +603,7 @@ async function scanPresentBuilds(
     ...base,
     status: "fail",
     severity: "critical",
+    ...bundleFindingEvidence(hits),
     detail: `${total} credential shape(s) in built output [${framework}]${aside}: ${hits
       .slice(0, 3)
       .map((h) => h.file)

@@ -33,6 +33,7 @@ import {
   detectClientBuilds,
   isTestArtifact,
 } from "./check-client-exposure.js";
+import { securityCheckToJson } from "./check-run.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 import { loadConfig } from "./config.js";
 
@@ -345,24 +346,30 @@ describe("detectClientBuilds", () => {
   });
 });
 
-describe("checkBuiltBundleSecrets", () => {
-  it("finds a credential that was inlined into the bundle", async () => {
-    const dir = tree({
-      "package.json": JSON.stringify({ devDependencies: { vite: "^5" } }),
-      "dist/assets/index-abc.js": `const k="sk_live_${"A".repeat(24)}";export default k;\n`,
-    });
-    try {
-      const r = await checkBuiltBundleSecrets(dir);
-      assert.equal(r.status, "fail");
-      assert.equal(r.severity, "critical");
-      assert.match(r.detail, /dist\/assets\/index-abc\.js/);
-      // Rotation first: removing it from the build does not un-publish what already shipped.
-      assert.match(String(r.suggestion), /Rotate/);
-    } finally {
-      rmTemp(dir);
-    }
+it("reports the physical line of an inlined bundle credential without its value", async (t) => {
+  const file = "dist/assets/index-abc.js";
+  const fixture = "sk_" + "live_AbCdEfGhIjKlMnOpQrStUvWxYz123";
+  const dir = tree({
+    "package.json": JSON.stringify({ devDependencies: { vite: "^5" } }),
+    [file]: `// intro\r\n\r\nconst k="${fixture}";export default k;\r\n`,
   });
+  t.after(() => rmTemp(dir));
+  const r = await checkBuiltBundleSecrets(dir);
+  const json = securityCheckToJson(r);
+  assert.equal(json.status, "fail");
+  assert.equal(json.severity, "critical");
+  assert.deepEqual(json.files, [file]);
+  assert.deepEqual(json.findingSources, [
+    {
+      severity: "critical",
+      evidence: { status: "located", locations: [{ file, line: 3, pattern: "stripe-key" }] },
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(json), /sk_live|WxYz123|preview/);
+  assert.match(String(json.suggestion), /Rotate/);
+});
 
+describe("checkBuiltBundleSecrets", () => {
   it("does not scan a Node CLI's dist — that is not a browser bundle", async () => {
     const dir = tree({
       "package.json": JSON.stringify({ dependencies: { commander: "^12" } }),

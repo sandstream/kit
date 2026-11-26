@@ -13,15 +13,17 @@
  */
 const PINNED = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[^\]]*\])?\s*===?\s*[^\s,;*<>=!~]+\s*(;.*)?$/;
 
-export function unpinnedRequirements(content: string): string[] {
-  const unpinned: string[] = [];
-  for (const raw of content.split("\n")) {
+export function unpinnedRequirements(content: string): { name: string; line: number }[] {
+  const unpinned: { name: string; line: number }[] = [];
+  for (const [index, raw] of content.split(/\r?\n/).entries()) {
     const line = raw
       .replace(/\s+#.*$/, "")
       .replace(/\\$/, "")
       .trim();
     if (!line || line.startsWith("#") || line.startsWith("-")) continue;
-    if (!PINNED.test(line)) unpinned.push(line.split(/[\s<>=!~;@[]/)[0]);
+    if (!PINNED.test(line)) {
+      unpinned.push({ name: line.split(/[\s<>=!~;@[]/)[0], line: index + 1 });
+    }
   }
   return unpinned;
 }

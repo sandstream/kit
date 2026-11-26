@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { sanitizeDisplayText } from "./display-text.js";
-import { findingEvidenceSchema, type FindingEvidence } from "./finding-evidence.js";
+import {
+  archiveEvidenceSchema,
+  findingEvidenceSchema,
+  type ArchiveEvidence,
+  type FindingEvidence,
+} from "./finding-evidence.js";
 
 export type SourceEvidence = (
   | { status: "located"; locations: [FindingEvidence, ...FindingEvidence[]] }
@@ -13,6 +18,7 @@ export type FindingSeverity = "critical" | "high" | "medium" | "low";
 export type FindingSource = {
   severity?: FindingSeverity;
   evidence: SourceEvidence;
+  archiveEvidence?: ArchiveEvidence;
   revision?: string;
   package?: { ecosystem: string; name: string; version?: string };
   via?: string[];
@@ -28,6 +34,7 @@ export const reportedLocationSchema = findingEvidenceSchema.extend({
   file: safeFile,
   pattern: safeText,
 });
+export const reportedArchiveEvidenceSchema = archiveEvidenceSchema.extend({ file: safeFile });
 
 export const reportedLocationsSchema = z.tuple([reportedLocationSchema], reportedLocationSchema);
 
@@ -56,9 +63,15 @@ export function validatedFindingLabel(value: unknown): string | undefined {
     : undefined;
 }
 
+export function validatedFindingFile(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= 1024 && safeFile.safeParse(value).success
+    ? value
+    : undefined;
+}
+
 /** Preserve the labels a report supplies when it cannot identify a physical line. */
 export function reportedFindingLabels(rawFile: unknown, rawPattern: unknown): SourceEvidence {
-  const file = validatedFindingLabel(rawFile);
+  const file = validatedFindingFile(rawFile);
   const pattern = validatedFindingLabel(rawPattern);
   const invalid = (rawFile !== undefined && !file) || (rawPattern !== undefined && !pattern);
   return {

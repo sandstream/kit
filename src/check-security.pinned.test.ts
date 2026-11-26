@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkPinnedVersions } from "./check-security.js";
+import { securityCheckToJson } from "./check-run.js";
 
 // "pinned versions" used to answer `pass — all dependencies pinned` for a repo with no
 // manifest, for an unparseable package.json, and for a requirements.txt of bare names:
@@ -46,4 +47,46 @@ describe("checkPinnedVersions", () => {
     assert.strictEqual(r.status, "pass");
     assert.strictEqual(r.detail, "all dependencies pinned (package.json, requirements.txt)");
   });
+});
+
+it("retains physical Python requirement lines through JSON", async () => {
+  const requirements = [
+    "# first",
+    "pinned==1.0 \\",
+    "    --hash=sha256:1234",
+    "fastapi",
+    "",
+    "  uvicorn>=1.0 # note",
+  ].join("\r\n");
+  const row = securityCheckToJson(await inRepo({ "requirements.txt": requirements }));
+  assert.strictEqual(row.detail, "2 unpinned dependencies");
+  assert.strictEqual(row.scanIncomplete, undefined);
+  assert.deepStrictEqual(
+    row.findingSources?.map(({ evidence }) => evidence),
+    [4, 6].map((line) => ({
+      status: "located",
+      locations: [{ file: "requirements.txt", line, pattern: "unpinned-python-requirement" }],
+    })),
+  );
+});
+
+it("keeps Python locations and npm's reported manifest distinct in a mixed check", async () => {
+  const row = securityCheckToJson(
+    await inRepo({
+      "package.json": JSON.stringify({ dependencies: { a: "^1.2.3" } }),
+      "requirements.txt": "# comment\nfastapi\n",
+    }),
+  );
+  assert.strictEqual(row.detail, "2 unpinned dependencies");
+  assert.strictEqual(row.scanIncomplete, undefined);
+  assert.deepStrictEqual(
+    row.findingSources?.map(({ evidence }) => evidence),
+    [
+      { status: "missing", reported: [{ file: "package.json", pattern: "unpinned-node-range" }] },
+      {
+        status: "located",
+        locations: [{ file: "requirements.txt", line: 2, pattern: "unpinned-python-requirement" }],
+      },
+    ],
+  );
 });
