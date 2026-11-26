@@ -28,7 +28,7 @@ function relativeSource(root: string, canonicalRoot: string, source: string): st
   return undefined;
 }
 
-async function checkScope(
+export async function checkOsvSourceScope(
   root: string,
   report: OsvReport,
   files: string[],
@@ -60,13 +60,14 @@ async function checkScope(
   return undefined;
 }
 
-async function runSourceScan(bin: string, root: string, exec: typeof execFileNoThrow) {
-  const args = ["--format", "json", "-r", "."];
-  const options = { timeout: 120_000, cwd: root };
-  const result = await exec(bin, [...args, "--all-packages"], options);
+export async function runOsvSourceScan(
+  args: string[],
+  run: (args: string[]) => ReturnType<typeof execFileNoThrow>,
+) {
+  const result = await run([...args, "--all-packages"]);
   // OSV v1 exposed the same output as an experimental flag.
   if (!result.ok && /flag provided but not defined: -all-packages\b/i.test(result.stderr))
-    return exec(bin, [...args, "--experimental-all-packages"], options);
+    return run([...args, "--experimental-all-packages"]);
   return result;
 }
 
@@ -88,10 +89,13 @@ export async function checkOsvScanner(
     });
   }
 
-  const result = await runSourceScan(bin, root, exec);
+  const result = await runOsvSourceScan(["--format", "json", "-r", "."], (args) =>
+    exec(bin, args, { timeout: 120_000, cwd: root }),
+  );
   const report = readOsvReport(result.stdout);
   const gap =
-    scannerGap(report, result, OSV_EXITS) ?? (await checkScope(root, report, files, incomplete));
+    scannerGap(report, result, OSV_EXITS) ??
+    (await checkOsvSourceScope(root, report, files, incomplete));
   if (gap && !applicable && report.count === 0 && report.sources.length === 0)
     return {
       ...BASE,

@@ -230,6 +230,9 @@ The strict security gate fails a check whose coverage remains unverified.
 The project OSV check asks for clean packages in the report so their source paths remain visible.
 It compares those paths with the Go, Rust, PHP, Ruby, and Dart dependency files it discovers.
 If OSV omits a file or Kit reaches an inventory limit, coverage remains unverified.
+The OSV delegate in `kit scan` uses the same scope check. A strict scan fails if the delegate
+omits a dependency file. Kit treats OSV's no-sources response as not applicable when the inventory
+is complete and empty.
 Trivy requires a reported target for the scan type.
 Its configuration check compares the report with discovered Dockerfile, Compose, and Terraform targets.
 Terraform targets match by directory. If a scanner omits a Compose file, its coverage remains unverified.

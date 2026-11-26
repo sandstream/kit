@@ -1,6 +1,6 @@
 /** Inventory of dependency files that rely on the project OSV check. */
 import { readdir } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 
 const MANIFESTS = new Set([
   "go.mod",
@@ -13,7 +13,10 @@ const SKIPPED_DIRS = new Set(["node_modules", "target", ".git", "dist", "vendor"
 const MAX_DEPTH = 5;
 const MAX_ENTRIES = 5000;
 
-export async function findOsvManifests(root: string): Promise<{
+export async function findOsvManifests(
+  root: string,
+  { excludeProviders = false } = {},
+): Promise<{
   files: string[];
   incomplete: boolean;
 }> {
@@ -36,6 +39,8 @@ export async function findOsvManifests(root: string): Promise<{
       const path = join(dir, entry.name);
       if (entry.isFile() && MANIFESTS.has(entry.name)) files.push(relative(root, path));
       if (!entry.isDirectory() || SKIPPED_DIRS.has(entry.name)) continue;
+      if (excludeProviders && entry.name === "providers" && basename(dir) === ".terraform")
+        continue;
       if (depth >= MAX_DEPTH) incomplete = true;
       else await walk(path, depth + 1);
     }

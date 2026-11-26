@@ -149,15 +149,27 @@ export function settleScanner(scanner: ScannerDef, process: ScannerProcess): Set
     scanner.noTargetExit !== undefined &&
     process.exitCode === scanner.noTargetExit
   ) {
-    return {
-      run: {
-        id: scanner.id,
-        status: "not-applicable",
-        findings: 0,
-        noTarget: true,
-        reason: scannerReason(process.stderr),
-      },
-    };
+    const evidence = declaredEvidence(scanner, process);
+    if (evidence?.status === "partial")
+      return {
+        run: {
+          id: scanner.id,
+          status: "partial",
+          findings: 0,
+          reportGap: evidence.reportGap,
+          reason: evidence.reason,
+        },
+      };
+    if (!evidence || evidence.status === "not-applicable")
+      return {
+        run: {
+          id: scanner.id,
+          status: "not-applicable",
+          findings: 0,
+          noTarget: true,
+          reason: scannerReason(process.stderr) ?? evidence?.reason,
+        },
+      };
   }
   const settled = settleReport(scanner.id, outcome, problems);
   return applyScannerEvidence(settled, declaredEvidence(scanner, process));

@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { it } from "node:test";
+
+import { runOsvWithCoverage } from "./scan-osv-coverage.js";
+import { settleScanner } from "./scan-result.js";
+import { SCANNERS, scanHealthGate } from "./scanners.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
+
+const scanner = SCANNERS.find(({ id }) => id === "osv-scanner")!;
+const source = (path: string, findings = false) => ({
+  source: { path, type: "lockfile" },
+  packages: [
+    {
+      package: { name: "proof-package", version: "1.0.0", ecosystem: "Go" },
+      ...(findings ? { vulnerabilities: [{ id: "test-advisory", summary: "Test finding" }] } : {}),
+    },
+  ],
+});
+
+async function workspace(files: string[], verify: (root: string) => Promise<void>) {
+  const root = await mkdtemp(join(tmpdir(), "kit-osv-delegate-"));
+  try {
+    for (const file of files) {
+      const path = join(root, file);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, "");
+    }
+    await verify(root);
+  } finally {
+    rmTemp(root);
+  }
+}
+
+it("rejects a required scan with an omitted source and retains the reported finding", () =>
+  workspace(["go.mod", join("nested", "Cargo.lock")], async (root) => {
+    const result = await runOsvWithCoverage(
+      root,
+      scanner.args,
+      async (args, cwd) => {
+        assert.equal(cwd, root);
+        assert(args.includes("--all-packages"));
+        return {
+          ok: false,
+          exitCode: 1,
+          stdout: JSON.stringify({ results: [source("go.mod", true)] }),
+          stderr: "",
+        };
+      },
+      false,
+    );
+    const { run, findings } = settleScanner(scanner, result);
+    assert.equal(run.status, "partial");
+    assert.equal(run.reportGap, "partial");
+    assert.equal(findings?.length, 1);
+    assert.equal(scanHealthGate([run], { requiredScanners: [scanner.id] }).ok, false);
+  }));
+
+it("accepts a clean report after every planned source appears", () =>
+  workspace(["go.mod", join("nested", "Cargo.lock")], async (root) => {
+    const result = await runOsvWithCoverage(
+      root,
+      scanner.args,
+      async () => ({
+        ok: true,
+        exitCode: 0,
+        stdout: JSON.stringify({
+          results: [source("go.mod"), source(join(root, "nested", "Cargo.lock"))],
+        }),
+        stderr: "",
+      }),
+      false,
+    );
+    const { run } = settleScanner(scanner, result);
+    assert.equal(run.status, "ran");
+    assert.equal(scanHealthGate([run], { requiredScanners: [scanner.id] }).ok, true);
+  }));
+
+it("requires a complete empty inventory to accept the OSV no-sources exit", () =>
+  workspace([join(".terraform", "providers", "go.mod")], async (root) => {
+    const run = async () => ({ ok: false, exitCode: 128, stdout: "", stderr: "" });
+    const included = settleScanner(
+      scanner,
+      await runOsvWithCoverage(root, scanner.args, run, false),
+    ).run;
+    assert.equal(included.status, "partial");
+    assert.equal(included.reportGap, "missing");
+    const excluded = settleScanner(
+      scanner,
+      await runOsvWithCoverage(root, scanner.args, run, true),
+    ).run;
+    assert.equal(excluded.status, "not-applicable");
+    assert.equal(excluded.noTarget, true);
+  }));
