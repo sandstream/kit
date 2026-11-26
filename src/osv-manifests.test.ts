@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import { hasOsvManifest } from "./osv-manifests.js";
+import { findOsvManifests } from "./osv-manifests.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 async function inTempDir(files: string[], body: (dir: string) => Promise<void>): Promise<void> {
@@ -22,28 +22,45 @@ async function inTempDir(files: string[], body: (dir: string) => Promise<void>):
 
 it("finds a manifest at the repo root", () =>
   inTempDir(["Cargo.lock"], async (dir) => {
-    assert.equal(await hasOsvManifest(dir), true);
+    assert.deepEqual(await findOsvManifests(dir), {
+      files: [join("Cargo.lock")],
+      incomplete: false,
+    });
   }));
 
 it("finds a Rust lockfile in a subproject such as src-tauri", () =>
   inTempDir(["package.json", "src-tauri/Cargo.lock"], async (dir) => {
-    assert.equal(await hasOsvManifest(dir), true);
+    assert.deepEqual(await findOsvManifests(dir), {
+      files: [join("src-tauri", "Cargo.lock")],
+      incomplete: false,
+    });
   }));
 
 it("finds a go.mod two levels down", () =>
   inTempDir(["services/api/go.mod"], async (dir) => {
-    assert.equal(await hasOsvManifest(dir), true);
+    assert.deepEqual(await findOsvManifests(dir), {
+      files: [join("services", "api", "go.mod")],
+      incomplete: false,
+    });
   }));
 
 it("ignores manifests inside node_modules, target and .git", () =>
   inTempDir(
     ["node_modules/x/Cargo.lock", "target/debug/Cargo.lock", ".git/Cargo.lock"],
     async (dir) => {
-      assert.equal(await hasOsvManifest(dir), false);
+      assert.deepEqual(await findOsvManifests(dir), { files: [], incomplete: false });
     },
   ));
 
 it("returns false when no ecosystem manifest exists", () =>
   inTempDir(["package.json", "src/index.ts"], async (dir) => {
-    assert.equal(await hasOsvManifest(dir), false);
+    assert.deepEqual(await findOsvManifests(dir), { files: [], incomplete: false });
+  }));
+
+it("lists sibling manifests and records a bounded inventory", () =>
+  inTempDir(["go.mod", "nested/Cargo.lock", "a/b/c/d/e/f/Gemfile.lock"], async (dir) => {
+    assert.deepEqual(await findOsvManifests(dir), {
+      files: ["go.mod", join("nested", "Cargo.lock")],
+      incomplete: true,
+    });
   }));

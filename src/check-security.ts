@@ -35,7 +35,6 @@ import type { AlpineSourceEvidence } from "./check-apk-sources.js";
 import { checkMavenSbomCoverage } from "./maven-sbom.js";
 import type { SecurityLevel } from "./check-projects.js";
 import { ruleForCheck, type RuleRef } from "./rules/catalog.js";
-import { hasOsvManifest } from "./osv-manifests.js";
 import { unpinnedRequirements } from "./pinned-requirements.js";
 import { TRIAGE_MAX_AGE_DAYS } from "./commands/triage.js";
 import {
@@ -49,8 +48,7 @@ import {
   type ScanOutcome,
 } from "./bumblebee.js";
 import { describeTrivyFsResult } from "./check-trivy-text.js";
-import { osvFinding } from "./osv-summary.js";
-import { OSV_EXITS, readOsvReport } from "./osv-report.js";
+import { checkOsvScanner } from "./osv-source-check.js";
 import { readTrivyReport } from "./trivy-report.js";
 import { readSemgrepReport } from "./semgrep-report.js";
 import { npmAuditLockfile, runNpmAudit } from "./npm-audit-scope.js";
@@ -58,7 +56,6 @@ import { checkPipAudit } from "./check-pip-audit.js";
 import {
   scannerEvidence,
   scannerReportEvidence,
-  scannerGap,
   scannerObject,
   type ScannerEvidenceStatus,
   type ScannerGap,
@@ -2000,64 +1997,6 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
           detail: "no high/critical JVM dependency CVEs",
         };
   return scannerReportEvidence(row, report, result);
-}
-
-/**
- * Multi-ecosystem dependency CVE scan via osv-scanner (Google OSV). Provisioned
- * only for ecosystems kit has no dedicated scanner for (go/rust/php/…) — for
- * node it's npm audit, for python pip-audit — so it skips cleanly when absent
- * rather than duplicating those. Resolves mise-first.
- */
-async function checkOsvScanner(root: string): Promise<SecurityCheckResult> {
-  const name = "osv-scanner (deps)";
-  // osv covers ecosystems kit has no dedicated scanner for (go/rust/php/ruby/dart).
-  // If none is present, osv legitimately does not apply → an honest skip. If one IS
-  // present, osv absent/failed means those deps are UNSCANNED → WARN (so --strict
-  // catches it), never a silent "clean".
-  const osvEcosystemPresent = (): Promise<boolean> => hasOsvManifest(root);
-  const osvBin = await resolveToolBin("osv-scanner");
-  if (!osvBin) {
-    return (await osvEcosystemPresent())
-      ? {
-          category: "supply-chain",
-          name,
-          status: "warn",
-          detail:
-            "osv-scanner not installed but go/rust/php/ruby manifests are present — those dependency CVEs are UNSCANNED (mise use aqua:google/osv-scanner)",
-          severity: "medium",
-          didNotRun: true,
-        }
-      : {
-          category: "supply-chain",
-          name,
-          status: "skip",
-          detail: "osv-scanner not installed (no go/rust/php/ruby/dart manifests to scan)",
-        };
-  }
-  const result = await execFileNoThrow(osvBin, ["--format", "json", "-r", "."], {
-    timeout: 120_000,
-    cwd: root,
-  });
-  const report = readOsvReport(result.stdout);
-  const gap = scannerGap(report, result, OSV_EXITS);
-  if (gap && report.count === 0 && !(await osvEcosystemPresent()))
-    return {
-      category: "supply-chain",
-      name,
-      status: "skip",
-      detail: "no applicable manifests for OSV",
-      evidenceStatus: gap.status,
-    };
-  const row: SecurityCheckResult =
-    report.count > 0
-      ? osvFinding(name, report)
-      : {
-          category: "supply-chain",
-          name,
-          status: "pass",
-          detail: "no known dependency vulnerabilities",
-        };
-  return scannerEvidence(row, report.count, gap);
 }
 
 export { checkLicenses };

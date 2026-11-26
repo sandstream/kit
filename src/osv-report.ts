@@ -22,6 +22,8 @@ export interface OsvPackage {
 
 export interface OsvReport extends ScannerReport {
   packages: OsvPackage[];
+  sources: { path: string; type: string }[];
+  unidentifiedSource?: true;
 }
 
 function packageIdentity(value: unknown): OsvPackageIdentity | undefined {
@@ -76,7 +78,7 @@ function readPackage(value: unknown, report: OsvReport): void {
 }
 
 export function readOsvReport(raw: string): OsvReport {
-  const report: OsvReport = { count: 0, packages: [] };
+  const report: OsvReport = { count: 0, packages: [], sources: [] };
   if (!raw.trim()) return { ...report, gap: "missing" };
   const doc = scannerObject(raw);
   if (!doc) return { ...report, gap: "malformed" };
@@ -87,6 +89,10 @@ export function readOsvReport(raw: string): OsvReport {
       report.gap = "partial";
       continue;
     }
+    const source = result.source;
+    if (scannerRecord(source) && reportText(source.path) && reportText(source.type))
+      report.sources.push({ path: source.path, type: source.type });
+    else report.unidentifiedSource = true;
     for (const value of result.packages) readPackage(value, report);
   }
   return report;
