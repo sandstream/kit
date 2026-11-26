@@ -13,7 +13,7 @@
 import type { SecurityCheckResult } from "./check-security.js";
 import type { IngestFormat, IngestGap } from "./adapters/ingest.js";
 import { settleScanner, type ScannerProcess } from "./scan-result.js";
-import { mergeSourceEvidence } from "./sarif-source-evidence.js";
+import { mergeSourceEvidence } from "./reported-source-evidence.js";
 
 /**
  * Downloaded terraform provider binaries. They are vendored Go programs: scanning them produced 54

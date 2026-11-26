@@ -23,6 +23,7 @@ Append one JSON object per line to **`.kit-scan-results.jsonl`** in the project 
 | `title`    | no       | Short description (used in the detail line).                                                                                                                                                                              |
 | `id`       | no       | Stable finding id. kit counts each `(source, id)` pair once, with the worst severity its records carry; records without an `id` each count.                                                                               |
 | `package`  | no       | Affected package, if applicable.                                                                                                                                                                                          |
+| `evidence` | no       | Source coordinates with `file`, a positive integer `line`, and a rule name in `pattern`.                                                                                                                                    |
 
 Extra keys are ignored, so you can carry your own metadata on the same line.
 
@@ -33,6 +34,10 @@ Extra keys are ignored, so you can carry your own metadata on the same line.
 - Findings are grouped per `source`; the summary reports the counts and the worst severity.
 - Repeated records collapse: 1,000 lines over 250 `(source, id)` pairs report 250 findings and
   say how many records repeated an id. Records without an `id` are not collapsed.
+- `kit check --json` lists the severity and evidence of each distinct finding in `findingSources`.
+  Kit keeps distinct valid positions from repeated records in the order they appeared.
+- A finding with no valid position has evidence status `missing` or `invalid`. It keeps its severity.
+  Positions come from the report. Kit does not open the named files or use positions as proof of coverage.
 - **No file → no-op.** An existing file with no records shows a skip with missing evidence.
 - Use a regular UTF-8 file of up to 8 MiB. Kit reports a coverage gap if it cannot read the file.
 

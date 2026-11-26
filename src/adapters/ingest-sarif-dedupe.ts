@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SecurityCheckResult } from "../check-security.js";
-import { mergeSourceEvidence, type SourceEvidence } from "../sarif-source-evidence.js";
+import { mergeSourceEvidence, type SourceEvidence } from "../reported-source-evidence.js";
 
 type Severity = NonNullable<SecurityCheckResult["severity"]>;
 

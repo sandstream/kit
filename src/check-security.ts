@@ -30,7 +30,8 @@ import {
 } from "./scanners.js";
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
-import type { SourceEvidence } from "./sarif-source-evidence.js";
+import type { SourceEvidence } from "./reported-source-evidence.js";
+import type { ExternalFindingSource } from "./external-findings.js";
 import type { AlpineSourceEvidence } from "./check-apk-sources.js";
 import { checkMavenSbomCoverage } from "./maven-sbom.js";
 import type { SecurityLevel } from "./check-projects.js";
@@ -74,9 +75,7 @@ import {
   trufflehogHistoryGap,
   type BasicSecretMatch,
 } from "./history-secret-evidence.js";
-
 const exec = promisify(execFile);
-
 function envFlagDisabled(value: string | undefined): boolean {
   if (!value) return false;
   return ["0", "false", "off", "no"].includes(value.toLowerCase());
@@ -149,6 +148,7 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
   evidenceStatus?: ScannerEvidenceStatus;
   evidenceSources?: AlpineSourceEvidence[];
   sourceEvidence?: SourceEvidence;
+  findingSources?: ExternalFindingSource[];
   /**
    * An out-of-verdict advisory riding on this result. Some signals must NOT move
    * pass/fail — catalog age is a function of the wall clock, an upstream release is a
