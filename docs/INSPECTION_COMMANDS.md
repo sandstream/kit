@@ -214,6 +214,9 @@ file, line, and rule for names read from `.env*` files.
 
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous
 database access. Kit follows the migration order to report the grants and policies that still apply.
+Kit tracks table and column grants to `anon` and `PUBLIC` separately. A read grant from either role
+can still allow access after the other role loses its grant. A schema grant covers tables that exist
+when the statement runs. Revoking the grant option alone leaves the read grant in effect.
 The Supabase default grant points to the table declaration. An explicit RLS disable adds its own location.
 Kit keeps findings from readable migrations during an incomplete scan. The result identifies the
 reading or parsing gap and reports partial coverage.

@@ -153,7 +153,7 @@ export function normTable(raw: string): string {
     .replace(/^public\./, "");
 }
 
-function splitTopLevel(body: string): string[] {
+export function splitTopLevel(body: string): string[] {
   const parts: string[] = [];
   let depth = 0;
   let current = "";
