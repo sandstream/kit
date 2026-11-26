@@ -311,6 +311,14 @@ When a rule has no physical location, its file and pattern remain available as r
 JSON output includes the file, line and rule ID for each code guardrail finding.
 A continued command uses its first line. The report omits secret values.
 A rule-specific `kit-ignore` comment requires a reason of at least eight characters after trimming spaces.
+If an input cannot be read, the row reports partial coverage and keeps the findings from readable inputs.
+
+## Browser script findings
+
+Kit reads literal script, card input and policy declarations from HTML source.
+It excludes HTML comments and keeps the physical lines of tags it reports.
+An invalid encoded CDN version is reported as unpinned.
+When a candidate file cannot be read, JSON reports partial coverage and keeps confirmed findings.
 
 ## Git fallback secret evidence
 

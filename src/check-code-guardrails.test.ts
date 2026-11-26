@@ -232,7 +232,63 @@ it("does not report a pass when a candidate source file cannot be scanned", asyn
   const guard = results.find((row) => row.name === "commented-out guard");
   assert.equal(guard?.status, "warn");
   assert.equal(guard?.didNotRun, true);
+  assert.equal(guard?.scanIncomplete, true);
+  assert.equal(guard?.evidenceStatus, "partial");
+  assert.equal(guard?.hasFindings, undefined);
   assert.match(guard?.detail ?? "", /src\/large\.ts/);
+});
+
+it("keeps verified findings and identifies skipped siblings for each guardrail", async (t) => {
+  const f = fixture(t);
+  const empty = await checkCodeGuardrails(f.root);
+  f.put("deploy.sh", "gcloud run deploy app --allow-unauthenticated\n");
+  f.put("Dockerfile", "FROM alpine\nENV FIXTURE_TOKEN=fixture-value\n");
+  f.put("src/access.ts", "if (!allowed) {\n  // return false;\n}\n");
+  const complete = await checkCodeGuardrails(f.root);
+  const skipped = ["oversized.sh", "Dockerfile.oversized", "src/oversized.ts"];
+  for (const path of skipped) f.put(path, "#".repeat(256 * 1024 + 1));
+  const partial = await checkCodeGuardrails(f.root);
+  assert.equal(partial.length, 3);
+  for (const [index, row] of partial.entries()) {
+    assert.equal(row.status, "fail");
+    assert.equal(row.hasFindings, true);
+    assert.equal(row.didNotRun, true);
+    assert.equal(row.scanIncomplete, true);
+    assert.equal(row.evidenceStatus, "partial");
+    assert.equal(row.severity, complete[index].severity);
+    assert.deepEqual(row.findingSources, complete[index].findingSources);
+    assert.equal(row.findingSources?.[0].evidence.status, "located");
+    assert.ok(row.detail.startsWith(complete[index].detail));
+    assert.ok(row.detail.includes(`skipped ${skipped[index]} (over 256 KB)`));
+    assert.equal(complete[index].evidenceStatus, "complete");
+    assert.equal(complete[index].didNotRun, undefined);
+    assert.equal(empty[index].status, "pass");
+    assert.equal(empty[index].evidenceStatus, "complete-empty");
+  }
+});
+
+it("preserves a Dockerfile inspector finding and its unread file report", async (t) => {
+  const f = fixture(t);
+  f.put(`${"nested/".repeat(17)}fixture.js`, "export {};");
+  const rows = await checkCodeGuardrails(f.root, async () => ({
+    hits: [{ file: "Dockerfile", line: 2, indicator: "FIXTURE_TOKEN" }],
+    errors: ["cannot read Dockerfile.other"],
+  }));
+  const docker = rows.find((row) => row.name === "literal Dockerfile secret");
+  assert.equal(docker?.status, "fail");
+  assert.equal(docker?.evidenceStatus, "partial");
+  assert.equal(docker?.didNotRun, true);
+  assert.match(docker?.detail ?? "", /Dockerfile:2 .*cannot read Dockerfile\.other/);
+  assert.match(docker?.detail ?? "", /file or depth limit reached/);
+  assert.deepEqual(docker?.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file: "Dockerfile", line: 2, pattern: "L2-docker-env-secret" }],
+      },
+    },
+  ]);
 });
 
 it("an oversized source file marks only the row that reads it, and is named as skipped", async (t) => {

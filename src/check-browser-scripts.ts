@@ -23,6 +23,8 @@ import {
   hasPaymentForm,
   isExternalSrc,
   isPaymentProviderHost,
+  parseLiteralHtml,
+  type ScriptTag,
   type ScriptUrl,
 } from "./browser-scripts-parse.js";
 
@@ -56,6 +58,7 @@ export interface BrowserScriptLimits {
 const LIMITS: BrowserScriptLimits = { maxFiles: 5_000, maxFileBytes: 256 * 1024, maxDepth: 16 };
 // Markup and templates: a skipped one may hide a script, so it makes the scan incomplete.
 const MARKUP = /\.(?:html?|jsx|tsx|vue|svelte|astro|ejs|hbs|handlebars|njk|liquid)$/i;
+const LITERAL_HTML = /\.html?$/i;
 // Code and header config: read for `<Script>` in .js and for a CSP; an oversized one is a bundle.
 const CODE = /\.(?:[cm]?[jt]s)$/i;
 const HEADER_CONFIG = new Set([
@@ -143,9 +146,9 @@ function readBounded(root: string, rel: string, max: number, errors: string[]): 
   }
 }
 
-function externalScripts(text: string, file: string): Found[] {
+function externalScripts(tags: ScriptTag[], file: string): Found[] {
   const found: Found[] = [];
-  for (const tag of extractScriptTags(text)) {
+  for (const tag of tags) {
     if (!isExternalSrc(tag.src)) continue;
     const url = classifyScriptUrl(tag.src);
     if (url) found.push({ file, ...tag, url });
@@ -162,9 +165,11 @@ export function inventoryBrowserScripts(
   for (const file of listFiles(root, limits, inv.errors)) {
     const text = readBounded(root, file, limits.maxFileBytes, inv.errors);
     if (text === null) continue;
-    if (!inv.csp && declaresCsp(text)) inv.csp = true;
-    inv.scripts.push(...externalScripts(text, file));
-    if (MARKUP.test(file) && hasPaymentForm(text)) inv.paymentFiles.push(file);
+    const literal = LITERAL_HTML.test(file) ? parseLiteralHtml(text) : undefined;
+    if (!inv.csp && (literal?.csp ?? declaresCsp(text))) inv.csp = true;
+    inv.scripts.push(...externalScripts(literal?.scripts ?? extractScriptTags(text), file));
+    if (MARKUP.test(file) && (literal?.cardInput ?? hasPaymentForm(text)))
+      inv.paymentFiles.push(file);
   }
   return inv;
 }
@@ -211,16 +216,17 @@ interface Findings {
   noCsp: Found[];
 }
 
+// A pinned file with integrity cannot change under the page, so CSP is asked of the others.
+function requiresCsp(s: Found): boolean {
+  return !isPaymentProviderHost(s.url.host) && !(s.url.pin === "pinned" && s.integrity);
+}
+
 function findings(inv: BrowserScriptInventory): Findings {
-  // A pinned file with integrity cannot change under the page, so CSP is asked of the others.
-  const unhashed = inv.scripts.filter(
-    (s) => !isPaymentProviderHost(s.url.host) && !(s.url.pin === "pinned" && s.integrity),
-  );
   return {
     payment: paymentHits(inv),
     mutable: inv.scripts.filter((s) => s.url.pin === "mutable"),
     noSri: inv.scripts.filter((s) => s.url.pin === "pinned" && !s.integrity),
-    noCsp: inv.csp ? [] : unhashed,
+    noCsp: inv.csp || inv.errors.length > 0 ? [] : inv.scripts.filter(requiresCsp),
   };
 }
 
@@ -314,15 +320,29 @@ function cleanDetail(inv: BrowserScriptInventory): string {
   return `${n} external script(s) from ${origins} origin(s)${inv.csp ? "; CSP found" : ""}`;
 }
 
+function incompleteBrowserScan(
+  inv: BrowserScriptInventory,
+  row: SecurityCheckResult,
+): SecurityCheckResult {
+  const detail = [row.detail, `${inv.errors.length} path(s) not scanned: ${short(inv.errors)}`];
+  if (!inv.csp && inv.scripts.some(requiresCsp))
+    detail.push("Content-Security-Policy could not be verified");
+  return {
+    ...row,
+    ...(row.status === "fail" ? {} : { didNotRun: true }),
+    detail: detail.filter(Boolean).join("; "),
+    scanIncomplete: true,
+    evidenceStatus: "partial",
+  };
+}
+
 /** Judge an inventory into the single `browser scripts` row. */
 function judgeBrowserScripts(inv: BrowserScriptInventory): SecurityCheckResult {
   const base = { category: "supply-chain" as const, name: BROWSER_SCRIPTS_NAME };
-  const gap = inv.errors.length
-    ? `${inv.errors.length} path(s) not scanned: ${short(inv.errors)}`
-    : "";
   const row = findingRow(findings(inv));
-  if (row) return gap ? { ...row, detail: `${row.detail}; ${gap}` } : row;
-  if (gap) return { ...base, status: "warn", didNotRun: true, detail: gap };
+  if (inv.errors.length > 0)
+    return incompleteBrowserScan(inv, row ?? { ...base, status: "warn", detail: "" });
+  if (row) return row;
   if (!inv.scripts.length)
     return { ...base, status: "skip", detail: "no external <script src> found" };
   return { ...base, status: "pass", detail: cleanDetail(inv) };
