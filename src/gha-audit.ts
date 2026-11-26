@@ -26,7 +26,8 @@ import { auditIdToken } from "./gha-id-token.js";
 import { auditInstallScripts } from "./gha-install-scripts.js";
 import { auditModelSpend } from "./gha-model-spend.js";
 import { auditSecretsDump } from "./gha-secrets-dump.js";
-import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, workflowTriggerLocations } from "./gha-pwn.js";
+import { PRT_DEFAULT_BLOCK_DATE, pwnRequest } from "./gha-pwn.js";
+import { workflowTriggerLocations } from "./gha-workflow-triggers.js";
 
 const UNPINNED_RULE = {
   id: "CWE-1357",

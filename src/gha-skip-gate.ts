@@ -18,6 +18,7 @@
  */
 import type { SecurityCheckResult } from "./check-security.js";
 import { workflowFindingSource } from "./gha-finding-evidence.js";
+import { workflowTriggers } from "./gha-workflow-triggers.js";
 
 const SKIP_RULE = {
   id: "CWE-754",
@@ -115,13 +116,10 @@ export function parseJobs(content: string): WorkflowJob[] {
 
 /** Whether the workflow runs on pull requests (or the merge queue), where checks gate a merge. */
 export function gatesPullRequests(content: string): boolean {
-  const lines = content.split(/\r?\n/);
-  const keys = new Set(["on", JSON.stringify("on"), "'on'"]);
-  const at = lines.findIndex((l) => indentOf(l) === 0 && keys.has(l.split(":")[0].trim()));
-  if (at < 0) return false;
-  const end = lines.findIndex((l, n) => n > at && isContent(l) && indentOf(l) === 0);
-  const block = lines.slice(at, end < 0 ? undefined : end).join("\n");
-  return /\b(pull_request(_target)?|merge_group)\b/.test(block);
+  return workflowTriggers(content).some(
+    (event) =>
+      event === "pull_request" || event === "pull_request_target" || event === "merge_group",
+  );
 }
 
 /** A job-level condition computed by another job: the skip is decided at run time. */

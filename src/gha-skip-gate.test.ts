@@ -85,6 +85,8 @@ describe("gatesPullRequests / computedSkip", () => {
     assert.equal(gatesPullRequests("on: pull_request\njobs: {}\n"), true);
     assert.equal(gatesPullRequests("on: [push, merge_group]\n"), true);
     assert.equal(gatesPullRequests("on:\n  push:\n    branches: [main]\njobs:\n"), false);
+    assert.equal(gatesPullRequests("on:\n  push:\n    branches: [pull_request]\njobs:\n"), false);
+    assert.equal(gatesPullRequests("on: push # merge_group\njobs:\n"), false);
     assert.equal(gatesPullRequests("name: x\n"), false);
   });
 
