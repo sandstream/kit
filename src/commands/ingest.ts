@@ -134,7 +134,7 @@ export async function cmdIngest(): Promise<boolean> {
   const sorted = [...findings].sort(
     (a, b) => (order[a.severity ?? "low"] ?? 9) - (order[b.severity ?? "low"] ?? 9),
   );
-  for (const finding of sorted) printFinding(finding);
+  for (const finding of sorted) printFinding(finding, format);
   return true;
 }
 
@@ -144,7 +144,10 @@ function occurrences(finding: object): number {
   return typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : 1;
 }
 
-function printFinding(finding: SecurityCheckResult & { importFact?: { text: string } }): void {
+function printFinding(
+  finding: SecurityCheckResult & { importFact?: { text: string } },
+  format: IngestFormat,
+): void {
   const severity = finding.severity ?? "low";
   const color =
     severity === "critical" || severity === "high"
@@ -159,7 +162,7 @@ function printFinding(finding: SecurityCheckResult & { importFact?: { text: stri
     `  ${color}${severity.toUpperCase().padEnd(8)}${c.reset} ${finding.name}${citation}${repeated}`,
   );
   console.log(`    ${c.dim}${finding.detail}${c.reset}`);
-  if (finding.sourceEvidence && finding.sourceEvidence.status !== "located")
+  if (format !== "osv" && finding.sourceEvidence && finding.sourceEvidence.status !== "located")
     console.log(`    ${c.dim}Source location: ${finding.sourceEvidence.status}${c.reset}`);
   if (finding.importFact) console.log(`    ${c.dim}${finding.importFact.text}${c.reset}`);
 }
