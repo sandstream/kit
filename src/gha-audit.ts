@@ -26,7 +26,7 @@ import { auditIdToken } from "./gha-id-token.js";
 import { auditInstallScripts } from "./gha-install-scripts.js";
 import { auditModelSpend } from "./gha-model-spend.js";
 import { auditSecretsDump } from "./gha-secrets-dump.js";
-import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, workflowTriggers } from "./gha-pwn.js";
+import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, workflowTriggerLocations } from "./gha-pwn.js";
 
 const UNPINNED_RULE = {
   id: "CWE-1357",
@@ -130,9 +130,16 @@ function pwnRows(content: string, file: string): SecurityCheckResult[] {
       suggestion:
         "use pull_request for anything that runs PR code, or keep the PR code as data that no step executes; gate the privileged job on a label or maintainer approval",
       rule: PWN_RULE,
+      findingSources: [
+        workflowFindingSource(file, "gha-privileged-trigger", "high", pwn.triggerLines),
+        workflowFindingSource(file, "gha-pr-code", "high", pwn.codeLines),
+      ],
     });
   }
-  if (workflowTriggers(content).includes("pull_request_target")) {
+  const targetLines = workflowTriggerLocations(content)
+    .filter(({ event }) => event === "pull_request_target")
+    .map(({ line }) => line);
+  if (targetLines.length) {
     rows.push({
       category: "supply-chain",
       name: `pull_request_target default block (${file})`,
@@ -141,6 +148,7 @@ function pwnRows(content: string, file: string): SecurityCheckResult[] {
       detail: `GitHub blocks pull_request_target in public repositories from ${PRT_DEFAULT_BLOCK_DATE} unless an Actions event policy allows it for this workflow; kit has not read this repository's visibility or policies`,
       suggestion:
         "switch to pull_request if the workflow needs no secrets; otherwise allow this file in an Actions event policy (Settings → Actions → Policies) after checking it never runs PR code",
+      findingSources: [workflowFindingSource(file, "gha-pull-request-target", "low", targetLines)],
     });
   }
   return rows;

@@ -27,11 +27,17 @@ describe("pwnRequest on the six measured workflows", () => {
   });
 
   it("flags the three pwn requests and names each shape", () => {
-    assert.match(pwnRequest(SHAPES.unsafeHead)!.shapes.join(), /allow-unsafe-pr-checkout/);
+    const head = pwnRequest(SHAPES.unsafeHead)!;
+    assert.match(head.shapes.join(), /allow-unsafe-pr-checkout/);
+    assert.deepEqual(head.triggerLines, [1]);
+    assert.deepEqual(head.codeLines, [8, 9]);
     assert.match(pwnRequest(SHAPES.ghPrCheckout)!.shapes.join(), /gh pr checkout/);
     const wr = pwnRequest(SHAPES.workflowRun)!;
     assert.equal(wr.trigger, "workflow_run");
     assert.match(wr.shapes.join(), /triggering run.s head/);
+    assert.deepEqual(wr.triggerLines, [2]);
+    assert.deepEqual(wr.codeLines, [11]);
+    assert.deepEqual(pwnRequest(SHAPES.workflowRun.replaceAll("\n", "\r\n")), wr);
   });
 
   it("does not flag PR-code shapes under a trigger without secrets", () => {

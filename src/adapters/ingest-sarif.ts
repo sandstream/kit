@@ -93,15 +93,11 @@ function sarifSeverity(res: SarifResult, rule: SarifRule | undefined): Severity 
 function sarifFinding(
   tool: string,
   res: SarifResult,
-  rules: SarifRule[],
-  rulesById: Map<string, SarifRule>,
-  artifacts: unknown,
+  ruleId: string | undefined,
+  rule: SarifRule | undefined,
+  sourceEvidence: SourceEvidence,
 ): SarifFinding {
-  const indexed = indexedSarifEntry(rules, res.ruleIndex) as SarifRule | undefined;
-  const ruleId = res.ruleId ?? indexed?.id;
   const ruleName = ruleId ?? "(rule)";
-  const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
-  const sourceEvidence = sarifSourceEvidence(res.locations, artifacts, ruleId);
   return {
     category: "exposure",
     name: `${tool}: ${ruleName}`,
@@ -157,7 +153,7 @@ function sarifRules(run: SarifRun): Map<string, SarifRule> {
 
 export function sarifFindings(
   log: SarifLog,
-  tally = { suppressed: 0, unjustifiedSuppressions: 0 },
+  tally = { suppressed: 0, unjustifiedSuppressions: 0, malformedLocations: false },
 ): SarifFinding[] {
   const out: SarifFinding[] = [];
   for (const run of log.runs ?? []) {
@@ -165,6 +161,10 @@ export function sarifFindings(
     const rules = run.tool?.driver?.rules ?? [];
     const rulesById = sarifRules(run);
     for (const res of run.results ?? []) {
+      const indexed = indexedSarifEntry(rules, res.ruleIndex) as SarifRule | undefined;
+      const ruleId = res.ruleId ?? indexed?.id;
+      const { evidence, malformed } = sarifSourceEvidence(res.locations, run.artifacts, ruleId);
+      tally.malformedLocations ||= malformed;
       if (SARIF_NOT_FAILED.has(String(res.kind))) continue;
       const suppression = suppressionState(res.suppressions);
       if (suppression === "accepted") {
@@ -172,7 +172,8 @@ export function sarifFindings(
         continue;
       }
       if (suppression === "unjustified") tally.unjustifiedSuppressions++;
-      out.push(sarifFinding(tool, res, rules, rulesById, run.artifacts));
+      const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
+      out.push(sarifFinding(tool, res, ruleId, rule, evidence));
     }
   }
   return collapseDuplicates(out);

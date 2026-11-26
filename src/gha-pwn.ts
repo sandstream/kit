@@ -70,31 +70,40 @@ function flowMapKeys(map: string): string[] {
   return keys;
 }
 
-/** The events named in the top-level `on:` key: scalar, flow list, flow map or block mapping/list. */
-export function workflowTriggers(text: string): string[] {
-  const lines = stripComments(text).split("\n");
+/** The events named in the top-level `on:` key and their physical lines. */
+export function workflowTriggerLocations(text: string): { event: string; line: number }[] {
+  const lines = stripComments(text.replace(/\r\n/g, "\n")).split("\n");
   const at = lines.findIndex((l) => ON_KEY.test(l));
   if (at < 0) return [];
   const inline = ON_KEY.exec(lines[at])![1].trim();
-  if (inline.startsWith("{")) return flowMapKeys(inline);
-  if (inline)
-    return inline
-      .replace(/^\[|\]$/g, "")
-      .split(",")
-      .map(unquote)
-      .filter(Boolean);
-  const events: string[] = [];
+  if (inline) return inlineTriggers(inline).map((event) => ({ event, line: at + 1 }));
+  const events: { event: string; line: number }[] = [];
   let indent = -1;
-  for (const line of lines.slice(at + 1)) {
+  for (let index = at + 1; index < lines.length; index++) {
+    const line = lines[index];
     if (!line.trim()) continue;
     const lead = line.length - line.trimStart().length;
     if (lead === 0) break;
     if (indent < 0) indent = lead;
     if (lead !== indent) continue;
     const m = /^\s*-?\s*['"]?([A-Za-z_]+)['"]?\s*:?/.exec(line);
-    if (m) events.push(m[1]);
+    if (m) events.push({ event: m[1], line: index + 1 });
   }
   return events;
+}
+
+function inlineTriggers(inline: string): string[] {
+  return inline.startsWith("{")
+    ? flowMapKeys(inline)
+    : inline
+        .replace(/^\[|\]$/g, "")
+        .split(",")
+        .map(unquote)
+        .filter(Boolean);
+}
+
+export function workflowTriggers(text: string): string[] {
+  return workflowTriggerLocations(text).map(({ event }) => event);
 }
 
 /**
@@ -164,11 +173,15 @@ function pushGuarded(cond: string): boolean {
   return branches.every((b) => PUSH_GUARD.test(b) || OTHER_EVENT.test(b));
 }
 
-/** The workflow text without the jobs guarded to push-triggered runs, for the `wfRun` shapes. */
+/** Blank jobs guarded to push-triggered runs without shifting physical lines. */
 function withoutPushGuardedJobs(body: string): string {
-  let rest = body;
-  for (const job of parseJobs(body)) if (pushGuarded(job.cond)) rest = rest.replace(job.body, "");
-  return rest;
+  const lines = body.split("\n");
+  for (const job of parseJobs(body)) {
+    if (!pushGuarded(job.cond)) continue;
+    const start = job.bodyStartLine - 1;
+    lines.fill("", start, start + job.body.split("\n").length);
+  }
+  return lines.join("\n");
 }
 
 /**
@@ -181,28 +194,60 @@ const TRIGGERING_ARTIFACT =
   /\bactions\/download-artifact@[^\n]*(?:\n[^\n]*){0,6}?\n\s*run-id:\s*.*github\.event\.workflow_run\.id|\bdawidd6\/action-download-artifact@|\bgh\s+run\s+download\b[^\n]*github\.event\.workflow_run\.id/;
 const RUN_STEP = /^\s*-?\s*run:/m;
 
-function triggeringArtifactShape(triggers: string[], body: string): string | null {
+type LocatedShape = { shape: string; lines: number[] };
+
+function lineOfMatch(text: string, match: RegExpExecArray, start = 0): number {
+  const leadingSpace = match[0].length - match[0].trimStart().length;
+  const offset = start + match.index + leadingSpace;
+  let line = 1;
+  for (let end = text.indexOf("\n"); end >= 0 && end < offset; end = text.indexOf("\n", end + 1))
+    line++;
+  return line;
+}
+
+function triggeringArtifactShape(triggers: string[], body: string): LocatedShape | null {
   if (!triggers.includes("workflow_run")) return null;
   const m = TRIGGERING_ARTIFACT.exec(body);
-  if (!m || !RUN_STEP.test(body.slice(m.index + m[0].length))) return null;
-  return "an artifact from the triggering run, then a run step (workflow_run; make sure the artifact is only read as data, never executed)";
+  if (!m) return null;
+  const after = m.index + m[0].length;
+  const run = RUN_STEP.exec(body.slice(after));
+  if (!run) return null;
+  return {
+    shape:
+      "an artifact from the triggering run, then a run step (workflow_run; make sure the artifact is only read as data, never executed)",
+    lines: [lineOfMatch(body, m), lineOfMatch(body, run, after)],
+  };
 }
 
 export interface PwnFinding {
   trigger: string;
+  triggerLines: number[];
   shapes: string[];
+  codeLines: number[];
 }
 
 /** The privileged triggers of a workflow and the PR-code shapes it contains, or null when not both. */
 export function pwnRequest(text: string): PwnFinding | null {
-  const triggers = workflowTriggers(text).filter((t) => PRIVILEGED_TRIGGERS.includes(t));
-  if (triggers.length === 0) return null;
+  const triggerEntries = workflowTriggerLocations(text).filter(({ event }) =>
+    PRIVILEGED_TRIGGERS.includes(event),
+  );
+  if (triggerEntries.length === 0) return null;
+  const triggers = triggerEntries.map(({ event }) => event);
   const body = stripComments(text.replace(/\r\n/g, "\n"));
   const unguarded = withoutPushGuardedJobs(body);
-  const shapes = PR_CODE_SHAPES.filter((s) => s.re.test(s.wfRun ? unguarded : body)).map(
-    (s) => s.shape,
-  );
+  const shapes = PR_CODE_SHAPES.flatMap(({ re, wfRun, shape }): LocatedShape[] => {
+    const candidate = wfRun ? unguarded : body;
+    const match = re.exec(candidate);
+    return match ? [{ shape, lines: [lineOfMatch(candidate, match)] }] : [];
+  });
   const artifact = triggeringArtifactShape(triggers, unguarded);
   if (artifact) shapes.push(artifact);
-  return shapes.length ? { trigger: triggers.join(", "), shapes } : null;
+  return shapes.length
+    ? {
+        trigger: triggers.join(", "),
+        triggerLines: [...new Set(triggerEntries.map(({ line }) => line))],
+        shapes: shapes.map(({ shape }) => shape),
+        codeLines: [...new Set(shapes.flatMap(({ lines }) => lines))].sort((a, b) => a - b),
+      }
+    : null;
 }

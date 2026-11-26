@@ -471,11 +471,11 @@ export function ingestSarifReport(parsed: unknown): IngestOutcome {
   if (runs.length === 0) return reportFailure("missing", "SARIF log contains no runs");
   const readable = runs.map(readableSarifRun).filter(isRecord);
   const normalized = readable as SarifRun[];
-  const tally = { suppressed: 0, unjustifiedSuppressions: 0 };
+  const tally = { suppressed: 0, unjustifiedSuppressions: 0, malformedLocations: false };
   const findings = sarifFindings({ runs: normalized }, tally);
   const declared = kitScanCoverage(normalized);
   const counted = sarifCoverage(readable, findings, {
-    malformed: !runs.every(sarifRun) || declared.malformed,
+    malformed: !runs.every(sarifRun) || declared.malformed || tally.malformedLocations,
     declaredPartial: declared.partial,
   });
   const outcome = withSarifSuppressions(counted, tally);

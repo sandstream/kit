@@ -136,7 +136,9 @@ A partial report without findings exits 1. Kit reads SARIF 2.1.0.
 SARIF findings include `sourceEvidence` in JSON. A located finding gives the report's file URI,
 physical line, and rule ID. Kit accepts direct and indexed artifact locations. A finding with
 missing or invalid source coordinates remains visible and states that evidence status.
-`kit scan --sarif` exports the validated locations.
+An invalid artifact index marks the report incomplete and keeps independently valid locations.
+`kit scan --sarif` exports each validated location and its source pattern.
+Kit stores the source pattern in the location's `sandstreamKit/sourcePattern` property for import.
 Kit applies a SARIF suppression only when each mark is accepted and has a `justification` of at least
 eight characters after trimming. Kit keeps results with an unreasoned mark and reports their count.
 
@@ -269,6 +271,13 @@ The exception ends at the end of that date.
 The JSON check keeps advisory IDs and package references for each finding, including findings
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
 npm audit does not supply physical line numbers.
+
+## GitHub Actions workflow findings
+
+Workflow warnings include the repository-relative file, physical line and rule pattern in JSON.
+A repeated unpinned action has one warning with each distinct line that uses it.
+Kit uses matched declarations and commands as source evidence.
+When a rule has no physical location, its file and pattern remain available as reported labels.
 
 ## Code guardrail finding evidence
 
