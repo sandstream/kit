@@ -51,7 +51,10 @@ async function inspect(
     writeFileSync(join(fixture.dir, "compose.yaml"), "services:\n  fixture:\n    image: scratch\n");
   writeFileSync(join(fixture.dir, "go.mod"), "module example.test/kit-proof\n\ngo 1.24\n");
   writeFileSync(join(fixture.dir, "build.gradle"), "");
-  writeFileSync(join(fixture.dir, "gradle.lockfile"), "# fixture\n");
+  writeFileSync(
+    join(fixture.dir, "gradle.lockfile"),
+    "# fixture\n# dependency rows\nexample:example:1.2.3=runtimeClasspath\n",
+  );
   tool(fixture, "osv-scanner", reply(osv));
   if (options.pip) {
     writeFileSync(join(fixture.dir, "requirements.txt"), "example==1.2.3\n");
@@ -160,7 +163,7 @@ it("reports pip-audit and Trivy dependency finding sources in the CLI JSON", pos
   const vulnerability = {
     VulnerabilityID: "CVE-2026-12345",
     Severity: "HIGH",
-    PkgName: "example",
+    PkgName: "example:example",
     InstalledVersion: "1.2.3",
   };
   const result = await inspect(
@@ -169,7 +172,20 @@ it("reports pip-audit and Trivy dependency finding sources in the CLI JSON", pos
     {
       report: {
         ...trivy,
-        Results: [{ ...emptyFs.Results[0], Vulnerabilities: [vulnerability] }],
+        Results: [
+          {
+            ...emptyFs.Results[0],
+            Packages: [
+              {
+                ID: "example",
+                Name: vulnerability.PkgName,
+                Version: "1.2.3",
+                Locations: [{ StartLine: 3 }],
+              },
+            ],
+            Vulnerabilities: [{ ...vulnerability, PkgID: "example" }],
+          },
+        ],
       },
     },
     { report: emptyIac },
@@ -207,10 +223,10 @@ it("reports pip-audit and Trivy dependency finding sources in the CLI JSON", pos
     assert.deepEqual(row.findingSources, [
       {
         severity: "high",
-        package: { ecosystem: "gradle", name: "example", version: "1.2.3" },
+        package: { ecosystem: "gradle", name: "example:example", version: "1.2.3" },
         evidence: {
-          status: "missing",
-          reported: [{ file: "gradle.lockfile", pattern: "CVE-2026-12345" }],
+          status: "located",
+          locations: [{ file: "gradle.lockfile", line: 3, pattern: "CVE-2026-12345" }],
         },
       },
     ]);

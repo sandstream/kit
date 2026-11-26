@@ -13,6 +13,7 @@ import {
   reportedSourcePosition,
   validatedFindingLabel,
   type FindingSource,
+  type SourceEvidence,
 } from "./reported-source-evidence.js";
 
 type ResultKind = "vulnerability" | "configuration" | "maven" | "gradle";
@@ -47,33 +48,79 @@ function targetScope(row: Record<string, unknown>, kind: ResultKind): TargetScop
   return JVM_TYPES.has(row.Type) ? "supplemental" : "other";
 }
 
-function trivySource(
+function labeledPosition(file: unknown, line: unknown, id: unknown): SourceEvidence {
+  const position = reportedSourcePosition(file, line, id);
+  return position.status === "located"
+    ? position
+    : mergeSourceEvidence(position, reportedFindingLabels(file, id));
+}
+
+function configurationEvidence(
   record: Record<string, unknown>,
   result: Record<string, unknown>,
-  kind: ResultKind,
-): FindingSource {
-  const severity = record.Severity === "CRITICAL" ? "critical" : "high";
-  if (kind !== "configuration") {
-    const ecosystem = validatedFindingLabel(result.Type);
-    const name = validatedFindingLabel(record.PkgName);
-    const version = validatedFindingLabel(record.InstalledVersion);
-    const file = record.PkgPath ?? (result.Class === "lang-pkgs" ? result.Target : undefined);
-    return {
-      severity,
-      ...(ecosystem && name && { package: { ecosystem, name, ...(version && { version }) } }),
-      evidence: reportedFindingLabels(file, record.VulnerabilityID),
-    };
-  }
+): SourceEvidence {
   if (!reportText(result.Target) || (result.Type === "terraform" && !result.Target.endsWith(".tf")))
-    return { severity, evidence: reportedFindingLabels(undefined, record.ID) };
+    return reportedFindingLabels(undefined, record.ID);
   const cause = record.CauseMetadata;
   const line = scannerRecord(cause) ? cause.StartLine : cause;
-  const position = reportedSourcePosition(result.Target, line, record.ID);
-  const evidence =
-    position.status === "located"
-      ? position
-      : mergeSourceEvidence(position, reportedFindingLabels(result.Target, record.ID));
-  return { severity, evidence };
+  return labeledPosition(result.Target, line, record.ID);
+}
+
+type PackageLine = number | null | undefined;
+
+function packageKey(name: unknown, version: unknown, id?: unknown): string | undefined {
+  if (!reportText(name) || !reportText(version) || (id !== undefined && !reportText(id)))
+    return undefined;
+  return JSON.stringify([name, version, id]);
+}
+
+function packageLine(locations: unknown): PackageLine {
+  if (locations === undefined) return undefined;
+  if (!Array.isArray(locations)) return null;
+  for (const location of locations) {
+    if (!scannerRecord(location)) continue;
+    const line = location.StartLine;
+    if (typeof line === "number" && Number.isSafeInteger(line) && line > 0) return line;
+  }
+  return locations.length > 0 ? null : undefined;
+}
+
+function packagePositions(result: Record<string, unknown>): Map<string, PackageLine> {
+  const positions = new Map<string, PackageLine>();
+  if (result.Class !== "lang-pkgs" || !Array.isArray(result.Packages)) return positions;
+  for (const pkg of result.Packages) {
+    if (!scannerRecord(pkg)) continue;
+    const line =
+      pkg.FilePath === undefined || pkg.FilePath === result.Target
+        ? packageLine(pkg.Locations)
+        : undefined;
+    const keys = [packageKey(pkg.Name, pkg.Version)];
+    if (reportText(pkg.ID)) keys.push(packageKey(pkg.Name, pkg.Version, pkg.ID));
+    for (const key of keys) {
+      if (key !== undefined) positions.set(key, positions.has(key) ? null : line);
+    }
+  }
+  return positions;
+}
+
+function vulnerabilitySource(
+  record: Record<string, unknown>,
+  result: Record<string, unknown>,
+  severity: "critical" | "high",
+  positions: Map<string, PackageLine>,
+): FindingSource {
+  const ecosystem = validatedFindingLabel(result.Type);
+  const name = validatedFindingLabel(record.PkgName);
+  const version = validatedFindingLabel(record.InstalledVersion);
+  const file = record.PkgPath ?? (result.Class === "lang-pkgs" ? result.Target : undefined);
+  const key = packageKey(name, version, record.PkgID);
+  // The package inventory supplies positions in this result's target file.
+  const line = key && file === result.Target ? positions.get(key) : undefined;
+  return {
+    severity,
+    ...(ecosystem && name && { package: { ecosystem, name, ...(version && { version }) } }),
+    evidence: labeledPosition(file, line, record.VulnerabilityID),
+  };
 }
 
 function readRecords(
@@ -87,6 +134,7 @@ function readRecords(
     report.gap = "partial";
     return;
   }
+  const positions = packagePositions(result);
   for (const record of records) {
     if (!scannerRecord(record)) {
       report.gap = "partial";
@@ -97,7 +145,12 @@ function readRecords(
       report.gap = "partial";
     } else if (count > 0) {
       report.count += count;
-      (report.findingSources ??= []).push(trivySource(record, result, kind));
+      const severity = record.Severity === "CRITICAL" ? "critical" : "high";
+      (report.findingSources ??= []).push(
+        kind === "configuration"
+          ? { severity, evidence: configurationEvidence(record, result) }
+          : vulnerabilitySource(record, result, severity, positions),
+      );
     }
   }
 }

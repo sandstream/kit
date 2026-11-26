@@ -88,6 +88,13 @@ function normalizeLocalPart(part: string): string {
   return /^[0-9]+$/.test(part) ? decimal(part) : part;
 }
 
+function pinSyntaxError(raw: string, index: number): string | undefined {
+  const encoding = index < 2 && /^[ \t]*#.*?coding[:=][ \t]*([\w.-]+)/.exec(raw)?.[1];
+  if (encoding && !/^utf[-_]8$/i.test(encoding)) return "unsupported text encoding";
+  if (/\\[ \t]*$/.test(raw)) return "line continuations are unsupported";
+  return undefined;
+}
+
 function parsePins(text: string): Pins | string {
   // Reject control characters and nonstandard line breaks before ignoring any comments.
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\ufeff]/.test(text))
@@ -96,9 +103,8 @@ function parsePins(text: string): Pins | string {
   const pins: Pins = new Map();
   for (const [index, raw] of lines.entries()) {
     const location = `requirements.txt line ${index + 1}`;
-    const encoding = index < 2 && /^[ \t]*#.*?coding[:=][ \t]*([\w.-]+)/.exec(raw)?.[1];
-    if (encoding && !/^utf[-_]8$/i.test(encoding)) return `${location}: unsupported text encoding`;
-    if (/\\[ \t]*$/.test(raw)) return `${location}: line continuations are unsupported`;
+    const syntaxError = pinSyntaxError(raw, index);
+    if (syntaxError) return `${location}: ${syntaxError}`;
     const line = raw.replace(/(?:^|[ \t])#.*$/, "");
     if (/^[ \t]*$/.test(line)) continue;
     const match = PIN.exec(line);

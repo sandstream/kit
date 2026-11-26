@@ -146,6 +146,75 @@ it("ignores unrelated secret rows without a package type", () => {
   );
 });
 
+it("binds a reported lockfile line only to an exact, unambiguous package in the target", () => {
+  const record = {
+    VulnerabilityID: "CVE-2026-12345",
+    Severity: "HIGH",
+    PkgName: "example",
+    InstalledVersion: "1.2.3",
+  };
+  const raw = JSON.stringify({
+    ...trivy,
+    Results: [
+      {
+        Class: "lang-pkgs",
+        Type: "npm",
+        Target: "package-lock.json",
+        Packages: [
+          { ID: "wrong", Name: record.PkgName, Version: "2.0.0", Locations: [{ StartLine: 2 }] },
+          { ID: "one", Name: record.PkgName, Version: "1.2.3", Locations: [{ StartLine: 8 }] },
+          { ID: "two", Name: record.PkgName, Version: "1.2.3", Locations: [{ StartLine: 13 }] },
+          {
+            ID: "other-file",
+            Name: record.PkgName,
+            Version: "1.2.3",
+            FilePath: "other/package-lock.json",
+            Locations: [{ StartLine: 19 }],
+          },
+          { ID: "invalid", Name: record.PkgName, Version: "1.2.3", Locations: [{ StartLine: 0 }] },
+        ],
+        Vulnerabilities: [
+          { ...record, PkgID: "two" },
+          record,
+          { ...record, PkgID: "missing" },
+          { ...record, PkgID: "one", PkgPath: "other/package-lock.json" },
+          { ...record, PkgID: "other-file" },
+          { ...record, PkgID: "invalid" },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(
+    readTrivyReport(raw, "vulnerability").findingSources?.map(({ evidence }) => evidence),
+    [
+      {
+        status: "located",
+        locations: [{ file: "package-lock.json", line: 13, pattern: record.VulnerabilityID }],
+      },
+      {
+        status: "invalid",
+        reported: [{ file: "package-lock.json", pattern: record.VulnerabilityID }],
+      },
+      {
+        status: "missing",
+        reported: [{ file: "package-lock.json", pattern: record.VulnerabilityID }],
+      },
+      {
+        status: "missing",
+        reported: [{ file: "other/package-lock.json", pattern: record.VulnerabilityID }],
+      },
+      {
+        status: "missing",
+        reported: [{ file: "package-lock.json", pattern: record.VulnerabilityID }],
+      },
+      {
+        status: "invalid",
+        reported: [{ file: "package-lock.json", pattern: record.VulnerabilityID }],
+      },
+    ],
+  );
+});
+
 it("retains a Trivy advisory ID when package metadata and the reported path are unsafe", () => {
   const raw = JSON.stringify({
     ...trivy,
