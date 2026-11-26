@@ -50,6 +50,27 @@ function gapKinds(plan: ReturnType<typeof planMavenSbomScans>): string[][] {
   return plan.gaps.map(({ target, evidenceStatus }) => [target, evidenceStatus]).sort();
 }
 
+function grypeSbomFixture(root: string, args: string[]) {
+  return runGrypeSbom(root, args, async (argv) => {
+    const report = argv.find((arg) => arg.startsWith("json="));
+    assert.ok(report);
+    writeFileSync(
+      report.slice(5),
+      JSON.stringify({
+        source: { type: "sbom-file", target: "target/bom.json" },
+        matches: [],
+      }),
+    );
+    return {
+      ok: true,
+      stdout: JSON.stringify({
+        version: "2.1.0",
+        runs: [{ tool: { driver: { name: "grype" } }, results: [] }],
+      }),
+    };
+  });
+}
+
 describe("Maven SBOM input and delegates", () => {
   it("says direct dependencies only and gives the aggregate BOM command when a pom has no BOM", async () => {
     const root = mavenRepo();
@@ -84,24 +105,7 @@ describe("Maven SBOM input and delegates", () => {
           run: async (_bin, args, _timeout, _cwd, evidence) => {
             seen.push(args);
             if (evidence === "grype-sbom" && args[0] === "sbom:target/bom.json")
-              return runGrypeSbom(root, args, async (argv) => {
-                const report = argv.find((arg) => arg.startsWith("json="));
-                assert.ok(report);
-                writeFileSync(
-                  report.slice(5),
-                  JSON.stringify({
-                    source: { type: "sbom-file", target: "target/bom.json" },
-                    matches: [],
-                  }),
-                );
-                return {
-                  ok: true,
-                  stdout: JSON.stringify({
-                    version: "2.1.0",
-                    runs: [{ tool: { driver: { name: "grype" } }, results: [] }],
-                  }),
-                };
-              });
+              return grypeSbomFixture(root, args);
             if (evidence === "osv-sbom" && args.includes("-L") && args.includes("target/bom.json"))
               return runOsvSbomWithCoverage(root, args, async (argv) => {
                 assert.ok(argv.includes("--all-packages"));
