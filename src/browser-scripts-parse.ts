@@ -9,6 +9,8 @@ export interface ScriptTag {
   src: string;
   /** True when the tag carries an `integrity` attribute. */
   integrity: boolean;
+  /** One-based physical line of the opening script tag. */
+  line: number;
 }
 
 /** How a CDN URL names its version. `vendor` is a third-party URL that is not an npm CDN. */
@@ -32,11 +34,17 @@ const INTEGRITY_ATTR = /(?:^|\s)integrity\s*=/i;
 /** Every `<script src>` / `<Script src>` whose src is a literal string. */
 export function extractScriptTags(text: string): ScriptTag[] {
   const tags: ScriptTag[] = [];
+  let line = 1;
+  let newline = text.indexOf("\n");
   for (const match of text.matchAll(SCRIPT_TAG)) {
+    while (newline >= 0 && newline < match.index) {
+      line++;
+      newline = text.indexOf("\n", newline + 1);
+    }
     const attrs = match[1] ?? "";
     const src = SRC_ATTR.exec(attrs);
     const value = src ? (src[1] ?? src[2] ?? src[3] ?? src[4] ?? "").trim() : "";
-    if (value) tags.push({ src: value, integrity: INTEGRITY_ATTR.test(attrs) });
+    if (value) tags.push({ src: value, integrity: INTEGRITY_ATTR.test(attrs), line });
   }
   return tags;
 }

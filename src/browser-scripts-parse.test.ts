@@ -18,12 +18,12 @@ describe("extractScriptTags", () => {
       "<script\n  async\n  src=https://d.example/w.js></script>",
       "<script>inline()</script>",
       "<script src={dynamicUrl}></script>",
-    ].join("\n");
+    ].join("\r\n");
     assert.deepEqual(extractScriptTags(text), [
-      { src: "https://a.example/x.js", integrity: true },
-      { src: "//b.example/y.js", integrity: false },
-      { src: "https://c.example/z.js", integrity: false },
-      { src: "https://d.example/w.js", integrity: false },
+      { src: "https://a.example/x.js", integrity: true, line: 1 },
+      { src: "//b.example/y.js", integrity: false, line: 2 },
+      { src: "https://c.example/z.js", integrity: false, line: 3 },
+      { src: "https://d.example/w.js", integrity: false, line: 4 },
     ]);
   });
 
@@ -31,8 +31,8 @@ describe("extractScriptTags", () => {
     const text =
       '<SCRIPT SRC="https://a.example/x.js" INTEGRITY="sha384-abc"></SCRIPT><ScRiPt sRc=//b.example/y.js>';
     assert.deepEqual(extractScriptTags(text), [
-      { src: "https://a.example/x.js", integrity: true },
-      { src: "//b.example/y.js", integrity: false },
+      { src: "https://a.example/x.js", integrity: true, line: 1 },
+      { src: "//b.example/y.js", integrity: false, line: 1 },
     ]);
   });
 
