@@ -270,6 +270,12 @@ The JSON check keeps advisory IDs and package references for each finding, inclu
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
 npm audit does not supply physical line numbers.
 
+## Code guardrail finding evidence
+
+JSON output includes the file, line and rule ID for each code guardrail finding.
+A continued command uses its first line. The report omits secret values.
+A rule-specific `kit-ignore` comment requires a reason of at least eight characters after trimming spaces.
+
 ## Git fallback secret evidence
 
 When TruffleHog is unavailable, Kit scans tracked working-tree text.
