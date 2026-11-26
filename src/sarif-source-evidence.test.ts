@@ -69,6 +69,24 @@ function importResults(results: unknown[]) {
   return r;
 }
 
+it("keeps all known positions and the failing status when SARIF duplicates collapse", () => {
+  const fingerprint = { primary: "repeat" };
+  const findings = importResults([
+    { ruleId: "js/rule", kind: "review", fingerprints: fingerprint },
+    { ruleIndex: 0, fingerprints: fingerprint, locations: [location({ index: 0 }, 3)] },
+    { ruleId: "js/rule", fingerprints: fingerprint, locations: [location({ index: 0 }, 9)] },
+  ]).findings;
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].status, "fail");
+  assert.deepEqual(findings[0].sourceEvidence, {
+    status: "located",
+    locations: [
+      { file: "src/indexed.ts", line: 3, pattern: "js/rule" },
+      { file: "src/indexed.ts", line: 9, pattern: "js/rule" },
+    ],
+  });
+});
+
 it("keeps a known finding with badly formed location data and reports incomplete coverage", () => {
   const outcome = importResults([{ ruleId: "js/rule", locations: [location({ index: 0 }, -1)] }]);
   assert.equal(outcome.reportGap, "malformed");

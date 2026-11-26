@@ -15,7 +15,7 @@ export interface SarifResult {
   ruleIndex?: number;
   /** SARIF 2.1.0 kind. An absent kind represents a failure. */
   kind?: string;
-  suppressions?: { status?: string }[];
+  suppressions?: unknown;
   level?: string;
   message?: { text?: string };
   locations?: SarifLocation[];

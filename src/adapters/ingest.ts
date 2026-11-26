@@ -144,8 +144,9 @@ export type IngestOutcome = (
       notes?: string[];
       coverage?: "partial";
       reportGap?: IngestGap;
-      /** SARIF results left out because every suppression on them is accepted. */
+      /** SARIF results left out because each accepted suppression has a reason. */
       suppressed?: number;
+      unjustifiedSuppressions?: number;
     }
   | { ok: false; reason: string; reportGap?: IngestGap }
 ) & { scannerCoverage?: DeclaredScannerCoverage[] };
@@ -465,16 +466,28 @@ export function ingestSarifReport(parsed: unknown): IngestOutcome {
   if (runs.length === 0) return reportFailure("missing", "SARIF log contains no runs");
   const readable = runs.map(readableSarifRun).filter(isRecord);
   const normalized = readable as SarifRun[];
-  const tally = { suppressed: 0 };
+  const tally = { suppressed: 0, unjustifiedSuppressions: 0 };
   const findings = sarifFindings({ runs: normalized }, tally);
   const declared = kitScanCoverage(normalized);
   const counted = sarifCoverage(readable, findings, {
     malformed: !runs.every(sarifRun) || declared.malformed,
     declaredPartial: declared.partial,
   });
-  const outcome = counted.ok && tally.suppressed ? { ...counted, ...tally } : counted;
+  const outcome = withSarifSuppressions(counted, tally);
   const scannerCoverage = declared.scanners;
   return scannerCoverage.length ? { ...outcome, scannerCoverage } : outcome;
+}
+
+function withSarifSuppressions(
+  outcome: IngestOutcome,
+  { suppressed, unjustifiedSuppressions }: { suppressed: number; unjustifiedSuppressions: number },
+): IngestOutcome {
+  if (!outcome.ok) return outcome;
+  return {
+    ...outcome,
+    ...(suppressed ? { suppressed } : {}),
+    ...(unjustifiedSuppressions ? { unjustifiedSuppressions } : {}),
+  };
 }
 
 function sarifCoverage(

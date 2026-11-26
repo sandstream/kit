@@ -137,6 +137,8 @@ SARIF findings include `sourceEvidence` in JSON. A located finding gives the rep
 physical line, and rule ID. Kit accepts direct and indexed artifact locations. A finding with
 missing or invalid source coordinates remains visible and states that evidence status.
 `kit scan --sarif` exports the validated locations.
+Kit applies a SARIF suppression only when each mark is accepted and has a `justification` of at least
+eight characters after trimming. Kit keeps results with an unreasoned mark and reports their count.
 
 An OSV package without advisories must include a name, version, and ecosystem, or a full Git commit hash.
 Kit accepts the package inventory from OSV-Scanner's `--all-packages` output.

@@ -3,6 +3,7 @@
  * Pure (string in → findings out); split from `ingest.ts`, which keeps the strict reader.
  */
 import type { SecurityCheckResult } from "../check-security.js";
+import { falsePositiveMarkSchema } from "../finding-evidence.js";
 import type { RuleRef } from "../rules/catalog.js";
 import {
   indexedSarifEntry,
@@ -138,13 +139,17 @@ const SARIF_NOT_FAILED = new Set(["pass", "notApplicable", "informational"]);
  * SARIF 2.1.0 §3.27.23: a result is suppressed when it carries suppressions and each one is accepted
  * (a missing `status` means accepted). An `underReview` or `rejected` suppression keeps it a finding.
  */
-function sarifSuppressed(res: SarifResult): boolean {
-  const list: unknown = res.suppressions;
-  return (
-    Array.isArray(list) &&
-    list.length > 0 &&
-    list.every((s) => isRecord(s) && (s.status === undefined || s.status === "accepted"))
-  );
+function acceptsSuppression(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && (value.status === undefined || value.status === "accepted");
+}
+
+function suppressionState(list: unknown): "active" | "accepted" | "unjustified" {
+  if (!Array.isArray(list) || list.length === 0 || !list.every(acceptsSuppression)) return "active";
+  return list.every(
+    ({ justification }) => falsePositiveMarkSchema.safeParse({ reason: justification }).success,
+  )
+    ? "accepted"
+    : "unjustified";
 }
 
 function sarifRules(run: SarifRun): Map<string, SarifRule> {
@@ -153,7 +158,10 @@ function sarifRules(run: SarifRun): Map<string, SarifRule> {
   return rules;
 }
 
-export function sarifFindings(log: SarifLog, tally = { suppressed: 0 }): SarifFinding[] {
+export function sarifFindings(
+  log: SarifLog,
+  tally = { suppressed: 0, unjustifiedSuppressions: 0 },
+): SarifFinding[] {
   const out: SarifFinding[] = [];
   for (const run of log.runs ?? []) {
     const tool = run.tool?.driver?.name ?? "sarif";
@@ -161,8 +169,13 @@ export function sarifFindings(log: SarifLog, tally = { suppressed: 0 }): SarifFi
     const rulesById = sarifRules(run);
     for (const res of run.results ?? []) {
       if (SARIF_NOT_FAILED.has(String(res.kind))) continue;
-      if (sarifSuppressed(res)) tally.suppressed++;
-      else out.push(sarifFinding(tool, res, rules, rulesById, run.artifacts));
+      const suppression = suppressionState(res.suppressions);
+      if (suppression === "accepted") {
+        tally.suppressed++;
+        continue;
+      }
+      if (suppression === "unjustified") tally.unjustifiedSuppressions++;
+      out.push(sarifFinding(tool, res, rules, rulesById, run.artifacts));
     }
   }
   return collapseDuplicates(out);
