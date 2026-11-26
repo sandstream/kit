@@ -26,3 +26,48 @@ export function catchAuditSource(text: string): {
   });
   return { code, structure: code.replace(JAVASCRIPT_TOKENS, blank), justified };
 }
+
+const R13_CATCH_RE = /(?<![\w$.])catch\s*(?:\([^)]*\)\s*)?\{/g;
+const R13_SUCCESS_RETURN_RE =
+  /\breturn\b[^;]*?(?:\b(?:available|ok|verified|passed|success)\s*:\s*true\b|status\s*:\s*["']pass["'])/;
+const R13_SURFACING_RE =
+  /(?:console\.(?:error|warn|log)|throw\b|\blog[A-Z]\w*\s*\(|process\.exitCode)/;
+
+function catchBodyEnd(text: string, keyword: number, start: number): number {
+  let limit = keyword;
+  for (let line = 0; line < 14; line++) {
+    const next = text.indexOf("\n", limit);
+    if (next === -1) {
+      limit = text.length;
+      break;
+    }
+    limit = next + 1;
+  }
+  let depth = 1;
+  for (let offset = start; offset < limit; offset++) {
+    if (text[offset] === "{") depth++;
+    if (text[offset] === "}" && --depth === 0) return offset;
+  }
+  return limit;
+}
+
+export function catchFalseGreenLines(text: string): number[] {
+  const findings: number[] = [];
+  if (!text.includes("catch")) return [];
+  const { code, structure, justified } = catchAuditSource(text);
+  let line = 1;
+  let nextLine = code.indexOf("\n");
+  for (const match of structure.matchAll(R13_CATCH_RE)) {
+    const start = match.index + match[0].length;
+    const end = catchBodyEnd(structure, match.index, start);
+    if (!R13_SUCCESS_RETURN_RE.test(code.slice(start, end))) continue;
+    if (R13_SURFACING_RE.test(structure.slice(start, end))) continue;
+    if (justified.some((offset) => offset >= start && offset < end)) continue;
+    while (nextLine !== -1 && nextLine < match.index) {
+      line++;
+      nextLine = code.indexOf("\n", nextLine + 1);
+    }
+    findings.push(line);
+  }
+  return findings;
+}

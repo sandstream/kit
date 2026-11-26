@@ -24,7 +24,7 @@ import { runDocsClaimsAudit } from "./self-audit-docs.js";
 import { runWiringAudit } from "./self-audit-wiring.js";
 import { slopRules } from "./self-audit-slop.js";
 import { stripComments as stripWorkflowComments } from "./gha-workflow-triggers.js";
-import { catchAuditSource, hasSelfAuditReason } from "./self-audit-annotations.js";
+import { catchFalseGreenLines, hasSelfAuditReason } from "./self-audit-annotations.js";
 import { ruleForSelfAudit } from "./rules/catalog.js";
 export { resolveKitRoot } from "./self-audit-root.js";
 
@@ -1072,30 +1072,6 @@ const R12: SelfAuditRule = {
 // success-shaped return is the unambiguous tell. Skipped when the catch surfaces
 // the error (console/throw/log) or carries the opt-out annotation. WARN (visible),
 // fails under --strict — same calibration as the scanner-health gate.
-const R13_CATCH_RE = /(?<![\w$.])catch\s*(?:\([^)]*\)\s*)?\{/g;
-const R13_SUCCESS_RETURN_RE =
-  /\breturn\b[^;]*?(?:\b(?:available|ok|verified|passed|success)\s*:\s*true\b|status\s*:\s*["']pass["'])/;
-const R13_SURFACING_RE =
-  /(?:console\.(?:error|warn|log)|throw\b|\blog[A-Z]\w*\s*\(|process\.exitCode)/;
-
-function catchBodyEnd(text: string, keyword: number, start: number): number {
-  let limit = keyword;
-  for (let line = 0; line < 14; line++) {
-    const next = text.indexOf("\n", limit);
-    if (next === -1) {
-      limit = text.length;
-      break;
-    }
-    limit = next + 1;
-  }
-  let depth = 1;
-  for (let offset = start; offset < limit; offset++) {
-    if (text[offset] === "{") depth++;
-    if (text[offset] === "}" && --depth === 0) return offset;
-  }
-  return limit;
-}
-
 const R13: SelfAuditRule = {
   id: "R13-catch-false-green",
   name: "catch returns a success shape (false green)",
@@ -1105,20 +1081,7 @@ const R13: SelfAuditRule = {
   run(ctx) {
     const findings: Finding[] = [];
     for (const file of ctx.sources) {
-      if (!file.text.includes("catch")) continue;
-      const { code, structure, justified } = catchAuditSource(file.text);
-      let line = 1;
-      let nextLine = code.indexOf("\n");
-      for (const match of structure.matchAll(R13_CATCH_RE)) {
-        const start = match.index + match[0].length;
-        const end = catchBodyEnd(structure, match.index, start);
-        if (!R13_SUCCESS_RETURN_RE.test(code.slice(start, end))) continue;
-        if (R13_SURFACING_RE.test(structure.slice(start, end))) continue;
-        if (justified.some((offset) => offset >= start && offset < end)) continue;
-        while (nextLine !== -1 && nextLine < match.index) {
-          line++;
-          nextLine = code.indexOf("\n", nextLine + 1);
-        }
+      for (const line of catchFalseGreenLines(file.text)) {
         findings.push({
           file,
           line,
