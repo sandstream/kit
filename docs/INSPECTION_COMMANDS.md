@@ -267,6 +267,8 @@ GuardDog writes an array of dependency results to stdout.
 A successful empty array verifies an empty manifest within the selected scope.
 A missing target or report, malformed output, package omissions and scanner errors leave coverage unverified.
 Kit retains reported malware indicators and the strict security gate fails when coverage is unverified.
+In JSON, Kit records the package, archive-relative file, line, and rule for source findings.
+Kit marks missing or invalid positions and does not copy matched code or scanner messages.
 The check runs GuardDog each time. The report has no artifact digest or ruleset identity for reuse.
 Kit ignores legacy GuardDog verdict files.
 

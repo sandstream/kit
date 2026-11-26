@@ -45,6 +45,57 @@ it("accepts the pinned scanner's empty rule values alongside real findings", () 
   const observed = classifyGuardDog(run(JSON.stringify(hit)), npm);
   assert.equal(observed.status, "fail");
   assert.equal(observed.evidenceStatus, "complete");
+  assert.deepEqual(observed.findingSources, [
+    {
+      severity: "critical",
+      package: { ecosystem: "npm", name: "a", version: "1.0.0" },
+      evidence: {
+        status: "located",
+        locations: [{ file: "README.md", line: 1, pattern: "sample" }],
+      },
+    },
+  ]);
+});
+
+it("retains source positions and package identity in a partial PyPI report", () => {
+  const finding = {
+    location: "pkg\\example.py:2",
+    code: "fixture code",
+    message: "fixture message",
+  };
+  const result = { ...clean, issues: 1, results: { unicode: [finding] } };
+  const rows = [entry("my-package", "1.2", result), entry("my-package", "1.2", result), null];
+  const row = classifyGuardDog(run(JSON.stringify(rows)), pypi, true);
+  assert.equal(row.status, "fail");
+  assert.equal(row.evidenceStatus, "partial");
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "critical",
+      package: { ecosystem: "pypi", name: "my-package", version: "1.2" },
+      evidence: {
+        status: "located",
+        locations: [{ file: "pkg\\example.py", line: 2, pattern: "unicode" }],
+      },
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(row), /fixture code|fixture message/);
+});
+
+it("keeps findings separate when positions are invalid or absent", () => {
+  const locations = ["valid.py:7", "bad.py:0", "../outside.py:4", "name\ncontrol.py:4"];
+  const results = {
+    unicode: locations.map((location) => ({ location, code: "", message: "" })),
+    typosquatting: "Package name is similar to a popular package",
+  };
+  const rows = [entry("a", "1.0.0", { ...clean, issues: 2, results }), entry("b", "2.1.0")];
+  const row = classifyGuardDog(run(JSON.stringify(rows)), npm);
+  assert.equal(row.status, "fail");
+  assert.equal(row.evidenceStatus, "complete");
+  assert.deepEqual(
+    row.findingSources?.map(({ evidence }) => evidence.status),
+    ["located", "invalid", "missing"],
+  );
+  assert.doesNotMatch(JSON.stringify(row), /outside\.py|control\.py|bad\.py|similar to/);
 });
 
 it("separates an empty target from omitted package results and missing stdout", () => {

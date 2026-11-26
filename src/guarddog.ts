@@ -6,6 +6,11 @@ import {
   scannerRecord,
   type ScannerReport,
 } from "./check-scanner-evidence.js";
+import {
+  reportedSourceEvidence,
+  type FindingSource,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
 import { parseJsonObject } from "./utils/json-object.js";
 
@@ -189,6 +194,54 @@ function hasRuleFinding(value: unknown): boolean {
   return reportText(value) || (Array.isArray(value) && value.some(sourceFinding));
 }
 
+function guardDogPosition(location: unknown, pattern: string): SourceEvidence {
+  if (location === undefined) return { status: "missing" };
+  if (typeof location !== "string" || location.length > 1024) return { status: "invalid" };
+  const separator = location.lastIndexOf(":");
+  if (separator <= 0) return { status: "invalid" };
+  const file = location.slice(0, separator);
+  const lineText = location.slice(separator + 1);
+  const line = Number(lineText);
+  if (
+    String(line) !== lineText ||
+    /^(?:[\\/]|[a-z]:)/i.test(file) ||
+    file.split(/[\\/]/).includes("..")
+  )
+    return { status: "invalid" };
+  return reportedSourceEvidence({ file, line, pattern });
+}
+
+function recordGuardDogSources(
+  sources: Map<string, FindingSource>,
+  results: unknown,
+  pkg: FindingSource["package"],
+): void {
+  const add = (pattern: string, evidence: SourceEvidence) => {
+    const key = JSON.stringify([pkg, pattern, evidence]);
+    sources.set(key, { severity: "critical", ...(pkg && { package: pkg }), evidence });
+  };
+  let hasReportedFinding = false;
+  for (const [pattern, findings] of scannerRecord(results) ? Object.entries(results) : []) {
+    if (reportText(findings)) {
+      add(pattern, { status: "missing" });
+      hasReportedFinding = true;
+    } else if (Array.isArray(findings)) {
+      for (const finding of findings) {
+        add(
+          pattern,
+          scannerRecord(finding)
+            ? guardDogPosition(finding.location, pattern)
+            : {
+                status: "invalid",
+              },
+        );
+        hasReportedFinding = true;
+      }
+    }
+  }
+  if (!hasReportedFinding) add("", { status: "missing" });
+}
+
 function countIndicators(result: Record<string, unknown>): ScannerReport {
   const { issues, errors, results } = result;
   const issueCount =
@@ -225,6 +278,7 @@ function packageRows(entries: unknown[], ecosystem: GuardDogEcosystem) {
   const versionPattern = ecosystem === "npm" ? NPM_VERSION : PYPI_VERSION;
   const versions = new Map<string, Set<string>>();
   const findings = new Map<string, number>();
+  const sources = new Map<string, FindingSource>();
   let malformed = false;
   let partial = false;
   let hasValidRow = false;
@@ -239,6 +293,11 @@ function packageRows(entries: unknown[], ecosystem: GuardDogEcosystem) {
     const outcome = countIndicators(entry.result);
     const identity = JSON.stringify([name, version]);
     findings.set(identity, Math.max(findings.get(identity) ?? 0, outcome.count));
+    const validVersion = versionPattern.test(entry.version);
+    if (outcome.count > 0) {
+      const pkg = validVersion ? { ecosystem, name, version: entry.version } : undefined;
+      recordGuardDogSources(sources, entry.result.results, pkg);
+    }
     if (outcome.gap === "malformed") {
       malformed = true;
       continue;
@@ -247,7 +306,7 @@ function packageRows(entries: unknown[], ecosystem: GuardDogEcosystem) {
     const { package_version: packageVersion } = entry.result;
     if (
       outcome.gap ||
-      !versionPattern.test(entry.version) ||
+      !validVersion ||
       (packageVersion !== undefined && packageVersion !== entry.version)
     ) {
       partial = true;
@@ -258,7 +317,7 @@ function packageRows(entries: unknown[], ecosystem: GuardDogEcosystem) {
 
   const count = [...findings.values()].reduce((sum, issues) => sum + issues, 0);
   const gap = rowGap(malformed, hasValidRow || count > 0, partial);
-  return { count, versions, gap };
+  return { count, versions, gap, findingSources: [...sources.values()] };
 }
 
 function rowGap(malformed: boolean, hasUsableEvidence: boolean, partial: boolean) {
@@ -274,18 +333,19 @@ function readGuardDogReport(
   if (!stdout.trim()) return { count: 0, gap: "missing" };
   const entries = parseVerifyEntries(stdout);
   if (!entries) return { count: 0, gap: "malformed" };
-  const { count, versions, gap } = packageRows(entries, scope.ecosystem);
-  if (gap === "malformed") return { count, gap };
+  const { count, versions, gap, findingSources } = packageRows(entries, scope.ecosystem);
+  const report = { count, findingSources };
+  if (gap === "malformed") return { ...report, gap };
   if (scope.gap) {
     return {
-      count,
+      ...report,
       gap: scope.gap,
       note: "GuardDog could not verify the selected manifest format or dependency selectors",
     };
   }
   if (entries.length === 0 && scope.selectors.size > 0) {
     return {
-      count,
+      ...report,
       gap: "missing",
       note: "GuardDog returned no package results for a populated manifest",
     };
@@ -295,14 +355,14 @@ function readGuardDogReport(
     /^WARNING: Received keyboard interrupt/m.test(stderr)
   ) {
     return {
-      count,
+      ...report,
       gap: "partial",
       note: "GuardDog reported errors while resolving or scanning dependencies",
     };
   }
   if (gap === "partial") {
     return {
-      count,
+      ...report,
       gap: "partial",
       note: "GuardDog returned invalid package results or could not complete package rules",
     };
@@ -311,7 +371,7 @@ function readGuardDogReport(
     const observed = versions.get(name);
     if (!observed || !coversSelectors(scope.ecosystem, observed, selectors)) {
       return {
-        count,
+        ...report,
         gap: "partial",
         note: "GuardDog did not verify all dependency selectors in the manifest",
       };
@@ -319,12 +379,12 @@ function readGuardDogReport(
   }
   if (versions.size !== scope.selectors.size) {
     return {
-      count,
+      ...report,
       gap: "partial",
       note: "GuardDog reported packages outside the selected manifest",
     };
   }
-  return { count };
+  return report;
 }
 
 export function classifyGuardDog(
@@ -343,6 +403,7 @@ export function classifyGuardDog(
             count + " malware indicator(s). Inspect with guarddog " + scope.ecosystem + " verify",
           severity: "critical",
           hasFindings: true,
+          ...(report.findingSources?.length && { findingSources: report.findingSources }),
         }
       : {
           ...GUARDDOG_CHECK,
