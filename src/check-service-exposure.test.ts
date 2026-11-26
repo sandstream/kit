@@ -1,23 +1,17 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { parseListenerTable } from "./check-ai-devservers.js";
 import { checkFindingEvidence } from "./check-finding-evidence.js";
 import { checkServiceExposure, gateStatus } from "./check-security.js";
 
-async function exposureRows(...output: (string | Error)[]) {
-  let calls = 0;
-  const rows = await checkServiceExposure(async () => {
-    const next = output[calls++];
-    if (typeof next !== "string") throw next;
-    return { stdout: next };
-  });
-  assert.equal(calls, output.length);
-  return rows.map(checkFindingEvidence);
+function exposureRows(...lines: string[]) {
+  return checkServiceExposure(parseListenerTable(lines.join("\n"))).map(checkFindingEvidence);
 }
 
-it("reports one source per exposed default service port using the existing listener output", async () => {
-  const rows = await exposureRows(
-    "NAME ID SIZE",
-    "LISTEN 0 1024 0.0.0.0:11434 0.0.0.0:*\nLISTEN 0 1024 :::11434 :::*",
+it("reports one source per exposed default service port across wildcard address families", () => {
+  const rows = exposureRows(
+    "LISTEN 0 1024 0.0.0.0:11434 0.0.0.0:*",
+    "LISTEN 0 1024 :::11434 :::*",
     "tcp6 0 0 :::3199 :::* LISTEN 500/fixture",
   );
   assert.deepEqual(
@@ -39,54 +33,95 @@ it("reports one source per exposed default service port using the existing liste
   }
 });
 
-it("identifies a verified non-loopback listener without copying unrelated socket output", async () => {
-  const [ollama, api] = await exposureRows(
-    "not running",
+it("identifies specific non-loopback addresses without copying unrelated socket output", () => {
+  const [ollama, api] = exposureRows(
+    "LISTEN 0 1024 192.0.2.33:11434 0.0.0.0:*",
     'LISTEN 0 1024 [2001:db8::12]:3199 [::]:* users:(("unrelated-fixture-data"))',
   );
-  assert.equal(ollama.status, "skip");
-  assert.equal(ollama.findingSources, undefined);
-  assert.equal(api.status, "warn");
-  assert.equal(api.hasFindings, true);
-  assert.deepEqual(api.findingSources, [
-    {
-      severity: "medium",
-      evidence: { status: "missing", reported: [{ pattern: "remote-api-non-loopback-listener" }] },
-    },
-  ]);
-  assert.doesNotMatch(JSON.stringify(api), /2001:db8|unrelated-fixture-data/);
+  for (const [row, rule] of [
+    [ollama, "ollama"],
+    [api, "remote-api"],
+  ] as const) {
+    assert.equal(row.status, "warn");
+    assert.equal(row.hasFindings, true);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "medium",
+        evidence: { status: "missing", reported: [{ pattern: `${rule}-non-loopback-listener` }] },
+      },
+    ]);
+  }
+  assert.doesNotMatch(
+    JSON.stringify([ollama, api]),
+    /192\.0\.2\.33|2001:db8|unrelated-fixture-data/,
+  );
 });
 
-it("keeps skip, localhost pass and unverified warning verdicts without findings", async () => {
-  for (const [ollamaOutput, ollamaListener, apiListener, expected] of [
-    ["not running", undefined, "no listener", ["skip", "skip"]],
-    [
-      "NAME ID SIZE",
-      "LISTEN 0 10 127.0.0.1:11434 0.0.0.0:*",
-      "LISTEN 0 10 [::1]:3199 [::]:*",
-      ["pass", "pass"],
-    ],
-    ["NAME ID SIZE", new Error("probe failed"), "truncated listener output", ["skip", "warn"]],
-    [new Error("tool missing"), undefined, new Error("probe failed"), ["skip", "skip"]],
-    [
-      "NAME ID SIZE",
-      "LISTEN 0 10 127.0.0.1:12434 0.0.0.0:11434",
-      "LISTEN 0 10 127.0.0.1:3000 0.0.0.0:3199",
-      ["warn", "warn"],
-    ],
-  ] as const) {
-    const rows = await exposureRows(
-      ollamaOutput,
-      ...(ollamaListener === undefined ? [] : [ollamaListener]),
-      apiListener,
-    );
+it("warns for both default ports when non-loopback and loopback listeners coexist in either order", () => {
+  const lines = [
+    "LISTEN 0 128 127.0.0.1:11434 0.0.0.0:*",
+    "LISTEN 0 128 192.0.2.33:11434 0.0.0.0:*",
+    "LISTEN 0 128 127.0.0.1:3199 0.0.0.0:*",
+    "LISTEN 0 128 192.0.2.33:3199 0.0.0.0:*",
+  ];
+  for (const table of [lines, [...lines].reverse()]) {
+    const rows = exposureRows(...table);
     assert.deepEqual(
       rows.map(({ status }) => status),
-      expected,
+      ["warn", "warn"],
     );
-    for (const row of rows) {
-      assert.equal(row.hasFindings, undefined);
-      assert.equal(row.findingSources, undefined);
-    }
+    assert.deepEqual(
+      rows.map(({ findingSources }) => findingSources?.length),
+      [1, 1],
+    );
+  }
+});
+
+it("classifies macOS and Windows local IPv4 and IPv6 endpoints", () => {
+  const mac = exposureRows(
+    "tcp4 0 0 127.0.0.1.11434 *.* LISTEN",
+    "tcp6 0 0 fe80::1%en0.11434 *.* LISTEN",
+    "tcp6 0 0 0:0:0:0:0:0:0:0.3199 *.* LISTEN",
+  );
+  assert.deepEqual(
+    mac.map(({ status }) => status),
+    ["warn", "warn"],
+  );
+  assert.match(mac[0].detail, /non-loopback address/);
+  assert.match(mac[1].detail, /all interfaces/);
+
+  const windows = exposureRows(
+    "TCP [::ffff:7f00:1]:11434 [::]:0 LISTENING",
+    "TCP [0:0:0:0:0:0:0:1]:3199 [::]:0 LISTENING",
+    "TCP 127.12.1.0:3199 0.0.0.0:0 LISTENING",
+  );
+  for (const row of windows) {
+    assert.equal(row.status, "pass");
+    assert.equal(row.detail, "localhost only");
+    assert.equal(row.findingSources, undefined);
+  }
+});
+
+it("distinguishes unavailable tables and target ports without a verified local listener", () => {
+  const rows = checkServiceExposure(null);
+  assert.deepEqual(
+    rows.map(({ evidenceStatus }) => evidenceStatus),
+    ["unavailable", "unavailable"],
+  );
+
+  const missing = exposureRows(
+    "truncated listener output",
+    "LISTEN 0 10 127.0.0.1:12434 127.0.0.1:11434",
+    "LISTEN 0 10 127.0.0.1:3000 127.0.0.1:3199",
+    "LISTEN 0 10 999.0.0.1:3199 0.0.0.0:*",
+  );
+  assert.deepEqual(
+    missing.map(({ evidenceStatus }) => evidenceStatus),
+    ["missing", "missing"],
+  );
+  for (const row of [...rows, ...missing]) {
+    assert.equal(row.status, "skip");
+    assert.equal(row.hasFindings, undefined);
+    assert.equal(row.findingSources, undefined);
   }
 });

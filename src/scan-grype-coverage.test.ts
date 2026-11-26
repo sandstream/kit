@@ -4,6 +4,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
+import { ingestStrict } from "./adapters/ingest.js";
+import { toSarif } from "./sbom.js";
 import { settleScanner } from "./scan-result.js";
 import { readGrypeDirectoryCoverage, runGrypeSbom } from "./scan-grype-coverage.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -55,8 +57,18 @@ it("accepts only a Grype inventory bound to the physical directory and its packa
       status: "complete",
       packageCount: 1,
       requiredFindings: [
-        { name: "grype: CVE-2000-0001-pkg", version: "1.0.0" },
-        { name: "grype: CVE-2000-0002-pkg", version: "1.0.0" },
+        {
+          name: "grype: CVE-2000-0001-pkg",
+          version: "1.0.0",
+          packageName: "pkg",
+          sourceFiles: ["package-lock.json"],
+        },
+        {
+          name: "grype: CVE-2000-0002-pkg",
+          version: "1.0.0",
+          packageName: "pkg",
+          sourceFiles: ["package-lock.json"],
+        },
       ],
     });
     assert.equal(readReported([]).status, "partial");
@@ -91,11 +103,11 @@ it("requires the declared inventory and a distinct SARIF finding for each versio
     status: "complete",
     packageCount: 2,
     requiredFindings: [
-      { name: "grype: example-pkg", version: "1.0.0" },
-      { name: "grype: example-pkg", version: "2.0.0" },
+      { name: "grype: example-pkg", version: "1.0.0", packageName: "pkg", sourceFiles: [] },
+      { name: "grype: example-pkg", version: "2.0.0", packageName: "pkg", sourceFiles: [] },
     ],
-  } as const;
-  const inventory = { ...evidence, requiredFindings: [...evidence.requiredFindings] };
+  } satisfies NonNullable<Parameters<typeof settleScanner>[1]["evidence"]>;
+  const inventory = evidence;
   const partial = settle([row, row], inventory);
   assert.equal(partial.run.status, "partial");
   // Two identical rows are one finding seen twice; they cannot stand for two versions.
@@ -118,6 +130,130 @@ it("requires the declared inventory and a distinct SARIF finding for each versio
   assert.equal(withoutRule.findings?.[1].scanIncomplete, true);
 });
 
+it("keeps only inventory-bound Grype file labels and never exports a placeholder line", () => {
+  const scanner = {
+    id: "grype",
+    bin: "grype",
+    args: [],
+    format: "sarif",
+    evidence: "grype-directory",
+  } as const;
+  const ruleId = "fixture-pkg";
+  const evidence = {
+    status: "complete" as const,
+    packageCount: 2,
+    requiredFindings: [
+      {
+        name: "grype: " + ruleId,
+        version: "1.0.0",
+        packageName: "pkg",
+        sourceFiles: ["app/lock.json"],
+      },
+    ],
+  };
+  const report = (uri: string) =>
+    JSON.stringify({
+      version: "2.1.0",
+      runs: [
+        {
+          tool: { driver: { name: "grype", version: "0.114.0" } },
+          results: [
+            {
+              ruleId,
+              message: { text: `Package pkg, version 1.0.0 was found at: ${uri}` },
+              locations: [
+                { physicalLocation: { artifactLocation: { uri }, region: { startLine: 1 } } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  const matched = settleScanner(
+    { ...scanner, args: [] },
+    { ok: true, stdout: report("/app/lock.json"), evidence },
+  );
+  const rejected = settleScanner(
+    { ...scanner, args: [] },
+    { ok: true, stdout: report("elsewhere/lock.json"), evidence },
+  );
+  assert.equal(matched.run.status, "ran");
+  assert.deepEqual(matched.findings?.[0].sourceEvidence, {
+    status: "missing",
+    reported: [{ file: "app/lock.json", pattern: ruleId }],
+  });
+  assert.equal(rejected.run.status, "partial");
+  assert.equal(rejected.findings?.[0].status, "fail");
+  assert.doesNotMatch(rejected.findings?.[0].detail ?? "", /elsewhere/);
+  assert.deepEqual(rejected.findings?.[0].sourceEvidence, {
+    status: "missing",
+    reported: [{ pattern: ruleId }],
+  });
+  const exported = JSON.stringify(toSarif(rejected.findings ?? [], false, [rejected.run]));
+  assert.doesNotMatch(exported, /"physicalLocation"/);
+  const replay = ingestStrict("sarif", exported);
+  assert.ok(replay.ok);
+  assert.equal(replay.coverage, "partial");
+  const standalone = ingestStrict("sarif", report("/app/lock.json"));
+  assert.ok(standalone.ok);
+  assert.equal(standalone.findings[0].sourceEvidence?.status, "missing");
+});
+
+it("reassigns a rule-only witness and rejects repeated claims for a different package reference", () => {
+  const scope = {
+    status: "complete" as const,
+    requiredFindings: ["app/pkg.json", "other/pkg.json"].map((file) => ({
+      name: "grype: audit-pkg",
+      packageName: "pkg",
+      version: "1.0.0",
+      sourceFiles: [file],
+    })),
+  };
+  const base = { ruleId: "audit-pkg", message: { text: "Package pkg, version 1.0.0 was found" } };
+  const located = {
+    ...base,
+    locations: [
+      {
+        physicalLocation: { artifactLocation: { uri: "/app/pkg.json" }, region: { startLine: 1 } },
+      },
+    ],
+  };
+  const fixture = {
+    id: "grype",
+    bin: "grype",
+    args: [],
+    format: "sarif",
+    evidence: "grype-directory",
+  } as const;
+  const settle = (...results: unknown[]) =>
+    settleScanner(
+      { ...fixture, args: [] },
+      {
+        ok: true,
+        evidence: scope,
+        stdout: JSON.stringify({
+          runs: [{ tool: { driver: { name: "grype" } }, results }],
+        }),
+      },
+    );
+  assert.equal(settle(base, located).run.status, "ran");
+  assert.equal(settle(located, base).run.status, "ran");
+  const repeated = { ...located, message: { text: base.message.text + " again" } };
+  const incomplete = settle(located, repeated);
+  assert.equal(incomplete.run.status, "partial");
+  assert.match(incomplete.run.reason ?? "", /findings missing/);
+  assert.equal(incomplete.findings?.length, 2);
+  const wrongPackage = settle({
+    ...located,
+    message: { text: base.message.text.replace("pkg", "other") },
+  });
+  assert.equal(wrongPackage.run.status, "partial");
+  assert.deepEqual(wrongPackage.findings?.[0].sourceEvidence, {
+    status: "missing",
+    reported: [{ pattern: "audit-pkg" }],
+  });
+});
+
 it("binds Grype Maven coverage to the planned SBOM and checks findings in both reports", async () => {
   const root = mkdtempSync(join(tmpdir(), "kit-grype-sbom-test-"));
   const scanner = {
@@ -138,6 +274,9 @@ it("binds Grype Maven coverage to the planned SBOM and checks findings in both r
       ruleId: "test-advisory-test-package",
       level: "warning",
       message: { text: "Package test-package, version 1.0.0 was found" },
+      locations: [
+        { physicalLocation: { artifactLocation: { uri: "" }, region: { startLine: 1 } } },
+      ],
     };
     async function scan(
       target: string | undefined,
@@ -177,6 +316,10 @@ it("binds Grype Maven coverage to the planned SBOM and checks findings in both r
     assert.equal(covered.run.status, "ran");
     assert.deepEqual(covered.run.targetFiles, ["bom.json"]);
     assert.equal(covered.findings?.length, 1);
+    assert.deepEqual(covered.findings?.[0].sourceEvidence, {
+      status: "missing",
+      reported: [{ pattern: "test-advisory-test-package" }],
+    });
     const changed = await scan(bom, [nativeMatch], [finding], true);
     assert.equal(changed.run.status, "partial");
     assert.match(changed.run.reason ?? "", /changed during/);

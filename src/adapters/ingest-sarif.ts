@@ -191,6 +191,25 @@ function sarifRuleIdentity(res: SarifResult, rules: SarifRule[] | undefined) {
   };
 }
 
+function sarifFindingProvenance(run: SarifRun, res: SarifResult, pattern: unknown, tool: string) {
+  // Grype emits a GitHub-compatible placeholder for every line, even for SBOM matches.
+  const grype = tool.toLowerCase() === "grype";
+  const { evidence, malformed } = sarifSourceEvidence(
+    res.locations,
+    run.artifacts,
+    pattern,
+    res.properties?.[SARIF_REPORTED_SOURCES_PROPERTY],
+    !grype,
+  );
+  const nested = res.properties?.[SARIF_FINDING_SOURCES_PROPERTY];
+  const sourceDetails = readSarifFindingSources(grype ? undefined : nested);
+  return {
+    evidence,
+    sources: sourceDetails.sources,
+    malformed: malformed || sourceDetails.malformed || (grype && nested !== undefined),
+  };
+}
+
 function readSarifFinding(
   run: SarifRun,
   res: SarifResult,
@@ -198,20 +217,15 @@ function readSarifFinding(
   tally: SarifTally,
 ): SarifFinding | undefined {
   const driver = run.tool?.driver;
+  const tool = driver?.name ?? "sarif";
   const identity = sarifRuleIdentity(res, driver?.rules);
-  const { evidence, malformed } = sarifSourceEvidence(
-    res.locations,
-    run.artifacts,
-    identity.pattern,
-    res.properties?.[SARIF_REPORTED_SOURCES_PROPERTY],
-  );
-  const sourceDetails = readSarifFindingSources(res.properties?.[SARIF_FINDING_SOURCES_PROPERTY]);
-  tally.malformedEvidence ||= malformed || sourceDetails.malformed || identity.malformed;
+  const { evidence, sources, malformed } = sarifFindingProvenance(run, res, identity.pattern, tool);
+  tally.malformedEvidence ||= malformed || identity.malformed;
   if (!keepSarifResult(res, tally)) return undefined;
   const { ruleId } = identity;
   const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
-  const finding = sarifFinding(driver?.name ?? "sarif", res, ruleId, rule, evidence);
-  if (sourceDetails.sources.length) finding.findingSources = sourceDetails.sources;
+  const finding = sarifFinding(tool, res, ruleId, rule, evidence);
+  if (sources.length) finding.findingSources = sources;
   return finding;
 }
 

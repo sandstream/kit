@@ -6,7 +6,6 @@ import { promisify } from "node:util";
 import { readFile, access, readdir } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { isIP } from "node:net";
 import { resolve } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
@@ -19,7 +18,12 @@ import {
 } from "./bumblebee-age.js";
 import { checkEnvGitignored } from "./check-env-gitignore.js";
 import { checkFindingEvidence, manifestFindingSources } from "./check-finding-evidence.js";
-import { isLoopbackHost, parseListenerTable } from "./check-ai-devservers.js";
+import {
+  aiDevServerRows,
+  isLoopbackHost,
+  readListeners,
+  type Listener,
+} from "./check-ai-devservers.js";
 export { checkEnvGitignored } from "./check-env-gitignore.js";
 import { resolveWorkspaceRoots } from "./workspaces.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
@@ -678,129 +682,60 @@ export async function checkLockfilesCommitted(root: string): Promise<SecurityChe
   return results;
 }
 
-type ExposureCommand = (
-  file: string,
-  args: string[],
-  options: { timeout: number; encoding: "utf8" },
-) => Promise<{ stdout: string }>;
-
-function witnessedListener(
-  output: string,
-  port: number,
-  matchesHost: (host: string) => boolean,
-): boolean {
-  return parseListenerTable(output).some((entry) => entry.port === port && matchesHost(entry.host));
-}
+const SERVICE_EXPOSURE_PORTS = [
+  { name: "Ollama", port: 11434, rule: "ollama" },
+  { name: "Remote API", port: 3199, rule: "remote-api" },
+] as const;
 
 function wildcardListener(host: string): boolean {
-  return host === "0.0.0.0" || host === "::";
+  return host === "*" || host === "0.0.0.0" || (host.includes(":") && /^[0:]+$/.test(host));
 }
 
-function nonLoopbackListener(host: string): boolean {
-  return host === "*" || (isIP(host) > 0 && !isLoopbackHost(host));
-}
-
-function serviceExposureWarning(
-  name: string,
-  detail: string,
-  pattern: string,
-  observed: boolean,
+function serviceExposureRow(
+  service: (typeof SERVICE_EXPOSURE_PORTS)[number],
+  listeners: readonly Listener[] | null,
 ): SecurityCheckResult {
+  const { name, port, rule } = service;
+  const base = { category: "exposure", name } as const;
+  if (listeners === null) {
+    return {
+      ...base,
+      status: "skip",
+      detail: "could not read the local TCP listener table",
+      evidenceStatus: "unavailable",
+    };
+  }
+  const hosts = listeners.filter((listener) => listener.port === port).map(({ host }) => host);
+  if (hosts.length === 0) {
+    return {
+      ...base,
+      status: "skip",
+      detail: `no local listener verified on default port ${port}`,
+      evidenceStatus: "missing",
+    };
+  }
+  if (hosts.every(isLoopbackHost)) {
+    return { ...base, status: "pass", detail: "localhost only" };
+  }
+
+  const wildcard = hosts.some(wildcardListener);
+  const binding = wildcard ? "all interfaces" : "a non-loopback address";
+  const pattern = `${rule}-${wildcard ? "wildcard" : "non-loopback"}-listener`;
   const severity = "medium" as const;
-  const row = { category: "exposure", name, status: "warn", detail, severity } as const;
-  if (!observed) return row;
   return {
-    ...row,
+    ...base,
+    status: "warn",
+    detail: `default TCP port ${port} is listening on ${binding} (verify firewall or bind to loopback)`,
+    severity,
     hasFindings: true,
     expectedReportedFindingCount: 1,
     findingSources: [{ severity, evidence: reportedFindingLabels(undefined, pattern) }],
   };
 }
 
-async function checkOllamaExposure(run: ExposureCommand): Promise<SecurityCheckResult> {
-  const base = { category: "exposure", name: "Ollama" } as const;
-  try {
-    const { stdout: ollamaCheck } = await run(
-      "sh",
-      ["-c", "command -v ollama && ollama ps 2>/dev/null || echo 'not running'"],
-      { timeout: 5_000, encoding: "utf8" },
-    );
-    if (ollamaCheck.includes("not running")) {
-      return { ...base, status: "skip", detail: "not running" };
-    }
-  } catch {
-    return { ...base, status: "skip", detail: "not installed" };
-  }
-
-  try {
-    const { stdout: netstat } = await run(
-      "sh",
-      [
-        "-c",
-        "ss -tlnp 2>/dev/null | grep :11434 || netstat -tlnp 2>/dev/null | grep :11434 || echo 'no listener'",
-      ],
-      { timeout: 5_000, encoding: "utf8" },
-    );
-    if (netstat.includes("0.0.0.0:11434") || netstat.includes(":::11434")) {
-      return serviceExposureWarning(
-        base.name,
-        "exposed on all interfaces (0.0.0.0)",
-        "ollama-wildcard-listener",
-        witnessedListener(netstat, 11434, wildcardListener),
-      );
-    }
-    if (netstat.includes("127.0.0.1:11434")) {
-      return { ...base, status: "pass", detail: "localhost only" };
-    }
-    return { ...base, status: "skip", detail: "could not determine exposure" };
-  } catch {
-    return { ...base, status: "skip", detail: "could not check network exposure" };
-  }
-}
-
-async function checkRemoteApiExposure(run: ExposureCommand): Promise<SecurityCheckResult> {
-  const base = { category: "exposure", name: "Remote API" } as const;
-  try {
-    const { stdout: netstat } = await run(
-      "sh",
-      [
-        "-c",
-        "ss -tlnp 2>/dev/null | grep :3199 || netstat -tlnp 2>/dev/null | grep :3199 || echo 'no listener'",
-      ],
-      { timeout: 5_000, encoding: "utf8" },
-    );
-
-    if (netstat.includes("no listener")) {
-      return { ...base, status: "skip", detail: "not running on port 3199" };
-    }
-    if (netstat.includes("0.0.0.0:3199") || netstat.includes(":::3199")) {
-      return serviceExposureWarning(
-        base.name,
-        "exposed on all interfaces (verify firewall)",
-        "remote-api-wildcard-listener",
-        witnessedListener(netstat, 3199, wildcardListener),
-      );
-    }
-    if (netstat.includes("127.0.0.1:3199") || netstat.includes("[::1]:3199")) {
-      return { ...base, status: "pass", detail: "localhost only" };
-    }
-    // Keep the warning when loopback cannot be confirmed. Only a verified listener is a finding.
-    return serviceExposureWarning(
-      base.name,
-      "listening on a non-loopback address (verify firewall / bind to 127.0.0.1)",
-      "remote-api-non-loopback-listener",
-      witnessedListener(netstat, 3199, nonLoopbackListener),
-    );
-  } catch {
-    return { ...base, status: "skip", detail: "could not check network exposure" };
-  }
-}
-
-/** Check whether the default Ollama and Remote API ports expose a local listener. */
-export async function checkServiceExposure(
-  run: ExposureCommand = exec,
-): Promise<SecurityCheckResult[]> {
-  return [await checkOllamaExposure(run), await checkRemoteApiExposure(run)];
+/** Check whether the default Ollama and Remote API ports expose a local listener. Pure. */
+export function checkServiceExposure(listeners: readonly Listener[] | null): SecurityCheckResult[] {
+  return SERVICE_EXPOSURE_PORTS.map((service) => serviceExposureRow(service, listeners));
 }
 
 /** Version specifiers that are local/protocol refs (workspace:, file:, link:,
@@ -2383,8 +2318,8 @@ async function appendHostSecurityChecks(
   results: SecurityCheckResult[],
   root: string,
 ): Promise<void> {
-  results.push(...(await checkServiceExposure()));
-  results.push(...(await (await import("./check-ai-devservers.js")).checkAiDevServers()));
+  const listeners = await readListeners();
+  results.push(...checkServiceExposure(listeners), ...aiDevServerRows(listeners));
   const { checkDiskEncryption, checkMemoryDirSafety } = await import("./check-disk-encryption.js");
   results.push(await checkDiskEncryption(), checkMemoryDirSafety());
   results.push(await checkMemoryInjection(), await checkMemoryHooksLiveness());

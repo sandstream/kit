@@ -159,6 +159,7 @@ function readSarifPosition(
   position: unknown,
   artifacts: unknown,
   fallbackPattern: unknown,
+  includeLines: boolean,
 ): { evidence: SourceEvidence; invalidArtifact?: boolean } {
   if (!isRecord(position)) return { evidence: { status: "invalid" } };
   const sourcePattern = field(field(position, "properties"), SARIF_SOURCE_PATTERN_PROPERTY);
@@ -176,12 +177,26 @@ function readSarifPosition(
   }
   return {
     evidence: coordinateEvidence({
-      file: source.file,
-      line: field(region, "startLine"),
+      file: !includeLines && source.file === "" ? undefined : source.file,
+      line: includeLines ? field(region, "startLine") : undefined,
       pattern,
     }),
     invalidArtifact: source.malformed,
   };
+}
+
+function sarifLocationLabels(
+  unlocated: SourceEvidence[],
+  haveLocations: boolean,
+  reported: unknown,
+  fallbackPattern: unknown,
+): SourceEvidence {
+  const labels = collectSourceEvidence(unlocated.concat(readReportedSources(reported)));
+  // An explicit empty list means the exporter found no source labels for this result.
+  const noReportedLabels = Array.isArray(reported) && reported.length === 0;
+  return haveLocations || labels.reported?.length || noReportedLabels
+    ? labels
+    : collectSourceEvidence([labels, reportedFindingLabels(undefined, fallbackPattern)]);
 }
 
 /** Preserve report-relative URIs. Import never resolves or opens an artifact. */
@@ -190,26 +205,24 @@ export function sarifSourceEvidence(
   artifacts: unknown,
   fallbackPattern: unknown,
   reportedSources?: unknown,
+  includeLines = true,
 ): { evidence: SourceEvidence; malformed: boolean } {
   const unlocated: SourceEvidence[] = [];
   const locations: FindingEvidence[] = [];
   let invalidArtifact = false;
   if (positions !== undefined && !Array.isArray(positions)) unlocated.push({ status: "invalid" });
   for (const position of Array.isArray(positions) ? positions : []) {
-    const source = readSarifPosition(position, artifacts, fallbackPattern);
+    const source = readSarifPosition(position, artifacts, fallbackPattern, includeLines);
     invalidArtifact ||= source.invalidArtifact === true;
     if (source.evidence.status === "located") locations.push(...source.evidence.locations);
     else unlocated.push(source.evidence);
   }
-  const suppliedLabels = collectSourceEvidence(
-    unlocated.concat(readReportedSources(reportedSources)),
+  const labels = sarifLocationLabels(
+    unlocated,
+    locations.length > 0,
+    reportedSources,
+    fallbackPattern,
   );
-  // An explicit empty list means the exporter found no source labels for this result.
-  const noReportedLabels = Array.isArray(reportedSources) && reportedSources.length === 0;
-  const labels =
-    locations.length || suppliedLabels.reported?.length || noReportedLabels
-      ? suppliedLabels
-      : collectSourceEvidence([suppliedLabels, reportedFindingLabels(undefined, fallbackPattern)]);
   const malformed = invalidArtifact || labels.status === "invalid";
   const [first, ...rest] = locations;
   const evidence: SourceEvidence = first

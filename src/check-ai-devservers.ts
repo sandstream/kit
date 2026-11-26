@@ -12,6 +12,7 @@
  */
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { BlockList, isIP } from "node:net";
 import { promisify } from "node:util";
 import type { SecurityCheckResult } from "./check-security.js";
 import { reportedFindingLabels } from "./reported-source-evidence.js";
@@ -34,29 +35,71 @@ export interface Listener {
   port: number;
 }
 
-/** True for an address only this machine can reach: 127.0.0.0/8, `::1` or `::ffff:127.x`. Pure. */
-export function isLoopbackHost(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, "");
-  return h === "::1" || h === "localhost" || /^(::ffff:)?127\.\d+\.\d+\.\d+$/.test(h);
+const loopbackAddresses = new BlockList();
+loopbackAddresses.addSubnet("127.0.0.0", 8, "ipv4");
+loopbackAddresses.addAddress("::1", "ipv6");
+
+function listenerHost(raw: string): string | null {
+  const bracketed = raw.startsWith("[") && raw.endsWith("]");
+  const scoped = bracketed ? raw.slice(1, -1) : raw;
+  const scope = scoped.indexOf("%");
+  if (scope >= 0 && !/^[\w.-]+$/.test(scoped.slice(scope + 1))) return null;
+  const host = scope < 0 ? scoped : scoped.slice(0, scope);
+  if (host === "*" && !bracketed && scope < 0) return host;
+  const family = isIP(host);
+  return family === 6 || (!bracketed && family === 4) ? host : null;
+}
+
+/** Recognize IPv4, IPv6 and IPv4-mapped IPv6 loopback addresses. Pure. */
+export function isLoopbackHost(value: string): boolean {
+  if (value.toLowerCase() === "localhost") return true;
+  const host = listenerHost(value);
+  if (!host || host === "*") return false;
+  return loopbackAddresses.check(host, isIP(host) === 4 ? "ipv4" : "ipv6");
 }
 
 /** `127.0.0.1:8000`, `[::]:8000`, `*:8000`, `:::8000` or macOS's `*.8000` / `127.0.0.1.8000`. */
-function splitAddress(addr: string): Listener | null {
-  const a = addr.replace(/%[^:\]]+/, "");
-  const m = /^(.*)[:.](\d+)$/.exec(a);
-  if (!m) return null;
-  return { host: m[1].replace(/^\[|\]$/g, ""), port: Number(m[2]) };
+function splitAddress(address: string, delimiter: ":" | "."): Listener | null {
+  const boundary = address.lastIndexOf(delimiter);
+  if (boundary <= 0) return null;
+  const digits = address.slice(boundary + 1);
+  if (!/^[1-9]\d{0,4}$/.test(digits)) return null;
+  const port = Number(digits);
+  if (!Number.isFinite(port) || port > 65535) return null;
+  const host = listenerHost(address.slice(0, boundary));
+  return host ? { host, port } : null;
+}
+
+const TCP_PROTOCOL = /^tcp(?:4|6|46)?$/i;
+
+function hasQueues(fields: string[], start: number): boolean {
+  return /^\d+$/.test(fields[start]) && /^\d+$/.test(fields[start + 1]);
+}
+
+function tableListener(fields: string[]): Listener | null {
+  if (fields.length < 4) return null;
+  const [first, second, , fourth, fifth, sixth] = fields;
+  if (first.toUpperCase() === "LISTEN") {
+    return fields.length >= 5 && hasQueues(fields, 1) ? splitAddress(fourth, ":") : null;
+  }
+  if (!TCP_PROTOCOL.test(first)) return null;
+  // Windows: TCP, local, peer, state. The Unix variants include queue columns.
+  if (fourth.toUpperCase() === "LISTENING") {
+    return first.toUpperCase() === "TCP" ? splitAddress(second, ":") : null;
+  }
+  if (fields.length < 6) return null;
+  if (second.toUpperCase() === "LISTEN" && hasQueues(fields, 2)) return splitAddress(fifth, ":");
+  if (sixth.toUpperCase() !== "LISTEN" || !hasQueues(fields, 1)) return null;
+  // The peer wildcard uses the same separator as the local endpoint in netstat.
+  return splitAddress(fourth, fifth.endsWith(".*") ? "." : ":");
 }
 
 /** Listeners in `ss -Htln`, Linux `netstat -tln`, macOS `netstat -an` or Windows `netstat -an`. Pure. */
 export function parseListenerTable(text: string): Listener[] {
   const out: Listener[] = [];
   for (const line of text.split(/\r?\n/)) {
-    const f = line.trim().split(/\s+/);
-    if (f.length < 4 || !/LISTEN/i.test(line)) continue;
-    // Windows puts the local address second; ss and both netstats put it fourth, after two counts.
-    const l = splitAddress(f[1]) ?? splitAddress(f[3]);
-    if (l) out.push(l);
+    const listener = tableListener(line.trim().split(/\s+/));
+    if (listener) out.push(listener);
   }
   return out;
 }
@@ -87,10 +130,12 @@ export function parseProcNetTcp(text: string): Listener[] {
   const out: Listener[] = [];
   for (const line of text.split("\n").slice(1)) {
     const f = line.trim().split(/\s+/);
-    if (f.length < 4 || f[3] !== "0A") continue;
-    const [ip, port] = f[1].split(":");
-    if (!ip || !port) continue;
-    out.push({ host: ip.length === 8 ? hexIpv4(ip) : hexIpv6(ip), port: parseInt(port, 16) });
+    if (f.length < 4 || !/^\d+:$/.test(f[0]) || f[3] !== "0A") continue;
+    const endpoint = /^([\da-f]{8}|[\da-f]{32}):([\da-f]{4})$/i.exec(f[1]);
+    if (!endpoint) continue;
+    const [, ip, digits] = endpoint;
+    const port = parseInt(digits, 16);
+    if (port > 0) out.push({ host: ip.length === 8 ? hexIpv4(ip) : hexIpv6(ip), port });
   }
   return out;
 }
@@ -181,9 +226,4 @@ export function aiDevServerRows(listeners: Listener[] | null): SecurityCheckResu
       detail: `no listener on a non-loopback interface on ports ${ports}`,
     },
   ];
-}
-
-/** `kit check`'s row for AI dev servers exposed beyond loopback. */
-export async function checkAiDevServers(): Promise<SecurityCheckResult[]> {
-  return aiDevServerRows(await readListeners());
 }
