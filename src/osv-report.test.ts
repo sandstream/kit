@@ -23,10 +23,19 @@ describe("OSV report evidence", () => {
     assert.equal(result.count, 1);
     assert.equal(result.packages[0].package?.name, "example");
     assert.equal(result.packages[0].vulnerabilities[0].id, "test-advisory");
+    assert.deepEqual(
+      result.inventory.map(({ name }) => name),
+      ["example", "clean"],
+    );
   });
 
   it("distinguishes complete-empty OSV, missing reports and malformed data", () => {
-    assert.deepEqual(readOsvReport('{"results":[]}'), { count: 0, packages: [], sources: [] });
+    assert.deepEqual(readOsvReport('{"results":[]}'), {
+      count: 0,
+      packages: [],
+      inventory: [],
+      sources: [],
+    });
     assert.equal(readOsvReport("").gap, "missing");
     assert.equal(readOsvReport("{}").gap, "malformed");
     assert.equal(readOsvReport('{"spdxVersion":"SPDX-2.3"}').gap, "unsupported");
