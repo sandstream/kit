@@ -165,6 +165,17 @@ interface SarifTally {
   malformedEvidence: boolean;
 }
 
+function keepSarifResult(res: SarifResult, tally: SarifTally): boolean {
+  if (SARIF_NOT_FAILED.has(String(res.kind))) return false;
+  const suppression = suppressionState(res.suppressions);
+  if (suppression === "accepted") {
+    tally.suppressed++;
+    return false;
+  }
+  if (suppression === "unjustified") tally.unjustifiedSuppressions++;
+  return true;
+}
+
 function readSarifFinding(
   run: SarifRun,
   res: SarifResult,
@@ -182,13 +193,7 @@ function readSarifFinding(
   );
   const sourceDetails = readSarifFindingSources(res.properties?.[SARIF_FINDING_SOURCES_PROPERTY]);
   tally.malformedEvidence ||= malformed || sourceDetails.malformed;
-  if (SARIF_NOT_FAILED.has(String(res.kind))) return undefined;
-  const suppression = suppressionState(res.suppressions);
-  if (suppression === "accepted") {
-    tally.suppressed++;
-    return undefined;
-  }
-  if (suppression === "unjustified") tally.unjustifiedSuppressions++;
+  if (!keepSarifResult(res, tally)) return undefined;
   const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
   const finding = sarifFinding(driver?.name ?? "sarif", res, ruleId, rule, evidence);
   if (sourceDetails.sources.length) finding.findingSources = sourceDetails.sources;

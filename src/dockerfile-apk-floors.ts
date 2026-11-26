@@ -125,6 +125,24 @@ export { apkIndexText } from "./alpine-index-archive.js";
 
 export { parseApkIndexOrigins } from "./alpine-index-origins.js";
 
+function fixesAboveFloor(floor: string, fixes: ReadonlyMap<string, string[]>) {
+  let fixedIn = "";
+  let incomplete = false;
+  const cves = new Set<string>();
+  for (const [version, ids] of fixes) {
+    if (version === "0") continue; // listed as not fixed (or not affected) on this branch
+    const cmp = compareApkVersions(floor, version);
+    if (cmp === null || !Number.isFinite(cmp)) {
+      incomplete = true;
+      continue;
+    }
+    if (cmp >= 0) continue;
+    for (const id of ids) cves.add(id);
+    if (!fixedIn || (compareApkVersions(version, fixedIn) ?? 0) > 0) fixedIn = version;
+  }
+  return { fixedIn, cves: [...cves].sort(), incomplete };
+}
+
 /**
  * The floors that admit a version Alpine fixed CVEs in: for each, the CVEs fixed above the floor
  * and the highest such fixed version. `unparsed` lists floors with unsupported versions. `unresolved` lists packages without an origin.
@@ -150,25 +168,14 @@ export function judgeFloors(
     }
     const fixes = secfixes.get(origin);
     if (!fixes) continue;
-    let fixedIn = "";
-    const cves: string[] = [];
-    for (const [version, ids] of fixes) {
-      if (version === "0") continue; // listed as not fixed (or not affected) on this branch
-      const cmp = compareApkVersions(floor.version, version);
-      if (cmp === null || !Number.isFinite(cmp)) {
-        unparsed.push(`${floor.name}${floor.op}${floor.version}`);
-        continue;
-      }
-      if (cmp >= 0) continue;
-      for (const id of ids) cves.push(id);
-      if (!fixedIn || (compareApkVersions(version, fixedIn) ?? 0) > 0) fixedIn = version;
-    }
+    const { fixedIn, cves, incomplete } = fixesAboveFloor(floor.version, fixes);
+    if (incomplete) unparsed.push(`${floor.name}${floor.op}${floor.version}`);
     if (fixedIn)
       findings.push({
         name: floor.name,
         floor: floor.version,
         fixedIn,
-        cves: [...new Set(cves)].sort(),
+        cves,
         branch,
         ...(floor.source && { source: floor.source }),
       });
