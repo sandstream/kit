@@ -6,7 +6,7 @@
  * pure: it parses the Dockerfile, secdb JSON and APKINDEX text it is handed, and compares
  * versions. The fetching lives in check-apk-floors.ts.
  */
-import { joinContinuations } from "./image-scan.js";
+import { dockerfileInstructionParts, type DockerfileInstructionPart } from "./image-scan.js";
 import { compareApkVersions } from "./utils/apk-version.js";
 
 /** Which Alpine branch a stage runs on: a named one, the newest stable, or not Alpine at all. */
@@ -18,6 +18,7 @@ export interface ApkFloor {
   op: string;
   version: string;
   branch: AlpineBranch;
+  source?: { file?: string; line: number };
 }
 
 export interface FloorFinding {
@@ -27,6 +28,7 @@ export interface FloorFinding {
   fixedIn: string;
   cves: string[];
   branch: string;
+  source?: ApkFloor["source"];
 }
 
 const LOWER_BOUND = /^([a-z0-9][a-z0-9+._-]*?)(>=|>|=|~)(.+)$/;
@@ -64,10 +66,15 @@ function unquote(word: string): string {
 }
 
 /** The package floors of one `apk add` command (words after `add`, up to the next separator). */
-function floorsOf(words: string[], branch: AlpineBranch): ApkFloor[] {
+function floorsOf(
+  words: DockerfileInstructionPart[],
+  branch: AlpineBranch,
+  file?: string,
+): ApkFloor[] {
   const floors: ApkFloor[] = [];
   for (let i = 0; i < words.length; i++) {
-    const word = unquote(words[i]);
+    const { text, line } = words[i];
+    const word = unquote(text);
     if (["&&", "||", ";", "|"].includes(word)) break;
     if (VALUE_OPTIONS.has(word)) {
       i++;
@@ -75,21 +82,29 @@ function floorsOf(words: string[], branch: AlpineBranch): ApkFloor[] {
     }
     if (word.startsWith("-")) continue;
     const m = LOWER_BOUND.exec(word);
-    if (m) floors.push({ name: m[1], op: m[2], version: m[3], branch });
+    if (m) {
+      const source = file === undefined ? { line } : { file, line };
+      floors.push({ name: m[1], op: m[2], version: m[3], branch, source });
+    }
   }
   return floors;
 }
 
 /** Every lower-bound `apk add` floor in a Dockerfile, with the Alpine branch of its stage. */
-export function parseApkFloors(text: string): ApkFloor[] {
+export function parseApkFloors(text: string, file?: string): ApkFloor[] {
   const floors: ApkFloor[] = [];
   const stages = new Map<string, AlpineBranch>();
   let current: AlpineBranch = { kind: "none" };
-  for (const line of joinContinuations(text)) {
-    const words = line.trim().split(/\s+/);
-    const keyword = (words[0] ?? "").toLowerCase();
+  for (const parts of dockerfileInstructionParts(text)) {
+    const words = parts.flatMap(({ text, line }) =>
+      (text.match(/\S+/g) ?? []).map((word) => ({ text: word, line })),
+    );
+    const keyword = (words[0]?.text ?? "").toLowerCase();
     if (keyword === "from") {
-      const operands = words.slice(1).filter((w) => !w.startsWith("--"));
+      const operands = words
+        .slice(1)
+        .map((word) => word.text)
+        .filter((word) => !word.startsWith("--"));
       const base = (operands[0] ?? "").toLowerCase();
       current = stages.get(base) ?? alpineBranchOf(base);
       if (operands[1]?.toLowerCase() === "as" && operands[2])
@@ -98,8 +113,8 @@ export function parseApkFloors(text: string): ApkFloor[] {
     }
     if (keyword !== "run" || current.kind === "none") continue;
     for (let i = 1; i < words.length - 1; i++) {
-      if (words[i] === "apk" && words[i + 1] === "add")
-        floors.push(...floorsOf(words.slice(i + 2), current));
+      if (words[i].text === "apk" && words[i + 1].text === "add")
+        floors.push(...floorsOf(words.slice(i + 2), current, file));
     }
   }
   return floors;
@@ -155,6 +170,7 @@ export function judgeFloors(
         fixedIn,
         cves: [...new Set(cves)].sort(),
         branch,
+        ...(floor.source && { source: floor.source }),
       });
   }
   return { findings, unparsed: [...new Set(unparsed)], unresolved: [...new Set(unresolved)] };
