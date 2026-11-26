@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import type { SecurityCheckResult } from "../check-security.js";
-import { mergeSourceEvidence, type SourceEvidence } from "../reported-source-evidence.js";
+import {
+  mergeFindingSources,
+  mergeSourceEvidence,
+  type SourceEvidence,
+} from "../reported-source-evidence.js";
 import { firstReportedSarifFile } from "../sarif-source-evidence.js";
 
 type Severity = NonNullable<SecurityCheckResult["severity"]>;
@@ -89,6 +93,8 @@ export function collapseDuplicates(findings: SarifFinding[]): SarifFinding[] {
     if (finding.status === "fail") seen.status = "fail";
     if (finding.sourceEvidence)
       seen.sourceEvidence = mergeSourceEvidence(seen.sourceEvidence, finding.sourceEvidence);
+    if (finding.findingSources)
+      seen.findingSources = mergeFindingSources(seen.findingSources, finding.findingSources);
     const worse = SEVERITY_RANK[finding.severity ?? "low"] > SEVERITY_RANK[seen.severity ?? "low"];
     if (worse) seen.severity = finding.severity;
   }
