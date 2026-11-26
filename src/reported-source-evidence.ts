@@ -90,3 +90,12 @@ export function mergeSourceEvidence(
 ): SourceEvidence {
   return before ? collectSourceEvidence([before, after]) : after;
 }
+
+export function mergeFindingSources(
+  before: FindingSource[] | undefined,
+  after: FindingSource[],
+): FindingSource[] {
+  if (!before) return after;
+  const unique = new Map(before.concat(after).map((source) => [JSON.stringify(source), source]));
+  return [...unique.values()];
+}

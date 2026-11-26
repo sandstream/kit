@@ -148,7 +148,10 @@ eight characters after trimming. Kit keeps results with an unreasoned mark and r
 An OSV package without advisories must include a name, version, and ecosystem, or a full Git commit hash.
 Kit accepts the package inventory from OSV-Scanner's `--all-packages` output.
 An advisory group that refers to a missing advisory makes the report incomplete.
-Kit retains the advisories it can read.
+Kit retains the advisories it can read. An invalid source record makes the import incomplete.
+A missing source record leaves the advisory visible with the available labels.
+OSV findings retain the reported file with its package version or Git revision.
+The SARIF result property `sandstreamKit/findingSources` keeps this association through export and import.
 
 `kit scan` reports incomplete delegates separately from their findings.
 `kit scan --strict` rejects incomplete coverage.
