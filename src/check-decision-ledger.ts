@@ -24,8 +24,9 @@
 
 import type { SecurityCheckResult } from "./check-security.js";
 import { DECISION_LEDGER_FILE, readLedger, summarise } from "./decision-ledger.js";
+import { reportedSourcePosition } from "./reported-source-evidence.js";
 
-const NAME = "decision ledger";
+const BASE = { category: "governance", name: "decision ledger" } as const;
 
 const ADOPT = `Record what the run decided where the spec was silent: \`kit decisions add --decision … --confidence 0.6 --assumed … --would-have-asked …\`.`;
 
@@ -33,18 +34,13 @@ export async function checkDecisionLedger(
   root: string,
   required: boolean,
 ): Promise<SecurityCheckResult> {
-  const base: Omit<SecurityCheckResult, "status" | "detail"> = {
-    category: "governance",
-    name: NAME,
-  };
-
   let ledger;
   try {
     ledger = await readLedger(root);
   } catch (err) {
     // The file is there and unreadable. That is a scanner-health failure, not an empty ledger.
     return {
-      ...base,
+      ...BASE,
       status: "fail",
       severity: "medium",
       didNotRun: true,
@@ -55,13 +51,13 @@ export async function checkDecisionLedger(
   if (ledger === null) {
     if (!required) {
       return {
-        ...base,
+        ...BASE,
         status: "skip",
         detail: `no ${DECISION_LEDGER_FILE}, and none required — \`kit decisions add\` starts one; \`[decisions] require = true\` makes it a gate`,
       };
     }
     return {
-      ...base,
+      ...BASE,
       status: "fail",
       severity: "medium",
       didNotRun: true,
@@ -77,9 +73,14 @@ export async function checkDecisionLedger(
       .join("; ");
     const more = ledger.problems.length > 3 ? `; +${ledger.problems.length - 3} more` : "";
     return {
-      ...base,
+      ...BASE,
       status: "fail",
       severity: "medium",
+      expectedLocatedFindingCount: ledger.problems.length,
+      findingSources: ledger.problems.map(({ line }) => ({
+        severity: "medium",
+        evidence: reportedSourcePosition(DECISION_LEDGER_FILE, line, "decision-ledger-entry"),
+      })),
       detail: `${ledger.problems.length} of ${ledger.lines} ledger entr${ledger.lines === 1 ? "y is" : "ies are"} unreadable — ${shown}${more}`,
       suggestion:
         "An entry kit cannot read is a decision nobody can review. Fix the line, or drop it and re-record the decision with `kit decisions add`.",
@@ -90,13 +91,13 @@ export async function checkDecisionLedger(
   if (summary.total === 0) {
     if (!required) {
       return {
-        ...base,
+        ...BASE,
         status: "skip",
         detail: `${DECISION_LEDGER_FILE} is empty, and no ledger is required`,
       };
     }
     return {
-      ...base,
+      ...BASE,
       status: "fail",
       severity: "medium",
       didNotRun: true,
@@ -106,7 +107,7 @@ export async function checkDecisionLedger(
   }
 
   return {
-    ...base,
+    ...BASE,
     status: "pass",
     detail: `${summary.total} decision${summary.total === 1 ? "" : "s"} recorded, ${summary.unreviewed} unreviewed (newest ${summary.newest})`,
   };

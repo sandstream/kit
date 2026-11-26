@@ -157,6 +157,38 @@ describe("checkDecisionLedger", () => {
   });
 });
 
+it("keeps source locations for every unreadable ledger entry", async () => {
+  const dir = repo([
+    entry(),
+    "",
+    "{torn-fixture",
+    "null",
+    entry({ confidence: "high" }),
+    " ",
+    entry(),
+  ]);
+  try {
+    const row = await checkDecisionLedger(dir, true);
+    assert.equal(row.status, "fail");
+    assert.notEqual(row.didNotRun, true);
+    assert.match(row.detail, /4 of 5/);
+    assert.match(row.detail, /line 3.*line 4.*line 5.*\+1 more/);
+    assert.doesNotMatch(row.detail, /line 7|torn-fixture/);
+    assert.deepEqual(
+      row.findingSources,
+      [3, 4, 5, 7].map((line) => ({
+        severity: "medium",
+        evidence: {
+          status: "located",
+          locations: [{ file: DECISION_LEDGER_FILE, line, pattern: "decision-ledger-entry" }],
+        },
+      })),
+    );
+  } finally {
+    rmTemp(dir);
+  }
+});
+
 /**
  * The wiring, proved rather than assumed. A check that exists and is never called reads exactly
  * like a check that passes — `kit check` would print no row and the gate would stay green while
