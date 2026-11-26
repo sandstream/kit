@@ -38,6 +38,11 @@ import {
 import { columnsOf, normTable, splitStatements } from "./anon-sql-statements.js";
 import { loadPublicTables, type PublicTables } from "./anon-public-tables.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import {
+  describeReadableTable,
+  SIGNED_IN_ACCESS_CHECK,
+  signedInResult,
+} from "./check-signed-in-access.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import {
   collectSourceEvidence,
@@ -68,6 +73,7 @@ export interface ReadableTable {
 
 export interface AnonAnalysis {
   readable: ReadableTable[];
+  signedIn: ReadableTable[];
   /** Files with an unterminated quote, comment or dollar quote, which may hide statements. */
   incomplete: string[];
 }
@@ -86,7 +92,7 @@ interface State {
   tables: Map<string, Set<string>>;
   rls: Set<string>;
   disabledRls: Map<string, SqlLocation>;
-  policies: Map<string, { table: string; open: boolean; location: SqlLocation }>;
+  policies: Map<string, { table: string; open: boolean; signedIn: boolean; location: SqlLocation }>;
   selectPrivileges: SelectPrivileges;
   /** Supabase only: ALTER DEFAULT PRIVILEGES took select on new public tables away from anon. */
   defaultsRevoked: boolean;
@@ -122,24 +128,25 @@ function usingExpression(rest: string): string | undefined {
   return undefined;
 }
 
-/** True when the clauses after ON <table> let anon or public select every row. */
-function opensRowsToAnon(rest: string): boolean {
-  if (/\bas\s+restrictive\b/i.test(rest)) return false;
+/** Roles with unrestricted read access through a permissive policy. */
+function rolesOpenedToAllRows(rest: string): string[] {
+  if (/\bas\s+restrictive\b/i.test(rest)) return [];
   const cmd = (rest.match(POLICY_CMD_RE)?.[1] ?? "all").toLowerCase();
-  if (cmd !== "all" && cmd !== "select") return false;
-  if (!rolesOf(rest.match(POLICY_TO_RE)?.[1]).some((r) => ANON_ROLES.has(r))) return false;
-  // Not named `using`: a contextual keyword that some parsers read as a declaration.
+  if (cmd !== "all" && cmd !== "select") return [];
   const condition = usingExpression(rest);
-  return condition !== undefined && isOpenExpression(condition);
+  if (condition === undefined || !isOpenExpression(condition)) return [];
+  return rolesOf(rest.match(POLICY_TO_RE)?.[1]);
 }
 
 function applyPolicy(state: State, stmt: string, location: SqlLocation): void {
   const head = stmt.match(POLICY_HEAD_RE);
   if (!head) return;
   const table = normTable(head[2]);
+  const roles = rolesOpenedToAllRows(head[3]);
   state.policies.set(policyKey(table, head[1]), {
     table,
-    open: opensRowsToAnon(head[3]),
+    open: roles.some((role) => ANON_ROLES.has(role)),
+    signedIn: roles.includes("authenticated"),
     location,
   });
 }
@@ -230,6 +237,30 @@ function personalOf(state: State, table: string): string[] {
     .sort();
 }
 
+function signedInTables(state: State, anonReadable: Map<string, unknown>): ReadableTable[] {
+  const byTable = new Map<string, { via: string[]; sources: SourceEvidence[] }>();
+  for (const [key, policy] of state.policies) {
+    const { table, signedIn, location } = policy;
+    if (!signedIn || anonReadable.has(table)) continue;
+    const entry = byTable.get(table) ?? { via: [], sources: [] };
+    entry.via.push(`policy "${key.split("\u0000")[1]}" (TO authenticated USING true)`);
+    entry.sources.push(
+      reportedSourcePosition(location.file, location.line, "signed-in-open-policy"),
+    );
+    byTable.set(table, entry);
+  }
+  return [...byTable.entries()]
+    .map(([table, entry]) => ({
+      table,
+      personalColumns: [...(state.tables.get(table) ?? [])]
+        .filter((column) => PERSONAL_COLUMN.test(column))
+        .sort(),
+      via: entry.via,
+      evidence: collectSourceEvidence(entry.sources),
+    }))
+    .sort((a, b) => a.table.localeCompare(b.table));
+}
+
 function summarise(state: State): Omit<AnonAnalysis, "incomplete"> {
   const paths = new Map<string, { via: Set<string>; sources: SourceEvidence[] }>();
   const note = (table: string, how: string, location: SqlLocation, rule: string) => {
@@ -270,7 +301,7 @@ function summarise(state: State): Omit<AnonAnalysis, "incomplete"> {
       evidence: collectSourceEvidence(path.sources),
     }))
     .sort((a, b) => a.table.localeCompare(b.table));
-  return { readable };
+  return { readable, signedIn: signedInTables(state, paths) };
 }
 
 /** Pure: apply the sources in the order given and list the tables anonymous readers can select from. */
@@ -385,13 +416,6 @@ async function isSupabaseProject(root: string): Promise<boolean> {
   }
 }
 
-function describe(t: ReadableTable): string {
-  const cols = t.personalColumns.length
-    ? ` (personal columns: ${t.personalColumns.join(", ")})`
-    : "";
-  return `${t.table}${cols}`;
-}
-
 function notReadReason(c: Pick<Collected, "oversize" | "unreadable" | "truncated">): string | null {
   const parts: string[] = [];
   if (c.oversize.length) {
@@ -406,27 +430,41 @@ function notReadReason(c: Pick<Collected, "oversize" | "unreadable" | "truncated
 }
 
 export async function checkAnonAccess(root: string): Promise<SecurityCheckResult> {
+  return (await checkDatabaseAccess(root))[0];
+}
+
+/** Both results from one pass over the SQL files. */
+export async function checkDatabaseAccess(
+  root: string,
+): Promise<[SecurityCheckResult, SecurityCheckResult]> {
   const collected = await collectSql(root);
   const { sources } = collected;
   const readGap = notReadReason(collected);
   if (sources.length === 0) {
-    if (readGap)
-      return withIncompleteNote({ ...BASE, status: "pass", detail: "" }, readGap, "unavailable");
-    return {
-      ...BASE,
-      status: "skip",
-      evidenceStatus: "missing",
-      detail: "no SQL files in the project, nothing to read policies from",
+    const empty = (name: string): SecurityCheckResult => {
+      const base = { ...BASE, name };
+      if (readGap)
+        return withIncompleteNote({ ...base, status: "pass", detail: "" }, readGap, "unavailable");
+      return {
+        ...base,
+        status: "skip",
+        evidenceStatus: "missing",
+        detail: "no SQL files in the project, nothing to read policies from",
+      };
     };
+    return [empty(ANON_ACCESS_CHECK), empty(SIGNED_IN_ACCESS_CHECK)];
   }
   const analysis = analyzeAnonAccess(sources, { supabase: await isSupabaseProject(root) });
   const count = `${sources.length} SQL file${sources.length === 1 ? "" : "s"}`;
   const declared = await loadPublicTables(root, normTable);
-  const result = resultFor(analysis.readable, count, declared);
   const parseGap = analysis.incomplete.length
     ? `unterminated quote, comment or dollar quote in ${analysis.incomplete.map(sanitizeDisplayText).join(", ")}`
     : "";
-  return withIncompleteNote(result, [readGap, parseGap].filter(Boolean).join(". "));
+  const gap = [readGap, parseGap].filter(Boolean).join(". ");
+  return [
+    withIncompleteNote(resultFor(analysis.readable, count, declared), gap),
+    withIncompleteNote(signedInResult(analysis.signedIn, count, declared), gap),
+  ];
 }
 
 const BASE = { category: "exposure", name: ANON_ACCESS_CHECK } as const;
@@ -464,7 +502,7 @@ function resultFor(
       suggestion: "Give each [anon_access.public] entry in .kit.toml a reason.",
     };
   }
-  const list = readable.map(describe).join("; ");
+  const list = readable.map(describeReadableTable).join("; ");
   const findingSources: FindingSource[] = readable.map(({ personalColumns, evidence }) => ({
     severity: personalColumns.length ? "high" : "medium",
     evidence,
