@@ -17,6 +17,7 @@ import {
   staleCatalogStatus,
 } from "./bumblebee-age.js";
 import { checkEnvGitignored } from "./check-env-gitignore.js";
+import { checkFindingEvidence } from "./check-finding-evidence.js";
 export { checkEnvGitignored } from "./check-env-gitignore.js";
 import { resolveWorkspaceRoots } from "./workspaces.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
@@ -159,6 +160,8 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
   evidenceSources?: AlpineSourceEvidence[];
   sourceEvidence?: SourceEvidence;
   findingSources?: FindingSource[];
+  /** Count detected by a local check before it attaches one source record per finding. */
+  expectedLocatedFindingCount?: number;
   /**
    * An out-of-verdict advisory riding on this result. Some signals must NOT move
    * pass/fail — catalog age is a function of the wall clock, an upstream release is a
@@ -2386,8 +2389,9 @@ async function appendProjectSecurityChecks(
   return escalateManifestSkips(results, scope);
 }
 
-function attachRuleCitations(results: SecurityCheckResult[]): SecurityCheckResult[] {
-  return results.map((r) => {
+function finalizeSecurityChecks(results: SecurityCheckResult[]): SecurityCheckResult[] {
+  return results.map((row) => {
+    const r = checkFindingEvidence(row);
     const rule = ruleForCheck(r.name);
     return rule ? { ...r, rule } : r;
   });
@@ -2403,9 +2407,9 @@ export async function checkSecurity(
 ): Promise<SecurityCheckResult[]> {
   const root = cwd ?? process.cwd();
   const results = await runPrimarySecurityChecks(root, level);
-  if (level === "project") return attachRuleCitations(results);
+  if (level === "project") return finalizeSecurityChecks(results);
   await appendHostSecurityChecks(results, root);
-  return attachRuleCitations(await appendProjectSecurityChecks(results, root));
+  return finalizeSecurityChecks(await appendProjectSecurityChecks(results, root));
 }
 
 /** Separate findings sink — deliberately NOT the chained audit log. */

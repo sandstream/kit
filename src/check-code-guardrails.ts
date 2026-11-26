@@ -189,6 +189,7 @@ function result(
           .join(", ")}${hits.length > 5 ? `, +${hits.length - 5} more` : ""}`,
         files: [...new Set(hits.map((h) => h.file))],
         hasFindings: true,
+        expectedLocatedFindingCount: hits.length,
         findingSources: hits.map(({ file, line }) => ({
           severity,
           evidence: reportedSourcePosition(file, line, pattern),

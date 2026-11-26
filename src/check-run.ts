@@ -26,6 +26,7 @@ import {
 } from "./check-hooks.js";
 import { checkWebSearch, type WebSearchStatus } from "./check-web-search.js";
 import { checkSecurity, type SecurityCheckResult, type GateOpts } from "./check-security.js";
+import { checkFindingEvidence } from "./check-finding-evidence.js";
 import { checkSecurityWithProjects, clientExposureExtras } from "./check-projects.js";
 import { checkLockFiles, type LockCheckResult } from "./check-lock.js";
 import { checkTests, type TestCheckResult } from "./check-tests.js";
@@ -318,7 +319,8 @@ export async function runCheckGate(opts: RunCheckOptions = {}): Promise<CheckRun
  * fork between surfaces.
  */
 /** Preserve both findings and incomplete coverage across check and CI output. */
-export function securityCheckToJson(s: SecurityCheckResult): JsonCheck {
+export function securityCheckToJson(row: SecurityCheckResult): JsonCheck {
+  const s = checkFindingEvidence(row);
   return {
     name: s.name,
     status: s.status,
