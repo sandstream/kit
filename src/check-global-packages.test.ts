@@ -136,6 +136,83 @@ describe("inventoryGlobalPackages: other layouts", () => {
   });
 });
 
+describe("inventoryGlobalPackages: npm prefix configuration", () => {
+  const variable = "$" + "{KIT_PREFIX}";
+  const layouts = [
+    ["quoted value", `prefix="${variable}"`, {}],
+    ["inline comment", `prefix=${variable} # comment`, {}],
+    ["exact key", `prefix-other=/unused\nprefix=${variable}`, {}],
+    ["last declaration", `prefix=/unused\nprefix=${variable}`, {}],
+    ["named user config", "", { npm_config_userconfig: "user.npmrc" }],
+    ["named global config", "", { NPM_CONFIG_GLOBALCONFIG: "global.npmrc" }],
+    ["global config selected by user", 'globalconfig="${HOME}/global.npmrc"', {}],
+    ["normal global config", "", {}],
+  ] as const;
+
+  for (const [label, userConfig, overrides] of layouts) {
+    it(`reads the effective package directory for ${label}`, () => {
+      const { root, roots } = machine({
+        "prefix with spaces/lib/node_modules/tool/package.json": pkgJson("tool", "1.2.3"),
+        "home/.npmrc": userConfig,
+        "home/user.npmrc": `prefix=${variable}`,
+        "home/global.npmrc": `prefix=${variable}`,
+        ...(label === "normal global config"
+          ? { "usr-local/etc/npmrc": `prefix=${variable}` }
+          : {}),
+      });
+      try {
+        const env: NodeJS.ProcessEnv = {
+          HOME: roots.home,
+          KIT_PREFIX: join(root, "prefix with spaces"),
+        };
+        for (const [key, value] of Object.entries(overrides)) env[key] = join(roots.home, value);
+        const packages = inventoryGlobalPackages({ ...roots, env }, []);
+        assert.deepEqual(packages, [{ name: "tool", version: "1.2.3", where: ["npm prefix"] }]);
+      } finally {
+        rmTemp(root);
+      }
+    });
+  }
+
+  it("does not use section fields or lower-priority values in place of the prefix", () => {
+    const { root, roots } = machine({
+      "correct/lib/node_modules/wanted/package.json": pkgJson("wanted", "1.2.3"),
+      "incorrect/lib/node_modules/other/package.json": pkgJson("other", "1.2.3"),
+      "home/.npmrc": "prefix=${USER_PREFIX}\n[section]\nprefix=${OTHER_PREFIX}\n",
+      "home/global.npmrc": "prefix=${OTHER_PREFIX}\n",
+    });
+    try {
+      const env = {
+        USER_PREFIX: join(root, "correct"),
+        OTHER_PREFIX: join(root, "incorrect"),
+        NPM_CONFIG_GLOBALCONFIG: join(roots.home, "global.npmrc"),
+      };
+      const names = (settings: NodeJS.ProcessEnv) =>
+        inventoryGlobalPackages({ ...roots, env: settings }, []).map(({ name }) => name);
+      assert.deepEqual(names(env), ["wanted"]);
+      assert.deepEqual(names({ ...env, npm_config_prefix: env.OTHER_PREFIX }), ["other"]);
+    } finally {
+      rmTemp(root);
+    }
+  });
+
+  it("keeps the check incomplete when an explicitly selected config cannot be read", async () => {
+    const { root, roots } = machine({ "unreadable-as-file": null });
+    try {
+      const env = { NPM_CONFIG_USERCONFIG: join(root, "unreadable-as-file") };
+      const [row] = await checkGlobalPackages(
+        root,
+        makeDeps({ roots: { ...roots, env }, packages: inventoryGlobalPackages }),
+      );
+      assert.equal(row.evidenceStatus, "partial");
+      assert.equal(row.didNotRun, true);
+      assert.match(row.detail, /npm prefix configuration could not be read/);
+    } finally {
+      rmTemp(root);
+    }
+  });
+});
+
 describe("inventoryGlobalPackages: what it leaves out and how it merges", () => {
   it("skips a package linked from elsewhere, a folder whose name does not match, and a bad version", () => {
     const { root, roots } = machine({

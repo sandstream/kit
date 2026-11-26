@@ -14,12 +14,13 @@
  * read on Windows.
  */
 import { lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join, normalize, resolve } from "node:path";
 
 import type { SecurityCheckResult } from "./check-security.js";
 import { inventoryNodeInstalls } from "./check-installs.js";
 import type { InstallEntry, InstallRoots } from "./check-installs.js";
+import { npmGlobalPrefixes } from "./npm-global-prefix.js";
 import { osvFinding } from "./osv-summary.js";
 import { OSV_EXITS, readOsvReport, type OsvReport } from "./osv-report.js";
 import { runOsvSourceScan } from "./osv-source-check.js";
@@ -54,6 +55,10 @@ const INVENTORY_LIMIT: ScannerGap = {
 const INVENTORY_UNREADABLE: ScannerGap = {
   status: "partial",
   reason: "a global npm package folder or manifest could not be read",
+};
+const PREFIX_UNREADABLE: ScannerGap = {
+  status: "partial",
+  reason: "npm prefix configuration could not be read or resolved",
 };
 type NoteInventoryGap = (gap: ScannerGap) => void;
 
@@ -134,7 +139,11 @@ interface ModuleDir {
 }
 
 /** The `node_modules` folders that hold global packages, by manager layout. Volta is not read. */
-function moduleDirs(roots: InstallRoots, installs: InstallEntry[]): ModuleDir[] {
+function moduleDirs(
+  roots: InstallRoots,
+  installs: InstallEntry[],
+  noteGap?: NoteInventoryGap,
+): ModuleDir[] {
   const out: ModuleDir[] = [];
   for (const e of installs) {
     const label = `${e.manager} node ${plain(e.version, 20)}`;
@@ -149,29 +158,14 @@ function moduleDirs(roots: InstallRoots, installs: InstallEntry[]): ModuleDir[] 
       });
     }
   }
-  const prefix = npmPrefix(roots);
-  if (prefix) out.push({ dir: join(prefix, "lib", "node_modules"), where: "npm prefix" });
-  return out;
-}
-
-const HOME_VARIABLE = "$" + "{HOME}";
-
-/** The prefix `npm i -g` installs under, from the environment or from a `prefix=` line in ~/.npmrc. */
-function npmPrefix(roots: InstallRoots): string | null {
-  const env = roots.env;
-  const fromEnv = env.NPM_CONFIG_PREFIX || env.npm_config_prefix;
-  if (fromEnv) return fromEnv;
-  try {
-    const text = readRegularFileIfPresent(join(roots.home, ".npmrc"));
-    const line = text?.split("\n").find((l) => l.trim().startsWith("prefix"));
-    const raw = line?.split("=").slice(1).join("=").trim();
-    if (!raw) return null;
-    const home = env.HOME || roots.home;
-    const expanded = raw.split(HOME_VARIABLE).join(home);
-    return expanded.startsWith("~") ? home + expanded.slice(1) : expanded;
-  } catch {
-    return null;
+  const defaults = [roots.systemPrefix, ...out.map(({ dir }) => dirname(dirname(dir)))];
+  const prefixes = npmGlobalPrefixes(roots.home, roots.env, defaults, () => {
+    noteGap?.(PREFIX_UNREADABLE);
+  });
+  for (const prefix of prefixes) {
+    out.push({ dir: join(prefix, "lib", "node_modules"), where: "npm prefix" });
   }
+  return out;
 }
 
 /** Every global package, once, with every place it lives. Reads folders only. */
@@ -182,7 +176,7 @@ export function inventoryGlobalPackages(
 ): GlobalPackage[] {
   const byKey = new Map<string, GlobalPackage>();
   const seen = new Set<string>();
-  for (const { dir, where } of moduleDirs(roots, installs)) {
+  for (const { dir, where } of moduleDirs(roots, installs, noteGap)) {
     for (const p of packagesIn(dir, noteGap)) {
       const key = `${p.name}@${p.version}`;
       const known = byKey.get(key);
@@ -348,7 +342,7 @@ function defaultDeps(): GlobalDeps {
   ];
   return {
     platform: process.platform,
-    roots: { home: env.HOME ?? "", env, brewPrefixes: prefixes, systemPrefix: "/usr/local" },
+    roots: { home: env.HOME || homedir(), env, brewPrefixes: prefixes, systemPrefix: "/usr/local" },
     installs: inventoryNodeInstalls,
     packages: inventoryGlobalPackages,
     detectNode: (root) => detectRuntimes(root).find((r) => r.id === "node") ?? null,

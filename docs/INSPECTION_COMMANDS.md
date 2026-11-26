@@ -233,6 +233,8 @@ If OSV omits a file or Kit reaches an inventory limit, coverage remains unverifi
 For global npm packages, Kit asks OSV to identify the generated lockfile and report every package
 name and version. A missing or mismatched inventory leaves coverage unverified.
 Unreadable local manifests and the package folder limit also leave coverage unverified.
+Kit reads the npm prefix from the environment, user configuration, and global configuration.
+Kit leaves coverage unverified if it cannot read the configuration or resolve the prefix.
 The OSV delegate in `kit scan` checks its report against a broader inventory of supported source
 manifests and lockfiles. The inventory includes npm, pnpm, Yarn, Bun, Python, and JVM files.
 A strict scan fails if OSV omits an inventoried file. Kit treats OSV's no-sources response as not
