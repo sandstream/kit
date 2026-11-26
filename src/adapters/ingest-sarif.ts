@@ -10,6 +10,12 @@ import {
   type SourceEvidence,
 } from "../sarif-source-evidence.js";
 import { sanitizeDisplayText } from "../display-text.js";
+import {
+  collapseDuplicates,
+  sarifFingerprint,
+  type SarifFinding,
+  type SarifResult,
+} from "./ingest-sarif-dedupe.js";
 
 type Severity = NonNullable<SecurityCheckResult["severity"]>;
 
@@ -62,21 +68,6 @@ interface SarifRule {
   defaultConfiguration?: { level?: string };
   properties?: { tags?: string[]; "security-severity"?: string };
 }
-interface SarifLocation {
-  physicalLocation?: { artifactLocation?: { uri?: string }; region?: { startLine?: number } };
-}
-interface SarifResult {
-  ruleId?: string;
-  ruleIndex?: number;
-  /** SARIF 2.1.0 `kind`; absent means `fail`. */
-  kind?: string;
-  /** A suppression with no status is accepted. */
-  suppressions?: { status?: string }[];
-  level?: string;
-  message?: { text?: string };
-  locations?: SarifLocation[];
-  properties?: { "security-severity"?: string };
-}
 export interface SarifRun {
   properties?: Record<string, unknown>;
   artifacts?: unknown;
@@ -107,7 +98,7 @@ function sarifFinding(
   rules: SarifRule[],
   rulesById: Map<string, SarifRule>,
   artifacts: unknown,
-): SecurityCheckResult {
+): SarifFinding {
   const indexed = indexedSarifEntry(rules, res.ruleIndex) as SarifRule | undefined;
   const ruleId = res.ruleId ?? indexed?.id;
   const ruleName = ruleId ?? "(rule)";
@@ -121,6 +112,8 @@ function sarifFinding(
     sourceEvidence,
     severity: sarifSeverity(res, rule),
     rule: cweRuleFromTags(rule?.properties?.tags),
+    fingerprint: sarifFingerprint(res, sourceEvidence),
+    occurrences: 1,
   };
 }
 
@@ -160,8 +153,8 @@ function sarifRules(run: SarifRun): Map<string, SarifRule> {
   return rules;
 }
 
-export function sarifFindings(log: SarifLog, tally = { suppressed: 0 }): SecurityCheckResult[] {
-  const out: SecurityCheckResult[] = [];
+export function sarifFindings(log: SarifLog, tally = { suppressed: 0 }): SarifFinding[] {
+  const out: SarifFinding[] = [];
   for (const run of log.runs ?? []) {
     const tool = run.tool?.driver?.name ?? "sarif";
     const rules = run.tool?.driver?.rules ?? [];
@@ -172,5 +165,5 @@ export function sarifFindings(log: SarifLog, tally = { suppressed: 0 }): Securit
       else out.push(sarifFinding(tool, res, rules, rulesById, run.artifacts));
     }
   }
-  return out;
+  return collapseDuplicates(out);
 }
