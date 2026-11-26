@@ -7,7 +7,11 @@ export type SourceEvidence =
   | { status: "missing" | "invalid" };
 
 export type FindingSeverity = "critical" | "high" | "medium" | "low";
-export type FindingSource = { severity: FindingSeverity; evidence: SourceEvidence };
+export type FindingSource = {
+  severity: FindingSeverity;
+  evidence: SourceEvidence;
+  revision?: string;
+};
 
 const safeText = z.string().refine((text) => text.length > 0 && sanitizeDisplayText(text) === text);
 export const reportedLocationSchema = findingEvidenceSchema.extend({

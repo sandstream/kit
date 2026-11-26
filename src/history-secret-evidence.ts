@@ -2,9 +2,12 @@ import {
   reportText,
   scannerGap,
   scannerObject,
+  scannerRecord,
   type ScannerGap,
 } from "./check-scanner-evidence.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
+import type { TrufflehogFinding } from "./check-security.js";
+import { reportedSourcePosition, type FindingSource } from "./reported-source-evidence.js";
 
 const NOT_GIT_REPOSITORY =
   /^fatal: not a git repository(?: \(or any of the parent directories\)(?:: \.git)?)?\r?\n(?:Stopping at filesystem boundary \(GIT_DISCOVERY_ACROSS_FILESYSTEM not set\)\.\r?\n)?$/;
@@ -13,6 +16,52 @@ const TRUFFLEHOG_SUMMARY = "finished scanning";
 const TRUFFLEHOG_EXIT_LOG = "exiting with code 183 because results were found";
 const TRUFFLEHOG_HOOK_LOG =
   "Running as a pre-commit hook, overriding default flags for hook context";
+
+function trufflehogSource(
+  finding: TrufflehogFinding,
+  line: unknown,
+  rawV2: unknown,
+): Omit<FindingSource, "severity"> {
+  const secrets = [finding.raw, rawV2].filter(reportText).map((value) => value.trim());
+  const safe = (value: string | undefined) =>
+    value !== undefined && !secrets.some((secret) => value.includes(secret));
+  const { file, detector, commit } = finding;
+  const revision =
+    commit && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit) && safe(commit) ? commit : undefined;
+  const evidence =
+    safe(detector) && (file === undefined || safe(file))
+      ? reportedSourcePosition(file, line, detector)
+      : { status: "invalid" as const };
+  return { evidence, ...(revision ? { revision } : {}) };
+}
+
+function trufflehogGitMetadata(
+  record: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const metadata = scannerRecord(record.SourceMetadata) ? record.SourceMetadata : undefined;
+  const data = scannerRecord(metadata?.Data) ? metadata.Data : undefined;
+  return scannerRecord(data?.Git) ? data.Git : undefined;
+}
+
+export function readTrufflehogFinding(record: Record<string, unknown>, detector: string) {
+  const git = trufflehogGitMetadata(record);
+  const file = typeof git?.file === "string" ? git.file : undefined;
+  const commit = typeof git?.commit === "string" ? git.commit : undefined;
+  const finding: TrufflehogFinding = {
+    verified: record.Verified === true,
+    raw: typeof record.Raw === "string" ? record.Raw : "",
+    detector,
+    file,
+    commit,
+  };
+  const valid =
+    typeof record.Verified === "boolean" &&
+    typeof record.Raw === "string" &&
+    git !== undefined &&
+    file === git.file &&
+    commit === git.commit;
+  return { finding, valid, source: trufflehogSource(finding, git?.line, record.RawV2) };
+}
 
 function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;

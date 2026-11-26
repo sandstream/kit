@@ -60,7 +60,6 @@ import {
   scannerReportEvidence,
   scannerGap,
   scannerObject,
-  scannerRecord,
   type ScannerEvidenceStatus,
   type ScannerGap,
 } from "./check-scanner-evidence.js";
@@ -72,6 +71,7 @@ import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import {
   gitHistoryScope,
   readBasicSecretGrep,
+  readTrufflehogFinding,
   trufflehogHistoryGap,
   type BasicSecretMatch,
 } from "./history-secret-evidence.js";
@@ -1371,42 +1371,26 @@ function classifyTrufflehogReport(
 ) {
   const counts = { verified: 0, unverified: 0, publicByDesign: 0, example: 0, ignored: 0 };
   let malformed = false;
+  const findingSources: FindingSource[] = [];
   const lines = stdout === "" ? [] : stdout.replace(/\r?\n$/, "").split(/\r?\n/);
   for (const line of lines) {
     const record = scannerObject(line);
     if (!record || typeof record.DetectorName !== "string" || !record.DetectorName.trim()) {
       malformed = true;
-      if (line.includes('"DetectorName"')) counts.unverified++;
+      if (line.includes('"DetectorName"')) {
+        counts.unverified++;
+        findingSources.push({ severity: "medium", evidence: { status: "invalid" } });
+      }
       continue;
     }
-    const { finding, valid } = readTrufflehogFinding(record, record.DetectorName);
+    const { finding, valid, source } = readTrufflehogFinding(record, record.DetectorName);
     if (!valid) malformed = true;
     const classification = classifyTrufflehogFinding(finding, readFile, ignores);
     counts[classification]++;
+    if (classification === "verified") findingSources.push({ severity: "critical", ...source });
+    if (classification === "unverified") findingSources.push({ severity: "medium", ...source });
   }
-  return { counts, malformed };
-}
-
-function readTrufflehogFinding(record: Record<string, unknown>, detector: string) {
-  const metadata = scannerRecord(record.SourceMetadata) ? record.SourceMetadata : undefined;
-  const data = scannerRecord(metadata?.Data) ? metadata.Data : undefined;
-  const git = scannerRecord(data?.Git) ? data.Git : undefined;
-  const file = typeof git?.file === "string" ? git.file : undefined;
-  const commit = typeof git?.commit === "string" ? git.commit : undefined;
-  const finding: TrufflehogFinding = {
-    verified: record.Verified === true,
-    raw: typeof record.Raw === "string" ? record.Raw : "",
-    detector,
-    file,
-    commit,
-  };
-  const valid =
-    typeof record.Verified === "boolean" &&
-    typeof record.Raw === "string" &&
-    git !== undefined &&
-    file === git.file &&
-    commit === git.commit;
-  return { finding, valid };
+  return { counts, malformed, findingSources };
 }
 
 function classifyTrufflehogFinding(
@@ -1589,7 +1573,11 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
     }
   };
   const ignores = parseSecretsIgnore(readWorktreeFile(".kit-secretsignore") ?? "");
-  const { counts, malformed } = classifyTrufflehogReport(scan.stdout, readWorktreeFile, ignores);
+  const { counts, malformed, findingSources } = classifyTrufflehogReport(
+    scan.stdout,
+    readWorktreeFile,
+    ignores,
+  );
   const { verified, unverified, publicByDesign, example, ignored } = counts;
   const gap = mergeHistoryLimits(
     trufflehogHistoryGap(scan, {
@@ -1599,7 +1587,8 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
     }),
     scope.limit,
   );
-  return describeTrufflehogResult(counts, gap);
+  const row = describeTrufflehogResult(counts, gap);
+  return findingSources.length ? { ...row, findingSources } : row;
 }
 
 function describeTrufflehogResult(
