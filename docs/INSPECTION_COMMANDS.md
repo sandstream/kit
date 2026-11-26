@@ -281,6 +281,7 @@ GitLab and Bitbucket warnings include the file, line and rule pattern in JSON.
 Repeated unpinned image references keep each distinct line in a single warning.
 Unreadable CI inputs leave scan coverage unverified. Findings from readable inputs remain available.
 Deployment image warnings retain the source lines of mutable tags.
+A deployment image exception requires a comment reason with at least eight characters after trimming spaces.
 Coverage reports include observed gate commands with their source lines.
 A missing gate has no source line.
 

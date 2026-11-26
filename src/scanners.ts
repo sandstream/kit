@@ -369,10 +369,22 @@ const ADVISORY_ID = new RegExp(
   "i",
 );
 
-/** Cross-scanner dedup key: a CVE/GHSA id if present in the finding, else its name. */
-export function dedupKey(f: SecurityCheckResult): string {
+function advisoryKey(f: SecurityCheckResult): string | undefined {
   const m = ADVISORY_ID.exec(`${f.name} ${f.detail ?? ""}`);
-  return m ? m[1].toUpperCase() : f.name;
+  return m?.[1].toUpperCase();
+}
+
+/** Stable advisory or name for saved baselines and remediation tracking. */
+export function dedupKey(f: SecurityCheckResult): string {
+  return advisoryKey(f) ?? f.name;
+}
+
+function scannerFindingKey(f: SecurityCheckResult): string {
+  const advisory = advisoryKey(f);
+  if (advisory !== undefined) return JSON.stringify(["advisory", advisory]);
+  if ("fingerprint" in f && typeof f.fingerprint === "string" && f.fingerprint)
+    return JSON.stringify(["sarif", f.name, f.fingerprint]);
+  return JSON.stringify(["name", f.name]);
 }
 
 export interface MergedFinding extends SecurityCheckResult {
@@ -384,14 +396,14 @@ export interface MergedFinding extends SecurityCheckResult {
   epss?: { cve: string; score: number; percentile: number };
 }
 
-/** Collapse findings from many scanners by dedupKey — max severity, union of scanners. */
+/** Merge equivalent findings and retain the maximum severity and contributing scanners. */
 export function mergeFindings(
   perScanner: { id: string; findings: SecurityCheckResult[] }[],
 ): MergedFinding[] {
   const byKey = new Map<string, MergedFinding>();
   for (const { id, findings } of perScanner) {
     for (const f of findings) {
-      const key = dedupKey(f);
+      const key = scannerFindingKey(f);
       const existing = byKey.get(key);
       if (!existing) {
         byKey.set(key, { ...f, scanners: [id] });

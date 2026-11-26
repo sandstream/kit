@@ -24,6 +24,8 @@ import {
   type ScannerRun,
 } from "./scanners.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { ingestStrict } from "./adapters/ingest.js";
+import { toSarif } from "./sbom.js";
 
 const f = (
   name: string,
@@ -140,6 +142,41 @@ describe("runScanners (injected deps)", () => {
     assert.equal(runs[0].status, "ran");
     assert.equal(runs[0].findings, 0);
   });
+});
+
+it("keeps different SARIF artifacts through scanner merging and export", async () => {
+  const files = ["package-lock.json", "yarn.lock"];
+  const report = {
+    version: "2.1.0",
+    runs: [
+      {
+        tool: { driver: { name: "fixture" } },
+        artifacts: files.map((uri) => ({ location: { uri } })),
+        results: files.map((_, index) => ({
+          ruleId: "fixture-advisory",
+          message: { text: "A synthetic package finding" },
+          locations: [{ physicalLocation: { artifactLocation: { index } } }],
+        })),
+      },
+    ],
+  };
+  const deps: ScanDeps = {
+    resolve: async (bin) => `/usr/bin/${bin}`,
+    run: async () => ({ ok: true, stdout: JSON.stringify(report) }),
+    hasEnv: () => true,
+    detect: () => true,
+  };
+  const { merged, runs } = await runScanners(deps, [
+    { id: "fixture", bin: "fixture", args: [], format: "sarif" },
+  ]);
+  assert.equal(runs[0].findings, 2);
+  assert.equal(merged.length, 2);
+  const exported = ingestStrict("sarif", JSON.stringify(toSarif(merged)));
+  assert.ok(exported.ok);
+  assert.deepEqual(
+    exported.findings.map(({ sourceEvidence }) => sourceEvidence?.reported?.[0]?.file),
+    files,
+  );
 });
 
 describe("runScanners with an exit-code delegate", () => {
