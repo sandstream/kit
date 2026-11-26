@@ -4,6 +4,7 @@ import {
   collectSourceEvidence,
   reportedFindingLabels,
   reportedLocationSchema,
+  reportedSourceEvidence,
   validatedFindingLabel,
   type FindingSource,
   type SourceEvidence,
@@ -43,6 +44,20 @@ const sarifFindingSource = z.strictObject({
   via: z.array(reportLabel).optional(),
 });
 
+const sarifFindingSourceWithRawEvidence = sarifFindingSource.extend({ evidence: z.unknown() });
+
+function recoverSarifFindingSource(value: unknown): FindingSource | undefined {
+  const raw = sarifFindingSourceWithRawEvidence.safeParse(value);
+  if (!raw.success || !isRecord(raw.data.evidence)) return undefined;
+  const { evidence, ...metadata } = raw.data;
+  const parts = readReportedSources(evidence.reported);
+  parts.push({ status: "invalid" });
+  if (evidence.status === "located" && Array.isArray(evidence.locations)) {
+    for (const location of evidence.locations) parts.push(reportedSourceEvidence(location));
+  }
+  return { ...metadata, evidence: collectSourceEvidence(parts) };
+}
+
 export function readSarifFindingSources(value: unknown): {
   sources: FindingSource[];
   malformed: boolean;
@@ -50,11 +65,18 @@ export function readSarifFindingSources(value: unknown): {
   if (value === undefined) return { sources: [], malformed: false };
   if (!Array.isArray(value)) return { sources: [], malformed: true };
   const sources: FindingSource[] = [];
+  let malformed = false;
   for (const entry of value) {
     const parsed = sarifFindingSource.safeParse(entry);
-    if (parsed.success) sources.push(parsed.data);
+    if (parsed.success) {
+      sources.push(parsed.data);
+      continue;
+    }
+    malformed = true;
+    const recovered = recoverSarifFindingSource(entry);
+    if (recovered) sources.push(recovered);
   }
-  return { sources, malformed: sources.length !== value.length };
+  return { sources, malformed };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

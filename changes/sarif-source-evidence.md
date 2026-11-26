@@ -5,3 +5,4 @@
 - SARIF keeps reported file and pattern labels when a source line is unavailable.
 - Separate SARIF findings with the same rule keep their scanner identities through scan export.
 - Offline Semgrep sign-in placeholders no longer make findings in different files share an identity.
+- SARIF import keeps valid locations and report labels when part of a structured source is invalid.
