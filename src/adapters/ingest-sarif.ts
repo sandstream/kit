@@ -110,7 +110,7 @@ function sarifFinding(
     sourceEvidence,
     severity: sarifSeverity(res, rule),
     rule: cweRuleFromTags(rule?.properties?.tags),
-    fingerprint: sarifFingerprint(res, sourceEvidence),
+    fingerprint: sarifFingerprint(res, sourceEvidence, ruleId),
     occurrences: 1,
   };
 }

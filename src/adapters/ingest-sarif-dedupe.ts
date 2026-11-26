@@ -42,13 +42,17 @@ function fingerprintPairs(map: unknown): string | undefined {
  * message. The message stays in the fallback so two different findings a scanner reports at one
  * line (two packages in one lockfile) are not merged; that fallback is hashed, not shown.
  */
-export function sarifFingerprint(res: SarifResult, evidence: SourceEvidence): string {
+export function sarifFingerprint(
+  res: SarifResult,
+  evidence: SourceEvidence,
+  ruleId: string | undefined,
+): string {
   const full = fingerprintPairs(res.fingerprints);
   if (full) return `fingerprints:${full}`;
   const partial = fingerprintPairs(res.partialFingerprints);
   if (partial) return `partialFingerprints:${partial}`;
   const where = fingerprintLocation(res, evidence);
-  const fallback = JSON.stringify([res.ruleId ?? "", where, res.message?.text ?? ""]);
+  const fallback = JSON.stringify([ruleId ?? "", where, res.message?.text ?? ""]);
   return `location:${createHash("sha256").update(fallback).digest("hex").slice(0, 16)}`;
 }
 

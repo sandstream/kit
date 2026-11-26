@@ -121,3 +121,20 @@ it("carries distinct locations through scanner merging and SARIF export", () => 
     location({ uri: "src/direct.ts" }, 5),
   ]);
 });
+
+it("deduplicates indexed and inline copies of the same rule at the same location", () => {
+  const findings = importResults([
+    {
+      ruleIndex: 0,
+      locations: [location({ index: 0 }, 3)],
+      message: { text: "Synthetic finding" },
+    },
+    {
+      ruleId: "js/rule",
+      locations: [location({ uri: "src/indexed.ts" }, 3)],
+      message: { text: "Synthetic finding" },
+    },
+  ]).findings;
+  assert.equal(findings.length, 1);
+  assert.equal((findings[0] as { occurrences?: number }).occurrences, 2);
+});
