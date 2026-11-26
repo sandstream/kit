@@ -250,6 +250,7 @@ export function trufflehogHistoryGap(
 
 export interface BasicSecretMatch {
   file: string;
+  line: number;
   content: string;
 }
 
@@ -259,10 +260,10 @@ export function readBasicSecretGrep(process: ExecResult): {
 } {
   const matches: BasicSecretMatch[] = [];
   // With -z -n, Git emits a NUL after the filename and the line number.
-  const row = /([^\0]+)\0[1-9]\d*\0([^\n\0]*)\n/gy;
+  const row = /([^\0]+)\0([1-9]\d*)\0([^\n\0]*)\n/gy;
   let parsedLength = 0;
   for (const match of process.stdout.matchAll(row)) {
-    matches.push({ file: match[1], content: match[2] });
+    matches.push({ file: match[1], line: Number(match[2]), content: match[3] });
     parsedLength = match.index + match[0].length;
   }
   if (grepNoMatch(process)) return { matches };

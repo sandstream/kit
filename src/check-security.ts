@@ -30,7 +30,12 @@ import {
 } from "./scanners.js";
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
-import type { FindingSeverity, FindingSource, SourceEvidence } from "./reported-source-evidence.js";
+import {
+  reportedSourcePosition,
+  type FindingSeverity,
+  type FindingSource,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
 import type { AlpineSourceEvidence } from "./check-apk-sources.js";
 import { checkMavenSbomCoverage } from "./maven-sbom.js";
 import type { SecurityLevel } from "./check-projects.js";
@@ -1403,19 +1408,20 @@ function classifyTrufflehogFinding(
  */
 export function basicSecretScanFiles(lines: string[]): string[] {
   const matches = lines.flatMap((line) => {
-    const match = line.match(/^([^:]+):\d+:(.*)$/);
-    return match ? [{ file: match[1], content: match[2] }] : [];
+    const match = line.match(/^([^:]+):(\d+):(.*)$/);
+    return match ? [{ file: match[1], line: Number(match[2]), content: match[3] }] : [];
   });
-  return basicSecretFiles(matches);
+  return [...new Set(actionableBasicMatches(matches).map(({ file }) => file))];
 }
 
-function basicSecretFiles(matches: BasicSecretMatch[]): string[] {
+function actionableBasicMatches(matches: BasicSecretMatch[]): BasicSecretMatch[] {
   const VALUE_RE =
     /(?:api[_-]?key|secret[_-]?key|password|token|credential)["']?\s*[:=]\s*["']([^"']{20,})/i;
   const TEMPLATE_VALUE =
     /^\s*(\$\{\{[^}]*\}\}|\$\{[A-Za-z_][A-Za-z0-9_:.-]*\}|\{\{[^}]*\}\}|\$\([^)]*\))\s*$/;
-  const files = new Set<string>();
-  for (const { file, content } of matches) {
+  const findings: BasicSecretMatch[] = [];
+  for (const match of matches) {
+    const { file, content } = match;
     if (skipsBasicScan(file, content)) continue;
     const value = content.match(VALUE_RE)?.[1] ?? "";
     if (/^[A-Z][A-Z0-9_]+$/.test(value)) continue; // env-var name, not a secret
@@ -1428,9 +1434,9 @@ function basicSecretFiles(matches: BasicSecretMatch[]): string[] {
     if (DOC_SAMPLE_SECRET_DIGESTS.has(createHash("sha256").update(value.trim()).digest("hex"))) {
       continue;
     }
-    files.add(file);
+    findings.push(match);
   }
-  return [...files];
+  return findings;
 }
 
 const HISTORY_SECRET_SCAN = { category: "secrets", name: "secrets scan" } as const;
@@ -1469,7 +1475,8 @@ async function checkBasicSecretScan(
   const { matches, gap: grepGap } = readBasicSecretGrep(process);
   const provider = await scanTrackedProviderSecrets(root);
   const gap = grepGap ?? provider.gap;
-  const files = [...new Set([...provider.hits.map((h) => h.file), ...basicSecretFiles(matches)])];
+  const basic = actionableBasicMatches(matches);
+  const files = [...new Set([...provider.hits, ...basic].map(({ file }) => file))];
   if (!gap && !scopeLimit && !hasHistory && files.length === 0) return NO_HISTORY_SECRET_SCOPE;
 
   const limitation =
@@ -1482,7 +1489,9 @@ async function checkBasicSecretScan(
       status: provider.hits.length ? "fail" : "warn",
       severity: provider.hits.length ? "high" : "medium",
       detail,
-      ...(files.length ? { files } : {}),
+      ...(files.length
+        ? { files, findingSources: fallbackFindingSources(provider.hits, basic) }
+        : {}),
     },
     files.length,
     mergeHistoryLimits(
@@ -1494,6 +1503,23 @@ async function checkBasicSecretScan(
       scopeLimit,
     ),
   );
+}
+
+function fallbackFindingSources(
+  provider: ProviderSecretHit[],
+  basic: BasicSecretMatch[],
+): FindingSource[] {
+  const locations = provider.flatMap(({ locations }) => locations);
+  return [
+    ...locations.map(({ file, line, pattern }): FindingSource => ({
+      severity: "high",
+      evidence: reportedSourcePosition(file, line, pattern),
+    })),
+    ...basic.map(({ file, line }): FindingSource => ({
+      severity: "medium",
+      evidence: reportedSourcePosition(file, line, "git-grep-secret-assignment"),
+    })),
+  ];
 }
 
 function basicScanDetail(files: number, matches: number, provider: ProviderSecretHit[]): string {

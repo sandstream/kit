@@ -270,6 +270,13 @@ The JSON check keeps advisory IDs and package references for each finding, inclu
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
 npm audit does not supply physical line numbers.
 
+## Git fallback secret evidence
+
+When TruffleHog is unavailable, Kit scans tracked working-tree text.
+The JSON check reports the file, line and pattern for provider-shaped keys and generic Git grep matches.
+Generic matches remain unverified. The report omits matched values.
+If a candidate file cannot be read, the check reports partial coverage and keeps the findings it has.
+
 ## Advisory baseline evidence
 
 A missing `.kit/advisories.json` leaves the comparison disabled.
