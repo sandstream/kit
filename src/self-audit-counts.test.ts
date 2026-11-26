@@ -132,6 +132,18 @@ describe("self-audit-counts — fixture repository", () => {
     const rows = runCountClaimsAudit(root, 16);
     assert.equal(rows.length, 2);
     assert.ok(rows.every((r) => r.status === "fail"));
+    assert.deepEqual(
+      rows.map((r) => r.findingSources),
+      ["CLAUDE.md", "docs/SELF.md"].map((file) => [
+        {
+          severity: "high",
+          evidence: {
+            status: "located",
+            locations: [{ file, line: 1, pattern: "R17-count-claims" }],
+          },
+        },
+      ]),
+    );
     assert.match(rows[1].detail, /12 self-hardening rules.*the self-audit rule table has 16/);
     const ok = runCountClaimsAudit(root, 12).filter((r) => r.files?.[0] === "docs/SELF.md:1");
     assert.deepEqual(ok, []);

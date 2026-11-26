@@ -260,3 +260,36 @@ it("requires a reason in a header comment for operator-run scripts", (t) => {
     ["scripts/manual.mjs"],
   );
 });
+
+it("reports physical workflow evidence and file-only script inventory evidence", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "kit-ci-audit-evidence-"));
+  t.after(() => rmTemp(dir));
+  mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+  mkdirSync(join(dir, "scripts"));
+  writeFileSync(
+    join(dir, ".github", "workflows", "fixture suite.yml"),
+    ["jobs:", "  verify:", "    steps:", "      - run: node scripts/missing.mjs", ""].join("\r\n"),
+  );
+  writeFileSync(join(dir, "scripts", "manual.sh"), "#!/bin/sh\necho fixture\n");
+  const [failed, orphan] = runCiScriptAudit(dir);
+  assert.deepEqual(failed.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [
+          { file: ".github/workflows/fixture suite.yml", line: 4, pattern: "R11-script-paths" },
+        ],
+      },
+    },
+  ]);
+  assert.deepEqual(orphan.findingSources, [
+    {
+      severity: "low",
+      evidence: {
+        status: "missing",
+        reported: [{ file: "scripts/manual.sh", pattern: "R11-script-paths" }],
+      },
+    },
+  ]);
+});

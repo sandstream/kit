@@ -12,12 +12,14 @@
 // orchestrator.
 
 import { readFileSync, readdirSync, existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
+import { reportedFindingLabels, reportedSourcePosition } from "./reported-source-evidence.js";
 import { hasSelfAuditReason } from "./self-audit-annotations.js";
 
 /** Category used for every result this analyzer emits. */
 const CI_CATEGORY: SecurityCheckResult["category"] = "self-audit/ci-script-paths";
+const SCRIPT_PATH_RULE = "R11-script-paths";
 export const OPERATOR_RUN_MARKER = "kit-self-audit: operator-run";
 
 export interface ScriptRef {
@@ -219,6 +221,32 @@ export function unreferencedScripts(repoRoot: string): ScriptInventoryReport {
   };
 }
 
+function missingScriptReference(ref: ScriptRef, sourceFile: string): SecurityCheckResult {
+  const { file } = ref;
+  return {
+    category: CI_CATEGORY,
+    name: ref.ref,
+    status: "fail",
+    severity: "high",
+    detail:
+      ref.kind === "npm"
+        ? `workflow runs "npm run ${ref.ref}" but no such script in package.json (${file}:${ref.line})`
+        : `workflow references ${ref.kind} script "${ref.ref}" but it does not exist on disk (${file}:${ref.line})`,
+    files: [file],
+    expectedLocatedFindingCount: 1,
+    findingSources: [
+      {
+        severity: "high",
+        evidence: reportedSourcePosition(sourceFile, ref.line, SCRIPT_PATH_RULE),
+      },
+    ],
+    suggestion:
+      ref.kind === "npm"
+        ? `Add a "${ref.ref}" entry to package.json scripts, or fix the workflow reference.`
+        : `Restore or move ${ref.ref}, or update the workflow to the script's new path.`,
+  };
+}
+
 /**
  * Audit every script reference across the repo's GitHub Actions workflows.
  *
@@ -246,6 +274,7 @@ export function runCiScriptAudit(repoRoot: string): SecurityCheckResult[] {
   let totalRefs = 0;
 
   for (const file of workflows) {
+    const sourceFile = relative(repoRoot, file).split(sep).join("/");
     let text: string;
     try {
       text = readFileSync(file, "utf8");
@@ -257,6 +286,10 @@ export function runCiScriptAudit(repoRoot: string): SecurityCheckResult[] {
         detail: `could not read workflow: ${err instanceof Error ? err.message : String(err)}`,
         severity: "low",
         files: [file],
+        expectedReportedFindingCount: 1,
+        findingSources: [
+          { severity: "low", evidence: reportedFindingLabels(sourceFile, SCRIPT_PATH_RULE) },
+        ],
       });
       continue;
     }
@@ -270,23 +303,7 @@ export function runCiScriptAudit(repoRoot: string): SecurityCheckResult[] {
           ? resolveNpmScript(ref.ref, pkgScripts)
           : existsSync(join(repoRoot, ref.ref));
 
-      if (!resolved) {
-        results.push({
-          category: CI_CATEGORY,
-          name: ref.ref,
-          status: "fail",
-          severity: "high",
-          detail:
-            ref.kind === "npm"
-              ? `workflow runs "npm run ${ref.ref}" but no such script in package.json (${file}:${ref.line})`
-              : `workflow references ${ref.kind} script "${ref.ref}" but it does not exist on disk (${file}:${ref.line})`,
-          files: [file],
-          suggestion:
-            ref.kind === "npm"
-              ? `Add a "${ref.ref}" entry to package.json scripts, or fix the workflow reference.`
-              : `Restore or move ${ref.ref}, or update the workflow to the script's new path.`,
-        });
-      }
+      if (!resolved) results.push(missingScriptReference(ref, sourceFile));
     }
   }
 
@@ -299,22 +316,23 @@ export function runCiScriptAudit(repoRoot: string): SecurityCheckResult[] {
       severity: "low",
       detail: `${script.path} is not referenced by workflows, package.json scripts, docs, or source`,
       files: [script.path],
+      expectedReportedFindingCount: 1,
+      findingSources: [
+        { severity: "low", evidence: reportedFindingLabels(script.path, SCRIPT_PATH_RULE) },
+      ],
       suggestion: `Reference it, delete it, or document the reason with '${OPERATOR_RUN_MARKER}: <reason>' in its header.`,
     });
   }
 
-  if (results.length === 0) {
-    return [
-      {
-        category: CI_CATEGORY,
-        name: "CI script paths",
-        status: "pass",
-        detail:
-          `${totalRefs} refs across ${workflows.length} workflows all resolve; ` +
-          `${inverse.referenced + inverse.operatorRun.length}/${inverse.total} scripts referenced or declared operator-run`,
-      },
-    ];
-  }
-
-  return results;
+  if (results.length > 0) return results;
+  return [
+    {
+      category: CI_CATEGORY,
+      name: "CI script paths",
+      status: "pass",
+      detail:
+        `${totalRefs} refs across ${workflows.length} workflows all resolve; ` +
+        `${inverse.referenced + inverse.operatorRun.length}/${inverse.total} scripts referenced or declared operator-run`,
+    },
+  ];
 }

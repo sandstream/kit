@@ -745,18 +745,16 @@ describe("R12-dup-source", () => {
       writeFileSync(join(dir, "src", "index.ts"), "export {};\n");
 
       const res = ruleById("R12-dup-source").run({ repoRoot: dir, sources: [], pkgJson: {} });
-      // It must never gate: zero fails, severity is advisory.
       assert.equal(countStatus(res, "fail"), 0);
-      // foo 2.ts, bar 3.js, and the dist 2/ mirror dir = 3 warns; the dir is NOT
-      // descended, so dist 2/cli.js does not produce a second finding.
       assert.equal(countStatus(res, "warn"), 3);
-      for (const r of res) assert.equal(r.status, "warn");
       const flagged = res.flatMap((r) => r.files ?? []);
-      assert.ok(flagged.some((f) => f.startsWith("foo 2.ts")));
-      assert.ok(flagged.some((f) => f.startsWith("bar 3.js")));
-      assert.ok(flagged.some((f) => f.startsWith("dist 2")));
-      assert.ok(!flagged.some((f) => f.includes("cloudflare-r2.ts")));
-      assert.ok(!flagged.some((f) => f.startsWith("cli.ts")));
+      assert.deepEqual(flagged.sort(), ["bar 3.js", "dist 2", "foo 2.ts"]);
+      for (const r of res) {
+        assert.deepEqual(r.findingSources?.[0]?.evidence, {
+          status: "missing",
+          reported: [{ file: r.files?.[0], pattern: "R12-dup-source" }],
+        });
+      }
     } finally {
       rmTemp(dir);
     }

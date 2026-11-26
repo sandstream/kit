@@ -27,6 +27,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
+import { reportedSourcePosition } from "./reported-source-evidence.js";
 
 const CATEGORY: SecurityCheckResult["category"] = "self-audit/junk-tests";
 
@@ -301,6 +302,13 @@ export function runJunkTestsAudit(repoRoot: string, name: string): SecurityCheck
         severity: "medium",
         detail: `${f.kind}: ${f.detail}`,
         files: [`src/${rel}:${f.line}`],
+        expectedLocatedFindingCount: 1,
+        findingSources: [
+          {
+            severity: "medium",
+            evidence: reportedSourcePosition(`src/${rel}`, f.line, "R18-junk-tests"),
+          },
+        ],
       });
     }
   }

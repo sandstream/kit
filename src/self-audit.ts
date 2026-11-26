@@ -25,6 +25,7 @@ import { runWiringAudit } from "./self-audit-wiring.js";
 import { slopRules } from "./self-audit-slop.js";
 import { stripComments as stripWorkflowComments } from "./gha-workflow-triggers.js";
 import { catchFalseGreenLines, hasSelfAuditReason } from "./self-audit-annotations.js";
+import { reportedFindingLabels, reportedSourcePosition } from "./reported-source-evidence.js";
 import { ruleForSelfAudit } from "./rules/catalog.js";
 export { resolveKitRoot } from "./self-audit-root.js";
 
@@ -55,10 +56,10 @@ export interface SelfAuditRule {
   run(ctx: SelfAuditCtx): SecurityCheckResult[];
 }
 
-/** A single finding inside one source file (1-based line). */
+/** A finding in a named file, with a 1-based line when the rule observes one. */
 interface Finding {
-  file: SourceFile;
-  line: number;
+  file: Pick<SourceFile, "path">;
+  line?: number;
   detail: string;
   /** Per-finding status override (R1 emits mixed error/warn from one rule). */
   status?: SecurityCheckResult["status"];
@@ -158,41 +159,32 @@ function resultSeverity(sev: SelfAuditSeverity): SecurityCheckResult["severity"]
   }
 }
 
-const CATEGORY_PREFIX = "self-audit/";
-
-/** Short class slug used in the result category, e.g. 'fail-open-ci'. */
-function classSlug(detectionClass: string): string {
-  return detectionClass;
-}
-
-function category(detectionClass: string): SecurityCheckResult["category"] {
-  return `${CATEGORY_PREFIX}${classSlug(detectionClass)}`;
-}
-
 /** Build the standard pass/findings result set for a rule. */
 function shape(rule: SelfAuditRule, findings: Finding[]): SecurityCheckResult[] {
+  const category = `self-audit/${rule.detectionClass}` as const;
   if (findings.length === 0) {
-    return [
-      {
-        category: category(rule.detectionClass),
-        name: rule.name,
-        status: "pass",
-        detail: "no findings",
-      },
-    ];
+    return [{ category, name: rule.name, status: "pass", detail: "no findings" }];
   }
-  // Cite the catalog rule (CWE/OWASP/kit) for this self-audit rule id, if mapped —
-  // surfaces the same citation map `kit check` uses, instead of leaving it dead.
   const ruleRef = ruleForSelfAudit(rule.id);
-  return findings.map((f) => ({
-    category: category(rule.detectionClass),
-    name: rule.name,
-    status: f.status ?? statusForSeverity(rule.severity),
-    severity: f.severity ?? resultSeverity(rule.severity),
-    detail: f.detail,
-    files: [`${f.file.path}:${f.line}`],
-    ...(ruleRef ? { rule: ruleRef } : {}),
-  }));
+  return findings.map((f) => {
+    const { path } = f.file;
+    const severity = f.severity ?? resultSeverity(rule.severity);
+    const located = f.line !== undefined;
+    const evidence = located
+      ? reportedSourcePosition(path, f.line, rule.id)
+      : reportedFindingLabels(path, rule.id);
+    return {
+      category,
+      name: rule.name,
+      status: f.status ?? statusForSeverity(rule.severity),
+      severity,
+      detail: f.detail,
+      files: [located ? `${path}:${f.line}` : path],
+      findingSources: [{ severity, evidence }],
+      ...(located ? { expectedLocatedFindingCount: 1 } : { expectedReportedFindingCount: 1 }),
+      ...(ruleRef ? { rule: ruleRef } : {}),
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1047,12 +1039,8 @@ const R12: SelfAuditRule = {
   run(ctx) {
     const findings: Finding[] = [];
     for (const hit of findConflictCopies(ctx.repoRoot)) {
-      // Synthetic SourceFile: these paths are not in ctx.sources (the copy may be
-      // a .js/.md or a whole dir), so we only carry the path for the annotation.
-      const file: SourceFile = { path: hit.path, text: "", lines: [] };
       findings.push({
-        file,
-        line: 1,
+        file: { path: hit.path },
         detail: hit.isDir
           ? `cloud-sync conflict-copy directory '${hit.path}' (a ' 2'/' 3' mirror left by iCloud/Dropbox/OneDrive) — gitignored junk, remove it`
           : `cloud-sync conflict-copy file '${hit.path}' (a ' 2'/' 3' duplicate left by iCloud/Dropbox/OneDrive) — gitignored junk, remove it`,
@@ -1274,13 +1262,12 @@ export function runSelfAudit(repoRoot: string, opts?: { only?: string[] }): Secu
   );
   const results: SecurityCheckResult[] = [];
   for (const rule of rules) {
-    // Stamp the stable rule id so consumers (kit coverage --verify) can bind
-    // evidence by id — result names are human-facing and free to change.
-    results.push(...rule.run(ctx).map((r) => ({ ...r, ruleId: rule.id })));
+    const citation = ruleForSelfAudit(rule.id);
+    for (const r of rule.run(ctx)) {
+      const ruleRef = r.rule ?? (r.findingSources ? citation : undefined);
+      results.push({ ...r, ruleId: rule.id, ...(ruleRef ? { rule: ruleRef } : {}) });
+    }
   }
-  // Honest coverage: if source files couldn't be read, self-audit scanned an
-  // incomplete set — a "clean" run is NOT authoritative. Surface it as a WARN
-  // (fails under --strict) rather than letting it pass green silently.
   if (ctx.readErrors && ctx.readErrors.length > 0) {
     results.push({
       category: "self-audit/incomplete",
@@ -1289,6 +1276,13 @@ export function runSelfAudit(repoRoot: string, opts?: { only?: string[] }): Secu
       severity: "medium",
       detail: `${ctx.readErrors.length} source file(s) could not be read — self-audit scanned an incomplete set; a clean result is not authoritative: ${ctx.readErrors.slice(0, 5).join(", ")}${ctx.readErrors.length > 5 ? " …" : ""}`,
       files: ctx.readErrors.slice(0, 20),
+      didNotRun: true,
+      scanIncomplete: true,
+      expectedReportedFindingCount: ctx.readErrors.length,
+      findingSources: ctx.readErrors.map((file) => ({
+        severity: "medium",
+        evidence: reportedFindingLabels(file, "self-audit/incomplete"),
+      })),
     });
   }
   return results;

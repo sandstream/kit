@@ -8,6 +8,7 @@
 import { hasFlag, flagValue } from "../utils/flags.js";
 import { c } from "../utils/colors.js";
 import { checkSecurity, type SecurityCheckResult } from "../check-security.js";
+import { securityCheckToJson } from "../check-run.js";
 import { analyzeRepo, renderClaudeMd, renderRulesMd } from "../analyze.js";
 import { resolveKitRoot, runSelfAudit, SELF_AUDIT_RULES } from "../self-audit.js";
 import { buildCoverageReport, formatCoverageText, type Bucket } from "../coverage/coverage.js";
@@ -69,17 +70,10 @@ export async function cmdSelfAudit(): Promise<boolean> {
 
   const results = runSelfAudit(root, only ? { only } : undefined);
 
-  // Map SecurityCheckResult[] -> the CI JsonCheck shape, carrying file:line and
-  // severity through. `info` (severity 'low') marks advisory findings: inventory,
-  // not gating signal. Advisories are counted separately (NOT as warnings) so they
-  // never trip --fail-on-warning, and annotation emitters exclude them.
-  const checks: (JsonCheck & { info: boolean })[] = results.map((r) => ({
-    name: r.name,
-    status: r.status,
-    detail: r.detail,
+  // Low-severity advisories stay out of the warning count and CI annotations.
+  const checks = results.map((r) => ({
+    ...securityCheckToJson(r),
     category: r.category,
-    files: r.files,
-    severity: r.severity,
     info: r.severity === "low",
   }));
 
@@ -124,13 +118,7 @@ export async function cmdSelfAudit(): Promise<boolean> {
       // Drop the internal `info` marker; keep advisories compact (one row per class).
       checks: [
         ...checks.filter((ch) => !ch.info).map(({ info: _info, ...ch }) => ch),
-        ...advisoryLines.map((a) => ({
-          name: a.cls,
-          status: "warn" as const,
-          detail: `${a.count} ${a.label} (advisory)`,
-          category: a.cls,
-          severity: "low" as const,
-        })),
+        ...advisoryLines.map(advisoryJsonRow),
       ],
       summary,
     };
@@ -303,9 +291,7 @@ export async function cmdCoverage(): Promise<boolean> {
  * Label is derived from the class slug so the line reads e.g.
  * "self-audit/toolchain-pin: 72 third-party CLI execs (advisory)".
  */
-function aggregateAdvisories(
-  advisories: { category: string }[],
-): { cls: string; count: number; label: string }[] {
+function aggregateAdvisories(advisories: JsonCheck[]) {
   const ADVISORY_LABELS: Record<string, string> = {
     "self-audit/toolchain-pin": "third-party CLI execs",
     "self-audit/env-trust": "env-gated check relaxations",
@@ -313,13 +299,35 @@ function aggregateAdvisories(
     "self-audit/unwired-code": "exported functions with no production call site",
     "self-audit/unreferenced-export-protected": "exports on protected paths no other file names",
   };
-  const byClass = new Map<string, number>();
-  for (const a of advisories) byClass.set(a.category, (byClass.get(a.category) ?? 0) + 1);
-  return [...byClass.entries()].map(([cls, count]) => ({
+  const byClass = new Map<string, JsonCheck[]>();
+  for (const advisory of advisories) {
+    const group = byClass.get(advisory.category);
+    if (group) group.push(advisory);
+    else byClass.set(advisory.category, [advisory]);
+  }
+  return [...byClass].map(([cls, checks]) => ({
     cls,
-    count,
+    count: checks.length,
     label: ADVISORY_LABELS[cls] ?? "advisory findings",
+    checks,
   }));
+}
+
+function advisoryJsonRow(group: ReturnType<typeof aggregateAdvisories>[number]): JsonCheck {
+  const { cls, count, label, checks } = group;
+  const findingSources = checks.flatMap((check) => check.findingSources ?? []);
+  const rule = checks[0]?.rule;
+  return {
+    name: cls,
+    status: "warn",
+    detail: `${count} ${label} (advisory)`,
+    category: cls,
+    severity: "low",
+    ...(findingSources.length ? { findingSources } : {}),
+    ...(rule && checks.every((check) => check.rule === rule) ? { rule } : {}),
+    ...(checks.some((check) => check.didNotRun) ? { didNotRun: true } : {}),
+    ...(checks.some((check) => check.scanIncomplete) ? { scanIncomplete: true } : {}),
+  };
 }
 
 export async function cmdAnalyze(): Promise<boolean> {

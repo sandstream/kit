@@ -27,6 +27,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
+import { reportedSourcePosition } from "./reported-source-evidence.js";
 import { hasSelfAuditReason } from "./self-audit-annotations.js";
 
 const CATEGORY: SecurityCheckResult["category"] = "self-audit/count-claims";
@@ -254,6 +255,10 @@ export function runCountClaimsAudit(
     severity: "high" as const,
     detail: `"${m.text}" states ${m.stated}; ${SOURCE[m.kind]} has ${m.actual}`,
     files: [`${m.file}:${m.line}`],
+    expectedLocatedFindingCount: 1,
+    findingSources: [
+      { severity: "high", evidence: reportedSourcePosition(m.file, m.line, "R17-count-claims") },
+    ],
     suggestion: `write ${m.actual}, or drop the number and point at the source (a stated count drifts)`,
   }));
 }
