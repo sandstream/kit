@@ -27,7 +27,7 @@
 
 import { readFile, readdir, access } from "node:fs/promises";
 import { join } from "node:path";
-import { undeclaredBuildDirs } from "./client-build-discovery.js";
+import { frameworkIn, undeclaredBuildDirs } from "./client-build-discovery.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import { scannerRecord } from "./check-scanner-evidence.js";
 import { sanitizeDisplayText } from "./display-text.js";
@@ -331,45 +331,6 @@ export async function checkClientExposedNames(
 }
 
 const BUNDLE_CHECK = "built bundle secrets";
-
-/**
- * Packages whose presence means this project builds something a browser downloads.
- *
- * The gate matters: kit's own `dist/` is a compiled Node CLI, and scanning it produced 73
- * "credential shapes" — every one a test fixture or one of kit's own detection patterns. A check
- * that fails on the repo that ships it is a check nobody keeps. `webpack` is deliberately absent:
- * plenty of server bundles use it, and the frameworks below are unambiguous.
- */
-const CLIENT_FRAMEWORKS = [
-  "next",
-  "vite",
-  "react-scripts",
-  "@sveltejs/kit",
-  "nuxt",
-  "astro",
-  "expo",
-  "gatsby",
-  "@vue/cli-service",
-  "@angular/core",
-  "@remix-run/react",
-  "parcel",
-];
-
-async function frameworkIn(dir: string): Promise<string | null> {
-  try {
-    const pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf-8")) as {
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    };
-    const declared = new Set([
-      ...Object.keys(pkg.dependencies ?? {}),
-      ...Object.keys(pkg.devDependencies ?? {}),
-    ]);
-    return CLIENT_FRAMEWORKS.find((f) => declared.has(f)) ?? null;
-  } catch {
-    return null;
-  }
-}
 
 /** A place in this repo that builds something a browser downloads. `dir` is relative to the root. */
 export interface ClientBuild {

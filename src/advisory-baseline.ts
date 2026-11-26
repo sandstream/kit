@@ -20,8 +20,9 @@
  * outcomes before deciding whether it is safe to compare with or update a baseline.
  */
 
-import { readFile, writeFile, mkdir, access } from "node:fs/promises";
-import { join } from "node:path";
+import { lstatSync, renameSync } from "node:fs";
+import { writeFile, mkdir, access, mkdtemp, rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { npmAuditArgs, npmAuditGap, readNpmAuditReport } from "./npm-audit-report.js";
 import {
@@ -30,9 +31,16 @@ import {
   readNpmAuditScope,
   type NpmAuditScope,
 } from "./npm-audit-scope.js";
-import type { ScannerEvidenceStatus } from "./check-scanner-evidence.js";
+import {
+  scannerObject,
+  scannerRecord,
+  type ScannerEvidenceStatus,
+} from "./check-scanner-evidence.js";
 import { managerAuditRunner, runManagerAudit } from "./manager-audit-run.js";
 import { isAdditionalManager } from "./manager-audit-scope.js";
+import { validatedFindingLabel } from "./reported-source-evidence.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
+import { writeFileExclusive } from "./utils/exclusive-file.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
 
 export const ADVISORY_BASELINE_FILE = ".kit/advisories.json";
@@ -231,16 +239,59 @@ export function describeRemaining(remaining: Record<Severity, number>): string {
   return parts.length > 0 ? parts.join(", ") : "none";
 }
 
-export async function readBaseline(root: string): Promise<Baseline | null> {
-  try {
-    const parsed = JSON.parse(
-      await readFile(join(root, ADVISORY_BASELINE_FILE), "utf-8"),
-    ) as Baseline | null;
-    if (!parsed || typeof parsed !== "object" || typeof parsed.advisories !== "object") return null;
-    return parsed;
-  } catch {
-    return null;
+type ReadableBaseline =
+  { status: "missing" } | { status: "complete"; baseline: Baseline; bytes: Buffer };
+
+type BaselineRead = ReadableBaseline | { status: "malformed" | "unavailable"; reason: string };
+
+function parseBaseline(bytes: Buffer): Baseline | undefined {
+  const parsed = scannerObject(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  if (!scannerRecord(parsed?.advisories)) return undefined;
+  const advisories: Baseline["advisories"] = Object.create(null);
+  for (const [id, entry] of Object.entries(parsed.advisories)) {
+    const key = id.toUpperCase();
+    if (GHSA.exec(id)?.[0] !== id || Object.hasOwn(advisories, key) || !scannerRecord(entry))
+      return undefined;
+    const pkg = validatedFindingLabel(entry.package);
+    const severity = typeof entry.severity === "string" ? normaliseSeverity(entry.severity) : null;
+    if (!pkg || !severity || typeof entry.title !== "string") return undefined;
+    advisories[key] = { package: pkg, severity, title: entry.title };
   }
+  return { advisories };
+}
+
+export function readBaseline(root: string): BaselineRead {
+  const path = join(root, ADVISORY_BASELINE_FILE);
+  const unavailable = {
+    status: "unavailable",
+    reason: `${ADVISORY_BASELINE_FILE} could not be read as a bounded regular file`,
+  } as const;
+  let bytes: Buffer | null;
+  try {
+    const directory = lstatSync(dirname(path), { throwIfNoEntry: false });
+    if (directory && !directory.isDirectory()) return unavailable;
+    bytes = readRegularFileBytesIfPresent(path);
+  } catch {
+    return unavailable;
+  }
+  if (!bytes) return { status: "missing" };
+  const malformed = {
+    status: "malformed",
+    reason: `${ADVISORY_BASELINE_FILE} is malformed`,
+  } as const;
+  try {
+    const baseline = parseBaseline(bytes);
+    return baseline ? { status: "complete", baseline, bytes } : malformed;
+  } catch {
+    return malformed;
+  }
+}
+
+export function baselineIsCurrent(root: string, expected: ReadableBaseline): boolean {
+  const current = readBaseline(root);
+  return expected.status === "missing"
+    ? current.status === "missing"
+    : current.status === "complete" && expected.bytes.equals(current.bytes);
 }
 
 /**
@@ -256,9 +307,36 @@ export function renderBaseline(advisories: Advisory[]): string {
   return `${JSON.stringify({ advisories: body }, null, 2)}\n`;
 }
 
-export async function writeBaseline(root: string, advisories: Advisory[]): Promise<void> {
-  await mkdir(join(root, ".kit"), { recursive: true });
-  await writeFile(join(root, ADVISORY_BASELINE_FILE), renderBaseline(advisories), "utf-8");
+export async function writeBaseline(
+  root: string,
+  advisories: Advisory[],
+  expected: ReadableBaseline,
+): Promise<boolean> {
+  const path = join(root, ADVISORY_BASELINE_FILE);
+  const dir = dirname(path);
+  const content = renderBaseline(advisories);
+  if (!baselineIsCurrent(root, expected)) return false;
+  if (expected.status === "missing") {
+    await mkdir(dir, { recursive: true });
+    if (!baselineIsCurrent(root, expected)) return false;
+    try {
+      await writeFileExclusive(path, content);
+      return true;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
+    }
+  }
+  const staging = await mkdtemp(join(dir, ".advisories-"));
+  try {
+    const temporary = join(staging, "content");
+    await writeFile(temporary, content, { encoding: "utf8", flag: "wx" });
+    if (!baselineIsCurrent(root, expected)) return false;
+    renameSync(temporary, path);
+    return true;
+  } finally {
+    await rm(staging, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 export interface AuditOutcome {
@@ -266,6 +344,7 @@ export interface AuditOutcome {
   /** Set when the audit could not produce a readable result — never treated as "clean". */
   error?: string;
   evidenceStatus?: ScannerEvidenceStatus;
+  lockfile?: string;
   manager: string;
 }
 
@@ -291,7 +370,8 @@ function npmOutcome(
 ): AuditOutcome {
   const execution = npmExecution(result);
   const report = readNpmAuditReport(execution.stdout);
-  const gap = npmAuditGap(report, execution, "info") ?? npmScopeGap(root, scope, report.inventory);
+  const scopeGap = npmScopeGap(root, scope, report.inventory);
+  const gap = npmAuditGap(report, execution, "info") ?? scopeGap;
   const advisories = parseAuditJson(JSON.stringify({ vulnerabilities: report.vulnerabilities }));
   const missingId = Object.values(report.vulnerabilities).some(({ via }) =>
     via.some((entry) => typeof entry !== "string" && !GHSA.test(entry.url)),
@@ -305,6 +385,7 @@ function npmOutcome(
     evidenceStatus:
       gap?.status ?? (missingId ? "partial" : report.count ? "complete" : "complete-empty"),
     manager: "npm",
+    ...(scopeGap ? {} : { lockfile: scope.file }),
   };
 }
 

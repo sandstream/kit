@@ -16,12 +16,19 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { checkAdvisoryBaseline } from "./check-advisory-baseline.js";
-import { ADVISORY_BASELINE_FILE, renderBaseline, type Advisory } from "./advisory-baseline.js";
+import {
+  ADVISORY_BASELINE_FILE,
+  readBaseline,
+  renderBaseline,
+  runAudit,
+  writeBaseline,
+  type Advisory,
+} from "./advisory-baseline.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 function repo(opts: { baseline?: Advisory[]; lockfile?: string } = {}): string {
@@ -41,6 +48,72 @@ const adv = (id: string, severity: Advisory["severity"]): Advisory => ({
   title: "t",
 });
 
+const oldId = "GHSA-2222-3333-4444";
+const newId = "GHSA-5555-6666-7777";
+
+function auditFixture(dir: string, total: number) {
+  writeFileSync(
+    join(dir, "npm-shrinkwrap.json"),
+    JSON.stringify({
+      lockfileVersion: 3,
+      packages: { "": { name: "fixture" }, "node_modules/reviewed": { version: "1.0.0" } },
+    }),
+  );
+  return (root: string, runner: Parameters<typeof runAudit>[1]) =>
+    runAudit(root, {
+      ...runner,
+      command: [
+        process.execPath,
+        "-e",
+        "process.stdout.write(process.argv[1]); process.exitCode = 1",
+        JSON.stringify({
+          auditReportVersion: 2,
+          vulnerabilities: {
+            reviewed: {
+              name: "reviewed",
+              severity: "high",
+              via: [{ severity: "high", url: "https://github.com/advisories/" + newId }],
+            },
+          },
+          metadata: {
+            vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0, total: 1 },
+            dependencies: { total },
+          },
+        }),
+      ],
+    });
+}
+
+it("publishes a complete baseline and preserves a later edit", async () => {
+  const dir = repo();
+  try {
+    const results = await Promise.all([
+      writeBaseline(dir, [adv(oldId, "moderate")], { status: "missing" }),
+      writeBaseline(dir, [adv(newId, "high")], { status: "missing" }),
+    ]);
+    assert.deepEqual([...results].sort(), [false, true]);
+    const original = readBaseline(dir);
+    assert.equal(original.status, "complete");
+    if (original.status !== "complete") return;
+    const file = join(dir, ADVISORY_BASELINE_FILE);
+    const content = renderBaseline([adv(newId, "high"), adv(oldId, "moderate")]);
+    writeFileSync(file, content);
+    assert.equal(await writeBaseline(dir, [], original), false);
+    assert.equal(readFileSync(file, "utf8"), content);
+    const current = readBaseline(dir);
+    assert.equal(current.status, "complete");
+    if (current.status !== "complete") return;
+    const changes = [[], [adv(newId, "high")]];
+    const updates = await Promise.all(
+      changes.map((entries) => writeBaseline(dir, entries, current)),
+    );
+    assert.deepEqual([...updates].sort(), [false, true]);
+    assert.equal(readFileSync(file, "utf8"), renderBaseline(changes[updates.indexOf(true)]));
+  } finally {
+    rmTemp(dir);
+  }
+});
+
 describe("checkAdvisoryBaseline", () => {
   it("skips, naming the command that adopts it, when no baseline is committed", async () => {
     const dir = repo({ lockfile: "package-lock.json" });
@@ -48,6 +121,107 @@ describe("checkAdvisoryBaseline", () => {
       const r = await checkAdvisoryBaseline(dir);
       assert.equal(r.status, "skip");
       assert.match(r.detail, /kit security advisories --accept/);
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("fails on a malformed existing baseline and preserves its bytes", async () => {
+    const dir = repo({ baseline: [] });
+    try {
+      const file = join(dir, ADVISORY_BASELINE_FILE);
+      for (const contents of [
+        '{"advisories":',
+        '{"advisories":null}',
+        '{"advisories":[]}',
+        '{"advisories":{"GHSA-2222-3333-4444":{"package":"p","severity":"typo","title":""}}}',
+      ]) {
+        writeFileSync(file, contents);
+        const result = await checkAdvisoryBaseline(dir);
+        assert.equal(result.status, "fail");
+        assert.equal(result.evidenceStatus, "malformed");
+        assert.equal(result.didNotRun, true);
+        assert.match(result.detail, /\.kit\/advisories\.json/);
+        assert.equal(readFileSync(file, "utf8"), contents);
+      }
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("treats a directory at the baseline path as unavailable", async () => {
+    const dir = repo();
+    try {
+      mkdirSync(join(dir, ADVISORY_BASELINE_FILE), { recursive: true });
+      const result = await checkAdvisoryBaseline(dir);
+      assert.equal(result.status, "fail");
+      assert.equal(result.evidenceStatus, "unavailable");
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("retains the new advisory and stale baseline entry when npm verifies its scope", async () => {
+    const dir = repo({ baseline: [adv(oldId, "moderate")] });
+    try {
+      const result = await checkAdvisoryBaseline(dir, auditFixture(dir, 1));
+      assert.equal(result.evidenceStatus, "complete");
+      assert.equal(result.hasFindings, true);
+      assert.deepEqual(result.findingSources, [
+        {
+          severity: "high",
+          package: { ecosystem: "npm", name: "reviewed" },
+          evidence: {
+            status: "missing",
+            reported: [{ file: "npm-shrinkwrap.json", pattern: newId }],
+          },
+        },
+        {
+          severity: "low",
+          package: { ecosystem: "npm", name: "p" },
+          evidence: {
+            status: "missing",
+            reported: [{ file: ADVISORY_BASELINE_FILE, pattern: oldId }],
+          },
+        },
+      ]);
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("retains the readable advisory and withholds stale debt and lockfile attribution on a scope mismatch", async () => {
+    const dir = repo({ baseline: [adv(oldId, "moderate")] });
+    try {
+      const result = await checkAdvisoryBaseline(dir, auditFixture(dir, 2));
+      assert.equal(result.evidenceStatus, "partial");
+      assert.equal(result.scanIncomplete, true);
+      assert.equal(result.hasFindings, true);
+      assert.deepEqual(result.findingSources, [
+        {
+          severity: "high",
+          package: { ecosystem: "npm", name: "reviewed" },
+          evidence: { status: "missing", reported: [{ pattern: newId }] },
+        },
+      ]);
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("reports an unverified audit when the baseline changes during the audit", async () => {
+    const dir = repo({ baseline: [] });
+    try {
+      const audit = auditFixture(dir, 1);
+      const result = await checkAdvisoryBaseline(dir, (root, runner) => {
+        const result = audit(root, runner);
+        writeFileSync(join(dir, ADVISORY_BASELINE_FILE), renderBaseline([adv(newId, "high")]));
+        return result;
+      });
+      assert.equal(result.status, "fail");
+      assert.equal(result.evidenceStatus, "stale");
+      assert.equal(result.didNotRun, true);
+      assert.match(result.detail, /baseline.*changed/i);
     } finally {
       rmTemp(dir);
     }
