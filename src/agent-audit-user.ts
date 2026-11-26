@@ -23,7 +23,7 @@ import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 import {
-  auditConfigSecrets,
+  agentConfigSecretRow,
   auditHookBody,
   auditMcpStdio,
   auditSettingsCommands,
@@ -240,17 +240,13 @@ function isKitTriageCopy(body: string): boolean {
 export function surfaceRows(shown: string, label: string, body: string): SecurityCheckResult[] {
   const rows: SecurityCheckResult[] = [];
   if (isKitTriageCopy(body)) return rows;
-  const secrets = isVendored(shown) ? [] : auditConfigSecrets(body);
-  if (secrets.length > 0) {
-    const kinds = [...new Set(secrets.map((x) => x.label))].join(", ");
-    rows.push({
-      category: "secrets",
+  if (!isVendored(shown)) {
+    const secret = agentConfigSecretRow(shown, body, {
       name: `secret in ${label} ${shown}`,
-      status: "fail",
-      severity: "critical",
-      detail: `${secrets.length} plaintext secret(s) (${kinds}) in a ${label} — e.g. ${secrets[0].preview}`,
+      surface: `a ${label}`,
       suggestion: `move it to a vault or env; a ${label} is loaded into every session`,
     });
+    if (secret) rows.push(secret);
   }
   if (/\.jsonc?$/i.test(shown))
     for (const m of auditMcpStdio(body))

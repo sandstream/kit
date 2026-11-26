@@ -35,14 +35,42 @@ import {
   readdirSync,
   statSync,
 } from "node:fs";
-import { resolve, join, relative, extname } from "node:path";
+import { resolve, join, relative, extname, sep } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
-import { findSecrets } from "./utils/redactSecrets.js";
+import { locateSecretMatches } from "./finding-evidence.js";
+import { reportedSourceEvidence } from "./reported-source-evidence.js";
+import { findSecretMatches, findSecrets } from "./utils/redactSecrets.js";
 import { PS_DOWNLOAD_PIPE_IEX, PS_IEX_OF_DOWNLOAD } from "./utils/powershell-download-exec.js";
 
 /** Plaintext secrets in an agent/MCP config file. */
 export function auditConfigSecrets(content: string): { label: string; preview: string }[] {
   return findSecrets(content);
+}
+
+/** Keep one source per match from the same text used for detection. */
+export function agentConfigSecretRow(
+  file: string,
+  text: string,
+  { name, surface, suggestion }: { name: string; surface: string; suggestion: string },
+): SecurityCheckResult | undefined {
+  const matches = findSecretMatches(text);
+  if (!matches.length) return undefined;
+  const located = locateSecretMatches(file, text, matches);
+  const kinds = [...new Set(matches.map(({ label }) => label))].join(", ");
+  return {
+    name,
+    category: "secrets",
+    status: "fail",
+    severity: "critical",
+    detail: `${matches.length} plaintext secret(s) (${kinds}) in ${surface}. First match at line ${located[0].evidence.line}. Masked example ${matches[0].preview}.`,
+    suggestion,
+    hasFindings: true,
+    expectedLocatedFindingCount: matches.length,
+    findingSources: located.map(({ evidence }) => ({
+      severity: "critical",
+      evidence: reportedSourceEvidence(evidence),
+    })),
+  };
 }
 
 /** MCP servers pointed at a cleartext `http://` URL (parsed from a config object). */
@@ -407,20 +435,12 @@ function scanAgentDirs(cwd: string): { results: SecurityCheckResult[]; scanned: 
       }
       scanned++;
       const rel = relative(cwd, fpath);
-      const secrets = auditConfigSecrets(body);
-      if (secrets.length > 0) {
-        const kinds = [...new Set(secrets.map((s) => s.label))].join(", ");
-        out.push(
-          result(
-            `secret in ${label} ${rel}`,
-            "fail",
-            `${secrets.length} plaintext secret(s) (${kinds}) in an agent ${label} — e.g. ${secrets[0].preview}`,
-            "secrets",
-            "critical",
-            `move it to a vault/env and gitignore ${rel}`,
-          ),
-        );
-      }
+      const secret = agentConfigSecretRow(rel.split(sep).join("/"), body, {
+        name: `secret in ${label} ${rel}`,
+        surface: `an agent ${label}`,
+        suggestion: `move it to a vault/env and gitignore ${rel}`,
+      });
+      if (secret) out.push(secret);
       const ext = extname(fpath).toLowerCase();
       if (ext === ".json" || ext === ".jsonc") {
         for (const s of auditMcpStdio(body)) {
@@ -523,20 +543,12 @@ export function runAgentAudit(cwd: string): SecurityCheckResult[] {
       continue;
     }
     scannedConfigs++;
-    const secrets = auditConfigSecrets(content);
-    if (secrets.length > 0) {
-      const kinds = [...new Set(secrets.map((s) => s.label))].join(", ");
-      out.push(
-        result(
-          `secret in ${rel}`,
-          "fail",
-          `${secrets.length} plaintext secret(s) (${kinds}) in an agent config — e.g. ${secrets[0].preview}`,
-          "secrets",
-          "critical",
-          `move it to a vault/env and gitignore ${rel}`,
-        ),
-      );
-    }
+    const secret = agentConfigSecretRow(rel, content, {
+      name: `secret in ${rel}`,
+      surface: "an agent config",
+      suggestion: `move it to a vault/env and gitignore ${rel}`,
+    });
+    if (secret) out.push(secret);
     const view = configView(rel, content);
     out.push(...cleartextMcpRows(rel, auditMcpServers(view)));
     for (const s of auditMcpStdio(view)) {
