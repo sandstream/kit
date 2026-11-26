@@ -9,19 +9,24 @@ const CHECK_FILES = new Set([
   "Gemfile.lock",
   "pubspec.lock",
 ]);
-// Stable names from the OSV source-scanning format list.
+// File names from the OSV source format list and its enabled extractors.
 const DELEGATE_FILES = new Set([
   ...CHECK_FILES,
   "buildscript-gradle.lockfile",
   "bun.lock",
   "cabal.project.freeze",
   "conan.lock",
+  "deps.json",
+  "Directory.Build.props",
+  "Directory.Packages.props",
   "gems.locked",
   "gradle.lockfile",
   "mix.lock",
+  "npm-shrinkwrap.json",
   "osv-scanner-custom.json",
   "package_config.json",
   "package-lock.json",
+  "Package.resolved",
   "packages.config",
   "packages.lock.json",
   "pdm.lock",
@@ -31,7 +36,6 @@ const DELEGATE_FILES = new Set([
   "pom.xml",
   "pylock.toml",
   "renv.lock",
-  "requirements.txt",
   "stack.yaml.lock",
   "uv.lock",
   "yarn.lock",
@@ -43,8 +47,8 @@ const MAX_ENTRIES = 5000;
 function isDelegateFile(name: string, dir: string): boolean {
   return (
     DELEGATE_FILES.has(name) ||
-    name === "deps.json" ||
-    name.endsWith(".deps.json") ||
+    /\.(?:deps\.json|csproj)$/.test(name) ||
+    (name.endsWith(".txt") && name.includes("requirements")) ||
     (name === "verification-metadata.xml" && basename(dir) === "gradle")
   );
 }
