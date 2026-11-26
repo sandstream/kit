@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { runAudit } from "./advisory-baseline.js";
 import { auditFixture } from "./audit-concurrency.test-support.js";
-import { npmAuditGap, readNpmAuditReport } from "./npm-audit-report.js";
+import { npmAuditGap, npmFindingSources, readNpmAuditReport } from "./npm-audit-report.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
 
 const advisory = {
@@ -57,6 +57,35 @@ it("accepts direct and inherited findings from a matching findings exit", () => 
   assert.equal(npmAuditGap(report, withExit(1), "high"), undefined);
   assert.equal(npmAuditGap(report, withExit(0), "high")?.status, "partial");
   assert.equal(npmAuditGap(report, withExit(2), "high")?.status, "partial");
+});
+
+it("retains advisory IDs and the separate cause of an inherited npm finding", () => {
+  const report = readNpmAuditReport(JSON.stringify(doc({ example: known, wrapper: inherited }, 2)));
+  assert.deepEqual(npmFindingSources(report, "npm-shrinkwrap.json"), [
+    {
+      severity: "high",
+      package: { ecosystem: "npm", name: "example" },
+      evidence: {
+        status: "missing",
+        reported: [{ file: "npm-shrinkwrap.json", pattern: "GHSA-2222-3333-4444" }],
+      },
+    },
+    {
+      severity: "high",
+      package: { ecosystem: "npm", name: "wrapper" },
+      via: ["example"],
+      evidence: { status: "missing", reported: [{ file: "npm-shrinkwrap.json" }] },
+    },
+  ]);
+});
+
+it("uses a registry advisory number when no supported URL identifies the advisory", () => {
+  const via = [{ ...advisory, url: "https://registry.example/advisory/43", source: 43 }];
+  const report = readNpmAuditReport(JSON.stringify(doc({ example: { ...known, via } }, 1)));
+  assert.deepEqual(npmFindingSources(report)[0].evidence, {
+    status: "missing",
+    reported: [{ pattern: "npm-audit-43" }],
+  });
 });
 
 it("retains known findings when metadata counts or advisory coverage are incomplete", () => {

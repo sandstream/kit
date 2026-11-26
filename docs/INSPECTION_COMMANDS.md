@@ -261,6 +261,9 @@ Each exception in `audit-exceptions.json` names one advisory.
 Give a reason with at least eight characters after trimming outer spaces.
 The end date must be a valid calendar date in UTC and at most 90 days ahead.
 The exception ends at the end of that date.
+The JSON check keeps advisory IDs and package references for each finding, including findings
+that have a valid exception. It names the lockfile when Kit verifies the audit scope.
+npm audit does not supply physical line numbers.
 
 ## Bumblebee finding evidence
 
