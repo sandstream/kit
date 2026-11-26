@@ -1,11 +1,41 @@
 import type { SecurityCheckResult } from "./check-security.js";
+import type { BuildHit } from "./scan-build.js";
 import {
   reportedArchiveEvidenceSchema,
+  reportedFindingLabels,
   reportedLocationSchema,
   reportedLocationsSchema,
+  reportedSourceEvidence,
   type FindingSource,
   type SourceEvidence,
 } from "./reported-source-evidence.js";
+
+export function bundleFindingEvidence(hits: BuildHit[]): Partial<SecurityCheckResult> {
+  if (!hits.length) return {};
+  let lines = 0;
+  let archives = 0;
+  const findingSources = hits.flatMap(({ findings }) =>
+    findings.map(({ evidence }) => {
+      const severity = "critical" as const;
+      if ("byteOffset" in evidence) {
+        archives++;
+        return {
+          severity,
+          evidence: reportedFindingLabels(evidence.file, evidence.pattern),
+          archiveEvidence: evidence,
+        };
+      }
+      lines++;
+      return { severity, evidence: reportedSourceEvidence(evidence) };
+    }),
+  );
+  return {
+    hasFindings: true,
+    expectedLocatedFindingCount: lines,
+    expectedArchiveFindingCount: archives,
+    findingSources,
+  };
+}
 
 function checkedSource(source?: SourceEvidence): SourceEvidence | undefined {
   if (source?.status !== "located") return source;
