@@ -251,6 +251,9 @@ image ID to a temporary archive. Kit compares OSV's reported layer digests with 
 image in order. If Kit cannot bind the scan to the image, it keeps the findings and reports
 unverified coverage.
 Trivy requires a reported target for the scan type.
+The JSON security check keeps Trivy's advisory ID, package, version, and scan type.
+It keeps a reported package path or language dependency file when Trivy provides one.
+Trivy's dependency findings have no physical line.
 Its configuration check compares the report with discovered Dockerfile, Compose, and Terraform targets.
 Terraform targets match by directory. If a scanner omits a Compose file, its coverage remains unverified.
 The filesystem check covers files and does not inspect a built image.
@@ -264,6 +267,13 @@ The exception ends at the end of that date.
 The JSON check keeps advisory IDs and package references for each finding, including findings
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
 npm audit does not supply physical line numbers.
+
+## pip-audit finding evidence
+
+The JSON security check keeps each advisory ID and the audited Python package and version.
+Kit locates the first matching pin in `requirements.txt` when the file still matches the bytes it read.
+If the file changes, Kit keeps the finding from the snapshot and omits the file attribution.
+Kit reads the line from the original pin. pip-audit supplies no severity for the finding.
 
 ## Bumblebee finding evidence
 

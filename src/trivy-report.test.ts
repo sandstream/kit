@@ -4,6 +4,13 @@ import { readTrivyReport } from "./trivy-report.js";
 
 const trivy = { SchemaVersion: 2, ArtifactType: "filesystem", ArtifactName: "." };
 const missingHigh = { severity: "high", evidence: { status: "missing" } };
+const jarFinding = {
+  severity: "high",
+  evidence: {
+    status: "missing",
+    reported: [{ file: "artifact.jar", pattern: "CVE-2026-12345" }],
+  },
+};
 
 it("counts high Trivy findings only for the intended scan and failure status", () => {
   const report = JSON.stringify({
@@ -56,7 +63,74 @@ it("counts readable vulnerabilities beside damaged Trivy records", () => {
   assert.deepEqual(readTrivyReport(report, "vulnerability"), {
     count: 2,
     gap: "partial",
-    findingSources: [missingHigh, { severity: "critical", evidence: { status: "missing" } }],
+    findingSources: [
+      {
+        severity: "high",
+        evidence: {
+          status: "missing",
+          reported: [{ file: "pom.xml", pattern: "CVE-2026-12345" }],
+        },
+      },
+      {
+        severity: "critical",
+        evidence: {
+          status: "missing",
+          reported: [{ file: "pom.xml", pattern: "CVE-2026-12346" }],
+        },
+      },
+    ],
+  });
+});
+
+it("preserves dependency labels without inventing a line or treating an OS name as a path", () => {
+  const finding = {
+    VulnerabilityID: "CVE-2026-12345",
+    Severity: "HIGH",
+    PkgName: "example",
+    InstalledVersion: "1.2.3",
+  };
+  const raw = JSON.stringify({
+    ...trivy,
+    Results: [
+      {
+        Class: "lang-pkgs",
+        Type: "npm",
+        Target: "example/package-lock.json",
+        Vulnerabilities: [finding, { ...finding, PkgPath: "nested/package-lock.json" }],
+      },
+      {
+        Class: "os-pkgs",
+        Type: "alpine",
+        Target: "Alpine Linux 3.22",
+        Vulnerabilities: [finding],
+      },
+    ],
+  });
+  assert.deepEqual(readTrivyReport(raw, "vulnerability"), {
+    count: 3,
+    findingSources: [
+      {
+        severity: "high",
+        package: { ecosystem: "npm", name: "example", version: "1.2.3" },
+        evidence: {
+          status: "missing",
+          reported: [{ file: "example/package-lock.json", pattern: finding.VulnerabilityID }],
+        },
+      },
+      {
+        severity: "high",
+        package: { ecosystem: "npm", name: "example", version: "1.2.3" },
+        evidence: {
+          status: "missing",
+          reported: [{ file: "nested/package-lock.json", pattern: finding.VulnerabilityID }],
+        },
+      },
+      {
+        severity: "high",
+        package: { ecosystem: "alpine", name: "example", version: "1.2.3" },
+        evidence: { status: "missing", reported: [{ pattern: finding.VulnerabilityID }] },
+      },
+    ],
   });
 });
 
@@ -71,6 +145,37 @@ it("ignores unrelated secret rows without a package type", () => {
     readTrivyReport(JSON.stringify({ ...trivy, Results: [secret] }), "vulnerability").gap,
     "missing",
   );
+});
+
+it("retains a Trivy advisory ID when package metadata and the reported path are unsafe", () => {
+  const raw = JSON.stringify({
+    ...trivy,
+    Results: [
+      {
+        Class: "lang-pkgs",
+        Type: "npm",
+        Target: "nested/package-lock.json",
+        Vulnerabilities: [
+          {
+            VulnerabilityID: "CVE-2026-12345",
+            Severity: "HIGH",
+            PkgName: "bad\nname",
+            InstalledVersion: "1.2.3",
+            PkgPath: "nested/\x1b[31mpackage-lock.json",
+          },
+        ],
+      },
+    ],
+  });
+  assert.deepEqual(readTrivyReport(raw, "vulnerability"), {
+    count: 1,
+    findingSources: [
+      {
+        severity: "high",
+        evidence: { status: "invalid", reported: [{ pattern: "CVE-2026-12345" }] },
+      },
+    ],
+  });
 });
 
 it("refuses clean configuration coverage when Trivy omitted declared failures", () => {
@@ -103,16 +208,16 @@ it("preserves jar findings but requires the matching JVM manifest for coverage",
   assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results: [jar] }), "maven"), {
     count: 1,
     gap: "partial",
-    findingSources: [missingHigh],
+    findingSources: [jarFinding],
   });
   assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results: [pom, jar] }), "maven"), {
     count: 1,
-    findingSources: [missingHigh],
+    findingSources: [jarFinding],
   });
   assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results: [pom, jar] }), "gradle"), {
     count: 1,
     gap: "partial",
-    findingSources: [missingHigh],
+    findingSources: [jarFinding],
   });
 });
 

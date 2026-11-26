@@ -7,7 +7,12 @@ import {
   scannerRecord,
   type ScannerReport,
 } from "./check-scanner-evidence.js";
-import { reportedSourcePosition, type FindingSource } from "./reported-source-evidence.js";
+import {
+  reportedFindingLabels,
+  reportedSourcePosition,
+  validatedFindingLabel,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 
 type ResultKind = "vulnerability" | "configuration" | "maven" | "gradle";
 type TargetScope = "required" | "supplemental" | "other";
@@ -47,8 +52,18 @@ function trivySource(
   kind: ResultKind,
 ): FindingSource {
   const severity = record.Severity === "CRITICAL" ? "critical" : "high";
-  if (kind !== "configuration" || !reportText(result.Target))
-    return { severity, evidence: { status: "missing" } };
+  if (kind !== "configuration") {
+    const ecosystem = validatedFindingLabel(result.Type);
+    const name = validatedFindingLabel(record.PkgName);
+    const version = validatedFindingLabel(record.InstalledVersion);
+    const file = record.PkgPath ?? (result.Class === "lang-pkgs" ? result.Target : undefined);
+    return {
+      severity,
+      ...(ecosystem && name && { package: { ecosystem, name, ...(version && { version }) } }),
+      evidence: reportedFindingLabels(file, record.VulnerabilityID),
+    };
+  }
+  if (!reportText(result.Target)) return { severity, evidence: { status: "missing" } };
   if (result.Type === "terraform" && !result.Target.endsWith(".tf"))
     return { severity, evidence: { status: "missing" } };
   const cause = record.CauseMetadata;

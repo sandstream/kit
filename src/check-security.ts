@@ -30,7 +30,7 @@ import {
 } from "./scanners.js";
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
-import type { FindingSource, SourceEvidence } from "./reported-source-evidence.js";
+import type { FindingSeverity, FindingSource, SourceEvidence } from "./reported-source-evidence.js";
 import type { AlpineSourceEvidence } from "./check-apk-sources.js";
 import { checkMavenSbomCoverage } from "./maven-sbom.js";
 import type { SecurityLevel } from "./check-projects.js";
@@ -93,7 +93,7 @@ export function bumblebeeDownloadAllowed(env: NodeJS.ProcessEnv = process.env): 
 }
 
 /** Map a bumblebee severity label to the SecurityCheckResult severity scale. */
-function toResultSeverity(label: string | null): FindingSource["severity"] {
+function toResultSeverity(label: string | null): FindingSeverity {
   switch ((label ?? "").toLowerCase()) {
     case "critical":
       return "critical";

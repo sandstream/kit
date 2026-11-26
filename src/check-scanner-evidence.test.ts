@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { runCli } from "./cli-run.test-support.js";
 import { makeFixture, toml, tool } from "./commands/scan.test-support.js";
+import type { FindingSource } from "./reported-source-evidence.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const posix = { skip: process.platform === "win32" ? "scanner fixtures use POSIX shell" : false };
@@ -26,6 +27,7 @@ interface CheckRow {
   scanIncomplete?: true;
   hasFindings?: true;
   evidenceStatus?: string;
+  findingSources?: FindingSource[];
   detail: string;
 }
 
@@ -39,7 +41,7 @@ async function inspect(
   osv: Reply,
   fs: Reply,
   config = fs,
-  options: { compose?: true; mode?: "default" | "lenient" } = {},
+  options: { compose?: true; mode?: "default" | "lenient"; pip?: Reply } = {},
 ) {
   const fixture = makeFixture();
   t.after(() => rmTemp(fixture.dir));
@@ -51,6 +53,10 @@ async function inspect(
   writeFileSync(join(fixture.dir, "build.gradle"), "");
   writeFileSync(join(fixture.dir, "gradle.lockfile"), "# fixture\n");
   tool(fixture, "osv-scanner", reply(osv));
+  if (options.pip) {
+    writeFileSync(join(fixture.dir, "requirements.txt"), "example==1.2.3\n");
+    tool(fixture, "pip-audit", reply(options.pip));
+  }
   tool(
     fixture,
     "trivy",
@@ -147,6 +153,67 @@ it("accepts separately covered empty reports from successful scanners", posix, a
     assert.equal(row.status, "pass", JSON.stringify(row));
     assert.equal(row.didNotRun, undefined);
     assert.equal(row.evidenceStatus, "complete-empty");
+  }
+});
+
+it("reports pip-audit and Trivy dependency finding sources in the CLI JSON", posix, async (t) => {
+  const vulnerability = {
+    VulnerabilityID: "CVE-2026-12345",
+    Severity: "HIGH",
+    PkgName: "example",
+    InstalledVersion: "1.2.3",
+  };
+  const result = await inspect(
+    t,
+    { report: coveredOsv },
+    {
+      report: {
+        ...trivy,
+        Results: [{ ...emptyFs.Results[0], Vulnerabilities: [vulnerability] }],
+      },
+    },
+    { report: emptyIac },
+    {
+      pip: {
+        exit: 1,
+        report: {
+          dependencies: [
+            {
+              name: "example",
+              version: "1.2.3",
+              vulns: [{ id: "PYSEC-2026-1", fix_versions: [] }],
+            },
+          ],
+          fixes: [],
+        },
+      },
+    },
+  );
+  assert.equal(result.exitCode, 1);
+  const pip = result.row("pip-audit");
+  assert.equal(pip.evidenceStatus, "complete");
+  assert.deepEqual(pip.findingSources, [
+    {
+      package: { ecosystem: "pypi", name: "example", version: "1.2.3" },
+      evidence: {
+        status: "located",
+        locations: [{ file: "requirements.txt", line: 1, pattern: "PYSEC-2026-1" }],
+      },
+    },
+  ]);
+  for (const name of [trivyFsName, trivyJvmName]) {
+    const row = result.row(name);
+    assert.equal(row.evidenceStatus, "complete");
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        package: { ecosystem: "gradle", name: "example", version: "1.2.3" },
+        evidence: {
+          status: "missing",
+          reported: [{ file: "gradle.lockfile", pattern: "CVE-2026-12345" }],
+        },
+      },
+    ]);
   }
 });
 

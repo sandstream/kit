@@ -2,6 +2,7 @@ import { scannerRecord, type ScannerGap } from "./check-scanner-evidence.js";
 import {
   reportedFindingLabels,
   validatedFindingLabel,
+  type FindingSeverity,
   type FindingSource,
 } from "./reported-source-evidence.js";
 import { parseJsonObject } from "./utils/json-object.js";
@@ -94,7 +95,7 @@ function readFinding(record: RecordData): BumblebeeFinding | undefined {
 /** Bumblebee v0.1.0 reports a file and catalog entry, with no line number. */
 export function bumblebeeFindingSource(
   finding: BumblebeeFinding,
-  severity: FindingSource["severity"],
+  severity: FindingSeverity,
 ): FindingSource {
   const ecosystem = validatedFindingLabel(finding.ecosystem);
   const name = validatedFindingLabel(finding.packageName);
