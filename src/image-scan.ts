@@ -291,6 +291,7 @@ export function imageScanners(
       defs.push({
         id: `osv-scanner:image:${ref}`,
         bin: "osv-scanner",
+        evidence: "osv-image",
         args: ["scan", "image", "--format", "json", ref],
         format: "osv",
         findingsExit: 1,

@@ -104,6 +104,7 @@ export interface ScannerDef {
   evidence?:
     | "osv-project"
     | "osv-sbom"
+    | "osv-image"
     | "grype-directory"
     | "grype-sbom"
     | "trivy-fs"
@@ -437,6 +438,7 @@ export interface ScannerRun {
   checkCount?: number;
   fileCount?: number;
   targetFiles?: string[];
+  imageId?: string;
 }
 
 /** Environment for a scanner child. PWD is reset because Go tools trust it over the real directory. */
