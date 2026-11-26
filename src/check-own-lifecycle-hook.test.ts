@@ -60,10 +60,20 @@ describe("checkOwnLifecycleHook", () => {
   };
 
   it("warns on the wfx shape and names the script and the file", (t) => {
-    const rows = checkOwnLifecycleHook(project(t, pkg({ postinstall: "sh .ci-ab12cd.sh" })));
+    const rows = checkOwnLifecycleHook(
+      project(t, '{\n  "scripts":{\n    "postinstall":"sh .ci-ab12cd.sh"\n  }\n}'),
+    );
     assert.equal(rows.length, 1);
     assert.equal(rows[0]?.status, "warn");
     assert.equal(rows[0]?.name, "package.json postinstall runs a hidden file (.ci-ab12cd.sh)");
+    assert.deepEqual(rows[0]?.findingSources, [
+      {
+        evidence: {
+          status: "located",
+          locations: [{ file: "package.json", line: 3, pattern: "npm-lifecycle-hidden-file" }],
+        },
+      },
+    ]);
   });
 
   it("says nothing for an ordinary postinstall, or without a package.json", (t) => {
@@ -71,16 +81,42 @@ describe("checkOwnLifecycleHook", () => {
     assert.deepEqual(checkOwnLifecycleHook(project(t)), []);
   });
 
-  it("is part of kit check --category security (real CLI)", (t) => {
-    const dir = project(t, pkg({ postinstall: "sh .ci-ab12cd.sh" }));
+  it("projects the active lifecycle key through kit check JSON (real CLI)", (t) => {
+    const dir = project(
+      t,
+      '{\n  "scripts":{"postinstall":"sh .discarded.sh"},\n  "scripts":{\n    "\\u0070ostinstall":"sh .ci-ab12cd.sh"\n  }\n}',
+    );
     writeFileSync(join(dir, ".kit.toml"), "version = 1\n");
     const cli = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
-    const r = spawnSync(process.execPath, [cli, "check", "--category", "security"], {
-      cwd: dir,
-      encoding: "utf-8",
-      env: { ...process.env, KIT_NO_UPDATE_CHECK: "1", KIT_HIDE_HOOK_SKIP_BANNER: "1" },
-      timeout: 120_000,
-    });
-    assert.match(r.stdout + r.stderr, /package\.json postinstall runs a hidden file/);
+    const r = spawnSync(
+      process.execPath,
+      [cli, "check", "--category", "security", "--json", "--no-auto-install"],
+      {
+        cwd: dir,
+        encoding: "utf-8",
+        env: {
+          ...process.env,
+          KIT_AIRGAP: "1",
+          KIT_NO_UPDATE_CHECK: "1",
+          KIT_HIDE_HOOK_SKIP_BANNER: "1",
+        },
+        timeout: 120_000,
+      },
+    );
+    assert.ifError(r.error);
+    assert.ok(r.stdout, r.stderr);
+    const rows = JSON.parse(r.stdout).checks.filter(({ name }: { name: string }) =>
+      name.startsWith("package.json postinstall runs a hidden file"),
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].name, "package.json postinstall runs a hidden file (.ci-ab12cd.sh)");
+    assert.deepEqual(rows[0].findingSources, [
+      {
+        evidence: {
+          status: "located",
+          locations: [{ file: "package.json", line: 4, pattern: "npm-lifecycle-hidden-file" }],
+        },
+      },
+    ]);
   });
 });
