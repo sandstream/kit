@@ -103,6 +103,7 @@ export interface ScannerDef {
   format: IngestFormat; // Format Kit ingests after any native evidence processing.
   evidence?:
     | "osv-project"
+    | "osv-sbom"
     | "grype-directory"
     | "trivy-fs"
     | "trivy-config"

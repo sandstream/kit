@@ -245,7 +245,7 @@ async function executeScanners(
   const { execFileNoThrow } = await import("../utils/execFileNoThrow.js");
   const { runGrypeDirectory } = await import("../scan-grype-coverage.js");
   const { runSemgrepWithCoverage } = await import("../scan-semgrep-coverage.js");
-  const { runOsvWithCoverage } = await import("../scan-osv-coverage.js");
+  const { runOsvWithCoverage, runOsvSbomWithCoverage } = await import("../scan-osv-coverage.js");
   const { runSnykWithCoverage } = await import("../scan-snyk-coverage.js");
   const { findIacFiles } = await import("../check-iac-detect.js");
   const { runTrivyWithCoverage } = await import("../scan-trivy-coverage.js");
@@ -277,6 +277,7 @@ async function executeScanners(
         if (evidence === "snyk") return runSnykWithCoverage(scannerCwd, args, run);
         if (evidence === "osv-project")
           return runOsvWithCoverage(scannerCwd, args, run, args.includes(`g:${PROVIDER_GLOB}`));
+        if (evidence === "osv-sbom") return runOsvSbomWithCoverage(scannerCwd, args, run);
         if (evidence) return runTrivyWithCoverage(scannerCwd, args, evidence, run);
         return run(args, scannerCwd);
       },

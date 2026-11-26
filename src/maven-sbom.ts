@@ -457,7 +457,7 @@ function sbomScanners(
       result.push({
         ...osv,
         id: `osv-scanner-sbom:${project.dir}`,
-        evidence: undefined,
+        evidence: "osv-sbom",
         args: ["scan", "source", "--format", "json", "-L", project.bom],
       });
     }

@@ -234,6 +234,8 @@ The OSV delegate in `kit scan` checks its report against a broader inventory of 
 manifests and lockfiles. The inventory includes npm, pnpm, Yarn, Bun, Python, and JVM files.
 A strict scan fails if OSV omits an inventoried file. Kit treats OSV's no-sources response as not
 applicable when the inventory is complete and empty.
+For a planned Maven SBOM, the OSV report must identify the exact SBOM path.
+Kit keeps reported findings if it cannot verify that path or if the file changes during the scan.
 Trivy requires a reported target for the scan type.
 Its configuration check compares the report with discovered Dockerfile, Compose, and Terraform targets.
 Terraform targets match by directory. If a scanner omits a Compose file, its coverage remains unverified.
