@@ -4,14 +4,14 @@ import { findingEvidenceSchema, type FindingEvidence } from "./finding-evidence.
 
 export type SourceEvidence =
   | { status: "located"; locations: [FindingEvidence, ...FindingEvidence[]] }
-  | { status: "missing" | "invalid" };
+  | { status: "missing" | "invalid"; reported?: { file?: string; pattern?: string } };
 
 export type FindingSeverity = "critical" | "high" | "medium" | "low";
 export type FindingSource = {
   severity: FindingSeverity;
   evidence: SourceEvidence;
   revision?: string;
-  package?: { ecosystem: string; name: string; version: string };
+  package?: { ecosystem: string; name: string; version?: string };
 };
 
 const safeText = z.string().refine((text) => text.length > 0 && sanitizeDisplayText(text) === text);

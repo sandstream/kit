@@ -252,6 +252,12 @@ Its configuration check compares the report with discovered Dockerfile, Compose,
 Terraform targets match by directory. If a scanner omits a Compose file, its coverage remains unverified.
 The filesystem check covers files and does not inspect a built image.
 
+## Bumblebee finding evidence
+
+The JSON security check lists the affected package and the reported file and catalog rule.
+Bumblebee does not supply a line number. Kit records the position as missing.
+Invalid file or rule labels do not remove the finding.
+
 ## GuardDog security check evidence
 
 Enable GuardDog with `KIT_GUARDDOG=1` or `guarddog = true` under `[scan]`.
