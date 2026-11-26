@@ -212,3 +212,72 @@ describe("kit gate-egress: bare-host network tools (subprocess)", () => {
     }
   });
 });
+
+describe("kit gate-egress: bare addresses to curl/wget (subprocess)", () => {
+  // Owner decision 2026-11-26: `curl 10.0.0.5` and `curl localhost:3000` passed with no verified
+  // scope, where `curl http://127.0.0.1` was denied.
+  const unsigned = () => rmSync(join(proj, ".kit-profile.sig"), { force: true });
+
+  it("denies a bare address or localhost with no verified scope, as it denies a URL", () => {
+    unsigned();
+    for (const command of ["curl 10.0.0.5", "curl localhost:3000", "curl -g [::1]:3000"]) {
+      const r = runGate("gate-egress", bash(command));
+      assert.equal(r.status, 2, command);
+      assert.match(r.stderr, /network egress to .+ denied — no verified scope\/RoE/);
+    }
+  });
+
+  it("checks a bare address against the scope with the URL matcher", () => {
+    const r = runGate("gate-egress", bash("curl 10.0.0.5:8080/x"));
+    assert.equal(r.status, 2);
+    assert.ok(r.stderr.includes("outside the signed egress scope: 10.0.0.5"), r.stderr);
+    assert.equal(runGate("gate-egress", bash("curl -o out.json api.acme.com/x")).status, 0);
+  });
+
+  it("passes a command whose address is not a target", () => {
+    unsigned();
+    for (const command of ["echo 10.0.0.5", "git commit -m 'curl 10.0.0.5'"]) {
+      assert.equal(runGate("gate-egress", bash(command)).status, 0, command);
+    }
+  });
+});
+
+describe("kit gate-egress: curl URL globbing (subprocess)", () => {
+  // `curl 10.0.0.[1-5]` and `curl http://h[1-3].example` passed with no verified scope.
+  const unsigned = () => rmSync(join(proj, ".kit-profile.sig"), { force: true });
+
+  it("denies a glob with no verified scope, bounded or not, as it denies a URL", () => {
+    unsigned();
+    for (const command of [
+      "curl 10.0.0.[1-5]",
+      "curl http://h[1-3].example",
+      "curl 'h[1-999].example'",
+    ]) {
+      const r = runGate("gate-egress", bash(command));
+      assert.equal(r.status, 2, command);
+      assert.match(r.stderr, /network egress to .+ denied — no verified scope\/RoE/);
+    }
+  });
+
+  it("allows a glob under a scope only when every expansion is in scope", () => {
+    assert.equal(runGate("gate-egress", bash("curl 'https://api.acme.com{/a,/b}'")).status, 0);
+    const r = runGate("gate-egress", bash("curl 'https://{api,www}.acme.com/x'"));
+    assert.equal(r.status, 2);
+    assert.ok(r.stderr.includes("outside the signed egress scope: www.acme.com\n"), r.stderr);
+    const unbounded = runGate("gate-egress", bash("curl 'api.acme.com:[1-100]'"));
+    assert.equal(unbounded.status, 2);
+    assert.ok(unbounded.stderr.includes("(unexpanded curl glob)"), unbounded.stderr);
+  });
+
+  it("does not read a bundled option's value as a target", () => {
+    for (const command of [
+      "curl -so out.json https://api.acme.com/x",
+      "curl -sSo out.json api.acme.com/x",
+      "curl -Lo out.json https://api.acme.com/x",
+      "curl -fsSLo out.json https://api.acme.com/x",
+      "curl 'api.acme.com/img[1-999].png'",
+    ]) {
+      assert.equal(runGate("gate-egress", bash(command)).status, 0, command);
+    }
+  });
+});
