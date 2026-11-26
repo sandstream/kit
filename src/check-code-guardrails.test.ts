@@ -36,6 +36,16 @@ it("detects public cloud access in shell commands, including continued commands"
   assert.match(result?.detail ?? "", /deploy\.sh:2/);
   assert.match(result?.detail ?? "", /deploy\.sh:4/);
   assert.doesNotMatch(result?.detail ?? "", /safe\.sh/);
+  assert.deepEqual(
+    result?.findingSources,
+    [2, 4].map((line) => ({
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file: "deploy.sh", line, pattern: "L2-cloud-public" }],
+      },
+    })),
+  );
 });
 
 it("detects open ingress and all-address ranges in workflow commands", async (t) => {
@@ -76,6 +86,17 @@ it("detects literal secrets in Dockerfile ENV without printing their values", as
   assert.equal(result?.status, "fail");
   assert.match(result?.detail ?? "", /API_TOKEN/);
   assert.match(result?.detail ?? "", /DB_PASSWORD/);
+  assert.deepEqual(
+    result?.findingSources,
+    Array.from({ length: 2 }, () => ({
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file: "Dockerfile", line: 2, pattern: "L2-docker-env-secret" }],
+      },
+    })),
+  );
+  assert.doesNotMatch(JSON.stringify(result), /secretvalue|another-secret|REFERENCED_SECRET/);
   assert.doesNotMatch(result?.detail ?? "", /secretvalue|another-secret|REFERENCED_SECRET/);
 });
 
@@ -113,6 +134,17 @@ it("passes the governed root to the Dockerfile inspector and derives the finding
   assert.match(docker?.detail ?? "", /Dockerfile:2 \(API_TOKEN\)/);
 });
 
+it("keeps an inspector finding when its source position is invalid", async (t) => {
+  const f = fixture(t);
+  const rows = await checkCodeGuardrails(f.root, async () => ({
+    hits: [{ file: "Dockerfile", line: 0, indicator: "API_TOKEN" }],
+    errors: [],
+  }));
+  const docker = rows.find((row) => row.name === "literal Dockerfile secret");
+  assert.equal(docker?.status, "fail");
+  assert.deepEqual(docker?.findingSources, [{ severity: "high", evidence: { status: "invalid" } }]);
+});
+
 it("detects a commented-out security guard but accepts active code", async (t) => {
   const f = fixture(t);
   f.put(
@@ -124,6 +156,15 @@ it("detects a commented-out security guard but accepts active code", async (t) =
   );
   assert.equal(result?.status, "fail");
   assert.match(result?.detail ?? "", /src\/access\.ts:1/);
+  assert.deepEqual(result?.findingSources, [
+    {
+      severity: "medium",
+      evidence: {
+        status: "located",
+        locations: [{ file: "src/access.ts", line: 1, pattern: "L2-commented-guard" }],
+      },
+    },
+  ]);
   assert.doesNotMatch(result?.detail ?? "", /:4/);
 });
 
@@ -146,12 +187,22 @@ it("requires a reason for each inline suppression", async (t) => {
     results.map((row) => row.status),
     ["pass", "pass", "pass"],
   );
+  for (const reason of ["", "x", " short   "]) {
+    f.put(
+      "deploy.sh",
+      "# kit-ignore L2-cloud-public: " +
+        reason +
+        "\ngcloud run deploy app --allow-unauthenticated\n",
+    );
+    const repeat = await checkCodeGuardrails(f.root);
+    assert.equal(repeat.find((row) => row.name === "public cloud command")?.status, "fail");
+  }
   f.put(
     "deploy.sh",
-    "# kit-ignore L2-cloud-public:\ngcloud run deploy app --allow-unauthenticated\n",
+    "gcloud run deploy app --allow-unauthenticated # kit-ignore l2-cloud-public: demo use\n",
   );
   const repeat = await checkCodeGuardrails(f.root);
-  assert.equal(repeat.find((row) => row.name === "public cloud command")?.status, "fail");
+  assert.equal(repeat.find((row) => row.name === "public cloud command")?.status, "pass");
 });
 
 it("includes the three rules in the project security check", async (t) => {
