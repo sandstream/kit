@@ -20,6 +20,7 @@
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { resolve, join } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
+import { workflowFindingSource } from "./gha-finding-evidence.js";
 import { auditSkippableGates } from "./gha-skip-gate.js";
 import { auditIdToken } from "./gha-id-token.js";
 import { auditInstallScripts } from "./gha-install-scripts.js";
@@ -46,7 +47,7 @@ function isPinnedSha(ref: string): boolean {
 }
 
 /**
- * The workflow text without the bodies of `|` / `>` block scalars (a `run:` script, a heredoc).
+ * Blank the bodies of `|` / `>` block scalars without changing physical line numbers.
  * Their lines are shell or data, so a `uses:` written there is not a step.
  */
 function withoutBlockScalars(content: string): string {
@@ -54,7 +55,10 @@ function withoutBlockScalars(content: string): string {
   let scalarIndent = -1;
   for (const line of content.split(/\r?\n/)) {
     const indent = line.length - line.trimStart().length;
-    if (scalarIndent >= 0 && (line.trim() === "" || indent > scalarIndent)) continue;
+    if (scalarIndent >= 0 && (line.trim() === "" || indent > scalarIndent)) {
+      kept.push("");
+      continue;
+    }
     scalarIndent = /:\s*[|>][-+0-9]*\s*(#.*)?$/.test(line) ? indent : -1;
     kept.push(line);
   }
@@ -68,30 +72,40 @@ function withoutBlockScalars(content: string): string {
 const USES_RE =
   /(?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)uses:\s*['"]?([A-Za-z0-9._\/-]+)@([^\s'"#,}]+)/gm;
 
-/** Lint one workflow file's text. Pure. */
-export function auditWorkflow(content: string, file: string): SecurityCheckResult[] {
-  const out: SecurityCheckResult[] = [];
-
-  const seen = new Set<string>();
-  for (const m of withoutBlockScalars(content).matchAll(USES_RE)) {
+function unpinnedActions(content: string, file: string): SecurityCheckResult[] {
+  const workflow = withoutBlockScalars(content);
+  const references = new Map<string, { ref: string; lines: number[] }>();
+  let line = 1;
+  let lineEnd = workflow.indexOf("\n");
+  for (const m of workflow.matchAll(USES_RE)) {
+    while (lineEnd !== -1 && lineEnd < m.index) {
+      line++;
+      lineEnd = workflow.indexOf("\n", lineEnd + 1);
+    }
     const action = m[1];
     const ref = m[2];
     if (action.startsWith("./") || action.startsWith("docker://")) continue; // local / docker exempt
     if (isPinnedSha(ref)) continue; // pinned to a full SHA = good
     const key = `${action}@${ref}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({
-      category: "supply-chain",
-      name: `unpinned action ${key} (${file})`,
-      status: "warn",
-      detail: `pin to a full commit SHA, not @${ref} — a moved tag can ship malicious code (CVE-2025-30066 class)`,
-      severity: "medium",
-      suggestion: `replace @${ref} with the action's full 40-char commit SHA`,
-      rule: UNPINNED_RULE,
-    });
+    const existing = references.get(key);
+    if (existing) existing.lines.push(line);
+    else references.set(key, { ref, lines: [line] });
   }
+  return Array.from(references, ([key, { ref, lines }]) => ({
+    category: "supply-chain",
+    name: `unpinned action ${key} (${file})`,
+    status: "warn",
+    detail: `pin to a full commit SHA, not @${ref} — a moved tag can ship malicious code (CVE-2025-30066 class)`,
+    severity: "medium",
+    suggestion: `replace @${ref} with the action's full 40-char commit SHA`,
+    rule: UNPINNED_RULE,
+    findingSources: [workflowFindingSource(file, "gha-unpinned-action", "medium", lines)],
+  }));
+}
 
+/** Lint one workflow file's text. Pure. */
+export function auditWorkflow(content: string, file: string): SecurityCheckResult[] {
+  const out = unpinnedActions(content, file);
   out.push(...pwnRows(content, file));
 
   out.push(...auditSkippableGates(content, file));
