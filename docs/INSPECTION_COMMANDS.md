@@ -200,6 +200,9 @@ record becomes a failure at its own overall severity (`informational` becomes `l
 `needs_validation` record becomes a `low` warning whose detail starts with "unverified". A `rejected`
 record is counted in a note on stderr and not imported. The model judged these records; kit maps them
 and does not judge them again.
+The JSON report includes each distinct trace location in order, with its file and line.
+A simple step kind becomes part of the pattern identifier. Other steps use a generic trace pattern.
+Kit does not copy trace descriptions or scope text.
 A damaged Cloudflare report retains readable findings with unique fingerprints.
 A report without readable findings exits 1 if its coverage is incomplete.
 JSON errors include `ok: false`, `error` and an evidence status in `reportGap`.

@@ -59,6 +59,14 @@ describe("ingestCloudflareAudit", () => {
         status: "fail",
         detail: "Missing ownership check (src/store.c:30)",
         severity: "high",
+        sourceEvidence: {
+          status: "located",
+          locations: [
+            { file: "src/handler.c", line: 10, pattern: "cloudflare-audit-entrypoint" },
+            { file: "src/model.c", line: 20, pattern: "cloudflare-audit-propagation" },
+            { file: "src/store.c", line: 30, pattern: "cloudflare-audit-sink" },
+          ],
+        },
       },
     ]);
     assert.deepEqual(outcome.notes, []);
@@ -79,6 +87,34 @@ describe("ingestCloudflareAudit", () => {
       outcome.findings[0].detail,
       "unverified, needs validation: Unchecked parsed size (src/parse.c:7)",
     );
+    assert.deepEqual(outcome.findings[0].sourceEvidence, {
+      status: "located",
+      locations: [{ file: "src/parse.c", line: 7, pattern: "cloudflare-audit-entrypoint" }],
+    });
+  });
+
+  it("uses a generic pattern when an optional trace kind is missing or unsafe", () => {
+    const outcome = ingestCloudflareAudit([
+      {
+        ...confirmed(),
+        trace: [
+          { file: "src/start.c", line: 8 },
+          {
+            ...step("extra kind\nprivate-marker", "src/next.c", 14),
+            description: "unused trace content",
+          },
+        ],
+      },
+    ]);
+    assert.ok(outcome.ok);
+    assert.deepEqual(outcome.findings[0].sourceEvidence, {
+      status: "located",
+      locations: [
+        { file: "src/start.c", line: 8, pattern: "cloudflare-audit-trace" },
+        { file: "src/next.c", line: 14, pattern: "cloudflare-audit-trace" },
+      ],
+    });
+    assert.doesNotMatch(JSON.stringify(outcome), /private-marker|unused trace content/);
   });
 
   it("counts rejected records in a note and never ingests them", () => {
@@ -107,6 +143,8 @@ describe("ingestCloudflareAudit refusals", () => {
     ["trace line zero", [{ ...confirmed(), trace: [step("sink", "a.c", 0)] }]],
     ["trace line fraction", [{ ...confirmed(), trace: [step("sink", "a.c", 1.5)] }]],
     ["trace without file", [{ ...confirmed(), trace: [{ kind: "sink", line: 3 }] }]],
+    ["unsafe trace line", [{ ...confirmed(), trace: [step("sink", "a.c", 2 ** 53)] }]],
+    ["unsafe trace file", [{ ...confirmed(), trace: [step("sink", "a.c\nprivate-marker", 8)] }]],
     ["confirmed without severity", [{ ...confirmed(), severity: undefined }]],
     ["confirmed with unknown severity", [confirmed("severe")]],
     [

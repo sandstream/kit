@@ -510,6 +510,22 @@ it("cloudflare-audit: imports confirmed and unverified records and counts reject
     ],
   );
   assert.equal(output.findings[0].detail, "Confirmed fixture (src/b.ts:9)");
+  assert.deepEqual(
+    output.findings.map((f: { sourceEvidence: unknown }) => f.sourceEvidence),
+    [
+      {
+        status: "located",
+        locations: [
+          { file: "src/a.ts", line: 1, pattern: "cloudflare-audit-entrypoint" },
+          { file: "src/b.ts", line: 9, pattern: "cloudflare-audit-sink" },
+        ],
+      },
+      {
+        status: "located",
+        locations: [{ file: "src/c.ts", line: 3, pattern: "cloudflare-audit-entrypoint" }],
+      },
+    ],
+  );
   assert.doesNotMatch(result.stdout, /public-rejected/);
   assert.match(result.stderr, /1 candidate\(s\) the audit rejected were counted, not ingested/);
   assert.deepEqual(fixture.snapshot(), before);
@@ -543,6 +559,13 @@ it("cloudflare-audit: retains an independent finding when a peer record is inval
     output.findings.map((finding: { name: string }) => finding.name),
     ["cloudflare-audit: public-confirmed"],
   );
+  assert.deepEqual(output.findings[0].sourceEvidence, {
+    status: "located",
+    locations: [
+      { file: "src/a.ts", line: 1, pattern: "cloudflare-audit-entrypoint" },
+      { file: "src/b.ts", line: 9, pattern: "cloudflare-audit-sink" },
+    ],
+  });
 });
 
 it("SARIF: treats an unavailable Kit delegate as incomplete and retains valid findings", () => {
