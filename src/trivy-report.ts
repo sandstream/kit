@@ -7,6 +7,7 @@ import {
   scannerRecord,
   type ScannerReport,
 } from "./check-scanner-evidence.js";
+import { reportedSourcePosition, type FindingSource } from "./reported-source-evidence.js";
 
 type ResultKind = "vulnerability" | "configuration" | "maven" | "gradle";
 type TargetScope = "required" | "supplemental" | "other";
@@ -16,13 +17,8 @@ const CONFIG_STATES = new Set(["FAIL", "PASS", "EXCEPTION"]);
 const PACKAGE_CLASSES = new Set(["os-pkgs", "lang-pkgs"]);
 const JVM_TYPES = new Set(["pom", "gradle", "jar"]);
 
-function classifyRecord(value: unknown, kind: ResultKind): number | undefined {
-  if (
-    !scannerRecord(value) ||
-    typeof value.Severity !== "string" ||
-    !SEVERITIES.has(value.Severity)
-  )
-    return undefined;
+function classifyRecord(value: Record<string, unknown>, kind: ResultKind): number | undefined {
+  if (typeof value.Severity !== "string" || !SEVERITIES.has(value.Severity)) return undefined;
   const high = value.Severity === "HIGH" || value.Severity === "CRITICAL";
   if (kind !== "configuration") return reportText(value.VulnerabilityID) ? Number(high) : undefined;
   if (!reportText(value.ID) || typeof value.Status !== "string" || !CONFIG_STATES.has(value.Status))
@@ -45,16 +41,44 @@ function targetScope(row: Record<string, unknown>, kind: ResultKind): TargetScop
   return JVM_TYPES.has(row.Type) ? "supplemental" : "other";
 }
 
-function readRecords(records: unknown, kind: ResultKind, report: ScannerReport): void {
+function trivySource(
+  record: Record<string, unknown>,
+  result: Record<string, unknown>,
+  kind: ResultKind,
+): FindingSource {
+  const severity = record.Severity === "CRITICAL" ? "critical" : "high";
+  if (kind !== "configuration" || !reportText(result.Target))
+    return { severity, evidence: { status: "missing" } };
+  if (result.Type === "terraform" && !result.Target.endsWith(".tf"))
+    return { severity, evidence: { status: "missing" } };
+  const cause = record.CauseMetadata;
+  const line = scannerRecord(cause) ? cause.StartLine : cause;
+  return { severity, evidence: reportedSourcePosition(result.Target, line, record.ID) };
+}
+
+function readRecords(
+  records: unknown,
+  result: Record<string, unknown>,
+  kind: ResultKind,
+  report: ScannerReport,
+): void {
   if (records === undefined) return;
   if (!Array.isArray(records)) {
     report.gap = "partial";
     return;
   }
   for (const record of records) {
+    if (!scannerRecord(record)) {
+      report.gap = "partial";
+      continue;
+    }
     const count = classifyRecord(record, kind);
-    if (count === undefined) report.gap = "partial";
-    else report.count += count;
+    if (count === undefined) {
+      report.gap = "partial";
+    } else if (count > 0) {
+      report.count += count;
+      (report.findingSources ??= []).push(trivySource(record, result, kind));
+    }
   }
 }
 
@@ -82,7 +106,7 @@ function readResult(value: unknown, kind: ResultKind, report: ScannerReport): bo
   if (!valid) report.gap = "partial";
   if (scope !== undefined || !jvmMode(kind)) {
     const records = kind === "configuration" ? value.Misconfigurations : value.Vulnerabilities;
-    readRecords(records, kind, report);
+    readRecords(records, value, kind, report);
     if (kind === "configuration") checkConfigurationSummary(value, report);
   }
   return valid && scope === "required";

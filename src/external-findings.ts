@@ -28,6 +28,8 @@ import type { SecurityCheckResult } from "./check-security.js";
 import {
   collectSourceEvidence,
   reportedSourceEvidence,
+  type FindingSeverity,
+  type FindingSource,
   type SourceEvidence,
 } from "./reported-source-evidence.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
@@ -37,7 +39,7 @@ import { sameIdentity } from "./utils/same-file.js";
 /** The de-facto sink kit-plugin-snyk/wiz/sentrux already append to. */
 export const EXTERNAL_FINDINGS_FILE = ".kit-scan-results.jsonl";
 
-export type ExternalSeverity = "critical" | "high" | "medium" | "low";
+export type ExternalSeverity = FindingSeverity;
 
 export interface ExternalFinding {
   source: string;
@@ -46,11 +48,6 @@ export interface ExternalFinding {
   id?: string;
   package?: string;
   evidence?: SourceEvidence;
-}
-
-export interface ExternalFindingSource {
-  severity: ExternalSeverity;
-  evidence: SourceEvidence;
 }
 
 export interface ParsedExternalFindings {
@@ -154,7 +151,7 @@ export function externalFindingResults(parsed: ParsedExternalFindings): Security
  * One finding per `id`, carrying the worst severity any of its records had. A record without an
  * `id` stands for itself. A tool that appends the same finding on every run is counted once.
  */
-function distinctFindings(findings: ExternalFinding[]): ExternalFindingSource[] {
+function distinctFindings(findings: ExternalFinding[]): FindingSource[] {
   type Group = { severity: ExternalSeverity; reports: SourceEvidence[] };
   const byId = new Map<string, Group>();
   const unkeyed: Group[] = [];
@@ -179,7 +176,7 @@ function distinctFindings(findings: ExternalFinding[]): ExternalFindingSource[] 
   }));
 }
 
-function sourcePositionSummary(findings: ExternalFindingSource[]): string {
+function sourcePositionSummary(findings: FindingSource[]): string {
   const counts = { located: 0, missing: 0, invalid: 0 };
   for (const finding of findings) counts[finding.evidence.status]++;
   return `Source positions: ${counts.located} located, ${counts.missing} missing, ${counts.invalid} invalid.`;

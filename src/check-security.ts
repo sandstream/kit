@@ -30,8 +30,7 @@ import {
 } from "./scanners.js";
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
-import type { SourceEvidence } from "./reported-source-evidence.js";
-import type { ExternalFindingSource } from "./external-findings.js";
+import type { FindingSource, SourceEvidence } from "./reported-source-evidence.js";
 import type { AlpineSourceEvidence } from "./check-apk-sources.js";
 import { checkMavenSbomCoverage } from "./maven-sbom.js";
 import type { SecurityLevel } from "./check-projects.js";
@@ -58,6 +57,7 @@ import { npmAuditLockfile, runNpmAudit } from "./npm-audit-scope.js";
 import { checkPipAudit } from "./check-pip-audit.js";
 import {
   scannerEvidence,
+  scannerReportEvidence,
   scannerGap,
   scannerObject,
   scannerRecord,
@@ -148,7 +148,7 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
   evidenceStatus?: ScannerEvidenceStatus;
   evidenceSources?: AlpineSourceEvidence[];
   sourceEvidence?: SourceEvidence;
-  findingSources?: ExternalFindingSource[];
+  findingSources?: FindingSource[];
   /**
    * An out-of-verdict advisory riding on this result. Some signals must NOT move
    * pass/fail — catalog age is a function of the wall clock, an upstream release is a
@@ -1790,7 +1790,7 @@ async function checkTrivy(root: string): Promise<SecurityCheckResult> {
     name: "trivy container scan",
     ...describeTrivyFsResult(report.count),
   };
-  return scannerEvidence(row, report.count, scannerGap(report, result));
+  return scannerReportEvidence(row, report, result);
 }
 
 /**
@@ -1861,7 +1861,7 @@ async function checkTrivyConfig(root: string): Promise<SecurityCheckResult> {
           status: "pass",
           detail: "no high/critical IaC misconfigurations in Trivy reported targets",
         };
-  return scannerEvidence(row, count, scannerGap(report, result));
+  return scannerReportEvidence(row, report, result);
 }
 
 export type JvmKind = "maven" | "gradle";
@@ -2026,7 +2026,7 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
           status: "pass",
           detail: "no high/critical JVM dependency CVEs",
         };
-  return scannerEvidence(row, count, scannerGap(report, result));
+  return scannerReportEvidence(row, report, result);
 }
 
 /**
@@ -2158,7 +2158,7 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
           detail: `Semgrep reported ${scanned} scanned file(s) and no findings at warning severity or higher`,
         };
   // This command omits --error, so only exit zero can establish coverage.
-  return scannerEvidence(row, count, scannerGap(report, result));
+  return scannerReportEvidence(row, report, result);
 }
 
 /**

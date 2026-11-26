@@ -37,7 +37,7 @@ Extra keys are ignored, so you can carry your own metadata on the same line.
 - `kit check --json` lists the severity and evidence of each distinct finding in `findingSources`.
   Kit keeps distinct valid positions from repeated records in the order they appeared.
 - A finding with no valid position has evidence status `missing` or `invalid`. It keeps its severity.
-  Positions come from the report. Kit does not open the named files or use positions as proof of coverage.
+  Kit reads positions from the report. Scanner coverage has its own evidence requirements.
 - **No file → no-op.** An existing file with no records shows a skip with missing evidence.
 - Use a regular UTF-8 file of up to 8 MiB. Kit reports a coverage gap if it cannot read the file.
 

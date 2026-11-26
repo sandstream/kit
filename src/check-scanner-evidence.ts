@@ -1,4 +1,5 @@
 import type { SecurityCheckResult } from "./check-security.js";
+import type { FindingSource } from "./reported-source-evidence.js";
 import { failedDetail, type ExecResult } from "./utils/execFileNoThrow.js";
 
 export type ScannerReportGap = "missing" | "malformed" | "partial" | "unsupported" | "unavailable";
@@ -6,6 +7,7 @@ export type ScannerEvidenceStatus = ScannerReportGap | "stale" | "complete" | "c
 
 export interface ScannerReport {
   count: number;
+  findingSources?: FindingSource[];
   gap?: ScannerReportGap;
   note?: string;
 }
@@ -104,4 +106,14 @@ export function scannerEvidence(
     ...(count > 0 ? { hasFindings: true } : {}),
     evidenceStatus: gap.status,
   };
+}
+
+export function scannerReportEvidence(
+  row: SecurityCheckResult,
+  report: ScannerReport,
+  execution: ScannerExecution,
+): SecurityCheckResult {
+  const sources = report.findingSources;
+  const described = sources?.length ? { ...row, findingSources: sources } : row;
+  return scannerEvidence(described, report.count, scannerGap(report, execution));
 }

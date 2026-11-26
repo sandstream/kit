@@ -3,6 +3,7 @@ import { it } from "node:test";
 import { readTrivyReport } from "./trivy-report.js";
 
 const trivy = { SchemaVersion: 2, ArtifactType: "filesystem", ArtifactName: "." };
+const missingHigh = { severity: "high", evidence: { status: "missing" } };
 
 it("counts high Trivy findings only for the intended scan and failure status", () => {
   const report = JSON.stringify({
@@ -13,7 +14,7 @@ it("counts high Trivy findings only for the intended scan and failure status", (
         Class: "config",
         Type: "dockerfile",
         Misconfigurations: [
-          { ID: "first", Severity: "HIGH", Status: "FAIL" },
+          { ID: "first", Severity: "HIGH", Status: "FAIL", CauseMetadata: { StartLine: 8 } },
           { ID: "second", Severity: "LOW", Status: "FAIL" },
           { ID: "third", Severity: "CRITICAL", Status: "PASS" },
           { ID: "fourth", Severity: "HIGH", Status: "EXCEPTION" },
@@ -21,7 +22,18 @@ it("counts high Trivy findings only for the intended scan and failure status", (
       },
     ],
   });
-  assert.deepEqual(readTrivyReport(report, "configuration"), { count: 1 });
+  assert.deepEqual(readTrivyReport(report, "configuration"), {
+    count: 1,
+    findingSources: [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [{ file: "Dockerfile", line: 8, pattern: "first" }],
+        },
+      },
+    ],
+  });
   assert.deepEqual(readTrivyReport(report, "vulnerability"), { count: 0, gap: "missing" });
 });
 
@@ -41,7 +53,11 @@ it("counts readable vulnerabilities beside damaged Trivy records", () => {
       },
     ],
   });
-  assert.deepEqual(readTrivyReport(report, "vulnerability"), { count: 2, gap: "partial" });
+  assert.deepEqual(readTrivyReport(report, "vulnerability"), {
+    count: 2,
+    gap: "partial",
+    findingSources: [missingHigh, { severity: "critical", evidence: { status: "missing" } }],
+  });
 });
 
 it("ignores unrelated secret rows without a package type", () => {
@@ -72,7 +88,7 @@ it("refuses clean configuration coverage when Trivy omitted declared failures", 
   };
   assert.deepEqual(
     readTrivyReport(JSON.stringify({ ...trivy, Results: [withFinding] }), "configuration"),
-    { count: 1, gap: "partial" },
+    { count: 1, gap: "partial", findingSources: [missingHigh] },
   );
 });
 
@@ -87,14 +103,37 @@ it("preserves jar findings but requires the matching JVM manifest for coverage",
   assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results: [jar] }), "maven"), {
     count: 1,
     gap: "partial",
+    findingSources: [missingHigh],
   });
   assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results: [pom, jar] }), "maven"), {
     count: 1,
+    findingSources: [missingHigh],
   });
   assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results: [pom, jar] }), "gradle"), {
     count: 1,
     gap: "partial",
+    findingSources: [missingHigh],
   });
+});
+
+it("does not attach a Terraform line to a directory or accept an invalid line", () => {
+  const finding = { ID: "rule", Severity: "HIGH", Status: "FAIL" };
+  const result = { Target: "infra", Class: "config", Type: "terraform" };
+  const input = JSON.stringify({
+    ...trivy,
+    Results: [
+      { ...result, Misconfigurations: [{ ...finding, CauseMetadata: { StartLine: 2 } }] },
+      {
+        ...result,
+        Target: "infra/main.tf",
+        Misconfigurations: [{ ...finding, CauseMetadata: { StartLine: 0 } }],
+      },
+    ],
+  });
+  assert.deepEqual(readTrivyReport(input, "configuration").findingSources, [
+    missingHigh,
+    { severity: "high", evidence: { status: "invalid" } },
+  ]);
 });
 
 it("matches expected Terraform directories and exact Dockerfile targets", () => {

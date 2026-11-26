@@ -6,6 +6,9 @@ export type SourceEvidence =
   | { status: "located"; locations: [FindingEvidence, ...FindingEvidence[]] }
   | { status: "missing" | "invalid" };
 
+export type FindingSeverity = "critical" | "high" | "medium" | "low";
+export type FindingSource = { severity: FindingSeverity; evidence: SourceEvidence };
+
 const safeText = z.string().refine((text) => text.length > 0 && sanitizeDisplayText(text) === text);
 export const reportedLocationSchema = findingEvidenceSchema.extend({
   file: safeText,
@@ -16,6 +19,16 @@ export function reportedSourceEvidence(value: unknown): SourceEvidence {
   if (value === undefined) return { status: "missing" };
   const parsed = reportedLocationSchema.safeParse(value);
   return parsed.success ? { status: "located", locations: [parsed.data] } : { status: "invalid" };
+}
+
+export function reportedSourcePosition(
+  file: unknown,
+  line: unknown,
+  pattern: unknown,
+): SourceEvidence {
+  return line === undefined
+    ? { status: "missing" }
+    : reportedSourceEvidence({ file, line, pattern });
 }
 
 export function collectSourceEvidence(reports: Iterable<SourceEvidence>): SourceEvidence {
