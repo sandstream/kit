@@ -9,6 +9,7 @@ import {
   readListeners,
   type Listener,
 } from "./check-ai-devservers.js";
+import { checkFindingEvidence } from "./check-finding-evidence.js";
 
 const SS = [
   "LISTEN 0 4096 0.0.0.0:7860 0.0.0.0:*",
@@ -119,6 +120,37 @@ describe("aiDevServerRows", () => {
     assert.match(row.detail, /matched the port, not the process/);
   });
 
+  it("keeps one report-only source per observed non-loopback address", () => {
+    const rows = aiDevServerRows([
+      ...parseListenerTable(MAC_NETSTAT),
+      ...parseListenerTable(LINUX_NETSTAT),
+      ...parseProcNetTcp(PROC_TCP6),
+      ...parseListenerTable(WINDOWS_NETSTAT),
+      { host: "192.0.2.3", port: 8000 },
+      { host: "127.0.0.1", port: 8000 },
+    ]);
+    const row = rows.find(({ name }) => name.endsWith("port 8000"));
+    assert.ok(row);
+    assert.equal(row.hasFindings, true);
+    assert.equal(row.expectedReportedFindingCount, 3);
+    assert.deepEqual(
+      row.findingSources,
+      ["*:8000", "[::]:8000", "192.0.2.3:8000"].map((endpoint) => ({
+        severity: "medium",
+        evidence: { status: "missing", reported: [{ pattern: `TCP listener ${endpoint}` }] },
+      })),
+    );
+    const windows = rows.find(({ name }) => name.endsWith("port 8888"));
+    assert.deepEqual(windows?.findingSources?.[0]?.evidence, {
+      status: "missing",
+      reported: [{ pattern: "TCP listener 0.0.0.0:8888" }],
+    });
+    const checked = checkFindingEvidence(row);
+    assert.equal(checked.status, "warn");
+    assert.equal(checked.didNotRun, undefined);
+    assert.deepEqual(checked.findingSources, row.findingSources);
+  });
+
   it("passes when the AI dev ports listen on loopback only, or not at all", () => {
     const rows = aiDevServerRows([
       { host: "127.0.0.1", port: 7860 },
@@ -129,6 +161,8 @@ describe("aiDevServerRows", () => {
       rows.map((r) => r.status),
       ["pass"],
     );
+    assert.equal(rows[0].hasFindings, undefined);
+    assert.equal(rows[0].findingSources, undefined);
     assert.equal(aiDevServerRows([])[0].status, "pass");
   });
 
@@ -136,6 +170,8 @@ describe("aiDevServerRows", () => {
     const [row] = aiDevServerRows(null);
     assert.equal(row.status, "skip");
     assert.match(row.detail, /could not determine/);
+    assert.equal(row.hasFindings, undefined);
+    assert.equal(row.findingSources, undefined);
   });
 
   it("reads this machine's listeners without throwing", async () => {

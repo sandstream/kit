@@ -162,7 +162,13 @@ describe("ingest dispatch", () => {
       assert.equal(result[0].detail, raw);
       const strict = ingestStrict(format, data);
       assert.ok(strict.ok);
-      assert.deepEqual(strict.findings, result);
+      assert.equal(strict.coverage, "partial");
+      assert.equal(strict.findings.length, 1);
+      const [finding] = strict.findings;
+      assert.equal(finding.name, result[0].name);
+      assert.ok(finding.detail.startsWith(raw));
+      assert.equal(finding.hasFindings, true);
+      assert.equal(finding.scanIncomplete, true);
     }
   });
 

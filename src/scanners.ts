@@ -396,6 +396,29 @@ export interface MergedFinding extends SecurityCheckResult {
   epss?: { cve: string; score: number; percentile: number };
 }
 
+function mergedEvidenceStatus(
+  first: SecurityCheckResult["evidenceStatus"],
+  next: SecurityCheckResult["evidenceStatus"],
+): SecurityCheckResult["evidenceStatus"] {
+  if (first === undefined || first === next) return next;
+  if (next === undefined) return first;
+  const firstComplete = first.startsWith("complete");
+  const nextComplete = next.startsWith("complete");
+  if (firstComplete && nextComplete) return "complete";
+  if (firstComplete) return next;
+  if (nextComplete) return first;
+  return "partial";
+}
+
+function mergeFindingOutcome(existing: MergedFinding, incoming: SecurityCheckResult): void {
+  if (incoming.status === "fail") existing.status = "fail";
+  if (incoming.hasFindings) existing.hasFindings = true;
+  if (incoming.didNotRun) existing.didNotRun = true;
+  if (incoming.scanIncomplete) existing.scanIncomplete = true;
+  const evidenceStatus = mergedEvidenceStatus(existing.evidenceStatus, incoming.evidenceStatus);
+  if (evidenceStatus !== undefined) existing.evidenceStatus = evidenceStatus;
+}
+
 /** Merge equivalent findings and retain the maximum severity and contributing scanners. */
 export function mergeFindings(
   perScanner: { id: string; findings: SecurityCheckResult[] }[],
@@ -410,6 +433,7 @@ export function mergeFindings(
         continue;
       }
       if (!existing.scanners.includes(id)) existing.scanners.push(id);
+      mergeFindingOutcome(existing, f);
       if (f.sourceEvidence)
         existing.sourceEvidence = mergeSourceEvidence(existing.sourceEvidence, f.sourceEvidence);
       if (f.findingSources)

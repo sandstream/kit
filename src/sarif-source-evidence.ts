@@ -145,13 +145,14 @@ function coordinateEvidence(coordinate: {
   pattern: unknown;
 }): SourceEvidence {
   const { file, line, pattern } = coordinate;
-  if (file !== undefined && line === undefined) return reportedFindingLabels(file, pattern);
+  if (line === undefined) return reportedFindingLabels(file, pattern);
   const parsed = reportedLocationSchema.safeParse(coordinate);
   if (parsed.success) return { status: "located", locations: [parsed.data] };
   const invalid = parsed.error.issues.some(({ path }) => {
     return coordinate[path[0] as keyof typeof coordinate] !== undefined;
   });
-  return { status: invalid ? "invalid" : "missing" };
+  const labels = reportedFindingLabels(file, pattern);
+  return invalid ? { ...labels, status: "invalid" } : labels;
 }
 
 function readSarifPosition(
@@ -160,20 +161,24 @@ function readSarifPosition(
   fallbackPattern: unknown,
 ): { evidence: SourceEvidence; invalidArtifact?: boolean } {
   if (!isRecord(position)) return { evidence: { status: "invalid" } };
+  const sourcePattern = field(field(position, "properties"), SARIF_SOURCE_PATTERN_PROPERTY);
   const physical = field(position, "physicalLocation");
-  if (physical === undefined) return { evidence: { status: "missing" } };
+  if (physical === undefined) {
+    return { evidence: reportedFindingLabels(undefined, sourcePattern) };
+  }
   const artifact = field(physical, "artifactLocation");
   const region = field(physical, "region");
-  if ([physical, artifact, region].some(malformedRecord)) {
-    return { evidence: { status: "invalid" } };
-  }
   const source = sourceArtifact(artifact, artifacts);
-  const sourcePattern = field(field(position, "properties"), SARIF_SOURCE_PATTERN_PROPERTY);
+  const pattern = sourcePattern === undefined ? fallbackPattern : sourcePattern;
+  if ([physical, artifact, region].some(malformedRecord)) {
+    const labels = reportedFindingLabels(source.file, pattern);
+    return { evidence: { ...labels, status: "invalid" } };
+  }
   return {
     evidence: coordinateEvidence({
       file: source.file,
       line: field(region, "startLine"),
-      pattern: sourcePattern === undefined ? fallbackPattern : sourcePattern,
+      pattern,
     }),
     invalidArtifact: source.malformed,
   };
@@ -196,7 +201,15 @@ export function sarifSourceEvidence(
     if (source.evidence.status === "located") locations.push(...source.evidence.locations);
     else unlocated.push(source.evidence);
   }
-  const labels = collectSourceEvidence(unlocated.concat(readReportedSources(reportedSources)));
+  const suppliedLabels = collectSourceEvidence(
+    unlocated.concat(readReportedSources(reportedSources)),
+  );
+  // An explicit empty list means the exporter found no source labels for this result.
+  const noReportedLabels = Array.isArray(reportedSources) && reportedSources.length === 0;
+  const labels =
+    locations.length || suppliedLabels.reported?.length || noReportedLabels
+      ? suppliedLabels
+      : collectSourceEvidence([suppliedLabels, reportedFindingLabels(undefined, fallbackPattern)]);
   const malformed = invalidArtifact || labels.status === "invalid";
   const [first, ...rest] = locations;
   const evidence: SourceEvidence = first

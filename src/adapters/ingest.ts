@@ -9,6 +9,7 @@
  * Pure (string in → findings out); no I/O, so it's fully fixture-tested.
  */
 import type { AdvisoryPackage } from "../advisory-import-fact.js";
+import { checkFindingEvidence } from "../check-finding-evidence.js";
 import type { SecurityCheckResult } from "../check-security.js";
 import { readOsvSource } from "../osv-report.js";
 import {
@@ -391,10 +392,18 @@ function ingestOsvReport(parsed: unknown): IngestOutcome {
   const { results } = parsed;
   if (results === null) return reportFailure("missing", "OSV report has no results array");
   if (!Array.isArray(results)) return reportFailure("malformed", "invalid OSV report structure");
-  if (results.every(osvResult)) return { ok: true, findings: osvFindings({ results }) };
+  if (results.every(osvResult)) {
+    return { ok: true, findings: verifiedOsvFindings(results) };
+  }
   const readable = results.map(readableOsvResult).filter((entry) => entry !== undefined);
-  const findings = osvFindings({ results: readable });
+  const findings = verifiedOsvFindings(readable);
   return incompleteReport("malformed", findings, ["The OSV report contains invalid records."]);
+}
+
+function verifiedOsvFindings(results: OsvResult[]): SecurityCheckResult[] {
+  return osvFindings({ results }).map((finding) =>
+    checkFindingEvidence({ ...finding, hasFindings: true }),
+  );
 }
 
 function reportFailure(reportGap: IngestGap, reason: string): IngestOutcome {
@@ -409,6 +418,16 @@ function incompleteReport(
   return findings.length > 0
     ? { ok: true, findings, coverage: "partial", reportGap, notes }
     : reportFailure(reportGap, notes.join(" ") + " Scan coverage is unverified.");
+}
+
+function withFindingCoverage(outcome: IngestOutcome): IngestOutcome {
+  if (!outcome.ok || !outcome.findings.some((finding) => finding.scanIncomplete)) return outcome;
+  return {
+    ...outcome,
+    coverage: "partial",
+    reportGap: outcome.reportGap ?? "partial",
+    notes: [...(outcome.notes ?? []), "Some findings' source evidence could not be verified."],
+  };
 }
 
 function hasErrorNotification(notifications: unknown): boolean {
@@ -511,13 +530,13 @@ export function ingestSarifReport(parsed: unknown): IngestOutcome {
   const readable = runs.map(readableSarifRun).filter(isRecord);
   const normalized = readable as SarifRun[];
   const tally = { suppressed: 0, unjustifiedSuppressions: 0, malformedEvidence: false };
-  const findings = sarifFindings({ runs: normalized }, tally);
+  const findings = sarifFindings({ runs: normalized }, tally, { requireFindingEvidence: true });
   const declared = kitScanCoverage(normalized);
   const counted = sarifCoverage(readable, findings, {
     malformed: !runs.every(sarifRun) || declared.malformed || tally.malformedEvidence,
     declaredPartial: declared.partial,
   });
-  const outcome = withSarifSuppressions(counted, tally);
+  const outcome = withFindingCoverage(withSarifSuppressions(counted, tally));
   const scannerCoverage = declared.scanners;
   return scannerCoverage.length ? { ...outcome, scannerCoverage } : outcome;
 }
@@ -568,7 +587,7 @@ export function ingestStrict(format: IngestFormat, json: string): IngestOutcome 
     return reportFailure("malformed", "output is not valid JSON");
   }
   if (format === "sarif") return ingestSarifReport(parsed);
-  if (format === "osv") return ingestOsvReport(parsed);
+  if (format === "osv") return withFindingCoverage(ingestOsvReport(parsed));
   if (format === "cloudflare-audit") return ingestCloudflareAudit(parsed);
   return { ok: false, reason: "unknown report format" };
 }

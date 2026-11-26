@@ -3,9 +3,10 @@
  * Pure (string in → findings out); split from `ingest.ts`, which keeps the strict reader.
  */
 import type { SecurityCheckResult } from "../check-security.js";
+import { checkFindingEvidence } from "../check-finding-evidence.js";
 import { falsePositiveMarkSchema } from "../finding-evidence.js";
 import type { RuleRef } from "../rules/catalog.js";
-import type { SourceEvidence } from "../reported-source-evidence.js";
+import { validatedFindingLabel, type SourceEvidence } from "../reported-source-evidence.js";
 import {
   firstReportedSarifFile,
   indexedSarifEntry,
@@ -176,6 +177,20 @@ function keepSarifResult(res: SarifResult, tally: SarifTally): boolean {
   return true;
 }
 
+function sarifRuleIdentity(res: SarifResult, rules: SarifRule[] | undefined) {
+  const indexed = indexedSarifEntry(rules, res.ruleIndex) as SarifRule | undefined;
+  const indexedId = indexed?.id;
+  const ruleId = res.ruleId ?? indexedId;
+  const invalidIndex =
+    res.ruleIndex !== undefined && res.ruleIndex !== -1 && !validatedFindingLabel(indexedId);
+  const invalidRule = ruleId !== undefined && !validatedFindingLabel(ruleId);
+  return {
+    ruleId,
+    pattern: ruleId ?? (invalidIndex ? null : undefined),
+    malformed: invalidIndex || invalidRule,
+  };
+}
+
 function readSarifFinding(
   run: SarifRun,
   res: SarifResult,
@@ -183,33 +198,39 @@ function readSarifFinding(
   tally: SarifTally,
 ): SarifFinding | undefined {
   const driver = run.tool?.driver;
-  const indexed = indexedSarifEntry(driver?.rules, res.ruleIndex) as SarifRule | undefined;
-  const ruleId = res.ruleId ?? indexed?.id;
+  const identity = sarifRuleIdentity(res, driver?.rules);
   const { evidence, malformed } = sarifSourceEvidence(
     res.locations,
     run.artifacts,
-    ruleId,
+    identity.pattern,
     res.properties?.[SARIF_REPORTED_SOURCES_PROPERTY],
   );
   const sourceDetails = readSarifFindingSources(res.properties?.[SARIF_FINDING_SOURCES_PROPERTY]);
-  tally.malformedEvidence ||= malformed || sourceDetails.malformed;
+  tally.malformedEvidence ||= malformed || sourceDetails.malformed || identity.malformed;
   if (!keepSarifResult(res, tally)) return undefined;
+  const { ruleId } = identity;
   const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
   const finding = sarifFinding(driver?.name ?? "sarif", res, ruleId, rule, evidence);
   if (sourceDetails.sources.length) finding.findingSources = sourceDetails.sources;
   return finding;
 }
 
+function validateSarifFinding(finding: SarifFinding): SarifFinding {
+  const { fingerprint, occurrences } = finding;
+  return { ...checkFindingEvidence({ ...finding, hasFindings: true }), fingerprint, occurrences };
+}
+
 export function sarifFindings(
   log: SarifLog,
   tally: SarifTally = { suppressed: 0, unjustifiedSuppressions: 0, malformedEvidence: false },
+  { requireFindingEvidence = false }: { requireFindingEvidence?: boolean } = {},
 ): SarifFinding[] {
   const out: SarifFinding[] = [];
   for (const run of log.runs ?? []) {
     const rulesById = sarifRules(run);
     for (const res of run.results ?? []) {
       const finding = readSarifFinding(run, res, rulesById, tally);
-      if (finding) out.push(finding);
+      if (finding) out.push(requireFindingEvidence ? validateSarifFinding(finding) : finding);
     }
   }
   return collapseDuplicates(out);

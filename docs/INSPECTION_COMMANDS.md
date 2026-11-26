@@ -140,8 +140,12 @@ An invalid artifact index marks the report incomplete and keeps independently va
 `kit scan --sarif` exports each validated location and its source pattern.
 Kit stores the source pattern in the location's `sandstreamKit/sourcePattern` property for import.
 When the report supplies a file without a line, Kit keeps its file and pattern labels.
+When it supplies only a rule ID, Kit keeps that label without a physical position.
+Kit keeps a finding with unverifiable source evidence and marks the report partial.
+This also applies when another occurrence of the finding has a usable source.
 SARIF export carries these labels in the result's `sandstreamKit/reportedSources` property.
 The report still has no physical position for those labels.
+Export keeps distinct finding fingerprints as digests and keeps review findings as reviews.
 Kit applies a SARIF suppression only when each mark is accepted and has a `justification` of at least
 eight characters after trimming. Kit keeps results with an unreasoned mark and reports their count.
 
@@ -161,6 +165,7 @@ The SARIF export records each delegate's status and keeps coverage gaps visible 
 The Socket delegate checks the reported policy verdict and the process exit status.
 The Socket report does not identify the policy data used for that scan.
 Kit records Socket coverage as partial and retains reported policy violations.
+Policy findings keep available alert types and package identities without creating source positions.
 A Socket result cannot satisfy a required delegate, strict mode or a baseline update.
 An error without a policy verdict indicates that the scan did not complete.
 For a directory scan, Grype reports the scoped package inventory alongside its findings.

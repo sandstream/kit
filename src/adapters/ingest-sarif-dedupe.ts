@@ -91,6 +91,9 @@ export function collapseDuplicates(findings: SarifFinding[]): SarifFinding[] {
     }
     seen.occurrences += finding.occurrences;
     if (finding.status === "fail") seen.status = "fail";
+    if (finding.hasFindings) seen.hasFindings = true;
+    if (finding.scanIncomplete) seen.scanIncomplete = true;
+    if (finding.didNotRun) seen.didNotRun = true;
     if (finding.sourceEvidence)
       seen.sourceEvidence = mergeSourceEvidence(seen.sourceEvidence, finding.sourceEvidence);
     if (finding.findingSources)

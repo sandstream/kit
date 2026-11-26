@@ -102,7 +102,20 @@ it("requires the declared inventory and a distinct SARIF finding for each versio
   assert.equal(partial.findings?.length, 1);
   assert.equal((partial.findings?.[0] as { occurrences?: number }).occurrences, 2);
   const second = { ...row, message: { text: row.message.text.replace("1.0.0", "2.0.0") } };
-  assert.equal(settle([row, second], inventory).run.status, "ran");
+  const complete = settle([row, second], inventory);
+  assert.equal(complete.run.status, "ran");
+  assert.equal(complete.findings?.length, 2);
+  for (const finding of complete.findings ?? []) {
+    assert.equal(finding.hasFindings, true);
+    assert.deepEqual(finding.sourceEvidence, {
+      status: "missing",
+      reported: [{ pattern: "example-pkg" }],
+    });
+  }
+  const withoutRule = settle([row, { message: second.message }], inventory);
+  assert.equal(withoutRule.run.status, "partial");
+  assert.equal(withoutRule.findings?.length, 2);
+  assert.equal(withoutRule.findings?.[1].scanIncomplete, true);
 });
 
 it("binds Grype Maven coverage to the planned SBOM and checks findings in both reports", async () => {

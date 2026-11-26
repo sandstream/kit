@@ -3,6 +3,11 @@
  */
 import type { SecurityCheckResult } from "./check-security.js";
 import { reportText, scannerObject, scannerRecord } from "./check-scanner-evidence.js";
+import {
+  reportedFindingLabels,
+  validatedFindingLabel,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 
 const AUTH_CODES = new Set([401, 403]);
 const AUTH_TEXT = /request failed \((401|403)\)/;
@@ -13,18 +18,34 @@ interface SocketPolicy {
   reportGap?: "missing" | "malformed";
 }
 
+function socketAlertSource(type: string, keys: readonly string[]): FindingSource {
+  const [ecosystem, name, version] = keys.map(validatedFindingLabel);
+  const pattern = validatedFindingLabel(type) ?? "Socket CI: policy=error";
+  return {
+    severity: "high",
+    ...(ecosystem && name && version && { package: { ecosystem, name, version } }),
+    evidence: reportedFindingLabels(undefined, pattern),
+  };
+}
+
 // The CI report groups alerts by ecosystem, package and version.
-function readAlerts(value: unknown, depth: number): { valid: boolean; hasViolation: boolean } {
+function readAlerts(
+  value: unknown,
+  keys: readonly string[] = [],
+  sources?: FindingSource[],
+): { valid: boolean; hasViolation: boolean } {
   if (!scannerRecord(value)) return { valid: false, hasViolation: false };
-  if (depth === 0) {
-    const isViolation = value.policy === "error" && reportText(value.type);
+  if (keys.length === 3) {
+    const type = value.type;
+    const isViolation = value.policy === "error" && reportText(type);
+    if (isViolation && sources) sources.push(socketAlertSource(type, keys));
     return { valid: isViolation, hasViolation: isViolation };
   }
-  const entries = Object.values(value);
-  let valid = depth === 3 || entries.length > 0;
+  const entries = Object.entries(value);
+  let valid = keys.length === 0 || entries.length > 0;
   let hasViolation = false;
-  for (const entry of entries) {
-    const child = readAlerts(entry, depth - 1);
+  for (const [key, entry] of entries) {
+    const child = readAlerts(entry, [...keys, key], sources);
     valid &&= child.valid;
     hasViolation ||= child.hasViolation;
   }
@@ -37,7 +58,7 @@ export function readSocketPolicy(stdout: string): SocketPolicy {
   if (report?.ok !== true || !scannerRecord(data)) {
     return { reportedViolation: false, reportGap: socketFailureGap(stdout, report) };
   }
-  const alerts = readAlerts(data.alerts, 3);
+  const alerts = readAlerts(data.alerts);
   const { healthy, options } = data;
   const reportedViolation = healthy === false || alerts.hasViolation;
   if (
@@ -53,6 +74,21 @@ export function readSocketPolicy(stdout: string): SocketPolicy {
     return { reportedViolation };
   }
   return { verdict: healthy, reportedViolation };
+}
+
+function socketViolationSources(stdout: string): FindingSource[] {
+  const report = scannerObject(stdout);
+  const data = report?.data;
+  if (report?.ok !== true || !scannerRecord(data)) return [];
+  const sources: FindingSource[] = [];
+  readAlerts(data.alerts, [], sources);
+  if (sources.length === 0 && data.healthy === false) {
+    sources.push({
+      severity: "high",
+      evidence: reportedFindingLabels(undefined, "Socket CI: healthy=false"),
+    });
+  }
+  return sources;
 }
 
 function socketFailureGap(
@@ -95,6 +131,8 @@ export function exitGateFinding(
       status: "fail",
       detail: `${id} ci reported a dependency policy violation (see the ${id} dashboard)`,
       severity: "high",
+      hasFindings: true,
+      findingSources: socketViolationSources(out.stdout),
     };
   }
   const refused = refusedWith(out);

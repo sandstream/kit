@@ -14,6 +14,7 @@ import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import type { SecurityCheckResult } from "./check-security.js";
+import { reportedFindingLabels } from "./reported-source-evidence.js";
 
 const exec = promisify(execFile);
 
@@ -157,6 +158,15 @@ export function aiDevServerRows(listeners: Listener[] | null): SecurityCheckResu
       name: `${tool} port ${port}`,
       status: "warn",
       severity: "medium",
+      hasFindings: true,
+      expectedReportedFindingCount: hosts.length,
+      findingSources: hosts.map((host) => {
+        const address = host.includes(":") ? `[${host}]` : host;
+        return {
+          severity: "medium",
+          evidence: reportedFindingLabels(undefined, `TCP listener ${address}:${port}`),
+        };
+      }),
       detail: `port ${port} (${tool} default) is listening on ${shown}, not only 127.0.0.1: other hosts on the network can reach it. kit matched the port, not the process`,
       suggestion: `bind the server to 127.0.0.1 (for example --host 127.0.0.1), or firewall port ${port}`,
     });
