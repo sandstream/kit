@@ -1,6 +1,21 @@
 import { access } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
+import {
+  isOtherScannerFormat,
+  reportText,
+  scannerEvidence,
+  scannerGap,
+  scannerObject,
+  scannerRecord,
+  type ScannerGap,
+  type ScannerReport,
+} from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import {
+  reportedFindingLabels,
+  validatedFindingLabel,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import { execFileNoThrow, failedDetail, type ExecResult } from "./utils/execFileNoThrow.js";
 import { redactSecrets } from "./utils/redactSecrets.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
@@ -16,6 +31,7 @@ function unavailable(): SecurityCheckResult {
     severity: "low",
     suggestion: "Install license-checker through a triaged tool declaration, then re-run",
     didNotRun: true,
+    evidenceStatus: "unavailable",
   };
 }
 
@@ -30,24 +46,23 @@ function failureReason(result: ExecResult): string {
   return redactSecrets(diagnostic ?? fallback ?? lines.find(Boolean) ?? "").slice(0, 200);
 }
 
-function failure(result: ExecResult, invalidJson = false): SecurityCheckResult {
+function failure(result: ExecResult, gap: ScannerGap): SecurityCheckResult {
   const reason = failureReason(result);
-  const base = invalidJson
-    ? "license check failed: scanner output is not a valid license report"
-    : `license check failed (exit ${result.exitCode})${reason ? `: ${reason}` : ""}`;
+  const detail = `license check failed (exit ${result.exitCode})${reason ? `: ${reason}` : ""}`;
   return {
-    ...BASE,
-    status: "warn",
-    detail: failedDetail(base, result),
+    ...scannerEvidence(
+      {
+        ...BASE,
+        status: "warn",
+        detail: "",
+        suggestion:
+          "Run license-checker --json --production in the project and correct the reported error.",
+      },
+      0,
+      { ...gap, reason: failedDetail(detail, result) },
+    ),
     severity: "low",
-    suggestion:
-      "Run license-checker --json --production in the project and correct the reported error.",
-    didNotRun: true,
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /** One `[licenses.allow]` entry that has both a license and a reason. */
@@ -105,61 +120,110 @@ function listed(items: string[]): string {
   return `${items.slice(0, 3).join(", ")}${remainder}`;
 }
 
-/** Split copyleft packages into accepted ones and violations. Throws on a malformed entry. */
-function classify(
-  packages: Record<string, unknown>,
-  rules: AllowRule[],
-): { violations: string[]; accepted: string[] } {
-  const violations: string[] = [];
-  const accepted: string[] = [];
-  for (const [pkg, info] of Object.entries(packages)) {
-    if (!isRecord(info) || (info.licenses !== undefined && typeof info.licenses !== "string")) {
-      throw new Error("invalid license entry");
-    }
-    const license = info.licenses ?? "";
-    if (!PROBLEMATIC_LICENSES.some((name) => license.toUpperCase().includes(name))) continue;
-    if (isAllowed(pkg, license, rules)) accepted.push(pkg);
-    else violations.push(`${pkg} (${license})`);
-  }
-  return { violations, accepted };
+interface LicenseReport extends ScannerReport {
+  accepted: string[];
+  violations: string[];
+  findingSources: FindingSource[];
 }
 
-function scanVerdict(result: ExecResult, allowlist: Allowlist): SecurityCheckResult {
-  try {
-    const packages: unknown = JSON.parse(result.stdout);
-    if (!isRecord(packages)) return failure(result, true);
-    const { violations, accepted } = classify(packages, allowlist.rules);
-    const notes: string[] = [];
-    if (accepted.length) notes.push(`${accepted.length} accepted: ${listed(accepted)}`);
-    if (allowlist.invalid.length) {
-      notes.push(
-        `ignored [licenses.allow] entries with no reason or license: ${listed(allowlist.invalid)}`,
-      );
+function licenseFile(root: string, file: unknown): unknown {
+  if (!reportText(file) || !isAbsolute(file)) return file;
+  const local = relative(root, file);
+  return local && local !== ".." && !local.startsWith(".." + sep) && !isAbsolute(local)
+    ? local.split(sep).join("/")
+    : file;
+}
+
+type ReportedLicense = { pkg: string; license: string; file: unknown };
+
+function licenseFinding(root: string, { pkg, license, file }: ReportedLicense): FindingSource {
+  const name = packageName(pkg);
+  const version = pkg.slice(name.length + 1);
+  return {
+    severity: "medium",
+    package: { ecosystem: "npm", name, ...(version && { version }) },
+    evidence: reportedFindingLabels(licenseFile(root, file), license),
+  };
+}
+
+function recordLicense(
+  root: string,
+  finding: ReportedLicense,
+  rules: AllowRule[],
+  report: LicenseReport,
+): void {
+  const { pkg, license } = finding;
+  const upper = license.toUpperCase();
+  if (!PROBLEMATIC_LICENSES.some((name) => upper.includes(name))) return;
+  if (isAllowed(pkg, license, rules)) {
+    report.accepted.push(pkg);
+    return;
+  }
+  report.count++;
+  report.violations.push(`${pkg} (${license})`);
+  report.findingSources.push(licenseFinding(root, finding));
+}
+
+function readReport(root: string, stdout: string, rules: AllowRule[]): LicenseReport {
+  const report: LicenseReport = { count: 0, accepted: [], violations: [], findingSources: [] };
+  if (!stdout.trim()) return { ...report, gap: "missing" };
+  const packages = scannerObject(stdout);
+  if (!packages)
+    return { ...report, gap: "malformed", note: "scanner output is not a valid license report" };
+  if (isOtherScannerFormat(packages)) return { ...report, gap: "unsupported" };
+  if (Object.keys(packages).length === 0) return { ...report, gap: "missing" };
+
+  for (const [pkg, info] of Object.entries(packages)) {
+    if (!validatedFindingLabel(pkg) || !scannerRecord(info)) {
+      report.gap = "partial";
+      continue;
     }
-    const suffix = notes.length ? ` (${notes.join("; ")})` : "";
-    if (violations.length === 0 && allowlist.invalid.length === 0) {
-      return { ...BASE, status: "pass", detail: `no problematic licenses found${suffix}` };
+    const values = Array.isArray(info.licenses) ? [...new Set(info.licenses)] : [info.licenses];
+    if (values.length === 0) report.gap = "partial";
+    for (const value of values) {
+      const license = validatedFindingLabel(value);
+      if (!license?.trim() || license.trim().toUpperCase() === "UNKNOWN") {
+        report.gap = "partial";
+        continue;
+      }
+      recordLicense(root, { pkg, license, file: info.licenseFile }, rules, report);
     }
-    if (violations.length === 0) {
-      return {
-        ...BASE,
-        status: "warn",
-        detail: `no problematic licenses found${suffix}`,
-        severity: "low",
-        suggestion: "Give each [licenses.allow] entry in .kit.toml both a license and a reason.",
-      };
-    }
+  }
+  if (report.gap) report.note = "scanner output is not a valid license report for every package";
+  return report;
+}
+
+function licenseVerdict(report: LicenseReport, invalidRules: string[]): SecurityCheckResult {
+  const { violations, accepted } = report;
+  const notes: string[] = [];
+  if (accepted.length) notes.push(`${accepted.length} accepted: ${listed(accepted)}`);
+  if (invalidRules.length) {
+    notes.push(
+      `ignored [licenses.allow] entries with no reason or license: ${listed(invalidRules)}`,
+    );
+  }
+  const suffix = notes.length ? ` (${notes.join("; ")})` : "";
+  if (report.count > 0) {
     return {
       ...BASE,
       status: "warn",
-      detail: `${violations.length} copyleft license(s): ${listed(violations)}${suffix}`,
+      detail: `${report.count} copyleft license(s): ${listed(violations)}${suffix}`,
       severity: "medium",
       suggestion:
         'If the use is acceptable, add it under [licenses.allow] in .kit.toml: "<package or prefix*>" = { license = "<exact license>", reason = "<why>" }.',
+      hasFindings: true,
+      findingSources: report.findingSources,
     };
-  } catch {
-    return failure(result, true);
   }
+  const detail = `no problematic licenses found${suffix}`;
+  if (invalidRules.length === 0) return { ...BASE, status: "pass", detail };
+  return {
+    ...BASE,
+    status: "warn",
+    detail,
+    severity: "low",
+    suggestion: "Give each [licenses.allow] entry in .kit.toml both a license and a reason.",
+  };
 }
 
 /** Report license findings separately from a missing scanner or an incomplete scan. */
@@ -178,5 +242,9 @@ export async function checkLicenses(
     timeout: 120_000,
     cwd: root,
   });
-  return result.ok ? scanVerdict(result, await loadAllowlist(root)) : failure(result);
+  const allowlist = await loadAllowlist(root);
+  const report = readReport(root, result.stdout, allowlist.rules);
+  const gap = scannerGap(report, result);
+  if (gap && !result.ok && report.count === 0) return failure(result, gap);
+  return scannerEvidence(licenseVerdict(report, allowlist.invalid), report.count, gap);
 }

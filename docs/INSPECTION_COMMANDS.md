@@ -277,6 +277,13 @@ Kit locates the first matching pin in `requirements.txt` when the file still mat
 If the file changes, Kit keeps the finding from the snapshot and omits the file attribution.
 Kit reads the line from the original pin. pip-audit supplies no severity for the finding.
 
+## License check evidence
+
+The JSON security check keeps the package, version, license, and file reported for each copyleft finding.
+Kit records a missing position because the scanner supplies no line.
+An incomplete report retains readable findings and leaves coverage unverified.
+An accepted license requires an exact match and a reason in `[licenses.allow]`.
+
 ## Bumblebee finding evidence
 
 The JSON security check lists the affected package and the reported file and catalog rule.

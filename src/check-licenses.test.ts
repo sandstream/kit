@@ -56,13 +56,30 @@ it("preserves a copyleft finding when the scanner completes", async () => {
         ok: true,
         exitCode: 0,
         stderr: "npm WARN deprecated",
-        stdout: '{"fixture@1.0.0":{"licenses":"GPL-3.0"}}',
+        stdout: JSON.stringify({
+          "fixture@1.0.0": {
+            licenses: "GPL-3.0",
+            licenseFile: join(root, "node_modules", "fixture", "LICENSE"),
+          },
+        }),
       }),
     });
     assert.equal(result.status, "warn");
     assert.equal(result.severity, "medium");
     assert.equal(result.didNotRun, undefined);
     assert.match(result.detail, /fixture@1.0.0 \(GPL-3.0\)/);
+    assert.equal(result.evidenceStatus, "complete");
+    assert.equal(result.hasFindings, true);
+    assert.deepEqual(result.findingSources, [
+      {
+        severity: "medium",
+        package: { ecosystem: "npm", name: "fixture", version: "1.0.0" },
+        evidence: {
+          status: "missing",
+          reported: [{ file: "node_modules/fixture/LICENSE", pattern: "GPL-3.0" }],
+        },
+      },
+    ]);
   } finally {
     rmTemp(root);
   }
@@ -95,14 +112,14 @@ const LGPL_REPORT = JSON.stringify({
   "left-pad@1.3.0": { licenses: "MIT" },
 });
 
-async function licenseResult(kitToml: string | null, report = LGPL_REPORT) {
+async function licenseResult(kitToml: string | null, report = LGPL_REPORT, exitCode = 0) {
   const root = mkdtempSync(join(tmpdir(), "kit-license-allow-"));
   try {
     writeFileSync(join(root, "package.json"), "{}");
     if (kitToml !== null) writeFileSync(join(root, ".kit.toml"), kitToml);
     return await checkLicenses(root, {
       resolveToolBin: async () => "scanner",
-      execFileNoThrow: async () => ({ ok: true, exitCode: 0, stderr: "", stdout: report }),
+      execFileNoThrow: async () => ({ ok: exitCode === 0, exitCode, stderr: "", stdout: report }),
     });
   } finally {
     rmTemp(root);
@@ -149,4 +166,51 @@ it("matches an exact package name without a wildcard, and not a longer name", as
 it("keeps today's verdict when the repo has no .kit.toml", async () => {
   const result = await licenseResult(null);
   assert.equal(result.status, "warn");
+});
+
+it("retains findings from readable entries beside malformed entries or a failed process", async () => {
+  const good = { "@test/pkg@1.0.0": { licenses: "AGPL-3.0", licenseFile: "pkg/LICENSE" } };
+  const reports = [
+    await licenseResult(null, JSON.stringify({ ...good, "bad@1": { licenses: 42 } })),
+    await licenseResult(null, JSON.stringify(good), 1),
+  ];
+  for (const result of reports) {
+    assert.equal(result.evidenceStatus, "partial");
+    assert.equal(result.status, "warn");
+    assert.equal(result.scanIncomplete, true);
+    assert.equal(result.hasFindings, true);
+    assert.deepEqual(result.findingSources, [
+      {
+        severity: "medium",
+        package: { ecosystem: "npm", name: "@test/pkg", version: "1.0.0" },
+        evidence: { status: "missing", reported: [{ file: "pkg/LICENSE", pattern: "AGPL-3.0" }] },
+      },
+    ]);
+  }
+});
+
+it("applies an exception only to its exact license in a native array", async () => {
+  const result = await licenseResult(
+    '[licenses.allow]\n"example" = { license = "GPL-3.0", reason = "reviewed exception" }\n',
+    JSON.stringify({ "example@1.0.0": { licenses: ["GPL-3.0", "MIT", "AGPL-3.0", "AGPL-3.0"] } }),
+  );
+  assert.equal(result.evidenceStatus, "complete");
+  assert.match(result.detail, /1 copyleft license\(s\).*1 accepted/);
+  assert.deepEqual(
+    result.findingSources?.map(({ evidence }) => evidence),
+    [{ status: "missing", reported: [{ pattern: "AGPL-3.0" }] }],
+  );
+});
+
+it("does not verify coverage when a successful scanner returns no license information", async () => {
+  for (const [report, expected] of [
+    [{}, "missing"],
+    [{ "fixture@1": { licenses: "UNKNOWN" } }, "partial"],
+    [{ "fixture@1": { licenses: ["MIT", null] } }, "partial"],
+  ] as const) {
+    const result = await licenseResult(null, JSON.stringify(report));
+    assert.equal(result.evidenceStatus, expected);
+    assert.equal(result.status, "warn");
+    assert.equal(result.didNotRun, true);
+  }
 });
