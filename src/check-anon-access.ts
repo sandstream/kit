@@ -28,6 +28,12 @@ import { join, relative } from "node:path";
 import { columnsOf, normTable, splitStatements } from "./anon-sql-statements.js";
 import { loadPublicTables, type PublicTables } from "./anon-public-tables.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import {
+  collectSourceEvidence,
+  reportedSourcePosition,
+  type FindingSource,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
 
 const ANON_ACCESS_CHECK = "anonymous database access";
 
@@ -46,6 +52,7 @@ export interface ReadableTable {
   personalColumns: string[];
   /** The statements that open the table, for the report. */
   via: string[];
+  evidence: SourceEvidence;
 }
 
 export interface AnonAnalysis {
@@ -78,16 +85,19 @@ function rolesOf(clause: string | undefined): string[] {
     .filter(Boolean);
 }
 
+type SqlLocation = { file: string; line: number };
+
 interface State {
   tables: Map<string, Set<string>>;
   rls: Set<string>;
-  policies: Map<string, { table: string; open: boolean }>;
-  grants: Map<string, true>;
+  disabledRls: Map<string, SqlLocation>;
+  policies: Map<string, { table: string; open: boolean; location: SqlLocation }>;
+  grants: Map<string, SqlLocation>;
   /** Tables where REVOKE SELECT left anon only the columns granted afterwards. */
   columnLimit: Map<string, Set<string>>;
-  wildcard: boolean;
+  wildcard?: SqlLocation;
   /** Supabase only: public tables that still hold the default grant to anon. */
-  defaultGranted: Set<string>;
+  defaultGranted: Map<string, SqlLocation>;
   /** Supabase only: ALTER DEFAULT PRIVILEGES took select on new public tables away from anon. */
   defaultsRevoked: boolean;
   supabase: boolean;
@@ -133,11 +143,15 @@ function opensRowsToAnon(rest: string): boolean {
   return condition !== undefined && isOpenExpression(condition);
 }
 
-function applyPolicy(state: State, stmt: string): void {
+function applyPolicy(state: State, stmt: string, location: SqlLocation): void {
   const head = stmt.match(POLICY_HEAD_RE);
   if (!head) return;
   const table = normTable(head[2]);
-  state.policies.set(policyKey(table, head[1]), { table, open: opensRowsToAnon(head[3]) });
+  state.policies.set(policyKey(table, head[1]), {
+    table,
+    open: opensRowsToAnon(head[3]),
+    location,
+  });
 }
 
 const GRANT_RE = /^grant\s+([\w\s,]+?)\s+on\s+(?:table\s+)?([\s\S]+?)\s+to\s+([\w\x22,\s]+)/i;
@@ -164,21 +178,21 @@ function applyColumnGrant(state: State, stmt: string): boolean {
   return true;
 }
 
-function applyGrant(state: State, stmt: string, revoke: boolean): void {
-  const targets = anonGrantTargets(stmt, revoke);
+function applyGrant(state: State, stmt: string, location?: SqlLocation): void {
+  const targets = anonGrantTargets(stmt, location === undefined);
   if (targets === null) return;
   if (/^all\s+tables\s+in\s+schema\s+public$/i.test(targets.trim())) {
-    state.wildcard = !revoke;
-    if (revoke) state.grants.clear();
+    state.wildcard = location;
+    if (!location) state.grants.clear();
     return;
   }
   for (const t of targets.split(",")) {
     const table = normTable(t);
-    if (revoke) {
+    if (!location) {
       state.grants.delete(table);
       state.columnLimit.set(table, new Set());
     } else {
-      state.grants.set(table, true);
+      state.grants.set(table, location);
       state.columnLimit.delete(table);
     }
   }
@@ -193,9 +207,15 @@ function policyKey(table: string, name: string): string {
   return `${table}\u0000${name.replace(/\x22/g, "")}`;
 }
 
-function applyAlter(state: State, table: string, action: string): void {
-  if (/^enable\s+row\s+level\s+security\b/i.test(action)) state.rls.add(table);
-  if (/^disable\s+row\s+level\s+security\b/i.test(action)) state.rls.delete(table);
+function applyAlter(state: State, table: string, action: string, location: SqlLocation): void {
+  if (/^enable\s+row\s+level\s+security\b/i.test(action)) {
+    state.rls.add(table);
+    state.disabledRls.delete(table);
+  }
+  if (/^disable\s+row\s+level\s+security\b/i.test(action)) {
+    state.rls.delete(table);
+    state.disabledRls.set(table, location);
+  }
   for (const add of action.matchAll(
     /add\s+column\s+(?:if\s+not\s+exists\s+)?\x22?([A-Za-z_]\w*)\x22?/gi,
   )) {
@@ -208,9 +228,10 @@ function isPublicTable(table: string): boolean {
   return !table.includes(".");
 }
 
-function createTable(state: State, table: string, cols: string[]): void {
+function createTable(state: State, table: string, cols: string[], location: SqlLocation): void {
   addColumns(state, table, cols);
-  if (isPublicTable(table) && !state.defaultsRevoked) state.defaultGranted.add(table);
+  if (isPublicTable(table) && !state.defaultsRevoked && !state.defaultGranted.has(table))
+    state.defaultGranted.set(table, location);
 }
 
 function namesAnon(roles: string): boolean {
@@ -219,7 +240,7 @@ function namesAnon(roles: string): boolean {
 
 /** REVOKE SELECT or ALL … FROM anon removes the Supabase default grant; FROM public does not, anon holds its own. */
 function applyRevoke(state: State, stmt: string): void {
-  applyGrant(state, stmt, true);
+  applyGrant(state, stmt);
   const m = stmt.match(REVOKE_RE);
   if (!m || !/\b(select|all)\b/i.test(m[1]) || !namesAnon(m[3])) return;
   if (/^all\s+tables\s+in\s+schema\s+public$/i.test(m[2].trim())) {
@@ -248,20 +269,20 @@ function applyDefaultPrivileges(state: State, stmt: string): void {
   state.defaultsRevoked = m[2].toLowerCase() === "revoke";
 }
 
-function applyStatement(state: State, raw: string): void {
+function applyStatement(state: State, raw: string, location: SqlLocation): void {
   const stmt = raw.trim().replace(/\s+/g, " ");
   const create = stmt.match(CREATE_TABLE_RE);
-  if (create) return createTable(state, normTable(create[1]), columnsOf(create[2]));
+  if (create) return createTable(state, normTable(create[1]), columnsOf(create[2]), location);
   const alter = stmt.match(ALTER_TABLE_RE);
-  if (alter) return applyAlter(state, normTable(alter[1]), alter[2]);
+  if (alter) return applyAlter(state, normTable(alter[1]), alter[2], location);
   const drop = stmt.match(DROP_POLICY_RE);
   if (drop) {
     state.policies.delete(policyKey(normTable(drop[2]), drop[1]));
     return;
   }
-  if (/^create\s+policy\b/i.test(stmt)) return applyPolicy(state, stmt);
+  if (/^create\s+policy\b/i.test(stmt)) return applyPolicy(state, stmt, location);
   if (/^grant\b/i.test(stmt) && applyColumnGrant(state, stmt)) return;
-  if (/^grant\b/i.test(stmt)) return applyGrant(state, stmt, false);
+  if (/^grant\b/i.test(stmt)) return applyGrant(state, stmt, location);
   if (/^revoke\b/i.test(stmt)) return applyRevoke(state, stmt);
   if (/^drop\s+table\b/i.test(stmt)) return dropTables(state, stmt);
   if (/^alter\s+default\s+privileges\b/i.test(stmt)) applyDefaultPrivileges(state, stmt);
@@ -275,24 +296,50 @@ function personalOf(state: State, table: string): string[] {
 }
 
 function summarise(state: State): Omit<AnonAnalysis, "incomplete"> {
-  const via = new Map<string, string[]>();
-  const note = (table: string, how: string) => via.set(table, [...(via.get(table) ?? []), how]);
+  const paths = new Map<string, { via: Set<string>; sources: SourceEvidence[] }>();
+  const note = (table: string, how: string, location: SqlLocation, rule: string) => {
+    const path = paths.get(table) ?? { via: new Set<string>(), sources: [] };
+    path.via.add(how);
+    path.sources.push(reportedSourcePosition(location.file, location.line, rule));
+    paths.set(table, path);
+  };
+  const noteGrant = (table: string, how: string, location: SqlLocation, rule: string) => {
+    if (state.rls.has(table)) return;
+    note(table, how, location, rule);
+    const disabled = state.disabledRls.get(table);
+    if (disabled) note(table, how, disabled, "rls-disabled");
+  };
   for (const [key, p] of state.policies) {
-    if (p.open) note(p.table, `policy "${key.split("\u0000")[1]}" (USING true)`);
+    if (p.open)
+      note(
+        p.table,
+        `policy "${key.split("\u0000")[1]}" (USING true)`,
+        p.location,
+        "anon-open-policy",
+      );
   }
-  const grantedTables = state.wildcard ? [...state.tables.keys()] : [];
-  for (const t of [...state.grants.keys(), ...grantedTables]) {
-    if (!state.rls.has(t)) note(t, "GRANT SELECT to anon without row level security");
+  const grant = "GRANT SELECT to anon without row level security";
+  for (const [table, location] of state.grants)
+    noteGrant(table, grant, location, "anon-select-grant");
+  if (state.wildcard) {
+    for (const table of state.tables.keys())
+      noteGrant(table, grant, state.wildcard, "anon-schema-grant");
   }
-  for (const t of state.supabase ? state.defaultGranted : []) {
-    if (!state.rls.has(t))
-      note(t, "Supabase default grant to anon, row level security not enabled");
+  if (state.supabase) {
+    for (const [table, location] of state.defaultGranted)
+      noteGrant(
+        table,
+        "Supabase default grant to anon, row level security not enabled",
+        location,
+        "supabase-default-anon-grant",
+      );
   }
-  const readable = [...via.entries()]
-    .map(([table, how]) => ({
+  const readable = [...paths.entries()]
+    .map(([table, path]) => ({
       table,
       personalColumns: personalOf(state, table),
-      via: [...new Set(how)],
+      via: [...path.via],
+      evidence: collectSourceEvidence(path.sources),
     }))
     .sort((a, b) => a.table.localeCompare(b.table));
   return { readable };
@@ -306,11 +353,11 @@ export function analyzeAnonAccess(
   const state: State = {
     tables: new Map(),
     rls: new Set(),
+    disabledRls: new Map(),
     policies: new Map(),
     grants: new Map(),
     columnLimit: new Map(),
-    wildcard: false,
-    defaultGranted: new Set(),
+    defaultGranted: new Map(),
     defaultsRevoked: false,
     supabase: options.supabase === true,
   };
@@ -318,7 +365,8 @@ export function analyzeAnonAccess(
   for (const source of sources) {
     const { statements, unterminated } = splitStatements(source.text);
     if (unterminated) incomplete.push(source.file);
-    for (const stmt of statements) applyStatement(state, stmt);
+    for (const stmt of statements)
+      applyStatement(state, stmt.text, { file: source.file, line: stmt.line });
   }
   return { ...summarise(state), incomplete };
 }
@@ -489,12 +537,17 @@ function resultFor(
     };
   }
   const list = readable.map(describe).join("; ");
+  const findingSources: FindingSource[] = readable.map(({ personalColumns, evidence }) => ({
+    severity: personalColumns.length ? "high" : "medium",
+    evidence,
+  }));
   if (readable.some((t) => t.personalColumns.length > 0)) {
     return {
       ...BASE,
       status: "fail",
       severity: "high",
       hasFindings: true,
+      findingSources,
       detail: `anon can read ${readable.length} table(s) in ${count}: ${list}${suffix}`,
       suggestion: SUGGESTION,
     };
@@ -504,6 +557,7 @@ function resultFor(
     status: "warn",
     severity: "medium",
     hasFindings: true,
+    findingSources,
     detail: `anon can read ${readable.length} table(s) in ${count}, none with a personal-looking column: ${list}${suffix}`,
     suggestion: SUGGESTION,
   };

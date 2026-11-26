@@ -210,6 +210,12 @@ Each `[scan.client_exposed_allow]` exception needs a text reason of at least eig
 trimming. An invalid exception leaves the finding active. The JSON result gives the declaration's
 file, line, and rule for names read from `.env*` files.
 
+## Anonymous database access evidence
+
+`kit check --json` reports the migration file, line, and rule for each finding about anonymous
+database access. Kit follows the migration order to report the grants and policies that still apply.
+The Supabase default grant points to the table declaration. An explicit RLS disable adds its own location.
+
 ## OSV and Trivy security check evidence
 
 Kit checks the process exit status and the report before it verifies coverage.

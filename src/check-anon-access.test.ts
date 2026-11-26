@@ -366,6 +366,17 @@ describe("checkAnonAccess", () => {
       assert.match(r.detail, /content/);
       assert.match(r.detail, /phone/);
       assert.ok(r.suggestion);
+      assert.deepEqual(r.findingSources, [
+        {
+          severity: "high",
+          evidence: {
+            status: "located",
+            locations: [
+              { file: "supabase/migrations/002_policy.sql", line: 1, pattern: "anon-open-policy" },
+            ],
+          },
+        },
+      ]);
     } finally {
       rmTemp(dir);
     }
@@ -441,6 +452,38 @@ describe("checkAnonAccess: results", () => {
       rmTemp(dir);
     }
   });
+});
+
+it("reports the current grant and RLS lines after revocation and re-grant", async () => {
+  const dir = tree({
+    "migrations/001.sql": `${CONTENT_TABLE}\nGRANT SELECT ON content TO anon;`,
+    "migrations/002.sql":
+      "REVOKE SELECT ON content FROM anon;\nALTER TABLE content ENABLE ROW LEVEL SECURITY;",
+    "migrations/003.sql":
+      "/* a comment\nwith two lines */\nGRANT SELECT ON content TO anon;\nALTER TABLE content DISABLE ROW LEVEL SECURITY;",
+  });
+  try {
+    const row = await checkAnonAccess(dir);
+    assert.equal(row.status, "fail");
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [
+            { file: "migrations/003.sql", line: 3, pattern: "anon-select-grant" },
+            { file: "migrations/003.sql", line: 4, pattern: "rls-disabled" },
+          ],
+        },
+      },
+    ]);
+    writeFileSync(join(dir, "migrations/004.sql"), "REVOKE SELECT ON content FROM anon;\n");
+    const closed = await checkAnonAccess(dir);
+    assert.equal(closed.status, "pass");
+    assert.equal(closed.findingSources, undefined);
+  } finally {
+    rmTemp(dir);
+  }
 });
 
 describe("checkAnonAccess: unreadable files", () => {

@@ -97,26 +97,51 @@ function skipSpecial(text: string, i: number): Skip | null {
  * recognised only where they can start, so a dollar sign or comment opener inside another
  * construct cannot hide the statements that follow it.
  */
-export function splitStatements(text: string): { statements: string[]; unterminated: boolean } {
-  const statements: string[] = [];
+export interface SqlStatement {
+  text: string;
+  line: number;
+}
+
+function lineReader(text: string): (offset: number) => number {
+  let line = 1;
+  let next = text.indexOf("\n");
+  return (offset) => {
+    while (next !== -1 && next < offset) {
+      line++;
+      next = text.indexOf("\n", next + 1);
+    }
+    return line;
+  };
+}
+
+export function splitStatements(text: string): {
+  statements: SqlStatement[];
+  unterminated: boolean;
+} {
+  const statements: SqlStatement[] = [];
+  const lineAt = lineReader(text);
   let current = "";
+  let line: number | undefined;
   let unterminated = false;
   let i = 0;
   while (i < text.length) {
     const skip = skipSpecial(text, i);
     if (skip) {
+      if (skip.keep !== " ") line ??= lineAt(i);
       current += skip.keep;
       i = skip.end;
       unterminated ||= skip.unterminated === true;
     } else if (text[i] === ";") {
-      statements.push(current);
+      if (line !== undefined) statements.push({ text: current, line });
       current = "";
+      line = undefined;
       i++;
     } else {
+      if (/\S/.test(text[i])) line ??= lineAt(i);
       current += text[i++];
     }
   }
-  statements.push(current);
+  if (line !== undefined) statements.push({ text: current, line });
   return { statements, unterminated };
 }
 
