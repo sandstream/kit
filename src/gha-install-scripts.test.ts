@@ -26,6 +26,10 @@ describe("auditInstallScripts: flags secrets", () => {
     assert.equal(rows[0].severity, "high");
     assert.equal(rows[0].status, "warn");
     assert.equal(rows[0].rule?.id, "CWE-829");
+    assert.deepEqual(rows[0].findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [{ file: ".github/workflows/ci.yml", line: 9, pattern: "gha-install-scripts" }],
+    });
     assert.match(rows[0].detail, /secrets NPM_TOKEN/);
     assert.match(rows[0].suggestion ?? "", /--ignore-scripts/);
     assert.match(rows[0].suggestion ?? "", /job that holds no secrets/);
@@ -61,21 +65,29 @@ describe("auditInstallScripts: flags secrets", () => {
     assert.equal(names(content).length, 1);
   });
 
-  it("finds the right line for a job id that holds a dash, after a job whose id it extends", () => {
+  it("anchors the install to the parsed job when an earlier script repeats its job name", () => {
     const content = wf(
       "jobs:",
       "  dogfood:",
       "    steps:",
-      "      - run: echo hi",
+      "      - run: |",
+      "          dogfood-scan:",
+      "          echo hi",
       "  dogfood-scan:",
       "    env:",
       "      T: ${{ secrets.T }}",
       "    steps:",
       "      - run: npm ci",
     );
-    assert.deepEqual(names(content), [
-      "install scripts run with credentials: job dogfood-scan (ci.yml:9)",
-    ]);
+    const rows = auditInstallScripts(content, "ci.yml");
+    assert.deepEqual(
+      rows.map((row) => row.name),
+      ["install scripts run with credentials: job dogfood-scan (ci.yml:11)"],
+    );
+    assert.deepEqual(rows[0].findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [{ file: ".github/workflows/ci.yml", line: 11, pattern: "gha-install-scripts" }],
+    });
   });
 });
 

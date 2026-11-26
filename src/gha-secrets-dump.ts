@@ -15,6 +15,7 @@
  * step holds every secret, so kit names it.
  */
 import type { SecurityCheckResult } from "./check-security.js";
+import { workflowFindingSource } from "./gha-finding-evidence.js";
 
 const SECRETS_DUMP_RULE = {
   id: "CWE-200",
@@ -44,6 +45,7 @@ export function auditSecretsDump(content: string, file: string): SecurityCheckRe
       suggestion:
         "pass each secret the step needs by name; if nobody on the team added this step, treat the repository's secrets as stolen and rotate them",
       rule: SECRETS_DUMP_RULE,
+      findingSources: [workflowFindingSource(file, "gha-secrets-dump", "high", lines)],
     },
   ];
 }
