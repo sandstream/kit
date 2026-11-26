@@ -160,7 +160,9 @@ describe("checkAdvisoryBaseline", () => {
       rmTemp(dir);
     }
   });
+});
 
+describe("checkAdvisoryBaseline finding sources", () => {
   it("retains the new advisory and stale baseline entry when npm verifies its scope", async () => {
     const dir = repo({ baseline: [adv(oldId, "moderate")] });
     try {
@@ -226,7 +228,9 @@ describe("checkAdvisoryBaseline", () => {
       rmTemp(dir);
     }
   });
+});
 
+describe("checkAdvisoryBaseline without a complete scan", () => {
   it("skips with a reason when there is no lockfile to audit against", async () => {
     const dir = repo({ baseline: [adv("GHSA-2222-3333-4444", "high")] });
     try {
