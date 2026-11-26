@@ -226,7 +226,9 @@ describe("runUserAgentAudit", () => {
       rmTemp(root);
     }
   });
+});
 
+describe("runUserAgentAudit coverage summaries", () => {
   it("passes clean user surfaces with a count", () => {
     const home = homeWith({
       ".claude/skills/fmt/SKILL.md": "# Format\nRun the formatter on changed files.\n",
