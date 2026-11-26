@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 import { gateIdentityFacts, identifyGate } from "./gate-identity.js";
 import { judgeEvidence, type EvidenceFacts } from "./check-enforcement-evidence.js";
+import { checkFindingEvidence } from "./check-finding-evidence.js";
 import { WRAPPER_MARKER } from "./kit-wrapper.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -99,6 +100,67 @@ describe("identifyGate", () => {
     symlinkSync(cli, link);
     assert.equal(identifyGate(`${q(link)} gate-bash`).kit, true);
   });
+});
+
+it("binds the effective gate commands to the settings files where they were read", (t) => {
+  const root = sandbox(t);
+  const home = join(root, "home");
+  const stub = exe(join(root, "stub"), "#!/bin/sh\nexit 0\n");
+  const old = fakePackage(root, "sandstream-kit", "7.0.0");
+  const bad = `${q(stub)} gate-bash`;
+  const previous = `${q(process.execPath)} ${q(old)} gate-env`;
+  const settings = [
+    "{",
+    `  "outside": { "command": ${q(bad)} },`,
+    '  "hooks": {',
+    '    "PreToolUse": [{',
+    '      "hooks": [{',
+    `        "command": ${q(previous)},`,
+    String.raw`        "com\u006dand": ` + q(bad),
+    "      }]",
+    "    }]",
+    "  }",
+    "}",
+  ].join("\r\n");
+  const compact = JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ command: previous }] }] } });
+  mkdirSync(join(root, ".claude"));
+  mkdirSync(join(home, ".claude"), { recursive: true });
+  writeFileSync(join(root, ".claude", "settings.json"), settings);
+  writeFileSync(join(root, ".claude", "settings.local.json"), compact);
+  writeFileSync(join(home, ".claude", "settings.json"), compact);
+
+  const identity = gateIdentityFacts(root, "7.5.0", home);
+  assert.equal(identity.notKit.length, 1);
+  assert.deepEqual(identity.otherVersions, ["7.0.0"]);
+  const input = {
+    liveness: { installGate: true, envGate: true, everInstalled: true, problems: [] },
+    proof: { total: 6, failed: [], inconclusive: [], notRun: [] },
+    bypass: { entries: [] },
+    now: 0,
+  } satisfies EvidenceFacts;
+  const nonKit = checkFindingEvidence(judgeEvidence({ ...input, identity }));
+  const versions = checkFindingEvidence(
+    judgeEvidence({ ...input, identity: { ...identity, notKit: [] } }),
+  );
+  assert.equal(nonKit.status, "fail");
+  assert.equal(versions.status, "warn");
+  assert.equal(nonKit.scanIncomplete, undefined);
+  assert.equal(versions.scanIncomplete, undefined);
+  const position = (file: string, line: number, pattern: string) => ({
+    status: "located",
+    locations: [{ file, line, pattern }],
+  });
+  assert.deepEqual(
+    nonKit.findingSources?.map((s) => s.evidence),
+    [position(".claude/settings.json", 7, "enforcement-gate-not-kit")],
+  );
+  assert.deepEqual(
+    versions.findingSources?.map((s) => s.evidence),
+    [
+      position(".claude/settings.local.json", 1, "enforcement-gate-other-version"),
+      position("~/.claude/settings.json", 1, "enforcement-gate-other-version"),
+    ],
+  );
 });
 
 describe("gateIdentityFacts", () => {

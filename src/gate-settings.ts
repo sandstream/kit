@@ -9,9 +9,9 @@ import { dirname, join } from "node:path";
 import { portableGatesMode } from "./portable-gate.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
-export interface PreToolUseGroup {
+export interface PreToolUseGroup<Command = string> {
   matcher?: string;
-  hooks?: { type?: string; command: string }[];
+  hooks?: { type?: string; command: Command }[];
 }
 
 const SHARED_SETTINGS = ".claude/settings.json";
@@ -35,16 +35,70 @@ export async function gateSettingsFile(cwd: string): Promise<string> {
   return tracked.ok ? LOCAL_SETTINGS : SHARED_SETTINGS;
 }
 
-/** PreToolUse groups from one settings file; none when it is missing or unparseable. */
-export function groupsIn(path: string): PreToolUseGroup[] {
+function parseGroups<Command>(text: string): PreToolUseGroup<Command>[] {
   try {
-    const settings = JSON.parse(readFileSync(path, "utf-8")) as {
-      hooks?: Record<string, PreToolUseGroup[]>;
+    const settings = JSON.parse(text) as {
+      hooks?: Record<string, PreToolUseGroup<Command>[]>;
     };
     return Array.isArray(settings.hooks?.PreToolUse) ? settings.hooks.PreToolUse : [];
   } catch {
     return []; // missing or unparseable settings hold no gates
   }
+}
+
+function readSettings(path: string): string {
+  try {
+    return readFileSync(path, "utf-8");
+  } catch {
+    return "";
+  }
+}
+
+/** PreToolUse groups from one settings file; none when it is missing or unparseable. */
+export function groupsIn(path: string): PreToolUseGroup[] {
+  return parseGroups<string>(readSettings(path));
+}
+
+function hookCommands<Command>(text: string): Command[] {
+  return parseGroups<Command>(text)
+    .flatMap((group) => group.hooks ?? [])
+    .map((hook) => hook.command);
+}
+
+/** Replace string values of command properties with the positions of their keys. */
+function commandLineWitness(text: string): string {
+  const token = /"(?:[^"\\]|\\.)*"|\r\n?|\n/g;
+  const stringValue = /[ \t\r\n]*:[ \t\r\n]*("(?:[^"\\]|\\.)*")/dy;
+  const parts: string[] = [];
+  let line = 1;
+  let cursor = 0;
+  for (const match of text.matchAll(token)) {
+    if (!match[0].startsWith('"')) {
+      line++;
+      continue;
+    }
+    if (JSON.parse(match[0]) !== "command") continue;
+    stringValue.lastIndex = match.index + match[0].length;
+    const interval = stringValue.exec(text)?.indices?.[1];
+    if (!interval) continue;
+    const [start, end] = interval;
+    parts.push(text.slice(cursor, start), String(line));
+    cursor = end;
+  }
+  return parts.join("") + text.slice(cursor);
+}
+
+/** Read one snapshot and use JSON's own key and array semantics to select the active commands. */
+export function gateCommandsIn(path: string): { command: string; line?: number }[] {
+  const text = readSettings(path);
+  const original = hookCommands<string>(text);
+  if (original.length === 0) return [];
+  const witnessed = hookCommands<number>(commandLineWitness(text));
+  return original.flatMap((command, index) => {
+    if (typeof command !== "string") return [];
+    const line = witnessed[index];
+    return [{ command, ...(typeof line === "number" ? { line } : {}) }];
+  });
 }
 
 /** PreToolUse groups from a settings file and the settings.local.json beside it. */
