@@ -182,12 +182,19 @@ export interface DirectAdvisories {
   ids: string[];
 }
 
+type PackageAdvisories = PackageRef & { ids: readonly string[] };
+
 /** For each direct dependency, the advisories in its closure (itself included). Clean ones are left out. */
 export function advisoriesPerDirect(
   graph: DepGraph,
   found: ReadonlyMap<string, string[]>,
 ): DirectAdvisories[] {
-  const rows: DirectAdvisories[] = [];
+  return advisoryInventory(graph, found).direct;
+}
+
+export function advisoryInventory(graph: DepGraph, found: ReadonlyMap<string, string[]>) {
+  const direct: DirectAdvisories[] = [];
+  const matched = new Map<string, PackageAdvisories>();
   for (const [name, start] of graph.direct) {
     const seen = new Set<string>();
     const stack = [start];
@@ -198,14 +205,21 @@ export function advisoriesPerDirect(
       seen.add(id);
       const node = graph.nodes.get(id);
       if (!node) continue;
-      for (const a of found.get(`${node.name}@${node.version}`) ?? []) ids.add(a);
+      const key = keyOf(node);
+      const known = found.get(key);
+      if (known?.length) {
+        const { name, version } = node;
+        matched.set(key, { name, version, ids: known });
+        for (const advisory of known) ids.add(advisory);
+      }
       stack.push(...node.deps);
     }
     if (ids.size > 0) {
-      rows.push({ name, dev: graph.nodes.get(start)?.dev ?? false, ids: [...ids] });
+      direct.push({ name, dev: graph.nodes.get(start)?.dev ?? false, ids: [...ids] });
     }
   }
-  return rows.sort((a, b) => b.ids.length - a.ids.length || a.name.localeCompare(b.name));
+  direct.sort((a, b) => b.ids.length - a.ids.length || a.name.localeCompare(b.name));
+  return { direct, packages: [...matched.values()] };
 }
 
 /** The real I/O: `fetch` with a timeout and a size cap, and the cache file under ~/.kit. */

@@ -308,6 +308,13 @@ The JSON check reports the file, line and pattern for provider-shaped keys and g
 Generic matches remain unverified. The report omits matched values.
 If a candidate file cannot be read, the check reports partial coverage and keeps the findings it has.
 
+## Dependency surface advisory evidence
+
+Optional OSV results include the package, version and advisory ID.
+Kit reports the lockfile used for the dependency graph as a source label.
+The lookup provides package facts without physical line numbers.
+A partial lookup keeps cached advisory evidence and marks coverage as partial.
+
 ## Advisory baseline evidence
 
 A missing `.kit/advisories.json` leaves the comparison disabled.
