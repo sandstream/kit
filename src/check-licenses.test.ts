@@ -202,6 +202,28 @@ it("applies an exception only to its exact license in a native array", async () 
   );
 });
 
+it("keeps the license and package when optional file metadata is malformed", async () => {
+  for (const licenseFile of [null, "", 42, "broken\u001b[31mLICENSE"]) {
+    const result = await licenseResult(
+      null,
+      JSON.stringify({ "fixture@1.0.0": { licenses: "GPL-3.0", licenseFile } }),
+    );
+    assert.equal(result.status, "warn");
+    assert.equal(result.severity, "medium");
+    assert.equal(result.hasFindings, true);
+    assert.equal(result.evidenceStatus, "partial");
+    assert.equal(result.scanIncomplete, true);
+    assert.deepEqual(result.findingSources, [
+      {
+        severity: "medium",
+        package: { ecosystem: "npm", name: "fixture", version: "1.0.0" },
+        evidence: { status: "missing", reported: [{ pattern: "GPL-3.0" }] },
+      },
+    ]);
+    assert.doesNotMatch(JSON.stringify(result), /31mLICENSE/);
+  }
+});
+
 it("does not verify coverage when a successful scanner returns no license information", async () => {
   for (const [report, expected] of [
     [{}, "missing"],

@@ -5,7 +5,12 @@ import { ingestStrict } from "./adapters/ingest.js";
 import { reportText, scannerObject, scannerRecord } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
-import { readSemgrepDocument, semgrepFindingLevel } from "./semgrep-report.js";
+import { SARIF_FINDING_SOURCES_PROPERTY } from "./sarif-source-evidence.js";
+import {
+  readSemgrepDocument,
+  semgrepFindingLevel,
+  semgrepSourceEvidence,
+} from "./semgrep-report.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 const MAX_SARIF_BYTES = 64 * 1024 * 1024;
@@ -38,7 +43,8 @@ function fileInScope(root: string, name: string): boolean {
 }
 
 type Location = { path: string; line?: number; column?: number };
-type Match = Location & { id: string; level: Level };
+type MatchIdentity = Location & { id: string };
+type Match = MatchIdentity & { level: Level; start: unknown };
 
 function coordinate(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
@@ -61,7 +67,7 @@ function nativeMatch(value: unknown): Match | undefined {
       : kind === "warning"
         ? "warning"
         : "note";
-  return { id, path: pathKey(path), ...nativeCoordinates(start), level };
+  return { id, path: pathKey(path), ...nativeCoordinates(start), level, start };
 }
 
 function nativeCoordinates(value: unknown): Omit<Location, "path"> {
@@ -86,7 +92,7 @@ function sarifLocation(value: unknown): Location | undefined {
   }
 }
 
-function sarifMatch(value: unknown): Omit<Match, "level"> | undefined {
+function sarifMatch(value: unknown): MatchIdentity | undefined {
   if (!scannerRecord(value) || !reportText(value.ruleId) || !Array.isArray(value.locations))
     return undefined;
   const location = value.locations[0];
@@ -95,8 +101,25 @@ function sarifMatch(value: unknown): Omit<Match, "level"> | undefined {
   return target && { ...target, id: value.ruleId };
 }
 
-function key({ id, path, line, column }: Omit<Match, "level">): string {
+function key({ id, path, line, column }: MatchIdentity): string {
   return JSON.stringify([id, path, line, column]);
+}
+
+const fallbackSeverity = {
+  critical: "critical",
+  error: "high",
+  warning: "medium",
+  note: "low",
+} as const;
+
+function fallbackProperties({ id, path, level, start }: Match) {
+  const cvss = level === "critical" ? { "security-severity": "9.5" } : undefined;
+  const evidence = semgrepSourceEvidence(path, start, id);
+  if (evidence.status !== "invalid") return cvss;
+  return {
+    ...cvss,
+    [SARIF_FINDING_SOURCES_PROPERTY]: [{ severity: fallbackSeverity[level], evidence }],
+  };
 }
 
 const normalizedPriority = { critical: 3, high: 2, medium: 1, low: 0 } as const;
@@ -137,16 +160,18 @@ function reconcile(
 function fallbackRun(matches: Match[]) {
   return {
     tool: { driver: { name: "Semgrep" } },
-    results: matches.map(({ id, path, line, column, level }) => ({
-      ruleId: id,
-      level: level === "critical" ? "error" : level,
-      ...(level === "critical" ? { properties: { "security-severity": "9.5" } } : {}),
+    results: matches.map((match) => ({
+      ruleId: match.id,
+      level: match.level === "critical" ? "error" : match.level,
+      properties: fallbackProperties(match),
       message: { text: "Semgrep reported a rule finding" },
       locations: [
         {
           physicalLocation: {
-            artifactLocation: { uri: path },
-            ...(line === undefined ? {} : { region: { startLine: line, startColumn: column } }),
+            artifactLocation: { uri: match.path },
+            ...(match.line === undefined
+              ? {}
+              : { region: { startLine: match.line, startColumn: match.column } }),
           },
         },
       ],

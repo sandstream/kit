@@ -82,6 +82,19 @@ export function reportedFindingLabels(rawFile: unknown, rawPattern: unknown): So
   };
 }
 
+/** Keep validated labels when an optional line is missing or its position is unusable. */
+export function reportedPositionOrLabels(
+  file: unknown,
+  line: unknown,
+  pattern: unknown,
+): SourceEvidence {
+  if (line === undefined) return reportedFindingLabels(file, pattern);
+  const position = reportedSourcePosition(file, line, pattern);
+  return position.status === "located"
+    ? position
+    : { ...reportedFindingLabels(file, pattern), status: "invalid" };
+}
+
 export function collectSourceEvidence(reports: Iterable<SourceEvidence>): SourceEvidence {
   let fallback: "missing" | "invalid" = "missing";
   const unique = new Map<string, FindingEvidence>();

@@ -115,6 +115,9 @@ function checkedSource(source?: SourceEvidence): SourceEvidence | undefined {
 }
 
 function checkedFinding(finding: FindingSource): FindingSource {
+  if (!finding || typeof finding !== "object" || Array.isArray(finding)) {
+    return { evidence: { status: "invalid" } };
+  }
   const evidence = checkedSource(finding.evidence) ?? { status: "invalid" as const };
   const { archiveEvidence, ...rest } = finding;
   if (
@@ -124,6 +127,16 @@ function checkedFinding(finding: FindingSource): FindingSource {
     return { ...rest, evidence };
   }
   return evidence === finding.evidence ? finding : { ...finding, evidence };
+}
+
+function checkedFindings(sources: FindingSource[] | undefined): {
+  findingSources?: FindingSource[];
+  rejected: boolean;
+} {
+  if (sources === undefined) return { rejected: false };
+  if (!Array.isArray(sources)) return { rejected: true };
+  const findingSources = sources.map(checkedFinding);
+  return { findingSources, rejected: findingSources.some((finding, i) => finding !== sources[i]) };
 }
 
 function matchesExpectedFindings(
@@ -149,21 +162,59 @@ function hasOnlyReportedLabels({ evidence, archiveEvidence }: FindingSource): bo
   return evidence.status === "missing" && !archiveEvidence && Boolean(evidence.reported?.length);
 }
 
+function usableSource(source?: SourceEvidence): boolean {
+  return (
+    source?.status === "located" ||
+    (source?.status === "missing" && Boolean(source.reported?.length))
+  );
+}
+
+function hasRequiredFindingEvidence(
+  sources: FindingSource[] | undefined,
+  rowSource: SourceEvidence | undefined,
+  marked: boolean | undefined,
+): boolean {
+  if (sources?.length) {
+    return sources.every(
+      ({ evidence, archiveEvidence }) => archiveEvidence || usableSource(evidence),
+    );
+  }
+  return !marked || usableSource(rowSource);
+}
+
+const INCOMPLETE_SOURCE_NOTE = "; scan incomplete: finding source evidence could not be verified";
+
+function incompleteFindingEvidence(row: SecurityCheckResult): SecurityCheckResult {
+  const complete = row.evidenceStatus === "complete" || row.evidenceStatus === "complete-empty";
+  return {
+    ...row,
+    status: row.status === "fail" ? "fail" : "warn",
+    didNotRun: true,
+    scanIncomplete: true,
+    ...(complete ? { evidenceStatus: "partial" as const } : {}),
+    detail: row.detail.endsWith(INCOMPLETE_SOURCE_NOTE)
+      ? row.detail
+      : row.detail + INCOMPLETE_SOURCE_NOTE,
+  };
+}
+
 /** Reject unverified coordinates without losing the verdict, available sources or reported labels. */
 export function checkFindingEvidence(row: SecurityCheckResult): SecurityCheckResult {
   const {
     expectedLocatedFindingCount,
     expectedArchiveFindingCount,
     expectedReportedFindingCount,
+    findingSources: originalFindings,
+    sourceEvidence: originalEvidence,
     ...result
   } = row;
-  const sourceEvidence = checkedSource(row.sourceEvidence);
-  let rejected = sourceEvidence !== row.sourceEvidence;
-  const findingSources = row.findingSources?.map((finding) => {
-    const checked = checkedFinding(finding);
-    rejected ||= checked !== finding;
-    return checked;
-  });
+  const sourceEvidence = checkedSource(originalEvidence);
+  const checked = checkedFindings(originalFindings);
+  const { findingSources } = checked;
+  let rejected =
+    checked.rejected ||
+    sourceEvidence !== originalEvidence ||
+    !hasRequiredFindingEvidence(findingSources, sourceEvidence, row.hasFindings);
   const declared = [
     expectedLocatedFindingCount,
     expectedArchiveFindingCount,
@@ -177,15 +228,11 @@ export function checkFindingEvidence(row: SecurityCheckResult): SecurityCheckRes
       expectedReportedFindingCount ?? 0,
     );
   }
-  if (!rejected) return declared ? result : row;
-
-  return {
+  if (!rejected && !declared) return row;
+  const projected = {
     ...result,
-    status: result.status === "fail" ? "fail" : "warn",
-    didNotRun: true,
-    scanIncomplete: true,
-    detail: `${result.detail}; scan incomplete: finding source evidence could not be verified`,
     ...(sourceEvidence ? { sourceEvidence } : {}),
     ...(findingSources ? { findingSources } : {}),
   };
+  return rejected ? incompleteFindingEvidence(projected) : projected;
 }

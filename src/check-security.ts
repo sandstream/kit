@@ -75,6 +75,7 @@ import { npmLockfileCover } from "./check-pinned-lockfile.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import {
   gitHistoryScope,
+  historyFindingEvidence,
   readBasicSecretGrep,
   readSecretsIgnore,
   type SecretsIgnoreEntry,
@@ -1406,8 +1407,13 @@ function classifyTrufflehogReport(
     if (!valid) malformed = true;
     const classification = classifyTrufflehogFinding(finding, readFile, ignores);
     counts[classification]++;
-    if (classification === "verified") findingSources.push({ severity: "critical", ...source });
-    if (classification === "unverified") findingSources.push({ severity: "medium", ...source });
+    if (classification === "verified" || classification === "unverified") {
+      if (source.evidence.status === "invalid") malformed = true;
+      findingSources.push({
+        severity: classification === "verified" ? "critical" : "medium",
+        ...source,
+      });
+    }
   }
   return { counts, malformed, findingSources };
 }
@@ -1642,7 +1648,7 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
     scope.limit,
   );
   const row = describeTrufflehogResult(counts, gap);
-  const described = findingSources.length ? { ...row, findingSources } : row;
+  const described = { ...row, ...historyFindingEvidence(findingSources, invalidLines) };
   return describeHistoryIgnoreProblems(described, invalidLines);
 }
 
@@ -1665,7 +1671,8 @@ function describeTrufflehogResult(
   gap?: ScannerGap,
 ): SecurityCheckResult {
   const { verified, unverified, publicByDesign, example, ignored } = counts;
-  const total = verified + unverified + publicByDesign + example + ignored;
+  const actionable = verified + unverified;
+  const total = actionable + publicByDesign + example + ignored;
   const notes = [
     publicByDesign > 0
       ? `${publicByDesign} public-by-design client key(s) (Firebase web config / DSN). Check API-key restrictions and security rules.`
@@ -1689,7 +1696,7 @@ function describeTrufflehogResult(
     row.detail =
       "no actionable committed secrets (TruffleHog detectors, history reachable from local Git refs)";
   }
-  const result = scannerEvidence(row, total, gap);
+  const result = scannerEvidence(row, gap ? actionable : total, gap);
   return notes.length ? { ...result, detail: `${result.detail}. ${notes.join(" ")}` } : result;
 }
 
@@ -2150,6 +2157,7 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
           status: blocking ? "fail" : "warn",
           detail: `${count} security finding(s). Run semgrep scan --config ${config}`,
           severity: blocking ? "high" : "medium",
+          hasFindings: true,
         }
       : {
           category: "supply-chain",

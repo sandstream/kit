@@ -57,11 +57,44 @@ it("retains valid findings when other records or coverage data are invalid", () 
         locations: [{ file: "sample.js", line: 7, pattern: "sample-rule" }],
       },
     },
-    { severity: "medium", evidence: { status: "missing" } },
+    {
+      severity: "medium",
+      evidence: { status: "missing", reported: [{ file: "sample.js", pattern: "sample-rule" }] },
+    },
   ]);
   const malformed = readSemgrepReport(JSON.stringify({ results }));
   assert.equal(malformed.gap, "malformed");
   assert.equal(malformed.count, 2);
+});
+
+it("distinguishes absent and invalid Semgrep coordinates without discarding safe labels", () => {
+  const starts = [undefined, {}, { line: 0 }, { line: "3" }, 3, null];
+  const results = starts.map((start) => ({ ...finding("WARNING"), start }));
+  const report = readSemgrepReport(JSON.stringify({ ...clean, results }));
+  assert.equal(report.count, starts.length);
+  assert.equal(report.blocking, false);
+  assert.equal(report.gap, undefined);
+  assert.deepEqual(
+    report.findingSources,
+    ["missing", "missing", "invalid", "invalid", "invalid", "invalid"].map((status) => ({
+      severity: "medium",
+      evidence: { status, reported: [{ file: "sample.js", pattern: "sample-rule" }] },
+    })),
+  );
+});
+
+it("keeps only labels that pass validation when a Semgrep coordinate cannot be used", () => {
+  const results = [
+    { ...finding("ERROR"), path: "sample\n.js", start: { line: 7 } },
+    { ...finding("WARNING"), check_id: "sample\n-rule" },
+  ];
+  const report = readSemgrepReport(JSON.stringify({ ...clean, results }));
+  assert.equal(report.count, 2);
+  assert.equal(report.blocking, true);
+  assert.deepEqual(report.findingSources, [
+    { severity: "high", evidence: { status: "invalid", reported: [{ pattern: "sample-rule" }] } },
+    { severity: "medium", evidence: { status: "invalid", reported: [{ file: "sample.js" }] } },
+  ]);
 });
 
 it("recognizes native severity names and excludes informational findings from the gate count", () => {

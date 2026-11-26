@@ -215,6 +215,48 @@ it("binds a reported lockfile line only to an exact, unambiguous package in the 
   );
 });
 
+it("keeps reported labels when multiple valid package rows match a Trivy advisory", () => {
+  const report = readTrivyReport(
+    JSON.stringify({
+      ...trivy,
+      Results: [
+        {
+          Class: "lang-pkgs",
+          Type: "npm",
+          Target: "package-lock.json",
+          Packages: [4, 9, 12].map((line) => ({
+            Name: "example",
+            Version: "1.2.3",
+            Locations: [{ StartLine: line }],
+          })),
+          Vulnerabilities: [
+            {
+              VulnerabilityID: "FIXTURE-ADVISORY",
+              Severity: "HIGH",
+              PkgName: "example",
+              InstalledVersion: "1.2.3",
+            },
+          ],
+        },
+      ],
+    }),
+    "vulnerability",
+  );
+  assert.deepEqual(report, {
+    count: 1,
+    findingSources: [
+      {
+        severity: "high",
+        package: { ecosystem: "npm", name: "example", version: "1.2.3" },
+        evidence: {
+          status: "missing",
+          reported: [{ file: "package-lock.json", pattern: "FIXTURE-ADVISORY" }],
+        },
+      },
+    ],
+  });
+});
+
 it("retains a Trivy advisory ID when package metadata and the reported path are unsafe", () => {
   const raw = JSON.stringify({
     ...trivy,

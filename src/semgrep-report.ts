@@ -5,7 +5,7 @@ import {
   type ScannerReport,
 } from "./check-scanner-evidence.js";
 import { parseJsonObject } from "./utils/json-object.js";
-import { reportedSourcePosition } from "./reported-source-evidence.js";
+import { reportedPositionOrLabels } from "./reported-source-evidence.js";
 
 const MAX_SEMGREP_REPORT_BYTES = 64 * 1024 * 1024;
 
@@ -64,6 +64,11 @@ export function readSemgrepDocument(raw: string): SemgrepDocument {
   return { coverage: assessCoverage(report, doc), document: doc };
 }
 
+export function semgrepSourceEvidence(file: unknown, start: unknown, pattern: unknown) {
+  const line = start === undefined || scannerRecord(start) ? start?.line : null;
+  return reportedPositionOrLabels(file, line, pattern);
+}
+
 function addFinding(report: SemgrepReport, entry: unknown): void {
   const level = semgrepFindingLevel(entry);
   if (level === undefined) report.gap = "partial";
@@ -71,12 +76,11 @@ function addFinding(report: SemgrepReport, entry: unknown): void {
   const extra = entry.extra as Record<string, unknown>;
   const severity =
     extra.severity === "CRITICAL" ? "critical" : level === "blocking" ? "high" : "medium";
-  const line = scannerRecord(entry.start) ? entry.start.line : entry.start;
   report.count++;
   if (level === "blocking") report.blocking = true;
   (report.findingSources ??= []).push({
     severity,
-    evidence: reportedSourcePosition(entry.path, line, entry.check_id),
+    evidence: semgrepSourceEvidence(entry.path, entry.start, entry.check_id),
   });
 }
 

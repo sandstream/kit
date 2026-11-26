@@ -67,8 +67,11 @@ describe("externalFindingResults (no-false-green)", () => {
     assert.equal(row.evidenceStatus, "partial");
     assert.deepEqual(row.findingSources, [
       { severity: "high", evidence: { status: "located", locations: [point(4), point(9)] } },
-      { severity: "high", evidence: { status: "missing" } },
-      { severity: "critical", evidence: { status: "invalid" } },
+      { severity: "high", evidence: { status: "missing", reported: [{ pattern: "other" }] } },
+      {
+        severity: "critical",
+        evidence: { status: "invalid", reported: [{ pattern: "vendor/rule.v1" }] },
+      },
     ]);
     assert.doesNotMatch(JSON.stringify(row), /private-id|31m/);
   });
@@ -115,6 +118,25 @@ describe("externalFindingResults (no-false-green)", () => {
     assert.equal(results[0].evidenceStatus, "malformed");
     assert.match(results[0].detail, /3 unparseable/);
   });
+});
+
+it("keeps safe evidence fields without echoing a credential-shaped ID or coordinate", () => {
+  const marker = ["gh", "p_", "Q".repeat(36)].join("");
+  const records = [
+    { id: marker },
+    { id: "file-case", evidence: { file: marker, line: 6, pattern: "source/rule" } },
+    { id: "rule-case", evidence: { file: "src/sample.ts", line: 2, pattern: marker } },
+  ].map((record) => JSON.stringify({ source: "fixture", severity: "medium", ...record }));
+  const [row] = externalFindingResults(parseExternalFindings(records.join("\n")));
+  assert.equal(JSON.stringify(row).includes(marker), false);
+  assert.deepEqual(
+    row.findingSources?.map(({ evidence }) => evidence),
+    [
+      { status: "missing" },
+      { status: "invalid", reported: [{ pattern: "source/rule" }] },
+      { status: "invalid", reported: [{ file: "src/sample.ts", pattern: "rule-case" }] },
+    ],
+  );
 });
 
 describe("reference integration: the shipped kit-plugin-* emit shapes ingest cleanly", () => {
@@ -338,7 +360,7 @@ describe("checkExternalFindings legacy records", () => {
       writeFileSync(
         join(dir, EXTERNAL_FINDINGS_FILE),
         [
-          '{"source":"in-house.scanner","severity":"informational"}',
+          '{"source":"in-house.scanner","severity":"informational","id":"GATE-42"}',
           '{"source":"in-house.scanner","severity":"low","timestamp":"2000-01-01T00:00:00Z"}',
         ].join("\r\n"),
       );
@@ -348,6 +370,10 @@ describe("checkExternalFindings legacy records", () => {
       assert.equal(finding.didNotRun, undefined);
       assert.equal(finding.hasFindings, true);
       assert.equal(finding.evidenceStatus, "partial");
+      assert.deepEqual(finding.findingSources, [
+        { severity: "low", evidence: { status: "missing", reported: [{ pattern: "GATE-42" }] } },
+        { severity: "low", evidence: { status: "missing" } },
+      ]);
       assert.match(finding.detail, /2 low/);
       assert.match(finding.detail, /completeness and freshness/);
     } finally {
@@ -390,6 +416,35 @@ describe("checkExternalFindings legacy records", () => {
       rmTemp(dir);
     }
   });
+});
+
+it("keeps verified labels from incomplete external source coordinates", () => {
+  const input = [
+    { id: "FINDING-7", evidence: { file: "src/a.ts" } },
+    { id: "FINDING-8", evidence: { file: "src/b.ts", pattern: "detector.rule", line: 0 } },
+    { id: "bad\u001b[31mid", evidence: { pattern: "direct-rule" } },
+    { id: "unsafe\nidentifier" },
+  ]
+    .map((finding) => JSON.stringify({ source: "scanner", severity: "medium", ...finding }))
+    .join("\n");
+  const [row] = externalFindingResults(parseExternalFindings(input));
+  assert.equal(row.status, "warn");
+  assert.equal(row.scanIncomplete, true);
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "medium",
+      evidence: { status: "missing", reported: [{ file: "src/a.ts", pattern: "FINDING-7" }] },
+    },
+    {
+      severity: "medium",
+      evidence: { status: "invalid", reported: [{ file: "src/b.ts", pattern: "detector.rule" }] },
+    },
+    {
+      severity: "medium",
+      evidence: { status: "missing", reported: [{ pattern: "direct-rule" }] },
+    },
+    { severity: "medium", evidence: { status: "missing" } },
+  ]);
 });
 
 describe("externalFindingResults: repeated (source, id) records", () => {

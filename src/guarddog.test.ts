@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { securityCheckToJson } from "./check-run.js";
 import { classifyGuardDog, guardDogScope } from "./guarddog.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
 
@@ -92,10 +93,57 @@ it("keeps findings separate when positions are invalid or absent", () => {
   assert.equal(row.status, "fail");
   assert.equal(row.evidenceStatus, "complete");
   assert.deepEqual(
-    row.findingSources?.map(({ evidence }) => evidence.status),
-    ["located", "invalid", "missing"],
+    row.findingSources?.map(({ evidence }) => evidence),
+    [
+      { status: "located", locations: [{ file: "valid.py", line: 7, pattern: "unicode" }] },
+      { status: "invalid", reported: [{ file: "bad.py", pattern: "unicode" }] },
+      { status: "invalid", reported: [{ pattern: "unicode" }] },
+      { status: "missing", reported: [{ pattern: "typosquatting" }] },
+    ],
   );
-  assert.doesNotMatch(JSON.stringify(row), /outside\.py|control\.py|bad\.py|similar to/);
+  assert.doesNotMatch(JSON.stringify(row), /outside\.py|control\.py|similar to/);
+});
+
+it("retains reported files and rule names when the scanner did not see a physical line", () => {
+  const fixture = { code: "private fixture code", message: "private fixture message" };
+  const results = {
+    unicode: [{ ...fixture, location: "pkg/example.py" }, fixture],
+    typosquatting: "private legacy report text",
+  };
+  const rows = [entry("a", "1.0.0", { ...clean, issues: 2, results }), entry("b", "2.1.0")];
+  const out = securityCheckToJson(classifyGuardDog(run(JSON.stringify(rows)), npm));
+  assert.equal(out.status, "fail");
+  assert.equal(out.evidenceStatus, "complete");
+  assert.equal(out.scanIncomplete, undefined);
+  assert.deepEqual(
+    out.findingSources,
+    [
+      { file: "pkg/example.py", pattern: "unicode" },
+      { pattern: "unicode" },
+      { pattern: "typosquatting" },
+    ].map((label) => ({
+      severity: "critical",
+      package: { ecosystem: "npm", name: "a", version: "1.0.0" },
+      evidence: { status: "missing", reported: [label] },
+    })),
+  );
+  assert.doesNotMatch(JSON.stringify(out), /private/);
+});
+
+it("keeps unattributed issue counts and unsafe rule keys visibly incomplete", () => {
+  for (const results of [{}, { "unsafe\nrule": "private legacy report text" }]) {
+    const rows = [entry("a", "1.0.0", { ...clean, issues: 1, results }), entry("b", "2.1.0")];
+    const out = securityCheckToJson(classifyGuardDog(run(JSON.stringify(rows)), npm));
+    assert.equal(out.status, "fail");
+    assert.equal(out.severity, "critical");
+    assert.equal(out.hasFindings, true);
+    assert.equal(out.evidenceStatus, "partial");
+    assert.equal(out.scanIncomplete, true);
+    assert.equal(out.findingSources?.length, 1);
+    assert.equal(out.findingSources[0].evidence.status === "located", false);
+    assert.equal(out.findingSources[0].evidence.reported, undefined);
+    assert.doesNotMatch(JSON.stringify(out), /unsafe|private/);
+  }
 });
 
 it("separates an empty target from omitted package results and missing stdout", () => {

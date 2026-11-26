@@ -22,12 +22,15 @@ import { resolve } from "node:path";
 import {
   isOtherScannerFormat,
   scannerObject,
+  scannerRecord,
   type ScannerReportGap,
 } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import {
   collectSourceEvidence,
+  reportedFindingLabels,
   reportedSourceEvidence,
+  validatedFindingLabel,
   type FindingSeverity,
   type FindingSource,
   type SourceEvidence,
@@ -94,6 +97,18 @@ function* reportLines(input: string | Buffer): Iterable<string | undefined> {
   }
 }
 
+function externalSourceEvidence(raw: unknown, source: string, id?: string): SourceEvidence {
+  const position = reportedSourceEvidence(raw);
+  if (position.status === "located") return position;
+
+  const entry = scannerRecord(raw) ? raw : undefined;
+  const rule = validatedFindingLabel(entry?.pattern);
+  const identity = safeSourceName(source) ? validatedFindingLabel(id) : undefined;
+  const labels = reportedFindingLabels(entry?.file, rule ?? identity);
+  const missingLine = entry && entry.line === undefined && (entry.pattern === undefined || rule);
+  return missingLine || raw === undefined ? labels : { ...labels, status: "invalid" };
+}
+
 /** Parse finding records and count unusable nonempty records. */
 export function parseExternalFindings(input: string | Buffer): ParsedExternalFindings {
   const findings: ExternalFinding[] = [];
@@ -112,13 +127,14 @@ export function parseExternalFindings(input: string | Buffer): ParsedExternalFin
       malformed++;
       continue;
     }
+    const id = typeof obj.id === "string" ? obj.id : undefined;
     findings.push({
       source,
       severity,
       title: typeof obj.title === "string" ? obj.title : undefined,
-      id: typeof obj.id === "string" ? obj.id : undefined,
+      id,
       package: typeof obj.package === "string" ? obj.package : undefined,
-      evidence: reportedSourceEvidence(obj.evidence),
+      evidence: externalSourceEvidence(obj.evidence, source, id),
     });
   }
   return { findings, malformed };
@@ -212,10 +228,12 @@ function findingResult(source: string, records: ExternalFinding[]): SecurityChec
   };
 }
 
+function safeSourceName(source: string): boolean {
+  return /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(source) && redactSecrets(source) === source;
+}
+
 function sourceLabel(source: string): string {
-  if (/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(source) && redactSecrets(source) === source) {
-    return source;
-  }
+  if (safeSourceName(source)) return source;
   return `source [${createHash("sha256").update(source).digest("hex").slice(0, 12)}]`;
 }
 

@@ -2,7 +2,6 @@ import { access } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
   isOtherScannerFormat,
-  reportText,
   scannerEvidence,
   scannerGap,
   scannerObject,
@@ -13,6 +12,7 @@ import {
 import type { SecurityCheckResult } from "./check-security.js";
 import {
   reportedFindingLabels,
+  validatedFindingFile,
   validatedFindingLabel,
   type FindingSource,
 } from "./reported-source-evidence.js";
@@ -126,23 +126,24 @@ interface LicenseReport extends ScannerReport {
   findingSources: FindingSource[];
 }
 
-function licenseFile(root: string, file: unknown): unknown {
-  if (!reportText(file) || !isAbsolute(file)) return file;
+function licenseFile(root: string, raw: unknown): string | undefined {
+  const file = validatedFindingFile(raw);
+  if (file === undefined || !isAbsolute(file)) return file;
   const local = relative(root, file);
   return local && local !== ".." && !local.startsWith(".." + sep) && !isAbsolute(local)
-    ? local.split(sep).join("/")
+    ? validatedFindingFile(local.split(sep).join("/"))
     : file;
 }
 
 type ReportedLicense = { pkg: string; license: string; file: unknown };
 
-function licenseFinding(root: string, { pkg, license, file }: ReportedLicense): FindingSource {
+function licenseFinding(pkg: string, license: string, file: string | undefined): FindingSource {
   const name = packageName(pkg);
   const version = pkg.slice(name.length + 1);
   return {
     severity: "medium",
     package: { ecosystem: "npm", name, ...(version && { version }) },
-    evidence: reportedFindingLabels(licenseFile(root, file), license),
+    evidence: reportedFindingLabels(file, license),
   };
 }
 
@@ -161,7 +162,9 @@ function recordLicense(
   }
   report.count++;
   report.violations.push(`${pkg} (${license})`);
-  report.findingSources.push(licenseFinding(root, finding));
+  const file = licenseFile(root, finding.file);
+  if (finding.file !== undefined && file === undefined) report.gap = "partial";
+  report.findingSources.push(licenseFinding(pkg, license, file));
 }
 
 function readReport(root: string, stdout: string, rules: AllowRule[]): LicenseReport {

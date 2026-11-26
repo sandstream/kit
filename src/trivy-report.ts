@@ -97,7 +97,10 @@ function packagePositions(result: Record<string, unknown>): Map<string, PackageL
     const keys = [packageKey(pkg.Name, pkg.Version)];
     if (reportText(pkg.ID)) keys.push(packageKey(pkg.Name, pkg.Version, pkg.ID));
     for (const key of keys) {
-      if (key !== undefined) positions.set(key, positions.has(key) ? null : line);
+      if (key === undefined) continue;
+      // A duplicate can leave no unique row. A malformed position stays invalid.
+      if (positions.get(key) === null || line === null) positions.set(key, null);
+      else positions.set(key, positions.has(key) ? undefined : line);
     }
   }
   return positions;

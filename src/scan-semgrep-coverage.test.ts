@@ -182,3 +182,32 @@ it("uses the rule default severity and matches a specific column", async () => {
     await rmTemp(root);
   }
 });
+
+it("keeps invalid native coordinates and safe labels distinct in the SARIF fallback", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-invalid-source-"));
+  try {
+    writeFileSync(join(root, "source.py"), "value = 42\n");
+    const [original] = native.results;
+    const invalid = { ...original, start: { line: 0, col: 2 } };
+    const output = await runSemgrepWithCoverage(root, ["scan", "--json", "."], async () => ({
+      ok: true,
+      stdout: JSON.stringify({ ...native, results: [invalid] }),
+    }));
+    assert.equal(output.evidence?.status, "partial");
+    const parsed = ingestStrict("sarif", output.stdout);
+    assert.ok(parsed.ok);
+    const [result] = parsed.findings;
+    assert.equal(parsed.findings.length, 1);
+    assert.equal(result.status, "fail");
+    assert.equal(result.severity, "high");
+    assert.deepEqual(result.findingSources, [
+      {
+        severity: "high",
+        evidence: { status: "invalid", reported: [{ file: "source.py", pattern: "fixture-rule" }] },
+      },
+    ]);
+    assert.doesNotMatch(output.stdout, /startLine/);
+  } finally {
+    await rmTemp(root);
+  }
+});

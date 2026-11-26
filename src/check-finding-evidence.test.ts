@@ -21,6 +21,51 @@ const finding = {
   hasFindings: true,
 } satisfies SecurityCheckResult;
 
+it("requires evidence for a confirmed finding even when no count was declared", () => {
+  const row = { ...finding, status: "warn" as const, evidenceStatus: "complete" as const };
+  const result = checkFindingEvidence(row);
+  assert.equal(result.didNotRun, true);
+  assert.equal(result.scanIncomplete, true);
+  assert.equal(result.evidenceStatus, "partial");
+  assert.equal(gateStatus(result), "fail");
+  assert.equal(gateStatus(result, { lenient: true }), "warn");
+  assert.deepEqual(checkFindingEvidence(result), result);
+  assert.equal(securityCheckToJson(result).detail, result.detail);
+
+  const diagnostic = { ...row, hasFindings: undefined };
+  assert.deepEqual(checkFindingEvidence(diagnostic), diagnostic);
+});
+
+it("requires evidence for each attached finding and retains its usable siblings", () => {
+  const unlabeled: FindingSource = { evidence: { status: "missing" } };
+  const labels: FindingSource = {
+    evidence: { status: "missing", reported: [{ pattern: "scanner-rule" }] },
+  };
+  const result = checkFindingEvidence({
+    ...finding,
+    findingSources: [ruleSource, labels, unlabeled],
+    sourceEvidence: labels.evidence,
+  });
+  assert.equal(result.scanIncomplete, true);
+  assert.deepEqual(result.findingSources, [ruleSource, labels, unlabeled]);
+  assert.deepEqual(checkFindingEvidence(result), result);
+  const rowSource = securityCheckToJson({ ...finding, sourceEvidence: labels.evidence });
+  assert.equal(rowSource.scanIncomplete, undefined);
+});
+
+it("rejects manifestly malformed finding source collections", () => {
+  const nonArray = JSON.parse('{"evidence":{"status":"located"}}');
+  const rejected = securityCheckToJson({ ...finding, findingSources: nonArray });
+  assert.equal(rejected.scanIncomplete, true);
+  assert.equal(rejected.findingSources, undefined);
+  const partlyUsable = securityCheckToJson({
+    ...finding,
+    findingSources: [ruleSource, JSON.parse("null")],
+  });
+  assert.equal(partlyUsable.scanIncomplete, true);
+  assert.deepEqual(partlyUsable.findingSources, [ruleSource, { evidence: { status: "invalid" } }]);
+});
+
 it("flags a finding whose required locations are missing from check JSON", () => {
   const result = securityCheckToJson({ ...finding, expectedLocatedFindingCount: 1 });
   assert.equal(result.status, "fail");
