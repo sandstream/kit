@@ -10,7 +10,7 @@ export async function runOsvWithCoverage(
   run: (args: string[], directory: string) => Promise<ExecResult>,
   excludeProviders: boolean,
 ): Promise<ScannerProcess> {
-  const { files, incomplete } = await findOsvManifests(root, { excludeProviders });
+  const { files, incomplete } = await findOsvManifests(root, { excludeProviders, delegate: true });
   const process = await runOsvSourceScan(args, (argv) => run(argv, root));
   const report = readOsvReport(process.stdout);
   const evidence = await readCoverage(root, files, incomplete, process, report);

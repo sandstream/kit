@@ -1,21 +1,57 @@
-/** Inventory of dependency files that rely on the project OSV check. */
+/** Inventory of dependency files for the OSV check and the recursive delegate. */
 import { readdir } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 
-const MANIFESTS = new Set([
+const CHECK_FILES = new Set([
   "go.mod",
   "Cargo.lock",
   "composer.lock",
   "Gemfile.lock",
   "pubspec.lock",
 ]);
+// Stable names from the OSV source-scanning format list.
+const DELEGATE_FILES = new Set([
+  ...CHECK_FILES,
+  "buildscript-gradle.lockfile",
+  "bun.lock",
+  "cabal.project.freeze",
+  "conan.lock",
+  "gems.locked",
+  "gradle.lockfile",
+  "mix.lock",
+  "osv-scanner-custom.json",
+  "package_config.json",
+  "package-lock.json",
+  "packages.config",
+  "packages.lock.json",
+  "pdm.lock",
+  "Pipfile.lock",
+  "pnpm-lock.yaml",
+  "poetry.lock",
+  "pom.xml",
+  "pylock.toml",
+  "renv.lock",
+  "requirements.txt",
+  "stack.yaml.lock",
+  "uv.lock",
+  "yarn.lock",
+]);
 const SKIPPED_DIRS = new Set(["node_modules", "target", ".git", "dist", "vendor", ".venv"]);
 const MAX_DEPTH = 5;
 const MAX_ENTRIES = 5000;
 
+function isDelegateFile(name: string, dir: string): boolean {
+  return (
+    DELEGATE_FILES.has(name) ||
+    name === "deps.json" ||
+    name.endsWith(".deps.json") ||
+    (name === "verification-metadata.xml" && basename(dir) === "gradle")
+  );
+}
+
 export async function findOsvManifests(
   root: string,
-  { excludeProviders = false } = {},
+  { excludeProviders = false, delegate = false } = {},
 ): Promise<{
   files: string[];
   incomplete: boolean;
@@ -37,7 +73,9 @@ export async function findOsvManifests(
         return;
       }
       const path = join(dir, entry.name);
-      if (entry.isFile() && MANIFESTS.has(entry.name)) files.push(relative(root, path));
+      const expected = delegate ? isDelegateFile(entry.name, dir) : CHECK_FILES.has(entry.name);
+      if (expected && (entry.isFile() || (delegate && entry.isSymbolicLink())))
+        files.push(relative(root, path));
       if (!entry.isDirectory() || SKIPPED_DIRS.has(entry.name)) continue;
       if (excludeProviders && entry.name === "providers" && basename(dir) === ".terraform")
         continue;

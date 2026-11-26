@@ -64,3 +64,43 @@ it("lists sibling manifests and records a bounded inventory", () =>
       incomplete: true,
     });
   }));
+
+it("inventories source formats through the delegate while keeping the check scope", () =>
+  inTempDir(
+    [
+      "go.mod",
+      "package-lock.json",
+      "web/pnpm-lock.yaml",
+      "web/yarn.lock",
+      "edge/bun.lock",
+      "service/requirements.txt",
+      "service/uv.lock",
+      "gradle/verification-metadata.xml",
+      "unrelated/verification-metadata.xml",
+      "dotnet/App.deps.json",
+      "project/pom.xml",
+      "osv-scanner-custom.json",
+      "node_modules/peer/package-lock.json",
+    ],
+    async (dir) => {
+      const { files, incomplete } = await findOsvManifests(dir, { delegate: true });
+      assert.deepEqual(
+        files,
+        [
+          "go.mod",
+          "package-lock.json",
+          join("web", "pnpm-lock.yaml"),
+          join("web", "yarn.lock"),
+          join("edge", "bun.lock"),
+          join("service", "requirements.txt"),
+          join("service", "uv.lock"),
+          join("gradle", "verification-metadata.xml"),
+          join("dotnet", "App.deps.json"),
+          join("project", "pom.xml"),
+          "osv-scanner-custom.json",
+        ].sort(),
+      );
+      assert.equal(incomplete, false);
+      assert.deepEqual(await findOsvManifests(dir), { files: ["go.mod"], incomplete: false });
+    },
+  ));

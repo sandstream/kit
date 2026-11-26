@@ -94,3 +94,30 @@ it("requires a complete empty inventory to accept the OSV no-sources exit", () =
     assert.equal(excluded.status, "not-applicable");
     assert.equal(excluded.noTarget, true);
   }));
+
+it("compares the delegated report with npm lockfiles in each directory", () =>
+  workspace(["package-lock.json", join("nested", "package-lock.json")], async (root) => {
+    const plan = { requiredScanners: [scanner.id] };
+    const reported = [source("package-lock.json")];
+    const run = async () => ({
+      ok: true,
+      exitCode: 0,
+      stdout: JSON.stringify({ results: reported }),
+      stderr: "",
+    });
+    const partial = settleScanner(
+      scanner,
+      await runOsvWithCoverage(root, scanner.args, run, false),
+    ).run;
+    assert.equal(partial.status, "partial");
+    assert.ok(partial.reason?.includes(join("nested", "package-lock.json")));
+    assert.equal(scanHealthGate([partial], plan).ok, false);
+
+    reported.push(source(join(root, "nested", "package-lock.json")));
+    const complete = settleScanner(
+      scanner,
+      await runOsvWithCoverage(root, scanner.args, run, false),
+    ).run;
+    assert.equal(complete.status, "ran");
+    assert.equal(scanHealthGate([complete], plan).ok, true);
+  }));
