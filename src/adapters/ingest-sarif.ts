@@ -151,29 +151,44 @@ function sarifRules(run: SarifRun): Map<string, SarifRule> {
   return rules;
 }
 
+interface SarifTally {
+  suppressed: number;
+  unjustifiedSuppressions: number;
+  malformedLocations: boolean;
+}
+
+function readSarifFinding(
+  run: SarifRun,
+  res: SarifResult,
+  rulesById: ReadonlyMap<string, SarifRule>,
+  tally: SarifTally,
+): SarifFinding | undefined {
+  const driver = run.tool?.driver;
+  const indexed = indexedSarifEntry(driver?.rules, res.ruleIndex) as SarifRule | undefined;
+  const ruleId = res.ruleId ?? indexed?.id;
+  const { evidence, malformed } = sarifSourceEvidence(res.locations, run.artifacts, ruleId);
+  tally.malformedLocations ||= malformed;
+  if (SARIF_NOT_FAILED.has(String(res.kind))) return undefined;
+  const suppression = suppressionState(res.suppressions);
+  if (suppression === "accepted") {
+    tally.suppressed++;
+    return undefined;
+  }
+  if (suppression === "unjustified") tally.unjustifiedSuppressions++;
+  const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
+  return sarifFinding(driver?.name ?? "sarif", res, ruleId, rule, evidence);
+}
+
 export function sarifFindings(
   log: SarifLog,
-  tally = { suppressed: 0, unjustifiedSuppressions: 0, malformedLocations: false },
+  tally: SarifTally = { suppressed: 0, unjustifiedSuppressions: 0, malformedLocations: false },
 ): SarifFinding[] {
   const out: SarifFinding[] = [];
   for (const run of log.runs ?? []) {
-    const tool = run.tool?.driver?.name ?? "sarif";
-    const rules = run.tool?.driver?.rules ?? [];
     const rulesById = sarifRules(run);
     for (const res of run.results ?? []) {
-      const indexed = indexedSarifEntry(rules, res.ruleIndex) as SarifRule | undefined;
-      const ruleId = res.ruleId ?? indexed?.id;
-      const { evidence, malformed } = sarifSourceEvidence(res.locations, run.artifacts, ruleId);
-      tally.malformedLocations ||= malformed;
-      if (SARIF_NOT_FAILED.has(String(res.kind))) continue;
-      const suppression = suppressionState(res.suppressions);
-      if (suppression === "accepted") {
-        tally.suppressed++;
-        continue;
-      }
-      if (suppression === "unjustified") tally.unjustifiedSuppressions++;
-      const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
-      out.push(sarifFinding(tool, res, ruleId, rule, evidence));
+      const finding = readSarifFinding(run, res, rulesById, tally);
+      if (finding) out.push(finding);
     }
   }
   return collapseDuplicates(out);
