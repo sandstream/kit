@@ -133,5 +133,7 @@ function printFinding(finding: SecurityCheckResult & { importFact?: { text: stri
   const citation = finding.rule ? ` ${c.dim}[${finding.rule.id}]${c.reset}` : "";
   console.log(`  ${color}${severity.toUpperCase().padEnd(8)}${c.reset} ${finding.name}${citation}`);
   console.log(`    ${c.dim}${finding.detail}${c.reset}`);
+  if (finding.sourceEvidence && finding.sourceEvidence.status !== "located")
+    console.log(`    ${c.dim}Source location: ${finding.sourceEvidence.status}${c.reset}`);
   if (finding.importFact) console.log(`    ${c.dim}${finding.importFact.text}${c.reset}`);
 }

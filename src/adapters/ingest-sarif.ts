@@ -4,6 +4,12 @@
  */
 import type { SecurityCheckResult } from "../check-security.js";
 import type { RuleRef } from "../rules/catalog.js";
+import {
+  indexedSarifEntry,
+  sarifSourceEvidence,
+  type SourceEvidence,
+} from "../sarif-source-evidence.js";
+import { sanitizeDisplayText } from "../display-text.js";
 
 type Severity = NonNullable<SecurityCheckResult["severity"]>;
 
@@ -61,6 +67,7 @@ interface SarifLocation {
 }
 interface SarifResult {
   ruleId?: string;
+  ruleIndex?: number;
   /** SARIF 2.1.0 `kind`; absent means `fail`. */
   kind?: string;
   level?: string;
@@ -70,6 +77,7 @@ interface SarifResult {
 }
 export interface SarifRun {
   properties?: Record<string, unknown>;
+  artifacts?: unknown;
   tool?: { driver?: { name?: string; rules?: SarifRule[] } };
   results?: SarifResult[];
 }
@@ -77,29 +85,39 @@ export interface SarifLog {
   runs?: SarifRun[];
 }
 
-function sarifLocation(res: SarifResult): string {
-  const { artifactLocation, region } = res.locations?.[0]?.physicalLocation ?? {};
-  const uri = artifactLocation?.uri;
-  return uri ? ` (${uri}${region?.startLine ? `:${region.startLine}` : ""})` : "";
+function sarifLocation(res: SarifResult, evidence: SourceEvidence): string {
+  if (evidence.status === "located") {
+    const { file, line } = evidence.locations[0];
+    return ` (${file}:${line})`;
+  }
+  const uri = res.locations?.[0]?.physicalLocation?.artifactLocation?.uri;
+  return typeof uri === "string" && uri && sanitizeDisplayText(uri) === uri ? ` (${uri})` : "";
+}
+
+function sarifSeverity(res: SarifResult, rule: SarifRule | undefined): Severity {
+  const cvss = res.properties?.["security-severity"] ?? rule?.properties?.["security-severity"];
+  return cvssToSeverity(cvss) ?? levelToSeverity(res.level ?? rule?.defaultConfiguration?.level);
 }
 
 function sarifFinding(
   tool: string,
   res: SarifResult,
+  rules: SarifRule[],
   rulesById: Map<string, SarifRule>,
+  artifacts: unknown,
 ): SecurityCheckResult {
-  const ruleId = res.ruleId ?? "(rule)";
-  const rule = rulesById.get(ruleId);
-  const severity =
-    cvssToSeverity(
-      res.properties?.["security-severity"] ?? rule?.properties?.["security-severity"],
-    ) ?? levelToSeverity(res.level ?? rule?.defaultConfiguration?.level);
+  const indexed = indexedSarifEntry(rules, res.ruleIndex) as SarifRule | undefined;
+  const ruleId = res.ruleId ?? indexed?.id;
+  const ruleName = ruleId ?? "(rule)";
+  const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
+  const sourceEvidence = sarifSourceEvidence(res.locations, artifacts, ruleId);
   return {
     category: "exposure",
-    name: `${tool}: ${ruleId}`,
+    name: `${tool}: ${ruleName}`,
     status: "fail",
-    detail: `${res.message?.text ?? ruleId}${sarifLocation(res)}`,
-    severity,
+    detail: `${res.message?.text ?? ruleName}${sarifLocation(res, sourceEvidence)}`,
+    sourceEvidence,
+    severity: sarifSeverity(res, rule),
     rule: cweRuleFromTags(rule?.properties?.tags),
   };
 }
@@ -126,9 +144,11 @@ export function sarifFindings(log: SarifLog): SecurityCheckResult[] {
   for (const run of log.runs ?? []) {
     const tool = run.tool?.driver?.name ?? "sarif";
     const rulesById = new Map<string, SarifRule>();
-    for (const r of run.tool?.driver?.rules ?? []) if (r.id) rulesById.set(r.id, r);
+    const rules = run.tool?.driver?.rules ?? [];
+    for (const r of rules) if (r.id) rulesById.set(r.id, r);
     for (const res of run.results ?? []) {
-      if (!SARIF_NOT_FAILED.has(String(res.kind))) out.push(sarifFinding(tool, res, rulesById));
+      if (!SARIF_NOT_FAILED.has(String(res.kind)))
+        out.push(sarifFinding(tool, res, rules, rulesById, run.artifacts));
     }
   }
   return out;

@@ -30,6 +30,7 @@ import {
 } from "./scanners.js";
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
+import type { SourceEvidence } from "./sarif-source-evidence.js";
 import type { AlpineSourceEvidence } from "./check-apk-sources.js";
 import { checkMavenSbomCoverage } from "./maven-sbom.js";
 import type { SecurityLevel } from "./check-projects.js";
@@ -123,7 +124,6 @@ export const SECURITY_CATEGORIES = [
   "secrets",
   "governance",
 ] as const;
-
 export type SecurityCategory = (typeof SECURITY_CATEGORIES)[number] | `self-audit/${string}`;
 
 export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIncomplete: true }> {
@@ -148,6 +148,7 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
   didNotRun?: boolean;
   evidenceStatus?: ScannerEvidenceStatus;
   evidenceSources?: AlpineSourceEvidence[];
+  sourceEvidence?: SourceEvidence;
   /**
    * An out-of-verdict advisory riding on this result. Some signals must NOT move
    * pass/fail — catalog age is a function of the wall clock, an upstream release is a
@@ -164,8 +165,7 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
    * instead of the human-facing result name. Only set on self-audit results.
    */
   ruleId?: string;
-  /** Other advisory ids (CVE/GHSA) the scanner reported for the same vulnerability. */
-  aliases?: string[];
+  aliases?: string[]; // Other advisory IDs for the same vulnerability.
 }
 
 export interface GateOpts {

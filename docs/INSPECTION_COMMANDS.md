@@ -133,6 +133,10 @@ A completed SARIF scan without findings has a run with an empty results array.
 Missing results, a stopped run, or a reported execution error indicate a coverage gap.
 A partial report with readable findings prints them and adds `"coverage": "partial"` to JSON output.
 A partial report without findings exits 1. Kit reads SARIF 2.1.0.
+SARIF findings include `sourceEvidence` in JSON. A located finding gives the report's file URI,
+physical line, and rule ID. Kit accepts direct and indexed artifact locations. A finding with
+missing or invalid source coordinates remains visible and states that evidence status.
+`kit scan --sarif` exports the validated locations.
 
 An OSV package without advisories must include a name, version, and ecosystem, or a full Git commit hash.
 Kit accepts the package inventory from OSV-Scanner's `--all-packages` output.

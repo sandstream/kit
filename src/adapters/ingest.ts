@@ -176,20 +176,34 @@ const sarifInvocation: FieldCheck = (value) =>
     toolConfigurationNotifications: sarifNotifications,
   })(value);
 
-const sarifResult = fields({
+const sarifFindingFields = fields({
   ruleId: isString,
+  ruleIndex: isSarifIndex,
   level: isString,
   message: fields({ text: isString }),
   properties: sarifProperties,
+});
+const sarifLocationFields = fields({
   locations: arrayOf(
     fields({
       physicalLocation: fields({
-        artifactLocation: fields({ uri: isString }),
+        artifactLocation: fields({ uri: isString, index: isSarifIndex }),
         region: fields({ startLine: isLine }),
       }),
     }),
   ),
 });
+const sarifResult: FieldCheck = (value) => sarifFindingFields(value) && sarifLocationFields(value);
+
+function isSarifIndex(value: unknown): boolean {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= -1;
+}
+
+function recoverableSarifResult(value: unknown): boolean {
+  if (sarifResult(value)) return true;
+  if (!isRecord(value) || !sarifFindingFields(value)) return false;
+  return nonBlank(value.ruleId) || (typeof value.ruleIndex === "number" && value.ruleIndex >= 0);
+}
 
 const sarifRunFields = fields({
   tool: fields({
@@ -205,24 +219,33 @@ const sarifRunFields = fields({
     }),
   }),
   invocations: arrayOf(sarifInvocation),
-  results: (value) => value === null || arrayOf(sarifResult)(value),
 });
-function sarifRun(value: unknown): value is Record<string, unknown> {
+function sarifRunWithResults(value: unknown, check: FieldCheck): value is Record<string, unknown> {
   if (!isRecord(value) || !isRecord(value.tool) || !isRecord(value.tool.driver)) return false;
   const name = value.tool.driver.name;
-  return typeof name === "string" && name.trim().length > 0 && sarifRunFields(value);
+  return (
+    nonBlank(name) &&
+    sarifRunFields(value) &&
+    (value.results == null || arrayOf(check)(value.results))
+  );
+}
+
+function sarifRun(value: unknown): value is Record<string, unknown> {
+  return sarifRunWithResults(value, sarifResult);
 }
 
 /** Read only validated records when a peer record damages the report. */
 function readableSarifRun(value: unknown): Record<string, unknown> | undefined {
   if (sarifRun(value)) return value;
   if (!isRecord(value)) return undefined;
-  const results = Array.isArray(value.results) ? value.results.filter(sarifResult) : undefined;
+  const results = Array.isArray(value.results)
+    ? value.results.filter(recoverableSarifResult)
+    : undefined;
   const invocations = Array.isArray(value.invocations)
     ? value.invocations.filter(sarifInvocation)
     : undefined;
   const recovered = { ...value, results, invocations };
-  return sarifRun(recovered) ? recovered : undefined;
+  return sarifRunWithResults(recovered, recoverableSarifResult) ? recovered : undefined;
 }
 
 const osvVulnerabilityFields = fields({
