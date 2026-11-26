@@ -27,8 +27,15 @@
 
 import { readFile, readdir, access } from "node:fs/promises";
 import { join } from "node:path";
-
 import type { SecurityCheckResult } from "./check-security.js";
+import { scannerRecord } from "./check-scanner-evidence.js";
+import { sanitizeDisplayText } from "./display-text.js";
+import { falsePositiveMarkSchema } from "./finding-evidence.js";
+import {
+  collectSourceEvidence,
+  reportedSourcePosition,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
 
 /**
  * Prefixes whose variables the framework inlines into the client bundle. Each is a documented
@@ -132,6 +139,7 @@ export async function collectEnvNames(root: string): Promise<Map<string, string[
 export interface EnvDeclaration {
   /** The `.env*` files that declare this name, in read order. */
   sources: string[];
+  positions?: SourceEvidence[];
   /** The author's `@sensitive` annotation. `undefined` when they wrote none. */
   sensitive?: boolean;
 }
@@ -166,13 +174,17 @@ function collectDeclarationsFromText(
   text: string,
 ): void {
   let pending: boolean | undefined;
-  for (const line of text.split("\n")) {
+  for (const [index, line] of text.split("\n").entries()) {
     const parsed = parseEnvDeclarationLine(line, pending);
     pending = parsed.pending;
     if (!parsed.name) continue;
     const prev = byName.get(parsed.name);
     byName.set(parsed.name, {
       sources: [...(prev?.sources ?? []), file],
+      positions: [
+        ...(prev?.positions ?? []),
+        reportedSourcePosition(file, index + 1, "client-exposed-secret-name"),
+      ],
       sensitive: prev?.sensitive ?? parsed.sensitive,
     });
   }
@@ -216,7 +228,59 @@ export async function collectEnvDeclarations(root: string): Promise<Map<string, 
   return byName;
 }
 
-const NAME_CHECK = "client-exposed env names";
+const NAME_CHECK = { category: "exposure", name: "client-exposed env names" } as const;
+
+interface ClientNameFinding {
+  name: string;
+  label: string;
+  invalidException: boolean;
+  evidence: SourceEvidence;
+}
+
+function clientNameFindings(
+  declared: Map<string, EnvDeclaration>,
+  allow: unknown,
+): ClientNameFinding[] {
+  const table = scannerRecord(allow) ? allow : undefined;
+  const findings: ClientNameFinding[] = [];
+  for (const [name, entry] of declared) {
+    if (classifyClientName(name, entry.sensitive) !== "leak") continue;
+    const hasException = table !== undefined && Object.hasOwn(table, name);
+    if (hasException && falsePositiveMarkSchema.safeParse({ reason: table[name] }).success)
+      continue;
+    const shown = sanitizeDisplayText(name);
+    const sources = entry.sources.map(sanitizeDisplayText).join(", ");
+    findings.push({
+      name: shown,
+      label: `${shown} (${sources})`,
+      invalidException: table === undefined || hasException,
+      evidence: collectSourceEvidence(entry.positions ?? []),
+    });
+  }
+  return findings;
+}
+
+function clientNameFailure(findings: ClientNameFinding[]): SecurityCheckResult {
+  const names = findings
+    .slice(0, 3)
+    .map((finding) => finding.label)
+    .join(", ");
+  const invalid = findings
+    .filter((finding) => finding.invalidException)
+    .map((finding) => finding.name);
+  const notes = invalid.length
+    ? ` Fix ${invalid.length} invalid exception(s) in [scan.client_exposed_allow] for ${invalid.slice(0, 3).join(", ")}.`
+    : "";
+  return {
+    ...NAME_CHECK,
+    status: "fail",
+    severity: "high",
+    detail: `${findings.length} client-exposed name(s) declare a secret (${names}). A build makes these values public.${notes}`,
+    suggestion:
+      "Remove the client prefix and read the value on the server. For a public value, use [scan.client_exposed_allow] with a reason of at least eight characters.",
+    findingSources: findings.map(({ evidence }) => ({ severity: "high", evidence })),
+  };
+}
 
 /**
  * A client-exposed variable whose name says "secret" fails.
@@ -227,60 +291,23 @@ const NAME_CHECK = "client-exposed env names";
  */
 export async function checkClientExposedNames(
   root: string,
-  allow: Record<string, string> = {},
+  allow: unknown = {},
   extraNames: string[] = [],
 ): Promise<SecurityCheckResult> {
-  const base: Omit<SecurityCheckResult, "status" | "detail"> = {
-    category: "exposure",
-    name: NAME_CHECK,
-  };
-
   const declared = await collectEnvDeclarations(root);
   for (const name of extraNames)
     if (!declared.has(name)) declared.set(name, { sources: ["[secrets] in .kit.toml"] });
 
   if (declared.size === 0) {
     return {
-      ...base,
+      ...NAME_CHECK,
       status: "skip",
       detail: "no .env* files or declared keys to read names from",
     };
   }
 
-  const leaks: string[] = [];
-  const allowedWithoutReason: string[] = [];
-  for (const [name, { sources, sensitive }] of declared) {
-    if (classifyClientName(name, sensitive) !== "leak") continue;
-    const reason = allow[name];
-    if (reason === undefined) {
-      leaks.push(`${name} (${sources.join(", ")})`);
-    } else if (reason.trim().length === 0) {
-      allowedWithoutReason.push(name);
-    }
-  }
-
-  if (leaks.length > 0) {
-    return {
-      ...base,
-      status: "fail",
-      severity: "high",
-      detail: `${leaks.length} client-exposed name(s) declare a secret: ${leaks.slice(0, 3).join("; ")}${leaks.length > 3 ? `; +${leaks.length - 3}` : ""} — a build inlines these into the bundle`,
-      suggestion:
-        "Rename to drop the client prefix and read it server-side, or — if the value really is public — allow it with the reason:\n" +
-        "  [scan.client_exposed_allow]\n" +
-        `  ${leaks[0].split(" ")[0]} = "why this is safe to publish"`,
-    };
-  }
-
-  if (allowedWithoutReason.length > 0) {
-    return {
-      ...base,
-      status: "warn",
-      severity: "low",
-      detail: `${allowedWithoutReason.length} allowlisted name(s) carry no reason: ${allowedWithoutReason.join(", ")}`,
-      suggestion: "Give each entry a sentence saying why the value is safe to publish.",
-    };
-  }
+  const findings = clientNameFindings(declared, allow);
+  if (findings.length) return clientNameFailure(findings);
 
   const exposed = [...declared].filter(
     ([n, d]) => classifyClientName(n, d.sensitive) === "public-by-convention",
@@ -293,7 +320,7 @@ export async function checkClientExposedNames(
       ? "every name carries a @sensitive annotation"
       : `${declared.size - annotated} judged by name only — add \`# @sensitive\` to declare rather than infer`;
   return {
-    ...base,
+    ...NAME_CHECK,
     status: "pass",
     detail:
       exposed.length > 0
