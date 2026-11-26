@@ -84,7 +84,7 @@ function jobCredentials(job: WorkflowJob, top: WorkflowCredentials): string[] {
   return held;
 }
 
-/** `run:` commands in a job, as [offset in body, command line]. Joins `\` continuations. */
+/** `run:` commands in a job, as [offset in body, command line]. Joins continuations within each step. */
 export function runCommands(body: string[]): [number, string][] {
   const out: [number, string][] = [];
   for (let n = 0; n < body.length; n++) {
@@ -96,12 +96,16 @@ export function runCommands(body: string[]): [number, string][] {
       out.push([n, inline]);
       continue;
     }
-    for (let m = n + 1; m < body.length; m++) {
+    const block: [number, string][] = [];
+    let m = n + 1;
+    for (; m < body.length; m++) {
       if (isContent(body[m]) && indentOf(body[m]) <= keyIndent) break;
-      if (isContent(body[m])) out.push([m, stripComment(body[m]).trim()]);
+      if (isContent(body[m])) block.push([m, stripComment(body[m]).trim()]);
     }
+    for (const command of joinContinuations(block)) out.push(command);
+    n = m - 1;
   }
-  return joinContinuations(out);
+  return out;
 }
 
 function joinContinuations(cmds: [number, string][]): [number, string][] {

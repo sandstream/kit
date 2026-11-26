@@ -55,6 +55,31 @@ describe("auditInstallScripts: flags secrets", () => {
     assert.match(auditInstallScripts(content, "ci.yml")[0].detail, /secrets GITHUB_TOKEN/);
   });
 
+  it("anchors an install to its own step after an unfinished continuation", () => {
+    const before = ["permissions: write-all", "jobs:", "  build:", "    steps:"];
+    const priorSteps = [
+      ["      - run: echo fixture \\"],
+      ["      - run: |", "          echo fixture \\"],
+    ];
+    const installSteps = [["      - run: npm ci"], ["      - run: |", "          npm ci"]];
+    for (const prior of priorSteps) {
+      for (const install of installSteps) {
+        const [row] = auditInstallScripts(wf(...before, ...prior, ...install), "ci.yml");
+        const line = before.length + prior.length + install.length;
+        assert.equal(row?.status, "warn");
+        assert.deepEqual(row?.findingSources?.[0]?.evidence, {
+          status: "located",
+          locations: [{ file: ".github/workflows/ci.yml", line, pattern: "gha-install-scripts" }],
+        });
+      }
+    }
+  });
+
+  it("does not use an option in another step to suppress an install", () => {
+    const body = ["    steps:", "      - run: npm ci \\", "      - run: echo --ignore-scripts"];
+    assert.equal(scriptedInstalls(body).length, 1);
+  });
+
   it("a secret referenced only in a run line counts", () => {
     const content = wf(
       "jobs:",
