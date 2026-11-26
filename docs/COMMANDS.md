@@ -321,20 +321,20 @@ Shallow clones and Git grep fallback give partial coverage. Git grep checks trac
 | accepted (`.kit-secretsignore`) | A finding you read and accepted, named by commit.                                                                                                                                                     | Add an entry only after confirming it names nothing real. |
 | unverified                      | Everything else: secret-shaped, unconfirmed.                                                                                                                                                          | Review.                                                   |
 
-`.kit-secretsignore` holds one accepted finding per line as
-`<commit>:<file>:<detector>` (`#` comments allowed; `file` may be `*` when trufflehog
-reports no path; the commit may be abbreviated to ≥7 hex):
+`.kit-secretsignore` records one accepted finding as `<commit>:<file>:<detector>`.
+Put `# reason: ` and a reason of at least eight characters immediately above each entry.
+Use `*` for the file when TruffleHog omits the path. A commit prefix needs at least seven hexadecimal digits.
 
 ```
-# fixture literals from a commit that has since been fixed forward
+# reason: The Postgres host and credential are synthetic classifier fixtures.
 d9f55afc26db3ed604946b44edf224c293405d3f:src/check-security.test.ts:Postgres
 ```
 
-History is immutable, so a fixture committed once is a finding forever — which is why
-the file exists. Two properties make it safe to have: an entry names **one commit**, so
-it cannot wave through a future occurrence of the same string, and a **verified-live**
-finding is never ignorable regardless of what is listed. Prefer fixing forward (derive
-fixture credentials at run time) so nothing new accumulates.
+Kit keeps findings active when the matching entry lacks a valid reason.
+The security check lists the affected line numbers in `.kit-secretsignore`.
+
+Each entry applies to the named commit. Verified-live findings always fail the gate.
+Generate fixture credentials at run time to keep new values out of Git history.
 
 ## Supply chain + scanners
 

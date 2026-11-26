@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, it } from "node:test";
 import { checkSecretsInCode, gateStatus } from "./check-security.js";
+import { readSecretsIgnore } from "./history-secret-evidence.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const summary = (verified = 0, unverified = 0, chunks = 2) => ({
@@ -83,6 +84,28 @@ async function withRepo(
 }
 
 const shellFixtures = { skip: process.platform === "win32" };
+
+it("binds each reason to one entry and reports the line of each rejected exception", () => {
+  const match = "aaaaaaa:sample.txt:Detector";
+  const reason = "Synthetic classifier fixture";
+  const input = [
+    `# reason: ${reason}`,
+    match,
+    match,
+    "# reason: short",
+    match,
+    `# reason: ${reason}`,
+    "",
+    match,
+    `# reason: ${reason}`,
+    "bad-entry",
+    match,
+  ].join("\r\n");
+  assert.deepEqual(readSecretsIgnore(input), {
+    entries: [{ commit: "aaaaaaa", file: "sample.txt", detector: "Detector", reason }],
+    invalidLines: [3, 5, 8, 10, 11],
+  });
+});
 
 it(
   "preserves historical positions for actionable findings without echoing secret values",
@@ -189,11 +212,33 @@ describe("TruffleHog report evidence", shellFixtures, () => {
 });
 
 describe("Secret classification and empty Git history", shellFixtures, () => {
+  it("keeps a finding active when its historical exception has no reason", async () => {
+    await withRepo(async (root, tool) => {
+      writeFileSync(
+        join(root, ".kit-secretsignore"),
+        "# Ordinary comment\naaaaaaa:sample.txt:Accepted\n",
+      );
+      const row = finding(false, "synthetic value", "Accepted");
+      tool(
+        "trufflehog",
+        [emit("stdout", row), emit("stderr", summary(0, 1)), "exit 183"].join("\n"),
+      );
+      const result = await checkSecretsInCode(root);
+      assert.equal(result.status, "warn");
+      assert.match(result.detail, /1 unverified/);
+      assert.match(result.detail, /\.kit-secretsignore.*line 2/);
+      assert.equal(result.findingSources?.length, 1);
+    });
+  });
+
   it("keeps public, example and accepted matches visible without changing their disposition", async () => {
     await withRepo(async (root, tool) => {
       const publicKey = ["ph", "c_", "a".repeat(40)].join("");
       const example = ["postgres", "://", "fixture:pass@localhost/fixture"].join("");
-      writeFileSync(join(root, ".kit-secretsignore"), "aaaaaaa:sample.txt:Accepted\n");
+      writeFileSync(
+        join(root, ".kit-secretsignore"),
+        "# reason: Synthetic test fixture\naaaaaaa:sample.txt:Accepted\n",
+      );
       const rows = emit(
         "stdout",
         finding(false, publicKey),
