@@ -15,9 +15,14 @@
 
 import { constants } from "node:fs";
 import { open, readFile } from "node:fs/promises";
-import { isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 
 import type { SecurityCheckResult } from "./check-security.js";
+import {
+  reportedSourcePosition,
+  type FindingSeverity,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import {
   documentSegments,
   isOpenCondition,
@@ -119,24 +124,43 @@ function describe(file: string, a: AllowRule): string {
   return `${file}:${a.line} allow ${a.methods.join(", ")} ${cond} on ${shortPath(a.path)}`;
 }
 
+interface RuleFinding {
+  detail: string;
+  source: FindingSource;
+}
+
 interface RulesFindings {
-  open: string[];
-  signedIn: string[];
-  opensWrite: boolean;
+  open: RuleFinding[];
+  signedIn: RuleFinding[];
   incomplete: string[];
 }
 
+function ruleFinding(
+  file: string,
+  rule: AllowRule,
+  severity: FindingSeverity,
+  pattern: string,
+): RuleFinding {
+  return {
+    detail: describe(file, rule),
+    source: {
+      severity,
+      evidence: reportedSourcePosition(file.replaceAll(sep, "/"), rule.line, pattern),
+    },
+  };
+}
+
 function evaluateRules(sources: RulesFile[]): RulesFindings {
-  const found: RulesFindings = { open: [], signedIn: [], opensWrite: false, incomplete: [] };
+  const found: RulesFindings = { open: [], signedIn: [], incomplete: [] };
   for (const { file, text } of sources) {
     const parsed = parseRules(text);
     if (parsed.incomplete) found.incomplete.push(`${file} (${parsed.incomplete})`);
     for (const a of parsed.allows) {
       if (isOpenCondition(a.condition)) {
-        found.open.push(describe(file, a));
-        found.opensWrite ||= a.methods.some((m) => WRITE_METHODS.has(m));
+        const severity = a.methods.some((m) => WRITE_METHODS.has(m)) ? "critical" : "high";
+        found.open.push(ruleFinding(file, a, severity, "firebase-public-allow"));
       } else if (isSignedInOnly(a.condition) && isWildcardMatch(a.path)) {
-        found.signedIn.push(describe(file, a));
+        found.signedIn.push(ruleFinding(file, a, "medium", "firebase-signed-in-wildcard"));
       }
     }
   }
@@ -150,15 +174,22 @@ const SIGNED_IN_FIX =
 const LIMITS =
   "conditions are compared as text; functions and `||` are not evaluated, and an empty list is not proof the rules are safe";
 
+function findingsDetail(findings: RuleFinding[]): string {
+  return findings.map(({ detail }) => detail).join("; ");
+}
+
 function verdict(found: RulesFindings, count: string): SecurityCheckResult {
   if (found.open.length) {
-    const also = found.signedIn.length ? `; signed-in only: ${found.signedIn.join("; ")}` : "";
+    const also = found.signedIn.length ? `; signed-in only: ${findingsDetail(found.signedIn)}` : "";
     return {
       ...BASE,
       status: "fail",
-      severity: found.opensWrite ? "critical" : "high",
+      severity: found.open.some(({ source }) => source.severity === "critical")
+        ? "critical"
+        : "high",
       hasFindings: true,
-      detail: `${found.open.length} rule(s) open to everyone in ${count}: ${found.open.join("; ")}${also}`,
+      findingSources: [...found.open, ...found.signedIn].map(({ source }) => source),
+      detail: `${found.open.length} rule(s) open to everyone in ${count}: ${findingsDetail(found.open)}${also}`,
       suggestion: OPEN_FIX,
     };
   }
@@ -168,7 +199,8 @@ function verdict(found: RulesFindings, count: string): SecurityCheckResult {
       status: "warn",
       severity: "medium",
       hasFindings: true,
-      detail: `${found.signedIn.length} wildcard rule(s) need only a signed-in user in ${count}: ${found.signedIn.join("; ")}`,
+      findingSources: found.signedIn.map(({ source }) => source),
+      detail: `${found.signedIn.length} wildcard rule(s) need only a signed-in user in ${count}: ${findingsDetail(found.signedIn)}`,
       suggestion: SIGNED_IN_FIX,
     };
   }

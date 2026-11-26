@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { checkFirebaseRules, locateRulesFiles } from "./check-firebase-rules.js";
+import { securityCheckToJson } from "./check-run.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 function tree(spec: Record<string, string>): string {
@@ -31,7 +32,7 @@ async function withTree<T>(
 const firestore = (body: string): string =>
   `rules_version = '2';\nservice cloud.firestore {\n  match /databases/{database}/documents {\n${body}\n  }\n}\n`;
 
-describe("checkFirebaseRules: verdicts", () => {
+describe("checkFirebaseRules: public access", () => {
   it("fails an `if true` rule on every document, critical when it opens writes", async () => {
     const r = await withTree(
       {
@@ -44,6 +45,15 @@ describe("checkFirebaseRules: verdicts", () => {
     assert.equal(r.status, "fail");
     assert.equal(r.severity, "critical");
     assert.match(r.detail, /firestore\.rules:5 allow read, write if true on \/\{document=\*\*\}/);
+    assert.deepEqual(r.findingSources, [
+      {
+        severity: "critical",
+        evidence: {
+          status: "located",
+          locations: [{ file: "firestore.rules", line: 5, pattern: "firebase-public-allow" }],
+        },
+      },
+    ]);
   });
 
   it("fails a read-only allow with no condition as high", async () => {
@@ -55,7 +65,9 @@ describe("checkFirebaseRules: verdicts", () => {
     assert.equal(r.severity, "high");
     assert.match(r.detail, /allow read with no condition on \/items\/\{id\}/);
   });
+});
 
+describe("checkFirebaseRules: signed-in access", () => {
   it("warns on a signed-in-only rule over a wildcard match, not over a named collection", async () => {
     const wild = await withTree(
       {
@@ -68,6 +80,15 @@ describe("checkFirebaseRules: verdicts", () => {
     assert.equal(wild.status, "warn");
     assert.equal(wild.severity, "medium");
     assert.match(wild.detail, /signed-in user/);
+    assert.deepEqual(wild.findingSources, [
+      {
+        severity: "medium",
+        evidence: {
+          status: "located",
+          locations: [{ file: "firestore.rules", line: 5, pattern: "firebase-signed-in-wildcard" }],
+        },
+      },
+    ]);
     const named = await withTree(
       {
         "firestore.rules": firestore(
@@ -77,6 +98,7 @@ describe("checkFirebaseRules: verdicts", () => {
       checkFirebaseRules,
     );
     assert.equal(named.status, "pass");
+    assert.equal(named.findingSources, undefined);
     assert.match(named.detail, /compared as text/);
   });
 
@@ -98,6 +120,49 @@ describe("checkFirebaseRules: verdicts", () => {
       /storage\.rules:5 allow read, write if request\.auth != null on \/\{allPaths=\*\*\}/,
     );
   });
+});
+
+it("retains each located rule in check JSON despite an unread named file", async () => {
+  const file = "rules/fixture file.rules";
+  const result = await withTree(
+    {
+      "firebase.json": JSON.stringify({
+        firestore: { rules: file },
+        storage: { rules: "rules/absent.rules" },
+      }),
+      [file]: firestore(
+        [
+          "    match /{coll}/{doc} {",
+          "      allow read:",
+          "        if true;",
+          "      allow write: if request.auth != null;",
+          "    }",
+        ].join("\n"),
+      ).replaceAll("\n", "\r\n"),
+    },
+    checkFirebaseRules,
+  );
+  const row = securityCheckToJson(result);
+  assert.equal(row.status, "fail");
+  assert.equal(row.severity, "high");
+  assert.equal(row.scanIncomplete, true);
+  assert.match(row.detail, /absent\.rules/);
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file, line: 5, pattern: "firebase-public-allow" }],
+      },
+    },
+    {
+      severity: "medium",
+      evidence: {
+        status: "located",
+        locations: [{ file, line: 7, pattern: "firebase-signed-in-wildcard" }],
+      },
+    },
+  ]);
 });
 
 describe("checkFirebaseRules: which files", () => {
