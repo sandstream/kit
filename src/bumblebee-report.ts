@@ -1,6 +1,9 @@
 import { scannerRecord, type ScannerGap } from "./check-scanner-evidence.js";
-import { sanitizeDisplayText } from "./display-text.js";
-import type { FindingSource } from "./reported-source-evidence.js";
+import {
+  reportedFindingLabels,
+  validatedFindingLabel,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import { parseJsonObject } from "./utils/json-object.js";
 
 export const BUMBLEBEE_REPORT_LIMIT = 32 * 1024 * 1024;
@@ -88,29 +91,18 @@ function readFinding(record: RecordData): BumblebeeFinding | undefined {
   };
 }
 
-function safeLabel(value: string): string | undefined {
-  return value && value.length <= 1024 && sanitizeDisplayText(value) === value ? value : undefined;
-}
-
 /** Bumblebee v0.1.0 reports a file and catalog entry, with no line number. */
 export function bumblebeeFindingSource(
   finding: BumblebeeFinding,
   severity: FindingSource["severity"],
 ): FindingSource {
-  const file = safeLabel(finding.sourceFile);
-  const pattern = safeLabel(finding.catalogId);
-  const ecosystem = safeLabel(finding.ecosystem);
-  const name = safeLabel(finding.packageName);
-  const version = safeLabel(finding.version);
+  const ecosystem = validatedFindingLabel(finding.ecosystem);
+  const name = validatedFindingLabel(finding.packageName);
+  const version = validatedFindingLabel(finding.version);
   return {
     severity,
     ...(ecosystem && name ? { package: { ecosystem, name, ...(version && { version }) } } : {}),
-    evidence: {
-      status: (!file && finding.sourceFile) || !pattern ? "invalid" : "missing",
-      ...(file || pattern
-        ? { reported: { ...(file && { file }), ...(pattern && { pattern }) } }
-        : {}),
-    },
+    evidence: reportedFindingLabels(finding.sourceFile || undefined, finding.catalogId),
   };
 }
 

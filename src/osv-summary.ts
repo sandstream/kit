@@ -1,5 +1,10 @@
 import type { SecurityCheckResult } from "./check-security.js";
 import type { OsvPackage, OsvReport } from "./osv-report.js";
+import {
+  reportedFindingLabels,
+  validatedFindingLabel,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 
 type Level = NonNullable<SecurityCheckResult["severity"]>;
 
@@ -73,6 +78,34 @@ function npmUpdateCommand(vulnerable: OsvPackage[]): string | undefined {
   return plain ? `npm update ${names.join(" ")} --ignore-scripts` : undefined;
 }
 
+function scoresById(groups: OsvPackage["groups"]): Map<string, number> {
+  const scores = new Map<string, number>();
+  for (const group of groups) {
+    const score = Number.parseFloat(group.max_severity ?? "");
+    if (!Number.isFinite(score) || score < 0 || score > 10) continue;
+    for (const id of group.ids ?? []) scores.set(id, Math.max(scores.get(id) ?? 0, score));
+  }
+  return scores;
+}
+
+function advisorySeverity(id: string, score: number | undefined): Level {
+  if (id.startsWith("MAL-")) return "critical";
+  return score === undefined ? "high" : osvSeverity(score);
+}
+
+function osvFindingSources(row: OsvPackage): FindingSource[] {
+  const scores = scoresById(row.groups);
+  const ecosystem = validatedFindingLabel(row.package?.ecosystem);
+  const name = validatedFindingLabel(row.package?.name);
+  const version = validatedFindingLabel(row.package?.version);
+  const pkg = ecosystem && name ? { ecosystem, name, ...(version && { version }) } : undefined;
+  return row.vulnerabilities.map(({ id }) => ({
+    severity: advisorySeverity(id, scores.get(id)),
+    ...(pkg && { package: pkg }),
+    evidence: reportedFindingLabels(row.source?.path, id),
+  }));
+}
+
 /**
  * The warning row for an `osv-scanner --format json` payload that holds at least one hole. Names and
  * versions come from the lockfile, so only plain package-name text reaches the row or the suggested
@@ -93,6 +126,7 @@ export function osvFinding(name: string, report: OsvReport): SecurityCheckResult
       `${count} known dependency vulnerability(ies) in ${vulnerable.length} package(s), ` +
       `${notes.join(", ")}: ${names.slice(0, LISTED).join(", ")}${more} -run: osv-scanner -r .`,
     severity,
+    findingSources: vulnerable.flatMap(osvFindingSources),
   };
   result.affected = vulnerable.slice(0, MAX_AFFECTED).map((p) => ({
     name: safeName(p.package?.name),

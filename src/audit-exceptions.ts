@@ -9,6 +9,7 @@
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { falsePositiveMarkSchema } from "./finding-evidence.js";
 
 export interface AuditException {
   advisory: string;
@@ -40,7 +41,8 @@ const isHigh = (severity: unknown): boolean => severity === "high" || severity =
 function endOfDay(date: string): number {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return NaN;
   const start = Date.parse(`${date}T00:00:00Z`);
-  return Number.isNaN(start) ? NaN : start + DAY_MS - 1;
+  if (!Number.isFinite(start) || new Date(start).toISOString().slice(0, 10) !== date) return NaN;
+  return start + DAY_MS - 1;
 }
 
 function parseOne(entry: unknown, index: number, now: Date): AuditException | string {
@@ -50,13 +52,16 @@ function parseOne(entry: unknown, index: number, now: Date): AuditException | st
   if (typeof advisory !== "string" || !ADVISORY_ID.test(advisory)) {
     return `${at}: advisory must be a GHSA id such as GHSA-xxxx-xxxx-xxxx`;
   }
-  if (typeof reason !== "string" || reason.trim() === "") return `${at}: reason is required`;
-  const end = typeof expires === "string" ? endOfDay(expires) : NaN;
-  if (Number.isNaN(end)) return `${at}: expires must be a date like 2026-12-31`;
+  const mark = falsePositiveMarkSchema.safeParse({ reason });
+  if (!mark.success) return `${at}: reason is required and must have at least 8 characters`;
+  const badDate = `${at}: expires must be a calendar date like 2026-12-31`;
+  if (typeof expires !== "string") return badDate;
+  const end = endOfDay(expires);
+  if (Number.isNaN(end)) return badDate;
   if (end - now.getTime() > MAX_DAYS_AHEAD * DAY_MS) {
     return `${at}: expires must be within ${MAX_DAYS_AHEAD} days, so no exception is permanent`;
   }
-  return { advisory, reason: reason.trim(), expires: expires as string };
+  return { advisory, reason: mark.data.reason, expires };
 }
 
 /** Validate the contents of `audit-exceptions.json`. Bad entries are dropped and named. */

@@ -235,6 +235,9 @@ name and version. A missing or mismatched inventory leaves coverage unverified.
 Unreadable local manifests and the package folder limit also leave coverage unverified.
 Kit reads the npm prefix from the environment, user configuration, and global configuration.
 Kit leaves coverage unverified if it cannot read the configuration or resolve the prefix.
+In JSON, OSV dependency findings include the reported source file and each advisory ID.
+OSV does not report a physical line for dependency findings. Kit records that position as missing.
+When `kit scan` groups repeat findings, it retains each reported source file.
 The OSV delegate in `kit scan` checks its report against a broader inventory of supported source
 manifests and lockfiles. The inventory includes npm, pnpm, Yarn, Bun, Python, and JVM files.
 A strict scan fails if OSV omits an inventoried file. Kit treats OSV's no-sources response as not
@@ -251,6 +254,13 @@ Trivy requires a reported target for the scan type.
 Its configuration check compares the report with discovered Dockerfile, Compose, and Terraform targets.
 Terraform targets match by directory. If a scanner omits a Compose file, its coverage remains unverified.
 The filesystem check covers files and does not inspect a built image.
+
+## npm audit exceptions
+
+Each exception in `audit-exceptions.json` names one advisory.
+Give a reason with at least eight characters after trimming outer spaces.
+The end date must be a valid calendar date in UTC and at most 90 days ahead.
+The exception ends at the end of that date.
 
 ## Bumblebee finding evidence
 
