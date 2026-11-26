@@ -139,3 +139,32 @@ it("keeps findings from an unverified scan when Docker reports another image", a
   assert.equal(run.reportGap, "unsupported");
   assert.equal(findings?.length, 1);
 });
+
+it("exports an explicitly requested local image ID without requiring a tag", async () => {
+  const scanner = plan(id);
+  const process = await runOsvImageWithCoverage(
+    tmpdir(),
+    scanner.args,
+    async () => native(layers),
+    async (args) => {
+      assert.equal(args.at(-1), id);
+      if (args[1] === "inspect")
+        return reply([{ Id: id, RepoTags: [], RootFS: { Type: "layers", Layers: layers } }]);
+      assert.equal(args[1], "save");
+      await writeFile(args[3], "fixture");
+      return reply(null);
+    },
+  );
+  assert.equal(settleScanner(scanner, process).run.imageId, id);
+
+  const unavailable = await runOsvImageWithCoverage(
+    tmpdir(),
+    scanner.args,
+    async () => assert.fail("remote scanning of a local ID"),
+    async (args) => {
+      assert.equal(args[1], "inspect");
+      return reply(null, 1);
+    },
+  );
+  assert.equal(settleScanner(scanner, unavailable).run.status, "error");
+});

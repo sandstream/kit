@@ -17,6 +17,12 @@ function digest(value: unknown): value is string {
   return typeof value === "string" && DIGEST.test(value);
 }
 
+function fullImageId(ref: string): string | undefined {
+  if (digest(ref)) return ref;
+  const id = "sha256:" + ref;
+  return digest(id) ? id : undefined;
+}
+
 function canonicalRef(ref: string): string {
   const slash = ref.indexOf("/");
   const first = slash === -1 ? "" : ref.slice(0, slash);
@@ -32,6 +38,18 @@ function canonicalRef(ref: string): string {
   );
 }
 
+function matchesReference(image: Record<string, unknown>, ref: string): boolean {
+  const id = fullImageId(ref);
+  if (id) return image.Id === id;
+  const references = ref.includes("@") ? image.RepoDigests : image.RepoTags;
+  return (
+    Array.isArray(references) &&
+    references.some(
+      (candidate) => typeof candidate === "string" && canonicalRef(candidate) === canonicalRef(ref),
+    )
+  );
+}
+
 function readImage(stdout: string, ref: string): Image | undefined {
   let rows: unknown;
   try {
@@ -42,14 +60,7 @@ function readImage(stdout: string, ref: string): Image | undefined {
   if (!Array.isArray(rows) || rows.length !== 1) return undefined;
   const image: unknown = rows[0];
   if (!scannerRecord(image) || !digest(image.Id) || !scannerRecord(image.RootFS)) return undefined;
-  const references = ref.includes("@") ? image.RepoDigests : image.RepoTags;
-  if (
-    !Array.isArray(references) ||
-    !references.some(
-      (candidate) => typeof candidate === "string" && canonicalRef(candidate) === canonicalRef(ref),
-    )
-  )
-    return undefined;
+  if (!matchesReference(image, ref)) return undefined;
   const { Type, Layers } = image.RootFS;
   if (Type !== "layers") return undefined;
   if (Layers === null) return { id: image.Id, layers: [] };
@@ -61,7 +72,8 @@ async function inspectImage(ref: string, cwd: string, docker: Run): Promise<Imag
   const args = ["image", "inspect", "--", ref];
   const first = await docker(args, cwd);
   if (first.ok) return readImage(first.stdout, ref);
-  if (first.didNotStart || first.timedOut || first.noNumericExitStatus) return undefined;
+  if (fullImageId(ref) || first.didNotStart || first.timedOut || first.noNumericExitStatus)
+    return undefined;
   const pull = await docker(["image", "pull", "--", ref], cwd);
   if (!pull.ok) return undefined;
   const inspected = await docker(args, cwd);
@@ -162,6 +174,8 @@ export async function runOsvImageWithCoverage(
   const image = isSafeImageRef(ref) ? await inspectImage(ref, root, docker) : undefined;
   const scanned = image ? await exportAndScan(root, args, image, run, docker) : undefined;
   if (scanned) return scanned;
+  if (fullImageId(ref))
+    return { ok: false, stdout: "", stderr: "OSV could not export the requested local image ID" };
   const process = await run(args, root);
   return {
     ...process,
