@@ -23,6 +23,8 @@ import { runCiScriptAudit } from "./self-audit-ci.js";
 import { runDocsClaimsAudit } from "./self-audit-docs.js";
 import { runWiringAudit } from "./self-audit-wiring.js";
 import { slopRules } from "./self-audit-slop.js";
+import { stripComments as stripWorkflowComments } from "./gha-workflow-triggers.js";
+import { catchAuditSource, hasSelfAuditReason } from "./self-audit-annotations.js";
 import { ruleForSelfAudit } from "./rules/catalog.js";
 export { resolveKitRoot } from "./self-audit-root.js";
 
@@ -274,18 +276,22 @@ const R1: SelfAuditRule = {
       const sf: SourceFile = { path: rel, text, lines };
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
-        const trimmed = line.trim();
-        // Skip comment-only lines: a `# ... || true ...` doc note is not a step.
-        const isComment = trimmed.startsWith("#");
-        if (isComment) continue;
-        const annotated = /#\s*kit-self-audit:\s*allow-continue-on-error/.test(line);
+        const code = stripWorkflowComments(line);
+        const trimmed = code.trim();
+        if (!trimmed) continue;
+        const comment = line.slice(code.length).trimStart();
+        if (
+          comment.startsWith("#") &&
+          hasSelfAuditReason(comment.slice(1), "allow-continue-on-error")
+        )
+          continue;
 
         // `|| true` swallows the exit code of a CI step — the exact triage-deps
         // fail-open this rule exists to catch. It GATES (fail/high): a reintroduced
         // `|| true` on a security step would silently pass the gate. The documented
-        // opt-out is the `# kit-self-audit: allow-continue-on-error` annotation for a
+        // opt-out requires an annotation with a reason on the same line as a
         // genuinely best-effort step.
-        if (/\|\|\s*true\b/.test(line) && !annotated) {
+        if (/\|\|\s*true\b/.test(code)) {
           findings.push({
             file: sf,
             line: i + 1,
@@ -305,7 +311,6 @@ const R1: SelfAuditRule = {
         if (
           /\bif\s+!?\s*\S/.test(trimmed) &&
           STATUS_BLIND_SINK.test(trimmed) &&
-          !annotated &&
           !stepSetsPipefail(lines, i)
         ) {
           findings.push({
@@ -317,7 +322,7 @@ const R1: SelfAuditRule = {
           });
         }
         // `continue-on-error: true` is fail-open (WARN) unless explicitly opted-out.
-        if (/continue-on-error:\s*true/.test(line) && !annotated) {
+        if (/continue-on-error:\s*true/.test(code)) {
           findings.push({
             file: sf,
             line: i + 1,
@@ -1067,11 +1072,29 @@ const R12: SelfAuditRule = {
 // success-shaped return is the unambiguous tell. Skipped when the catch surfaces
 // the error (console/throw/log) or carries the opt-out annotation. WARN (visible),
 // fails under --strict — same calibration as the scanner-health gate.
-const R13_CATCH_RE = /\bcatch\b/;
+const R13_CATCH_RE = /(?<![\w$.])catch\s*(?:\([^)]*\)\s*)?\{/g;
 const R13_SUCCESS_RETURN_RE =
   /\breturn\b[^;]*?(?:\b(?:available|ok|verified|passed|success)\s*:\s*true\b|status\s*:\s*["']pass["'])/;
 const R13_SURFACING_RE =
   /(?:console\.(?:error|warn|log)|throw\b|\blog[A-Z]\w*\s*\(|process\.exitCode)/;
+
+function catchBodyEnd(text: string, keyword: number, start: number): number {
+  let limit = keyword;
+  for (let line = 0; line < 14; line++) {
+    const next = text.indexOf("\n", limit);
+    if (next === -1) {
+      limit = text.length;
+      break;
+    }
+    limit = next + 1;
+  }
+  let depth = 1;
+  for (let offset = start; offset < limit; offset++) {
+    if (text[offset] === "{") depth++;
+    if (text[offset] === "}" && --depth === 0) return offset;
+  }
+  return limit;
+}
 
 const R13: SelfAuditRule = {
   id: "R13-catch-false-green",
@@ -1082,31 +1105,28 @@ const R13: SelfAuditRule = {
   run(ctx) {
     const findings: Finding[] = [];
     for (const file of ctx.sources) {
-      const lines = file.lines;
-      for (let i = 0; i < lines.length; i++) {
-        if (!R13_CATCH_RE.test(lines[i])) continue;
-        // Bounded window: the catch body until it plausibly closes (cap 14 lines).
-        const end = Math.min(lines.length, i + 14);
-        let win = "";
-        let surfaced = false;
-        let optOut = false;
-        for (let j = i; j < end; j++) {
-          const l = lines[j];
-          win += l + "\n";
-          if (/kit-self-audit:\s*allow-catch-success/.test(l)) optOut = true;
-          if (R13_SURFACING_RE.test(l)) surfaced = true;
-          if (j > i && /^\s*\}\s*$/.test(l)) break; // block close
+      if (!file.text.includes("catch")) continue;
+      const { code, structure, justified } = catchAuditSource(file.text);
+      let line = 1;
+      let nextLine = code.indexOf("\n");
+      for (const match of structure.matchAll(R13_CATCH_RE)) {
+        const start = match.index + match[0].length;
+        const end = catchBodyEnd(structure, match.index, start);
+        if (!R13_SUCCESS_RETURN_RE.test(code.slice(start, end))) continue;
+        if (R13_SURFACING_RE.test(structure.slice(start, end))) continue;
+        if (justified.some((offset) => offset >= start && offset < end)) continue;
+        while (nextLine !== -1 && nextLine < match.index) {
+          line++;
+          nextLine = code.indexOf("\n", nextLine + 1);
         }
-        if (optOut || surfaced) continue;
-        if (R13_SUCCESS_RETURN_RE.test(win)) {
-          findings.push({
-            file,
-            line: i + 1,
-            status: "warn",
-            severity: "medium",
-            detail: `catch returns a success shape without surfacing the error (false green) — report the failure, or annotate '// kit-self-audit: allow-catch-success' if intentional: ${lines[i].trim()}`,
-          });
-        }
+        findings.push({
+          file,
+          line,
+          status: "warn",
+          severity: "medium",
+          detail:
+            "catch returns a success shape without surfacing the error. Report the failure or document the reason in a '// kit-self-audit: allow-catch-success: <reason>' comment inside the catch.",
+        });
       }
     }
     return shape(R13, findings);

@@ -184,7 +184,7 @@ describe("runCiScriptAudit", () => {
       writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { check: "echo ok" } }));
       writeFileSync(
         join(dir, "scripts", "manual.sh"),
-        `#!/usr/bin/env bash\n# ${OPERATOR_RUN_MARKER}\n`,
+        `#!/usr/bin/env bash\n# ${OPERATOR_RUN_MARKER}: Used for a manual review before the release.\n`,
       );
 
       const results = runCiScriptAudit(dir);
@@ -232,4 +232,31 @@ describe("runCiScriptAudit", () => {
       rmTemp(dir);
     }
   });
+});
+
+it("requires a reason in a header comment for operator-run scripts", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "kit-ci-audit-operator-reason-"));
+  t.after(() => rmTemp(dir));
+  mkdirSync(join(dir, "scripts"));
+  for (const [file, contents] of [
+    ["bare.sh", `#!/usr/bin/env bash\n# ${OPERATOR_RUN_MARKER}\n`],
+    ["short.sh", `#!/usr/bin/env bash\n# ${OPERATOR_RUN_MARKER}: short\n`],
+    ["late.sh", `echo done\n# ${OPERATOR_RUN_MARKER}: It is outside the header.\n`],
+    ["quoted.sh", `echo '# ${OPERATOR_RUN_MARKER}: Text output is not a header.'\n`],
+    [
+      "manual.mjs",
+      `#!/usr/bin/env node\n// ${OPERATOR_RUN_MARKER}: Operators run this manually.\n`,
+    ],
+  ]) {
+    writeFileSync(join(dir, "scripts", file), contents);
+  }
+  const { unreferenced, operatorRun } = unreferencedScripts(dir);
+  assert.deepEqual(
+    unreferenced.map(({ path }) => path),
+    ["scripts/bare.sh", "scripts/late.sh", "scripts/quoted.sh", "scripts/short.sh"],
+  );
+  assert.deepEqual(
+    operatorRun.map(({ path }) => path),
+    ["scripts/manual.mjs"],
+  );
 });

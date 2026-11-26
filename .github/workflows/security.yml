@@ -225,7 +225,7 @@ jobs:
         # SARIF upload requires Code Scanning enabled in repo settings.
         # Don't fail the job if Code Scanning is off — scan result is the gate.
         if: always()
-        continue-on-error: true # kit-self-audit: allow-continue-on-error
+        continue-on-error: true # kit-self-audit: allow-continue-on-error: The Trivy scan gates this job before upload.
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           sarif_file: trivy-results.sarif
@@ -253,7 +253,7 @@ jobs:
           soft_fail: false
       - name: tfsec
         if: hashFiles('terraform/**/*.tf') != ''
-        continue-on-error: true # kit-self-audit: allow-continue-on-error
+        continue-on-error: true # kit-self-audit: allow-continue-on-error: Checkov gates infrastructure findings. tfsec is supplemental.
         uses: aquasecurity/tfsec-action@b466648d6e39e7c75324f25d83891162a721f2d6 # v1.0.3
         with:
           working_directory: terraform
@@ -261,7 +261,7 @@ jobs:
       - name: Upload Checkov SARIF
         # SARIF upload requires Code Scanning enabled in repo settings.
         if: always()
-        continue-on-error: true # kit-self-audit: allow-continue-on-error
+        continue-on-error: true # kit-self-audit: allow-continue-on-error: Checkov findings gate this job before upload.
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           sarif_file: checkov.sarif

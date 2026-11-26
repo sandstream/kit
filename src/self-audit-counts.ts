@@ -18,7 +18,7 @@
 // `top-level` before it, or a tier word. Approximations (`~80`, `about 80`, `over 80`)
 // and subsets (`these two`, `the first three`) are skipped: their tolerance is not
 // written down, and a gate that cries wolf is worse than none (see self-audit-docs.ts).
-// A line can opt out with `kit-self-audit: allow-count` — for history told on purpose.
+// A line can opt out with a reason in an HTML comment for a historical count.
 //
 // Already pinned elsewhere, so not read here: docs/CLI_STABILITY.md's "N commands are
 // `stable` and N are `experimental`" and the two "all N commands" claims held by
@@ -27,9 +27,9 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
+import { hasSelfAuditReason } from "./self-audit-annotations.js";
 
 const CATEGORY: SecurityCheckResult["category"] = "self-audit/count-claims";
-const ALLOW_MARKER = "kit-self-audit: allow-count";
 
 export type CountKind =
   "adrs" | "self-audit-rules" | "runtime-deps" | "commands" | "stable" | "experimental";
@@ -134,8 +134,17 @@ export function extractCountClaims(text: string, file: string): CountClaim[] {
   return text
     .split("\n")
     .flatMap((line, i) =>
-      line.includes(ALLOW_MARKER) ? [] : lineClaims(line).map((c) => ({ file, line: i + 1, ...c })),
+      file.endsWith(".md") && countHasReason(line)
+        ? []
+        : lineClaims(line).map((c) => ({ file, line: i + 1, ...c })),
     );
+}
+
+function countHasReason(line: string): boolean {
+  for (const match of line.matchAll(/(`+).*?\1|\x3c!--(.*?)-->/g)) {
+    if (match[2] !== undefined && hasSelfAuditReason(match[2], "allow-count")) return true;
+  }
+  return false;
 }
 
 /**

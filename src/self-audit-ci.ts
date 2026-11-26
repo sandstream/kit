@@ -14,6 +14,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
+import { hasSelfAuditReason } from "./self-audit-annotations.js";
 
 /** Category used for every result this analyzer emits. */
 const CI_CATEGORY: SecurityCheckResult["category"] = "self-audit/ci-script-paths";
@@ -151,7 +152,15 @@ function listReferenceFiles(repoRoot: string): string[] {
 
 function scriptHasOperatorRunMarker(repoRoot: string, relPath: string): boolean {
   try {
-    return readFileSync(join(repoRoot, relPath), "utf8").includes(OPERATOR_RUN_MARKER);
+    const prefix = /\.[cm]?[jt]s$/i.test(relPath) ? "//" : "#";
+    const lines = readFileSync(join(repoRoot, relPath), "utf8").split(/\r\n?|\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#!")) continue;
+      if (!trimmed.startsWith(prefix)) break;
+      if (hasSelfAuditReason(trimmed.slice(prefix.length), "operator-run")) return true;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -167,7 +176,7 @@ function textReferencesScript(text: string, relPath: string): boolean {
  * proves scripts/ has no orphaned helpers hiding outside workflows/package scripts/docs/source.
  *
  * Operator-run scripts are deliberate manual tools. They stay unreferenced by design and
- * opt out with `# kit-self-audit: operator-run` in their header.
+ * opt out with an operator-run annotation and a reason in their header.
  */
 export function unreferencedScripts(repoRoot: string): ScriptInventoryReport {
   const scripts = listScriptFiles(repoRoot);
@@ -290,7 +299,7 @@ export function runCiScriptAudit(repoRoot: string): SecurityCheckResult[] {
       severity: "low",
       detail: `${script.path} is not referenced by workflows, package.json scripts, docs, or source`,
       files: [script.path],
-      suggestion: `Reference it, delete it, or add '# ${OPERATOR_RUN_MARKER}' if it is a deliberate operator-run tool.`,
+      suggestion: `Reference it, delete it, or document the reason with '${OPERATOR_RUN_MARKER}: <reason>' in its header.`,
     });
   }
 

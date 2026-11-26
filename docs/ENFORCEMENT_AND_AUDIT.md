@@ -66,6 +66,15 @@ kit also **produces and verifies proof** — of what happened and what's covered
 
 This is the "label + receipt": proof of **what** was produced, and to which standard.
 
+### Self-audit exceptions
+
+Write a specific reason of at least eight characters after the marker.
+
+- For a best-effort workflow step, use `# kit-self-audit: allow-continue-on-error: <reason>` on the finding line.
+- For an intentional fallback, use `// kit-self-audit: allow-catch-success: <reason>` inside the relevant catch block.
+- For a historical count, use `<!-- kit-self-audit: allow-count: <reason> -->` on the same Markdown line.
+- For a manual script, put `kit-self-audit: operator-run: <reason>` in a header comment. Use the script language's line comment prefix.
+
 ## The loop — why they're one tool, not two
 
 The two modes are wired together, and that wiring is kit's thesis:

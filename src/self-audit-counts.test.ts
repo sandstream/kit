@@ -59,7 +59,25 @@ describe("self-audit-counts — extractCountClaims", () => {
     assert.deepEqual(claims("the CLI covers all ~80 top-level commands"), []);
     assert.deepEqual(claims("about 80 top-level commands"), []);
     assert.deepEqual(claims("these two experimental commands"), []);
-    assert.deepEqual(claims("it once said seven ADRs <!-- kit-self-audit: allow-count -->"), []);
+    assert.deepEqual(
+      claims(
+        "it once said seven ADRs <!-- kit-self-audit: allow-count: Historical receipt from the prior release. -->",
+      ),
+      [],
+    );
+  });
+
+  it("needs a reason in a complete HTML comment outside an inline code span", () => {
+    for (const marker of [
+      "<!-- kit-self-audit: allow-count -->",
+      "<!-- kit-self-audit: allow-count: -->",
+      "<!-- kit-self-audit: allow-count: short -->",
+      "<!-- kit-self-audit: allow-count: Missing its closing delimiter.",
+      "`<!-- kit-self-audit: allow-count: Example inside code. -->`",
+      "kit-self-audit: allow-count: Plain text is not a marker.",
+    ]) {
+      assert.deepEqual(claims(`Existing seven ADRs. ${marker}`), ["adrs=7"], marker);
+    }
   });
 });
 

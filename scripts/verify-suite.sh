@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # kit verify-suite — comprehensive end-to-end sweep
-# kit-self-audit: operator-run
+# kit-self-audit: operator-run: Operators run this sweep against a chosen project and temporary fixtures.
 #
 # Runs every documented kit subcommand against three contexts:
 #   1. BROWNFIELD: an existing real project (default: ${1:-.})

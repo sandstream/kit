@@ -137,12 +137,44 @@ describe("R13-catch-false-green", () => {
   try {
     return probe();
   } catch {
-    // kit-self-audit: allow-catch-success
+    // kit-self-audit: allow-catch-success: Cached data already passed verification.
     return { verified: true };
   }
 }`;
     assert.equal(countStatus(ruleById("R13-catch-false-green").run(ctxFromText(ok)), "warn"), 0);
   });
+});
+
+it("leaves catch findings visible when the exception has no valid comment reason", () => {
+  const rule = ruleById("R13-catch-false-green");
+  for (const marker of [
+    "// kit-self-audit: allow-catch-success",
+    "// kit-self-audit: allow-catch-success:    ",
+    "// kit-self-audit: allow-catch-success: throw",
+    'const note = "// kit-self-audit: allow-catch-success: Cached result";',
+    "/*\n    // kit-self-audit: allow-catch-success: Documentation within a block.\n    */",
+    "const note = `\n    // kit-self-audit: allow-catch-success: Stored as template text.\n    `;",
+  ]) {
+    const src = `function verify() {
+  try {
+    return verifyFresh();
+  } catch {
+    ${marker}
+    return { status: "pass" };
+  }
+}`;
+    assert.equal(countStatus(rule.run(ctxFromText(src)), "warn"), 1, marker);
+  }
+});
+
+it("requires a catch exception to appear before the end of that catch", () => {
+  const res = ruleById("R13-catch-false-green").run(
+    ctxFromText(`function verify() {
+  try { return verifyFresh(); } catch { return { ok: true }; }
+  // kit-self-audit: allow-catch-success: This comment is outside the catch.
+}`),
+  );
+  assert.equal(countStatus(res, "warn"), 1);
 });
 
 describe("R2-secret-argv", () => {
@@ -550,7 +582,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # no '|| true' here — set +e/RC instead
-      - run: gh release upload "$TAG" file --clobber || true  # kit-self-audit: allow-continue-on-error
+      - run: gh release upload "$TAG" file --clobber || true  # kit-self-audit: allow-continue-on-error: The report is an optional release attachment.
 `,
       );
       const res = ruleById("R1-fail-open-ci").run({ repoRoot: dir, sources: [], pkgJson: {} });
@@ -560,6 +592,36 @@ jobs:
       rmTemp(dir);
     }
   });
+});
+
+it("requires a reason in a real workflow comment on the finding line", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "kit-r1-reason-"));
+  t.after(() => rmTemp(dir));
+  const wf = join(dir, ".github", "workflows");
+  mkdirSync(wf, { recursive: true });
+  writeFileSync(
+    join(wf, "fixture.yml"),
+    [
+      "jobs:",
+      "  fixture:",
+      "    steps:",
+      "      - run: echo optional || true # kit-self-audit: allow-continue-on-error",
+      "      - run: echo optional || true # kit-self-audit: allow-continue-on-error: short",
+      '      - run: "echo # kit-self-audit: allow-continue-on-error: quoted text" || true',
+      "      - run: echo optional || true # kit-self-audit: allow-continue-on-error: Diagnostic output only.",
+      "        continue-on-error: true # kit-self-audit: allow-continue-on-error",
+    ].join("\n"),
+  );
+  const res = ruleById("R1-fail-open-ci").run({ repoRoot: dir, sources: [], pkgJson: {} });
+  assert.deepEqual(
+    res.map(({ status, files }) => [status, files?.[0]]),
+    [
+      ["fail", ".github/workflows/fixture.yml:4"],
+      ["fail", ".github/workflows/fixture.yml:5"],
+      ["fail", ".github/workflows/fixture.yml:6"],
+      ["warn", ".github/workflows/fixture.yml:8"],
+    ],
+  );
 });
 
 describe("R1-fail-open-ci — a gate whose status comes from the wrong command", () => {
