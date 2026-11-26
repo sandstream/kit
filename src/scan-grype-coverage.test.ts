@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { settleScanner } from "./scan-result.js";
-import { readGrypeDirectoryCoverage } from "./scan-grype-coverage.js";
+import { readGrypeDirectoryCoverage, runGrypeSbom } from "./scan-grype-coverage.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 it("accepts only a Grype inventory bound to the physical directory and its package locations", async () => {
@@ -103,4 +103,71 @@ it("requires the declared inventory and a distinct SARIF finding for each versio
   assert.equal((partial.findings?.[0] as { occurrences?: number }).occurrences, 2);
   const second = { ...row, message: { text: row.message.text.replace("1.0.0", "2.0.0") } };
   assert.equal(settle([row, second], inventory).run.status, "ran");
+});
+
+it("binds Grype Maven coverage to the planned SBOM and checks findings in both reports", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kit-grype-sbom-test-"));
+  const scanner = {
+    id: "grype-sbom:.",
+    bin: "grype",
+    args: ["sbom:bom.json"],
+    format: "sarif",
+    evidence: "grype-sbom",
+  } as const;
+  try {
+    const bom = join(root, "bom.json");
+    writeFileSync(bom, "{}");
+    const nativeMatch = {
+      vulnerability: { id: "test-advisory" },
+      artifact: { name: "test-package", version: "1.0.0" },
+    };
+    const finding = {
+      ruleId: "test-advisory-test-package",
+      level: "warning",
+      message: { text: "Package test-package, version 1.0.0 was found" },
+    };
+    async function scan(
+      target: string | undefined,
+      matches: object[],
+      results: object[],
+      mutate = false,
+    ) {
+      let sidecar = "";
+      const process = await runGrypeSbom(root, [...scanner.args], async (argv) => {
+        sidecar = argv.at(-1)?.slice(5) ?? "";
+        assert.ok(sidecar);
+        if (target)
+          writeFileSync(
+            sidecar,
+            JSON.stringify({ source: { type: "sbom-file", target }, matches }),
+          );
+        if (mutate) writeFileSync(bom, "replacement bytes");
+        return {
+          ok: true,
+          stdout: JSON.stringify({
+            version: "2.1.0",
+            runs: [{ tool: { driver: { name: "grype" } }, results }],
+          }),
+        };
+      });
+      assert.equal(existsSync(sidecar), false);
+      return settleScanner({ ...scanner, args: [...scanner.args] }, process);
+    }
+    assert.equal((await scan(undefined, [], [])).run.reportGap, "missing");
+    const wrong = await scan("elsewhere.json", [nativeMatch], [finding]);
+    assert.equal(wrong.run.status, "partial");
+    assert.equal(wrong.findings?.length, 1);
+    const omitted = await scan("bom.json", [nativeMatch], []);
+    assert.equal(omitted.run.status, "partial");
+    assert.match(omitted.run.reason ?? "", /findings missing/);
+    const covered = await scan(bom, [nativeMatch], [finding]);
+    assert.equal(covered.run.status, "ran");
+    assert.deepEqual(covered.run.targetFiles, ["bom.json"]);
+    assert.equal(covered.findings?.length, 1);
+    const changed = await scan(bom, [nativeMatch], [finding], true);
+    assert.equal(changed.run.status, "partial");
+    assert.match(changed.run.reason ?? "", /changed during/);
+  } finally {
+    rmTemp(root);
+  }
 });

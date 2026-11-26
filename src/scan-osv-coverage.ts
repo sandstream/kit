@@ -1,4 +1,3 @@
-import { lstat, realpath } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 
 import { findOsvManifests } from "./osv-manifests.js";
@@ -6,7 +5,7 @@ import { OSV_EXITS, readOsvReport } from "./osv-report.js";
 import { checkOsvSourceScope, runOsvSourceScan } from "./osv-source-check.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
-import { sameIdentity } from "./utils/same-file.js";
+import { sameSbom, sbomSnapshot, type SbomSnapshot } from "./scan-sbom-source.js";
 
 type RunOsv = (args: string[], directory: string) => Promise<ExecResult>;
 
@@ -21,29 +20,6 @@ export async function runOsvWithCoverage(
   const report = readOsvReport(process.stdout);
   const evidence = await readCoverage(root, files, incomplete, process, report);
   return { ...process, evidence };
-}
-
-async function sbomSnapshot(file: string) {
-  try {
-    const stat = await lstat(file, { bigint: true });
-    if (stat.isFile()) return { stat, path: await realpath(file) };
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}
-
-type SbomSnapshot = NonNullable<Awaited<ReturnType<typeof sbomSnapshot>>>;
-
-function sameSbom(before: SbomSnapshot, after: SbomSnapshot | undefined): boolean {
-  return (
-    !!after &&
-    before.path === after.path &&
-    sameIdentity(before.stat, after.stat) &&
-    before.stat.size === after.stat.size &&
-    before.stat.mtimeNs === after.stat.mtimeNs &&
-    before.stat.ctimeNs === after.stat.ctimeNs
-  );
 }
 
 export async function runOsvSbomWithCoverage(

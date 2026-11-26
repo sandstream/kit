@@ -105,6 +105,7 @@ export interface ScannerDef {
     | "osv-project"
     | "osv-sbom"
     | "grype-directory"
+    | "grype-sbom"
     | "trivy-fs"
     | "trivy-config"
     | "trivy-image"

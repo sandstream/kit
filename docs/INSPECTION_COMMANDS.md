@@ -236,6 +236,8 @@ A strict scan fails if OSV omits an inventoried file. Kit treats OSV's no-source
 applicable when the inventory is complete and empty.
 For a planned Maven SBOM, the OSV report must identify the exact SBOM path.
 Kit keeps reported findings if it cannot verify that path or if the file changes during the scan.
+For Grype, Kit checks the SBOM path in a native JSON report from the same process as the SARIF report.
+Kit also checks that SARIF contains the findings listed in the native report.
 Trivy requires a reported target for the scan type.
 Its configuration check compares the report with discovered Dockerfile, Compose, and Terraform targets.
 Terraform targets match by directory. If a scanner omits a Compose file, its coverage remains unverified.
