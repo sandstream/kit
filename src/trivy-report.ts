@@ -8,6 +8,7 @@ import {
   type ScannerReport,
 } from "./check-scanner-evidence.js";
 import {
+  mergeSourceEvidence,
   reportedFindingLabels,
   reportedSourcePosition,
   validatedFindingLabel,
@@ -63,12 +64,16 @@ function trivySource(
       evidence: reportedFindingLabels(file, record.VulnerabilityID),
     };
   }
-  if (!reportText(result.Target)) return { severity, evidence: { status: "missing" } };
-  if (result.Type === "terraform" && !result.Target.endsWith(".tf"))
-    return { severity, evidence: { status: "missing" } };
+  if (!reportText(result.Target) || (result.Type === "terraform" && !result.Target.endsWith(".tf")))
+    return { severity, evidence: reportedFindingLabels(undefined, record.ID) };
   const cause = record.CauseMetadata;
   const line = scannerRecord(cause) ? cause.StartLine : cause;
-  return { severity, evidence: reportedSourcePosition(result.Target, line, record.ID) };
+  const position = reportedSourcePosition(result.Target, line, record.ID);
+  const evidence =
+    position.status === "located"
+      ? position
+      : mergeSourceEvidence(position, reportedFindingLabels(result.Target, record.ID));
+  return { severity, evidence };
 }
 
 function readRecords(

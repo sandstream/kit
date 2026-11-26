@@ -255,6 +255,7 @@ The JSON security check keeps Trivy's advisory ID, package, version, and scan ty
 It keeps a reported package path or language dependency file when Trivy provides one.
 Trivy's dependency findings have no physical line.
 Its configuration check compares the report with discovered Dockerfile, Compose, and Terraform targets.
+Configuration findings also keep the rule ID when Trivy omits a usable line.
 Terraform targets match by directory. If a scanner omits a Compose file, its coverage remains unverified.
 The filesystem check covers files and does not inspect a built image.
 

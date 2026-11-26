@@ -3,7 +3,6 @@ import { it } from "node:test";
 import { readTrivyReport } from "./trivy-report.js";
 
 const trivy = { SchemaVersion: 2, ArtifactType: "filesystem", ArtifactName: "." };
-const missingHigh = { severity: "high", evidence: { status: "missing" } };
 const jarFinding = {
   severity: "high",
   evidence: {
@@ -193,7 +192,16 @@ it("refuses clean configuration coverage when Trivy omitted declared failures", 
   };
   assert.deepEqual(
     readTrivyReport(JSON.stringify({ ...trivy, Results: [withFinding] }), "configuration"),
-    { count: 1, gap: "partial", findingSources: [missingHigh] },
+    {
+      count: 1,
+      gap: "partial",
+      findingSources: [
+        {
+          severity: "high",
+          evidence: { status: "missing", reported: [{ file: "Dockerfile", pattern: "fixture" }] },
+        },
+      ],
+    },
   );
 });
 
@@ -236,8 +244,11 @@ it("does not attach a Terraform line to a directory or accept an invalid line", 
     ],
   });
   assert.deepEqual(readTrivyReport(input, "configuration").findingSources, [
-    missingHigh,
-    { severity: "high", evidence: { status: "invalid" } },
+    { severity: "high", evidence: { status: "missing", reported: [{ pattern: "rule" }] } },
+    {
+      severity: "high",
+      evidence: { status: "invalid", reported: [{ file: "infra/main.tf", pattern: "rule" }] },
+    },
   ]);
 });
 
