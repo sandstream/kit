@@ -92,7 +92,9 @@ describe("ingestCloudflareAudit", () => {
       locations: [{ file: "src/parse.c", line: 7, pattern: "cloudflare-audit-entrypoint" }],
     });
   });
+});
 
+describe("ingestCloudflareAudit trace labels and report contents", () => {
   it("uses a generic pattern when an optional trace kind is missing or unsafe", () => {
     const outcome = ingestCloudflareAudit([
       {
