@@ -1,14 +1,16 @@
-type PropertyPosition = {
+type EntryPosition = {
   depth: 1 | 2;
   name: string;
   line: number;
-  objectValue: boolean;
+  valueStart: string | undefined;
 };
+const PROPERTY_VALUE = /[ \t\r\n]*:[ \t\r\n]*/y;
 
-/** Locate direct properties in the active objects at the requested top-level keys. */
+/** Locate direct properties or, on request, object entries of arrays at top-level keys. */
 export function locateJsonPropertyLines(
   source: string,
   sections: readonly string[],
+  { includeArrayObjects = false }: { includeArrayObjects?: boolean } = {},
 ): Map<string, Map<string, number>> | undefined {
   if (!/^[ \t\r\n]*\{/.test(source)) return undefined;
   try {
@@ -20,14 +22,14 @@ export function locateJsonPropertyLines(
   const requested = new Set(sections);
   const locations = new Map<string, Map<string, number>>();
   let active: Map<string, number> | undefined;
-  for (const { depth, name, line, objectValue } of propertyPositions(source)) {
+  for (const { depth, name, line, valueStart } of entryPositions(source)) {
     if (depth === 2) {
       active?.set(name, line);
       continue;
     }
     active = undefined;
     if (!requested.has(name)) continue;
-    if (objectValue) {
+    if (valueStart === "{" || (includeArrayObjects && valueStart === "[")) {
       active = new Map();
       locations.set(name, active);
     } else {
@@ -38,41 +40,61 @@ export function locateJsonPropertyLines(
 }
 
 /** Walk validated JSON without recursing into nested containers. */
-function* propertyPositions(source: string): Generator<PropertyPosition> {
-  const tokens = /["{}[\]]|\r\n?|\n/g;
-  const propertyValue = /[ \t\r\n]*:[ \t\r\n]*/y;
+function* entryPositions(source: string): Generator<EntryPosition> {
+  const tokens = /["{},[\]]|\r\n?|\n/g;
   let depth = 0;
   let line = 1;
+  let arrayIndex: number | undefined;
   let match: RegExpExecArray | null;
   while ((match = tokens.exec(source)) !== null) {
     switch (match[0]) {
       case "{":
+        if (depth === 2 && arrayIndex !== undefined) {
+          yield { depth, name: String(arrayIndex), line, valueStart: "{" };
+        }
+        depth++;
+        break;
       case "[":
+        if (depth === 1) arrayIndex = 0;
         depth++;
         break;
       case "}":
       case "]":
         depth--;
+        if (depth === 1) arrayIndex = undefined;
+        break;
+      case ",":
+        if (depth === 2 && arrayIndex !== undefined) arrayIndex++;
         break;
       case '"': {
         const end = afterString(source, tokens.lastIndex);
         tokens.lastIndex = end;
-        if (depth !== 1 && depth !== 2) break;
-        propertyValue.lastIndex = end;
-        if (propertyValue.test(source)) {
-          yield {
-            depth,
-            name: JSON.parse(source.slice(match.index, end)),
-            line,
-            objectValue: source[propertyValue.lastIndex] === "{",
-          };
-        }
+        const position = propertyPosition(source, match.index, end, depth, line);
+        if (position) yield position;
         break;
       }
       default:
         line++;
     }
   }
+}
+
+function propertyPosition(
+  source: string,
+  start: number,
+  end: number,
+  depth: number,
+  line: number,
+): EntryPosition | undefined {
+  if (depth !== 1 && depth !== 2) return undefined;
+  PROPERTY_VALUE.lastIndex = end;
+  if (!PROPERTY_VALUE.test(source)) return undefined;
+  return {
+    depth,
+    name: JSON.parse(source.slice(start, end)),
+    line,
+    valueStart: source[PROPERTY_VALUE.lastIndex],
+  };
 }
 
 function afterString(source: string, offset: number): number {

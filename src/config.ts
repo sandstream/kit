@@ -5,6 +5,7 @@ import { warnUnknownConfigKeys } from "./config-unknown-keys.js";
 import { ContextSchema } from "./config-context-schema.js";
 import { ProjectsSchema, type ProjectsConfig } from "./projects-config.js";
 import { resolveActiveEnvironment } from "./config-environment.js";
+import { bindConfigSecretSources } from "./config-secret-sources.js";
 import { isTokenLimit, isOperationLimit } from "./budget-limits.js";
 export { resolveActiveEnvironment } from "./config-environment.js";
 
@@ -1084,7 +1085,9 @@ export async function loadConfig(path: string, envName?: string): Promise<kitCon
   // Apply environment override if requested and available
   const activeEnv = envName ?? resolveActiveEnvironment();
   const override = base.env?.[activeEnv];
-  return validateConfig(
+  const config = validateConfig(
     override && activeEnv !== "dev" ? mergeEnvironmentConfig(base, override) : base,
   );
+  const sourceEnvironment = activeEnv !== "dev" && override?.secrets ? activeEnv : undefined;
+  return bindConfigSecretSources(config, { path, content, raw, sourceEnvironment });
 }

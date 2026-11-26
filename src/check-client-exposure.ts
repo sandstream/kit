@@ -1,28 +1,11 @@
 /**
- * What reaches the browser, checked deterministically.
+ * Check which secrets can reach the browser.
  *
- * kit covers credentials that were **committed** (trufflehog over history, the staged-file scan)
- * and `.env` hygiene. Neither sees the failure mode that costs the most: a `VITE_*` or
- * `NEXT_PUBLIC_*` variable holding a real secret is inlined into `dist/` at build time and then
- * sits in every visitor's browser — without ever being committed. `.gitignore` does not protect
- * against it, history scanning cannot see it, and the value is public the moment the site deploys.
- *
- * Two checks, deliberately deterministic rather than clever:
- *
- *   1. **By name.** A client-exposed prefix plus a secret-shaped name is a leak by construction:
- *      the framework will inline it, so the only question is whether the value was meant to be
- *      public. Conventionally-public names are known and excluded (a Stripe publishable key, a
- *      Supabase anon key, a reCAPTCHA site key, a Sentry DSN); anything else needs an explicit
- *      allowlist entry in `.kit.toml` carrying the reason.
- *
- *   2. **By content.** The built output is scanned for real credential shapes. This catches the
- *      case the name check cannot: a key hardcoded in source, which never went through env at all.
- *      The scanner for this already existed (`scanBuildArtifacts`, reachable from
- *      `kit security scan-build`) and was not part of any automatic verdict — so `kit check` never
- *      looked at build output, which is where the leak actually lands.
- *
- * Only names are read from `.env*` files. A check that reports on secrets must not handle their
- * values, and it does not need them: the prefix decides exposure, not the content.
+ * A framework can copy a prefixed environment variable into the build without
+ * the value ever appearing in version control. The name check identifies
+ * secret-shaped declarations and accepts reviewed exceptions with a reason.
+ * The build scan also finds credentials hardcoded into the shipped output.
+ * Environment evidence contains names, annotations, and source positions.
  */
 
 import { readFile, readdir, access } from "node:fs/promises";
@@ -31,11 +14,13 @@ import { frameworkIn, undeclaredBuildDirs } from "./client-build-discovery.js";
 import { bundleFindingEvidence } from "./check-finding-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import { scannerRecord } from "./check-scanner-evidence.js";
+import type { DeclaredSecretSource } from "./config-secret-sources.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import { falsePositiveMarkSchema } from "./finding-evidence.js";
 import type { BuildHit } from "./scan-build.js";
 import {
   collectSourceEvidence,
+  reportedFindingLabels,
   reportedSourcePosition,
   type SourceEvidence,
 } from "./reported-source-evidence.js";
@@ -186,7 +171,7 @@ function collectDeclarationsFromText(
       sources: [...(prev?.sources ?? []), file],
       positions: [
         ...(prev?.positions ?? []),
-        reportedSourcePosition(file, index + 1, "client-exposed-secret-name"),
+        reportedSourcePosition(file, index + 1, CLIENT_SECRET_NAME),
       ],
       sensitive: prev?.sensitive ?? parsed.sensitive,
     });
@@ -232,6 +217,25 @@ export async function collectEnvDeclarations(root: string): Promise<Map<string, 
 }
 
 const NAME_CHECK = { category: "exposure", name: "client-exposed env names" } as const;
+const CLIENT_SECRET_NAME = "client-exposed-secret-name";
+
+function includeConfigDeclaration(
+  declared: Map<string, EnvDeclaration>,
+  { name, file, line }: DeclaredSecretSource,
+): void {
+  const previous = declared.get(name);
+  if (previous && !file) return;
+  const label = file ? "[secrets] in " + file : "supplied .kit.toml [secrets] configuration";
+  const position =
+    line === undefined
+      ? reportedFindingLabels(file, CLIENT_SECRET_NAME)
+      : reportedSourcePosition(file, line, CLIENT_SECRET_NAME);
+  declared.set(name, {
+    ...previous,
+    sources: [...(previous?.sources ?? []), label],
+    positions: [...(previous?.positions ?? []), position],
+  });
+}
 
 interface ClientNameFinding {
   name: string;
@@ -295,11 +299,11 @@ function clientNameFailure(findings: ClientNameFinding[]): SecurityCheckResult {
 export async function checkClientExposedNames(
   root: string,
   allow: unknown = {},
-  extraNames: string[] = [],
+  extraNames: readonly (string | DeclaredSecretSource)[] = [],
 ): Promise<SecurityCheckResult> {
   const declared = await collectEnvDeclarations(root);
   for (const name of extraNames)
-    if (!declared.has(name)) declared.set(name, { sources: ["[secrets] in .kit.toml"] });
+    includeConfigDeclaration(declared, typeof name === "string" ? { name } : name);
 
   if (declared.size === 0) {
     return {

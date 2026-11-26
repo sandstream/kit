@@ -8,15 +8,22 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   checkEnforcementEvidence,
   classifyControls,
   judgeEvidence,
+  readSkippedCommits,
   type EvidenceDeps,
   type EvidenceFacts,
   type GateProof,
 } from "./check-enforcement-evidence.js";
+import { checkFindingEvidence } from "./check-finding-evidence.js";
+import { SKIPPED_COMMITS_LOG } from "./hooks.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const NOW = Date.parse("2026-11-03T12:00:00Z");
 const DAY = 24 * 3_600_000;
@@ -197,6 +204,60 @@ function deps(over: Partial<EvidenceDeps> = {}) {
   return { ...d, state };
 }
 
+it("points only to the live recent bypass records in the log snapshot", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-bypass-source-"));
+  t.after(() => rmTemp(root));
+  const live = {
+    timestamp: at(DAY),
+    sha: "a".repeat(40),
+    reason: "sentinel-missing",
+    sourceLine: 99,
+  };
+  const orphan = "b".repeat(40);
+  const replay = "c".repeat(40);
+  const reachable = "d".repeat(40);
+  writeFileSync(
+    join(root, SKIPPED_COMMITS_LOG),
+    [
+      JSON.stringify({ ...live, timestamp: at(15 * DAY) }),
+      "{malformed",
+      JSON.stringify(live),
+      "",
+      JSON.stringify({ ...live, reason: "replayed" }),
+      JSON.stringify({ ...live, sha: orphan }),
+      JSON.stringify({ ...live, sha: replay }),
+      JSON.stringify(live),
+      JSON.stringify({ timestamp: at(DAY) }),
+      JSON.stringify({ ...live, sha: reachable }),
+    ].join("\r\n"),
+  );
+  const probe = {
+    resolves: (sha: string) => sha === orphan || sha === reachable,
+    containedByAnyRef: (sha: string) => sha === reachable,
+    createdByReplay: (sha: string) => sha === replay,
+  };
+
+  const row = await checkEnforcementEvidence(
+    root,
+    deps({ skipped: (path) => readSkippedCommits(path, probe) }),
+  );
+  assert.equal(row.status, "warn");
+  assert.match(row.detail, /3 commit\(s\) skipped the hook.*latest dddddddd/);
+  assert.equal(row.expectedLocatedFindingCount, 3);
+  assert.equal(row.expectedReportedFindingCount, 0);
+  assert.equal(checkFindingEvidence(row).scanIncomplete, undefined);
+  assert.deepEqual(
+    row.findingSources,
+    [3, 8, 10].map((line) => ({
+      severity: "medium",
+      evidence: {
+        status: "located",
+        locations: [{ file: SKIPPED_COMMITS_LOG, line, pattern: "skipped-commit" }],
+      },
+    })),
+  );
+});
+
 describe("checkEnforcementEvidence", () => {
   it("runs the controls on every check and passes when they hold", async () => {
     const d = deps();
@@ -227,6 +288,16 @@ describe("checkEnforcementEvidence", () => {
     const r = await checkEnforcementEvidence("/x", d);
     assert.equal(r.status, "warn");
     assert.match(r.detail, /1 commit\(s\) skipped the hook/);
+    assert.equal(r.expectedReportedFindingCount, 1);
+    assert.deepEqual(r.findingSources, [
+      {
+        severity: "medium",
+        evidence: {
+          status: "missing",
+          reported: [{ file: ".kit-skipped-commits.jsonl", pattern: "skipped-commit" }],
+        },
+      },
+    ]);
   });
 
   it("reports unverified, and does not throw, when the controls cannot run", async () => {

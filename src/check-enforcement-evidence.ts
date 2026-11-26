@@ -24,11 +24,15 @@ import { resolve } from "node:path";
 import type { GateLiveness } from "./agent-config.js";
 import type { GateIdentityFacts } from "./gate-identity.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { SKIPPED_COMMITS_LOG } from "./hooks.js";
+import { reportedFindingLabels, reportedSourcePosition } from "./reported-source-evidence.js";
+import type { ReachabilityProbe } from "./skipped-commits.js";
 
 const EVIDENCE_CHECK = "enforcement evidence";
 
 const DAY_MS = 86_400_000;
 const BYPASS_WINDOW_DAYS = 14;
+const SKIPPED_COMMIT_PATTERN = "skipped-commit";
 
 /** The result of one run of the negative controls: counts and names, nothing else. */
 export interface GateProof {
@@ -45,6 +49,8 @@ export interface BypassEntry {
   timestamp: string;
   sha: string;
   reason: string;
+  /** Physical line in the local log snapshot, when available. */
+  sourceLine?: number;
 }
 
 export interface EvidenceFacts {
@@ -74,6 +80,38 @@ function recentBypass(entries: BypassEntry[], now: number): BypassEntry[] {
     const at = Date.parse(e.timestamp);
     return Number.isNaN(at) || at >= since;
   });
+}
+
+function skippedHookVerdict(entries: BypassEntry[], total: number): SecurityCheckResult {
+  const severity = "medium" as const;
+  let located = 0;
+  const findingSources = entries.map(({ sourceLine }) => {
+    if (sourceLine === undefined) {
+      return {
+        severity,
+        evidence: reportedFindingLabels(SKIPPED_COMMITS_LOG, SKIPPED_COMMIT_PATTERN),
+      };
+    }
+    located++;
+    return {
+      severity,
+      evidence: reportedSourcePosition(SKIPPED_COMMITS_LOG, sourceLine, SKIPPED_COMMIT_PATTERN),
+    };
+  });
+  const sha = plain(entries[entries.length - 1].sha, 200)
+    .replace(/[^0-9a-f]/g, "")
+    .slice(0, 8);
+  return {
+    ...base,
+    status: "warn",
+    severity,
+    hasFindings: true,
+    expectedLocatedFindingCount: located,
+    expectedReportedFindingCount: entries.length - located,
+    findingSources,
+    detail: `${entries.length} commit(s) skipped the hook in the last ${BYPASS_WINDOW_DAYS} days, latest ${sha}; the gates themselves held (${total} of ${total} controls)`,
+    suggestion: `Review the log: cat ${SKIPPED_COMMITS_LOG} | jq .`,
+  };
 }
 
 function unverified(f: EvidenceFacts): SecurityCheckResult {
@@ -153,20 +191,7 @@ export function judgeEvidence(f: EvidenceFacts): SecurityCheckResult {
   const versionResult = otherVersionVerdict(f, f.proof.total);
   if (versionResult) return versionResult;
   const skipped = recentBypass(f.bypass.entries, f.now);
-  if (skipped.length > 0) {
-    const last = skipped[skipped.length - 1];
-    const sha = plain(last.sha, 200)
-      .replace(/[^0-9a-f]/g, "")
-      .slice(0, 8);
-    return {
-      ...base,
-      status: "warn",
-      severity: "medium",
-      hasFindings: true,
-      detail: `${skipped.length} commit(s) skipped the hook in the last ${BYPASS_WINDOW_DAYS} days, latest ${sha}; the gates themselves held (${f.proof.total} of ${f.proof.total} controls)`,
-      suggestion: `Review the log: cat .kit-skipped-commits.jsonl | jq .`,
-    };
-  }
+  if (skipped.length > 0) return skippedHookVerdict(skipped, f.proof.total);
   const held = f.proof.total - f.proof.failed.length;
   return {
     ...base,
@@ -250,15 +275,18 @@ async function defaultDeps(): Promise<EvidenceDeps> {
   };
 }
 
-async function readSkippedCommits(root: string): Promise<{ entries: BypassEntry[] }> {
-  const { SKIPPED_COMMITS_LOG } = await import("./hooks.js");
+export async function readSkippedCommits(
+  root: string,
+  probe?: ReachabilityProbe,
+): Promise<{ entries: BypassEntry[] }> {
   const { readRegularFileIfPresent } = await import("./upstream-safe-read.js");
   const { parseSkippedCommits, partitionSkippedCommits, gitReachabilityProbe } =
     await import("./skipped-commits.js");
   const text = readRegularFileIfPresent(resolve(root, SKIPPED_COMMITS_LOG));
   if (text === null) return { entries: [] };
   // The same count as the banner: replays and commits that no ref contains are set aside.
-  const { live } = partitionSkippedCommits(parseSkippedCommits(text), gitReachabilityProbe(root));
+  const entries = parseSkippedCommits(text, { sourceLines: true });
+  const { live } = partitionSkippedCommits(entries, probe ?? gitReachabilityProbe(root));
   return { entries: live };
 }
 

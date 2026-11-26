@@ -82,6 +82,62 @@ it("preserves report-only findings and their labels", () => {
   assert.deepEqual(result.findingSources, [reported]);
 });
 
+it("rejects unsafe reported labels without losing a validated line or safe labels", () => {
+  assert.equal(ruleSource.evidence.status, "located");
+  const result = securityCheckToJson({
+    ...finding,
+    expectedLocatedFindingCount: 1,
+    findingSources: [
+      {
+        ...ruleSource,
+        evidence: {
+          ...ruleSource.evidence,
+          reported: [
+            { file: "unsafe\tpath", pattern: "GHSA-first" },
+            { file: "valid  path.json", pattern: "invalid\nlabel" },
+            {},
+          ],
+        },
+      },
+    ],
+  });
+  assert.equal(result.status, "fail");
+  assert.equal(result.scanIncomplete, true);
+  assert.equal(result.didNotRun, true);
+  assert.deepEqual(result.findingSources, [
+    {
+      ...ruleSource,
+      evidence: {
+        ...ruleSource.evidence,
+        reported: [{ pattern: "GHSA-first" }, { file: "valid  path.json" }],
+      },
+    },
+  ]);
+});
+
+it("rejects unsupported report-only shapes and preserves valid archive evidence", () => {
+  const archiveEvidence = { file: "dist/app.asar", byteOffset: 55, pattern: "stripe-key" };
+  const result = securityCheckToJson({
+    ...finding,
+    sourceEvidence: JSON.parse('{"status":"missing","reported":{"pattern":"GHSA-id"}}'),
+    findingSources: [
+      {
+        archiveEvidence,
+        evidence: JSON.parse('{"status":"missing","reported":[null,{"pattern":"valid","line":3}]}'),
+      },
+    ],
+  });
+  assert.equal(result.scanIncomplete, true);
+  assert.equal(result.didNotRun, true);
+  assert.deepEqual(result.sourceEvidence, { status: "invalid" });
+  assert.deepEqual(result.findingSources, [
+    {
+      archiveEvidence,
+      evidence: { status: "invalid", reported: [{ pattern: "valid" }] },
+    },
+  ]);
+});
+
 it("requires the declared source line when other findings come from a report", () => {
   const reported: FindingSource = {
     evidence: { status: "missing", reported: [{ pattern: "GHSA-id" }] },
