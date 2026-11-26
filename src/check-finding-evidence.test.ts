@@ -82,6 +82,32 @@ it("preserves report-only findings and their labels", () => {
   assert.deepEqual(result.findingSources, [reported]);
 });
 
+it("requires the declared source line when other findings come from a report", () => {
+  const reported: FindingSource = {
+    evidence: { status: "missing", reported: [{ pattern: "GHSA-id" }] },
+  };
+  const row: SecurityCheckResult = {
+    ...finding,
+    expectedLocatedFindingCount: 1,
+    expectedReportedFindingCount: 1,
+    findingSources: [ruleSource, reported],
+  };
+  const complete = securityCheckToJson(row);
+  assert.equal(complete.scanIncomplete, undefined);
+  assert.deepEqual(complete.findingSources, [ruleSource, reported]);
+
+  const incomplete = securityCheckToJson({ ...row, findingSources: [reported, reported] });
+  assert.equal(incomplete.scanIncomplete, true);
+  assert.equal(incomplete.didNotRun, true);
+  assert.deepEqual(incomplete.findingSources, [reported, reported]);
+
+  const unlabeled: FindingSource = { evidence: { status: "missing" } };
+  assert.equal(
+    securityCheckToJson({ ...row, findingSources: [ruleSource, unlabeled] }).scanIncomplete,
+    true,
+  );
+});
+
 it("does not let an archive position stand in for an expected source line", () => {
   const archive: FindingSource = {
     evidence: { status: "missing", reported: [{ file: "dist/app.asar", pattern: "stripe-key" }] },

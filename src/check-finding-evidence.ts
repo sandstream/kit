@@ -92,22 +92,41 @@ function matchesExpectedFindings(
   sources: FindingSource[] | undefined,
   lines: number,
   bytes: number,
+  reported: number,
 ): boolean {
-  if (!Number.isSafeInteger(lines) || lines < 0 || !Number.isSafeInteger(bytes) || bytes < 0)
+  if (![lines, bytes, reported].every((count) => Number.isSafeInteger(count) && count >= 0))
     return false;
-  const total = lines + bytes;
+  const total = lines + bytes + reported;
   if (total === 0 || sources?.length !== total) return false;
   return (
     sources.filter(({ evidence }) => evidence.status === "located").length === lines &&
     sources.filter(
       ({ evidence, archiveEvidence }) => evidence.status !== "located" && archiveEvidence,
-    ).length === bytes
+    ).length === bytes &&
+    sources.filter(hasOnlyReportedLabels).length === reported
   );
+}
+
+function hasOnlyReportedLabels({ evidence, archiveEvidence }: FindingSource): boolean {
+  if (evidence.status !== "missing" || archiveEvidence) return false;
+  const labels = evidence.reported;
+  if (!Array.isArray(labels) || labels.length === 0) return false;
+  for (const label of labels) {
+    const { file, pattern } = label ?? {};
+    if (file === undefined && pattern === undefined) return false;
+    if (reportedFindingLabels(file, pattern).status !== "missing") return false;
+  }
+  return true;
 }
 
 /** Reject unverified coordinates without losing the verdict, available sources or reported labels. */
 export function checkFindingEvidence(row: SecurityCheckResult): SecurityCheckResult {
-  const { expectedLocatedFindingCount, expectedArchiveFindingCount, ...result } = row;
+  const {
+    expectedLocatedFindingCount,
+    expectedArchiveFindingCount,
+    expectedReportedFindingCount,
+    ...result
+  } = row;
   const sourceEvidence = checkedSource(row.sourceEvidence);
   let rejected = sourceEvidence !== row.sourceEvidence;
   const findingSources = row.findingSources?.map((finding) => {
@@ -115,13 +134,17 @@ export function checkFindingEvidence(row: SecurityCheckResult): SecurityCheckRes
     rejected ||= checked !== finding;
     return checked;
   });
-  const declared =
-    expectedLocatedFindingCount !== undefined || expectedArchiveFindingCount !== undefined;
+  const declared = [
+    expectedLocatedFindingCount,
+    expectedArchiveFindingCount,
+    expectedReportedFindingCount,
+  ].some((count) => count !== undefined);
   if (declared) {
     rejected ||= !matchesExpectedFindings(
       findingSources,
       expectedLocatedFindingCount ?? 0,
       expectedArchiveFindingCount ?? 0,
+      expectedReportedFindingCount ?? 0,
     );
   }
   if (!rejected) return declared ? result : row;
