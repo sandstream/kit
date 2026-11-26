@@ -31,6 +31,7 @@ import {
 import { hookScriptRows } from "./agent-hook-scripts.js";
 import { bundledTriageDigests } from "./triage.js";
 import { readInstructionFile, scanInstructionText } from "./instruction-scan.js";
+import { reportedSourcePosition } from "./reported-source-evidence.js";
 
 const USER_AGENT_DIRS = [
   { dir: join(".claude", "skills"), label: "user skill" },
@@ -317,6 +318,9 @@ function instructionRows(
         status: "warn",
         severity: "medium",
         detail: `[${f.rule}] ${f.excerpt} — loaded into every agent session on this machine`,
+        findingSources: [
+          { severity: "medium", evidence: reportedSourcePosition(f.file, f.line, f.rule) },
+        ],
         suggestion: `read ${shown}; if you did not write this line, find what synced or edited the file`,
       });
     }
