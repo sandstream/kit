@@ -21,7 +21,11 @@
  */
 import { refIsBareName, shadowedBins } from "./install-gate-cwd.js";
 import { checkBareInstall, type BareSegment } from "./install-gate-bare.js";
-import { checkRequirementsInstall, requirementFileValues } from "./install-gate-requirements.js";
+import {
+  checkRequirementsInstall,
+  requirementFileValues,
+  syncSegment,
+} from "./install-gate-requirements.js";
 import { toolArgsCommand } from "./install-gate-payload.js";
 import { gateInstall, type GateVerdict, type GateDeps } from "./triage-gate.js";
 import {
@@ -50,7 +54,12 @@ import { cargoInstall } from "./install-gate-cargo.js";
 import { goInstall } from "./install-gate-go.js";
 import { brewInstall } from "./install-gate-brew.js";
 import { githubRepoRef, notePipedPayloads } from "./install-gate-pipe-interp.js";
-import { shellWords, shellSegments, shellWordValue } from "./install-gate-words.js";
+import {
+  shellWords,
+  shellSegments,
+  shellWordValue,
+  stripRedirections,
+} from "./install-gate-words.js";
 
 export { ownerRepoArg, explainUnverifiable };
 
@@ -1117,35 +1126,6 @@ function applyMatcher(
   return true;
 }
 
-/**
- * Drop shell REDIRECTION tokens before matching — they are I/O plumbing, never
- * package operands (`npm i pkg 2>&1`, `npm init -y >/dev/null`, `pip install x
- * > log`). Without this, `>/dev/null` / `2>&1` reach the positional matcher,
- * fail `toName`, and fail-close a legitimate install ("cannot reduce: 2>").
- * Runs on the UNDEQUOTED tokens: a quoted `">weird"` stays a (bogus) operand
- * and keeps fail-closing — only bare shell syntax is plumbing.
- * A bare operator (`>`, `2>`, `<`) consumes its following target token too.
- */
-const REDIRECT_OP_RE = /^\d*(>>?|<{1,2})(&\d*)?$/; // > >> < << 2> 2>> >& 2>&1 1>&2
-const REDIRECT_WITH_TARGET_RE = /^(\d*(>>?|<{1,2})|&>{1,2})(\/|\.|\w|~|-|"|')/; // >/dev/null 2>file &>log <input
-function stripRedirections(tokens: string[]): string[] {
-  const out: string[] = [];
-  for (let i = 0; i < tokens.length; i++) {
-    const tok = tokens[i];
-    if (tok === "&>" || tok === "&>>" || REDIRECT_OP_RE.test(tok)) {
-      // `2>&1` / `1>&2` name their target inside the token; every other bare
-      // operator (`>`, `2>`, `<`, `>&`, `&>`) takes the NEXT token as its file
-      // target — consume that as plumbing too.
-      const selfContained = /&\d+$/.test(tok);
-      if (!selfContained) i++;
-      continue;
-    }
-    if (REDIRECT_WITH_TARGET_RE.test(tok)) continue; // operator+target glued in one token
-    out.push(tok);
-  }
-  return out;
-}
-
 /** The faces of npm's approval flow that hand out nothing: `--allow-scripts-pending` and
  *  `--dry-run` write no grant, and `install-scripts ls|deny|prune` report or REMOVE grants.
  *  Flags live in `tokens` (never in the compacted positionals), the verb in `pos`. */
@@ -1157,10 +1137,26 @@ function isApprovalNoop(tokens: string[], pos: string[]): boolean {
   return false;
 }
 
-/** Record a pip-family install that reads a requirements file (`pip install -r <file>`). */
-function noteRequirementFiles(pos: string[], tokens: string[], probe: InstallProbe): void {
-  if (pipInstallerArgStart(pos) >= 0 && requirementFileValues(tokens).length > 0) {
-    probe.requirementSegments.push({ manager: tokens[0], tokens });
+/** Record a pip-family install that reads a requirements file (`pip install -r <file>`, a sync). */
+function noteRequirementFiles(
+  pos: string[],
+  tokens: string[],
+  raw: string[],
+  probe: InstallProbe,
+): void {
+  const sync = syncSegment(tokens);
+  if (sync === undefined) {
+    if (pipInstallerArgStart(pos) >= 0 && requirementFileValues(tokens).length > 0) {
+      probe.requirementSegments.push({ manager: tokens[0], tokens });
+    }
+    return;
+  }
+  // A sync whose source the gate cannot see is refused, as an index option on any install is.
+  const steer = typeof sync === "string" ? sync : sourceRedirect(raw, tokens);
+  if (!steer && typeof sync !== "string") probe.requirementSegments.push(sync);
+  else {
+    probe.isInstall = true;
+    probe.unverifiable.push(`requirements-sync:${steer}`);
   }
 }
 
@@ -1203,7 +1199,7 @@ function scanSegment(segment: string, probe: InstallProbe): void {
   // step would push an agent straight to `--all` — the opposite of what this gate wants — so
   // those faces are never an install.
   if (isApprovalNoop(tokens, pos)) return;
-  noteRequirementFiles(pos, tokens, probe);
+  noteRequirementFiles(pos, tokens, cmdRaw, probe);
 
   for (const m of MATCHERS) {
     if (applyMatcher(m, pos, tokens, cmdRaw, probe)) break; // one matcher per segment
