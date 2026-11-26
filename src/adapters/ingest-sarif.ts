@@ -6,7 +6,12 @@ import type { SecurityCheckResult } from "../check-security.js";
 import { falsePositiveMarkSchema } from "../finding-evidence.js";
 import type { RuleRef } from "../rules/catalog.js";
 import type { SourceEvidence } from "../reported-source-evidence.js";
-import { indexedSarifEntry, sarifSourceEvidence } from "../sarif-source-evidence.js";
+import {
+  firstReportedSarifFile,
+  indexedSarifEntry,
+  SARIF_REPORTED_SOURCES_PROPERTY,
+  sarifSourceEvidence,
+} from "../sarif-source-evidence.js";
 import { sanitizeDisplayText } from "../display-text.js";
 import {
   collapseDuplicates,
@@ -81,7 +86,8 @@ function sarifLocation(res: SarifResult, evidence: SourceEvidence): string {
     const { file, line } = evidence.locations[0];
     return ` (${file}:${line})`;
   }
-  const uri = res.locations?.[0]?.physicalLocation?.artifactLocation?.uri;
+  const uri =
+    firstReportedSarifFile(evidence) ?? res.locations?.[0]?.physicalLocation?.artifactLocation?.uri;
   return typeof uri === "string" && uri && sanitizeDisplayText(uri) === uri ? ` (${uri})` : "";
 }
 
@@ -166,7 +172,12 @@ function readSarifFinding(
   const driver = run.tool?.driver;
   const indexed = indexedSarifEntry(driver?.rules, res.ruleIndex) as SarifRule | undefined;
   const ruleId = res.ruleId ?? indexed?.id;
-  const { evidence, malformed } = sarifSourceEvidence(res.locations, run.artifacts, ruleId);
+  const { evidence, malformed } = sarifSourceEvidence(
+    res.locations,
+    run.artifacts,
+    ruleId,
+    res.properties?.[SARIF_REPORTED_SOURCES_PROPERTY],
+  );
   tally.malformedLocations ||= malformed;
   if (SARIF_NOT_FAILED.has(String(res.kind))) return undefined;
   const suppression = suppressionState(res.suppressions);

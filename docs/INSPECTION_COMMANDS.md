@@ -139,6 +139,9 @@ missing or invalid source coordinates remains visible and states that evidence s
 An invalid artifact index marks the report incomplete and keeps independently valid locations.
 `kit scan --sarif` exports each validated location and its source pattern.
 Kit stores the source pattern in the location's `sandstreamKit/sourcePattern` property for import.
+When the report supplies a file without a line, Kit keeps its file and pattern labels.
+SARIF export carries these labels in the result's `sandstreamKit/reportedSources` property.
+The report still has no physical position for those labels.
 Kit applies a SARIF suppression only when each mark is accepted and has a `justification` of at least
 eight characters after trimming. Kit keeps results with an unreasoned mark and reports their count.
 
@@ -271,6 +274,15 @@ The exception ends at the end of that date.
 The JSON check keeps advisory IDs and package references for each finding, including findings
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
 npm audit does not supply physical line numbers.
+
+## CI and deployment findings
+
+GitLab and Bitbucket warnings include the file, line and rule pattern in JSON.
+Repeated unpinned image references keep each distinct line in a single warning.
+Unreadable CI inputs leave scan coverage unverified. Findings from readable inputs remain available.
+Deployment image warnings retain the source lines of mutable tags.
+Coverage reports include observed gate commands with their source lines.
+A missing gate has no source line.
 
 ## GitHub Actions workflow findings
 

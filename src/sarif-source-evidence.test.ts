@@ -32,6 +32,7 @@ it("distinguishes missing, malformed and unsafe source positions", () => {
   const artifact = { uri: "src/a.ts" };
   assert.deepEqual(sarifSourceEvidence([location(artifact, undefined)], [], "rule").evidence, {
     status: "missing",
+    reported: [{ file: "src/a.ts", pattern: "rule" }],
   });
   assert.deepEqual(sarifSourceEvidence([location(artifact, 0)], [], "rule").evidence, {
     status: "invalid",
@@ -65,7 +66,7 @@ function importResults(results: unknown[]) {
       runs: [
         {
           tool: { driver: { name: "fixture", rules: [{ id: "js/rule" }] } },
-          artifacts: [{ location: { uri: "src/indexed.ts" } }],
+          artifacts: [{ location: { uri: "src/indexed.ts" } }, { location: { uri: "yarn.lock" } }],
           results,
         },
       ],
@@ -262,5 +263,120 @@ it("keeps a valid position and rejects the explicitly malformed source pattern o
   assert.deepEqual(outcome.findings[0]?.sourceEvidence, {
     status: "located",
     locations: [{ file: "src/good.ts", line: 3, pattern: "original/pattern" }],
+  });
+});
+
+it("keeps different indexed artifacts as separate findings even without line numbers", () => {
+  const outcome = importResults([
+    { ruleIndex: 0, locations: [location({ index: 0 }, undefined)] },
+    { ruleIndex: 0, locations: [location({ index: 1 }, undefined)] },
+  ]);
+  assert.equal(outcome.coverage, undefined);
+  assert.deepEqual(
+    outcome.findings.map(({ sourceEvidence }) => sourceEvidence),
+    [
+      { status: "missing", reported: [{ file: "src/indexed.ts", pattern: "js/rule" }] },
+      { status: "missing", reported: [{ file: "yarn.lock", pattern: "js/rule" }] },
+    ],
+  );
+  assert.match(outcome.findings[0].detail, /src\/indexed\.ts/);
+});
+
+it("deduplicates direct and indexed labels for the same file without a line", () => {
+  const { findings } = importResults([
+    { ruleIndex: 0, locations: [location({ index: 0 }, undefined)] },
+    { ruleId: "js/rule", locations: [location({ uri: "src/indexed.ts" }, undefined)] },
+  ]);
+  assert.equal(findings.length, 1);
+  assert.equal((findings[0] as { occurrences?: number }).occurrences, 2);
+  assert.deepEqual(findings[0].sourceEvidence, {
+    status: "missing",
+    reported: [{ file: "src/indexed.ts", pattern: "js/rule" }],
+  });
+});
+
+it("preserves the scanner fingerprint and the file labels of repeated results", () => {
+  const fingerprints = { primary: "known-id" };
+  const { findings } = importResults([
+    { ruleIndex: 0, fingerprints, locations: [location({ index: 0 }, undefined)] },
+    { ruleIndex: 0, fingerprints, locations: [location({ index: 1 }, undefined)] },
+  ]);
+  assert.equal(findings.length, 1);
+  const finding = findings[0] as { fingerprint?: string; occurrences?: number };
+  assert.equal(finding.fingerprint, "fingerprints:primary=known-id");
+  assert.equal(finding.occurrences, 2);
+  assert.deepEqual(findings[0].sourceEvidence, {
+    status: "missing",
+    reported: [
+      { file: "src/indexed.ts", pattern: "js/rule" },
+      { file: "yarn.lock", pattern: "js/rule" },
+    ],
+  });
+});
+
+it("exports and imports reported-only labels without inventing a physical location", () => {
+  const { findings } = importResults([
+    {
+      ruleId: "js/rule",
+      locations: [
+        {
+          ...location({ index: 0 }, undefined),
+          properties: { "sandstreamKit/sourcePattern": "scanner/id" },
+        },
+      ],
+    },
+  ]);
+  const exported = toSarif(findings) as {
+    runs: { results: { ruleId: string; locations?: unknown[]; properties?: unknown }[] }[];
+  };
+  const result = exported.runs[0].results[0];
+  assert.equal(result.ruleId, findings[0].name);
+  assert.equal(result.locations, undefined);
+  assert.deepEqual(result.properties, {
+    "sandstreamKit/reportedSources": [{ file: "src/indexed.ts", pattern: "scanner/id" }],
+  });
+  const reimport = ingestStrict("sarif", JSON.stringify(exported));
+  assert.ok(reimport.ok);
+  assert.equal(reimport.coverage, undefined);
+  assert.deepEqual(reimport.findings[0].sourceEvidence, {
+    status: "missing",
+    reported: [{ file: "src/indexed.ts", pattern: "scanner/id" }],
+  });
+});
+
+it("keeps a valid reported label when its peer contains an invalid label", () => {
+  const outcome = importResults([
+    {
+      ruleId: "js/rule",
+      properties: {
+        "sandstreamKit/reportedSources": [
+          { file: "src/good.ts", pattern: "good/rule" },
+          { file: "src/bad\u001b[31m.ts", pattern: "other/rule" },
+          null,
+        ],
+      },
+    },
+  ]);
+  assert.equal(outcome.coverage, "partial");
+  assert.equal(outcome.reportGap, "malformed");
+  assert.deepEqual(outcome.findings[0].sourceEvidence, {
+    status: "invalid",
+    reported: [{ file: "src/good.ts", pattern: "good/rule" }, { pattern: "other/rule" }],
+  });
+});
+
+it("keeps indexed artifacts distinct when they share supplementary labels", () => {
+  const properties = { "sandstreamKit/reportedSources": [{ file: "summary.txt" }] };
+  const { findings } = importResults(
+    [0, 1].map((index) => ({
+      ruleIndex: 0,
+      locations: [location({ index }, undefined)],
+      properties,
+    })),
+  );
+  assert.equal(findings.length, 2);
+  assert.deepEqual(findings[0].sourceEvidence, {
+    status: "missing",
+    reported: [{ file: "src/indexed.ts", pattern: "js/rule" }, { file: "summary.txt" }],
   });
 });

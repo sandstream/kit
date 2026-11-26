@@ -8,7 +8,10 @@
  *
  * Pure (data → document); fixture-tested. Reuses supply-chain's lockfile parser.
  */
-import { SARIF_SOURCE_PATTERN_PROPERTY } from "./sarif-source-evidence.js";
+import {
+  SARIF_REPORTED_SOURCES_PROPERTY,
+  SARIF_SOURCE_PATTERN_PROPERTY,
+} from "./sarif-source-evidence.js";
 import type { DeclaredScannerCoverage } from "./adapters/ingest.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import type { LockPkg } from "./supply-chain.js";
@@ -119,6 +122,9 @@ export function toSarif(
           ruleId: f.name,
           level: sarifLevel(f.severity),
           message: { text: f.detail ?? f.name },
+          ...(f.sourceEvidence?.reported?.length
+            ? { properties: { [SARIF_REPORTED_SOURCES_PROPERTY]: f.sourceEvidence.reported } }
+            : {}),
           ...(f.sourceEvidence?.status === "located"
             ? {
                 locations: f.sourceEvidence.locations.map(({ file, line, pattern }) => ({

@@ -1,7 +1,13 @@
 import type { FindingEvidence } from "./finding-evidence.js";
-import { reportedLocationSchema, type SourceEvidence } from "./reported-source-evidence.js";
+import {
+  collectSourceEvidence,
+  reportedFindingLabels,
+  reportedLocationSchema,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
 
 export const SARIF_SOURCE_PATTERN_PROPERTY = "sandstreamKit/sourcePattern";
+export const SARIF_REPORTED_SOURCES_PROPERTY = "sandstreamKit/reportedSources";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -35,50 +41,82 @@ function sourceArtifact(location: unknown, artifacts: unknown) {
   };
 }
 
+function readReportedSources(value: unknown): SourceEvidence[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return [{ status: "invalid" }];
+  return value.map((entry) =>
+    isRecord(entry) && (entry.file !== undefined || entry.pattern !== undefined)
+      ? reportedFindingLabels(entry.file, entry.pattern)
+      : { status: "invalid" },
+  );
+}
+
+function coordinateEvidence(coordinate: {
+  file: unknown;
+  line: unknown;
+  pattern: unknown;
+}): SourceEvidence {
+  const { file, line, pattern } = coordinate;
+  if (file !== undefined && line === undefined) return reportedFindingLabels(file, pattern);
+  const parsed = reportedLocationSchema.safeParse(coordinate);
+  if (parsed.success) return { status: "located", locations: [parsed.data] };
+  const invalid = parsed.error.issues.some(({ path }) => {
+    return coordinate[path[0] as keyof typeof coordinate] !== undefined;
+  });
+  return { status: invalid ? "invalid" : "missing" };
+}
+
+function readSarifPosition(
+  position: unknown,
+  artifacts: unknown,
+  fallbackPattern: unknown,
+): { evidence: SourceEvidence; invalidArtifact?: boolean } {
+  if (!isRecord(position)) return { evidence: { status: "invalid" } };
+  const physical = field(position, "physicalLocation");
+  if (physical === undefined) return { evidence: { status: "missing" } };
+  const artifact = field(physical, "artifactLocation");
+  const region = field(physical, "region");
+  if ([physical, artifact, region].some(malformedRecord)) {
+    return { evidence: { status: "invalid" } };
+  }
+  const source = sourceArtifact(artifact, artifacts);
+  const sourcePattern = field(field(position, "properties"), SARIF_SOURCE_PATTERN_PROPERTY);
+  return {
+    evidence: coordinateEvidence({
+      file: source.file,
+      line: field(region, "startLine"),
+      pattern: sourcePattern === undefined ? fallbackPattern : sourcePattern,
+    }),
+    invalidArtifact: source.malformed,
+  };
+}
+
 /** Preserve report-relative URIs. Import never resolves or opens an artifact. */
 export function sarifSourceEvidence(
   positions: unknown,
   artifacts: unknown,
   fallbackPattern: unknown,
+  reportedSources?: unknown,
 ): { evidence: SourceEvidence; malformed: boolean } {
-  if (positions === undefined) return { evidence: { status: "missing" }, malformed: false };
-  if (!Array.isArray(positions)) return { evidence: { status: "invalid" }, malformed: true };
-
-  let malformed = false;
+  const unlocated: SourceEvidence[] = [];
   const locations: FindingEvidence[] = [];
-  for (const position of positions) {
-    if (!isRecord(position)) {
-      malformed = true;
-      continue;
-    }
-    const physical = field(position, "physicalLocation");
-    if (physical === undefined) continue;
-    const artifact = field(physical, "artifactLocation");
-    const region = field(physical, "region");
-    if ([physical, artifact, region].some(malformedRecord)) {
-      malformed = true;
-      continue;
-    }
-    const source = sourceArtifact(artifact, artifacts);
-    malformed ||= source.malformed;
-    const sourcePattern = field(field(position, "properties"), SARIF_SOURCE_PATTERN_PROPERTY);
-    const coordinate = {
-      file: source.file,
-      line: field(region, "startLine"),
-      pattern: sourcePattern === undefined ? fallbackPattern : sourcePattern,
-    };
-    const parsed = reportedLocationSchema.safeParse(coordinate);
-    if (parsed.success) locations.push(parsed.data);
-    else if (
-      parsed.error.issues.some(({ path }) => {
-        return coordinate[path[0] as keyof typeof coordinate] !== undefined;
-      })
-    )
-      malformed = true;
+  let invalidArtifact = false;
+  if (positions !== undefined && !Array.isArray(positions)) unlocated.push({ status: "invalid" });
+  for (const position of Array.isArray(positions) ? positions : []) {
+    const source = readSarifPosition(position, artifacts, fallbackPattern);
+    invalidArtifact ||= source.invalidArtifact === true;
+    if (source.evidence.status === "located") locations.push(...source.evidence.locations);
+    else unlocated.push(source.evidence);
   }
+  const labels = collectSourceEvidence(unlocated.concat(readReportedSources(reportedSources)));
+  const malformed = invalidArtifact || labels.status === "invalid";
   const [first, ...rest] = locations;
   const evidence: SourceEvidence = first
-    ? { status: "located", locations: [first, ...rest] }
-    : { status: malformed ? "invalid" : "missing" };
+    ? { ...labels, status: "located", locations: [first, ...rest] }
+    : { ...labels, status: malformed ? "invalid" : "missing" };
   return { evidence, malformed };
+}
+
+export function firstReportedSarifFile(evidence: SourceEvidence): string | undefined {
+  return evidence.reported?.find(({ file }) => file !== undefined)?.file;
 }
