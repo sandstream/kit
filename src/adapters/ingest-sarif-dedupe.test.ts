@@ -57,4 +57,15 @@ describe("SARIF: repeated results collapse by fingerprint", () => {
       [2, 1],
     );
   });
+
+  it("keeps separate locations when an offline scanner reports a placeholder fingerprint", () => {
+    const fingerprints = { "matchBasedId/v1": "requires login" };
+    const occurrences = [1, 4].map((index) => ({
+      ...result(index, { fingerprints }),
+      message: { text: "Same rule at two locations" },
+    }));
+    const findings = findingsOf(report(occurrences));
+    assert.equal(findings.length, 2);
+    assert.ok(findings.every(({ fingerprint }) => fingerprint?.startsWith("location:")));
+  });
 });

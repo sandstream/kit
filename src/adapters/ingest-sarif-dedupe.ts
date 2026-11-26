@@ -34,6 +34,8 @@ function fingerprintPairs(map: unknown): string | undefined {
   const pairs = Object.keys(map)
     .sort()
     .filter((key) => typeof map[key] === "string" && map[key] !== "")
+    // Offline Semgrep can emit one shared sign-in placeholder for every result.
+    .filter((key) => key !== "matchBasedId/v1" || map[key] !== "requires login")
     .map((key) => `${key}=${String(map[key])}`);
   return pairs.length > 0 ? pairs.join(";") : undefined;
 }
