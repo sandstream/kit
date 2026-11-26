@@ -54,7 +54,9 @@ describe("auditInstallScripts: flags secrets", () => {
     ]);
     assert.match(auditInstallScripts(content, "ci.yml")[0].detail, /secrets GITHUB_TOKEN/);
   });
+});
 
+describe("auditInstallScripts: physical command boundaries", () => {
   it("anchors an install to its own step after an unfinished continuation", () => {
     const before = ["permissions: write-all", "jobs:", "  build:", "    steps:"];
     const priorSteps = [
