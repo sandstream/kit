@@ -40,7 +40,12 @@ export function grantDefaultAnonSelect(
 const GRANT = /^grant\s+(.+?)\s+on\s+(?:table\s+)?(.+?)\s+to\s+([\w\x22,\s]+)/i;
 const REVOKE = /^revoke\s+(.+?)\s+on\s+(?:table\s+)?(.+?)\s+from\s+([\w\x22,\s]+)/i;
 const SELECT = /^(?:select|all(?:\s+privileges)?)(?:\s*\(([^)]*)\))?$/i;
-const PUBLIC_SCHEMA = /^all\s+tables\s+in\s+schema\s+public$/i;
+const SCHEMA_TABLES = /^all\s+tables\s+in\s+schema\s+(.+)$/i;
+
+function targetsPublicSchema(target: string): boolean {
+  const name = target.match(SCHEMA_TABLES)?.[1];
+  return name === '"public"' || name?.toLowerCase() === "public";
+}
 
 function selection(text: string): { columns?: string[] } | undefined {
   const select = splitTopLevel(text).flatMap<string | undefined>((part) => {
@@ -80,7 +85,7 @@ export function applySelectPrivileges(
   const select = selection(change[1]);
   if (!select) return;
   const roles = rolesOf(change[3]);
-  const schema = PUBLIC_SCHEMA.test(change[2].trim());
+  const schema = targetsPublicSchema(change[2].trim());
   const targets = schema
     ? [...new Set([...tables, ...privileges.keys()])].filter(isPublicTable)
     : change[2].split(",").map(normTable);

@@ -75,3 +75,17 @@ it("forgets privileges when a table is dropped and recreated", () => {
   );
   assert.deepEqual(result.readable, []);
 });
+it("tracks grants and revocations on the quoted public schema", () => {
+  const grant = 'GRANT SELECT ON ALL TABLES IN SCHEMA "public" TO anon;';
+  const { readable } = analyze(accounts, grant);
+  assert.deepEqual(
+    readable.map(({ table, personalColumns }) => [table, personalColumns]),
+    [["accounts", ["email", "phone"]]],
+  );
+  assert.deepEqual(readable[0].evidence, {
+    status: "located",
+    locations: [{ file: "migration.sql", line: 2, pattern: "anon-schema-grant" }],
+  });
+  const revoke = 'REVOKE SELECT ON ALL TABLES IN SCHEMA "public" FROM anon;';
+  assert.deepEqual(analyze(accounts, grant, revoke).readable, []);
+});
