@@ -48,6 +48,19 @@ describe("checkInstructionSecrets: every harness's instruction files", () => {
         assert.equal(row.severity, "critical");
         assert.ok(row.detail.includes(file), row.detail);
         assert.match(row.detail, /ai-api-key/);
+        assert.ok(
+          row.findingSources?.some(
+            ({ severity, evidence }) =>
+              severity === "critical" &&
+              evidence.status === "located" &&
+              evidence.locations.some(
+                (location) =>
+                  location.file === file &&
+                  location.line === 1 &&
+                  location.pattern === "ai-api-key",
+              ),
+          ),
+        );
         assert.ok(!row.detail.includes(KEY.slice(0, 12)), "value prefix must not be printed");
         assert.ok(!row.detail.includes("0000"), "value tail must not be printed");
       } finally {
@@ -84,6 +97,31 @@ describe("checkInstructionSecrets: clean, absent and other files", () => {
     try {
       const [row] = checkInstructionSecrets(dir);
       assert.equal(row.status, "skip");
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("keeps repeated physical positions under partial coverage without printing values", () => {
+    const dir = tree({
+      "AGENTS.md": ["# Rules", LINE.trimEnd(), "", LINE.trimEnd()].join("\r\n"),
+      "CLAUDE.md": "#".repeat(1_000_001),
+    });
+    try {
+      const [row] = checkInstructionSecrets(dir);
+      assert.equal(row.status, "fail");
+      assert.equal(row.hasFindings, true);
+      assert.equal(row.scanIncomplete, true);
+      const ai = row.findingSources
+        ?.flatMap(({ evidence }) => (evidence.status === "located" ? evidence.locations : []))
+        .filter(({ pattern }) => pattern === "ai-api-key");
+      assert.deepEqual(ai, [
+        { file: "AGENTS.md", line: 2, pattern: "ai-api-key" },
+        { file: "AGENTS.md", line: 4, pattern: "ai-api-key" },
+      ]);
+      const serial = JSON.stringify(row);
+      assert.ok(!serial.includes(KEY.slice(0, 12)));
+      assert.ok(!serial.includes("0000"));
     } finally {
       rmTemp(dir);
     }
