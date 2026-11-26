@@ -215,6 +215,8 @@ file, line, and rule for names read from `.env*` files.
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous
 database access. Kit follows the migration order to report the grants and policies that still apply.
 The Supabase default grant points to the table declaration. An explicit RLS disable adds its own location.
+Kit keeps findings from readable migrations during an incomplete scan. The result identifies the
+reading or parsing gap and reports partial coverage.
 
 ## OSV and Trivy security check evidence
 

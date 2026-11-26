@@ -28,6 +28,7 @@ import { join, relative } from "node:path";
 import { columnsOf, normTable, splitStatements } from "./anon-sql-statements.js";
 import { loadPublicTables, type PublicTables } from "./anon-public-tables.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { sanitizeDisplayText } from "./display-text.js";
 import {
   collectSourceEvidence,
   reportedSourcePosition,
@@ -401,12 +402,14 @@ async function readSqlFile(full: string): Promise<string | "oversize" | "unreada
 async function collectSql(root: string): Promise<Collected> {
   const found: string[] = [];
   const oversize: string[] = [];
+  const unreadable: string[] = [];
   let truncated = false;
   async function walk(dir: string): Promise<void> {
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch {
+      unreadable.push(relative(root, dir) || ".");
       return;
     }
     for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -422,7 +425,6 @@ async function collectSql(root: string): Promise<Collected> {
   }
   await walk(root);
   const sources: SqlSource[] = [];
-  const unreadable: string[] = [];
   for (const full of found.sort()) {
     const rel = relative(root, full);
     const read = await readSqlFile(full);
@@ -468,37 +470,38 @@ function describe(t: ReadableTable): string {
 function notReadReason(c: Pick<Collected, "oversize" | "unreadable" | "truncated">): string | null {
   const parts: string[] = [];
   if (c.oversize.length) {
-    parts.push(`${c.oversize.join(", ")} is larger than ${MAX_SQL_BYTES} bytes and was not read`);
+    parts.push(
+      `${c.oversize.map(sanitizeDisplayText).join(", ")} is larger than ${MAX_SQL_BYTES} bytes and was not read`,
+    );
   }
-  if (c.unreadable.length) parts.push(`${c.unreadable.join(", ")} could not be read`);
+  if (c.unreadable.length)
+    parts.push(`${c.unreadable.map(sanitizeDisplayText).join(", ")} could not be read`);
   if (c.truncated) parts.push(`more than ${MAX_SQL_FILES} SQL files, the rest were not read`);
   return parts.length ? parts.join("; ") : null;
 }
 
 export async function checkAnonAccess(root: string): Promise<SecurityCheckResult> {
-  const base = { category: "exposure", name: ANON_ACCESS_CHECK } as const;
-  const { sources, oversize, unreadable, truncated } = await collectSql(root);
-  const why = notReadReason({ oversize, unreadable, truncated });
-  if (why) {
-    return {
-      ...base,
-      status: "warn",
-      didNotRun: true,
-      scanIncomplete: true,
-      detail: `scan incomplete: ${why}`,
-    };
-  }
+  const collected = await collectSql(root);
+  const { sources } = collected;
+  const readGap = notReadReason(collected);
   if (sources.length === 0) {
+    if (readGap)
+      return withIncompleteNote({ ...BASE, status: "pass", detail: "" }, readGap, "unavailable");
     return {
-      ...base,
+      ...BASE,
       status: "skip",
+      evidenceStatus: "missing",
       detail: "no SQL files in the project, nothing to read policies from",
     };
   }
   const analysis = analyzeAnonAccess(sources, { supabase: await isSupabaseProject(root) });
   const count = `${sources.length} SQL file${sources.length === 1 ? "" : "s"}`;
   const declared = await loadPublicTables(root, normTable);
-  return withIncompleteNote(resultFor(analysis.readable, count, declared), analysis.incomplete);
+  const result = resultFor(analysis.readable, count, declared);
+  const parseGap = analysis.incomplete.length
+    ? `unterminated quote, comment or dollar quote in ${analysis.incomplete.map(sanitizeDisplayText).join(", ")}`
+    : "";
+  return withIncompleteNote(result, [readGap, parseGap].filter(Boolean).join(". "));
 }
 
 const BASE = { category: "exposure", name: ANON_ACCESS_CHECK } as const;
@@ -564,17 +567,18 @@ function resultFor(
 }
 
 /**
- * A file the lexer could not finish may hide statements. A pass becomes an incomplete scan. A warning
- * becomes did-not-run, so the gate does not take it for a finding-level warning. A failure stays a
- * failure and is marked incomplete.
+ * Preserve findings from readable SQL. Partial coverage is a scanner gate issue.
  */
 function withIncompleteNote(
   result: SecurityCheckResult,
-  incomplete: string[],
+  gap: string,
+  evidenceStatus: "partial" | "unavailable" = "partial",
 ): SecurityCheckResult {
-  if (incomplete.length === 0) return result;
-  const note = `scan incomplete: unterminated quote, comment or dollar quote in ${incomplete.join(", ")}`;
-  const detail = result.status === "pass" ? note : `${result.detail}; ${note}`;
-  if (result.status === "fail") return { ...result, detail, scanIncomplete: true };
-  return { ...result, status: "warn", didNotRun: true, scanIncomplete: true, detail };
+  if (!gap)
+    return { ...result, evidenceStatus: result.hasFindings ? "complete" : "complete-empty" };
+  const note = `scan incomplete: ${gap}`;
+  const detail = result.status === "pass" ? note : `${result.detail}. ${note}`;
+  const partial = { ...result, detail, scanIncomplete: true, evidenceStatus } as const;
+  if (result.status === "fail") return partial;
+  return { ...partial, status: "warn", didNotRun: true };
 }

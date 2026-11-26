@@ -259,6 +259,30 @@ describe("analyzeAnonAccess: parsing that must not hide an open table", () => {
 });
 
 describe("checkAnonAccess: incomplete SQL", () => {
+  it("retains a high finding and its location when a sibling migration is oversized", async () => {
+    const dir = tree({
+      "db/a.sql": `${CONTENT_TABLE}\nGRANT SELECT ON content TO anon;`,
+      "db/z.sql": " ".repeat(2 * 1024 * 1024 + 1),
+    });
+    try {
+      const row = await checkAnonAccess(dir);
+      assert.equal(row.status, "fail");
+      assert.equal(row.scanIncomplete, true);
+      assert.equal(row.evidenceStatus, "partial");
+      assert.match(row.detail, /z\.sql/);
+      assert.deepEqual(row.findingSources, [
+        {
+          severity: "high",
+          evidence: {
+            status: "located",
+            locations: [{ file: "db/a.sql", line: 2, pattern: "anon-select-grant" }],
+          },
+        },
+      ]);
+    } finally {
+      rmTemp(dir);
+    }
+  });
   it("warns that the scan is incomplete instead of passing", async () => {
     const dir = tree({ "db/a.sql": "CREATE TABLE t (id int);\n/* never closed" });
     try {
@@ -347,6 +371,7 @@ describe("checkAnonAccess", () => {
     try {
       const r = await checkAnonAccess(dir);
       assert.equal(r.status, "skip");
+      assert.equal(r.evidenceStatus, "missing");
       assert.equal(r.category, "exposure");
       assert.match(r.detail, /no SQL/i);
     } finally {
@@ -448,6 +473,9 @@ describe("checkAnonAccess: results", () => {
       assert.equal(r.status, "warn");
       assert.equal(r.didNotRun, true);
       assert.match(r.detail, /big\.sql/);
+      assert.equal(r.evidenceStatus, "partial");
+      rmTemp(join(dir, "db/ok.sql"));
+      assert.equal((await checkAnonAccess(dir)).evidenceStatus, "unavailable");
     } finally {
       rmTemp(dir);
     }
@@ -493,15 +521,23 @@ describe("checkAnonAccess: unreadable files", () => {
     "reports a file it cannot open as an incomplete scan, not a pass",
     { skip: canTest ? false : "chmod 000 does not stop root or Windows" },
     async () => {
-      const dir = tree({ "db/a.sql": "SELECT 1;", "db/b.sql": "SELECT 2;" });
+      const dir = tree({
+        "db/a.sql": "SELECT 1;",
+        "db/b.sql": "SELECT 2;",
+        "private/c.sql": "SELECT 3;",
+      });
       try {
         chmodSync(join(dir, "db/b.sql"), 0o000);
+        chmodSync(join(dir, "private"), 0o000);
         const r = await checkAnonAccess(dir);
         assert.equal(r.status, "warn");
         assert.equal(r.didNotRun, true);
         assert.match(r.detail, /b\.sql could not be read/);
+        assert.match(r.detail, /private.*could not be read/);
+        assert.equal(r.evidenceStatus, "partial");
       } finally {
         chmodSync(join(dir, "db/b.sql"), 0o600);
+        chmodSync(join(dir, "private"), 0o700);
         rmTemp(dir);
       }
     },
