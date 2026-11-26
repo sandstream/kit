@@ -59,7 +59,9 @@ describe("locateJsonPropertyLines", () => {
       ]),
     );
   });
+});
 
+describe("locateJsonPropertyLines input handling", () => {
   it("counts CRLF and bare CR as one physical line break each", () => {
     const source = '\r{\r\n"deps"\r:\n{\r\n"first"\r: 1,\n"second": 2\r}\r}';
     assert.deepEqual(
