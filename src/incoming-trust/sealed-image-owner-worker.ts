@@ -51,7 +51,7 @@ function assertClaim(request: ImageOwnerRequest, paths: ImagePaths): void {
 async function mountAndHold(workspace: string, paths: ImagePaths, finished: () => boolean) {
   const mount = await waitForMountRequest(paths.request, finished);
   if (!mount || finished()) return;
-  const { source, executable } = mount;
+  const { source, executable, imageSizeMiB } = mount;
   if (
     source === workspace ||
     realpathSync(source) !== source ||
@@ -60,7 +60,14 @@ async function mountAndHold(workspace: string, paths: ImagePaths, finished: () =
   )
     throw new Error("Invalid disk image source");
   publishImageMessage(paths.status, "attaching");
-  const volume = mountReadOnlyImage(paths.image, source, paths.mount, workspace, executable);
+  const volume = mountReadOnlyImage(
+    paths.image,
+    source,
+    paths.mount,
+    workspace,
+    executable,
+    imageSizeMiB,
+  );
   if (!finished()) publishImageMessage(paths.status, volume);
   while (!finished()) await pause(50);
 }

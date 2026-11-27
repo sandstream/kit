@@ -12,7 +12,7 @@ export interface ImageOwnerRequest {
   parent: number;
 }
 
-export type ImageMountRequest = { source: string; executable: boolean };
+export type ImageMountRequest = { source: string; executable: boolean; imageSizeMiB?: number };
 
 const cleanupSteps = [
   "verify-workspace",
