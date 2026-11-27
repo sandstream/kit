@@ -252,6 +252,9 @@ It includes the file when Git identifies a source inside the checked project.
 For a hook without a context policy, Kit reports the observed pre-push hook.
 The same read provides the command's line when Kit can verify it.
 
+The hooks category reports the inspected file and rule for confirmed file-mode and command findings.
+A missing hook has a rule label. An unreadable hook leaves verification incomplete.
+
 The lockfile check compares the detected manifests with paths in the governed Git index.
 A missing lockfile finding names the manifests. An unreadable index leaves the check unverified.
 

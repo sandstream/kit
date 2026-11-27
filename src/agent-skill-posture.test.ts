@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -71,6 +71,21 @@ describe("runAgentSkillPosture", () => {
       status: "warn",
       detail:
         "allowed-tools not declared: all tools; model-invocable (default), user-invokable (default)",
+      hasFindings: true,
+      expectedReportedFindingCount: 1,
+      findingSources: [
+        {
+          evidence: {
+            status: "missing",
+            reported: [
+              {
+                file: ".claude/skills/fixture-audit/SKILL.md",
+                pattern: "skill-allowed-tools-default",
+              },
+            ],
+          },
+        },
+      ],
     });
     assert.equal(byName.get("skill fixture-lint (user)")?.status, "pass");
     assert.equal(
@@ -109,6 +124,102 @@ describe("runAgentSkillPosture", () => {
     const names = runAgentSkillPosture(f.cwd, f.home).map((r) => r.name);
     assert.ok(names.includes("skill evil[31m (project)"), names.join(" | "));
   });
+});
+
+it("binds the wildcard to the effective alias declaration in the same skill file", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  const codexHome = join(f.home, "private-skill-fixture-home");
+  const dir = join(codexHome, "skills", "effective");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "SKILL.md"),
+    [
+      "---",
+      "name: effective",
+      "description: |",
+      "  allowed-tools: inert description text",
+      "allowed-tools: Read",
+      "allowed_tools:",
+      "  - 'all'",
+      "---",
+      "Inert body.",
+      "allowed-tools: ignored body text",
+    ].join("\r\n"),
+  );
+  const row = runAgentSkillPosture(f.cwd, f.home, { CODEX_HOME: codexHome }).find(({ name }) =>
+    name.includes("skill effective"),
+  );
+  assert.equal(row?.status, "warn");
+  assert.equal(row?.hasFindings, true);
+  assert.equal(row?.expectedLocatedFindingCount, 1);
+  assert.deepEqual(row?.findingSources, [
+    {
+      evidence: {
+        status: "located",
+        locations: [
+          {
+            file: "$CODEX_HOME/skills/effective/SKILL.md",
+            line: 6,
+            pattern: "skill-allowed-tools-wildcard",
+          },
+        ],
+      },
+    },
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify(row),
+    /private-skill-fixture-home|inert description text|ignored body text/,
+  );
+});
+
+it("keeps an incomplete manifest separate from an observed missing declaration", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  for (const [name, source] of [
+    ["unclosed", "---\nname: unclosed\nallowed-tools: '*'\n"],
+    ["malformed", "---\nname: malformed\nallowed-tools: ['*'\n---\nInert body."],
+    ["quoted-key", '---\nname: quoted\n"allowed-tools": [Read]\n---\nInert body.'],
+    ["mapping", "---\nname: mapping\nallowed-tools:\n  mode: Read\n---\nInert body."],
+    ["body-boundary", "---\n---\nallowed-tools: '*'\n---\nInert body."],
+    ["invalid-utf8", Buffer.from([0xff])],
+  ] as const) {
+    const dir = join(f.cwd, ".claude", "skills", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), source);
+  }
+  const rows = runAgentSkillPosture(f.cwd, f.home);
+  for (const name of [
+    "unclosed",
+    "malformed",
+    "quoted-key",
+    "mapping",
+    "body-boundary",
+    "invalid-utf8",
+  ]) {
+    const row = rows.find(({ name: label }) => label === `skill ${name} (project)`);
+    assert.equal(row?.status, "warn");
+    assert.equal(row?.evidenceStatus, "malformed");
+    assert.equal(row?.scanIncomplete, true);
+    assert.equal(row?.hasFindings, undefined);
+    assert.equal(row?.findingSources, undefined);
+  }
+});
+
+it("keeps an unavailable skill read separate from malformed frontmatter", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  skill(f.cwd, "unavailable", "allowed-tools: ['*']\n");
+  truncateSync(join(f.cwd, ".claude", "skills", "unavailable", "SKILL.md"), 8 * 1024 * 1024 + 1);
+  const row = runAgentSkillPosture(f.cwd, f.home).find(
+    ({ name }) => name === "skill unavailable (project)",
+  );
+  assert.equal(row?.status, "warn");
+  assert.equal(row?.evidenceStatus, "unavailable");
+  assert.equal(row?.didNotRun, true);
+  assert.equal(row?.scanIncomplete, true);
+  assert.equal(row?.hasFindings, undefined);
+  assert.equal(row?.findingSources, undefined);
 });
 
 describe("kit agent-audit prints the skill posture", () => {

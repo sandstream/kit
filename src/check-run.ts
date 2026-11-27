@@ -355,6 +355,23 @@ function secretCheckRow(s: SecretStatus): JsonCheck {
   };
 }
 
+function hookCheckRow(hook: HookCheckResult): JsonCheck {
+  const evidence = hook.findingEvidence;
+  const checked = securityCheckToJson({
+    category: "exposure",
+    name: hook.hookName,
+    status: hookCheckStatus(hook),
+    detail: hook.detail,
+    ...(evidence && {
+      hasFindings: true,
+      expectedReportedFindingCount: 1,
+      findingSources: [{ evidence }],
+    }),
+    ...(hook.didNotRun && { didNotRun: true, evidenceStatus: "unavailable" }),
+  });
+  return { ...checked, category: "hooks" };
+}
+
 export function checkRunToJsonChecks(r: CheckRunResult): JsonCheck[] {
   return [
     ...r.tools.map((t) => ({
@@ -382,12 +399,7 @@ export function checkRunToJsonChecks(r: CheckRunResult): JsonCheck[] {
       detail: s.installed ? "installed" : "not installed",
       category: "skills",
     })),
-    ...r.hooks.map((h) => ({
-      name: h.hookName,
-      status: hookCheckStatus(h) as JsonCheck["status"],
-      detail: h.detail,
-      category: "hooks",
-    })),
+    ...r.hooks.map(hookCheckRow),
     ...(r.webSearch
       ? [
           {
