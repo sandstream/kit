@@ -1,6 +1,10 @@
 import { ingestStrict, type IngestGap, type IngestOutcome } from "./adapters/ingest.js";
 import type { SecurityCheckResult } from "./check-security.js";
-import { collectSourceEvidence, reportedFindingLabels } from "./reported-source-evidence.js";
+import {
+  collectSourceEvidence,
+  reportedFindingLabels,
+  reportedSourcePosition,
+} from "./reported-source-evidence.js";
 import { abortedRun } from "./scan-abort.js";
 import { exitGateFinding, readSocketPolicy } from "./scan-exit-gate.js";
 import type { ScannerDef, ScannerRun } from "./scanners.js";
@@ -25,6 +29,7 @@ export type InventoryFinding = {
   version: string;
   packageName: string;
   sourceFiles: string[];
+  sourcePositions?: { file: string; line: number }[];
 };
 
 export type ScannerEvidence =
@@ -197,14 +202,18 @@ function declaredEvidence(
   };
 }
 
-type ScopeEntry = { index: number; sourceFiles: string[] };
+type ScopeEntry = Pick<InventoryFinding, "sourceFiles" | "sourcePositions"> & { index: number };
 
 function grypeInventoryByIdentity(required: InventoryFinding[]): Map<string, ScopeEntry[]> {
   const identities = new Map<string, ScopeEntry[]>();
   for (const [index, entry] of required.entries()) {
     const key = JSON.stringify([entry.name, entry.packageName, entry.version]);
     const candidates = identities.get(key) ?? [];
-    candidates.push({ index, sourceFiles: entry.sourceFiles });
+    candidates.push({
+      index,
+      sourceFiles: entry.sourceFiles,
+      sourcePositions: entry.sourcePositions,
+    });
     identities.set(key, candidates);
   }
   return identities;
@@ -218,26 +227,50 @@ function grypeClaimedFiles(finding: SecurityCheckResult): string[] {
   return [...new Set([...reported, ...located].map((file) => file.replace(/^\//, "")))];
 }
 
+function grypeSourceEvidence(
+  files: string[],
+  witnesses: ScopeEntry[],
+  pattern: string | undefined,
+) {
+  const [first, ...rest] = witnesses;
+  const exact = (first?.sourcePositions ?? []).filter(
+    ({ file, line }) =>
+      (files.length === 0 || files.includes(file)) &&
+      rest.every((entry) =>
+        entry.sourcePositions?.some((position) => position.file === file && position.line === line),
+      ),
+  );
+  const positions = exact.map(({ file, line }) => reportedSourcePosition(file, line, pattern));
+  const backed = new Set(
+    positions.flatMap((source) =>
+      source.status === "located" ? source.locations.map(({ file }) => file) : [],
+    ),
+  );
+  const labels = files
+    .filter((file) => !backed.has(file))
+    .map((file) => reportedFindingLabels(file, pattern));
+  if (files.length === 0 && backed.size === 0)
+    labels.push(reportedFindingLabels(undefined, pattern));
+  return collectSourceEvidence([...positions, ...labels]);
+}
+
 function projectGrypeFinding(
   finding: SecurityCheckResult,
   files: string[],
-  verified: boolean,
+  witnesses: ScopeEntry[],
   summary: string | undefined,
 ): SecurityCheckResult {
   const { findingSources, ...item } = finding;
   const name = item.name.replace(/^grype: /, "");
   const pattern = name === item.name || name === "(rule)" ? undefined : name;
-  const labels = files.length
-    ? files.map((file) => reportedFindingLabels(file, pattern))
-    : [reportedFindingLabels(undefined, pattern)];
-  if (findingSources?.length || !verified) {
+  if (findingSources?.length || witnesses.length === 0) {
     item.didNotRun = true;
     item.scanIncomplete = true;
   }
   const detail = summary
     ? [summary.trimEnd(), ...files.map((file) => `(${file})`)].join(" ")
     : item.detail;
-  return { ...item, detail, sourceEvidence: collectSourceEvidence(labels) };
+  return { ...item, detail, sourceEvidence: grypeSourceEvidence(files, witnesses, pattern) };
 }
 
 function assignGrypeRow(
@@ -304,7 +337,7 @@ function assessGrypeFindings(
       counted.add(key);
       choices.push(witnesses.map(({ index }) => index));
     }
-    return projectGrypeFinding(finding, bound, witnesses.length > 0, summary);
+    return projectGrypeFinding(finding, bound, witnesses, summary);
   });
   return { findings: projected, unbound, matched: matchedGrypeRows(choices) };
 }

@@ -171,6 +171,8 @@ An error without a policy verdict indicates that the scan did not complete.
 For a directory scan, Grype reports the scoped package inventory alongside its findings.
 Kit accepts a file label only when the inventory ties the file to the reported advisory and package.
 Kit discards Grype's placeholder line numbers.
+For an npm lockfile in format 2 or 3, Kit locates a matching package and version after the scan.
+Kit keeps the file label when more than one lockfile entry matches.
 An unmatched file claim keeps the finding and makes coverage partial.
 If Grype reports no packages, a required Grype delegate cannot pass.
 An unreadable inventory or one that does not match the project makes coverage incomplete.
@@ -354,7 +356,9 @@ The end date must be a valid calendar date in UTC and at most 90 days ahead.
 The exception ends at the end of that date.
 The JSON check keeps advisory IDs and package references for each finding, including findings
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
-npm audit does not supply physical line numbers.
+Kit finds the line from the verified lockfile when the reported npm node identifies an entry.
+For format 1, Kit locates top-level dependency entries.
+If several reported nodes and advisory causes cannot be matched, Kit retains the finding and its available labels.
 
 ## CI and deployment findings
 

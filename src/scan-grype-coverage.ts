@@ -1,7 +1,8 @@
-import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { lstatSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { reportText, scannerObject, scannerRecord } from "./check-scanner-evidence.js";
+import { locateJsonPropertyLines } from "./json-property-lines.js";
 import { validatedFindingFile } from "./reported-source-evidence.js";
 import type { InventoryFinding, ScannerEvidence, ScannerProcess } from "./scan-result.js";
 import { sameSbom, sbomSnapshot, type SbomSnapshot } from "./scan-sbom-source.js";
@@ -36,23 +37,23 @@ function isLocation(property: unknown): property is Record<string, unknown> {
   );
 }
 
-function matchesPackageUrl(url: unknown, name: string, version: string): boolean {
-  if (typeof url !== "string") return false;
-  const parts = /^pkg:[a-z][a-z0-9.+-]*\/([^?#\s]+)@([^/?#\s]+)(?:[?#].*)?$/.exec(url);
-  if (!parts) return false;
+function packageUrl(url: unknown, name: string, version: string) {
+  if (typeof url !== "string") return undefined;
+  const parts = /^pkg:([a-z][a-z0-9.+-]*)\/([^?#\s]+)@([^/?#\s]+)(?:[?#].*)?$/.exec(url);
+  if (!parts) return undefined;
   try {
-    const urlName = decodeURIComponent(parts[1]!).toLowerCase();
+    const urlName = decodeURIComponent(parts[2]);
+    const lowerName = urlName.toLowerCase();
     const expectedName = name.toLowerCase();
-    return (
-      (urlName === expectedName || urlName.endsWith("/" + expectedName)) &&
-      decodeURIComponent(parts[2]!) === version
-    );
+    if (decodeURIComponent(parts[3]) !== version) return undefined;
+    if (lowerName !== expectedName && !lowerName.endsWith("/" + expectedName)) return undefined;
+    return { ecosystem: parts[1], name: urlName };
   } catch {
-    return false;
+    return undefined;
   }
 }
 
-type PackageIdentity = { name: string; version: string; sourceFiles: string[] };
+type PackageIdentity = { name: string; version: string; sourceFiles: string[]; npmName?: string };
 type ScopedPackages = ReadonlyMap<string, PackageIdentity>;
 
 function readPackage(
@@ -67,16 +68,20 @@ function readPackage(
     typeof version !== "string" ||
     typeof reference !== "string" ||
     !reference ||
-    !matchesPackageUrl(purl, name, version) ||
     !Array.isArray(properties)
   )
     return undefined;
+  const url = packageUrl(purl, name, version);
+  if (!url) return undefined;
   const locations = properties.filter(isLocation).map(({ value }) => scopedLocation(root, value));
   if (!locations.length || locations.some((file) => file === undefined)) return undefined;
   const sourceFiles = [
     ...new Set(locations.map(validatedFindingFile).filter((file) => file !== undefined)),
   ];
-  return [reference, { name, version, sourceFiles }];
+  return [
+    reference,
+    { name, version, sourceFiles, ...(url.ecosystem === "npm" && { npmName: url.name }) },
+  ];
 }
 
 function readScopedPackages(components: unknown, root: string): ScopedPackages | undefined {
@@ -107,13 +112,82 @@ function readScopedPackages(components: unknown, root: string): ScopedPackages |
   return packages;
 }
 
+const npmName = /^(?:@[\w.-]+\/)?[\w.~-]+$/u;
+
+function lockPackageIdentity(path: string, entry: unknown): string | undefined {
+  if (!scannerRecord(entry) || !reportText(entry.version)) return undefined;
+  if (entry.link !== undefined && entry.link !== false) return undefined;
+  if (path.includes("\\") || path.split("/").some((part) => !part || part === "." || part === ".."))
+    return undefined;
+  const installed = /(?:^|\/)node_modules\/((?:@[\w.-]+\/)?[\w.~-]+)$/u.exec(path)?.[1];
+  if (!installed) return undefined;
+  const name = entry.name === undefined ? installed : entry.name;
+  return typeof name === "string" && npmName.test(name)
+    ? JSON.stringify([name, entry.version])
+    : undefined;
+}
+
+function npmLockPositions(bytes: Buffer) {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const lock = scannerObject(text);
+  if (lock?.lockfileVersion !== 2 && lock?.lockfileVersion !== 3) return undefined;
+  const packages = lock.packages;
+  if (!scannerRecord(packages) || !scannerRecord(packages[""])) return undefined;
+  const positions = locateJsonPropertyLines(text, ["packages"])?.get("packages");
+  if (!positions) return undefined;
+  const result = new Map<string, number | undefined>();
+  for (const [path, entry] of Object.entries(packages)) {
+    const key = lockPackageIdentity(path, entry);
+    if (!key) continue;
+    result.set(key, result.has(key) ? undefined : positions.get(path));
+  }
+  return result;
+}
+
+function readNpmLockfile(root: string, file: string, limit: number): Buffer | undefined {
+  if (!["package-lock.json", "npm-shrinkwrap.json"].includes(basename(file))) return undefined;
+  const path = join(root, file);
+  if (realpathSync(path) !== path) return undefined;
+  const stat = lstatSync(path, { bigint: true });
+  const bytes = readRegularFileBytesIfPresent(path, limit, stat);
+  return bytes && realpathSync(path) === path ? bytes : undefined;
+}
+
+function npmPackagePositions(root: string) {
+  const cache = new Map<string, ReturnType<typeof npmLockPositions>>();
+  const maxFile = 8 * 1024 * 1024;
+  let remainingBytes = 8 * maxFile;
+  const read = (file: string) => {
+    if (remainingBytes <= 0) return undefined;
+    try {
+      const bytes = readNpmLockfile(root, file, Math.min(remainingBytes, maxFile));
+      if (!bytes) return undefined;
+      remainingBytes -= bytes.length;
+      return npmLockPositions(bytes);
+    } catch {
+      return undefined;
+    }
+  };
+  return (pkg: PackageIdentity) => {
+    if (!pkg.npmName) return [];
+    const key = JSON.stringify([pkg.npmName, pkg.version]);
+    return pkg.sourceFiles.flatMap((file) => {
+      if (!cache.has(file)) cache.set(file, read(file));
+      const line = cache.get(file)?.get(key);
+      return line === undefined ? [] : [{ file, line }];
+    });
+  };
+}
+
 function reportedFindings(
   value: unknown,
   packages: ScopedPackages,
+  root: string,
 ): InventoryFinding[] | undefined {
   if (value === undefined) return [];
   if (!Array.isArray(value)) return undefined;
   const findings = new Map<string, InventoryFinding>();
+  const packagePositions = npmPackagePositions(root);
   for (const entry of value) {
     if (
       !scannerRecord(entry) ||
@@ -127,11 +201,13 @@ function reportedFindings(
       if (!scannerRecord(affected) || typeof affected.ref !== "string") return undefined;
       const pkg = packages.get(affected.ref);
       if (!pkg) return undefined;
+      const positions = packagePositions(pkg);
       findings.set(JSON.stringify([entry.id, affected.ref]), {
         name: `grype: ${entry.id}-${pkg.name}`,
         packageName: pkg.name,
         version: pkg.version,
         sourceFiles: pkg.sourceFiles,
+        ...(positions.length && { sourcePositions: positions }),
       });
     }
   }
@@ -181,7 +257,7 @@ export function readGrypeDirectoryCoverage(text: string | null, root: string): S
       reportGap: "partial",
       reason: "Grype inventory contains unreadable or out-of-scope components",
     };
-  const requiredFindings = reportedFindings(read.vulnerabilities, packages);
+  const requiredFindings = reportedFindings(read.vulnerabilities, packages, root);
   if (!requiredFindings)
     return {
       status: "partial",

@@ -6,11 +6,15 @@ import {
   type ScannerGap,
   type ScannerReport,
 } from "./check-scanner-evidence.js";
+import { relativePath } from "./incoming-trust/npm-lock-workspaces.js";
 import {
+  collectSourceEvidence,
   reportedFindingLabels,
+  reportedPositionOrLabels,
   validatedFindingLabel,
   type FindingSeverity,
   type FindingSource,
+  type SourceEvidence,
 } from "./reported-source-evidence.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
 
@@ -19,8 +23,15 @@ const packageName = /^(@[\w.-]+\/)?[\w.~-]+$/i;
 type Severity = (typeof severities)[number];
 type Counts = Record<Severity | "total", number>;
 type Advisory = { severity: Severity; url: string; title?: string; source?: number };
-type Vulnerability = { name: string; severity: Severity; via: (string | Advisory)[] };
+type Vulnerability = {
+  name: string;
+  severity: Severity;
+  via: (string | Advisory)[];
+  nodes?: string[];
+};
 type Minimum = "info" | "high";
+export type NpmAuditLockRow = { name: string; line: number };
+type LockRows = ReadonlyMap<string, NpmAuditLockRow>;
 
 export interface NpmAuditReport extends ScannerReport {
   inventory?: number;
@@ -71,34 +82,73 @@ function npmAdvisoryId({ url, source }: Advisory): string | undefined {
   return id ?? (source === undefined ? undefined : `npm-audit-${source}`);
 }
 
-/** npm reports advisory records and references to other packages, without physical lines. */
-export function npmFindingSources(report: NpmAuditReport, file?: string): FindingSource[] {
+function locatedEvidence(
+  { name, nodes, via }: Vulnerability,
+  file: string | undefined,
+  lockRows: LockRows | undefined,
+  patterns: string[],
+): SourceEvidence | undefined {
+  if (!file || !lockRows || !nodes?.length || !patterns.length) return undefined;
+  // npm reports one aggregate node list per package. Every retained cause applies to at least
+  // one node. Only a sole node or a sole cause makes the association unambiguous.
+  if (nodes.length > 1 && via.length > 1) return undefined;
+  const positions = nodes.flatMap((node) => {
+    const row = lockRows.get(node);
+    return row?.name === name
+      ? patterns.map((pattern) => reportedPositionOrLabels(file, row.line, pattern))
+      : [];
+  });
+  return positions.length ? collectSourceEvidence(positions) : undefined;
+}
+
+/** Keep the audit labels and add a line only for a matching record in the bound lockfile. */
+export function npmFindingSources(
+  report: NpmAuditReport,
+  file?: string,
+  lockRows?: LockRows,
+): FindingSource[] {
   const result: FindingSource[] = [];
-  for (const { name, severity, via } of Object.values(report.vulnerabilities)) {
+  for (const vulnerability of Object.values(report.vulnerabilities)) {
+    const { name, severity, via } = vulnerability;
     const pkg = { ecosystem: "npm", name };
-    const inherited: string[] = [];
+    const inherited = new Set<string>();
     for (const cause of via) {
       if (typeof cause === "string") {
         const dependency = validatedFindingLabel(cause);
-        if (dependency) inherited.push(dependency);
+        if (dependency) inherited.add(dependency);
       } else {
+        const pattern = npmAdvisoryId(cause);
         result.push({
           package: pkg,
           severity: findingSeverity(cause.severity),
-          evidence: reportedFindingLabels(file, npmAdvisoryId(cause)),
+          evidence:
+            locatedEvidence(vulnerability, file, lockRows, pattern ? [pattern] : []) ??
+            reportedFindingLabels(file, pattern),
         });
       }
     }
-    if (inherited.length || via.every((cause) => typeof cause === "string")) {
+    if (inherited.size || via.every((cause) => typeof cause === "string")) {
       result.push({
         package: pkg,
         severity: findingSeverity(severity),
-        ...(inherited.length > 0 && { via: [...new Set(inherited)] }),
-        evidence: reportedFindingLabels(file, undefined),
+        ...(inherited.size > 0 && { via: [...inherited] }),
+        evidence:
+          locatedEvidence(vulnerability, file, lockRows, [...inherited]) ??
+          reportedFindingLabels(file, undefined),
       });
     }
   }
   return result;
+}
+
+function readNodes(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const nodes = new Set<string>();
+  for (const node of value) {
+    if (typeof node !== "string" || !relativePath(node)) return undefined;
+    nodes.add(node);
+  }
+  return [...nodes];
 }
 
 function readFindings(value: unknown): {
@@ -121,7 +171,8 @@ function readFindings(value: unknown): {
     const via = readVia(entry.via);
     if (!Array.isArray(entry.via) || via.length === 0 || via.length !== entry.via.length)
       partial = true;
-    vulnerabilities[name] = { name, severity: entry.severity, via };
+    const nodes = readNodes(entry.nodes);
+    vulnerabilities[name] = { name, severity: entry.severity, via, ...(nodes && { nodes }) };
   }
   return { vulnerabilities, partial };
 }

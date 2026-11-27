@@ -59,6 +59,79 @@ it("accepts direct and inherited findings from a matching findings exit", () => 
   assert.equal(npmAuditGap(report, withExit(2), "high")?.status, "partial");
 });
 
+it("retains exact package paths reported by npm", () => {
+  const nodes = ["node_modules/example", "packages/web/node_modules/example"];
+  const report = readNpmAuditReport(JSON.stringify(doc({ example: { ...known, nodes } }, 1)));
+  assert.deepEqual(report.vulnerabilities.example.nodes, nodes);
+});
+
+it("locates all causes when npm identifies one matching installed node", () => {
+  const node = "node_modules/example";
+  const nodes = [node, node];
+  const second = { ...advisory, url: "https://github.com/advisories/GHSA-2222-3333-5555" };
+  const example = { ...known, nodes, via: [advisory, second] };
+  const wrapper = { ...inherited, nodes: ["node_modules/wrapper"] };
+  const report = readNpmAuditReport(JSON.stringify(doc({ example, wrapper }, 2)));
+  const rows = new Map([
+    [node, { name: "example", line: 4 }],
+    ["node_modules/wrapper", { name: "wrapper", line: 6 }],
+  ]);
+  const file = "npm-shrinkwrap.json";
+  const sources = npmFindingSources(report, file, rows);
+  assert.deepEqual(
+    sources.map(({ evidence }) => evidence),
+    [
+      { status: "located", locations: [{ file, line: 4, pattern: "GHSA-2222-3333-4444" }] },
+      { status: "located", locations: [{ file, line: 4, pattern: "GHSA-2222-3333-5555" }] },
+      { status: "located", locations: [{ file, line: 6, pattern: "example" }] },
+    ],
+  );
+  assert.deepEqual(sources[2].via, ["example"]);
+});
+
+it("locates matching nodes for one cause and never borrows an unreported or wrong package row", () => {
+  const first = "node_modules/example";
+  const second = "node_modules/wrapper/node_modules/example";
+  const wrong = "node_modules/alias";
+  const unrelated = "packages/web/node_modules/example";
+  const example = { ...known, nodes: [first, second, wrong] };
+  const report = readNpmAuditReport(JSON.stringify(doc({ example }, 1)));
+  const rows = new Map([
+    [first, { name: "example", line: 4 }],
+    [second, { name: "example", line: 7 }],
+    [wrong, { name: "decoy", line: 8 }],
+    [unrelated, { name: "example", line: 9 }],
+  ]);
+  const file = "package-lock.json";
+  assert.deepEqual(npmFindingSources(report, file, rows)[0].evidence, {
+    status: "located",
+    locations: [
+      { file, line: 4, pattern: "GHSA-2222-3333-4444" },
+      { file, line: 7, pattern: "GHSA-2222-3333-4444" },
+    ],
+  });
+});
+
+it("keeps finding labels when nodes are ambiguous or malformed", () => {
+  const first = "node_modules/example";
+  const second = "node_modules/wrapper/node_modules/example";
+  const rows = new Map([
+    [first, { name: "example", line: 4 }],
+    [second, { name: "example", line: 7 }],
+  ]);
+  const file = "package-lock.json";
+  const extra = { ...advisory, url: "https://github.com/advisories/GHSA-2222-3333-5555" };
+  for (const nodes of [
+    [first, second],
+    [first, "../outside"],
+  ]) {
+    const example = { ...known, nodes, via: [advisory, extra] };
+    const report = readNpmAuditReport(JSON.stringify(doc({ example }, 1)));
+    assert.equal(npmAuditGap(report, withExit(1), "high"), undefined);
+    assert.deepEqual(npmFindingSources(report, file, rows), npmFindingSources(report, file));
+  }
+});
+
 it("retains advisory IDs and the separate cause of an inherited npm finding", () => {
   const report = readNpmAuditReport(JSON.stringify(doc({ example: known, wrapper: inherited }, 2)));
   assert.deepEqual(npmFindingSources(report, "npm-shrinkwrap.json"), [

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
 import { auditFixture } from "./audit-concurrency.test-support.js";
@@ -39,4 +39,16 @@ it("counts legacy nested packages and rejects unsupported or incomplete lockfile
   assert.equal((readNpmAuditScope(project) as { status?: string }).status, "unsupported");
   put(project, file, { lockfileVersion: 3, packages: {} });
   assert.equal((readNpmAuditScope(project) as { status?: string }).status, "malformed");
+});
+
+it("refuses a replacement lockfile even when it contains identical bytes", (t) => {
+  const { project } = auditFixture(t);
+  const file = "package-lock.json";
+  const replacement = "replacement.json";
+  put(project, file, modern);
+  const scope = readNpmAuditScope(project);
+  assert.ok(!("status" in scope));
+  put(project, replacement, modern);
+  renameSync(join(project, replacement), join(project, file));
+  assert.match(npmScopeGap(project, scope, 1)?.reason ?? "", /changed during/);
 });

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -130,6 +129,69 @@ it("requires the declared inventory and a distinct SARIF finding for each versio
   assert.equal(withoutRule.findings?.[1].scanIncomplete, true);
 });
 
+it("locates only an unambiguous npm lockfile package for a scoped Grype finding", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "kit-grype-lockfile-fixture-")));
+  try {
+    const file = "package-lock.json";
+    const inventory = JSON.stringify({
+      bomFormat: "CycloneDX",
+      specVersion: "1.6",
+      metadata: {
+        component: { type: "file", name: root },
+        tools: { components: [{ name: "grype" }] },
+      },
+      components: [
+        {
+          type: "library",
+          name: "fixture-pkg",
+          version: "1.0.0",
+          "bom-ref": "pkg",
+          purl: "pkg:npm/fixture-pkg@1.0.0",
+          properties: [{ name: "syft:location:0:path", value: `/${file}` }],
+        },
+      ],
+      vulnerabilities: [{ id: "fixture-advisory", affects: [{ ref: "pkg" }] }],
+    });
+    const read = (lock: unknown) => {
+      writeFileSync(join(root, file), JSON.stringify(lock, null, 2));
+      const result = readGrypeDirectoryCoverage(inventory, root);
+      assert.ok(result.status === "complete");
+      assert.equal(result.packageCount, 1);
+      return result.requiredFindings?.[0];
+    };
+    const exact = { version: "1.0.0" };
+    const fallback = {
+      name: "grype: fixture-advisory-fixture-pkg",
+      packageName: "fixture-pkg",
+      version: "1.0.0",
+      sourceFiles: [file],
+    };
+    const lock = { lockfileVersion: 3, packages: { "": {}, "node_modules/fixture-pkg": exact } };
+    assert.deepEqual(read(lock), { ...fallback, sourcePositions: [{ file, line: 5 }] });
+    assert.deepEqual(read({ ...lock, lockfileVersion: 1 }), fallback);
+    assert.deepEqual(read({ ...lock, packages: { "node_modules/fixture-pkg": exact } }), fallback);
+    for (const other of [
+      { version: "2.0.0" },
+      { ...exact, link: true },
+      { ...exact, name: "other" },
+    ]) {
+      assert.deepEqual(
+        read({ ...lock, packages: { "": {}, "node_modules/fixture-pkg": other } }),
+        fallback,
+      );
+    }
+    assert.deepEqual(
+      read({
+        ...lock,
+        packages: { ...lock.packages, "node_modules/outer/node_modules/fixture-pkg": exact },
+      }),
+      fallback,
+    );
+  } finally {
+    await rmTemp(root);
+  }
+});
+
 it("keeps only inventory-bound Grype file labels and never exports a placeholder line", () => {
   const scanner = {
     id: "grype",
@@ -207,6 +269,7 @@ it("reassigns a rule-only witness and rejects repeated claims for a different pa
       packageName: "pkg",
       version: "1.0.0",
       sourceFiles: [file],
+      sourcePositions: [{ file, line: 7 }],
     })),
   };
   const base = { ruleId: "audit-pkg", message: { text: "Package pkg, version 1.0.0 was found" } };
@@ -238,6 +301,14 @@ it("reassigns a rule-only witness and rejects repeated claims for a different pa
     );
   assert.equal(settle(base, located).run.status, "ran");
   assert.equal(settle(located, base).run.status, "ran");
+  assert.deepEqual(settle(base).findings?.[0].sourceEvidence, {
+    status: "missing",
+    reported: [{ pattern: "audit-pkg" }],
+  });
+  assert.deepEqual(settle(located).findings?.[0].sourceEvidence, {
+    status: "located",
+    locations: [{ file: "app/pkg.json", line: 7, pattern: "audit-pkg" }],
+  });
   const repeated = { ...located, message: { text: base.message.text + " again" } };
   const incomplete = settle(located, repeated);
   assert.equal(incomplete.run.status, "partial");
