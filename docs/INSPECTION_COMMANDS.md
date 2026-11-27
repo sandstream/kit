@@ -450,6 +450,22 @@ Kit marks missing or invalid positions and does not copy matched code or scanner
 The check runs GuardDog each time. The report has no artifact digest or ruleset identity for reuse.
 Kit ignores legacy GuardDog verdict files.
 
+## Gitleaks history evidence
+
+Run `kit security prescan <path> --only=secret-leak --format=json` to inspect Git history.
+Gitleaks findings list the reported Git path, line, rule, and revision in `findingSources`.
+The report can refer to a historical file. Kit verifies the report structure without reading the historical file.
+Kit omits matched text and scanner log output from the report.
+An incomplete scan keeps readable findings and adds a coverage diagnostic.
+An explicit request for Gitleaks returns exit 1 when the tool is unavailable or coverage is incomplete.
+Both baseline comparison commands report current Gitleaks coverage gaps separately from finding changes.
+A current scanner failure leaves earlier findings for that repository unresolved.
+
+## Semgrep scan scope
+
+`kit check` and `kit scan` check that reported Semgrep findings belong to the reported in-project scan scope.
+An inconsistent path or missing position leaves the finding visible and marks the scan incomplete.
+
 ## Exploit intelligence in scan results
 
 The JSON result shows separate coverage for CISA KEV and FIRST EPSS.

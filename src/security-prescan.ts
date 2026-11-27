@@ -32,11 +32,14 @@ import { readFile, writeFile, mkdir, readdir, access } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { exec } from "./utils/exec.js";
+import type { ScannerEvidenceStatus } from "./check-scanner-evidence.js";
+import type { FindingSource } from "./reported-source-evidence.js";
 import {
   checkBumblebee,
   checkBumblebeeCatalogStale,
   prepareBumblebee,
 } from "./security-prescan-bumblebee.js";
+import { runGitleaksPrescan } from "./security-prescan-gitleaks.js";
 
 const PRESCAN_DIR = join(homedir(), ".kit", "prescans");
 
@@ -49,6 +52,11 @@ export interface PrescanFinding {
   severity: Severity;
   detail: string;
   remediation?: string;
+  hasFindings?: true;
+  findingSources?: FindingSource[];
+  expectedReportedFindingCount?: number;
+  evidenceStatus?: ScannerEvidenceStatus;
+  didNotRun?: true;
 }
 
 /**
@@ -285,42 +293,39 @@ async function checkTrackedSecretFiles(repo: string): Promise<PrescanFinding[]> 
 // ── Check: gitleaks ────────────────────────────────────────────────────────
 
 async function checkSecretLeakage(repo: string): Promise<PrescanFinding[]> {
-  try {
-    await exec("gitleaks", ["--version"], { timeout: 3000 });
-  } catch {
-    return [
-      finding(
-        repo,
-        "secret-leak-skipped",
-        "info",
-        "gitleaks not installed — skipping",
-        "install: https://github.com/gitleaks/gitleaks",
-      ),
-    ];
-  }
-  try {
-    await exec(
-      "gitleaks",
-      ["detect", "--source", repo, "--redact", "--no-banner", "--exit-code", "1"],
-      {
-        timeout: 60_000,
-      },
-    );
-    return [];
-  } catch (err) {
-    const e = err as { stdout?: string; stderr?: string };
-    const out = (e.stdout ?? "") + (e.stderr ?? "");
-    const leakMatch = out.match(/\d+ leaks? found/i);
-    return [
-      finding(
+  const result = await runGitleaksPrescan(repo);
+  const rows: PrescanFinding[] = [];
+  if (result.findingSources.length) {
+    rows.push({
+      ...finding(
         repo,
         "secret-leak",
         "critical",
-        leakMatch ? leakMatch[0] : "gitleaks reported leaks (see report)",
-        "review leaks; rotate; allowlist via .gitleaks.toml only AFTER revoking",
+        "gitleaks reported leaks (see report)",
+        "review the reported locations and revoke or rotate any exposed credentials",
       ),
-    ];
+      hasFindings: true,
+      findingSources: result.findingSources,
+      expectedReportedFindingCount: result.findingSources.length,
+      evidenceStatus: result.status,
+    });
   }
+  if ("reason" in result) {
+    rows.push({
+      ...finding(
+        repo,
+        result.missingTool ? "secret-leak-skipped" : "secret-leak-incomplete",
+        result.missingTool ? "info" : "high",
+        `Gitleaks coverage unverified: ${result.reason}`,
+        result.missingTool
+          ? "install gitleaks and rerun the scan"
+          : "rerun Gitleaks and verify coverage",
+      ),
+      didNotRun: true,
+      evidenceStatus: result.status,
+    });
+  }
+  return rows;
 }
 
 // ── Check: branch protection + public/private (via gh CLI) ────────────────
@@ -641,6 +646,8 @@ export interface PrescanDiff {
   removed: PrescanFinding[];
   /** Findings present in both — persistent. */
   unchanged: PrescanFinding[];
+  /** Current Gitleaks outcomes that could not establish coverage. */
+  coverageGaps?: PrescanFinding[];
 }
 
 /**
@@ -652,9 +659,19 @@ function findingKey(f: PrescanFinding): string {
   return `${f.repo}\x00${f.category}\x00${f.detail}`;
 }
 
+function gitleaksCoverageGap(f: PrescanFinding): boolean {
+  return f.category === "secret-leak-skipped" || f.category === "secret-leak-incomplete";
+}
+
 export function diffReports(a: PrescanReport, b: PrescanReport): PrescanDiff {
-  const aKeys = new Map(a.findings.map((f) => [findingKey(f), f]));
-  const bKeys = new Map(b.findings.map((f) => [findingKey(f), f]));
+  const coverageGaps = b.findings.filter(gitleaksCoverageGap);
+  const unverifiedRepos = new Set(coverageGaps.map((f) => f.repo));
+  const aKeys = new Map(
+    a.findings.filter((f) => !gitleaksCoverageGap(f)).map((f) => [findingKey(f), f]),
+  );
+  const bKeys = new Map(
+    b.findings.filter((f) => !gitleaksCoverageGap(f)).map((f) => [findingKey(f), f]),
+  );
   const added: PrescanFinding[] = [];
   const removed: PrescanFinding[] = [];
   const unchanged: PrescanFinding[] = [];
@@ -663,9 +680,11 @@ export function diffReports(a: PrescanReport, b: PrescanReport): PrescanDiff {
     else added.push(f);
   }
   for (const [k, f] of aKeys) {
-    if (!bKeys.has(k)) removed.push(f);
+    if (!bKeys.has(k) && !(f.category === "secret-leak" && unverifiedRepos.has(f.repo))) {
+      removed.push(f);
+    }
   }
-  return { added, removed, unchanged };
+  return { added, removed, unchanged, ...(coverageGaps.length > 0 && { coverageGaps }) };
 }
 
 export async function loadReport(jsonlPath: string): Promise<PrescanReport> {
@@ -699,6 +718,12 @@ export function renderDiff(diff: PrescanDiff): string {
   lines.push(`- **Unchanged (persistent)**: ${diff.unchanged.length}`);
   lines.push("");
 
+  if (diff.coverageGaps?.length) {
+    lines.push("## Unverified Gitleaks coverage", "");
+    for (const f of diff.coverageGaps) lines.push(`- ${f.repo}: ${f.detail}`);
+    lines.push("");
+  }
+
   if (diff.added.length) {
     lines.push(`## REGRESSIONS — new findings since baseline (${diff.added.length})`);
     lines.push("");
@@ -720,7 +745,7 @@ export function renderDiff(diff: PrescanDiff): string {
     }
   }
 
-  if (diff.added.length === 0 && diff.removed.length === 0) {
+  if (diff.added.length === 0 && diff.removed.length === 0 && !diff.coverageGaps?.length) {
     lines.push(`## No drift`);
     lines.push("");
     lines.push(

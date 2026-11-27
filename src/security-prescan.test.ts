@@ -261,6 +261,40 @@ describe("diffReports", () => {
     assert.equal(diff.unchanged.length, 0);
   });
 
+  it("keeps previous leaks unresolved only for repos with incomplete Gitleaks coverage", () => {
+    const baseline = mkReport([
+      { repo: "/r/a", category: "secret-leak", detail: "gitleaks reported leaks (see report)" },
+      { repo: "/r/b", category: "secret-leak", detail: "gitleaks reported leaks (see report)" },
+      { repo: "/r/a", category: "gitignore-holes", detail: "missing patterns" },
+    ]);
+    const latest = mkReport([
+      { repo: "/r/a", category: "secret-leak-incomplete", detail: "scanner did not complete" },
+    ]);
+    const diff = diffReports(baseline, latest);
+    assert.deepEqual(diff.added, []);
+    assert.deepEqual(
+      diff.removed.map(({ repo, category }) => [repo, category]),
+      [
+        ["/r/b", "secret-leak"],
+        ["/r/a", "gitignore-holes"],
+      ],
+    );
+    assert.deepEqual(diff.coverageGaps, latest.findings);
+    assert.match(renderDiff(diff), /Unverified Gitleaks coverage/);
+  });
+
+  it("keeps repeated skips visible without counting them as findings or fixes", () => {
+    const report = mkReport([
+      { category: "secret-leak-skipped", severity: "info", detail: "tool unavailable" },
+    ]);
+    const diff = diffReports(report, report);
+    assert.deepEqual(diff.added, []);
+    assert.deepEqual(diff.removed, []);
+    assert.deepEqual(diff.unchanged, []);
+    assert.deepEqual(diff.coverageGaps, report.findings);
+    assert.doesNotMatch(renderDiff(diff), /No drift/);
+  });
+
   it("loadReport parses JSONL findings file", async () => {
     const path = mkdtempSync(join(tmpdir(), "prescan-load-"));
     const file = join(path, "report.jsonl");

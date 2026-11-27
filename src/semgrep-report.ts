@@ -1,3 +1,5 @@
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
   isOtherScannerFormat,
   reportText,
@@ -5,7 +7,7 @@ import {
   type ScannerReport,
 } from "./check-scanner-evidence.js";
 import { parseJsonObject } from "./utils/json-object.js";
-import { reportedPositionOrLabels } from "./reported-source-evidence.js";
+import { reportedFindingLabels, reportedPositionOrLabels } from "./reported-source-evidence.js";
 
 const MAX_SEMGREP_REPORT_BYTES = 64 * 1024 * 1024;
 
@@ -44,11 +46,11 @@ export function semgrepFindingLevel(
 
 type SemgrepDocument = { coverage: SemgrepReport; document?: Record<string, unknown> };
 
-export function readSemgrepReport(raw: string): SemgrepReport {
-  return readSemgrepDocument(raw).coverage;
+export function readSemgrepReport(raw: string, root?: string): SemgrepReport {
+  return readSemgrepDocument(raw, root).coverage;
 }
 
-export function readSemgrepDocument(raw: string): SemgrepDocument {
+export function readSemgrepDocument(raw: string, root?: string): SemgrepDocument {
   const report: SemgrepReport = { count: 0, blocking: false, scanned: 0 };
   if (!raw.trim()) return { coverage: { ...report, gap: "missing" } };
   const parsed = parseJsonObject(Buffer.from(raw), MAX_SEMGREP_REPORT_BYTES);
@@ -60,8 +62,13 @@ export function readSemgrepDocument(raw: string): SemgrepDocument {
       coverage: { ...report, gap: isOtherScannerFormat(doc) ? "unsupported" : "malformed" },
     };
 
-  for (const entry of doc.results) addFinding(report, entry);
-  return { coverage: assessCoverage(report, doc), document: doc };
+  const scope = root === undefined ? undefined : verifyScannedPaths(root, doc);
+  for (const entry of doc.results) addFinding(report, entry, scope);
+  const coverage = assessCoverage(report, doc);
+  return {
+    coverage: scope ? scopedCoverage(coverage, scope, doc.results) : coverage,
+    document: doc,
+  };
 }
 
 export function semgrepSourceEvidence(file: unknown, start: unknown, pattern: unknown) {
@@ -69,7 +76,91 @@ export function semgrepSourceEvidence(file: unknown, start: unknown, pattern: un
   return reportedPositionOrLabels(file, line, pattern);
 }
 
-function addFinding(report: SemgrepReport, entry: unknown): void {
+export function semgrepPathKey(path: string): string {
+  return path.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
+}
+
+type VerifiedScope = { matched: Map<string, string>; paths: Set<string> };
+
+function projectFile(root: string, name: string): string | undefined {
+  if (name.split("/").includes("..")) return undefined;
+  try {
+    const file = realpathSync(resolve(root, name));
+    const local = relative(root, file);
+    if (local === ".." || local.startsWith(".." + sep) || isAbsolute(local)) return undefined;
+    return statSync(file).isFile() ? local.split(sep).join("/") : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function scannedPaths(doc: Record<string, unknown>): unknown {
+  return scannerRecord(doc.paths) ? doc.paths.scanned : undefined;
+}
+
+function verifyScannedPaths(cwd: string, doc: Record<string, unknown>): VerifiedScope {
+  const matched = new Map<string, string>();
+  const scanned = scannedPaths(doc);
+  const paths = new Set(
+    Array.isArray(scanned) ? scanned.filter(reportText).map(semgrepPathKey) : [],
+  );
+  const result = { matched, paths };
+  let root: string;
+  try {
+    root = realpathSync(cwd);
+  } catch {
+    return result;
+  }
+  for (const name of paths) {
+    const file = projectFile(root, name);
+    if (file !== undefined) matched.set(name, file);
+  }
+  return result;
+}
+
+function findingInScope(entry: unknown, scope: VerifiedScope): boolean {
+  if (!scannerRecord(entry) || !reportText(entry.path)) return false;
+  const file = scope.matched.get(semgrepPathKey(entry.path));
+  return (
+    file !== undefined &&
+    semgrepSourceEvidence(file, entry.start, entry.check_id).status === "located"
+  );
+}
+
+function scopedCoverage(
+  report: SemgrepReport,
+  scope: VerifiedScope,
+  entries: unknown[],
+): SemgrepReport {
+  const counted = { ...report, scanned: new Set(scope.matched.values()).size };
+  if (counted.gap) return counted;
+  if (
+    scope.matched.size !== scope.paths.size ||
+    !entries.every((entry) => findingInScope(entry, scope))
+  ) {
+    return {
+      ...counted,
+      gap: "partial",
+      note: "Semgrep reported inconsistent or out-of-scope source paths",
+    };
+  }
+  return counted;
+}
+
+function scopedFindingEvidence(entry: Record<string, unknown>, scope?: VerifiedScope) {
+  if (!scope || !reportText(entry.path))
+    return semgrepSourceEvidence(entry.path, entry.start, entry.check_id);
+  const key = semgrepPathKey(entry.path);
+  const file = scope.matched.get(key);
+  if (file !== undefined) return semgrepSourceEvidence(file, entry.start, entry.check_id);
+  const unsafe = /^(?:[a-z][a-z\d+.-]*:|\/)/i.test(key) || key.split("/").includes("..");
+  return {
+    ...reportedFindingLabels(unsafe ? undefined : key, entry.check_id),
+    status: "invalid" as const,
+  };
+}
+
+function addFinding(report: SemgrepReport, entry: unknown, scope?: VerifiedScope): void {
   const level = semgrepFindingLevel(entry);
   if (level === undefined) report.gap = "partial";
   if (level === "ignored" || level === undefined || !scannerRecord(entry)) return;
@@ -80,12 +171,12 @@ function addFinding(report: SemgrepReport, entry: unknown): void {
   if (level === "blocking") report.blocking = true;
   (report.findingSources ??= []).push({
     severity,
-    evidence: semgrepSourceEvidence(entry.path, entry.start, entry.check_id),
+    evidence: scopedFindingEvidence(entry, scope),
   });
 }
 
 function assessCoverage(report: SemgrepReport, doc: Record<string, unknown>): SemgrepReport {
-  const scanned = scannerRecord(doc.paths) ? doc.paths.scanned : undefined;
+  const scanned = scannedPaths(doc);
   if (!Array.isArray(scanned) || !Array.isArray(doc.errors))
     return {
       ...report,

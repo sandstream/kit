@@ -1,6 +1,6 @@
-import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join } from "node:path";
 import { ingestStrict } from "./adapters/ingest.js";
 import { reportText, scannerObject, scannerRecord } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
@@ -9,6 +9,7 @@ import { SARIF_FINDING_SOURCES_PROPERTY } from "./sarif-source-evidence.js";
 import {
   readSemgrepDocument,
   semgrepFindingLevel,
+  semgrepPathKey,
   semgrepSourceEvidence,
 } from "./semgrep-report.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
@@ -26,32 +27,12 @@ function partial(
   return { status: "partial", reportGap, reason };
 }
 
-function fileInScope(root: string, name: string): boolean {
-  if (name.split(/[\\/]/).includes("..")) return false;
-  try {
-    const path = realpathSync(resolve(root, name));
-    const local = relative(root, path);
-    return (
-      local !== ".." &&
-      !local.startsWith(".." + sep) &&
-      !isAbsolute(local) &&
-      statSync(path).isFile()
-    );
-  } catch {
-    return false;
-  }
-}
-
 type Location = { path: string; line?: number; column?: number };
 type MatchIdentity = Location & { id: string };
 type Match = MatchIdentity & { level: Level; start: unknown };
 
 function coordinate(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
-}
-
-function pathKey(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
 }
 
 function nativeMatch(value: unknown): Match | undefined {
@@ -67,7 +48,7 @@ function nativeMatch(value: unknown): Match | undefined {
       : kind === "warning"
         ? "warning"
         : "note";
-  return { id, path: pathKey(path), ...nativeCoordinates(start), level, start };
+  return { id, path: semgrepPathKey(path), ...nativeCoordinates(start), level, start };
 }
 
 function nativeCoordinates(value: unknown): Omit<Location, "path"> {
@@ -83,7 +64,7 @@ function sarifLocation(value: unknown): Location | undefined {
   if (!scannerRecord(region)) return undefined;
   try {
     return {
-      path: pathKey(decodeURI(artifactLocation.uri)),
+      path: semgrepPathKey(decodeURI(artifactLocation.uri)),
       line: coordinate(region.startLine),
       column: coordinate(region.startColumn),
     };
@@ -180,25 +161,18 @@ function fallbackRun(matches: Match[]) {
 }
 
 function scopeEvidence(
-  root: string,
   { coverage, document }: ReturnType<typeof readSemgrepDocument>,
-  rows: (Match | undefined)[],
+  rowCount: number,
 ): ScannerEvidence {
   const scanned = scannerRecord(document?.paths) ? document.paths.scanned : undefined;
-  if (coverage.gap === "missing" && Array.isArray(scanned) && !scanned.length && !rows.length)
+  if (coverage.gap === "missing" && Array.isArray(scanned) && !scanned.length && rowCount === 0)
     return { status: "not-applicable", reason: "Semgrep reported no scanned files" };
   if (coverage.gap)
     return partial(
       coverage.note ?? "Semgrep did not produce complete native coverage",
       coverage.gap === "unavailable" ? "partial" : coverage.gap,
     );
-  const paths = new Set(Array.isArray(scanned) ? scanned.filter(reportText).map(pathKey) : []);
-  if (
-    ![...paths].every((path) => fileInScope(root, path)) ||
-    rows.some((row) => !row || row.line === undefined || !paths.has(row.path))
-  )
-    return partial("Semgrep reported inconsistent or out-of-scope source paths");
-  return { status: "complete", fileCount: paths.size };
+  return { status: "complete", fileCount: coverage.scanned };
 }
 
 function semgrepRun(run: unknown): boolean {
@@ -209,10 +183,10 @@ function semgrepRun(run: unknown): boolean {
 }
 
 function pairedOutput(root: string, native: string, sarif: string) {
-  const read = readSemgrepDocument(native);
+  const read = readSemgrepDocument(native, root);
   const { document } = read;
   const rows = Array.isArray(document?.results) ? document.results.map(nativeMatch) : [];
-  const evidence = scopeEvidence(root, read, rows);
+  const evidence = scopeEvidence(read, rows.length);
   const checked = ingestStrict("sarif", sarif);
   const parsed = checked.ok ? scannerObject(sarif) : undefined;
   const runs = Array.isArray(parsed?.runs) ? parsed.runs : [];
