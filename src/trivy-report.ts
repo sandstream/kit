@@ -1,4 +1,4 @@
-import { posix } from "node:path";
+import { isAbsolute, parse, posix, relative } from "node:path";
 import { isDockerfileName } from "./check-iac-detect.js";
 import {
   isOtherScannerFormat,
@@ -8,6 +8,7 @@ import {
   type ScannerReport,
 } from "./check-scanner-evidence.js";
 import {
+  collectSourceEvidence,
   mergeSourceEvidence,
   reportedFindingLabels,
   reportedSourcePosition,
@@ -23,6 +24,19 @@ const SEVERITIES = new Set(["UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"]);
 const CONFIG_STATES = new Set(["FAIL", "PASS", "EXCEPTION"]);
 const PACKAGE_CLASSES = new Set(["os-pkgs", "lang-pkgs"]);
 const JVM_TYPES = new Set(["pom", "gradle", "jar"]);
+
+export const TRIVY_SOURCE_MISMATCH = "Trivy native report does not identify the requested source";
+
+export function isLocalTrivyArtifact(value: unknown): boolean {
+  return value === "filesystem" || value === "repository";
+}
+
+export function matchesTrivyLocalTarget(name: unknown, expected: string): boolean {
+  if (!reportText(name) || !isAbsolute(name) || !isAbsolute(expected)) return false;
+  // Windows also calls a drive-relative root such as \folder absolute.
+  if (process.platform === "win32" && parse(name).root.length === 1) return false;
+  return relative(expected, name) === "";
+}
 
 function classifyRecord(value: Record<string, unknown>, kind: ResultKind): number | undefined {
   if (typeof value.Severity !== "string" || !SEVERITIES.has(value.Severity)) return undefined;
@@ -238,9 +252,22 @@ function readTargets(
   return report;
 }
 
+function unboundTrivyReport(report: ScannerReport): ScannerReport {
+  for (const source of report.findingSources ?? []) {
+    const { evidence } = source;
+    if (evidence.status !== "located") continue;
+    source.evidence = collectSourceEvidence([
+      { status: "missing", reported: evidence.reported },
+      ...evidence.locations.map(({ file, pattern }) => reportedFindingLabels(file, pattern)),
+    ]);
+  }
+  return { ...report, gap: "partial", note: TRIVY_SOURCE_MISMATCH };
+}
+
 export function readTrivyReport(
   raw: string,
   kind: ResultKind,
+  expectedTarget: string,
   expectedPaths: readonly string[] = [],
 ): ScannerReport {
   if (!raw.trim()) return { count: 0, gap: "missing" };
@@ -251,8 +278,13 @@ export function readTrivyReport(
   if (doc.SchemaVersion !== 2) return { count: 0, gap: "unsupported" };
   if (!reportText(doc.ArtifactType) || !reportText(doc.ArtifactName))
     return { count: 0, gap: "malformed" };
-  if (doc.ArtifactType !== "filesystem") return { count: 0, gap: "unsupported" };
-  if (doc.Results === undefined) return { count: 0, gap: "missing" };
-  if (!Array.isArray(doc.Results)) return { count: 0, gap: "malformed" };
-  return readTargets(doc.Results, kind, expectedPaths);
+  if (!isLocalTrivyArtifact(doc.ArtifactType)) return { count: 0, gap: "unsupported" };
+  if (doc.Results !== undefined && !Array.isArray(doc.Results))
+    return { count: 0, gap: "malformed" };
+  const report = doc.Results
+    ? readTargets(doc.Results, kind, expectedPaths)
+    : { count: 0, gap: "missing" as const };
+  return matchesTrivyLocalTarget(doc.ArtifactName, expectedTarget)
+    ? report
+    : unboundTrivyReport(report);
 }

@@ -1,7 +1,13 @@
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { scannerObject, scannerRecord } from "./check-scanner-evidence.js";
-import { expectedTrivyConfigKey, trivyConfigKey } from "./trivy-report.js";
+import {
+  expectedTrivyConfigKey,
+  isLocalTrivyArtifact,
+  matchesTrivyLocalTarget,
+  TRIVY_SOURCE_MISMATCH,
+  trivyConfigKey,
+} from "./trivy-report.js";
 import type { ScannerEvidence } from "./scan-result.js";
 
 export type TrivyMode = "trivy-fs" | "trivy-config" | "trivy-image";
@@ -73,10 +79,16 @@ function matchesImage(metadata: unknown, ref: string): boolean {
 }
 
 function matchesSource(report: Record<string, unknown>, mode: TrivyMode, target: string): boolean {
-  if (report.ArtifactName !== target) return false;
   if (mode === "trivy-image")
-    return report.ArtifactType === "container_image" && matchesImage(report.Metadata, target);
-  return report.ArtifactType === "filesystem";
+    return (
+      report.ArtifactName === target &&
+      report.ArtifactType === "container_image" &&
+      matchesImage(report.Metadata, target)
+    );
+  return (
+    isLocalTrivyArtifact(report.ArtifactType) &&
+    matchesTrivyLocalTarget(report.ArtifactName, target)
+  );
 }
 
 function isPackage(value: unknown): boolean {
@@ -320,15 +332,21 @@ export function readTrivyReport(
     for (const row of report.Results) readTarget(row, mode, root, inventory);
   else if (report.Results !== undefined) inventory.partial = true;
 
+  const sourceMatches = matchesSource(report, mode, target);
   let evidence = evidenceFor(inventory, mode);
   if (report.SchemaVersion !== 2)
     evidence = partial("Trivy native report uses an unsupported schema", "unsupported");
-  else if (!matchesSource(report, mode, target))
-    evidence = partial("Trivy native report does not identify the requested source");
+  else if (!sourceMatches) evidence = partial(TRIVY_SOURCE_MISMATCH);
   else if (
     mode === "trivy-config" &&
     expectedConfig.some((path) => !inventory.checkedConfig.has(expectedTrivyConfigKey(path)))
   )
     evidence = partial("Trivy did not establish coverage for all expected configuration targets");
+  if (mode !== "trivy-image" && !sourceMatches) {
+    const findings = inventory.findings.map(
+      ({ target: _target, line: _line, ...finding }) => finding,
+    );
+    return { evidence, findings, convertible: false };
+  }
   return { evidence, findings: inventory.findings, convertible: report.SchemaVersion === 2 };
 }

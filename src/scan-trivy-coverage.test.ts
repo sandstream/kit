@@ -26,6 +26,36 @@ const native = JSON.stringify({
   ],
 });
 
+it("passes the absolute project root before the offline flags for local scans", async () => {
+  const root = realpathSync(process.cwd());
+  const args = ["fs", "--format", "json", ".", "--offline-scan", "--skip-db-update"];
+  const value = await runTrivyWithCoverage(process.cwd(), args, "trivy-fs", async (actual) => {
+    if (actual[0] === "fs") {
+      assert.deepEqual(actual, [
+        "fs",
+        "--format",
+        "json",
+        root,
+        "--offline-scan",
+        "--skip-db-update",
+      ]);
+      return {
+        ok: true,
+        stdout: JSON.stringify({
+          SchemaVersion: 2,
+          ArtifactName: root,
+          ArtifactType: "repository",
+        }),
+      };
+    }
+    return {
+      ok: true,
+      stdout: '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"Trivy"}},"results":[]}]}',
+    };
+  });
+  assert.equal(value.evidence?.status, "not-applicable");
+});
+
 it("redacts secret matches before conversion and preserves downgraded and dropped findings", async () => {
   const args = ["image", "--format", "json", "--list-all-pkgs", "--quiet", ref];
   const calls: string[] = [];

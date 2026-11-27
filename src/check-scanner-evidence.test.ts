@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { realpathSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { it, type TestContext } from "node:test";
 import { runCli } from "./cli-run.test-support.js";
 import { makeFixture, toml, tool } from "./commands/scan.test-support.js";
@@ -36,6 +36,21 @@ function reply({ report, exit = 0, interrupted }: Reply): string {
   return "printf '%s\\n' '" + JSON.stringify(report).replaceAll("'", "'\\''") + "'\n" + end;
 }
 
+const expectedTrivyRoot = "fixture-trivy-root";
+
+function trivyReply(response: Reply, root: string): string {
+  const { report } = response;
+  if (
+    report &&
+    typeof report === "object" &&
+    "ArtifactName" in report &&
+    report.ArtifactName === expectedTrivyRoot
+  ) {
+    return reply({ ...response, report: { ...report, ArtifactName: root } });
+  }
+  return reply(response);
+}
+
 async function inspect(
   t: TestContext,
   osv: Reply,
@@ -60,10 +75,21 @@ async function inspect(
     writeFileSync(join(fixture.dir, "requirements.txt"), "example==1.2.3\n");
     tool(fixture, "pip-audit", reply(options.pip));
   }
+  const root = realpathSync(fixture.dir);
   tool(
     fixture,
     "trivy",
-    'case "$1" in config)\n' + reply(config) + "\n;;\n*)\n" + reply(fs) + "\n;;\nesac",
+    [
+      '[ "$2" = "$KIT_TEST_TRIVY_ROOT" ] || exit 3',
+      'case "$1" in',
+      "config)",
+      trivyReply(config, root),
+      ";;",
+      "*)",
+      trivyReply(fs, root),
+      ";;",
+      "esac",
+    ].join("\n"),
   );
   const flags =
     options.mode === "default" ? [] : [options.mode === "lenient" ? "--lenient" : "--strict"];
@@ -75,6 +101,7 @@ async function inspect(
     KIT_ADVISORIES: "0",
     KIT_BUMBLEBEE: "0",
     KIT_SEMGREP_CONFIG: "",
+    KIT_TEST_TRIVY_ROOT: root,
   });
   assert.ok(run.stdout.startsWith("{"), run.stdout + run.stderr);
   const out = JSON.parse(run.stdout) as { checks: CheckRow[] };
@@ -100,7 +127,7 @@ const coveredOsv = {
 };
 const trivy = {
   SchemaVersion: 2,
-  ArtifactName: ".",
+  ArtifactName: expectedTrivyRoot,
   ArtifactType: "filesystem",
 };
 const emptyFs = {
@@ -336,6 +363,22 @@ it(
     assert.equal(result.row(trivyConfigName).evidenceStatus, "complete-empty");
   },
 );
+
+it("requires Trivy coverage to identify the requested project", posix, async (t) => {
+  const otherRoot = resolve("other-trivy-fixture");
+  const result = await inspect(
+    t,
+    { report: coveredOsv },
+    { report: { ...emptyFs, ArtifactName: otherRoot } },
+    { report: { ...emptyIac, ArtifactName: otherRoot } },
+  );
+  for (const name of [trivyFsName, trivyConfigName, trivyJvmName]) {
+    const row = result.row(name);
+    assert.equal(row.evidenceStatus, "partial", name);
+    assert.equal(row.didNotRun, true, name);
+    assert.match(row.detail, /does not identify the requested source/);
+  }
+});
 
 it(
   "keeps default scanner health red when Trivy omits a discovered Compose file",

@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
+import { realpathSync } from "node:fs";
 import { it } from "node:test";
 import { rmTemp } from "../temp-cleanup.test-support.js";
 import type { ScannerRun } from "../scanners.js";
 import { makeFixture, scan, toml, tool } from "./scan.test-support.js";
 
 const emptySarif = '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"Trivy"}},"results":[]}]}';
-const emptyNative =
-  '{"SchemaVersion":2,"ArtifactName":".","ArtifactType":"filesystem","Trivy":{"Version":"0.76.1"}}';
 
 it(
   "refuses required Trivy coverage when the native run found nothing to scan",
@@ -16,6 +15,12 @@ it(
   async () => {
     const f = makeFixture();
     try {
+      const emptyNative = JSON.stringify({
+        SchemaVersion: 2,
+        ArtifactName: realpathSync(f.dir),
+        ArtifactType: "filesystem",
+        Trivy: { Version: "0.76.1" },
+      }).replaceAll("'", "'\\''");
       toml(f, '[scan]\ndelegates=["trivy"]\n[governance.scan]\nrequired_scanners=["trivy"]\n');
       tool(
         f,

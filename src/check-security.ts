@@ -2,7 +2,7 @@ import { advisoryOptionsFor, checkDependencySurface } from "./check-dependency-s
 import { localAirGapRefusal, type AirGapRefusal } from "./airgap/local-posture.js";
 import { auditDecision } from "./audit-exceptions.js";
 import { skipsBasicScan } from "./basic-scan-skip.js";
-import { readFile, access, readdir } from "node:fs/promises";
+import { readFile, access, readdir, realpath } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
@@ -1851,7 +1851,7 @@ export async function checkGuardDog(root: string): Promise<SecurityCheckResult> 
  * Catches OS-level vulnerabilities that npm audit misses.
  */
 async function checkTrivy(root: string): Promise<SecurityCheckResult> {
-  // `trivy fs .` reads the whole tree, so a Dockerfile in `app/` counts as much as one at the root
+  // Trivy reads the whole tree, so a Dockerfile in `app/` counts as much as one at the root
   // (the same bounded discovery `trivy config` uses).
   if ((await findDockerfiles(root)).length === 0) {
     return {
@@ -1878,19 +1878,24 @@ async function checkTrivy(root: string): Promise<SecurityCheckResult> {
     };
   }
 
+  const target = await trivyScanTarget(root);
   const result = await execFileNoThrow(
     trivyBin,
-    ["fs", ".", "--format", "json", "--severity", "HIGH,CRITICAL", "--quiet"],
+    ["fs", target, "--format", "json", "--severity", "HIGH,CRITICAL", "--quiet"],
     { timeout: 120_000, cwd: root },
   );
 
-  const report = readTrivyReport(result.stdout, "vulnerability");
+  const report = readTrivyReport(result.stdout, "vulnerability", target);
   const row: SecurityCheckResult = {
     category: "supply-chain",
     name: "trivy container scan",
     ...describeTrivyFsResult(report.count),
   };
   return scannerReportEvidence(row, report, result);
+}
+
+async function trivyScanTarget(root: string): Promise<string> {
+  return realpath(root).catch(() => resolve(root));
 }
 
 /**
@@ -1929,11 +1934,12 @@ async function checkTrivyConfig(root: string): Promise<SecurityCheckResult> {
     };
   }
 
+  const target = await trivyScanTarget(cwd);
   const result = await execFileNoThrow(
     trivyBin,
     [
       "config",
-      ".",
+      target,
       "--skip-dirs",
       PROVIDER_GLOB,
       "--format",
@@ -1944,7 +1950,7 @@ async function checkTrivyConfig(root: string): Promise<SecurityCheckResult> {
     ],
     { timeout: 120_000, cwd: root },
   );
-  const report = readTrivyReport(result.stdout, "configuration", iac);
+  const report = readTrivyReport(result.stdout, "configuration", target, iac);
   const { count } = report;
   const row: SecurityCheckResult =
     count > 0
@@ -2093,11 +2099,12 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
     }
   }
 
+  const target = await trivyScanTarget(mavenDir);
   const result = await execFileNoThrow(
     trivyBin,
     [
       "fs",
-      mavenDir,
+      target,
       "--offline-scan",
       "--scanners",
       "vuln",
@@ -2109,7 +2116,7 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
     ],
     { timeout: 180_000, cwd: root },
   );
-  const report = readTrivyReport(result.stdout, kind);
+  const report = readTrivyReport(result.stdout, kind, target);
   const { count } = report;
   const row: SecurityCheckResult =
     count > 0

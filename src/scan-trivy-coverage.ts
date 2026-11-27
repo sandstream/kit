@@ -202,9 +202,11 @@ export async function runTrivyWithCoverage(
       noNumericExitStatus: true,
     };
   }
-  const target = mode === "trivy-image" ? (args.at(-1) ?? "") : ".";
+  const target = mode === "trivy-image" ? (args.at(-1) ?? "") : root;
+  const invocation =
+    mode === "trivy-image" ? args : args.map((arg) => (arg === "." ? target : arg));
   const expectedConfig = mode === "trivy-config" ? await findIacFiles(root) : [];
-  const process = await run(args, root);
+  const process = await run(invocation, root);
   const report = readTrivyReport(process.stdout, mode, target, root, expectedConfig);
   const converted = report.convertible ? await convertReport(process.stdout, root, run) : {};
   return { ...process, ...recoverSarif(converted, report) };

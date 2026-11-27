@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { it } from "node:test";
 import { readTrivyReport } from "./trivy-report.js";
 
-const trivy = { SchemaVersion: 2, ArtifactType: "filesystem", ArtifactName: "." };
+const expectedTarget = resolve("trivy-report-fixture");
+const trivy = { SchemaVersion: 2, ArtifactType: "filesystem", ArtifactName: expectedTarget };
 const jarFinding = {
   severity: "high",
   evidence: {
@@ -10,6 +12,46 @@ const jarFinding = {
     reported: [{ file: "artifact.jar", pattern: "CVE-2026-12345" }],
   },
 };
+
+it("binds repository coverage and source positions to the requested absolute target", () => {
+  const finding = {
+    ID: "fixture",
+    Severity: "HIGH",
+    Status: "FAIL",
+    CauseMetadata: { StartLine: 8 },
+  };
+  const Results = [
+    { Target: "Dockerfile", Class: "config", Type: "dockerfile", Misconfigurations: [finding] },
+  ];
+  const read = (ArtifactName: string) =>
+    readTrivyReport(
+      JSON.stringify({ ...trivy, ArtifactType: "repository", ArtifactName, Results }),
+      "configuration",
+      expectedTarget,
+    );
+  const nativeName =
+    process.platform === "win32" ? expectedTarget.replaceAll("\\", "/") : expectedTarget;
+  const matching = read(nativeName);
+  assert.equal(matching.gap, undefined);
+  assert.deepEqual(matching.findingSources?.[0]?.evidence, {
+    status: "located",
+    locations: [{ file: "Dockerfile", line: 8, pattern: finding.ID }],
+  });
+
+  for (const unverifiedTarget of [".", resolve("another-trivy-report-fixture")]) {
+    const partial = read(unverifiedTarget);
+    assert.equal(partial.gap, "partial");
+    assert.equal(partial.count, 1);
+    const source = partial.findingSources?.[0];
+    assert.ok(source);
+    assert.equal(source.severity, "high");
+    assert.notEqual(source.evidence.status, "located");
+    assert.deepEqual(
+      source.evidence.reported?.map(({ pattern }) => pattern),
+      [finding.ID],
+    );
+  }
+});
 
 it("counts high Trivy findings only for the intended scan and failure status", () => {
   const report = JSON.stringify({
@@ -28,7 +70,7 @@ it("counts high Trivy findings only for the intended scan and failure status", (
       },
     ],
   });
-  assert.deepEqual(readTrivyReport(report, "configuration"), {
+  assert.deepEqual(readTrivyReport(report, "configuration", expectedTarget), {
     count: 1,
     findingSources: [
       {
@@ -40,7 +82,10 @@ it("counts high Trivy findings only for the intended scan and failure status", (
       },
     ],
   });
-  assert.deepEqual(readTrivyReport(report, "vulnerability"), { count: 0, gap: "missing" });
+  assert.deepEqual(readTrivyReport(report, "vulnerability", expectedTarget), {
+    count: 0,
+    gap: "missing",
+  });
 });
 
 it("counts readable vulnerabilities beside damaged Trivy records", () => {
@@ -59,7 +104,7 @@ it("counts readable vulnerabilities beside damaged Trivy records", () => {
       },
     ],
   });
-  assert.deepEqual(readTrivyReport(report, "vulnerability"), {
+  assert.deepEqual(readTrivyReport(report, "vulnerability", expectedTarget), {
     count: 2,
     gap: "partial",
     findingSources: [
@@ -105,7 +150,7 @@ it("preserves dependency labels without inventing a line or treating an OS name 
       },
     ],
   });
-  assert.deepEqual(readTrivyReport(raw, "vulnerability"), {
+  assert.deepEqual(readTrivyReport(raw, "vulnerability", expectedTarget), {
     count: 3,
     findingSources: [
       {
@@ -137,11 +182,19 @@ it("ignores unrelated secret rows without a package type", () => {
   const secret = { Target: "fixture.txt", Class: "secret", Secrets: [] };
   const npm = { Target: "package-lock.json", Class: "lang-pkgs", Type: "npm" };
   assert.deepEqual(
-    readTrivyReport(JSON.stringify({ ...trivy, Results: [npm, secret] }), "vulnerability"),
+    readTrivyReport(
+      JSON.stringify({ ...trivy, Results: [npm, secret] }),
+      "vulnerability",
+      expectedTarget,
+    ),
     { count: 0 },
   );
   assert.equal(
-    readTrivyReport(JSON.stringify({ ...trivy, Results: [secret] }), "vulnerability").gap,
+    readTrivyReport(
+      JSON.stringify({ ...trivy, Results: [secret] }),
+      "vulnerability",
+      expectedTarget,
+    ).gap,
     "missing",
   );
 });
@@ -185,7 +238,9 @@ it("binds a reported lockfile line only to an exact, unambiguous package in the 
     ],
   });
   assert.deepEqual(
-    readTrivyReport(raw, "vulnerability").findingSources?.map(({ evidence }) => evidence),
+    readTrivyReport(raw, "vulnerability", expectedTarget).findingSources?.map(
+      ({ evidence }) => evidence,
+    ),
     [
       {
         status: "located",
@@ -241,6 +296,7 @@ it("keeps reported labels when multiple valid package rows match a Trivy advisor
       ],
     }),
     "vulnerability",
+    expectedTarget,
   );
   assert.deepEqual(report, {
     count: 1,
@@ -277,7 +333,7 @@ it("retains a Trivy advisory ID when package metadata and the reported path are 
       },
     ],
   });
-  assert.deepEqual(readTrivyReport(raw, "vulnerability"), {
+  assert.deepEqual(readTrivyReport(raw, "vulnerability", expectedTarget), {
     count: 1,
     findingSources: [
       {
@@ -296,13 +352,20 @@ it("refuses clean configuration coverage when Trivy omitted declared failures", 
     MisconfSummary: { Failures: 2 },
   };
   const missing = JSON.stringify({ ...trivy, Results: [target] });
-  assert.deepEqual(readTrivyReport(missing, "configuration"), { count: 0, gap: "partial" });
+  assert.deepEqual(readTrivyReport(missing, "configuration", expectedTarget), {
+    count: 0,
+    gap: "partial",
+  });
   const withFinding = {
     ...target,
     Misconfigurations: [{ ID: "fixture", Severity: "HIGH", Status: "FAIL" }],
   };
   assert.deepEqual(
-    readTrivyReport(JSON.stringify({ ...trivy, Results: [withFinding] }), "configuration"),
+    readTrivyReport(
+      JSON.stringify({ ...trivy, Results: [withFinding] }),
+      "configuration",
+      expectedTarget,
+    ),
     {
       count: 1,
       gap: "partial",
@@ -324,20 +387,29 @@ it("preserves jar findings but requires the matching JVM manifest for coverage",
     Vulnerabilities: [{ VulnerabilityID: "CVE-2026-12345", Severity: "HIGH" }],
   };
   const pom = { Target: "pom.xml", Class: "lang-pkgs", Type: "pom" };
-  assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results: [jar] }), "maven"), {
-    count: 1,
-    gap: "partial",
-    findingSources: [jarFinding],
-  });
-  assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results: [pom, jar] }), "maven"), {
-    count: 1,
-    findingSources: [jarFinding],
-  });
-  assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results: [pom, jar] }), "gradle"), {
-    count: 1,
-    gap: "partial",
-    findingSources: [jarFinding],
-  });
+  assert.deepEqual(
+    readTrivyReport(JSON.stringify({ ...trivy, Results: [jar] }), "maven", expectedTarget),
+    {
+      count: 1,
+      gap: "partial",
+      findingSources: [jarFinding],
+    },
+  );
+  assert.deepEqual(
+    readTrivyReport(JSON.stringify({ ...trivy, Results: [pom, jar] }), "maven", expectedTarget),
+    {
+      count: 1,
+      findingSources: [jarFinding],
+    },
+  );
+  assert.deepEqual(
+    readTrivyReport(JSON.stringify({ ...trivy, Results: [pom, jar] }), "gradle", expectedTarget),
+    {
+      count: 1,
+      gap: "partial",
+      findingSources: [jarFinding],
+    },
+  );
 });
 
 it("does not attach a Terraform line to a directory or accept an invalid line", () => {
@@ -354,7 +426,7 @@ it("does not attach a Terraform line to a directory or accept an invalid line", 
       },
     ],
   });
-  assert.deepEqual(readTrivyReport(input, "configuration").findingSources, [
+  assert.deepEqual(readTrivyReport(input, "configuration", expectedTarget).findingSources, [
     { severity: "high", evidence: { status: "missing", reported: [{ pattern: "rule" }] } },
     {
       severity: "high",
@@ -371,27 +443,35 @@ it("matches expected Terraform directories and exact Dockerfile targets", () => 
   ];
   const raw = JSON.stringify({ ...trivy, Results: results });
   const files = ["main.tf", "infra/a.tf", "infra/b.tf", "docker/Dockerfile"];
-  assert.deepEqual(readTrivyReport(raw, "configuration", files), { count: 0 });
-  assert.deepEqual(readTrivyReport(raw, "configuration", [...files, "compose.yaml"]), {
-    count: 0,
-    gap: "partial",
-    note: "Trivy reported 3 of 4 expected configuration target(s)",
-  });
+  assert.deepEqual(readTrivyReport(raw, "configuration", expectedTarget, files), { count: 0 });
+  assert.deepEqual(
+    readTrivyReport(raw, "configuration", expectedTarget, [...files, "compose.yaml"]),
+    {
+      count: 0,
+      gap: "partial",
+      note: "Trivy reported 3 of 4 expected configuration target(s)",
+    },
+  );
   assert.equal(
-    readTrivyReport('{"version":"2.1.0","runs":[]}', "configuration").gap,
+    readTrivyReport('{"version":"2.1.0","runs":[]}', "configuration", expectedTarget).gap,
     "unsupported",
   );
 });
 
 it("distinguishes omitted targets, invalid data and an unsupported schema", () => {
-  assert.equal(readTrivyReport(JSON.stringify(trivy), "configuration").gap, "missing");
-  assert.equal(readTrivyReport("{}", "configuration").gap, "malformed");
   assert.equal(
-    readTrivyReport(JSON.stringify({ ...trivy, SchemaVersion: 9 }), "configuration").gap,
+    readTrivyReport(JSON.stringify(trivy), "configuration", expectedTarget).gap,
+    "missing",
+  );
+  assert.equal(readTrivyReport("{}", "configuration", expectedTarget).gap, "malformed");
+  assert.equal(
+    readTrivyReport(JSON.stringify({ ...trivy, SchemaVersion: 9 }), "configuration", expectedTarget)
+      .gap,
     "unsupported",
   );
   assert.equal(
-    readTrivyReport(JSON.stringify({ ...trivy, Results: null }), "configuration").gap,
+    readTrivyReport(JSON.stringify({ ...trivy, Results: null }), "configuration", expectedTarget)
+      .gap,
     "malformed",
   );
 });
