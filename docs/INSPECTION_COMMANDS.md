@@ -241,6 +241,25 @@ Git evaluates all effective ignore rules. A failed probe identifies the checked 
 The stored memory check reports a database row label and rule for each detected finding.
 Finding sources omit message text, database paths, and file line numbers.
 
+## Git hook and lockfile sources
+
+Kit reports the managed wrapper's physical line when it can locate the affected statement.
+An observed missing gate can carry the install marker or settings file as a source label.
+The report gives a line number only when the observed content supports it.
+
+The lockfile check compares the detected manifests with paths in the governed Git index.
+A missing lockfile finding names the manifests. An unreadable index leaves the check unverified.
+
+## Runtime and vendor CLI sources
+
+Runtime findings name the installed version and the publisher source that supports the verdict.
+The security finding identifies the relevant release or advisory. The upgrade hint names the latest patch.
+An incomplete publisher feed can leave a known finding with partial coverage.
+
+For vendor CLI drift, the source identifies the accepted pin in `.kit/cli-lock.json`.
+Kit reads the pin and its source position from one snapshot.
+An unavailable or malformed pin leaves verification incomplete.
+
 ## Anonymous database access evidence
 
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous

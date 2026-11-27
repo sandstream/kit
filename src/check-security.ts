@@ -1,8 +1,6 @@
 import { advisoryOptionsFor, checkDependencySurface } from "./check-dependency-surface.js";
 import { auditDecision } from "./audit-exceptions.js";
 import { skipsBasicScan } from "./basic-scan-skip.js";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { readFile, access, readdir } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -38,6 +36,7 @@ import {
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
 import {
+  collectSourceEvidence,
   reportedFindingLabels,
   reportedSourcePosition,
   type FindingSeverity,
@@ -95,7 +94,6 @@ import type { ReplayableInjectionDetector, ReplayableInjectionFinding } from "./
 
 export { parseSecretsIgnore, type SecretsIgnoreEntry } from "./history-secret-evidence.js";
 
-const exec = promisify(execFile);
 function envFlagDisabled(value: string | undefined): boolean {
   if (!value) return false;
   return ["0", "false", "off", "no"].includes(value.toLowerCase());
@@ -301,7 +299,8 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
   const name = "git hook floor";
   const category = "exposure" as const;
   const root = cwd ?? process.cwd();
-  const { describeHookFloor, judgeHookFloor } = await import("./hook-floor.js");
+  const { describeHookFloor, judgeHookFloor, describeWrapper, judgeWrapper, wrapperFindingSource } =
+    await import("./hook-floor.js");
   let config;
   try {
     const { loadConfig } = await import("./config.js");
@@ -313,22 +312,31 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
   const verdict = judgeHookFloor(describeHookFloor(root, config));
   // The wrapper is the other half of the same floor: the hooks resolve through it, so a hook
   // directory full of correct hooks says nothing if the wrapper's entrypoint is gone (#509).
-  const { describeWrapper, judgeWrapper } = await import("./hook-floor.js");
-  const wrapper = judgeWrapper(describeWrapper());
+  const report = describeWrapper();
+  const wrapper = judgeWrapper(report);
   if (wrapper.status === "fail" || (wrapper.status === "warn" && verdict.status === "pass")) {
-    return wrapper.severity
-      ? {
-          category,
-          name: "git hook floor",
-          status: wrapper.status,
-          severity: wrapper.severity,
-          detail: wrapper.detail,
-        }
-      : { category, name: "git hook floor", status: wrapper.status, detail: wrapper.detail };
+    const source = wrapperFindingSource(report, wrapper);
+    return { category, name, ...wrapper, ...hookFindingFields(source ? [source] : []) };
   }
   return verdict.severity
     ? { category, name, status: verdict.status, severity: verdict.severity, detail: verdict.detail }
     : { category, name, status: verdict.status, detail: verdict.detail };
+}
+
+function hookFindingFields(sources: FindingSource[]) {
+  if (sources.length === 0) return {};
+  const located = sources.filter(({ evidence }) => evidence.status === "located").length;
+  const reported = sources.length - located;
+  return {
+    hasFindings: true as const,
+    findingSources: sources,
+    ...(located > 0 && { expectedLocatedFindingCount: located }),
+    ...(reported > 0 && { expectedReportedFindingCount: reported }),
+  };
+}
+
+function gateLivenessSource(pattern: string, file?: string): FindingSource {
+  return { severity: "high", evidence: reportedFindingLabels(file, pattern) };
 }
 
 /**
@@ -359,8 +367,6 @@ export async function checkGateLiveness(
   const { gateLiveness } = await import("./agent-config.js");
   const live = (await import("./gate-liveness-user.js")).withUserGates(gateLiveness(cwd));
   const missing: string[] = [];
-  if (!live.installGate) missing.push("install-gate (gate-bash)");
-  if (!live.envGate) missing.push("env-write-gate (gate-env)");
   if (live.problems.length > 0) {
     return {
       category,
@@ -368,6 +374,7 @@ export async function checkGateLiveness(
       status: "fail",
       severity: "high",
       detail: `PreToolUse gate command cannot reliably start — ${live.problems.join("; ")}`,
+      ...hookFindingFields(live.problemSources ?? []),
     };
   }
   if (!live.everInstalled) {
@@ -384,6 +391,7 @@ export async function checkGateLiveness(
         status: "fail",
         severity: "high",
         detail: `this is a linked git worktree of ${main}: the gates are installed there, not here, so an agent working in this worktree runs ungated. Run: kit agent-config (in this worktree)`,
+        ...hookFindingFields([gateLivenessSource("pretooluse-gate-worktree-missing")]),
       };
     }
     const { ungatedSessionDetail } = await import("./agent-session.js");
@@ -396,6 +404,18 @@ export async function checkGateLiveness(
       detail: "enforcement gates not installed in this checkout",
     };
   }
+  const sources: FindingSource[] = [];
+  const sourceFile = live.everInstalledViaUser
+    ? "~/.claude/settings.json"
+    : ".claude/.kit-gates-installed";
+  if (!live.installGate) {
+    missing.push("install-gate (gate-bash)");
+    sources.push(gateLivenessSource("pretooluse-gate-bash-missing", sourceFile));
+  }
+  if (!live.envGate) {
+    missing.push("env-write-gate (gate-env)");
+    sources.push(gateLivenessSource("pretooluse-gate-env-missing", sourceFile));
+  }
   if (missing.length === 0) {
     return { category, name, status: "pass", detail: "PreToolUse enforcement gates wired" };
   }
@@ -405,6 +425,7 @@ export async function checkGateLiveness(
     status: "fail",
     severity: "high",
     detail: `enforcement floor has a hole — taught kit here but PreToolUse gate(s) missing from .claude/settings.json: ${missing.join(", ")}. The agent runs un-gated. Run: kit agent-config`,
+    ...hookFindingFields(sources),
   };
 }
 
@@ -640,65 +661,73 @@ export const LOCKFILE_ECOSYSTEMS: { name: string; manifests: string[]; lockfiles
 ];
 
 export async function checkLockfilesCommitted(root: string): Promise<SecurityCheckResult[]> {
-  const results: SecurityCheckResult[] = [];
-  const present = (f: string): Promise<boolean> =>
-    access(resolve(root, f))
-      .then(() => true)
-      .catch(() => false);
+  const active = (
+    await Promise.all(
+      LOCKFILE_ECOSYSTEMS.map(async (ecosystem) => ({
+        ecosystem,
+        manifests: (
+          await Promise.all(
+            ecosystem.manifests.map((file) =>
+              access(resolve(root, file)).then(
+                () => file,
+                () => undefined,
+              ),
+            ),
+          )
+        ).filter((file) => file !== undefined),
+      })),
+    )
+  ).filter(({ manifests }) => manifests.length > 0);
+  if (active.length === 0) return [];
 
-  // Resolve git-tracked state once — a non-git tree is a single honest warn, not a
-  // per-ecosystem repeat.
-  let gitOk = true;
-  try {
-    await exec("git", ["rev-parse", "--git-dir"], { timeout: 5_000, cwd: root });
-  } catch {
-    gitOk = false;
+  // A hook can inherit an index or Git directory from a different checkout.
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
+  for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"])
+    delete env[name];
+  const paths = active.flatMap(({ ecosystem }) => ecosystem.lockfiles);
+  const git = await execFileNoThrow("git", ["ls-files", "--cached", "-z", "--", ...paths], {
+    timeout: 5_000,
+    cwd: root,
+    env,
+  });
+  const tracked = git.ok ? new Set(git.stdout.split("\0")) : undefined;
+  return active.map(({ ecosystem, manifests }) =>
+    lockfileTrackingRow(ecosystem, manifests, tracked),
+  );
+}
+
+function lockfileTrackingRow(
+  ecosystem: (typeof LOCKFILE_ECOSYSTEMS)[number],
+  manifests: string[],
+  tracked: ReadonlySet<string> | undefined,
+): SecurityCheckResult {
+  const base = { category: "supply-chain", name: ecosystem.name } as const;
+  if (!tracked) {
+    return {
+      ...base,
+      status: "warn",
+      detail: "git check failed (not in a git repo?)",
+      severity: "low",
+      didNotRun: true,
+      evidenceStatus: "unavailable",
+    };
   }
+  const committed = ecosystem.lockfiles.find((file) => tracked.has(file));
+  if (committed) return { ...base, status: "pass", detail: `committed to git (${committed})` };
 
-  for (const eco of LOCKFILE_ECOSYSTEMS) {
-    const hasManifest = (await Promise.all(eco.manifests.map(present))).some(Boolean);
-    if (!hasManifest) continue;
-
-    if (!gitOk) {
-      results.push({
-        category: "supply-chain",
-        name: eco.name,
-        status: "warn",
-        detail: "git check failed (not in a git repo?)",
-        severity: "low",
-      });
-      continue;
-    }
-
-    // A committed lockfile of ANY kind for this ecosystem satisfies the check.
-    let committed: string | null = null;
-    for (const lf of eco.lockfiles) {
-      const { stdout } = await exec("git", ["ls-files", lf], { timeout: 5_000, cwd: root });
-      if (stdout.trim()) {
-        committed = lf;
-        break;
-      }
-    }
-
-    if (committed) {
-      results.push({
-        category: "supply-chain",
-        name: eco.name,
-        status: "pass",
-        detail: `committed to git (${committed})`,
-      });
-    } else {
-      results.push({
-        category: "supply-chain",
-        name: eco.name,
-        status: "fail",
-        detail: `no committed lockfile for the detected ecosystem (${eco.lockfiles.slice(0, 3).join(" / ")}…)`,
-        severity: "high",
-      });
-    }
-  }
-
-  return results;
+  const severity = "high" as const;
+  const evidence = collectSourceEvidence(
+    manifests.map((file) => reportedFindingLabels(file, "lockfile-missing-from-git-index")),
+  );
+  return {
+    ...base,
+    status: "fail",
+    detail: `no committed lockfile for the detected ecosystem (${ecosystem.lockfiles.slice(0, 3).join(" / ")}…)`,
+    severity,
+    hasFindings: true,
+    expectedReportedFindingCount: 1,
+    findingSources: [{ severity, evidence }],
+  };
 }
 
 const SERVICE_EXPOSURE_PORTS = [

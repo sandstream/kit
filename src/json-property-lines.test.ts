@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { locateJsonPropertyLines } from "./json-property-lines.js";
+import { locateJsonObjectPropertyLines, locateJsonPropertyLines } from "./json-property-lines.js";
 
 describe("locateJsonPropertyLines", () => {
   it("locates only direct properties and decodes their names", () => {
@@ -84,5 +84,52 @@ describe("locateJsonPropertyLines input handling", () => {
     ]) {
       assert.equal(locateJsonPropertyLines(source, ["deps"]), undefined);
     }
+  });
+});
+
+describe("locateJsonObjectPropertyLines", () => {
+  const path = ["pins", "tool", "platform"];
+
+  it("locates effective nested parents and fields, ignoring deeper or neighboring decoys", () => {
+    const source = String.raw`{
+  "pins": { "tool": { "platform": { "parent-decoy": true } } },
+  "unrelated": { "tool": { "platform": { "outer-decoy": true } } },
+  "p\u0069ns": {
+    "tool": { "platform": { "tool-decoy": true } },
+    "t\u006fol": {
+      "platform": { "platform-decoy": true },
+      "platf\u006frm": {
+        "value": "earlier", "standalone": { "nested-decoy": true },
+        "valu\u0065": "effective"
+      },
+      "other-platform": { "neighbor-decoy": true }
+    },
+    "other-tool": { "platform": { "neighbor-tool-decoy": true } }
+  }
+}`;
+    assert.deepEqual(
+      locateJsonObjectPropertyLines(source, path),
+      new Map([
+        ["value", 10],
+        ["standalone", 9],
+      ]),
+    );
+  });
+
+  it("does not use an older position when the effective path does not name an object", () => {
+    assert.equal(
+      locateJsonObjectPropertyLines(
+        '{"pins":{"tool":{"platform":{"value":1}}},"pins":[{"tool":{"platform":{"decoy":2}}}]}',
+        path,
+      ),
+      undefined,
+    );
+    assert.equal(
+      locateJsonObjectPropertyLines(
+        '{"pins":{"tool":{"platform":{"value":1},"platform":null}}}',
+        path,
+      ),
+      undefined,
+    );
   });
 });

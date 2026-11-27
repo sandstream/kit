@@ -9,11 +9,10 @@
  */
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { groupsIn } from "./gate-settings.js";
+import { settingsGateObservations } from "./gate-settings.js";
 import {
-  GATE_SUBCOMMANDS,
   commandIncludesSubcommand,
-  hookCommandProblems,
+  gateCommandProblemReport,
 } from "./agent-config-hook-liveness.js";
 import type { GateLiveness } from "./agent-config.js";
 
@@ -24,11 +23,7 @@ export function userSettingsPath(home: string = homedir()): string {
 
 /** kit gate commands in the user-level PreToolUse hooks. */
 export function userGateCommands(home: string = homedir()): string[] {
-  return groupsIn(userSettingsPath(home))
-    .flatMap((g) => g.hooks ?? [])
-    .map((h) => h.command)
-    .filter((cmd): cmd is string => typeof cmd === "string")
-    .filter((cmd) => GATE_SUBCOMMANDS.some((sub) => commandIncludesSubcommand(cmd, sub)));
+  return settingsGateObservations(userSettingsPath(home)).map(({ command }) => command);
 }
 
 /**
@@ -37,14 +32,21 @@ export function userGateCommands(home: string = homedir()): string[] {
  * is a hole, as it is in a project file. A user gate that cannot start is a problem here too.
  */
 export function withUserGates(live: GateLiveness, home: string = homedir()): GateLiveness {
-  const commands = userGateCommands(home);
+  const commands = settingsGateObservations(userSettingsPath(home), "~/.claude/settings.json");
   if (commands.length === 0) return live;
-  const has = (sub: string) => commands.some((cmd) => commandIncludesSubcommand(cmd, sub));
+  const has = (sub: string) =>
+    commands.some(({ command }) => commandIncludesSubcommand(command, sub));
+  const report = gateCommandProblemReport(commands);
+  const problemSources = [...(live.problemSources ?? []), ...(report.problemSources ?? [])];
   return {
     everInstalled: true,
+    ...((!live.everInstalled || live.everInstalledViaUser) && {
+      everInstalledViaUser: true as const,
+    }),
     installGate: live.installGate || has("gate-bash"),
     envGate: live.envGate || has("gate-env"),
     egressGate: live.egressGate || has("gate-egress"),
-    problems: [...live.problems, ...commands.flatMap((cmd) => hookCommandProblems(cmd))],
+    problems: [...live.problems, ...report.problems],
+    ...(problemSources.length > 0 && { problemSources }),
   };
 }

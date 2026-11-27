@@ -28,6 +28,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { securityCheckToJson } from "./check-run.js";
 import {
   checkLockfilesCommitted,
   checkNpmAudit,
@@ -372,6 +373,19 @@ describe("target-sensitive Git checks use the governed tree", () => {
         "fail",
         "target's untracked lockfile must not inherit caller pass",
       );
+      assert.ok(cargo);
+      const finding = securityCheckToJson(cargo);
+      assert.equal(finding.hasFindings, true);
+      assert.equal(finding.scanIncomplete, undefined);
+      assert.deepEqual(finding.findingSources, [
+        {
+          severity: "high",
+          evidence: {
+            status: "missing",
+            reported: [{ file: "Cargo.toml", pattern: "lockfile-missing-from-git-index" }],
+          },
+        },
+      ]);
     } finally {
       rmTemp(caller);
       rmTemp(target);

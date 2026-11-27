@@ -42,6 +42,7 @@ import { missingHookCommands, resolveHooksDir } from "./hooks.js";
 import { pathInWorkingTree } from "./kit-wrapper.js";
 import { homedir } from "node:os";
 import type { kitConfig } from "./config.js";
+import { reportedPositionOrLabels, type FindingSource } from "./reported-source-evidence.js";
 import { sameIdentity } from "./utils/same-file.js";
 
 /** The kit-managed built-in hooks, keyed by the git hook file they install into. */
@@ -239,6 +240,8 @@ export interface WrapperReport {
   managed: boolean;
   /** The entrypoint it execs, when it could be read. */
   entry: string | null;
+  /** Physical line containing the parsed entrypoint, if the exec statement occupies one line. */
+  entryLine?: number;
   /** The entrypoint does not exist — every hook on this machine is dead until it returns. */
   entryMissing: boolean;
   /** The entrypoint is inside a git working tree, i.e. a build artifact rather than an install. */
@@ -265,12 +268,32 @@ export function describeWrapper(home = homedir()): WrapperReport {
   // The generated wrapper's last line is `exec "<node>" "<cli>" "$@"`.
   const m = /^exec\s+"([^"]+)"\s+"([^"]+)"/m.exec(body);
   const entry = m?.[2] ?? null;
+  const entryLine =
+    m && !/[\r\n]/.test(m[0]) ? body.slice(0, m.index).split(/\r\n?|\n/).length : undefined;
   return {
     path,
     managed: true,
     entry,
+    ...(entryLine !== undefined && { entryLine }),
     entryMissing: entry !== null && !existsSync(entry),
     entryInWorkingTree: entry !== null && pathInWorkingTree(entry),
+  };
+}
+
+export function wrapperFindingSource(
+  r: WrapperReport,
+  verdict: HookFloorVerdict,
+): FindingSource | undefined {
+  if (verdict.status !== "warn" && verdict.status !== "fail") return undefined;
+  const pattern =
+    r.entry === null
+      ? "git-hook-wrapper-unparsed-target"
+      : r.entryMissing
+        ? "git-hook-wrapper-missing-target"
+        : "git-hook-wrapper-working-tree";
+  return {
+    severity: verdict.severity,
+    evidence: reportedPositionOrLabels("~/.kit/bin/kit", r.entryLine, pattern),
   };
 }
 

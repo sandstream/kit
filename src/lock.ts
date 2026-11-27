@@ -12,6 +12,7 @@ const KIT_DIR = ".kit";
 const KIT_META_FILE = "kit.json";
 const SKILLS_LOCK_FILE = "skills-lock.json";
 const CLI_LOCK_FILE = "cli-lock.json";
+export const CLI_LOCK_SOURCE = `${KIT_DIR}/${CLI_LOCK_FILE}`;
 
 export interface SkillsLock {
   version: number;
@@ -147,6 +148,33 @@ export async function readCliLock(cwd?: string): Promise<CliLock | null> {
     // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring -- interpolates a module-level constant filename, not user input
     console.error(`Failed to read ${CLI_LOCK_FILE}:`, error);
     return null;
+  }
+}
+
+type CliLockSnapshot =
+  | { status: "complete"; lock: CliLock; text: string }
+  | { status: "missing" | "unavailable" | "malformed" };
+
+/** Read the same bytes for a diagnostic's pin values and source coordinates. */
+export async function readCliLockSnapshot(cwd: string): Promise<CliLockSnapshot> {
+  let bytes: Buffer;
+  try {
+    bytes = await readFile(resolve(getkitDir(cwd), CLI_LOCK_FILE));
+  } catch (error) {
+    return {
+      status: (error as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unavailable",
+    };
+  }
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    const lock = JSON.parse(text) as CliLock | null;
+    if (!lock || typeof lock !== "object" || Array.isArray(lock)) return { status: "malformed" };
+    const map = lock.identity;
+    if (map !== undefined && (!map || typeof map !== "object" || Array.isArray(map)))
+      return { status: "malformed" };
+    return { status: "complete", lock, text };
+  } catch {
+    return { status: "malformed" };
   }
 }
 
