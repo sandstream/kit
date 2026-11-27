@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { it } from "node:test";
+import { fileURLToPath } from "node:url";
+import { auditFixture } from "./audit-concurrency.test-support.js";
+
+it(
+  "keeps a high finding and rejects a clean exit when the npm package inventory is unverified",
+  { skip: process.platform === "win32" ? "The test shim uses a POSIX shebang." : false },
+  (t) => {
+    const { project } = auditFixture(t);
+    const bin = join(project, "bin");
+    const report = join(project, "audit.json");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "npm"),
+      `#!${process.execPath}\nconst fs = require('node:fs'); process.stdout.write(fs.readFileSync(process.argv[2] === 'audit' ? process.env.KIT_AUDIT_TEST_REPORT : 'unknown')); process.exitCode = Number(process.env.KIT_AUDIT_TEST_EXIT);\n`,
+      { mode: 0o700 },
+    );
+    const lock = join(project, "package-lock.json");
+    const run = (high: number, version?: string) => {
+      writeFileSync(
+        lock,
+        JSON.stringify({
+          lockfileVersion: 3,
+          packages: { "": {}, "node_modules/example": { version } },
+        }),
+      );
+      writeFileSync(
+        report,
+        JSON.stringify({
+          auditReportVersion: 2,
+          metadata: {
+            vulnerabilities: { info: 0, low: 0, moderate: 0, high, critical: 0, total: high },
+            dependencies: { total: 1 },
+          },
+          vulnerabilities:
+            high === 0
+              ? {}
+              : {
+                  example: {
+                    name: "example",
+                    severity: "high",
+                    via: [
+                      {
+                        severity: "high",
+                        source: 5,
+                        url: "https://github.com/advisories/GHSA-abcd-efgh-jklm",
+                      },
+                    ],
+                  },
+                },
+        }),
+      );
+      return spawnSync(
+        process.execPath,
+        [fileURLToPath(new URL("../scripts/npm-audit-gate.mjs", import.meta.url))],
+        {
+          cwd: project,
+          env: {
+            ...process.env,
+            PATH: bin + delimiter + process.env.PATH,
+            KIT_AUDIT_TEST_REPORT: report,
+            KIT_AUDIT_TEST_EXIT: String(high),
+          },
+          encoding: "utf8",
+        },
+      );
+    };
+    assert.equal(run(0, "1.0.0").status, 0);
+    const clean = run(0);
+    assert.equal(clean.status, 1);
+    assert.match(clean.stderr, /coverage unverified/i);
+    const positive = run(1);
+    assert.equal(positive.status, 1);
+    assert.match(positive.stderr, /1 high/);
+    assert.match(positive.stderr, /coverage unverified/i);
+  },
+);

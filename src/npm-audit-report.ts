@@ -1,3 +1,4 @@
+import type { SpawnSyncReturns } from "node:child_process";
 import {
   reportText,
   scannerGap,
@@ -39,12 +40,28 @@ export interface NpmAuditReport extends ScannerReport {
   vulnerabilities: Record<string, Vulnerability>;
 }
 
+export function npmAuditExecution(result: SpawnSyncReturns<string>): ExecResult {
+  const { error, status, stdout, stderr } = result;
+  const code = error && "code" in error ? error.code : undefined;
+  return {
+    stdout: stdout ?? "",
+    stderr: stderr ?? "",
+    exitCode: status ?? 1,
+    ok: status === 0 && !error,
+    noNumericExitStatus: status === null ? true : undefined,
+    didNotStart: code === "ENOENT" || code === "EACCES" ? true : undefined,
+    truncated: code === "ENOBUFS",
+    timedOut: code === "ETIMEDOUT",
+  };
+}
+
 export function npmAuditArgs(level: Minimum): string[] {
   return [
     "audit",
     `--audit-level=${level}`,
     "--json",
     "--package-lock-only",
+    "--package-lock=true",
     "--include=prod",
     "--include=dev",
     "--include=optional",

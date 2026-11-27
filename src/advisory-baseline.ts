@@ -24,7 +24,12 @@ import { lstatSync, renameSync } from "node:fs";
 import { writeFile, mkdir, access, mkdtemp, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { npmAuditArgs, npmAuditGap, readNpmAuditReport } from "./npm-audit-report.js";
+import {
+  npmAuditArgs,
+  npmAuditExecution,
+  npmAuditGap,
+  readNpmAuditReport,
+} from "./npm-audit-report.js";
 import {
   npmAuditLockfile,
   npmScopeGap,
@@ -41,7 +46,6 @@ import { isAdditionalManager } from "./manager-audit-scope.js";
 import { validatedFindingLabel } from "./reported-source-evidence.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { writeFileExclusive } from "./utils/exclusive-file.js";
-import type { ExecResult } from "./utils/execFileNoThrow.js";
 
 export const ADVISORY_BASELINE_FILE = ".kit/advisories.json";
 
@@ -348,27 +352,12 @@ export interface AuditOutcome {
   manager: string;
 }
 
-function npmExecution(result: SpawnSyncReturns<string>): ExecResult {
-  const { error, status, stdout, stderr } = result;
-  const code = error && "code" in error ? error.code : undefined;
-  return {
-    stdout: stdout ?? "",
-    stderr: stderr ?? "",
-    exitCode: status ?? 1,
-    ok: status === 0 && !error,
-    noNumericExitStatus: status === null ? true : undefined,
-    didNotStart: code === "ENOENT" || code === "EACCES" ? true : undefined,
-    truncated: code === "ENOBUFS",
-    timedOut: code === "ETIMEDOUT",
-  };
-}
-
 function npmOutcome(
   result: SpawnSyncReturns<string>,
   root: string,
   scope: NpmAuditScope,
 ): AuditOutcome {
-  const execution = npmExecution(result);
+  const execution = npmAuditExecution(result);
   const report = readNpmAuditReport(execution.stdout);
   const scopeGap = npmScopeGap(root, scope, report.inventory);
   const gap = npmAuditGap(report, execution, "info") ?? scopeGap;

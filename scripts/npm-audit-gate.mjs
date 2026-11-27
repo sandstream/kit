@@ -3,38 +3,47 @@
 // exceptions in audit-exceptions.json can cover findings that have no patched version.
 // The rules live in src/audit-exceptions.ts (build first). Exit 0 = clean or fully covered.
 import { spawnSync } from "node:child_process";
+import { auditDecision } from "../dist/audit-exceptions.js";
+import {
+  npmAuditArgs,
+  npmAuditExecution,
+  npmAuditGap,
+  readNpmAuditReport,
+} from "../dist/npm-audit-report.js";
+import { npmScopeGap, readNpmAuditScope } from "../dist/npm-audit-scope.js";
 
+const root = process.cwd();
+const scope = readNpmAuditScope(root);
+if ("status" in scope) {
+  console.error(`npm audit coverage unverified: ${scope.reason}`);
+  process.exit(1);
+}
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-const run = spawnSync(npm, ["audit", "--audit-level=high", "--json"], {
+const run = spawnSync(npm, npmAuditArgs("high"), {
+  cwd: root,
   encoding: "utf8",
   maxBuffer: 64 * 1024 * 1024,
+  timeout: 300_000,
   shell: process.platform === "win32",
 });
 
-if (run.status === 0) {
+const execution = npmAuditExecution(run);
+const report = readNpmAuditReport(execution.stdout);
+const gap = npmAuditGap(report, execution, "high") ?? npmScopeGap(root, scope, report.inventory);
+const { critical, high } = report.metadata.vulnerabilities;
+const counts = `${critical} critical, ${high} high vulnerabilities`;
+if (gap) {
+  console.error(`npm audit coverage unverified: ${gap.reason}`);
+  if (high + critical > 0) console.error(`npm audit reported: ${counts}`);
+  process.exit(1);
+}
+
+if (high + critical === 0) {
   console.log("npm audit: no high or critical vulnerabilities");
   process.exit(0);
 }
 
-let report;
-try {
-  report = JSON.parse(run.stdout);
-} catch {
-  console.error(`npm audit could not run (exit ${run.status}): ${(run.stderr || "").trim()}`);
-  process.exit(1);
-}
-
-const meta = report.metadata?.vulnerabilities ?? {};
-const counts = `${meta.critical ?? 0} critical, ${meta.high ?? 0} high vulnerabilities`;
-// No build, no exceptions: the gate then behaves exactly like a bare `npm audit`.
-let decision = { covered: false, note: "" };
-try {
-  const { auditDecision } = await import("../dist/audit-exceptions.js");
-  decision = await auditDecision(process.cwd(), report);
-} catch {
-  decision.note = "exceptions not read (run npm run build)";
-}
-const { covered, note } = decision;
+const { covered, note } = await auditDecision(root, report);
 if (covered) {
   console.log(`npm audit: ${counts}, all covered by a time-limited exception (${note})`);
   process.exit(0);

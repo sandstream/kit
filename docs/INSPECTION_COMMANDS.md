@@ -334,6 +334,8 @@ For a planned Maven SBOM, the OSV report must identify the exact SBOM path.
 Kit keeps reported findings if it cannot verify that path or if the file changes during the scan.
 For Grype, Kit checks the SBOM path in a native JSON report from the same process as the SARIF report.
 Kit also checks that SARIF contains the findings listed in the native report.
+Kit can locate a unique component in the unchanged CycloneDX input by component ID, package URL,
+name, and version. The location refers to the scanned SBOM component.
 For an OSV image scan, Kit resolves the requested reference with Docker and exports that exact
 image ID to a temporary archive. Kit compares OSV's reported layer digests with the inspected
 image in order. If Kit cannot bind the scan to the image, it keeps the findings and reports
@@ -350,6 +352,11 @@ The filesystem check covers files and does not inspect a built image.
 
 ## npm audit exceptions
 
+Kit checks the package identities in the selected lockfile before accepting a completed audit.
+It checks linked workspace manifests before and after the audit.
+Unverified identities make coverage partial and leave reported findings visible.
+Kit keeps a verified line for a matching installed dependency even if another package is unverified.
+The dependency baseline and publication gate require this coverage check.
 Each exception in `audit-exceptions.json` names one advisory.
 Give a reason with at least eight characters after trimming outer spaces.
 The end date must be a valid calendar date in UTC and at most 90 days ahead.

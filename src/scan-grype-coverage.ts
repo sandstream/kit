@@ -364,18 +364,99 @@ export async function runGrypeDirectory(
   );
 }
 
-function nativeMatch(value: unknown): InventoryFinding | undefined {
+type SbomPosition = NonNullable<InventoryFinding["sourcePositions"]>[number];
+
+function observedSbomBytes(path: string, observation: SbomSnapshot): Buffer | undefined {
+  try {
+    if (realpathSync(path) !== observation.path) return undefined;
+    const bytes = readRegularFileBytesIfPresent(path, undefined, observation.stat);
+    return bytes && realpathSync(path) === observation.path ? bytes : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sbomFileLabel(cwd: string, expected: string, before: SbomSnapshot): string | undefined {
+  try {
+    if (inside(cwd, expected) && inside(realpathSync(cwd), before.path))
+      return validatedFindingFile(relative(cwd, expected).split(sep).join("/"));
+  } catch {
+    return undefined;
+  }
+}
+
+function sbomReferenceCounts(bom: Record<string, unknown>, components: unknown[]) {
+  const pending: unknown[] = [...components];
+  if (scannerRecord(bom.metadata)) pending.push(bom.metadata.component);
+  const counts = new Map<string, number>();
+  for (const component of pending) {
+    if (!scannerRecord(component)) continue;
+    const reference = component["bom-ref"];
+    if (reportText(reference)) counts.set(reference, (counts.get(reference) ?? 0) + 1);
+    if (Array.isArray(component.components)) {
+      for (const nested of component.components) pending.push(nested);
+    }
+  }
+  return counts;
+}
+
+function sbomPackageKey(id: unknown, purl: unknown, name: unknown, version: unknown) {
+  if (!reportText(id) || !reportText(name) || !reportText(version)) return undefined;
+  return packageUrl(purl, name, version) ? JSON.stringify([id, purl, name, version]) : undefined;
+}
+
+function sbomComponentPositions(
+  bytes: Buffer,
+  file: string,
+): Map<string, SbomPosition> | undefined {
+  let body: string;
+  try {
+    body = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+  const bom = scannerObject(body);
+  if (bom?.bomFormat !== "CycloneDX" || !Array.isArray(bom.components)) return undefined;
+  const positions = locateJsonPropertyLines(body, ["components"], {
+    includeArrayObjects: true,
+  })?.get("components");
+  if (!positions) return undefined;
+  const counts = sbomReferenceCounts(bom, bom.components);
+  const located = new Map<string, SbomPosition>();
+  for (const [index, component] of bom.components.entries()) {
+    if (!scannerRecord(component)) continue;
+    const id = component["bom-ref"];
+    if (typeof id !== "string" || counts.get(id) !== 1) continue;
+    const key = sbomPackageKey(id, component.purl, component.name, component.version);
+    const line = positions.get(String(index));
+    if (key && line !== undefined) located.set(key, { file, line });
+  }
+  return located;
+}
+
+function nativeMatch(
+  value: unknown,
+  positions: ReadonlyMap<string, SbomPosition> | undefined,
+): InventoryFinding | undefined {
   if (
     !scannerRecord(value) ||
     !scannerRecord(value.vulnerability) ||
     !scannerRecord(value.artifact)
   )
     return undefined;
-  const { name, version } = value.artifact;
+  const { id: componentId, purl, name, version } = value.artifact;
   const { id } = value.vulnerability;
   if (!reportText(name) || !reportText(version) || !reportText(id)) return undefined;
-  // The native report verifies the SBOM as the scan input. It binds no file to this package.
-  return { name: `grype: ${id}-${name}`, packageName: name, version, sourceFiles: [] };
+  const key = sbomPackageKey(componentId, purl, name, version);
+  const position = key === undefined ? undefined : positions?.get(key);
+  return {
+    name: `grype: ${id}-${name}`,
+    packageName: name,
+    version,
+    // The component belongs to the scan input. Scanner-reported package files stay unbound.
+    sourceFiles: [],
+    ...(position && { sourcePositions: [position] }),
+  };
 }
 
 function readGrypeSbomCoverage(
@@ -383,6 +464,7 @@ function readGrypeSbomCoverage(
   cwd: string,
   expected: string,
   before: SbomSnapshot,
+  positions: ReadonlyMap<string, SbomPosition> | undefined,
 ): ScannerEvidence {
   if (text === null)
     return {
@@ -408,7 +490,7 @@ function readGrypeSbomCoverage(
       reportGap: "partial",
       reason: "Grype reported a source other than the planned SBOM",
     };
-  const requiredFindings = report.matches.map(nativeMatch);
+  const requiredFindings = report.matches.map((value) => nativeMatch(value, positions));
   if (!requiredFindings.every((match) => match !== undefined))
     return {
       status: "partial",
@@ -442,13 +524,21 @@ export async function runGrypeSbom(
         reason: "Grype could not open the planned SBOM",
       },
     };
+  const file = sbomFileLabel(cwd, expected, before);
+  const bytes = file ? observedSbomBytes(expected, before) : undefined;
   return runGrypeWithReport(cwd, args, run, "json", async (report) => {
-    if (!sameSbom(before, await sbomSnapshot(expected)))
+    if (
+      !sameSbom(before, await sbomSnapshot(expected)) ||
+      (bytes && !observedSbomBytes(expected, before)?.equals(bytes))
+    )
       return {
         status: "partial",
         reportGap: "partial",
         reason: "Grype's planned SBOM changed during the scan",
       };
-    return fileEvidence(report, (text) => readGrypeSbomCoverage(text, cwd, expected, before));
+    const positions = file && bytes ? sbomComponentPositions(bytes, file) : undefined;
+    return fileEvidence(report, (text) =>
+      readGrypeSbomCoverage(text, cwd, expected, before, positions),
+    );
   });
 }
