@@ -32,6 +32,7 @@ export interface Behind {
 export interface SkillDepsCheck {
   vulnerabilities: Vulnerability[];
   majorsBehind: Behind[];
+  auditIncomplete?: true;
 }
 export interface WatchDeps {
   now: () => number;
@@ -162,8 +163,9 @@ function describe(name: string, dir: string, r: SkillDepsCheck): string | undefi
     parts.push(`a major version behind: ${list}`);
   }
   if (parts.length === 0) return undefined;
+  const coverage = r.auditIncomplete ? " npm audit coverage is incomplete." : "";
   return (
-    `kit: skill "${printable(name)}" (${printable(dir)}) has npm dependencies that need attention: ${parts.join("; ")}. ` +
+    `kit: skill "${printable(name)}" (${printable(dir)}) has npm dependencies that need attention: ${parts.join("; ")}.${coverage} ` +
     `Change the versions in package.json, run \`kit triage npm <name>@<version>\` for each new version, ` +
     `then \`npm install\` in that folder.`
   );
@@ -311,7 +313,7 @@ export function watchSkillDeps(options: WatchOptions, deps: WatchDeps): string[]
       continue;
     }
     if (got === "failed") continue; // offline or a broken tool: say nothing, check again next session
-    if (got.fresh) {
+    if (got.fresh && !got.result.auditIncomplete) {
       cache[dir] = { checkedAt: deps.now(), lockHash: hash, result: got.result };
       dirty = true;
     }
@@ -370,7 +372,7 @@ function outdatedMajors(dir: string): Behind[] {
   );
 }
 
-/** The real check: `npm audit` for advisories, `npm outdated` for majors. Throws when the audit cannot run. */
+/** Keep readable advisories when npm cannot prove full coverage. */
 function checkWithNpm(dir: string): SkillDepsCheck {
   const outcome = runAudit(
     dir,
@@ -378,14 +380,15 @@ function checkWithNpm(dir: string): SkillDepsCheck {
     CHECK_TIMEOUT_MS,
     safeEnv(process.env),
   );
-  if (outcome.error) throw new Error(outcome.error);
+  if (outcome.error && !outcome.advisories.length) throw new Error(outcome.error);
   return {
     vulnerabilities: outcome.advisories.map((a) => ({
       package: a.package,
       severity: a.severity,
       title: a.title,
     })),
-    majorsBehind: outdatedMajors(dir),
+    majorsBehind: outcome.error ? [] : outdatedMajors(dir),
+    ...(outcome.error ? { auditIncomplete: true } : {}),
   };
 }
 
