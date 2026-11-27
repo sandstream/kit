@@ -91,6 +91,7 @@ import {
   type BasicSecretMatch,
 } from "./history-secret-evidence.js";
 import { scanTrackedProviderSecrets, type ProviderSecretHit } from "./tracked-secret-shapes.js";
+import type { ReplayableInjectionDetector, ReplayableInjectionFinding } from "./memory/scan.js";
 
 export { parseSecretsIgnore, type SecretsIgnoreEntry } from "./history-secret-evidence.js";
 
@@ -407,6 +408,17 @@ export async function checkGateLiveness(
   };
 }
 
+function memorySource({ rowId, rules, incomplete }: ReplayableInjectionFinding): FindingSource {
+  const labels = rowId === undefined ? rules : [`messages#${rowId}.content`, ...rules];
+  return {
+    severity: "high",
+    evidence: {
+      status: incomplete ? "invalid" : "missing",
+      ...(labels.length > 0 ? { reported: labels.map((pattern) => ({ pattern })) } : {}),
+    },
+  };
+}
+
 /**
  * R3 — a poisoned memory store is a delayed prompt-injection: stored text is replayed
  * into every session via recall. Quarantined rows are excluded from recall (mitigated),
@@ -421,12 +433,14 @@ export async function checkGateLiveness(
  * If the store can't be opened/scanned that is a scanner-health failure (`didNotRun`,
  * fails strict by default) — never a silent pass. No store → honest skip.
  */
-export async function checkMemoryInjection(): Promise<SecurityCheckResult> {
+export async function checkMemoryInjection(
+  options: { dbPath?: string; detect?: ReplayableInjectionDetector } = {},
+): Promise<SecurityCheckResult> {
   const name = "memory injection";
   const category = "secrets" as const;
   const { existsSync } = await import("node:fs");
   const { getMemoryDbPath, openMemoryDbReadOnly } = await import("./memory/db.js");
-  const path = getMemoryDbPath();
+  const path = options.dbPath ?? getMemoryDbPath();
   if (!existsSync(path)) {
     return { category, name, status: "skip", detail: "no memory store to scan" };
   }
@@ -445,7 +459,7 @@ export async function checkMemoryInjection(): Promise<SecurityCheckResult> {
   }
   try {
     const { replayableInjectionCount } = await import("./memory/scan.js");
-    const { count, sample, scanned } = replayableInjectionCount(db);
+    const { count, sample, scanned, findings } = replayableInjectionCount(db, options.detect);
     if (scanned === 0) {
       // Empty store ≡ absent store — nothing recallable to scan. Reporting `skip`
       // here (not `pass`) keeps `kit check` deterministic: the first run materializes
@@ -454,12 +468,17 @@ export async function checkMemoryInjection(): Promise<SecurityCheckResult> {
       return { category, name, status: "skip", detail: "memory store empty — nothing to scan" };
     }
     if (count > 0) {
+      const incomplete = findings.some((finding) => finding.incomplete);
       return {
         category,
         name,
         status: "warn",
         severity: "high",
-        detail: `${count} non-quarantined high-confidence injection(s) recallable from the memory store (${sample}) — run \`kit memory scan --injection --quarantine\` (fails under --fail-on-warning)`,
+        detail: `${count} non-quarantined high-confidence injection(s) recallable from the memory store${sample ? ` (${sample})` : ""} — run \`kit memory scan --injection --quarantine\` (fails under --fail-on-warning)`,
+        hasFindings: true,
+        expectedReportedFindingCount: count,
+        findingSources: findings.map(memorySource),
+        ...(incomplete ? { scanIncomplete: true, didNotRun: true, evidenceStatus: "partial" } : {}),
       };
     }
     return { category, name, status: "pass", detail: "no replayable injection in memory recall" };

@@ -229,6 +229,18 @@ Each `[scan.client_exposed_allow]` exception needs a text reason of at least eig
 trimming. An invalid exception leaves the finding active. The JSON result gives the declaration's
 file, line, and rule for names read from `.env*` files.
 
+## Policy, dotenv and stored memory findings
+
+The agent write policy check reports each unrecognized operation in `[policy.agent_writes]`.
+It takes the source position from the same `.kit.toml` content it checks.
+When Kit cannot identify the position, it reports the file and rule without a line number.
+
+The dotenv ignore check reports tracked files, unignored files, and failed Git probes separately.
+Git evaluates all effective ignore rules. A failed probe identifies the checked pattern.
+
+The stored memory check reports a database row label and rule for each detected finding.
+Finding sources omit message text, database paths, and file line numbers.
+
 ## Anonymous database access evidence
 
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous
