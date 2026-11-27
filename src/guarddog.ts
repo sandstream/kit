@@ -200,6 +200,11 @@ function hasRuleFinding(value: unknown): boolean {
   return reportText(value) || (Array.isArray(value) && value.some(sourceFinding));
 }
 
+/** GuardDog 3 capability rules describe inventory. Count threats and metadata as indicators. */
+function isIndicatorRule(rule: string): boolean {
+  return !rule.startsWith("capability-");
+}
+
 function guardDogPosition(location: unknown, pattern?: string): SourceEvidence {
   if (!pattern) return { status: "invalid" };
   if (location === undefined) return reportedPositionOrLabels(undefined, undefined, pattern);
@@ -225,6 +230,7 @@ function recordGuardDogSources(
   };
   let hasReportedFinding = false;
   for (const [pattern, findings] of scannerRecord(results) ? Object.entries(results) : []) {
+    if (!isIndicatorRule(pattern)) continue;
     const rule = guardDogRule(pattern);
     if (reportText(findings)) {
       add(pattern, guardDogPosition(undefined, rule));
@@ -239,23 +245,48 @@ function recordGuardDogSources(
   if (!hasReportedFinding) add("", { status: "missing" });
 }
 
-function countIndicators(result: Record<string, unknown>): ScannerReport {
-  const { issues, errors, results } = result;
-  const issueCount =
-    typeof issues === "number" && Number.isSafeInteger(issues) && issues >= 0 ? issues : undefined;
-  const messages = scannerRecord(errors) ? Object.values(errors) : undefined;
+function indicatorCount(indicators: Array<[string, unknown]>): number {
+  let count = 0;
+  for (const [, value] of indicators) {
+    if (reportText(value)) count += 1;
+    else if (Array.isArray(value)) count += value.length;
+  }
+  return count;
+}
+
+function issueTotal(issues: unknown): number | undefined {
+  return typeof issues === "number" && Number.isSafeInteger(issues) && issues >= 0
+    ? issues
+    : undefined;
+}
+
+/** The indicator count, and whether kit could read the per-rule results. */
+function ruleCount(issueCount: number | undefined, results: unknown) {
   const ruleResults = scannerRecord(results) ? Object.entries(results) : undefined;
-  const hasFinding = Boolean(ruleResults?.some(([, value]) => hasRuleFinding(value)));
-  const count = Math.max(issueCount ?? 0, Number(hasFinding));
+  const indicators = ruleResults?.filter(([rule]) => isIndicatorRule(rule)) ?? [];
+  if (
+    issueCount !== undefined &&
+    ruleResults?.every(validRuleResult) &&
+    ruleResults.some(([, value]) => hasRuleFinding(value)) === issueCount > 0
+  ) {
+    return { count: indicatorCount(indicators), readable: true };
+  }
+  // Preserve GuardDog's reported count when its per-rule results are unreadable.
+  const hasFinding = indicators.some(([, value]) => hasRuleFinding(value));
+  return { count: Math.max(issueCount ?? 0, hasFinding ? 1 : 0), readable: false };
+}
+
+function countIndicators(result: Record<string, unknown>): ScannerReport {
+  const { errors, results } = result;
+  const issueCount = issueTotal(result.issues);
+  const messages = scannerRecord(errors) ? Object.values(errors) : undefined;
+  const { count, readable } = ruleCount(issueCount, results);
   if (issueCount === undefined || !messages || !messages.every(reportText)) {
     return { count, gap: "malformed" };
   }
   // A download failure has issues: 0 and an errors map, and can omit results.
   if (messages.length > 0) return { count, gap: "partial" };
-  const reportsIssues = issueCount > 0;
-  if (hasFinding !== reportsIssues || !ruleResults?.every(validRuleResult)) {
-    return { count, gap: "malformed" };
-  }
+  if (!readable) return { count, gap: "malformed" };
   return { count };
 }
 

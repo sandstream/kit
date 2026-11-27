@@ -381,16 +381,13 @@ function gateLivenessSource(pattern: string, file?: string): FindingSource {
   return { severity: "high", evidence: reportedFindingLabels(file, pattern) };
 }
 
-async function staleGateMatcherFailure(installGate: boolean, cwd?: string) {
-  if (!installGate) return undefined;
-  const { staleGateBashMatchersFor } = await import("./gate-bash-matcher.js");
-  const stale = staleGateBashMatchersFor(cwd ?? process.cwd());
-  if (stale.length === 0) return undefined;
-  return {
-    status: "fail",
-    severity: "high",
-    detail: `install-gate (gate-bash) matcher ${stale.map((m) => JSON.stringify(m)).join(", ")} does not select both of Claude Code's shell tools (Bash, PowerShell), so a command run through the missing one is not gated. Run: kit agent-config`,
-  } as const;
+async function staleGateMatcherFailure(
+  wired: { installGate: boolean; egressGate: boolean },
+  cwd?: string,
+) {
+  const { staleShellGateDetail } = await import("./gate-bash-matcher.js");
+  const detail = staleShellGateDetail(cwd ?? process.cwd(), wired);
+  return detail ? ({ status: "fail", severity: "high", detail } as const) : undefined;
 }
 
 /**
@@ -470,7 +467,7 @@ export async function checkGateLiveness(
     missing.push("env-write-gate (gate-env)");
     sources.push(gateLivenessSource("pretooluse-gate-env-missing", sourceFile));
   }
-  const staleMatcher = await staleGateMatcherFailure(live.installGate, cwd);
+  const staleMatcher = await staleGateMatcherFailure(live, cwd);
   if (staleMatcher) return { category, name, ...staleMatcher, ...hookFindingFields(sources) };
   if (missing.length === 0) {
     return { category, name, status: "pass", detail: "PreToolUse enforcement gates wired" };

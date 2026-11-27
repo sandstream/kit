@@ -11,6 +11,8 @@
  *   version cannot be read, since then a new release cannot be told apart from a swap.
  * - warn: the version changed (a new release); the row prints the new hash and the accept command.
  * - warn: the CLI resolves to a different file than the pinned one (PATH shadowing).
+ * - fail: win32 npm shim — the `.cmd` shim changed while the program it starts did not (a shim
+ *   edited to start something else), or the shim cannot be read (kit cannot run the CLI at all).
  * - warn: unpinned — kit runs whatever the tool is first on PATH; the row prints the pin command.
  * - pass: the pinned file, hash and version.
  * - skip: the project uses no vault/cloud CLI and nothing is pinned, or the CLI is not installed.
@@ -33,13 +35,16 @@ import {
   platformKey,
   projectVendorClis,
   readCliVersion,
+  sameShim,
   samePath,
+  ShimUnreadable,
   type CliIdentity,
   type Measured,
   type PinDeps,
 } from "./vendor-cli-pin.js";
 
 type Row = SecurityCheckResult;
+type VersionOf = (bin: string) => Promise<string | null>;
 
 function row(
   tool: string | undefined,
@@ -65,6 +70,7 @@ const driftPatterns = {
   sha256: "vendor-cli-hash-drift",
   version: "vendor-cli-version-drift",
   path: "vendor-cli-path-drift",
+  shim: "vendor-cli-shim-drift",
 };
 
 type PinSource = { label: string; lines: ReadonlyMap<string, number> | undefined };
@@ -107,7 +113,12 @@ function validPin(pin: CliIdentity | undefined): pin is CliIdentity {
     typeof pin.path === "string" &&
     typeof pin.version === "string" &&
     typeof pin.sha256 === "string" &&
-    /^[a-f\d]{64}$/i.test(pin.sha256)
+    /^[a-f\d]{64}$/i.test(pin.sha256) &&
+    (pin.shim === undefined ||
+      (!!pin.shim &&
+        typeof pin.shim.path === "string" &&
+        typeof pin.shim.sha256 === "string" &&
+        /^[a-f\d]{64}$/i.test(pin.shim.sha256)))
   );
 }
 
@@ -125,9 +136,9 @@ async function changedHashRow(
   pin: CliIdentity,
   m: Measured,
   { pathChanged, source }: { pathChanged: boolean; source: PinSource },
-  versionOf: (bin: string) => Promise<string | null>,
+  versionOf: VersionOf | undefined,
 ): Promise<Row> {
-  const version = await versionOf(m.realpath);
+  const version = await (versionOf ? versionOf(m.realpath) : readCliVersion(m.launch));
   const moved = pathChanged ? " The resolved path also changed." : "";
   if (version !== null && version !== pin.version) {
     return row(
@@ -154,9 +165,23 @@ async function changedHashRow(
 
 type PinCheckContext = {
   deps: PinDeps;
-  versionOf: (bin: string) => Promise<string | null>;
+  versionOf?: VersionOf;
   content?: string;
 };
+
+function shimChangedRow(tool: string, pin: CliIdentity, m: Measured, source: PinSource): Row {
+  const was = pin.shim ? short(pin.shim.sha256) : "no shim";
+  const now = m.shim ? short(m.shim.sha256) : "no shim";
+  return row(
+    tool,
+    "fail",
+    `${tool}'s Windows .cmd shim changed (pinned ${was}, now ${now}). Possible tampering. Kit refuses to run it until accepted.`,
+    {
+      ...drift("high", "shim", source),
+      suggestion: `Read the shim before trusting it; only then: ${accept(tool)}`,
+    },
+  );
+}
 
 /** One tool's row. `versionOf` is only called when the hash changed. */
 async function judgeVendorCli(
@@ -178,7 +203,8 @@ async function judgeVendorCli(
   const pinnedPath = expandPath(pin.path, deps.home);
   const isMoved = !samePath(pinnedPath, m.realpath, deps.platform);
   const hashChanged = m.sha256 !== pin.sha256;
-  if (!hashChanged && !isMoved) {
+  const shimChanged = !sameShim(pin, m, deps);
+  if (!hashChanged && !isMoved && !shimChanged) {
     return row(
       tool,
       "pass",
@@ -193,6 +219,7 @@ async function judgeVendorCli(
         : locateJsonObjectPropertyLines(content, ["identity", tool, key]),
   };
   if (hashChanged) return changedHashRow(tool, pin, m, { pathChanged: isMoved, source }, versionOf);
+  if (shimChanged) return shimChangedRow(tool, pin, m, source);
   return row(
     tool,
     "warn",
@@ -221,17 +248,28 @@ async function checkVendorCliPin(
       `The pins for ${tool} in ${CLI_LOCK_SOURCE} are malformed.`,
     );
   }
-  const measured = await measureCli(tool, context.deps).catch(() => undefined);
-  return measured === undefined
-    ? unverified(tool, "unavailable", `Could not measure the resolved ${tool} file.`)
-    : judgeVendorCli(tool, pins ?? {}, measured, context);
+  let measured: Measured | null;
+  try {
+    measured = await measureCli(tool, context.deps);
+  } catch (error) {
+    if (error instanceof ShimUnreadable) {
+      return row(tool, "fail", `Kit could not read the Windows .cmd shim for ${tool}.`, {
+        severity: "high",
+        didNotRun: true,
+        evidenceStatus: "unavailable",
+        suggestion: "Install the CLI as an .exe or reinstall it with npm, pnpm or yarn.",
+      });
+    }
+    return unverified(tool, "unavailable", `Could not measure the resolved ${tool} file.`);
+  }
+  return judgeVendorCli(tool, pins ?? {}, measured, context);
 }
 
 export async function checkVendorCliPins(
   cwd: string,
   secrets: { store?: string; keys?: Record<string, { source?: string }> } | undefined,
   deps: PinDeps = defaultPinDeps(cwd),
-  versionOf: (bin: string) => Promise<string | null> = readCliVersion,
+  versionOf?: VersionOf,
 ): Promise<Row[]> {
   const snapshot = await readCliLockSnapshot(cwd);
   if (snapshot.status === "unavailable" || snapshot.status === "malformed") {

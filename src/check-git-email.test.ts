@@ -69,6 +69,10 @@ describe("checkGitEmail", () => {
       reported: [{ pattern: "git-user-email-publishable" }],
     });
     assert.doesNotMatch(JSON.stringify(json), /kit-git-email-/);
+    // The title is read with the status after it ("<name>: warn"), so it must not assert the
+    // opposite of what the row found; the detail says what was found.
+    assert.doesNotMatch(row?.name ?? "", /\bis a no-reply\b/, row?.name);
+    assert.match(row?.detail ?? "", /^not a no-reply address/);
   });
 
   it("passes a GitHub no-reply address", async (t) => {
