@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, resolve } from "node:path";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { it } from "node:test";
-import { runGitleaksPrescan } from "./security-prescan-gitleaks.js";
+import { collectPreparedGitleaksReport, runGitleaksPrescan } from "./security-prescan-gitleaks.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
 
 const repo = "fixture-checkout";
@@ -115,6 +116,42 @@ it("preserves readable findings when execution is interrupted or disagrees with 
     assert.equal(result.status, "partial");
     assert.equal(result.findingSources.length, 1);
   }
+});
+
+it("retains private positive evidence when the comparison cannot be confirmed", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-gitleaks-comparison-report-"));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  const report = join(root, "report.json");
+  const prepared = {
+    root,
+    args: [],
+    env: {},
+    witness: { scope: "a".repeat(64), history: "b".repeat(64) },
+    confirm: () => Promise.resolve(false),
+  };
+  const positive = () => {
+    writeFileSync(report, JSON.stringify([marker]));
+    return Promise.resolve(exec(21));
+  };
+  const result = await collectPreparedGitleaksReport(prepared, report, positive);
+  assert.equal(result?.status, "partial");
+  assert.equal(result.findingSources[0]?.revision, revision);
+  assert.equal(result.comparisonWitness, undefined);
+  const empty = () => {
+    writeFileSync(report, "[]");
+    return Promise.resolve(exec(0));
+  };
+  assert.equal(await collectPreparedGitleaksReport(prepared, report, empty), undefined);
+  assert.deepEqual(
+    (
+      await collectPreparedGitleaksReport(
+        { ...prepared, confirm: () => Promise.resolve(true) },
+        report,
+        empty,
+      )
+    )?.comparisonWitness,
+    prepared.witness,
+  );
 });
 
 it("identifies an executable absence without conflating other startup errors", async () => {

@@ -9,6 +9,11 @@ import {
 } from "./check-scanner-evidence.js";
 import { findingEvidenceSchema } from "./finding-evidence.js";
 import {
+  prepareGitleaksComparison,
+  type GitleaksComparisonWitness,
+  type PreparedGitleaksComparison,
+} from "./security-prescan-gitleaks-scope.js";
+import {
   reportedPositionOrLabels,
   validatedFindingFile,
   validatedFindingLabel,
@@ -24,15 +29,31 @@ const OUTPUT_LIMIT = 4 * 1024 * 1024;
 type Run = (args: string[], cwd: string) => Promise<ExecResult>;
 
 export type GitleaksPrescanResult =
-  | { status: "complete" | "complete-empty"; findingSources: FindingSource[] }
+  | {
+      status: "complete" | "complete-empty";
+      findingSources: FindingSource[];
+      comparisonWitness?: GitleaksComparisonWitness;
+    }
   | (Pick<ScannerGap, "status" | "reason"> & {
       findingSources: FindingSource[];
       missingTool?: true;
+      comparisonWitness?: undefined;
     });
 
 type Report = { findingSources: FindingSource[]; gap?: ScannerGap };
+type ResolvedRunner = { binary: string; env: NodeJS.ProcessEnv };
 
-async function resolveRunner(): Promise<Run | undefined> {
+function nativeRun(binary: string, env: NodeJS.ProcessEnv): Run {
+  return (args, cwd) =>
+    execFileNoThrow(binary, args, {
+      cwd,
+      env,
+      timeout: SCANNER_TIMEOUT_MS,
+      maxBuffer: OUTPUT_LIMIT,
+    });
+}
+
+async function resolveRunner(): Promise<ResolvedRunner | undefined> {
   const caller = process.cwd();
   const config = process.env.GITLEAKS_CONFIG;
   const env =
@@ -42,14 +63,7 @@ async function resolveRunner(): Promise<Run | undefined> {
   // Select the executable from the caller's tool profile before setting the target cwd.
   const binary = await resolveToolBin("gitleaks");
   if (!binary) return undefined;
-  const command = resolve(caller, binary);
-  return (args, cwd) =>
-    execFileNoThrow(command, args, {
-      cwd,
-      env,
-      timeout: SCANNER_TIMEOUT_MS,
-      maxBuffer: OUTPUT_LIMIT,
-    });
+  return { binary: resolve(caller, binary), env };
 }
 
 function reportGap(status: ScannerGap["status"], reason: string): Report {
@@ -154,7 +168,12 @@ function settle(result: ExecResult, { findingSources, gap }: Report): GitleaksPr
   return { status: found ? "complete" : "complete-empty", findingSources };
 }
 
-async function collect(repo: string, report: string, execute: Run): Promise<GitleaksPrescanResult> {
+async function collect(
+  repo: string,
+  report: string,
+  execute: Run,
+  additional: readonly string[] = [],
+): Promise<GitleaksPrescanResult> {
   try {
     const result = await execute(
       [
@@ -169,6 +188,7 @@ async function collect(repo: string, report: string, execute: Run): Promise<Gitl
         "json",
         "--report-path",
         report,
+        ...additional,
       ],
       repo,
     );
@@ -178,13 +198,46 @@ async function collect(repo: string, report: string, execute: Run): Promise<Gitl
   }
 }
 
+async function collectComparable(
+  repo: string,
+  workspace: string,
+  runner: ResolvedRunner,
+): Promise<GitleaksPrescanResult | undefined> {
+  const prepared = await prepareGitleaksComparison({ repo, workspace, ...runner });
+  if (!prepared) return undefined;
+  return collectPreparedGitleaksReport(
+    prepared,
+    join(workspace, "comparable-report.json"),
+    nativeRun(runner.binary, prepared.env),
+  );
+}
+
+/** Keep positive evidence already read from the private snapshot when coverage cannot be confirmed. */
+export async function collectPreparedGitleaksReport(
+  prepared: PreparedGitleaksComparison,
+  report: string,
+  execute: Run,
+): Promise<GitleaksPrescanResult | undefined> {
+  const result = await collect(prepared.root, report, execute, prepared.args);
+  if (result.status !== "complete" && result.status !== "complete-empty")
+    return result.findingSources.length > 0 ? result : undefined;
+  if (await prepared.confirm()) return { ...result, comparisonWitness: prepared.witness };
+  if (result.findingSources.length === 0) return undefined;
+  return {
+    status: "partial",
+    reason: "Could not confirm the Git history scanned by Gitleaks",
+    findingSources: result.findingSources,
+  };
+}
+
 /** Collect a bounded native report and never project scanner output or raw finding fields. */
 export async function runGitleaksPrescan(
   repo: string,
   execute?: Run,
 ): Promise<GitleaksPrescanResult> {
   const root = resolve(repo);
-  const run = execute ?? (await resolveRunner());
+  const resolved = execute ? undefined : await resolveRunner();
+  const run = resolved ? nativeRun(resolved.binary, resolved.env) : execute;
   if (!run)
     return {
       status: "unavailable",
@@ -205,7 +258,8 @@ export async function runGitleaksPrescan(
   let result: GitleaksPrescanResult;
   let removed: boolean;
   try {
-    result = await collect(root, join(workspace, "report.json"), run);
+    const comparable = resolved && (await collectComparable(root, workspace, resolved));
+    result = comparable ?? (await collect(root, join(workspace, "report.json"), run));
   } finally {
     removed = await rm(workspace, {
       recursive: true,

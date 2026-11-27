@@ -56,13 +56,37 @@ function delegatedSubcommand(sub: string | undefined) {
 }
 
 function prescanComparisonComplete(diff: PrescanDiff): boolean {
-  return !diff.coverageGaps?.length;
+  return !diff.coverageGaps?.length && !diff.reportGaps?.length && !diff.unverified?.length;
 }
 
 function printPrescanCoverageGaps(diff: PrescanDiff): void {
   for (const gap of diff.coverageGaps ?? []) {
     console.log(`${c.yellow}Unverified coverage${c.reset} for ${gap.repo}: ${gap.detail}`);
   }
+  for (const gap of diff.reportGaps ?? []) {
+    console.log(`${c.yellow}Saved ${gap.report} report${c.reset}: ${gap.status}`);
+  }
+  if (diff.unverified?.length) {
+    console.log(`${c.yellow}Prior findings unresolved${c.reset}: ${diff.unverified.length}`);
+  }
+}
+
+function prescanComparisonDiagnostics(diff: PrescanDiff) {
+  const { coverageGaps, reportGaps, unverified } = diff;
+  return { coverageGaps, reportGaps, unverified };
+}
+
+function printRemovedPrescanFindings(diff: PrescanDiff, historyAbsence: boolean): void {
+  if (diff.removed.length === 0) return;
+  const heading = historyAbsence ? "Absent from comparable scan" : "Resolved since baseline";
+  console.log(`${c.green}${heading}:${c.reset}`);
+  for (const f of diff.removed.slice(0, 10)) {
+    console.log(`  ${c.green}✓${c.reset} ${f.repo} — ${f.category}: ${f.detail.slice(0, 80)}`);
+  }
+  if (diff.removed.length > 10) {
+    console.log(`  ${c.dim}…and ${diff.removed.length - 10} more${c.reset}`);
+  }
+  console.log();
 }
 
 async function compareCurrentPrescan(
@@ -81,7 +105,7 @@ async function compareCurrentPrescan(
           removedCount: diff.removed.length,
           unchangedCount: diff.unchanged.length,
           added: diff.added,
-          ...(diff.coverageGaps && { coverageGaps: diff.coverageGaps }),
+          ...prescanComparisonDiagnostics(diff),
         },
         null,
         2,
@@ -187,6 +211,7 @@ async function cmdSecurityPrescan(): Promise<boolean> {
           bySeverity: bySev,
           reportPath: report.reportPath,
           summaryPath: report.summaryPath,
+          coveragePath: report.coveragePath,
           findings: report.findings,
         },
         null,
@@ -252,7 +277,7 @@ async function cmdSecurityPrescanDiff(): Promise<boolean> {
           unchangedCount: diff.unchanged.length,
           added: diff.added,
           removed: diff.removed,
-          ...(diff.coverageGaps && { coverageGaps: diff.coverageGaps }),
+          ...prescanComparisonDiagnostics(diff),
         },
         null,
         2,
@@ -268,7 +293,9 @@ async function cmdSecurityPrescanDiff(): Promise<boolean> {
   console.log(
     `${c.bold}Added (regressions)${c.reset}: ${diff.added.length > 0 ? c.red : c.green}${diff.added.length}${c.reset}`,
   );
-  console.log(`${c.bold}Removed (fixed)${c.reset}:     ${c.green}${diff.removed.length}${c.reset}`);
+  const historyAbsence = diff.removed.some(({ category }) => category === "secret-leak");
+  const removalLabel = historyAbsence ? "Removed (absent from scan)" : "Removed (fixed)";
+  console.log(`${c.bold}${removalLabel}${c.reset}: ${c.green}${diff.removed.length}${c.reset}`);
   console.log(
     `${c.bold}Unchanged${c.reset}:           ${c.dim}${diff.unchanged.length}${c.reset}\n`,
   );
@@ -282,16 +309,7 @@ async function cmdSecurityPrescanDiff(): Promise<boolean> {
     }
     console.log();
   }
-  if (diff.removed.length) {
-    console.log(`${c.green}Resolved since baseline:${c.reset}`);
-    for (const f of diff.removed.slice(0, 10)) {
-      console.log(`  ${c.green}✓${c.reset} ${f.repo} — ${f.category}: ${f.detail.slice(0, 80)}`);
-    }
-    if (diff.removed.length > 10) {
-      console.log(`  ${c.dim}…and ${diff.removed.length - 10} more${c.reset}`);
-    }
-    console.log();
-  }
+  printRemovedPrescanFindings(diff, historyAbsence);
   printPrescanCoverageGaps(diff);
   return diff.added.length === 0 && prescanComparisonComplete(diff);
 }

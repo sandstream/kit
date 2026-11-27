@@ -460,6 +460,18 @@ An incomplete scan keeps readable findings and adds a coverage diagnostic.
 An explicit request for Gitleaks returns exit 1 when the tool is unavailable or coverage is incomplete.
 Both baseline comparison commands report current Gitleaks coverage gaps separately from finding changes.
 A current scanner failure leaves earlier findings for that repository unresolved.
+Kit can save a `.jsonl.coverage.json` companion for a complete Gitleaks scan with verified history scope.
+The current scope proof supports Gitleaks 8.30.1 with its default policy and an ordinary local Git checkout.
+It uses the checkout's local Git object store, which must stay intact during the scan.
+The original JSONL keeps its findings-only format. The companion binds the exact file bytes and local file generation.
+Custom scan policies and unsupported local Git layouts can still report findings. Their comparison scope stays unverified.
+Copied reports keep their readable findings. Compare the original local files to verify scope.
+A prior Gitleaks finding needs matching scope and a scan started after the baseline finished.
+The removal count identifies findings absent from comparable scans.
+Older reports and scans with changed policy or history can still show additional findings.
+If an earlier finding cannot be checked, both comparison commands list it under `unverified` and return exit 1.
+Kit retains readable findings from a damaged report and reports the read gap separately.
+The saved report read limit is 64 MiB.
 
 ## Semgrep scan scope
 

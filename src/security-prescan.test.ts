@@ -234,13 +234,13 @@ describe("diffReports", () => {
   it("identifies removed findings when latest is missing baseline entries", () => {
     const baseline = mkReport([
       { category: "gitignore-holes", detail: "x" },
-      { category: "secret-leak", detail: "y" },
+      { category: "tracked-secret-files", detail: "y" },
     ]);
     const latest = mkReport([{ category: "gitignore-holes", detail: "x" }]);
     const diff = diffReports(baseline, latest);
     assert.equal(diff.added.length, 0);
     assert.equal(diff.removed.length, 1);
-    assert.equal(diff.removed[0].category, "secret-leak");
+    assert.equal(diff.removed[0].category, "tracked-secret-files");
     assert.equal(diff.unchanged.length, 1);
   });
 
@@ -257,7 +257,7 @@ describe("diffReports", () => {
     const latest = mkReport([{ category: "secret-leak", detail: "file-b leaked" }]);
     const diff = diffReports(baseline, latest);
     assert.equal(diff.added.length, 1);
-    assert.equal(diff.removed.length, 1);
+    assert.deepEqual(diff.unverified, baseline.findings);
     assert.equal(diff.unchanged.length, 0);
   });
 
