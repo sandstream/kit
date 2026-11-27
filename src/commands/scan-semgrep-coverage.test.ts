@@ -116,3 +116,49 @@ it(
     assert.doesNotMatch(exported.stdout, /Inert report reason/);
   },
 );
+
+it(
+  "keeps an active Semgrep finding and mark when the claimed line is past the file end",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const fixture = makeFixture();
+    t.after(() => rmTemp(fixture.dir));
+    toml(
+      fixture,
+      '[scan]\ndelegates=["semgrep"]\n[governance.scan]\nrequired_scanners=["semgrep"]\n',
+    );
+    writeFileSync(join(fixture.dir, "sample.js"), "const value = 1;\n");
+    const native = JSON.stringify({ results: [], errors: [], paths: { scanned: ["sample.js"] } });
+    const labels = { file: "sample.js", pattern: "fixture-rule" };
+    const result = {
+      ruleId: labels.pattern,
+      level: "error",
+      message: { text: "Ordinary fixture finding" },
+      suppressions: [{ kind: "inSource" }],
+      locations: [
+        {
+          physicalLocation: { artifactLocation: { uri: labels.file }, region: { startLine: 2 } },
+        },
+      ],
+    };
+    const sarif = JSON.stringify({
+      version: "2.1.0",
+      runs: [{ tool: { driver: { name: "Semgrep" } }, results: [result] }],
+    });
+    pairedTool(fixture, native, sarif);
+    const run = await scan(fixture, ["--strict", "--json"], { KIT_SEMGREP_CONFIG: "./rules.yml" });
+    assert.equal(run.exitCode, 1, run.stdout + run.stderr);
+    const report = JSON.parse(run.stdout);
+    const scanner = report.runs.find((row: ScannerRun) => row.id === "semgrep");
+    assert.equal(scanner?.status, "partial");
+    assert.equal(report.scannerGate.ok, false);
+    assert.equal(report.findings.length, 1);
+    assert.deepEqual(report.findings[0].sourceEvidence, { status: "missing", reported: [labels] });
+    assert.deepEqual(report.findings[0].findingSources, [
+      { severity: "high", evidence: { status: "invalid", reported: [labels] } },
+    ]);
+    assert.deepEqual(scanner?.reportedMarks, [
+      { status: "unverified", sourceEvidence: { status: "missing", reported: [labels] } },
+    ]);
+  },
+);

@@ -277,6 +277,25 @@ it("accepts a successful empty Semgrep report with scanned files", posix, async 
 });
 
 it(
+  "keeps a Semgrep finding with a position after the file ends in check JSON",
+  posix,
+  async (t) => {
+    const report = { ...clean, results: [{ ...finding("ERROR"), start: { line: 3 } }] };
+    const { row, exit } = await checkWithSemgrep(t, report, { lenient: true });
+    assert.equal(exit, 1);
+    assert.equal(row.status, "fail");
+    assert.equal(row.evidenceStatus, "partial");
+    assert.equal(row.hasFindings, true);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        evidence: { status: "invalid", reported: [{ file: "sample.js", pattern: "sample-rule" }] },
+      },
+    ]);
+  },
+);
+
+it(
   "keeps a Semgrep-reported suppression active when its reason has no verified authority",
   posix,
   async (t) => {
