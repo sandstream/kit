@@ -132,7 +132,7 @@ function ignoreVerdictFrom(caller: string, governed: string): string {
        process.stdout.write(checks.find((check) => check.name === ".env gitignored")?.status ?? "absent");`,
       governed,
     ],
-    { cwd: caller, encoding: "utf8", env: cliFixtureEnv(), timeout: 120_000 },
+    { cwd: caller, encoding: "utf8", env: cliFixtureEnv(caller), timeout: 120_000 },
   );
 }
 
