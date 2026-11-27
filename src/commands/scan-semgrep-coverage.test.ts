@@ -118,7 +118,7 @@ it(
 );
 
 it(
-  "keeps an active Semgrep finding and mark when the claimed line is past the file end",
+  "keeps a Semgrep finding and its extra location when the primary line is past the file end",
   { skip: process.platform === "win32" },
   async (t) => {
     const fixture = makeFixture();
@@ -139,6 +139,9 @@ it(
         {
           physicalLocation: { artifactLocation: { uri: labels.file }, region: { startLine: 2 } },
         },
+        {
+          physicalLocation: { artifactLocation: { uri: labels.file }, region: { startLine: 1 } },
+        },
       ],
     };
     const sarif = JSON.stringify({
@@ -153,7 +156,11 @@ it(
     assert.equal(scanner?.status, "partial");
     assert.equal(report.scannerGate.ok, false);
     assert.equal(report.findings.length, 1);
-    assert.deepEqual(report.findings[0].sourceEvidence, { status: "missing", reported: [labels] });
+    assert.deepEqual(report.findings[0].sourceEvidence, {
+      status: "located",
+      locations: [{ ...labels, line: 1 }],
+      reported: [labels],
+    });
     assert.deepEqual(report.findings[0].findingSources, [
       { severity: "high", evidence: { status: "invalid", reported: [labels] } },
     ]);

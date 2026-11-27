@@ -476,9 +476,10 @@ The saved report read limit is 64 MiB.
 ## Semgrep scan scope
 
 `kit check` and `kit scan` check that each Semgrep finding belongs to the reported in-project scan scope.
-Kit checks the reported start line against a bounded read of the file after the scan.
+Kit checks the reported start line of each position against a bounded read of the file after the scan.
 An unreadable file or a position outside the file leaves the finding visible and marks coverage incomplete.
 The finding keeps its reported file and rule. Its evidence records an invalid position.
+Both commands keep every position they can verify. Kit derives source evidence from the scan scope and rule.
 Kit reads at most 8 MiB per source and caps the combined read at 64 MiB per scan.
 The line check uses the file observed after the scan. Proof of the scanned bytes requires a retained input.
 Both commands collect native JSON and SARIF in the same Semgrep run.

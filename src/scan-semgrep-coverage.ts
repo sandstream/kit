@@ -3,9 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ingestStrict } from "./adapters/ingest.js";
 import { reportText, scannerRecord } from "./check-scanner-evidence.js";
-import type { SourceEvidence } from "./reported-source-evidence.js";
+import { collectSourceEvidence } from "./reported-source-evidence.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
-import { indexedSarifEntry, SARIF_FINDING_SOURCES_PROPERTY } from "./sarif-source-evidence.js";
+import {
+  indexedSarifEntry,
+  SARIF_FINDING_SOURCES_PROPERTY,
+  SARIF_REPORTED_SOURCES_PROPERTY,
+} from "./sarif-source-evidence.js";
 import {
   readSemgrepDocument,
   semgrepFindingLevel,
@@ -13,6 +17,13 @@ import {
   semgrepPathKey,
 } from "./semgrep-report.js";
 import { semgrepReportedMark } from "./semgrep-reported-marks.js";
+import {
+  projectSemgrepSarifLocations,
+  readSemgrepSarifPosition,
+  semgrepPositionSpan,
+  semgrepSarifProperties,
+  type SemgrepSourcePosition,
+} from "./semgrep-sarif-positions.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { parseJsonObject } from "./utils/json-object.js";
 
@@ -34,36 +45,12 @@ function partial(
   return { status: "partial", reportGap, reason };
 }
 
-type Location = {
-  path: string;
-  line?: number;
-  column?: number;
-  endLine?: number;
-  endColumn?: number;
-  malformed?: boolean;
+type Match = SemgrepSourcePosition & {
+  id: string;
+  level: Level;
+  marked: boolean;
+  additional?: SemgrepSourcePosition[];
 };
-type Match = Location & { id: string; level: Level; source: SourceEvidence; marked: boolean };
-
-function coordinate(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
-}
-
-function malformedCoordinates(...positions: unknown[]): boolean {
-  return positions.some((position) => position !== undefined && coordinate(position) === undefined);
-}
-
-function nativeSpan(start: unknown, end: unknown): Omit<Location, "path"> {
-  const column = field(start, "col");
-  const endLine = field(end, "line");
-  const endColumn = field(end, "col");
-  return {
-    line: coordinate(field(start, "line")),
-    column: coordinate(column),
-    endLine: coordinate(endLine),
-    endColumn: coordinate(endColumn),
-    malformed: malformedCoordinates(column, endLine, endColumn),
-  };
-}
 
 function nativeMatch(value: unknown, read: Document): Match | undefined {
   if (!scannerRecord(value) || !scannerRecord(value.extra)) return undefined;
@@ -81,7 +68,12 @@ function nativeMatch(value: unknown, read: Document): Match | undefined {
   return {
     id,
     path: semgrepPathKey(path),
-    ...nativeSpan(start, end),
+    ...semgrepPositionSpan(
+      field(start, "line"),
+      field(start, "col"),
+      field(end, "line"),
+      field(end, "col"),
+    ),
     level,
     source: semgrepPairedSource(read, path, start, id),
     marked: value.extra.is_ignored === true,
@@ -90,30 +82,6 @@ function nativeMatch(value: unknown, read: Document): Match | undefined {
 
 function field(row: unknown, key: string): unknown {
   return scannerRecord(row) ? row[key] : undefined;
-}
-
-function sarifLocation(value: unknown, artifacts: unknown): Location | undefined {
-  if (!scannerRecord(value)) return undefined;
-  const { artifactLocation, region } = value;
-  const indexed = indexedSarifEntry(artifacts, field(artifactLocation, "index"));
-  const uri = field(artifactLocation, "uri") ?? field(field(indexed, "location"), "uri");
-  if (!reportText(uri)) return undefined;
-  try {
-    return {
-      path: semgrepPathKey(decodeURI(uri)),
-      line: coordinate(field(region, "startLine")),
-      column: coordinate(field(region, "startColumn")),
-      endLine: coordinate(field(region, "endLine")),
-      endColumn: coordinate(field(region, "endColumn")),
-      malformed: malformedCoordinates(
-        field(region, "startColumn"),
-        field(region, "endLine"),
-        field(region, "endColumn"),
-      ),
-    };
-  } catch {
-    return undefined;
-  }
 }
 
 function sarifLevel(result: RecordValue, rule: unknown): Level {
@@ -138,38 +106,40 @@ const fallbackSeverity = {
   note: "low",
 } as const;
 
-function fallbackProperties({ level, source }: Match) {
+function positions(match: Match): SemgrepSourcePosition[] {
+  return [match, ...(match.additional ?? [])];
+}
+
+function sourceObservations(match: Match) {
+  const sources = positions(match).map(({ source }) => source);
   return {
-    ...(level === "critical" && { "security-severity": "9.5" }),
-    ...(source.status === "invalid" && {
-      [SARIF_FINDING_SOURCES_PROPERTY]: [{ severity: fallbackSeverity[level], evidence: source }],
-    }),
+    all: collectSourceEvidence(sources),
+    invalid: collectSourceEvidence(sources.filter(({ status }) => status === "invalid")),
   };
 }
 
-function fallbackLocations({ source, column, endLine, endColumn }: Match) {
-  const position = source.status === "located" ? source.locations[0] : undefined;
-  const file = position?.file ?? source.reported?.find((label) => label.file)?.file;
-  if (!file) return [];
-  return [
-    {
-      physicalLocation: {
-        artifactLocation: { uri: file },
-        ...(position && {
-          region: { startLine: position.line, startColumn: column, endLine, endColumn },
-        }),
-      },
-    },
-  ];
+function provenanceProperties(match: Match) {
+  const { all, invalid } = sourceObservations(match);
+  return {
+    ...(all.reported && { [SARIF_REPORTED_SOURCES_PROPERTY]: all.reported }),
+    ...(invalid.status === "invalid" && {
+      [SARIF_FINDING_SOURCES_PROPERTY]: [
+        { severity: fallbackSeverity[match.level], evidence: invalid },
+      ],
+    }),
+  };
 }
 
 function fallbackResult(match: Match) {
   return {
     ruleId: match.id,
     level: match.level === "critical" ? "error" : match.level,
-    properties: fallbackProperties(match),
+    properties: {
+      ...(match.level === "critical" && { "security-severity": "9.5" }),
+      ...provenanceProperties(match),
+    },
     message: { text: "Semgrep reported a rule finding" },
-    locations: fallbackLocations(match),
+    locations: projectSemgrepSarifLocations(positions(match)),
   };
 }
 
@@ -205,16 +175,33 @@ function sarifRun(value: unknown): RawRun | undefined {
   return { data: value, rules, byId, rows: value.results };
 }
 
+function sarifRule(row: RecordValue, rules: unknown) {
+  const indexed = field(indexedSarifEntry(rules, row.ruleIndex), "id");
+  const direct = reportText(row.ruleId) ? row.ruleId : undefined;
+  const byIndex = reportText(indexed) ? indexed : undefined;
+  return {
+    id: direct ?? byIndex ?? "",
+    incomplete:
+      (row.ruleIndex !== undefined && row.ruleIndex !== -1 && byIndex === undefined) ||
+      (row.ruleId !== undefined && direct === undefined) ||
+      (direct !== undefined && byIndex !== undefined && direct !== byIndex),
+  };
+}
+
 function sarifMatch(row: RecordValue, run: RawRun, read: Document, marked: boolean): Match {
-  const indexed = indexedSarifEntry(run.rules, row.ruleIndex);
-  const reported = reportText(row.ruleId) ? row.ruleId : field(indexed, "id");
-  const id = reportText(reported) ? reported : "";
-  const first = Array.isArray(row.locations) ? row.locations[0] : undefined;
-  const physical = field(first, "physicalLocation");
-  const location = sarifLocation(physical, run.data.artifacts) ?? { path: "" };
-  const start = { line: field(field(physical, "region"), "startLine") };
-  const source = semgrepPairedSource(read, location.path, start, id);
-  return { ...location, id, level: sarifLevel(row, run.byId.get(id)), source, marked };
+  const { id, incomplete } = sarifRule(row, run.rules);
+  const [first, ...rest] = Array.isArray(row.locations) ? row.locations : [];
+  const readPosition = (location: unknown) =>
+    readSemgrepSarifPosition(location, run.data.artifacts, read, id);
+  const primary = readPosition(first);
+  return {
+    ...primary,
+    id,
+    level: sarifLevel(row, run.byId.get(id)),
+    marked,
+    incomplete: primary.incomplete || incomplete,
+    additional: rest.map(readPosition),
+  };
 }
 
 const NON_FINDING_KINDS = new Set(["pass", "notApplicable", "informational"]);
@@ -275,19 +262,17 @@ function pairedRow(raw: Match, native: Match | undefined): Match {
   return { ...raw, level, source, marked: raw.marked || native?.marked === true };
 }
 
-function normalizeResult(row: RecordValue, match: Match, activeKind: boolean): RecordValue {
+function normalizeResult(row: RecordValue, match: Match, properties: RecordValue): RecordValue {
   if (match.marked) return privateResult(row, match);
   const result = { ...row };
   delete result.suppressions;
-  if (!activeKind) delete result.kind;
-  if (match.source.status !== "located") result.locations = fallbackLocations(match);
-  if (match.source.status === "invalid") {
-    const extra = fallbackProperties(match)[SARIF_FINDING_SOURCES_PROPERTY];
-    result.properties = {
-      ...(scannerRecord(result.properties) && result.properties),
-      [SARIF_FINDING_SOURCES_PROPERTY]: extra,
-    };
-  }
+  delete result.ruleIndex;
+  if (match.id) result.ruleId = match.id;
+  else delete result.ruleId;
+  result.locations = projectSemgrepSarifLocations(positions(match));
+  const normalizedProperties = { ...properties, ...provenanceProperties(match) };
+  if (row.properties !== undefined || Object.keys(normalizedProperties).length)
+    result.properties = normalizedProperties;
   return result;
 }
 
@@ -315,6 +300,12 @@ function elevateResult(result: RecordValue, match: Match): void {
   };
 }
 
+function positionsComplete(match: Match): boolean {
+  return positions(match).every(
+    ({ source, malformed, incomplete }) => source.status === "located" && !malformed && !incomplete,
+  );
+}
+
 function matchSarifResult(row: unknown, run: RawRun, read: Document, native: IndexedNative) {
   if (!scannerRecord(row)) return { complete: false };
   const claim = suppressionClaim(row.suppressions);
@@ -324,15 +315,16 @@ function matchSarifResult(row: unknown, run: RawRun, read: Document, native: Ind
   if (!raw.id && !raw.path) return { complete: false };
   const partner = consumeNative(raw, native);
   const match = pairedRow(raw, partner);
-  const result = normalizeResult(row, match, activeKind);
+  const { properties, incomplete } = semgrepSarifProperties(row.properties);
+  const result = normalizeResult(row, match, properties);
   const downgraded = match.level !== raw.level;
   if (downgraded) elevateResult(result, match);
   const complete =
     !claim.malformed &&
     activeKind &&
     !downgraded &&
-    !raw.malformed &&
-    match.source.status === "located" &&
+    !incomplete &&
+    positionsComplete(match) &&
     (!!partner || claim.omitted);
   return { complete, row: result, match, recovery: recoveryResult(row, match) };
 }
@@ -388,11 +380,17 @@ function combinedReport(
     ...(gap && !coverage.gap && { gap: "partial", note: gap.reason }),
     count: findings.length,
     blocking: findings.some(({ level }) => level !== "warning"),
-    findingSources: findings.map(({ level, source }) => ({
-      severity: fallbackSeverity[level],
-      evidence: source,
-    })),
+    findingSources: findings.flatMap(findingSources),
   };
+}
+
+function findingSources(match: Match) {
+  const { all, invalid } = sourceObservations(match);
+  const severity = fallbackSeverity[match.level];
+  const located = { severity, evidence: all };
+  return all.status === "located" && invalid.status === "invalid"
+    ? [located, { severity, evidence: invalid }]
+    : [located];
 }
 
 function reportedMark({ id, source }: Match) {

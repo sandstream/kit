@@ -296,6 +296,39 @@ it(
 );
 
 it(
+  "keeps verified extra Semgrep positions and marks an invalid extra partial in check JSON",
+  posix,
+  async (t) => {
+    const report = { ...clean, results: [{ ...finding("ERROR"), start: { line: 2 } }] };
+    const sarif = sarifEnvelope([
+      {
+        ruleId: "sample-rule",
+        level: "error",
+        message: { text: "Ordinary fixture finding" },
+        locations: [2, 1, 3].map((startLine) => ({
+          physicalLocation: { artifactLocation: { uri: "sample.js" }, region: { startLine } },
+        })),
+      },
+    ]);
+    const { row, exit } = await checkWithSemgrep(t, report, { lenient: true, sarif });
+    const labels = { file: "sample.js", pattern: "sample-rule" };
+    assert.equal(exit, 1);
+    assert.equal(row.evidenceStatus, "partial");
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [2, 1].map((line) => ({ ...labels, line })),
+          reported: [labels],
+        },
+      },
+      { severity: "high", evidence: { status: "invalid", reported: [labels] } },
+    ]);
+  },
+);
+
+it(
   "keeps a Semgrep-reported suppression active when its reason has no verified authority",
   posix,
   async (t) => {
