@@ -159,7 +159,7 @@ describe("self-audit-counts — ADR files and kit's own docs", () => {
       write(
         root,
         "docs/adr/0002-floor.md",
-        "title: Floor — four runtime deps\n## Amended: three runtime deps <!-- kit-self-audit: allow-count -->\n",
+        "title: Floor — four runtime deps\n## Amended 2026-11-18: three runtime deps <!-- kit-self-audit: allow-count: This floor predates the next amendment. -->\n",
       );
       const got = analyzeCountClaims(root, 0).map((m) => `${m.file}:${m.line} ${m.stated}`);
       assert.deepEqual(got, ["docs/adr/0002-floor.md:1 4"]);
