@@ -246,7 +246,8 @@ function indexNative(matches: Match[]): IndexedNative {
 }
 
 function consumeNative(raw: Match, native: IndexedNative): Match | undefined {
-  if (!raw.id || !raw.path || raw.line === undefined || raw.malformed) return undefined;
+  // Matching incomplete observations avoids double counting. Scope still needs a valid location.
+  if (!raw.id || !raw.path || raw.malformed) return undefined;
   const bucket = native.get(key(raw));
   if (!bucket) return undefined;
   const allowed = levels.slice(0, priority[raw.level] + 1).reverse();
