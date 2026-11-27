@@ -17,6 +17,7 @@ import { checkTools, type ToolStatus } from "./check-tools.js";
 import { checkServices, type ServiceStatus } from "./check-services.js";
 import { checkSecrets, type SecretStatus } from "./check-secrets.js";
 import { resolveAirGap } from "./airgap/config.js";
+import { localAirGapRefusal } from "./airgap/local-posture.js";
 import { checkSkills, type SkillCheckResult } from "./check-skills.js";
 import {
   checkHooks,
@@ -167,10 +168,11 @@ async function upstreamDimension(
 
 /** The security dimension: the scanners, then one row per runtime the project uses. */
 async function securityRows(cwd: string, online: boolean | undefined, config: kitConfig) {
+  const auditRefusal = localAirGapRefusal(cwd, process.env, resolveAirGap(config.air_gap).enabled);
   const rows = await checkSecurityWithProjects(
     cwd,
     config.projects?.paths,
-    checkSecurity,
+    (root, level) => checkSecurity(root, level, auditRefusal),
     clientExposureExtras(config),
   );
   const tagged = await tagWithDeployed(rows, config, cwd, online);

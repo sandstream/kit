@@ -254,10 +254,7 @@ describe("kit scan: air-gap", { skip }, () => {
     tool(f, "grype", `echo '${EMPTY_SARIF}'`);
     const r = await scan(f, [], { KIT_AIRGAP: "1", KIT_SEMGREP_CONFIG: "p/default" });
     assert.equal(r.exitCode, 0, r.stdout + r.stderr);
-    assert.match(
-      plain(r.stderr),
-      /! air-gap: KIT_SEMGREP_CONFIG='p\/default' is a registry config [^\n]*semgrep is NOT run air-gapped/,
-    );
+    assert.match(plain(r.stderr), /! air-gap: configured Semgrep rules require a network request/);
   });
 });
 

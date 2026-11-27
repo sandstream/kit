@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,7 @@ it(
   "keeps a high finding and rejects a clean exit when the npm package inventory is unverified",
   { skip: process.platform === "win32" ? "The test shim uses a POSIX shebang." : false },
   (t) => {
-    const { project } = auditFixture(t);
+    const { project, env } = auditFixture(t);
     const bin = join(project, "bin");
     const report = join(project, "audit.json");
     mkdirSync(bin);
@@ -60,8 +60,8 @@ it(
         {
           cwd: project,
           env: {
-            ...process.env,
-            PATH: bin + delimiter + process.env.PATH,
+            ...env,
+            PATH: bin + delimiter + (env.PATH ?? ""),
             KIT_AUDIT_TEST_REPORT: report,
             KIT_AUDIT_TEST_EXIT: String(high),
           },
@@ -80,5 +80,53 @@ it(
     assert.equal(positive.status, 1);
     assert.match(positive.stderr, /1 high/);
     assert.match(positive.stderr, /coverage unverified/i);
+  },
+);
+
+it(
+  "refuses the CI audit and the baseline writer without starting npm in air gap",
+  { skip: process.platform === "win32" ? "The test shim uses a POSIX shebang." : false },
+  (t) => {
+    const { project, env } = auditFixture(t);
+    const bin = join(project, "bin");
+    const marker = join(project, "audit-started");
+    const baseline = join(project, ".kit", "advisories.json");
+    const original = '{ "advisories": {} }\n';
+    mkdirSync(bin);
+    mkdirSync(join(project, ".kit"));
+    writeFileSync(
+      join(bin, "npm"),
+      `#!${process.execPath}\nrequire('node:fs').writeFileSync(${JSON.stringify(marker)}, '');\n`,
+      { mode: 0o700 },
+    );
+    writeFileSync(join(project, "package-lock.json"), '{"lockfileVersion":3,"packages":{"":{}}}');
+    writeFileSync(join(project, ".kit.toml"), "version = 1\n[air_gap]\nenabled = true\n");
+    writeFileSync(baseline, original);
+    const options = {
+      cwd: project,
+      env: { ...env, PATH: bin + delimiter + (env.PATH ?? ""), KIT_AIRGAP: "0" },
+      encoding: "utf8" as const,
+      timeout: 15_000,
+    };
+
+    const gate = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("../scripts/npm-audit-gate.mjs", import.meta.url))],
+      options,
+    );
+    assert.ifError(gate.error);
+    assert.equal(gate.status, 1, gate.stderr + gate.stdout);
+    assert.match(gate.stderr, /coverage unverified: .*air-gap/i);
+
+    const accept = spawnSync(
+      process.execPath,
+      [fileURLToPath(new URL("./cli.js", import.meta.url)), "security", "advisories", "--accept"],
+      options,
+    );
+    assert.ifError(accept.error);
+    assert.equal(accept.status, 1, accept.stderr + accept.stdout);
+    assert.match(accept.stderr, /audit could not run: .*air-gap/i);
+    assert.equal(readFileSync(baseline, "utf8"), original);
+    assert.equal(existsSync(marker), false);
   },
 );

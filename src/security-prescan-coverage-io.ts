@@ -8,33 +8,50 @@ import { parseJsonObject } from "./utils/json-object.js";
 import { sameIdentity } from "./utils/same-file.js";
 
 const COVERAGE_VERSION = "kit-prescan-coverage/v1";
+const MULTI_SCANNER_COVERAGE_VERSION = "kit-prescan-coverage/v2";
 const MAX_COVERAGE_BYTES = 1024 * 1024;
 const MAX_REPORT_BYTES = 64 * 1024 * 1024;
 const REPORT_SIZE_LIMIT = "Prescan report exceeds the 64 MiB read limit";
 const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/);
 const canonicalTimeSchema = z.string().max(27).refine(isCanonicalTime);
+const repoSchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((repo) => repo.trim() !== "" && !/[\x00-\x1f\x7f]/.test(repo));
 const witnessSchema = z.strictObject({
-  repo: z
-    .string()
-    .min(1)
-    .max(4096)
-    .refine((repo) => repo.trim() !== "" && !/[\x00-\x1f\x7f]/.test(repo)),
+  repo: repoSchema,
   scope: sha256Schema,
   history: sha256Schema,
 });
+const npmWitnessSchema = z.strictObject({
+  repo: repoSchema,
+  lockfile: z.enum(["npm-shrinkwrap.json", "package-lock.json"]),
+});
 
 export type PrescanCoverageWitness = z.infer<typeof witnessSchema>;
+export type NpmPrescanCoverageWitness = z.infer<typeof npmWitnessSchema>;
 
+const coverageFields = {
+  reportSha256: sha256Schema,
+  generationSha256: sha256Schema,
+  startedAt: canonicalTimeSchema,
+  observedAt: canonicalTimeSchema,
+};
+const legacyCoverageSchema = z.strictObject({
+  ...coverageFields,
+  version: z.literal(COVERAGE_VERSION),
+  scanner: z.literal("gitleaks"),
+  witnesses: z.array(witnessSchema).min(1).refine(uniqueRepos),
+});
+const multiScannerCoverageSchema = z.strictObject({
+  ...coverageFields,
+  version: z.literal(MULTI_SCANNER_COVERAGE_VERSION),
+  witnesses: z.array(witnessSchema).refine(uniqueRepos),
+  npmAudit: z.array(npmWitnessSchema).min(1).refine(uniqueRepos),
+});
 const coverageSchema = z
-  .strictObject({
-    version: z.literal(COVERAGE_VERSION),
-    scanner: z.literal("gitleaks"),
-    reportSha256: sha256Schema,
-    generationSha256: sha256Schema,
-    startedAt: canonicalTimeSchema,
-    observedAt: canonicalTimeSchema,
-    witnesses: z.array(witnessSchema).min(1).refine(uniqueRepos),
-  })
+  .discriminatedUnion("version", [legacyCoverageSchema, multiScannerCoverageSchema])
   .refine(({ startedAt, observedAt }) => Date.parse(startedAt) <= Date.parse(observedAt));
 
 type CoverageStatus = "missing" | "unavailable" | "malformed" | "mismatched" | "stale";
@@ -44,6 +61,7 @@ type ReportPair =
       bytes: Buffer;
       coverageStatus: "verified";
       coverage: PrescanCoverageWitness[];
+      npmAudit?: NpmPrescanCoverageWitness[];
       startedAt: string;
       observedAt: string;
     }
@@ -51,7 +69,7 @@ type ReportPair =
 
 type ReportSnapshot = { bytes: Buffer; stat?: BigIntStats };
 
-function uniqueRepos(witnesses: readonly PrescanCoverageWitness[]): boolean {
+function uniqueRepos(witnesses: ReadonlyArray<{ repo: string }>): boolean {
   return new Set(witnesses.map(({ repo }) => repo)).size === witnesses.length;
 }
 
@@ -143,6 +161,7 @@ export async function readPrescanReportPair(reportPath: string): Promise<ReportP
     bytes,
     coverageStatus: "verified",
     coverage: data.witnesses,
+    ...("npmAudit" in data && { npmAudit: data.npmAudit }),
     startedAt: data.startedAt,
     observedAt: data.observedAt,
   };
@@ -154,16 +173,20 @@ export async function writePrescanReportPair(
   jsonl: string,
   coverage: readonly PrescanCoverageWitness[],
   observedAt: string,
-  startedAt = observedAt,
+  {
+    startedAt = observedAt,
+    npmAudit = [],
+  }: { startedAt?: string; npmAudit?: readonly NpmPrescanCoverageWitness[] } = {},
 ): Promise<string | undefined> {
   await writeFileExclusive(reportPath, jsonl, 0o600);
-  if (coverage.length === 0) return undefined;
+  if (coverage.length === 0 && npmAudit.length === 0) return undefined;
   try {
     const { bytes, stat } = await readSnapshot(reportPath);
     if (!stat || !bytes.equals(Buffer.from(jsonl))) return undefined;
     const payload = coverageSchema.safeParse({
-      version: COVERAGE_VERSION,
-      scanner: "gitleaks",
+      ...(npmAudit.length
+        ? { version: MULTI_SCANNER_COVERAGE_VERSION, npmAudit }
+        : { version: COVERAGE_VERSION, scanner: "gitleaks" }),
       reportSha256: sha256(bytes),
       generationSha256: generationSha256(stat),
       startedAt,

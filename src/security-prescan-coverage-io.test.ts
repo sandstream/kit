@@ -33,10 +33,36 @@ async function reportFile(t: TestContext): Promise<string> {
   return join(directory, "prescan.jsonl");
 }
 
+it("binds npm and Gitleaks evidence to the same unchanged report", async (t) => {
+  const path = await reportFile(t);
+  const npmAudit = [{ repo: witnesses[0].repo, lockfile: "npm-shrinkwrap.json" }] as const;
+  const sidecar = await writePrescanReportPair(path, jsonl, witnesses, observedAt, {
+    startedAt,
+    npmAudit,
+  });
+  assert.ok(sidecar);
+  assert.match(await readFile(sidecar, "utf8"), /kit-prescan-coverage\/v2/);
+  const bytes = Buffer.from(jsonl);
+  assert.deepEqual(await readPrescanReportPair(path), {
+    bytes,
+    coverageStatus: "verified",
+    coverage: witnesses,
+    npmAudit,
+    startedAt,
+    observedAt,
+  });
+  const changed = Buffer.concat([bytes, Buffer.from("\n")]);
+  await writeFile(path, changed);
+  assert.deepEqual(await readPrescanReportPair(path), {
+    bytes: changed,
+    coverageStatus: "mismatched",
+  });
+});
+
 describe("prescan coverage companion publication", () => {
   it("keeps exact JSONL bytes and verifies both typed witnesses", async (t) => {
     const path = await reportFile(t);
-    const sidecar = await writePrescanReportPair(path, jsonl, witnesses, observedAt, startedAt);
+    const sidecar = await writePrescanReportPair(path, jsonl, witnesses, observedAt, { startedAt });
     assert.equal(sidecar, `${path}.coverage.json`);
     const bytes = Buffer.from(jsonl);
     assert.deepEqual(await readFile(path), bytes);
@@ -109,7 +135,9 @@ describe("prescan coverage observation times", () => {
   it("keeps findings without publishing a backwards observation window", async (t) => {
     const path = await reportFile(t);
     assert.equal(
-      await writePrescanReportPair(path, jsonl, witnesses, observedAt, afterObservation),
+      await writePrescanReportPair(path, jsonl, witnesses, observedAt, {
+        startedAt: afterObservation,
+      }),
       undefined,
     );
     assert.deepEqual(await readPrescanReportPair(path), {

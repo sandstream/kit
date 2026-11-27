@@ -422,10 +422,25 @@ describe("isLocalSemgrepConfig (air-gap egress gate)", () => {
     assert.equal(isLocalSemgrepConfig(""), false);
     assert.equal(isLocalSemgrepConfig("  "), false);
   });
+  it("rejects ruleset URLs, remote shares and hosted configuration names", () => {
+    const remoteConfigs = [
+      "https://example.invalid/semgrep.yml",
+      "s/saved-rules",
+      "r2c",
+      "policy",
+      "code,secrets",
+      "//server/share/rules.yml",
+      String.raw`\\server\share\rules.yml`,
+    ];
+    for (const config of remoteConfigs) assert.equal(isLocalSemgrepConfig(config), false, config);
+  });
+
   it("filesystem ruleset paths are local (run air-gapped)", () => {
     assert.equal(isLocalSemgrepConfig("./rules.yml"), true);
     assert.equal(isLocalSemgrepConfig("/abs/rules"), true);
     assert.equal(isLocalSemgrepConfig(" ./local-rules.yml "), true);
+    assert.equal(isLocalSemgrepConfig("rules.yml"), true);
+    assert.equal(isLocalSemgrepConfig(String.raw`C:\kit\rules.yml`), true);
   });
 });
 
@@ -437,6 +452,7 @@ describe("airGapScanners — local semgrep is allowed offline, registry dropped"
     assert.ok(semgrep, "semgrep present in air-gap plan");
     const i = semgrep!.args.indexOf("--config");
     assert.equal(semgrep!.args[i + 1], "./rules.yml", "args rebuilt against the local ruleset");
+    assert.equal(plan.env.SEMGREP_ENABLE_VERSION_CHECK, "0");
   });
   it("drops semgrep when the config is a registry pack (egress)", () => {
     const plan = airGapScanners(SCANNERS, true, { KIT_SEMGREP_CONFIG: "p/default" });

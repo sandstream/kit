@@ -3,6 +3,7 @@
 // exceptions in audit-exceptions.json can cover findings that have no patched version.
 // The rules live in src/audit-exceptions.ts (build first). Exit 0 = clean or fully covered.
 import { spawnSync } from "node:child_process";
+import { localAirGapRefusal } from "../dist/airgap/local-posture.js";
 import { auditDecision } from "../dist/audit-exceptions.js";
 import {
   npmAuditArgs,
@@ -14,6 +15,11 @@ import { readNpmAuditScope, verifyNpmExecutionScope } from "../dist/npm-audit-sc
 import { prepareNpmAuditObservation } from "../dist/npm-audit-observation.js";
 
 const root = process.cwd();
+const refusal = localAirGapRefusal(root);
+if (refusal) {
+  console.error(`npm audit coverage unverified: ${refusal}`);
+  process.exit(1);
+}
 const scope = readNpmAuditScope(root);
 if ("status" in scope) {
   console.error(`npm audit coverage unverified: ${scope.reason}`);

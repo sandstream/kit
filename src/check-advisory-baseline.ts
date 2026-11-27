@@ -7,6 +7,7 @@
  */
 
 import type { SecurityCheckResult } from "./check-security.js";
+import { type AirGapRefusal, localAirGapRefusal } from "./airgap/local-posture.js";
 import {
   ADVISORY_BASELINE_FILE,
   baselineIsCurrent,
@@ -89,6 +90,7 @@ function incompleteAudit(
 export async function checkAdvisoryBaseline(
   root: string,
   audit = runAudit,
+  inheritedRefusal?: AirGapRefusal,
 ): Promise<SecurityCheckResult> {
   const base: Omit<SecurityCheckResult, "status" | "detail"> = {
     category: "dependency",
@@ -116,11 +118,12 @@ export async function checkAdvisoryBaseline(
       suggestion: "Restore or correct the advisory baseline before re-running the check.",
     };
 
-  if (["1", "true", "yes"].includes((process.env.KIT_AIRGAP ?? "").trim().toLowerCase())) {
+  const refusal = inheritedRefusal ?? localAirGapRefusal(root);
+  if (refusal) {
     return {
       ...base,
       status: "skip",
-      detail: "air-gap posture: an advisory audit needs the registry",
+      detail: refusal,
     };
   }
 

@@ -155,7 +155,10 @@ function findingRows(findings: SurfaceFinding[]): SecurityCheckResult[] {
  * registry a package came from. So it is never on by default. A project in an air gap (config or
  * `KIT_AIRGAP`) reads only the cache; a config that cannot be read counts as an air gap.
  */
-export async function advisoryOptionsFor(root: string): Promise<SurfaceOptions> {
+export async function advisoryOptionsFor(
+  root: string,
+  inheritedOffline = false,
+): Promise<SurfaceOptions> {
   if (process.env.KIT_ADVISORIES === "0") return {};
   let offline = true;
   let asked = process.env.KIT_ADVISORIES === "1";
@@ -166,7 +169,7 @@ export async function advisoryOptionsFor(root: string): Promise<SurfaceOptions> 
     ]);
     const config = await loadConfig(join(root, ".kit.toml"));
     asked ||= config.scan?.advisories === true;
-    offline = resolveAirGap(config.air_gap).enabled;
+    offline = inheritedOffline || resolveAirGap(config.air_gap).enabled;
   } catch {
     offline = true;
   }

@@ -164,6 +164,26 @@ describe("watchSkillDeps caching and limits", () => {
     assert.equal(calls.length, 1);
     assert.deepEqual(second, first);
   });
+
+  it("uses only fresh past cache entries in cache-only mode", () => {
+    const skills = root();
+    const dir = skill(skills, "s");
+    const cache = join(root(), "c.json");
+    const bad: SkillDepsCheck = {
+      vulnerabilities: [{ package: "x", severity: "critical", title: "t" }],
+      majorsBehind: [],
+    };
+    const calls: string[] = [];
+    const checkedAt = Date.parse("2026-11-15T12:00:00Z");
+    const online = watchSkillDeps({ roots: [skills], cache }, deps(bad, calls, checkedAt));
+    const options = { roots: [skills], cache, cacheOnly: true };
+    const saved = readFileSync(cache);
+    assert.deepEqual(watchSkillDeps(options, deps(bad, calls, checkedAt + 1)), online);
+    assert.deepEqual(watchSkillDeps(options, deps(bad, calls, checkedAt - 1)), []);
+    assert.deepEqual(watchSkillDeps(options, deps(bad, calls, checkedAt + 24 * 3600_000)), []);
+    assert.deepEqual(calls, [dir]);
+    assert.deepEqual(readFileSync(cache), saved);
+  });
 });
 
 describe("watchSkillDeps failure handling", () => {

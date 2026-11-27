@@ -13,6 +13,7 @@
 import { resolve } from "node:path";
 import type { BaselineDiff } from "../advisory-baseline.js";
 import type { PrescanDiff, PrescanReport } from "../security-prescan.js";
+import { npmAuditCoverageGap } from "../security-prescan-diff.js";
 import { c } from "../utils/colors.js";
 import { hasFlag, flagValue } from "../utils/flags.js";
 import { loadConfig } from "../config.js";
@@ -132,6 +133,37 @@ async function compareCurrentPrescan(
   return diff.added.length === 0 && prescanComparisonComplete(diff);
 }
 
+function requestedNpmAuditProblem(
+  report: PrescanReport,
+  deep: boolean,
+  onlyChecks?: string[],
+  skipChecks?: string[],
+): string | undefined {
+  if (!onlyChecks?.includes("npm-audit") || skipChecks?.includes("npm-audit")) return undefined;
+  if (!deep) return "The npm audit prescan requires --deep.";
+  if (report.findings.some(npmAuditCoverageGap)) {
+    return "npm audit coverage is unavailable or incomplete.";
+  }
+}
+
+function printPrescanSummary(
+  report: PrescanReport,
+  durSec: number,
+  bySev: Record<string, number>,
+): void {
+  console.log(`${c.bold}Scanned${c.reset} ${report.repoCount} repo(s) in ${durSec}s`);
+  console.log(`${c.bold}Findings${c.reset}: ${report.findings.length} total`);
+  if (bySev.critical) console.log(`  ${c.red}critical${c.reset}: ${bySev.critical}`);
+  if (bySev.high) console.log(`  ${c.red}high    ${c.reset}: ${bySev.high}`);
+  if (bySev.medium) console.log(`  ${c.yellow}medium  ${c.reset}: ${bySev.medium}`);
+  if (bySev.low) console.log(`  ${c.dim}low     ${c.reset}: ${bySev.low}`);
+  if (bySev.info) console.log(`  ${c.dim}info    ${c.reset}: ${bySev.info}`);
+  console.log();
+  if (report.reportPath) console.log(`${c.dim}  raw:${c.reset}     ${report.reportPath}`);
+  if (report.summaryPath) console.log(`${c.dim}  summary:${c.reset} ${report.summaryPath}`);
+  console.log();
+}
+
 async function cmdSecurityPrescan(): Promise<boolean> {
   const root = process.argv[4];
   if (!root) {
@@ -186,14 +218,18 @@ async function cmdSecurityPrescan(): Promise<boolean> {
   });
   const durSec = Math.round((Date.now() - startMs) / 1000);
 
-  if (vsBaseline) return compareCurrentPrescan(vsBaseline, report, format);
+  const npmAuditProblem = requestedNpmAuditProblem(report, deep, onlyChecks, skipChecks);
+  if (npmAuditProblem) console.error(npmAuditProblem);
+  if (vsBaseline)
+    return (await compareCurrentPrescan(vsBaseline, report, format)) && !npmAuditProblem;
 
   const bySev: Record<string, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
   for (const f of report.findings) bySev[f.severity] = (bySev[f.severity] ?? 0) + 1;
   const requestedGitleaksSkipped =
     onlyChecks?.includes("secret-leak") &&
     report.findings.some((finding) => finding.category === "secret-leak-skipped");
-  const ok = bySev.critical === 0 && bySev.high === 0 && !requestedGitleaksSkipped;
+  const ok =
+    bySev.critical === 0 && bySev.high === 0 && !requestedGitleaksSkipped && !npmAuditProblem;
 
   if (format === "json") {
     // Emit machine-readable summary; raw findings live in report.reportPath.
@@ -221,18 +257,7 @@ async function cmdSecurityPrescan(): Promise<boolean> {
     return ok;
   }
 
-  console.log(`${c.bold}Scanned${c.reset} ${report.repoCount} repo(s) in ${durSec}s`);
-  console.log(`${c.bold}Findings${c.reset}: ${report.findings.length} total`);
-  if (bySev.critical) console.log(`  ${c.red}critical${c.reset}: ${bySev.critical}`);
-  if (bySev.high) console.log(`  ${c.red}high    ${c.reset}: ${bySev.high}`);
-  if (bySev.medium) console.log(`  ${c.yellow}medium  ${c.reset}: ${bySev.medium}`);
-  if (bySev.low) console.log(`  ${c.dim}low     ${c.reset}: ${bySev.low}`);
-  if (bySev.info) console.log(`  ${c.dim}info    ${c.reset}: ${bySev.info}`);
-  console.log();
-  if (report.reportPath) console.log(`${c.dim}  raw:${c.reset}     ${report.reportPath}`);
-  if (report.summaryPath) console.log(`${c.dim}  summary:${c.reset} ${report.summaryPath}`);
-  console.log();
-
+  printPrescanSummary(report, durSec, bySev);
   return ok;
 }
 
@@ -293,8 +318,10 @@ async function cmdSecurityPrescanDiff(): Promise<boolean> {
   console.log(
     `${c.bold}Added (regressions)${c.reset}: ${diff.added.length > 0 ? c.red : c.green}${diff.added.length}${c.reset}`,
   );
-  const historyAbsence = diff.removed.some(({ category }) => category === "secret-leak");
-  const removalLabel = historyAbsence ? "Removed (absent from scan)" : "Removed (fixed)";
+  const scannerAbsence = diff.removed.some(({ category }) =>
+    ["secret-leak", "npm-audit"].includes(category),
+  );
+  const removalLabel = scannerAbsence ? "Removed (absent from scan)" : "Removed (fixed)";
   console.log(`${c.bold}${removalLabel}${c.reset}: ${c.green}${diff.removed.length}${c.reset}`);
   console.log(
     `${c.bold}Unchanged${c.reset}:           ${c.dim}${diff.unchanged.length}${c.reset}\n`,
@@ -309,7 +336,7 @@ async function cmdSecurityPrescanDiff(): Promise<boolean> {
     }
     console.log();
   }
-  printRemovedPrescanFindings(diff, historyAbsence);
+  printRemovedPrescanFindings(diff, scannerAbsence);
   printPrescanCoverageGaps(diff);
   return diff.added.length === 0 && prescanComparisonComplete(diff);
 }

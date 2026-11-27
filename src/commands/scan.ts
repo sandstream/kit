@@ -149,17 +149,13 @@ async function applyAirGap(
   return { airgap };
 }
 
-/**
- * Loud rejection: a registry KIT_SEMGREP_CONFIG (p/<pack>, r/<rule>, auto) would fetch rules from
- * semgrep.dev = egress, so semgrep is NOT run air-gapped. Only a LOCAL ruleset path enables
- * semgrep offline.
- */
+/** Report when the configured Semgrep rules would require a network request. */
 async function warnRegistrySemgrep(): Promise<void> {
   const { isLocalSemgrepConfig } = await import("../scanners.js");
   const semCfg = process.env.KIT_SEMGREP_CONFIG?.trim();
   if (semCfg && !isLocalSemgrepConfig(semCfg)) {
     console.error(
-      `${c.yellow}! air-gap: KIT_SEMGREP_CONFIG='${semCfg}' is a registry config (would fetch from the semgrep registry = egress) — semgrep is NOT run air-gapped. Point KIT_SEMGREP_CONFIG at a local ruleset path to enable it offline.${c.reset}`,
+      `${c.yellow}! air-gap: configured Semgrep rules require a network request. Set KIT_SEMGREP_CONFIG to a local ruleset path.${c.reset}`,
     );
   }
 }

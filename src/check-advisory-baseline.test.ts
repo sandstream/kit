@@ -320,7 +320,7 @@ describe("checkAdvisoryBaseline without a complete scan", () => {
     const prev = process.env.KIT_AIRGAP;
     process.env.KIT_AIRGAP = "1";
     try {
-      const r = await checkAdvisoryBaseline(dir);
+      const r = await checkAdvisoryBaseline(dir, () => assert.fail("audit must not start"));
       assert.equal(r.status, "skip");
       assert.match(r.detail, /air-gap/);
     } finally {
@@ -328,6 +328,44 @@ describe("checkAdvisoryBaseline without a complete scan", () => {
       else process.env.KIT_AIRGAP = prev;
       rmTemp(dir);
     }
+  });
+});
+
+describe("checkAdvisoryBaseline when coverage is unavailable", () => {
+  it("skips a valid baseline under local or inherited air gap", async (t) => {
+    const dir = repo({ baseline: [], lockfile: "package-lock.json" });
+    t.after(() => rmTemp(dir));
+    const audit = () => assert.fail("audit must not start");
+
+    const inherited = await checkAdvisoryBaseline(
+      dir,
+      audit,
+      "Package advisory checks are unavailable in air-gap mode.",
+    );
+    assert.equal(inherited.status, "skip");
+    assert.match(inherited.detail, /air-gap/i);
+
+    writeFileSync(join(dir, ".kit.toml"), "version = 1\n[air_gap]\nenabled = true\n");
+    const local = await checkAdvisoryBaseline(dir, audit);
+    assert.equal(local.status, "skip");
+    assert.match(local.detail, /air-gap/i);
+  });
+
+  it("still reports a missing or malformed baseline under air gap", async (t) => {
+    const dir = repo();
+    t.after(() => rmTemp(dir));
+    const audit = () => assert.fail("audit must not start");
+
+    const refusal = "Could not verify the local air-gap setting.";
+    const missing = await checkAdvisoryBaseline(dir, audit, refusal);
+    assert.equal(missing.status, "skip");
+    assert.match(missing.detail, /no \.kit\/advisories\.json/);
+
+    mkdirSync(join(dir, ".kit"));
+    writeFileSync(join(dir, ADVISORY_BASELINE_FILE), "{");
+    const malformed = await checkAdvisoryBaseline(dir, audit, refusal);
+    assert.equal(malformed.status, "fail");
+    assert.equal(malformed.evidenceStatus, "malformed");
   });
 
   it("fails with didNotRun when the audit itself could not produce a result", async () => {

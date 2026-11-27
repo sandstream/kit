@@ -45,6 +45,8 @@ export interface WatchOptions {
   cache: string;
   /** Write nothing. The result is still reported. */
   readOnly?: boolean;
+  /** Report only fresh, lock-bound results already in the cache. */
+  cacheOnly?: boolean;
   /** Stop starting new checks after this many milliseconds. */
   budgetMs?: number;
 }
@@ -274,16 +276,25 @@ interface LookupContext {
   deps: WatchDeps;
   started: number;
   budget: number;
+  cacheOnly?: boolean;
 }
 
 /** A cached result that is under a day old and matches the lockfile, else a new check if time allows. */
 function lookup(ctx: LookupContext, dir: string, hash: string): Looked {
   const { cache, deps } = ctx;
   const hit = cache[dir];
-  if (hit && hit.lockHash === hash && deps.now() < hit.checkedAt + DAY_MS) {
+  const now = deps.now();
+  if (
+    hit &&
+    hit.lockHash === hash &&
+    Number.isFinite(hit.checkedAt) &&
+    hit.checkedAt <= now &&
+    now < hit.checkedAt + DAY_MS
+  ) {
     return { result: hit.result, fresh: false };
   }
-  if (deps.now() - ctx.started >= ctx.budget) return "over-budget";
+  if (ctx.cacheOnly) return "failed";
+  if (now - ctx.started >= ctx.budget) return "over-budget";
   try {
     return { result: deps.check(dir), fresh: true };
   } catch {
@@ -296,6 +307,7 @@ export function watchSkillDeps(options: WatchOptions, deps: WatchDeps): string[]
   const started = deps.now();
   const budget = options.budgetMs ?? DEFAULT_BUDGET_MS;
   const cache = readCache(options.cache);
+  const context = { cache, deps, started, budget, cacheOnly: options.cacheOnly };
   const notes: string[] = [];
   let skipped = 0;
   let dirty = false;
@@ -307,7 +319,7 @@ export function watchSkillDeps(options: WatchOptions, deps: WatchDeps): string[]
     }
     const hash = safeLockHash(dir);
     if (hash === undefined) continue;
-    const got = lookup({ cache, deps, started, budget }, dir, hash);
+    const got = lookup(context, dir, hash);
     if (got === "over-budget") {
       skipped += 1;
       continue;

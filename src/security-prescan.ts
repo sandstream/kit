@@ -27,7 +27,7 @@
  * authed, etc.) emits a "skipped" finding instead of failing the whole sweep.
  */
 
-import { npmAuditLockfile, runNpmAudit } from "./npm-audit-scope.js";
+import { type AirGapRefusal, localAirGapRefusal } from "./airgap/local-posture.js";
 import { readFile, writeFile, mkdir, readdir, access } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
@@ -41,9 +41,11 @@ import {
   prepareBumblebee,
 } from "./security-prescan-bumblebee.js";
 import { runGitleaksPrescan } from "./security-prescan-gitleaks.js";
+import { checkNpmAudit } from "./security-prescan-npm-audit.js";
 import {
   readPrescanReportPair,
   writePrescanReportPair,
+  type NpmPrescanCoverageWitness,
   type PrescanCoverageWitness,
 } from "./security-prescan-coverage-io.js";
 
@@ -83,6 +85,8 @@ export interface PrescanFinding {
  */
 export interface PrescanCheckContext {
   bumblebeeInstall?: { binPath: string; catalogDir: string } | null;
+  /** The prescan root can prohibit a registry audit in every discovered repo. */
+  npmAuditRefusal?: AirGapRefusal;
 }
 
 export interface PrescanCheck {
@@ -127,6 +131,7 @@ export interface PrescanReport {
   repoCount: number;
   findings: PrescanFinding[];
   gitleaksCoverage?: PrescanCoverageWitness[];
+  npmAuditCoverage?: NpmPrescanCoverageWitness[];
   readGap?: "partial" | "malformed";
   reportPath?: string;
   summaryPath?: string;
@@ -404,47 +409,6 @@ async function checkGitHubMeta(repo: string): Promise<PrescanFinding[]> {
   return findings;
 }
 
-// ── Deep check: npm audit ──────────────────────────────────────────────────
-
-async function checkNpmAudit(repo: string): Promise<PrescanFinding[]> {
-  if (!(await pathExists(join(repo, "package.json")))) return [];
-  if (!npmAuditLockfile(repo)) {
-    return [
-      finding(
-        repo,
-        "npm-audit-skipped",
-        "info",
-        "no package-lock.json — skipping npm audit",
-        "run: npm install to generate lockfile",
-      ),
-    ];
-  }
-  const { report, gap } = await runNpmAudit(repo, 120_000);
-  const findings: PrescanFinding[] = [];
-  const { high, critical } = report.metadata.vulnerabilities;
-  if (high + critical > 0) {
-    const top = Object.values(report.vulnerabilities)
-      .filter(({ severity }) => severity === "high" || severity === "critical")
-      .slice(0, 3)
-      .map(({ name }) => name);
-    findings.push(
-      finding(
-        repo,
-        "npm-audit",
-        critical > 0 ? "critical" : "high",
-        `${critical} critical + ${high} high vulnerabilities (top: ${top.join(", ")})`,
-        "review individual npm audit findings",
-      ),
-    );
-  }
-  if (gap) {
-    findings.push(
-      finding(repo, "npm-audit-error", "medium", gap.reason, "rerun the dependency audit"),
-    );
-  }
-  return findings;
-}
-
 // ── Deep check: workflow drift ─────────────────────────────────────────────
 
 async function checkWorkflowDrift(repo: string): Promise<PrescanFinding[]> {
@@ -497,6 +461,13 @@ const GITLEAKS_CHECK: PrescanCheck = {
   run: async (repo) => (await checkSecretLeakage(repo)).rows,
 };
 
+const NPM_AUDIT_CHECK: PrescanCheck = {
+  name: "npm-audit",
+  tier: "deep",
+  scope: "per-repo",
+  run: async (repo, ctx) => (await checkNpmAudit(repo, ctx.npmAuditRefusal)).rows,
+};
+
 export const BUILTIN_CHECKS: PrescanCheck[] = [
   {
     name: "gitignore-holes",
@@ -512,7 +483,7 @@ export const BUILTIN_CHECKS: PrescanCheck[] = [
   },
   GITLEAKS_CHECK,
   { name: "github-meta", tier: "default", scope: "per-repo", run: (repo) => checkGitHubMeta(repo) },
-  { name: "npm-audit", tier: "deep", scope: "per-repo", run: (repo) => checkNpmAudit(repo) },
+  NPM_AUDIT_CHECK,
   {
     name: "workflow-drift",
     tier: "deep",
@@ -553,18 +524,24 @@ function selectChecks(
 
 // ── Main entry point ───────────────────────────────────────────────────────
 
+type Coverage = { gitleaks: PrescanCoverageWitness[]; npmAudit: NpmPrescanCoverageWitness[] };
+
 async function runRepoPrescan(
   repo: string,
   checks: PrescanCheck[],
   ctx: PrescanCheckContext,
   findings: PrescanFinding[],
-  coverage: PrescanCoverageWitness[],
+  coverage: Coverage,
 ): Promise<void> {
   for (const check of checks) {
     if (check === GITLEAKS_CHECK) {
       const { rows, witness } = await checkSecretLeakage(repo);
       findings.push(...rows);
-      if (witness) coverage.push({ repo, ...witness });
+      if (witness) coverage.gitleaks.push({ repo, ...witness });
+    } else if (check === NPM_AUDIT_CHECK) {
+      const { rows, witness } = await checkNpmAudit(repo, ctx.npmAuditRefusal);
+      findings.push(...rows);
+      if (witness) coverage.npmAudit.push(witness);
     } else {
       findings.push(...(await check.run(repo, ctx)));
     }
@@ -584,7 +561,7 @@ async function persistPrescanPair(
     jsonl,
     report.gitleaksCoverage ?? [],
     report.finishedAt,
-    report.startedAt,
+    { startedAt: report.startedAt, npmAudit: report.npmAuditCoverage },
   );
   await writeFile(summaryPath, renderSummary(report), { encoding: "utf-8", mode: 0o600 });
   report.reportPath = reportPath;
@@ -610,7 +587,7 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
   const repos =
     excludes.length === 0 ? allRepos : allRepos.filter((r) => !excludes.some((p) => r.includes(p)));
   const findings: PrescanFinding[] = [];
-  const coverage: PrescanCoverageWitness[] = [];
+  const coverage: Coverage = { gitleaks: [], npmAudit: [] };
 
   const checks = selectChecks(
     [...BUILTIN_CHECKS, ...(opts.extraChecks ?? [])],
@@ -623,6 +600,9 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
   );
   const ctx: PrescanCheckContext = {
     bumblebeeInstall: usesBumblebee ? await prepareBumblebee(opts.root, findings) : null,
+    npmAuditRefusal: checks.some(({ name }) => name === "npm-audit")
+      ? localAirGapRefusal(opts.root)
+      : undefined,
   };
   const globalChecks = checks.filter((c) => c.scope === "global");
   const perRepoChecks = checks.filter((c) => c.scope === "per-repo");
@@ -644,7 +624,8 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
     root: opts.root,
     repoCount: repos.length,
     findings,
-    ...(coverage.length && { gitleaksCoverage: coverage }),
+    ...(coverage.gitleaks.length && { gitleaksCoverage: coverage.gitleaks }),
+    ...(coverage.npmAudit.length && { npmAuditCoverage: coverage.npmAudit }),
   };
 
   if (opts.persist !== false) {
@@ -730,15 +711,18 @@ function readFindings(bytes: Buffer): Pick<PrescanReport, "findings" | "readGap"
 
 export async function loadReport(jsonlPath: string): Promise<PrescanReport> {
   const pair = await readPrescanReportPair(jsonlPath);
-  const { findings, readGap } = readFindings(pair.bytes);
-  const coverage = !readGap && pair.coverageStatus === "verified" ? pair : undefined;
-  return {
-    startedAt: coverage?.startedAt ?? findings[0]?.timestamp ?? "",
-    finishedAt: coverage?.observedAt ?? findings.at(-1)?.timestamp ?? "",
+  const saved = readFindings(pair.bytes);
+  const report: PrescanReport = {
+    startedAt: saved.findings[0]?.timestamp ?? "",
+    finishedAt: saved.findings.at(-1)?.timestamp ?? "",
     root: "",
-    repoCount: new Set(findings.map((f) => f.repo)).size,
-    findings,
-    ...(coverage && { gitleaksCoverage: coverage.coverage }),
-    ...(readGap && { readGap }),
+    repoCount: new Set(saved.findings.map((f) => f.repo)).size,
+    ...saved,
   };
+  if (saved.readGap || pair.coverageStatus !== "verified") return report;
+  report.startedAt = pair.startedAt;
+  report.finishedAt = pair.observedAt;
+  if (pair.coverage.length) report.gitleaksCoverage = pair.coverage;
+  if (pair.npmAudit) report.npmAuditCoverage = pair.npmAudit;
+  return report;
 }

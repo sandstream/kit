@@ -1,4 +1,5 @@
 import { advisoryOptionsFor, checkDependencySurface } from "./check-dependency-surface.js";
+import { localAirGapRefusal, type AirGapRefusal } from "./airgap/local-posture.js";
 import { auditDecision } from "./audit-exceptions.js";
 import { skipsBasicScan } from "./basic-scan-skip.js";
 import { readFile, access, readdir } from "node:fs/promises";
@@ -32,6 +33,7 @@ import {
   isAirGap,
   isLocalSemgrepConfig,
   PROVIDER_GLOB,
+  SEMGREP_OFFLINE_ENV,
 } from "./scanners.js";
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
@@ -597,7 +599,10 @@ async function highFindingsResult(
 /**
  * Run npm audit and check for high/critical vulnerabilities
  */
-export async function checkNpmAudit(root: string): Promise<SecurityCheckResult> {
+export async function checkNpmAudit(
+  root: string,
+  inheritedRefusal?: AirGapRefusal,
+): Promise<SecurityCheckResult> {
   try {
     // Check if package.json exists
     await access(resolve(root, "package.json"));
@@ -637,7 +642,7 @@ export async function checkNpmAudit(root: string): Promise<SecurityCheckResult> 
   }
 
   const timeout = Number(process.env.KIT_NPM_AUDIT_TIMEOUT_MS ?? "") || 300_000;
-  const { report, gap, findingSources } = await runNpmAudit(root, timeout);
+  const { report, gap, findingSources } = await runNpmAudit(root, timeout, inheritedRefusal);
   const { high, critical } = report.metadata.vulnerabilities;
   const row: SecurityCheckResult =
     high + critical > 0
@@ -2142,31 +2147,29 @@ function semgrepUnavailable(): SecurityCheckResult {
   };
 }
 
-function semgrepAirGapRefusal(config: string): SecurityCheckResult {
+function semgrepAirGapRefusal(): SecurityCheckResult {
   return {
     category: "supply-chain",
     name: SEMGREP_NAME,
     status: "skip",
-    detail: `air-gap: refusing registry semgrep config '${config}' (would egress) — set KIT_SEMGREP_CONFIG to a local ruleset path`,
+    detail:
+      "air-gap: Semgrep rules require a network request. Set KIT_SEMGREP_CONFIG to a local ruleset path.",
   };
 }
 
-async function checkSemgrep(projectRoot: string): Promise<SecurityCheckResult> {
-  // SAST is opt-in. Once requested, a missing scanner is an unscanned warning,
-  // while air-gap mode refuses registry rules before spawning the process.
+async function checkSemgrep(projectRoot: string, offline: boolean): Promise<SecurityCheckResult> {
   if (!process.env.KIT_SEMGREP_CONFIG?.trim()) return semgrepNotConfigured();
+  const config = semgrepConfig(process.env);
+  if (offline && !isLocalSemgrepConfig(config)) return semgrepAirGapRefusal();
+
   const semgrepBin = await resolveToolBin("semgrep");
   if (!semgrepBin) return semgrepUnavailable();
-
-  const config = semgrepConfig(process.env);
-  if (isAirGap(process.env) && !isLocalSemgrepConfig(config)) {
-    return semgrepAirGapRefusal(config);
-  }
   const { collectSemgrepReports } = await import("./scan-semgrep-coverage.js");
+  const env = offline ? { ...process.env, ...SEMGREP_OFFLINE_ENV } : process.env;
   const { process: result, report } = await collectSemgrepReports(
     projectRoot,
     buildSemgrepArgs({ mode: "json", config }),
-    (args, root) => execFileNoThrow(semgrepBin, args, { timeout: 120_000, cwd: root }),
+    (args, root) => execFileNoThrow(semgrepBin, args, { timeout: 120_000, cwd: root, env }),
   );
   const { count, blocking, scanned } = report;
   const row: SecurityCheckResult =
@@ -2322,7 +2325,7 @@ async function bumblebeeCatalogAdvisory(
   return bumblebeeStaleCatalogVerdict(outcome, ageDays, update, profile);
 }
 
-async function checkBumblebee(root: string): Promise<SecurityCheckResult> {
+async function checkBumblebee(root: string, offline: boolean): Promise<SecurityCheckResult> {
   const context = bumblebeeContext();
   if (envFlagDisabled(process.env.KIT_BUMBLEBEE)) {
     if (context.required)
@@ -2335,7 +2338,7 @@ async function checkBumblebee(root: string): Promise<SecurityCheckResult> {
     };
   }
   const ensured = await ensureBumblebee({
-    allowDownload: bumblebeeDownloadAllowed(process.env),
+    allowDownload: !offline && bumblebeeDownloadAllowed(process.env),
   });
   if (!ensured.install) return bumblebeeInstallFailure(context, ensured.reason, ensured.kind);
 
@@ -2372,20 +2375,27 @@ function describeFindings(findings: BumblebeeFinding[]): string {
 
 async function runPrimarySecurityChecks(
   root: string,
-  level: SecurityLevel = "all",
+  level: SecurityLevel,
+  refusal: AirGapRefusal | undefined,
 ): Promise<SecurityCheckResult[]> {
+  const offline = refusal !== undefined;
   const { checkCodeGuardrails } = await import("./check-code-guardrails.js");
   // Started only when asked for, so a project run does not scan git history again.
   const repo =
     level === "project"
       ? []
-      : [checkEnvGitignored(root), checkSecretsInCode(root), checkSocket(), checkBumblebee(root)];
-  if (level !== "project") repo.push(checkSemgrep(root));
+      : [
+          checkEnvGitignored(root),
+          checkSecretsInCode(root),
+          checkSocket(),
+          checkBumblebee(root, offline),
+        ];
+  if (level !== "project") repo.push(checkSemgrep(root, offline));
   const project =
     level === "repo"
       ? []
       : [
-          checkNpmAudit(root),
+          checkNpmAudit(root, refusal),
           checkPipAudit(root),
           checkPinnedVersions(root),
           checkTrivy(root),
@@ -2402,7 +2412,9 @@ async function runPrimarySecurityChecks(
   const lockfileResults = level === "repo" ? [] : await checkLockfilesCommitted(root);
   const codeResults = level === "repo" ? [] : await checkCodeGuardrails(root);
   const surfaceResults =
-    level === "repo" ? [] : await checkDependencySurface(root, await advisoryOptionsFor(root));
+    level === "repo"
+      ? []
+      : await checkDependencySurface(root, await advisoryOptionsFor(root, offline));
   return [
     ...(await Promise.all([...project, ...repo])),
     ...lockfileResults,
@@ -2437,6 +2449,7 @@ async function loadGovernedConfig(root: string): Promise<import("./config.js").k
 async function appendProjectSecurityChecks(
   results: SecurityCheckResult[],
   root: string,
+  inheritedRefusal?: AirGapRefusal,
 ): Promise<SecurityCheckResult[]> {
   const { checkPolicyAgentWrites } = await import("./check-policy-ops.js");
   results.push(await checkPolicyAgentWrites(root));
@@ -2445,7 +2458,7 @@ async function appendProjectSecurityChecks(
   const scope = await scanScopeFacts(root);
   results.push(await checkScanScope(root, scope));
   const { checkAdvisoryBaseline } = await import("./check-advisory-baseline.js");
-  results.push(await checkAdvisoryBaseline(root));
+  results.push(await checkAdvisoryBaseline(root, undefined, inheritedRefusal));
   const governed = await loadGovernedConfig(root);
   const { checkExposureSet } = await import("./check-exposure-set.js");
   results.push(...(await checkExposureSet(root, governed)));
@@ -2473,16 +2486,19 @@ function finalizeSecurityChecks(results: SecurityCheckResult[]): SecurityCheckRe
 /**
  * Run all security checks against the governed root. Every filesystem read and scanner spawn
  * receives this root; callers may therefore audit another project without changing process cwd.
+ * Package advisories, Semgrep, and Bumblebee honor the effective air-gap setting.
  */
 export async function checkSecurity(
   cwd?: string,
   level: SecurityLevel = "all",
+  inheritedRefusal?: AirGapRefusal,
 ): Promise<SecurityCheckResult[]> {
   const root = cwd ?? process.cwd();
-  const results = await runPrimarySecurityChecks(root, level);
+  const refusal = inheritedRefusal ?? localAirGapRefusal(root);
+  const results = await runPrimarySecurityChecks(root, level, refusal);
   if (level === "project") return finalizeSecurityChecks(results);
   await appendHostSecurityChecks(results, root);
-  return finalizeSecurityChecks(await appendProjectSecurityChecks(results, root));
+  return finalizeSecurityChecks(await appendProjectSecurityChecks(results, root, refusal));
 }
 
 /** Separate findings sink — deliberately NOT the chained audit log. */

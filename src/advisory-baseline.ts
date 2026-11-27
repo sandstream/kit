@@ -24,6 +24,7 @@ import { lstatSync, renameSync } from "node:fs";
 import { writeFile, mkdir, access, mkdtemp, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
+import { localAirGapRefusal } from "./airgap/local-posture.js";
 import {
   npmAuditArgs,
   npmAuditExecution,
@@ -389,6 +390,10 @@ export function runAudit(
   env: NodeJS.ProcessEnv = process.env,
 ): AuditOutcome {
   const { manager } = runner;
+  const refusal = localAirGapRefusal(root, env);
+  if (refusal) {
+    return { advisories: [], evidenceStatus: "unavailable", error: refusal, manager };
+  }
   if (isAdditionalManager(manager)) return runManagerAudit(root, runner, manager, timeoutMs, env);
   if (manager !== "npm") {
     return {

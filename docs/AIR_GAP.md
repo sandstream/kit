@@ -16,8 +16,9 @@ the internal mirrors below. Heavy scanners must use pre-synced **local databases
 ## Declarative config (recommended)
 
 Everything below can be set with `KIT_*` env vars **or** checked into
-`.kit.toml` so the enclave posture is reproducible and versioned. Env vars
-override the file when both are set.
+`.kit.toml` so the enclave posture is reproducible and versioned. Either source
+can enable air-gap mode. Environment variables override mirror values from the
+file.
 
 ```toml
 [air_gap]
@@ -77,6 +78,16 @@ What the mode does per scanner:
 | **osv-scanner** | adds `--offline` (point at a synced local OSV DB)                                                                                                             |
 | **snyk**        | **skipped** — talks to the Snyk cloud                                                                                                                         |
 | **semgrep**     | Registry configs are refused; an explicit local ruleset path can run offline.                                                                                 |
+
+Kit's npm advisory checks do not start npm in air-gap mode. `kit check` reports unavailable npm
+coverage, and a direct `kit security advisories --accept` leaves the baseline unchanged. The
+explicit CI npm audit gate reports unavailable coverage and fails. The session-start skill check
+can still show recent findings tied to the same lockfile from its cache.
+
+In `kit check`, air-gap mode also prevents Bumblebee binary downloads and
+refuses Semgrep registry rules before starting the scanner. An installed
+Bumblebee, local Semgrep rules and cached OSV advisory answers remain available.
+Child projects inherit the root's air-gap mode for package advisory checks.
 
 Install scanners through your internal package mirror or an approved binary
 cache. In connected mode kit may provision its pinned Bumblebee binary; air-gap

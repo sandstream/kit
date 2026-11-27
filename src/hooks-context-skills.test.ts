@@ -58,12 +58,13 @@ function fixture() {
   const calls = join(home, "npm-calls.log");
   mkdirSync(bin);
   const scripts = join(home, ".claude", "skills", "tillganglighet", "scripts");
+  const lockfile = join(scripts, "package-lock.json");
   mkdirSync(join(scripts, "node_modules"), { recursive: true });
   writeFileSync(join(scripts, "package.json"), '{"dependencies":{"axe-core":"4.10.3"}}');
-  writeFileSync(join(scripts, "package-lock.json"), LOCKFILE);
+  writeFileSync(lockfile, LOCKFILE);
   const observation = JSON.stringify({
     state: "complete",
-    lock: npmAuditJsonDigest(realpathSync(join(scripts, "package-lock.json"))),
+    lock: npmAuditJsonDigest(realpathSync(lockfile)),
     inventory: npmAuditInventoryDigest([["node_modules/axe-core", "axe-core", "4.10.3"]]),
     report: npmAuditJsonDigest(JSON.parse(AUDIT)),
   });
@@ -95,12 +96,13 @@ function fixture() {
         USERPROFILE: home,
         PATH: bin + delimiter + (process.env.PATH ?? ""),
         NO_COLOR: "1",
+        KIT_AIRGAP: "0",
         ...extra,
       },
     });
   const npmCalls = () =>
     existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean).length : 0;
-  return { home, bin, calls, run, npmCalls };
+  return { home, bin, calls, lockfile, run, npmCalls };
 }
 
 function declare(title: string, body: (f: () => ReturnType<typeof fixture>) => void): void {
@@ -228,5 +230,31 @@ declare("kit hooks context with a broken or untrusted setup", (f) => {
     });
     assert.equal(r.status, 0);
     assert.doesNotMatch(readFileSync(f().calls, "utf8"), /projskill/);
+  });
+});
+
+declare("kit hooks context in air gap", (f) => {
+  it("starts neither npm command with an empty cache", () => {
+    const { home, run, npmCalls } = f();
+    assert.equal(run({ KIT_AIRGAP: "1" }).status, 0);
+    writeFileSync(join(home, ".kit.toml"), "[air_gap]\nenabled = true\n");
+    assert.equal(run().status, 0);
+    assert.equal(npmCalls(), 0);
+    assert.equal(existsSync(join(home, ".kit", "skill-deps-watch.json")), false);
+    rmSync(join(home, ".kit.toml"));
+  });
+
+  it("reports a fresh cached finding and leaves it untouched when the lockfile changes", () => {
+    const { home, run, npmCalls, lockfile } = f();
+    const cache = join(home, ".kit", "skill-deps-watch.json");
+    assert.match(run().stdout, /1 known vulnerability \(1 high\) in axe-core/);
+    assert.equal(npmCalls(), 2);
+    const before = readFileSync(cache, "utf8");
+    writeFileSync(join(home, ".kit.toml"), "[air_gap]\nenabled = true\n");
+    assert.match(run().stdout, /1 known vulnerability \(1 high\) in axe-core/);
+    writeFileSync(lockfile, LOCKFILE + "\n");
+    assert.doesNotMatch(run().stdout, /known vulnerability/);
+    assert.equal(npmCalls(), 2);
+    assert.equal(readFileSync(cache, "utf8"), before);
   });
 });

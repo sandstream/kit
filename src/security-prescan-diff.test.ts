@@ -23,11 +23,14 @@ const scope = "a".repeat(64);
 const history = "b".repeat(64);
 const sameRepo = { repo: first, scope, history };
 const otherRepo = { repo: second, scope, history };
+const npmWitness = { repo: first, lockfile: "package-lock.json" } as const;
+const otherNpmWitness = { ...npmWitness, repo: second };
 
 function report(
   entries: Omit<PrescanFinding, "timestamp">[],
   gitleaksCoverage?: { repo: string; scope: string; history: string }[],
   observedAt = now,
+  npmAuditCoverage?: PrescanReport["npmAuditCoverage"],
 ): PrescanReport {
   return {
     startedAt: observedAt,
@@ -36,6 +39,7 @@ function report(
     repoCount: new Set(entries.map(({ repo }) => repo)).size,
     findings: entries.map((entry) => ({ ...entry, timestamp: now })),
     ...(gitleaksCoverage && { gitleaksCoverage }),
+    ...(npmAuditCoverage && { npmAuditCoverage }),
   };
 }
 
@@ -50,6 +54,20 @@ const incomplete = {
   category: "secret-leak-incomplete",
   detail: "scanner did not complete",
   severity: "high",
+} as const;
+const npmAuditFinding = {
+  repo: first,
+  category: "npm-audit",
+  detail: "1 high vulnerability in the first project",
+  severity: "high",
+} as const;
+const npmAuditUnavailable = {
+  repo: first,
+  category: "npm-audit-skipped",
+  detail: "Package advisory checks are unavailable in air-gap mode.",
+  severity: "info",
+  evidenceStatus: "unavailable",
+  didNotRun: true,
 } as const;
 
 it("keeps previous leaks unresolved only for repos with incomplete Gitleaks coverage", () => {
@@ -85,6 +103,84 @@ it("keeps repeated skips visible without counting them as findings or fixes", ()
   assert.deepEqual(diff.unchanged, []);
   assert.deepEqual(diff.coverageGaps, skipped.findings);
   assert.doesNotMatch(renderDiff(diff), /No drift/);
+});
+
+it("keeps npm findings unresolved only in the repo with unavailable npm coverage", () => {
+  const otherNpmFinding = {
+    ...npmAuditFinding,
+    repo: second,
+    detail: "1 high vulnerability in the second project",
+  };
+  const baseline = report([npmAuditFinding, otherNpmFinding, leak], [sameRepo], now, [
+    npmWitness,
+    otherNpmWitness,
+  ]);
+  const latest = report([npmAuditUnavailable], [sameRepo], later, [otherNpmWitness]);
+  const diff = diffReports(baseline, latest);
+  assert.deepEqual(diff.added, []);
+  assert.deepEqual(diff.unverified, baseline.findings.slice(0, 1));
+  assert.deepEqual(diff.removed, baseline.findings.slice(1));
+  assert.deepEqual(diff.coverageGaps, latest.findings);
+  const rendered = renderDiff(diff);
+  assert.match(rendered, /Unverified npm audit coverage/);
+  assert.match(rendered, /Prior findings unresolved: 1/);
+});
+
+it("leaves an npm finding unresolved without comparable coverage on both sides", () => {
+  const baseline = report([npmAuditFinding], [], now, [npmWitness]);
+  const latest = report([], [], later, [npmWitness]);
+  const noCoverage = report([], [], later);
+  const excludedRepo = report([], [], later, [otherNpmWitness]);
+  const replacedLock = report([], [], later, [{ ...npmWitness, lockfile: "npm-shrinkwrap.json" }]);
+  const sameTime = report([], [], now, [npmWitness]);
+  const legacyBaseline = report([npmAuditFinding]);
+  for (const [before, after] of [
+    [baseline, noCoverage],
+    [baseline, excludedRepo],
+    [baseline, replacedLock],
+    [baseline, sameTime],
+    [legacyBaseline, latest],
+  ]) {
+    const diff = diffReports(before, after);
+    assert.deepEqual(diff.removed, []);
+    assert.deepEqual(diff.unverified, before.findings);
+    assert.equal(diff.coverageGaps?.[0]?.repo, first);
+    assert.match(renderDiff(diff), /Unverified npm audit coverage/);
+  }
+});
+
+it("keeps npm audit errors as coverage gaps and keeps known findings in the diff", () => {
+  const baseline = report([npmAuditFinding], [], now, [npmWitness]);
+  const knownPositive = {
+    ...npmAuditFinding,
+    detail: "a different high finding from partial output",
+  };
+  const failure = {
+    repo: first,
+    category: "npm-audit-error",
+    detail: "npm audit did not verify the complete registry request",
+    severity: "medium",
+  } as const;
+  const latest = report([knownPositive, failure], [], later, [npmWitness]);
+  const diff = diffReports(baseline, latest);
+  assert.deepEqual(diff.added, latest.findings.slice(0, 1));
+  assert.deepEqual(diff.removed, []);
+  assert.deepEqual(diff.unverified, baseline.findings);
+  assert.deepEqual(diff.coverageGaps, latest.findings.slice(1));
+});
+
+it("keeps npm and Gitleaks coverage gaps independent in the same repo", () => {
+  const baseline = report([npmAuditFinding, leak], [sameRepo]);
+  const latest = report([incomplete, npmAuditUnavailable], [], later);
+  const diff = diffReports(baseline, latest);
+  assert.deepEqual(diff.added, []);
+  assert.deepEqual(diff.removed, []);
+  assert.deepEqual(diff.unverified, baseline.findings);
+  assert.deepEqual(diff.coverageGaps, latest.findings);
+  const rendered = renderDiff(diff);
+  assert.match(rendered, /Unverified Gitleaks coverage/);
+  assert.match(rendered, /Unverified npm audit coverage/);
+  assert.doesNotMatch(rendered, /No drift/);
 });
 
 it("keeps a reported finding even when the same run has a coverage gap", () => {
@@ -143,13 +239,9 @@ it("does not resolve a finding using an older saved scan of the same scope", asy
     "2026-06-09T00:00:00.000Z",
   );
   await writePrescanReportPair(older, "\n", paired, "2026-06-08T00:00:00.000Z");
-  await writePrescanReportPair(
-    overlap,
-    "\n",
-    paired,
-    "2026-06-10T00:00:00.000Z",
-    "2026-06-08T00:00:00.000Z",
-  );
+  await writePrescanReportPair(overlap, "\n", paired, "2026-06-10T00:00:00.000Z", {
+    startedAt: "2026-06-08T00:00:00.000Z",
+  });
   await writePrescanReportPair(examined, "\n", paired, "2026-06-10T00:00:00.000Z");
   const previous = await loadReport(baseline);
   for (const path of [older, overlap]) {

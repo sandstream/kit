@@ -1,4 +1,7 @@
-import type { PrescanCoverageWitness } from "./security-prescan-coverage-io.js";
+import type {
+  NpmPrescanCoverageWitness,
+  PrescanCoverageWitness,
+} from "./security-prescan-coverage-io.js";
 import { splitGitleaksOccurrences } from "./security-prescan-source-diff.js";
 import type { PrescanFinding, PrescanReport } from "./security-prescan.js";
 
@@ -11,22 +14,31 @@ export interface PrescanDiff {
   reportGaps?: { report: "baseline" | "latest"; status: "partial" | "malformed" }[];
 }
 
-function coverageGap(finding: PrescanFinding): boolean {
+function gitleaksCoverageGap(finding: PrescanFinding): boolean {
   return (
     finding.category === "secret-leak-skipped" || finding.category === "secret-leak-incomplete"
+  );
+}
+
+export function npmAuditCoverageGap(finding: PrescanFinding): boolean {
+  return (
+    finding.category === "npm-audit-error" ||
+    (finding.category === "npm-audit-skipped" &&
+      finding.evidenceStatus === "unavailable" &&
+      finding.didNotRun === true)
   );
 }
 
 function findingMap(report: PrescanReport): Map<string, PrescanFinding> {
   return new Map(
     report.findings
-      .filter((finding) => !coverageGap(finding))
+      .filter((finding) => !gitleaksCoverageGap(finding) && !npmAuditCoverageGap(finding))
       .map((f) => [`${f.repo}\x00${f.category}\x00${f.detail}`, f]),
   );
 }
 
-function availableScopes(report: PrescanReport): Map<string, PrescanCoverageWitness | undefined> {
-  const blocked = new Set(report.findings.filter(coverageGap).map(({ repo }) => repo));
+function gitleaksScopes(report: PrescanReport): Map<string, PrescanCoverageWitness | undefined> {
+  const blocked = new Set(report.findings.filter(gitleaksCoverageGap).map(({ repo }) => repo));
   const scopes = new Map<string, PrescanCoverageWitness | undefined>();
   for (const witness of report.gitleaksCoverage ?? []) {
     const { repo } = witness;
@@ -42,10 +54,44 @@ function matchingScope(
   return !!before && !!after && before.scope === after.scope && before.history === after.history;
 }
 
+function npmAuditScopes(report: PrescanReport) {
+  const blocked = new Set(report.findings.filter(npmAuditCoverageGap).map(({ repo }) => repo));
+  const scopes = new Map<string, NpmPrescanCoverageWitness["lockfile"] | undefined>();
+  for (const { repo, lockfile } of report.npmAuditCoverage ?? []) {
+    scopes.set(repo, scopes.has(repo) || blocked.has(repo) ? undefined : lockfile);
+  }
+  return scopes;
+}
+
 function compareScopes(a: PrescanReport, b: PrescanReport) {
-  const baseline = availableScopes(a);
-  const latest = availableScopes(b);
-  const gaps = new Map(b.findings.filter(coverageGap).map((f) => [f.repo, f]));
+  const baseline = gitleaksScopes(a);
+  const latest = gitleaksScopes(b);
+  const baselineNpm = npmAuditScopes(a);
+  const latestNpm = npmAuditScopes(b);
+  const gitleaksGaps = new Map(b.findings.filter(gitleaksCoverageGap).map((f) => [f.repo, f]));
+  const npmAuditGaps = new Map(b.findings.filter(npmAuditCoverageGap).map((f) => [f.repo, f]));
+  const scanners = new Map([
+    [
+      "secret-leak",
+      {
+        gaps: gitleaksGaps,
+        sameScope: (repo: string) => matchingScope(baseline.get(repo), latest.get(repo)),
+        unverified: unverifiedGitleaks,
+      },
+    ],
+    [
+      "npm-audit",
+      {
+        gaps: npmAuditGaps,
+        sameScope: (repo: string) => {
+          // A dependency fix can change the contents of the same lockfile.
+          const before = baselineNpm.get(repo);
+          return before !== undefined && before === latestNpm.get(repo);
+        },
+        unverified: unverifiedNpmAudit,
+      },
+    ],
+  ]);
   const reportGaps: NonNullable<PrescanDiff["reportGaps"]> = [];
   if (a.readGap) reportGaps.push({ report: "baseline", status: a.readGap });
   if (b.readGap) reportGaps.push({ report: "latest", status: b.readGap });
@@ -54,20 +100,19 @@ function compareScopes(a: PrescanReport, b: PrescanReport) {
   const chronological = Date.parse(b.startedAt) > Date.parse(a.finishedAt);
 
   function recordAbsence(f: PrescanFinding): void {
-    const isGitleaks = f.category === "secret-leak";
-    const comparable =
-      !isGitleaks || (chronological && matchingScope(baseline.get(f.repo), latest.get(f.repo)));
+    const scanner = scanners.get(f.category);
+    const comparable = !scanner || (chronological && scanner.sameScope(f.repo));
     if (comparable && reportGaps.length === 0) {
       removed.push(f);
       return;
     }
     unverified.push(f);
-    if (isGitleaks && !gaps.has(f.repo)) {
-      gaps.set(f.repo, unverifiedGitleaks(f.repo, b.finishedAt, chronological));
+    if (scanner && !scanner.gaps.has(f.repo)) {
+      scanner.gaps.set(f.repo, scanner.unverified(f.repo, b.finishedAt, chronological));
     }
   }
 
-  return { removed, unverified, gaps, reportGaps, recordAbsence };
+  return { removed, unverified, gitleaksGaps, npmAuditGaps, reportGaps, recordAbsence };
 }
 
 function unverifiedGitleaks(
@@ -86,6 +131,24 @@ function unverifiedGitleaks(
     detail: `Gitleaks comparison unverified: ${detail}`,
     evidenceStatus: "unavailable",
     didNotRun: true,
+  };
+}
+
+function unverifiedNpmAudit(
+  repo: string,
+  timestamp: string,
+  chronological: boolean,
+): PrescanFinding {
+  const detail = chronological
+    ? "both reports must prove complete audits of the same npm lockfile source"
+    : "the latest scan could not be verified as starting after the baseline";
+  return {
+    repo,
+    timestamp,
+    category: "npm-audit-error",
+    severity: "medium",
+    detail: `npm audit comparison unverified: ${detail}`,
+    evidenceStatus: "unavailable",
   };
 }
 
@@ -113,23 +176,29 @@ export function diffReports(a: PrescanReport, b: PrescanReport): PrescanDiff {
   for (const [key, f] of aKeys) {
     if (!bKeys.has(key)) scope.recordAbsence(f);
   }
+  const coverageGaps = [...scope.gitleaksGaps.values(), ...scope.npmAuditGaps.values()];
   return {
     added,
     unchanged,
     removed: scope.removed,
     ...(scope.unverified.length && { unverified: scope.unverified }),
-    ...(scope.gaps.size && { coverageGaps: [...scope.gaps.values()] }),
+    ...(coverageGaps.length && { coverageGaps }),
     ...(scope.reportGaps.length && { reportGaps: scope.reportGaps }),
   };
 }
 
+function appendCoverageGaps(lines: string[], scanner: string, gaps: PrescanFinding[]): void {
+  if (!gaps.length) return;
+  lines.push(`## Unverified ${scanner} coverage`, "");
+  for (const f of gaps) lines.push(`- ${f.repo}: ${f.detail}`);
+  lines.push("");
+}
+
 function renderGaps(diff: PrescanDiff): string[] {
   const lines: string[] = [];
-  if (diff.coverageGaps?.length) {
-    lines.push("## Unverified Gitleaks coverage", "");
-    for (const f of diff.coverageGaps) lines.push(`- ${f.repo}: ${f.detail}`);
-    lines.push("");
-  }
+  const gaps = diff.coverageGaps ?? [];
+  appendCoverageGaps(lines, "Gitleaks", gaps.filter(gitleaksCoverageGap));
+  appendCoverageGaps(lines, "npm audit", gaps.filter(npmAuditCoverageGap));
   for (const gap of diff.reportGaps ?? []) {
     lines.push(`- Saved ${gap.report} report: ${gap.status}`, "");
   }
@@ -139,8 +208,10 @@ function renderGaps(diff: PrescanDiff): string[] {
 }
 
 export function renderDiff(diff: PrescanDiff): string {
-  const historyAbsence = diff.removed.some(({ category }) => category === "secret-leak");
-  const removalLabel = historyAbsence ? "Removed (absent from scan)" : "Removed (fixed)";
+  const scannerAbsence = diff.removed.some(({ category }) =>
+    ["secret-leak", "npm-audit"].includes(category),
+  );
+  const removalLabel = scannerAbsence ? "Removed (absent from scan)" : "Removed (fixed)";
   const lines = [
     "# kit prescan diff",
     "",
@@ -159,7 +230,7 @@ export function renderDiff(diff: PrescanDiff): string {
     }
   }
   if (diff.removed.length) {
-    const heading = historyAbsence ? "ABSENT IN COMPARABLE SCAN" : "FIXED — gone since baseline";
+    const heading = scannerAbsence ? "ABSENT IN COMPARABLE SCAN" : "FIXED — gone since baseline";
     lines.push(`## ${heading} (${diff.removed.length})`, "");
     for (const f of diff.removed)
       lines.push(`### ${f.repo} — ${f.category} (was ${f.severity})`, f.detail, "");

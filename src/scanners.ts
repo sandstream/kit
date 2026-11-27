@@ -57,20 +57,16 @@ export function semgrepConfig(env?: Record<string, string | undefined>): string 
   return env?.KIT_SEMGREP_CONFIG?.trim() || DEFAULT_SEMGREP_CONFIG;
 }
 
-/**
- * True when a semgrep config points at a LOCAL filesystem ruleset (runs with no
- * network). The registry forms FETCH rules from semgrep.dev (egress) and are NOT
- * local: `p/<pack>` (rule packs), `r/<rule>` (single registry rules), and `auto`
- * (which also forces telemetry). Anything else (a relative or absolute path) is a
- * local ruleset. This is the air-gap gate for semgrep — only a local config may
- * run air-gapped. Pure.
- */
+export const SEMGREP_OFFLINE_ENV = { SEMGREP_ENABLE_VERSION_CHECK: "0" } as const;
+const SEMGREP_CLOUD_PRODUCTS = new Set(["code", "policy", "secrets", "supply-chain"]);
+
+/** Reject sources that Semgrep resolves through the network. */
 export function isLocalSemgrepConfig(config: string): boolean {
-  const c = config.trim();
-  if (!c || c === "auto") return false;
-  // p/<pack>, r/<rule>: a registry fetch is egress
-  if (c.startsWith("p/") || c.startsWith("r/")) return false;
-  return true;
+  const value = config.trim();
+  if (!value || /[\x00-\x1f\x7f]/.test(value)) return false;
+  if (value === "auto" || value === "r2c" || /^[prs]\//.test(value)) return false;
+  if (/^(?:[a-z][a-z0-9+.-]*:)?[/\\]{2}/i.test(value)) return false;
+  return !value.split(",").every((product) => SEMGREP_CLOUD_PRODUCTS.has(product));
 }
 
 /**
@@ -301,7 +297,7 @@ export function airGapScanners(
     if (d.id === "semgrep") {
       const cfg = semgrepConfig(env);
       if (isLocalSemgrepConfig(cfg)) {
-        // Local ruleset → safe to run air-gapped; rebuild args against that config.
+        Object.assign(injectEnv, SEMGREP_OFFLINE_ENV);
         scanners.push({ ...d, args: buildSemgrepArgs({ mode: "delegate", config: cfg }) });
       } else {
         dropped.push(d.id);
@@ -341,9 +337,7 @@ function semgrepAirGapRow(id: string, config: string): AirGapVerifyRow {
   if (isLocalSemgrepConfig(config)) {
     return { id, ok: true, detail: "local ruleset " + config + " (no registry fetch)" };
   }
-  const shown = config || DEFAULT_SEMGREP_CONFIG;
-  const detail = "registry config " + shown + " would fetch rules from the registry (egress)";
-  return { id, ok: false, detail };
+  return { id, ok: false, detail: "Semgrep rules require a network request" };
 }
 
 export function verifyAirGapScanners(

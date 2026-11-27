@@ -1,5 +1,6 @@
 import { lstatSync, realpathSync, type BigIntStats } from "node:fs";
 import { join } from "node:path";
+import { type AirGapRefusal, localAirGapRefusal } from "./airgap/local-posture.js";
 import {
   reportText,
   scannerObject,
@@ -303,7 +304,12 @@ function npmLockRows(scope: NpmAuditScope, workspacePositions: boolean) {
 }
 
 /** Bind the delegate report's inventory to the selected lockfile in the requested directory. */
-export async function runNpmAudit(root: string, timeout: number) {
+export async function runNpmAudit(root: string, timeout: number, inheritedRefusal?: AirGapRefusal) {
+  const refusal = inheritedRefusal ?? localAirGapRefusal(root);
+  if (refusal) {
+    const gap: ScannerGap = { status: "unavailable", reason: refusal, didNotStart: true };
+    return { report: readNpmAuditReport(""), gap, findingSources: [] };
+  }
   const scope = readNpmAuditScope(root);
   if ("status" in scope) return { report: readNpmAuditReport(""), gap: scope, findingSources: [] };
   const { nonce, env } = prepareNpmAuditObservation();
@@ -321,5 +327,5 @@ export async function runNpmAudit(root: string, timeout: number) {
     coverage.verifiedLockfile ? scope.file : undefined,
     lockRows,
   );
-  return { report, gap, findingSources };
+  return { report, gap, findingSources, lockfile: gap ? undefined : scope.file };
 }
