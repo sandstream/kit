@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { ingestStrict } from "./adapters/ingest.js";
-import { runSemgrepWithCoverage } from "./scan-semgrep-coverage.js";
+import { collectSemgrepReports, runSemgrepWithCoverage } from "./scan-semgrep-coverage.js";
 import { readSemgrepReport } from "./semgrep-report.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -123,10 +123,11 @@ it("shares native scope verification with check and retains the paired SARIF fin
     reportGap: "partial",
     reason: report.note,
   });
-  assert.equal(result.stdout, converted);
   const parsed = ingestStrict("sarif", result.stdout);
   assert.ok(parsed.ok);
   assert.equal(parsed.findings[0]?.severity, "high");
+  assert.deepEqual(parsed.findings[0]?.findingSources, report.findingSources);
+  assert.doesNotMatch(result.stdout, /startLine/);
 });
 
 it("retains a readable location-less native finding and refuses extra SARIF results", async () => {
@@ -155,7 +156,8 @@ it("retains a readable location-less native finding and refuses extra SARIF resu
         assert.equal(parsed.findings[0]?.severity, "critical");
         assert.match(parsed.findings[0]?.detail ?? "", /source\.py\)/);
       } else {
-        assert.match(parsed.findings[0]?.detail ?? "", /outside\.py:2/);
+        assert.match(parsed.findings[0]?.detail ?? "", /\(outside\.py\)/);
+        assert.doesNotMatch(output.stdout, /startLine/);
       }
     }
   } finally {
@@ -237,4 +239,127 @@ it("keeps invalid native coordinates and safe labels distinct in the SARIF fallb
   } finally {
     await rmTemp(root);
   }
+});
+
+it("retains a native SARIF-only mark with scanner justification as an active finding", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-marked-"));
+  t.after(() => rmTemp(root));
+  writeFileSync(join(root, "source.py"), "value = 42\nprint(value)\n");
+  const marked = JSON.parse(sarif(2, "8"));
+  marked.runs[0].results[0].suppressions = [
+    { kind: "inSource", justification: "This scanner justification is fixture-only text." },
+  ];
+  marked.runs[0].results[0].message.text = "fixture-only text from source";
+  marked.runs[0].results[0].locations[0].physicalLocation.region.snippet = {
+    text: "fixture-only text from snippet",
+  };
+  marked.runs[0].results[0].fingerprints = { stable: "preserve-fixture-identity" };
+  const output = await runSemgrepWithCoverage(root, ["scan", "--json", "."], async (args) => {
+    writeFileSync(args.at(-1)!, JSON.stringify(marked));
+    return { ok: true, stdout: JSON.stringify({ ...native, results: [] }) };
+  });
+  assert.deepEqual(output.evidence, { status: "complete", fileCount: 1 });
+  const parsed = ingestStrict("sarif", output.stdout);
+  assert.ok(parsed.ok);
+  assert.equal(parsed.findings.length, 1);
+  assert.equal(parsed.findings[0]?.severity, "high");
+  assert.deepEqual(JSON.parse(output.stdout).runs[0].results[0].fingerprints, {
+    stable: "preserve-fixture-identity",
+  });
+  assert.doesNotMatch(output.stdout, /fixture-only text|suppressions/);
+  assert.deepEqual(output.reportedMarks, [
+    {
+      status: "unverified",
+      sourceEvidence: {
+        status: "located",
+        locations: [{ file: "source.py", line: 2, pattern: "fixture-rule" }],
+      },
+    },
+  ]);
+});
+
+it("needs explicit companion results and preserves positives from a readable sibling run", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-missing-results-"));
+  t.after(() => rmTemp(root));
+  writeFileSync(join(root, "source.py"), "value = 42\nprint(value)\n");
+  const converted = JSON.parse(sarif(2, "8"));
+  const tool = converted.runs[0].tool;
+  for (const invalid of [{ tool }, { tool, results: null }]) {
+    const output = await collectSemgrepReports(root, ["scan", "--json", "."], async (args) => {
+      writeFileSync(
+        args.at(-1)!,
+        JSON.stringify({ ...converted, runs: [invalid, ...converted.runs] }),
+      );
+      return { ok: true, stdout: JSON.stringify(native), exitCode: 0 };
+    });
+    assert.equal(output.process.exitCode, 0);
+    assert.equal(output.evidence.status, "partial");
+    assert.equal(output.report.gap, "partial");
+    assert.equal(output.report.count, 1);
+    const parsed = ingestStrict("sarif", output.sarif);
+    assert.ok(parsed.ok && parsed.findings.length === 1);
+  }
+});
+
+it("keeps mismatched occurrence spans separate", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-span-"));
+  t.after(() => rmTemp(root));
+  writeFileSync(join(root, "source.py"), "value = 42\nprint(value)\n");
+  const converted = JSON.parse(sarif(2, "8"));
+  const [original] = native.results;
+  const results = [{ ...original, start: { line: 2, col: 1 }, end: { line: 2, col: 5 } }];
+  const region = converted.runs[0].results[0].locations[0].physicalLocation.region;
+  for (const endColumn of [5, 4]) {
+    Object.assign(region, { startColumn: 1, endLine: 2, endColumn });
+    const output = await collectSemgrepReports(root, ["scan", "--json", "."], async (args) => {
+      writeFileSync(args.at(-1)!, JSON.stringify(converted));
+      return { ok: true, stdout: JSON.stringify({ ...native, results }) };
+    });
+    const matched = endColumn === 5;
+    assert.equal(output.evidence.status, matched ? "complete" : "partial");
+    assert.equal(output.report.count, matched ? 1 : 2);
+  }
+});
+
+it("recovers source findings from readable rows when SARIF structural metadata is damaged", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-recover-rows-"));
+  t.after(() => rmTemp(root));
+  writeFileSync(join(root, "source.py"), "value = 42\nprint(value)\n");
+  const converted = JSON.parse(sarif(2, "8"));
+  const [result] = converted.runs[0].results;
+  const marked = { ...result, message: { text: 23 }, suppressions: [{ kind: "inSource" }] };
+  converted.runs[0].results = [result, marked];
+  converted.runs[0].tool.driver.rules = [{ id: 23 }];
+  const output = await collectSemgrepReports(root, ["scan", "--json", "."], async (args) => {
+    writeFileSync(args.at(-1)!, JSON.stringify(converted));
+    return { ok: true, stdout: JSON.stringify(native) };
+  });
+  assert.equal(output.evidence.status, "partial");
+  assert.equal(output.report.count, 2);
+  const findings = ingestStrict("sarif", output.sarif);
+  assert.ok(findings.ok);
+  assert.equal(findings.findings.length, 2);
+  assert.ok(findings.findings.every((item) => item.sourceEvidence?.status === "located"));
+});
+
+it("reconciles duplicate raw occurrences before generic SARIF collapses their fingerprint", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-duplicate-"));
+  t.after(() => rmTemp(root));
+  writeFileSync(join(root, "source.py"), "value = 42\nprint(value)\n");
+  const converted = JSON.parse(sarif(2, "8"));
+  const [result] = converted.runs[0].results;
+  const identified = { ...result, fingerprints: { stable: "fixture-fingerprint" } };
+  converted.runs[0].results = [identified, identified];
+  const output = await runSemgrepWithCoverage(root, ["scan", "--json", "."], async (args) => {
+    writeFileSync(args.at(-1)!, JSON.stringify(converted));
+    return {
+      ok: true,
+      stdout: JSON.stringify({ ...native, results: [...native.results, ...native.results] }),
+    };
+  });
+  assert.deepEqual(output.evidence, { status: "complete", fileCount: 1 });
+  const parsed = ingestStrict("sarif", output.stdout);
+  assert.ok(parsed.ok);
+  assert.equal(parsed.findings.length, 1);
+  assert.deepEqual(JSON.parse(output.stdout).runs[0].results, [identified, identified]);
 });

@@ -44,7 +44,11 @@ export function semgrepFindingLevel(
   }
 }
 
-type SemgrepDocument = { coverage: SemgrepReport; document?: Record<string, unknown> };
+type SemgrepDocument = {
+  coverage: SemgrepReport;
+  document?: Record<string, unknown>;
+  scope?: VerifiedScope;
+};
 
 export function readSemgrepReport(raw: string, root?: string): SemgrepReport {
   return readSemgrepDocument(raw, root).coverage;
@@ -68,6 +72,7 @@ export function readSemgrepDocument(raw: string, root?: string): SemgrepDocument
   return {
     coverage: scope ? scopedCoverage(coverage, scope, doc.results) : coverage,
     document: doc,
+    scope,
   };
 }
 
@@ -153,11 +158,28 @@ function scopedFindingEvidence(entry: Record<string, unknown>, scope?: VerifiedS
   const key = semgrepPathKey(entry.path);
   const file = scope.matched.get(key);
   if (file !== undefined) return semgrepSourceEvidence(file, entry.start, entry.check_id);
-  const unsafe = /^(?:[a-z][a-z\d+.-]*:|\/)/i.test(key) || key.split("/").includes("..");
+  return unverifiedSource(key, entry.check_id);
+}
+
+function unverifiedSource(file: unknown, pattern: unknown) {
+  const path = typeof file === "string" ? semgrepPathKey(file) : undefined;
+  const unsafe = !path || /^(?:[a-z][a-z\d+.-]*:|\/)/i.test(path) || path.split("/").includes("..");
   return {
-    ...reportedFindingLabels(unsafe ? undefined : key, entry.check_id),
+    ...reportedFindingLabels(unsafe ? undefined : path, pattern),
     status: "invalid" as const,
   };
+}
+
+/** A paired occurrence can use a physical position only within the native scanned inventory. */
+export function semgrepPairedSource(
+  { scope }: SemgrepDocument,
+  file: string,
+  start: unknown,
+  id: string,
+) {
+  return scope
+    ? scopedFindingEvidence({ path: file, start, check_id: id }, scope)
+    : unverifiedSource(file, id);
 }
 
 function addFinding(report: SemgrepReport, entry: unknown, scope?: VerifiedScope): void {

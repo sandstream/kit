@@ -336,6 +336,7 @@ export function securityCheckToJson(row: SecurityCheckResult): JsonCheck {
     ...(s.evidenceSources ? { evidenceSources: s.evidenceSources } : {}),
     ...(s.sourceEvidence ? { sourceEvidence: s.sourceEvidence } : {}),
     ...(s.findingSources ? { findingSources: s.findingSources } : {}),
+    ...(s.reportedMarks?.length ? { reportedMarks: s.reportedMarks } : {}),
     // The text table prints these three; a JSON consumer (CI annotations, a GRC importer) must
     // get the same citation, affected files and remediation instead of a poorer copy.
     ...(s.rule ? { rule: s.rule } : {}),

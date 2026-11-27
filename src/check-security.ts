@@ -63,7 +63,7 @@ import { bumblebeeFindingSource } from "./bumblebee-report.js";
 import { describeTrivyFsResult } from "./check-trivy-text.js";
 import { checkOsvScanner } from "./osv-source-check.js";
 import { readTrivyReport } from "./trivy-report.js";
-import { readSemgrepReport } from "./semgrep-report.js";
+import type { SemgrepReportedMark } from "./semgrep-reported-marks.js";
 import { npmAuditLockfile, runNpmAudit } from "./npm-audit-scope.js";
 import { npmFindingSources } from "./npm-audit-report.js";
 import { checkPipAudit } from "./check-pip-audit.js";
@@ -167,6 +167,7 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
   evidenceSources?: AlpineSourceEvidence[];
   sourceEvidence?: SourceEvidence;
   findingSources?: FindingSource[];
+  reportedMarks?: SemgrepReportedMark[];
   /** Counts of physical lines or archive byte positions the local detector found before projection. */
   expectedLocatedFindingCount?: number;
   expectedArchiveFindingCount?: number;
@@ -2163,11 +2164,12 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
   if (isAirGap(process.env) && !isLocalSemgrepConfig(config)) {
     return semgrepAirGapRefusal(config);
   }
-  const result = await execFileNoThrow(semgrepBin, buildSemgrepArgs({ mode: "json", config }), {
-    timeout: 120_000,
-    cwd: root,
-  });
-  const report = readSemgrepReport(result.stdout, root);
+  const { collectSemgrepReports } = await import("./scan-semgrep-coverage.js");
+  const { process: result, report } = await collectSemgrepReports(
+    root,
+    buildSemgrepArgs({ mode: "json", config }),
+    (args, cwd) => execFileNoThrow(semgrepBin, args, { timeout: 120_000, cwd }),
+  );
   const { count, blocking, scanned } = report;
   const row: SecurityCheckResult =
     count > 0
@@ -2186,7 +2188,15 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
           detail: `Semgrep reported ${scanned} scanned file(s) and no findings at warning severity or higher`,
         };
   // This command omits --error, so only exit zero can establish coverage.
-  return scannerReportEvidence(row, report, result);
+  const checked = scannerReportEvidence(row, report, { ...result, exitCode: result.exitCode ?? 1 });
+  const { reportedMarks } = result;
+  return reportedMarks?.length
+    ? {
+        ...checked,
+        reportedMarks,
+        detail: `${checked.detail}. ${reportedMarks.length} unverified suppression mark(s)`,
+      }
+    : checked;
 }
 
 /**

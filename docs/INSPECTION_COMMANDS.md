@@ -477,6 +477,12 @@ The saved report read limit is 64 MiB.
 
 `kit check` and `kit scan` check that reported Semgrep findings belong to the reported in-project scan scope.
 An inconsistent path or missing position leaves the finding visible and marks the scan incomplete.
+Both commands collect native JSON and SARIF in the same Semgrep run.
+Kit reports native suppression claims as unverified and keeps their findings active.
+The mark carries the available finding location and rule.
+A missing or inconsistent companion report makes coverage incomplete. Readable findings remain visible.
+The `kit scan` JSON and SARIF outputs include this mark as a separate observation.
+The required SAST job follows the separate [Semgrep gate policy](SEMGREP-GATE.md).
 
 ## Exploit intelligence in scan results
 

@@ -18,6 +18,10 @@ import type { DeclaredScannerCoverage } from "./adapters/ingest.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import type { LockPkg } from "./supply-chain.js";
 import type { ScanScopeGap } from "./scan-plan.js";
+import {
+  SARIF_REPORTED_SEMGREP_MARKS_PROPERTY,
+  type SemgrepReportedMark,
+} from "./semgrep-reported-marks.js";
 
 export interface Component {
   name: string;
@@ -114,6 +118,7 @@ export function toSarif(
   executionSuccessful?: boolean,
   scannerCoverage?: readonly DeclaredScannerCoverage[],
   scopeGaps?: readonly ScanScopeGap[],
+  reportedMarks?: readonly SemgrepReportedMark[],
 ): unknown {
   const rules = [...new Map(findings.map((f) => [f.name, f])).values()].map((f) => ({
     id: f.name,
@@ -132,6 +137,7 @@ export function toSarif(
   const properties = {
     ...(scannerCoverage?.length ? { scannerCoverage } : {}),
     ...(scopeGaps?.length ? { scopeGaps } : {}),
+    ...(reportedMarks?.length ? { [SARIF_REPORTED_SEMGREP_MARKS_PROPERTY]: reportedMarks } : {}),
   };
   return {
     version: "2.1.0",

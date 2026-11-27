@@ -477,6 +477,7 @@ export interface ScannerRun {
   fileCount?: number;
   targetFiles?: string[];
   imageId?: string;
+  reportedMarks?: ScannerProcess["reportedMarks"];
 }
 
 /** Environment for a scanner child. PWD is reset because Go tools trust it over the real directory. */

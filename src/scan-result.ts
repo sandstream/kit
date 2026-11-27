@@ -4,6 +4,7 @@ import { collectSourceEvidence, reportedFindingLabels } from "./reported-source-
 import { abortedRun } from "./scan-abort.js";
 import { exitGateFinding, readSocketPolicy } from "./scan-exit-gate.js";
 import type { ScannerDef, ScannerRun } from "./scanners.js";
+import type { SemgrepReportedMark } from "./semgrep-reported-marks.js";
 import { redactSecrets } from "./utils/redactSecrets.js";
 
 export type ScannerProcess = {
@@ -14,7 +15,9 @@ export type ScannerProcess = {
   truncated?: boolean;
   timedOut?: boolean;
   noNumericExitStatus?: true;
+  didNotStart?: true;
   evidence?: ScannerEvidence;
+  reportedMarks?: SemgrepReportedMark[];
 };
 
 export type InventoryFinding = {
@@ -144,6 +147,13 @@ function socketVerdictMatchesExit(process: ScannerProcess, verdict: boolean | un
 
 /** Keep validated findings even when the delegate or its report has incomplete coverage. */
 export function settleScanner(scanner: ScannerDef, process: ScannerProcess): SettledScan {
+  const settled = settleScanResult(scanner, process);
+  const marks = scanner.evidence === "semgrep" && process.reportedMarks;
+  if (marks && marks.length > 0) settled.run.reportedMarks = marks;
+  return settled;
+}
+
+function settleScanResult(scanner: ScannerDef, process: ScannerProcess): SettledScan {
   if (scanner.exitGate) return settleExitGate(scanner, process);
   const outcome = ingestStrict(scanner.format, process.stdout);
   const findings = outcome.ok ? outcome.findings : [];
