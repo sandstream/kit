@@ -114,6 +114,20 @@ function observeInventory(report: ReportRuntime, npmMajor: number) {
   return { all, applicable, filtered };
 }
 
+function completedBulkQuery(
+  report: ReportRuntime,
+  bulk: BulkObservation,
+  applicable: readonly NpmAuditIdentity[],
+): boolean {
+  return (
+    !report.error &&
+    scannerRecord(report.report) &&
+    !bulk.failed &&
+    bulk.endpoint === bulkEndpoint(report.options) &&
+    auditPayloadMatches(bulk.payload, applicable)
+  );
+}
+
 function observeCoverage(report: ReportRuntime, npmMajor: number, bulk: BulkObservation) {
   const { options, tree } = report;
   if (!options.packageLockOnly || !options.audit || !Array.isArray(options.omit)) return undefined;
@@ -125,15 +139,10 @@ function observeCoverage(report: ReportRuntime, npmMajor: number, bulk: BulkObse
   if (!inventory.applicable.length) return { ...result, state: "complete" };
   if (options.offline === true) return { ...result, state: "offline" };
   if (options.omit.length || inventory.filtered) return { ...result, state: "filtered" };
-  if (
-    !report.error &&
-    scannerRecord(report.report) &&
-    !bulk.failed &&
-    bulk.endpoint === bulkEndpoint(options) &&
-    auditPayloadMatches(bulk.payload, inventory.applicable)
-  )
-    return { ...result, state: "complete" };
-  return { ...result, state: "unverified" };
+  return {
+    ...result,
+    state: completedBulkQuery(report, bulk, inventory.applicable) ? "complete" : "unverified",
+  };
 }
 
 function observeNpmAudit(nonce: string) {

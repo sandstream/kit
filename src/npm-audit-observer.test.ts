@@ -68,20 +68,7 @@ async function writeProject(root: string, registry: string) {
   ]);
 }
 
-async function nativeAuditFixture(t: TestContext) {
-  const cli = findNpmCli();
-  if (!cli) {
-    t.skip("Native npm CLI is unavailable");
-    return;
-  }
-  const versionPath = join(dirname(dirname(cli)), "package.json");
-  const { version } = JSON.parse(await readFile(versionPath, "utf8")) as { version: string };
-  if (!/^(10|11)\./.test(version)) {
-    t.skip(`Native npm ${version} falls outside the observer's supported versions`);
-    return;
-  }
-  const root = await mkdtemp(join(tmpdir(), "kit-npm-observer-"));
-  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+async function startRegistry(t: TestContext) {
   const requests: unknown[] = [];
   const server = createServer(async (request, response) => {
     if (request.method !== "POST" || request.url !== "/-/npm/v1/security/advisories/bulk") {
@@ -110,7 +97,24 @@ async function nativeAuditFixture(t: TestContext) {
   });
   const address = server.address();
   assert.ok(address && typeof address !== "string");
-  const registry = `http://127.0.0.1:${address.port}/`;
+  return { registry: `http://127.0.0.1:${address.port}/`, requests };
+}
+
+async function nativeAuditFixture(t: TestContext) {
+  const cli = findNpmCli();
+  if (!cli) {
+    t.skip("Native npm CLI is unavailable");
+    return;
+  }
+  const versionPath = join(dirname(dirname(cli)), "package.json");
+  const { version } = JSON.parse(await readFile(versionPath, "utf8")) as { version: string };
+  if (!/^(10|11)\./.test(version)) {
+    t.skip(`Native npm ${version} falls outside the observer's supported versions`);
+    return;
+  }
+  const root = await mkdtemp(join(tmpdir(), "kit-npm-observer-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+  const { registry, requests } = await startRegistry(t);
   await Promise.all([
     writeProject(root, registry),
     writeFile(join(root, "user.npmrc"), ""),
