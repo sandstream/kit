@@ -20,12 +20,12 @@ it(
       { mode: 0o700 },
     );
     const lock = join(project, "package-lock.json");
-    const run = (high: number, version?: string) => {
+    const run = (high: number, version?: string, empty = false) => {
       writeFileSync(
         lock,
         JSON.stringify({
           lockfileVersion: 3,
-          packages: { "": {}, "node_modules/example": { version } },
+          packages: empty ? { "": {} } : { "": {}, "node_modules/example": { version } },
         }),
       );
       writeFileSync(
@@ -34,7 +34,7 @@ it(
           auditReportVersion: 2,
           metadata: {
             vulnerabilities: { info: 0, low: 0, moderate: 0, high, critical: 0, total: high },
-            dependencies: { total: 1 },
+            dependencies: { total: empty ? 0 : 1 },
           },
           vulnerabilities:
             high === 0
@@ -69,7 +69,10 @@ it(
         },
       );
     };
-    assert.equal(run(0, "1.0.0").status, 0);
+    assert.equal(run(0, undefined, true).status, 0);
+    const unobserved = run(0, "1.0.0");
+    assert.equal(unobserved.status, 1);
+    assert.match(unobserved.stderr, /complete registry request/i);
     const clean = run(0);
     assert.equal(clean.status, 1);
     assert.match(clean.stderr, /coverage unverified/i);

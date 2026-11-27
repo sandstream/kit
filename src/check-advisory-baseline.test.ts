@@ -16,12 +16,13 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { checkAdvisoryBaseline } from "./check-advisory-baseline.js";
 import { securityCheckToJson } from "./check-run.js";
+import { npmAuditInventoryDigest, npmAuditJsonDigest } from "./npm-audit-identity.js";
 import {
   ADVISORY_BASELINE_FILE,
   readBaseline,
@@ -53,34 +54,45 @@ const oldId = "GHSA-2222-3333-4444";
 const newId = "GHSA-5555-6666-7777";
 
 function auditFixture(dir: string, total: number) {
+  const lock = join(dir, "npm-shrinkwrap.json");
   writeFileSync(
-    join(dir, "npm-shrinkwrap.json"),
+    lock,
     JSON.stringify({
       lockfileVersion: 3,
       packages: { "": { name: "fixture" }, "node_modules/reviewed": { version: "1.0.0" } },
     }),
   );
+  const report = {
+    auditReportVersion: 2,
+    vulnerabilities: {
+      reviewed: {
+        name: "reviewed",
+        severity: "high",
+        via: [{ severity: "high", url: "https://github.com/advisories/" + newId }],
+      },
+    },
+    metadata: {
+      vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0, total: 1 },
+      dependencies: { total },
+    },
+  };
+  const observation = {
+    state: "complete",
+    report: npmAuditJsonDigest(report),
+    lock: npmAuditJsonDigest(realpathSync(lock)),
+    inventory: npmAuditInventoryDigest([["node_modules/reviewed", "reviewed", "1.0.0"]]),
+  };
   return (root: string, runner: Parameters<typeof runAudit>[1]) =>
     runAudit(root, {
       ...runner,
       command: [
         process.execPath,
         "-e",
-        "process.stdout.write(process.argv[1]); process.exitCode = 1",
-        JSON.stringify({
-          auditReportVersion: 2,
-          vulnerabilities: {
-            reviewed: {
-              name: "reviewed",
-              severity: "high",
-              via: [{ severity: "high", url: "https://github.com/advisories/" + newId }],
-            },
-          },
-          metadata: {
-            vulnerabilities: { info: 0, low: 0, moderate: 0, high: 1, critical: 0, total: 1 },
-            dependencies: { total },
-          },
-        }),
+        "process.stdout.write(process.argv[1]); " +
+          "process.stderr.write(`KIT_NPM_AUDIT_OBSERVATION ${process.env.KIT_NPM_AUDIT_OBSERVATION} ${process.argv[2]}\\n`); " +
+          "process.exitCode = 1",
+        JSON.stringify(report),
+        JSON.stringify(observation),
       ],
     });
 }

@@ -253,9 +253,9 @@ function safeLockHash(dir: string): string | undefined {
     if (!lock) return undefined;
     const bytes = readRegularFileBytesIfPresent(join(dir, lock));
     if (!bytes) return undefined;
-    // Results from the old audit reader do not prove the v2 report or lockfile coverage.
+    // Results from the old audit reader did not verify the executed registry request.
     return createHash("sha256")
-      .update("npm audit v2 coverage\0")
+      .update("npm audit v3 coverage\0")
       .update(lock)
       .update("\0")
       .update(bytes)

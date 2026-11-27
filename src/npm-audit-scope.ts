@@ -6,10 +6,16 @@ import {
   scannerRecord,
   type ScannerGap,
 } from "./check-scanner-evidence.js";
-import { exactNpmVersion } from "./incoming-trust/npm-artifact.js";
 import { packageName } from "./incoming-trust/npm-lock-read.js";
 import { relativePath } from "./incoming-trust/npm-lock-workspaces.js";
 import { locateJsonPropertyLines } from "./json-property-lines.js";
+import {
+  npmAuditIdentity,
+  npmAuditInventoryDigest,
+  npmAuditVersion,
+  type NpmAuditIdentity,
+} from "./npm-audit-identity.js";
+import { prepareNpmAuditObservation, verifyNpmAuditObservation } from "./npm-audit-observation.js";
 import {
   npmAuditArgs,
   npmAuditGap,
@@ -18,14 +24,14 @@ import {
   type NpmAuditLockRow,
 } from "./npm-audit-report.js";
 import { entryExists, readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
-import { execFileNoThrow } from "./utils/execFileNoThrow.js";
+import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
 
 type Lockfile = "npm-shrinkwrap.json" | "package-lock.json";
 type ObservedFile = {
   bytes: Buffer;
   observation: BigIntStats;
 };
-type Inventory = { inventory: number; unverified: number };
+type Inventory = { inventory: number; unverified: number; inventoryDigest: string };
 export type NpmAuditScope = ObservedFile &
   Inventory & { file: Lockfile; workspaces: ReadonlyMap<string, ObservedFile> };
 
@@ -41,7 +47,7 @@ function installedName(path: string): string | undefined {
 }
 
 function packageVersion(version: unknown): version is string {
-  return typeof version === "string" && exactNpmVersion(version.replace(/^v/, ""));
+  return npmAuditVersion(version) !== undefined;
 }
 
 function legacyIdentity(key: string, value: unknown) {
@@ -77,18 +83,26 @@ function legacyPackageVerified(key: string, row: Record<string, unknown>): boole
 }
 
 function legacyInventory(dependencies: unknown): Inventory | undefined {
-  if (dependencies === undefined) return { inventory: 0, unverified: 0 };
+  if (dependencies === undefined) return inventoryOf(0, []);
   if (!scannerRecord(dependencies)) return undefined;
-  const pending = Object.entries(dependencies);
-  let unverified = 0;
-  for (const [key, value] of pending) {
+  const pending = Object.entries(dependencies).map(
+    ([key, value]) => [key, value, `node_modules/${key}`] as const,
+  );
+  const identities: NpmAuditIdentity[] = [];
+  for (const [key, value, path] of pending) {
     if (!scannerRecord(value)) return undefined;
-    if (!legacyPackageVerified(key, value)) unverified++;
+    if (legacyPackageVerified(key, value)) {
+      const legacy = legacyIdentity(key, value.version);
+      const identity = npmAuditIdentity(path, legacy?.name, legacy?.version);
+      if (identity) identities.push(identity);
+    }
     if (value.dependencies === undefined) continue;
     if (!scannerRecord(value.dependencies)) return undefined;
-    for (const dependency of Object.entries(value.dependencies)) pending.push(dependency);
+    for (const [name, dependency] of Object.entries(value.dependencies)) {
+      pending.push([name, dependency, `${path}/node_modules/${name}`]);
+    }
   }
-  return { inventory: pending.length, unverified };
+  return inventoryOf(pending.length, identities);
 }
 
 function versionedPackage(path: string, row: unknown): row is { name?: string; version: string } {
@@ -126,24 +140,35 @@ function workspaceReader(root: string, expected?: NpmAuditScope) {
   return { workspaceFiles, matches };
 }
 
-function modernPackageVerified(
+function modernPackageIdentity(
   path: string,
   row: Record<string, unknown>,
   packages: Record<string, unknown>,
   match: ReturnType<typeof workspaceReader>["matches"],
-): boolean {
-  if (!relativePath(path)) return false;
+): NpmAuditIdentity | undefined {
+  if (!relativePath(path)) return undefined;
   if (row.link === true) {
     const target = row.resolved;
     if (typeof target !== "string" || !relativePath(target) || !Object.hasOwn(packages, target))
-      return false;
+      return undefined;
     const entry = packages[target];
-    return versionedPackage(target, entry) && match(target, entry.name, entry.version);
+    if (versionedPackage(target, entry) && match(target, entry.name, entry.version)) {
+      return npmAuditIdentity(path, entry.name, entry.version);
+    }
+    return undefined;
   }
-  return (
-    versionedPackage(path, row) &&
-    (installedName(path) !== undefined || match(path, row.name, row.version))
-  );
+  if (!versionedPackage(path, row)) return undefined;
+  const name = installedName(path);
+  if (!name && !match(path, row.name, row.version)) return undefined;
+  return npmAuditIdentity(path, row.name ?? name, row.version);
+}
+
+function inventoryOf(inventory: number, identities: NpmAuditIdentity[]): Inventory {
+  return {
+    inventory,
+    unverified: inventory - identities.length,
+    inventoryDigest: npmAuditInventoryDigest(identities),
+  };
 }
 
 function modernInventory(
@@ -151,12 +176,14 @@ function modernInventory(
   match: ReturnType<typeof workspaceReader>["matches"],
 ): Inventory | undefined {
   if (!scannerRecord(packages) || !scannerRecord(packages[""])) return undefined;
-  let unverified = 0;
+  const identities: NpmAuditIdentity[] = [];
   for (const [path, row] of Object.entries(packages)) {
     if (!scannerRecord(row)) return undefined;
-    if (path && !modernPackageVerified(path, row, packages, match)) unverified++;
+    if (!path) continue;
+    const identity = modernPackageIdentity(path, row, packages, match);
+    if (identity) identities.push(identity);
   }
-  return { inventory: Object.keys(packages).length - 1, unverified };
+  return inventoryOf(Object.keys(packages).length - 1, identities);
 }
 
 export function readNpmAuditScope(
@@ -228,6 +255,24 @@ export function npmScopeGap(
   return verifyAuditScope(root, scope, reported).gap;
 }
 
+export function verifyNpmExecutionScope(
+  root: string,
+  scope: NpmAuditScope,
+  reported: number | undefined,
+  execution: ExecResult,
+  nonce: string,
+): { verifiedLockfile: boolean; gap?: ScannerGap } {
+  const local = verifyAuditScope(root, scope, reported);
+  if (!local.verifiedLockfile || scope.inventory === 0) return local;
+  const observation = verifyNpmAuditObservation(
+    execution,
+    nonce,
+    join(root, scope.file),
+    scope.inventoryDigest,
+  );
+  return { verifiedLockfile: observation.bound, gap: local.gap ?? observation.gap };
+}
+
 function npmLockRowName(path: string, row: unknown, legacyKey?: string): string | undefined {
   if (legacyKey !== undefined) {
     if (!scannerRecord(row) || !legacyPackageVerified(legacyKey, row)) return undefined;
@@ -261,9 +306,10 @@ function npmLockRows(scope: NpmAuditScope, workspacePositions: boolean) {
 export async function runNpmAudit(root: string, timeout: number) {
   const scope = readNpmAuditScope(root);
   if ("status" in scope) return { report: readNpmAuditReport(""), gap: scope, findingSources: [] };
-  const result = await execFileNoThrow("npm", npmAuditArgs("high"), { cwd: root, timeout });
+  const { nonce, env } = prepareNpmAuditObservation();
+  const result = await execFileNoThrow("npm", npmAuditArgs("high"), { cwd: root, timeout, env });
   const report = readNpmAuditReport(result.stdout);
-  const coverage = verifyAuditScope(root, scope, report.inventory);
+  const coverage = verifyNpmExecutionScope(root, scope, report.inventory, result, nonce);
   const reportGap = npmAuditGap(report, result, "high");
   const gap = reportGap ?? coverage.gap;
   const lockRows =

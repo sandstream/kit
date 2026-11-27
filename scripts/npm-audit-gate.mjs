@@ -10,7 +10,8 @@ import {
   npmAuditGap,
   readNpmAuditReport,
 } from "../dist/npm-audit-report.js";
-import { npmScopeGap, readNpmAuditScope } from "../dist/npm-audit-scope.js";
+import { readNpmAuditScope, verifyNpmExecutionScope } from "../dist/npm-audit-scope.js";
+import { prepareNpmAuditObservation } from "../dist/npm-audit-observation.js";
 
 const root = process.cwd();
 const scope = readNpmAuditScope(root);
@@ -19,17 +20,21 @@ if ("status" in scope) {
   process.exit(1);
 }
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+const invocation = prepareNpmAuditObservation();
 const run = spawnSync(npm, npmAuditArgs("high"), {
   cwd: root,
   encoding: "utf8",
   maxBuffer: 64 * 1024 * 1024,
   timeout: 300_000,
   shell: process.platform === "win32",
+  env: invocation.env,
 });
 
 const execution = npmAuditExecution(run);
 const report = readNpmAuditReport(execution.stdout);
-const gap = npmAuditGap(report, execution, "high") ?? npmScopeGap(root, scope, report.inventory);
+const gap =
+  npmAuditGap(report, execution, "high") ??
+  verifyNpmExecutionScope(root, scope, report.inventory, execution, invocation.nonce).gap;
 const { critical, high } = report.metadata.vulnerabilities;
 const counts = `${critical} critical, ${high} high vulnerabilities`;
 if (gap) {

@@ -354,6 +354,9 @@ The filesystem check covers files and does not inspect a built image.
 
 Kit checks the package identities in the selected lockfile before accepting a completed audit.
 It checks linked workspace manifests before and after the audit.
+For a nonempty lockfile, Kit also checks the package locations that npm actually considered.
+It binds the live registry request to the npm report when the audit has applicable registry packages.
+An offline audit, an incomplete workspace selection or missing proof leaves coverage partial.
 Unverified identities make coverage partial and leave reported findings visible.
 Kit keeps a verified line for a matching installed dependency even if another package is unverified.
 The dependency baseline and publication gate require this coverage check.

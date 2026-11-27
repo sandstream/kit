@@ -32,10 +32,11 @@ import {
 } from "./npm-audit-report.js";
 import {
   npmAuditLockfile,
-  npmScopeGap,
   readNpmAuditScope,
+  verifyNpmExecutionScope,
   type NpmAuditScope,
 } from "./npm-audit-scope.js";
+import { prepareNpmAuditObservation } from "./npm-audit-observation.js";
 import {
   scannerObject,
   scannerRecord,
@@ -356,25 +357,27 @@ function npmOutcome(
   result: SpawnSyncReturns<string>,
   root: string,
   scope: NpmAuditScope,
+  nonce: string,
 ): AuditOutcome {
   const execution = npmAuditExecution(result);
   const report = readNpmAuditReport(execution.stdout);
-  const scopeGap = npmScopeGap(root, scope, report.inventory);
-  const gap = npmAuditGap(report, execution, "info") ?? scopeGap;
+  const coverage = verifyNpmExecutionScope(root, scope, report.inventory, execution, nonce);
+  const gap = npmAuditGap(report, execution, "info") ?? coverage.gap;
   const advisories = parseAuditJson(JSON.stringify({ vulnerabilities: report.vulnerabilities }));
   const missingId = Object.values(report.vulnerabilities).some(({ via }) =>
     via.some((entry) => typeof entry !== "string" && !GHSA.test(entry.url)),
   );
-  const reason =
-    gap?.reason ??
-    (missingId ? "npm audit contains an advisory without a baseline GHSA identifier" : undefined);
+  const identifierGap = missingId
+    ? "npm audit contains an advisory without a baseline GHSA identifier"
+    : undefined;
+  const reason = [gap?.reason, identifierGap].filter(Boolean).join(". ");
   return {
     advisories,
-    error: reason,
+    error: reason || undefined,
     evidenceStatus:
       gap?.status ?? (missingId ? "partial" : report.count ? "complete" : "complete-empty"),
     manager: "npm",
-    ...(scopeGap ? {} : { lockfile: scope.file }),
+    ...(coverage.verifiedLockfile ? { lockfile: scope.file } : {}),
   };
 }
 
@@ -401,12 +404,13 @@ export function runAudit(
     return { advisories: [], error: scope.reason, evidenceStatus: scope.status, manager };
   }
   const [bin, ...args] = runner.command;
+  const invocation = prepareNpmAuditObservation({ ...env, NO_COLOR: "1" });
   const r = spawnSync(bin, args, {
     cwd: root,
     encoding: "utf-8",
     timeout: timeoutMs,
     maxBuffer: 64 * 1024 * 1024,
-    env: { ...env, NO_COLOR: "1" },
+    env: invocation.env,
   });
-  return npmOutcome(r, root, scope);
+  return npmOutcome(r, root, scope, invocation.nonce);
 }
