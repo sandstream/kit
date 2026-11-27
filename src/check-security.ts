@@ -381,6 +381,18 @@ function gateLivenessSource(pattern: string, file?: string): FindingSource {
   return { severity: "high", evidence: reportedFindingLabels(file, pattern) };
 }
 
+async function staleGateMatcherFailure(installGate: boolean, cwd?: string) {
+  if (!installGate) return undefined;
+  const { staleGateBashMatchersFor } = await import("./gate-bash-matcher.js");
+  const stale = staleGateBashMatchersFor(cwd ?? process.cwd());
+  if (stale.length === 0) return undefined;
+  return {
+    status: "fail",
+    severity: "high",
+    detail: `install-gate (gate-bash) matcher ${stale.map((m) => JSON.stringify(m)).join(", ")} does not select both of Claude Code's shell tools (Bash, PowerShell), so a command run through the missing one is not gated. Run: kit agent-config`,
+  } as const;
+}
+
 /**
  * Gate liveness — the enforcement floor must prove it exists. If kit installed the
  * PreToolUse gates on THIS machine (machine-local marker present) but a gate has
@@ -458,6 +470,8 @@ export async function checkGateLiveness(
     missing.push("env-write-gate (gate-env)");
     sources.push(gateLivenessSource("pretooluse-gate-env-missing", sourceFile));
   }
+  const staleMatcher = await staleGateMatcherFailure(live.installGate, cwd);
+  if (staleMatcher) return { category, name, ...staleMatcher, ...hookFindingFields(sources) };
   if (missing.length === 0) {
     return { category, name, status: "pass", detail: "PreToolUse enforcement gates wired" };
   }
@@ -2433,6 +2447,7 @@ async function appendHostSecurityChecks(
   results.push(await checkMemoryInjection(), await checkMemoryHooksLiveness());
   results.push(await checkTranscriptSecrets(undefined, root));
   results.push(await checkGateLiveness(root), await checkGitHookFloor(root));
+  results.push(await (await import("./check-deny-rules.js")).checkKitDenyRules(root));
   results.push(await checkDeviceIdOverride());
   results.push(await (await import("./check-docker-ioc.js")).checkDockerIocs());
 }

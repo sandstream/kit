@@ -14,7 +14,7 @@ import {
 import { portableGatesMode } from "./portable-gate.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
-interface PreToolUseGroup<Command = string> {
+export interface PreToolUseGroup<Command = string> {
   matcher?: string;
   hooks?: { type?: string; command: Command }[];
 }
@@ -57,6 +57,20 @@ function readSettings(path: string): string {
   } catch {
     return "";
   }
+}
+
+/** Read the matcher and hooks from one settings file. */
+export function groupsIn(path: string): PreToolUseGroup[] {
+  return parseGroups(readSettings(path));
+}
+
+function projectSettingsPaths(settingsPath: string): string[] {
+  return [settingsPath, join(dirname(settingsPath), "settings.local.json")];
+}
+
+/** Read the hook groups from both files Claude Code merges into its project settings. */
+export function preToolUseGroups(settingsPath: string): PreToolUseGroup[] {
+  return projectSettingsPaths(settingsPath).flatMap(groupsIn);
 }
 
 function hookCommands<Command>(text: string): Command[] {
@@ -114,8 +128,7 @@ export function preToolUseGateObservations(
   settingsPath: string,
   cwd: string,
 ): GateCommandObservation[] {
-  const paths = [settingsPath, join(dirname(settingsPath), "settings.local.json")];
-  return paths.flatMap((path) => {
+  return projectSettingsPaths(settingsPath).flatMap((path) => {
     const file = relative(cwd, path);
     const segments = file.split(sep);
     return settingsGateObservations(
