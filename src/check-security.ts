@@ -2153,7 +2153,7 @@ function semgrepAirGapRefusal(config: string): SecurityCheckResult {
   };
 }
 
-async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
+async function checkSemgrep(projectRoot: string): Promise<SecurityCheckResult> {
   // SAST is opt-in. Once requested, a missing scanner is an unscanned warning,
   // while air-gap mode refuses registry rules before spawning the process.
   if (!process.env.KIT_SEMGREP_CONFIG?.trim()) return semgrepNotConfigured();
@@ -2166,9 +2166,9 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
   }
   const { collectSemgrepReports } = await import("./scan-semgrep-coverage.js");
   const { process: result, report } = await collectSemgrepReports(
-    root,
+    projectRoot,
     buildSemgrepArgs({ mode: "json", config }),
-    (args, cwd) => execFileNoThrow(semgrepBin, args, { timeout: 120_000, cwd }),
+    (args, root) => execFileNoThrow(semgrepBin, args, { timeout: 120_000, cwd: root }),
   );
   const { count, blocking, scanned } = report;
   const row: SecurityCheckResult =

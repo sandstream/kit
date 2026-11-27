@@ -52,6 +52,19 @@ function malformedCoordinates(...positions: unknown[]): boolean {
   return positions.some((position) => position !== undefined && coordinate(position) === undefined);
 }
 
+function nativeSpan(start: unknown, end: unknown): Omit<Location, "path"> {
+  const column = field(start, "col");
+  const endLine = field(end, "line");
+  const endColumn = field(end, "col");
+  return {
+    line: coordinate(field(start, "line")),
+    column: coordinate(column),
+    endLine: coordinate(endLine),
+    endColumn: coordinate(endColumn),
+    malformed: malformedCoordinates(column, endLine, endColumn),
+  };
+}
+
 function nativeMatch(value: unknown, read: Document): Match | undefined {
   if (!scannerRecord(value) || !scannerRecord(value.extra)) return undefined;
   const { check_id: id, path, start, end } = value;
@@ -65,16 +78,10 @@ function nativeMatch(value: unknown, read: Document): Match | undefined {
       : kind === "warning"
         ? "warning"
         : "note";
-  const point = scannerRecord(start) ? start : undefined;
-  const limit = scannerRecord(end) ? end : undefined;
   return {
     id,
     path: semgrepPathKey(path),
-    line: coordinate(point?.line),
-    column: coordinate(point?.col),
-    endLine: coordinate(limit?.line),
-    endColumn: coordinate(limit?.col),
-    malformed: malformedCoordinates(point?.col, limit?.line, limit?.col),
+    ...nativeSpan(start, end),
     level,
     source: semgrepPairedSource(read, path, start, id),
     marked: value.extra.is_ignored === true,

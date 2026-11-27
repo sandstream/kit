@@ -76,7 +76,7 @@ export function readSemgrepDocument(raw: string, root?: string): SemgrepDocument
   };
 }
 
-export function semgrepSourceEvidence(file: unknown, start: unknown, pattern: unknown) {
+function semgrepSourceEvidence(file: unknown, start: unknown, pattern: unknown) {
   const line = start === undefined || scannerRecord(start) ? start?.line : null;
   return reportedPositionOrLabels(file, line, pattern);
 }
