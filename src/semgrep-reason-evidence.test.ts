@@ -10,8 +10,8 @@ const target = {
   endLine: 2,
   endColumn: 10,
 };
-const comment = "// nosemgrep: fixture.rule -- Svensk förklaring";
-const cst = 'comment:\n"// nosemgrep: fixture.rule -- Svensk f\\195\\182rklaring"\n';
+const comment = "// nosemgrep: fixture.rule -- Reviewed for the caf\u00e9 fixture";
+const cst = 'comment:\n"// nosemgrep: fixture.rule -- Reviewed for the caf\\195\\169 fixture"\n';
 
 it("matches the exact preceding comment token from the retained source", () => {
   assert.equal(verifiedSemgrepReasonLine(comment + "\r\nlet x = 0;\n", target, cst), 1);

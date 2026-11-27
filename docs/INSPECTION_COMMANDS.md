@@ -511,6 +511,7 @@ JS
 
 Both commands recheck eligible marks with a single local rule file and explicit matching targets on separate read-only volumes.
 The recheck keeps the rule file's relative path and the command's rule ID mode.
+The scanner monitor stops the scanner group when the reason worker stops or the time limit expires.
 The recheck supports JavaScript, TypeScript and Python, with up to four files and eight occurrences.
 Kit verifies the specific preceding comment using the pinned scanner's parser. It exports the comment's file, line and rule without publishing its text.
 `reasonEvidence.scope` identifies the retained recheck. Its result applies only to that run.

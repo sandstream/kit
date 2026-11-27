@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { scannerRecord } from "./check-scanner-evidence.js";
 import {
   withSealedDataImage,
@@ -79,15 +80,6 @@ function sandboxArguments(
   ];
 }
 
-function stopGroup(pid: number) {
-  if (!pid) return;
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-  }
-}
-
 function sandboxedScanner(runtime: string, input: string, output: string) {
   const python = join(runtime, "bin", "python3.12");
   const site = join(runtime, "lib", "python3.12", "site-packages");
@@ -97,6 +89,7 @@ function sandboxedScanner(runtime: string, input: string, output: string) {
       throw new Error("Unsealed tool entry");
   }
   const profile = sandboxArguments(runtime, input, output, python, core);
+  const guard = fileURLToPath(new URL("./semgrep-reason-guard.js", import.meta.url));
   const env = {
     LANG: "C",
     PATH: "/usr/bin:/bin",
@@ -114,14 +107,17 @@ function sandboxedScanner(runtime: string, input: string, output: string) {
       cwd: input,
       env,
       encoding: "utf8" as const,
-      timeout: 25_000,
+      timeout: 35_000,
       maxBuffer: 8 * MIB,
       // Node's spawnSync runtime carries this option through to the child process group.
       detached: true,
-      killSignal: "SIGKILL" as const,
+      killSignal: "SIGTERM" as const,
     };
-    const result = spawnSync("/usr/bin/sandbox-exec", [...profile, command, ...args], options);
-    stopGroup(result.pid);
+    const result = spawnSync(
+      process.execPath,
+      [guard, String(process.pid), ...profile, command, ...args],
+      options,
+    );
     if (result.error || result.status !== 0 || result.stderr.trim())
       throw new Error("Retained scan failed");
     return result.stdout;
