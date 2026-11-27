@@ -24,10 +24,11 @@ import { extname, join, relative, sep } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 import {
   agentConfigSecretRow,
-  auditHookBody,
+  auditedHookContent,
   auditMcpStdio,
   auditSettingsCommands,
 } from "./agent-audit.js";
+import { agentAuditEvidence } from "./agent-audit-findings.js";
 import { hookScriptRows } from "./agent-hook-scripts.js";
 import { bundledTriageDigests } from "./triage.js";
 import { readInstructionFile, scanInstructionText } from "./instruction-scan.js";
@@ -258,8 +259,9 @@ export function surfaceRows(shown: string, label: string, body: string): Securit
         detail: `a ${label} declares a stdio MCP server that ${m.why} — it executes when the ${label} loads`,
         suggestion:
           "verify this MCP server's command; an inline or obfuscated command is a backdoor shape",
+        ...agentAuditEvidence(shown, m.severity, "agent-mcp-stdio-command-shape"),
       });
-  const reasons = auditHookBody(body);
+  const { reasons, lines } = auditedHookContent(body);
   if (reasons.length > 0)
     rows.push({
       category: "exposure",
@@ -268,6 +270,7 @@ export function surfaceRows(shown: string, label: string, body: string): Securit
       severity: "medium",
       detail: `a ${label} contains a command that ${reasons.join("; ")} — verify it is intentional`,
       suggestion: `review ${shown}; a ${label} can run shell when invoked`,
+      ...agentAuditEvidence(shown, "medium", "agent-hook-content-shape", lines),
     });
   return rows;
 }
@@ -361,6 +364,7 @@ function userHookFileRows(root: string, file: string, shown: string): SecurityCh
     severity: "high",
     detail: `${c.where} ${c.why} — this command runs in every project on this machine`,
     suggestion: `review the ${c.where} command in ${shown}; it runs on every matching event`,
+    ...agentAuditEvidence(shown, "high", "agent-hook-command-shape"),
   }));
   return [...rows, ...hookScriptRows(body, root, shown)];
 }

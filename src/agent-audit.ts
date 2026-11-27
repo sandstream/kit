@@ -24,6 +24,8 @@
  * Pure analyzers (string in → findings out); `runAgentAudit` is the file-reading wrapper.
  */
 import { hookCommands, hookScriptRows } from "./agent-hook-scripts.js";
+import { agentAuditEvidence, cleartextMcpRows } from "./agent-audit-findings.js";
+export { auditMcpServers, isLoopbackUrl } from "./agent-audit-findings.js";
 import { parse as parseToml } from "smol-toml";
 import {
   closeSync,
@@ -73,32 +75,6 @@ export function agentConfigSecretRow(
   };
 }
 
-/** MCP servers pointed at a cleartext `http://` URL (parsed from a config object). */
-export function auditMcpServers(json: string): string[] {
-  let obj: unknown;
-  try {
-    obj = JSON.parse(json);
-  } catch {
-    return [];
-  }
-  const out: string[] = [];
-  // Claude/Cursor/VSCode all nest servers under `mcpServers` (or `servers`).
-  const containers = [
-    (obj as { mcpServers?: Record<string, unknown> })?.mcpServers,
-    (obj as { servers?: Record<string, unknown> })?.servers,
-    (obj as { mcp?: Record<string, unknown> })?.mcp, // OpenCode nests servers under `mcp`
-  ].filter((c): c is Record<string, unknown> => !!c && typeof c === "object");
-  for (const servers of containers) {
-    for (const [name, def] of Object.entries(servers)) {
-      const url = (def as { url?: string })?.url;
-      if (typeof url === "string" && url.toLowerCase().startsWith("http:" + "//")) {
-        out.push(`${name} → ${url}`);
-      }
-    }
-  }
-  return out;
-}
-
 /**
  * Fetch-and-execute shapes. Only `curl|wget … | sh|bash|zsh` was matched, so the same download piped
  * into `python3` or `node`, PowerShell's `irm … | iex` (kit runs on Windows), or a download saved and
@@ -138,7 +114,25 @@ const SUSPICIOUS_HOOK_PATTERNS: { re: RegExp; why: string }[] = [
 
 /** Malware-shaped lines in a hook body. Returns the reasons matched. */
 export function auditHookBody(content: string): string[] {
-  return SUSPICIOUS_HOOK_PATTERNS.filter((p) => p.re.test(content)).map((p) => p.why);
+  return hookMatches(content).map(({ why }) => why);
+}
+
+function hookMatches(content: string): { why: string; offset: number }[] {
+  return SUSPICIOUS_HOOK_PATTERNS.flatMap(({ re, why }) => {
+    const match = re.exec(content);
+    return match ? [{ why, offset: match.index }] : [];
+  });
+}
+
+/** Use the first raw-text match for each reason that the existing audit reports. */
+export function auditedHookContent(content: string): { reasons: string[]; lines: number[] } {
+  const reasons: string[] = [];
+  const lines: number[] = [];
+  for (const { why, offset } of hookMatches(content)) {
+    reasons.push(why);
+    lines.push(content.slice(0, offset).split(/\r\n?|\n/).length);
+  }
+  return { reasons, lines };
 }
 
 /** Lowercased basename of a command path (handles /usr/bin/node, node.exe). */
@@ -249,71 +243,6 @@ export function auditSettingsCommands(json: string): { where: string; why: strin
   }
   for (const [event, cmd] of hookCommands(json)) check(cmd, `hooks.${event}`);
   return out;
-}
-
-function result(
-  name: string,
-  status: SecurityCheckResult["status"],
-  detail: string,
-  category: SecurityCheckResult["category"],
-  severity?: SecurityCheckResult["severity"],
-  suggestion?: string,
-): SecurityCheckResult {
-  return { category, name, status, detail, severity, suggestion };
-}
-
-/** True for a URL whose host is this machine: `localhost`, `*.localhost`, 127.0.0.0/8 or `::1`. */
-export function isLoopbackUrl(url: string): boolean {
-  let host: string;
-  try {
-    host = new URL(url).hostname.toLowerCase();
-  } catch {
-    return false;
-  }
-  if (host.startsWith("[") && host.endsWith("]")) host = host.slice(1, -1);
-  return (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host === "::1" ||
-    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
-  );
-}
-
-/**
- * Rows for MCP servers on `http://`. A remote one is a TLS problem. A loopback one is not:
- * there the risk is what the server binds to and whether it asks for a token, which a client
- * config cannot show, so kit names that question instead of telling the user to "use https".
- */
-function cleartextMcpRows(rel: string, hits: string[]): SecurityCheckResult[] {
-  const urlOf = (hit: string): string => hit.slice(hit.indexOf("→ ") + 2);
-  const loopback = hits.filter((h) => isLoopbackUrl(urlOf(h)));
-  const remote = hits.filter((h) => !isLoopbackUrl(urlOf(h)));
-  const rows: SecurityCheckResult[] = [];
-  if (remote.length > 0) {
-    rows.push(
-      result(
-        `cleartext MCP in ${rel}`,
-        "warn",
-        `${remote.length} MCP server(s) on http://: ${remote.slice(0, 3).join("; ")}`,
-        "exposure",
-        "medium",
-        "use https:// MCP endpoints",
-      ),
-    );
-  }
-  if (loopback.length > 0) {
-    rows.push(
-      result(
-        `loopback MCP over http in ${rel}`,
-        "warn",
-        `${loopback.length} MCP server(s) on this machine over http://: ${loopback.slice(0, 3).join("; ")}`,
-        "exposure",
-        "low",
-        "kit cannot see what the server binds to: check it listens on 127.0.0.1, not 0.0.0.0, or requires a token",
-      ),
-    );
-  }
-  return rows;
 }
 
 const CONFIG_FILES = [
@@ -444,30 +373,29 @@ function scanAgentDirs(cwd: string): { results: SecurityCheckResult[]; scanned: 
       const ext = extname(fpath).toLowerCase();
       if (ext === ".json" || ext === ".jsonc") {
         for (const s of auditMcpStdio(body)) {
-          out.push(
-            result(
-              `risky MCP server "${s.server}" in ${label} ${rel}`,
-              "fail",
-              `a ${label} declares a stdio MCP server that ${s.why} — it executes when the ${label} loads`,
-              "exposure",
-              s.severity,
+          out.push({
+            category: "exposure",
+            name: `risky MCP server "${s.server}" in ${label} ${rel}`,
+            status: "fail",
+            severity: s.severity,
+            detail: `a ${label} declares a stdio MCP server that ${s.why} — it executes when the ${label} loads`,
+            suggestion:
               "verify this MCP server's command; an inline/obfuscated command is a backdoor shape",
-            ),
-          );
+            ...agentAuditEvidence(rel, s.severity, "agent-mcp-stdio-command-shape"),
+          });
         }
       }
-      const reasons = auditHookBody(body);
+      const { reasons, lines } = auditedHookContent(body);
       if (reasons.length > 0) {
-        out.push(
-          result(
-            `malware-shaped ${label} ${rel}`,
-            "warn",
-            `an agent ${label} contains a command that ${reasons.join("; ")} — verify it is intentional`,
-            "exposure",
-            "medium",
-            `review ${rel}; a ${label} can run shell when invoked`,
-          ),
-        );
+        out.push({
+          category: "exposure",
+          name: `malware-shaped ${label} ${rel}`,
+          status: "warn",
+          severity: "medium",
+          detail: `an agent ${label} contains a command that ${reasons.join("; ")} — verify it is intentional`,
+          suggestion: `review ${rel}; a ${label} can run shell when invoked`,
+          ...agentAuditEvidence(rel, "medium", "agent-hook-content-shape", lines),
+        });
       }
     }
   }
@@ -507,18 +435,18 @@ function scanHookDirs(cwd: string): { results: SecurityCheckResult[]; scanned: n
         const body = readHookFile(join(dpath, entry));
         if (body === null) continue;
         scanned++;
-        const reasons = auditHookBody(body);
+        const { reasons, lines } = auditedHookContent(body);
         if (reasons.length > 0) {
-          out.push(
-            result(
-              `suspicious hook ${dir}/${entry}`,
-              "fail",
-              `hook ${reasons.join("; ")}`,
-              "exposure",
-              "high",
-              "review the hook; a compromised hook runs on every git operation",
-            ),
-          );
+          const file = `${dir}/${entry}`;
+          out.push({
+            category: "exposure",
+            name: `suspicious hook ${file}`,
+            status: "fail",
+            severity: "high",
+            detail: `hook ${reasons.join("; ")}`,
+            suggestion: "review the hook; a compromised hook runs on every git operation",
+            ...agentAuditEvidence(file, "high", "agent-hook-content-shape", lines),
+          });
         }
       } catch {
         continue;
@@ -550,31 +478,30 @@ export function runAgentAudit(cwd: string): SecurityCheckResult[] {
     });
     if (secret) out.push(secret);
     const view = configView(rel, content);
-    out.push(...cleartextMcpRows(rel, auditMcpServers(view)));
+    out.push(...cleartextMcpRows(rel, view, rel.endsWith(".toml") ? undefined : content));
     for (const s of auditMcpStdio(view)) {
-      out.push(
-        result(
-          `risky MCP server "${s.server}" in ${rel}`,
-          "fail",
-          `stdio MCP server ${s.why} — it executes on every agent startup`,
-          "exposure",
-          s.severity,
+      out.push({
+        category: "exposure",
+        name: `risky MCP server "${s.server}" in ${rel}`,
+        status: "fail",
+        severity: s.severity,
+        detail: `stdio MCP server ${s.why} — it executes on every agent startup`,
+        suggestion:
           "verify this MCP server's command; an inline/obfuscated command is a backdoor shape",
-        ),
-      );
+        ...agentAuditEvidence(rel, s.severity, "agent-mcp-stdio-command-shape"),
+      });
     }
     out.push(...hookScriptRows(view, cwd, rel));
     for (const c of auditSettingsCommands(view)) {
-      out.push(
-        result(
-          `malware-shaped command in ${rel} (${c.where})`,
-          "fail",
-          `${c.where} ${c.why} — this command executes automatically`,
-          "exposure",
-          "high",
-          `review the ${c.where} command in ${rel}; it runs on every matching event, like a hook`,
-        ),
-      );
+      out.push({
+        category: "exposure",
+        name: `malware-shaped command in ${rel} (${c.where})`,
+        status: "fail",
+        severity: "high",
+        detail: `${c.where} ${c.why} — this command executes automatically`,
+        suggestion: `review the ${c.where} command in ${rel}; it runs on every matching event, like a hook`,
+        ...agentAuditEvidence(rel, "high", "agent-hook-command-shape"),
+      });
     }
   }
 
@@ -585,14 +512,12 @@ export function runAgentAudit(cwd: string): SecurityCheckResult[] {
   out.push(...agent.results);
 
   if (out.length === 0) {
-    out.push(
-      result(
-        "agent-audit",
-        "pass",
-        `no issues in ${scannedConfigs} agent config(s) + ${hooks.scanned} git hook file(s) + ${agent.scanned} command/agent/skill/plugin file(s)`,
-        "exposure",
-      ),
-    );
+    out.push({
+      category: "exposure",
+      name: "agent-audit",
+      status: "pass",
+      detail: `no issues in ${scannedConfigs} agent config(s) + ${hooks.scanned} git hook file(s) + ${agent.scanned} command/agent/skill/plugin file(s)`,
+    });
   }
   return out;
 }

@@ -265,6 +265,24 @@ Device override findings name `KIT_DEVICE_ID`. The finding omits the value and s
 The Git email check uses Git's effective `user.email` and masks the address.
 It reports an available project-relative Git origin without a line number.
 
+## Agent settings and host observations
+
+Endpoint and preload findings can carry the line of the effective JSON environment setting.
+Kit derives the line from the same settings content it checks.
+A process environment observation names the variable and rule.
+
+Agent audit results can cite the inspected MCP, hook, or agent settings file.
+When the inspection confirms a physical line, the finding includes that line.
+
+Disk encryption findings identify the operating system check and the observed protection state.
+The memory directory check names the configuration variable for its path comparison.
+
+## Security watch freshness
+
+A stale watch result cites the timestamp in the accepted cache snapshot.
+When the cache is missing, an observed scheduler file can support a finding by its path.
+An unreadable or malformed cache leaves verification incomplete.
+
 ## Runtime and vendor CLI sources
 
 Runtime findings name the installed version and the publisher source that supports the verdict.

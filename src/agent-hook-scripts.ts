@@ -14,9 +14,10 @@
  * `PreCompact` or `PreToolUse` gave "no issues" (kit-research `agent-platform-2027-vs-kit`), and
  * a `PreToolUse` hook runs more often than a `SessionStart` one. One row per event and file.
  */
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
-import { auditHookBody } from "./agent-audit.js";
+import { auditedHookContent } from "./agent-audit.js";
+import { agentAuditEvidence } from "./agent-audit-findings.js";
 import { readInstructionFile } from "./instruction-scan.js";
 
 const SCRIPT = /\.(m?js|cjs|ts|mts|sh|bash|zsh|py|rb|ps1)$/i;
@@ -67,17 +68,20 @@ export function hookScriptRows(json: string, root: string, shown: string): Secur
   for (const [event, command] of hookCommands(json)) {
     for (const rel of scriptPaths(command)) {
       // One descriptor for the size check and the read, so the file cannot be swapped between them.
-      const body = readInstructionFile(resolve(root, rel));
+      const path = resolve(root, rel);
+      const body = readInstructionFile(path);
       if (body === null) continue;
-      const why = auditHookBody(body);
-      if (why.length > 0) {
+      const sourceFile = relative(root, path);
+      const { reasons, lines } = auditedHookContent(body);
+      if (reasons.length > 0) {
         rows.push({
           category: "exposure",
           name: `malware-shaped hook script ${rel} (${shown} hooks.${event})`,
           status: "fail",
           severity: "high",
-          detail: `${rel}, run by a ${event} hook in ${shown}, ${why.join("; ")}`,
+          detail: `${rel}, run by a ${event} hook in ${shown}, ${reasons.join("; ")}`,
           suggestion: `remove the hook from ${shown} and inspect ${rel}; it runs automatically`,
+          ...agentAuditEvidence(sourceFile, "high", "agent-hook-content-shape", lines),
         });
       } else if (!seen.has(`${event}\n${rel}`)) {
         seen.add(`${event}\n${rel}`);
@@ -89,6 +93,7 @@ export function hookScriptRows(json: string, root: string, shown: string): Secur
           severity: "low",
           detail: `${shown} runs ${rel} ${when}; no known malware shape in it, but any install script or agent edit can rewrite it`,
           suggestion: `confirm ${rel} is yours and reviewed, or run a command instead of a repo file`,
+          ...agentAuditEvidence(sourceFile, "low", "agent-hook-runs-project-file"),
         });
       }
     }

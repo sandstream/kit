@@ -11,9 +11,16 @@
  * names what is loaded and from where. It reads the given environment and the `env` block of Claude
  * Code's settings files; it never reads or runs the loaded file.
  */
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
+import { locateJsonPropertyLines } from "./json-property-lines.js";
+import {
+  collectSourceEvidence,
+  reportedFindingLabels,
+  reportedPositionOrLabels,
+  type FindingSeverity,
+} from "./reported-source-evidence.js";
 
 const LOADER_FLAGS = new Set([
   "--preload",
@@ -72,14 +79,27 @@ export function auditPreloadEnv(env: Record<string, unknown>): PreloadFinding[] 
   return out;
 }
 
-/** The `env` block of a Claude Code settings file, or null when absent or unreadable. */
-function settingsEnv(path: string): Record<string, unknown> | null {
-  if (!existsSync(path)) return null;
+type ClaudeEnvSource = {
+  where: string;
+  env: Record<string, unknown> | null;
+  file?: string;
+  lines?: ReadonlyMap<string, number>;
+};
+
+/** Read the environment and effective property positions from the same settings bytes. */
+function settingsEnv(path: string, file: string): ClaudeEnvSource {
+  const base = { where: file, file, env: null };
   try {
-    const env = (JSON.parse(readFileSync(path, "utf8")) as { env?: unknown })?.env;
-    return env && typeof env === "object" ? (env as Record<string, unknown>) : null;
+    const text = readFileSync(path, "utf8");
+    const env = (JSON.parse(text) as { env?: unknown })?.env;
+    if (!env || typeof env !== "object") return base;
+    return {
+      ...base,
+      env: env as Record<string, unknown>,
+      lines: locateJsonPropertyLines(text, ["env"])?.get("env"),
+    };
   } catch {
-    return null;
+    return base;
   }
 }
 
@@ -100,19 +120,36 @@ export function claudeEnvSources(
   root: string,
   home: string,
   env: Record<string, unknown>,
-): { where: string; env: Record<string, unknown> | null }[] {
+): ClaudeEnvSource[] {
   return [
     { where: "process environment", env },
-    { where: ".claude/settings.json", env: settingsEnv(join(root, ".claude", "settings.json")) },
-    {
-      where: ".claude/settings.local.json",
-      env: settingsEnv(join(root, ".claude", "settings.local.json")),
-    },
-    {
-      where: "~/.claude/settings.json",
-      env: sameDir(root, home) ? null : settingsEnv(join(home, ".claude", "settings.json")),
-    },
+    settingsEnv(join(root, ".claude", "settings.json"), ".claude/settings.json"),
+    settingsEnv(join(root, ".claude", "settings.local.json"), ".claude/settings.local.json"),
+    sameDir(root, home)
+      ? { where: "~/.claude/settings.json", env: null }
+      : settingsEnv(join(home, ".claude", "settings.json"), "~/.claude/settings.json"),
   ];
+}
+
+/** Attach the setting's position or the names of the rule and observed variable. */
+export function agentEnvFindingEvidence(
+  source: ClaudeEnvSource,
+  variable: string,
+  pattern: string,
+  severity: FindingSeverity,
+): Partial<SecurityCheckResult> {
+  const position = reportedPositionOrLabels(source.file, source.lines?.get(variable), pattern);
+  const evidence =
+    position.status === "located"
+      ? position
+      : collectSourceEvidence([position, reportedFindingLabels(undefined, variable)]);
+  return {
+    hasFindings: true,
+    ...(evidence.status === "located"
+      ? { expectedLocatedFindingCount: 1 }
+      : { expectedReportedFindingCount: 1 }),
+    findingSources: [{ severity, evidence }],
+  };
 }
 
 /** One warn row per code-loading variable, from the process environment and Claude settings. */
@@ -131,6 +168,7 @@ export function runAgentPreload(
         name: `${f.variable} loads code (${s.where})`,
         status: "warn",
         severity: "medium",
+        ...agentEnvFindingEvidence(s, f.variable, "agent-preload", "medium"),
         detail: `every process that reads ${f.variable} runs this first: ${f.loads.join(", ")}`,
         suggestion:
           "confirm you set this and that the file is yours; kit cannot tell a chosen preload from a planted one",
