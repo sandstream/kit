@@ -10,8 +10,9 @@ const MAX_COMMITS = 25_000;
 const MAX_BINARY_BYTES = 64 * 1024 * 1024;
 const GIT_LOG_OPTIONS = "--full-history --diff-filter=tuxdb";
 const COMMIT = /^[a-f0-9]{40}$/;
+// Local history commands cannot use a credential helper. The private Git view drops it.
 const CONFIG_KEYS =
-  /^(?:user\.(?:name|email)|core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)|init\.defaultbranch|remote\..+\.(?:url|fetch)|branch\..+\.(?:remote|merge))$/i;
+  /^(?:user\.(?:name|email)|core\.(?:repositoryformatversion|filemode|bare|logallrefupdates|ignorecase|precomposeunicode|symlinks)|credential\.helper|init\.defaultbranch|remote\..+\.(?:url|fetch)|branch\..+\.(?:remote|merge))$/i;
 const GIT_ENV = new Set([
   "GIT_CONFIG_NOSYSTEM",
   "GIT_CONFIG_GLOBAL",

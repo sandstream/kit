@@ -163,6 +163,16 @@ it("withholds comparison from local Git policy and replace refs", async (t) => {
   assert.equal(await f.prepare("replacement"), undefined);
 });
 
+it("keeps a credential helper outside the local-only comparison policy", async (t) => {
+  const f = fixture(t);
+  const clean = await f.prepare("clean");
+  assert.ok(clean);
+  f.git("config", "credential.helper", "");
+  const configured = await f.prepare("configured");
+  assert.ok(configured);
+  assert.deepEqual(configured.witness, clean.witness);
+});
+
 it("binds the native Git lookup and executable bytes, and refuses Git warnings", async (t) => {
   const f = fixture(t);
   const path = { PATH: [f.gitDir, f.env.PATH].join(delimiter) };
