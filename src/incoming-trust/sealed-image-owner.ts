@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, readFileSync, renameSync, writeFileSync, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { ReadOnlyImageOptions } from "./sealed-image-macos.js";
 
 export interface ImageOwnerRequest {
   workspace: string;
@@ -12,7 +13,7 @@ export interface ImageOwnerRequest {
   parent: number;
 }
 
-export type ImageMountRequest = { source: string; executable: boolean; imageSizeMiB?: number };
+export type ImageMountRequest = ReadOnlyImageOptions & { source: string };
 
 const cleanupSteps = [
   "verify-workspace",

@@ -69,13 +69,14 @@ function createDataImage(image: string, source: string, cwd: string): void {
   run(DISKUTIL, args, cwd);
 }
 
+export type ReadOnlyImageOptions = { executable: boolean; imageSizeMiB?: number };
+
 export function mountReadOnlyImage(
   image: string,
   source: string,
   mount: string,
   cwd: string,
-  executable = false,
-  imageSizeMiB?: number,
+  { executable, imageSizeMiB }: ReadOnlyImageOptions = { executable: false },
 ): string {
   if (
     typeof executable !== "boolean" ||

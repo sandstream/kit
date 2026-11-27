@@ -36,20 +36,30 @@ function creationError(message: string): Error {
 
 it("sets the executable image size and preserves the default", (t) => {
   const intercepted = new Error("Intercepted fixture image creation");
-  const native = childProcess.execFileSync;
   const capacities: string[] = [];
-  const mock = t.mock.method(childProcess, "execFileSync", (...args: Parameters<typeof native>) => {
-    const [file, flags] = args;
-    assert.equal(file, "/usr/bin/hdiutil");
-    assert.ok(flags);
-    capacities.push(flags[flags.indexOf("-size") + 1]!);
-    throw intercepted;
-  });
+  const mock = t.mock.method(
+    childProcess,
+    "execFileSync",
+    (...args: Parameters<typeof childProcess.execFileSync>) => {
+      const [file, flags] = args;
+      assert.equal(file, "/usr/bin/hdiutil");
+      assert.ok(flags);
+      capacities.push(flags[flags.indexOf("-size") + 1]!);
+      throw intercepted;
+    },
+  );
   syncBuiltinESMExports();
   try {
-    assert.throws(() => mountReadOnlyImage("image", "source", "mount", "cwd", true), intercepted);
     assert.throws(
-      () => mountReadOnlyImage("image", "source", "mount", "cwd", true, 512),
+      () => mountReadOnlyImage("image", "source", "mount", "cwd", { executable: true }),
+      intercepted,
+    );
+    assert.throws(
+      () =>
+        mountReadOnlyImage("image", "source", "mount", "cwd", {
+          executable: true,
+          imageSizeMiB: 512,
+        }),
       intercepted,
     );
     assert.deepEqual(capacities, ["256m", "512m"]);
@@ -62,12 +72,20 @@ it("sets the executable image size and preserves the default", (t) => {
 it("rejects executable image sizes outside the accepted range or on a data image", () => {
   for (const size of [255, 1025, 512.5, Number.NaN, Number.POSITIVE_INFINITY]) {
     assert.throws(
-      () => mountReadOnlyImage("image", "source", "mount", "cwd", true, size),
+      () =>
+        mountReadOnlyImage("image", "source", "mount", "cwd", {
+          executable: true,
+          imageSizeMiB: size,
+        }),
       /Invalid executable image size/,
     );
   }
   assert.throws(
-    () => mountReadOnlyImage("image", "source", "mount", "cwd", false, 512),
+    () =>
+      mountReadOnlyImage("image", "source", "mount", "cwd", {
+        executable: false,
+        imageSizeMiB: 512,
+      }),
     /Invalid executable image size/,
   );
 });
