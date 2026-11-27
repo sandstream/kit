@@ -247,8 +247,23 @@ Kit reports the managed wrapper's physical line when it can locate the affected 
 An observed missing gate can carry the install marker or settings file as a source label.
 The report gives a line number only when the observed content supports it.
 
+For a missing or external Git hook directory, Kit reports the effective `core.hooksPath` rule.
+It includes the file when Git identifies a source inside the checked project.
+For a hook without a context policy, Kit reports the observed pre-push hook.
+The same read provides the command's line when Kit can verify it.
+
 The lockfile check compares the detected manifests with paths in the governed Git index.
 A missing lockfile finding names the manifests. An unreadable index leaves the check unverified.
+
+## Memory hooks, device overrides, and Git email
+
+A confirmed missing memory hook reports its agent and lifecycle event.
+Kit can include the verified default installation marker or settings path as labels.
+An unreadable or malformed settings file leaves verification incomplete.
+
+Device override findings name `KIT_DEVICE_ID`. The finding omits the value and store path.
+The Git email check uses Git's effective `user.email` and masks the address.
+It reports an available project-relative Git origin without a line number.
 
 ## Runtime and vendor CLI sources
 

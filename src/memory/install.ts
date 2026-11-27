@@ -16,6 +16,7 @@ import {
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { kitWrapperPath } from "../kit-wrapper.js";
+import { hookLocation, inspectMemoryHookPaths, type HookInspection } from "./hook-liveness.js";
 
 /**
  * Invocation of kit for use inside a lifecycle hook. Hook commands run in a
@@ -153,6 +154,49 @@ export function allMemoryHooksLiveness(): HookLiveness {
     present: sources.flatMap(({ name, live }) => live.present.map((event) => `${name}:${event}`)),
     missing: sources.flatMap(({ name, live }) => live.missing.map((event) => `${name}:${event}`)),
   };
+}
+
+export interface MemoryHookInspectionOptions {
+  home: string;
+  claudeSettings?: string;
+  claudeMarker?: string;
+  codexHooks?: string;
+  codexMarker?: string;
+}
+
+/** Check marker and lifecycle settings evidence without changing existing liveness callers. */
+export function inspectMemoryHooksLiveness(options?: MemoryHookInspectionOptions): HookInspection {
+  const home = options?.home ?? homedir();
+  return inspectMemoryHookPaths([
+    {
+      harness: "Claude Code",
+      marker: hookLocation(
+        home,
+        ".kit/.memory-hooks-installed",
+        options ? options.claudeMarker : memoryInstallMarkerPath(),
+      ),
+      settings: hookLocation(
+        home,
+        ".claude/settings.json",
+        options ? options.claudeSettings : getClaudeSettingsPath(),
+      ),
+      events: CLAUDE_MEMORY_HOOKS.map(({ event, sub }) => ({ event, suffix: hookSuffix(sub) })),
+    },
+    {
+      harness: "Codex",
+      marker: hookLocation(
+        home,
+        ".kit/.memory-hooks-codex-installed",
+        options ? options.codexMarker : codexMemoryInstallMarkerPath(),
+      ),
+      settings: hookLocation(
+        home,
+        ".codex/hooks.json",
+        options ? options.codexHooks : getCodexHooksPath(),
+      ),
+      events: CODEX_MEMORY_HOOKS.map(({ event, sub }) => ({ event, suffix: hookSuffix(sub) })),
+    },
+  ]);
 }
 
 function hooksLivenessAtPath(

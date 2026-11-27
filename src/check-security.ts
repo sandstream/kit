@@ -245,6 +245,14 @@ export async function checkDeviceIdOverride(): Promise<SecurityCheckResult> {
     name,
     status: "warn",
     severity: "low",
+    hasFindings: true,
+    expectedReportedFindingCount: 1,
+    findingSources: [
+      {
+        severity: "low",
+        evidence: reportedFindingLabels(undefined, "device-id-override:KIT_DEVICE_ID"),
+      },
+    ],
     detail:
       "KIT_DEVICE_ID override is active — device-fenced auto-close of PAL/security findings trusts this value; unset it unless this device intentionally uses a fixed id",
   };
@@ -259,28 +267,53 @@ export async function checkDeviceIdOverride(): Promise<SecurityCheckResult> {
  * installed (CI / fresh machine) and after a clean `kit memory uninstall` (which
  * clears the marker), so it fails ONLY on genuine silent degradation.
  */
-export async function checkMemoryHooksLiveness(): Promise<SecurityCheckResult> {
+export async function checkMemoryHooksLiveness(
+  options?: import("./memory/install.js").MemoryHookInspectionOptions,
+): Promise<SecurityCheckResult> {
   const name = "memory hooks liveness";
   const category = "secrets" as const;
-  const { allMemoryHooksLiveness } = await import("./memory/install.js");
-  const live = allMemoryHooksLiveness();
-  if (!live.everInstalled) {
+  const { inspectMemoryHooksLiveness } = await import("./memory/install.js");
+  const live = inspectMemoryHooksLiveness(options);
+  if (!live.installed && live.issues.length === 0) {
     return { category, name, status: "skip", detail: "memory hooks not installed here" };
   }
+  const issue = live.issues.map(({ label, status }) => `${label} ${status}`).join(", ");
   if (live.missing.length === 0) {
+    if (issue) {
+      const evidenceStatus = live.present > 0 ? "partial" : live.issues[0].status;
+      return {
+        category,
+        name,
+        status: "warn",
+        severity: "high",
+        didNotRun: true,
+        scanIncomplete: true,
+        evidenceStatus,
+        detail: `could not verify memory hooks liveness (${issue})`,
+      };
+    }
     return {
       category,
       name,
       status: "pass",
-      detail: `${live.present.length} capture hook(s) wired`,
+      detail: `${live.present} capture hook(s) wired`,
     };
   }
+  const missing = live.missing.map(({ label }) => label).join(", ");
+  const findingSources: FindingSource[] = live.missing.map(({ reported }) => ({
+    severity: "high",
+    evidence: { status: "missing", reported },
+  }));
   return {
     category,
     name,
     status: "fail",
     severity: "high",
-    detail: `memory capture is silently OFF — installed here but missing from lifecycle config: ${live.missing.join(", ")}. Run: kit memory install`,
+    hasFindings: true,
+    expectedReportedFindingCount: live.missing.length,
+    findingSources,
+    ...(issue ? { scanIncomplete: true, evidenceStatus: "partial" } : {}),
+    detail: `memory capture is silently OFF. Missing from lifecycle config: ${missing}. Run kit memory install.${issue ? ` Unverified: ${issue}.` : ""}`,
   };
 }
 
@@ -299,8 +332,14 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
   const name = "git hook floor";
   const category = "exposure" as const;
   const root = cwd ?? process.cwd();
-  const { describeHookFloor, judgeHookFloor, describeWrapper, judgeWrapper, wrapperFindingSource } =
-    await import("./hook-floor.js");
+  const {
+    describeHookFloor,
+    hookFloorFindingSources,
+    judgeHookFloor,
+    describeWrapper,
+    judgeWrapper,
+    wrapperFindingSource,
+  } = await import("./hook-floor.js");
   let config;
   try {
     const { loadConfig } = await import("./config.js");
@@ -309,18 +348,19 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
   } catch {
     config = undefined;
   }
-  const verdict = judgeHookFloor(describeHookFloor(root, config));
+  const floor = describeHookFloor(root, config);
+  const verdict = judgeHookFloor(floor);
+  const sources = hookFloorFindingSources(floor);
   // The wrapper is the other half of the same floor: the hooks resolve through it, so a hook
   // directory full of correct hooks says nothing if the wrapper's entrypoint is gone (#509).
   const report = describeWrapper();
   const wrapper = judgeWrapper(report);
   if (wrapper.status === "fail" || (wrapper.status === "warn" && verdict.status === "pass")) {
     const source = wrapperFindingSource(report, wrapper);
-    return { category, name, ...wrapper, ...hookFindingFields(source ? [source] : []) };
+    if (source) sources.unshift(source);
+    return { category, name, ...wrapper, ...hookFindingFields(sources) };
   }
-  return verdict.severity
-    ? { category, name, status: verdict.status, severity: verdict.severity, detail: verdict.detail }
-    : { category, name, status: verdict.status, detail: verdict.detail };
+  return { category, name, ...verdict, ...hookFindingFields(sources) };
 }
 
 function hookFindingFields(sources: FindingSource[]) {
