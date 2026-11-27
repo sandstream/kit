@@ -4,12 +4,14 @@ import {
   validatedFindingLabel,
   type SourceEvidence,
 } from "./reported-source-evidence.js";
+import type { SemgrepReasonEvidence } from "./semgrep-reason-evidence.js";
 
 export const SARIF_REPORTED_SEMGREP_MARKS_PROPERTY = "sandstreamKit/reportedSemgrepMarks";
 
 export type SemgrepReportedMark = {
   status: "unverified";
   sourceEvidence: SourceEvidence;
+  reasonEvidence?: SemgrepReasonEvidence;
 };
 
 function localFile(value: string | undefined): string | undefined {

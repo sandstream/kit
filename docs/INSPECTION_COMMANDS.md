@@ -489,6 +489,33 @@ A missing or inconsistent companion report makes coverage incomplete. Readable f
 The `kit scan` JSON and SARIF outputs include this mark as a separate observation.
 The required SAST job follows the separate [Semgrep gate policy](SEMGREP-GATE.md).
 
+On macOS arm64, an operator can supply an independently reviewed retained runtime for reason checks.
+Set `KIT_SEMGREP_REASON_SNAPSHOT` to the absolute canonical path of the private runtime snapshot outside the project.
+Set `KIT_SEMGREP_REASON_SHA256` to its reviewed snapshot manifest digest.
+The supported snapshot contains `manifest.json` and `tree`. The tree holds Python 3.12 in `bin/python3.12`, its runtime libraries, and Semgrep CE 1.184.0 in `lib/python3.12/site-packages`.
+Use the Kit snapshot capture library to retain the reviewed installation and record its digest.
+From a built Kit checkout, run the following with the reviewed runtime tree and a new private snapshot path.
+
+```sh
+node --input-type=module - "$RUNTIME_TREE" "$RETAINED_SNAPSHOT" <<'JS'
+import { captureIncomingSnapshot } from './dist/incoming-trust/snapshot.js';
+const [tree, snapshot] = process.argv.slice(2);
+const { digest } = captureIncomingSnapshot(tree, snapshot, {
+  maxEntries: 20_000,
+  maxBytes: 440 * 1024 * 1024,
+  maxFileBytes: 240 * 1024 * 1024,
+});
+console.log(digest);
+JS
+```
+
+Both commands recheck eligible marks with a single local rule file and explicit matching targets on separate read-only volumes.
+The recheck keeps the rule file's relative path and the command's rule ID mode.
+The recheck supports JavaScript, TypeScript and Python, with up to four files and eight occurrences.
+Kit verifies the specific preceding comment using the pinned scanner's parser. It exports the comment's file, line and rule without publishing its text.
+`reasonEvidence.scope` identifies the retained recheck. Its result applies only to that run.
+Every reported mark and its finding retain their existing authority and severity. Unsupported, read-only or incomplete proof leaves the reason unverified.
+
 ## Exploit intelligence in scan results
 
 The JSON result shows separate coverage for CISA KEV and FIRST EPSS.

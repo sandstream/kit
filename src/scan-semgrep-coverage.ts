@@ -17,6 +17,7 @@ import {
   semgrepPathKey,
 } from "./semgrep-report.js";
 import { semgrepReportedMark } from "./semgrep-reported-marks.js";
+import { semgrepReasonKey, semgrepReasonTargetSchema } from "./semgrep-reason-evidence.js";
 import {
   projectSemgrepSarifLocations,
   readSemgrepSarifPosition,
@@ -50,6 +51,7 @@ type Match = SemgrepSourcePosition & {
   level: Level;
   marked: boolean;
   additional?: SemgrepSourcePosition[];
+  reasonEligible?: boolean;
 };
 
 function nativeMatch(value: unknown, read: Document): Match | undefined {
@@ -221,6 +223,10 @@ function suppressionClaim(raw: unknown) {
       [undefined, "accepted"].includes(field(entry, "status") as string | undefined),
     ),
     malformed: raw !== undefined && (!Array.isArray(raw) || valid.length !== entries.length),
+    reasonEligible:
+      entries.length === 1 &&
+      field(entries[0], "kind") === "inSource" &&
+      [undefined, "accepted"].includes(field(entries[0], "status") as string | undefined),
   };
 }
 
@@ -326,6 +332,7 @@ function matchSarifResult(row: unknown, run: RawRun, read: Document, native: Ind
     !incomplete &&
     positionsComplete(match) &&
     (!!partner || claim.omitted);
+  match.reasonEligible = complete && claim.reasonEligible;
   return { complete, row: result, match, recovery: recoveryResult(row, match) };
 }
 
@@ -407,7 +414,55 @@ function retainedCount(checked: ReturnType<typeof ingestStrict>): number {
   }, 0);
 }
 
-function pairedOutput(root: string, native: string, sarif: string) {
+function reasonTarget(match: Match) {
+  const file = match.source.status === "located" ? match.source.locations[0].file : undefined;
+  const { id, line, column, endLine, endColumn } = match;
+  const target = semgrepReasonTargetSchema.safeParse({
+    file,
+    rule: id,
+    line,
+    column,
+    endLine,
+    endColumn,
+  });
+  return target.success ? target.data : undefined;
+}
+
+function markCandidates(matches: Match[]) {
+  if (!matches.some(({ marked }) => marked)) return [];
+  const counts = new Map<string, number>();
+  const observations = matches.map((match) => {
+    const target = reasonTarget(match);
+    if (target) {
+      const identity = semgrepReasonKey(target);
+      counts.set(identity, (counts.get(identity) ?? 0) + 1);
+    }
+    return { match, target };
+  });
+  return observations
+    .filter(({ match }) => match.marked)
+    .map(({ match, target }) => ({
+      mark: reportedMark(match),
+      target:
+        match.reasonEligible && target && counts.get(semgrepReasonKey(target)) === 1
+          ? target
+          : undefined,
+    }));
+}
+
+type PairedSemgrepOutput = {
+  sarif: string;
+  report: Report;
+  evidence: ScannerEvidence;
+  markCandidates: ReturnType<typeof markCandidates>;
+  tested?: string[];
+};
+
+export function pairedSemgrepOutput(
+  root: string,
+  native: string,
+  sarif: string,
+): PairedSemgrepOutput {
   const read = readSemgrepDocument(native, root);
   const rows = Array.isArray(read.document?.results) ? read.document.results : [];
   const nativeMatches = rows
@@ -423,11 +478,14 @@ function pairedOutput(root: string, native: string, sarif: string) {
       ? undefined
       : partial("Semgrep SARIF coverage was incomplete");
   const nativeEvidence = scopeEvidence(read, matches.length);
+  const tested = field(read.document?.paths, "scanned");
   return {
     sarif: lostFindings ? JSON.stringify({ version: "2.1.0", runs: normalized.recovered }) : output,
     evidence: nativeEvidence.status === "partial" ? nativeEvidence : (gap ?? nativeEvidence),
     report: combinedReport(read.coverage, matches, gap),
-    reportedMarks: matches.filter(({ marked }) => marked).map(reportedMark),
+    markCandidates: markCandidates(matches),
+    tested:
+      Array.isArray(tested) && tested.every(reportText) ? tested.map(semgrepPathKey) : undefined,
   };
 }
 
@@ -485,7 +543,22 @@ export async function collectSemgrepReports(
     const path = join(work, "report.sarif");
     writeFileSync(path, "", { flag: "wx", mode: 0o600 });
     const process = await run([...args, "--sarif-output", path], root);
-    const { reportedMarks, ...paired } = pairedOutput(root, process.stdout, readSarif(path));
+    const {
+      markCandidates,
+      tested: _tested,
+      ...paired
+    } = pairedSemgrepOutput(root, process.stdout, readSarif(path));
+    const reportedMarks = markCandidates.length
+      ? await annotateReportedMarks(
+          root,
+          args,
+          markCandidates,
+          process.ok &&
+            !process.timedOut &&
+            !process.truncated &&
+            paired.evidence.status === "complete",
+        )
+      : [];
     output = {
       ...paired,
       process: { ...process, ...(reportedMarks.length && { reportedMarks }) },
@@ -502,6 +575,17 @@ export async function collectSemgrepReports(
     evidence,
     report: { ...output.report, gap: "partial", note: evidence.reason },
   };
+}
+
+async function annotateReportedMarks(
+  root: string,
+  args: string[],
+  marks: ReturnType<typeof markCandidates>,
+  ready: boolean,
+) {
+  return import("./semgrep-reason-recheck.js")
+    .then(({ attachSemgrepReasons }) => attachSemgrepReasons(root, args, marks, ready))
+    .catch(() => marks.map(({ mark }) => mark));
 }
 
 export async function runSemgrepWithCoverage(
