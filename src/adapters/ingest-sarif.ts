@@ -6,11 +6,14 @@ import type { SecurityCheckResult } from "../check-security.js";
 import { checkFindingEvidence } from "../check-finding-evidence.js";
 import { falsePositiveMarkSchema } from "../finding-evidence.js";
 import type { RuleRef } from "../rules/catalog.js";
-import { validatedFindingLabel, type SourceEvidence } from "../reported-source-evidence.js";
+import {
+  readFindingSources,
+  validatedFindingLabel,
+  type SourceEvidence,
+} from "../reported-source-evidence.js";
 import {
   firstReportedSarifFile,
   indexedSarifEntry,
-  readSarifFindingSources,
   SARIF_FINDING_SOURCES_PROPERTY,
   SARIF_REPORTED_SOURCES_PROPERTY,
   sarifSourceEvidence,
@@ -202,7 +205,7 @@ function sarifFindingProvenance(run: SarifRun, res: SarifResult, pattern: unknow
     !grype,
   );
   const nested = res.properties?.[SARIF_FINDING_SOURCES_PROPERTY];
-  const sourceDetails = readSarifFindingSources(grype ? undefined : nested);
+  const sourceDetails = readFindingSources(grype ? undefined : nested);
   return {
     evidence,
     sources: sourceDetails.sources,

@@ -139,3 +139,107 @@ export function mergeFindingSources(
   const unique = new Map(before.concat(after).map((source) => [JSON.stringify(source), source]));
   return [...unique.values()];
 }
+
+function sourceRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function readReportedFindingLabels(value: unknown): SourceEvidence[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) return [{ status: "invalid" }];
+  return value.map((entry) =>
+    sourceRecord(entry) && (entry.file !== undefined || entry.pattern !== undefined)
+      ? reportedFindingLabels(entry.file, entry.pattern)
+      : { status: "invalid" },
+  );
+}
+
+const reportLabel = z.string().refine((label) => validatedFindingLabel(label) !== undefined);
+const reportFile = z.string().refine((file) => validatedFindingFile(file) !== undefined);
+const reportedLabels = z
+  .array(
+    z
+      .strictObject({ file: reportFile.optional(), pattern: reportLabel.optional() })
+      .refine(({ file, pattern }) => file !== undefined || pattern !== undefined),
+  )
+  .optional();
+
+const sourceEvidenceSchema = z.union([
+  z.strictObject({
+    status: z.literal("located"),
+    locations: z.tuple([reportedLocationSchema]).rest(reportedLocationSchema),
+    reported: reportedLabels,
+  }),
+  z.strictObject({ status: z.enum(["missing", "invalid"]), reported: reportedLabels }),
+]);
+
+const findingSourceSchema = z.strictObject({
+  severity: z.enum(["critical", "high", "medium", "low"]).optional(),
+  evidence: sourceEvidenceSchema,
+  archiveEvidence: reportedArchiveEvidenceSchema.optional(),
+  package: z
+    .strictObject({
+      ecosystem: reportLabel,
+      name: reportLabel,
+      version: reportLabel.optional(),
+    })
+    .optional(),
+  revision: reportLabel.optional(),
+  via: z.array(reportLabel).optional(),
+});
+
+const findingSourceSchemaWithRawEvidence = findingSourceSchema.extend({
+  evidence: z.unknown().optional(),
+  archiveEvidence: z.unknown().optional(),
+});
+
+function recoverSourceLocation(value: unknown, hasLabels: boolean): SourceEvidence {
+  const position = reportedSourceEvidence(value);
+  if (hasLabels || position.status === "located" || !sourceRecord(value)) return position;
+  return reportedPositionOrLabels(value.file, value.line, value.pattern);
+}
+
+function recoverFindingSource(value: unknown): FindingSource | undefined {
+  const raw = findingSourceSchemaWithRawEvidence.safeParse(value);
+  if (!raw.success) return undefined;
+  const { evidence, archiveEvidence, ...metadata } = raw.data;
+  const archive = reportedArchiveEvidenceSchema.safeParse(archiveEvidence);
+  const parsed = sourceEvidenceSchema.safeParse(evidence);
+  const source = { ...metadata, ...(archive.success ? { archiveEvidence: archive.data } : {}) };
+  if (parsed.success) return { ...source, evidence: parsed.data };
+  if (!sourceRecord(evidence)) {
+    if (!archive.success) return undefined;
+    const labels = reportedFindingLabels(archive.data.file, archive.data.pattern);
+    return { ...source, evidence: { ...labels, status: "invalid" } };
+  }
+  const parts = readReportedFindingLabels(evidence.reported);
+  const hasLabels = parts.some(({ reported }) => reported?.length);
+  parts.push({ status: "invalid" });
+  if (evidence.status === "located" && Array.isArray(evidence.locations)) {
+    for (const location of evidence.locations) {
+      parts.push(recoverSourceLocation(location, hasLabels));
+    }
+  }
+  return { ...source, evidence: collectSourceEvidence(parts) };
+}
+
+export function readFindingSources(value: unknown): {
+  sources: FindingSource[];
+  malformed: boolean;
+} {
+  if (value === undefined) return { sources: [], malformed: false };
+  if (!Array.isArray(value)) return { sources: [], malformed: true };
+  const sources: FindingSource[] = [];
+  let malformed = false;
+  for (const entry of value) {
+    const parsed = findingSourceSchema.safeParse(entry);
+    if (parsed.success) {
+      sources.push(parsed.data);
+      continue;
+    }
+    malformed = true;
+    const recovered = recoverFindingSource(entry);
+    if (recovered) sources.push(recovered);
+  }
+  return { sources, malformed };
+}

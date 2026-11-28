@@ -33,8 +33,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { exec } from "./utils/exec.js";
-import { parseJsonObject } from "./utils/json-object.js";
-import { scannerRecord, type ScannerEvidenceStatus } from "./check-scanner-evidence.js";
+import type { ScannerEvidenceStatus } from "./check-scanner-evidence.js";
 import type { FindingSource } from "./reported-source-evidence.js";
 import {
   checkBumblebee,
@@ -44,6 +43,7 @@ import {
 } from "./security-prescan-bumblebee.js";
 import { runGitleaksPrescan } from "./security-prescan-gitleaks.js";
 import { checkNpmAudit } from "./security-prescan-npm-audit.js";
+import { readSavedPrescanFindings } from "./security-prescan-saved-sources.js";
 import {
   readPrescanReportPair,
   writePrescanReportPair,
@@ -617,41 +617,9 @@ export function renderSummary(report: PrescanReport): string {
   return lines.join("\n");
 }
 
-const SAVED_SEVERITIES = new Set(["info", "low", "medium", "high", "critical"]);
-
-function isSavedFinding(value: unknown): value is PrescanFinding {
-  return (
-    scannerRecord(value) &&
-    typeof value.timestamp === "string" &&
-    typeof value.repo === "string" &&
-    typeof value.category === "string" &&
-    typeof value.severity === "string" &&
-    SAVED_SEVERITIES.has(value.severity) &&
-    typeof value.detail === "string" &&
-    (!Object.hasOwn(value, "builtinCheck") || isPrescanBuiltinCheckId(value.builtinCheck))
-  );
-}
-
-function readFindings(bytes: Buffer): Pick<PrescanReport, "findings" | "readGap"> {
-  const findings: PrescanFinding[] = [];
-  let invalid = false;
-  for (let start = 0; start < bytes.length;) {
-    const newline = bytes.indexOf(10, start);
-    const end = newline === -1 ? bytes.length : newline;
-    const line = bytes.subarray(start, end);
-    start = end + 1;
-    if (line.every((byte) => byte === 9 || byte === 13 || byte === 32)) continue;
-    const parsed = parseJsonObject(line, bytes.length);
-    if ("value" in parsed && isSavedFinding(parsed.value)) findings.push(parsed.value);
-    else invalid = true;
-  }
-  const readGap = invalid ? (findings.length ? "partial" : "malformed") : undefined;
-  return { findings, ...(readGap && { readGap }) };
-}
-
 export async function loadReport(jsonlPath: string): Promise<PrescanReport> {
   const pair = await readPrescanReportPair(jsonlPath);
-  const saved = readFindings(pair.bytes);
+  const saved = readSavedPrescanFindings(pair.bytes);
   const report: PrescanReport = {
     startedAt: saved.findings[0]?.timestamp ?? "",
     finishedAt: saved.findings.at(-1)?.timestamp ?? "",

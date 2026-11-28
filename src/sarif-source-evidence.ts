@@ -1,101 +1,15 @@
-import { z } from "zod";
 import type { FindingEvidence } from "./finding-evidence.js";
 import {
   collectSourceEvidence,
-  reportedArchiveEvidenceSchema,
+  readReportedFindingLabels,
   reportedFindingLabels,
   reportedLocationSchema,
-  reportedSourceEvidence,
-  validatedFindingFile,
-  validatedFindingLabel,
-  type FindingSource,
   type SourceEvidence,
 } from "./reported-source-evidence.js";
 
 export const SARIF_SOURCE_PATTERN_PROPERTY = "sandstreamKit/sourcePattern";
 export const SARIF_REPORTED_SOURCES_PROPERTY = "sandstreamKit/reportedSources";
 export const SARIF_FINDING_SOURCES_PROPERTY = "sandstreamKit/findingSources";
-
-const reportLabel = z.string().refine((label) => validatedFindingLabel(label) !== undefined);
-const reportFile = z.string().refine((file) => validatedFindingFile(file) !== undefined);
-const reportedLabels = z
-  .array(
-    z
-      .strictObject({ file: reportFile.optional(), pattern: reportLabel.optional() })
-      .refine(({ file, pattern }) => file !== undefined || pattern !== undefined),
-  )
-  .optional();
-
-const sarifEvidence = z.union([
-  z.strictObject({
-    status: z.literal("located"),
-    locations: z.tuple([reportedLocationSchema]).rest(reportedLocationSchema),
-    reported: reportedLabels,
-  }),
-  z.strictObject({ status: z.enum(["missing", "invalid"]), reported: reportedLabels }),
-]);
-
-const sarifFindingSource = z.strictObject({
-  severity: z.enum(["critical", "high", "medium", "low"]).optional(),
-  evidence: sarifEvidence,
-  archiveEvidence: reportedArchiveEvidenceSchema.optional(),
-  package: z
-    .strictObject({
-      ecosystem: reportLabel,
-      name: reportLabel,
-      version: reportLabel.optional(),
-    })
-    .optional(),
-  revision: reportLabel.optional(),
-  via: z.array(reportLabel).optional(),
-});
-
-const sarifFindingSourceWithRawEvidence = sarifFindingSource.extend({
-  evidence: z.unknown().optional(),
-  archiveEvidence: z.unknown().optional(),
-});
-
-function recoverSarifFindingSource(value: unknown): FindingSource | undefined {
-  const raw = sarifFindingSourceWithRawEvidence.safeParse(value);
-  if (!raw.success) return undefined;
-  const { evidence, archiveEvidence, ...metadata } = raw.data;
-  const archive = reportedArchiveEvidenceSchema.safeParse(archiveEvidence);
-  const parsed = sarifEvidence.safeParse(evidence);
-  const source = { ...metadata, ...(archive.success ? { archiveEvidence: archive.data } : {}) };
-  if (parsed.success) return { ...source, evidence: parsed.data };
-  if (!isRecord(evidence)) {
-    if (!archive.success) return undefined;
-    const labels = reportedFindingLabels(archive.data.file, archive.data.pattern);
-    return { ...source, evidence: { ...labels, status: "invalid" } };
-  }
-  const parts = readReportedSources(evidence.reported);
-  parts.push({ status: "invalid" });
-  if (evidence.status === "located" && Array.isArray(evidence.locations)) {
-    for (const location of evidence.locations) parts.push(reportedSourceEvidence(location));
-  }
-  return { ...source, evidence: collectSourceEvidence(parts) };
-}
-
-export function readSarifFindingSources(value: unknown): {
-  sources: FindingSource[];
-  malformed: boolean;
-} {
-  if (value === undefined) return { sources: [], malformed: false };
-  if (!Array.isArray(value)) return { sources: [], malformed: true };
-  const sources: FindingSource[] = [];
-  let malformed = false;
-  for (const entry of value) {
-    const parsed = sarifFindingSource.safeParse(entry);
-    if (parsed.success) {
-      sources.push(parsed.data);
-      continue;
-    }
-    malformed = true;
-    const recovered = recoverSarifFindingSource(entry);
-    if (recovered) sources.push(recovered);
-  }
-  return { sources, malformed };
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -127,16 +41,6 @@ function sourceArtifact(location: unknown, artifacts: unknown) {
     file,
     malformed: index !== undefined && index !== -1 && (!isRecord(artifact) || file === undefined),
   };
-}
-
-function readReportedSources(value: unknown): SourceEvidence[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value)) return [{ status: "invalid" }];
-  return value.map((entry) =>
-    isRecord(entry) && (entry.file !== undefined || entry.pattern !== undefined)
-      ? reportedFindingLabels(entry.file, entry.pattern)
-      : { status: "invalid" },
-  );
 }
 
 function coordinateEvidence(coordinate: {
@@ -191,7 +95,7 @@ function sarifLocationLabels(
   reported: unknown,
   fallbackPattern: unknown,
 ): SourceEvidence {
-  const labels = collectSourceEvidence(unlocated.concat(readReportedSources(reported)));
+  const labels = collectSourceEvidence(unlocated.concat(readReportedFindingLabels(reported)));
   // An explicit empty list means the exporter found no source labels for this result.
   const noReportedLabels = Array.isArray(reported) && reported.length === 0;
   return haveLocations || labels.reported?.length || noReportedLabels
