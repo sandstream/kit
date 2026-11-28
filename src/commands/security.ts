@@ -32,9 +32,7 @@ import {
 } from "../security-policy.js";
 import { clearBumblebeeCache } from "../bumblebee.js";
 import { cmdSecurityScanStaged } from "./security-scan-staged.js";
-import { existsSync } from "node:fs";
 import { cmdSecurityScanBuild } from "./security-scan-build.js";
-import { SECRET_SHAPE_COUNT } from "../utils/redactSecrets.js";
 import {
   scanTranscripts,
   transcriptCoverageDetail,
@@ -543,13 +541,6 @@ async function cmdSecurityScanArtifact(): Promise<boolean> {
     );
     return false;
   }
-  if (!existsSync(target)) {
-    console.error(
-      `${c.red}✗ scan-artifact: ${target} does not exist — nothing scanned (gap).${c.reset}`,
-    );
-    return false;
-  }
-
   const { scanFileForMalware } = await import("../malware-scan.js");
   const r = await scanFileForMalware(target, undefined, { recursive });
 
@@ -561,9 +552,8 @@ async function cmdSecurityScanArtifact(): Promise<boolean> {
   const engine = r.engine ? ` ${c.dim}(via ${r.engine})${c.reset}` : "";
   if (r.verdict === "clean") {
     console.log(
-      `${c.green}✓ scan-artifact: ${target} — no matches for ${SECRET_SHAPE_COUNT} known credential shapes${c.reset}${engine}`,
+      `${c.green}✓ ClamAV reported no known-malware signature for ${target}${c.reset}${engine}`,
     );
-    console.log(`  ${c.dim}${r.detail}${c.reset}`);
     return true;
   }
   if (r.verdict === "malicious") {

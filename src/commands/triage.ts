@@ -715,18 +715,8 @@ async function cmdTriageModel(args: string[]): Promise<boolean> {
   // missing scanner is a GAP (surfaced, never a silent clean).
   let scan: import("../malware-scan.js").MalwareScanResult | undefined;
   if (scanBytes) {
-    if (!existsSync(path)) {
-      scan = {
-        verdict: "scanerror",
-        signatures: [],
-        ranScanner: false,
-        isGap: true,
-        detail: "file does not exist — nothing to scan (gap)",
-      };
-    } else {
-      const { scanFileForMalware } = await import("../malware-scan.js");
-      scan = await scanFileForMalware(path);
-    }
+    const { scanFileForMalware } = await import("../malware-scan.js");
+    scan = await scanFileForMalware(path);
   }
 
   const overallPass = r.passed && scan?.verdict !== "malicious";
