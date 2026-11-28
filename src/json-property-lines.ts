@@ -3,6 +3,7 @@ type EntryPosition = {
   name: string;
   line: number;
   valueStart: string | undefined;
+  arrayElement?: true;
 };
 const PROPERTY_VALUE = /[ \t\r\n]*:[ \t\r\n]*/y;
 
@@ -68,6 +69,70 @@ export function locateJsonObjectPropertyLines(
   return lines;
 }
 
+type RequestedPaths = Map<string, RequestedPaths>;
+type PathPosition = { line: number; children?: PathPositions };
+type PathPositions = Map<string, PathPosition>;
+const MAX_PATH_KEYS = 128;
+
+/** Locate effective terminal keys in request order after one position scan. */
+export function locateJsonPathLines(
+  source: string,
+  paths: readonly (readonly string[])[],
+): (number | undefined)[] | undefined {
+  if (!isJsonObjectText(source)) return undefined;
+  const positions = matchingPathPositions(source, requestedPathTree(paths));
+  return paths.map((path) => lineAtPath(positions, path));
+}
+
+function requestedPathTree(paths: readonly (readonly string[])[]): RequestedPaths {
+  const root: RequestedPaths = new Map();
+  for (const path of paths) {
+    if (path.length > MAX_PATH_KEYS) continue;
+    let current = root;
+    for (const key of path) {
+      let child = current.get(key);
+      if (!child) {
+        child = new Map();
+        current.set(key, child);
+      }
+      current = child;
+    }
+  }
+  return root;
+}
+
+function matchingPathPositions(source: string, requested: RequestedPaths): PathPositions {
+  const positions: PathPositions = new Map();
+  const active = [{ requested, positions }];
+  for (const { depth, name, line, valueStart, arrayElement } of entryPositions(source)) {
+    if (active.length > depth) active.length = depth;
+    if (arrayElement) continue;
+    const parent = active[depth - 1];
+    const child = parent?.requested.get(name);
+    if (!parent || !child) continue;
+
+    // Replace the entire prior occurrence, including its descendants.
+    const children: PathPositions | undefined =
+      valueStart === "{" && child.size > 0 ? new Map() : undefined;
+    parent.positions.set(name, { line, children });
+    if (children) active.push({ requested: child, positions: children });
+  }
+  return positions;
+}
+
+function lineAtPath(root: PathPositions, path: readonly string[]): number | undefined {
+  if (path.length > MAX_PATH_KEYS) return undefined;
+  let positions: PathPositions | undefined = root;
+  let line: number | undefined;
+  for (const key of path) {
+    const position: PathPosition | undefined = positions?.get(key);
+    if (!position) return undefined;
+    line = position.line;
+    positions = position.children;
+  }
+  return line;
+}
+
 /** Walk validated JSON without recursing into nested containers. */
 function* entryPositions(source: string): Generator<EntryPosition> {
   const tokens = /["{},[\]]|\r\n?|\n/g;
@@ -79,7 +144,7 @@ function* entryPositions(source: string): Generator<EntryPosition> {
     switch (match[0]) {
       case "{":
         if (depth === 2 && arrayIndex !== undefined) {
-          yield { depth, name: String(arrayIndex), line, valueStart: "{" };
+          yield { depth, name: String(arrayIndex), line, valueStart: "{", arrayElement: true };
         }
         depth++;
         break;

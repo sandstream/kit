@@ -77,14 +77,20 @@ function npmAuditObservationGap(...args: Parameters<typeof verifyNpmAuditObserva
 it("binds one complete receipt to its invocation, report, lockfile and package inventory", (t) => {
   const { project, lock, receipt } = fixture(t);
   const output = result(`ordinary npm diagnostic\r\n${receiptLine(receipt)}\r\n`);
-  assert.equal(npmAuditObservationGap(output, nonce, lock, inventory), undefined);
+  const verified = verifyNpmAuditObservation(output, nonce, lock, inventory);
+  assert.equal(verified.gap, undefined);
+  assert.equal(verified.inventoryMatches, true);
 
   const moved = join(project, "npm-shrinkwrap.json");
   writeFileSync(moved, "{}");
   const changedReport = result(output.stderr, JSON.stringify({ ...report, changed: true }));
   const differentInventory = npmAuditInventoryDigest([["node_modules/demo", "demo", "2.0.0"]]);
-  assert.equal(verifyNpmAuditObservation(output, nonce, lock, differentInventory).bound, true);
-  assert.equal(verifyNpmAuditObservation(output, nonce, moved, inventory).bound, false);
+  const wrongInventory = verifyNpmAuditObservation(output, nonce, lock, differentInventory);
+  assert.equal(wrongInventory.bound, true);
+  assert.equal(wrongInventory.inventoryMatches, false);
+  const wrongPath = verifyNpmAuditObservation(output, nonce, moved, inventory);
+  assert.equal(wrongPath.bound, false);
+  assert.equal(wrongPath.inventoryMatches, false);
   for (const gap of [
     npmAuditObservationGap(output, "2".repeat(32), lock, inventory),
     npmAuditObservationGap(output, nonce, moved, inventory),

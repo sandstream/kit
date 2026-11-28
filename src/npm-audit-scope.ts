@@ -9,7 +9,7 @@ import {
 } from "./check-scanner-evidence.js";
 import { packageName } from "./incoming-trust/npm-lock-read.js";
 import { relativePath } from "./incoming-trust/npm-lock-workspaces.js";
-import { locateJsonPropertyLines } from "./json-property-lines.js";
+import { locateJsonPathLines, locateJsonPropertyLines } from "./json-property-lines.js";
 import {
   npmAuditIdentity,
   npmAuditInventoryDigest,
@@ -23,6 +23,7 @@ import {
   npmFindingSources,
   readNpmAuditReport,
   type NpmAuditLockRow,
+  type NpmAuditReport,
 } from "./npm-audit-report.js";
 import { entryExists, readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
@@ -69,17 +70,18 @@ function matchingLegacyArchive(name: string, version: string, value: unknown): b
     : url.pathname.endsWith(`/${archive}`);
 }
 
-function legacyPackageVerified(key: string, row: Record<string, unknown>): boolean {
+function verifiedLegacyIdentity(key: string, row: Record<string, unknown>) {
   const identity = legacyIdentity(key, row.version);
-  if (!identity) return false;
-  if (reportText(row.integrity)) return true;
-  if (row.from === `${key}@${identity.version}`) return true;
-  if (row.from !== undefined) return false;
-  if (row.resolved === undefined) return true;
+  if (!identity) return undefined;
+  if (reportText(row.integrity) || row.from === `${key}@${identity.version}`) return identity;
+  if (row.from !== undefined) return undefined;
+  if (row.resolved === undefined) return identity;
   try {
-    return matchingLegacyArchive(identity.name, identity.version, row.resolved);
+    return matchingLegacyArchive(identity.name, identity.version, row.resolved)
+      ? identity
+      : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -92,11 +94,9 @@ function legacyInventory(dependencies: unknown): Inventory | undefined {
   const identities: NpmAuditIdentity[] = [];
   for (const [key, value, path] of pending) {
     if (!scannerRecord(value)) return undefined;
-    if (legacyPackageVerified(key, value)) {
-      const legacy = legacyIdentity(key, value.version);
-      const identity = npmAuditIdentity(path, legacy?.name, legacy?.version);
-      if (identity) identities.push(identity);
-    }
+    const legacy = verifiedLegacyIdentity(key, value);
+    const identity = npmAuditIdentity(path, legacy?.name, legacy?.version);
+    if (identity) identities.push(identity);
     if (value.dependencies === undefined) continue;
     if (!scannerRecord(value.dependencies)) return undefined;
     for (const [name, dependency] of Object.entries(value.dependencies)) {
@@ -262,7 +262,7 @@ export function verifyNpmExecutionScope(
   reported: number | undefined,
   execution: ExecResult,
   nonce: string,
-): { verifiedLockfile: boolean; gap?: ScannerGap } {
+): { verifiedLockfile: boolean; verifiedInventory?: boolean; gap?: ScannerGap } {
   const local = verifyAuditScope(root, scope, reported);
   if (!local.verifiedLockfile || scope.inventory === 0) return local;
   const observation = verifyNpmAuditObservation(
@@ -271,33 +271,97 @@ export function verifyNpmExecutionScope(
     join(root, scope.file),
     scope.inventoryDigest,
   );
-  return { verifiedLockfile: observation.bound, gap: local.gap ?? observation.gap };
+  return {
+    verifiedLockfile: observation.bound,
+    verifiedInventory: observation.inventoryMatches,
+    gap: local.gap ?? observation.gap,
+  };
 }
 
-function npmLockRowName(path: string, row: unknown, legacyKey?: string): string | undefined {
-  if (legacyKey !== undefined) {
-    if (!scannerRecord(row) || !legacyPackageVerified(legacyKey, row)) return undefined;
-    return legacyIdentity(legacyKey, row.version)?.name;
+/** Convert a reported installed path to exact keys in the legacy dependency tree. */
+function legacyLockPath(path: string): string[] | undefined {
+  if (!relativePath(path)) return undefined;
+  const segments = path.split("/");
+  const properties: string[] = [];
+  let index = 0;
+  while (index < segments.length) {
+    if (segments[index++] !== "node_modules") return undefined;
+    const first = segments[index++];
+    if (!first) return undefined;
+    const name = first.startsWith("@") ? `${first}/${segments[index++] ?? ""}` : first;
+    if (!packageName(name)) return undefined;
+    properties.push("dependencies", name);
   }
-  return relativePath(path) && versionedPackage(path, row)
-    ? (row.name ?? installedName(path))
-    : undefined;
+  return properties;
 }
 
-function npmLockRows(scope: NpmAuditScope, workspacePositions: boolean) {
+function legacyLockRequest(lock: Record<string, unknown>, node: string) {
+  const properties = legacyLockPath(node);
+  const key = properties?.at(-1);
+  if (!properties || !key) return undefined;
+  let entry: unknown = lock;
+  for (const field of properties) {
+    if (!scannerRecord(entry) || !Object.hasOwn(entry, field)) return undefined;
+    entry = entry[field];
+  }
+  if (!scannerRecord(entry)) return undefined;
+  const identity = verifiedLegacyIdentity(key, entry);
+  return identity ? { properties, name: identity.name } : undefined;
+}
+
+function legacyLockRows(
+  text: string,
+  lock: Record<string, unknown>,
+  report: NpmAuditReport,
+  verifiedInventory: boolean,
+) {
+  const requests = new Map<string, NonNullable<ReturnType<typeof legacyLockRequest>>>();
+  for (const { nodes } of Object.values(report.vulnerabilities)) {
+    for (const node of nodes ?? []) {
+      if (requests.has(node)) continue;
+      const request = legacyLockRequest(lock, node);
+      // A nested position also needs evidence of the package inventory npm actually loaded.
+      if (request && (verifiedInventory || request.properties.length === 2)) {
+        requests.set(node, request);
+      }
+    }
+  }
+  if (requests.size === 0) return undefined;
+  const candidates = [...requests];
+  const lines = locateJsonPathLines(
+    text,
+    candidates.map(([, request]) => request.properties),
+  );
+  const rows = new Map<string, NpmAuditLockRow>();
+  for (const [index, [node, { name }]] of candidates.entries()) {
+    const line = lines?.[index];
+    if (line !== undefined) rows.set(node, { name, line });
+  }
+  return rows;
+}
+
+function npmLockRows(
+  scope: NpmAuditScope,
+  report: NpmAuditReport,
+  coverage: ReturnType<typeof verifyNpmExecutionScope>,
+) {
   const text = new TextDecoder("utf-8", { fatal: true }).decode(scope.bytes);
   const lock = scannerObject(text);
-  const section = lock?.lockfileVersion === 1 ? "dependencies" : "packages";
-  const entries = lock?.[section];
+  if (!lock) return undefined;
+  if (lock.lockfileVersion === 1) {
+    return legacyLockRows(text, lock, report, coverage.verifiedInventory === true);
+  }
+  const entries = lock.packages;
   if (!scannerRecord(entries)) return undefined;
-  const positions = locateJsonPropertyLines(text, [section])?.get(section);
+  const positions = locateJsonPropertyLines(text, ["packages"])?.get("packages");
   if (!positions) return undefined;
   const rows = new Map<string, NpmAuditLockRow>();
-  for (const [key, line] of positions) {
-    if (!key) continue;
-    const path = section === "dependencies" ? `node_modules/${key}` : key;
-    if (!workspacePositions && installedName(path) === undefined) continue;
-    const name = npmLockRowName(path, entries[key], section === "dependencies" ? key : undefined);
+  for (const [path, line] of positions) {
+    const installed = installedName(path);
+    if (!path || (coverage.gap && installed === undefined)) continue;
+    const entry = entries[path];
+    if (!relativePath(path) || !versionedPackage(path, entry)) continue;
+    const name = entry.name ?? installed;
     if (name) rows.set(path, { name, line });
   }
   return rows;
@@ -320,7 +384,7 @@ export async function runNpmAudit(root: string, timeout: number, inheritedRefusa
   const gap = reportGap ?? coverage.gap;
   const lockRows =
     !reportGap && coverage.verifiedLockfile && report.count > 0
-      ? npmLockRows(scope, !coverage.gap)
+      ? npmLockRows(scope, report, coverage)
       : undefined;
   const findingSources = npmFindingSources(
     report,

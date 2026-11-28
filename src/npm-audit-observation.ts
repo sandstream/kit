@@ -46,12 +46,13 @@ export function verifyNpmAuditObservation(
   nonce: string,
   path: string,
   inventory: string,
-): { bound: boolean; gap?: ScannerGap } {
+): { bound: boolean; inventoryMatches: boolean; gap?: ScannerGap } {
   const prefix = `KIT_NPM_AUDIT_OBSERVATION ${nonce} `;
   const lines = execution.stderr.split(/\r?\n/).filter((line) => line.startsWith(prefix));
   const observation = lines.length === 1 && scannerObject(lines[0].slice(prefix.length));
   const report = scannerObject(execution.stdout);
   let bound = false;
+  let inventoryMatches = false;
   try {
     if (
       observation &&
@@ -61,13 +62,19 @@ export function verifyNpmAuditObservation(
     ) {
       bound = true;
       if (observation.inventory === inventory) {
-        if (observation.state === "complete") return { bound };
+        inventoryMatches = true;
+        if (observation.state === "complete") return { bound, inventoryMatches };
         if (observation.state === "offline") {
-          return { bound, gap: { status: "partial", reason: "npm audited in offline mode" } };
+          return {
+            bound,
+            inventoryMatches,
+            gap: { status: "partial", reason: "npm audited in offline mode" },
+          };
         }
         if (observation.state === "filtered") {
           return {
             bound,
+            inventoryMatches,
             gap: { status: "partial", reason: "npm audit skipped part of the lockfile inventory" },
           };
         }
@@ -78,6 +85,7 @@ export function verifyNpmAuditObservation(
   }
   return {
     bound,
+    inventoryMatches,
     gap: { status: "partial", reason: "npm audit did not verify the complete registry request" },
   };
 }
