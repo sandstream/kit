@@ -3,6 +3,7 @@ import { relative, resolve, sep } from "node:path";
 import { findOsvManifests } from "./osv-manifests.js";
 import { OSV_EXITS, readOsvReport } from "./osv-report.js";
 import { checkOsvSourceScope, runOsvSourceScan } from "./osv-source-check.js";
+import { observeOsvNpmSources, readOsvProjectNpmLines } from "./scan-osv-project-npm-coverage.js";
 import { osvSbomComponentLines } from "./scan-osv-sbom-lines.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
@@ -23,9 +24,14 @@ export async function runOsvWithCoverage(
   excludeProviders: boolean,
 ): Promise<ScannerProcess> {
   const { files, incomplete } = await findOsvManifests(root, { excludeProviders, delegate: true });
+  const before = incomplete ? undefined : await observeOsvNpmSources(root, files);
   const process = await runOsvSourceScan(args, (argv) => run(argv, root));
   const report = readOsvReport(process.stdout);
   const evidence = await readCoverage(root, files, incomplete, process, report);
+  if (evidence.status === "complete" && before) {
+    const lines = await readOsvProjectNpmLines(before, report);
+    if (lines) evidence.osvProjectNpmLines = lines;
+  }
   return { ...process, evidence };
 }
 

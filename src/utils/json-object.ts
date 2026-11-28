@@ -5,6 +5,17 @@ type JsonIssue = {
 
 export type JsonObjectResult = { value: Record<string, unknown> } | { issues: JsonIssue[] };
 
+/** Detect alternate spellings Go's JSON decoder can match to fixed ASCII field names. */
+export function hasGoJsonKeyAlias(
+  record: Record<string, unknown>,
+  fields: readonly string[],
+): boolean {
+  return Object.keys(record).some((key) => {
+    const folded = key.toLowerCase().replaceAll("\u017f", "s");
+    return fields.some((field) => field !== key && field.toLowerCase() === folded);
+  });
+}
+
 /** Parse JSON data with unambiguous object keys and bounded nesting. */
 export function parseJsonObject(bytes: Uint8Array, maxBytes: number): JsonObjectResult {
   if (bytes.byteLength > maxBytes) {

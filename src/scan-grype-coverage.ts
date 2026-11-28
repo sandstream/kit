@@ -6,10 +6,10 @@ import { locateJsonPropertyLines } from "./json-property-lines.js";
 import { validatedFindingFile } from "./reported-source-evidence.js";
 import { grypeLegacyNpmLockLines } from "./scan-grype-npm-lines.js";
 import {
-  matchesGrypeNpmLockObservation,
+  matchesNpmLockObservation,
   observeGrypeNpmLockfiles,
-  type GrypeNpmLockObservation,
-} from "./scan-grype-npm-observation.js";
+  type NpmLockObservation,
+} from "./scan-npm-lock-observation.js";
 import type { InventoryFinding, ScannerEvidence, ScannerProcess } from "./scan-result.js";
 import {
   observedSbomBytes,
@@ -134,13 +134,10 @@ function lockPackageIdentity(path: string, entry: unknown): string | undefined {
 }
 
 type ReadNpmLock = { bytes: Buffer; stat: BigIntStats };
-type NpmLockObservations = ReadonlyMap<string, GrypeNpmLockObservation>;
+type NpmLockObservations = ReadonlyMap<string, NpmLockObservation>;
 
-function npmLockPositions(
-  { bytes, stat }: ReadNpmLock,
-  before: GrypeNpmLockObservation | undefined,
-) {
-  if (before && !matchesGrypeNpmLockObservation(before, stat, bytes)) return undefined;
+function npmLockPositions({ bytes, stat }: ReadNpmLock, before: NpmLockObservation | undefined) {
+  if (before && !matchesNpmLockObservation(before, stat, bytes)) return undefined;
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const lock = scannerObject(text);
   if (lock?.lockfileVersion === 1) {

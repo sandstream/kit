@@ -3,7 +3,7 @@ import type { SecurityCheckResult } from "./check-security.js";
 import { locateJsonPathLines } from "./json-property-lines.js";
 import { reportedSourcePosition } from "./reported-source-evidence.js";
 import { readVersionedSbomPurl } from "./scan-sbom-source.js";
-import { parseJsonObject } from "./utils/json-object.js";
+import { hasGoJsonKeyAlias, parseJsonObject } from "./utils/json-object.js";
 
 type JsonPath = readonly (string | number)[];
 export type OsvSbomLines = {
@@ -58,28 +58,21 @@ function componentKey(purl: unknown): string | undefined {
   return ecosystem && name ? keyForPackage(ecosystem, name, parsed.version) : undefined;
 }
 
-function hasKeyAlias(record: Record<string, unknown>, fields: readonly string[]): boolean {
-  return Object.keys(record).some((key) => {
-    const folded = key.toLowerCase().replaceAll("\u017f", "s");
-    return folded !== key && fields.includes(folded);
-  });
-}
-
 type ComponentList = { items: unknown[]; path?: JsonPath };
 
 function componentPaths(bom: Record<string, unknown>) {
-  if (!Array.isArray(bom.components) || hasKeyAlias(bom, ["components", "metadata"])) {
+  if (!Array.isArray(bom.components) || hasGoJsonKeyAlias(bom, ["components", "metadata"])) {
     return undefined;
   }
   const pending: ComponentList[] = [{ items: bom.components, path: ["components"] }];
   if (scannerRecord(bom.metadata)) {
-    if (hasKeyAlias(bom.metadata, ["component"])) return undefined;
+    if (hasGoJsonKeyAlias(bom.metadata, ["component"])) return undefined;
     if (scannerRecord(bom.metadata.component)) pending.push({ items: [bom.metadata.component] });
   }
   const candidates = new Map<string, JsonPath | undefined>();
   for (const { items, path } of pending) {
     for (const [index, component] of items.entries()) {
-      if (!scannerRecord(component) || hasKeyAlias(component, ["components", "purl"])) {
+      if (!scannerRecord(component) || hasGoJsonKeyAlias(component, ["components", "purl"])) {
         return undefined;
       }
       const position = path && [...path, index];
@@ -120,14 +113,33 @@ export function bindOsvSbomLine(
   finding: SecurityCheckResult,
   witness: OsvSbomLines,
 ): SecurityCheckResult {
+  return bindOsvSourceLine(finding, (reportedFile, pkg) => {
+    if (!witness.reportedFiles.has(reportedFile)) return undefined;
+    return {
+      file: witness.file,
+      line: witness.components.get(keyForPackage(pkg.ecosystem, pkg.name, pkg.version)),
+    };
+  });
+}
+
+type OsvVersionedPackage = { ecosystem: string; name: string; version: string };
+
+export function bindOsvSourceLine(
+  finding: SecurityCheckResult,
+  locate: (
+    reportedFile: string,
+    pkg: OsvVersionedPackage,
+  ) => { file: string; line: number | undefined } | undefined,
+): SecurityCheckResult {
   const [source] = finding.findingSources ?? [];
   const pkg = source?.package;
   if (!source || finding.findingSources?.length !== 1 || !pkg?.version) return finding;
   if (source.evidence.status !== "missing") return finding;
   const [first] = source.evidence.reported ?? [];
-  if (!first?.file || !first.pattern || !witness.reportedFiles.has(first.file)) return finding;
-  const line = witness.components.get(keyForPackage(pkg.ecosystem, pkg.name, pkg.version));
-  const evidence = reportedSourcePosition(witness.file, line, first.pattern);
+  if (!first?.file || !first.pattern) return finding;
+  const location = locate(first.file, { ...pkg, version: pkg.version });
+  if (!location) return finding;
+  const evidence = reportedSourcePosition(location.file, location.line, first.pattern);
   return evidence.status === "located"
     ? { ...finding, sourceEvidence: evidence, findingSources: [{ ...source, evidence }] }
     : finding;

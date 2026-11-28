@@ -1,20 +1,13 @@
 import { scannerRecord } from "./check-scanner-evidence.js";
 import { locateJsonPathLines } from "./json-property-lines.js";
 import { legacyNpmIdentity, verifiedLegacyNpmIdentity } from "./npm-audit-identity.js";
-import { parseJsonObject } from "./utils/json-object.js";
+import { hasGoJsonKeyAlias, parseJsonObject } from "./utils/json-object.js";
 
 const MAX_LOCK_BYTES = 8 * 1024 * 1024;
 const LOCK_FIELDS = ["lockfileVersion", "dependencies"];
 const PACKAGE_FIELDS = ["dependencies", "from", "integrity", "name", "resolved", "version"];
 
 type DependencyList = { entries: Record<string, unknown>; path: readonly string[] };
-
-function hasGoKeyAlias(record: Record<string, unknown>, fields: readonly string[]): boolean {
-  return Object.keys(record).some((key) => {
-    const folded = key.toLowerCase().replaceAll("\u017f", "s");
-    return fields.some((field) => field !== key && field.toLowerCase() === folded);
-  });
-}
 
 function packageKey(name: string, version: string): string {
   return JSON.stringify([name, version]);
@@ -26,7 +19,7 @@ function packagePaths(dependencies: Record<string, unknown>) {
 
   for (const { entries, path } of pending) {
     for (const [slot, row] of Object.entries(entries)) {
-      if (!scannerRecord(row) || hasGoKeyAlias(row, PACKAGE_FIELDS)) return undefined;
+      if (!scannerRecord(row) || hasGoJsonKeyAlias(row, PACKAGE_FIELDS)) return undefined;
       const location = [...path, slot];
       addPackagePath(paths, slot, row, location);
 
@@ -61,7 +54,7 @@ export function grypeLegacyNpmLockLines(bytes: Buffer): Map<string, number> | un
   const parsed = parseJsonObject(bytes, MAX_LOCK_BYTES);
   if ("issues" in parsed) return undefined;
   const lock = parsed.value;
-  if (lock.lockfileVersion !== 1 || hasGoKeyAlias(lock, LOCK_FIELDS)) return undefined;
+  if (lock.lockfileVersion !== 1 || hasGoJsonKeyAlias(lock, LOCK_FIELDS)) return undefined;
   if (!scannerRecord(lock.dependencies)) return undefined;
   const paths = packagePaths(lock.dependencies);
   if (!paths) return undefined;
