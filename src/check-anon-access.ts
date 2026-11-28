@@ -46,6 +46,7 @@ import {
 import { sanitizeDisplayText } from "./display-text.js";
 import {
   collectSourceEvidence,
+  reportedPositionOrLabels,
   reportedSourcePosition,
   type FindingSource,
   type SourceEvidence,
@@ -493,20 +494,32 @@ function resultFor(
     const what = accepted.length ? "no undeclared table" : "no table";
     return { ...BASE, status: "pass", detail: `${what} is readable by anon in ${count}${suffix}` };
   }
+  const findingSources: FindingSource[] = [
+    ...readable.map<FindingSource>(({ personalColumns, evidence }) => ({
+      severity: personalColumns.length ? "high" : "medium",
+      evidence,
+    })),
+    ...declared.noReason.map<FindingSource>((table) => ({
+      severity: "low",
+      evidence: reportedPositionOrLabels(
+        ".kit.toml",
+        declared.reasonLines.get(table),
+        "anon-public-table-reason-missing",
+      ),
+    })),
+  ];
   if (readable.length === 0) {
     return {
       ...BASE,
       status: "warn",
       severity: "low",
+      hasFindings: true,
+      findingSources,
       detail: `no undeclared table is readable by anon in ${count}${suffix}`,
       suggestion: "Give each [anon_access.public] entry in .kit.toml a reason.",
     };
   }
   const list = readable.map(describeReadableTable).join("; ");
-  const findingSources: FindingSource[] = readable.map(({ personalColumns, evidence }) => ({
-    severity: personalColumns.length ? "high" : "medium",
-    evidence,
-  }));
   if (readable.some((t) => t.personalColumns.length > 0)) {
     return {
       ...BASE,
