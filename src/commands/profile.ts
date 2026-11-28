@@ -67,9 +67,9 @@ function detailFor(e: DriftEntry): string {
     case "version-drift":
       return `${c.dim}declared ${e.declared}, found ${e.found}${c.reset}`;
     case "identity-drift":
-      return `${c.dim}MCP launch configuration changed${c.reset}`;
+      return `${c.dim}${e.kind === "hook" ? "Hook definition changed" : "MCP launch configuration changed"}${c.reset}`;
     case "unverified":
-      return `${c.dim}MCP launch identity could not be verified${c.reset}`;
+      return `${c.dim}${e.kind === "hook" ? "Hook evidence unavailable" : "MCP launch identity could not be verified"}${c.reset}`;
     case "removed":
       return `${c.dim}declared, not present${c.reset}`;
     case "added":
@@ -113,7 +113,17 @@ function renderDrift(drift: ProfileDrift): void {
     console.log(`  ${c.bold}vault${c.reset}`);
     console.log(`    ${mark} store  ${detail}`);
   }
+  renderEvidenceGaps(drift, labels);
+}
+
+function renderEvidenceGaps(drift: ProfileDrift, labels: Record<string, string>): void {
   for (const kind of drift.notRecorded) {
+    if (kind === "hook") {
+      console.log(
+        `  ${c.yellow}? UNVERIFIED${c.reset} Project hooks are missing from the profile. Review the hooks before freezing a new profile.`,
+      );
+      continue;
+    }
     console.log(
       `  ${c.dim}? ${labels[kind]}: present, but this profile was frozen before kit recorded them; run kit profile freeze. Not judged.${c.reset}`,
     );
@@ -125,6 +135,9 @@ function renderDrift(drift: ProfileDrift): void {
   }
   for (const path of drift.mcpIssues ?? []) {
     console.log(`  ${c.yellow}? UNVERIFIED${c.reset} MCP configuration in ${path}`);
+  }
+  for (const issue of drift.hookIssues ?? []) {
+    console.log(`  ${c.yellow}? UNVERIFIED${c.reset} Project hook evidence in ${issue}`);
   }
 }
 
@@ -217,25 +230,31 @@ function printFrozen(next: KitProfile, existing: KitProfile | null): void {
   console.log(`  ${c.dim}${profileFingerprint(next)}${c.reset}`);
 }
 
+function canFreeze(
+  actual: Awaited<ReturnType<typeof discoverActualState>>,
+  jsonMode: boolean,
+): boolean {
+  const unverifiedMcp = actual.mcp
+    .filter((server) => !server.launch_sha256)
+    .map(({ name }) => name);
+  const { mcpIssues, hookIssues } = actual;
+  if (!mcpIssues?.length && !unverifiedMcp.length && !hookIssues?.length) return true;
+  if (jsonMode) {
+    console.log(JSON.stringify({ frozen: false, mcpIssues, unverifiedMcp, hookIssues }, null, 2));
+  } else {
+    console.error(`${c.red}✗${c.reset} Cannot freeze unverified project configuration.`);
+    for (const path of mcpIssues ?? []) console.error(`  MCP file: ${path}`);
+    for (const name of unverifiedMcp) console.error(`  MCP server: ${name}`);
+    for (const issue of hookIssues ?? []) console.error(`  Hook evidence: ${issue}`);
+  }
+  return false;
+}
+
 async function profileFreeze(jsonMode: boolean): Promise<boolean> {
   const cwd = process.cwd();
   const existing = await loadProfile();
   const actual = await discoverActualState(cwd, existing?.code_tool_paths);
-  const unverifiedMcp = actual.mcp
-    .filter((server) => !server.launch_sha256)
-    .map(({ name }) => name);
-  if (actual.mcpIssues?.length || unverifiedMcp.length) {
-    if (jsonMode) {
-      console.log(
-        JSON.stringify({ frozen: false, mcpIssues: actual.mcpIssues, unverifiedMcp }, null, 2),
-      );
-    } else {
-      console.error(`${c.red}✗${c.reset} Cannot freeze unverified MCP configuration.`);
-      for (const path of actual.mcpIssues ?? []) console.error(`  File: ${path}`);
-      for (const name of unverifiedMcp) console.error(`  Server: ${name}`);
-    }
-    return false;
-  }
+  if (!canFreeze(actual, jsonMode)) return false;
   const next = freezeProfile(
     existing,
     {

@@ -20,7 +20,7 @@ import { loadConfig } from "../config.js";
 import { discoverAgentSkills, discoverPlugins, discoverProfileMcp } from "../agent-sbom.js";
 import { discoverCodeTools } from "./code-tools.js";
 import { discoverHooks } from "./hooks.js";
-import type { KitProfile, ProfileMcpComponent } from "./schema.js";
+import type { KitProfile, ProfileHookComponent, ProfileMcpComponent } from "./schema.js";
 
 export type ComponentKind = "skill" | "mcp" | "workflow" | "plugin" | "hook" | "code-tool";
 
@@ -54,13 +54,15 @@ export interface ProfileDrift {
    */
   unaudited: ComponentKind[];
   /**
-   * Kinds that exist in the project but that this profile has no list for, because it was frozen
-   * before kit recorded them. Not judged and not drift: `kit profile freeze` records them.
+   * Kinds that exist in the project but have no list in this profile.
+   * Live hooks require a recorded list for verification.
    */
   notRecorded: ComponentKind[];
   /** Project-relative files whose MCP declarations could not be verified. */
   mcpIssues?: string[];
-  /** Count of entries outside in-sync, MCP discovery issues and a vault drift if present. */
+  /** Project-relative files or safe descriptions of incomplete hook discovery. */
+  hookIssues?: string[];
+  /** Count of drift entries, discovery issues, unrecorded hooks and vault drift. */
   driftCount: number;
   /** True when driftCount is zero. Unaudited kinds do not make it dirty. */
   clean: boolean;
@@ -79,7 +81,8 @@ export interface DiscoveredState {
   workflows: DiscoveredComponent[] | null;
   plugins: DiscoveredComponent[] | null;
   /** Hooks of the project's `.claude/settings.json`. */
-  hooks: DiscoveredComponent[];
+  hooks: ProfileHookComponent[];
+  hookIssues?: string[];
   /** Files matched by the profile's `code_tool_paths`; null or absent when none are declared. */
   codeTools?: DiscoveredComponent[] | null;
   /** Global vault store from `.kit.toml` `secrets.store`, or undefined if none/unreadable. */
@@ -106,6 +109,13 @@ function versionStatus(declared: DiscoveredComponent, found: DiscoveredComponent
 function mcpStatus(declared: ProfileMcpComponent, found: ProfileMcpComponent): DriftStatus {
   if (!declared.launch_sha256 || !found.launch_sha256) return "unverified";
   if (declared.launch_sha256 !== found.launch_sha256) return "identity-drift";
+  return versionStatus(declared, found);
+}
+
+function hookStatus(declared: ProfileHookComponent, found: ProfileHookComponent): DriftStatus {
+  if (!declared.definition_sha256 || !found.definition_sha256) return "unverified";
+  if (declared.definition_sha256 !== found.definition_sha256) return "identity-drift";
+  if (Boolean(declared.version) !== Boolean(found.version)) return "unverified";
   return versionStatus(declared, found);
 }
 
@@ -148,10 +158,12 @@ function driftForKind<T extends DiscoveredComponent>(
   return entries;
 }
 
-/** Compare MCP identities and keep duplicate declarations unverified. */
-function mcpDrift(
-  declared: ProfileMcpComponent[] | undefined,
-  found: ProfileMcpComponent[],
+/** Compare identities and keep duplicate declarations unverified. */
+function driftForIdentityKind<T extends DiscoveredComponent>(
+  kind: "mcp" | "hook",
+  declared: T[] | undefined,
+  found: T[],
+  compare: (declared: T, found: T) => DriftStatus,
 ): DriftEntry[] {
   const names = new Set<string>();
   const ambiguous = new Set<string>();
@@ -160,7 +172,7 @@ function mcpDrift(
     names.add(name);
   }
 
-  const entries = driftForKind("mcp", declared, found, mcpStatus);
+  const entries = driftForKind(kind, declared, found, compare);
   for (const entry of entries) {
     if (ambiguous.has(entry.name)) entry.status = "unverified";
   }
@@ -168,11 +180,12 @@ function mcpDrift(
 }
 
 /**
- * Hook drift. A profile frozen before hooks were recorded has no list: comparing it against the
- * hooks found would call every one of them "added", so it is not judged.
+ * A legacy profile lacks a hook list. The report flags this boundary in `notRecorded`.
  */
 function hookDrift(declared: KitProfile, actual: DiscoveredState): DriftEntry[] {
-  return declared.hooks ? driftForKind("hook", declared.hooks, actual.hooks) : [];
+  return declared.hooks
+    ? driftForIdentityKind("hook", declared.hooks, actual.hooks, hookStatus)
+    : [];
 }
 
 /** Code-tool drift, judged only when the profile declares paths and holds a frozen list. */
@@ -200,6 +213,14 @@ function vaultDrift(declared: KitProfile, actual: DiscoveredState): VaultDrift |
   };
 }
 
+/** Kinds with a declaration and no audited discovery method. */
+function unauditedKinds(declared: KitProfile, actual: DiscoveredState): ComponentKind[] {
+  const kinds: ComponentKind[] = [];
+  if ((declared.workflows?.length ?? 0) > 0 && actual.workflows === null) kinds.push("workflow");
+  if ((declared.plugins?.length ?? 0) > 0 && actual.plugins === null) kinds.push("plugin");
+  return kinds;
+}
+
 /**
  * Pure declared-vs-discovered drift. Same inputs → same output (no clock, no randomness), so
  * it is safe to diff in CI.
@@ -207,7 +228,7 @@ function vaultDrift(declared: KitProfile, actual: DiscoveredState): VaultDrift |
 export function computeProfileDrift(declared: KitProfile, actual: DiscoveredState): ProfileDrift {
   const entries: DriftEntry[] = [
     ...driftForKind("skill", declared.skills, actual.skills),
-    ...mcpDrift(declared.mcp, actual.mcp),
+    ...driftForIdentityKind("mcp", declared.mcp, actual.mcp, mcpStatus),
     ...driftForKind("workflow", declared.workflows, actual.workflows),
     ...driftForKind("plugin", declared.plugins, actual.plugins),
     ...hookDrift(declared, actual),
@@ -221,27 +242,24 @@ export function computeProfileDrift(declared: KitProfile, actual: DiscoveredStat
       a.status.localeCompare(b.status),
   );
 
-  // Unaudited: a kind the profile declares but whose actual state we can't discover.
-  const unaudited: ComponentKind[] = [];
-  if ((declared.workflows?.length ?? 0) > 0 && actual.workflows === null)
-    unaudited.push("workflow");
-  if ((declared.plugins?.length ?? 0) > 0 && actual.plugins === null) unaudited.push("plugin");
-
   const vault = vaultDrift(declared, actual);
 
+  const notRecorded = kindsNotRecorded(declared, actual);
   const mcpIssues = actual.mcpIssues ?? [];
+  const hookIssues = actual.hookIssues ?? [];
   const driftCount =
     entries.filter((e) => e.status !== "in-sync").length +
     mcpIssues.length +
+    hookIssues.length +
+    (notRecorded.includes("hook") ? 1 : 0) +
     (vault?.status === "drift" ? 1 : 0);
-
-  const notRecorded = kindsNotRecorded(declared, actual);
   return {
     entries,
     vault,
-    unaudited,
+    unaudited: unauditedKinds(declared, actual),
     notRecorded,
     ...(mcpIssues.length > 0 ? { mcpIssues } : {}),
+    ...(hookIssues.length > 0 ? { hookIssues } : {}),
     driftCount,
     clean: driftCount === 0,
   };
@@ -259,7 +277,8 @@ export async function discoverActualState(
   codeToolPaths?: readonly string[],
 ): Promise<DiscoveredState> {
   const skills = discoverAgentSkills(cwd);
-  const { servers, issues } = discoverProfileMcp(cwd);
+  const { servers, issues: mcpIssues } = discoverProfileMcp(cwd);
+  const { hooks, issues: hookIssues } = discoverHooks(cwd);
   const plugins = discoverPlugins(cwd);
   let vaultStore: string | undefined;
   try {
@@ -271,10 +290,11 @@ export async function discoverActualState(
   return {
     skills: skills.map((s) => ({ name: s.name, version: s.version })),
     mcp: servers,
-    ...(issues.length > 0 ? { mcpIssues: issues } : {}),
+    ...(mcpIssues.length > 0 ? { mcpIssues } : {}),
     workflows: null,
     plugins: plugins.map((p) => ({ name: p.name, version: p.version })),
-    hooks: discoverHooks(cwd),
+    hooks,
+    ...(hookIssues.length > 0 ? { hookIssues } : {}),
     codeTools: discoverCodeTools(cwd, codeToolPaths),
     vaultStore,
   };

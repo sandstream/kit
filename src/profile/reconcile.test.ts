@@ -200,6 +200,76 @@ describe("computeProfileDrift MCP", () => {
   });
 });
 
+describe("computeProfileDrift hooks", () => {
+  const hook = { name: "Stop[1.1]", definition_sha256: "a".repeat(64), version: "b".repeat(64) };
+
+  it("requires definition digests on both sides and a recorded script's discovered version", () => {
+    const legacy = { name: hook.name, version: hook.version };
+    const withoutScript = { name: hook.name, definition_sha256: hook.definition_sha256 };
+    for (const [declared, found] of [
+      [legacy, hook],
+      [hook, legacy],
+      [hook, withoutScript],
+    ] as const) {
+      const d = computeProfileDrift(profile({ hooks: [declared] }), actual({ hooks: [found] }));
+      assert.equal(d.entries[0]?.status, "unverified");
+      assert.equal(d.clean, false);
+    }
+
+    const unpinned = computeProfileDrift(
+      profile({ hooks: [withoutScript] }),
+      actual({ hooks: [withoutScript] }),
+    );
+    assert.equal(unpinned.clean, true);
+  });
+
+  it("reports changed verified hook definitions and preserves verified script-version drift", () => {
+    const declared = profile({ hooks: [hook] });
+    const same = computeProfileDrift(declared, actual({ hooks: [hook] }));
+    assert.equal(same.entries[0]?.status, "in-sync");
+    assert.equal(same.clean, true);
+    assert.equal(Object.hasOwn(same, "hookIssues"), false);
+
+    const changedScript = { ...hook, version: "c".repeat(64) };
+    const version = computeProfileDrift(declared, actual({ hooks: [changedScript] }));
+    assert.equal(version.entries[0]?.status, "version-drift");
+
+    const changedDefinition = { ...changedScript, definition_sha256: "d".repeat(64) };
+    const definition = computeProfileDrift(declared, actual({ hooks: [changedDefinition] }));
+    assert.equal(definition.entries[0]?.status, "identity-drift");
+    assert.equal(definition.clean, false);
+  });
+
+  it("keeps duplicate declared hooks unverified even with an exact discovered match", () => {
+    const d = computeProfileDrift(profile({ hooks: [hook, hook] }), actual({ hooks: [hook] }));
+    assert.deepEqual(
+      d.entries.map((entry) => entry.status),
+      ["unverified", "unverified"],
+    );
+    assert.equal(d.driftCount, 2);
+    assert.equal(d.clean, false);
+  });
+
+  it("counts unrecorded hooks and every hook discovery issue", () => {
+    const hookIssues = [".claude/settings.json", ".claude/settings.local.json"];
+    const unsnapshotted = actual({ hooks: [hook], codeTools: [{ name: "tool" }] });
+    const legacy = computeProfileDrift(profile(), unsnapshotted);
+    assert.deepEqual(legacy.entries, []);
+    assert.deepEqual(legacy.notRecorded, ["hook", "code-tool"]);
+    assert.equal(legacy.driftCount, 1);
+    assert.equal(legacy.clean, false);
+
+    const incomplete = computeProfileDrift(profile({ hooks: [hook] }), {
+      ...unsnapshotted,
+      hookIssues,
+    });
+    assert.equal(incomplete.entries[0]?.status, "in-sync");
+    assert.deepEqual(incomplete.hookIssues, hookIssues);
+    assert.equal(incomplete.driftCount, 2);
+    assert.equal(incomplete.clean, false);
+  });
+});
+
 describe("discoverActualState", () => {
   it("discovers skills + MCP servers + plugins + vault store; workflows remain unknown", async () => {
     const dir = mkdtempSync(join(tmpdir(), "kit-reconcile-"));
@@ -245,6 +315,24 @@ describe("discoverActualState", () => {
       assert.equal(state.vaultStore, undefined);
       assert.deepEqual(state.skills, []);
       assert.deepEqual(state.mcp, []);
+    } finally {
+      rmTemp(dir);
+    }
+  });
+});
+
+describe("hook discovery issues", () => {
+  it("retains malformed hook settings as incomplete discovery in drift", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-reconcile-"));
+    try {
+      mkdirSync(join(dir, ".claude"));
+      writeFileSync(join(dir, ".claude", "settings.json"), "{");
+      const state = await discoverActualState(dir);
+      const d = computeProfileDrift(profile(), state);
+      assert.deepEqual(d.entries, []);
+      assert.ok(state.hookIssues?.some((issue) => issue.includes(".claude/settings.json")));
+      assert.deepEqual(d.hookIssues, state.hookIssues);
+      assert.equal(d.clean, false);
     } finally {
       rmTemp(dir);
     }
