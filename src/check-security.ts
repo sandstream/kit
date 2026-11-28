@@ -1532,6 +1532,7 @@ async function checkBasicSecretScan(
   root: string,
   hasHistory: boolean,
   scopeLimit?: ScannerGap,
+  env?: NodeJS.ProcessEnv,
 ): Promise<SecurityCheckResult> {
   const process = await execFileNoThrow(
     "git",
@@ -1551,10 +1552,10 @@ async function checkBasicSecretScan(
       "(api[_-]?key|secret[_-]?key|password|token|credential)[\"']?[[:space:]]*[:=][[:space:]]*[\"'][^\"']{20,}",
       "--",
     ],
-    { timeout: 10_000, cwd: root },
+    { timeout: 10_000, cwd: root, env },
   );
   const { matches, gap: grepGap } = readBasicSecretGrep(process);
-  const provider = await scanTrackedProviderSecrets(root);
+  const provider = await scanTrackedProviderSecrets(root, env);
   const gap = grepGap ?? provider.gap;
   const basic = actionableBasicMatches(matches);
   const files = [...new Set([...provider.hits, ...basic].map(({ file }) => file))];
@@ -1626,8 +1627,24 @@ function historyScopeWarning(gap: ScannerGap): SecurityCheckResult {
   return scannerEvidence({ ...HISTORY_SECRET_SCAN, status: "warn", detail: "" }, 0, gap);
 }
 
-export async function checkSecretsInCode(root: string): Promise<SecurityCheckResult> {
-  const scope = await gitHistoryScope(root);
+function airGapSecretGitEnv(allowLocalClone = false): NodeJS.ProcessEnv {
+  const allowed = process.env.GIT_ALLOW_PROTOCOL;
+  const permitsFile = allowed === undefined || allowed.split(":").includes("file");
+  return {
+    ...process.env,
+    GIT_ALLOW_PROTOCOL: allowLocalClone && permitsFile ? "file" : "",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_TERMINAL_PROMPT: "0",
+  };
+}
+
+export async function checkSecretsInCode(
+  root: string,
+  inheritedRefusal?: AirGapRefusal,
+): Promise<SecurityCheckResult> {
+  const offline = (inheritedRefusal ?? localAirGapRefusal(root)) !== undefined;
+  const gitEnv = offline ? airGapSecretGitEnv() : undefined;
+  const scope = await gitHistoryScope(root, gitEnv);
   if (scope.kind === "outside") {
     return {
       ...HISTORY_SECRET_SCAN,
@@ -1639,7 +1656,7 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
   if (scope.kind === "unknown") return historyScopeWarning(scope.gap);
 
   const trufflehogBin = await resolveToolBin("trufflehog");
-  if (!trufflehogBin) return checkBasicSecretScan(root, scope.hasContent, scope.limit);
+  if (!trufflehogBin) return checkBasicSecretScan(root, scope.hasContent, scope.limit, gitEnv);
   if (!scope.hasContent)
     return scope.limit ? historyScopeWarning(scope.limit) : NO_HISTORY_SECRET_SCOPE;
 
@@ -1654,8 +1671,14 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
       "--no-ignore-tag",
       "--fail",
       "--fail-on-scan-errors",
+      ...(offline ? ["--no-verification"] : []),
     ],
-    { timeout: 90_000, cwd: root },
+    {
+      timeout: 90_000,
+      cwd: root,
+      // TruffleHog clones a local file URL into a temporary directory before scanning it.
+      env: offline ? airGapSecretGitEnv(true) : undefined,
+    },
   );
 
   const readWorktreeFile = (path: string): string | null => {
@@ -1683,6 +1706,7 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
     scope.limit,
   );
   const row = describeTrufflehogResult(counts, gap);
+  if (offline) row.detail += ". Provider verification was disabled for this scan";
   const described = { ...row, ...historyFindingEvidence(findingSources, invalidLines) };
   return describeHistoryIgnoreProblems(described, invalidLines);
 }
@@ -2404,7 +2428,7 @@ async function runPrimarySecurityChecks(
       ? []
       : [
           checkEnvGitignored(root),
-          checkSecretsInCode(root),
+          checkSecretsInCode(root, refusal),
           checkSocket(),
           checkBumblebee(root, offline),
         ];
@@ -2505,7 +2529,7 @@ function finalizeSecurityChecks(results: SecurityCheckResult[]): SecurityCheckRe
 /**
  * Run all security checks against the governed root. Every filesystem read and scanner spawn
  * receives this root; callers may therefore audit another project without changing process cwd.
- * Package advisories, Semgrep, and Bumblebee honor the effective air-gap setting.
+ * Package advisories, Semgrep, Bumblebee, and history secret verification honor the effective air-gap setting.
  */
 export async function checkSecurity(
   cwd?: string,

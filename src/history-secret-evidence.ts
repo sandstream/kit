@@ -143,8 +143,11 @@ type HistoryScope =
   | { kind: "unknown"; gap: ScannerGap }
   | { kind: "repository"; hasContent: boolean; limit?: ScannerGap };
 
-export async function gitHistoryScope(root: string): Promise<HistoryScope> {
-  const options = { timeout: 5_000, cwd: root, env: { ...process.env, LC_ALL: "C" } };
+export async function gitHistoryScope(
+  root: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<HistoryScope> {
+  const options = { timeout: 5_000, cwd: root, env: { ...env, LC_ALL: "C" } };
   const scope = await execFileNoThrow("git", ["rev-list", "--max-count=1", "--all"], options);
   if (scope.exitCode === 128 && scope.stdout === "" && NOT_GIT_REPOSITORY.test(scope.stderr)) {
     return { kind: "outside" };

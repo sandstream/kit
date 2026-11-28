@@ -87,11 +87,15 @@ function providerHit(file: string, text: string): ProviderSecretHit | undefined 
   return { file, labels: providerLabels(matches), locations: [...lines.values()] };
 }
 
-async function candidateFiles(root: string): Promise<{ files: string[]; gap?: ScannerGap }> {
+async function candidateFiles(
+  root: string,
+  env?: NodeJS.ProcessEnv,
+): Promise<{ files: string[]; gap?: ScannerGap }> {
   const args = ["grep", "--no-color", "--no-textconv", "--no-recurse-submodules", "-I", "-l"];
   const run = await execFileNoThrow("git", [...args, "-z", "-E", "-e", CANDIDATE_RUN, "--"], {
     timeout: 20_000,
     cwd: root,
+    env,
   });
   const paths = run.stdout.split("\0");
   const tail = paths.pop();
@@ -133,8 +137,9 @@ function limitGap(oversize: number, unreadable: number, capped: boolean): Scanne
  */
 export async function scanTrackedProviderSecrets(
   root: string,
+  env?: NodeJS.ProcessEnv,
 ): Promise<{ hits: ProviderSecretHit[]; gap?: ScannerGap }> {
-  const listed = await candidateFiles(root);
+  const listed = await candidateFiles(root, env);
   const files = listed.files.filter((f) => !skipsBasicScan(f, ""));
   const hits: ProviderSecretHit[] = [];
   let oversize = 0;

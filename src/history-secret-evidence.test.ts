@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, it } from "node:test";
 import { checkSecretsInCode, gateStatus } from "./check-security.js";
+import { localAirGapRefusal } from "./airgap/local-posture.js";
 import { readSecretsIgnore, readTrufflehogFinding } from "./history-secret-evidence.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -45,6 +46,10 @@ async function withRepo(
     PATH: process.env.PATH,
     GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
     GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+    GIT_ALLOW_PROTOCOL: process.env.GIT_ALLOW_PROTOCOL,
+    GIT_NO_LAZY_FETCH: process.env.GIT_NO_LAZY_FETCH,
+    GIT_TERMINAL_PROMPT: process.env.GIT_TERMINAL_PROMPT,
+    KIT_AIRGAP: process.env.KIT_AIRGAP,
   };
   try {
     const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
@@ -84,6 +89,63 @@ async function withRepo(
 }
 
 const shellFixtures = { skip: process.platform === "win32" };
+
+it(
+  "disables TruffleHog provider verification when the effective air gap is enabled",
+  shellFixtures,
+  async () => {
+    await withRepo(async (root, tool) => {
+      const receipt = join(root, "scanner-args.txt");
+      const quoted = "'" + receipt.replaceAll("'", "'\\''") + "'";
+      tool(
+        "trufflehog",
+        [
+          `printf '%s\\n' "$@" > ${quoted}`,
+          'printf "%s\\n" "protocol=${GIT_ALLOW_PROTOCOL-unset}" "lazy=${GIT_NO_LAZY_FETCH-unset}" "prompt=${GIT_TERMINAL_PROMPT-unset}" >> ' +
+            quoted,
+          emit("stderr", summary()),
+        ].join("\n"),
+      );
+      const args = () => readFileSync(receipt, "utf8").split("\n");
+      process.env.KIT_AIRGAP = "0";
+      delete process.env.GIT_ALLOW_PROTOCOL;
+      delete process.env.GIT_NO_LAZY_FETCH;
+      delete process.env.GIT_TERMINAL_PROMPT;
+      assert.equal((await checkSecretsInCode(root)).evidenceStatus, "complete-empty");
+      assert.ok(!args().includes("--no-verification"));
+      assert.deepEqual(args().slice(-4, -1), ["protocol=unset", "lazy=unset", "prompt=unset"]);
+
+      const inherited = localAirGapRefusal(root, { KIT_AIRGAP: "1" });
+      assert.ok(inherited);
+      const offline = await checkSecretsInCode(root, inherited);
+      assert.equal(offline.evidenceStatus, "complete-empty");
+      assert.match(offline.detail, /Provider verification was disabled/);
+      assert.equal(
+        args().filter((arg) => arg === "--no-verification").length,
+        1,
+        "inherited posture",
+      );
+      assert.deepEqual(args().slice(-4, -1), ["protocol=file", "lazy=1", "prompt=0"]);
+
+      process.env.KIT_AIRGAP = "1";
+      await checkSecretsInCode(root);
+      assert.ok(args().includes("--no-verification"), "environment posture");
+
+      process.env.KIT_AIRGAP = "0";
+      writeFileSync(join(root, ".kit.toml"), "[air_gap]\nenabled = true\n");
+      await checkSecretsInCode(root);
+      assert.ok(args().includes("--no-verification"), "project posture");
+
+      writeFileSync(join(root, ".kit.toml"), "[air_gap\n");
+      await checkSecretsInCode(root);
+      assert.ok(args().includes("--no-verification"), "unreadable posture");
+
+      process.env.GIT_ALLOW_PROTOCOL = "";
+      await checkSecretsInCode(root);
+      assert.ok(args().includes("protocol="), "do not widen a stricter Git transport allowlist");
+    });
+  },
+);
 
 it("keeps safe TruffleHog labels when a line is absent or an optional coordinate is invalid", () => {
   const record = finding(false);
