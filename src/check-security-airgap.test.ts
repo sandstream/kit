@@ -73,6 +73,38 @@ function checkByName(checks: JsonCheck[], name: string): JsonCheck {
 
 const posix = { skip: process.platform === "win32" ? "scanner fixtures use POSIX shell" : false };
 
+it(
+  "refuses registry-backed dependency scanners before tool resolution under project air gap",
+  posix,
+  async (t) => {
+    const fixture = securityFixture(t);
+    writeFileSync(join(fixture.dir, "requirements.txt"), "fixture-package==1.2.3\n");
+    writeFileSync(
+      join(fixture.dir, "package.json"),
+      '{"dependencies":{"fixture-package":"1.2.3"}}',
+    );
+    tool(
+      fixture,
+      "mise",
+      'case "$1:$2" in which:pip-audit|which:guarddog) printf "%s\\n" "$2" >> "$KIT_TEST_TOOL_WITNESS";; esac\nexit 1',
+    );
+    for (const bin of ["guarddog", "pip-audit"]) {
+      tool(fixture, bin, 'printf "%s\\n" scan >> "$KIT_TEST_TOOL_WITNESS"\nexit 1');
+    }
+
+    const checks = await runSecurity(fixture, { KIT_GUARDDOG: "1" });
+    for (const name of ["guarddog (malware)", "pip-audit"]) {
+      const row = checkByName(checks, name);
+      assert.equal(row.status, "warn");
+      assert.equal(row.evidenceStatus, "unavailable");
+      assert.equal(row.didNotRun, true);
+      assert.match(row.detail, /air-gap mode/);
+    }
+    assert.equal(existsSync(fixture.toolWitness), false);
+    assert.equal(existsSync(fixture.fetchWitness), false);
+  },
+);
+
 const refusedConfigs = [
   { kind: "registry rules", config: "p/default" },
   { kind: "remote rules", config: "https://example.invalid/rules?value=fixture-config-value" },

@@ -67,6 +67,22 @@ for (const requirement of ["", "\uFEFF# coding: utf-8\r\n  # comment\r\n\t\r\n"]
   });
 }
 
+it("refuses advisory lookup in air gap but still verifies an empty pin list", async (t) => {
+  const { root, file } = fixture(t, "example==1.2.3\n");
+  const refusal = "Package advisory checks are unavailable in air-gap mode.";
+  const audit = await checkPipAudit(root, unexpectedTools, refusal);
+  assert.equal(audit.status, "warn");
+  assert.equal(audit.evidenceStatus, "unavailable");
+  assert.equal(audit.didNotRun, true);
+  assert.match(audit.detail, /air-gap mode/);
+
+  writeFileSync(file, "# No dependencies\n");
+  const empty = await checkPipAudit(root, unexpectedTools, refusal);
+  assert.equal(empty.status, "pass");
+  assert.equal(empty.evidenceStatus, "complete-empty");
+  assert.equal(empty.didNotRun, undefined);
+});
+
 const unsupported = {
   include: "-r local.txt",
   constraint: "--constraint=constraints.txt",

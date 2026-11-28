@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import type { AirGapRefusal } from "./airgap/local-posture.js";
 import {
   isOtherScannerFormat,
   reportText,
@@ -341,6 +342,7 @@ const defaultTools = { resolveToolBin, execFileNoThrow };
 export async function checkPipAudit(
   root: string,
   tools = defaultTools,
+  refusal?: AirGapRefusal,
 ): Promise<SecurityCheckResult> {
   const path = resolve(root, "requirements.txt");
   let bytes: Buffer | null;
@@ -366,6 +368,7 @@ export async function checkPipAudit(
       { ...BASE, status: "pass", detail: "requirements.txt declares no dependencies" },
       0,
     );
+  if (refusal) return unverified("unavailable", refusal);
 
   let run: ExecResult | null;
   try {

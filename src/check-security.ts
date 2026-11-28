@@ -26,7 +26,12 @@ import {
 export { checkEnvGitignored } from "./check-env-gitignore.js";
 import { resolveWorkspaceRoots } from "./workspaces.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
-import { classifyGuardDog, guardDogScope, GUARDDOG_CHECK } from "./guarddog.js";
+import {
+  classifyGuardDog,
+  guardDogScope,
+  GUARDDOG_CHECK,
+  type GuardDogEcosystem,
+} from "./guarddog.js";
 import {
   buildSemgrepArgs,
   semgrepConfig,
@@ -34,9 +39,8 @@ import {
   isLocalSemgrepConfig,
   PROVIDER_GLOB,
   SEMGREP_OFFLINE_ENV,
-  TRIVY_OFFLINE_CONFIG_ARGS,
-  TRIVY_OFFLINE_FS_ARGS,
 } from "./scanners.js";
+import { TRIVY_OFFLINE_CONFIG_ARGS, TRIVY_OFFLINE_FS_ARGS } from "./trivy-offline.js";
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
 import {
@@ -1784,8 +1788,37 @@ async function checkSocket(): Promise<SecurityCheckResult> {
   };
 }
 
+function readGuardDogTarget(
+  root: string,
+): { ecosystem: GuardDogEcosystem; file: string; manifest: Buffer } | SecurityCheckResult {
+  const candidates = [
+    { ecosystem: "npm", file: "package.json" },
+    { ecosystem: "pypi", file: "requirements.txt" },
+  ] as const;
+  for (const candidate of candidates) {
+    try {
+      const manifest = readRegularFileBytesIfPresent(resolve(root, candidate.file));
+      if (manifest) return { ...candidate, manifest };
+    } catch {
+      return scannerEvidence({ ...GUARDDOG_CHECK, status: "warn", detail: "" }, 0, {
+        status: "unavailable",
+        reason: `kit could not read the GuardDog target ${candidate.file}`,
+        didNotStart: true,
+      });
+    }
+  }
+  return {
+    ...GUARDDOG_CHECK,
+    status: "skip",
+    detail: "no package.json / requirements.txt to scan",
+  };
+}
+
 /** GuardDog verification fetches dependency artifacts from the public registry. */
-export async function checkGuardDog(root: string): Promise<SecurityCheckResult> {
+export async function checkGuardDog(
+  root: string,
+  inheritedRefusal?: AirGapRefusal,
+): Promise<SecurityCheckResult> {
   const base = GUARDDOG_CHECK;
   const envEnabled = ["1", "true", "yes", "on"].includes(
     (process.env.KIT_GUARDDOG ?? "").trim().toLowerCase(),
@@ -1808,34 +1841,23 @@ export async function checkGuardDog(root: string): Promise<SecurityCheckResult> 
     };
   }
 
-  const candidates = [
-    { ecosystem: "npm", file: "package.json" },
-    { ecosystem: "pypi", file: "requirements.txt" },
-  ] as const;
-  let target: ((typeof candidates)[number] & { manifest: Buffer }) | undefined;
-  for (const candidate of candidates) {
-    try {
-      const manifest = readRegularFileBytesIfPresent(resolve(root, candidate.file));
-      if (!manifest) continue;
-      target = { ...candidate, manifest };
-      break;
-    } catch {
-      return scannerEvidence({ ...base, status: "warn", detail: "" }, 0, {
-        status: "unavailable",
-        reason: `kit could not read the GuardDog target ${candidate.file}`,
-        didNotStart: true,
-      });
-    }
-  }
-  if (!target) {
-    return { ...base, status: "skip", detail: "no package.json / requirements.txt to scan" };
-  }
+  const target = readGuardDogTarget(root);
+  if (!("manifest" in target)) return target;
   const { manifest, ecosystem, file } = target;
   const scope = guardDogScope(ecosystem, manifest);
   if (scope.gap === "malformed") {
     return scannerEvidence({ ...base, status: "warn", detail: "" }, 0, {
       status: "malformed",
       reason: `GuardDog target ${file} is malformed`,
+      didNotStart: true,
+    });
+  }
+
+  const refusal = inheritedRefusal ?? localAirGapRefusal(root);
+  if (refusal) {
+    return scannerEvidence({ ...base, status: "warn", detail: "" }, 0, {
+      status: "unavailable",
+      reason: refusal + " GuardDog verification requires package registry access.",
       didNotStart: true,
     });
   }
@@ -2454,7 +2476,7 @@ async function runPrimarySecurityChecks(
       ? []
       : [
           checkNpmAudit(root, refusal),
-          checkPipAudit(root),
+          checkPipAudit(root, undefined, refusal),
           checkPinnedVersions(root),
           checkTrivy(root, offline),
           checkApkFloors(root),
@@ -2464,7 +2486,7 @@ async function runPrimarySecurityChecks(
           checkOsvScanner(root, undefined, offline),
           checkMavenAudit(root, offline),
           checkMavenSbomCoverage(root),
-          checkGuardDog(root),
+          checkGuardDog(root, refusal),
           checkAllowScripts(root),
         ];
   const lockfileResults = level === "repo" ? [] : await checkLockfilesCommitted(root);

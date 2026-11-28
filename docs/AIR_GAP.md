@@ -93,6 +93,10 @@ reports findings from the local configuration analyzers. Discovered Terraform
 modules leave the configuration coverage incomplete. Child projects inherit
 the root's air-gap mode.
 
+The `pip-audit` and GuardDog verification checks require registry services.
+For applicable manifests, `kit check` reports unavailable coverage and does
+not start either tool in air-gap mode.
+
 Install scanners through your internal package mirror or an approved binary
 cache. In connected mode kit may provision its pinned Bumblebee binary; air-gap
 posture forbids that download and requires a pre-populated cache or

@@ -14,6 +14,11 @@ import type { SecurityCheckResult } from "./check-security.js";
 import type { IngestFormat, IngestGap } from "./adapters/ingest.js";
 import { settleScanner, type ScannerProcess } from "./scan-result.js";
 import { mergeFindingSources, mergeSourceEvidence } from "./reported-source-evidence.js";
+import {
+  TRIVY_OFFLINE_CONFIG_ARGS,
+  TRIVY_OFFLINE_ENV,
+  TRIVY_OFFLINE_FS_ARGS,
+} from "./trivy-offline.js";
 
 /**
  * Downloaded terraform provider binaries. They are vendored Go programs: scanning them produced 54
@@ -59,28 +64,6 @@ export function semgrepConfig(env?: Record<string, string | undefined>): string 
 
 export const SEMGREP_OFFLINE_ENV = { SEMGREP_ENABLE_VERSION_CHECK: "0" } as const;
 const SEMGREP_CLOUD_PRODUCTS = new Set(["code", "policy", "secrets", "supply-chain"]);
-
-const TRIVY_OFFLINE_ENV = { TRIVY_SKIP_VERSION_CHECK: "true", TRIVY_DISABLE_TELEMETRY: "true" };
-export const TRIVY_OFFLINE_CONFIG_ARGS = [
-  "--skip-check-update",
-  "--skip-version-check",
-  "--disable-telemetry",
-  "--cache-backend=memory",
-  "--enable-modules=",
-  // The Terraform analyzer can fetch missing modules even in offline scan mode.
-  "--misconfig-scanners=azure-arm,cloudformation,dockerfile,helm,kubernetes,ansible",
-  "--raw-config-scanners=",
-];
-export const TRIVY_OFFLINE_FS_ARGS = [
-  ...TRIVY_OFFLINE_CONFIG_ARGS,
-  "--offline-scan",
-  "--skip-db-update",
-  "--skip-java-db-update",
-  "--skip-vex-repo-update",
-  "--server=",
-  "--vex=",
-  "--sbom-sources=",
-];
 
 /** Reject sources that Semgrep resolves through the network. */
 export function isLocalSemgrepConfig(config: string): boolean {
