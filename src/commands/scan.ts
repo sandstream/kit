@@ -68,14 +68,18 @@ export async function cmdScan(): Promise<boolean> {
   }
 
   const plan = planScans(cwd, config);
-  const { airgap, threatDataGap } = await applyAirGap(plan.scanners, config);
+  const { airgap, offline, threatDataGap } = await applyAirGap(plan.scanners, config);
   const scopeGaps = plannedScopeGaps(plan, airgap.scanners);
   for (const gap of scopeGaps) console.error(`${c.yellow}! ${scanScopeMessage(gap)}${c.reset}`);
   if (threatDataGap) scopeGaps.unshift(threatDataGap);
   const policy = scanPolicy(config, plan.scanners);
   const { merged, runs } = threatDataGap
     ? { merged: [], runs: [] }
-    : await executeScanners(cwd, airgap, await fetchToolingTokens(config, plan.scanners));
+    : await executeScanners(
+        cwd,
+        airgap,
+        offline ? {} : await fetchToolingTokens(config, airgap.scanners),
+      );
 
   if (hasFlag(process.argv, "--update-baseline")) {
     const gate = assessScanHealth(runs, scopeGaps, { ...policy, strict: true });
@@ -112,12 +116,13 @@ async function printDelegates(delegates: readonly string[] | undefined): Promise
 async function applyAirGap(
   selected: ScannerDef[],
   config: kitConfig,
-): Promise<{ airgap: AirGapPlan; threatDataGap?: ScanScopeGap }> {
+): Promise<{ airgap: AirGapPlan; offline: boolean; threatDataGap?: ScanScopeGap }> {
   const { airGapScanners } = await import("../scanners.js");
   const { resolveAirGap } = await import("../airgap/config.js");
   const ag = resolveAirGap(config.air_gap, process.env);
   const airgap = airGapScanners(selected, ag.enabled);
-  if (!ag.enabled) return { airgap };
+  const resultPlan = { airgap, offline: ag.enabled };
+  if (!ag.enabled) return resultPlan;
   const info =
     hasFlag(process.argv, "--json") || hasFlag(process.argv, "--sarif")
       ? console.error
@@ -127,13 +132,13 @@ async function applyAirGap(
   );
   await warnRegistrySemgrep();
   const maxAgeDays = config.air_gap?.threat_data_max_age_days;
-  if (!ag.threatDataDir && maxAgeDays === undefined) return { airgap };
+  if (!ag.threatDataDir && maxAgeDays === undefined) return resultPlan;
   const result = await verifyScanThreatData(ag.threatDataDir, ag.threatDataPubkey, maxAgeDays);
   if (!result.ok) {
     const reason = sanitizeDisplayText(result.reason);
     console.error(`${c.red}✗ ${reason} (fail-closed)${c.reset}`);
     return {
-      airgap,
+      ...resultPlan,
       threatDataGap: {
         kind: "threat-data",
         target: sanitizeDisplayText(ag.threatDataDir ?? "offline bundle"),
@@ -146,7 +151,7 @@ async function applyAirGap(
     `${c.dim}verified threat-data bundle: ${result.artifacts} artifact(s) signed + checksummed${c.reset}`,
   );
   Object.assign(airgap.env, result.env);
-  return { airgap };
+  return resultPlan;
 }
 
 /** Report when the configured Semgrep rules would require a network request. */
@@ -216,7 +221,8 @@ async function fetchToolingTokens(
 ): Promise<Record<string, string>> {
   const toolingTokens: Record<string, string> = {};
   const tooling = config.scan?.tooling;
-  if (!tooling?.project_id) return toolingTokens;
+  if (!tooling?.project_id || !selected.some((s) => s.needsToken && !process.env[s.needsToken]))
+    return toolingTokens;
   const { fetchInfisicalProjectSecrets } = await import("../secret-backends.js");
   const map = await fetchInfisicalProjectSecrets({
     project_id: tooling.project_id,

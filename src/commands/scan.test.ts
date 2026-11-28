@@ -233,10 +233,42 @@ describe("kit scan: baseline and tooling tokens", { skip }, () => {
     const j = JSON.parse((await scan(f, ["--json"])).stdout);
     assert.deepEqual(j.runs, [{ id: "socket", status: "no-token", findings: 0 }]);
   });
+
+  it("uses the current scanner token without contacting the tooling vault", async () => {
+    toml(f, '[scan]\ndelegates = ["socket"]\n[scan.tooling]\nproject_id = "fixture"\n');
+    tool(f, "infisical", `: > "${f.dir}/infisical-ran"\nprintf '[]\\n'`);
+    tool(
+      f,
+      "socket",
+      `[ "$SOCKET_SECURITY_API_TOKEN" = scanner-fixture-token ] || exit 1\n: > "${f.dir}/socket-ran"\n${SOCKET_PASS}`,
+    );
+    const result = await scan(f, ["--json"], {
+      SOCKET_SECURITY_API_TOKEN: "scanner-fixture-token",
+    });
+    assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+    assert.equal(existsSync(join(f.dir, "socket-ran")), true);
+    assert.equal(existsSync(join(f.dir, "infisical-ran")), false);
+    assert.doesNotMatch(result.stdout + result.stderr, /scanner-fixture-token/);
+  });
 });
 
 describe("kit scan: air-gap", { skip }, () => {
   useFixture();
+
+  it("does not contact the tooling vault after dropping cloud scanners", async () => {
+    toml(
+      f,
+      '[scan]\ndelegates = ["socket", "grype"]\n[scan.tooling]\nproject_id = "fixture"\n[air_gap]\nenabled = true\n',
+    );
+    tool(f, "infisical", `: > "${f.dir}/infisical-ran"\nprintf '[]\\n'`);
+    tool(f, "socket", `: > "${f.dir}/socket-ran"\n${SOCKET_PASS}`);
+    tool(f, "grype", `: > "${f.dir}/grype-ran"\necho '${EMPTY_SARIF}'`);
+    const result = await scan(f, ["--json"], { SOCKET_SECURITY_API_TOKEN: "" });
+    assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+    assert.equal(existsSync(join(f.dir, "grype-ran")), true);
+    assert.equal(existsSync(join(f.dir, "socket-ran")), false);
+    assert.equal(existsSync(join(f.dir, "infisical-ran")), false);
+  });
 
   it("air-gap drops cloud-only scanners and names them", async () => {
     toml(f, '[scan]\ndelegates = ["socket", "grype"]\n');
