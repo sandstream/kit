@@ -147,9 +147,11 @@ describe("gate-bash: a push with no refspec on the default branch", () => {
       });
     }
     const feat = onBranch("gate-feat", "feat");
-    assert.equal(irreversibleCommand(`cd ${main} && git push`, feat)?.named, blocked[0]![1]);
+    // The shell tokenizer reads a backslash as an escape: a Windows path is written with `/`.
+    const shellPath = main.replace(/\\/g, "/");
+    assert.equal(irreversibleCommand(`cd ${shellPath} && git push`, feat)?.named, blocked[0]![1]);
     assert.equal(
-      irreversibleCommand(`git -C ${main} push origin HEAD`, feat)?.named,
+      irreversibleCommand(`git -C ${shellPath} push origin HEAD`, feat)?.named,
       blocked[2]![1],
     );
   });
