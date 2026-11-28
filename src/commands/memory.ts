@@ -31,7 +31,7 @@ import {
 import { effectiveMemoryClass, formatClassResolution } from "../memory/effective-class.js";
 import { sparkline, fmtTokens } from "../memory/stats.js";
 import { indexAllHarnesses } from "../memory/parser.js";
-import { mergeDb, type MergeResult } from "../memory/merge.js";
+import type { MergeResult } from "../memory/merge.js";
 import { mergePayloadChanges } from "./memory-merge-summary.js";
 import {
   createProjectMapper,
@@ -60,7 +60,7 @@ import {
   getMemoryKeyPath,
 } from "../memory/backup.js";
 import { ensureKitWrapper } from "../kit-wrapper.js";
-import { syncFromExport } from "../memory/sync.js";
+import { mergeRawExport, syncFromExport } from "../memory/sync.js";
 import {
   loadSyncConfig,
   pushMemory,
@@ -566,7 +566,7 @@ async function memMerge(): Promise<boolean> {
   const remapProject = flagValue(process.argv, "--remap-project");
   const db = openMemoryDb();
   try {
-    const r = mergeDb(db, sourcePath, memoryScopeOptions());
+    const r = mergeRawExport(db, sourcePath, memoryScopeOptions());
     reportPendingTransfer(r);
     if (mergePayloadChanges(r) === 0) {
       // `sessions` is inflated by merge even for a fully-redundant source — don't

@@ -141,6 +141,7 @@ export function mergeDb(
   target: DatabaseSync,
   sourcePath: string,
   opts: MergeOpts = {},
+  validateSource?: (source: DatabaseSync) => void,
 ): MergeResult {
   if (!existsSync(sourcePath)) throw new Error(`source memory db not found: ${sourcePath}`);
   const mapProject = createProjectMapper(opts);
@@ -168,8 +169,10 @@ export function mergeDb(
   try {
     target.exec("SAVEPOINT kit_memory_merge");
     src.exec("BEGIN");
-    assertSupportedMemorySchema(target);
     assertCausalTables(src);
+    // Validate the same read transaction that supplies the imported rows.
+    validateSource?.(src);
+    assertSupportedMemorySchema(target);
     assertNoOrphanActionHistory(src, target);
     mergeProjectIdentities(target, src);
     // Tombstones must land before messages: a deletion record wins over stale

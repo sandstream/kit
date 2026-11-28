@@ -27,6 +27,8 @@ A message quarantine flag does not validate those sources.
 
 An authenticated passphrase import accepts quarantined messages while it still checks live messages for injection patterns.
 Anyone who knows the passphrase can create such an export.
+Plaintext imports through `memory merge` and `memory sync` use the same strict scanner.
+Each checks the SQLite snapshot that supplies its imported rows.
 Public-key encryption does not identify the sender. Recipient-mode imports therefore keep the stricter injection check.
 Trusted sender signatures for recipient-mode imports are not implemented.
 
