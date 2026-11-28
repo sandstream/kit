@@ -554,6 +554,7 @@ export function scanHealthGate(runs: ScannerRun[], opts: ScanGateOptions = {}): 
 
 export interface ScanDeps {
   resolve(bin: string): Promise<string | null>;
+  onResult?(scanner: ScannerDef, run: ScannerRun): void;
   run(
     bin: string,
     args: string[],
@@ -568,7 +569,6 @@ export interface ScanDeps {
     evidence?: ScannerDef["evidence"],
   ): boolean | Promise<boolean>;
 }
-
 /** Run each applicable+installed scanner, ingest its output, merge into one verdict. */
 export async function runScanners(
   deps: ScanDeps,
@@ -593,6 +593,7 @@ export async function runScanners(
     const res = await deps.run(bin, s.args, s.timeoutMs, s.cwd, s.evidence);
     const settled = settleScanner(s, res);
     runs.push(settled.run);
+    deps.onResult?.(s, settled.run);
     if (settled.findings) perScanner.push({ id: s.id, findings: settled.findings });
   }
   return { merged: mergeFindings(perScanner), runs };

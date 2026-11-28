@@ -39,7 +39,7 @@ it("requires the requested absolute local artifact before crediting repository c
         "trivy-config",
         root,
         root,
-        ["Dockerfile"],
+        { expectedConfig: ["Dockerfile"] },
       );
     const nativeName = process.platform === "win32" ? root.replaceAll("\\", "/") : root;
     const matching = read(nativeName);
@@ -143,27 +143,83 @@ it("requires configuration check counts and reconciliation of reported failures"
   }
 });
 
-it("binds an image inventory to the requested tag or digest", () => {
-  const id = "sha256:" + "a".repeat(64);
-  const tag = "alpine:3.23";
-  const digest = "alpine@" + id;
-  const base = {
+const imageId = "sha256:" + "a".repeat(64);
+const otherImageId = "sha256:" + "b".repeat(64);
+const imageTag = "alpine:3.23";
+const imageDigest = "alpine@sha256:" + "c".repeat(64);
+const imageTarget = { ...target, Class: "os-pkgs", Target: "alpine (alpine 3.23)" };
+
+function imageReport(
+  ArtifactName: string,
+  Metadata: object,
+  Results: object[] = [imageTarget],
+): string {
+  return JSON.stringify({
     SchemaVersion: 2,
     ArtifactType: "container_image",
-    Metadata: { ImageID: id, RepoTags: [tag], RepoDigests: [digest] },
-    Results: [{ ...target, Class: "os-pkgs", Target: "alpine (alpine 3.23)" }],
-  };
-  const read = (reference: string) =>
+    ArtifactName,
+    Metadata,
+    Results,
+  });
+}
+
+it("verifies an explicit full image ID without requiring a repository tag or digest", () => {
+  const read = (reportedImageId: string, expectedImageId?: string, reference = imageId) =>
     readTrivyReport(
-      JSON.stringify({ ...base, ArtifactName: reference }),
+      imageReport(imageId, { ImageID: reportedImageId }),
       "trivy-image",
       reference,
       "/unused",
+      { expectedImageId },
+    ).evidence;
+  assert.deepEqual(read(imageId), { status: "complete", packageCount: 1, imageId });
+  assert.deepEqual(read(imageId, undefined, imageId.slice("sha256:".length)), {
+    status: "complete",
+    packageCount: 1,
+    imageId,
+  });
+  assert.equal(read(otherImageId).status, "partial");
+  assert.equal(read(imageId, otherImageId).status, "partial");
+});
+
+it("requires both an independent image ID and the named reference in the native image report", () => {
+  const metadata = {
+    ImageID: imageId,
+    RepoTags: [imageTag],
+    RepoDigests: [imageDigest],
+  };
+  const read = (reference: string) =>
+    readTrivyReport(imageReport(reference, metadata), "trivy-image", reference, "/unused", {
+      expectedImageId: imageId,
+    }).evidence;
+  assert.deepEqual(read(imageTag), { status: "complete", packageCount: 1, imageId });
+  assert.deepEqual(read(imageDigest), { status: "complete", packageCount: 1, imageId });
+  assert.equal(read("alpine:other").status, "partial");
+  assert.equal(read("alpine@sha256:" + "b".repeat(64)).status, "partial");
+});
+
+it("retains readable image findings when independent image identity is missing or different", () => {
+  const finding = {
+    VulnerabilityID: "CVE-FIXTURE",
+    PkgName: pkg.Name,
+    InstalledVersion: pkg.Version,
+    Severity: "HIGH",
+  };
+  const report = imageReport(imageTag, { ImageID: imageId, RepoTags: [imageTag] }, [
+    { ...imageTarget, Vulnerabilities: [finding] },
+  ]);
+  for (const expectedImageId of [undefined, otherImageId]) {
+    const result = readTrivyReport(report, "trivy-image", imageTag, "/unused", { expectedImageId });
+    assert.equal(
+      result.evidence.status === "partial" && result.evidence.reportGap,
+      expectedImageId ? "partial" : "missing",
     );
-  assert.equal(read(tag).evidence.status, "complete");
-  assert.equal(read(digest).evidence.status, "complete");
-  assert.equal(read("alpine:other").evidence.status, "partial");
-  assert.equal(read("alpine@sha256:" + "b".repeat(64)).evidence.status, "partial");
+    assert.deepEqual(
+      result.findings.map(({ id, level }) => [id, level]),
+      [[finding.VulnerabilityID, "error"]],
+    );
+    assert.equal(result.convertible, true);
+  }
 });
 
 it("requires coverage of each Terraform module and never counts it as package coverage", async () => {
@@ -191,7 +247,7 @@ it("requires coverage of each Terraform module and never counts it as package co
         "trivy-config",
         root,
         root,
-        expected,
+        { expectedConfig: expected },
       );
     assert.equal(readConfig([file], ["main.tf"]).evidence.status, "complete");
     assert.equal(
@@ -201,15 +257,19 @@ it("requires coverage of each Terraform module and never counts it as package co
       ).evidence.status,
       "partial",
     );
-    const config = readTrivyReport(text, "trivy-config", root, root, ["main.tf"]);
+    const config = readTrivyReport(text, "trivy-config", root, root, {
+      expectedConfig: ["main.tf"],
+    });
     assert.equal(config.findings[0]?.target, "main.tf");
     assert.equal(
-      readTrivyReport(text, "trivy-config", root, root, ["main.tf"]).evidence.status,
+      readTrivyReport(text, "trivy-config", root, root, { expectedConfig: ["main.tf"] }).evidence
+        .status,
       "complete",
     );
     assert.equal(
-      readTrivyReport(text, "trivy-config", root, root, ["main.tf", "infra/main.tf"]).evidence
-        .status,
+      readTrivyReport(text, "trivy-config", root, root, {
+        expectedConfig: ["main.tf", "infra/main.tf"],
+      }).evidence.status,
       "partial",
     );
     assert.equal(

@@ -245,10 +245,15 @@ async function executeScanners(
     );
   }
   const planned = scanProviders ? airgap.scanners.map(dropProviderExclusion) : airgap.scanners;
+  const verifiedImages = new Map<string, string>();
 
   return runScanners(
     {
       resolve: (bin) => resolveToolBin(bin),
+      onResult: (scanner, result) => {
+        if (scanner.evidence === "osv-image" && result.status === "ran" && result.imageId)
+          verifiedImages.set(result.id, result.imageId);
+      },
       run: async (bin, args, timeoutMs, projectDir, evidence) => {
         const scannerCwd = projectDir ? resolve(cwd, projectDir) : cwd;
         const run = (argv: string[], directory: string, limitMs?: number) =>
@@ -274,7 +279,10 @@ async function executeScanners(
               env: scannerEnv(process.env, { ...airgap.env, ...toolingTokens }, directory),
             }),
           );
-        if (evidence) return runTrivyWithCoverage(scannerCwd, args, evidence, run);
+        if (evidence) {
+          const imageId = verifiedImages.get(`osv-scanner:image:${args.at(-1)}`);
+          return runTrivyWithCoverage(scannerCwd, args, evidence, run, imageId);
+        }
         return run(args, scannerCwd);
       },
       hasEnv: (name) => Boolean(process.env[name] || toolingTokens[name]),

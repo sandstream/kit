@@ -6,7 +6,12 @@ import { findIacFiles } from "./check-iac-detect.js";
 import { scannerObject, scannerRecord } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
-import { readTrivyReport, type TrivyFinding, type TrivyMode } from "./scan-trivy-report.js";
+import {
+  fullTrivyImageId,
+  readTrivyReport,
+  type TrivyFinding,
+  type TrivyMode,
+} from "./scan-trivy-report.js";
 
 type Run = (args: string[], cwd: string, limitMs?: number) => Promise<ScannerProcess>;
 type Report = ReturnType<typeof readTrivyReport>;
@@ -185,11 +190,17 @@ async function convertReport(text: string, cwd: string, run: Run): Promise<Conve
   return { process: result, ...(cleanupFailed ? { cleanupFailed: true } : {}) };
 }
 
+function imageArguments(args: string[], target: string): string[] {
+  if (!fullTrivyImageId(target)) return args;
+  return [...args.slice(0, -1), "--image-src=docker,containerd,podman", target];
+}
+
 export async function runTrivyWithCoverage(
   cwd: string,
   args: string[],
   mode: TrivyMode,
   run: Run,
+  expectedImageId?: string,
 ): Promise<ScannerProcess> {
   let root: string;
   try {
@@ -204,10 +215,15 @@ export async function runTrivyWithCoverage(
   }
   const target = mode === "trivy-image" ? (args.at(-1) ?? "") : root;
   const invocation =
-    mode === "trivy-image" ? args : args.map((arg) => (arg === "." ? target : arg));
+    mode === "trivy-image"
+      ? imageArguments(args, target)
+      : args.map((arg) => (arg === "." ? target : arg));
   const expectedConfig = mode === "trivy-config" ? await findIacFiles(root) : [];
   const process = await run(invocation, root);
-  const report = readTrivyReport(process.stdout, mode, target, root, expectedConfig);
+  const report = readTrivyReport(process.stdout, mode, target, root, {
+    expectedConfig,
+    expectedImageId,
+  });
   const converted = report.convertible ? await convertReport(process.stdout, root, run) : {};
   return { ...process, ...recoverSarif(converted, report) };
 }

@@ -341,6 +341,10 @@ image ID to a temporary archive. Kit compares OSV's reported layer digests with 
 image in order. If Kit cannot bind the scan to the image, it keeps the findings and reports
 unverified coverage.
 Trivy requires a reported target for the scan type.
+For built images, Trivy must report the requested full local image ID or
+match the image ID from the same run's verified OSV archive. A tag or
+registry digest alone leaves Trivy coverage unverified. Kit keeps readable
+findings and uses local image sources for explicit image IDs.
 The JSON security check keeps Trivy's advisory ID, package, version, and scan type.
 It keeps a reported package path or language dependency file when Trivy provides one.
 Kit uses a reported lockfile line when the package inventory identifies the exact package and file.

@@ -67,28 +67,55 @@ function localTarget(root: string, target: string, allowDirectory = false): bool
   }
 }
 
-function matchesImage(metadata: unknown, ref: string): boolean {
-  if (
-    !scannerRecord(metadata) ||
-    typeof metadata.ImageID !== "string" ||
-    !/^sha256:[a-f0-9]{64}$/.test(metadata.ImageID)
-  )
-    return false;
+function isImageId(value: unknown): value is string {
+  return typeof value === "string" && /^sha256:[a-f0-9]{64}$/.test(value);
+}
+
+export function fullTrivyImageId(ref: string): string | undefined {
+  if (isImageId(ref)) return ref;
+  const prefixed = "sha256:" + ref;
+  return isImageId(prefixed) ? prefixed : undefined;
+}
+
+function matchesImageName(name: unknown, ref: string, explicitId: string | undefined): boolean {
+  return (
+    name === ref ||
+    (explicitId !== undefined && typeof name === "string" && fullTrivyImageId(name) === explicitId)
+  );
+}
+
+function matchesImageReference(metadata: Record<string, unknown>, ref: string): boolean {
   const references = ref.includes("@") ? metadata.RepoDigests : metadata.RepoTags;
   return Array.isArray(references) && references.includes(ref);
 }
 
-function matchesSource(report: Record<string, unknown>, mode: TrivyMode, target: string): boolean {
-  if (mode === "trivy-image")
-    return (
-      report.ArtifactName === target &&
-      report.ArtifactType === "container_image" &&
-      matchesImage(report.Metadata, target)
-    );
-  return (
-    isLocalTrivyArtifact(report.ArtifactType) &&
-    matchesTrivyLocalTarget(report.ArtifactName, target)
-  );
+function imageEvidence(
+  report: Record<string, unknown>,
+  target: string,
+  expectedImageId: string | undefined,
+  evidence: ScannerEvidence,
+): ScannerEvidence {
+  const metadata = report.Metadata;
+  const explicitId = fullTrivyImageId(target);
+  if (
+    !matchesImageName(report.ArtifactName, target, explicitId) ||
+    report.ArtifactType !== "container_image" ||
+    !scannerRecord(metadata) ||
+    !isImageId(metadata.ImageID) ||
+    (!explicitId && !matchesImageReference(metadata, target))
+  )
+    return partial(TRIVY_SOURCE_MISMATCH);
+
+  const identity = explicitId ?? expectedImageId;
+  if (!isImageId(identity))
+    return partial("Trivy image identity has no independent evidence", "missing");
+  if (
+    metadata.ImageID !== identity ||
+    (expectedImageId !== undefined && metadata.ImageID !== expectedImageId)
+  )
+    return partial(TRIVY_SOURCE_MISMATCH);
+
+  return evidence.status === "complete" ? { ...evidence, imageId: identity } : evidence;
 }
 
 function isPackage(value: unknown): boolean {
@@ -304,12 +331,29 @@ function evidenceFor(inventory: Inventory, mode: TrivyMode): ScannerEvidence {
   };
 }
 
+function readInventory(report: Record<string, unknown>, mode: TrivyMode, root: string): Inventory {
+  const inventory: Inventory = {
+    packageCount: 0,
+    checkCount: 0,
+    partial: false,
+    findings: [],
+    checkedConfig: new Set(),
+  };
+  if (Array.isArray(report.Results))
+    for (const row of report.Results) readTarget(row, mode, root, inventory);
+  else if (report.Results !== undefined) inventory.partial = true;
+  return inventory;
+}
+
 export function readTrivyReport(
   text: string,
   mode: TrivyMode,
   target: string,
   root: string,
-  expectedConfig: readonly string[] = [],
+  {
+    expectedConfig = [],
+    expectedImageId,
+  }: { expectedConfig?: readonly string[]; expectedImageId?: string } = {},
 ): Report {
   const report = scannerObject(text);
   if (!report)
@@ -321,28 +365,23 @@ export function readTrivyReport(
       findings: [],
       convertible: false,
     };
-  const inventory: Inventory = {
-    packageCount: 0,
-    checkCount: 0,
-    partial: false,
-    findings: [],
-    checkedConfig: new Set(),
-  };
-  if (Array.isArray(report.Results))
-    for (const row of report.Results) readTarget(row, mode, root, inventory);
-  else if (report.Results !== undefined) inventory.partial = true;
-
-  const sourceMatches = matchesSource(report, mode, target);
+  const inventory = readInventory(report, mode, root);
+  const sourceMatches =
+    mode === "trivy-image" ||
+    (isLocalTrivyArtifact(report.ArtifactType) &&
+      matchesTrivyLocalTarget(report.ArtifactName, target));
   let evidence = evidenceFor(inventory, mode);
   if (report.SchemaVersion !== 2)
     evidence = partial("Trivy native report uses an unsupported schema", "unsupported");
   else if (!sourceMatches) evidence = partial(TRIVY_SOURCE_MISMATCH);
+  else if (mode === "trivy-image")
+    evidence = imageEvidence(report, target, expectedImageId, evidence);
   else if (
     mode === "trivy-config" &&
     expectedConfig.some((path) => !inventory.checkedConfig.has(expectedTrivyConfigKey(path)))
   )
     evidence = partial("Trivy did not establish coverage for all expected configuration targets");
-  if (mode !== "trivy-image" && !sourceMatches) {
+  if (!sourceMatches) {
     const findings = inventory.findings.map(
       ({ target: _target, line: _line, ...finding }) => finding,
     );

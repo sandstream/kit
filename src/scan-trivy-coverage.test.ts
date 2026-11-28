@@ -98,6 +98,7 @@ it("redacts secret matches before conversion and preserves downgraded and droppe
         }),
       };
     },
+    id,
   );
   assert.deepEqual(calls, ["image", "convert"]);
   assert.equal(existsSync(inputPath), false);
@@ -121,26 +122,32 @@ it("redacts secret matches before conversion and preserves downgraded and droppe
 it("requires a structured match for the native target and preserves complete evidence after redaction", async () => {
   const args = ["image", "--format", "json", "--list-all-pkgs", ref];
   for (const uri of ["other-image", "image"]) {
-    const value = await runTrivyWithCoverage(process.cwd(), args, "trivy-image", async (actual) => {
-      if (actual[0] === "image") return { ok: true, stdout: native };
-      return {
-        ok: true,
-        stdout: JSON.stringify({
-          version: "2.1.0",
-          runs: [
-            {
-              tool: { driver: { name: "Trivy" } },
-              results: ["CVE-FIRST", "CVE-SECOND"].map((ruleId) => ({
-                ruleId,
-                level: "error",
-                message: { text: "Package: pkg\nInstalled Version: 1\nNative details (image)" },
-                locations: [{ physicalLocation: { artifactLocation: { uri } } }],
-              })),
-            },
-          ],
-        }),
-      };
-    });
+    const value = await runTrivyWithCoverage(
+      process.cwd(),
+      args,
+      "trivy-image",
+      async (actual) => {
+        if (actual[0] === "image") return { ok: true, stdout: native };
+        return {
+          ok: true,
+          stdout: JSON.stringify({
+            version: "2.1.0",
+            runs: [
+              {
+                tool: { driver: { name: "Trivy" } },
+                results: ["CVE-FIRST", "CVE-SECOND"].map((ruleId) => ({
+                  ruleId,
+                  level: "error",
+                  message: { text: "Package: pkg\nInstalled Version: 1\nNative details (image)" },
+                  locations: [{ physicalLocation: { artifactLocation: { uri } } }],
+                })),
+              },
+            ],
+          }),
+        };
+      },
+      id,
+    );
     assert.equal(value.evidence?.status, uri === "image" ? "complete" : "partial");
     assert.match(value.stdout, /Trivy reported a secret finding/);
     assert.doesNotMatch(value.stdout, /never-print-this/);
@@ -180,6 +187,7 @@ it("does not let duplicates at one line replace a native finding at another", as
         }),
       };
     },
+    id,
   );
   assert.equal(value.evidence?.status, "partial");
   assert.match(value.stdout, /"startLine":7/);
