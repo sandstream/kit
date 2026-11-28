@@ -2,14 +2,14 @@ import { realpath } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 import type { OsvReport } from "./osv-report.js";
-import { validatedFindingFile } from "./reported-source-evidence.js";
+import { validatedFindingFile, type FindingSource } from "./reported-source-evidence.js";
 import {
   observePlannedNpmLockfiles,
   readObservedNpmLockfile,
   type NpmLockObservation,
 } from "./scan-npm-lock-observation.js";
 import { osvNpmLockLines } from "./scan-osv-npm-lock-lines.js";
-import { bindOsvSourceLine } from "./scan-osv-sbom-lines.js";
+import { bindOsvFindingSource, locateOsvSourceLine } from "./scan-osv-sbom-lines.js";
 
 type OsvNpmSourcePlan = {
   root: string;
@@ -87,8 +87,15 @@ export function bindOsvProjectNpmLine(
   finding: SecurityCheckResult,
   sources: OsvProjectNpmLines,
 ): SecurityCheckResult {
-  if (finding.findingSources?.[0]?.revision) return finding;
-  return bindOsvSourceLine(finding, (reportedFile, pkg) => {
+  return bindOsvFindingSource(finding, (source) => bindOsvProjectNpmSource(source, sources));
+}
+
+export function bindOsvProjectNpmSource(
+  reported: FindingSource,
+  sources: OsvProjectNpmLines,
+): FindingSource {
+  if (reported.revision) return reported;
+  return locateOsvSourceLine(reported, (reportedFile, pkg) => {
     const source = pkg.ecosystem === "npm" ? sources.get(reportedFile) : undefined;
     return (
       source && {

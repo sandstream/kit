@@ -12,6 +12,7 @@ interface OsvPackageIdentity {
   name: string;
   version?: string;
   ecosystem?: string;
+  reportedRevision?: true;
 }
 
 interface OsvSource {
@@ -38,7 +39,8 @@ function packageIdentity(value: unknown): OsvPackageIdentity | undefined {
   const { name, version, ecosystem } = value;
   if (version !== undefined && typeof version !== "string") return undefined;
   if (ecosystem !== undefined && typeof ecosystem !== "string") return undefined;
-  return { name, version, ecosystem };
+  const reportedRevision = value.commit !== undefined && value.commit !== "";
+  return { name, version, ecosystem, ...(reportedRevision && { reportedRevision: true }) };
 }
 
 function vulnerability(value: unknown): value is { id: string } {

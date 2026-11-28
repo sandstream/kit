@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import { findOsvManifests } from "./osv-manifests.js";
+import { findOsvCheckManifests, findOsvManifests } from "./osv-manifests.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 async function inTempDir(files: string[], body: (dir: string) => Promise<void>): Promise<void> {
@@ -112,5 +112,51 @@ it("inventories source formats through the delegate while keeping the check scop
       );
       assert.equal(incomplete, false);
       assert.deepEqual(await findOsvManifests(dir), { files: ["go.mod"], incomplete: false });
+      assert.deepEqual(await findOsvCheckManifests(dir), {
+        files: ["go.mod"],
+        incomplete: false,
+        npmFiles: ["package-lock.json", join("web", "npm-shrinkwrap.json")],
+      });
     },
   ));
+
+it("limits npm candidates to physical files in the same bounded check walk", () =>
+  inTempDir(
+    [
+      "Cargo.lock",
+      "a/b/c/d/e/package-lock.json",
+      "a/b/c/d/e/f/npm-shrinkwrap.json",
+      "vendor/npm-shrinkwrap.json",
+      "project/npm-shrinkwrap.json/placeholder",
+    ],
+    async (dir) => {
+      symlinkSync(
+        join(dir, "vendor"),
+        join(dir, "linked"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+      assert.deepEqual(await findOsvCheckManifests(dir), {
+        files: ["Cargo.lock"],
+        incomplete: true,
+        npmFiles: [join("a", "b", "c", "d", "e", "package-lock.json")],
+      });
+    },
+  ));
+
+it(
+  "limits linked lockfile support to delegate discovery",
+  { skip: process.platform === "win32" ? "File symlinks may need privileges on Windows." : false },
+  () =>
+    inTempDir(["other.json"], async (dir) => {
+      symlinkSync(join(dir, "other.json"), join(dir, "package-lock.json"));
+      assert.deepEqual(await findOsvCheckManifests(dir), {
+        files: [],
+        incomplete: false,
+        npmFiles: [],
+      });
+      assert.deepEqual(await findOsvManifests(dir, { delegate: true }), {
+        files: ["package-lock.json"],
+        incomplete: false,
+      });
+    }),
+);

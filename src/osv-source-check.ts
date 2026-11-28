@@ -4,9 +4,15 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { scannerEvidence, scannerGap, type ScannerGap } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import { sanitizeDisplayText } from "./display-text.js";
-import { findOsvManifests } from "./osv-manifests.js";
+import { findOsvCheckManifests } from "./osv-manifests.js";
 import { OSV_EXITS, readOsvReport, type OsvReport } from "./osv-report.js";
 import { osvFinding } from "./osv-summary.js";
+import {
+  bindOsvProjectNpmSource,
+  observeOsvNpmSources,
+  readOsvProjectNpmLines,
+  type OsvProjectNpmLines,
+} from "./scan-osv-project-npm-coverage.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
 
@@ -92,9 +98,9 @@ export async function checkOsvScanner(
   { resolve: findTool, exec } = deps,
   offline = false,
 ): Promise<SecurityCheckResult> {
-  const [bin, { files, incomplete }] = await Promise.all([
+  const [bin, { files, incomplete, npmFiles }] = await Promise.all([
     findTool("osv-scanner"),
-    findOsvManifests(root),
+    findOsvCheckManifests(root),
   ]);
   const applicable = files.length > 0 || incomplete;
   if (!bin) {
@@ -106,6 +112,7 @@ export async function checkOsvScanner(
     });
   }
 
+  const before = await planOsvCheckLines(root, npmFiles, incomplete);
   const scanArgs = ["--format", "json", "-r", "."];
   if (offline) scanArgs.push("--offline");
   const result = await runOsvSourceScan(scanArgs, (args) =>
@@ -122,8 +129,23 @@ export async function checkOsvScanner(
       detail: "no applicable manifests for OSV",
       evidenceStatus: gap.status,
     };
+  const lines = !gap && before ? await readOsvProjectNpmLines(before, report) : undefined;
   const row: SecurityCheckResult = report.count
-    ? osvFinding(BASE.name, report)
+    ? osvCheckFinding(report, lines)
     : { ...BASE, status: "pass", detail: "no known dependency vulnerabilities" };
   return scannerEvidence(row, report.count, gap);
+}
+
+function planOsvCheckLines(root: string, npmFiles: string[], incomplete: boolean) {
+  if (incomplete || npmFiles.length === 0) return undefined;
+  return observeOsvNpmSources(root, npmFiles);
+}
+
+function osvCheckFinding(report: OsvReport, lines: OsvProjectNpmLines | undefined) {
+  if (!lines) return osvFinding(BASE.name, report);
+  return osvFinding(BASE.name, report, (source, row) => {
+    return row.source?.type === "lockfile" && !row.package?.reportedRevision
+      ? bindOsvProjectNpmSource(source, lines)
+      : source;
+  });
 }

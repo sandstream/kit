@@ -1,4 +1,5 @@
 /** Inventory of dependency files for the OSV check and the recursive delegate. */
+import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 
@@ -9,9 +10,11 @@ const CHECK_FILES = new Set([
   "Gemfile.lock",
   "pubspec.lock",
 ]);
+const NPM_LOCK_FILES = new Set(["package-lock.json", "npm-shrinkwrap.json"]);
 // File names from the OSV source format list and its enabled extractors.
 const DELEGATE_FILES = new Set([
   ...CHECK_FILES,
+  ...NPM_LOCK_FILES,
   "buildscript-gradle.lockfile",
   "bun.lock",
   "cabal.project.freeze",
@@ -22,10 +25,8 @@ const DELEGATE_FILES = new Set([
   "gems.locked",
   "gradle.lockfile",
   "mix.lock",
-  "npm-shrinkwrap.json",
   "osv-scanner-custom.json",
   "package_config.json",
-  "package-lock.json",
   "Package.resolved",
   "packages.config",
   "packages.lock.json",
@@ -53,16 +54,41 @@ function isDelegateFile(name: string, dir: string): boolean {
   );
 }
 
-export async function findOsvManifests(
+type ManifestOptions = { excludeProviders?: boolean; delegate?: boolean };
+type ManifestInventory = { files: string[]; incomplete: boolean };
+
+export function findOsvManifests(
   root: string,
-  { excludeProviders = false, delegate = false } = {},
-): Promise<{
-  files: string[];
-  incomplete: boolean;
-}> {
+  options: ManifestOptions = {},
+): Promise<ManifestInventory> {
+  return walkOsvManifests(root, options);
+}
+
+export async function findOsvCheckManifests(
+  root: string,
+): Promise<ManifestInventory & { npmFiles: string[] }> {
+  const npmFiles: string[] = [];
+  const inventory = await walkOsvManifests(root, {}, npmFiles);
+  return { ...inventory, npmFiles: npmFiles.sort() };
+}
+
+async function walkOsvManifests(
+  root: string,
+  { excludeProviders = false, delegate = false }: ManifestOptions,
+  npmFiles?: string[],
+): Promise<ManifestInventory> {
   let remaining = MAX_ENTRIES;
   let incomplete = false;
   const files: string[] = [];
+  const collect = (entry: Dirent, dir: string, path: string): void => {
+    const expected = delegate ? isDelegateFile(entry.name, dir) : CHECK_FILES.has(entry.name);
+    if (expected && (entry.isFile() || (delegate && entry.isSymbolicLink()))) {
+      files.push(relative(root, path));
+    }
+    if (npmFiles && entry.isFile() && NPM_LOCK_FILES.has(entry.name)) {
+      npmFiles.push(relative(root, path));
+    }
+  };
   const walk = async (dir: string, depth: number): Promise<void> => {
     let entries;
     try {
@@ -77,9 +103,7 @@ export async function findOsvManifests(
         return;
       }
       const path = join(dir, entry.name);
-      const expected = delegate ? isDelegateFile(entry.name, dir) : CHECK_FILES.has(entry.name);
-      if (expected && (entry.isFile() || (delegate && entry.isSymbolicLink())))
-        files.push(relative(root, path));
+      collect(entry, dir, path);
       if (!entry.isDirectory() || SKIPPED_DIRS.has(entry.name)) continue;
       if (excludeProviders && entry.name === "providers" && basename(dir) === ".terraform")
         continue;

@@ -93,17 +93,22 @@ function advisorySeverity(id: string, score: number | undefined): Level {
   return score === undefined ? "high" : osvSeverity(score);
 }
 
-function osvFindingSources(row: OsvPackage): FindingSource[] {
+type OsvSourceBinder = (source: FindingSource, row: OsvPackage) => FindingSource;
+
+function osvFindingSources(row: OsvPackage, bindSource?: OsvSourceBinder): FindingSource[] {
   const scores = scoresById(row.groups);
   const ecosystem = validatedFindingLabel(row.package?.ecosystem);
   const name = validatedFindingLabel(row.package?.name);
   const version = validatedFindingLabel(row.package?.version);
   const pkg = ecosystem && name ? { ecosystem, name, ...(version && { version }) } : undefined;
-  return row.vulnerabilities.map(({ id }) => ({
-    severity: advisorySeverity(id, scores.get(id)),
-    ...(pkg && { package: pkg }),
-    evidence: reportedFindingLabels(row.source?.path, id),
-  }));
+  return row.vulnerabilities.map(({ id }) => {
+    const source: FindingSource = {
+      severity: advisorySeverity(id, scores.get(id)),
+      ...(pkg && { package: pkg }),
+      evidence: reportedFindingLabels(row.source?.path, id),
+    };
+    return bindSource ? bindSource(source, row) : source;
+  });
 }
 
 /**
@@ -111,7 +116,11 @@ function osvFindingSources(row: OsvPackage): FindingSource[] {
  * versions come from the lockfile, so only plain package-name text reaches the row or the suggested
  * command, at most ten packages are listed, and anything else shows as `?`.
  */
-export function osvFinding(name: string, report: OsvReport): SecurityCheckResult {
+export function osvFinding(
+  name: string,
+  report: OsvReport,
+  bindSource?: OsvSourceBinder,
+): SecurityCheckResult {
   const { count, packages: vulnerable } = report;
   const { severity, notes } = rate(vulnerable);
   const names = vulnerable.map(
@@ -126,7 +135,7 @@ export function osvFinding(name: string, report: OsvReport): SecurityCheckResult
       `${count} known dependency vulnerability(ies) in ${vulnerable.length} package(s), ` +
       `${notes.join(", ")}: ${names.slice(0, LISTED).join(", ")}${more} -run: osv-scanner -r .`,
     severity,
-    findingSources: vulnerable.flatMap(osvFindingSources),
+    findingSources: vulnerable.flatMap((row) => osvFindingSources(row, bindSource)),
   };
   result.affected = vulnerable.slice(0, MAX_AFFECTED).map((p) => ({
     name: safeName(p.package?.name),

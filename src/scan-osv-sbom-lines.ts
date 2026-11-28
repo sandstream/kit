@@ -1,7 +1,7 @@
 import { scannerRecord } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import { locateJsonPathLines } from "./json-property-lines.js";
-import { reportedSourcePosition } from "./reported-source-evidence.js";
+import { reportedSourcePosition, type FindingSource } from "./reported-source-evidence.js";
 import { readVersionedSbomPurl } from "./scan-sbom-source.js";
 import { hasGoJsonKeyAlias, parseJsonObject } from "./utils/json-object.js";
 
@@ -113,34 +113,44 @@ export function bindOsvSbomLine(
   finding: SecurityCheckResult,
   witness: OsvSbomLines,
 ): SecurityCheckResult {
-  return bindOsvSourceLine(finding, (reportedFile, pkg) => {
-    if (!witness.reportedFiles.has(reportedFile)) return undefined;
-    return {
-      file: witness.file,
-      line: witness.components.get(keyForPackage(pkg.ecosystem, pkg.name, pkg.version)),
-    };
-  });
+  return bindOsvFindingSource(finding, (source) =>
+    locateOsvSourceLine(source, (reportedFile, pkg) => {
+      if (!witness.reportedFiles.has(reportedFile)) return undefined;
+      return {
+        file: witness.file,
+        line: witness.components.get(keyForPackage(pkg.ecosystem, pkg.name, pkg.version)),
+      };
+    }),
+  );
 }
 
 type OsvVersionedPackage = { ecosystem: string; name: string; version: string };
 
-export function bindOsvSourceLine(
-  finding: SecurityCheckResult,
+export function locateOsvSourceLine(
+  source: FindingSource,
   locate: (
     reportedFile: string,
     pkg: OsvVersionedPackage,
   ) => { file: string; line: number | undefined } | undefined,
-): SecurityCheckResult {
-  const [source] = finding.findingSources ?? [];
-  const pkg = source?.package;
-  if (!source || finding.findingSources?.length !== 1 || !pkg?.version) return finding;
-  if (source.evidence.status !== "missing") return finding;
+): FindingSource {
+  const pkg = source.package;
+  if (!pkg?.version || source.evidence.status !== "missing") return source;
   const [first] = source.evidence.reported ?? [];
-  if (!first?.file || !first.pattern) return finding;
+  if (!first?.file || !first.pattern) return source;
   const location = locate(first.file, { ...pkg, version: pkg.version });
-  if (!location) return finding;
+  if (!location) return source;
   const evidence = reportedSourcePosition(location.file, location.line, first.pattern);
-  return evidence.status === "located"
-    ? { ...finding, sourceEvidence: evidence, findingSources: [{ ...source, evidence }] }
-    : finding;
+  return evidence.status === "located" ? { ...source, evidence } : source;
+}
+
+export function bindOsvFindingSource(
+  finding: SecurityCheckResult,
+  bindSource: (source: FindingSource) => FindingSource,
+): SecurityCheckResult {
+  if (finding.findingSources?.length !== 1) return finding;
+  const [reported] = finding.findingSources;
+  const bound = bindSource(reported);
+  return bound === reported
+    ? finding
+    : { ...finding, sourceEvidence: bound.evidence, findingSources: [bound] };
 }
