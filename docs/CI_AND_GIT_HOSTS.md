@@ -20,7 +20,9 @@ true org-level enforcement lives — and it is host-specific.**
 
 `kit ci` is host-agnostic: it runs the checks, exits non-zero on failure, and can
 emit a host-native report (`--format github` annotations, `--format gitlab`
-JUnit). Drop it into any runner. Generate a ready pipeline snippet with:
+JUnit). With `[projects].paths` set, it runs repository checks once and
+lists security checks by project path. The root's air-gap setting applies to
+the listed projects. Generate a pipeline snippet with:
 
 ```bash
 kit ci --init gitlab        # prints a .gitlab-ci.yml job to stdout

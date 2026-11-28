@@ -167,15 +167,23 @@ async function upstreamDimension(
   return run ? await step("upstream versions", () => checkUpstream(cwd)) : [];
 }
 
-/** The security dimension: the scanners, then one row per runtime the project uses. */
-async function securityRows(cwd: string, online: boolean | undefined, config: kitConfig) {
-  const auditRefusal = localAirGapRefusal(cwd, process.env, resolveAirGap(config.air_gap).enabled);
-  const rows = await checkSecurityWithProjects(
+/** Run the security checks for the repository and its configured projects. */
+export function collectProjectSecurity(
+  config: kitConfig,
+  cwd = process.cwd(),
+): Promise<SecurityCheckResult[]> {
+  const refusal = localAirGapRefusal(cwd, process.env, resolveAirGap(config.air_gap).enabled);
+  return checkSecurityWithProjects(
     cwd,
     config.projects?.paths,
-    (root, level) => checkSecurity(root, level, auditRefusal),
+    (root, level) => checkSecurity(root, level, refusal),
     clientExposureExtras(config),
   );
+}
+
+/** The security dimension: the scanners, then one row per runtime the project uses. */
+async function securityRows(cwd: string, online: boolean | undefined, config: kitConfig) {
+  const rows = await collectProjectSecurity(config, cwd);
   const tagged = await tagWithDeployed(rows, config, cwd, online);
   const runtimes = await checkRuntimes(cwd, { online });
   const installs = await checkRuntimeInstalls(cwd, { online });
