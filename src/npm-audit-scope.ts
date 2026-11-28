@@ -1,12 +1,7 @@
 import { lstatSync, realpathSync, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import { type AirGapRefusal, localAirGapRefusal } from "./airgap/local-posture.js";
-import {
-  reportText,
-  scannerObject,
-  scannerRecord,
-  type ScannerGap,
-} from "./check-scanner-evidence.js";
+import { scannerObject, scannerRecord, type ScannerGap } from "./check-scanner-evidence.js";
 import { packageName } from "./incoming-trust/npm-lock-read.js";
 import { relativePath } from "./incoming-trust/npm-lock-workspaces.js";
 import { locateJsonPathLines, locateJsonPropertyLines } from "./json-property-lines.js";
@@ -14,6 +9,7 @@ import {
   npmAuditIdentity,
   npmAuditInventoryDigest,
   npmAuditVersion,
+  verifiedLegacyNpmIdentity,
   type NpmAuditIdentity,
 } from "./npm-audit-identity.js";
 import { prepareNpmAuditObservation, verifyNpmAuditObservation } from "./npm-audit-observation.js";
@@ -52,39 +48,6 @@ function packageVersion(version: unknown): version is string {
   return npmAuditVersion(version) !== undefined;
 }
 
-function legacyIdentity(key: string, value: unknown) {
-  if (typeof value !== "string" || !packageName(key)) return undefined;
-  const alias = value.startsWith("npm:") ? value.slice(4).lastIndexOf("@") : -1;
-  const name = alias > 0 ? value.slice(4, alias + 4) : key;
-  const version = alias > 0 ? value.slice(alias + 5) : value;
-  return packageName(name) && packageVersion(version) ? { name, version } : undefined;
-}
-
-function matchingLegacyArchive(name: string, version: string, value: unknown): boolean {
-  if (typeof value !== "string" || !/^https?:\/\//.test(value) || /[?#\\%]/.test(value))
-    return false;
-  const url = new URL(value);
-  const archive = `${name.split("/").at(-1)}-${version}.tgz`;
-  return url.pathname.includes("/-/")
-    ? url.pathname.endsWith(`/${name}/-/${archive}`)
-    : url.pathname.endsWith(`/${archive}`);
-}
-
-function verifiedLegacyIdentity(key: string, row: Record<string, unknown>) {
-  const identity = legacyIdentity(key, row.version);
-  if (!identity) return undefined;
-  if (reportText(row.integrity) || row.from === `${key}@${identity.version}`) return identity;
-  if (row.from !== undefined) return undefined;
-  if (row.resolved === undefined) return identity;
-  try {
-    return matchingLegacyArchive(identity.name, identity.version, row.resolved)
-      ? identity
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function legacyInventory(dependencies: unknown): Inventory | undefined {
   if (dependencies === undefined) return inventoryOf(0, []);
   if (!scannerRecord(dependencies)) return undefined;
@@ -94,7 +57,7 @@ function legacyInventory(dependencies: unknown): Inventory | undefined {
   const identities: NpmAuditIdentity[] = [];
   for (const [key, value, path] of pending) {
     if (!scannerRecord(value)) return undefined;
-    const legacy = verifiedLegacyIdentity(key, value);
+    const legacy = verifiedLegacyNpmIdentity(key, value);
     const identity = npmAuditIdentity(path, legacy?.name, legacy?.version);
     if (identity) identities.push(identity);
     if (value.dependencies === undefined) continue;
@@ -305,7 +268,7 @@ function legacyLockRequest(lock: Record<string, unknown>, node: string) {
     entry = entry[field];
   }
   if (!scannerRecord(entry)) return undefined;
-  const identity = verifiedLegacyIdentity(key, entry);
+  const identity = verifiedLegacyNpmIdentity(key, entry);
   return identity ? { properties, name: identity.name } : undefined;
 }
 

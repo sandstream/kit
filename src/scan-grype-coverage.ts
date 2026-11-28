@@ -1,9 +1,15 @@
-import { lstatSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { lstatSync, mkdtempSync, realpathSync, rmSync, statSync, type BigIntStats } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { reportText, scannerObject, scannerRecord } from "./check-scanner-evidence.js";
 import { locateJsonPropertyLines } from "./json-property-lines.js";
 import { validatedFindingFile } from "./reported-source-evidence.js";
+import { grypeLegacyNpmLockLines } from "./scan-grype-npm-lines.js";
+import {
+  matchesGrypeNpmLockObservation,
+  observeGrypeNpmLockfiles,
+  type GrypeNpmLockObservation,
+} from "./scan-grype-npm-observation.js";
 import type { InventoryFinding, ScannerEvidence, ScannerProcess } from "./scan-result.js";
 import {
   observedSbomBytes,
@@ -127,9 +133,23 @@ function lockPackageIdentity(path: string, entry: unknown): string | undefined {
     : undefined;
 }
 
-function npmLockPositions(bytes: Buffer) {
+type ReadNpmLock = { bytes: Buffer; stat: BigIntStats };
+type NpmLockObservations = ReadonlyMap<string, GrypeNpmLockObservation>;
+
+function npmLockPositions(
+  { bytes, stat }: ReadNpmLock,
+  before: GrypeNpmLockObservation | undefined,
+) {
+  if (before && !matchesGrypeNpmLockObservation(before, stat, bytes)) return undefined;
   const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const lock = scannerObject(text);
+  if (lock?.lockfileVersion === 1) {
+    return before && grypeLegacyNpmLockLines(bytes);
+  }
+  return modernNpmLockPositions(lock, text);
+}
+
+function modernNpmLockPositions(lock: Record<string, unknown> | undefined, text: string) {
   if (lock?.lockfileVersion !== 2 && lock?.lockfileVersion !== 3) return undefined;
   const packages = lock.packages;
   if (!scannerRecord(packages) || !scannerRecord(packages[""])) return undefined;
@@ -144,26 +164,26 @@ function npmLockPositions(bytes: Buffer) {
   return result;
 }
 
-function readNpmLockfile(root: string, file: string, limit: number): Buffer | undefined {
+function readNpmLockfile(root: string, file: string, limit: number): ReadNpmLock | undefined {
   if (!["package-lock.json", "npm-shrinkwrap.json"].includes(basename(file))) return undefined;
   const path = join(root, file);
-  if (realpathSync(path) !== path) return undefined;
   const stat = lstatSync(path, { bigint: true });
+  if (realpathSync(path) !== path) return undefined;
   const bytes = readRegularFileBytesIfPresent(path, limit, stat);
-  return bytes && realpathSync(path) === path ? bytes : undefined;
+  return bytes && realpathSync(path) === path ? { bytes, stat } : undefined;
 }
 
-function npmPackagePositions(root: string) {
+function npmPackagePositions(root: string, before: NpmLockObservations | undefined) {
   const cache = new Map<string, ReturnType<typeof npmLockPositions>>();
   const maxFile = 8 * 1024 * 1024;
   let remainingBytes = 8 * maxFile;
   const read = (file: string) => {
     if (remainingBytes <= 0) return undefined;
     try {
-      const bytes = readNpmLockfile(root, file, Math.min(remainingBytes, maxFile));
-      if (!bytes) return undefined;
-      remainingBytes -= bytes.length;
-      return npmLockPositions(bytes);
+      const lock = readNpmLockfile(root, file, Math.min(remainingBytes, maxFile));
+      if (!lock) return undefined;
+      remainingBytes -= lock.bytes.length;
+      return npmLockPositions(lock, before?.get(file));
     } catch {
       return undefined;
     }
@@ -183,11 +203,12 @@ function reportedFindings(
   value: unknown,
   packages: ScopedPackages,
   root: string,
+  before: NpmLockObservations | undefined,
 ): InventoryFinding[] | undefined {
   if (value === undefined) return [];
   if (!Array.isArray(value)) return undefined;
   const findings = new Map<string, InventoryFinding>();
-  const packagePositions = npmPackagePositions(root);
+  const packagePositions = npmPackagePositions(root, before);
   for (const entry of value) {
     if (
       !scannerRecord(entry) ||
@@ -226,7 +247,11 @@ function scopeMatches(read: Record<string, unknown>, root: string): boolean {
   );
 }
 
-export function readGrypeDirectoryCoverage(text: string | null, root: string): ScannerEvidence {
+export function readGrypeDirectoryCoverage(
+  text: string | null,
+  root: string,
+  before?: NpmLockObservations,
+): ScannerEvidence {
   if (text === null)
     return {
       status: "partial",
@@ -257,7 +282,7 @@ export function readGrypeDirectoryCoverage(text: string | null, root: string): S
       reportGap: "partial",
       reason: "Grype inventory contains unreadable or out-of-scope components",
     };
-  const requiredFindings = reportedFindings(read.vulnerabilities, packages, root);
+  const requiredFindings = reportedFindings(read.vulnerabilities, packages, root, before);
   if (!requiredFindings)
     return {
       status: "partial",
@@ -355,12 +380,13 @@ export async function runGrypeDirectory(
       noNumericExitStatus: true,
     };
   }
+  const before = await observeGrypeNpmLockfiles(root);
   return runGrypeWithReport(
     root,
     ["dir:" + root, ...args.slice(1)],
     run,
     "cyclonedx-json",
-    (report) => fileEvidence(report, (text) => readGrypeDirectoryCoverage(text, root)),
+    (report) => fileEvidence(report, (text) => readGrypeDirectoryCoverage(text, root, before)),
   );
 }
 
