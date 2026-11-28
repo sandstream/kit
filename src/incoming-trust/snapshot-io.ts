@@ -1,27 +1,8 @@
-import { createHash } from "node:crypto";
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readSync,
-  writeSync,
-  type BigIntStats,
-} from "node:fs";
-import { sameIdentity } from "../utils/same-file.js";
+import { closeSync, constants, lstatSync, openSync, writeSync, type BigIntStats } from "node:fs";
+import { readRegularFileDigest, RegularFileDigestError } from "../regular-file-digest.js";
 import { secureFileStrict } from "../utils/secure-perms.js";
 
-export function unchanged(before: BigIntStats, after: BigIntStats): boolean {
-  return (
-    sameIdentity(before, after) &&
-    before.mode === after.mode &&
-    before.size === after.size &&
-    before.mtimeNs === after.mtimeNs &&
-    before.ctimeNs === after.ctimeNs &&
-    before.nlink === after.nlink
-  );
-}
+export { sameFileObservation as unchanged } from "../regular-file-digest.js";
 
 export function readSnapshotFile(
   source: string,
@@ -29,44 +10,12 @@ export function readSnapshotFile(
   maxBytes: number,
   consume?: (chunk: Buffer) => void,
 ) {
-  if (!expected.isFile()) throw new Error("Incoming snapshot: unsupported-file");
-  if (expected.size > BigInt(maxBytes)) throw new Error("Incoming snapshot: input-limit");
-  // Open an existing file only. The mode is ignored without O_CREAT.
-  const input = openSync(
-    source,
-    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
-    0o600,
-  );
   try {
-    if (!unchanged(expected, fstatSync(input, { bigint: true })))
-      throw new Error("Incoming snapshot: source-changed");
-    const executable = (expected.mode & 0o111n) !== 0n;
-    const hash = createHash("sha256");
-    const buffer = Buffer.allocUnsafe(64 * 1024);
-    let size = 0;
-    while (size <= Number(expected.size)) {
-      const count = readSync(
-        input,
-        buffer,
-        0,
-        Math.min(buffer.length, Number(expected.size) + 1 - size),
-        null,
-      );
-      if (count === 0) break;
-      size += count;
-      if (size > Number(expected.size)) throw new Error("Incoming snapshot: source-changed");
-      hash.update(buffer.subarray(0, count));
-      consume?.(buffer.subarray(0, count));
-    }
-    if (
-      size !== Number(expected.size) ||
-      !unchanged(expected, fstatSync(input, { bigint: true })) ||
-      !unchanged(expected, lstatSync(source, { bigint: true }))
-    )
-      throw new Error("Incoming snapshot: source-changed");
-    return { size, sha256: hash.digest("hex"), executable };
-  } finally {
-    closeSync(input);
+    return readRegularFileDigest(source, expected, maxBytes, consume);
+  } catch (error) {
+    if (error instanceof RegularFileDigestError)
+      throw new Error(`Incoming snapshot: ${error.code}`, { cause: error });
+    throw error;
   }
 }
 

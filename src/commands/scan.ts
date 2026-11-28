@@ -1,5 +1,5 @@
 // `kit scan` command — extracted from cli.ts (incremental split).
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadConfig, type kitConfig } from "../config.js";
 import { c } from "../utils/colors.js";
@@ -190,23 +190,7 @@ async function verifyScanThreatData(
     };
   }
   const { verifyThreatData } = await import("../airgap/threat-data.js");
-  let publicKeyPem: string;
-  try {
-    publicKeyPem = pubRef.startsWith("-----BEGIN ") ? pubRef : readFileSync(pubRef, "utf8");
-  } catch {
-    return {
-      ok: false,
-      status: "missing",
-      reason: "threat-data bundle rejected: public key cannot be read",
-    };
-  }
-  const res = verifyThreatData({
-    dir: tdDir,
-    publicKeyPem,
-    maxAgeDays,
-    readFile: (rel) => readFileSync(resolve(tdDir, rel)),
-    resolvePath: (rel) => resolve(tdDir, rel),
-  });
+  const res = verifyThreatData(tdDir, pubRef, maxAgeDays);
   return res.ok ? res : { ...res, reason: `threat-data bundle rejected: ${res.reason}` };
 }
 

@@ -125,10 +125,15 @@ The bundle dir contains:
 
 kit verifies the manifest **signature**, then the **SHA-256** of every artifact,
 then sets each artifact's declared `env` var to its absolute path (e.g.
-`GRYPE_DB_CACHE_DIR`) so the scanner uses the verified local DB. **Any failure —
-bad signature, checksum mismatch, missing/extra-path artifact — rejects the whole
-bundle and `kit scan` refuses to run (fail-closed).** The bundle author declares
-the `env` wiring per artifact, so kit hard-codes no scanner-version specifics.
+`GRYPE_DB_CACHE_DIR`). Keep the bundle and key on a local filesystem. Keep the
+bundle read-only during the scan so the scanner reads the same data Kit verified.
+Kit requires regular files for the manifest, signature and artifacts. It refuses
+symbolic links for these files. A bad signature, checksum mismatch or invalid
+path rejects the entire bundle and stops `kit scan`.
+
+The manifest limit is 1 MiB. The signature limit is 1 KiB, and the public key
+limit is 64 KiB. Kit hashes regular artifact files in blocks. The limit is
+16 GiB per artifact and 64 GiB for all artifacts in the bundle.
 
 Set `threat_data_max_age_days` to a positive integer in `[air_gap]` to require
 a signed bundle with an ISO-8601 `created` timestamp. Kit rejects a bundle
