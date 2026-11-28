@@ -5,17 +5,21 @@
  * failure is never cached. Answers are cached under `~/.kit` for a short TTL.
  */
 import { execFile } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { isReadOnlyMode } from "./read-only-mode.js";
 import { isAirGapPosture, isValidVersion } from "./update-check.js";
+import { parseJsonObject } from "./utils/json-object.js";
+import { readCappedBody } from "./utils/readCappedBody.js";
 
 const execFileAsync = promisify(execFile);
 
 const DEFAULT_REGISTRY = "https://registry.npmjs.org";
 const FETCH_TIMEOUT_MS = 5_000;
+const MAX_NPM_BODY_BYTES = 16 * 1024 * 1024;
 const GH_TIMEOUT_MS = 15_000;
 const RELEASES_PER_REPO = 10;
 const TAGS_PER_REPO = 100;
@@ -42,6 +46,8 @@ export interface UpstreamFetcher {
   /** One file of a repository as raw text (a release schedule). */
   githubFile(repo: string, path: string): Promise<string>;
 }
+
+const npmRegistryByFetcher = new WeakMap<UpstreamFetcher["npmLatest"], string>();
 
 export interface UpstreamPosture {
   allowed: boolean;
@@ -97,27 +103,80 @@ export interface NpmFetcherOptions {
   fetchFn?: typeof fetch;
 }
 
+function effectiveNpmRegistry(registry?: string): string {
+  return (registry ?? process.env.KIT_NPM_REGISTRY ?? DEFAULT_REGISTRY).replace(/\/+$/, "");
+}
+
+/** Fetch returns decoded bytes, so only identity encoding provides a comparable length. */
+function npmIdentityLength(response: Response): number | undefined {
+  if (response.redirected) throw new Error("npm registry response was redirected");
+  if (response.status === 206 || response.headers.has("content-range")) {
+    throw new Error("npm registry returned a partial response");
+  }
+  if (response.status !== 200) throw new Error(`npm registry answered HTTP ${response.status}`);
+
+  const declared = response.headers.get("content-length");
+  if (declared === null) return undefined;
+  const length = Number(declared);
+  if (!/^\d+$/.test(declared) || !Number.isSafeInteger(length)) {
+    throw new Error("npm registry response has an invalid Content-Length");
+  }
+  const encoding = response.headers.get("content-encoding");
+  if (encoding && encoding.toLowerCase() !== "identity") return undefined;
+  if (length > MAX_NPM_BODY_BYTES) throw new Error("npm registry response exceeds the size limit");
+  return length;
+}
+
+function ownNpmField(value: unknown, key: string): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, key)) {
+    return undefined;
+  }
+  return (value as Record<string, unknown>)[key];
+}
+
+async function readNpmLatest(response: Response): Promise<string> {
+  let expectedLength: number | undefined;
+  try {
+    expectedLength = npmIdentityLength(response);
+  } catch (error) {
+    await response.body?.cancel().catch(() => undefined);
+    throw error;
+  }
+  const body = await readCappedBody(response, MAX_NPM_BODY_BYTES).catch(() => {
+    throw new Error("npm registry response could not be read completely");
+  });
+  if (body === null) throw new Error("npm registry response exceeds the size limit");
+  if (expectedLength !== undefined && body.length !== expectedLength) {
+    throw new Error("npm registry response length differs from Content-Length");
+  }
+  const parsed = parseJsonObject(body, MAX_NPM_BODY_BYTES);
+  if ("issues" in parsed) throw new Error(`Invalid npm registry JSON. ${parsed.issues[0].message}`);
+  const latest = ownNpmField(ownNpmField(parsed.value, "dist-tags"), "latest");
+  if (!isValidVersion(latest)) throw new Error("npm registry gave no usable latest tag");
+  return latest.trim();
+}
+
 export function createNpmLatestFetcher(
   options: NpmFetcherOptions = {},
 ): (name: string) => Promise<string> {
-  const registry = (options.registry ?? process.env.KIT_NPM_REGISTRY ?? DEFAULT_REGISTRY).replace(
-    /\/+$/,
-    "",
-  );
+  const registry = effectiveNpmRegistry(options.registry);
   const fetchFn = options.fetchFn ?? fetch;
-  return async (name) => {
+  const latest = async (name: string) => {
     const url = `${registry}/${name.replaceAll("/", "%2F")}`;
-    const res = await fetchFn(url, {
-      headers: { accept: "application/vnd.npm.install-v1+json" },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`npm registry answered ${res.status} for ${name}`);
-    const doc = (await res.json()) as { "dist-tags"?: { latest?: unknown } };
-    const latest = doc["dist-tags"]?.latest;
-    if (!isValidVersion(latest))
-      throw new Error(`npm registry gave no usable latest tag for ${name}`);
-    return latest;
+    let response: Response;
+    try {
+      response = await fetchFn(url, {
+        headers: { accept: "application/vnd.npm.install-v1+json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
+    } catch {
+      throw new Error("npm registry request failed");
+    }
+    return readNpmLatest(response);
   };
+  npmRegistryByFetcher.set(latest, registry);
+  return latest;
 }
 
 export type GhRun = (command: string, args: string[]) => Promise<string>;
@@ -238,7 +297,14 @@ async function readCache(dir: string): Promise<CacheFile> {
 async function writeCache(dir: string, cache: CacheFile): Promise<void> {
   try {
     await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, CACHE_FILE), JSON.stringify(cache), { mode: 0o600 });
+    const staging = await mkdtemp(join(dir, ".kit-upstream-"));
+    try {
+      const temporary = join(staging, "content");
+      await writeFile(temporary, JSON.stringify(cache), { flag: "wx", mode: 0o600 });
+      await rename(temporary, join(dir, CACHE_FILE));
+    } finally {
+      await rm(staging, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 });
+    }
   } catch {
     // a cache that cannot be written only costs a fetch next time
   }
@@ -260,6 +326,28 @@ export interface UpstreamService {
 }
 
 type Entry = Omit<CacheFile["entries"][string], "at">;
+
+function npmCacheKey(fetch: UpstreamFetcher["npmLatest"], name: string): string {
+  const registry = npmRegistryByFetcher.get(fetch);
+  const source =
+    registry === undefined ? "injected" : createHash("sha256").update(registry).digest("hex");
+  // The old npm key carried no registry identity or proof of a complete response.
+  return `npm-complete-v1:${source}:${name}`;
+}
+
+function freshEntry(
+  entry: CacheFile["entries"][string] | undefined,
+  now: number,
+  ttl: number,
+): boolean {
+  if (typeof entry?.at !== "number") return false;
+  const age = now - entry.at;
+  return age >= 0 && age < ttl;
+}
+
+function cachedNpmVersion(entry: Entry): string | undefined {
+  return isValidVersion(entry.latest) ? entry.latest : undefined;
+}
 
 export async function lookupUpstream(
   service: UpstreamService,
@@ -293,7 +381,7 @@ export async function lookupUpstream(
     store: (value: T) => Entry,
   ): Promise<SourceResult<{ value: T }>> => {
     const hit = cache.entries[key];
-    const cached = hit && now - hit.at >= 0 && now - hit.at < ttl ? pick(hit) : undefined;
+    const cached = freshEntry(hit, now, ttl) ? pick(hit) : undefined;
     if (cached !== undefined) return { name, ok: true, value: cached };
     if (deps.cacheOnly) {
       return {
@@ -316,9 +404,9 @@ export async function lookupUpstream(
   const npm = await Promise.all(
     service.npm.map(async (name): Promise<SourceResult<{ latest: string }>> => {
       const r = await source(
-        `npm:${name}`,
+        npmCacheKey(fetcher.npmLatest, name),
         name,
-        (e) => e.latest,
+        cachedNpmVersion,
         () => fetcher.npmLatest(name),
         (latest) => ({ latest }),
       );
