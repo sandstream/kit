@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { observeProjectNpmLockfiles } from "./scan-npm-lock-observation.js";
-import { trivyNpmPackageLines, trivyNpmTarget } from "./scan-trivy-npm-observation.js";
+import { npmPackageLines, npmLockfileLabel } from "./scan-npm-lock-sources.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const lock = [
@@ -26,13 +26,13 @@ function fixture(t: TestContext): string {
 }
 
 it("accepts canonical relative lockfile targets and native separators", () => {
-  assert.equal(trivyNpmTarget("package-lock.json"), "package-lock.json");
+  assert.equal(npmLockfileLabel("package-lock.json"), "package-lock.json");
   assert.equal(
-    trivyNpmTarget(join("subproject", "npm-shrinkwrap.json")),
+    npmLockfileLabel(join("subproject", "npm-shrinkwrap.json")),
     "subproject/npm-shrinkwrap.json",
   );
   assert.equal(
-    trivyNpmTarget("subproject\\package-lock.json"),
+    npmLockfileLabel("subproject\\package-lock.json"),
     process.platform === "win32" ? "subproject/package-lock.json" : undefined,
   );
 });
@@ -52,7 +52,7 @@ it("refuses absolute paths, traversal, and non-lockfile targets", () => {
     "nested\\..\\package-lock.json",
     "nested\n/package-lock.json",
   ]) {
-    assert.equal(trivyNpmTarget(target), undefined);
+    assert.equal(npmLockfileLabel(target), undefined);
   }
 });
 
@@ -61,7 +61,7 @@ it("caches exact declarations and omits duplicate package tuples", async (t) => 
   mkdirSync(join(root, "nested"));
   writeFileSync(join(root, "nested", "npm-shrinkwrap.json"), lock);
   const before = await observeProjectNpmLockfiles(root);
-  const lookup = trivyNpmPackageLines(root, before);
+  const lookup = npmPackageLines(root, before);
   const lines = lookup("nested/npm-shrinkwrap.json");
 
   assert.deepEqual(lines, new Map([[JSON.stringify(["demo", "1.0.0"]), 5]]));
@@ -80,7 +80,7 @@ it("omits coordinates for replaced, unobserved and unreadable lockfile declarati
   writeFileSync(input, lock);
   writeFileSync(join(root, "created", "package-lock.json"), lock);
 
-  const lookup = trivyNpmPackageLines(root, before);
+  const lookup = npmPackageLines(root, before);
   assert.equal(lookup("package-lock.json"), undefined);
   assert.equal(lookup("created/package-lock.json"), undefined);
   assert.equal(lookup("npm-shrinkwrap.json"), undefined);

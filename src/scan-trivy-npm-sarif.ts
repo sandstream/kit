@@ -7,7 +7,7 @@ import {
   SARIF_FINDING_SOURCES_PROPERTY,
   SARIF_REPORTED_SOURCES_PROPERTY,
 } from "./sarif-source-evidence.js";
-import { trivyNpmTarget } from "./scan-trivy-npm-observation.js";
+import { npmLockfileLabel } from "./scan-npm-lock-sources.js";
 import type { TrivyFinding } from "./scan-trivy-report.js";
 
 type RecordValue = Record<string, unknown>;
@@ -157,7 +157,7 @@ function projectResult(
   const slot = index.npm.get(key);
   if (!slot) {
     if (index.npmIdentities.has(trivyFindingKey(id, label))) return { kind: "conflict" };
-    const file = trivyNpmTarget(location.target);
+    const file = npmLockfileLabel(location.target);
     return file
       ? { kind: "conflict", result: canonicalLocations(result, file) }
       : { kind: "other", result };

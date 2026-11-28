@@ -3,7 +3,7 @@ import { validatedFindingFile } from "./reported-source-evidence.js";
 import { readObservedNpmLockfile, type NpmLockObservation } from "./scan-npm-lock-observation.js";
 import { osvNpmLockLines } from "./scan-osv-npm-lock-lines.js";
 
-export function trivyNpmTarget(target: unknown): string | undefined {
+export function npmLockfileLabel(target: unknown): string | undefined {
   const name = validatedFindingFile(target);
   if (!name) return undefined;
   const file = name.split(sep).join("/");
@@ -17,13 +17,13 @@ export function trivyNpmTarget(target: unknown): string | undefined {
 }
 
 /** Load each reported, pre-observed lockfile at most once per scanner invocation. */
-export function trivyNpmPackageLines(
+export function npmPackageLines(
   root: string,
   before: ReadonlyMap<string, NpmLockObservation>,
 ): (target: string) => ReadonlyMap<string, number> | undefined {
   const cache = new Map<string, ReadonlyMap<string, number> | undefined>();
   return (target) => {
-    const file = trivyNpmTarget(target);
+    const file = npmLockfileLabel(target);
     if (!file) return undefined;
     const observation = before.get(file);
     if (!observation) return undefined;

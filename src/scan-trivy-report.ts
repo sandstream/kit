@@ -8,7 +8,7 @@ import {
   TRIVY_SOURCE_MISMATCH,
   trivyConfigKey,
 } from "./trivy-report.js";
-import { trivyNpmTarget } from "./scan-trivy-npm-observation.js";
+import { npmLockfileLabel } from "./scan-npm-lock-sources.js";
 import type { ScannerEvidence } from "./scan-result.js";
 
 export type TrivyMode = "trivy-fs" | "trivy-config" | "trivy-image";
@@ -209,13 +209,13 @@ function uniquePackageLine(locations: unknown): number | undefined {
 
 function npmInventoryLines(result: Record<string, unknown>) {
   const lines = new Map<string, number | undefined>();
-  const file = trivyNpmTarget(result.Target);
+  const file = npmLockfileLabel(result.Target);
   if (!file || !Array.isArray(result.Packages)) return lines;
   for (const pkg of result.Packages) {
     if (!scannerRecord(pkg)) continue;
     const identity = npmPackageIdentity(pkg.ID, pkg.Name, pkg.Version);
     if (!identity) continue;
-    const sameFile = pkg.FilePath === undefined || trivyNpmTarget(pkg.FilePath) === file;
+    const sameFile = pkg.FilePath === undefined || npmLockfileLabel(pkg.FilePath) === file;
     const line = sameFile && !lines.has(identity) ? uniquePackageLine(pkg.Locations) : undefined;
     lines.set(identity, line);
   }
@@ -228,9 +228,9 @@ function npmFindingClaim(
   lines: ReadonlyMap<string, number | undefined>,
   directLine: number | undefined,
 ): NonNullable<TrivyFinding["npm"]> {
-  const file = trivyNpmTarget(result.Target);
+  const file = npmLockfileLabel(result.Target);
   if (!file || !nonempty(row.PkgName) || !nonempty(row.InstalledVersion)) return {};
-  if (row.PkgPath !== undefined && trivyNpmTarget(row.PkgPath) !== file) return {};
+  if (row.PkgPath !== undefined && npmLockfileLabel(row.PkgPath) !== file) return {};
   const identity = npmPackageIdentity(row.PkgID, row.PkgName, row.InstalledVersion);
   const inventoryLine = identity === undefined ? undefined : lines.get(identity);
   return {

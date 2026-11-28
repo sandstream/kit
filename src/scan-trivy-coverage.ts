@@ -7,7 +7,7 @@ import { scannerObject, scannerRecord } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import { observeProjectNpmLockfiles } from "./scan-npm-lock-observation.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
-import { trivyNpmPackageLines } from "./scan-trivy-npm-observation.js";
+import { npmPackageLines } from "./scan-npm-lock-sources.js";
 import {
   reconcileTrivyNpmSarif,
   trivyFindingKey,
@@ -219,7 +219,7 @@ function imageArguments(args: string[], target: string): string[] {
 
 function confirmNpmLine(
   finding: TrivyFinding,
-  packageLines: ReturnType<typeof trivyNpmPackageLines>,
+  packageLines: ReturnType<typeof npmPackageLines>,
 ): TrivyFinding {
   const claim = finding.npm;
   if (!claim?.file || !claim.key || !claim.inventoryLine) return finding;
@@ -259,7 +259,7 @@ export async function runTrivyWithCoverage(
   });
   const converted = report.convertible ? await convertReport(process.stdout, root, run) : {};
   if (npmBefore && report.convertible) {
-    const packageLines = trivyNpmPackageLines(root, npmBefore);
+    const packageLines = npmPackageLines(root, npmBefore);
     report.findings = report.findings.map((finding) => confirmNpmLine(finding, packageLines));
   }
   return { ...process, ...recoverSarif(converted, report, mode) };
