@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { manifestFindingSources } from "./check-finding-evidence.js";
+import { readGrantTriageLedger, type TriageLogRow } from "./check-grant-triage-ledger.js";
 import {
   scannerEvidence,
   scannerObject,
@@ -15,6 +15,8 @@ import { TRIAGE_MAX_AGE_DAYS } from "./triage-receipt.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { parseJsonObject } from "./utils/json-object.js";
 import { redactSecrets } from "./utils/redactSecrets.js";
+
+export type { TriageLogRow } from "./check-grant-triage-ledger.js";
 
 /**
  * npm does not run a dependency's `preinstall`/`install`/`postinstall`/`prepare` unless
@@ -99,14 +101,6 @@ export function auditAllowScripts(
   return out;
 }
 
-/** One line of `.kit-triage.jsonl` — the log `kit triage` appends a PASS to, and the
- *  pre-commit `check-deps` gate reads. Only the fields this check needs. */
-export interface TriageLogRow {
-  type: string;
-  target: string;
-  timestamp: string;
-}
-
 /** Did anything ever evaluate the package we granted install-script execution to?
  *
  * The allowScripts audit can only see the SHAPE of a grant. This asks the question that
@@ -137,43 +131,32 @@ export function grantsTriageCoverage(
   const cutoff = now - maxAgeDays * 86_400_000;
   // The ledger records `rest` from an `npm:<rest>` ref, so an entry may carry a version
   // while the grant key does not (or the reverse). Identity is the NAME.
-  const npmEntries = ledger
-    .filter((row) => row.type === "npm")
-    .map((row) => ({ name: splitAllowScriptsKey(row.target).name, at: Date.parse(row.timestamp) }))
-    .filter((row) => Number.isFinite(row.at));
+  const latest = new Map<string, number>();
+  for (const { type, target, timestamp } of ledger) {
+    if (type !== "npm") continue;
+    const { name } = splitAllowScriptsKey(target);
+    const at = Date.parse(timestamp);
+    if (Number.isFinite(at) && at > (latest.get(name) ?? -Infinity)) latest.set(name, at);
+  }
   const out: TriageCoverage = { untriaged: [], stale: [] };
   for (const key of grantKeys) {
     const { name } = splitAllowScriptsKey(key);
-    const matches = npmEntries.filter((row) => row.name === name);
-    if (matches.length === 0) {
-      out.untriaged.push(key);
-      continue;
-    }
-    if (!matches.some((row) => row.at >= cutoff)) out.stale.push(key);
+    const at = latest.get(name);
+    if (at === undefined) out.untriaged.push(key);
+    else if (at < cutoff) out.stale.push(key);
   }
   return out;
 }
 
-/** Read `.kit-triage.jsonl`, tolerating a damaged line rather than failing the check.
- *  Returns null when the log does not exist — see `grantsTriageCoverage`. */
-async function readTriageLedger(root: string): Promise<TriageLogRow[] | null> {
-  let text: string;
-  try {
-    text = await readFile(resolve(root, ".kit-triage.jsonl"), "utf-8");
-  } catch {
-    return null;
-  }
-  const rows: TriageLogRow[] = [];
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const row = JSON.parse(line) as TriageLogRow;
-      if (typeof row.type === "string" && typeof row.target === "string") rows.push(row);
-    } catch {
-      // a torn append is not a reason to fail the check — skip the line
-    }
-  }
-  return rows;
+function observeGrantTriage(
+  root: string,
+  grants: string[],
+): { coverage: TriageCoverage; gap?: ScannerGap } {
+  if (!grants.length) return { coverage: { untriaged: [], stale: [] } };
+  const now = Date.now();
+  const { rows, gap } = readGrantTriageLedger(root, now);
+  if (gap) return { coverage: { untriaged: [], stale: [] }, gap };
+  return { coverage: grantsTriageCoverage(grants, rows, now) };
 }
 
 function grantLabels(keys: readonly string[]): string {
@@ -287,6 +270,14 @@ function withoutReadableGrants(gap: ScannerGap): SecurityCheckResult {
   return scannerEvidence({ ...base, status: "warn", detail: "" }, 0, gap);
 }
 
+function mergeGrantGaps(
+  manifest: ScannerGap | undefined,
+  ledger: ScannerGap | undefined,
+): ScannerGap | undefined {
+  if (!manifest || !ledger) return manifest ?? ledger;
+  return { status: "partial", reason: `${manifest.reason}. ${ledger.reason}` };
+}
+
 function grantResult(
   text: string,
   audit: AllowScriptsAudit,
@@ -294,16 +285,13 @@ function grantResult(
   gap: ScannerGap | undefined,
 ): SecurityCheckResult {
   const problems = scriptGrantProblems(audit, coverage);
-  const crossCheck = coverage.ledgerMissing
-    ? " · triage cross-check did not run (no .kit-triage.jsonl in this repo)"
-    : "";
   if (!problems.length) {
     const denied = audit.denied.length > 0 ? ` · ${audit.denied.length} denied` : "";
     return scannerEvidence(
       {
         ...base,
         status: "pass",
-        detail: `${audit.pinned.length} grant(s), every one pinned to an exact version${denied}${crossCheck}`,
+        detail: `${audit.pinned.length} grant(s), every one pinned to an exact version${denied}`,
       },
       0,
       gap,
@@ -311,12 +299,12 @@ function grantResult(
   }
   const high = coverage.untriaged.length > 0;
   const count = problems.reduce((total, { keys }) => total + keys.length, 0);
-  return scannerEvidence(
+  const result = scannerEvidence(
     {
       ...base,
       status: "warn",
       severity: high ? "high" : "medium",
-      detail: problems.map(({ detail }) => detail).join(". ") + crossCheck,
+      detail: problems.map(({ detail }) => detail).join(". "),
       hasFindings: true,
       expectedLocatedFindingCount: count,
       findingSources: manifestFindingSources(text, problems),
@@ -327,6 +315,7 @@ function grantResult(
     count,
     gap,
   );
+  return !gap && coverage.stale.length ? { ...result, evidenceStatus: "stale" } : result;
 }
 
 /** Review declarations in the root npm manifest. The triage ledger keeps its existing scope. */
@@ -350,9 +339,9 @@ export async function checkAllowScripts(root: string): Promise<SecurityCheckResu
   }
   const declared = declaredPackages(input.doc);
   const audit = auditAllowScripts(field, declared.names, !declared.incomplete);
-  const gap = grantGap(audit, declared.incomplete, input.duplicate);
-  if (gap?.status === "malformed") return withoutReadableGrants(gap);
+  const manifestGap = grantGap(audit, declared.incomplete, input.duplicate);
+  if (manifestGap?.status === "malformed") return withoutReadableGrants(manifestGap);
   const grants = [...audit.pinned, ...audit.unpinned];
-  const coverage = grantsTriageCoverage(grants, await readTriageLedger(root), Date.now());
-  return grantResult(input.text, audit, coverage, gap);
+  const { coverage, gap } = observeGrantTriage(root, grants);
+  return grantResult(input.text, audit, coverage, mergeGrantGaps(manifestGap, gap));
 }

@@ -1035,11 +1035,7 @@ describe("unpinnedNodeDeps", () => {
 });
 
 describe("auditAllowScripts — npm's install-script grants", () => {
-  // Shapes MEASURED against npm 11.19.0, not read off the docs page (which describes
-  // `{pkg: "1.2.3"}`; the client actually writes the version into the KEY):
-  //   npm install-scripts approve esbuild            -> {"esbuild@0.28.1": true}
-  //   npm install-scripts approve esbuild --no-allow-scripts-pin -> {"esbuild": true}
-  //   npm install-scripts deny esbuild               -> {"esbuild": false}
+  // npm writes the approved version in the grant key.
   const declared = new Set(["sharp", "canvas", "@scope/pkg"]);
 
   it("a version-pinned key is the reviewed shape", () => {
@@ -1087,8 +1083,6 @@ describe("auditAllowScripts — npm's install-script grants", () => {
   });
 
   it("a shape npm does not write is reported, never read as empty", () => {
-    // Silently treating an unparseable allowlist as "no grants" would report the most
-    // dangerous state as the safest one.
     assert.match(String(auditAllowScripts(["sharp"], declared).shapeError), /array/i);
     assert.ok(auditAllowScripts("sharp", declared).shapeError);
     assert.ok(auditAllowScripts({ sharp: 3 }, declared).shapeError);
@@ -1113,14 +1107,17 @@ describe("checkAllowScripts — the check around the audit", () => {
     assert.match(r.detail, /no install-script grant/i);
   });
 
-  it("passes when every grant is exact-version and still a dependency", async () => {
-    const r = await checkAllowScripts(
-      withPkg({
-        name: "x",
-        dependencies: { sharp: "0.33.5" },
-        allowScripts: { "sharp@0.33.5": true },
-      }),
+  it("passes an exact-version dependency grant backed by a fresh ledger entry", async () => {
+    const dir = withPkg({
+      name: "x",
+      dependencies: { sharp: "0.33.5" },
+      allowScripts: { "sharp@0.33.5": true },
+    });
+    writeFileSync(
+      join(dir, ".kit-triage.jsonl"),
+      JSON.stringify({ type: "npm", target: "sharp", timestamp: new Date().toISOString() }) + "\n",
     );
+    const r = await checkAllowScripts(dir);
     assert.strictEqual(r.status, "pass");
   });
 
@@ -1189,8 +1186,7 @@ describe("checkAllowScripts — the triage cross-check in the verdict", () => {
     assert.strictEqual(r.status, "pass");
   });
 
-  it("says the cross-check did not run when there is no ledger", async () => {
-    // Rather than reporting every grant as untriaged on the strength of an absent file.
+  it("marks absent triage coverage without inferring an untriaged grant", async () => {
     const r = await checkAllowScripts(
       repo({
         name: "x",
@@ -1198,18 +1194,21 @@ describe("checkAllowScripts — the triage cross-check in the verdict", () => {
         allowScripts: { "sharp@0.33.5": true },
       }),
     );
-    assert.strictEqual(r.status, "pass");
-    assert.match(r.detail, /triage cross-check did not run|no \.kit-triage\.jsonl/i);
+    assert.strictEqual(r.status, "warn");
+    assert.strictEqual(r.evidenceStatus, "missing");
+    assert.strictEqual(r.findingSources, undefined);
   });
 
-  it("a torn ledger line does not fail the check", async () => {
+  it("keeps a torn ledger incomplete even with a fresh record", async () => {
     const r = await checkAllowScripts(
       repo(
         { name: "x", dependencies: { sharp: "0.33.5" }, allowScripts: { "sharp@0.33.5": true } },
         `{"type":"npm","target":"sha\n${fresh("sharp")}\n`,
       ),
     );
-    assert.strictEqual(r.status, "pass");
+    assert.strictEqual(r.status, "warn");
+    assert.strictEqual(r.evidenceStatus, "partial");
+    assert.strictEqual(r.findingSources, undefined);
   });
 });
 
@@ -1223,7 +1222,7 @@ describe("grantsTriageCoverage — was the granted package ever triaged?", () =>
   });
 
   it("a grant for a package with a fresh npm triage PASS is covered", () => {
-    const c = grantsTriageCoverage(["sharp@0.33.5"], [entry("sharp", 1)], now);
+    const c = grantsTriageCoverage(["sharp@0.33.5"], [entry("sharp", 1), entry("sharp", 30)], now);
     assert.deepStrictEqual(c.untriaged, []);
     assert.deepStrictEqual(c.stale, []);
     assert.strictEqual(c.ledgerMissing, undefined);

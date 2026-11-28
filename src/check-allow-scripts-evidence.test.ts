@@ -7,6 +7,14 @@ import { securityCheckToJson } from "./check-run.js";
 import { checkAllowScripts } from "./check-security.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
+const LEDGER = ".kit-triage.jsonl";
+const exactGrant = [
+  "{",
+  '  "dependencies": {"lib": "1.0.0"},',
+  '  "allowScripts": {"lib@1.0.0": true}',
+  "}",
+].join("\n");
+
 function project(t: TestContext, manifest?: string | Uint8Array): string {
   const root = mkdtempSync(join(tmpdir(), "kit-grant-lines-"));
   t.after(() => rmTemp(root));
@@ -20,6 +28,21 @@ async function grantRow(root: string) {
 
 function location(line: number, pattern: string) {
   return { status: "located", locations: [{ file: "package.json", line, pattern }] };
+}
+
+function triageRecord(timestamp = new Date().toISOString()): string {
+  return JSON.stringify({ type: "npm", target: "lib@1.0.0", timestamp }) + "\n";
+}
+
+function assertLedgerGap(
+  row: Awaited<ReturnType<typeof grantRow>>,
+  status: "missing" | "unavailable" | "malformed" | "partial",
+): void {
+  assert.equal(row.status, "warn");
+  assert.equal(row.evidenceStatus, status);
+  assert.equal(row.didNotRun, true);
+  assert.equal(row.scanIncomplete, true);
+  assert.doesNotMatch(row.detail, /never triaged|triage is older/);
 }
 
 it("distinguishes an absent manifest from readable evidence of no script grants", async (t) => {
@@ -120,6 +143,7 @@ it("retains the source of a valid unpinned grant after a malformed sibling", asy
       "}",
     ].join("\n"),
   );
+  writeFileSync(join(root, LEDGER), triageRecord());
   const row = await grantRow(root);
   assert.equal(row.status, "warn");
   assert.equal(row.evidenceStatus, "partial");
@@ -186,16 +210,89 @@ it("does not clear a grant check when duplicate keys leave no effective grant", 
 });
 
 it("passes a valid exact grant with a matching fresh triage record", async (t) => {
-  const root = project(t, '{"dependencies":{"lib":"1.0.0"},"allowScripts":{"lib@1.0.0":true}}');
-  writeFileSync(
-    join(root, ".kit-triage.jsonl"),
-    JSON.stringify({ type: "npm", target: "lib@1.0.0", timestamp: new Date().toISOString() }) +
-      "\n",
-  );
+  const root = project(t, exactGrant);
+  writeFileSync(join(root, LEDGER), triageRecord());
   const row = await grantRow(root);
   assert.equal(row.status, "pass");
   assert.equal(row.evidenceStatus, "complete-empty");
   assert.match(row.detail, /1 grant\(s\), every one pinned to an exact version/);
+  assert.equal(row.didNotRun, undefined);
   assert.equal(row.scanIncomplete, undefined);
   assert.equal(row.findingSources, undefined);
+});
+
+it("distinguishes missing and unavailable triage from complete-empty triage", async (t) => {
+  const missingRoot = project(t, exactGrant);
+  const missing = await grantRow(missingRoot);
+  assertLedgerGap(missing, "missing");
+  assert.equal(missing.findingSources, undefined);
+  assert.equal(missing.hasFindings, undefined);
+
+  const unavailableRoot = project(t, exactGrant);
+  mkdirSync(join(unavailableRoot, LEDGER));
+  const unavailable = await grantRow(unavailableRoot);
+  assertLedgerGap(unavailable, "unavailable");
+  assert.equal(unavailable.findingSources, undefined);
+  assert.equal(unavailable.hasFindings, undefined);
+
+  const emptyRoot = project(t, exactGrant);
+  writeFileSync(join(emptyRoot, LEDGER), "");
+  const empty = await grantRow(emptyRoot);
+  assert.equal(empty.status, "warn");
+  assert.equal(empty.severity, "high");
+  assert.equal(empty.evidenceStatus, "complete");
+  assert.equal(empty.scanIncomplete, undefined);
+  assert.equal(empty.hasFindings, true);
+  assert.deepEqual(
+    empty.findingSources?.map(({ evidence }) => evidence),
+    [location(3, "npm-script-grant-untriaged")],
+  );
+});
+
+it("retains stale triage evidence from a complete ledger", async (t) => {
+  const root = project(t, exactGrant);
+  writeFileSync(join(root, LEDGER), triageRecord("2000-01-01T00:00:00.000Z"));
+  const row = await grantRow(root);
+  assert.equal(row.status, "warn");
+  assert.equal(row.severity, "medium");
+  assert.equal(row.evidenceStatus, "stale");
+  assert.equal(row.scanIncomplete, undefined);
+  assert.equal(row.hasFindings, true);
+  assert.deepEqual(
+    row.findingSources?.map(({ evidence }) => evidence),
+    [location(3, "npm-script-grant-stale-triage")],
+  );
+});
+
+it("reports a fresh record followed by a torn record as partial", async (t) => {
+  const root = project(t, exactGrant);
+  writeFileSync(join(root, LEDGER), triageRecord() + '{"type":"npm","target":"fixture-torn');
+  const row = await grantRow(root);
+  assertLedgerGap(row, "partial");
+  assert.equal(row.findingSources, undefined);
+  assert.equal(row.hasFindings, undefined);
+  assert.doesNotMatch(row.detail, /fixture-torn/);
+});
+
+it("does not infer a negative finding from a ledger containing only an invalid timestamp", async (t) => {
+  const root = project(t, exactGrant);
+  writeFileSync(join(root, LEDGER), triageRecord("fixture-invalid-time"));
+  const row = await grantRow(root);
+  assertLedgerGap(row, "malformed");
+  assert.equal(row.findingSources, undefined);
+  assert.equal(row.hasFindings, undefined);
+  assert.doesNotMatch(row.detail, /fixture-invalid-time/);
+});
+
+it("keeps the known unpinned manifest finding when triage coverage is partial", async (t) => {
+  const root = project(t, exactGrant.replace('"lib@1.0.0": true', '"lib": true'));
+  writeFileSync(join(root, LEDGER), triageRecord() + '{"type":"npm","target":"fixture-torn');
+  const row = await grantRow(root);
+  assertLedgerGap(row, "partial");
+  assert.equal(row.hasFindings, true);
+  assert.match(row.detail, /unpinned grant/);
+  assert.deepEqual(
+    row.findingSources?.map(({ evidence }) => evidence),
+    [location(3, "npm-script-grant-unpinned")],
+  );
 });
