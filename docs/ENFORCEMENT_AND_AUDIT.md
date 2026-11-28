@@ -45,11 +45,11 @@ Deterministic, fail-closed, zero-LLM:
   It refuses a nested coding agent started with its approvals off, for the same reason: it skips a
   control. Covered, each flag from the vendor's own CLI reference (`src/nested-agent-bypass.ts`):
   `claude --dangerously-skip-permissions` or `--permission-mode bypassPermissions`; `codex
-  --dangerously-bypass-approvals-and-sandbox`, `--yolo`, or `-a never` with `-s
-  danger-full-access`; `gemini --yolo`, `-y` or `--approval-mode yolo`; `qwen --yolo` or
+--dangerously-bypass-approvals-and-sandbox`, `--yolo`, or `-a never` with `-s
+danger-full-access`; `gemini --yolo`, `-y` or `--approval-mode yolo`; `qwen --yolo` or
   `--approval-mode yolo`; Cursor's `agent --force` / `--yolo`; `copilot --allow-all-tools`,
   `--allow-all`, `--yolo` or `COPILOT_ALLOW_ALL`; `kiro-cli --trust-all-tools`; and `droid
-  --skip-permissions-unsafe`. It reads through `sh -c`, `env`, `sudo`, `xargs`, `npx` / `npm exec`
+--skip-permissions-unsafe`. It reads through `sh -c`, `env`, `sudo`, `xargs`, `npx` / `npm exec`
   / `pnpm dlx`, `$(…)`, `cmd /c` and PowerShell `-Command` / `-EncodedCommand`. The refusal names
   the flag and how to run the same agent with approvals on. Not covered: flags no vendor documents
   (Codex `--full-auto`, Amp's `--dangerously-allow-all`, OpenCode, Augment's `auggie`), Cline's
@@ -138,24 +138,21 @@ who already owns your user account.
 `enforcement gate liveness` answers whether the PreToolUse gates are in the settings. That is a
 belief about a file. The `enforcement evidence` row of `kit check` adds what kit can show:
 
-- **wired**: the install gate and the env-write gate are configured.
-- **refuses**: the negative controls of `kit usage prove` held just now. They run on every check
-  (about two seconds) against kit's own gate code, in throwaway directories. An install kit cannot
-  verify is refused, a harmless command is allowed, a plaintext credential written to `.env` is
-  refused, a harmless write is allowed, and kit's pre-commit hook refuses a staged credential and
-  lets a clean commit through. Nothing is stored between runs: a stored result would be a claim in a
-  file that the checked agent can write.
-- **bypassed**: no commit skipped the pre-commit hook in the last 14 days (the same count as the
-  banner).
+- **Wired.** Kit found configured install and environment-write gates.
+- **Refuses.** The controls from `kit usage prove` gave the expected result in this check. The
+  install gate refused an unverifiable install and allowed a harmless command. The
+  environment-write gate refused a plaintext credential and allowed a harmless write.
+- **Bypassed.** Kit reports commits that skipped the pre-commit hook in the last 14 days.
 
-A control that ran and did not hold is a failure. A control that could not run is unverified. A
-skipped hook is a warning. The row never runs the commands a settings file names, because that file
-is repository content.
+Kit recognizes literal Node launches and generated wrappers with trusted PATH directories.
+It invokes the verified Node and Kit entrypoint with the observed PATH prefix. It checks the files
+and settings before and after the run. A different or unverified launch cannot pass. A
+failed control remains a failure. The Git controls test a blocked and a clean commit in a
+private repository with its own home directory and wrapper.
 
-It does not prove that the wired commands run kit's gate (the controls run this kit's own build; a
-settings entry that points at any executable that exits 0 passes both rows), that another tool than
-Claude Code is gated, that the settings file was not edited after the check, or what the gates allowed and blocked in real sessions (allowed calls are not
-logged). On Windows the two pre-commit hook controls are not run, and the row names them.
+The result covers the observed launch at the time of the check. Live Claude Code activity,
+other agents and later settings changes need separate evidence. On Windows, the verdict
+excludes the two Git controls.
 
 Kit's own GitHub CI also lists pull request commits without a matching local hook marker.
 After the local pre-commit checks pass, the commit hook adds a `Kit-Hook-Tree` trailer.

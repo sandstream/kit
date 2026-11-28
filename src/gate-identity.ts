@@ -11,7 +11,16 @@
  * The entrypoint counts as kit when the nearest `package.json` above it is named `sandstream-kit`.
  * Nothing the settings file names is executed: the file is repository content.
  */
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -22,8 +31,12 @@ import {
   kitVersionAt,
   parseHookCommand,
 } from "./agent-config-hook-liveness.js";
-import { gateCommandsIn } from "./gate-settings.js";
+import { claudeManagedDir } from "./agent-rule-sources.js";
+import { matcherSelects } from "./gate-bash-matcher.js";
+import { resolveGateProofCommand, type GateProofCommand } from "./gate-proof-command.js";
+import { gateCommandsIn, readGateSettingsForProof } from "./gate-settings.js";
 import { WRAPPER_MARKER } from "./kit-wrapper.js";
+import { readRegularFileDigest, sameFileObservation } from "./regular-file-digest.js";
 
 export type GateIdentity =
   | { command: string; kit: true; version: string; cliPath: string }
@@ -118,18 +131,40 @@ export function identifyGate(command: string): GateIdentity {
   return { command, kit: true, version, cliPath: realOrSelf(found.entry) };
 }
 
-/** The gate-bash and gate-env commands Claude Code would run here: project, local and user settings. */
-function wiredGateCommands(root: string, home: string) {
-  const files = [
-    [root, ".claude/settings.json", ".claude/settings.json"],
-    [root, ".claude/settings.local.json", ".claude/settings.local.json"],
-    [home, ".claude/settings.json", "~/.claude/settings.json"],
-  ] as const;
+type SettingsFile = { path: string; file: string };
+type ProofOptions = { target: GateProofCommand; userSettings?: SettingsFile; managedDir?: string };
+const PROOF_GATES = ["gate-bash", "gate-env"] as const;
+type ProofGate = (typeof PROOF_GATES)[number];
+export type GateProofLaunches = Record<ProofGate, GateProofCommand>;
+
+function settingsFiles(root: string, home: string, user?: SettingsFile): SettingsFile[] {
+  return [
+    { path: join(root, ".claude", "settings.json"), file: ".claude/settings.json" },
+    { path: join(root, ".claude", "settings.local.json"), file: ".claude/settings.local.json" },
+    user ?? { path: join(home, ".claude", "settings.json"), file: "~/.claude/settings.json" },
+  ];
+}
+
+function managedSettingsFiles(dir: string): SettingsFile[] | undefined {
+  const main = { path: join(dir, "managed-settings.json"), file: "managed-settings.json" };
+  const dropIns = join(dir, "managed-settings.d");
+  try {
+    return [
+      main,
+      ...readdirSync(dropIns)
+        .filter((name) => name.endsWith(".json") && !name.startsWith("."))
+        .sort()
+        .map((name) => ({ path: join(dropIns, name), file: "managed-settings.d/" + name })),
+    ];
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? [main] : undefined;
+  }
+}
+
+function wiredGateCommands(files: SettingsFile[]) {
   const wanted = GATE_SUBCOMMANDS.filter((s) => s === "gate-bash" || s === "gate-env");
   return files
-    .flatMap(([dir, path, file]) =>
-      gateCommandsIn(join(dir, path)).map((hook) => ({ ...hook, file })),
-    )
+    .flatMap(({ path, file }) => gateCommandsIn(path).map((hook) => ({ ...hook, file })))
     .filter(({ command }) => wanted.some((sub) => commandIncludesSubcommand(command, sub)));
 }
 
@@ -144,6 +179,144 @@ export interface GateIdentityFacts {
   /** Kit versions other than the running one that a gate runs. */
   otherVersions: string[];
   otherVersionSources?: Map<string, GateCommandSource[]>;
+  otherEntrypointSources?: GateCommandSource[];
+  proofBinding?: "matched" | "unverified";
+  /** Private observation carried between the two reads around the controls. */
+  proofWitness?: string;
+  proofLaunches?: GateProofLaunches;
+}
+
+type ScopedHook = {
+  command: string;
+  file: string;
+  line?: number;
+  matcher?: string;
+  synchronous: boolean;
+};
+
+function namesProofGate(command: string, gate: ProofGate): boolean {
+  return new RegExp(`(^|[^\\w-])${gate}($|[^\\w-])`).test(command);
+}
+
+function observeSettings(files: SettingsFile[]) {
+  const scopes = files.map(({ path, file }) => ({
+    file,
+    snapshot: readGateSettingsForProof(path),
+  }));
+  const hooks: ScopedHook[] = scopes
+    .flatMap(({ file, snapshot }) => (snapshot?.hooks ?? []).map((hook) => ({ ...hook, file })))
+    .filter(({ command }) => PROOF_GATES.some((gate) => namesProofGate(command, gate)));
+  const witnesses = scopes.map(({ snapshot }) => snapshot?.witness);
+  return {
+    hooks,
+    witnesses: witnesses.every((witness) => witness !== undefined) ? witnesses : null,
+  };
+}
+
+function observeProofSettings(files: SettingsFile[], requestedDir?: string) {
+  const managed = managedSettingsFiles(
+    requestedDir ?? claudeManagedDir(process.platform, process.env),
+  );
+  const settings = observeSettings([...files, ...(managed ?? [])]);
+  return managed === undefined ? { ...settings, witnesses: null } : settings;
+}
+
+function proofFile(path: string, digestLimit?: number) {
+  try {
+    const canonical = realpathSync(path);
+    const stat = lstatSync(canonical, { bigint: true });
+    if (!stat.isFile()) return undefined;
+    const digest =
+      digestLimit === undefined
+        ? undefined
+        : readRegularFileDigest(canonical, stat, digestLimit).sha256;
+    if (
+      realpathSync(path) !== canonical ||
+      !sameFileObservation(stat, lstatSync(canonical, { bigint: true }))
+    )
+      return undefined;
+    const witness = JSON.stringify(
+      [canonical, stat.dev, stat.ino, stat.mode, stat.size, stat.mtimeNs, stat.ctimeNs, digest].map(
+        String,
+      ),
+    );
+    return { canonical, witness };
+  } catch {
+    return undefined;
+  }
+}
+
+function matchesProofTool(hook: ScopedHook, gate: ProofGate): boolean {
+  const matcher = hook.matcher;
+  if (matcher && matcher !== "*" && !/^[\w\- ,|]+$/.test(matcher)) return false;
+  return hook.synchronous && matcherSelects(matcher, gate === "gate-bash" ? "Bash" : "Write");
+}
+
+type ProgramObservation = NonNullable<ReturnType<typeof observedProgram>>;
+function observedProgram(target: GateProofCommand) {
+  const node = proofFile(target.nodePath);
+  const cli = proofFile(target.cliPath, 8 * 1024 * 1024);
+  return node && cli ? { node, cli } : undefined;
+}
+
+function compareGateLaunch(
+  gate: ProofGate,
+  hooks: ScopedHook[],
+  program: ProgramObservation,
+  home: string,
+) {
+  const relevant = hooks.filter(({ command }) => namesProofGate(command, gate));
+  const launches = relevant.map(({ command }) => resolveGateProofCommand(command, gate, home));
+  const { node, cli } = program;
+  const matches = (launch: GateProofCommand) =>
+    launch.nodePath === node.canonical && launch.cliPath === cli.canonical;
+  const otherSources = relevant.flatMap(({ file, line }, index) => {
+    const launch = launches[index];
+    return launch && !matches(launch) ? [{ file, line }] : [];
+  });
+  const first = launches[0];
+  const comparable =
+    first !== undefined &&
+    launches.every(
+      (launch) => launch && matches(launch) && launch.pathPrefix === first.pathPrefix,
+    ) &&
+    relevant.every(({ synchronous }) => synchronous) &&
+    relevant.some((hook) => matchesProofTool(hook, gate));
+  return { otherSources, launch: comparable ? first : undefined, observed: launches };
+}
+
+function gateProofFacts(
+  settings: ReturnType<typeof observeSettings>,
+  home: string,
+  target: GateProofCommand,
+): Pick<
+  GateIdentityFacts,
+  "proofBinding" | "proofLaunches" | "otherEntrypointSources" | "proofWitness"
+> {
+  const program = observedProgram(target);
+  if (!program) return { proofBinding: "unverified" };
+  const [install, env] = PROOF_GATES.map((gate) =>
+    compareGateLaunch(gate, settings.hooks, program, home),
+  );
+  const otherEntrypointSources = [...install.otherSources, ...env.otherSources];
+  if (!settings.witnesses || !install.launch || !env.launch) {
+    return {
+      proofBinding: "unverified",
+      ...(otherEntrypointSources.length > 0 && { otherEntrypointSources }),
+    };
+  }
+  return {
+    proofBinding: "matched",
+    proofLaunches: { "gate-bash": install.launch, "gate-env": env.launch },
+    proofWitness: JSON.stringify([
+      program.node.witness,
+      program.cli.witness,
+      settings.witnesses,
+      install.observed,
+      env.observed,
+      process.env.PATH,
+    ]),
+  };
 }
 
 /** Every wired gate checked against the kit that is running. */
@@ -151,10 +324,14 @@ export function gateIdentityFacts(
   root: string,
   runningVersion: string,
   home: string = homedir(),
+  proof?: ProofOptions,
 ): GateIdentityFacts {
   const notKit: GateIdentityFacts["notKit"] = [];
   const otherVersionSources = new Map<string, GateCommandSource[]>();
-  for (const { command, ...source } of wiredGateCommands(root, home)) {
+  const files = settingsFiles(root, home, proof?.userSettings);
+  const settings = proof ? observeProofSettings(files, proof.managedDir) : undefined;
+  for (const { command, file, line } of settings?.hooks ?? wiredGateCommands(files)) {
+    const source = { file, line };
     const identity = identifyGate(command);
     if (!identity.kit) {
       notKit.push({ target: identity.target, why: identity.why, source });
@@ -168,5 +345,6 @@ export function gateIdentityFacts(
     notKit,
     otherVersions: [...otherVersionSources.keys()],
     ...(otherVersionSources.size ? { otherVersionSources } : {}),
+    ...(proof && settings ? gateProofFacts(settings, home, proof.target) : {}),
   };
 }

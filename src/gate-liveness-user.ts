@@ -8,7 +8,7 @@
  * The home directory comes from `os.homedir()` (HOME on POSIX, USERPROFILE on Windows).
  */
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { settingsGateObservations } from "./gate-settings.js";
 import {
   commandIncludesSubcommand,
@@ -21,6 +21,14 @@ export function userSettingsPath(home: string = homedir()): string {
   return join(home, ".claude", "settings.json");
 }
 
+/** The settings for the active Claude configuration directory. */
+export function activeClaudeGateSettings() {
+  const dir = process.env.CLAUDE_CONFIG_DIR?.trim();
+  return dir
+    ? { path: resolve(dir, "settings.json"), file: "$CLAUDE_CONFIG_DIR/settings.json" }
+    : { path: userSettingsPath(), file: "~/.claude/settings.json" };
+}
+
 /** kit gate commands in the user-level PreToolUse hooks. */
 export function userGateCommands(home: string = homedir()): string[] {
   return settingsGateObservations(userSettingsPath(home)).map(({ command }) => command);
@@ -31,8 +39,12 @@ export function userGateCommands(home: string = homedir()): string[] {
  * kit gated this machine, so it counts as installed; a user file with one gate and not the other
  * is a hole, as it is in a project file. A user gate that cannot start is a problem here too.
  */
-export function withUserGates(live: GateLiveness, home: string = homedir()): GateLiveness {
-  const commands = settingsGateObservations(userSettingsPath(home), "~/.claude/settings.json");
+export function withUserGates(live: GateLiveness, home?: string): GateLiveness {
+  const { path, file } =
+    home === undefined
+      ? activeClaudeGateSettings()
+      : { path: userSettingsPath(home), file: "~/.claude/settings.json" };
+  const commands = settingsGateObservations(path, file);
   if (commands.length === 0) return live;
   const has = (sub: string) =>
     commands.some(({ command }) => commandIncludesSubcommand(command, sub));

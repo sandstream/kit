@@ -6,7 +6,14 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -196,6 +203,90 @@ describe("gateIdentityFacts", () => {
   });
 });
 
+function writeGateProofSettings(path: string, commands: [string, string][]): void {
+  writeFileSync(
+    path,
+    JSON.stringify({
+      hooks: {
+        PreToolUse: commands.map(([matcher, command]) => ({
+          matcher,
+          hooks: [{ type: "command", command }],
+        })),
+      },
+    }),
+  );
+}
+
+describe("gateIdentityFacts: proof boundary", () => {
+  const command = (cli: string, gate: string) => `"${process.execPath}" "${cli}" ${gate}`;
+
+  it("binds project and active user sources, but withholds approval for a second same-version entry", (t) => {
+    const root = sandbox(t);
+    const home = sandbox(t);
+    const cli = fakePackage(root, "sandstream-kit", "7.5.0");
+    const other = fakePackage(home, "sandstream-kit", "7.5.0");
+    mkdirSync(join(root, ".claude"));
+    const user = { path: join(home, "settings.json"), file: "$CLAUDE_CONFIG_DIR/settings.json" };
+    const target = { nodePath: process.execPath, cliPath: cli };
+    const inspect = () =>
+      gateIdentityFacts(root, "7.5.0", home, {
+        target,
+        userSettings: user,
+        managedDir: join(home, "managed"),
+      });
+    writeGateProofSettings(join(root, ".claude", "settings.json"), [
+      ["Bash|PowerShell", command(cli, "gate-bash")],
+    ]);
+    writeGateProofSettings(user.path, [["Write", command(cli, "gate-env")]]);
+
+    const matched = inspect();
+    assert.equal(matched.proofBinding, "matched");
+    assert.equal(matched.proofLaunches?.["gate-env"].cliPath, realpathSync(cli));
+    assert.ok(matched.proofWitness);
+
+    writeGateProofSettings(join(root, ".claude", "settings.local.json"), [
+      ["Bash", command(other, "gate-bash")],
+    ]);
+    const mismatched = inspect();
+    assert.equal(mismatched.proofBinding, "unverified");
+    assert.equal(mismatched.proofLaunches, undefined);
+    assert.deepEqual(mismatched.otherVersions, []);
+    assert.deepEqual(mismatched.otherEntrypointSources, [
+      { file: ".claude/settings.local.json", line: 1 },
+    ]);
+  });
+
+  it("withholds binding for a disabled or unparseable settings scope", (t) => {
+    const root = sandbox(t);
+    const home = sandbox(t);
+    const cli = fakePackage(root, "sandstream-kit", "7.5.0");
+    mkdirSync(join(root, ".claude"));
+    writeGateProofSettings(join(root, ".claude", "settings.json"), [
+      ["Bash", command(cli, "gate-bash")],
+      ["Write", command(cli, "gate-env")],
+    ]);
+    const local = join(root, ".claude", "settings.local.json");
+    const managedDir = join(home, "managed");
+    const inspect = () =>
+      gateIdentityFacts(root, "7.5.0", home, {
+        target: { nodePath: process.execPath, cliPath: cli },
+        managedDir,
+      });
+    for (const contents of ["{", '{"disableAllHooks":true}']) {
+      writeFileSync(local, contents);
+      const facts = inspect();
+      assert.equal(facts.proofBinding, "unverified");
+      assert.equal(facts.otherEntrypointSources, undefined);
+    }
+    writeFileSync(local, "{}");
+    assert.equal(inspect().proofBinding, "matched");
+    const dropIns = join(managedDir, "managed-settings.d");
+    mkdirSync(dropIns, { recursive: true });
+    writeFileSync(join(dropIns, "disable.json"), '{"disableAllHooks":true}');
+    assert.equal(inspect().proofBinding, "unverified");
+  });
+});
+
 describe("judgeEvidence with gate identity", () => {
   const wired = { installGate: true, envGate: true, everInstalled: true, problems: [] as string[] };
   const facts = (identity: EvidenceFacts["identity"]): EvidenceFacts => ({
@@ -221,8 +312,11 @@ describe("judgeEvidence with gate identity", () => {
   });
 
   it("passes and says the gates resolve to this kit when they do", () => {
-    const r = judgeEvidence(facts({ notKit: [], otherVersions: [] }));
+    const r = judgeEvidence(facts({ notKit: [], otherVersions: [], proofBinding: "matched" }));
     assert.equal(r.status, "pass");
-    assert.match(r.detail, /wired to this kit \(resolved from files, not run\)/);
+    assert.match(
+      r.detail,
+      /configured install and env-write gate entrypoints matched the controls/,
+    );
   });
 });

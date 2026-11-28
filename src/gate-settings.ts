@@ -4,7 +4,9 @@
  * clone or in CI the hook cannot start. Claude Code merges `.claude/settings.json` and the
  * per-machine `.claude/settings.local.json`, so a gate in either one is wired.
  */
-import { readFileSync } from "node:fs";
+import { isUtf8 } from "node:buffer";
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
   commandIncludesSubcommand,
@@ -13,6 +15,7 @@ import {
 } from "./agent-config-hook-liveness.js";
 import { locateJsonPathLines } from "./json-property-lines.js";
 import { portableGatesMode } from "./portable-gate.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
 export interface PreToolUseGroup<Command = string> {
@@ -105,7 +108,10 @@ function commandLineWitness(text: string): string {
 
 /** Read one snapshot and use JSON's own key and array semantics to select the active commands. */
 export function gateCommandsIn(path: string): { command: string; line?: number }[] {
-  const text = readSettings(path);
+  return commandPositions(readSettings(path));
+}
+
+function commandPositions(text: string): { command: string; line?: number }[] {
   const original = hookCommands<string>(text);
   if (original.length === 0) return [];
   const witnessed = hookCommands<number>(commandLineWitness(text));
@@ -114,6 +120,73 @@ export function gateCommandsIn(path: string): { command: string; line?: number }
     const line = witnessed[index];
     return [{ command, ...(typeof line === "number" ? { line } : {}) }];
   });
+}
+
+type ProofHook = { command: string; line?: number; matcher?: string; synchronous: boolean };
+type ProofSettings = { witness: string; hooks: ProofHook[] };
+const MAX_PROOF_SETTINGS_BYTES = 1024 * 1024;
+
+function usableJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Keep the settings shape used by liveness, but require a readable known scope for proof. */
+function proofHookGroups(settings: unknown): Record<string, unknown>[] | undefined {
+  if (!usableJsonObject(settings) || settings.disableAllHooks || settings.allowManagedHooksOnly)
+    return undefined;
+  const hooks = settings.hooks;
+  if (hooks === undefined) return [];
+  if (!usableJsonObject(hooks)) return undefined;
+  const toolUse = hooks.PreToolUse;
+  if (toolUse === undefined) return [];
+  if (!Array.isArray(toolUse) || !toolUse.every(usableJsonObject)) return undefined;
+  return toolUse;
+}
+
+function proofHooks(text: string): ProofHook[] | undefined {
+  const groups = proofHookGroups(JSON.parse(text));
+  if (!groups) return undefined;
+  const commands = commandPositions(text);
+  const result: ProofHook[] = [];
+  let commandIndex = 0;
+  for (const { matcher, hooks } of groups) {
+    if (matcher !== undefined && typeof matcher !== "string") return undefined;
+    if (!Array.isArray(hooks) || !hooks.every(usableJsonObject)) return undefined;
+    for (const hook of hooks) {
+      if (typeof hook.command !== "string") continue;
+      const position = commands[commandIndex++];
+      if (!position || position.command !== hook.command) return undefined;
+      result.push({
+        ...position,
+        matcher,
+        synchronous:
+          hook.type === "command" && !hook.async && !hook.once && !hook.if && !hook.shell,
+      });
+    }
+  }
+  return result;
+}
+
+/** Read a single bounded scope and retain the commands and identity from the same snapshot. */
+export function readGateSettingsForProof(path: string): ProofSettings | undefined {
+  try {
+    if (!lstatSync(path, { throwIfNoEntry: false })) return { witness: "missing", hooks: [] };
+    const canonical = realpathSync(path);
+    const stat = lstatSync(canonical, { bigint: true });
+    const bytes = readRegularFileBytesIfPresent(canonical, MAX_PROOF_SETTINGS_BYTES, stat);
+    if (!bytes || !isUtf8(bytes) || realpathSync(path) !== canonical) return undefined;
+    const hooks = proofHooks(bytes.toString("utf8"));
+    if (!hooks) return undefined;
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    return {
+      witness: JSON.stringify(
+        [canonical, stat.dev, stat.ino, stat.mtimeNs, stat.ctimeNs, digest].map(String),
+      ),
+      hooks,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 export function settingsGateObservations(path: string, file?: string): GateCommandObservation[] {

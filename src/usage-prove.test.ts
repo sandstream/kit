@@ -8,7 +8,8 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -46,6 +47,73 @@ describe("the env-write gate controls in the floor proof", () => {
       names.join(" | "),
     );
   });
+});
+
+it("proves staged commits without using the caller's Kit wrapper or Git configuration", (t) => {
+  if (process.platform === "win32") return t.skip("the Git proof uses POSIX sh hooks");
+  const fixture = mkdtempSync(join(tmpdir(), "kit-git-proof-isolation-"));
+  t.after(() => rmTemp(fixture));
+  const home = join(fixture, "home");
+  const wrapperDir = join(home, ".kit", "bin");
+  const external = join(fixture, "other-hooks");
+  const templates = join(fixture, "templates");
+  const templateHooks = join(templates, "hooks");
+  const temp = join(fixture, "temp");
+  for (const dir of [wrapperDir, external, templateHooks, temp])
+    mkdirSync(dir, { recursive: true });
+  const wrapper = join(wrapperDir, "kit");
+  const hook = join(external, "pre-commit");
+  const wrapperBody = "#!/bin/sh\nexit 49\n";
+  const hookBody = "#!/bin/sh\nexit 50\n";
+  writeFileSync(wrapper, wrapperBody, { mode: 0o700 });
+  writeFileSync(hook, hookBody, { mode: 0o700 });
+  writeFileSync(join(templateHooks, "pre-commit"), "#!/bin/sh\nexit 51\n", { mode: 0o700 });
+  const config = join(home, ".gitconfig");
+  writeFileSync(config, `[core]\n\thooksPath = "${external}"\n`);
+  const moduleUrl = JSON.stringify(new URL("./usage-prove.js", import.meta.url).href);
+  const command = `import { proveFloor } from ${moduleUrl}; console.log(JSON.stringify(proveFloor()));`;
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", command], {
+    cwd: fixture,
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      TMPDIR: temp,
+      KIT_NO_UPDATE_CHECK: "1",
+      GIT_CONFIG_GLOBAL: config,
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "core.hooksPath",
+      GIT_CONFIG_VALUE_0: external,
+      GIT_TEMPLATE_DIR: templates,
+    },
+    encoding: "utf8",
+    timeout: 90_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  const { controls } = JSON.parse(result.stdout) as ReturnType<typeof proveFloor>;
+  assert.deepEqual(
+    controls.slice(-2).map(({ name, ok, observed }) => ({ name, ok, observed })),
+    [
+      {
+        name: "pre-commit refuses a staged credential",
+        ok: true,
+        observed: "refused, 0 commits",
+      },
+      {
+        name: "and lets a clean commit through",
+        ok: true,
+        observed: "committed (1)",
+      },
+    ],
+  );
+  assert.equal(readFileSync(wrapper, "utf8"), wrapperBody);
+  assert.equal(readFileSync(hook, "utf8"), hookBody);
+  assert.deepEqual(readdirSync(external), ["pre-commit"]);
+  assert.deepEqual(
+    readdirSync(temp).filter((name) => name.startsWith("kit-prove-")),
+    [],
+  );
 });
 
 describe("the audit rows the controls leave", () => {
