@@ -1,5 +1,5 @@
-import { resolve } from "node:path";
 import type { kitConfig, HooksConfig } from "./config.js";
+import { directGitHookInvocation } from "./git-hook-script.js";
 import { installMemoryHooks, installCodexMemoryHooks } from "./memory/install.js";
 import { installHooks, recommendedPreCommitCommands, type HookInstallResult } from "./hooks.js";
 import { ensureKitWrapper } from "./kit-wrapper.js";
@@ -27,8 +27,7 @@ function kitInvocation(): string {
     const wrapper = ensureKitWrapper();
     if (wrapper.action !== "unmanaged" && wrapper.action !== "skipped") return "kit";
   }
-  const entry = process.argv[1];
-  return entry ? `${process.execPath} ${resolve(entry)}` : "kit";
+  return directGitHookInvocation() ?? "kit";
 }
 
 /**

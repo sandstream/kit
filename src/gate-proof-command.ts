@@ -23,7 +23,8 @@ const HOOK = new RegExp(
 const HOME_WRAPPER = '"$HOME/.kit/bin/kit"';
 
 function absoluteLiteralPath(path: string): boolean {
-  if (/[\u0000-\u001f\u007f"'$`%!^&|<>;*?[\]{}~]/u.test(path)) return false;
+  // The recipe parser already requires quoting for an apostrophe.
+  if (/[\u0000-\u001f\u007f"$`%!^&|<>;*?[\]{}~]/u.test(path)) return false;
   // cmd drive-relative paths depend on the shell's current drive. Remote and device paths
   // are outside the local identity proof.
   if (WINDOWS) return /^[A-Za-z]:[\\/]/.test(path) && !path.slice(2).includes(":");

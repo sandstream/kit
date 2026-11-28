@@ -2,7 +2,12 @@
 import { loadConfig, type HooksConfig } from "../config.js";
 import { resolveConfigPath, KIT_FILE } from "../cli-shared.js";
 import { isGitRepository, checkHooks, hookCheckStatus } from "../check-hooks.js";
-import { installHooks, uninstallHooks, type HookInstallResult } from "../hooks.js";
+import {
+  installHooks,
+  missingHookCommands,
+  uninstallHooks,
+  type HookInstallResult,
+} from "../hooks.js";
 import { isNonInteractive } from "../environment.js";
 import { promptConfirm } from "../utils/prompt.js";
 import { c } from "../utils/colors.js";
@@ -241,7 +246,7 @@ async function cmdHooksAdd(): Promise<boolean> {
   const { existsSync, readFileSync } = await import("node:fs");
   if (existsSync(hookPath)) {
     const existing = readFileSync(hookPath, "utf-8");
-    if (existing.includes(builtin.commands[0])) {
+    if (missingHookCommands(existing, builtin.commands).length === 0) {
       console.log(
         `  ${c.green}✓${c.reset} ${builtin.hookName} already has ${c.bold}${builtin.commands[0]}${c.reset}\n`,
       );

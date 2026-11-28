@@ -19,8 +19,8 @@ const WINDOWS = process.platform === "win32";
 const INSTALL = "gate-bash";
 const ENV = "gate-env";
 
-function fixture(t: TestContext) {
-  const home = mkdtempSync(join(tmpdir(), "kit-gate-proof-"));
+function fixture(t: TestContext, homePrefix = "kit-gate-proof-") {
+  const home = mkdtempSync(join(tmpdir(), homePrefix));
   t.after(() => rmTemp(home));
 
   const runtime = join(home, "runtime (fixture) with spaces");
@@ -133,6 +133,21 @@ it("recognizes a complete wrapper that inherits the PATH unchanged", (t) => {
   const recipe = resolveGateProofCommand(quoted(wrapper) + " " + ENV, ENV, home);
   assert.ok(recipe?.wrapperWitness);
   assert.deepEqual(recipe, { ...pair, wrapperWitness: recipe.wrapperWitness });
+});
+
+it("recognizes an apostrophe in a literal home wrapper and its trusted PATH", (t) => {
+  const { home, nodePath, cliPath, wrapper, pair } = fixture(t, "kit team's home-");
+  const generate = WINDOWS ? generateKitCmdWrapper : generateKitWrapper;
+  const npmGlobalBin = join(home, ".npm-global", "bin");
+  writeFileSync(wrapper, generate({ nodePath, cliPath, npmGlobalBin }), { mode: 0o700 });
+  const command = WINDOWS ? quoted(wrapper) : '"$HOME/.kit/bin/kit"';
+  const recipe = resolveGateProofCommand(command + " " + ENV, ENV, home);
+  assert.ok(recipe?.wrapperWitness);
+  assert.deepEqual(recipe, {
+    ...pair,
+    pathPrefix: npmGlobalBin,
+    wrapperWitness: recipe.wrapperWitness,
+  });
 });
 
 it("refuses altered, relative-prefix, and oversized wrappers", (t) => {

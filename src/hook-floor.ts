@@ -37,7 +37,8 @@ import {
   readdirSync,
 } from "node:fs";
 import { resolve, sep } from "node:path";
-import { generatedPrePushCommandLines, missingHookCommands } from "./hooks.js";
+import { generatedPrePushCommandLines, originalKitHookCommand } from "./git-hook-script.js";
+import { missingHookCommands } from "./hooks.js";
 import { describeHooksDirectory, gitConfigOriginLabel } from "./git-config-source.js";
 import { pathInWorkingTree } from "./kit-wrapper.js";
 import { homedir } from "node:os";
@@ -108,7 +109,9 @@ function readExecutableHook(path: string): string | null {
 function contextCommandLine(body: string): number | undefined {
   const command =
     /^(?:kit|"\$HOME\/\.kit\/bin\/kit"|(?:[A-Za-z]:)?(?:[/\\][\p{L}\p{N}_.-]+)*[/\\]\.kit[/\\]bin[/\\]kit)[ \t]+context[ \t]+check(?:[ \t]+--require-declaration)?$/u;
-  const generated = generatedPrePushCommandLines(body).filter((step) => command.test(step.command));
+  const generated = generatedPrePushCommandLines(body).filter((step) =>
+    command.test(originalKitHookCommand(step.command)),
+  );
   if (generated.length === 1) return generated[0].line;
   let found: number | undefined;
   for (const [index, original] of body.split(/\r\n?|\n/).entries()) {
