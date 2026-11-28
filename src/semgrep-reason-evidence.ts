@@ -56,7 +56,7 @@ export function semgrepReasonKey(target: SemgrepReasonTarget): string {
   return JSON.stringify([file, rule, line, column, endLine, endColumn]);
 }
 
-function precedingComment(source: string, target: SemgrepReasonTarget): string | undefined {
+function precedingComment(source: string, target: SemgrepReasonTarget) {
   const lines = source.split(/\r?\n/);
   const candidate = lines[target.line - 2]?.trimStart();
   const finding = lines[target.line - 1];
@@ -67,9 +67,12 @@ function precedingComment(source: string, target: SemgrepReasonTarget): string |
     candidate.slice(marker.length),
   );
   if (match?.[1] !== target.rule) return undefined;
-  if (!falsePositiveMarkSchema.safeParse({ reason: match[2] }).success) return undefined;
+  const parsed = falsePositiveMarkSchema.safeParse({ reason: match[2] });
+  if (!parsed.success) return undefined;
   const first = source.indexOf(candidate);
-  return source.indexOf(candidate, first + 1) === -1 ? candidate : undefined;
+  return source.indexOf(candidate, first + 1) === -1
+    ? { comment: candidate, reason: parsed.data.reason }
+    : undefined;
 }
 
 // Semgrep's CST renderer uses OCaml string literals and decimal UTF-8 byte escapes.
@@ -90,15 +93,21 @@ function cstToken(text: string): string {
   return '"' + encoded.join("") + '"';
 }
 
+export function verifiedSemgrepReason(source: string, target: SemgrepReasonTarget, cst: string) {
+  const matched = precedingComment(source, target);
+  if (!matched || /^\s*(?:ERROR|Error|MISSING)(?:[\s:(]|$)/m.test(cst)) return undefined;
+  const token = cstToken(matched.comment);
+  const lines = cst.split("\n");
+  const matching = lines.filter((line, index) => line === "comment:" && lines[index + 1] === token);
+  return matching.length === 1
+    ? { commentLine: target.line - 1, reason: matched.reason }
+    : undefined;
+}
+
 export function verifiedSemgrepReasonLine(
   source: string,
   target: SemgrepReasonTarget,
   cst: string,
 ): number | undefined {
-  const comment = precedingComment(source, target);
-  if (!comment || /^\s*(?:ERROR|Error|MISSING)(?:[\s:(]|$)/m.test(cst)) return undefined;
-  const token = cstToken(comment);
-  const lines = cst.split("\n");
-  const matching = lines.filter((line, index) => line === "comment:" && lines[index + 1] === token);
-  return matching.length === 1 ? target.line - 1 : undefined;
+  return verifiedSemgrepReason(source, target, cst)?.commentLine;
 }

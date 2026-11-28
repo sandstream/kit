@@ -140,6 +140,8 @@ jobs:
           python-version: "3.12"
       - name: Install Semgrep
         run: python3 -m pip install semgrep==1.184.0
+      - name: Build Semgrep reason verifier
+        run: node scripts/build.mjs --prod
       - name: Test Semgrep gate
         run: python3 scripts/test-semgrep-gate.py
       - name: Semgrep (application code only)

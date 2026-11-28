@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -53,16 +54,52 @@ class SemgrepGateTest(unittest.TestCase):
         else:
             self.assertNotEqual(result.returncode, 0, result.stdout)
 
-    def use_shim(self, output, status):
+    def install_shim(self, script):
         shim_dir = self.root / "bin"
         shim_dir.mkdir(exist_ok=True)
         shim = shim_dir / "semgrep"
-        shim.write_text(
-            "#!/bin/sh\nprintf '%s\\n' " + shlex.quote(output) + "\nexit " + str(status) + "\n",
-            encoding="utf-8",
-        )
+        shim.write_text(script, encoding="utf-8")
         shim.chmod(0o755)
         self.env["PATH"] = str(shim_dir) + os.pathsep + self.env["PATH"]
+
+    def use_shim(self, output, status):
+        self.install_shim(
+            "#!/bin/sh\nprintf '%s\\n' " + shlex.quote(output) + "\nexit " + str(status) + "\n",
+        )
+
+    def use_native_scan_shim(self, operation):
+        binary = shutil.which("semgrep", path=self.env["PATH"])
+        self.assertIsNotNone(binary)
+        native = str(Path(binary).absolute())
+        wrapper = self.root / "native-scan-shim.py"
+        marker = self.root / "scan-shim-applied"
+        wrapper.write_text(
+            "from pathlib import Path\n"
+            "import subprocess\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            f"scan = subprocess.run([{native!r}, *args], check=False)\n"
+            "if args and args[0] == 'scan':\n"
+            f"    if {operation!r} == 'remove-sarif':\n"
+            "        Path(args[args.index('--sarif-output') + 1]).unlink()\n"
+            "    else:\n"
+            "        finding = Path('finding.js')\n"
+            "        replacement = finding.with_suffix('.temporary')\n"
+            "        replacement.write_bytes(finding.read_bytes())\n"
+            "        replacement.replace(finding)\n"
+            f"    Path({str(marker)!r}).touch()\n"
+            "sys.exit(scan.returncode)\n",
+            encoding="utf-8",
+        )
+        self.install_shim(
+            f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(wrapper))} \"$@\"\n"
+        )
+        return marker
+
+    def assert_active_finding(self, result):
+        self.assert_status(result, False)
+        self.assertIn('"check_id": "gate-test-rule"', result.stdout)
+        self.assertNotIn("Semgrep false-positive mark:", result.stdout)
 
     def test_real_clean_scan(self):
         self.assert_status(self.run_gate(), True)
@@ -72,6 +109,73 @@ class SemgrepGateTest(unittest.TestCase):
         result = self.run_gate()
         self.assert_status(result, False)
         self.assertIn("gate-test-rule", result.stdout)
+
+    def test_real_unapproved_marks_keep_the_finding_active(self):
+        cases = {
+            "generic without reason": "// nosemgrep\ndangerous(1);\n",
+            "specific without reason": "// nosemgrep: gate-test-rule\ndangerous(1);\n",
+            "short reason": "// nosemgrep: gate-test-rule -- short\ndangerous(1);\n",
+            "different rule": (
+                "// nosemgrep: other-rule -- Reviewed the inert fixture call\n"
+                "dangerous(1);\n"
+            ),
+            "same line": (
+                "dangerous(1); // nosemgrep: gate-test-rule -- Reviewed the inert fixture call\n"
+            ),
+            "string content": (
+                "const fixture = `\n"
+                "// nosemgrep: gate-test-rule -- Text inside an inert string`;\n"
+                "dangerous(1);\n"
+            ),
+        }
+        for name, source in cases.items():
+            with self.subTest(name=name):
+                (self.target / "finding.js").write_text(source, encoding="utf-8")
+                self.assert_active_finding(self.run_gate())
+
+    def write_reasoned_finding(self):
+        reason = "Reviewed the inert fixture call"
+        (self.target / "finding.js").write_text(
+            f"// nosemgrep: gate-test-rule -- {reason}\ndangerous(1);\n", encoding="utf-8"
+        )
+        return reason
+
+    def test_real_adjacent_exact_rule_reason_is_reported(self):
+        reason = self.write_reasoned_finding()
+        result = self.run_gate()
+        self.assert_status(result, True)
+        prefix = "Semgrep false-positive mark:"
+        marks = [
+            json.loads(line[len(prefix):])
+            for line in result.stdout.splitlines()
+            if line.startswith(prefix)
+        ]
+        self.assertEqual(len(marks), 1, result.stdout)
+        mark = marks[0]
+        self.assertEqual(mark["check_id"], "gate-test-rule")
+        self.assertEqual(mark["path"], "finding.js")
+        self.assertEqual(mark["start"]["line"], 2)
+        self.assertEqual(mark["start"]["col"], 1)
+        self.assertEqual(mark["reason"], reason)
+
+    def test_real_missing_secondary_report_keeps_reasoned_finding_active(self):
+        self.write_reasoned_finding()
+        marker = self.use_native_scan_shim("remove-sarif")
+        result = self.run_gate()
+        self.assertTrue(marker.is_file(), result.stdout)
+        self.assert_active_finding(result)
+
+    def test_real_same_byte_source_replacement_keeps_reasoned_finding_active(self):
+        self.write_reasoned_finding()
+        finding = self.target / "finding.js"
+        contents = finding.read_bytes()
+        original = finding.stat()
+        marker = self.use_native_scan_shim("replace-source")
+        result = self.run_gate()
+        self.assertTrue(marker.is_file(), result.stdout)
+        self.assertEqual(finding.read_bytes(), contents)
+        self.assertNotEqual(finding.stat().st_ino, original.st_ino)
+        self.assert_active_finding(result)
 
     def test_real_invalid_rule_fails(self):
         self.rule.write_text(RULE.replace("severity: ERROR", "severity: INVALID"), encoding="utf-8")
