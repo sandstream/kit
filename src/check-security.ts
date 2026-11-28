@@ -369,13 +369,38 @@ function gateLivenessSource(pattern: string, file?: string): FindingSource {
   return { severity: "high", evidence: reportedFindingLabels(file, pattern) };
 }
 
-async function staleGateMatcherFailure(
-  wired: { installGate: boolean; egressGate: boolean },
-  cwd?: string,
-) {
-  const { staleShellGateDetail } = await import("./gate-bash-matcher.js");
-  const detail = staleShellGateDetail(cwd ?? process.cwd(), wired);
-  return detail ? ({ status: "fail", severity: "high", detail } as const) : undefined;
+async function ungatedCheckoutResult(
+  cwd: string | undefined,
+  env: NodeJS.ProcessEnv,
+): Promise<Omit<SecurityCheckResult, "category" | "name">> {
+  const { getCanonicalProjectRoot } = await import("./memory/canonical-root.js");
+  const { getCurrentProjectRoot } = await import("./memory/project.js");
+  const { gateMarkerPath } = await import("./agent-config.js");
+  // Both come from git (forward slashes on Windows too); resolve() puts them in one form.
+  const here = resolve(getCurrentProjectRoot(cwd));
+  const main = resolve(getCanonicalProjectRoot(cwd));
+  if (main !== here && existsSync(gateMarkerPath(main))) {
+    return {
+      status: "fail",
+      severity: "high",
+      detail: `this is a linked git worktree of ${main}: the gates are installed there, not here, so an agent working in this worktree runs ungated. Run: kit agent-config (in this worktree)`,
+      ...hookFindingFields([gateLivenessSource("pretooluse-gate-worktree-missing")]),
+    };
+  }
+  const { ungatedSessionDetail } = await import("./agent-session.js");
+  const session = ungatedSessionDetail(here, env);
+  if (session) {
+    return {
+      status: "fail",
+      severity: "high",
+      detail: session,
+      ...hookFindingFields([gateLivenessSource("pretooluse-gates-not-installed", ".kit.toml")]),
+    };
+  }
+  return {
+    status: "skip",
+    detail: "enforcement gates not installed in this checkout",
+  };
 }
 
 /**
@@ -417,31 +442,7 @@ export async function checkGateLiveness(
     };
   }
   if (!live.everInstalled) {
-    const { getCanonicalProjectRoot } = await import("./memory/canonical-root.js");
-    const { getCurrentProjectRoot } = await import("./memory/project.js");
-    const { gateMarkerPath } = await import("./agent-config.js");
-    // Both come from git (forward slashes on Windows too); resolve() puts them in one form.
-    const here = resolve(getCurrentProjectRoot(cwd));
-    const main = resolve(getCanonicalProjectRoot(cwd));
-    if (main !== here && existsSync(gateMarkerPath(main))) {
-      return {
-        category,
-        name,
-        status: "fail",
-        severity: "high",
-        detail: `this is a linked git worktree of ${main}: the gates are installed there, not here, so an agent working in this worktree runs ungated. Run: kit agent-config (in this worktree)`,
-        ...hookFindingFields([gateLivenessSource("pretooluse-gate-worktree-missing")]),
-      };
-    }
-    const { ungatedSessionDetail } = await import("./agent-session.js");
-    const session = ungatedSessionDetail(here, env);
-    if (session) return { category, name, status: "fail", severity: "high", detail: session };
-    return {
-      category,
-      name,
-      status: "skip",
-      detail: "enforcement gates not installed in this checkout",
-    };
+    return { category, name, ...(await ungatedCheckoutResult(cwd, env)) };
   }
   const sources: FindingSource[] = [];
   const sourceFile = live.everInstalledViaUser
@@ -455,8 +456,18 @@ export async function checkGateLiveness(
     missing.push("env-write-gate (gate-env)");
     sources.push(gateLivenessSource("pretooluse-gate-env-missing", sourceFile));
   }
-  const staleMatcher = await staleGateMatcherFailure(live, cwd);
-  if (staleMatcher) return { category, name, ...staleMatcher, ...hookFindingFields(sources) };
+  const { staleShellGateReport } = await import("./gate-bash-matcher.js");
+  const stale = staleShellGateReport(cwd ?? process.cwd(), live);
+  if (stale) {
+    return {
+      category,
+      name,
+      status: "fail",
+      severity: "high",
+      detail: stale.detail,
+      ...hookFindingFields(sources.concat(stale.findingSources)),
+    };
+  }
   if (missing.length === 0) {
     return { category, name, status: "pass", detail: "PreToolUse enforcement gates wired" };
   }

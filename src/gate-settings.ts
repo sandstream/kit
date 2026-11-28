@@ -11,6 +11,7 @@ import {
   GATE_SUBCOMMANDS,
   type GateCommandObservation,
 } from "./agent-config-hook-liveness.js";
+import { locateJsonPathLines } from "./json-property-lines.js";
 import { portableGatesMode } from "./portable-gate.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
@@ -123,17 +124,45 @@ export function settingsGateObservations(path: string, file?: string): GateComma
     .map(({ command, line }) => ({ command, file, line: file === undefined ? undefined : line }));
 }
 
+function relativeSettingsFile(cwd: string, path: string): string | undefined {
+  const file = relative(cwd, path);
+  const segments = file.split(sep);
+  return isAbsolute(file) || segments[0] === ".." ? undefined : segments.join("/");
+}
+
 /** Read both files Claude Code merges into its project settings. */
 export function preToolUseGateObservations(
   settingsPath: string,
   cwd: string,
 ): GateCommandObservation[] {
-  return projectSettingsPaths(settingsPath).flatMap((path) => {
-    const file = relative(cwd, path);
-    const segments = file.split(sep);
-    return settingsGateObservations(
-      path,
-      isAbsolute(file) || segments[0] === ".." ? undefined : segments.join("/"),
-    );
-  });
+  return projectSettingsPaths(settingsPath).flatMap((path) =>
+    settingsGateObservations(path, relativeSettingsFile(cwd, path)),
+  );
+}
+
+type MatcherObservation = { group: PreToolUseGroup; file?: string; line?: number };
+
+/** Bind each effective matcher key to its position in the same settings text. */
+export function settingsMatcherObservations(path: string, file?: string): MatcherObservation[] {
+  const text = readSettings(path);
+  const groups = parseGroups<string>(text);
+  if (!groups.length) return [];
+  const lines = locateJsonPathLines(
+    text,
+    groups.map((_, index) => ["hooks", "PreToolUse", index, "matcher"]),
+  );
+  return groups.map((group, index) => ({
+    group,
+    file,
+    line: file === undefined ? undefined : lines?.[index],
+  }));
+}
+
+export function preToolUseMatcherObservations(
+  settingsPath: string,
+  cwd: string,
+): MatcherObservation[] {
+  return projectSettingsPaths(settingsPath).flatMap((path) =>
+    settingsMatcherObservations(path, relativeSettingsFile(cwd, path)),
+  );
 }

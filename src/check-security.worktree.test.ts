@@ -122,6 +122,14 @@ describe("gate liveness in a linked git worktree", () => {
 // kit-managed repo ran every tool call ungated, and the row said "skip". The env is injected so
 // the verdict does not depend on whichever shell runs the tests.
 describe("gate liveness in an agent session", () => {
+  const ungatedSource = {
+    severity: "high",
+    evidence: {
+      status: "missing",
+      reported: [{ file: ".kit.toml", pattern: "pretooluse-gates-not-installed" }],
+    },
+  };
+
   function freshClone(kitManaged: boolean) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "kit-session-")));
     git(dir, "init", "-q");
@@ -139,8 +147,9 @@ describe("gate liveness in an agent session", () => {
         res.detail,
         /^a Claude Code session is running .* runs ungated\. Run: kit agent-config$/,
       );
-      assert.equal(res.hasFindings, undefined);
-      assert.equal(res.findingSources, undefined);
+      assert.equal(res.hasFindings, true);
+      assert.equal(res.expectedReportedFindingCount, 1);
+      assert.deepEqual(res.findingSources, [ungatedSource]);
     } finally {
       r.cleanup();
     }
@@ -148,10 +157,14 @@ describe("gate liveness in an agent session", () => {
 
   it("names Codex when Codex is the session", async () => {
     const r = freshClone(true);
+    const threadId = "fixture-codex-thread-77b092";
     try {
-      const res = await checkGateLiveness(r.dir, { CODEX_THREAD_ID: "t-1" });
+      const res = await checkGateLiveness(r.dir, { CODEX_THREAD_ID: threadId });
       assert.strictEqual(res.status, "fail");
       assert.match(res.detail, /^a Codex session/);
+      assert.equal(res.hasFindings, true);
+      assert.deepEqual(res.findingSources, [ungatedSource]);
+      assert.ok(!JSON.stringify(res).includes(threadId));
     } finally {
       r.cleanup();
     }

@@ -16,8 +16,15 @@
  */
 import { resolve } from "node:path";
 import { commandIncludesSubcommand } from "./agent-config-hook-liveness.js";
-import { groupsIn, preToolUseGroups, type PreToolUseGroup } from "./gate-settings.js";
 import { userSettingsPath } from "./gate-liveness-user.js";
+import {
+  groupsIn,
+  preToolUseGroups,
+  preToolUseMatcherObservations,
+  settingsMatcherObservations,
+  type PreToolUseGroup,
+} from "./gate-settings.js";
+import { reportedPositionOrLabels, type FindingSource } from "./reported-source-evidence.js";
 
 /** The matcher kit writes for `gate-bash`: an exact-name list, not a regular expression. */
 export const GATE_BASH_MATCHER = "Bash|PowerShell";
@@ -53,13 +60,17 @@ const holdsGate = (sub: ShellGate) => (g: PreToolUseGroup) => (g.hooks ?? []).so
 const coversShells = (g: PreToolUseGroup): boolean =>
   SHELL_TOOLS.every((tool) => matcherSelects(g.matcher, tool));
 
+function staleGroup(sub: ShellGate) {
+  const holds = holdsGate(sub);
+  return (group: PreToolUseGroup) => holds(group) && !coversShells(group);
+}
+
 /** The matchers of a shell gate's groups that miss a Claude Code shell tool. */
 export function staleShellGateMatchers(
   groups: PreToolUseGroup[],
   sub: ShellGate = "gate-bash",
 ): string[] {
-  const holds = holdsGate(sub);
-  return groups.filter((g) => holds(g) && !coversShells(g)).map((g) => g.matcher ?? "");
+  return groups.filter(staleGroup(sub)).map((group) => group.matcher ?? "");
 }
 
 /** The matchers of `gate-bash` groups that miss a Claude Code shell tool. */
@@ -81,17 +92,20 @@ export function staleGateBashMatchersFor(
   return [...new Set(staleShellGateMatchers([...project, ...user], sub))];
 }
 
-/**
- * The `enforcement gate liveness` failure for a stale shell-gate matcher, or null. `gate-bash` is
- * checked where it is wired; the opt-in `gate-egress` only where it is wired.
- */
-export function staleShellGateDetail(
+/** Report wired shell gates that do not cover both Claude Code shell tools. */
+export function staleShellGateReport(
   cwd: string,
   wired: { installGate: boolean; egressGate: boolean },
   home?: string,
-): string | null {
+): { detail: string; findingSources: FindingSource[] } | undefined {
+  if (!wired.installGate && !wired.egressGate) return undefined;
+  const settings = [
+    ...preToolUseMatcherObservations(resolve(cwd, ".claude", "settings.json"), cwd),
+    ...settingsMatcherObservations(userSettingsPath(home), "~/.claude/settings.json"),
+  ];
   const parts: string[] = [];
   const repair = new Set<string>();
+  const findingSources: FindingSource[] = [];
   const gates: [ShellGate, string, boolean, string][] = [
     ["gate-bash", "install-gate (gate-bash)", wired.installGate, "kit agent-config"],
     [
@@ -102,13 +116,25 @@ export function staleShellGateDetail(
     ],
   ];
   for (const [sub, label, isWired, fix] of gates) {
-    const stale = isWired ? staleGateBashMatchersFor(cwd, home, sub) : [];
-    if (stale.length === 0) continue;
-    parts.push(`${label} matcher ${stale.map((m) => JSON.stringify(m)).join(", ")}`);
+    if (!isWired) continue;
+    const stale = staleGroup(sub);
+    const matches = settings.filter(({ group }) => stale(group));
+    if (matches.length === 0) continue;
+    const matchers = new Set(matches.map(({ group }) => JSON.stringify(group.matcher ?? "")));
+    parts.push(`${label} matcher ${[...matchers].join(", ")}`);
     repair.add(fix);
+    for (const { file, line } of matches) {
+      findingSources.push({
+        severity: "high",
+        evidence: reportedPositionOrLabels(file, line, `pretooluse-${sub}-matcher-stale`),
+      });
+    }
   }
-  if (parts.length === 0) return null;
-  return `${parts.join("; ")} does not select both of Claude Code's shell tools (Bash, PowerShell), so a command run through the missing one is not gated. Run: ${[...repair].join(" and ")}`;
+  if (parts.length === 0) return undefined;
+  return {
+    detail: `${parts.join("; ")} does not select both of Claude Code's shell tools (Bash, PowerShell), so a command run through the missing one is not gated. Run: ${[...repair].join(" and ")}`,
+    findingSources,
+  };
 }
 
 /**
