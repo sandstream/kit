@@ -55,7 +55,6 @@ import { checkMavenSbomCoverage } from "./maven-sbom.js";
 import type { SecurityLevel } from "./check-projects.js";
 import { ruleForCheck, type RuleRef } from "./rules/catalog.js";
 import { unpinnedRequirements } from "./pinned-requirements.js";
-import { TRIAGE_MAX_AGE_DAYS } from "./commands/triage.js";
 import {
   ensureBumblebee,
   runScan,
@@ -84,6 +83,7 @@ import {
 import { checkTranscriptSecrets } from "./check-transcripts.js";
 import { checkLicenses } from "./check-licenses.js";
 import { checkBrowserScripts } from "./check-browser-scripts.js";
+import { checkAllowScripts } from "./check-allow-scripts.js";
 import { npmLockfileCover } from "./check-pinned-lockfile.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { parseJsonObject } from "./utils/json-object.js";
@@ -100,6 +100,14 @@ import {
 import { scanTrackedProviderSecrets, type ProviderSecretHit } from "./tracked-secret-shapes.js";
 import type { ReplayableInjectionDetector, ReplayableInjectionFinding } from "./memory/scan.js";
 
+export {
+  auditAllowScripts,
+  checkAllowScripts,
+  grantsTriageCoverage,
+  type AllowScriptsAudit,
+  type TriageCoverage,
+  type TriageLogRow,
+} from "./check-allow-scripts.js";
 export { parseSecretsIgnore, type SecretsIgnoreEntry } from "./history-secret-evidence.js";
 
 function envFlagDisabled(value: string | undefined): boolean {
@@ -878,278 +886,6 @@ function unpinnedNodeEntries(
     }
   }
   return unpinned;
-}
-
-/**
- * npm does not run a dependency's `preinstall`/`install`/`postinstall`/`prepare` unless
- * package.json's `allowScripts` names it, so that field IS the record of which dependencies
- * were granted install-time code execution. Shapes measured on npm 11.19.0 — the docs
- * describe `{pkg: "1.2.3"}`, the client writes the version into the KEY:
- *
- *   npm install-scripts approve esbuild                          -> {"esbuild@0.28.1": true}
- *   npm install-scripts approve esbuild --no-allow-scripts-pin   -> {"esbuild": true}
- *   npm install-scripts deny esbuild                             -> {"esbuild": false}
- *
- * A grant is only as good as the review behind it, and two shapes outlive their review: a
- * bare-name key also covers the release nobody has seen yet, and a grant left behind after
- * the dependency is dropped is a standing permission for a name an attacker can
- * re-introduce (`npm install-scripts prune` is what clears those). Pure; exported for tests.
- */
-export interface AllowScriptsAudit {
-  /** Keys pinned to one exact version — the reviewed shape. */
-  pinned: string[];
-  /** Bare-name or range keys: admit versions nobody reviewed. */
-  unpinned: string[];
-  /** Granted, but no longer a declared dependency. */
-  stale: string[];
-  /** Explicit `false` — a denial, not a grant (npm keeps denials winning). */
-  denied: string[];
-  /** Set when the field is not the object map npm writes — the audit could NOT run. */
-  shapeError?: string;
-}
-
-/** An exact npm version (`1.2.3`, `1.2.3-rc.1`) — anything else admits more than one release. */
-const EXACT_NPM_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-
-const ALLOW_SCRIPTS_SHAPE =
-  "npm writes an object mapping `<pkg>` or `<pkg>@<spec>` to true (granted) or false (denied)";
-
-/** Split an allowScripts key into package name + version spec. The spec is whatever follows
- *  the LAST `@`, so a scoped name (`@scope/pkg`) survives with no spec at all. */
-function splitAllowScriptsKey(key: string): { name: string; spec: string } {
-  const at = key.lastIndexOf("@");
-  if (at <= 0) return { name: key, spec: "" };
-  return { name: key.slice(0, at), spec: key.slice(at + 1) };
-}
-
-export function auditAllowScripts(field: unknown, declared: Set<string>): AllowScriptsAudit {
-  const out: AllowScriptsAudit = { pinned: [], unpinned: [], stale: [], denied: [] };
-  if (Array.isArray(field)) {
-    out.shapeError = `allowScripts is an array — ${ALLOW_SCRIPTS_SHAPE}`;
-    return out;
-  }
-  if (typeof field !== "object" || field === null) {
-    out.shapeError = `allowScripts is a ${typeof field} — ${ALLOW_SCRIPTS_SHAPE}`;
-    return out;
-  }
-  for (const [key, value] of Object.entries(field as Record<string, unknown>)) {
-    if (value === false) {
-      out.denied.push(key);
-      continue;
-    }
-    // `true` is what the client writes. A string is tolerated because the docs describe a
-    // range-valued form; anything else is a shape we refuse to guess at, because reading an
-    // unknown allowlist as "no grants" would report the most dangerous state as the safest.
-    if (value !== true && typeof value !== "string") {
-      out.shapeError = `allowScripts["${key}"] is a ${typeof value} — ${ALLOW_SCRIPTS_SHAPE}`;
-      return out;
-    }
-    const { name, spec } = splitAllowScriptsKey(key);
-    if (!declared.has(name)) {
-      out.stale.push(key);
-      continue;
-    }
-    if (EXACT_NPM_VERSION.test(spec)) out.pinned.push(key);
-    else out.unpinned.push(key);
-  }
-  return out;
-}
-
-/** One line of `.kit-triage.jsonl` — the log `kit triage` appends a PASS to, and the
- *  pre-commit `check-deps` gate reads. Only the fields this check needs. */
-export interface TriageLogRow {
-  type: string;
-  target: string;
-  timestamp: string;
-}
-
-/** Did anything ever evaluate the package we granted install-script execution to?
- *
- * The allowScripts audit can only see the SHAPE of a grant. This asks the question that
- * shape cannot answer: an unpinned grant for a package kit triaged yesterday is a different
- * risk from a pinned grant for a package nothing has ever looked at.
- *
- * `ledger === null` means the log does not exist — most repos have never run `kit triage` —
- * and is reported as "the cross-check did not run", never as "nothing was triaged". A
- * confident finding built on an absent file is exactly the failure mode this codebase keeps
- * finding in itself. Pure; exported for tests.
- */
-export interface TriageCoverage {
-  /** Granted, with no matching triage entry at all. */
-  untriaged: string[];
-  /** Granted and triaged, but every entry is older than the freshness window. */
-  stale: string[];
-  /** No ledger to consult — the cross-check could not run. */
-  ledgerMissing?: boolean;
-}
-
-export function grantsTriageCoverage(
-  grantKeys: string[],
-  ledger: TriageLogRow[] | null,
-  now: number,
-  maxAgeDays: number = TRIAGE_MAX_AGE_DAYS,
-): TriageCoverage {
-  if (ledger === null) return { untriaged: [], stale: [], ledgerMissing: true };
-  const cutoff = now - maxAgeDays * 86_400_000;
-  // The ledger records `rest` from an `npm:<rest>` ref, so an entry may carry a version
-  // while the grant key does not (or the reverse). Identity is the NAME.
-  const npmEntries = ledger
-    .filter((row) => row.type === "npm")
-    .map((row) => ({ name: splitAllowScriptsKey(row.target).name, at: Date.parse(row.timestamp) }))
-    .filter((row) => Number.isFinite(row.at));
-  const out: TriageCoverage = { untriaged: [], stale: [] };
-  for (const key of grantKeys) {
-    const { name } = splitAllowScriptsKey(key);
-    const matches = npmEntries.filter((row) => row.name === name);
-    if (matches.length === 0) {
-      out.untriaged.push(key);
-      continue;
-    }
-    if (!matches.some((row) => row.at >= cutoff)) out.stale.push(key);
-  }
-  return out;
-}
-
-/** Read `.kit-triage.jsonl`, tolerating a damaged line rather than failing the check.
- *  Returns null when the log does not exist — see `grantsTriageCoverage`. */
-async function readTriageLedger(root: string): Promise<TriageLogRow[] | null> {
-  let text: string;
-  try {
-    text = await readFile(resolve(root, ".kit-triage.jsonl"), "utf-8");
-  } catch {
-    return null;
-  }
-  const rows: TriageLogRow[] = [];
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const row = JSON.parse(line) as TriageLogRow;
-      if (typeof row.type === "string" && typeof row.target === "string") rows.push(row);
-    } catch {
-      // a torn append is not a reason to fail the check — skip the line
-    }
-  }
-  return rows;
-}
-
-function scriptGrantProblems(audit: AllowScriptsAudit, coverage: TriageCoverage) {
-  const problems = [
-    {
-      keys: coverage.untriaged,
-      pattern: "npm-script-grant-untriaged",
-      detail: `${coverage.untriaged.length} grant(s) never triaged: ${coverage.untriaged.join(", ")} — install-script execution granted to a package nothing evaluated`,
-    },
-    {
-      keys: coverage.stale,
-      pattern: "npm-script-grant-stale-triage",
-      detail: `${coverage.stale.length} grant(s) whose triage is older than ${TRIAGE_MAX_AGE_DAYS} days: ${coverage.stale.join(", ")}`,
-    },
-    {
-      keys: audit.unpinned,
-      pattern: "npm-script-grant-unpinned",
-      detail: `${audit.unpinned.length} unpinned grant(s): ${audit.unpinned.join(", ")} — covers releases nobody reviewed`,
-    },
-    {
-      keys: audit.stale,
-      pattern: "npm-script-grant-stale",
-      detail: `${audit.stale.length} stale grant(s): ${audit.stale.join(", ")} — no longer a declared dependency`,
-    },
-  ];
-  return problems
-    .filter(({ keys }) => keys.length)
-    .map((problem) => ({
-      ...problem,
-      section: "allowScripts",
-    }));
-}
-
-/** The check around `auditAllowScripts`. Root package.json only — that is the manifest npm
- *  consults for the project's grants. */
-export async function checkAllowScripts(root: string): Promise<SecurityCheckResult> {
-  const name = "install-script grants";
-  const rule = ruleForCheck(name);
-  const base = { category: "supply-chain", name, rule } as const;
-  let text: string;
-  let pkg: {
-    allowScripts?: unknown;
-    dependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-    optionalDependencies?: Record<string, string>;
-  };
-  try {
-    text = await readFile(resolve(root, "package.json"), "utf-8");
-    pkg = JSON.parse(text);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      return { ...base, status: "skip", detail: "no package.json" };
-    }
-    return {
-      ...base,
-      status: "warn",
-      didNotRun: true,
-      severity: "medium",
-      detail: `package.json could not be read: ${(err as Error).message}`,
-    };
-  }
-  if (pkg.allowScripts === undefined) {
-    return {
-      ...base,
-      status: "skip",
-      detail: "no install-script grant (only npm 12+ skips dependency install scripts by default)",
-    };
-  }
-  const declared = new Set([
-    ...Object.keys(pkg.dependencies ?? {}),
-    ...Object.keys(pkg.devDependencies ?? {}),
-    ...Object.keys(pkg.optionalDependencies ?? {}),
-  ]);
-  const audit = auditAllowScripts(pkg.allowScripts, declared);
-  if (audit.shapeError) {
-    return {
-      ...base,
-      status: "warn",
-      didNotRun: true,
-      severity: "medium",
-      detail: audit.shapeError,
-      suggestion:
-        "rewrite the field with `npm install-scripts approve <pkg>` so npm owns its shape",
-    };
-  }
-  // The shape audit says how BROAD each grant is. The triage cross-check says whether
-  // anything ever evaluated the package it was granted to — a pinned grant for a package
-  // nothing has looked at is worse than an unpinned grant for one kit cleared yesterday,
-  // so it carries the higher severity.
-  const grants = [...audit.pinned, ...audit.unpinned];
-  const coverage = grantsTriageCoverage(grants, await readTriageLedger(root), Date.now());
-
-  const problems = scriptGrantProblems(audit, coverage);
-  // Reported when the log is absent so a green row cannot be mistaken for "every grant is
-  // triaged" — the check ran, one of its questions could not be asked.
-  const crossCheck = coverage.ledgerMissing
-    ? " · triage cross-check did not run (no .kit-triage.jsonl in this repo)"
-    : "";
-  if (problems.length > 0) {
-    return {
-      ...base,
-      status: "warn",
-      // An untriaged grant is a different class from a too-broad one: nothing has evaluated
-      // the code that will run.
-      severity: coverage.untriaged.length > 0 ? "high" : "medium",
-      detail: problems.map(({ detail }) => detail).join("; ") + crossCheck,
-      expectedLocatedFindingCount: problems.reduce((count, { keys }) => count + keys.length, 0),
-      findingSources: manifestFindingSources(text, problems),
-      suggestion:
-        coverage.untriaged.length > 0
-          ? "triage before granting: `kit triage npm <pkg>`, then re-approve pinned (`npm install-scripts approve <pkg>`); clear outlived grants with `npm install-scripts prune`"
-          : "re-approve pinned (`npm install-scripts approve <pkg>` writes <pkg>@<version> by default), and clear the outlived ones with `npm install-scripts prune`",
-    };
-  }
-  const denied = audit.denied.length > 0 ? ` · ${audit.denied.length} denied` : "";
-  return {
-    ...base,
-    status: "pass",
-    detail: `${audit.pinned.length} grant(s), every one pinned to an exact version${denied}${crossCheck}`,
-  };
 }
 
 function workspaceMemberNames(cwd: string): Set<string> {
