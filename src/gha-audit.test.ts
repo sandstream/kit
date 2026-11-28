@@ -94,6 +94,7 @@ describe("runGhaAudit — unreadable workflow never yields a false-green pass", 
       // …and an UNREADABLE one (a directory named *.yml makes readFileSync throw EISDIR).
       mkdirSync(join(wfDir, "deploy.yml"));
       const results = runGhaAudit(dir);
+      assert.equal(results.find((row) => row.name === "gha-audit")?.evidenceStatus, "partial");
       assert.ok(
         results.some((r) => r.status === "warn" && /could not read/.test(r.detail ?? "")),
         "must surface a scanner-health warn for the unreadable workflow",

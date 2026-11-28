@@ -165,6 +165,46 @@ export async function cmdSelfAudit(): Promise<boolean> {
   return allOk;
 }
 
+const CI_COVERAGE_CHECK = "gha-audit";
+
+function ciCoverageGap(row: SecurityCheckResult): boolean {
+  if (row.didNotRun || row.scanIncomplete) return true;
+  const state = row.evidenceStatus;
+  return state !== undefined && state !== "complete" && state !== "complete-empty";
+}
+
+/** Bind the supported local CI lint producers to their shared coverage key. */
+export function ciCoverageEvidence(
+  security: readonly SecurityCheckResult[],
+  otherCi: readonly SecurityCheckResult[],
+): SecurityCheckResult {
+  const github = security.filter(({ name }) => name === CI_COVERAGE_CHECK);
+  // The GitHub producer omits its summary when it returns only findings.
+  if (!github.length)
+    github.push({
+      category: "supply-chain",
+      name: CI_COVERAGE_CHECK,
+      status: "warn",
+      detail: "GitHub Actions workflow lint did not produce a clean summary",
+    });
+  const rows = [...github, ...otherCi];
+  const fail = rows.find(({ status }) => status === "fail");
+  if (fail) return { ...fail, name: CI_COVERAGE_CHECK };
+  const gap = rows.find(ciCoverageGap);
+  if (gap) return { ...gap, name: CI_COVERAGE_CHECK, status: "warn" };
+  const warning = rows.find(({ status, hasFindings }) => status === "warn" || hasFindings);
+  if (warning) return { ...warning, name: CI_COVERAGE_CHECK, status: "warn" };
+  const pass = rows.find(({ status }) => status === "pass");
+  return pass
+    ? { ...pass, name: CI_COVERAGE_CHECK }
+    : {
+        category: "supply-chain",
+        name: CI_COVERAGE_CHECK,
+        status: "skip",
+        detail: "no CI workflows to lint",
+      };
+}
+
 /**
  * `kit coverage` — map kit's deterministic checks to the vendored OWASP ASVS L2
  * subset and report which controls kit auto-verifies vs gap / manual / n/a.
@@ -191,24 +231,13 @@ export async function cmdCoverage(): Promise<boolean> {
     // still bind. runSelfAudit is only meaningful on kit's own checkout.
     const root = resolveKitRoot();
     const selfAudit = root ? runSelfAudit(root) : [];
-    // Bind the separate CI hardening lint. The security results already include
-    // the transcript scan.
-    const { runGhaAudit } = await import("../gha-audit.js");
     const { runCiAudit } = await import("../ci-audit.js");
-    const ciResults = [...runGhaAudit(process.cwd()), ...runCiAudit(process.cwd())];
-    const ciFails = ciResults.filter((r) => r.status === "fail").length;
-    const commandEvidence: SecurityCheckResult[] = [
-      {
-        category: "supply-chain",
-        name: "gha-audit",
-        status: ciResults.length === 0 ? "skip" : ciFails > 0 ? "fail" : "pass",
-        detail:
-          ciResults.length === 0
-            ? "no CI workflows to lint"
-            : `${ciResults.length} CI hardening check(s), ${ciFails} failing`,
-      },
+    const ciEvidence = ciCoverageEvidence(security, runCiAudit(process.cwd()));
+    results = [
+      ...security.filter(({ name }) => name !== CI_COVERAGE_CHECK),
+      ...selfAudit,
+      ciEvidence,
     ];
-    results = [...security, ...selfAudit, ...commandEvidence];
   }
 
   const colorBucket = (bucket: Bucket, label: string): string => {

@@ -19,9 +19,10 @@
  *
  * Pure analyzers (text → findings); `runGhaAudit` reads `.github/workflows/*`.
  */
-import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { resolve, join } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { workflowFindingSource } from "./gha-finding-evidence.js";
 import { auditSkippableGates } from "./gha-skip-gate.js";
 import { auditIdToken } from "./gha-id-token.js";
@@ -164,35 +165,37 @@ function pwnRows(content: string, file: string): SecurityCheckResult[] {
 /** Audit all workflows under .github/workflows. Read-only. */
 export function runGhaAudit(cwd: string): SecurityCheckResult[] {
   const dir = resolve(cwd, ".github", "workflows");
-  if (!existsSync(dir)) {
-    return [
-      {
-        category: "supply-chain",
-        name: "gha-audit",
-        status: "skip",
-        detail: "no .github/workflows directory",
-      },
-    ];
-  }
+  const summary = { category: "supply-chain", name: "gha-audit" } as const;
   let files: string[];
   try {
     files = readdirSync(dir).filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"));
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return [{ ...summary, status: "skip", detail: "no .github/workflows directory" }];
+    }
     return [
       {
-        category: "supply-chain",
-        name: "gha-audit",
-        status: "skip",
+        ...summary,
+        status: "warn",
+        severity: "medium",
         detail: "could not read .github/workflows",
+        evidenceStatus: "unavailable",
+        didNotRun: true,
+        scanIncomplete: true,
       },
     ];
   }
+  if (!files.length)
+    return [{ ...summary, status: "skip", detail: "no GitHub Actions workflows to lint" }];
   const out: SecurityCheckResult[] = [];
   const unreadable: string[] = [];
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   for (const f of files) {
     let text: string;
     try {
-      text = readFileSync(join(dir, f), "utf8");
+      const bytes = readRegularFileBytesIfPresent(join(dir, f));
+      text = bytes ? decoder.decode(bytes) : "";
+      if (!text.trim()) throw new Error("workflow has no readable content");
     } catch {
       unreadable.push(f); // do NOT silently skip — an unread workflow must not be reported clean
       continue;
@@ -203,18 +206,20 @@ export function runGhaAudit(cwd: string): SecurityCheckResult[] {
     // Scanner-health: a workflow we could not read was NOT audited, so we must not emit the
     // blanket "all pinned" pass over it (that would be a false green for a supply-chain scanner).
     out.push({
-      category: "supply-chain",
-      name: "gha-audit",
+      ...summary,
       status: "warn",
       severity: "medium",
       detail: `could not read ${unreadable.length} workflow(s): ${unreadable.join(", ")} — not audited`,
+      evidenceStatus: unreadable.length === files.length ? "unavailable" : "partial",
+      didNotRun: true,
+      scanIncomplete: true,
     });
   } else if (out.length === 0) {
     out.push({
-      category: "supply-chain",
-      name: "gha-audit",
+      ...summary,
       status: "pass",
       detail: `${files.length} workflow(s): all actions pinned, no pwn-request, no skippable gate, no write-all, no wide id-token or model-spend permission, no scripted install with credentials, no static cloud key`,
+      evidenceStatus: "complete-empty",
     });
   }
   return out;

@@ -357,4 +357,42 @@ describe("coverage --verify: scanner evidence status", () => {
     assert.equal(evidenceFor(mapped, indexResults([{ ...partial, status: "fail" }, alongside])), "failing");
     assert.equal(indexResults([{ ...check, evidenceStatus: "complete" }]).get(name), "pass");
   });
+
+});
+
+describe("coverage --verify: conflicting evidence", () => {
+  const [check] = resultsFor("pass", ["bumblebee (supply-chain)"]);
+
+  it("retains failures and incomplete evidence for a repeated name in either order", () => {
+    const stale = { ...check, evidenceStatus: "stale" as const };
+    const failed = { ...check, status: "fail" as const };
+    for (const [row, expected] of [[stale, "unrun"], [failed, "failing"]] as const) {
+      for (const results of [[row, check], [check, row]]) {
+        const report = buildCoverageReport(results);
+        const rows = report.sections.flatMap((section) => section.entries);
+        assert.equal(rows.find((entry) => entry.requirement.id === "V14.2.4")?.evidence, expected);
+      }
+    }
+  });
+
+  it("weighs both curated name spellings when the same run reports both", () => {
+    const cases = [
+      [{ ...check, evidenceStatus: "stale" as const }, { ...check, name: "supply-chain" }, "unrun"],
+      [check, { ...check, name: "supply-chain", status: "fail" as const }, "failing"],
+    ] as const;
+    for (const [first, second, expected] of cases) {
+      const report = buildStandardReport(OWASP_LLM_TOP10, [first, second]);
+      const rows = report.sections.flatMap((section) => section.entries);
+      assert.equal(rows.find((entry) => entry.requirement.id === "LLM03:2025")?.evidence, expected);
+    }
+  });
+
+  it("retains failed rule-id evidence even when a passing check has a different name", () => {
+    const ruleId = "R2-secret-argv";
+    const failed = { ...check, ruleId, status: "fail" as const };
+    const clean = { ...check, ruleId, name: "another backing check" };
+    for (const rows of [[failed, clean], [clean, failed]]) {
+      assert.equal(evidenceFor([ruleId], indexResults(rows)), "failing");
+    }
+  });
 });

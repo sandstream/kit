@@ -1,9 +1,12 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cmdCoverage } from "./coverage.js";
+import { ciCoverageEvidence, cmdCoverage } from "./coverage.js";
+import { runGhaAudit } from "../gha-audit.js";
+import { runCiAudit } from "../ci-audit.js";
+import { buildCoverageReport } from "../coverage/coverage.js";
 import { rmTemp } from "../temp-cleanup.test-support.js";
 
 let dir: string;
@@ -101,5 +104,60 @@ describe("kit coverage — registry-driven standards", () => {
     // asvs on, mcp-top10 off
     assert.match(text, /on\s+asvs/);
     assert.match(text, /off\s+mcp-top10/);
+  });
+});
+
+describe("CI lint evidence for ASVS V14.1.1", () => {
+  const workflow =
+    "on: push\npermissions: read-all\njobs:\n  fixture:\n    runs-on: ubuntu-latest\n    steps:\n";
+
+  function asvsCiEvidence() {
+    const check = ciCoverageEvidence(runGhaAudit(dir), runCiAudit(dir));
+    const report = buildCoverageReport([check]);
+    return report.sections
+      .flatMap(({ entries }) => entries)
+      .find(({ requirement }) => requirement.id === "V14.1.1")?.evidence;
+  }
+
+  it("requires an actual workflow before confirming CI coverage", () => {
+    assert.equal(asvsCiEvidence(), "unrun");
+    const workflows = join(dir, ".github", "workflows");
+    mkdirSync(workflows, { recursive: true });
+    assert.equal(asvsCiEvidence(), "unrun");
+    const file = join(workflows, "build.yml");
+    writeFileSync(file, "\n");
+    assert.equal(runGhaAudit(dir)[0]?.evidenceStatus, "unavailable");
+    assert.equal(asvsCiEvidence(), "unrun");
+    writeFileSync(file, workflow + "      - run: echo ok\n");
+    assert.equal(asvsCiEvidence(), "verified");
+  });
+
+  it("preserves clean GitLab coverage and invalidates it when GitHub reports a finding", () => {
+    writeFileSync(join(dir, ".gitlab-ci.yml"), "build:\n  script: echo ok\n");
+    assert.equal(asvsCiEvidence(), "verified");
+    const workflows = join(dir, ".github", "workflows");
+    mkdirSync(workflows, { recursive: true });
+    writeFileSync(join(workflows, "build.yml"), workflow + "      - uses: actions/checkout@v4\n");
+    assert.equal(asvsCiEvidence(), "unrun");
+  });
+
+  it("gives an incomplete workflow audit priority over other clean CI evidence", () => {
+    writeFileSync(join(dir, ".gitlab-ci.yml"), "build:\n  script: echo ok\n");
+    const github = join(dir, ".github");
+    mkdirSync(github);
+    writeFileSync(join(github, "workflows"), "not a directory\n");
+    const check = ciCoverageEvidence(runGhaAudit(dir), runCiAudit(dir));
+    assert.equal(check.didNotRun, true);
+    assert.equal(asvsCiEvidence(), "unrun");
+  });
+
+  it("gives an unread Bitbucket file priority over clean GitHub evidence", () => {
+    const workflows = join(dir, ".github", "workflows");
+    mkdirSync(workflows, { recursive: true });
+    writeFileSync(join(workflows, "build.yml"), workflow + "      - run: echo ok\n");
+    mkdirSync(join(dir, "bitbucket-pipelines.yml"));
+    const check = ciCoverageEvidence(runGhaAudit(dir), runCiAudit(dir));
+    assert.equal(check.evidenceStatus, "unavailable");
+    assert.equal(asvsCiEvidence(), "unrun");
   });
 });

@@ -59,12 +59,32 @@ export const CHECK_ID_ALIASES: Record<string, string> = {
  */
 export type EvidenceStatus = SecurityCheckResult["status"] | "incomplete";
 
+const EVIDENCE_PRIORITY: Record<EvidenceStatus, number> = {
+  skip: 0,
+  warn: 1,
+  pass: 2,
+  incomplete: 3,
+  fail: 4,
+};
+
+function strongerEvidence(
+  current: EvidenceStatus | undefined,
+  next: EvidenceStatus,
+): EvidenceStatus {
+  return current === undefined || EVIDENCE_PRIORITY[next] > EVIDENCE_PRIORITY[current]
+    ? next
+    : current;
+}
+
 /** Fold a control's backing-check statuses into one evidence state. */
 export function evidenceFor(checks: string[], byKey: Map<string, EvidenceStatus>): EvidenceState {
   let sawPass = false;
   let sawIncomplete = false;
   for (const c of checks) {
-    const st = byKey.get(c) ?? byKey.get(CHECK_ID_ALIASES[c] ?? "");
+    const direct = byKey.get(c);
+    const alias = CHECK_ID_ALIASES[c];
+    const alternate = alias === undefined ? undefined : byKey.get(alias);
+    const st = alternate === undefined ? direct : strongerEvidence(direct, alternate);
     if (st === "fail") return "failing"; // any failing backing check ⇒ not covered
     if (st === "pass") sawPass = true;
     if (st === "incomplete") sawIncomplete = true;
@@ -84,15 +104,15 @@ function evidenceStatus(r: SecurityCheckResult): EvidenceStatus {
 
 /**
  * Index results for evidence binding: by result name AND by self-audit rule id
- * (e.g. "R2-secret-argv"), so the mapping can cite stable rule ids. Last write
- * wins per key.
+ * (e.g. "R2-secret-argv"), so the mapping can cite stable rule ids. Retain
+ * failed and incomplete evidence for repeated keys in either order.
  */
 export function indexResults(results: SecurityCheckResult[]): Map<string, EvidenceStatus> {
   const byKey = new Map<string, EvidenceStatus>();
   for (const r of results) {
     const st = evidenceStatus(r);
-    byKey.set(r.name, st);
-    if (r.ruleId) byKey.set(r.ruleId, st);
+    byKey.set(r.name, strongerEvidence(byKey.get(r.name), st));
+    if (r.ruleId) byKey.set(r.ruleId, strongerEvidence(byKey.get(r.ruleId), st));
   }
   return byKey;
 }
