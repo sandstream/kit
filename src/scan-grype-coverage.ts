@@ -5,7 +5,14 @@ import { reportText, scannerObject, scannerRecord } from "./check-scanner-eviden
 import { locateJsonPropertyLines } from "./json-property-lines.js";
 import { validatedFindingFile } from "./reported-source-evidence.js";
 import type { InventoryFinding, ScannerEvidence, ScannerProcess } from "./scan-result.js";
-import { sameSbom, sbomSnapshot, type SbomSnapshot } from "./scan-sbom-source.js";
+import {
+  observedSbomBytes,
+  readVersionedSbomPurl,
+  sameSbom,
+  sbomFileLabel,
+  sbomSnapshot,
+  type SbomSnapshot,
+} from "./scan-sbom-source.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 function inside(root: string, name: string): boolean {
@@ -38,19 +45,12 @@ function isLocation(property: unknown): property is Record<string, unknown> {
 }
 
 function packageUrl(url: unknown, name: string, version: string) {
-  if (typeof url !== "string") return undefined;
-  const parts = /^pkg:([a-z][a-z0-9.+-]*)\/([^?#\s]+)@([^/?#\s]+)(?:[?#].*)?$/.exec(url);
-  if (!parts) return undefined;
-  try {
-    const urlName = decodeURIComponent(parts[2]);
-    const lowerName = urlName.toLowerCase();
-    const expectedName = name.toLowerCase();
-    if (decodeURIComponent(parts[3]) !== version) return undefined;
-    if (lowerName !== expectedName && !lowerName.endsWith("/" + expectedName)) return undefined;
-    return { ecosystem: parts[1], name: urlName };
-  } catch {
-    return undefined;
-  }
+  const parsed = readVersionedSbomPurl(url);
+  if (!parsed || parsed.version !== version) return undefined;
+  const lowerName = parsed.name.toLowerCase();
+  const expectedName = name.toLowerCase();
+  if (lowerName !== expectedName && !lowerName.endsWith("/" + expectedName)) return undefined;
+  return { ecosystem: parsed.ecosystem, name: parsed.name };
 }
 
 type PackageIdentity = { name: string; version: string; sourceFiles: string[]; npmName?: string };
@@ -365,25 +365,6 @@ export async function runGrypeDirectory(
 }
 
 type SbomPosition = NonNullable<InventoryFinding["sourcePositions"]>[number];
-
-function observedSbomBytes(path: string, observation: SbomSnapshot): Buffer | undefined {
-  try {
-    if (realpathSync(path) !== observation.path) return undefined;
-    const bytes = readRegularFileBytesIfPresent(path, undefined, observation.stat);
-    return bytes && realpathSync(path) === observation.path ? bytes : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function sbomFileLabel(cwd: string, expected: string, before: SbomSnapshot): string | undefined {
-  try {
-    if (inside(cwd, expected) && inside(realpathSync(cwd), before.path))
-      return validatedFindingFile(relative(cwd, expected).split(sep).join("/"));
-  } catch {
-    return undefined;
-  }
-}
 
 function sbomReferenceCounts(bom: Record<string, unknown>, components: unknown[]) {
   const pending: unknown[] = [...components];

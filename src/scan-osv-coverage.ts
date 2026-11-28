@@ -1,11 +1,18 @@
-import { relative, resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 
 import { findOsvManifests } from "./osv-manifests.js";
 import { OSV_EXITS, readOsvReport } from "./osv-report.js";
 import { checkOsvSourceScope, runOsvSourceScan } from "./osv-source-check.js";
+import { osvSbomComponentLines } from "./scan-osv-sbom-lines.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
-import { sameSbom, sbomSnapshot, type SbomSnapshot } from "./scan-sbom-source.js";
+import {
+  observedSbomBytes,
+  sameSbom,
+  sbomFileLabel,
+  sbomSnapshot,
+  type SbomSnapshot,
+} from "./scan-sbom-source.js";
 
 type RunOsv = (args: string[], directory: string) => Promise<ExecResult>;
 
@@ -42,10 +49,51 @@ export async function runOsvSbomWithCoverage(
         reason: "OSV could not open the planned SBOM",
       },
     };
+  const plannedPaths = new Set([expected, before.path, relative(root, expected)].map(sbomSpelling));
+  const file = plannedPaths.has(sbomSpelling(input))
+    ? sbomFileLabel(root, expected, before)
+    : undefined;
+  const bytes = file ? observedSbomBytes(expected, before) : undefined;
   const process = await runOsvSourceScan(args, (argv) => run(argv, root));
   const after = await sbomSnapshot(expected);
-  const evidence = readSbomCoverage(root, expected, before, after, readOsvReport(process.stdout));
+  const stableBytes = !bytes || observedSbomBytes(expected, before)?.equals(bytes);
+  const report = readOsvReport(process.stdout);
+  const evidence = readSbomCoverage(
+    root,
+    expected,
+    before,
+    stableBytes ? after : undefined,
+    report,
+  );
+  if (evidence.status === "complete") {
+    const lines = readSbomLines({ plannedPaths, file, bytes }, report);
+    if (lines) evidence.osvSbomLines = lines;
+  }
   return { ...process, evidence };
+}
+
+type ObservedSbom = {
+  plannedPaths: ReadonlySet<string>;
+  file: string | undefined;
+  bytes: Buffer | undefined;
+};
+
+function readSbomLines(
+  { plannedPaths, file, bytes }: ObservedSbom,
+  report: ReturnType<typeof readOsvReport>,
+) {
+  if (!file || !bytes || report.count === 0 || report.gap) return undefined;
+  const reportedFiles = new Set(
+    report.sources.map(({ path }) => path).filter((path) => plannedPaths.has(sbomSpelling(path))),
+  );
+  if (reportedFiles.size === 0) return undefined;
+  const components = osvSbomComponentLines(bytes);
+  return components?.size ? { file, reportedFiles, components } : undefined;
+}
+
+/** Normalize separators without traversing path segments through a possible symlink. */
+function sbomSpelling(path: string): string {
+  return path.split(sep).join("/").replace(/^\.\//, "");
 }
 
 function readSbomCoverage(

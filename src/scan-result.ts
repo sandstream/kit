@@ -7,6 +7,7 @@ import {
 } from "./reported-source-evidence.js";
 import { abortedRun } from "./scan-abort.js";
 import { exitGateFinding, readSocketPolicy } from "./scan-exit-gate.js";
+import { bindOsvSbomLine, type OsvSbomLines } from "./scan-osv-sbom-lines.js";
 import type { ScannerDef, ScannerRun } from "./scanners.js";
 import type { SemgrepReportedMark } from "./semgrep-reported-marks.js";
 import { redactSecrets } from "./utils/redactSecrets.js";
@@ -41,6 +42,7 @@ export type ScannerEvidence =
       targetFiles?: string[];
       imageId?: string;
       requiredFindings?: InventoryFinding[];
+      osvSbomLines?: OsvSbomLines;
     }
   | { status: "not-applicable"; reason: string }
   | { status: "partial"; reportGap: IngestGap; reason: string };
@@ -171,7 +173,22 @@ function settleScanResult(scanner: ScannerDef, process: ScannerProcess): Settled
   if (noTarget) return { run: noTarget };
 
   const settled = settleReport(scanner.id, outcome, problems);
-  return applyScannerEvidence(bindGrypeFindings(scanner, settled, evidence), evidence);
+  const scoped = applyScannerEvidence(bindGrypeFindings(scanner, settled, evidence), evidence);
+  return bindOsvSbomFindings(scanner, scoped, evidence);
+}
+
+function bindOsvSbomFindings(
+  scanner: ScannerDef,
+  settled: SettledScan,
+  evidence?: ScannerEvidence,
+) {
+  if (scanner.evidence !== "osv-sbom" || settled.run.status !== "ran") return settled;
+  const lines = evidence?.status === "complete" ? evidence.osvSbomLines : undefined;
+  if (!lines || !settled.findings) return settled;
+  return {
+    ...settled,
+    findings: settled.findings.map((finding) => bindOsvSbomLine(finding, lines)),
+  };
 }
 
 function noTargetRun(scanner: ScannerDef, process: ScannerProcess): ScannerRun | undefined {

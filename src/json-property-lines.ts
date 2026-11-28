@@ -1,9 +1,9 @@
+type PathSegment = string | number;
 type EntryPosition = {
   depth: number;
-  name: string;
+  key: PathSegment;
   line: number;
   valueStart: string | undefined;
-  arrayElement?: true;
 };
 const PROPERTY_VALUE = /[ \t\r\n]*:[ \t\r\n]*/y;
 
@@ -17,8 +17,9 @@ export function locateJsonPropertyLines(
   const requested = new Set(sections);
   const locations = new Map<string, Map<string, number>>();
   let active: Map<string, number> | undefined;
-  for (const { depth, name, line, valueStart } of entryPositions(source)) {
-    if (depth > 2) continue;
+  for (const { depth, key, line, valueStart } of entryPositions(source)) {
+    if (depth > 2 || (typeof key === "number" && valueStart !== "{")) continue;
+    const name = String(key);
     if (depth === 2) {
       active?.set(name, line);
       continue;
@@ -53,14 +54,15 @@ export function locateJsonObjectPropertyLines(
   if (!isJsonObjectText(source)) return undefined;
   let matched = 0;
   let lines = path.length === 0 ? new Map<string, number>() : undefined;
-  for (const { depth, name, line, valueStart } of entryPositions(source)) {
+  for (const { depth, key, line, valueStart } of entryPositions(source)) {
+    if (typeof key !== "string") continue;
     if (depth === path.length + 1 && matched === path.length) {
-      lines?.set(name, line);
+      lines?.set(key, line);
       continue;
     }
     if (depth > matched + 1 || depth > path.length) continue;
     matched = depth - 1;
-    if (name !== path[matched]) continue;
+    if (key !== path[matched]) continue;
     lines = undefined;
     if (valueStart !== "{") continue;
     matched++;
@@ -69,25 +71,28 @@ export function locateJsonObjectPropertyLines(
   return lines;
 }
 
-type RequestedPaths = Map<string, RequestedPaths>;
+type RequestedPaths = Map<PathSegment, RequestedPaths>;
 type PathPosition = { line: number; children?: PathPositions };
-type PathPositions = Map<string, PathPosition>;
-const MAX_PATH_KEYS = 128;
+type PathPositions = Map<PathSegment, PathPosition>;
+const MAX_PATH_SEGMENTS = 128;
 
-/** Locate effective terminal keys in request order after one position scan. */
+/**
+ * Locate effective terminal keys and array objects in request order.
+ * Numbers select an array object's opening brace. Strings select object keys.
+ */
 export function locateJsonPathLines(
   source: string,
-  paths: readonly (readonly string[])[],
+  paths: readonly (readonly PathSegment[])[],
 ): (number | undefined)[] | undefined {
   if (!isJsonObjectText(source)) return undefined;
   const positions = matchingPathPositions(source, requestedPathTree(paths));
   return paths.map((path) => lineAtPath(positions, path));
 }
 
-function requestedPathTree(paths: readonly (readonly string[])[]): RequestedPaths {
+function requestedPathTree(paths: readonly (readonly PathSegment[])[]): RequestedPaths {
   const root: RequestedPaths = new Map();
   for (const path of paths) {
-    if (path.length > MAX_PATH_KEYS) continue;
+    if (path.length > MAX_PATH_SEGMENTS) continue;
     let current = root;
     for (const key of path) {
       let child = current.get(key);
@@ -103,25 +108,29 @@ function requestedPathTree(paths: readonly (readonly string[])[]): RequestedPath
 
 function matchingPathPositions(source: string, requested: RequestedPaths): PathPositions {
   const positions: PathPositions = new Map();
-  const active = [{ requested, positions }];
-  for (const { depth, name, line, valueStart, arrayElement } of entryPositions(source)) {
+  const active = [{ requested, positions, array: false }];
+  for (const { depth, key, line, valueStart } of entryPositions(source)) {
     if (active.length > depth) active.length = depth;
-    if (arrayElement) continue;
+    // An array-valued element ends the previous scope but has no object position.
+    if (typeof key === "number" && valueStart !== "{") continue;
     const parent = active[depth - 1];
-    const child = parent?.requested.get(name);
-    if (!parent || !child) continue;
+    if (!parent || parent.array !== (typeof key === "number")) continue;
+    const child = parent.requested.get(key);
+    if (!child) continue;
 
     // Replace the entire prior occurrence, including its descendants.
-    const children: PathPositions | undefined =
-      valueStart === "{" && child.size > 0 ? new Map() : undefined;
-    parent.positions.set(name, { line, children });
-    if (children) active.push({ requested: child, positions: children });
+    const position: PathPosition = { line };
+    parent.positions.set(key, position);
+    if (child.size === 0 || (valueStart !== "{" && valueStart !== "[")) continue;
+    const children: PathPositions = new Map();
+    position.children = children;
+    active.push({ requested: child, positions: children, array: valueStart === "[" });
   }
   return positions;
 }
 
-function lineAtPath(root: PathPositions, path: readonly string[]): number | undefined {
-  if (path.length > MAX_PATH_KEYS) return undefined;
+function lineAtPath(root: PathPositions, path: readonly PathSegment[]): number | undefined {
+  if (path.length > MAX_PATH_SEGMENTS) return undefined;
   let positions: PathPositions | undefined = root;
   let line: number | undefined;
   for (const key of path) {
@@ -138,28 +147,31 @@ function* entryPositions(source: string): Generator<EntryPosition> {
   const tokens = /["{},[\]]|\r\n?|\n/g;
   let depth = 0;
   let line = 1;
-  let arrayIndex: number | undefined;
+  const arrayIndexes = new Map<number, number>();
   let match: RegExpExecArray | null;
   while ((match = tokens.exec(source)) !== null) {
     switch (match[0]) {
       case "{":
-        if (depth === 2 && arrayIndex !== undefined) {
-          yield { depth, name: String(arrayIndex), line, valueStart: "{", arrayElement: true };
-        }
+      case "[": {
+        const valueStart = match[0];
+        const index = arrayIndexes.get(depth);
+        if (index !== undefined) yield { depth, key: index, line, valueStart };
         depth++;
+        if (valueStart === "[") arrayIndexes.set(depth, 0);
         break;
-      case "[":
-        if (depth === 1) arrayIndex = 0;
-        depth++;
+      }
+      case "]":
+        arrayIndexes.delete(depth);
+        depth--;
         break;
       case "}":
-      case "]":
         depth--;
-        if (depth === 1) arrayIndex = undefined;
         break;
-      case ",":
-        if (depth === 2 && arrayIndex !== undefined) arrayIndex++;
+      case ",": {
+        const index = arrayIndexes.get(depth);
+        if (index !== undefined) arrayIndexes.set(depth, index + 1);
         break;
+      }
       case '"': {
         const end = afterString(source, tokens.lastIndex);
         tokens.lastIndex = end;
@@ -185,7 +197,7 @@ function propertyPosition(
   if (!PROPERTY_VALUE.test(source)) return undefined;
   return {
     depth,
-    name: JSON.parse(source.slice(start, end)),
+    key: JSON.parse(source.slice(start, end)),
     line,
     valueStart: source[PROPERTY_VALUE.lastIndex],
   };

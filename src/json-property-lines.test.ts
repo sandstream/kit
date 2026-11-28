@@ -233,3 +233,93 @@ describe("locateJsonPathLines input handling", () => {
     }
   });
 });
+
+describe("locateJsonPathLines array positions", () => {
+  it("locates nested object openings and keeps array indexes distinct from object keys", () => {
+    const source = [
+      "{",
+      '  "components": [',
+      "    42,",
+      "    {",
+      '      "components": [',
+      '        "deferred",',
+      '        { "0": { "name": "literal key" }, "name": "nested" }',
+      "      ]",
+      "    },",
+      '    [{ "name": "inside an unrequested array" }],',
+      '    { "name": "sibling" }',
+      "  ],",
+      '  "0": { "name": "zero key" }',
+      "}",
+    ].join("\r\n");
+    const cases: [readonly (number | string)[], number | undefined][] = [
+      [["components", 0], undefined],
+      [["components", 1], 4],
+      [["components", 1, "components", 0], undefined],
+      [["components", 1, "components", 1], 7],
+      [["components", 1, "components", 1, "0"], 7],
+      [["components", 1, "components", 1, 0], undefined],
+      [["components", 1, 0], undefined],
+      [["components", 2], undefined],
+      [["components", 2, 0], undefined],
+      [["components", 3], 11],
+      [["components", "1"], undefined],
+      [["0", "name"], 13],
+      [[0], undefined],
+    ];
+    assert.deepEqual(
+      locateJsonPathLines(
+        source,
+        cases.map(([path]) => path),
+      ),
+      cases.map(([, line]) => line),
+    );
+    assert.deepEqual(
+      locateJsonPropertyLines(source, ["components"], { includeArrayObjects: true }),
+      new Map([
+        [
+          "components",
+          new Map([
+            ["1", 4],
+            ["3", 11],
+          ]),
+        ],
+      ]),
+    );
+  });
+});
+
+describe("locateJsonPathLines array boundaries", () => {
+  it("does not attach later nested array entries to an earlier array field", () => {
+    const paths = [
+      ["list", 0, "things", 0],
+      ["list", 1],
+      ["list", 2],
+    ];
+    const empty = '{\n"list": [\n  {"things": []},\n  [[{}]],\n  {}\n]\n}';
+    const located = '{\n"list": [\n  {"things": [{}]},\n  [[{}]],\n  {}\n]\n}';
+    assert.deepEqual(locateJsonPathLines(empty, paths), [undefined, undefined, 5]);
+    assert.deepEqual(locateJsonPathLines(located, paths), [3, undefined, 5]);
+  });
+
+  it("drops numeric descendants when a duplicate parent replaces the array with an object", () => {
+    const source = '{\n"list": [{}],\n"l\\u0069st": {"0": {}}\n}';
+    assert.deepEqual(
+      locateJsonPathLines(source, [
+        ["list", 0],
+        ["list", "0"],
+      ]),
+      [undefined, 3],
+    );
+  });
+
+  it("counts numeric indexes toward the 128-segment depth limit", () => {
+    const path = Array.from({ length: 64 }, (_, index) => [`key${index}`, 0]).flat();
+    const source = path.reduceRight<string>(
+      (value, key) =>
+        typeof key === "number" ? `[${value}]` : `{ ${JSON.stringify(key)}: ${value} }`,
+      '{"last":true}',
+    );
+    assert.deepEqual(locateJsonPathLines(source, [path, [...path, "last"]]), [1, undefined]);
+  });
+});
