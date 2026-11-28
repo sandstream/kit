@@ -24,6 +24,7 @@ sandstream-kit-*.tgz
 .kit-budget.json
 .kit-budget.json.tmp-*
 .kit-budget-lock.sqlite*
+.kit-mcp-pins.json.pending
 .kit-escalation.txt
 # Local Claude Code state stays out; the shared settings file carries the session-start
 # floor check (#671), so a fresh clone is told when its declared git hooks do not run.
