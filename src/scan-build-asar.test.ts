@@ -1,11 +1,13 @@
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import fs, { type FileReadResult } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkBuiltBundleSecrets } from "./check-client-exposure.js";
 import { securityCheckToJson } from "./check-run.js";
-import { findAsarSecrets } from "./scan-build-asar.js";
+import { findAsarSecrets, type ArchiveSecret } from "./scan-build-asar.js";
 import { scanBuildArtifacts, type BuildScanReport } from "./scan-build.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -81,6 +83,134 @@ describe("findAsarSecrets", () => {
       found.filter((f) => f.label === "stripe-key").map((f) => f.evidence),
       [{ file: "app.asar", byteOffset: 55, pattern: "stripe-key" }],
     );
+  });
+});
+
+type WindowRead = (
+  buffer: Buffer,
+  offset: number,
+  length: number,
+  position: number,
+) => Promise<FileReadResult<Buffer>>;
+
+function archiveFixture(t: TestContext, offset = 1): string {
+  const dir = mkdtempSync(join(tmpdir(), "kit-asar-coverage-"));
+  t.after(() => rmTemp(dir));
+  const file = join(dir, "app.asar");
+  writeFileSync(
+    file,
+    Buffer.concat([
+      Buffer.alloc(offset - 1, 0x20),
+      Buffer.from(`"${KEY}"`),
+      Buffer.alloc(256, 0x20),
+    ]),
+  );
+  return file;
+}
+
+function interceptArchiveRead(
+  t: TestContext,
+  path: string,
+  intercept: (read: WindowRead) => WindowRead,
+): void {
+  const originalOpen = fs.open;
+  const probe = t.mock.method(fs, "open", async (...args: Parameters<typeof fs.open>) => {
+    const handle = await originalOpen(...args);
+    if (args[0] === path) t.mock.method(handle, "read", intercept(handle.read.bind(handle)));
+    return handle;
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    probe.mock.restore();
+    syncBuiltinESMExports();
+  });
+}
+
+async function assertIncompleteScan(file: string, expected: RegExp): Promise<void> {
+  await assert.rejects(findAsarSecrets(file, "app.asar", { window: 64, overlap: 48 }), (error) => {
+    assert.ok(error instanceof Error);
+    assert.equal(error.name, "AsarScanIncompleteError");
+    assert.match(error.message, expected);
+    assert.ok("findings" in error && Array.isArray(error.findings));
+    assert.deepEqual(
+      error.findings.map(({ evidence }: ArchiveSecret) => evidence),
+      [{ file: "app.asar", byteOffset: 1, pattern: "stripe-key" }],
+    );
+    return true;
+  });
+}
+
+describe("ASAR read coverage", () => {
+  it("fills short reads before advancing the overlapping window", async (t) => {
+    const file = archiveFixture(t, 55);
+    interceptArchiveRead(
+      t,
+      file,
+      (read) => (buffer, offset, length, position) =>
+        read(buffer, offset, Math.min(length, 11), position),
+    );
+    const findings = await findAsarSecrets(file, "app.asar", { window: 64, overlap: 48 });
+    assert.ok(Array.isArray(findings));
+    assert.deepEqual(
+      findings.map(({ evidence }) => evidence),
+      [{ file: "app.asar", byteOffset: 55, pattern: "stripe-key" }],
+    );
+  });
+
+  for (const mode of ["EOF", "read error"] as const) {
+    it(`retains an observed match after premature ${mode}`, async (t) => {
+      const file = archiveFixture(t);
+      interceptArchiveRead(t, file, (read) => async (buffer, offset, length, position) => {
+        if (position === 0) return read(buffer, offset, length, position);
+        if (mode === "EOF") return { bytesRead: 0, buffer };
+        throw new Error("fixture read failed");
+      });
+      await assertIncompleteScan(file, /ended early|could not be read/i);
+    });
+  }
+
+  it("refuses a directory in place of a regular archive", async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "kit-asar-directory-"));
+    t.after(() => rmTemp(directory));
+    await assert.rejects(findAsarSecrets(directory, "app.asar"), {
+      name: "AsarScanIncompleteError",
+      message: /not a regular file/,
+    });
+  });
+
+  it("retains a match and marks a same-size in-place change incomplete", async (t) => {
+    const file = archiveFixture(t);
+    interceptArchiveRead(t, file, (read) => async (buffer, offset, length, position) => {
+      const result = await read(buffer, offset, length, position);
+      if (position === 0) {
+        writeFileSync(file, "!", { flag: "r+" });
+        const earlier = new Date(2000, 0, 1);
+        utimesSync(file, earlier, earlier);
+      }
+      return result;
+    });
+    await assertIncompleteScan(file, /changed/i);
+  });
+
+  it("retains a match when the path no longer names the opened file", async (t) => {
+    const file = archiveFixture(t);
+    const replacement = archiveFixture(t);
+    let startedReading = false;
+    interceptArchiveRead(t, file, (read) => (...args) => {
+      startedReading = true;
+      return read(...args);
+    });
+    const originalLstat = fs.lstat;
+    const probe = t.mock.method(fs, "lstat", (...args: Parameters<typeof fs.lstat>) => {
+      if (startedReading && args[0] === file) return originalLstat(replacement, { bigint: true });
+      return originalLstat(...args);
+    });
+    syncBuiltinESMExports();
+    t.after(() => {
+      probe.mock.restore();
+      syncBuiltinESMExports();
+    });
+    await assertIncompleteScan(file, /changed/i);
   });
 });
 

@@ -472,6 +472,7 @@ function incompleteBundleResult(
   base: Omit<SecurityCheckResult, "status" | "detail">,
   reason: string,
   known: BuildHit[],
+  evidenceStatus: "partial" | "unavailable",
 ): SecurityCheckResult {
   return {
     ...base,
@@ -479,6 +480,7 @@ function incompleteBundleResult(
     severity: known.length ? "critical" : "medium",
     didNotRun: true,
     scanIncomplete: true,
+    evidenceStatus,
     ...bundleFindingEvidence(known),
     detail: `bundle scan could not finish: ${reason.slice(0, 80)}${known.length ? `; credentials also found in ${known.map((h) => h.file).join(", ")}` : ""}`,
     ...(known.length ? { files: known.map((h) => h.file) } : {}),
@@ -547,12 +549,12 @@ async function scanPresentBuilds(
   } catch (e) {
     // A scan that crashed is not a clean scan: didNotRun makes the CI gate treat it as such.
     if (!(e instanceof BuildScanIncompleteError)) {
-      return incompleteBundleResult(base, (e as Error).message, []);
+      return incompleteBundleResult(base, (e as Error).message, [], "unavailable");
     }
-    const issues = e.issues.filter((issue) => !isTestArtifact(issue.file));
+    const issues = e.issues.filter((issue) => issue.directoryScope || !isTestArtifact(issue.file));
     if (issues.length) {
       const known = e.hits.filter((hit) => !isTestArtifact(hit.file));
-      return incompleteBundleResult(base, issues[0].detail, known);
+      return incompleteBundleResult(base, issues[0].detail, known, "partial");
     }
     hits = e.hits;
     ignoredIncomplete = e.issues.map((issue) => issue.file);

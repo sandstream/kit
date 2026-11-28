@@ -2,7 +2,7 @@ import { open, readdir, stat } from "node:fs/promises";
 import { resolve, join, relative, sep } from "node:path";
 import type { EvidencedSecret } from "./finding-evidence.js";
 import { ArtifactIncompleteError, findArtifactSecrets, MAX_BYTES } from "./scan-build-sourcemap.js";
-import { findAsarSecrets, type ArchiveSecret } from "./scan-build-asar.js";
+import { AsarScanIncompleteError, findAsarSecrets, type ArchiveSecret } from "./scan-build-asar.js";
 
 /**
  * Walks built-artifact directories looking for leaked credentials. The
@@ -24,12 +24,16 @@ export interface BuildHit {
 export interface BuildScanIssue {
   file: string;
   detail: string;
+  /** A build directory that the caller requested or the default scan selected. */
+  directoryScope?: true;
 }
 
 /** What the scan read, beyond its findings. */
 export interface BuildScanReport {
   /** Files in the build dirs not read because of their type, counted by extension. */
   skipped: Record<string, number>;
+  /** The top-level build directories selected for traversal. */
+  directories?: string[];
 }
 
 export class BuildScanIncompleteError extends Error {
@@ -98,9 +102,13 @@ interface WalkSink {
   skipped: Record<string, number>;
 }
 
+function reportPath(root: string, path: string): string {
+  return relative(root, path).split(sep).join("/") || ".";
+}
+
 async function walk(dir: string, root: string, sink: WalkSink, depth = 0): Promise<void> {
   const { out, issues, skipped } = sink;
-  const rel = relative(root, dir).split(sep).join("/");
+  const rel = reportPath(root, dir);
   if (depth > MAX_DEPTH) {
     issues.push({
       file: rel,
@@ -112,7 +120,11 @@ async function walk(dir: string, root: string, sink: WalkSink, depth = 0): Promi
   try {
     entries = await readdir(dir, { withFileTypes: true });
   } catch {
-    issues.push({ file: rel, detail: `${rel}: directory could not be read` });
+    issues.push({
+      file: rel,
+      detail: `${rel}: directory could not be read`,
+      ...(depth === 0 ? { directoryScope: true } : {}),
+    });
     return;
   }
   for (const ent of entries) {
@@ -132,6 +144,43 @@ async function walk(dir: string, root: string, sink: WalkSink, depth = 0): Promi
   }
 }
 
+async function scanDirectory(
+  root: string,
+  dirname: string,
+  explicit: boolean,
+  sink: WalkSink,
+): Promise<string | undefined> {
+  const full = resolve(root, dirname);
+  const file = reportPath(root, full);
+  let directory: boolean;
+  try {
+    directory = (await stat(full)).isDirectory();
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (explicit || (code !== "ENOENT" && code !== "ENOTDIR")) {
+      const reason =
+        code === "ENOENT"
+          ? "build directory does not exist"
+          : code === "ENOTDIR"
+            ? "build path is not a directory"
+            : "build directory could not be read";
+      sink.issues.push({ file, detail: `${file}: ${reason}`, directoryScope: true });
+    }
+    return undefined;
+  }
+  if (!directory) {
+    if (explicit)
+      sink.issues.push({
+        file,
+        detail: `${file}: build path is not a directory`,
+        directoryScope: true,
+      });
+    return undefined;
+  }
+  await walk(full, root, sink);
+  return file;
+}
+
 /** Read at most MAX_BYTES + 1 bytes, so a file that grows after stat() cannot be read whole. */
 async function readBounded(path: string): Promise<string | "too-large"> {
   const handle = await open(path, "r");
@@ -149,24 +198,20 @@ export async function scanBuildArtifacts(
   customDirs?: string[],
   report: BuildScanReport = { skipped: {} },
 ): Promise<BuildHit[]> {
-  const dirsToScan = customDirs ?? DEFAULT_BUILD_DIRS;
   const files: string[] = [];
   const incomplete: BuildScanIssue[] = [];
+  const directories: string[] = [];
+  report.directories = directories;
 
-  for (const d of dirsToScan) {
-    const full = resolve(cwd, d);
-    try {
-      const st = await stat(full);
-      if (!st.isDirectory()) continue;
-    } catch {
-      continue;
-    }
-    await walk(full, cwd, { out: files, issues: incomplete, skipped: report.skipped });
+  const sink = { out: files, issues: incomplete, skipped: report.skipped };
+  for (const dirname of customDirs ?? DEFAULT_BUILD_DIRS) {
+    const selected = await scanDirectory(cwd, dirname, customDirs !== undefined, sink);
+    if (selected !== undefined) directories.push(selected);
   }
 
   const hits: BuildHit[] = [];
   for (const path of files) {
-    const rel = relative(cwd, path).split(sep).join("/");
+    const rel = reportPath(cwd, path);
     if (!isBrowserVisibleNextArtifact(rel)) continue;
     if (rel.endsWith(".asar")) {
       await scanAsar(path, rel, hits, incomplete);
@@ -213,8 +258,13 @@ async function scanAsar(
   let found: ArchiveSecret[] | "too-large";
   try {
     found = await findAsarSecrets(path, rel);
-  } catch {
-    incomplete.push({ file: rel, detail: `${rel}: file could not be read` });
+  } catch (error) {
+    const detail =
+      error instanceof AsarScanIncompleteError ? error.message : "file could not be read";
+    if (error instanceof AsarScanIncompleteError && error.findings.length) {
+      hits.push({ file: rel, findings: error.findings });
+    }
+    incomplete.push({ file: rel, detail: `${rel}: ${detail}` });
     return;
   }
   if (found === "too-large") incomplete.push({ file: rel, detail: `${rel}: asar exceeds 1 GiB` });

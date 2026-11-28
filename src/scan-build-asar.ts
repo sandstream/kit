@@ -10,59 +10,136 @@
  * is often far over the 5 MiB text-file budget, so it is read in windows that overlap by more
  * than any credential shape is long.
  */
-import { open } from "node:fs/promises";
+import { constants, type BigIntStats } from "node:fs";
+import { lstat, open, type FileHandle } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { SecretFinding } from "./utils/redactSecrets.js";
 import { archiveEvidenceSchema, type ArchiveEvidence } from "./finding-evidence.js";
+import { sameFileObservation } from "./regular-file-digest.js";
 import { findBuildMatches } from "./scan-build-sourcemap.js";
 
 export type ArchiveSecret = SecretFinding & { evidence: ArchiveEvidence };
 
+export class AsarScanIncompleteError extends Error {
+  constructor(
+    message: string,
+    readonly findings: ArchiveSecret[],
+  ) {
+    super(message);
+    this.name = "AsarScanIncompleteError";
+  }
+}
+
 /** Larger than this, the asar is reported as not scanned rather than read. */
-const MAX_ASAR_BYTES = 1024 * 1024 * 1024; // 1 GiB
+const MAX_ASAR_BYTES = 1024n * 1024n * 1024n;
 const WINDOW = 4 * 1024 * 1024;
 /** Longer than any shape kit matches, a 4096-bit PEM private key included. */
 const OVERLAP = 64 * 1024;
+const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
-/**
- * The credential findings in one asar, or "too-large". `latin1` maps each byte to one character,
- * so an ASCII credential reads the same whatever surrounds it. Findings repeated by the overlap
- * are reported once.
- */
+type WindowOptions = { window?: number; overlap?: number };
+type WindowPlan = { size: number; window: number; overlap: number };
+
+interface MatchState {
+  seen: Set<string>;
+  findings: ArchiveSecret[];
+}
+
+function windowPlan(size: number, opts: WindowOptions): WindowPlan {
+  const window = opts.window ?? WINDOW;
+  const overlap = opts.overlap ?? OVERLAP;
+  if (!Number.isSafeInteger(window) || window > WINDOW || !Number.isSafeInteger(overlap)) {
+    throw new Error("Invalid ASAR window size");
+  }
+  if (overlap < 0 || overlap >= window) throw new Error("Invalid ASAR window overlap");
+  return { size, window, overlap };
+}
+
+async function fillWindow(handle: FileHandle, buffer: Buffer, position: number) {
+  let count = 0;
+  try {
+    while (count < buffer.length) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        count,
+        buffer.length - count,
+        position + count,
+      );
+      if (bytesRead === 0) return { count, problem: "ASAR ended early" };
+      count += bytesRead;
+    }
+  } catch {
+    return { count, problem: "ASAR could not be read completely" };
+  }
+  return { count };
+}
+
+function recordMatches(bytes: Buffer, position: number, rel: string, state: MatchState): void {
+  for (const { label, preview, offset } of findBuildMatches(bytes.toString("latin1"))) {
+    const byteOffset = position + offset;
+    const id = `${label}\0${byteOffset}`;
+    if (state.seen.has(id)) continue;
+    state.seen.add(id);
+    const evidence = archiveEvidenceSchema.parse({ file: rel, byteOffset, pattern: label });
+    state.findings.push({ label, preview, evidence });
+  }
+}
+
+async function scanWindows(
+  handle: FileHandle,
+  rel: string,
+  { size, window, overlap }: WindowPlan,
+  state: MatchState,
+): Promise<void> {
+  const buffer = Buffer.alloc(Math.min(window, size));
+  for (let position = 0; position < size; position += window - overlap) {
+    const length = Math.min(window, size - position);
+    const { count, problem } = await fillWindow(handle, buffer.subarray(0, length), position);
+    if (count) recordMatches(buffer.subarray(0, count), position, rel, state);
+    if (problem) throw new AsarScanIncompleteError(problem, state.findings);
+    if (position + length === size) break;
+  }
+}
+
+function requireSameFile(before: BigIntStats, after: BigIntStats, state: MatchState): void {
+  if (!after.isFile() || !sameFileObservation(before, after)) {
+    throw new AsarScanIncompleteError("ASAR changed while being scanned", state.findings);
+  }
+}
+
+async function scanRegularAsar(
+  path: string,
+  rel: string,
+  opts: WindowOptions,
+  state: MatchState,
+): Promise<ArchiveSecret[] | "too-large"> {
+  const before = await lstat(path, { bigint: true });
+  if (!before.isFile())
+    throw new AsarScanIncompleteError("ASAR is not a regular file", state.findings);
+  const handle = await open(path, READ_FLAGS, 0o600);
+  try {
+    requireSameFile(before, await handle.stat({ bigint: true }), state);
+    if (before.size > MAX_ASAR_BYTES) return "too-large";
+    await scanWindows(handle, rel, windowPlan(Number(before.size), opts), state);
+    requireSameFile(before, await handle.stat({ bigint: true }), state);
+    requireSameFile(before, await lstat(path, { bigint: true }), state);
+    return state.findings;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Scan exact overlapping byte windows, with one finding per matching byte offset. */
 export async function findAsarSecrets(
   path: string,
   rel: string,
-  opts: { window?: number; overlap?: number } = {},
+  opts: WindowOptions = {},
 ): Promise<ArchiveSecret[] | "too-large"> {
-  const window = opts.window ?? WINDOW;
-  const overlap = opts.overlap ?? OVERLAP;
-  // One descriptor for both the size and the reads, so the file checked is the file read.
-  const handle = await open(path, "r");
+  const state: MatchState = { seen: new Set(), findings: [] };
   try {
-    const { size } = await handle.stat();
-    if (size > MAX_ASAR_BYTES) return "too-large";
-    const seen = new Set<string>();
-    const findings: ArchiveSecret[] = [];
-    const buffer = Buffer.alloc(window);
-    for (let pos = 0; pos < size; pos += window - overlap) {
-      const { bytesRead } = await handle.read(buffer, 0, window, pos);
-      if (bytesRead === 0) break;
-      const text = buffer.subarray(0, bytesRead).toString("latin1");
-      for (const { label, preview, offset } of findBuildMatches(text)) {
-        const byteOffset = pos + offset;
-        const id = `${label}\0${byteOffset}`;
-        if (seen.has(id)) continue;
-        seen.add(id);
-        const evidence = archiveEvidenceSchema.parse({
-          file: rel,
-          byteOffset,
-          pattern: label,
-        });
-        findings.push({ label, preview, evidence });
-      }
-      if (pos + bytesRead >= size) break;
-    }
-    return findings;
-  } finally {
-    await handle.close();
+    return await scanRegularAsar(resolve(path), rel, opts, state);
+  } catch (error) {
+    if (error instanceof AsarScanIncompleteError) throw error;
+    throw new AsarScanIncompleteError("ASAR could not be read completely", state.findings);
   }
 }
