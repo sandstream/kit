@@ -14,7 +14,14 @@
  * Read without execution, from shell words. A shell's command string (`sh -c '…'`) is read
  * again, to a bounded depth.
  */
-import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
+import { quoteWord } from "./install-gate-hooks.js";
+import { windowsShellBodies } from "./install-gate-shells.js";
+import {
+  shellSegments,
+  shellWords,
+  shellWordValue,
+  substitutionBodies,
+} from "./install-gate-words.js";
 
 const MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 const SHELLS = new Set([
@@ -94,8 +101,10 @@ function managerBypass(head: string, args: string[]): string | null {
 
 /** A wrapped command (`sudo -u x npm …`) or a shell's command string (`sh -c '…'`). */
 function nestedBypass(head: string, args: string[], depth: number): string | null {
-  const k = args.findIndex((a) => MANAGERS.has(bin(a)));
-  const tail = k >= 0 ? segmentBypass(args.slice(k).join(" "), depth + 1) : null;
+  // A wrapper can run a package manager or a shell (`env A=1 sh -c '…'`); re-quote each word so a
+  // shell's command string stays one word when the tail is read again.
+  const k = args.findIndex((a) => MANAGERS.has(bin(a)) || SHELLS.has(bin(a)));
+  const tail = k >= 0 ? segmentBypass(args.slice(k).map(quoteWord).join(" "), depth + 1) : null;
   if (tail || (!SHELLS.has(head) && head !== "eval")) return tail;
   for (const arg of args) {
     const found = /\s/.test(arg) ? commandBypass(arg, depth + 1) : null;
@@ -118,6 +127,12 @@ function segmentBypass(segment: string, depth: number): string | null {
 function commandBypass(command: string, depth: number): string | null {
   for (const segment of shellSegments(command)) {
     const found = segmentBypass(segment, depth);
+    if (found) return found;
+  }
+  if (depth >= MAX_DEPTH) return null;
+  // `$(…)`, backticks and `cmd /c` run, even inside double quotes.
+  for (const inner of [...substitutionBodies(command), ...windowsShellBodies(command)]) {
+    const found = commandBypass(inner, depth + 1);
     if (found) return found;
   }
   return null;

@@ -11,8 +11,9 @@
  * - Carriers: wrapping a refused command in a carrier the gate reads never turns it into an allow.
  * - Differential: on plain installs the gate refuses exactly when the reference does.
  *
- * The carrier property found fail-opens on main. They are named in `KNOWN_GAPS` and skipped, so a
- * new one fails here while the known ones wait for their fix.
+ * The carrier property found fail-opens on main: escaped backticks inside backticks, a POSIX
+ * single-quote escape in a nested `sh -c`, and hook-bypass and install-script-bypass checks that
+ * did not read `$(…)`, backticks or `cmd /c` (`src/install-gate-carrier-gaps.test.ts`).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -97,26 +98,6 @@ const carriers = fc.array(fc.constantFrom(...Object.keys(CARRIERS)), {
   maxLength: 2,
 });
 
-const twice = (wraps: string[], name: string) => wraps.filter((w) => w === name).length > 1;
-const SHELL_CARRIERS = ['sh -c "…"', "bash -lc '…'"];
-const WRAPPER_CARRIERS = ["env", "sudo", "nohup", "timeout", "xargs"];
-/**
- * Fail-opens these properties found on main, skipped here so the rest is checked. Wraps are listed
- * innermost first. Each entry goes when the gate reads that carrier for that refusal.
- * - Escaped backticks inside backticks (`` echo `echo \`…\`` ``) are never unescaped.
- * - A POSIX single-quote escape (`'\''`) ends the `sh -c` body the install check reads.
- * - The hook-bypass check never reads `$(…)`, backticks or `cmd /c`.
- * - The install-script-bypass check never reads `$(…)` or backticks, nor a shell behind a wrapper.
- */
-const KNOWN_GAPS: Record<Kind, (wraps: string[]) => boolean> = {
-  irreversible: (wraps) => twice(wraps, "backticks"),
-  "hook-bypass": (wraps) => wraps.some((w) => ["$(…)", "backticks", "cmd /c"].includes(w)),
-  "script-bypass": (wraps) =>
-    wraps.some((w) => ["$(…)", "backticks"].includes(w)) ||
-    (SHELL_CARRIERS.includes(wraps[0]!) && WRAPPER_CARRIERS.includes(wraps[1] ?? "")),
-  install: (wraps) => twice(wraps, "backticks") || twice(wraps, "bash -lc '…'"),
-};
-
 /** Unresolvable install targets: substitutions and variables are only known when the shell runs. */
 const UNRESOLVED = ["$PKG", "${PKG}", "$(cat pkgs.txt)", "`cat pkgs.txt`", "lodash$SUFFIX"];
 
@@ -144,9 +125,8 @@ describe("gate-bash decision properties (fast-check, offline triage)", () => {
 
   it("a carrier the gate reads never turns a refused command into an allow", async () => {
     await fc.assert(
-      fc.asyncProperty(refused, carriers, async ({ command, deny, kind }, wraps) => {
+      fc.asyncProperty(refused, carriers, async ({ command, deny }, wraps) => {
         assert.equal(await blocks(command, deny), true, command);
-        fc.pre(!KNOWN_GAPS[kind](wraps));
         const wrapped = wraps.reduce((inner, name) => CARRIERS[name]!(inner), command);
         assert.equal(await blocks(wrapped, deny), true, wrapped);
       }),

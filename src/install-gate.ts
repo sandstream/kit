@@ -60,6 +60,8 @@ import {
   shellSegments,
   shellWordValue,
   stripRedirections,
+  substitutionBodies,
+  wordValueAt,
 } from "./install-gate-words.js";
 
 export { ownerRepoArg, explainUnverifiable };
@@ -241,9 +243,15 @@ const QUOTED_BODY = /(['"])((?:\\[\s\S]|[^\\]){1,2000}?)\1/;
 
 /** Unescape a double-quoted shell body (`\"`→`"`, `\\`→`\`, `\$`→`$`) so an install hidden
  *  behind escaped quotes is re-scannable after extraction. Single-quoted bodies keep
- *  backslashes literal (shell semantics), so only unescape when the delimiter was `"`. */
-function pushQuoted(out: string[], quote: string, body: string): void {
+ *  backslashes literal (shell semantics), so only unescape when the delimiter was `"`.
+ *  The quoted body can end before the shell word does (`'a '\''npm i x'\'''`, the POSIX
+ *  single-quote escape), so the whole word's value is scanned too. */
+function pushQuoted(out: string[], m: RegExpMatchArray, command: string): void {
+  const quote = m[1]!;
+  const body = m[2]!;
   out.push(quote === '"' ? body.replace(/\\([\s\S])/g, "$1") : body);
+  const word = wordValueAt(command, m.index! + m[0].length - body.length - 2);
+  if (word !== out[out.length - 1]) out.push(word);
 }
 
 // A here-document opener. `(?!<)` keeps this off `<<<` (a here-STRING, handled in
@@ -345,8 +353,7 @@ export function splitHeredocs(command: string): { command: string; expansions: s
 
 function nestedCommands(command: string): string[] {
   const out: string[] = windowsShellBodies(command); // `cmd /c …`, `powershell -c …`
-  for (const m of command.matchAll(/\$\(([^()]{1,2000})\)/g)) out.push(m[1]);
-  for (const m of command.matchAll(/`([^`]{1,2000})`/g)) out.push(m[1]);
+  out.push(...substitutionBodies(command));
   // `sh -c '…'` / `bash -lc "…"` / `bash -euo pipefail -c $'…'` — the quoted arg to a SHELL's
   // `-c` is executed, so recurse into it. Anchored to a shell binary (optionally path-qualified,
   // with flags between) rather than any `-c` anywhere: a bare `-c` in an unrelated command's
@@ -360,14 +367,14 @@ function nestedCommands(command: string): string[] {
       "g",
     ),
   )) {
-    pushQuoted(out, m[1], m[2]);
+    pushQuoted(out, m, command);
   }
   // `eval '…'` / `xargs "…"` — the QUOTED script arg (the unquoted form is handled
   // by SHELL_KEYWORDS stripping). Recurse so a quoted install can't hide behind eval.
   for (const m of command.matchAll(
     new RegExp(/\b(?:eval|xargs)\s+/.source + QUOTED_BODY.source, "g"),
   )) {
-    pushQuoted(out, m[1], m[2]);
+    pushQuoted(out, m, command);
   }
   // Process substitution `<(…)` / `>(…)` — the inner command RUNS, so
   // `cat <(npm install evil)` must be gated. The splitter never enters these.
@@ -375,7 +382,7 @@ function nestedCommands(command: string): string[] {
   // Here-string `<<< "npm i evil"` (quoted or bare word) — the operand is fed to a
   // shell (`bash <<< "npm i evil"`); recurse into it.
   for (const m of command.matchAll(new RegExp(/<<<\s*/.source + QUOTED_BODY.source, "g"))) {
-    pushQuoted(out, m[1], m[2]);
+    pushQuoted(out, m, command);
   }
   for (const m of command.matchAll(/<<<\s*([^\s'"][^\n]{0,2000})/g)) out.push(m[1]);
   // `npm|pnpm|yarn|bun exec|dlx|x  -c/--call '<shell string>'` runs the string in a shell
@@ -391,7 +398,7 @@ function nestedCommands(command: string): string[] {
       "g",
     ),
   )) {
-    pushQuoted(out, m[1], m[2]);
+    pushQuoted(out, m, command);
   }
   // A package runner whose FIRST positional is itself a package manager
   // (`npx npm i evil`, `pnpm exec npm i evil`, `corepack pnpm@9 exec yarn add evil`) runs that

@@ -23,7 +23,12 @@ import {
   WRAPPERS,
 } from "./install-gate-hooks.js";
 import { installScriptBypass, installScriptBypassReason } from "./install-gate-scripts.js";
-import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
+import {
+  shellSegments,
+  shellWords,
+  shellWordValue,
+  substitutionBodies,
+} from "./install-gate-words.js";
 
 /** What was caught: the command class, and the command as the refusal names it. */
 export interface Irreversible {
@@ -330,8 +335,8 @@ function commandFound(command: string, depth: number): Irreversible | null {
   }
   if (depth >= MAX_DEPTH) return null;
   // `$(…)` and backticks run, even inside double quotes.
-  for (const m of command.matchAll(/\$\(([^()]{1,2000})\)|`([^`]{1,2000})`/g)) {
-    const found = commandFound(m[1] ?? m[2]!, depth + 1);
+  for (const inner of substitutionBodies(command)) {
+    const found = commandFound(inner, depth + 1);
     if (found) return found;
   }
   return null;
@@ -360,9 +365,10 @@ export function policyRefusal(
   command: string,
   heredocs: { command: string; expansions: string[] },
 ): string | null {
-  const grant = installScriptBypass(command);
+  const texts = [command, ...heredocs.expansions];
+  const grant = texts.map(installScriptBypass).find(Boolean);
   if (grant) return installScriptBypassReason(grant);
-  const bypass = gitHookBypass(command);
+  const bypass = texts.map(gitHookBypass).find(Boolean);
   if (bypass) return hookBypassReason(bypass);
   const found = [heredocs.command, ...heredocs.expansions].map(irreversibleCommand).find(Boolean);
   return found ? irreversibleReason(found) : null;
