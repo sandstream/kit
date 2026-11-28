@@ -91,3 +91,9 @@ revoke_on_agent_disable = true
 enabled = false
 check_interval = 300
 # revocation_endpoint = "http://localhost:3199/api/agents/{agent_id}/status"
+
+[[scan.allow]]
+path = "src/claude-sandbox-network.ts"
+match = "keyed-secret"
+reason = "Claude Code settings key names (sandbox.network.*), not secret values"
+reviewed = "2026-11-28"
