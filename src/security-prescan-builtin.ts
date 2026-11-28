@@ -3,6 +3,11 @@ import type { BigIntStats } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { sanitizeDisplayText } from "./display-text.js";
+import {
+  reportedFindingLabels,
+  validatedGitFindingFile,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import type { PrescanBuiltinCheckId } from "./security-prescan-check-ids.js";
 import type { PrescanFinding, Severity } from "./security-prescan.js";
 import { sameFileObservation } from "./regular-file-digest.js";
@@ -65,9 +70,9 @@ async function requireSameEntry(path: string, before: BigIntStats): Promise<void
   if (!sameFileObservation(before, after)) throw new LocalCheckError("unavailable");
 }
 
-function decodeInput(bytes: Buffer): string {
+function decodeInput(bytes: Buffer, preserveBom = false): string {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: preserveBom }).decode(bytes);
   } catch {
     throw new LocalCheckError("malformed");
   }
@@ -135,16 +140,27 @@ async function checkTrackedSecretFiles(repo: string): Promise<PrescanFinding[]> 
   );
   if (stderr.length) throw new LocalCheckError("unavailable");
   if (stdout.length && stdout.at(-1) !== 0) throw new LocalCheckError("malformed");
-  const matches = decodeInput(stdout).split("\0").filter(trackedPathMatches);
+  const matches = [...new Set(decodeInput(stdout, true).split("\0").filter(trackedPathMatches))];
   if (!matches.length) return [];
+  const rule = "tracked-secret-files";
+  const severity = "critical";
+  const findingSources = matches.map<FindingSource>((path) => ({
+    severity,
+    evidence: reportedFindingLabels(validatedGitFindingFile(path), rule),
+  }));
   return [
-    prescanFinding(
-      repo,
-      "tracked-secret-files",
-      "critical",
-      `${matches.length} tracked file(s) match secret-file pattern: ${matches.map(sanitizeDisplayText).join(", ")}`,
-      "git rm --cached <file> ; add to .gitignore ; rotate any leaked credential",
-    ),
+    {
+      ...prescanFinding(
+        repo,
+        rule,
+        severity,
+        `${matches.length} tracked file(s) match secret-file pattern: ${matches.map(sanitizeDisplayText).join(", ")}`,
+        "git rm --cached <file> ; add to .gitignore ; rotate any leaked credential",
+      ),
+      hasFindings: true,
+      findingSources,
+      expectedReportedFindingCount: findingSources.length,
+    },
   ];
 }
 

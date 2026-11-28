@@ -113,7 +113,8 @@ it("reads unquoted, NUL-separated tracked names and omits documentation fixtures
   const repo = fixture(t);
   await git(repo, "init", "-q", "--template=");
   await git(repo, "config", "--local", "core.quotePath", "true");
-  const names = ["config keys.pem", "café.pem"];
+  mkdirSync(join(repo, "config"));
+  const names = ["config keys.pem", "café.pem", "config/keys.pem"];
   if (process.platform !== "win32") names.push("line\nbreak.key");
   const paths = [...names, ".env.example"];
   for (const path of paths) writeFileSync(join(repo, path), "inert fixture");
@@ -125,10 +126,26 @@ it("reads unquoted, NUL-separated tracked names and omits documentation fixtures
   const [row] = observed.rows;
   assert.equal(row.severity, "critical");
   assert.equal(row.builtinCheck, "tracked-secret-files");
+  assert.equal(row.hasFindings, true);
+  assert.equal(row.expectedReportedFindingCount, names.length);
   assert.ok(row.detail.startsWith(names.length + " tracked file(s)"));
   const display = row.detail.normalize("NFC");
   for (const name of names) assert.ok(display.includes(name.replace("\n", " ")), display);
   assert.doesNotMatch(display, /\.env\.example|[\r\n]/);
+  const pattern = "tracked-secret-files";
+  assert.deepEqual(
+    row.findingSources?.map(({ evidence }) => ({
+      ...evidence,
+      reported: evidence.reported?.map((label) => ({
+        ...label,
+        ...(label.file !== undefined && { file: label.file.normalize("NFC") }),
+      })),
+    })),
+    names.sort().map((file) => ({
+      status: "missing",
+      reported: [file.includes("\n") ? { pattern } : { file, pattern }],
+    })),
+  );
 });
 
 it("cannot credit coverage from a tracked-file check whose Git index fails to read", async (t) => {
@@ -149,6 +166,24 @@ it("cannot credit coverage from a tracked-file check whose Git index fails to re
   });
   assert.equal(report.repoCount, 1);
   assert.equal(report.builtinChecks, undefined);
+});
+
+it("does not relabel a tracked path that starts with UTF-8 BOM bytes", async (t) => {
+  const repo = fixture(t);
+  await git(repo, "init", "-q", "--template=");
+  const unusual = "\uFEFFconfig";
+  mkdirSync(join(repo, unusual));
+  writeFileSync(join(repo, unusual, "fixture.key"), "inert fixture");
+  await git(repo, "add", "-f", "--", unusual + "/fixture.key");
+
+  const report = await observeBuiltinPrescanCheck(repo, "tracked-secret-files");
+  assert.equal(report.covered, true);
+  assert.deepEqual(report.rows[0]?.findingSources, [
+    {
+      severity: "critical",
+      evidence: { status: "missing", reported: [{ pattern: "tracked-secret-files" }] },
+    },
+  ]);
 });
 
 it("reads the checkout index even when a caller supplies a different Git index", async (t) => {

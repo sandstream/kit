@@ -69,6 +69,13 @@ export function validatedFindingFile(value: unknown): string | undefined {
     : undefined;
 }
 
+/** Check a literal Git-relative path before publishing it as a finding file. */
+export function validatedGitFindingFile(value: unknown): string | undefined {
+  const file = validatedFindingFile(value);
+  if (!file || /^(?:\/|[a-z]:)|\\/i.test(file)) return undefined;
+  return file.split("/").some((part) => !part || part === "." || part === "..") ? undefined : file;
+}
+
 /** Preserve the labels a report supplies when it cannot identify a physical line. */
 export function reportedFindingLabels(rawFile: unknown, rawPattern: unknown): SourceEvidence {
   const file = validatedFindingFile(rawFile);

@@ -1,18 +1,10 @@
 import { z } from "zod";
 import { findingEvidenceSchema } from "./finding-evidence.js";
-import { reportedLocationSchema, validatedFindingFile } from "./reported-source-evidence.js";
+import { reportedLocationSchema, validatedGitFindingFile } from "./reported-source-evidence.js";
 import type { PrescanFinding } from "./security-prescan.js";
 
-function safeGitPath(value: string): boolean {
-  return (
-    validatedFindingFile(value) !== undefined &&
-    !/^(?:\/|[a-z]:)|\\/i.test(value) &&
-    value.split("/").every((part) => part !== "" && part !== "." && part !== "..")
-  );
-}
-
 const occurrenceLocation = reportedLocationSchema.extend({
-  file: z.string().refine(safeGitPath),
+  file: z.string().refine((file) => validatedGitFindingFile(file) !== undefined),
   pattern: findingEvidenceSchema.shape.pattern,
 });
 
