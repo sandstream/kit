@@ -127,6 +127,26 @@ function sarifEvidenceGap(
   return undefined;
 }
 
+function observationTimeGap(
+  observedAt: string,
+  expiresAt: string,
+  now: number,
+): DeploymentEvidenceReason | undefined {
+  const observedMs = Date.parse(observedAt);
+  const expiresMs = Date.parse(expiresAt);
+  if (
+    !Number.isFinite(observedMs) ||
+    !Number.isFinite(expiresMs) ||
+    !Number.isSafeInteger(now) ||
+    expiresMs <= observedMs
+  ) {
+    return "invalid-receipt";
+  }
+  if (observedMs > now) return "observation-future";
+  if (expiresMs <= now) return "expired-receipt";
+  return undefined;
+}
+
 /** Bind one offline observation to a receipt digest supplied independently of both input files. */
 export function verifyDeploymentEvidence(input: {
   report: Uint8Array;
@@ -149,11 +169,8 @@ export function verifyDeploymentEvidence(input: {
     return unverified("unsupported-host");
   if (!isDeepStrictEqual(expected, observed)) return unverified("context-mismatch");
 
-  const observedMs = Date.parse(observedAt);
-  const expiresMs = Date.parse(expiresAt);
-  if (!Number.isSafeInteger(now) || expiresMs <= observedMs) return unverified("invalid-receipt");
-  if (observedMs > now) return unverified("observation-future");
-  if (expiresMs <= now) return unverified("expired-receipt");
+  const timeGap = observationTimeGap(observedAt, expiresAt, now);
+  if (timeGap) return unverified(timeGap);
   if (report.byteLength > DEPLOYMENT_REPORT_MAX_BYTES) return unverified("report-incomplete");
   if (sha256(report) !== reportSha256) return unverified("report-digest-mismatch");
 
