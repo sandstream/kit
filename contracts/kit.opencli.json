@@ -3532,7 +3532,7 @@
         },
         "mcp": {
           "kind": "command",
-          "summary": "MCP tool metadata: reads the tool definitions for poisoning and pins them against drift. kit triage mcp <server> --tools <file>",
+          "summary": "Check local MCP tool metadata for poisoning and drift. For a paginated report, collect every page into one JSON array. Only a complete manifest can be pinned. kit triage mcp <server> --tools <file> [--pin]",
           "x-kit-args-modeled": true,
           "x-kit-audience": "all",
           "x-kit-flags-inherited": true,
