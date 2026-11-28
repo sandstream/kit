@@ -118,6 +118,39 @@ it("passes a recursive scan that confirms every selected file", posixScanner, as
   assert.equal(report.evidenceStatus, "complete-empty");
 });
 
+it("attaches only stable selected files to positive artifact results", posixScanner, async (t) => {
+  const project = fixture(t);
+  const dir = join(project.dir, "input");
+  const nested = join(dir, "nested");
+  mkdirSync(nested, { recursive: true });
+  const first = ordinaryArtifact(dir, "first.bin");
+  const second = ordinaryArtifact(nested, "second.bin");
+  const foreign = join(project.dir, "outside-fixture.bin");
+  const pattern = "Fixture.Signature";
+  const positive = scannerLine(second, pattern + " FOUND");
+  const cases = [
+    [positive, "nested/second.bin", "complete"],
+    [scannerLine(foreign, pattern + " FOUND"), undefined, "partial"],
+    [
+      positive + "\nprintf '%s\\n' 'different fixture bytes' > " + shellLiteral(second),
+      undefined,
+      "partial",
+    ],
+  ] as const;
+  for (const [output, file, coverage] of cases) {
+    const body = [scannerLine(first, "OK"), output, "exit 1"].join("\n");
+    const { run, report } = await scanArtifact(project, [dir, "--recursive"], body);
+    assert.notEqual(run.exitCode, 0);
+    assert.equal(report.verdict, "malicious");
+    assert.equal(report.evidenceStatus, coverage);
+    assert.deepEqual(report.signatures, [pattern]);
+    assert.deepEqual(report.findingSources, [
+      { evidence: { status: "missing", reported: [file ? { file, pattern } : { pattern }] } },
+    ]);
+    assert.ok(!run.stdout.includes(foreign));
+  }
+});
+
 it("uses standalone evidence when clamd omits the requested file", posixScanner, async (t) => {
   const project = fixture(t);
   const target = ordinaryArtifact(project.dir);
