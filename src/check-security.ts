@@ -87,6 +87,7 @@ import { checkAllowScripts } from "./check-allow-scripts.js";
 import { npmLockfileCover } from "./check-pinned-lockfile.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { parseJsonObject } from "./utils/json-object.js";
+import type { ReviewGateEvidence } from "./review-gate-local-evidence.js";
 import {
   gitHistoryScope,
   historyFindingEvidence,
@@ -163,6 +164,7 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
    */
   didNotRun?: boolean;
   evidenceStatus?: ScannerEvidenceStatus;
+  reviewGate?: ReviewGateEvidence;
   evidenceSources?: AlpineSourceEvidence[];
   sourceEvidence?: SourceEvidence;
   findingSources?: FindingSource[];

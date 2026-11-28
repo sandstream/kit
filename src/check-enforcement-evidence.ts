@@ -11,6 +11,7 @@
  *               check (about two seconds) and the result is not stored. A stored result would be a
  *               claim in a file that the agent being checked can write, so it would prove nothing.
  *   - bypassed: recent records from the local skip log, plus the detector selected by Git now.
+ *   - review:   the local declaration is checked separately from live enforcement.
  *
  * The configured launches are observed on both sides of the controls. A binding uses the
  * verified Node and Kit entrypoint and the recognized wrapper's PATH prefix. The controls
@@ -30,6 +31,7 @@ import { readConfiguredGateIdentity, runBoundGateControls } from "./configured-g
 import type { GitDetectorObservation } from "./git-detector-evidence.js";
 import { SKIPPED_COMMITS_LOG } from "./hooks.js";
 import { reportedFindingLabels, reportedSourcePosition } from "./reported-source-evidence.js";
+import type { LocalReviewGateEvidence } from "./review-gate-local-evidence.js";
 import type { ReachabilityProbe } from "./skipped-commits.js";
 
 const EVIDENCE_CHECK = "enforcement evidence";
@@ -74,6 +76,7 @@ export interface EvidenceFacts {
   refreshNote?: string;
   /** What the wired gate commands resolve to (files read, never run). Absent: not checked. */
   identity?: GateIdentityFacts;
+  reviewGate?: LocalReviewGateEvidence;
 }
 
 const base = { category: "governance", name: EVIDENCE_CHECK } as const;
@@ -333,8 +336,7 @@ function proofIssues(f: EvidenceFacts, held: number | undefined): SecurityCheckR
   ].filter((row) => row !== null);
 }
 
-/** The verdict for one set of facts. Pure. */
-export function judgeEvidence(f: EvidenceFacts): SecurityCheckResult {
+function judgeLocalControls(f: EvidenceFacts): SecurityCheckResult {
   const l = f.liveness;
   if (!l.everInstalled || !l.installGate || !l.envGate || l.problems.length > 0) {
     const recorded = bypassIssues(f);
@@ -342,8 +344,7 @@ export function judgeEvidence(f: EvidenceFacts): SecurityCheckResult {
     return {
       ...base,
       status: "skip",
-      detail:
-        "the gates are not wired here, so there is nothing to prove: see enforcement gate liveness",
+      detail: "Install and env-write gates are not wired here. See enforcement gate liveness",
     };
   }
   const held = heldControlCount(f.proof);
@@ -357,6 +358,36 @@ export function judgeEvidence(f: EvidenceFacts): SecurityCheckResult {
       bypassSummary(f) +
       (f.proof ? notRunText(f.proof) : "") +
       "Not proven: the harness ran its hooks in a live session, or the settings file stayed unchanged after the proof",
+  };
+}
+
+function reviewNote(review: LocalReviewGateEvidence): string {
+  if (review.status === "declared")
+    return "Review gate unverified. Git records the workflow. Authenticated live enforcement requires separate evidence";
+  if (review.declarationPresent)
+    return "Review gate unverified. Kit could not confirm the local declaration or authenticated live enforcement";
+  if (review.status === "absent")
+    return "Review gate unverified. No local declaration was observed";
+  return "Review gate unverified. The local declaration could not be checked";
+}
+
+/** The verdict for one set of facts. Pure. */
+export function judgeEvidence(f: EvidenceFacts): SecurityCheckResult {
+  const row = judgeLocalControls(f);
+  const reviewGate = f.reviewGate;
+  if (!reviewGate) return row;
+  const localDetail = row.detail.replace(/\.$/, "");
+  const observed = {
+    ...row,
+    reviewGate: { ...reviewGate, enforcement: "unverified" as const },
+    detail: `${localDetail}. ${reviewNote(reviewGate)}`,
+  };
+  if (!reviewGate.declarationPresent) return observed;
+  return {
+    ...observed,
+    status: row.status === "fail" ? "fail" : "warn",
+    scanIncomplete: true,
+    evidenceStatus: "partial",
   };
 }
 
@@ -411,6 +442,7 @@ export interface EvidenceDeps {
   canRun: () => boolean;
   skipped: (root: string, canRun: boolean) => Promise<BypassObservation>;
   gitDetector?: (root: string) => Promise<GitDetectorObservation>;
+  reviewGate?: (root: string) => Promise<LocalReviewGateEvidence>;
 }
 
 async function defaultDeps(): Promise<EvidenceDeps> {
@@ -419,6 +451,7 @@ async function defaultDeps(): Promise<EvidenceDeps> {
   const { proveFloor, usageProofTarget } = await import("./usage-prove.js");
   const { isReadOnlyMode } = await import("./read-only-mode.js");
   const { observeTargetGitDetector } = await import("./git-detector-evidence.js");
+  const { observeLocalReviewGate } = await import("./review-gate-local-evidence.js");
   return {
     now: () => Date.now(),
     liveness: (root) => withUserGates(gateLiveness(root)),
@@ -427,6 +460,7 @@ async function defaultDeps(): Promise<EvidenceDeps> {
     canRun: () => !isReadOnlyMode(),
     skipped: (root, canRun) => readSkippedCommits(root, canRun ? undefined : null),
     gitDetector: observeTargetGitDetector,
+    reviewGate: observeLocalReviewGate,
   };
 }
 
@@ -460,6 +494,21 @@ export async function readSkippedCommits(
   };
 }
 
+async function localReviewEvidence(
+  root: string,
+  canRun: boolean,
+  observe?: EvidenceDeps["reviewGate"],
+): Promise<LocalReviewGateEvidence | undefined> {
+  if (!observe) return undefined;
+  const unknown = { status: "unverified", declarationPresent: false } as const;
+  if (!canRun) return { ...unknown, reason: "read-only" };
+  try {
+    return await observe(root);
+  } catch {
+    return { ...unknown, reason: "observation-unavailable" };
+  }
+}
+
 /** The evidence row for a checkout. Runs the controls, never throws. */
 export async function checkEnforcementEvidence(
   root: string,
@@ -476,11 +525,12 @@ export async function checkEnforcementEvidence(
   const controls = wired
     ? runBoundGateControls(root, { read: d.identity, run: d.prove, canRun })
     : { proof: null };
-  const [bypass, gitDetector] = await Promise.all([
+  const [bypass, gitDetector, reviewGate] = await Promise.all([
     d.skipped(root, canRun).catch(() => ({ entries: [], incomplete: true as const })),
     wired && canRun
       ? d.gitDetector?.(root).catch(() => ({ status: "unverified" as const }))
       : undefined,
+    localReviewEvidence(root, canRun, d.reviewGate),
   ]);
-  return judgeEvidence({ liveness, ...controls, bypass, now: d.now(), gitDetector });
+  return judgeEvidence({ liveness, ...controls, bypass, now: d.now(), gitDetector, reviewGate });
 }

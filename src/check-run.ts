@@ -327,12 +327,16 @@ export async function runCheckGate(opts: RunCheckOptions = {}): Promise<CheckRun
   };
 }
 
-/**
- * Flatten a check run into the machine-readable rows `kit check --json` emits
- * and `kit review`'s check stage reports — one mapping, so the row shape can't
- * fork between surfaces.
- */
-/** Preserve both findings and incomplete coverage across check and CI output. */
+function jsonSecurityEvidence(row: SecurityCheckResult) {
+  return {
+    ...(row.evidenceStatus ? { evidenceStatus: row.evidenceStatus } : {}),
+    ...(row.reviewGate ? { reviewGate: row.reviewGate } : {}),
+    ...(row.evidenceSources ? { evidenceSources: row.evidenceSources } : {}),
+    ...(row.sourceEvidence ? { sourceEvidence: row.sourceEvidence } : {}),
+  };
+}
+
+/** Preserve security findings and coverage in check, review and CI output. */
 export function securityCheckToJson(row: SecurityCheckResult): JsonCheck {
   const s = checkFindingEvidence(row);
   return {
@@ -344,9 +348,7 @@ export function securityCheckToJson(row: SecurityCheckResult): JsonCheck {
     ...(s.didNotRun ? { didNotRun: true } : {}),
     ...(s.hasFindings ? { hasFindings: true } : {}),
     ...(s.scanIncomplete ? { scanIncomplete: true } : {}),
-    ...(s.evidenceStatus ? { evidenceStatus: s.evidenceStatus } : {}),
-    ...(s.evidenceSources ? { evidenceSources: s.evidenceSources } : {}),
-    ...(s.sourceEvidence ? { sourceEvidence: s.sourceEvidence } : {}),
+    ...jsonSecurityEvidence(s),
     ...(s.findingSources ? { findingSources: s.findingSources } : {}),
     ...(s.reportedMarks?.length ? { reportedMarks: s.reportedMarks } : {}),
     // The text table prints these three; a JSON consumer (CI annotations, a GRC importer) must

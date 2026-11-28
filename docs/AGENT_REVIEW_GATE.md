@@ -97,6 +97,13 @@ Without the model review, the gate is deterministic and does not judge what the 
 its approval says so. With it, the approval also records that the model found no blocking
 problem. A pull request that touches a protected class always needs the owner.
 
+## Local evidence
+
+The `enforcement evidence` row in `kit check --category security --json` reports the local review declaration under `reviewGate`.
+Kit reads the workflow and script from the same local Git commit. The recorded revision identifies that source.
+A recognized declaration produces a coverage warning. The `reviewGate.enforcement` field stays `unverified` until independent evidence covers the live review gate.
+The local check uses Git objects and does not contact GitHub or read a signing key.
+
 ## Safety
 
 - The workflow runs on `workflow_run`, from the default branch, and checks out the default branch
