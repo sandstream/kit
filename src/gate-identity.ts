@@ -180,7 +180,7 @@ export interface GateIdentityFacts {
   otherVersions: string[];
   otherVersionSources?: Map<string, GateCommandSource[]>;
   otherEntrypointSources?: GateCommandSource[];
-  proofBinding?: "matched" | "unverified";
+  proofBinding?: "matched" | "unverified" | "unwired";
   /** Private observation carried between the two reads around the controls. */
   proofWitness?: string;
   proofLaunches?: GateProofLaunches;
@@ -293,6 +293,9 @@ function gateProofFacts(
   GateIdentityFacts,
   "proofBinding" | "proofLaunches" | "otherEntrypointSources" | "proofWitness"
 > {
+  if (settings.witnesses && settings.hooks.length === 0) {
+    return { proofBinding: "unwired", proofWitness: JSON.stringify(settings.witnesses) };
+  }
   const program = observedProgram(target);
   if (!program) return { proofBinding: "unverified" };
   const [install, env] = PROOF_GATES.map((gate) =>

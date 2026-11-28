@@ -130,10 +130,18 @@ function usableJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function usableProofHook(value: unknown): value is Record<string, unknown> {
+  return (
+    usableJsonObject(value) &&
+    (value.type !== "command" || (typeof value.command === "string" && value.command.trim() !== ""))
+  );
+}
+
 /** Keep the settings shape used by liveness, but require a readable known scope for proof. */
 function proofHookGroups(settings: unknown): Record<string, unknown>[] | undefined {
-  if (!usableJsonObject(settings) || settings.disableAllHooks || settings.allowManagedHooksOnly)
-    return undefined;
+  if (!usableJsonObject(settings)) return undefined;
+  const flags = [settings.disableAllHooks, settings.allowManagedHooksOnly];
+  if (flags.some((flag) => flag !== undefined && flag !== false)) return undefined;
   const hooks = settings.hooks;
   if (hooks === undefined) return [];
   if (!usableJsonObject(hooks)) return undefined;
@@ -151,7 +159,7 @@ function proofHooks(text: string): ProofHook[] | undefined {
   let commandIndex = 0;
   for (const { matcher, hooks } of groups) {
     if (matcher !== undefined && typeof matcher !== "string") return undefined;
-    if (!Array.isArray(hooks) || !hooks.every(usableJsonObject)) return undefined;
+    if (!Array.isArray(hooks) || !hooks.every(usableProofHook)) return undefined;
     for (const hook of hooks) {
       if (typeof hook.command !== "string") continue;
       const position = commands[commandIndex++];

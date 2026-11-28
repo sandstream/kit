@@ -6,7 +6,7 @@
  * three facts and never reads "pass" from configuration alone:
  *
  *   - wired:    the install gate and the env-write gate are in the settings (liveness).
- *   - refuses:  the negative controls of `kit usage prove` held just now: kit's own gate code
+ *   - refuses:  the negative controls of `kit usage --prove` held just now: kit's own gate code
  *               refuses what it must refuse and allows what it must allow. They run on every
  *               check (about two seconds) and the result is not stored. A stored result would be a
  *               claim in a file that the agent being checked can write, so it would prove nothing.
@@ -26,6 +26,7 @@ import { resolve } from "node:path";
 import type { GateLiveness } from "./agent-config.js";
 import type { GateCommandSource, GateIdentityFacts, GateProofLaunches } from "./gate-identity.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { readConfiguredGateIdentity, runBoundGateControls } from "./configured-gate-controls.js";
 import type { GitDetectorObservation } from "./git-detector-evidence.js";
 import { SKIPPED_COMMITS_LOG } from "./hooks.js";
 import { reportedFindingLabels, reportedSourcePosition } from "./reported-source-evidence.js";
@@ -131,7 +132,7 @@ function unverified(f: EvidenceFacts): SecurityCheckResult {
   const detail =
     cannot.length > 0 && f.proof
       ? `unverified: ${cannot.length} of ${f.proof.total} negative controls could not run: ${cannot.map((n) => plain(n)).join("; ")}`
-      : `unverified: the negative controls did not run${note}. Run \`kit usage prove\` to see them`;
+      : `unverified: the negative controls did not run${note}. Run \`kit usage --prove\` to see them`;
   return { ...base, status: "warn", didNotRun: true, detail };
 }
 
@@ -243,7 +244,7 @@ function failedControlVerdict(proof: GateProof | null): SecurityCheckResult | nu
     ),
     detail: `${proof.failed.length} of ${proof.total} negative controls did not hold: ${names}`,
     suggestion:
-      "Run `kit usage prove` to see what each control did, and fix the gate before relying on it.",
+      "Run `kit usage --prove` to see what each control did, and fix the gate before relying on it.",
   };
 }
 
@@ -359,7 +360,7 @@ export function judgeEvidence(f: EvidenceFacts): SecurityCheckResult {
   };
 }
 
-/** The control, as `kit usage prove` reports it. */
+/** The control, as `kit usage --prove` reports it. */
 export interface ControlResult {
   name: string;
   observed: string;
@@ -414,21 +415,15 @@ export interface EvidenceDeps {
 
 async function defaultDeps(): Promise<EvidenceDeps> {
   const { gateLiveness } = await import("./agent-config.js");
-  const { activeClaudeGateSettings, withUserGates } = await import("./gate-liveness-user.js");
+  const { withUserGates } = await import("./gate-liveness-user.js");
   const { proveFloor, usageProofTarget } = await import("./usage-prove.js");
   const { isReadOnlyMode } = await import("./read-only-mode.js");
-  const { gateIdentityFacts } = await import("./gate-identity.js");
   const { observeTargetGitDetector } = await import("./git-detector-evidence.js");
-  const { getKitVersionSync } = await import("./update-check.js");
   return {
     now: () => Date.now(),
     liveness: (root) => withUserGates(gateLiveness(root)),
     prove: (root, launches) => classifyControls(proveFloor(root, { launches }).controls),
-    identity: (root) =>
-      gateIdentityFacts(root, getKitVersionSync(), undefined, {
-        target: usageProofTarget(),
-        userSettings: activeClaudeGateSettings(),
-      }),
+    identity: (root) => readConfiguredGateIdentity(root, usageProofTarget()),
     canRun: () => !isReadOnlyMode(),
     skipped: (root, canRun) => readSkippedCommits(root, canRun ? undefined : null),
     gitDetector: observeTargetGitDetector,
@@ -465,54 +460,6 @@ export async function readSkippedCommits(
   };
 }
 
-function readIdentity(root: string, read: EvidenceDeps["identity"]): GateIdentityFacts | undefined {
-  try {
-    return read?.(root);
-  } catch {
-    return undefined;
-  }
-}
-
-function afterProof(
-  before: GateIdentityFacts | undefined,
-  after: GateIdentityFacts | undefined,
-): GateIdentityFacts | undefined {
-  if (after?.proofBinding !== "matched") return after;
-  if (before?.proofBinding === "matched" && before.proofWitness === after.proofWitness)
-    return after;
-  return { ...after, proofBinding: "unverified" };
-}
-
-function refreshControls(
-  root: string,
-  d: EvidenceDeps,
-  wired: boolean,
-  canRun: boolean,
-): Pick<EvidenceFacts, "proof" | "identity" | "refreshNote"> {
-  if (!wired) return { proof: null };
-  const before = readIdentity(root, d.identity);
-  if (!canRun) {
-    return {
-      proof: null,
-      identity: before,
-      refreshNote: "read-only mode: the controls were not run",
-    };
-  }
-  try {
-    const proof = d.prove(
-      root,
-      before?.proofBinding === "matched" ? before.proofLaunches : undefined,
-    );
-    return { proof, identity: afterProof(before, readIdentity(root, d.identity)) };
-  } catch (err) {
-    return {
-      proof: null,
-      identity: before,
-      refreshNote: `the controls could not run: ${err instanceof Error ? err.message : String(err)}`,
-    };
-  }
-}
-
 /** The evidence row for a checkout. Runs the controls, never throws. */
 export async function checkEnforcementEvidence(
   root: string,
@@ -526,7 +473,9 @@ export async function checkEnforcementEvidence(
     liveness.envGate &&
     liveness.problems.length === 0;
   const canRun = d.canRun();
-  const controls = refreshControls(root, d, wired, canRun);
+  const controls = wired
+    ? runBoundGateControls(root, { read: d.identity, run: d.prove, canRun })
+    : { proof: null };
   const [bypass, gitDetector] = await Promise.all([
     d.skipped(root, canRun).catch(() => ({ entries: [], incomplete: true as const })),
     wired && canRun

@@ -1,10 +1,5 @@
 /**
- * `enforcement evidence`: what kit can show about the gates beyond "configured". A gate that is wired
- * and never exercised is a belief and not evidence, and a model can go round a gate that was only
- * ever configured. The row joins three facts: the gates are wired (liveness), the negative controls
- * held just now (they run on every check, and their result is not stored, because a stored result
- * is a claim in a file the checked agent can write), and recent records from the local bypass log.
- * It never reads "pass" from configuration alone.
+ * Enforcement evidence combines observed gate wiring, fresh controls, and recent bypass records.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -33,9 +28,12 @@ const wired = { installGate: true, envGate: true, everInstalled: true, problems:
 const held: GateProof = { total: 6, failed: [], inconclusive: [], notRun: [] };
 const configuredDetector = { status: "configured" } as const;
 const unbound = { notKit: [], otherVersions: [] };
+const testLaunch = { nodePath: "/fixture/node", cliPath: "/fixture/cli.js" };
 const matched: NonNullable<EvidenceFacts["identity"]> = {
   ...unbound,
   proofBinding: "matched",
+  proofWitness: "stable",
+  proofLaunches: { "gate-bash": testLaunch, "gate-env": testLaunch },
 };
 
 const facts = (over: Partial<EvidenceFacts> = {}): EvidenceFacts => ({
@@ -390,8 +388,7 @@ describe("checkEnforcementEvidence", () => {
 
   it("withholds approval when the observed identity changes during the controls", async () => {
     let witness = "before";
-    const launch = { nodePath: "/fixture/node", cliPath: "/fixture/cli.js" };
-    const proofLaunches = { "gate-bash": launch, "gate-env": launch };
+    const proofLaunches = { "gate-bash": testLaunch, "gate-env": testLaunch };
     const d = deps({
       identity: () => ({ ...matched, proofWitness: witness, proofLaunches }),
       prove: (_root, observed) => {

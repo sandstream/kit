@@ -20,6 +20,7 @@
 
 import { c } from "../utils/colors.js";
 import { hasFlag, flagValue } from "../utils/flags.js";
+import { describeUsageProof, renderUsageMarkdown } from "../usage-markdown.js";
 import type { UsageFacts } from "../usage-report.js";
 import { WIDTH, bar, clip, line, num, plain, rule } from "../usage-box.js";
 
@@ -363,14 +364,13 @@ function renderProof(f: UsageFacts): string[] {
   const p = f.proof;
   if (!p) {
     return [
-      line(`${c.dim}not run — the controls cost a few seconds${c.reset}`),
-      line(""),
-      line(`${c.dim}\`kit usage --prove\` hands the floor inputs it MUST refuse and${c.reset}`),
-      line(`${c.dim}reports what happened. Counting recorded activity proves the${c.reset}`),
-      line(`${c.dim}gate existed; a negative control proves it still works.${c.reset}`),
+      line(`${c.dim}No controls ran.${c.reset}`),
+      line(`${c.dim}Run \`kit usage --prove\` to check the configured gates.${c.reset}`),
     ];
   }
-  const out: string[] = [];
+  const [configuration, controls] = describeUsageProof(p);
+  const out = [line(`${p.ok ? c.green : c.yellow}${configuration}${c.reset}`), line(controls)];
+  if (p.controls.length) out.push(line(""));
   for (const ctl of p.controls) {
     const icon = ctl.ok
       ? `${c.green}✓${c.reset}`
@@ -381,15 +381,7 @@ function renderProof(f: UsageFacts): string[] {
     out.push(line(`${icon} ${clip(ctl.name, WIDTH - 2)}`));
     out.push(line(`   ${c.dim}${clip(ctl.observed, WIDTH - 3)}${c.reset}`));
   }
-  out.push(line(""));
-  out.push(
-    line(
-      p.ok
-        ? `${c.green}every control held${c.reset}`
-        : `${c.red}a control did not hold — the floor is not doing what it claims${c.reset}`,
-    ),
-  );
-  if (p.note) out.push(line(`${c.yellow}!${c.reset} ${c.dim}${p.note.slice(0, 58)}${c.reset}`));
+  if (p.note) out.push(line(`${c.yellow}!${c.reset} ${c.dim}${clip(p.note, WIDTH - 2)}${c.reset}`));
   return out;
 }
 
@@ -465,8 +457,10 @@ async function printDocument(facts: UsageFacts): Promise<boolean> {
   // The controls spawn real gate invocations, so they are opt-in: a dashboard that costs seconds
   // every time it opens is a dashboard nobody opens.
   if (hasFlag(process.argv, "--prove")) {
-    const { proveFloor } = await import("../usage-prove.js");
-    facts.proof = proveFloor(process.cwd(), { deep: hasFlag(process.argv, "--deep") });
+    const { proveConfiguredUsage } = await import("../usage-configured-proof.js");
+    facts.proof = proveConfiguredUsage(process.cwd(), {
+      deep: hasFlag(process.argv, "--deep"),
+    });
   }
   if (hasFlag(process.argv, "--json")) {
     console.log(JSON.stringify(facts, null, 2));
@@ -474,7 +468,6 @@ async function printDocument(facts: UsageFacts): Promise<boolean> {
   }
   // Headings and tables for a phone, a chat or a PR comment, where the 66-column box wraps.
   if (hasFlag(process.argv, "--markdown")) {
-    const { renderUsageMarkdown } = await import("../usage-markdown.js");
     console.log(renderUsageMarkdown(facts));
     return true;
   }

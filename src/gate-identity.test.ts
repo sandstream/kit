@@ -217,6 +217,28 @@ function writeGateProofSettings(path: string, commands: [string, string][]): voi
   );
 }
 
+it("distinguishes positively empty settings from a malformed command or a partial install", (t) => {
+  const root = sandbox(t);
+  const home = sandbox(t);
+  const cli = fakePackage(root, "sandstream-kit", "7.5.0");
+  const local = join(root, ".claude", "settings.local.json");
+  mkdirSync(join(root, ".claude"));
+  const inspect = () =>
+    gateIdentityFacts(root, "7.5.0", home, {
+      target: { nodePath: process.execPath, cliPath: cli },
+      managedDir: join(home, "managed"),
+    });
+  assert.equal(inspect().proofBinding, "unwired");
+  writeFileSync(local, "{}");
+  assert.equal(inspect().proofBinding, "unwired");
+  writeFileSync(local, '{"hooks":{"PreToolUse":[{"hooks":[{"type":"command"}]}]}}');
+  assert.equal(inspect().proofBinding, "unverified");
+  writeFileSync(local, '{"disableAllHooks":""}');
+  assert.equal(inspect().proofBinding, "unverified");
+  writeGateProofSettings(local, [["Bash", `"${process.execPath}" "${cli}" gate-bash`]]);
+  assert.equal(inspect().proofBinding, "unverified");
+});
+
 describe("gateIdentityFacts: proof boundary", () => {
   const command = (cli: string, gate: string) => `"${process.execPath}" "${cli}" ${gate}`;
 

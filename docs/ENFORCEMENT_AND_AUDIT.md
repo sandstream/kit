@@ -139,7 +139,7 @@ who already owns your user account.
 belief about a file. The `enforcement evidence` row of `kit check` adds what kit can show:
 
 - **Wired.** Kit found configured install and environment-write gates.
-- **Refuses.** The controls from `kit usage prove` gave the expected result in this check. The
+- **Refuses.** The controls from `kit usage --prove` gave the expected result in this check. The
   install gate refused an unverifiable install and allowed a harmless command. The
   environment-write gate refused a plaintext credential and allowed a harmless write.
 - **Bypassed.** Kit reports recent records from the local skipped-hook log, including
@@ -150,6 +150,12 @@ It invokes the verified Node and Kit entrypoint with the observed PATH prefix. I
 and settings before and after the run. A different or unverified launch cannot pass. A
 failed control remains a failure. The Git controls test a blocked and a clean commit in a
 private repository with its own home directory and wrapper.
+
+`kit usage --prove` reports the configured proof and the raw controls separately. A checkout
+without gate wiring can still run controls against this Kit installation. That run cannot
+pass the configured proof. In JSON, `proof.ok` is the configured result, `configuration`
+describes the observed wiring, and `controlsHeld` is null when no controls ran.
+Read-only mode can inspect the wiring and leaves the controls unrun.
 
 A missing or unverified detector leaves Git coverage unverified. A readable empty log
 accounts for the records Kit observed. The installed detector describes the current

@@ -60,16 +60,44 @@ describe("renderTab", () => {
     const name = "env-write gate refuses a plaintext credential in .env";
     const proved = {
       ...facts,
-      proof: { ok: true, controls: [{ name, ok: true, observed: "exit 2, blocked" }] },
-    } as typeof facts;
+      proof: {
+        configuration: "matched",
+        controlsHeld: true,
+        ok: true,
+        controls: [
+          {
+            name,
+            expected: "refused",
+            observed: "exit 2, blocked",
+            verdict: "refused",
+            ok: true,
+          },
+        ],
+      },
+    } satisfies typeof facts;
     const rendered = renderTab(proved, "proof", { interactive: false });
     assert.match(rendered, /refuses a plaintext credential in \.env/);
+    assert.match(rendered, /Configured gate proof passed/);
+    assert.match(rendered, /Every control held/);
+
+    const unverified: typeof facts = {
+      ...proved,
+      proof: {
+        ...proved.proof,
+        configuration: "unverified",
+        ok: false,
+      },
+    };
+    const unverifiedTab = renderTab(unverified, "proof", { interactive: false });
+    assert.match(unverifiedTab, /Configured gate proof is unverified/);
+    assert.match(unverifiedTab, /Every control held/);
+    assert.doesNotMatch(unverifiedTab, /Configured gate proof passed/);
   });
 
   it("tells the operator the proof has not been run rather than implying it passed", () => {
     const rendered = renderTab(facts, "proof", { interactive: false });
-    assert.match(rendered, /not run/);
-    assert.doesNotMatch(rendered, /every control held/);
+    assert.match(rendered, /No controls ran/);
+    assert.doesNotMatch(rendered, /Every control held/);
   });
 });
 
