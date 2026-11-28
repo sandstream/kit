@@ -165,6 +165,7 @@ function requestedPrescanProblem(
   onlyChecks?: string[],
   skipChecks?: string[],
 ): string | undefined {
+  if (report.readGap) return "Prescan report contains inconsistent finding evidence.";
   const unavailable = report.findings.find(
     ({ builtinCheck, category }) =>
       category === "prescan-check-coverage" && builtinCheck && onlyChecks?.includes(builtinCheck),
@@ -278,6 +279,7 @@ async function cmdSecurityPrescan(): Promise<boolean> {
           reportPath: report.reportPath,
           summaryPath: report.summaryPath,
           coveragePath: report.coveragePath,
+          readGap: report.readGap,
           findings: report.findings,
         },
         null,

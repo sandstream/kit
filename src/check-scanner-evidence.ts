@@ -5,6 +5,14 @@ import { failedDetail, type ExecResult } from "./utils/execFileNoThrow.js";
 export type ScannerReportGap = "missing" | "malformed" | "partial" | "unsupported" | "unavailable";
 export type ScannerEvidenceStatus = ScannerReportGap | "stale" | "complete" | "complete-empty";
 
+export function hasCompleteEmptyContradiction(
+  status: ScannerEvidenceStatus | undefined,
+  hasFindings: boolean | undefined,
+  sources: readonly unknown[] | undefined,
+): boolean {
+  return status === "complete-empty" && (hasFindings === true || Boolean(sources?.length));
+}
+
 export interface ScannerReport {
   count: number;
   findingSources?: FindingSource[];

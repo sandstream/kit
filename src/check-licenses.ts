@@ -1,5 +1,6 @@
 import { access } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
+import { parse } from "smol-toml";
 import {
   isOtherScannerFormat,
   scannerEvidence,
@@ -13,16 +14,19 @@ import type { SecurityCheckResult } from "./check-security.js";
 import { readLicenseInventory, type LicenseInventory } from "./license-installed-inventory.js";
 import {
   reportedFindingLabels,
+  reportedPositionOrLabels,
   validatedFindingFile,
   validatedFindingLabel,
   type FindingSource,
 } from "./reported-source-evidence.js";
+import { tomlDeclarationLines } from "./toml-declaration-lines.js";
 import { execFileNoThrow, failedDetail, type ExecResult } from "./utils/execFileNoThrow.js";
 import { redactSecrets } from "./utils/redactSecrets.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
 
 const PROBLEMATIC_LICENSES = ["GPL", "AGPL", "LGPL", "CPAL", "OSL", "EUPL"];
 const BASE = { category: "supply-chain", name: "license check" } as const;
+const CONFIG = ".kit.toml";
 
 function unavailable(): SecurityCheckResult {
   return {
@@ -75,16 +79,20 @@ interface AllowRule {
 interface Allowlist {
   rules: AllowRule[];
   /** Entries that miss a license or a reason. They are reported, never applied. */
-  invalid: string[];
+  invalid: { pattern: string; source: FindingSource }[];
 }
 
 const NO_ALLOWLIST: Allowlist = { rules: [], invalid: [] };
 
 async function loadAllowlist(root: string): Promise<Allowlist> {
   let allow: Record<string, { license?: string; reason?: string }> | undefined;
+  let content: string | undefined;
   try {
     const { loadConfig } = await import("./config.js");
-    allow = (await loadConfig(resolve(root, ".kit.toml"))).licenses?.allow;
+    const config = await loadConfig(resolve(root, CONFIG), undefined, (text) => {
+      content = text;
+    });
+    allow = config.licenses?.allow;
   } catch {
     return NO_ALLOWLIST; // no .kit.toml, or one that other checks already report
   }
@@ -96,7 +104,24 @@ async function loadAllowlist(root: string): Promise<Allowlist> {
     if (license && entry.reason?.trim()) rules.push({ pattern, license });
     else invalid.push(pattern);
   }
-  return { rules, invalid };
+  const lines =
+    invalid.length && content !== undefined
+      ? tomlDeclarationLines(content, parse(content), ["licenses", "allow"])
+      : undefined;
+  return {
+    rules,
+    invalid: invalid.map((pattern) => ({
+      pattern,
+      source: {
+        severity: "low",
+        evidence: reportedPositionOrLabels(
+          CONFIG,
+          lines?.get(pattern) ?? undefined,
+          "license-allow-entry-incomplete",
+        ),
+      },
+    })),
+  };
 }
 
 /** Package name from a license-checker key such as `@scope/name@1.2.3`. */
@@ -236,16 +261,9 @@ function compareInventory(
   };
 }
 
-function licenseVerdict(report: LicenseReport, invalidRules: string[]): SecurityCheckResult {
+function licenseVerdict(report: LicenseReport): SecurityCheckResult {
   const { violations, accepted } = report;
-  const notes: string[] = [];
-  if (accepted.length) notes.push(`${accepted.length} accepted: ${listed(accepted)}`);
-  if (invalidRules.length) {
-    notes.push(
-      `ignored [licenses.allow] entries with no reason or license: ${listed(invalidRules)}`,
-    );
-  }
-  const suffix = notes.length ? ` (${notes.join("; ")})` : "";
+  const suffix = accepted.length ? ` (${accepted.length} accepted: ${listed(accepted)})` : "";
   if (report.count > 0) {
     return {
       ...BASE,
@@ -258,14 +276,31 @@ function licenseVerdict(report: LicenseReport, invalidRules: string[]): Security
       findingSources: report.findingSources,
     };
   }
-  const detail = `no problematic licenses found${suffix}`;
-  if (invalidRules.length === 0) return { ...BASE, status: "pass", detail };
+  return { ...BASE, status: "pass", detail: `no problematic licenses found${suffix}` };
+}
+
+function withAllowlistIssues(
+  row: SecurityCheckResult,
+  invalid: Allowlist["invalid"],
+): SecurityCheckResult {
+  if (invalid.length === 0) return row;
+  const patterns = invalid.map(({ pattern }) => validatedFindingLabel(pattern) ?? "(invalid key)");
+  const detail = `ignored [licenses.allow] entries with no reason or license: ${listed(patterns)}`;
+  const findingSources = [...(row.findingSources ?? []), ...invalid.map(({ source }) => source)];
+  const located = findingSources.filter(({ evidence }) => evidence.status === "located").length;
   return {
-    ...BASE,
-    status: "warn",
-    detail,
-    severity: "low",
-    suggestion: "Give each [licenses.allow] entry in .kit.toml both a license and a reason.",
+    ...row,
+    status: row.status === "pass" ? "warn" : row.status,
+    detail: `${row.detail} (${detail})`,
+    severity: row.severity ?? "low",
+    suggestion:
+      row.suggestion ??
+      "Give each [licenses.allow] entry in .kit.toml both a license and a reason.",
+    evidenceStatus: row.evidenceStatus === "complete-empty" ? "complete" : row.evidenceStatus,
+    hasFindings: true,
+    expectedLocatedFindingCount: located,
+    expectedReportedFindingCount: findingSources.length - located,
+    findingSources,
   };
 }
 
@@ -281,7 +316,7 @@ export async function checkLicenses(
       return { ...BASE, status: "skip", detail: "no package.json found" };
   }
   const bin = await tools.resolveToolBin("license-checker");
-  if (!bin) return unavailable();
+  if (!bin) return withAllowlistIssues(unavailable(), (await loadAllowlist(root)).invalid);
   const inventory = readLicenseInventory(root);
   const result = await tools.execFileNoThrow(bin, ["--json", "--production"], {
     timeout: 120_000,
@@ -290,6 +325,9 @@ export async function checkLicenses(
   const allowlist = await loadAllowlist(root);
   const report = readReport(root, result.stdout, allowlist.rules);
   const gap = scannerGap(report, result) ?? compareInventory(root, inventory, report.packages);
-  if (gap && !result.ok && report.count === 0) return failure(result, gap);
-  return scannerEvidence(licenseVerdict(report, allowlist.invalid), report.count, gap);
+  const row =
+    gap && !result.ok && report.count === 0
+      ? failure(result, gap)
+      : scannerEvidence(licenseVerdict(report), report.count, gap);
+  return withAllowlistIssues(row, allowlist.invalid);
 }

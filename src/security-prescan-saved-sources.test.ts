@@ -141,3 +141,12 @@ it("marks an explicit positive without a source as partial", async (t) => {
   assert.equal(report.readGap, "partial");
   assert.deepEqual(report.findings, [{ ...positive, evidenceStatus: "partial" }]);
 });
+
+it("retains a positive from an older saved report that claims empty coverage", async (t) => {
+  const row = { ...positive, findingSources: [reportedFinding] };
+  const report = await readRows(t, { ...row, evidenceStatus: "complete-empty" });
+  assert.equal(report.readGap, "partial");
+  assert.deepEqual(report.findings, [
+    { ...row, evidenceStatus: "partial", evidenceConflict: "complete-empty-with-findings" },
+  ]);
+});

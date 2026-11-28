@@ -1,3 +1,4 @@
+import { hasCompleteEmptyContradiction } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import { locateJsonPropertyLines } from "./json-property-lines.js";
 import type { BuildHit } from "./scan-build.js";
@@ -183,8 +184,9 @@ function hasRequiredFindingEvidence(
 }
 
 const INCOMPLETE_SOURCE_NOTE = "; scan incomplete: finding source evidence could not be verified";
+const INCOMPLETE_COVERAGE_NOTE = "; scan incomplete: reported findings contradict empty coverage";
 
-function incompleteFindingEvidence(row: SecurityCheckResult): SecurityCheckResult {
+function incompleteFindingEvidence(row: SecurityCheckResult, note: string): SecurityCheckResult {
   const complete = row.evidenceStatus === "complete" || row.evidenceStatus === "complete-empty";
   return {
     ...row,
@@ -192,9 +194,7 @@ function incompleteFindingEvidence(row: SecurityCheckResult): SecurityCheckResul
     didNotRun: true,
     scanIncomplete: true,
     ...(complete ? { evidenceStatus: "partial" as const } : {}),
-    detail: row.detail.endsWith(INCOMPLETE_SOURCE_NOTE)
-      ? row.detail
-      : row.detail + INCOMPLETE_SOURCE_NOTE,
+    detail: row.detail.endsWith(note) ? row.detail : row.detail + note,
   };
 }
 
@@ -211,28 +211,32 @@ export function checkFindingEvidence(row: SecurityCheckResult): SecurityCheckRes
   const sourceEvidence = checkedSource(originalEvidence);
   const checked = checkedFindings(originalFindings);
   const { findingSources } = checked;
+  const contradictory = hasCompleteEmptyContradiction(
+    row.evidenceStatus,
+    row.hasFindings || usableSource(sourceEvidence),
+    findingSources,
+  );
   let rejected =
     checked.rejected ||
     sourceEvidence !== originalEvidence ||
     !hasRequiredFindingEvidence(findingSources, sourceEvidence, row.hasFindings);
-  const declared = [
+  const expectedCounts = [
     expectedLocatedFindingCount,
     expectedArchiveFindingCount,
     expectedReportedFindingCount,
-  ].some((count) => count !== undefined);
+  ];
+  const declared = expectedCounts.some((count) => count !== undefined);
   if (declared) {
-    rejected ||= !matchesExpectedFindings(
-      findingSources,
-      expectedLocatedFindingCount ?? 0,
-      expectedArchiveFindingCount ?? 0,
-      expectedReportedFindingCount ?? 0,
-    );
+    const [lines, bytes, reported] = expectedCounts.map((count) => count ?? 0);
+    rejected ||= !matchesExpectedFindings(findingSources, lines, bytes, reported);
   }
-  if (!rejected && !declared) return row;
+  if (!rejected && !contradictory && !declared) return row;
   const projected = {
     ...result,
     ...(sourceEvidence ? { sourceEvidence } : {}),
     ...(findingSources ? { findingSources } : {}),
   };
-  return rejected ? incompleteFindingEvidence(projected) : projected;
+  if (rejected) return incompleteFindingEvidence(projected, INCOMPLETE_SOURCE_NOTE);
+  if (contradictory) return incompleteFindingEvidence(projected, INCOMPLETE_COVERAGE_NOTE);
+  return projected;
 }

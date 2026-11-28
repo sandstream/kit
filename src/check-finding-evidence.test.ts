@@ -36,6 +36,38 @@ it("requires evidence for a confirmed finding even when no count was declared", 
   assert.deepEqual(checkFindingEvidence(diagnostic), diagnostic);
 });
 
+it("rejects empty coverage that contradicts a finding and keeps the source", () => {
+  for (const hasFindings of [true, undefined] as const) {
+    const result = checkFindingEvidence({
+      ...finding,
+      status: "warn",
+      evidenceStatus: "complete-empty",
+      hasFindings,
+      findingSources: [ruleSource],
+    });
+    assert.equal(result.status, "warn");
+    assert.equal(result.evidenceStatus, "partial");
+    assert.equal(result.didNotRun, true);
+    assert.equal(result.scanIncomplete, true);
+    assert.match(result.detail, /reported findings contradict empty coverage/);
+    assert.deepEqual(result.findingSources, [ruleSource]);
+    assert.equal(gateStatus(result), "fail");
+    assert.deepEqual(checkFindingEvidence(result), result);
+    assert.equal(securityCheckToJson(result).evidenceStatus, "partial");
+  }
+});
+
+it("keeps an empty coverage result with no positive findings", () => {
+  const result: SecurityCheckResult = {
+    name: "fixture coverage",
+    category: "exposure",
+    status: "pass",
+    detail: "No findings",
+    evidenceStatus: "complete-empty",
+  };
+  assert.equal(checkFindingEvidence(result), result);
+});
+
 it("requires evidence for each attached finding and retains its usable siblings", () => {
   const unlabeled: FindingSource = { evidence: { status: "missing" } };
   const labels: FindingSource = {

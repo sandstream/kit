@@ -171,18 +171,24 @@ type LicenseFixtureOptions = {
   report?: FixtureRows;
   exitCode?: number;
   packages?: TestPackage[];
+  unavailable?: boolean;
 };
 
 async function licenseResult(
   kitToml: string | null,
-  { report = LGPL_REPORT, exitCode = 0, packages = LGPL_PACKAGES }: LicenseFixtureOptions = {},
+  {
+    report = LGPL_REPORT,
+    exitCode = 0,
+    packages = LGPL_PACKAGES,
+    unavailable = false,
+  }: LicenseFixtureOptions = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "kit-license-allow-"));
   try {
     writeProject(root, packages);
     if (kitToml !== null) writeFileSync(join(root, ".kit.toml"), kitToml);
     return await checkLicenses(root, {
-      resolveToolBin: async () => "scanner",
+      resolveToolBin: async () => (unavailable ? null : "scanner"),
       execFileNoThrow: async () => ({
         ok: exitCode === 0,
         exitCode,
@@ -195,12 +201,31 @@ async function licenseResult(
   }
 }
 
+function invalidAllowSource(line?: number) {
+  const label = { file: ".kit.toml", pattern: "license-allow-entry-incomplete" };
+  return {
+    severity: "low",
+    evidence:
+      line === undefined
+        ? { status: "missing", reported: [label] }
+        : { status: "located", locations: [{ ...label, line }] },
+  };
+}
+
+const invalidAllow = [
+  "[licenses.allow]",
+  '"@img/sharp-libvips-*" = { license = "LGPL-3.0-or-later" }',
+  "",
+].join("\r\n");
+
 it("accepts a copyleft package that the repo allowlists with a reason", async () => {
   const result = await licenseResult(
     '[licenses.allow]\n"@img/sharp-libvips-*" = { license = "LGPL-3.0-or-later", reason = "dynamically linked optional binary of sharp" }\n',
   );
   assert.equal(result.status, "pass");
   assert.equal(result.evidenceStatus, "complete-empty");
+  assert.equal(result.hasFindings, undefined);
+  assert.equal(result.findingSources, undefined);
   assert.match(result.detail, /1 accepted/);
   assert.match(result.detail, /@img\/sharp-libvips-darwin-arm64@1\.3\.4/);
 });
@@ -214,12 +239,74 @@ it("still warns when the allowlisted package reports a different license", async
 });
 
 it("rejects an allowlist entry without a reason and keeps the warning", async () => {
-  const result = await licenseResult(
-    '[licenses.allow]\n"@img/sharp-libvips-*" = { license = "LGPL-3.0-or-later" }\n',
-  );
+  const result = await licenseResult(invalidAllow);
   assert.equal(result.status, "warn");
+  assert.equal(result.severity, "medium");
+  assert.equal(result.hasFindings, true);
+  assert.equal(result.evidenceStatus, "complete");
+  assert.equal(result.expectedLocatedFindingCount, 1);
+  assert.equal(result.expectedReportedFindingCount, 1);
   assert.match(result.detail, /no reason/);
   assert.match(result.detail, /@img\/sharp-libvips-\*/);
+  assert.deepEqual(result.findingSources, [
+    {
+      severity: "medium",
+      package: { ecosystem: "npm", name: "@img/sharp-libvips-darwin-arm64", version: "1.3.4" },
+      evidence: { status: "missing", reported: [{ pattern: "LGPL-3.0-or-later" }] },
+    },
+    invalidAllowSource(2),
+  ]);
+});
+
+it("cites incomplete entries even when the scanner finds no copyleft license", async () => {
+  const config = [
+    "version = 1",
+    "[licenses.allow]",
+    'fixture-absent = { license = "GPL-3.0", reason = "  " }',
+    'fixture-missing = { reason = "fixture reason must stay private" }',
+    "",
+  ].join("\r\n");
+  const result = await licenseResult(config, { report: rootReport, packages: [] });
+  assert.equal(result.status, "warn");
+  assert.equal(result.severity, "low");
+  assert.equal(result.hasFindings, true);
+  assert.equal(result.evidenceStatus, "complete");
+  assert.equal(result.didNotRun, undefined);
+  assert.equal(result.expectedLocatedFindingCount, 2);
+  assert.equal(result.expectedReportedFindingCount, 0);
+  assert.deepEqual(result.findingSources, [invalidAllowSource(3), invalidAllowSource(4)]);
+  assert.doesNotMatch(JSON.stringify(result), /fixture reason must stay private/);
+});
+
+it("keeps a report-only source when an exception declaration has no verified line", async () => {
+  const result = await licenseResult(
+    'version = 1\nlicenses.allow.fixture.reason = "fixture justification"\n',
+    { report: rootReport, packages: [] },
+  );
+  assert.equal(result.evidenceStatus, "complete");
+  assert.equal(result.hasFindings, true);
+  assert.equal(result.expectedLocatedFindingCount, 0);
+  assert.equal(result.expectedReportedFindingCount, 1);
+  assert.deepEqual(result.findingSources, [invalidAllowSource()]);
+});
+
+it("retains verified local warnings through unavailable and partial scanner coverage", async () => {
+  const cases = [
+    { options: { unavailable: true }, evidenceStatus: "unavailable", scanIncomplete: undefined },
+    { options: { exitCode: 1, report: {} }, evidenceStatus: "unavailable", scanIncomplete: true },
+    { options: { report: rootReport }, evidenceStatus: "partial", scanIncomplete: true },
+  ] as const;
+  for (const { options, evidenceStatus, scanIncomplete } of cases) {
+    const result = await licenseResult(invalidAllow, options);
+    assert.equal(result.status, "warn");
+    assert.equal(result.didNotRun, true);
+    assert.equal(result.evidenceStatus, evidenceStatus);
+    assert.equal(result.scanIncomplete, scanIncomplete);
+    assert.equal(result.hasFindings, true);
+    assert.match(result.detail, /no reason or license/);
+    assert.doesNotMatch(result.detail, /no problematic licenses found/);
+    assert.deepEqual(result.findingSources, [invalidAllowSource(2)]);
+  }
 });
 
 it("matches an exact package name without a wildcard, and not a longer name", async () => {

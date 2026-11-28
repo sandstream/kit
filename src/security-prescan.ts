@@ -33,7 +33,10 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { exec } from "./utils/exec.js";
-import type { ScannerEvidenceStatus } from "./check-scanner-evidence.js";
+import {
+  hasCompleteEmptyContradiction,
+  type ScannerEvidenceStatus,
+} from "./check-scanner-evidence.js";
 import type { FindingSource } from "./reported-source-evidence.js";
 import {
   checkBumblebee,
@@ -80,6 +83,7 @@ export interface PrescanFinding {
   findingSources?: FindingSource[];
   expectedReportedFindingCount?: number;
   evidenceStatus?: ScannerEvidenceStatus;
+  evidenceConflict?: "complete-empty-with-findings";
   didNotRun?: true;
   builtinCheck?: PrescanBuiltinCheckId;
 }
@@ -531,6 +535,23 @@ async function preparePrescanChecks(
   return { bumblebeeInstall, npmAuditRefusal: usesNpm ? refusal : undefined };
 }
 
+function reconcileFindingCoverage(
+  rows: PrescanFinding[],
+): Pick<PrescanReport, "findings" | "readGap"> {
+  const findings = rows.map((row): PrescanFinding => {
+    if (
+      row.evidenceConflict !== "complete-empty-with-findings" &&
+      !hasCompleteEmptyContradiction(row.evidenceStatus, row.hasFindings, row.findingSources)
+    )
+      return row;
+    return { ...row, evidenceStatus: "partial", evidenceConflict: "complete-empty-with-findings" };
+  });
+  // Keep the conflict in NDJSON so reloading the downgraded row still reports the gap.
+  return findings.some((row) => row.evidenceConflict === "complete-empty-with-findings")
+    ? { findings, readGap: "partial" }
+    : { findings };
+}
+
 export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
   const startedAt = new Date().toISOString();
   const allRepos = await findRepos(opts.root, opts.maxDepth ?? 4);
@@ -560,17 +581,19 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
     await runRepoPrescan(repo, perRepoChecks, ctx, findings, coverage);
   }
 
-  const finishedAt = new Date().toISOString();
+  const observed = reconcileFindingCoverage(findings);
   const report: PrescanReport = {
     startedAt,
-    finishedAt,
+    finishedAt: new Date().toISOString(),
     root: opts.root,
     repoCount: repos.length,
-    findings,
-    ...(coverage.gitleaks.length && { gitleaksCoverage: coverage.gitleaks }),
-    ...(coverage.npmAudit.length && { npmAuditCoverage: coverage.npmAudit }),
-    ...(coverage.bumblebee.length && { bumblebeeCoverage: coverage.bumblebee }),
-    ...(coverage.builtinChecks.length && { builtinChecks: coverage.builtinChecks }),
+    ...observed,
+    ...(!observed.readGap && {
+      ...(coverage.gitleaks.length && { gitleaksCoverage: coverage.gitleaks }),
+      ...(coverage.npmAudit.length && { npmAuditCoverage: coverage.npmAudit }),
+      ...(coverage.bumblebee.length && { bumblebeeCoverage: coverage.bumblebee }),
+      ...(coverage.builtinChecks.length && { builtinChecks: coverage.builtinChecks }),
+    }),
   };
 
   if (opts.persist !== false) {
@@ -596,6 +619,7 @@ export function renderSummary(report: PrescanReport): string {
   lines.push(`- **Finished**: ${report.finishedAt}`);
   lines.push(`- **Repos scanned**: ${report.repoCount}`);
   lines.push(`- **Total findings**: ${report.findings.length}`);
+  if (report.readGap) lines.push("- **Finding evidence**: incomplete");
   lines.push("");
   for (const sev of sevOrder) {
     const arr = bySev.get(sev) ?? [];

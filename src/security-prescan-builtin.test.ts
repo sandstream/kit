@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -7,7 +14,13 @@ import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import type { FindingSeverity } from "./reported-source-evidence.js";
 import { builtinRepoScope, observeBuiltinPrescanCheck } from "./security-prescan-builtin.js";
-import { runPrescan, type PrescanFinding } from "./security-prescan.js";
+import {
+  diffReports,
+  loadReport,
+  runPrescan,
+  type PrescanCheck,
+  type PrescanFinding,
+} from "./security-prescan.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 import { exec } from "./utils/exec.js";
 
@@ -326,4 +339,116 @@ it("keeps plugin rows separate from a built-in observation with the same categor
   assert.equal(report.findings[0]?.builtinCheck, "workflow-drift");
   assert.equal(report.findings[1]?.builtinCheck, undefined);
   assert.equal(report.builtinChecks?.length, 1);
+});
+
+function coverageFixtures(repo: string, timestamp: string) {
+  const coverageOnly: PrescanFinding = {
+    timestamp,
+    repo,
+    category: "fixture-coverage",
+    severity: "info",
+    detail: "Fixture coverage only",
+    evidenceStatus: "complete-empty",
+    findingSources: [],
+    expectedReportedFindingCount: 0,
+  };
+  const legacy: PrescanFinding = {
+    timestamp,
+    repo,
+    category: "fixture-legacy",
+    severity: "medium",
+    detail: "Legacy finding",
+  };
+  const positive: PrescanFinding = {
+    ...legacy,
+    category: "fixture",
+    detail: "Observed fixture finding",
+    hasFindings: true,
+    evidenceStatus: "complete-empty",
+    findingSources: [
+      {
+        evidence: {
+          status: "located",
+          locations: [{ file: ".github/workflows/security.yml", line: 1, pattern: "fixture-rule" }],
+        },
+      },
+    ],
+    expectedReportedFindingCount: 1,
+  };
+  const { hasFindings: _hasFindings, ...sourceOnly } = positive;
+  const locatedWithoutFlag = { ...sourceOnly, detail: "Observed source without finding flag" };
+  const flagged: PrescanFinding = {
+    ...positive,
+    detail: "Observed source with a previously recorded conflict",
+    evidenceStatus: "complete",
+    evidenceConflict: "complete-empty-with-findings",
+  };
+  const positives = [positive, locatedWithoutFlag, flagged];
+  return { coverageOnly, legacy, positives };
+}
+
+it("preserves live and saved positives while withholding contradictory coverage", async (t) => {
+  const repo = fixture(t);
+  await git(repo, "init", "-q", "--template=");
+  const workflows = join(repo, ".github", "workflows");
+  mkdirSync(workflows, { recursive: true });
+
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-11-28T12:00:00.000Z") });
+  const options = { root: repo, deep: true, onlyChecks: ["workflow-drift", "fixture"] };
+  const baseline = await runPrescan({ ...options, persist: false });
+  assert.equal(baseline.findings[0]?.category, "workflow-drift");
+  assert.equal(baseline.builtinChecks?.length, 1);
+
+  t.mock.timers.tick(1000);
+  writeFileSync(join(workflows, "security.yml"), "name: Fixture\n");
+  const { coverageOnly, legacy, positives } = coverageFixtures(repo, new Date().toISOString());
+  const extra: PrescanCheck = {
+    name: "fixture",
+    scope: "global",
+    tier: "default",
+    run: async () => [coverageOnly, legacy],
+  };
+  const clean = await runPrescan({ ...options, extraChecks: [extra], persist: false });
+  assert.equal(clean.readGap, undefined);
+  assert.equal(clean.builtinChecks?.length, 1);
+  assert.deepEqual(clean.findings, [coverageOnly, legacy]);
+  assert.deepEqual(diffReports(baseline, clean).removed, baseline.findings);
+
+  const live = await runPrescan({
+    ...options,
+    outDir: join(repo, "results"),
+    extraChecks: [{ ...extra, run: async () => [...positives, coverageOnly, legacy] }],
+  });
+  const expected = [
+    ...positives.map((row) => ({
+      ...row,
+      evidenceStatus: "partial",
+      evidenceConflict: "complete-empty-with-findings",
+    })),
+    coverageOnly,
+    legacy,
+  ];
+  assert.ok(live.reportPath);
+  assert.equal(live.readGap, "partial");
+  assert.equal(live.builtinChecks, undefined);
+  assert.equal(live.coveragePath, undefined);
+  assert.deepEqual(live.findings, expected);
+  assert.deepEqual(
+    readFileSync(live.reportPath, "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line)),
+    expected,
+  );
+  const saved = await loadReport(live.reportPath);
+  assert.equal(saved.readGap, "partial");
+  assert.equal(saved.builtinChecks, undefined);
+  assert.deepEqual(saved.findings, expected);
+
+  const diff = diffReports(baseline, live);
+  assert.deepEqual(diffReports(baseline, saved), diff);
+  assert.deepEqual(diff.removed, []);
+  assert.deepEqual(diff.unverified, baseline.findings);
+  assert.deepEqual(diff.added, expected);
+  assert.deepEqual(diff.reportGaps, [{ report: "latest", status: "partial" }]);
 });

@@ -1720,6 +1720,7 @@ function describeHistoryIgnoreProblems(
   return {
     ...row,
     status: row.status === "pass" ? "warn" : row.status,
+    evidenceStatus: row.evidenceStatus === "complete-empty" ? "complete" : row.evidenceStatus,
     detail: `${row.detail}. ${invalidLines.length} invalid .kit-secretsignore entr${invalidLines.length === 1 ? "y" : "ies"}. Check ${label} ${lines} for a valid match and reason.`,
   };
 }

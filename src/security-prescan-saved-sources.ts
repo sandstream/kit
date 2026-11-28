@@ -1,4 +1,8 @@
-import { scannerRecord, type ScannerEvidenceStatus } from "./check-scanner-evidence.js";
+import {
+  hasCompleteEmptyContradiction,
+  scannerRecord,
+  type ScannerEvidenceStatus,
+} from "./check-scanner-evidence.js";
 import { readFindingSources, type FindingSource } from "./reported-source-evidence.js";
 import { isPrescanBuiltinCheckId } from "./security-prescan-check-ids.js";
 import type { PrescanFinding, PrescanReport } from "./security-prescan.js";
@@ -11,7 +15,12 @@ type Envelope = Pick<
   Record<string, unknown>;
 type FindingMetadata = Pick<
   PrescanFinding,
-  "hasFindings" | "findingSources" | "expectedReportedFindingCount" | "evidenceStatus" | "didNotRun"
+  | "hasFindings"
+  | "findingSources"
+  | "expectedReportedFindingCount"
+  | "evidenceStatus"
+  | "evidenceConflict"
+  | "didNotRun"
 >;
 
 const SEVERITIES = new Set(["info", "low", "medium", "high", "critical"]);
@@ -53,13 +62,17 @@ function usable({ evidence, archiveEvidence }: FindingSource): boolean {
   return evidence.status === "located" || !!archiveEvidence || !!evidence.reported?.length;
 }
 
-function contradictoryStatus(
+function invalidCoverageClaims(
+  row: Envelope,
   status: ScannerEvidenceStatus | undefined,
-  hasFindings: boolean,
   sources: FindingSource[],
 ): boolean {
-  if (status === "complete-empty") return hasFindings || sources.length > 0;
-  return status === "complete" && sources.some(({ evidence }) => evidence.status === "invalid");
+  return (
+    row.evidenceConflict !== undefined ||
+    (row.didNotRun !== undefined && row.didNotRun !== true) ||
+    (row.evidenceStatus !== undefined && status === undefined) ||
+    (status === "complete" && sources.some(({ evidence }) => evidence.status === "invalid"))
+  );
 }
 
 function invalidSourceClaims(row: Envelope, sources: FindingSource[], expected?: number): boolean {
@@ -83,19 +96,24 @@ function readMetadata(row: Envelope): { metadata: FindingMetadata; invalid: bool
   const hasFindings = row.hasFindings === true;
   const expected = count(row.expectedReportedFindingCount);
   const status = readStatus(row.evidenceStatus);
+  const conflict: PrescanFinding["evidenceConflict"] =
+    row.evidenceConflict === "complete-empty-with-findings" ||
+    hasCompleteEmptyContradiction(status, hasFindings, sources)
+      ? "complete-empty-with-findings"
+      : undefined;
   const invalid =
     malformed ||
+    conflict !== undefined ||
     invalidSourceClaims(row, sources, expected) ||
-    (row.didNotRun !== undefined && row.didNotRun !== true) ||
-    (row.evidenceStatus !== undefined && status === undefined) ||
-    contradictoryStatus(status, hasFindings, sources);
-  const evidenceStatus = savedCoverageStatus(status, invalid);
+    invalidCoverageClaims(row, status, sources);
+  const evidenceStatus = conflict ? "partial" : savedCoverageStatus(status, invalid);
   return {
     metadata: {
       ...(hasFindings && { hasFindings: true }),
       ...((sources.length || Array.isArray(row.findingSources)) && { findingSources: sources }),
       ...(expected !== undefined && { expectedReportedFindingCount: expected }),
       ...(evidenceStatus && { evidenceStatus }),
+      ...(conflict && { evidenceConflict: conflict }),
       ...(row.didNotRun === true && { didNotRun: true }),
     },
     invalid,

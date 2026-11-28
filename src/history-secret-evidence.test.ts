@@ -345,6 +345,48 @@ describe("TruffleHog report evidence", shellFixtures, () => {
   });
 });
 
+it(
+  "reports an invalid exception as a finding without changing history coverage",
+  shellFixtures,
+  async () => {
+    await withRepo(async (root, tool) => {
+      writeFileSync(
+        join(root, ".kit-secretsignore"),
+        "# Ordinary comment\naaaaaaa:sample.txt:Accepted\n",
+      );
+      tool("trufflehog", emit("stderr", summary()));
+      const complete = await checkSecretsInCode(root);
+      assert.equal(complete.evidenceStatus, "complete");
+      assert.equal(complete.didNotRun, undefined);
+      assert.equal(complete.scanIncomplete, undefined);
+
+      tool("trufflehog", emit("stderr", summary(0, 0, 0)));
+      const partial = await checkSecretsInCode(root);
+      assert.equal(partial.evidenceStatus, "partial");
+      assert.equal(partial.didNotRun, true);
+      assert.equal(partial.scanIncomplete, true);
+      assert.equal(gateStatus(partial), "fail");
+
+      for (const row of [complete, partial]) {
+        assert.equal(row.status, "warn");
+        assert.equal(row.hasFindings, true);
+        assert.match(row.detail, /1 invalid \.kit-secretsignore entry.*line 2/);
+        assert.deepEqual(row.findingSources, [
+          {
+            severity: "medium",
+            evidence: {
+              status: "located",
+              locations: [
+                { file: ".kit-secretsignore", line: 2, pattern: "invalid-secrets-ignore-entry" },
+              ],
+            },
+          },
+        ]);
+      }
+    });
+  },
+);
+
 describe("Secret classification and empty Git history", shellFixtures, () => {
   it("keeps a finding active when its historical exception has no reason", async () => {
     await withRepo(async (root, tool) => {
