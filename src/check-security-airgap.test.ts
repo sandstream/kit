@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -111,6 +111,79 @@ it("reports an unavailable required Bumblebee scan without downloading under pro
 function shellJson(value: object): string {
   return "'" + JSON.stringify(value).replaceAll("'", "'\\''") + "'";
 }
+
+it(
+  "runs local Trivy without network-backed updates and preserves incomplete Terraform coverage",
+  posix,
+  async (t) => {
+    const fixture = securityFixture(t);
+    for (const [file, content] of [
+      ["Dockerfile", "FROM scratch\n"],
+      ["main.tf", "locals { fixture = true }\n"],
+      ["build.gradle", ""],
+      ["gradle.lockfile", "org.example:fixture:1.0=default\n"],
+    ]) {
+      writeFileSync(join(fixture.dir, file!), content!);
+    }
+    const envelope = {
+      SchemaVersion: 2,
+      ArtifactType: "filesystem",
+      ArtifactName: realpathSync(fixture.dir),
+    };
+    const fs = {
+      ...envelope,
+      Results: [{ Target: "gradle.lockfile", Class: "lang-pkgs", Type: "gradle" }],
+    };
+    const config = {
+      ...envelope,
+      Results: [
+        {
+          Target: "Dockerfile",
+          Class: "config",
+          Type: "dockerfile",
+          Misconfigurations: [{ ID: "fixture-finding", Severity: "HIGH", Status: "FAIL" }],
+        },
+      ],
+    };
+    tool(
+      fixture,
+      "trivy",
+      [
+        'printf "%s\\n" "$*" >> "$KIT_TEST_TOOL_WITNESS"',
+        'if [ "$1" = config ]; then',
+        '  printf "%s\\n" ' + shellJson(config),
+        "else",
+        '  printf "%s\\n" ' + shellJson(fs),
+        "fi",
+      ].join("\n"),
+    );
+    const checks = await runSecurity(fixture);
+    const invocations = readFileSync(fixture.toolWitness, "utf8").trim().split("\n");
+    const filesystem = invocations.filter((line) => line.startsWith("fs "));
+    assert.equal(filesystem.length, 2);
+    for (const line of filesystem) {
+      assert.match(line, /--offline-scan/);
+      assert.match(line, /--skip-db-update/);
+      assert.match(line, /--skip-java-db-update/);
+      assert.match(line, /--skip-version-check/);
+      assert.match(line, /--disable-telemetry/);
+    }
+    const iac = invocations.find((line) => line.startsWith("config "));
+    assert.ok(iac);
+    assert.match(iac, /--skip-check-update/);
+    assert.match(iac, /--disable-telemetry/);
+    const scanners = /--misconfig-scanners=([^ ]+)/.exec(iac)?.[1]?.split(",");
+    assert.ok(scanners);
+    assert.ok(scanners.includes("dockerfile"));
+    assert.ok(!scanners.includes("terraform"));
+    assert.equal(checkByName(checks, "trivy container scan").evidenceStatus, "complete-empty");
+    assert.equal(checkByName(checks, "trivy fs (gradle)").evidenceStatus, "complete-empty");
+    const row = checkByName(checks, "trivy config (IaC)");
+    assert.equal(row.evidenceStatus, "partial");
+    assert.equal(row.hasFindings, true);
+    assert.equal(existsSync(fixture.fetchWitness), false);
+  },
+);
 
 function localSemgrep(fixture: Fixture, versionCheck: "0" | "1"): void {
   writeFileSync(join(fixture.dir, "rules.yml"), "rules: []\n");
@@ -231,6 +304,18 @@ it("preserves local Semgrep and Bumblebee findings in project air gap", posix, a
     },
   ]);
   assert.equal(existsSync(fixture.fetchWitness), false);
+});
+
+it("reports a missing JVM scan prerequisite as missing evidence", posix, async (t) => {
+  const fixture = securityFixture(t);
+  writeFileSync(join(fixture.dir, "build.gradle"), "");
+  tool(fixture, "trivy", 'printf "%s\\n" scan > "$KIT_TEST_TOOL_WITNESS"\nexit 1');
+  const checks = await runSecurity(fixture);
+  const row = checkByName(checks, "trivy fs (gradle)");
+  assert.equal(row.status, "warn");
+  assert.equal(row.evidenceStatus, "missing");
+  assert.equal(row.didNotRun, true);
+  assert.equal(existsSync(fixture.toolWitness), false);
 });
 
 it("preserves the connected Semgrep version-check setting", posix, async (t) => {

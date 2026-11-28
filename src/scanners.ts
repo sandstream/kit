@@ -60,6 +60,28 @@ export function semgrepConfig(env?: Record<string, string | undefined>): string 
 export const SEMGREP_OFFLINE_ENV = { SEMGREP_ENABLE_VERSION_CHECK: "0" } as const;
 const SEMGREP_CLOUD_PRODUCTS = new Set(["code", "policy", "secrets", "supply-chain"]);
 
+const TRIVY_OFFLINE_ENV = { TRIVY_SKIP_VERSION_CHECK: "true", TRIVY_DISABLE_TELEMETRY: "true" };
+export const TRIVY_OFFLINE_CONFIG_ARGS = [
+  "--skip-check-update",
+  "--skip-version-check",
+  "--disable-telemetry",
+  "--cache-backend=memory",
+  "--enable-modules=",
+  // The Terraform analyzer can fetch missing modules even in offline scan mode.
+  "--misconfig-scanners=azure-arm,cloudformation,dockerfile,helm,kubernetes,ansible",
+  "--raw-config-scanners=",
+];
+export const TRIVY_OFFLINE_FS_ARGS = [
+  ...TRIVY_OFFLINE_CONFIG_ARGS,
+  "--offline-scan",
+  "--skip-db-update",
+  "--skip-java-db-update",
+  "--skip-vex-repo-update",
+  "--server=",
+  "--vex=",
+  "--sbom-sources=",
+];
+
 /** Reject sources that Semgrep resolves through the network. */
 export function isLocalSemgrepConfig(config: string): boolean {
   const value = config.trim();
@@ -157,7 +179,7 @@ export const SCANNERS: ScannerDef[] = [
     ],
     format: "sarif",
     // run against the pre-synced local DB; never reach out to update it
-    offline: { args: ["--offline-scan", "--skip-db-update"] },
+    offline: { args: TRIVY_OFFLINE_FS_ARGS, env: TRIVY_OFFLINE_ENV },
   },
   {
     // Infrastructure code: Dockerfile and terraform misconfigurations (for example a container that
@@ -169,7 +191,7 @@ export const SCANNERS: ScannerDef[] = [
     format: "sarif",
     detect: ["*.tf", "Dockerfile"],
     // the check bundle is fetched from a registry unless told not to
-    offline: { args: ["--skip-check-update"] },
+    offline: { args: TRIVY_OFFLINE_CONFIG_ARGS, env: TRIVY_OFFLINE_ENV },
   },
   {
     id: "grype",

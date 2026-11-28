@@ -48,11 +48,11 @@ it("pulls an absent image, exports by full ID, and accepts the matching layers",
       assert.deepEqual(args, [
         "scan",
         "image",
+        "--all-packages",
         "--format",
         "json",
         "--archive",
         archive,
-        "--all-packages",
       ]);
       assert.equal(existsSync(archive), true);
       return native(layers);

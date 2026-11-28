@@ -34,6 +34,8 @@ import {
   isLocalSemgrepConfig,
   PROVIDER_GLOB,
   SEMGREP_OFFLINE_ENV,
+  TRIVY_OFFLINE_CONFIG_ARGS,
+  TRIVY_OFFLINE_FS_ARGS,
 } from "./scanners.js";
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
@@ -1874,7 +1876,7 @@ export async function checkGuardDog(root: string): Promise<SecurityCheckResult> 
  * Scan Dockerfile and filesystem for CVEs using Trivy.
  * Catches OS-level vulnerabilities that npm audit misses.
  */
-async function checkTrivy(root: string): Promise<SecurityCheckResult> {
+async function checkTrivy(root: string, offline: boolean): Promise<SecurityCheckResult> {
   // Trivy reads the whole tree, so a Dockerfile in `app/` counts as much as one at the root
   // (the same bounded discovery `trivy config` uses).
   if ((await findDockerfiles(root)).length === 0) {
@@ -1905,7 +1907,16 @@ async function checkTrivy(root: string): Promise<SecurityCheckResult> {
   const target = await trivyScanTarget(root);
   const result = await execFileNoThrow(
     trivyBin,
-    ["fs", target, "--format", "json", "--severity", "HIGH,CRITICAL", "--quiet"],
+    [
+      "fs",
+      target,
+      "--format",
+      "json",
+      "--severity",
+      "HIGH,CRITICAL",
+      "--quiet",
+      ...(offline ? TRIVY_OFFLINE_FS_ARGS : []),
+    ],
     { timeout: 120_000, cwd: root },
   );
 
@@ -1929,7 +1940,7 @@ async function trivyScanTarget(root: string): Promise<string> {
  * privileged containers, public buckets, missing healthchecks, …). Runs only
  * when there is IaC to scan; resolves trivy mise-first like the CVE scan.
  */
-async function checkTrivyConfig(root: string): Promise<SecurityCheckResult> {
+async function checkTrivyConfig(root: string, offline: boolean): Promise<SecurityCheckResult> {
   const name = "trivy config (IaC)";
   const cwd = root;
   const iac = await findIacFiles(cwd);
@@ -1971,6 +1982,7 @@ async function checkTrivyConfig(root: string): Promise<SecurityCheckResult> {
       "--severity",
       "HIGH,CRITICAL",
       "--quiet",
+      ...(offline ? TRIVY_OFFLINE_CONFIG_ARGS : []),
     ],
     { timeout: 120_000, cwd: root },
   );
@@ -2059,7 +2071,7 @@ export async function findJvmProject(
  * locally, or a CI step that caches `~/.m2`). Without it trivy sees only direct
  * deps and silently under-reports, so we warn rather than pass.
  */
-async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
+async function checkMavenAudit(root: string, offline: boolean): Promise<SecurityCheckResult> {
   const found = await findJvmProject(root);
   const name = `trivy fs (${found?.kind ?? "jvm"})`;
   if (!found) {
@@ -2104,6 +2116,8 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
         severity: "medium",
         suggestion:
           "populate the Maven cache: mvn dependency:go-offline (cache ~/.m2 in CI), then re-run",
+        evidenceStatus: "missing",
+        didNotRun: true,
       };
     }
   } else {
@@ -2119,6 +2133,8 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
         severity: "medium",
         suggestion:
           "generate a lockfile: gradle dependencies --write-locks (commit gradle.lockfile), then re-run",
+        evidenceStatus: "missing",
+        didNotRun: true,
       };
     }
   }
@@ -2129,7 +2145,7 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
     [
       "fs",
       target,
-      "--offline-scan",
+      ...(offline ? TRIVY_OFFLINE_FS_ARGS : ["--offline-scan"]),
       "--scanners",
       "vuln",
       "--format",
@@ -2440,13 +2456,13 @@ async function runPrimarySecurityChecks(
           checkNpmAudit(root, refusal),
           checkPipAudit(root),
           checkPinnedVersions(root),
-          checkTrivy(root),
+          checkTrivy(root, offline),
           checkApkFloors(root),
           checkLicenses(root),
           checkBrowserScripts(root),
-          checkTrivyConfig(root),
-          checkOsvScanner(root),
-          checkMavenAudit(root),
+          checkTrivyConfig(root, offline),
+          checkOsvScanner(root, undefined, offline),
+          checkMavenAudit(root, offline),
           checkMavenSbomCoverage(root),
           checkGuardDog(root),
           checkAllowScripts(root),

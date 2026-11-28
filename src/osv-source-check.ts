@@ -60,20 +60,37 @@ export async function checkOsvSourceScope(
   return undefined;
 }
 
+function osvInvocation(args: string[], legacy: boolean): string[] {
+  const [command, subcommand] = args;
+  const explicitMode = command === "scan" && (subcommand === "source" || subcommand === "image");
+  const prefix = explicitMode && subcommand === "image" ? args.slice(0, 2) : [];
+  // Flat source arguments work in both versions. A v1 parser treats "source" as a positional.
+  const options = args.slice(explicitMode ? 2 : command === "scan" ? 1 : 0);
+  const flags = [legacy ? "--experimental-all-packages" : "--all-packages"];
+  if (options.includes("--offline")) flags.unshift(legacy ? "--experimental-offline" : "--offline");
+  return [...prefix, ...flags, ...options.filter((arg) => arg !== "--offline")];
+}
+
 export async function runOsvSourceScan(
   args: string[],
   run: (args: string[]) => ReturnType<typeof execFileNoThrow>,
 ) {
-  const result = await run([...args, "--all-packages"]);
-  // OSV v1 exposed the same output as an experimental flag.
-  if (!result.ok && /flag provided but not defined: -all-packages\b/i.test(result.stderr))
-    return run([...args, "--experimental-all-packages"]);
-  return result;
+  const result = await run(osvInvocation(args, false));
+  if (result.ok || result.stdout.trimStart().startsWith("{")) return result;
+  // OSV v1 used experimental names for both inventory output and offline mode.
+  const rejected =
+    /^(?:error: )?flag provided but not defined: --?(offline|all-packages)[ \t]*\r?$/im
+      .exec(result.stderr)?.[1]
+      ?.toLowerCase();
+  if (rejected !== "all-packages" && !(rejected === "offline" && args.includes("--offline")))
+    return result;
+  return run(osvInvocation(args, true));
 }
 
 export async function checkOsvScanner(
   root: string,
   { resolve: findTool, exec } = deps,
+  offline = false,
 ): Promise<SecurityCheckResult> {
   const [bin, { files, incomplete }] = await Promise.all([
     findTool("osv-scanner"),
@@ -89,7 +106,9 @@ export async function checkOsvScanner(
     });
   }
 
-  const result = await runOsvSourceScan(["--format", "json", "-r", "."], (args) =>
+  const scanArgs = ["--format", "json", "-r", "."];
+  if (offline) scanArgs.push("--offline");
+  const result = await runOsvSourceScan(scanArgs, (args) =>
     exec(bin, args, { timeout: 120_000, cwd: root }),
   );
   const report = readOsvReport(result.stdout);

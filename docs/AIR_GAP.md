@@ -71,13 +71,13 @@ kit scan      # → air-gap mode: offline scanners only; cloud-only scanners are
 
 What the mode does per scanner:
 
-| Scanner         | Air-gap behavior                                                                                                                                              |
-| :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **trivy**       | adds `--offline-scan --skip-db-update` (pre-sync the DB on a connected host with `trivy --download-db-only`, or point `TRIVY_DB_REPOSITORY` at an OCI mirror) |
-| **grype**       | sets `GRYPE_DB_AUTO_UPDATE=false` (provide a cached DB via `GRYPE_DB_CACHE_DIR`, synced with `grype db update` on a connected host)                           |
-| **osv-scanner** | adds `--offline` (point at a synced local OSV DB)                                                                                                             |
-| **snyk**        | **skipped** — talks to the Snyk cloud                                                                                                                         |
-| **semgrep**     | Registry configs are refused; an explicit local ruleset path can run offline.                                                                                 |
+| Scanner         | Air-gap behavior                                                                                                                                         |
+| :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **trivy**       | Uses the pre-synced vulnerability databases and local or embedded checks. Disables updates, telemetry and analyzers that can download Terraform modules. |
+| **grype**       | sets `GRYPE_DB_AUTO_UPDATE=false` (provide a cached DB via `GRYPE_DB_CACHE_DIR`, synced with `grype db update` on a connected host)                      |
+| **osv-scanner** | adds `--offline` (point at a synced local OSV DB)                                                                                                        |
+| **snyk**        | **skipped** — talks to the Snyk cloud                                                                                                                    |
+| **semgrep**     | Registry configs are refused; an explicit local ruleset path can run offline.                                                                            |
 
 Kit's npm advisory checks do not start npm in air-gap mode. `kit check` reports unavailable npm
 coverage, and a direct `kit security advisories --accept` leaves the baseline unchanged. The
@@ -87,7 +87,11 @@ can still show recent findings tied to the same lockfile from its cache.
 In `kit check`, air-gap mode also prevents Bumblebee binary downloads and
 refuses Semgrep registry rules before starting the scanner. An installed
 Bumblebee, local Semgrep rules and cached OSV advisory answers remain available.
-Child projects inherit the root's air-gap mode for package advisory checks.
+Both `kit check` and `kit scan` use the local OSV database and local Trivy data in
+air-gap mode. Kit reports missing scanner data as incomplete coverage. Trivy
+reports findings from the local configuration analyzers. Discovered Terraform
+modules leave the configuration coverage incomplete. Child projects inherit
+the root's air-gap mode.
 
 Install scanners through your internal package mirror or an approved binary
 cache. In connected mode kit may provision its pinned Bumblebee binary; air-gap

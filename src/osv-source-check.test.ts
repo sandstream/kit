@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 
-import { checkOsvScanner } from "./osv-source-check.js";
+import { checkOsvScanner, runOsvSourceScan } from "./osv-source-check.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
 
@@ -79,24 +79,74 @@ it("keeps an empty report unverified when dependency files are present", () =>
     assert.equal(result.didNotRun, true);
   }));
 
-it("requests the v1 package inventory when v1 rejects the stable flag", () =>
+it("uses both legacy OSV flags when v1 rejects an offline scan flag", () =>
   fixture(async (root) => {
-    const flags: string[] = [];
-    const result = await checkOsvScanner(root, {
-      resolve: async () => "osv-scanner",
-      exec: async (_cmd, args) => {
-        const flag = args.at(-1) ?? "";
-        flags.push(flag);
-        return flag === "--all-packages"
-          ? {
-              ok: false,
-              exitCode: 2,
-              stdout: "",
-              stderr: "flag provided but not defined: -all-packages",
-            }
-          : report([source("go.mod"), source(join("nested", "Cargo.lock"))]);
+    const cases = [
+      { offline: false, rejected: "all-packages" },
+      { offline: true, rejected: "all-packages" },
+      { offline: true, rejected: "offline" },
+    ];
+    for (const { offline, rejected } of cases) {
+      const attempts: string[][] = [];
+      const result = await checkOsvScanner(
+        root,
+        {
+          resolve: async () => "osv-scanner",
+          exec: async (_cmd, args) => {
+            attempts.push(args);
+            return attempts.length === 1
+              ? {
+                  ok: false,
+                  exitCode: 2,
+                  stdout: "",
+                  stderr: `flag provided but not defined: -${rejected}`,
+                }
+              : report([source("go.mod"), source(join("nested", "Cargo.lock"))]);
+          },
+        },
+        offline,
+      );
+      const base = ["--format", "json", "-r", "."];
+      assert.deepEqual(attempts, [
+        [...(offline ? ["--offline"] : []), "--all-packages", ...base],
+        [...(offline ? ["--experimental-offline"] : []), "--experimental-all-packages", ...base],
+      ]);
+      assert.equal(result.evidenceStatus, "complete-empty");
+    }
+  }));
+
+it("uses the flat source command for offline delegated SBOM scans", async () => {
+  const args = ["--format", "json", "-L", "target/bom.json"];
+  const attempts: string[][] = [];
+  await runOsvSourceScan(["scan", "source", ...args, "--offline"], async (invocation) => {
+    attempts.push(invocation);
+    return attempts.length === 1
+      ? { ok: false, exitCode: 2, stdout: "", stderr: "flag provided but not defined: -offline" }
+      : report([]);
+  });
+  assert.deepEqual(attempts, [
+    ["--offline", "--all-packages", ...args],
+    ["--experimental-offline", "--experimental-all-packages", ...args],
+  ]);
+});
+
+it("keeps an unavailable offline database from producing a clean verdict", () =>
+  fixture(async (root) => {
+    let attempts = 0;
+    const result = await checkOsvScanner(
+      root,
+      {
+        resolve: async () => "osv-scanner",
+        exec: async (_cmd, args) => {
+          attempts++;
+          assert(args.includes("--offline"));
+          return { ...report([], 127), stderr: "no offline database available" };
+        },
       },
-    });
-    assert.deepEqual(flags, ["--all-packages", "--experimental-all-packages"]);
-    assert.equal(result.evidenceStatus, "complete-empty");
+      true,
+    );
+    assert.equal(attempts, 1);
+    assert.equal(result.status, "warn");
+    assert.equal(result.evidenceStatus, "unavailable");
+    assert.equal(result.didNotRun, true);
   }));
