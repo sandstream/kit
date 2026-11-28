@@ -7,7 +7,7 @@ import { validatedFindingFile } from "./reported-source-evidence.js";
 import { grypeLegacyNpmLockLines } from "./scan-grype-npm-lines.js";
 import {
   matchesNpmLockObservation,
-  observeGrypeNpmLockfiles,
+  observeProjectNpmLockfiles,
   type NpmLockObservation,
 } from "./scan-npm-lock-observation.js";
 import type { InventoryFinding, ScannerEvidence, ScannerProcess } from "./scan-result.js";
@@ -377,7 +377,7 @@ export async function runGrypeDirectory(
       noNumericExitStatus: true,
     };
   }
-  const before = await observeGrypeNpmLockfiles(root);
+  const before = await observeProjectNpmLockfiles(root);
   return runGrypeWithReport(
     root,
     ["dir:" + root, ...args.slice(1)],

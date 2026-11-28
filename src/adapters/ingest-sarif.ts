@@ -229,6 +229,15 @@ function readSarifFinding(
   return finding;
 }
 
+/** Read a validated result before deduplication, with its own run metadata. */
+export function sarifResultReader(
+  run: SarifRun,
+): (result: SarifResult) => SecurityCheckResult | undefined {
+  const rules = sarifRules(run);
+  const tally = { suppressed: 0, unjustifiedSuppressions: 0, malformedEvidence: false };
+  return (result) => readSarifFinding(run, result, rules, tally);
+}
+
 function validateSarifFinding(finding: SarifFinding): SarifFinding {
   const { fingerprint, occurrences } = finding;
   return { ...checkFindingEvidence({ ...finding, hasFindings: true }), fingerprint, occurrences };

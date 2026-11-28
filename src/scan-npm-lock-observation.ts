@@ -81,8 +81,8 @@ async function observeDirectory(
   }
 }
 
-/** Observe bounded local lockfile input before Grype runs. */
-export async function observeGrypeNpmLockfiles(
+/** Observe bounded local lockfiles before a recursive scan. */
+export async function observeProjectNpmLockfiles(
   root: string,
 ): Promise<ReadonlyMap<string, NpmLockObservation>> {
   const observation = startObservation();

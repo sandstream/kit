@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import {
   matchesNpmLockObservation,
-  observeGrypeNpmLockfiles,
+  observeProjectNpmLockfiles,
   observePlannedNpmLockfiles,
   readObservedNpmLockfile,
 } from "./scan-npm-lock-observation.js";
@@ -37,7 +37,7 @@ it("observes the two npm lockfile names under physical relative paths", async (t
   writeFileSync(join(root, "package-lock.json"), bytes);
   writeFileSync(join(root, "package.json"), bytes);
 
-  const files = await observeGrypeNpmLockfiles(root);
+  const files = await observeProjectNpmLockfiles(root);
   assert.deepEqual([...files.keys()], ["package-lock.json", "sub/project/npm-shrinkwrap.json"]);
   const before = files.get("sub/project/npm-shrinkwrap.json");
   const stat = lstatSync(input, { bigint: true });
@@ -51,7 +51,7 @@ it("rejects a replacement lockfile with the same bytes", async (t) => {
   const file = join(root, "package-lock.json");
   const bytes = Buffer.from("{}\n");
   writeFileSync(file, bytes);
-  const before = (await observeGrypeNpmLockfiles(root)).get("package-lock.json");
+  const before = (await observeProjectNpmLockfiles(root)).get("package-lock.json");
   assert.ok(before);
   renameSync(file, join(root, "original.json"));
   writeFileSync(file, bytes);
@@ -68,8 +68,8 @@ it("does not walk directories linked to another location", async (t) => {
   writeFileSync(join(outside, "package-lock.json"), "{}\n");
   const linked = join(project, "linked");
   symlinkSync(outside, linked, process.platform === "win32" ? "junction" : "dir");
-  assert.equal((await observeGrypeNpmLockfiles(project)).size, 0);
-  assert.equal((await observeGrypeNpmLockfiles(linked)).size, 0);
+  assert.equal((await observeProjectNpmLockfiles(project)).size, 0);
+  assert.equal((await observeProjectNpmLockfiles(linked)).size, 0);
 });
 
 it(
@@ -85,7 +85,7 @@ it(
     const other = join(root, "other.json");
     writeFileSync(other, "{}\n");
     symlinkSync(other, join(root, "package-lock.json"));
-    assert.equal((await observeGrypeNpmLockfiles(root)).size, 0);
+    assert.equal((await observeProjectNpmLockfiles(root)).size, 0);
   },
 );
 
@@ -101,7 +101,7 @@ it("omits oversized lockfiles and bounds the total bytes it observes", async (t)
     writeFileSync(file, "");
     truncateSync(file, 7 * 1024 * 1024);
   }
-  const files = await observeGrypeNpmLockfiles(root);
+  const files = await observeProjectNpmLockfiles(root);
   assert.equal(files.has("npm-shrinkwrap.json"), false);
   assert.equal(files.size, 4);
 });
