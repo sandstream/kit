@@ -68,13 +68,20 @@ it("reports unavailable Bumblebee only when the selected checks use it", async (
   assert.deepEqual(skipped.findings, []);
 });
 
-it("preserves a readable finding alongside incomplete scanner coverage", async (t) => {
+it("preserves readable findings alongside incomplete scanner coverage", async (t) => {
   const { root, bin, catalog } = fixture(t);
   writeFileSync(bin, "scanner");
   writeFileSync(catalog, "{}");
+  const mediumMatch = {
+    ...exposure,
+    severity: "medium",
+    packageName: "other",
+    catalogId: "other-advisory",
+    sourceFile: "app/package-lock.json",
+  };
   const result = await checkBumblebee(root, await prepare(root), async () => ({
     ...completed,
-    findings: [{ ...exposure, severity: "unknown" }],
+    findings: [{ ...exposure, severity: "unknown" }, mediumMatch],
     gap: { status: "malformed", reason: "invalid record" },
   }));
   assert.equal(result.witness, undefined);
@@ -86,11 +93,57 @@ it("preserves a readable finding alongside incomplete scanner coverage", async (
     ]),
     [
       ["supply-chain", undefined, undefined],
+      ["supply-chain", undefined, undefined],
       ["bumblebee-coverage", "malformed", undefined],
     ],
   );
   assert.match(result.rows[0].detail, /npm\/example@1\.2\.3 matches catalog Example advisory/);
   assert.equal(result.rows[0].severity, "high");
+  assert.equal(result.rows[1].severity, "medium");
+  assert.deepEqual(
+    result.rows
+      .slice(0, 2)
+      .map(({ hasFindings, expectedReportedFindingCount, findingSources }) => ({
+        hasFindings,
+        expectedReportedFindingCount,
+        findingSources,
+      })),
+    [exposure, mediumMatch].map((match) => ({
+      hasFindings: true,
+      expectedReportedFindingCount: 1,
+      findingSources: [
+        {
+          severity: match.severity,
+          package: { ecosystem: "npm", name: match.packageName, version: "1.2.3" },
+          evidence: {
+            status: "missing",
+            reported: [{ file: match.sourceFile, pattern: match.catalogId }],
+          },
+        },
+      ],
+    })),
+  );
+});
+
+it("keeps the Bumblebee finding when neither reported source label is usable", async (t) => {
+  const { root, bin, catalog } = fixture(t);
+  writeFileSync(bin, "scanner");
+  writeFileSync(catalog, "{}");
+  const result = await checkBumblebee(root, await prepare(root), async () => ({
+    ...completed,
+    findings: [{ ...exposure, catalogId: "catalog\0fixture", sourceFile: "lock\0file.json" }],
+  }));
+  assert.equal(result.witness?.repo, root);
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].hasFindings, true);
+  assert.equal(result.rows[0].expectedReportedFindingCount, 1);
+  assert.deepEqual(result.rows[0].findingSources, [
+    {
+      severity: "high",
+      package: { ecosystem: "npm", name: "example", version: "1.2.3" },
+      evidence: { status: "invalid", reported: [{ pattern: "bumblebee" }] },
+    },
+  ]);
 });
 
 it("reports stale catalog coverage when the catalog advisory is not selected", async (t) => {

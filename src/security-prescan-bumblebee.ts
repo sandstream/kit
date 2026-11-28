@@ -9,7 +9,7 @@ import {
   type BumblebeeFinding,
   type ScannerInstall,
 } from "./bumblebee.js";
-import { bumblebeeSeverity } from "./bumblebee-report.js";
+import { bumblebeeFindingSource, bumblebeeSeverity } from "./bumblebee-report.js";
 import type { ScannerGap } from "./check-scanner-evidence.js";
 import {
   readRegularFileDigest,
@@ -197,13 +197,22 @@ export function checkBumblebeeCatalogStale(
 }
 
 function exposureFinding(repo: string, match: BumblebeeFinding): PrescanFinding {
-  return finding(
-    repo,
-    "supply-chain",
-    bumblebeeSeverity(match.severity),
-    `${match.ecosystem}/${match.packageName}@${match.version} matches catalog ${match.catalogName} (${match.catalogId}) in ${match.sourceFile}`,
-    "investigate package; remove if not directly required; pin to last-known-good version",
-  );
+  const severity = bumblebeeSeverity(match.severity);
+  const source = bumblebeeFindingSource(match, severity);
+  // The scan still identifies the detector when both reported labels are invalid.
+  if (!source.evidence.reported?.length) source.evidence.reported = [{ pattern: "bumblebee" }];
+  return {
+    ...finding(
+      repo,
+      "supply-chain",
+      severity,
+      `${match.ecosystem}/${match.packageName}@${match.version} matches catalog ${match.catalogName} (${match.catalogId}) in ${match.sourceFile}`,
+      "investigate package; remove if not directly required; pin to last-known-good version",
+    ),
+    hasFindings: true,
+    findingSources: [source],
+    expectedReportedFindingCount: 1,
+  };
 }
 
 function incompleteScan(
