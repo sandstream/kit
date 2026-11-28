@@ -289,52 +289,29 @@ export function extractDocFlagRefs(markdownText: string, file: string): DocFlagR
   return refs;
 }
 
-/**
- * Command modules that validate argv against an allowlist, over the total. kit's
- * commands historically read the flags they knew and ignored the rest, which is how
- * `kit check --category` stayed a no-op while being documented in eight places
- * (including the CLAUDE.md kit generates into user projects).
- *
- * Reported as a tracked **warning**, not a fail: the honest state is that one command
- * validates and the rest do not, and each remaining module needs its true flag list
- * read off its own source before it can reject anything — getting that wrong breaks a
- * working invocation. Measuring it first is the same observe→enforce ladder kit uses
- * for runtime gates; the number can only go down, and now it is visible.
- */
-/**
- * Flag-validation coverage, measured over VERBS against the declared flag surface.
- *
- * It used to grep `src/commands/*.ts` for the string `unknownFlags(`, which measured the
- * shape of the fix rather than the property: a module with many handlers could contain one
- * guard and leave its other verbs open, and two verbs (`fix`, `plugin`) do not live under
- * `src/commands` at all, so no amount of grepping there could see them.
- *
- * The property is "every command rejects flags it does not accept". Since the floor lives at
- * dispatch and reads `src/flag-surface.ts` (the same shape as the read-only floor reading
- * `read-only-surface.ts`), coverage is: every verb in COMMAND_REGISTRY has an entry in that
- * table. A verb without one is skipped by the floor — unvalidated, which is exactly what
- * this row must report.
- */
+function flagTableSource(root: string, path: string): string {
+  try {
+    return readFileSync(join(root, path), "utf-8");
+  } catch {
+    return "";
+  }
+}
+
+/** Measure which dispatch verbs have an entry in the generated flag tables. */
 export function flagValidationCoverage(repoRoot: string): {
   validating: string[];
   missing: string[];
 } {
   const validating: string[] = [];
   const missing: string[] = [];
-  let cli: string;
-  let surface: string;
-  try {
-    cli = readFileSync(join(repoRoot, "src", "cli.ts"), "utf-8");
-  } catch {
-    return { validating, missing };
-  }
-  try {
-    surface = readFileSync(join(repoRoot, "src", "flag-surface.ts"), "utf-8");
-  } catch {
-    surface = "";
-  }
+  const cli = flagTableSource(repoRoot, "src/cli.ts");
+  const primary = flagTableSource(repoRoot, FLAG_SURFACE_PATH);
+  const usesExtension =
+    primary.includes('import { COMMAND_FLAGS_N_TO_Z } from "./flag-surface-n-to-z.js";') &&
+    primary.includes("  ...COMMAND_FLAGS_N_TO_Z,");
+  const extension = usesExtension ? flagTableSource(repoRoot, "src/flag-surface-n-to-z.ts") : "";
   const tabled = new Set<string>();
-  for (const m of surface.matchAll(/^ {2}(?:"([^"]+)"|([a-z][a-z0-9]*)):/gm)) {
+  for (const m of `${primary}\n${extension}`.matchAll(/^ {2}(?:"([^"]+)"|([a-z][a-z0-9]*)):/gm)) {
     tabled.add(m[1] ?? m[2]);
   }
   for (const m of cli.matchAll(/["']?([a-z][a-z0-9-]*)["']?\s*:\s*\{\s*handler\s*:/g)) {

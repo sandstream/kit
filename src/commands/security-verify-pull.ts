@@ -1,5 +1,5 @@
 import { c } from "../utils/colors.js";
-import { hasFlag, flagValue } from "../utils/flags.js";
+import { GLOBAL_FLAGS, hasFlag, flagValue } from "../utils/flags.js";
 import { redactSecrets } from "../utils/redactSecrets.js";
 import {
   auditPull,
@@ -13,6 +13,60 @@ import { formatEvidencedSecret } from "../finding-evidence.js";
 /** An explicit flag without a value stays invalid instead of selecting a default. */
 function pullRefValue(args: string[], flag: "--base" | "--head"): string | undefined {
   return flagValue(args, flag) ?? (hasFlag(args, flag) ? "" : undefined);
+}
+
+const LOCKFILE_OPTIONS = [
+  "--lockfile-drift",
+  "--lock-root",
+  "--intent",
+  "--intent-kind",
+  "--intent-owner",
+  "--regenerated",
+];
+
+function isLockfileOption(arg: string): boolean {
+  return LOCKFILE_OPTIONS.some((option) => arg === option || arg.startsWith(option + "="));
+}
+
+function validLockfileOptions(args: string[]): boolean {
+  const valueOptions = new Set(["--base", "--head", ...LOCKFILE_OPTIONS.slice(1)]);
+  const booleanOptions = new Set(["--lockfile-drift", "--json"]);
+  const names = new Set<string>();
+  for (let index = 0; index < args.length; index++) {
+    const token = args[index];
+    const equals = token.indexOf("=");
+    const name = equals < 0 ? token : token.slice(0, equals);
+    if ((GLOBAL_FLAGS as readonly string[]).includes(name)) {
+      if (name === "--env" && equals < 0) index++;
+      continue;
+    }
+    if (names.has(name)) return false;
+    names.add(name);
+    if (booleanOptions.has(name) && equals < 0) continue;
+    if (!valueOptions.has(name)) return false;
+    const value = equals < 0 ? args[++index] : token.slice(equals + 1);
+    if (!value || value.startsWith("-")) return false;
+  }
+  return true;
+}
+
+async function verifyLockfile(args: string[], json: boolean): Promise<boolean> {
+  const { runLockfileDrift } = await import("./security-lockfile-drift.js");
+  return runLockfileDrift({
+    enabled: hasFlag(args, "--lockfile-drift"),
+    validMode: validLockfileOptions(args),
+    json,
+    base: pullRefValue(args, "--base"),
+    head: pullRefValue(args, "--head"),
+    lockRoot: flagValue(args, "--lock-root") ?? (hasFlag(args, "--lock-root") ? "" : undefined),
+    intent: flagValue(args, "--intent") ?? (hasFlag(args, "--intent") ? "" : undefined),
+    intentKind:
+      flagValue(args, "--intent-kind") ?? (hasFlag(args, "--intent-kind") ? "" : undefined),
+    intentOwner:
+      flagValue(args, "--intent-owner") ?? (hasFlag(args, "--intent-owner") ? "" : undefined),
+    regenerated:
+      flagValue(args, "--regenerated") ?? (hasFlag(args, "--regenerated") ? "" : undefined),
+  });
 }
 
 /** The base ref verify-pull audits from, and the header (with the fallback note when there is one). */
@@ -123,8 +177,9 @@ function printPullPolicyChanges(report: PullAuditReport): void {
 export async function cmdSecurityVerifyPull(): Promise<boolean> {
   // kit security verify-pull [--base <ref>] [--head <ref>] [--json]
   const args = process.argv.slice(4);
-  const head = pullRefValue(args, "--head") ?? "HEAD";
   const jsonMode = hasFlag(args, "--json");
+  if (args.some(isLockfileOption)) return verifyLockfile(args, jsonMode);
+  const head = pullRefValue(args, "--head") ?? "HEAD";
   const { base, header } = await verifyPullBase(args, head);
 
   const report = await auditPull(process.cwd(), base, head);
