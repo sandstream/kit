@@ -5,8 +5,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
+import type { FindingSeverity } from "./reported-source-evidence.js";
 import { builtinRepoScope, observeBuiltinPrescanCheck } from "./security-prescan-builtin.js";
-import { runPrescan } from "./security-prescan.js";
+import { runPrescan, type PrescanFinding } from "./security-prescan.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 import { exec } from "./utils/exec.js";
 
@@ -31,6 +32,22 @@ async function git(repo: string, ...args: string[]): Promise<void> {
   await exec("git", ["-C", repo, ...args]);
 }
 
+function assertReportedSources(
+  row: PrescanFinding | undefined,
+  sources: { file: string; pattern: string; severity?: FindingSeverity }[],
+) {
+  assert.ok(row);
+  assert.equal(row.hasFindings, true);
+  assert.equal(row.expectedReportedFindingCount, sources.length);
+  assert.deepEqual(
+    row.findingSources,
+    sources.map(({ file, pattern, severity }) => ({
+      ...(severity && { severity }),
+      evidence: { status: "missing", reported: [{ file, pattern }] },
+    })),
+  );
+}
+
 it("requires an applicable and readable workflow directory for coverage", async (t) => {
   const repo = fixture(t);
   assert.deepEqual(await observeBuiltinPrescanCheck(repo, "workflow-drift"), {
@@ -45,12 +62,16 @@ it("requires an applicable and readable workflow directory for coverage", async 
   assert.equal(unavailable.covered, false);
   assert.equal(unavailable.rows[0]?.builtinCheck, "workflow-drift");
   assert.equal(unavailable.rows[0]?.evidenceStatus, "unsupported");
+  assert.equal(unavailable.rows[0]?.findingSources, undefined);
 
   unlinkSync(workflows);
   mkdirSync(workflows);
   const unconfigured = await observeBuiltinPrescanCheck(repo, "workflow-drift");
   assert.equal(unconfigured.covered, true);
   assert.equal(unconfigured.rows[0]?.category, "workflow-drift");
+  assertReportedSources(unconfigured.rows[0], [
+    { file: ".github/workflows", pattern: "workflow-drift", severity: "low" },
+  ]);
 
   writeFileSync(join(workflows, "security.yml"), "name: Fixture\n");
   assert.deepEqual(await observeBuiltinPrescanCheck(repo, "workflow-drift"), {
@@ -95,15 +116,63 @@ it("distinguishes an absent or complete gitignore from malformed bytes", async (
   assert.equal(absent.covered, true);
   assert.equal(absent.rows[0]?.category, "gitignore-missing");
   assert.equal(absent.rows[0]?.builtinCheck, "gitignore-holes");
+  assertReportedSources(absent.rows[0], [
+    { file: ".gitignore", pattern: "gitignore-missing", severity: "high" },
+  ]);
 
   writeFileSync(path, Buffer.concat([Buffer.from(completeGitignore), Buffer.from([0x0a, 0xff])]));
   const malformed = await observeBuiltinPrescanCheck(repo, "gitignore-holes");
   assert.equal(malformed.covered, false);
   assert.equal(malformed.rows[0]?.category, "prescan-check-coverage");
   assert.equal(malformed.rows[0]?.evidenceStatus, "malformed");
+  assert.equal(malformed.rows[0]?.findingSources, undefined);
 
   writeFileSync(path, completeGitignore);
   assert.deepEqual(await observeBuiltinPrescanCheck(repo, "gitignore-holes"), {
+    covered: true,
+    rows: [],
+  });
+});
+
+it("reports separate source labels for the exact omitted gitignore patterns", async (t) => {
+  const repo = fixture(t);
+  const missing = ["*.pem", ".kit/elevation.json"];
+  const remaining = completeGitignore.split("\n").filter((line) => !missing.includes(line));
+  writeFileSync(join(repo, ".gitignore"), remaining.join("\n"));
+  const holes = await observeBuiltinPrescanCheck(repo, "gitignore-holes");
+  assert.equal(holes.covered, true);
+  assert.equal(holes.rows[0]?.category, "gitignore-holes");
+  assertReportedSources(
+    holes.rows[0],
+    missing.map((pattern) => ({ file: ".gitignore", pattern, severity: "medium" })),
+  );
+});
+
+it("requires a regular configuration file before reporting an audit gap", async (t) => {
+  const repo = fixture(t);
+  assert.deepEqual(await observeBuiltinPrescanCheck(repo, "audit-gap"), {
+    covered: false,
+    rows: [],
+  });
+
+  const config = join(repo, ".kit.toml");
+  mkdirSync(config);
+  const unsupported = await observeBuiltinPrescanCheck(repo, "audit-gap");
+  assert.equal(unsupported.covered, false);
+  assert.equal(unsupported.rows[0]?.evidenceStatus, "unsupported");
+  assert.equal(unsupported.rows[0]?.findingSources, undefined);
+
+  renameSync(config, join(repo, "directory-fixture"));
+  writeFileSync(config, "version = 1\n[governance.audit]\nenabled = true\n");
+  const gap = await observeBuiltinPrescanCheck(repo, "audit-gap");
+  assert.equal(gap.covered, true);
+  assert.equal(gap.rows[0]?.category, "audit-gap");
+  assert.equal(gap.rows[0]?.builtinCheck, "audit-gap");
+  assert.equal(gap.rows[0]?.severity, "info");
+  assertReportedSources(gap.rows[0], [{ file: ".kit-audit.jsonl", pattern: "audit-gap" }]);
+
+  writeFileSync(join(repo, ".kit-audit.jsonl"), "");
+  assert.deepEqual(await observeBuiltinPrescanCheck(repo, "audit-gap"), {
     covered: true,
     rows: [],
   });

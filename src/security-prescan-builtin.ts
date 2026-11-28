@@ -38,6 +38,23 @@ export function prescanFinding(
   return { timestamp: new Date().toISOString(), repo, category, severity, detail, remediation };
 }
 
+function withReportedSources(
+  row: PrescanFinding,
+  labels: Array<{ file?: string; pattern?: string }>,
+): PrescanFinding {
+  const { severity, category } = row;
+  const findingSources = labels.map<FindingSource>(({ file, pattern }) => ({
+    ...(severity !== "info" && { severity }),
+    evidence: reportedFindingLabels(file, pattern ?? category),
+  }));
+  return {
+    ...row,
+    hasFindings: true,
+    findingSources,
+    expectedReportedFindingCount: findingSources.length,
+  };
+}
+
 class LocalCheckError extends Error {
   constructor(readonly status: "malformed" | "unsupported" | "unavailable") {
     super(status);
@@ -83,12 +100,15 @@ async function checkGitignoreHoles(repo: string): Promise<PrescanFinding[]> {
   const entry = await entryIfPresent(path);
   if (!entry) {
     return [
-      prescanFinding(
-        repo,
-        "gitignore-missing",
-        "high",
-        "no .gitignore in repo root",
-        "add .gitignore with at least: .env*, *.pem, id_rsa",
+      withReportedSources(
+        prescanFinding(
+          repo,
+          "gitignore-missing",
+          "high",
+          "no .gitignore in repo root",
+          "add .gitignore with at least: .env*, *.pem, id_rsa",
+        ),
+        [{ file: ".gitignore" }],
       ),
     ];
   }
@@ -103,12 +123,15 @@ async function checkGitignoreHoles(repo: string): Promise<PrescanFinding[]> {
   const missing = REQUIRED_GITIGNORE.filter((pattern) => !lines.includes(pattern));
   if (!missing.length) return [];
   return [
-    prescanFinding(
-      repo,
-      "gitignore-holes",
-      "medium",
-      `missing ${missing.length} secret-leak patterns: ${missing.join(", ")}`,
-      `append to .gitignore: ${missing.join(" ")}`,
+    withReportedSources(
+      prescanFinding(
+        repo,
+        "gitignore-holes",
+        "medium",
+        `missing ${missing.length} secret-leak patterns: ${missing.join(", ")}`,
+        `append to .gitignore: ${missing.join(" ")}`,
+      ),
+      missing.map((pattern) => ({ file: ".gitignore", pattern })),
     ),
   ];
 }
@@ -144,23 +167,17 @@ async function checkTrackedSecretFiles(repo: string): Promise<PrescanFinding[]> 
   if (!matches.length) return [];
   const rule = "tracked-secret-files";
   const severity = "critical";
-  const findingSources = matches.map<FindingSource>((path) => ({
-    severity,
-    evidence: reportedFindingLabels(validatedGitFindingFile(path), rule),
-  }));
   return [
-    {
-      ...prescanFinding(
+    withReportedSources(
+      prescanFinding(
         repo,
         rule,
         severity,
         `${matches.length} tracked file(s) match secret-file pattern: ${matches.map(sanitizeDisplayText).join(", ")}`,
         "git rm --cached <file> ; add to .gitignore ; rotate any leaked credential",
       ),
-      hasFindings: true,
-      findingSources,
-      expectedReportedFindingCount: findingSources.length,
-    },
+      matches.map((path) => ({ file: validatedGitFindingFile(path) })),
+    ),
   ];
 }
 
@@ -180,12 +197,15 @@ async function checkWorkflowDrift(repo: string): Promise<PrescanFinding[] | unde
   await requireSameEntry(dotGitHub, parent);
   if (configured) return [];
   return [
-    prescanFinding(
-      repo,
-      "workflow-drift",
-      "low",
-      "no kit-security workflow in .github/workflows/",
-      "copy templates/github/kit-security.yml from kit",
+    withReportedSources(
+      prescanFinding(
+        repo,
+        "workflow-drift",
+        "low",
+        "no kit-security workflow in .github/workflows/",
+        "copy templates/github/kit-security.yml from kit",
+      ),
+      [{ file: ".github/workflows" }],
     ),
   ];
 }
@@ -198,12 +218,15 @@ async function checkAuditGap(repo: string): Promise<PrescanFinding[] | undefined
   await requireSameEntry(configPath, config);
   if (audit) return [];
   return [
-    prescanFinding(
-      repo,
-      "audit-gap",
-      "info",
-      "kit governance configured but .kit-audit.jsonl missing",
-      "run any kit sensitive op to bootstrap; verify [governance.audit].enabled = true",
+    withReportedSources(
+      prescanFinding(
+        repo,
+        "audit-gap",
+        "info",
+        "kit governance configured but .kit-audit.jsonl missing",
+        "run any kit sensitive op to bootstrap; verify [governance.audit].enabled = true",
+      ),
+      [{ file: ".kit-audit.jsonl" }],
     ),
   ];
 }
