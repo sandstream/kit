@@ -382,7 +382,7 @@ export function isCatalogStale(
  * none are found / the directory is unreadable. tar -xzf preserves the release
  * file mtimes, so this reflects when the catalogs were authored upstream.
  */
-export async function newestCatalogMtime(dir: string): Promise<number | null> {
+async function newestCatalogMtime(dir: string): Promise<number | null> {
   let entries: string[];
   try {
     entries = await readdir(dir);
