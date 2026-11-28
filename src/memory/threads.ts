@@ -8,8 +8,10 @@
  * all projects; this just filters). Pure read/write — no model calls.
  */
 import type { DatabaseSync } from "node:sqlite";
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, posix, resolve, win32 } from "node:path";
+import { assertSupportedMemorySchema } from "./db-schema.js";
+import { getMemoryDbPath, openMemoryDbReadOnly } from "./db.js";
 import {
   getProjectRecallRoots,
   registerProjectIdentity,
@@ -32,6 +34,21 @@ export interface SaveThreadInput {
   projectPath?: string;
   /** Local list scope. This is not evidence of the session's recorded origin. */
   recallProjectPath?: string;
+}
+
+/** Read saved threads from one snapshot without opening a writer or creating a store. */
+export function readThreadStore<T>(read: (db: DatabaseSync) => T): T | undefined {
+  const path = getMemoryDbPath();
+  if (!statSync(path, { throwIfNoEntry: false })) return undefined;
+  const db = openMemoryDbReadOnly(path);
+  try {
+    db.exec("BEGIN");
+    const result = read(db);
+    db.exec("COMMIT");
+    return result;
+  } finally {
+    db.close();
+  }
 }
 
 /**
@@ -135,13 +152,20 @@ export function saveThread(db: DatabaseSync, input: SaveThreadInput): void {
 }
 
 export function listThreads(db: DatabaseSync, opts: { projectPath?: string } = {}): SavedThread[] {
+  const hasRecallPath = db
+    .prepare("PRAGMA table_info(saved_threads)")
+    .all()
+    .some((column) => String(column.name).toLowerCase() === "recall_project_path");
+  if (!hasRecallPath && (assertSupportedMemorySchema(db) ?? 0) >= 17)
+    throw new Error("Saved bookmark recall scope is missing; recover from an intact store");
+  const recallPath = hasRecallPath ? "saved_threads.recall_project_path" : "NULL";
   const select = `SELECT
       saved_threads.name,
       saved_threads.session_id,
       sessions.harness AS harness,
       saved_threads.summary,
       saved_threads.project_path,
-      saved_threads.recall_project_path AS recall_path,
+      ${recallPath} AS recall_path,
       saved_threads.saved_at
     FROM saved_threads
     LEFT JOIN sessions ON sessions.session_id = saved_threads.session_id`;

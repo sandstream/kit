@@ -52,6 +52,9 @@ Automatic bookmark selection and origin inference use messages outside quarantin
 You can still name an archived session with `kit memory save --session`.
 Named and numbered resume follow the same project scope as the bookmark list.
 Use `kit memory resume --global` to select a bookmark from another project.
+Listing or resolving a bookmark leaves a missing store absent and reads
+existing stores without migrating them. When an older schema has no recall
+alias, the saved worktree provides both display and project scope.
 
 Native session files must exist on the current machine for live resume.
 Kit does not check their availability or filter the transcript that the native client opens.
