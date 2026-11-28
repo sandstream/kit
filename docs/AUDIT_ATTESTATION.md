@@ -217,6 +217,17 @@ categories of a narrowed run (`kit check --category security` writes
 `"scope": ["security"]`) and is signed with the rest; a full run has no `scope`.
 `verify-attestation` prints it next to the verdict.
 
+**What a receipt does not name: scanner versions.** Each `scanners_ran` row is
+`{ id, status }` and nothing else. The receipt does not record a scanner's
+version, its rule pack (for example a Semgrep `p/` pack fetched at run time) or
+its advisory database (Trivy's or Grype's DB, the OSV feed). Two runs, one with
+a scanner release known to accept bad input and one with its fixed successor,
+produce identical receipts once timestamp and signature are removed (measured
+with osv-scanner stubs reporting 1.9.0 and 2.2.4). So a receipt proves *that* a
+gate ran and how it ended, not *which build* judged it. `verify-attestation`
+prints this limit under every verified verdict. Recording versions would be a
+signed schema change and is not done.
+
 Emission is **opt-in** because writing a new file into the repo on every run
 would surprise scripted users. The sign step is fail-soft: a signing failure
 never blocks the check from completing, and at worst the receipt is emitted

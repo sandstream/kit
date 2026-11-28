@@ -493,6 +493,14 @@ async function cmdCompare(): Promise<boolean> {
   return failOnWorse ? !diff.worseThanBefore : true;
 }
 
+/**
+ * A receipt names which gates ran, not which scanner build judged them: two receipts from a broken
+ * and a fixed scanner version can be byte-identical (kit-research
+ * `lean-kernel-checker-diversity-vs-kit`). Printed with every verified verdict.
+ */
+const RECEIPT_VERSION_LIMIT =
+  "The receipt records each scanner's id and status only, not its version, rule pack or advisory database: a verdict from a broken scanner release reads the same as one from its fix.";
+
 /** ` (only security)` for a narrowed run's receipt, so its green is not read as a full run's. */
 function receiptScope(att: { scope?: unknown }): string {
   return Array.isArray(att.scope) ? ` (only ${att.scope.join(", ")})` : "";
@@ -542,6 +550,7 @@ async function cmdVerifyAttestation(): Promise<boolean> {
         `${c.dim}Ed25519 signature matches the pinned/expected key. Does NOT prove the host was untampered - a same-UID key reader can forge.${c.reset}`,
       );
     }
+    console.log(`${c.dim}${RECEIPT_VERSION_LIMIT}${c.reset}`);
     return true;
   }
 
