@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { it, type TestContext } from "node:test";
-import { inventoryMiseNpmScanners } from "./check-mise-npm-inventory.js";
+import { inventoryMiseNpmTools } from "./check-mise-npm-inventory.js";
 import type { ScannerGap } from "./check-scanner-evidence.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -36,13 +36,72 @@ function put(installs: string, version: string, layout: "lib" | "direct" = "lib"
   write(manifestPath(installs, version, layout), JSON.stringify({ name: PACKAGE, version }));
 }
 
-function observe(version: string, roots: Parameters<typeof inventoryMiseNpmScanners>[1]) {
+function observe(version: string, roots: Parameters<typeof inventoryMiseNpmTools>[1]) {
   const gaps: ScannerGap[] = [];
-  const packages = inventoryMiseNpmScanners({ [TOOL]: version }, roots, (gap) => gaps.push(gap));
+  const packages = inventoryMiseNpmTools({ [TOOL]: version }, roots, (gap) => gaps.push(gap));
   return { packages, gaps };
 }
 
-const scanner = (version: string) => ({ name: PACKAGE, version, where: ["mise Kit scanner"] });
+const scanner = (version: string) => ({ name: PACKAGE, version, where: ["mise Kit npm tool"] });
+
+function putSimpleTool(installs: string, name: string, version: string): void {
+  write(
+    join(installs, "npm-" + name, version, "node_modules", name, "package.json"),
+    JSON.stringify({ name, version }),
+  );
+}
+
+it("observes the exact npm tools declared by Kit's own configuration", (t) => {
+  const { roots, installs } = fixture(t);
+  const tools = {
+    "npm:license-checker": "25.0.1",
+    "npm:typescript": "6.0.3",
+    "npm:jscpd": "5.4.3",
+  };
+  for (const [ref, version] of Object.entries(tools)) {
+    putSimpleTool(installs, ref.slice("npm:".length), version);
+  }
+  const gaps: ScannerGap[] = [];
+  const packages = inventoryMiseNpmTools(tools, roots, (gap) => gaps.push(gap));
+  assert.deepEqual(gaps, []);
+  assert.deepEqual(
+    packages.map(({ name, version }) => [name, version]),
+    [
+      ["license-checker", "25.0.1"],
+      ["typescript", "6.0.3"],
+      ["jscpd", "5.4.3"],
+    ],
+  );
+});
+
+it("marks an install directory collision and retains an unrelated observed tool", (t) => {
+  const { roots, installs } = fixture(t);
+  put(installs, "1.2.3");
+  putSimpleTool(installs, "license-checker", "25.0.1");
+  const tools = {
+    [TOOL]: "1.2.3",
+    "npm:socketsecurity-cli": "1.2.3",
+    "npm:license-checker": "25.0.1",
+  };
+  const gaps: ScannerGap[] = [];
+  const packages = inventoryMiseNpmTools(tools, roots, (gap) => gaps.push(gap));
+  assert.deepEqual(
+    packages.map(({ name }) => name),
+    ["license-checker"],
+  );
+  assert.equal(gaps[0]?.status, "partial");
+  assert.match(gaps[0]?.reason ?? "", /same installation directory/);
+});
+
+it("reports unsupported npm refs and selectors without using another installation", (t) => {
+  const { roots, installs } = fixture(t);
+  putSimpleTool(installs, "fixture-dotted", "1.2.3");
+  const tools = { "npm:fixture.dotted": "1.2.3", "npm:fixture-dotted": "1.x" };
+  const gaps: ScannerGap[] = [];
+  const packages = inventoryMiseNpmTools(tools, roots, (gap) => gaps.push(gap));
+  assert.deepEqual(packages, []);
+  assert.match(gaps[0]?.reason ?? "", /unsupported package ref.*unsupported version/);
+});
 
 it("reads only the pinned version from the effective explicit install directory", (t) => {
   const { home, installs, root } = fixture(t);
@@ -92,7 +151,7 @@ it("leaves unrelated configured tools outside this inventory", (t) => {
   const { roots, installs } = fixture(t);
   put(installs, "1.2.3");
   const gaps: ScannerGap[] = [];
-  const packages = inventoryMiseNpmScanners({ "npm:fixture-other": "1.2.3" }, roots, (gap) =>
+  const packages = inventoryMiseNpmTools({ "pipx:fixture-other": "1.2.3" }, roots, (gap) =>
     gaps.push(gap),
   );
   assert.deepEqual(packages, []);

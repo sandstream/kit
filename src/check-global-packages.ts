@@ -10,8 +10,8 @@
  *
  * A package linked from elsewhere (`npm link`) is a symbolic link and is skipped: its version is
  * whatever the linked folder holds. Volta keeps global packages in its own layout and is not read.
- * Also reads the supported installed npm scanner that the project declares for mise. Scope is
- * top-level npm packages. This check does not read Windows installations.
+ * Also reads supported top-level npm tools that the project declares for mise. This check does
+ * not read Windows installations.
  */
 import { lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -22,9 +22,9 @@ import { inventoryNodeInstalls } from "./check-installs.js";
 import type { InstallEntry, InstallRoots } from "./check-installs.js";
 import type { ToolConfig } from "./config.js";
 import {
-  inventoryMiseNpmScanners,
-  MISE_KIT_NPM_SCANNER,
-  MISE_KIT_SCANNER_ORIGIN,
+  hasConfiguredMiseNpmTools,
+  inventoryMiseNpmTools,
+  MISE_KIT_NPM_TOOL_ORIGIN,
 } from "./check-mise-npm-inventory.js";
 import { npmGlobalPrefixes } from "./npm-global-prefix.js";
 import { osvFinding } from "./osv-summary.js";
@@ -213,7 +213,7 @@ export function syntheticLockfile(pkgs: GlobalPackage[]): string {
 function unverified(
   why: string,
   suggestion?: string,
-  scannerScope?: { inventoryGap?: ScannerGap },
+  miseScope?: { inventoryGap?: ScannerGap },
 ): SecurityCheckResult {
   const row: SecurityCheckResult = {
     ...base,
@@ -222,8 +222,8 @@ function unverified(
     detail: `unverified: ${plain(why, 200)}`,
     ...(suggestion ? { suggestion } : {}),
   };
-  if (!scannerScope) return row;
-  const { inventoryGap } = scannerScope;
+  if (!miseScope) return row;
+  const { inventoryGap } = miseScope;
   return scannerEvidence(row, 0, {
     status: "unavailable",
     reason: inventoryGap ? `${why}. ${inventoryGap.reason}` : why,
@@ -252,7 +252,7 @@ function globalUpdateSuggestion(
   affected: { name: string; version: string }[],
 ): string | undefined {
   const globalPackages = pkgs.filter((pkg) =>
-    pkg.where.some((origin) => origin !== MISE_KIT_SCANNER_ORIGIN),
+    pkg.where.some((origin) => origin !== MISE_KIT_NPM_TOOL_ORIGIN),
   );
   const names = affected
     .filter((item) =>
@@ -269,8 +269,8 @@ function globalUpdateSuggestion(
 }
 
 function packageScope(pkgs: GlobalPackage[]): string {
-  return pkgs.some((pkg) => pkg.where.includes(MISE_KIT_SCANNER_ORIGIN))
-    ? "installed npm packages, including configured mise Kit scanners"
+  return pkgs.some((pkg) => pkg.where.includes(MISE_KIT_NPM_TOOL_ORIGIN))
+    ? "installed npm packages, including configured mise Kit npm tools"
     : "global npm packages";
 }
 
@@ -420,12 +420,12 @@ function collectPackages(d: GlobalDeps, nodeProject: boolean, tools: ToolConfig 
         gaps.globals ??= gap;
       })
     : [];
-  const scannerPackages = inventoryMiseNpmScanners(tools, d.roots, (gap) => {
+  const toolPackages = inventoryMiseNpmTools(tools, d.roots, (gap) => {
     gaps.mise = gap;
   });
   const key = (pkg: GlobalPackage) => `${pkg.name}@${pkg.version}`;
   const combined = new Map(globals.map((pkg) => [key(pkg), pkg]));
-  for (const pkg of scannerPackages) {
+  for (const pkg of toolPackages) {
     const other = combined.get(key(pkg));
     combined.set(key(pkg), { ...pkg, where: [...pkg.where, ...(other?.where ?? [])] });
   }
@@ -440,7 +440,7 @@ function collectPackages(d: GlobalDeps, nodeProject: boolean, tools: ToolConfig 
   return { pkgs, inventoryGap };
 }
 
-/** Check global Node packages and the configured, supported mise npm scanner inventory. */
+/** Check global Node packages and the configured mise npm tool inventory. */
 export async function checkGlobalPackages(
   root: string,
   deps?: Partial<GlobalDeps>,
@@ -449,14 +449,14 @@ export async function checkGlobalPackages(
 ): Promise<SecurityCheckResult[]> {
   const d: GlobalDeps = { ...defaultDeps(), ...deps };
   const nodeProject = d.detectNode(root) !== null;
-  const scannerConfigured = !!tools && Object.hasOwn(tools, MISE_KIT_NPM_SCANNER);
-  if (!nodeProject && !scannerConfigured) return [];
+  const miseConfigured = hasConfiguredMiseNpmTools(tools);
+  if (!nodeProject && !miseConfigured) return [];
   if (d.platform === "win32") {
-    if (scannerConfigured)
+    if (miseConfigured)
       return [
         judgeGlobalPackages([], null, {
           status: "unsupported",
-          reason: "the configured mise Kit scanner inventory is not supported on Windows",
+          reason: "the configured mise Kit npm tool inventory is not supported on Windows",
           didNotStart: true,
         }),
       ];
@@ -465,13 +465,13 @@ export async function checkGlobalPackages(
   const { pkgs, inventoryGap } = collectPackages(d, nodeProject, tools);
   if (pkgs.length === 0) return [judgeGlobalPackages(pkgs, null, inventoryGap)];
   const scope = packageScope(pkgs);
-  const scannerScope = scannerConfigured ? { inventoryGap } : undefined;
+  const miseScope = miseConfigured ? { inventoryGap } : undefined;
   if (inheritedAirGap || (await d.airGap(root)).enabled) {
     return [
       unverified(
         `air-gap is on, so the advisories of ${pkgs.length} ${scope} are not queried`,
         undefined,
-        scannerScope,
+        miseScope,
       ),
     ];
   }
@@ -482,7 +482,7 @@ export async function checkGlobalPackages(
       unverified(
         why,
         "Install osv-scanner (mise use aqua:google/osv-scanner) and run kit check again",
-        scannerScope,
+        miseScope,
       ),
     ];
   }

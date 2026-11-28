@@ -9,7 +9,7 @@ import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const SOCKET = "@socketsecurity/cli";
 const VERSION = "1.2.3";
-const ADVISORY = "FIXTURE-SOCKET-ADVISORY";
+const ADVISORY = "FIXTURE-NPM-ADVISORY";
 const socketTool = { ["npm:" + SOCKET]: VERSION };
 
 interface PackageIdentity {
@@ -26,10 +26,14 @@ function fixture(t: TestContext) {
   const prefix = join(root, "npm-prefix");
   for (const dir of [home, project]) mkdirSync(dir);
 
-  function install(modules: string, name: string, version: string) {
+  function writeManifest(modules: string, name: string, contents: string) {
     const folder = join(modules, ...name.split("/"));
     mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, "package.json"), JSON.stringify({ name, version }));
+    writeFileSync(join(folder, "package.json"), contents);
+  }
+
+  function writeMiseManifest(slot: string, name: string, contents: string) {
+    writeManifest(join(installs, slot, VERSION, "lib", "node_modules"), name, contents);
   }
 
   return {
@@ -40,14 +44,15 @@ function fixture(t: TestContext) {
       brewPrefixes: [],
       systemPrefix: join(root, "system"),
     },
+    writeMiseManifest,
     installSocket: () =>
-      install(
-        join(installs, "npm-socketsecurity-cli", VERSION, "lib", "node_modules"),
+      writeMiseManifest(
+        "npm-socketsecurity-cli",
         SOCKET,
-        VERSION,
+        JSON.stringify({ name: SOCKET, version: VERSION }),
       ),
     installGlobal: (name: string, version: string) =>
-      install(join(prefix, "lib", "node_modules"), name, version),
+      writeManifest(join(prefix, "lib", "node_modules"), name, JSON.stringify({ name, version })),
   };
 }
 
@@ -107,7 +112,7 @@ it("scans the configured mise Socket package without a Node project", async (t) 
   machine.installSocket();
   const { row, scans } = await scanFixture(
     machine,
-    { ...socketTool, "npm:untracked-fixture": "1.0.0", "aqua:fixture/scanner": "1.0.0" },
+    { ...socketTool, "aqua:fixture/scanner": "1.0.0" },
     false,
     socketAdvisory,
   );
@@ -115,7 +120,7 @@ it("scans the configured mise Socket package without a Node project", async (t) 
   assert.equal(row.status, "warn");
   assert.equal(row.evidenceStatus, "complete");
   assert.deepEqual(row.affected, [socketIdentity]);
-  assert.match(row.detail, /@socketsecurity\/cli 1\.2\.3 in mise Kit scanner/);
+  assert.match(row.detail, /@socketsecurity\/cli 1\.2\.3 in mise Kit npm tool/);
   assert.deepEqual(row.findingSources, [
     {
       severity: "high",
@@ -150,7 +155,7 @@ it("deduplicates matching origins and retains the global update suggestion", asy
   assert.equal(row.evidenceStatus, "complete");
   assert.deepEqual(row.affected, [socketIdentity]);
   assert.match(row.detail, /npm prefix/);
-  assert.match(row.detail, /mise Kit scanner/);
+  assert.match(row.detail, /mise Kit npm tool/);
   assert.match(row.suggestion ?? "", /npm install -g @socketsecurity\/cli@latest/);
 });
 
@@ -163,6 +168,37 @@ it("keeps global update advice scoped to the affected installed version", async 
   assert.deepEqual(scans[0].map(({ version }) => version).sort(), [VERSION, "1.2.4"]);
   assert.equal(row.evidenceStatus, "complete");
   assert.deepEqual(row.affected, [socketIdentity]);
-  assert.match(row.detail, /@socketsecurity\/cli 1\.2\.3 in mise Kit scanner/);
+  assert.match(row.detail, /@socketsecurity\/cli 1\.2\.3 in mise Kit npm tool/);
   assert.doesNotMatch(row.suggestion ?? "", /npm install -g/);
+});
+
+it("scans a configured license tool and keeps its finding with a malformed peer", async (t) => {
+  const machine = fixture(t);
+  const name = "license-checker";
+  const identity = { name, version: VERSION };
+  const tools = { "npm:license-checker": VERSION };
+  const vulnerable = (entry: PackageIdentity) => entry.name === name && entry.version === VERSION;
+  machine.writeMiseManifest("npm-license-checker", name, JSON.stringify(identity));
+
+  const complete = await scanFixture(machine, tools, false, vulnerable);
+  assert.deepEqual(complete.scans, [[identity]]);
+  assert.equal(complete.row.evidenceStatus, "complete");
+  assert.deepEqual(complete.row.affected, [identity]);
+  assert.match(complete.row.detail, /license-checker 1\.2\.3 in mise Kit npm tool/);
+  assert.doesNotMatch(complete.row.suggestion ?? "", /npm install -g/);
+
+  machine.writeMiseManifest("npm-typescript", "typescript", "{");
+  const partial = await scanFixture(
+    machine,
+    { ...tools, "npm:typescript": VERSION },
+    false,
+    vulnerable,
+  );
+  assert.deepEqual(partial.scans, [[identity]]);
+  assert.equal(partial.row.evidenceStatus, "partial");
+  assert.equal(partial.row.hasFindings, true);
+  assert.equal(partial.row.scanIncomplete, true);
+  assert.deepEqual(partial.row.affected, [identity]);
+  assert.deepEqual(partial.row.findingSources, complete.row.findingSources);
+  assert.doesNotMatch(partial.row.suggestion ?? "", /npm install -g/);
 });

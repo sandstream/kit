@@ -1,3 +1,3 @@
 ### Added
 
-- Include configured mise installations of the npm-based Socket scanner in the global npm advisory check. Report incomplete coverage if the installed package identity cannot be verified.
+- Include configured mise npm tools in the global npm advisory check. Report incomplete coverage if an installation directory is ambiguous or its package identity cannot be verified.
