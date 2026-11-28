@@ -62,3 +62,17 @@ An archived identifier is not proof that a session can resume on another machine
 Kit omits a stored clone path from automatic expansion when the same path has
 registrations under different project IDs. The recorded history remains available
 by direct scope and through global search.
+
+## Native profiles
+
+Memory indexing uses `CLAUDE_CONFIG_DIR` and `CODEX_HOME` when set.
+The defaults are `~/.claude` and `~/.codex`. A missing selected profile
+does not cause an index of the default profile. Explicit `KIT_CLAUDE_DIR`
+and `KIT_CODEX_DIR` overrides keep priority for indexing.
+
+Hook installation and removal use the selected profiles. The existing
+`KIT_CLAUDE_SETTINGS`, `KIT_CODEX_HOOKS`, and `KIT_CODEX_DIR` overrides
+keep priority for hook files. `KIT_CLAUDE_DIR` selects transcripts only.
+Each settings file has its own liveness marker. Default files keep their
+existing markers. Run `kit memory install` again to register the marker
+for an existing nondefault hook file.
