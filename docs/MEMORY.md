@@ -107,9 +107,6 @@ recall each other's history. The UUID is public association metadata, not identi
 authentication; never copy it to an unrelated project. Without it, separate clones
 are not merged by folder name or remote URL. An explicit subdirectory scope remains
 limited to that subdirectory.
-Kit omits a stored clone path from automatic expansion when the same path has
-registrations under different UUIDs. The recorded history remains available by
-direct scope and through global search.
 Curated shared files are still read from the current worktree, so another branch's
 unmerged decisions do not silently replace this branch's decisions.
 

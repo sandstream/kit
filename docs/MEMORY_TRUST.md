@@ -56,3 +56,9 @@ Use `kit memory resume --global` to select a bookmark from another project.
 Native session files must exist on the current machine for live resume.
 Kit does not check their availability or filter the transcript that the native client opens.
 An archived identifier is not proof that a session can resume on another machine.
+
+## Project scope
+
+Kit omits a stored clone path from automatic expansion when the same path has
+registrations under different project IDs. The recorded history remains available
+by direct scope and through global search.
