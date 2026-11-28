@@ -17,7 +17,8 @@ import {
   npmAuditJsonDigest,
   type NpmAuditIdentity,
 } from "./npm-audit-identity.js";
-import { diffReports, loadReport, runPrescan } from "./security-prescan.js";
+import type { SourceEvidence } from "./reported-source-evidence.js";
+import { diffReports, loadReport, runPrescan, type PrescanFinding } from "./security-prescan.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 function fixture(t: TestContext) {
@@ -68,38 +69,80 @@ function writeAuditOutput(
   fakeNpmAudit(bin, repo, `exec "${process.execPath}" "${mockPath}"`, script);
 }
 
+const PRESCAN_ADVISORY = "GHSA-5555-6666-7777";
+const LOW_ADVISORY = "GHSA-8888-9999-2222";
+
+type AuditSeverity = "high" | "low";
+
 function setAudit(
   project: ReturnType<typeof fixture>,
   version: string,
-  severity: "high" | "low",
+  severity: AuditSeverity,
   observed: boolean,
+  {
+    includeLow = false,
+    causeSeverity = severity,
+  }: { includeLow?: boolean; causeSeverity?: AuditSeverity } = {},
 ): void {
   const lockfile = join(project.repo, "package-lock.json");
   const path = "node_modules/demo";
-  writeFileSync(
-    lockfile,
-    JSON.stringify({ lockfileVersion: 3, packages: { "": {}, [path]: { version } } }),
-  );
+  const lowPath = "node_modules/fixture-low";
+  const packages = { "": {}, [path]: { version }, ...(includeLow && { [lowPath]: { version } }) };
+  const identities: NpmAuditIdentity[] = [[path, "demo", version]];
+  if (includeLow) identities.push([lowPath, "fixture-low", version]);
+  writeFileSync(lockfile, JSON.stringify({ lockfileVersion: 3, packages }, null, 2));
   const report = {
     auditReportVersion: 2,
     vulnerabilities: {
-      demo: { name: "demo", severity, via: [{ severity, url: "https://example.invalid/test" }] },
+      demo: {
+        name: "demo",
+        severity,
+        nodes: [path],
+        via: [
+          {
+            severity: causeSeverity,
+            url: `https://github.com/advisories/${PRESCAN_ADVISORY}`,
+          },
+        ],
+      },
+      ...(includeLow && {
+        "fixture-low": {
+          name: "fixture-low",
+          severity: "low",
+          nodes: [lowPath],
+          via: [{ severity: "low", url: `https://github.com/advisories/${LOW_ADVISORY}` }],
+        },
+      }),
     },
     metadata: {
       vulnerabilities: {
         critical: 0,
-        high: 0,
+        high: Number(severity === "high"),
         moderate: 0,
-        low: 0,
+        low: Number(severity === "low") + Number(includeLow),
         info: 0,
-        total: 1,
-        [severity]: 1,
+        total: identities.length,
       },
-      dependencies: { total: 1 },
+      dependencies: { total: identities.length },
     },
   };
   const exitCode = severity === "high" ? 1 : 0;
-  writeAuditOutput(project, report, [[path, "demo", version]], exitCode, observed);
+  writeAuditOutput(project, report, identities, exitCode, observed);
+}
+
+function assertHighAuditSource(row: PrescanFinding | undefined, evidence: SourceEvidence) {
+  assert.ok(row);
+  assert.equal(row.category, "npm-audit");
+  assert.equal(row.hasFindings, true);
+  assert.deepEqual(
+    row.findingSources?.map((source) => ({
+      severity: source.severity,
+      ecosystem: source.package?.ecosystem,
+      name: source.package?.name,
+      evidence: source.evidence,
+    })),
+    [{ severity: "high", ecosystem: "npm", name: "demo", evidence }],
+  );
 }
 
 const NESTED_ADVISORY = "GHSA-2222-3333-4444";
@@ -239,7 +282,7 @@ it("records missing npm coverage without starting npm in a root or repository ai
 
 it("keeps high findings from partial audits without issuing a coverage witness", async (t) => {
   const fr = fixture(t);
-  setAudit(fr, "1.0.0", "high", false);
+  setAudit(fr, "1.0.0", "high", false, { includeLow: true });
   const report = await fr.scan();
   assert.equal(report.npmAuditCoverage, undefined);
   assert.deepEqual(
@@ -253,16 +296,42 @@ it("keeps high findings from partial audits without issuing a coverage witness",
       ["npm-audit-error", "medium", "partial"],
     ],
   );
+  assertHighAuditSource(report.findings[0], {
+    status: "missing",
+    reported: [{ pattern: PRESCAN_ADVISORY }],
+  });
+});
+
+it("keeps a declared high npm finding when only a low cause is reported", async (t) => {
+  const fr = fixture(t);
+  setAudit(fr, "1.0.0", "high", false, { causeSeverity: "low" });
+  const report = await fr.scan();
+  assert.equal(report.npmAuditCoverage, undefined);
+  assert.equal(report.findings.length, 2);
+  assert.equal(report.findings[1]?.category, "npm-audit-error");
+  assert.equal(report.findings[1]?.evidenceStatus, "partial");
+  assertHighAuditSource(report.findings[0], {
+    status: "missing",
+    reported: [{ pattern: "npm-audit" }],
+  });
 });
 
 it("persists verified npm coverage and credits a high finding's absence after a lockfile update", async (t) => {
   const fr = fixture(t);
-  setAudit(fr, "1.0.0", "high", true);
+  setAudit(fr, "1.0.0", "high", true, { includeLow: true });
   const baseline = await fr.scan(true);
   assert.ok(baseline.reportPath);
-  assert.equal(baseline.findings[0]?.category, "npm-audit");
+  assert.equal(baseline.findings.length, 1);
+  assertHighAuditSource(baseline.findings[0], {
+    status: "located",
+    locations: [{ file: "package-lock.json", line: 5, pattern: PRESCAN_ADVISORY }],
+  });
+  const savedBaseline = await loadReport(baseline.reportPath);
+  assert.equal(savedBaseline.readGap, undefined);
+  assert.deepEqual(savedBaseline.findings, baseline.findings);
   const witness = [{ repo: fr.repo, lockfile: "package-lock.json" }];
   assert.deepEqual(baseline.npmAuditCoverage, witness);
+  assert.deepEqual(savedBaseline.npmAuditCoverage, witness);
   await delay(5);
   setAudit(fr, "2.0.0", "low", true);
   const latest = await fr.scan(true);
@@ -270,7 +339,7 @@ it("persists verified npm coverage and credits a high finding's absence after a 
   assert.deepEqual(latest.findings, []);
   const savedLatest = await loadReport(latest.reportPath);
   assert.deepEqual(savedLatest.npmAuditCoverage, witness);
-  const diff = diffReports(await loadReport(baseline.reportPath), savedLatest);
+  const diff = diffReports(savedBaseline, savedLatest);
   assert.deepEqual(diff.removed, baseline.findings);
   assert.equal(diff.unverified, undefined);
   assert.equal(diff.coverageGaps, undefined);
