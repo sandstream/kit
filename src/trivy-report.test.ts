@@ -129,3 +129,42 @@ it("distinguishes omitted targets, invalid data and an unsupported schema", () =
     "malformed",
   );
 });
+
+// Trimmed from `trivy config --format json .` (Trivy 0.76.1) in a fresh `git init` repository
+// with one committed Terraform file opening port 22 to 0.0.0.0/0. Trivy reports a git root as
+// "repository", a plain directory as "filesystem". Found by kit-research
+// docs/research/vps-ssh-bruteforce-vs-kit.md.
+const gitRootReport = {
+  SchemaVersion: 2,
+  Trivy: { Version: "0.76.1" },
+  ArtifactName: ".",
+  ArtifactType: "repository",
+  Metadata: { Branch: "master", CommitMsg: "init" },
+  Results: [
+    { Target: "infra", Class: "config", Type: "terraform", MisconfSummary: { Successes: 70 } },
+    {
+      Target: "infra/main.tf",
+      Class: "config",
+      Type: "terraform",
+      MisconfSummary: { Successes: 0, Failures: 1 },
+      Misconfigurations: [{ ID: "AWS-0107", Severity: "HIGH", Status: "FAIL" }],
+    },
+  ],
+};
+
+it("reads a local git repository report like a filesystem report", () => {
+  const expected = ["infra/main.tf"];
+  const read = (doc: object) => readTrivyReport(JSON.stringify(doc), "configuration", expected);
+  assert.deepEqual(read(gitRootReport), { count: 1 });
+  assert.deepEqual(read(gitRootReport), read({ ...gitRootReport, ArtifactType: "filesystem" }));
+});
+
+it("still refuses a report of anything but the local tree", () => {
+  for (const ArtifactType of ["container_image", "vm", "cyclonedx", "spdx", "aws_account"])
+    assert.equal(
+      readTrivyReport(JSON.stringify({ ...gitRootReport, ArtifactType }), "configuration").gap,
+      "unsupported",
+    );
+  const remote = { ...gitRootReport, ArtifactName: "https://example.invalid/acme/infra" };
+  assert.equal(readTrivyReport(JSON.stringify(remote), "configuration").gap, "unsupported");
+});
