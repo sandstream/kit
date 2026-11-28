@@ -29,10 +29,38 @@ export function npmAuditCoverageGap(finding: PrescanFinding): boolean {
   );
 }
 
+export function bumblebeeCoverageGap({ category, detail }: PrescanFinding): boolean {
+  return (
+    category === "bumblebee-coverage" ||
+    category === "bumblebee-catalog-stale" ||
+    category === "bumblebee-catalog-missing" ||
+    (category === "supply-chain" &&
+      /^bumblebee (?:scan unavailable:|scan incomplete:|known-compromise scan errored)/i.test(
+        detail,
+      ))
+  );
+}
+
+function scannerCategory({ category, detail }: PrescanFinding): string {
+  // Historical Bumblebee findings used the generic supply-chain category.
+  return category === "supply-chain" && detail.includes(" matches catalog ")
+    ? "bumblebee"
+    : category;
+}
+
+export function prescanScannerFinding(finding: PrescanFinding): boolean {
+  return ["secret-leak", "npm-audit", "bumblebee"].includes(scannerCategory(finding));
+}
+
 function findingMap(report: PrescanReport): Map<string, PrescanFinding> {
   return new Map(
     report.findings
-      .filter((finding) => !gitleaksCoverageGap(finding) && !npmAuditCoverageGap(finding))
+      .filter(
+        (finding) =>
+          !gitleaksCoverageGap(finding) &&
+          !npmAuditCoverageGap(finding) &&
+          !bumblebeeCoverageGap(finding),
+      )
       .map((f) => [`${f.repo}\x00${f.category}\x00${f.detail}`, f]),
   );
 }
@@ -63,6 +91,30 @@ function npmAuditScopes(report: PrescanReport) {
   return scopes;
 }
 
+function bumblebeeScopes(report: PrescanReport): Map<string, string | undefined> {
+  const blocked = new Set(report.findings.filter(bumblebeeCoverageGap).map(({ repo }) => repo));
+  const scopes = new Map<string, string | undefined>();
+  for (const { repo, catalog } of report.bumblebeeCoverage ?? []) {
+    scopes.set(repo, scopes.has(repo) || blocked.has(repo) ? undefined : catalog);
+  }
+  return scopes;
+}
+
+function compareBumblebee(a: PrescanReport, b: PrescanReport) {
+  const baseline = bumblebeeScopes(a);
+  const latest = bumblebeeScopes(b);
+  return {
+    gaps: new Map(
+      b.findings.filter(bumblebeeCoverageGap).map((finding) => [finding.repo, finding]),
+    ),
+    sameScope: (repo: string) => {
+      const before = baseline.get(repo);
+      return before !== undefined && before === latest.get(repo);
+    },
+    unverified: unverifiedBumblebee,
+  };
+}
+
 function compareScopes(a: PrescanReport, b: PrescanReport) {
   const baseline = gitleaksScopes(a);
   const latest = gitleaksScopes(b);
@@ -91,6 +143,7 @@ function compareScopes(a: PrescanReport, b: PrescanReport) {
         unverified: unverifiedNpmAudit,
       },
     ],
+    ["bumblebee", compareBumblebee(a, b)],
   ]);
   const reportGaps: NonNullable<PrescanDiff["reportGaps"]> = [];
   if (a.readGap) reportGaps.push({ report: "baseline", status: a.readGap });
@@ -100,7 +153,7 @@ function compareScopes(a: PrescanReport, b: PrescanReport) {
   const chronological = Date.parse(b.startedAt) > Date.parse(a.finishedAt);
 
   function recordAbsence(f: PrescanFinding): void {
-    const scanner = scanners.get(f.category);
+    const scanner = scanners.get(scannerCategory(f));
     const comparable = !scanner || (chronological && scanner.sameScope(f.repo));
     if (comparable && reportGaps.length === 0) {
       removed.push(f);
@@ -112,7 +165,8 @@ function compareScopes(a: PrescanReport, b: PrescanReport) {
     }
   }
 
-  return { removed, unverified, gitleaksGaps, npmAuditGaps, reportGaps, recordAbsence };
+  const coverageGaps = () => [...scanners.values()].flatMap(({ gaps }) => [...gaps.values()]);
+  return { removed, unverified, coverageGaps, reportGaps, recordAbsence };
 }
 
 function unverifiedGitleaks(
@@ -152,6 +206,24 @@ function unverifiedNpmAudit(
   };
 }
 
+function unverifiedBumblebee(
+  repo: string,
+  timestamp: string,
+  chronological: boolean,
+): PrescanFinding {
+  const detail = chronological
+    ? "both reports must prove complete Bumblebee scans using the same catalog and scanner"
+    : "the latest scan could not be verified as starting after the baseline";
+  return {
+    repo,
+    timestamp,
+    category: "bumblebee-coverage",
+    severity: "info",
+    detail: `Bumblebee comparison unverified: ${detail}`,
+    evidenceStatus: "unavailable",
+  };
+}
+
 export function diffReports(a: PrescanReport, b: PrescanReport): PrescanDiff {
   const aKeys = findingMap(a);
   const bKeys = findingMap(b);
@@ -176,7 +248,7 @@ export function diffReports(a: PrescanReport, b: PrescanReport): PrescanDiff {
   for (const [key, f] of aKeys) {
     if (!bKeys.has(key)) scope.recordAbsence(f);
   }
-  const coverageGaps = [...scope.gitleaksGaps.values(), ...scope.npmAuditGaps.values()];
+  const coverageGaps = scope.coverageGaps();
   return {
     added,
     unchanged,
@@ -199,6 +271,7 @@ function renderGaps(diff: PrescanDiff): string[] {
   const gaps = diff.coverageGaps ?? [];
   appendCoverageGaps(lines, "Gitleaks", gaps.filter(gitleaksCoverageGap));
   appendCoverageGaps(lines, "npm audit", gaps.filter(npmAuditCoverageGap));
+  appendCoverageGaps(lines, "Bumblebee", gaps.filter(bumblebeeCoverageGap));
   for (const gap of diff.reportGaps ?? []) {
     lines.push(`- Saved ${gap.report} report: ${gap.status}`, "");
   }
@@ -208,9 +281,7 @@ function renderGaps(diff: PrescanDiff): string[] {
 }
 
 export function renderDiff(diff: PrescanDiff): string {
-  const scannerAbsence = diff.removed.some(({ category }) =>
-    ["secret-leak", "npm-audit"].includes(category),
-  );
+  const scannerAbsence = diff.removed.some(prescanScannerFinding);
   const removalLabel = scannerAbsence ? "Removed (absent from scan)" : "Removed (fixed)";
   const lines = [
     "# kit prescan diff",

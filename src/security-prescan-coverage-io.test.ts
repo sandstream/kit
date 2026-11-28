@@ -22,6 +22,7 @@ const witnesses = [
   { repo: "/synthetic/repo one", scope: "a".repeat(64), history: "b".repeat(64) },
   { repo: String.raw`C:\synthetic\repo two`, scope: "c".repeat(64), history: "d".repeat(64) },
 ];
+const bumblebee = [{ repo: witnesses[0].repo, catalog: "e".repeat(64) }];
 const jsonl = '\uFEFF{"repo":"/synthetic/café"}\r\n';
 const startedAt = "2026-11-27T09:59:54.456Z";
 const observedAt = "2026-11-27T10:00:00.123Z";
@@ -57,6 +58,64 @@ it("binds npm and Gitleaks evidence to the same unchanged report", async (t) => 
     bytes: changed,
     coverageStatus: "mismatched",
   });
+});
+
+it("binds all scanner witnesses to a v3 report and preserves its exact bytes", async (t) => {
+  const path = await reportFile(t);
+  const npmAudit = [{ repo: witnesses[0].repo, lockfile: "package-lock.json" }] as const;
+  const sidecar = await writePrescanReportPair(path, jsonl, witnesses, observedAt, {
+    startedAt,
+    npmAudit,
+    bumblebee,
+  });
+  assert.ok(sidecar);
+  assert.equal(JSON.parse(await readFile(sidecar, "utf8")).version, "kit-prescan-coverage/v3");
+  assert.deepEqual(await readPrescanReportPair(path), {
+    bytes: Buffer.from(jsonl),
+    coverageStatus: "verified",
+    coverage: witnesses,
+    npmAudit,
+    bumblebee,
+    startedAt,
+    observedAt,
+  });
+  await writeFile(path, "\n");
+  assert.deepEqual(await readPrescanReportPair(path), {
+    bytes: Buffer.from("\n"),
+    coverageStatus: "mismatched",
+  });
+});
+
+it("accepts Bumblebee-only reports and rejects malformed Bumblebee witness data", async (t) => {
+  const path = await reportFile(t);
+  const sidecar = await writePrescanReportPair(path, jsonl, [], observedAt, { bumblebee });
+  assert.ok(sidecar);
+  const envelope = JSON.parse(await readFile(sidecar, "utf8"));
+  assert.equal(envelope.version, "kit-prescan-coverage/v3");
+  assert.deepEqual(await readPrescanReportPair(path), {
+    bytes: Buffer.from(jsonl),
+    coverageStatus: "verified",
+    coverage: [],
+    bumblebee,
+    startedAt: observedAt,
+    observedAt,
+  });
+  const [witness] = bumblebee;
+  const invalid = [
+    undefined,
+    [],
+    [witness, witness],
+    [{ ...witness, catalog: "E".repeat(64) }],
+    [{ ...witness, catalog: "e".repeat(63) }],
+    [{ ...witness, extra: true }],
+  ];
+  for (const rows of invalid) {
+    await writeFile(sidecar, JSON.stringify({ ...envelope, bumblebee: rows }));
+    assert.deepEqual(await readPrescanReportPair(path), {
+      bytes: Buffer.from(jsonl),
+      coverageStatus: "malformed",
+    });
+  }
 });
 
 describe("prescan coverage companion publication", () => {

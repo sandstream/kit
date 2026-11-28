@@ -20,6 +20,21 @@ export interface BumblebeeFinding {
   evidence: string;
 }
 
+export function bumblebeeSeverity(label: string | null): FindingSeverity {
+  switch ((label ?? "").toLowerCase()) {
+    case "critical":
+      return "critical";
+    case "high":
+      return "high";
+    case "medium":
+      return "medium";
+    case "low":
+      return "low";
+    default:
+      return "high";
+  }
+}
+
 export interface ScanOutcome {
   status: string;
   timedOut: boolean;

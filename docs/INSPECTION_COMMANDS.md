@@ -492,6 +492,18 @@ The removal count identifies findings absent from comparable scans.
 Older reports and scans with changed policy or history can still show additional findings.
 If an earlier finding cannot be checked, both comparison commands list it under `unverified` and return exit 1.
 Kit retains readable findings from a damaged report and reports the read gap separately.
+
+## Bumblebee prescan evidence
+
+Use `kit security prescan <path> --deep --only=bumblebee` to require a complete
+Bumblebee scan. When the scanner or its catalog is unavailable, too old or
+incomplete, Kit retains any readable findings and returns exit 1.
+A broad prescan records the coverage gap alongside the other checks.
+
+A saved comparison needs complete scans of the same repository with the same
+scanner, profile and catalog bytes. The coverage companion binds this evidence
+to the original report. Without matching evidence, Kit reports prior findings
+as unresolved.
 The saved report read limit is 64 MiB.
 
 ## Semgrep scan scope

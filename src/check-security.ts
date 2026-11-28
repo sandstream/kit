@@ -47,7 +47,6 @@ import {
   collectSourceEvidence,
   reportedFindingLabels,
   reportedSourcePosition,
-  type FindingSeverity,
   type FindingSource,
   type SourceEvidence,
 } from "./reported-source-evidence.js";
@@ -67,7 +66,7 @@ import {
   type EnsureFailureKind,
   type ScanOutcome,
 } from "./bumblebee.js";
-import { bumblebeeFindingSource } from "./bumblebee-report.js";
+import { bumblebeeFindingSource, bumblebeeSeverity } from "./bumblebee-report.js";
 import { describeTrivyFsResult } from "./check-trivy-text.js";
 import { checkOsvScanner } from "./osv-source-check.js";
 import { readTrivyReport } from "./trivy-report.js";
@@ -113,23 +112,6 @@ function envFlagEnabled(value: string | undefined): boolean {
 
 export function bumblebeeDownloadAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
   return !envFlagEnabled(env.KIT_NO_DOWNLOAD) && !isAirGap(env);
-}
-
-/** Map a bumblebee severity label to the SecurityCheckResult severity scale. */
-function toResultSeverity(label: string | null): FindingSeverity {
-  switch ((label ?? "").toLowerCase()) {
-    case "critical":
-      return "critical";
-    case "high":
-      return "high";
-    case "medium":
-      return "medium";
-    case "low":
-      return "low";
-    default:
-      // A known-compromise match with an unrecognized label is still serious.
-      return "high";
-  }
 }
 
 /**
@@ -2345,14 +2327,14 @@ async function bumblebeeFindingsVerdict(
   // Persist matches under the governed root. Logging failure never hides the scanner verdict.
   await logSupplyChainFindings(outcome.findings, profile, root).catch(() => {});
   const findingSources = outcome.findings.map((finding) =>
-    bumblebeeFindingSource(finding, toResultSeverity(finding.severity)),
+    bumblebeeFindingSource(finding, bumblebeeSeverity(finding.severity)),
   );
   return {
     category: "supply-chain",
     name: BUMBLEBEE_NAME,
     status: "fail",
     detail: `${outcome.findings.length} known supply-chain exposure(s): ${describeFindings(outcome.findings)}`,
-    severity: toResultSeverity(maxSeverity(outcome.findings)),
+    severity: bumblebeeSeverity(maxSeverity(outcome.findings)),
     files: [
       ...new Set(
         findingSources.flatMap(({ evidence }) =>

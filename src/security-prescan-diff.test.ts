@@ -70,6 +70,45 @@ const npmAuditUnavailable = {
   didNotRun: true,
 } as const;
 
+const bumblebeeFinding = {
+  repo: first,
+  category: "supply-chain",
+  detail: "npm/fixture@1.0.0 matches catalog Fixture (fixture) in package-lock.json",
+  severity: "medium",
+} as const;
+const bumblebeeWitness = { repo: first, catalog: "c".repeat(64) };
+
+it("keeps an earlier Bumblebee finding unresolved without comparable catalog evidence", () => {
+  const baseline = { ...report([bumblebeeFinding]), bumblebeeCoverage: [bumblebeeWitness] };
+  const stale = {
+    repo: first,
+    category: "bumblebee-coverage",
+    severity: "info",
+    evidenceStatus: "stale",
+    detail: "catalog is stale",
+  } as const;
+  const latest = report([], [], later);
+  const changed = { ...latest, bumblebeeCoverage: [{ repo: first, catalog: "d".repeat(64) }] };
+  const partial = { ...report([stale], [], later), bumblebeeCoverage: [bumblebeeWitness] };
+  for (const after of [latest, changed, partial]) {
+    const diff = diffReports(baseline, after);
+    assert.deepEqual(diff.removed, []);
+    assert.deepEqual(diff.unverified, baseline.findings);
+    assert.equal(diff.coverageGaps?.[0]?.category, "bumblebee-coverage");
+    assert.match(renderDiff(diff), /Unverified Bumblebee coverage/);
+  }
+});
+
+it("reports absent Bumblebee findings with comparable catalog evidence from a later scan", () => {
+  const coverage = { bumblebeeCoverage: [bumblebeeWitness] };
+  const baseline = { ...report([bumblebeeFinding]), ...coverage };
+  const latest = { ...report([], [], later), ...coverage };
+  const diff = diffReports(baseline, latest);
+  assert.deepEqual(diff.removed, baseline.findings);
+  assert.equal(diff.unverified, undefined);
+  assert.match(renderDiff(diff), /ABSENT IN COMPARABLE SCAN/);
+});
+
 it("keeps previous leaks unresolved only for repos with incomplete Gitleaks coverage", () => {
   const baseline = report(
     [

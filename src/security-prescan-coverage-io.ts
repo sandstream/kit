@@ -9,6 +9,7 @@ import { sameIdentity } from "./utils/same-file.js";
 
 const COVERAGE_VERSION = "kit-prescan-coverage/v1";
 const MULTI_SCANNER_COVERAGE_VERSION = "kit-prescan-coverage/v2";
+const BUMBLEBEE_COVERAGE_VERSION = "kit-prescan-coverage/v3";
 const MAX_COVERAGE_BYTES = 1024 * 1024;
 const MAX_REPORT_BYTES = 64 * 1024 * 1024;
 const REPORT_SIZE_LIMIT = "Prescan report exceeds the 64 MiB read limit";
@@ -28,9 +29,14 @@ const npmWitnessSchema = z.strictObject({
   repo: repoSchema,
   lockfile: z.enum(["npm-shrinkwrap.json", "package-lock.json"]),
 });
+const bumblebeeWitnessSchema = z.strictObject({
+  repo: repoSchema,
+  catalog: sha256Schema,
+});
 
 export type PrescanCoverageWitness = z.infer<typeof witnessSchema>;
 export type NpmPrescanCoverageWitness = z.infer<typeof npmWitnessSchema>;
+export type BumblebeePrescanCoverageWitness = z.infer<typeof bumblebeeWitnessSchema>;
 
 const coverageFields = {
   reportSha256: sha256Schema,
@@ -44,14 +50,26 @@ const legacyCoverageSchema = z.strictObject({
   scanner: z.literal("gitleaks"),
   witnesses: z.array(witnessSchema).min(1).refine(uniqueRepos),
 });
+const npmCoverageSchema = z.array(npmWitnessSchema).min(1).refine(uniqueRepos);
 const multiScannerCoverageSchema = z.strictObject({
   ...coverageFields,
   version: z.literal(MULTI_SCANNER_COVERAGE_VERSION),
   witnesses: z.array(witnessSchema).refine(uniqueRepos),
-  npmAudit: z.array(npmWitnessSchema).min(1).refine(uniqueRepos),
+  npmAudit: npmCoverageSchema,
+});
+const bumblebeeCoverageSchema = z.strictObject({
+  ...coverageFields,
+  version: z.literal(BUMBLEBEE_COVERAGE_VERSION),
+  witnesses: z.array(witnessSchema).refine(uniqueRepos),
+  npmAudit: npmCoverageSchema.optional(),
+  bumblebee: z.array(bumblebeeWitnessSchema).min(1).refine(uniqueRepos),
 });
 const coverageSchema = z
-  .discriminatedUnion("version", [legacyCoverageSchema, multiScannerCoverageSchema])
+  .discriminatedUnion("version", [
+    legacyCoverageSchema,
+    multiScannerCoverageSchema,
+    bumblebeeCoverageSchema,
+  ])
   .refine(({ startedAt, observedAt }) => Date.parse(startedAt) <= Date.parse(observedAt));
 
 type CoverageStatus = "missing" | "unavailable" | "malformed" | "mismatched" | "stale";
@@ -62,6 +80,7 @@ type ReportPair =
       coverageStatus: "verified";
       coverage: PrescanCoverageWitness[];
       npmAudit?: NpmPrescanCoverageWitness[];
+      bumblebee?: BumblebeePrescanCoverageWitness[];
       startedAt: string;
       observedAt: string;
     }
@@ -161,11 +180,32 @@ export async function readPrescanReportPair(reportPath: string): Promise<ReportP
     bytes,
     coverageStatus: "verified",
     coverage: data.witnesses,
-    ...("npmAudit" in data && { npmAudit: data.npmAudit }),
+    ...("npmAudit" in data && data.npmAudit && { npmAudit: data.npmAudit }),
+    ...("bumblebee" in data && { bumblebee: data.bumblebee }),
     startedAt: data.startedAt,
     observedAt: data.observedAt,
   };
 }
+
+function scannerCoverageFields(
+  npmAudit: readonly NpmPrescanCoverageWitness[],
+  bumblebee: readonly BumblebeePrescanCoverageWitness[],
+) {
+  if (bumblebee.length > 0)
+    return {
+      version: BUMBLEBEE_COVERAGE_VERSION,
+      bumblebee,
+      ...(npmAudit.length > 0 && { npmAudit }),
+    };
+  if (npmAudit.length > 0) return { version: MULTI_SCANNER_COVERAGE_VERSION, npmAudit };
+  return { version: COVERAGE_VERSION, scanner: "gitleaks" };
+}
+
+type CoverageOptions = {
+  startedAt?: string;
+  npmAudit?: readonly NpmPrescanCoverageWitness[];
+  bumblebee?: readonly BumblebeePrescanCoverageWitness[];
+};
 
 /** Publish findings first. Each file is exclusive, so a collision cannot overwrite a report. */
 export async function writePrescanReportPair(
@@ -173,20 +213,15 @@ export async function writePrescanReportPair(
   jsonl: string,
   coverage: readonly PrescanCoverageWitness[],
   observedAt: string,
-  {
-    startedAt = observedAt,
-    npmAudit = [],
-  }: { startedAt?: string; npmAudit?: readonly NpmPrescanCoverageWitness[] } = {},
+  { startedAt = observedAt, npmAudit = [], bumblebee = [] }: CoverageOptions = {},
 ): Promise<string | undefined> {
   await writeFileExclusive(reportPath, jsonl, 0o600);
-  if (coverage.length === 0 && npmAudit.length === 0) return undefined;
+  if (coverage.length === 0 && npmAudit.length === 0 && bumblebee.length === 0) return undefined;
   try {
     const { bytes, stat } = await readSnapshot(reportPath);
     if (!stat || !bytes.equals(Buffer.from(jsonl))) return undefined;
     const payload = coverageSchema.safeParse({
-      ...(npmAudit.length
-        ? { version: MULTI_SCANNER_COVERAGE_VERSION, npmAudit }
-        : { version: COVERAGE_VERSION, scanner: "gitleaks" }),
+      ...scannerCoverageFields(npmAudit, bumblebee),
       reportSha256: sha256(bytes),
       generationSha256: generationSha256(stat),
       startedAt,

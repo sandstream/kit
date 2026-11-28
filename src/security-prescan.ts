@@ -39,12 +39,14 @@ import {
   checkBumblebee,
   checkBumblebeeCatalogStale,
   prepareBumblebee,
+  type PreparedBumblebee,
 } from "./security-prescan-bumblebee.js";
 import { runGitleaksPrescan } from "./security-prescan-gitleaks.js";
 import { checkNpmAudit } from "./security-prescan-npm-audit.js";
 import {
   readPrescanReportPair,
   writePrescanReportPair,
+  type BumblebeePrescanCoverageWitness,
   type NpmPrescanCoverageWitness,
   type PrescanCoverageWitness,
 } from "./security-prescan-coverage-io.js";
@@ -84,7 +86,7 @@ export interface PrescanFinding {
  *   succeeded. Checks that depend on it must defensively check for null.
  */
 export interface PrescanCheckContext {
-  bumblebeeInstall?: { binPath: string; catalogDir: string } | null;
+  bumblebeeInstall?: PreparedBumblebee | null;
   /** The prescan root can prohibit a registry audit in every discovered repo. */
   npmAuditRefusal?: AirGapRefusal;
 }
@@ -132,6 +134,7 @@ export interface PrescanReport {
   findings: PrescanFinding[];
   gitleaksCoverage?: PrescanCoverageWitness[];
   npmAuditCoverage?: NpmPrescanCoverageWitness[];
+  bumblebeeCoverage?: BumblebeePrescanCoverageWitness[];
   readGap?: "partial" | "malformed";
   reportPath?: string;
   summaryPath?: string;
@@ -468,6 +471,14 @@ const NPM_AUDIT_CHECK: PrescanCheck = {
   run: async (repo, ctx) => (await checkNpmAudit(repo, ctx.npmAuditRefusal)).rows,
 };
 
+const BUMBLEBEE_CHECK: PrescanCheck = {
+  name: "bumblebee",
+  tier: "deep",
+  scope: "per-repo",
+  run: async (repo, ctx) =>
+    ctx.bumblebeeInstall ? (await checkBumblebee(repo, ctx.bumblebeeInstall)).rows : [],
+};
+
 export const BUILTIN_CHECKS: PrescanCheck[] = [
   {
     name: "gitignore-holes",
@@ -498,13 +509,7 @@ export const BUILTIN_CHECKS: PrescanCheck[] = [
     run: async (root, ctx) =>
       ctx.bumblebeeInstall ? await checkBumblebeeCatalogStale(ctx.bumblebeeInstall, root) : [],
   },
-  {
-    name: "bumblebee",
-    tier: "deep",
-    scope: "per-repo",
-    run: async (repo, ctx) =>
-      ctx.bumblebeeInstall ? await checkBumblebee(repo, ctx.bumblebeeInstall) : [],
-  },
+  BUMBLEBEE_CHECK,
 ];
 
 /**
@@ -524,7 +529,11 @@ function selectChecks(
 
 // ── Main entry point ───────────────────────────────────────────────────────
 
-type Coverage = { gitleaks: PrescanCoverageWitness[]; npmAudit: NpmPrescanCoverageWitness[] };
+type Coverage = {
+  gitleaks: PrescanCoverageWitness[];
+  npmAudit: NpmPrescanCoverageWitness[];
+  bumblebee: BumblebeePrescanCoverageWitness[];
+};
 
 async function runRepoPrescan(
   repo: string,
@@ -542,6 +551,10 @@ async function runRepoPrescan(
       const { rows, witness } = await checkNpmAudit(repo, ctx.npmAuditRefusal);
       findings.push(...rows);
       if (witness) coverage.npmAudit.push(witness);
+    } else if (check === BUMBLEBEE_CHECK && ctx.bumblebeeInstall) {
+      const { rows, witness } = await checkBumblebee(repo, ctx.bumblebeeInstall);
+      findings.push(...rows);
+      if (witness) coverage.bumblebee.push(witness);
     } else {
       findings.push(...(await check.run(repo, ctx)));
     }
@@ -561,7 +574,11 @@ async function persistPrescanPair(
     jsonl,
     report.gitleaksCoverage ?? [],
     report.finishedAt,
-    { startedAt: report.startedAt, npmAudit: report.npmAuditCoverage },
+    {
+      startedAt: report.startedAt,
+      npmAudit: report.npmAuditCoverage,
+      bumblebee: report.bumblebeeCoverage,
+    },
   );
   await writeFile(summaryPath, renderSummary(report), { encoding: "utf-8", mode: 0o600 });
   report.reportPath = reportPath;
@@ -580,6 +597,25 @@ async function persistPrescan(report: PrescanReport, outDir: string): Promise<vo
   }
 }
 
+async function preparePrescanChecks(
+  root: string,
+  repos: string[],
+  checks: PrescanCheck[],
+  findings: PrescanFinding[],
+): Promise<PrescanCheckContext> {
+  const usesBumblebee = checks.some(
+    ({ name }) => name === "bumblebee" || name === "bumblebee-catalog-stale",
+  );
+  const usesNpm = checks.includes(NPM_AUDIT_CHECK);
+  const refusal = usesBumblebee || usesNpm ? localAirGapRefusal(root) : undefined;
+  const bumblebeeInstall = usesBumblebee
+    ? await prepareBumblebee(root, findings, {
+        allowDownload: !refusal && !repos.some((repo) => repo !== root && localAirGapRefusal(repo)),
+      })
+    : null;
+  return { bumblebeeInstall, npmAuditRefusal: usesNpm ? refusal : undefined };
+}
+
 export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
   const startedAt = new Date().toISOString();
   const allRepos = await findRepos(opts.root, opts.maxDepth ?? 4);
@@ -587,7 +623,7 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
   const repos =
     excludes.length === 0 ? allRepos : allRepos.filter((r) => !excludes.some((p) => r.includes(p)));
   const findings: PrescanFinding[] = [];
-  const coverage: Coverage = { gitleaks: [], npmAudit: [] };
+  const coverage: Coverage = { gitleaks: [], npmAudit: [], bumblebee: [] };
 
   const checks = selectChecks(
     [...BUILTIN_CHECKS, ...(opts.extraChecks ?? [])],
@@ -595,15 +631,7 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
     opts.onlyChecks,
     opts.skipChecks,
   );
-  const usesBumblebee = checks.some(
-    ({ name }) => name === "bumblebee" || name === "bumblebee-catalog-stale",
-  );
-  const ctx: PrescanCheckContext = {
-    bumblebeeInstall: usesBumblebee ? await prepareBumblebee(opts.root, findings) : null,
-    npmAuditRefusal: checks.some(({ name }) => name === "npm-audit")
-      ? localAirGapRefusal(opts.root)
-      : undefined,
-  };
+  const ctx = await preparePrescanChecks(opts.root, repos, checks, findings);
   const globalChecks = checks.filter((c) => c.scope === "global");
   const perRepoChecks = checks.filter((c) => c.scope === "per-repo");
 
@@ -626,6 +654,7 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
     findings,
     ...(coverage.gitleaks.length && { gitleaksCoverage: coverage.gitleaks }),
     ...(coverage.npmAudit.length && { npmAuditCoverage: coverage.npmAudit }),
+    ...(coverage.bumblebee.length && { bumblebeeCoverage: coverage.bumblebee }),
   };
 
   if (opts.persist !== false) {
@@ -724,5 +753,6 @@ export async function loadReport(jsonlPath: string): Promise<PrescanReport> {
   report.finishedAt = pair.observedAt;
   if (pair.coverage.length) report.gitleaksCoverage = pair.coverage;
   if (pair.npmAudit) report.npmAuditCoverage = pair.npmAudit;
+  if (pair.bumblebee) report.bumblebeeCoverage = pair.bumblebee;
   return report;
 }

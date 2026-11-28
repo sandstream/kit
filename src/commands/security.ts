@@ -13,7 +13,11 @@
 import { resolve } from "node:path";
 import type { BaselineDiff } from "../advisory-baseline.js";
 import type { PrescanDiff, PrescanReport } from "../security-prescan.js";
-import { npmAuditCoverageGap } from "../security-prescan-diff.js";
+import {
+  bumblebeeCoverageGap,
+  npmAuditCoverageGap,
+  prescanScannerFinding,
+} from "../security-prescan-diff.js";
 import { c } from "../utils/colors.js";
 import { hasFlag, flagValue } from "../utils/flags.js";
 import { loadConfig } from "../config.js";
@@ -146,6 +150,33 @@ function requestedNpmAuditProblem(
   }
 }
 
+function requestedBumblebeeProblem(
+  report: PrescanReport,
+  deep: boolean,
+  onlyChecks?: string[],
+  skipChecks?: string[],
+): string | undefined {
+  const selected = (name: string) => onlyChecks?.includes(name) && !skipChecks?.includes(name);
+  const scan = selected("bumblebee");
+  if (!scan && !selected("bumblebee-catalog-stale")) return undefined;
+  if (!deep) return "The Bumblebee prescan requires --deep.";
+  if (report.findings.some(bumblebeeCoverageGap)) return "Bumblebee coverage is incomplete.";
+  if (scan && (report.repoCount === 0 || report.bumblebeeCoverage?.length !== report.repoCount))
+    return "Bumblebee did not verify coverage for every selected repository.";
+}
+
+function requestedPrescanProblem(
+  report: PrescanReport,
+  deep: boolean,
+  onlyChecks?: string[],
+  skipChecks?: string[],
+): string | undefined {
+  return (
+    requestedNpmAuditProblem(report, deep, onlyChecks, skipChecks) ??
+    requestedBumblebeeProblem(report, deep, onlyChecks, skipChecks)
+  );
+}
+
 function printPrescanSummary(
   report: PrescanReport,
   durSec: number,
@@ -218,10 +249,10 @@ async function cmdSecurityPrescan(): Promise<boolean> {
   });
   const durSec = Math.round((Date.now() - startMs) / 1000);
 
-  const npmAuditProblem = requestedNpmAuditProblem(report, deep, onlyChecks, skipChecks);
-  if (npmAuditProblem) console.error(npmAuditProblem);
+  const scannerProblem = requestedPrescanProblem(report, deep, onlyChecks, skipChecks);
+  if (scannerProblem) console.error(scannerProblem);
   if (vsBaseline)
-    return (await compareCurrentPrescan(vsBaseline, report, format)) && !npmAuditProblem;
+    return (await compareCurrentPrescan(vsBaseline, report, format)) && !scannerProblem;
 
   const bySev: Record<string, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
   for (const f of report.findings) bySev[f.severity] = (bySev[f.severity] ?? 0) + 1;
@@ -229,7 +260,7 @@ async function cmdSecurityPrescan(): Promise<boolean> {
     onlyChecks?.includes("secret-leak") &&
     report.findings.some((finding) => finding.category === "secret-leak-skipped");
   const ok =
-    bySev.critical === 0 && bySev.high === 0 && !requestedGitleaksSkipped && !npmAuditProblem;
+    bySev.critical === 0 && bySev.high === 0 && !requestedGitleaksSkipped && !scannerProblem;
 
   if (format === "json") {
     // Emit machine-readable summary; raw findings live in report.reportPath.
@@ -318,9 +349,7 @@ async function cmdSecurityPrescanDiff(): Promise<boolean> {
   console.log(
     `${c.bold}Added (regressions)${c.reset}: ${diff.added.length > 0 ? c.red : c.green}${diff.added.length}${c.reset}`,
   );
-  const scannerAbsence = diff.removed.some(({ category }) =>
-    ["secret-leak", "npm-audit"].includes(category),
-  );
+  const scannerAbsence = diff.removed.some(prescanScannerFinding);
   const removalLabel = scannerAbsence ? "Removed (absent from scan)" : "Removed (fixed)";
   console.log(`${c.bold}${removalLabel}${c.reset}: ${c.green}${diff.removed.length}${c.reset}`);
   console.log(
