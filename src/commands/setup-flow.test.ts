@@ -14,7 +14,7 @@
  */
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -104,7 +104,7 @@ describe("kit setup: modes", { skip }, () => {
   it("--mode agent skips install and login but runs secrets", async () => {
     const r = await setup(f, ["--mode=agent"]);
     const found = stepIds(r.stdout);
-    assert.deepEqual(found, ["[4/6]", "[5/6]", "[6/6]", "[+]"]);
+    assert.deepEqual(found, ["[4/6]", "[5/6]", "[+]", "[6/6]"]);
   });
 
   it("--mode ci skips login and git hooks", async () => {
@@ -123,10 +123,10 @@ describe("kit setup: modes", { skip }, () => {
 describe("kit setup: the core steps", { skip }, () => {
   useFixture();
 
-  it("a plain run executes the steps in order, then hardening, and ends with the success line", async () => {
+  it("a plain run applies hardening before final verification and reports success", async () => {
     const r = await setup(f, []);
     const found = stepIds(r.stdout);
-    assert.deepEqual(found, ["[1/6]", "[3/6]", "[4/6]", "[5/6]", "[6/6]", "[+]"]);
+    assert.deepEqual(found, ["[1/6]", "[3/6]", "[4/6]", "[5/6]", "[+]", "[6/6]"]);
     assert.match(plain(r.stdout), /Setup complete — you're ready to go! ✓/);
     assert.equal(r.exitCode, 0, r.stderr);
   });
@@ -211,11 +211,16 @@ describe("kit setup: configured commands", { skip }, () => {
 describe("kit setup: recommended profile", { skip }, () => {
   useFixture();
 
-  it("the full mode adds the hardening block after verify", async () => {
+  it("the full mode verifies the hooks installed by recommended hardening", async () => {
     const r = await setup(f, []);
     const out = plain(r.stdout);
-    assert.match(out, /Recommended profile on — memory \+ git hooks wired after the core steps\./);
-    assert.ok(out.indexOf("[6/6] Verify") < out.indexOf("[+] Recommended hardening"));
+    assert.match(
+      out,
+      /Recommended profile on\. Kit wires memory and Git hooks before verification\./,
+    );
+    assert.ok(out.indexOf("[+] Recommended hardening") < out.indexOf("[6/6] Verify"));
+    assert.match(out, /Git selects the expected detector pair now/);
+    assert.equal(r.exitCode, 0);
   });
 
   it("--minimal and --no-recommended leave the hardening block out", async () => {
@@ -230,6 +235,21 @@ describe("kit setup: recommended profile", { skip }, () => {
   it("--recommended turns the hardening block on in a mode that defaults it off", async () => {
     const r = await setup(f, ["--mode=local", "--recommended"]);
     assert.match(plain(r.stdout), /\[\+\] Recommended hardening/);
+  });
+
+  it("leaves an absent detector unverified in minimal mode", async () => {
+    toml(f, '\n[setup]\nmode = "minimal"\n');
+    const r = await setup(f, []);
+    assert.match(plain(r.stdout), /the target Git checkout lacks the skipped-hook detector pair/);
+    assert.equal(r.exitCode, 1);
+    assert.equal(existsSync(join(f.dir, ".git", "hooks", "post-commit")), false);
+  });
+
+  it("leaves Git and memory hooks untouched when review is explicitly asked for hardening", async () => {
+    const r = await setup(f, ["--mode=review", "--recommended"]);
+    assert.doesNotMatch(plain(r.stdout), /Recommended hardening/);
+    assert.equal(existsSync(join(f.dir, ".git", "hooks", "post-commit")), false);
+    assert.equal(existsSync(join(f.home, ".claude", "settings.json")), false);
   });
 
   it("a non-interactive run without a flag follows the mode's default", async () => {

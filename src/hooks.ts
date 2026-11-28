@@ -322,16 +322,7 @@ export async function installHook(
   }
 }
 
-/**
- * Rewrite a leading bare `kit` token to the absolute self-healing wrapper path.
- *
- * Git hooks run in a non-login shell whose PATH may not resolve a bare `kit`.
- * Pointing them at ~/.kit/bin/kit (which restores the tool PATH then exec's the
- * real kit) makes them fire regardless of shell. Because the wrapper is itself
- * named `kit`, the rewritten command still ENDS in `kit <args>`, so
- * check-hooks' `content.includes(cmd)` up-to-date detection keeps working.
- * Non-kit commands (npm, etc.) pass through untouched.
- */
+/** Use the wrapper for a leading `kit` token. Preserve the `kit <args>` suffix for hook checks. */
 function rewriteKitInvocation(cmd: string, kitBin: string): string {
   if (kitBin === "kit") return cmd; // nothing to rewrite to
   if (cmd === "kit") return kitBin;
@@ -575,7 +566,13 @@ function prependSentinel(hook: string, script: string): string {
   return [interpreter, "", script, ...body].join("\n");
 }
 
-/** Recognize the current standalone detector or its built-in secret-scan composition. */
+export function recommendedPreCommitCommands(kit: string): string[] {
+  return ["security scan-staged", "triage check-deps", "triage check-skills", "adr check"].map(
+    (command) => `${kit} ${command}`,
+  );
+}
+
+/** Recognize the standalone detector and exact built-in pre-commit compositions. */
 export function matchesGeneratedGitDetectorHook(
   hook: "pre-commit" | "post-commit",
   body: string,
@@ -583,10 +580,13 @@ export function matchesGeneratedGitDetectorHook(
   const script = hook === "pre-commit" ? sentinelWriterScript() : postCommitDetectorScript();
   if (body === renderStandaloneSentinel(script)) return true;
   if (hook !== "pre-commit") return false;
-  return ["kit", kitWrapperPath()].some((kit) => {
-    const command = rewriteKitInvocation("kit security scan-staged", kit);
-    return body === prependSentinel(renderHookScript(hook, [command]), script);
-  });
+  const entry = process.argv[1];
+  const direct = entry ? `${process.execPath} ${resolve(entry)}` : "kit";
+  return ["kit", kitWrapperPath(), direct].some((kit) =>
+    [[`${kit} security scan-staged`], recommendedPreCommitCommands(kit)].some(
+      (commands) => body === prependSentinel(renderHookScript(hook, commands), script),
+    ),
+  );
 }
 
 function stripSentinelBlock(content: string, hookName: string): string | null {
