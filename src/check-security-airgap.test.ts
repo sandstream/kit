@@ -144,6 +144,79 @@ function shellJson(value: object): string {
   return "'" + JSON.stringify(value).replaceAll("'", "'\\''") + "'";
 }
 
+for (const [reportedLine, expectedLine] of [
+  [2, undefined],
+  [7, 7],
+] as const) {
+  it(
+    "confirms Trivy npm line " + reportedLine + " against the actual lockfile",
+    posix,
+    async (t) => {
+      const fixture = securityFixture(t);
+      const file = "package-lock.json";
+      const advisory = "FIXTURE-ADVISORY";
+      writeFileSync(join(fixture.dir, "Dockerfile"), "FROM scratch\n");
+      writeFileSync(
+        join(fixture.dir, file),
+        [
+          "{",
+          '  "name": "fixture-root",',
+          '  "version": "1.0.0",',
+          '  "lockfileVersion": 3,',
+          '  "packages": {',
+          '    "": {"name":"fixture-root","version":"1.0.0"},',
+          '    "node_modules/fixture-package": {"version":"1.2.3"}',
+          "  }",
+          "}",
+        ].join("\n"),
+      );
+      const report = {
+        SchemaVersion: 2,
+        ArtifactType: "filesystem",
+        ArtifactName: realpathSync(fixture.dir),
+        Results: [
+          {
+            Target: file,
+            Class: "lang-pkgs",
+            Type: "npm",
+            Packages: [
+              {
+                ID: "fixture-package@1.2.3",
+                Name: "fixture-package",
+                Version: "1.2.3",
+                Locations: [{ StartLine: reportedLine }],
+              },
+            ],
+            Vulnerabilities: [
+              {
+                VulnerabilityID: advisory,
+                Severity: "HIGH",
+                PkgID: "fixture-package@1.2.3",
+                PkgName: "fixture-package",
+                InstalledVersion: "1.2.3",
+              },
+            ],
+          },
+        ],
+      };
+      tool(fixture, "trivy", '[ "$1" = fs ] || exit 1\nprintf "%s\\n" ' + shellJson(report));
+      const row = checkByName(await runSecurity(fixture), "trivy container scan");
+      assert.equal(row.status, "fail");
+      assert.equal(row.evidenceStatus, "complete");
+      assert.deepEqual(row.findingSources, [
+        {
+          severity: "high",
+          package: { ecosystem: "npm", name: "fixture-package", version: "1.2.3" },
+          evidence: expectedLine
+            ? { status: "located", locations: [{ file, pattern: advisory, line: expectedLine }] }
+            : { status: "missing", reported: [{ file, pattern: advisory }] },
+        },
+      ]);
+      assert.equal(existsSync(fixture.fetchWitness), false);
+    },
+  );
+}
+
 it(
   "runs local Trivy without network-backed updates and preserves incomplete Terraform coverage",
   posix,

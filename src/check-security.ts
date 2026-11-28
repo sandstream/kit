@@ -68,6 +68,8 @@ import {
 import { bumblebeeFindingSource, bumblebeeSeverity } from "./bumblebee-report.js";
 import { describeTrivyFsResult } from "./check-trivy-text.js";
 import { checkOsvScanner } from "./osv-source-check.js";
+import { observeProjectNpmLockfiles } from "./scan-npm-lock-observation.js";
+import { npmPackageLines } from "./scan-npm-lock-sources.js";
 import { readTrivyReport } from "./trivy-report.js";
 import type { SemgrepReportedMark } from "./semgrep-reported-marks.js";
 import { npmAuditLockfile, runNpmAudit } from "./npm-audit-scope.js";
@@ -1669,6 +1671,7 @@ async function checkTrivy(root: string, offline: boolean): Promise<SecurityCheck
   }
 
   const target = await trivyScanTarget(root);
+  const npmLines = npmPackageLines(target, await observeProjectNpmLockfiles(target));
   const result = await execFileNoThrow(
     trivyBin,
     [
@@ -1684,7 +1687,7 @@ async function checkTrivy(root: string, offline: boolean): Promise<SecurityCheck
     { timeout: 120_000, cwd: root },
   );
 
-  const report = readTrivyReport(result.stdout, "vulnerability", target);
+  const report = readTrivyReport(result.stdout, "vulnerability", target, [], npmLines);
   const row: SecurityCheckResult = {
     category: "supply-chain",
     name: "trivy container scan",

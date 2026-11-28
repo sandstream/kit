@@ -8,6 +8,7 @@ import type { SecurityCheckResult } from "./check-security.js";
 import { observeProjectNpmLockfiles } from "./scan-npm-lock-observation.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
 import { npmPackageLines } from "./scan-npm-lock-sources.js";
+import { confirmTrivyNpmLine } from "./trivy-npm-source.js";
 import {
   reconcileTrivyNpmSarif,
   trivyFindingKey,
@@ -217,16 +218,6 @@ function imageArguments(args: string[], target: string): string[] {
   return [...args.slice(0, -1), "--image-src=docker,containerd,podman", target];
 }
 
-function confirmNpmLine(
-  finding: TrivyFinding,
-  packageLines: ReturnType<typeof npmPackageLines>,
-): TrivyFinding {
-  const claim = finding.npm;
-  if (!claim?.file || !claim.key || !claim.inventoryLine) return finding;
-  const physical = packageLines(claim.file)?.get(claim.key);
-  return physical === claim.inventoryLine ? { ...finding, line: physical } : finding;
-}
-
 export async function runTrivyWithCoverage(
   cwd: string,
   args: string[],
@@ -260,7 +251,10 @@ export async function runTrivyWithCoverage(
   const converted = report.convertible ? await convertReport(process.stdout, root, run) : {};
   if (npmBefore && report.convertible) {
     const packageLines = npmPackageLines(root, npmBefore);
-    report.findings = report.findings.map((finding) => confirmNpmLine(finding, packageLines));
+    report.findings = report.findings.map((finding) => {
+      const line = confirmTrivyNpmLine(finding.npm, packageLines);
+      return line === undefined ? finding : { ...finding, line };
+    });
   }
   return { ...process, ...recoverSarif(converted, report, mode) };
 }

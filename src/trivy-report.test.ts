@@ -237,10 +237,17 @@ it("binds a reported lockfile line only to an exact, unambiguous package in the 
       },
     ],
   });
+  const unverified = readTrivyReport(raw, "vulnerability", expectedTarget);
+  assert.deepEqual(unverified.findingSources?.[0]?.evidence, {
+    status: "missing",
+    reported: [{ file: "package-lock.json", pattern: record.VulnerabilityID }],
+  });
+  const witnessed = readTrivyReport(raw, "vulnerability", expectedTarget, [], (file) => {
+    assert.equal(file, "package-lock.json");
+    return new Map([[JSON.stringify([record.PkgName, record.InstalledVersion]), 13]]);
+  });
   assert.deepEqual(
-    readTrivyReport(raw, "vulnerability", expectedTarget).findingSources?.map(
-      ({ evidence }) => evidence,
-    ),
+    witnessed.findingSources?.map(({ evidence }) => evidence),
     [
       {
         status: "located",
@@ -310,6 +317,54 @@ it("keeps reported labels when multiple valid package rows match a Trivy advisor
         },
       },
     ],
+  });
+});
+
+it("keeps an npm advisory without attributing a line or file outside the scan root", () => {
+  const finding = {
+    VulnerabilityID: "FIXTURE-ADVISORY",
+    Severity: "HIGH",
+    PkgID: "fixture-id",
+    PkgName: "example",
+    InstalledVersion: "1.2.3",
+  };
+  const packages = [
+    { ID: "fixture-id", Name: "example", Version: "1.2.3", Locations: [{ StartLine: 2 }] },
+  ];
+  const resultFor = (target: string) => ({
+    Class: "lang-pkgs",
+    Type: "npm",
+    Target: target,
+    Packages: packages,
+    Vulnerabilities: [finding],
+  });
+  const read = (ArtifactName: string, targets: string[]) =>
+    readTrivyReport(
+      JSON.stringify({ ...trivy, ArtifactName, Results: targets.map(resultFor) }),
+      "vulnerability",
+      expectedTarget,
+      [],
+      (file) => {
+        assert.fail("Must not look up an unbound file: " + file);
+      },
+    );
+  const targets = ["/outside/package-lock.json", "../npm-shrinkwrap.json", "C:package-lock.json"];
+  const report = read(expectedTarget, targets);
+  assert.equal(report.count, targets.length);
+  assert.equal(report.gap, undefined);
+  assert.deepEqual(
+    report.findingSources?.map(({ evidence }) => evidence),
+    targets.map(() => ({
+      status: "missing",
+      reported: [{ pattern: finding.VulnerabilityID }],
+    })),
+  );
+  const foreign = read(resolve("wrong-trivy-report-fixture"), ["package-lock.json"]);
+  assert.equal(foreign.count, 1);
+  assert.equal(foreign.gap, "partial");
+  assert.deepEqual(foreign.findingSources?.[0]?.evidence, {
+    status: "missing",
+    reported: [{ file: "package-lock.json", pattern: finding.VulnerabilityID }],
   });
 });
 

@@ -8,7 +8,12 @@ import {
   TRIVY_SOURCE_MISMATCH,
   trivyConfigKey,
 } from "./trivy-report.js";
-import { npmLockfileLabel } from "./scan-npm-lock-sources.js";
+import {
+  trivyFindingLine,
+  trivyNpmFindingClaim,
+  trivyNpmInventoryLines,
+  type TrivyNpmFindingClaim,
+} from "./trivy-npm-source.js";
 import type { ScannerEvidence } from "./scan-result.js";
 
 export type TrivyMode = "trivy-fs" | "trivy-config" | "trivy-image";
@@ -22,7 +27,7 @@ export interface TrivyFinding {
   line?: number;
   score: string;
   secret?: true;
-  npm?: { file?: string; key?: string; inventoryLine?: number };
+  npm?: TrivyNpmFindingClaim;
 }
 
 type Report = {
@@ -153,10 +158,6 @@ function nativeScore(value: unknown): string | undefined {
   return typeof value === "string" && Object.hasOwn(scores, value) ? scores[value] : undefined;
 }
 
-function startLine(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
-}
-
 /** Trivy's SARIF writer uses an image repository, without the registry or version, for OS findings. */
 function imageRepository(reference: string): string {
   const digestFree = reference.split("@")[0]!;
@@ -190,57 +191,6 @@ const findingIds = {
 } as const;
 type FindingType = keyof typeof findingIds;
 
-function npmPackageIdentity(id: unknown, name: unknown, version: unknown): string | undefined {
-  return nonempty(id) && nonempty(name) && nonempty(version)
-    ? JSON.stringify([id, name, version])
-    : undefined;
-}
-
-function uniquePackageLine(locations: unknown): number | undefined {
-  if (!Array.isArray(locations)) return undefined;
-  let onlyLine: number | undefined;
-  for (const location of locations) {
-    const line = scannerRecord(location) ? startLine(location.StartLine) : undefined;
-    if (!line || (onlyLine !== undefined && onlyLine !== line)) return undefined;
-    onlyLine = line;
-  }
-  return onlyLine;
-}
-
-function npmInventoryLines(result: Record<string, unknown>) {
-  const lines = new Map<string, number | undefined>();
-  const file = npmLockfileLabel(result.Target);
-  if (!file || !Array.isArray(result.Packages)) return lines;
-  for (const pkg of result.Packages) {
-    if (!scannerRecord(pkg)) continue;
-    const identity = npmPackageIdentity(pkg.ID, pkg.Name, pkg.Version);
-    if (!identity) continue;
-    const sameFile = pkg.FilePath === undefined || npmLockfileLabel(pkg.FilePath) === file;
-    const line = sameFile && !lines.has(identity) ? uniquePackageLine(pkg.Locations) : undefined;
-    lines.set(identity, line);
-  }
-  return lines;
-}
-
-function npmFindingClaim(
-  row: Record<string, unknown>,
-  result: Record<string, unknown>,
-  lines: ReadonlyMap<string, number | undefined>,
-  directLine: number | undefined,
-): NonNullable<TrivyFinding["npm"]> {
-  const file = npmLockfileLabel(result.Target);
-  if (!file || !nonempty(row.PkgName) || !nonempty(row.InstalledVersion)) return {};
-  if (row.PkgPath !== undefined && npmLockfileLabel(row.PkgPath) !== file) return {};
-  const identity = npmPackageIdentity(row.PkgID, row.PkgName, row.InstalledVersion);
-  const inventoryLine = identity === undefined ? undefined : lines.get(identity);
-  return {
-    file,
-    key: JSON.stringify([row.PkgName, row.InstalledVersion]),
-    inventoryLine:
-      directLine === undefined || directLine === inventoryLine ? inventoryLine : undefined,
-  };
-}
-
 function fallbackFinding(
   type: FindingType,
   row: Record<string, unknown>,
@@ -266,7 +216,6 @@ function fallbackFinding(
       ? "Trivy reported a secret finding"
       : (packageLabel ?? "") + (nonempty(row.Title) ? row.Title : id);
   const score = nativeScore(severity);
-  const causeLine = scannerRecord(row.CauseMetadata) ? row.CauseMetadata.StartLine : undefined;
   return {
     id,
     level,
@@ -274,14 +223,14 @@ function fallbackFinding(
     packageLabel,
     score: score ?? "0.0",
     target: findingTarget(result, row, mode),
-    line: startLine(row.StartLine ?? causeLine),
+    line: trivyFindingLine(row),
     ...(type === "Secrets" ? { secret: true } : {}),
   };
 }
 
 function nativeNpmInventory(mode: TrivyMode, type: FindingType, row: Record<string, unknown>) {
   if (type !== "Vulnerabilities" || mode !== "trivy-fs") return undefined;
-  return row.Class === "lang-pkgs" && row.Type === "npm" ? npmInventoryLines(row) : undefined;
+  return row.Class === "lang-pkgs" && row.Type === "npm" ? trivyNpmInventoryLines(row) : undefined;
 }
 
 function withNpmClaim(
@@ -291,7 +240,7 @@ function withNpmClaim(
   lines: ReadonlyMap<string, number | undefined> | undefined,
 ): TrivyFinding {
   if (!lines) return finding;
-  const npm = npmFindingClaim(row, result, lines, finding.line);
+  const npm = trivyNpmFindingClaim(row, result, lines);
   return { ...finding, npm, target: npm.file, line: undefined };
 }
 

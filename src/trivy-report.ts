@@ -13,9 +13,17 @@ import {
   reportedFindingLabels,
   reportedSourcePosition,
   validatedFindingLabel,
+  validatedGitFindingFile,
   type FindingSource,
   type SourceEvidence,
 } from "./reported-source-evidence.js";
+import { npmLockfileLabel } from "./scan-npm-lock-sources.js";
+import {
+  confirmTrivyNpmLine,
+  trivyNpmFindingClaim,
+  trivyNpmInventoryLines,
+  type NpmLineLookup,
+} from "./trivy-npm-source.js";
 
 type ResultKind = "vulnerability" | "configuration" | "maven" | "gradle";
 type TargetScope = "required" | "supplemental" | "other";
@@ -81,6 +89,8 @@ function configurationEvidence(
 }
 
 type PackageLine = number | null | undefined;
+type NpmLineWitness =
+  { lookup: NpmLineLookup; inventory: ReturnType<typeof trivyNpmInventoryLines> } | "unverified";
 
 function packageKey(name: unknown, version: unknown, id?: unknown): string | undefined {
   if (!reportText(name) || !reportText(version) || (id !== undefined && !reportText(id)))
@@ -120,11 +130,40 @@ function packagePositions(result: Record<string, unknown>): Map<string, PackageL
   return positions;
 }
 
+function scopedNpmWitness(
+  result: Record<string, unknown>,
+  lookup: NpmLineLookup | undefined,
+): NpmLineWitness | undefined {
+  if (result.Class !== "lang-pkgs" || result.Type !== "npm") return undefined;
+  if (!reportText(result.Target)) return undefined;
+  const name = posix.basename(result.Target.replace(/^[a-z]:/iu, "").replaceAll("\\", "/"));
+  if (name !== "package-lock.json" && name !== "npm-shrinkwrap.json") return undefined;
+  if (!lookup || !npmLockfileLabel(result.Target)) return "unverified";
+  return { lookup, inventory: trivyNpmInventoryLines(result) };
+}
+
+function scopedNpmEvidence(
+  record: Record<string, unknown>,
+  result: Record<string, unknown>,
+  file: unknown,
+  evidence: SourceEvidence,
+  witness: NpmLineWitness,
+): SourceEvidence {
+  const label = npmLockfileLabel(file) ?? validatedGitFindingFile(file);
+  if (witness !== "unverified" && label && evidence.status === "located") {
+    const claim = trivyNpmFindingClaim(record, result, witness.inventory);
+    if (confirmTrivyNpmLine(claim, witness.lookup) === evidence.locations[0].line) return evidence;
+  }
+  const labels = reportedFindingLabels(label, record.VulnerabilityID);
+  return evidence.status === "invalid" ? { ...labels, status: "invalid" } : labels;
+}
+
 function vulnerabilitySource(
   record: Record<string, unknown>,
   result: Record<string, unknown>,
   severity: "critical" | "high",
   positions: Map<string, PackageLine>,
+  npmWitness: NpmLineWitness | undefined,
 ): FindingSource {
   const ecosystem = validatedFindingLabel(result.Type);
   const name = validatedFindingLabel(record.PkgName);
@@ -133,10 +172,11 @@ function vulnerabilitySource(
   const key = packageKey(name, version, record.PkgID);
   // The package inventory supplies positions in this result's target file.
   const line = key && file === result.Target ? positions.get(key) : undefined;
+  const evidence = labeledPosition(file, line, record.VulnerabilityID);
   return {
     severity,
     ...(ecosystem && name && { package: { ecosystem, name, ...(version && { version }) } }),
-    evidence: labeledPosition(file, line, record.VulnerabilityID),
+    evidence: npmWitness ? scopedNpmEvidence(record, result, file, evidence, npmWitness) : evidence,
   };
 }
 
@@ -145,6 +185,7 @@ function readRecords(
   result: Record<string, unknown>,
   kind: ResultKind,
   report: ScannerReport,
+  npmLineLookup: NpmLineLookup | undefined,
 ): void {
   if (records === undefined) return;
   if (!Array.isArray(records)) {
@@ -152,6 +193,7 @@ function readRecords(
     return;
   }
   const positions = packagePositions(result);
+  const npmWitness = scopedNpmWitness(result, npmLineLookup);
   for (const record of records) {
     if (!scannerRecord(record)) {
       report.gap = "partial";
@@ -166,7 +208,7 @@ function readRecords(
       (report.findingSources ??= []).push(
         kind === "configuration"
           ? { severity, evidence: configurationEvidence(record, result) }
-          : vulnerabilitySource(record, result, severity, positions),
+          : vulnerabilitySource(record, result, severity, positions, npmWitness),
       );
     }
   }
@@ -185,7 +227,12 @@ function checkConfigurationSummary(row: Record<string, unknown>, report: Scanner
   if (declared !== failures) report.gap = "partial";
 }
 
-function readResult(value: unknown, kind: ResultKind, report: ScannerReport): boolean {
+function readResult(
+  value: unknown,
+  kind: ResultKind,
+  report: ScannerReport,
+  npmLineLookup: NpmLineLookup | undefined,
+): boolean {
   if (!scannerRecord(value)) {
     report.gap = "partial";
     return false;
@@ -196,7 +243,7 @@ function readResult(value: unknown, kind: ResultKind, report: ScannerReport): bo
   if (!valid) report.gap = "partial";
   if (scope !== undefined || !jvmMode(kind)) {
     const records = kind === "configuration" ? value.Misconfigurations : value.Vulnerabilities;
-    readRecords(records, value, kind, report);
+    readRecords(records, value, kind, report, npmLineLookup);
     if (kind === "configuration") checkConfigurationSummary(value, report);
   }
   return valid && scope === "required";
@@ -232,12 +279,13 @@ function readTargets(
   results: unknown[],
   kind: ResultKind,
   expectedPaths: readonly string[],
+  npmLineLookup: NpmLineLookup | undefined,
 ): ScannerReport {
   const report: ScannerReport = { count: 0 };
   const targets = new Set<string>();
   let covered = false;
   for (const row of results) {
-    if (!readResult(row, kind, report)) continue;
+    if (!readResult(row, kind, report, npmLineLookup)) continue;
     covered = true;
     if (
       kind === "configuration" &&
@@ -269,6 +317,7 @@ export function readTrivyReport(
   kind: ResultKind,
   expectedTarget: string,
   expectedPaths: readonly string[] = [],
+  npmLineLookup?: NpmLineLookup,
 ): ScannerReport {
   if (!raw.trim()) return { count: 0, gap: "missing" };
   const doc = scannerObject(raw);
@@ -281,10 +330,9 @@ export function readTrivyReport(
   if (!isLocalTrivyArtifact(doc.ArtifactType)) return { count: 0, gap: "unsupported" };
   if (doc.Results !== undefined && !Array.isArray(doc.Results))
     return { count: 0, gap: "malformed" };
+  const bound = matchesTrivyLocalTarget(doc.ArtifactName, expectedTarget);
   const report = doc.Results
-    ? readTargets(doc.Results, kind, expectedPaths)
+    ? readTargets(doc.Results, kind, expectedPaths, bound ? npmLineLookup : undefined)
     : { count: 0, gap: "missing" as const };
-  return matchesTrivyLocalTarget(doc.ArtifactName, expectedTarget)
-    ? report
-    : unboundTrivyReport(report);
+  return bound ? report : unboundTrivyReport(report);
 }
