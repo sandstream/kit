@@ -12,7 +12,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { execFileSync, execFile } from "node:child_process";
@@ -26,6 +26,7 @@ import {
   CREATING_REPLAY_MESSAGE as CREATING_REPLAY_MESSAGE_FOR_TEST,
 } from "./skipped-commits.js";
 import { SKIPPED_COMMITS_LOG } from "./hooks.js";
+import { readSkippedCommits } from "./check-enforcement-evidence.js";
 
 const exec = promisify(execFile);
 const CLI_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "cli.js");
@@ -158,12 +159,51 @@ describe("gitReachabilityProbe — against real git", () => {
     try {
       const probe = gitReachabilityProbe(dir);
       assert.equal(probe.resolves(A), false);
-      assert.equal(probe.containedByAnyRef(A), false);
+      assert.equal(probe.containedByAnyRef(A), null);
       const { live } = partitionSkippedCommits([entry(A)], probe);
       assert.equal(live.length, 1, "no git means no verdict, and no verdict means keep it");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+it("retains exact log records when Git history is shallow or damaged", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "kit-skipped-incomplete-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: "pipe" }).trim();
+  git("init", "-q", "-b", "main", "--template=");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  git("config", "core.hooksPath", join(dir, "no-hooks"));
+  git("commit", "-q", "--allow-empty", "-m", "parent");
+  const parent = git("rev-parse", "HEAD");
+  git("commit", "-q", "--allow-empty", "-m", "logged commit");
+  const child = git("rev-parse", "HEAD");
+  const log = join(dir, SKIPPED_COMMITS_LOG);
+  const shallow = join(dir, ".git", "shallow");
+  const shallowRecord = { ...entry(parent), user: "fixture" };
+  await writeFile(shallow, child + "\n");
+  await writeFile(log, JSON.stringify(shallowRecord) + "\n");
+  assert.equal(git("rev-list", "--all", "HEAD"), child);
+  assert.deepEqual(await readSkippedCommits(dir), {
+    entries: [{ ...shallowRecord, sourceLine: 1 }],
+    log: "read",
+    reachabilityIncomplete: true,
+  });
+
+  await unlink(shallow);
+  await unlink(join(dir, ".git", "objects", parent.slice(0, 2), parent.slice(2)));
+  const record = { ...entry(child), user: "fixture" };
+  await writeFile(log, JSON.stringify(record) + "\n");
+
+  assert.equal(git("rev-parse", "--verify", child + "^{commit}"), child);
+  assert.throws(() => git("rev-list", "--all", "HEAD"));
+  assert.deepEqual(await readSkippedCommits(dir), {
+    entries: [{ ...record, sourceLine: 1 }],
+    log: "read",
+    reachabilityIncomplete: true,
   });
 });
 

@@ -46,8 +46,8 @@ interface LocatedSkippedCommitEntry extends SkippedCommitEntry {
 export interface ReachabilityProbe {
   /** Is this sha a commit object present in the store? */
   resolves(sha: string): boolean;
-  /** Does at least one ref reach it? */
-  containedByAnyRef(sha: string): boolean;
+  /** Does at least one ref or HEAD reach it? Null means Git cannot tell. */
+  containedByAnyRef(sha: string): boolean | null;
   /**
    * Was this commit CREATED by a replay (rebase pick/squash/fixup/reword, cherry-pick, am)?
    *
@@ -112,34 +112,37 @@ export function parseSkippedCommits(
  */
 export function partitionSkippedCommits<Entry extends SkippedCommitEntry>(
   entries: Entry[],
-  probe: ReachabilityProbe,
+  probe?: ReachabilityProbe,
 ): {
   live: Entry[];
   orphaned: Entry[];
   replayed: Entry[];
+  incomplete: boolean;
 } {
   const live: Entry[] = [];
   const orphaned: Entry[] = [];
   const replayed: Entry[] = [];
+  let incomplete = false;
   for (const entry of entries) {
     // A replay is not a bypass, whether the hook already knew that when it wrote the line (newer
     // installs) or the reflog can still prove it (entries written before the hook was fixed).
-    if (REPLAY_REASONS.has(entry.reason) || probe.createdByReplay(entry.sha)) {
+    if (REPLAY_REASONS.has(entry.reason) || probe?.createdByReplay(entry.sha)) {
       replayed.push(entry);
       continue;
     }
-    if (probe.containedByAnyRef(entry.sha)) live.push(entry);
-    else if (probe.resolves(entry.sha)) orphaned.push(entry);
+    const reachable = probe?.containedByAnyRef(entry.sha);
+    if (reachable === false && probe?.resolves(entry.sha)) orphaned.push(entry);
     else live.push(entry);
+    if (reachable == null) incomplete = true;
   }
-  return { live, orphaned, replayed };
+  return { live, orphaned, replayed, incomplete };
 }
+
+const FULL_OBJECT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 /**
  * A probe backed by git in `cwd`. Reachability comes from a single `rev-list` walk
- * rather than one `git` call per entry; only the shas missing from that set need an
- * object lookup. Every git failure answers "unknown" (false), which the partition
- * reads as keep-counting.
+ * rather than one `git` call per entry. A failed walk cannot disprove reachability.
  */
 export function gitReachabilityProbe(cwd: string): ReachabilityProbe {
   const git = (args: string[]): string | null => {
@@ -147,36 +150,40 @@ export function gitReachabilityProbe(cwd: string): ReachabilityProbe {
       return execFileSync("git", ["-C", cwd, ...args], {
         encoding: "utf-8",
         stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5_000,
+        env: {
+          ...process.env,
+          GIT_ALLOW_PROTOCOL: "",
+          GIT_NO_LAZY_FETCH: "1",
+          GIT_TERMINAL_PROMPT: "0",
+        },
       });
     } catch {
       return null;
     }
   };
 
-  let reachable: Set<string> | null = null;
-  const reachableSet = (): Set<string> => {
-    if (reachable) return reachable;
-    // `HEAD` is named alongside `--all` so a detached HEAD — mid-rebase, mid-bisect,
-    // exactly when a fresh commit has no branch yet — is not mistaken for orphaned.
-    // It is not a ref `--all` enumerates. Fall back if HEAD is unborn.
-    const out = git(["rev-list", "--all", "HEAD"]) ?? git(["rev-list", "--all"]);
-    reachable = new Set(
-      (out ?? "")
-        .split("\n")
-        .map((l) => l.trim())
-        .filter(Boolean),
-    );
+  let reachable: Set<string> | null | undefined;
+  const reachableSet = (): Set<string> | null => {
+    if (reachable !== undefined) return reachable;
+    // Require a complete walk including detached HEAD before ruling out reachability.
+    const out = git(["rev-list", "--all", "HEAD"]);
+    const ids = out?.trim().split(/\r?\n/);
+    reachable = ids?.every((id) => FULL_OBJECT_ID.test(id)) ? new Set(ids) : null;
     return reachable;
   };
+  let fullHistory: boolean | undefined;
 
   // The log stores full shas, but a hand-edited or abbreviated one must not be read as
   // "absent from the reachable set" and thereby pruned.
   const resolved = new Map<string, string | null>();
   const fullSha = (sha: string): string | null => {
+    if (!/^[a-f0-9]{4,64}$/i.test(sha)) return null;
     const cached = resolved.get(sha);
     if (cached !== undefined) return cached;
-    const out = git(["rev-parse", "--verify", "--quiet", `${sha}^{commit}`]);
-    const value = out?.trim() || null;
+    const out = git(["rev-parse", "--verify", "--quiet", "--end-of-options", `${sha}^{commit}`]);
+    const id = out?.trim();
+    const value = id && FULL_OBJECT_ID.test(id) ? id : null;
     resolved.set(sha, value);
     return value;
   };
@@ -203,7 +210,12 @@ export function gitReachabilityProbe(cwd: string): ReachabilityProbe {
     resolves: (sha) => fullSha(sha) !== null,
     containedByAnyRef: (sha) => {
       const full = fullSha(sha);
-      return full !== null && reachableSet().has(full);
+      if (!full) return null;
+      const refs = reachableSet();
+      if (!refs) return null;
+      if (refs.has(full)) return true;
+      fullHistory ??= git(["rev-parse", "--is-shallow-repository"])?.trim() === "false";
+      return fullHistory ? false : null;
     },
     createdByReplay: (sha) => {
       const full = fullSha(sha);

@@ -142,13 +142,20 @@ belief about a file. The `enforcement evidence` row of `kit check` adds what kit
 - **Refuses.** The controls from `kit usage prove` gave the expected result in this check. The
   install gate refused an unverifiable install and allowed a harmless command. The
   environment-write gate refused a plaintext credential and allowed a harmless write.
-- **Bypassed.** Kit reports commits that skipped the pre-commit hook in the last 14 days.
+- **Bypassed.** Kit reports recent records from the local skipped-hook log, including
+  when PreToolUse is absent. It checks the detector pair selected by Git in this checkout.
 
 Kit recognizes literal Node launches and generated wrappers with trusted PATH directories.
 It invokes the verified Node and Kit entrypoint with the observed PATH prefix. It checks the files
 and settings before and after the run. A different or unverified launch cannot pass. A
 failed control remains a failure. The Git controls test a blocked and a clean commit in a
 private repository with its own home directory and wrapper.
+
+A missing or unverified detector leaves Git coverage unverified. A readable empty log
+accounts for the records Kit observed. The installed detector describes the current
+configuration. The local log cannot establish continuous coverage of past commits.
+An incomplete Git history leaves reachability unverified. Kit keeps the records it cannot
+rule out and reports their log lines.
 
 The result covers the observed launch at the time of the check. Live Claude Code activity,
 other agents and later settings changes need separate evidence. On Windows, the verdict

@@ -107,15 +107,8 @@ export async function installHooks(
   return results;
 }
 
-/**
- * Writes (or re-writes) the pre-commit sentinel-writer and the post-commit
- * detector. The pair makes `git commit --no-verify` non-silent: the
- * post-commit hook compares the sentinel to HEAD and logs a skip event
- * when they don't match (or the sentinel is missing entirely).
- *
- * Git doesn't expose `--no-verify` to hooks, so we can't prevent the skip
- * — but we can guarantee a forensic trail and a stderr banner on the next
- * `kit` command in the repo.
+/** Install the sentinel writer and the post-commit detector.
+ * The detector warns about detected skips and writes them to the local log when it can.
  */
 async function installBypassDetector(hooksDir: string): Promise<HookInstallResult[]> {
   const preCommit = await installPreCommitSentinel(hooksDir);
@@ -150,11 +143,10 @@ async function installPreCommitSentinel(hooksDir: string): Promise<HookInstallRe
         };
       }
       if (!current.includes("KIT_HOOK_SENTINEL")) {
-        const lines = current.split("\n");
-        await writeHookFile(path, [lines[0], "", script, ...lines.slice(1)].join("\n"), true);
+        await writeHookFile(path, prependSentinel(current, script), true);
       }
     } else {
-      await writeHookFile(path, `#!/bin/sh\n${script}\nexit 0\n`, false);
+      await writeHookFile(path, renderStandaloneSentinel(script), false);
     }
     return {
       hookName,
@@ -187,11 +179,10 @@ async function installPostCommitDetector(hooksDir: string): Promise<HookInstallR
         };
       }
       if (!current.includes("KIT_HOOK_SENTINEL")) {
-        const lines = current.split("\n");
-        await writeHookFile(path, [lines[0], "", script, ...lines.slice(1)].join("\n"), true);
+        await writeHookFile(path, prependSentinel(current, script), true);
       }
     } else {
-      await writeHookFile(path, `#!/bin/sh\n${script}\nexit 0\n`, false);
+      await writeHookFile(path, renderStandaloneSentinel(script), false);
     }
     return {
       hookName,
@@ -572,7 +563,30 @@ function sentinelScriptForHook(hookName: string): string | null {
 
 function standaloneSentinelHook(hookName: string): string | null {
   const script = sentinelScriptForHook(hookName);
-  return script ? `#!/bin/sh\n${script}\nexit 0\n` : null;
+  return script ? renderStandaloneSentinel(script) : null;
+}
+
+function renderStandaloneSentinel(script: string): string {
+  return `#!/bin/sh\n${script}\nexit 0\n`;
+}
+
+function prependSentinel(hook: string, script: string): string {
+  const [interpreter, ...body] = hook.split("\n");
+  return [interpreter, "", script, ...body].join("\n");
+}
+
+/** Recognize the current standalone detector or its built-in secret-scan composition. */
+export function matchesGeneratedGitDetectorHook(
+  hook: "pre-commit" | "post-commit",
+  body: string,
+): boolean {
+  const script = hook === "pre-commit" ? sentinelWriterScript() : postCommitDetectorScript();
+  if (body === renderStandaloneSentinel(script)) return true;
+  if (hook !== "pre-commit") return false;
+  return ["kit", kitWrapperPath()].some((kit) => {
+    const command = rewriteKitInvocation("kit security scan-staged", kit);
+    return body === prependSentinel(renderHookScript(hook, [command]), script);
+  });
 }
 
 function stripSentinelBlock(content: string, hookName: string): string | null {

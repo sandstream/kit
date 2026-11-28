@@ -10,7 +10,7 @@
  *               refuses what it must refuse and allows what it must allow. They run on every
  *               check (about two seconds) and the result is not stored. A stored result would be a
  *               claim in a file that the agent being checked can write, so it would prove nothing.
- *   - bypassed: no commit skipped the pre-commit hook in the last 14 days (the existing skip log).
+ *   - bypassed: recent records from the local skip log, plus the detector selected by Git now.
  *
  * The configured launches are observed on both sides of the controls. A binding uses the
  * verified Node and Kit entrypoint and the recognized wrapper's PATH prefix. The controls
@@ -26,6 +26,7 @@ import { resolve } from "node:path";
 import type { GateLiveness } from "./agent-config.js";
 import type { GateCommandSource, GateIdentityFacts, GateProofLaunches } from "./gate-identity.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import type { GitDetectorObservation } from "./git-detector-evidence.js";
 import { SKIPPED_COMMITS_LOG } from "./hooks.js";
 import { reportedFindingLabels, reportedSourcePosition } from "./reported-source-evidence.js";
 import type { ReachabilityProbe } from "./skipped-commits.js";
@@ -55,12 +56,18 @@ export interface BypassEntry {
   sourceLine?: number;
 }
 
-type BypassObservation = { entries: BypassEntry[]; incomplete?: true };
+type BypassObservation = {
+  entries: BypassEntry[];
+  incomplete?: true;
+  reachabilityIncomplete?: true;
+  log?: "absent" | "read";
+};
 
 export interface EvidenceFacts {
   liveness: Pick<GateLiveness, "installGate" | "envGate" | "everInstalled" | "problems">;
   proof: GateProof | null;
   bypass: BypassObservation;
+  gitDetector?: GitDetectorObservation;
   now: number;
   /** Why the controls did not run. */
   refreshNote?: string;
@@ -86,7 +93,7 @@ function recentBypass(entries: BypassEntry[], now: number): BypassEntry[] {
   });
 }
 
-function skippedHookVerdict(entries: BypassEntry[], held?: number): SecurityCheckResult {
+function skippedHookVerdict(entries: BypassEntry[]): SecurityCheckResult {
   const severity = "medium" as const;
   let located = 0;
   const findingSources = entries.map(({ sourceLine }) => {
@@ -113,9 +120,7 @@ function skippedHookVerdict(entries: BypassEntry[], held?: number): SecurityChec
     expectedLocatedFindingCount: located,
     expectedReportedFindingCount: entries.length - located,
     findingSources,
-    detail:
-      `${entries.length} commit(s) skipped the hook in the last ${BYPASS_WINDOW_DAYS} days, latest ${sha}` +
-      (held === undefined ? "" : `; the gates themselves held (${held} of ${held} controls)`),
+    detail: `${entries.length} commit(s) skipped the hook in the last ${BYPASS_WINDOW_DAYS} days, latest ${sha}`,
     suggestion: `Review the log: cat ${SKIPPED_COMMITS_LOG} | jq .`,
   };
 }
@@ -273,14 +278,37 @@ function heldControlCount(proof: GateProof | null): number | undefined {
 }
 
 function bypassCoverageGap(bypass: BypassObservation): SecurityCheckResult | null {
-  return bypass.incomplete
-    ? {
-        ...base,
-        status: "warn",
-        didNotRun: true,
-        detail: "unverified: could not verify the entire skipped-hook log",
-      }
-    : null;
+  const details = [];
+  if (bypass.incomplete) details.push("could not verify the entire skipped-hook log");
+  if (bypass.reachabilityIncomplete)
+    details.push("could not verify Git reachability for all records");
+  if (details.length === 0) return null;
+  return { ...base, status: "warn", didNotRun: true, detail: `unverified: ${details.join(". ")}` };
+}
+
+function bypassIssues(f: EvidenceFacts): SecurityCheckResult[] {
+  const entries = recentBypass(f.bypass.entries, f.now);
+  const findings = entries.length > 0 ? skippedHookVerdict(entries) : null;
+  return [findings, bypassCoverageGap(f.bypass)].filter((row) => row !== null);
+}
+
+function detectorCoverageGap(detector?: GitDetectorObservation): SecurityCheckResult | null {
+  if (detector?.status === "configured" || detector?.status === "not-applicable") return null;
+  const detail =
+    detector?.status === "missing"
+      ? "unverified: the target Git checkout lacks the skipped-hook detector pair"
+      : "unverified: could not verify the skipped-hook detector selected by the target Git checkout";
+  return { ...base, status: "warn", didNotRun: true, detail };
+}
+
+function bypassSummary(f: EvidenceFacts): string {
+  if (f.gitDetector?.status === "not-applicable")
+    return "Git detector coverage is not applicable here. ";
+  const log =
+    f.bypass.log === "absent"
+      ? "no local bypass log is present"
+      : "no recent bypass records were observed in the local log";
+  return `Git selects the expected detector pair now; ${log}. `;
 }
 
 function proofIssues(f: EvidenceFacts, held: number | undefined): SecurityCheckResult[] {
@@ -294,18 +322,22 @@ function proofIssues(f: EvidenceFacts, held: number | undefined): SecurityCheckR
         ? unverified(f)
         : (otherVersionVerdict(f, held) ?? binding);
   const knownMismatch = (held === undefined || notKit) && binding?.hasFindings ? binding : null;
-  const skipped = recentBypass(f.bypass.entries, f.now);
-  const bypass =
-    skipped.length > 0 ? skippedHookVerdict(skipped, notKit || issue ? undefined : held) : null;
-  return [notKit, failed, issue, knownMismatch, bypass, bypassCoverageGap(f.bypass)].filter(
-    (row) => row !== null,
-  );
+  return [
+    notKit,
+    failed,
+    issue,
+    knownMismatch,
+    detectorCoverageGap(f.gitDetector),
+    ...bypassIssues(f),
+  ].filter((row) => row !== null);
 }
 
 /** The verdict for one set of facts. Pure. */
 export function judgeEvidence(f: EvidenceFacts): SecurityCheckResult {
   const l = f.liveness;
   if (!l.everInstalled || !l.installGate || !l.envGate || l.problems.length > 0) {
+    const recorded = bypassIssues(f);
+    if (recorded.length > 0) return combineVerdicts(recorded);
     return {
       ...base,
       status: "skip",
@@ -321,7 +353,7 @@ export function judgeEvidence(f: EvidenceFacts): SecurityCheckResult {
     status: "pass",
     detail:
       `configured install and env-write gate entrypoints matched the controls; ${held} of ${held} negative controls held just now; ` +
-      `no skipped hook in the last ${BYPASS_WINDOW_DAYS} days. ` +
+      bypassSummary(f) +
       (f.proof ? notRunText(f.proof) : "") +
       "Not proven: the harness ran its hooks in a live session, or the settings file stayed unchanged after the proof",
   };
@@ -376,7 +408,8 @@ export interface EvidenceDeps {
   identity?: (root: string) => GateIdentityFacts;
   /** False where running processes is not allowed (read-only mode). */
   canRun: () => boolean;
-  skipped: (root: string) => Promise<BypassObservation>;
+  skipped: (root: string, canRun: boolean) => Promise<BypassObservation>;
+  gitDetector?: (root: string) => Promise<GitDetectorObservation>;
 }
 
 async function defaultDeps(): Promise<EvidenceDeps> {
@@ -385,6 +418,7 @@ async function defaultDeps(): Promise<EvidenceDeps> {
   const { proveFloor, usageProofTarget } = await import("./usage-prove.js");
   const { isReadOnlyMode } = await import("./read-only-mode.js");
   const { gateIdentityFacts } = await import("./gate-identity.js");
+  const { observeTargetGitDetector } = await import("./git-detector-evidence.js");
   const { getKitVersionSync } = await import("./update-check.js");
   return {
     now: () => Date.now(),
@@ -396,29 +430,39 @@ async function defaultDeps(): Promise<EvidenceDeps> {
         userSettings: activeClaudeGateSettings(),
       }),
     canRun: () => !isReadOnlyMode(),
-    skipped: readSkippedCommits,
+    skipped: (root, canRun) => readSkippedCommits(root, canRun ? undefined : null),
+    gitDetector: observeTargetGitDetector,
   };
 }
 
 export async function readSkippedCommits(
   root: string,
-  probe?: ReachabilityProbe,
+  probe?: ReachabilityProbe | null,
 ): Promise<BypassObservation> {
   const { readRegularFileBytesIfPresent } = await import("./upstream-safe-read.js");
   const { parseSkippedCommits, partitionSkippedCommits, gitReachabilityProbe } =
     await import("./skipped-commits.js");
   const path = resolve(root, SKIPPED_COMMITS_LOG);
   const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  if (!stat) return { entries: [] };
+  if (!stat) return { entries: [], log: "absent" };
   const bytes = readRegularFileBytesIfPresent(path, undefined, stat);
   if (!bytes) return { entries: [], incomplete: true };
   const text = bytes.toString("utf8");
   // The same count as the banner: replays and commits that no ref contains are set aside.
   const entries = parseSkippedCommits(text, { sourceLines: true });
-  const { live } = partitionSkippedCommits(entries, probe ?? gitReachabilityProbe(root));
+  const effectiveProbe = probe === undefined ? gitReachabilityProbe(root) : (probe ?? undefined);
+  const { live, incomplete: reachabilityIncomplete } = partitionSkippedCommits(
+    entries,
+    effectiveProbe,
+  );
   const incomplete =
     !isUtf8(bytes) || entries.length !== text.split("\n").filter((line) => line.trim()).length;
-  return { entries: live, ...(incomplete && { incomplete: true }) };
+  return {
+    entries: live,
+    log: "read",
+    ...(incomplete && { incomplete: true }),
+    ...(reachabilityIncomplete && { reachabilityIncomplete: true }),
+  };
 }
 
 function readIdentity(root: string, read: EvidenceDeps["identity"]): GateIdentityFacts | undefined {
@@ -439,6 +483,36 @@ function afterProof(
   return { ...after, proofBinding: "unverified" };
 }
 
+function refreshControls(
+  root: string,
+  d: EvidenceDeps,
+  wired: boolean,
+  canRun: boolean,
+): Pick<EvidenceFacts, "proof" | "identity" | "refreshNote"> {
+  if (!wired) return { proof: null };
+  const before = readIdentity(root, d.identity);
+  if (!canRun) {
+    return {
+      proof: null,
+      identity: before,
+      refreshNote: "read-only mode: the controls were not run",
+    };
+  }
+  try {
+    const proof = d.prove(
+      root,
+      before?.proofBinding === "matched" ? before.proofLaunches : undefined,
+    );
+    return { proof, identity: afterProof(before, readIdentity(root, d.identity)) };
+  } catch (err) {
+    return {
+      proof: null,
+      identity: before,
+      refreshNote: `the controls could not run: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
+}
+
 /** The evidence row for a checkout. Runs the controls, never throws. */
 export async function checkEnforcementEvidence(
   root: string,
@@ -451,21 +525,13 @@ export async function checkEnforcementEvidence(
     liveness.installGate &&
     liveness.envGate &&
     liveness.problems.length === 0;
-  let proof: GateProof | null = null;
-  let refreshNote: string | undefined;
-  const before = wired ? readIdentity(root, d.identity) : undefined;
-  if (wired && !d.canRun()) {
-    refreshNote = "read-only mode: the controls were not run";
-  } else if (wired) {
-    try {
-      proof = d.prove(root, before?.proofBinding === "matched" ? before.proofLaunches : undefined);
-    } catch (err) {
-      refreshNote = `the controls could not run: ${err instanceof Error ? err.message : String(err)}`;
-    }
-  }
-  const identity = proof ? afterProof(before, readIdentity(root, d.identity)) : before;
-  const bypass = wired
-    ? await d.skipped(root).catch(() => ({ entries: [], incomplete: true as const }))
-    : { entries: [] };
-  return judgeEvidence({ liveness, proof, bypass, now: d.now(), refreshNote, identity });
+  const canRun = d.canRun();
+  const controls = refreshControls(root, d, wired, canRun);
+  const [bypass, gitDetector] = await Promise.all([
+    d.skipped(root, canRun).catch(() => ({ entries: [], incomplete: true as const })),
+    wired && canRun
+      ? d.gitDetector?.(root).catch(() => ({ status: "unverified" as const }))
+      : undefined,
+  ]);
+  return judgeEvidence({ liveness, ...controls, bypass, now: d.now(), gitDetector });
 }
