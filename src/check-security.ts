@@ -77,6 +77,7 @@ import {
   scannerEvidence,
   scannerReportEvidence,
   scannerObject,
+  scannerRecord,
   type ScannerEvidenceStatus,
   type ScannerGap,
 } from "./check-scanner-evidence.js";
@@ -85,6 +86,7 @@ import { checkLicenses } from "./check-licenses.js";
 import { checkBrowserScripts } from "./check-browser-scripts.js";
 import { npmLockfileCover } from "./check-pinned-lockfile.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
+import { parseJsonObject } from "./utils/json-object.js";
 import {
   gitHistoryScope,
   historyFindingEvidence,
@@ -1150,7 +1152,6 @@ export async function checkAllowScripts(root: string): Promise<SecurityCheckResu
   };
 }
 
-/** Names of this repo's workspace member packages (empty set when none / on error). */
 function workspaceMemberNames(cwd: string): Set<string> {
   const names = new Set<string>();
   try {
@@ -1170,66 +1171,73 @@ function workspaceMemberNames(cwd: string): Set<string> {
   return names;
 }
 
-/**
- * Check if dependencies use pinned versions. Says which manifests it read: with none, or
- * an unparseable package.json, there is nothing to vouch for, so it never claims "pinned".
- */
+function pinnedDependencyMap(value: unknown): value is Record<string, string> | undefined {
+  if (value === undefined) return true;
+  return scannerRecord(value) && Object.values(value).every((spec) => typeof spec === "string");
+}
+
+function readPinnedManifest(root: string) {
+  try {
+    const bytes = readRegularFileBytesIfPresent(resolve(root, "package.json"));
+    if (!bytes) return {};
+    const parsed = parseJsonObject(bytes, bytes.length);
+    const duplicate =
+      "issues" in parsed && parsed.issues.every(({ code }) => code === "duplicate-json-key");
+    const content = bytes.toString("utf8");
+    const doc = "value" in parsed ? parsed.value : duplicate && scannerObject(content);
+    if (doc && pinnedDependencyMap(doc.dependencies) && pinnedDependencyMap(doc.devDependencies)) {
+      const manifest = { dependencies: doc.dependencies, devDependencies: doc.devDependencies };
+      const reason = duplicate ? "package.json contains duplicate JSON keys" : undefined;
+      return { observed: { bytes, content, manifest }, reason };
+    }
+  } catch {
+    return { reason: "package.json could not be read safely. Its pins were not checked" };
+  }
+  return { reason: "package.json could not be parsed safely. Its pins were not checked" };
+}
+
 export async function checkPinnedVersions(root: string): Promise<SecurityCheckResult> {
+  const { observed, reason } = readPinnedManifest(root);
   let unpinnedNode = 0;
   let nodeSources: FindingSource[] = [];
   const checked: string[] = [];
-  let staleLock: string | undefined;
+  let staleLock = reason;
   const result = (status: "pass" | "warn" | "skip", detail: string): SecurityCheckResult => ({
     category: "supply-chain",
     name: "pinned versions",
     status,
     detail,
     ...(status === "warn" ? { severity: "medium" as const } : {}),
+    ...(reason ? { scanIncomplete: true as const } : {}),
   });
-
-  const packageJsonContent = await readFile(resolve(root, "package.json"), "utf-8").catch(
-    () => undefined,
-  );
-  if (packageJsonContent !== undefined) {
-    let packageJson: {
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    };
-    try {
-      packageJson = JSON.parse(packageJsonContent);
-    } catch {
-      return result("warn", "package.json could not be parsed — its pins were NOT checked");
-    }
+  if (observed) {
+    const { bytes, content, manifest } = observed;
     const members = workspaceMemberNames(root);
     const isMember = (name: string) => members.has(name);
     const ranges = (["dependencies", "devDependencies"] as const).map((section) => ({
       section,
-      keys: unpinnedNodeEntries(packageJson[section], isMember).map(([key]) => key),
+      keys: unpinnedNodeEntries(manifest[section], isMember).map(([key]) => key),
       pattern: "unpinned-node-range",
     }));
-    const rangeCount = ranges.reduce((count, { keys }) => count + keys.length, 0);
-    // A committed lockfile that matches package.json makes `npm ci` install exact versions,
-    // so its ranges are pinned in effect. `[scan] strict_pins = true` turns this off.
-    const cover = rangeCount ? await npmLockfileCover(root, packageJson) : {};
+    const names = ranges.flatMap(({ keys }) => keys);
+    const rangeCount = names.length;
+    const cover = rangeCount && !reason ? await npmLockfileCover(root, manifest, bytes, names) : {};
     if (cover.covered) {
-      const s = rangeCount === 1 ? "" : "s";
       checked.push(
-        `package.json: ${rangeCount} range${s} resolved by the committed ${cover.covered}`,
+        `package.json: committed ${cover.covered} records exact versions for ${rangeCount} range${rangeCount === 1 ? "" : "s"}`,
       );
     } else {
       unpinnedNode = rangeCount;
-      if (rangeCount) nodeSources = manifestFindingSources(packageJsonContent, ranges);
+      if (rangeCount) nodeSources = manifestFindingSources(content, ranges);
       checked.push("package.json");
       if (cover.reason) staleLock = cover.reason;
     }
   }
-
   const requirements = await readFile(resolve(root, "requirements.txt"), "utf-8").catch(
     () => undefined,
   );
   const unpinnedPython = requirements === undefined ? [] : unpinnedRequirements(requirements);
   if (requirements !== undefined) checked.push("requirements.txt");
-
   const count = unpinnedNode + unpinnedPython.length;
   if (count > 0) {
     const note = staleLock ? ` (${staleLock})` : "";
@@ -1242,19 +1250,11 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
       expectedLocatedFindingCount: count,
     };
   }
+  if (staleLock) return result("warn", staleLock);
   if (checked.length === 0) return result("skip", "no package.json or requirements.txt to check");
   return result("pass", `all dependencies pinned (${checked.join(", ")})`);
 }
 
-/**
- * Count trufflehog `--json` findings split by Verified (live) vs unverified. Pure.
- *
- * trufflehog prefixes an info LOG line ({"level":...}); only DetectorName lines are
- * findings. `Verified: true` = trufflehog reached the provider and the credential
- * WORKS (a real, live leak). Unverified = secret-SHAPED but unconfirmed — very often
- * test fixtures / example connection strings / docs. A DetectorName line that won't
- * parse is counted conservatively as unverified (surfaced, just not as critical).
- */
 /**
  * Public-by-design client keys (#250): shapes that SHIP in client bundles on
  * purpose — "rotate now" is wrong advice for them; the real control is key

@@ -1,16 +1,18 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { checkPinnedVersions } from "./check-security.js";
 import { securityCheckToJson } from "./check-run.js";
+import { fixture as npmLockFixture } from "./incoming-trust/npm-lock.test-support.js";
+import { commit, git, repo, write } from "./post-pull-audit.test-support.js";
 
 // "pinned versions" used to answer `pass — all dependencies pinned` for a repo with no
 // manifest, for an unparseable package.json, and for a requirements.txt of bare names:
 // it only treated `>`, `~` and `!` as unpinned. Each case below passed before this file.
 
-async function inRepo(files: Record<string, string>) {
+async function inRepo(files: Record<string, string | Uint8Array>) {
   const dir = mkdtempSync(join(tmpdir(), "kit-pinned-"));
   try {
     for (const [name, body] of Object.entries(files)) {
@@ -37,6 +39,16 @@ describe("checkPinnedVersions", () => {
     assert.match(r.detail, /could not be parsed/);
   });
 
+  it("warns for duplicate JSON keys even when the effective npm version is exact", async () => {
+    const row = securityCheckToJson(
+      await inRepo({ "package.json": '{"dependencies":{"alpha":"1.0.0","\\u0061lpha":"1.0.0"}}' }),
+    );
+    assert.equal(row.status, "warn");
+    assert.equal(row.detail, "package.json contains duplicate JSON keys");
+    assert.equal(row.scanIncomplete, true);
+    assert.equal(row.findingSources, undefined);
+  });
+
   it("warns on a requirements.txt of bare names", async () => {
     const r = await inRepo({ "requirements.txt": "fastapi\nuvicorn\n" });
     assert.strictEqual(r.status, "warn");
@@ -51,6 +63,59 @@ describe("checkPinnedVersions", () => {
     assert.strictEqual(r.status, "pass");
     assert.strictEqual(r.detail, "all dependencies pinned (package.json, requirements.txt)");
   });
+});
+
+describe("pinned versions with an invalid npm manifest", () => {
+  for (const [label, manifest] of [
+    ["null root", "null"],
+    ["array root", "[]"],
+    ["array dependency map", '{"dependencies":["1.0.0"]}'],
+    ["numeric dependency spec", '{"dependencies":{"alpha":123}}'],
+    ["non-map development dependencies", '{"devDependencies":"fixture-marker"}'],
+  ] as const) {
+    it(`warns for a ${label} without echoing input`, async () => {
+      const result = await inRepo({ "package.json": manifest });
+      assert.equal(result.status, "warn");
+      assert.equal(
+        result.detail,
+        "package.json could not be parsed safely. Its pins were not checked",
+      );
+    });
+  }
+
+  const badUtf8 = Buffer.concat([
+    Buffer.from('{"dependencies":{"alpha":"1.0.0"},"description":"'),
+    Buffer.of(0xff),
+    Buffer.from('"}'),
+  ]);
+
+  for (const [label, file, content, verb] of [
+    ["invalid UTF-8", "package.json", badUtf8, "parsed"],
+    ["malformed shape", "package.json", '{"dependencies":null}', "parsed"],
+    ["non-regular manifest", "package.json/fixture", "", "read"],
+  ] as const) {
+    it(`keeps Python findings alongside ${label}`, async () => {
+      const row = securityCheckToJson(
+        await inRepo({ [file]: content, "requirements.txt": "# comment\nfastapi\n" }),
+      );
+      assert.equal(row.status, "warn");
+      assert.equal(
+        row.detail,
+        `1 unpinned dependencies (package.json could not be ${verb} safely. Its pins were not checked)`,
+      );
+      assert.deepStrictEqual(
+        row.findingSources?.map(({ evidence }) => evidence),
+        [
+          {
+            status: "located",
+            locations: [
+              { file: "requirements.txt", line: 2, pattern: "unpinned-python-requirement" },
+            ],
+          },
+        ],
+      );
+    });
+  }
 });
 
 it("retains physical Python requirement lines through JSON", async () => {
@@ -124,8 +189,11 @@ it("locates only effective npm ranges, including duplicates in different depende
     }),
   );
   assert.strictEqual(row.status, "warn");
-  assert.strictEqual(row.detail, "3 unpinned dependencies");
-  assert.strictEqual(row.scanIncomplete, undefined);
+  assert.strictEqual(
+    row.detail,
+    "3 unpinned dependencies (package.json contains duplicate JSON keys)",
+  );
+  assert.strictEqual(row.scanIncomplete, true);
   assert.deepStrictEqual(
     row.findingSources?.map(({ evidence }) => evidence),
     [7, 8, 13].map((line) => ({
@@ -133,4 +201,101 @@ it("locates only effective npm ranges, including duplicates in different depende
       locations: [{ file: "package.json", line, pattern: "unpinned-node-range" }],
     })),
   );
+});
+
+function writeNpm(dir: string) {
+  const f = npmLockFixture();
+  write(dir, "package.json", JSON.stringify(f.manifest));
+  write(dir, "package-lock.json", JSON.stringify(f.lock));
+  return f;
+}
+
+async function expectUncoveredRange(dir: string): Promise<void> {
+  const row = securityCheckToJson(await checkPinnedVersions(dir));
+  assert.equal(row.status, "warn");
+  assert.match(row.detail, /^1 unpinned dependencies\b/);
+  assert.deepStrictEqual(
+    row.findingSources?.map(({ evidence }) => evidence),
+    [
+      {
+        status: "located",
+        locations: [{ file: "package.json", line: 1, pattern: "unpinned-node-range" }],
+      },
+    ],
+  );
+}
+
+describe("pinned versions with npm lockfile evidence", () => {
+  it("reports exact recorded versions from a real commit and keeps Python warnings distinct", async (t) => {
+    const dir = repo(t);
+    writeNpm(dir);
+    commit(dir);
+    const row = await checkPinnedVersions(dir);
+    assert.equal(row.status, "pass");
+    assert.equal(
+      row.detail,
+      "all dependencies pinned (package.json: committed package-lock.json records exact versions for 1 range)",
+    );
+    assert.equal(row.findingSources, undefined);
+    write(dir, "requirements.txt", "# comment\nfastapi\n");
+    const mixed = securityCheckToJson(await checkPinnedVersions(dir));
+    assert.equal(mixed.status, "warn");
+    assert.equal(mixed.detail, "1 unpinned dependencies");
+    assert.deepStrictEqual(
+      mixed.findingSources?.map(({ evidence }) => evidence),
+      [
+        {
+          status: "located",
+          locations: [
+            { file: "requirements.txt", line: 2, pattern: "unpinned-python-requirement" },
+          ],
+        },
+      ],
+    );
+  });
+
+  it("keeps source evidence for untracked and staged-only lockfiles", async (t) => {
+    const dir = repo(t);
+    const f = npmLockFixture();
+    write(dir, "package.json", JSON.stringify(f.manifest));
+    commit(dir);
+    write(dir, "package-lock.json", JSON.stringify(f.lock));
+    await expectUncoveredRange(dir);
+    git(dir, "add", "--", "package-lock.json");
+    await expectUncoveredRange(dir);
+  });
+
+  it("keeps source evidence for a committed malformed lock or absent resolved slot", async (t) => {
+    const dir = repo(t);
+    const f = writeNpm(dir);
+    delete f.lock.packages["node_modules/alpha"];
+    write(dir, "package-lock.json", JSON.stringify(f.lock));
+    commit(dir);
+    await expectUncoveredRange(dir);
+    write(dir, "package-lock.json", '{"packages":');
+    commit(dir);
+    await expectUncoveredRange(dir);
+  });
+});
+
+describe("pinned versions with changed working inputs", () => {
+  it("refuses a valid but replaced working lock and a manifest with different bytes", async (t) => {
+    const dir = repo(t);
+    const f = writeNpm(dir);
+    commit(dir);
+    renameSync(join(dir, "package-lock.json"), join(dir, "kept-lock.json"));
+    write(dir, "package-lock.json", JSON.stringify(f.lock, null, 2));
+    await expectUncoveredRange(dir);
+    write(dir, "package-lock.json", JSON.stringify(f.lock));
+    write(dir, "package.json", JSON.stringify(f.manifest) + "\n");
+    await expectUncoveredRange(dir);
+  });
+
+  it("keeps strict pins as an independent declaration policy", async (t) => {
+    const dir = repo(t);
+    writeNpm(dir);
+    write(dir, ".kit.toml", "version = 1\n[scan]\nstrict_pins = true\n");
+    commit(dir);
+    await expectUncoveredRange(dir);
+  });
 });
