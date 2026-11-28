@@ -1,7 +1,8 @@
 /**
  * The skill posture names project skill folders it does not read (kit-research
  * unslop-anything-vs-kit: a skill under `.cursor/skills`, `.opencode/skills`, `.gemini/skills` or
- * `.github/skills` was absent from `kit agent-audit` with no word said).
+ * `.github/skills` was absent from `kit agent-audit` with no word said; ub-mode-vs-kit found the
+ * same for `.grok/skills`).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -38,6 +39,7 @@ describe("skill posture: folders it does not read", () => {
       skillIn(cwd, ".opencode/skills", "fixture-c");
       skillIn(cwd, ".gemini/skills", "fixture-d");
       mkdirSync(join(cwd, ".github", "skills"), { recursive: true });
+      skillIn(cwd, ".grok/skills", "fixture-e");
       const row = unreadRow(cwd, home);
       assert.equal(row?.status, "warn");
       for (const part of [
@@ -45,6 +47,7 @@ describe("skill posture: folders it does not read", () => {
         ".opencode/skills (OpenCode, 1 skill(s))",
         ".gemini/skills (Gemini CLI, 1 skill(s))",
         ".github/skills (GitHub Copilot, 0 skill(s))",
+        ".grok/skills (Grok, 1 skill(s))",
       ]) {
         assert.ok(row?.detail.includes(part), `${part} in ${row?.detail}`);
       }
