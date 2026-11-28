@@ -7,7 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 
 /** Coverage of retained indexed messages, independent of whether any tool calls were recorded. */
 export interface ToolCaptureCoverage {
-  /** All observed messages have version 1, valid matching call counts, and no orphan calls. */
+  /** All observed messages are unquarantined, have complete capture, and have no orphan calls. */
   complete: boolean;
   observedMessages: number;
   incompleteMessages: number;
@@ -53,31 +53,55 @@ export function tallyToolUsage(names: (string | null | undefined)[]): ToolUsageE
     .sort((a, b) => b.count - a.count || (a.tool < b.tool ? -1 : a.tool > b.tool ? 1 : 0));
 }
 
+const UNQUARANTINED_MESSAGE = "typeof(m.quarantined) = 'integer' AND m.quarantined = 0";
+
+function messageColumns(db: DatabaseSync) {
+  return new Set(
+    db
+      .prepare("PRAGMA table_info(messages)")
+      .all()
+      .map(({ name }) => name),
+  );
+}
+
+/** Keep historical positive references when a parent or its quarantine column is unavailable. */
+function usableToolCall(db: DatabaseSync): string {
+  if (!messageColumns(db).has("quarantined")) return "1";
+  return `NOT EXISTS (
+    SELECT 1 FROM messages AS m
+    WHERE m.uuid = calls.message_uuid AND m.session_id = calls.session_id
+      AND NOT (${UNQUARANTINED_MESSAGE})
+  )`;
+}
+
 /**
- * Scan the memory DB's `tool_uses` table for every recorded tool invocation.
+ * Scan recorded tool invocations outside known quarantined messages.
  * Empty output does not establish absence. Check message capture before a negative verdict.
  */
 export function scanToolUsage(db: DatabaseSync): ToolUsageEntry[] {
-  const rows = db.prepare("SELECT tool_name FROM tool_uses").all() as {
-    tool_name: string | null;
-  }[];
+  const rows = db
+    .prepare(`SELECT calls.tool_name FROM tool_uses AS calls WHERE ${usableToolCall(db)}`)
+    .all() as { tool_name: string | null }[];
   return tallyToolUsage(rows.map((r) => r.tool_name));
 }
 
-/** Reports whether call rows exist. This is not evidence of complete capture. */
+/** Reports whether usable call rows exist, regardless of capture completeness. */
 export function hasIndexedToolUsage(db: DatabaseSync): boolean {
-  const row = db.prepare("SELECT COUNT(*) AS n FROM tool_uses").get() as { n: number };
-  return row.n > 0;
+  const row = db
+    .prepare(`SELECT 1 AS present FROM tool_uses AS calls WHERE ${usableToolCall(db)} LIMIT 1`)
+    .get();
+  return row !== undefined;
 }
 
-/** Version 1 and a matching expected call count certify native capture for a retained message. */
+/** Native capture requires an unquarantined message with a matching version 1 call count. */
 export function scanToolCapture(db: DatabaseSync): ToolCaptureCoverage {
-  const columns = db.prepare("PRAGMA table_info(messages)").all();
-  const hasCaptureFields = ["tool_capture_version", "tool_capture_count"].every((name) =>
-    columns.some((column) => column.name === name),
+  const columns = messageColumns(db);
+  const hasCaptureFields = ["tool_capture_version", "tool_capture_count", "quarantined"].every(
+    (name) => columns.has(name),
   );
   const completeMessages = hasCaptureFields
-    ? `COUNT(CASE WHEN m.tool_capture_version = 1 AND typeof(m.tool_capture_version) = 'integer'
+    ? `COUNT(CASE WHEN ${UNQUARANTINED_MESSAGE}
+        AND m.tool_capture_version = 1 AND typeof(m.tool_capture_version) = 'integer'
         AND typeof(m.tool_capture_count) = 'integer' AND m.tool_capture_count >= 0
         AND m.tool_capture_count = COALESCE(recorded.n, 0) THEN 1 END)`
     : "0";
@@ -137,12 +161,15 @@ export function tallySkillUsage(toolInputs: (string | null | undefined)[]): Map<
 }
 
 /**
- * Scan explicit Skill call records and return reference counts by slug.
+ * Scan explicit Skill calls outside known quarantined messages and tally references by slug.
  * Positive records prove a reference regardless of outcome. Missing records do not prove skill absence.
  */
 export function scanSkillUsage(db: DatabaseSync): Map<string, number> {
-  const rows = db.prepare("SELECT tool_input FROM tool_uses WHERE tool_name = 'Skill'").all() as {
-    tool_input: string | null;
-  }[];
+  const rows = db
+    .prepare(
+      `SELECT calls.tool_input FROM tool_uses AS calls
+      WHERE calls.tool_name = 'Skill' AND ${usableToolCall(db)}`,
+    )
+    .all() as { tool_input: string | null }[];
   return tallySkillUsage(rows.map((r) => r.tool_input));
 }

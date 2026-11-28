@@ -78,6 +78,7 @@ function seed(
     capture?: number;
     tool?: string;
     skillOutcome?: string;
+    quarantined?: "skill" | "action";
   } = {},
 ): void {
   const modern = !opts.legacy;
@@ -94,6 +95,11 @@ function seed(
       db.prepare(
         `INSERT INTO tool_uses (message_uuid, session_id, tool_name, tool_input, timestamp${modern ? ", outcome" : ""}) VALUES (?, 's1', ?, ?, ?${modern ? ", ?" : ""})`,
       ).run(...[id, tool, input, ts, ...(modern ? [outcome] : [])]);
+    }
+    if (modern) {
+      db.exec("ALTER TABLE messages ADD COLUMN quarantined INTEGER NOT NULL DEFAULT 0");
+      if (opts.quarantined)
+        db.prepare("UPDATE messages SET quarantined = 1 WHERE uuid = ?").run(opts.quarantined);
     }
   } finally {
     db.close();
@@ -151,6 +157,30 @@ describe("runtime command evidence gate", () => {
         ["skip", "skip"],
       );
       assert.equal(report.ok, false);
+    });
+  }
+});
+
+describe("quarantined runtime evidence", () => {
+  for (const quarantined of ["skill", "action"] as const) {
+    it(`withholds the archived ${quarantined} parent without changing the database`, () => {
+      const root = fixture();
+      seed(root, { outcome: "denied", quarantined });
+      const dbFile = join(root, "memory.db");
+      const before = readFileSync(dbFile);
+      const result = run(root);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      const report = JSON.parse(result.stdout);
+      assert.equal(report.ok, false);
+      assert.equal(report.runtimeEvidence.runs, quarantined === "skill" ? 0 : 1);
+      assert.equal(report.runtimeEvidence.actions, 0);
+      assert.equal(report.runtimeEvidence.deniedForbidden, 0);
+      assert.equal(report.runtimeEvidence.capture.complete, false);
+      assert.deepEqual(
+        report.runtime.map((check: { status: string }) => check.status),
+        ["skip", "skip"],
+      );
+      assert.deepEqual(readFileSync(dbFile), before);
     });
   }
 });

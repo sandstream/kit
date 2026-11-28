@@ -7,16 +7,18 @@ A sender can quarantine text that the receiver's detector does not recognize.
 
 ## Readers
 
-| Reader | Quarantined message content |
-| --- | --- |
-| `kit memory search`, including `--fresh` and `--brief` | Excluded by default. |
-| MCP `kit_memory` | Excluded before result limits. |
-| Claude and Codex startup context | Excluded from recovered messages. |
-| `kit memory suggest` | Excluded from the generated review prompt. |
-| `kit memory learn` | Excluded from candidates, repetition counts, session counts, and resulting skill drafts. |
-| `kit memory search --include-quarantined` | Included for explicit inspection. |
-| Encrypted backup and transfer | Retained with its quarantine flag for recovery. |
-| Message and tool-use statistics | Archived rows can contribute to totals. Counts are not message disclosure. |
+| Reader                                                 | Quarantined message content                                                                                   |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `kit memory search`, including `--fresh` and `--brief` | Excluded by default.                                                                                          |
+| MCP `kit_memory`                                       | Excluded before result limits.                                                                                |
+| Claude and Codex startup context                       | Excluded from recovered messages.                                                                             |
+| `kit memory suggest`                                   | Excluded from the generated review prompt.                                                                    |
+| `kit memory learn`                                     | Excluded from candidates, repetition counts, session counts, and resulting skill drafts.                      |
+| `kit skill test --runtime`                             | Archived tool calls are withheld. An evidence gap interrupts attribution and can prevent a runtime gate pass. |
+| `kit insight unused`                                   | Archived calls do not supply references. An evidence gap leaves missing references unknown.                   |
+| `kit memory search --include-quarantined`              | Included for explicit inspection.                                                                             |
+| Encrypted backup and transfer                          | Retained with its quarantine flag for recovery.                                                               |
+| Message and tool-use statistics                        | Archived rows can contribute to totals. Counts are not message disclosure.                                    |
 
 The shared decision tier, task records, and bookmark metadata are separate content sources.
 A message quarantine flag does not validate those sources.
