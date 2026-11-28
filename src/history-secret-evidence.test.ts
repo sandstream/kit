@@ -91,6 +91,37 @@ async function withRepo(
 const shellFixtures = { skip: process.platform === "win32" };
 
 it(
+  "retains TruffleHog commit metadata findings without a file location",
+  shellFixtures,
+  async () => {
+    await withRepo(async (root, tool) => {
+      const metadata = { ...finding(false).SourceMetadata.Data.Git, file: "", line: 3 };
+      tool(
+        "trufflehog",
+        [
+          emit("stdout", { ...finding(false), SourceMetadata: { Data: { Git: metadata } } }),
+          emit("stderr", summary(0, 1), {
+            level: "info-0",
+            msg: "exiting with code 183 because results were found",
+          }),
+          "exit 183",
+        ].join("\n"),
+      );
+      const result = await checkSecretsInCode(root);
+      assert.equal(result.status, "warn");
+      assert.equal(result.evidenceStatus, "complete", result.detail);
+      assert.deepEqual(result.findingSources, [
+        {
+          severity: "medium",
+          revision: metadata.commit,
+          evidence: { status: "missing", reported: [{ pattern: "Synthetic" }] },
+        },
+      ]);
+    });
+  },
+);
+
+it(
   "disables TruffleHog provider verification when the effective air gap is enabled",
   shellFixtures,
   async () => {
@@ -171,6 +202,12 @@ it("keeps safe TruffleHog labels when a line is absent or an optional coordinate
     evidence: { status: "invalid", reported: [{ pattern: record.DetectorName }] },
   });
   assert.doesNotMatch(JSON.stringify(tainted), /private fixture marker/);
+  const invalidRevision = readTrufflehogFinding(
+    { ...record, SourceMetadata: { Data: { Git: { file: "", commit: "short", line: 3 } } } },
+    record.DetectorName,
+  );
+  assert.equal(invalidRevision.valid, false);
+  assert.equal(invalidRevision.source.revision, undefined);
 });
 
 it("binds each reason to one entry and reports the line of each rejected exception", () => {

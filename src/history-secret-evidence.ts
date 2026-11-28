@@ -78,9 +78,11 @@ function trufflehogSource(
   const { file, detector, commit } = finding;
   const revision =
     commit && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit) && safe(commit) ? commit : undefined;
+  // TruffleHog also scans commit metadata. Its chunk line does not locate a file in the tree.
+  const metadataOnly = file === undefined && revision !== undefined;
   const evidence = reportedPositionOrLabels(
     file !== undefined && !safe(file) ? null : file,
-    line,
+    metadataOnly ? undefined : line,
     detector !== undefined && !safe(detector) ? null : detector,
   );
   return { evidence, ...(revision ? { revision } : {}) };
@@ -116,7 +118,8 @@ function trufflehogGitMetadata(
 
 export function readTrufflehogFinding(record: Record<string, unknown>, detector: string) {
   const git = trufflehogGitMetadata(record);
-  const file = typeof git?.file === "string" ? git.file : undefined;
+  const fileLabel = typeof git?.file === "string" ? git.file : undefined;
+  const file = fileLabel || undefined;
   const commit = typeof git?.commit === "string" ? git.commit : undefined;
   const finding: TrufflehogFinding = {
     verified: record.Verified === true,
@@ -125,13 +128,15 @@ export function readTrufflehogFinding(record: Record<string, unknown>, detector:
     file,
     commit,
   };
+  const source = trufflehogSource(finding, git?.line, record.RawV2);
   const valid =
     typeof record.Verified === "boolean" &&
     typeof record.Raw === "string" &&
     git !== undefined &&
-    file === git.file &&
-    commit === git.commit;
-  return { finding, valid, source: trufflehogSource(finding, git?.line, record.RawV2) };
+    fileLabel === git.file &&
+    commit === git.commit &&
+    (file !== undefined || source.revision !== undefined);
+  return { finding, valid, source };
 }
 
 function isCount(value: unknown): value is number {
