@@ -21,8 +21,7 @@
  * enable it.
  */
 
-import { constants } from "node:fs";
-import { access, open, readdir, readFile } from "node:fs/promises";
+import { access, lstat, readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 
 import {
@@ -51,6 +50,7 @@ import {
   type FindingSource,
   type SourceEvidence,
 } from "./reported-source-evidence.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 const ANON_ACCESS_CHECK = "anonymous database access";
 
@@ -337,22 +337,20 @@ interface Collected {
   truncated: boolean;
 }
 
-/**
- * Open once and check the size and read through the same handle, so the file cannot change between
- * the check and the read. A link is refused where the platform supports it.
- */
-async function readSqlFile(full: string): Promise<string | "oversize" | "unreadable"> {
-  let handle;
+type SqlRead = { status: "read"; text: string } | { status: "oversize" | "unreadable" };
+
+async function readSqlFile(full: string): Promise<SqlRead> {
   try {
-    handle = await open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const info = await handle.stat();
-    if (!info.isFile()) return "unreadable";
-    if (info.size > MAX_SQL_BYTES) return "oversize";
-    return await handle.readFile("utf8");
+    const expected = await lstat(full, { bigint: true });
+    if (!expected.isFile()) return { status: "unreadable" };
+    if (expected.size > BigInt(MAX_SQL_BYTES)) return { status: "oversize" };
+    const bytes = readRegularFileBytesIfPresent(full, MAX_SQL_BYTES, expected);
+    if (!bytes) return { status: "unreadable" };
+    // Keep a BOM in the text, as the old UTF-8 file read did.
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    return { status: "read", text };
   } catch {
-    return "unreadable";
-  } finally {
-    await handle?.close();
+    return { status: "unreadable" };
   }
 }
 
@@ -385,9 +383,9 @@ async function collectSql(root: string): Promise<Collected> {
   for (const full of found.sort()) {
     const rel = relative(root, full);
     const read = await readSqlFile(full);
-    if (read === "oversize") oversize.push(rel);
-    else if (read === "unreadable") unreadable.push(rel);
-    else sources.push({ file: rel, text: read });
+    if (read.status === "read") sources.push({ file: rel, text: read.text });
+    else if (read.status === "oversize") oversize.push(rel);
+    else unreadable.push(rel);
   }
   return { sources, oversize, unreadable, truncated };
 }
