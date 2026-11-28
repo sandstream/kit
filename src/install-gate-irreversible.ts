@@ -3,7 +3,8 @@
  *
  * `gate-bash` passed every one of these: a force push or a push to the default branch, `git reset
  * --hard`, `git clean -fdx`, dropping a stash, discarding the whole working tree, `git branch -D`,
- * a recursive delete of `.git`, `/`, `~`, `.` or `..`, a production deploy and a package publish.
+ * `git worktree remove --force`, a recursive delete of `.git`, `/`, `~`, `.` or `..`, a
+ * production deploy and a package publish.
  * The owner chose the strict option: an agent does not run them. The gate names the command and
  * the class, and asks the agent to hand it to the person.
  *
@@ -177,6 +178,17 @@ function gitBranch(args: string[]): Irreversible | null {
   return deletes && force ? hit("deletes an unmerged branch", "git branch --delete --force") : null;
 }
 
+/**
+ * `git worktree remove --force` (or `-f`) deletes a worktree that holds uncommitted changes or
+ * untracked files; without it git refuses a dirty worktree, so the plain form stays allowed.
+ * `git worktree prune` only drops the records of worktrees whose directories are already gone.
+ */
+function gitWorktree(args: string[]): Irreversible | null {
+  const [action] = positionals(args);
+  const force = options(args).some((a) => isLong(a, "--force", 3) || clusterHas(a, "f"));
+  return action === "remove" && force ? hit(DISCARD, "git worktree remove --force") : null;
+}
+
 const GIT_CHECKS = new Map<string, Check>([
   ["push", gitPush],
   ["reset", gitReset],
@@ -186,6 +198,7 @@ const GIT_CHECKS = new Map<string, Check>([
   ["restore", gitRestore],
   ["switch", gitSwitch],
   ["branch", gitBranch],
+  ["worktree", gitWorktree],
 ]);
 
 function gitIrreversible(args: string[]): Irreversible | null {
