@@ -129,11 +129,8 @@ function legacyReplacement(kind: "changed" | "same" | "modern", text: string): s
   });
 }
 
-function assertLegacyReportOnly({
-  run,
-  finding,
-  rule,
-}: Awaited<ReturnType<typeof scanLegacyLock>>) {
+function assertLegacyReportOnly(result: Awaited<ReturnType<typeof scanLegacyLock>>) {
+  const { run, finding, rule } = result;
   assert.equal(run.status, "ran");
   assert.deepEqual(finding.sourceEvidence, {
     status: "missing",

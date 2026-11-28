@@ -23,6 +23,9 @@ SARIF mark against the finding's rule, file and position. It then checks the com
 with Semgrep's syntax parser and logs each accepted reason with its finding.
 The runner checks marked, tracked JavaScript, TypeScript and Python sources.
 If a source changes during the scan, the runner leaves its finding active.
+The runner uses `scripts/semgrep_gate_reasons.py` to capture marked sources before
+the scan. After the scan, that module passes unchanged snapshots to
+`scripts/verify-semgrep-gate-reasons.mjs` to check the source comments.
 
 Run the scan from the Git repository root with `.` as its target. Before Semgrep
 starts, the job checks every tracked file and each parent path without following

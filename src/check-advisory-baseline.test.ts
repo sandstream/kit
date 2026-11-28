@@ -257,6 +257,8 @@ describe("checkAdvisoryBaseline snapshot evidence", () => {
       })),
     );
     assert.equal(result.status, "fail");
+    assert.equal(result.evidenceStatus, "complete");
+    assert.equal(result.didNotRun, undefined);
     assert.equal(result.scanIncomplete, undefined);
     assert.deepEqual(
       result.findingSources?.map(({ evidence }) => evidence),

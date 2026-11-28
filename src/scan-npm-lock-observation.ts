@@ -45,9 +45,9 @@ function observeFile(path: string, label: string, observation: Observation): voi
     if (realpathSync(path) !== path) return;
     if (!stat.isFile() || stat.size > BigInt(MAX_FILE_BYTES)) return;
     // Reserve the extra byte that the digest reader uses to check for growth.
-    const charge = Number(stat.size) + 1;
-    if (charge > observation.remainingBytes) return;
-    observation.remainingBytes -= charge;
+    const charge = stat.size + 1n;
+    if (charge > BigInt(observation.remainingBytes)) return;
+    observation.remainingBytes -= Number(charge);
     const { sha256 } = readRegularFileDigest(path, stat, MAX_FILE_BYTES);
     if (realpathSync(path) === path) observation.files.set(label, { path, stat, sha256 });
   } catch {

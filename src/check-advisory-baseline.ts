@@ -195,6 +195,7 @@ function completeAudit(
       ...base,
       status: "fail",
       severity: "low",
+      evidenceStatus: base.evidenceStatus === "complete-empty" ? "complete" : base.evidenceStatus,
       hasFindings: true,
       findingSources: staleSources,
       expectedLocatedFindingCount: stale.length,
