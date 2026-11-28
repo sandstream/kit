@@ -3,10 +3,11 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { gateLiveness } from "./agent-config.js";
 import {
   checkEnforcementEvidence,
   classifyControls,
@@ -47,9 +48,12 @@ const facts = (over: Partial<EvidenceFacts> = {}): EvidenceFacts => ({
 });
 
 describe("judgeEvidence", () => {
-  it("skips, pointing at the liveness row, when the gates are not wired here", () => {
+  it("reports an installed gate with missing wiring as unverified", () => {
     const r = judgeEvidence(facts({ liveness: { ...wired, installGate: false } }));
-    assert.equal(r.status, "skip");
+    assert.equal(r.status, "warn");
+    assert.equal(r.didNotRun, true);
+    assert.equal(r.severity, undefined);
+    assert.match(r.detail, /unverified/);
     assert.match(r.detail, /enforcement gate liveness/);
   });
 
@@ -490,8 +494,46 @@ describe("checkEnforcementEvidence: when it must not run the controls", () => {
   it("never runs them when the gates are not wired", async () => {
     const d = deps({ liveness: () => ({ ...wired, envGate: false }) });
     const r = await checkEnforcementEvidence("/x", d);
-    assert.equal(r.status, "skip");
+    assert.equal(r.status, "warn");
+    assert.equal(r.didNotRun, true);
     assert.equal(d.state.proveCalls, 0);
+  });
+});
+
+it("reports a previously installed hook replaced by true as unverified and keeps bypass evidence", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-hook-replaced-"));
+  t.after(() => rmTemp(root));
+  const directory = join(root, ".claude");
+  mkdirSync(directory);
+  writeFileSync(join(directory, ".kit-gates-installed"), at(0) + "\n");
+  const hooks = ["true", `"${process.execPath}" gate-env`].map((command) => ({
+    type: "command",
+    command,
+  }));
+  writeFileSync(
+    join(directory, "settings.json"),
+    JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks }] } }),
+  );
+  const d = deps({
+    liveness: gateLiveness,
+    skipped: async () => ({
+      entries: [{ timestamp: at(DAY), sha: "abcdef12", reason: "sentinel-missing", sourceLine: 2 }],
+    }),
+  });
+  const live = gateLiveness(root);
+  assert.equal(live.everInstalled, true);
+  assert.equal(live.installGate, false);
+  assert.equal(live.envGate, true);
+  const row = await checkEnforcementEvidence(root, d);
+  assert.equal(d.state.proveCalls, 0);
+  assert.equal(row.status, "warn");
+  assert.equal(row.didNotRun, true);
+  assert.equal(row.severity, "medium");
+  assert.match(row.detail, /unverified: expected install or env-write gate wiring/);
+  assert.match(row.detail, /1 commit\(s\) skipped the hook/);
+  assert.deepEqual(row.findingSources?.[0]?.evidence, {
+    status: "located",
+    locations: [{ file: SKIPPED_COMMITS_LOG, pattern: "skipped-commit", line: 2 }],
   });
 });
 

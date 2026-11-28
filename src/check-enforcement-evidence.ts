@@ -340,6 +340,15 @@ function judgeLocalControls(f: EvidenceFacts): SecurityCheckResult {
   const l = f.liveness;
   if (!l.everInstalled || !l.installGate || !l.envGate || l.problems.length > 0) {
     const recorded = bypassIssues(f);
+    if (l.everInstalled) {
+      recorded.push({
+        ...base,
+        status: "warn",
+        didNotRun: true,
+        detail:
+          "unverified: expected install or env-write gate wiring is missing or incomplete. See enforcement gate liveness",
+      });
+    }
     if (recorded.length > 0) return combineVerdicts(recorded);
     return {
       ...base,
