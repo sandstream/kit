@@ -121,6 +121,7 @@ Then run `kit auth setup-totp` to enroll a new secret. Do not delete the directo
 
 Run `kit ingest sarif report.sarif`, `kit ingest osv report.json`, or
 `kit ingest cloudflare-audit findings.json`.
+Reports must be regular files in UTF-8 and at most 16 MiB.
 Add `--json` for structured output.
 Use `--` before a report filename that starts with a hyphen.
 

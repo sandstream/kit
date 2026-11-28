@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   ingestStrict,
@@ -117,19 +117,49 @@ function readEvidenceFile(path: string, maxBytes: number): Buffer | null {
   return readRegularFileBytesIfPresent(path, maxBytes, observed);
 }
 
-function readReport(
-  file: string,
-  checkIdentity: boolean,
-): { bytes: Buffer } | { gap: "missing" | "unavailable" } {
+type ReadReport =
+  | { bytes: Buffer; text: string }
+  | { gap: "missing" | "unavailable" | "unsupported" | "malformed"; error: string };
+
+const UNAVAILABLE_REPORT = {
+  gap: "unavailable",
+  error: "could not read report file; check its path and read permissions",
+} as const;
+
+function decodeReport(bytes: Buffer): ReadReport {
   try {
-    const path = resolve(process.cwd(), file);
-    const bytes = checkIdentity
-      ? readEvidenceFile(path, DEPLOYMENT_REPORT_MAX_BYTES)
-      : readFileSync(path);
-    return bytes ? { bytes } : { gap: "missing" };
+    // Preserve a leading BOM so the existing JSON parser applies the same rules.
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    return { bytes, text };
+  } catch {
+    return { gap: "malformed", error: "scanner report is not valid UTF-8" };
+  }
+}
+
+function readReport(file: string, pinned: boolean): ReadReport {
+  const requested = resolve(process.cwd(), file);
+  let observed = false;
+  try {
+    // An ordinary explicit path can name a symlink. Pinned inputs keep final-link refusal.
+    const path = pinned ? requested : realpathSync.native(requested);
+    const stat = lstatSync(path, { bigint: true });
+    observed = true;
+    if (!stat.isFile()) return UNAVAILABLE_REPORT;
+    if (stat.size > BigInt(DEPLOYMENT_REPORT_MAX_BYTES)) {
+      return {
+        gap: "unsupported",
+        error: "scanner report exceeds the 16 MiB import limit",
+      };
+    }
+    const bytes = readRegularFileBytesIfPresent(path, DEPLOYMENT_REPORT_MAX_BYTES, stat);
+    if (!bytes || (!pinned && realpathSync.native(requested) !== path)) return UNAVAILABLE_REPORT;
+    return decodeReport(bytes);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return { gap: code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unavailable" };
+    if (!observed && (code === "ENOENT" || code === "ENOTDIR")) {
+      return { ...UNAVAILABLE_REPORT, gap: "missing" };
+    }
+    return UNAVAILABLE_REPORT;
   }
 }
 
@@ -191,14 +221,9 @@ export async function cmdIngest(): Promise<boolean> {
   if (positional.length !== 2 || !isIngestFormat(format)) return ingestFailure(jsonMode, usage);
 
   const report = readReport(file, receipt !== undefined && format === "sarif");
-  if ("gap" in report)
-    return ingestFailure(
-      jsonMode,
-      "could not read report file; check its path and read permissions",
-      report.gap,
-    );
+  if ("gap" in report) return ingestFailure(jsonMode, report.error, report.gap);
   const { bytes } = report;
-  const outcome = ingestStrict(format, bytes.toString("utf8"));
+  const outcome = ingestStrict(format, report.text);
   const scannerCoverage = outcome.scannerCoverage?.map((scanner) => ({
     ...scanner,
     id: sanitizeDisplayText(scanner.id),

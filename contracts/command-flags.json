@@ -41,12 +41,13 @@
       "bareFlags": []
     },
     "ingest": {
-      "flags": ["--json"],
-      "reason": "Ingest can format parsed findings as JSON. It does not create an attestation.",
+      "flags": ["--deployment-receipt", "--deployment-receipt-sha256", "--json"],
+      "reason": "Ingest formats findings as JSON and binds SARIF reports to a pinned deployment receipt.",
       "tests": [
         "src/command-owned-flags.test.ts",
         "src/cli-flag-values-contract.test.ts",
-        "src/commands/ingest.test.ts"
+        "src/commands/ingest.test.ts",
+        "src/commands/ingest-deployment-evidence.test.ts"
       ],
       "bareFlags": ["--json"]
     },
