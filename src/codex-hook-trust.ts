@@ -23,20 +23,25 @@
  * kit reads this and reports it. It never writes `trusted_hash`: trusting a hook is the user's
  * decision, made in Codex (`/hooks`, or the startup hook review).
  */
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parse as parseToml } from "smol-toml";
+import { parse as parseToml, type TomlTable } from "smol-toml";
 import type { SecurityCheckResult } from "./check-security.js";
 import { codexHome } from "./agent-audit-user.js";
-import { codexTrusts, pathKey, rootKeys } from "./check-pretrusted.js";
+import { pathKey, rootKeys } from "./check-pretrusted.js";
 import { commandIncludesSubcommand } from "./agent-config-hook-liveness.js";
 import { isKitGateCommand } from "./kit-gate-command.js";
+import { reportedPositionOrLabels, type FindingSource } from "./reported-source-evidence.js";
+import { markTomlStringValues } from "./toml-string-source.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 /** Codex's default command-hook timeout in seconds (`discovery.rs:1040`). */
 const DEFAULT_TIMEOUT_SEC = 600;
 /** `DEFAULT_HOOK_OUTPUT_TOKEN_LIMIT` (`codex-rs/hooks/src/output_spill.rs:13`), dropped from the hash. */
 const DEFAULT_CONTEXT_LIMIT = 2500;
+const PROJECT_CONFIG = ".codex/config.toml";
 
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 
@@ -68,6 +73,14 @@ export interface CodexCommandHandler {
   additionalContextLimit?: unknown;
 }
 
+function effectiveCommandKey(handler: CodexCommandHandler, platform: NodeJS.Platform) {
+  if (platform !== "win32") return "command";
+  if (typeof handler.commandWindows === "string") return "commandWindows";
+  if (handler.commandWindows == null && typeof handler.command_windows === "string")
+    return "command_windows";
+  return "command";
+}
+
 /**
  * The trust hash Codex computes for one command handler of a `PreToolUse` group. `platform`
  * picks `commandWindows` over `command` on Windows, as Codex does (`discovery.rs:690-694`). Pure.
@@ -78,9 +91,7 @@ export function codexCommandHookHash(
   handler: CodexCommandHandler,
   platform: NodeJS.Platform = process.platform,
 ): string {
-  const windowsCommand = handler.commandWindows ?? handler.command_windows;
-  const command =
-    platform === "win32" && typeof windowsCommand === "string" ? windowsCommand : handler.command;
+  const command = handler[effectiveCommandKey(handler, platform)];
   const timeout = typeof handler.timeout === "number" ? Math.max(1, handler.timeout) : null;
   const normalized: { [k: string]: Json } = {
     type: "command",
@@ -112,19 +123,26 @@ export interface CodexGateHook {
   command: string;
 }
 
-/** PreToolUse command handlers in a Codex config's text, with their indexes. Pure. */
-function preToolUseHandlers(
-  configToml: string,
-): { groupIndex: number; handlerIndex: number; matcher?: string; handler: CodexCommandHandler }[] {
-  let cfg: unknown;
+type HookHandler = {
+  groupIndex: number;
+  handlerIndex: number;
+  matcher?: string;
+  handler: CodexCommandHandler;
+};
+
+function tryParseConfig(text: string): TomlTable | undefined {
   try {
-    cfg = parseToml(configToml);
+    return parseToml(text);
   } catch {
-    return [];
+    return undefined;
   }
+}
+
+/** PreToolUse command handlers in a parsed Codex config, with their indexes. Pure. */
+function preToolUseHandlers(cfg: TomlTable | undefined): HookHandler[] {
   const groups = (cfg as { hooks?: { PreToolUse?: unknown } })?.hooks?.PreToolUse;
   if (!Array.isArray(groups)) return [];
-  const found: ReturnType<typeof preToolUseHandlers> = [];
+  const found: HookHandler[] = [];
   groups.forEach((group: { matcher?: unknown; hooks?: unknown }, groupIndex) => {
     if (!Array.isArray(group?.hooks)) return;
     const matcher = typeof group.matcher === "string" ? group.matcher : undefined;
@@ -138,8 +156,19 @@ function preToolUseHandlers(
 
 /** The command Codex runs for a handler on `platform` (`discovery.rs:690-694`). Pure. */
 function effectiveCommand(handler: CodexCommandHandler, platform: NodeJS.Platform): string {
-  const windows = handler.commandWindows ?? handler.command_windows;
-  return platform === "win32" && typeof windows === "string" ? windows : String(handler.command);
+  return String(handler[effectiveCommandKey(handler, platform)]);
+}
+
+function gateHook(
+  { groupIndex, handlerIndex, matcher, handler }: HookHandler,
+  platform: NodeJS.Platform,
+): CodexGateHook {
+  return {
+    groupIndex,
+    handlerIndex,
+    hash: codexCommandHookHash("pre_tool_use", matcher, handler, platform),
+    command: effectiveCommand(handler, platform),
+  };
 }
 
 /**
@@ -151,14 +180,13 @@ export function codexGateHooks(
   configToml: string,
   platform: NodeJS.Platform = process.platform,
 ): CodexGateHook[] {
-  return preToolUseHandlers(configToml)
+  return preToolUseHandlers(tryParseConfig(configToml))
     .filter(({ handler }) => isKitGateCommand(effectiveCommand(handler, platform), "gate-bash"))
-    .map(({ groupIndex, handlerIndex, matcher, handler }) => ({
-      groupIndex,
-      handlerIndex,
-      hash: codexCommandHookHash("pre_tool_use", matcher, handler, platform),
-      command: effectiveCommand(handler, platform),
-    }));
+    .map((handler) => gateHook(handler, platform));
+}
+
+function isLookalike(command: string): boolean {
+  return commandIncludesSubcommand(command, "gate-bash") && !isKitGateCommand(command, "gate-bash");
 }
 
 /** PreToolUse handlers that mention gate-bash but are not a line kit writes. Pure. */
@@ -166,25 +194,24 @@ export function codexLookalikeCount(
   configToml: string,
   platform: NodeJS.Platform = process.platform,
 ): number {
-  return preToolUseHandlers(configToml).filter(({ handler }) => {
-    const command = effectiveCommand(handler, platform);
-    return (
-      commandIncludesSubcommand(command, "gate-bash") && !isKitGateCommand(command, "gate-bash")
-    );
-  }).length;
+  return preToolUseHandlers(tryParseConfig(configToml)).filter(({ handler }) =>
+    isLookalike(effectiveCommand(handler, platform)),
+  ).length;
 }
 
+type HookState = { trusted_hash?: unknown; enabled?: unknown };
+
 /** `[hooks.state."<key>"]` entries of a user config, keyed by Codex's own key string. Pure. */
-function hookStates(userToml: string): Map<string, { trusted_hash?: unknown; enabled?: unknown }> {
-  let cfg: unknown;
-  try {
-    cfg = parseToml(userToml);
-  } catch {
-    return new Map();
-  }
+function hookStates(cfg: TomlTable | undefined): [string, HookState][] {
   const state = (cfg as { hooks?: { state?: unknown } })?.hooks?.state;
-  if (!state || typeof state !== "object") return new Map();
-  return new Map(Object.entries(state as Record<string, { trusted_hash?: unknown }>));
+  return Object.entries((state ?? {}) as Record<string, HookState>);
+}
+
+function projectIsTrusted(cfg: TomlTable | undefined, keys: Set<string>): boolean {
+  const projects = (cfg as { projects?: Record<string, { trust_level?: unknown }> })?.projects;
+  return Object.entries(projects ?? {}).some(
+    ([project, settings]) => keys.has(pathKey(project)) && settings?.trust_level === "trusted",
+  );
 }
 
 /** Split `<path>:<event>:<g>:<h>` from the right (a Windows path holds a `:`). Pure. */
@@ -196,14 +223,14 @@ function splitHookKey(key: string): { path: string; event: string; g: number; h:
 
 export type CodexHookTrust = "trusted" | "untrusted" | "modified" | "disabled";
 
-/** The trust of one gate hook, read from the user config's text. `configKeys` are the
+/** The trust of one gate hook, read from the parsed user config. `configKeys` are the
  *  comparison keys of the project's `.codex/config.toml` path. Pure. */
 function codexHookTrust(
   hook: CodexGateHook,
-  userToml: string,
+  states: [string, HookState][],
   configKeys: Set<string>,
 ): CodexHookTrust {
-  for (const [key, state] of hookStates(userToml)) {
+  for (const [key, state] of states) {
     const k = splitHookKey(key);
     if (!k || k.event !== "pre_tool_use") continue;
     if (k.g !== hook.groupIndex || k.h !== hook.handlerIndex) continue;
@@ -215,24 +242,31 @@ function codexHookTrust(
   return "untrusted";
 }
 
-function readText(path: string): string | null {
+type ConfigGap = "partial" | "unavailable";
+type ReadConfig = { state: "read"; text: string; value: TomlTable; target: string };
+type ConfigRead = ReadConfig | { state: "missing" } | { state: ConfigGap };
+
+function readConfig(path: string): ConfigRead {
   try {
-    return readFileSync(path, "utf-8");
+    if (!lstatSync(path, { throwIfNoEntry: false })) return { state: "missing" };
+    const target = realpathSync(path);
+    const entry = lstatSync(target, { bigint: true });
+    if (!entry.isFile()) return { state: "unavailable" };
+    const bytes = readRegularFileBytesIfPresent(target, undefined, entry);
+    if (!bytes || realpathSync(path) !== target) return { state: "unavailable" };
+    if (!isUtf8(bytes)) return { state: "partial" };
+    const text = bytes.toString("utf8");
+    const value = tryParseConfig(text);
+    return value ? { state: "read", text, value, target } : { state: "partial" };
   } catch {
-    return null;
+    return { state: "unavailable" };
   }
 }
 
 /** The keys a project's `.codex/config.toml` can appear under in a hook-state key. */
-function configPathKeys(root: string): Set<string> {
-  const file = join(root, ".codex", "config.toml");
-  const paths = [file, resolve(file)];
-  try {
-    paths.push(realpathSync(file));
-  } catch {
-    // a missing file still matches by its given path
-  }
-  return new Set(paths.map((p) => pathKey(p)));
+function configPathKeys(root: string, target: string): Set<string> {
+  const file = join(root, PROJECT_CONFIG);
+  return new Set([file, resolve(file), target].map((path) => pathKey(path)));
 }
 
 /** What Codex will do with kit's gate in `root`; null when kit's Codex gate is not there. */
@@ -245,25 +279,58 @@ export interface CodexGateStatus {
   shown: string;
 }
 
+type ProjectHooks = {
+  config: ReadConfig;
+  handlers: HookHandler[];
+  lookalikes: HookHandler[];
+};
+
+type GateObservation =
+  | { status: CodexGateStatus; project: ProjectHooks }
+  | { gap: ConfigGap; shown: string; project?: ProjectHooks };
+
+function observeGate(
+  root: string,
+  home: string,
+  env: Record<string, unknown>,
+): GateObservation | undefined {
+  const config = readConfig(join(root, PROJECT_CONFIG));
+  if (config.state === "missing") return undefined;
+  if (config.state !== "read") return { gap: config.state, shown: PROJECT_CONFIG };
+  const handlers = preToolUseHandlers(config.value);
+  const command = ({ handler }: HookHandler) => effectiveCommand(handler, process.platform);
+  const hooks = handlers
+    .filter((handler) => isKitGateCommand(command(handler), "gate-bash"))
+    .map((handler) => gateHook(handler, process.platform));
+  const lookalikes = handlers.filter((handler) => isLookalike(command(handler)));
+  if (hooks.length === 0 && lookalikes.length === 0) return undefined;
+
+  const project = { config, handlers, lookalikes };
+  const codex = codexHome(home, env);
+  const user = readConfig(join(codex.dir, "config.toml"));
+  if (user.state === "partial" || user.state === "unavailable")
+    return { gap: user.state, shown: `${codex.shown}/config.toml`, project };
+  const settings = user.state === "read" ? user.value : undefined;
+  const states = hookStates(settings);
+  const keys = configPathKeys(root, config.target);
+  return {
+    status: {
+      projectTrusted: projectIsTrusted(settings, rootKeys(root)),
+      lookalikes: lookalikes.length,
+      hooks: hooks.map((hook) => ({ ...hook, trust: codexHookTrust(hook, states, keys) })),
+      shown: codex.shown,
+    },
+    project,
+  };
+}
+
 export function codexGateStatus(
   root: string,
   home: string,
   env: Record<string, unknown> = process.env,
 ): CodexGateStatus | null {
-  const project = readText(join(root, ".codex", "config.toml"));
-  if (project === null) return null;
-  const hooks = codexGateHooks(project);
-  const lookalikes = codexLookalikeCount(project);
-  if (hooks.length === 0 && lookalikes === 0) return null;
-  const codex = codexHome(home, env);
-  const user = readText(join(codex.dir, "config.toml")) ?? "";
-  const keys = configPathKeys(root);
-  return {
-    projectTrusted: codexTrusts(user, rootKeys(root)),
-    lookalikes,
-    hooks: hooks.map((h) => ({ ...h, trust: codexHookTrust(h, user, keys) })),
-    shown: codex.shown,
-  };
+  const observation = observeGate(root, home, env);
+  return observation && "status" in observation ? observation.status : null;
 }
 
 /** The steps a person takes to make Codex run kit's gate; empty when it already runs. Pure. */
@@ -304,20 +371,107 @@ export function codexActivationSteps(root: string, status: CodexGateStatus): str
   return steps;
 }
 
-/** `kit check` row: warn while kit's Codex gate is present but not one Codex will run. */
+const CHECK_NAME = "codex install-gate trust";
+
+type HookPosition = Pick<HookHandler, "groupIndex" | "handlerIndex">;
+
+function positionKey({ groupIndex, handlerIndex }: HookPosition): string {
+  return `${groupIndex}:${handlerIndex}`;
+}
+
+/** Reparse marked values and accept a line only at the matching effective command field. */
+function commandLines(project: ProjectHooks, positions: ReadonlySet<string>): Map<string, number> {
+  const platform = process.platform;
+  const handlers = project.handlers.filter((handler) => positions.has(positionKey(handler)));
+  const values = new Set(handlers.map(({ handler }) => effectiveCommand(handler, platform)));
+  const reserved = new Set(
+    project.handlers.map(({ handler }) => effectiveCommand(handler, platform)),
+  );
+  const { text, marks } = markTomlStringValues(project.config.text, values, reserved);
+  const marked = new Map(
+    preToolUseHandlers(tryParseConfig(text)).map((hook) => [positionKey(hook), hook.handler]),
+  );
+  const lines = new Map<string, number>();
+  for (const hook of handlers) {
+    const position = positionKey(hook);
+    const key = effectiveCommandKey(hook.handler, platform);
+    const value = marked.get(position)?.[key];
+    const mark = typeof value === "string" ? marks.get(value) : undefined;
+    if (mark && mark.value === hook.handler[key]) lines.set(position, mark.line);
+  }
+  return lines;
+}
+
+function findingSources(
+  project: ProjectHooks,
+  status?: CodexGateStatus,
+): Partial<SecurityCheckResult> {
+  const patterns = new Map(
+    project.lookalikes.map((hook) => [positionKey(hook), "codex-install-gate-hook-lookalike"]),
+  );
+  for (const hook of status?.hooks ?? []) {
+    if (hook.trust !== "trusted")
+      patterns.set(positionKey(hook), `codex-install-gate-hook-${hook.trust}`);
+  }
+  const lines = commandLines(project, new Set(patterns.keys()));
+  const sources: FindingSource[] = Array.from(patterns, ([position, pattern]) => ({
+    severity: "medium",
+    evidence: reportedPositionOrLabels(PROJECT_CONFIG, lines.get(position), pattern),
+  }));
+  if (status && !status.projectTrusted) {
+    sources.push({
+      severity: "medium",
+      evidence: reportedPositionOrLabels(
+        `${status.shown}/config.toml`,
+        undefined,
+        "codex-install-gate-project-untrusted",
+      ),
+    });
+  }
+  if (sources.length === 0) return {};
+  const located = sources.filter(({ evidence }) => evidence.status === "located").length;
+  return {
+    hasFindings: true,
+    expectedLocatedFindingCount: located,
+    expectedReportedFindingCount: sources.length - located,
+    findingSources: sources,
+  };
+}
+
+function coverageGap(
+  observation: Extract<GateObservation, { gap: ConfigGap }>,
+): SecurityCheckResult {
+  const { gap, shown, project } = observation;
+  const reason = gap === "unavailable" ? "could not be read" : "could not be parsed";
+  return {
+    category: "exposure",
+    name: CHECK_NAME,
+    status: "warn",
+    severity: "medium",
+    didNotRun: true,
+    scanIncomplete: true,
+    evidenceStatus: gap,
+    detail: `Codex install-gate trust is unverified because ${shown} ${reason}`,
+    ...(project && findingSources(project)),
+  };
+}
+
+/** `kit check` row: report observed trust findings or a gap in the trust check. */
 export function checkCodexHookTrust(
   root: string,
   home: string,
   env: Record<string, unknown> = process.env,
 ): SecurityCheckResult[] {
-  const status = codexGateStatus(root, home, env);
-  if (!status) return [];
+  const observation = observeGate(root, home, env);
+  if (!observation) return [];
+  if ("gap" in observation) return [coverageGap(observation)];
+  const { status, project } = observation;
   const steps = codexActivationSteps(root, status);
   if (steps.length === 0) {
     return [
       {
         category: "exposure",
-        name: "codex install-gate trust",
+        name: CHECK_NAME,
         status: "pass",
         detail: `Codex trusts this project and kit's gate-bash hook (${status.shown}/config.toml)`,
       },
@@ -330,13 +484,14 @@ export function checkCodexHookTrust(
   return [
     {
       category: "exposure",
-      name: "codex install-gate trust",
+      name: CHECK_NAME,
       status: "warn",
       severity: "medium",
       detail: `kit's gate-bash hook in .codex/config.toml: project ${
         status.projectTrusted ? "trusted" : "not trusted"
       }, hook ${states}${lookalikes}. ${runs && status.projectTrusted ? "kit's gate runs" : "Codex installs run ungated"}`,
       suggestion: steps.join(" "),
+      ...findingSources(project, status),
     },
   ];
 }
