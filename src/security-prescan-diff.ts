@@ -1,3 +1,8 @@
+import {
+  builtinCheckForCategory,
+  isPrescanBuiltinCheckId,
+  type PrescanBuiltinCheckId,
+} from "./security-prescan-check-ids.js";
 import type {
   NpmPrescanCoverageWitness,
   PrescanCoverageWitness,
@@ -13,6 +18,9 @@ export interface PrescanDiff {
   coverageGaps?: PrescanFinding[];
   reportGaps?: { report: "baseline" | "latest"; status: "partial" | "malformed" }[];
 }
+
+const BUILTIN_COVERAGE_GAP = "prescan-check-coverage";
+const SHA256 = /^[a-f0-9]{64}$/;
 
 function gitleaksCoverageGap(finding: PrescanFinding): boolean {
   return (
@@ -41,6 +49,12 @@ export function bumblebeeCoverageGap({ category, detail }: PrescanFinding): bool
   );
 }
 
+function builtinCoverageGap(
+  finding: PrescanFinding,
+): finding is PrescanFinding & { builtinCheck: PrescanBuiltinCheckId } {
+  return finding.category === BUILTIN_COVERAGE_GAP && isPrescanBuiltinCheckId(finding.builtinCheck);
+}
+
 function scannerCategory({ category, detail }: PrescanFinding): string {
   // Historical Bumblebee findings used the generic supply-chain category.
   return category === "supply-chain" && detail.includes(" matches catalog ")
@@ -48,8 +62,13 @@ function scannerCategory({ category, detail }: PrescanFinding): string {
     : category;
 }
 
-export function prescanScannerFinding(finding: PrescanFinding): boolean {
-  return ["secret-leak", "npm-audit", "bumblebee"].includes(scannerCategory(finding));
+function attributedBuiltin(finding: PrescanFinding): PrescanBuiltinCheckId | undefined {
+  const check = builtinCheckForCategory(finding.category);
+  return finding.builtinCheck === check ? check : undefined;
+}
+
+function findingKey(finding: PrescanFinding, check: PrescanBuiltinCheckId | undefined): string {
+  return JSON.stringify([finding.repo, finding.category, finding.detail, check]);
 }
 
 function findingMap(report: PrescanReport): Map<string, PrescanFinding> {
@@ -59,10 +78,25 @@ function findingMap(report: PrescanReport): Map<string, PrescanFinding> {
         (finding) =>
           !gitleaksCoverageGap(finding) &&
           !npmAuditCoverageGap(finding) &&
-          !bumblebeeCoverageGap(finding),
+          !bumblebeeCoverageGap(finding) &&
+          !builtinCoverageGap(finding),
       )
-      .map((f) => [`${f.repo}\x00${f.category}\x00${f.detail}`, f]),
+      .map((f) => [findingKey(f, attributedBuiltin(f)), f]),
   );
+}
+
+function takeLegacyMatch(
+  finding: PrescanFinding,
+  baseline: Map<string, PrescanFinding>,
+  latest: ReadonlyMap<string, PrescanFinding>,
+): PrescanFinding | undefined {
+  if (attributedBuiltin(finding) === undefined) return undefined;
+  const key = findingKey(finding, undefined);
+  if (latest.has(key)) return undefined;
+  // Preserve a visible legacy finding during migration. Only an attributed new row can do this.
+  const previous = baseline.get(key);
+  if (previous) baseline.delete(key);
+  return previous;
 }
 
 function gitleaksScopes(report: PrescanReport): Map<string, PrescanCoverageWitness | undefined> {
@@ -115,6 +149,74 @@ function compareBumblebee(a: PrescanReport, b: PrescanReport) {
   };
 }
 
+function builtinScopeKey(repo: string, check: PrescanBuiltinCheckId): string {
+  return JSON.stringify([repo, check]);
+}
+
+function builtinGaps(report: PrescanReport): Map<string, PrescanFinding> {
+  const gaps = new Map<string, PrescanFinding>();
+  for (const finding of report.findings.filter(builtinCoverageGap)) {
+    const key = builtinScopeKey(finding.repo, finding.builtinCheck);
+    if (!gaps.has(key)) gaps.set(key, finding);
+  }
+  return gaps;
+}
+
+function builtinScopes(report: PrescanReport, gaps: ReadonlyMap<string, PrescanFinding>) {
+  const scopes = new Map<string, string | undefined>();
+  for (const { repo, check, scope } of report.builtinChecks ?? []) {
+    if (!isPrescanBuiltinCheckId(check)) continue;
+    const key = builtinScopeKey(repo, check);
+    const validScope = typeof scope === "string" && SHA256.test(scope);
+    const invalid = gaps.has(key) || scopes.has(key) || !validScope;
+    scopes.set(key, invalid ? undefined : scope);
+  }
+  return scopes;
+}
+
+function builtinComparisonDetail(
+  finding: PrescanFinding,
+  check: PrescanBuiltinCheckId,
+  chronological: boolean,
+): string {
+  if (finding.builtinCheck !== check) return "the prior finding has no verified built-in check";
+  if (!chronological) return "the latest scan could not be verified as starting after the baseline";
+  return "both reports must prove complete checks of the same scope";
+}
+
+function compareBuiltins(a: PrescanReport, b: PrescanReport) {
+  const gaps = builtinGaps(b);
+  const before = builtinScopes(a, builtinGaps(a));
+  const latest = builtinScopes(b, gaps);
+  return {
+    gaps,
+    sameScope(finding: PrescanFinding, check: PrescanBuiltinCheckId | undefined): boolean {
+      if (check === undefined || finding.builtinCheck !== check) return false;
+      const key = builtinScopeKey(finding.repo, check);
+      const original = before.get(key);
+      return original !== undefined && original === latest.get(key);
+    },
+    unverified(
+      finding: PrescanFinding,
+      check: PrescanBuiltinCheckId,
+      chronological: boolean,
+    ): void {
+      const key = builtinScopeKey(finding.repo, check);
+      if (gaps.has(key)) return;
+      const detail = builtinComparisonDetail(finding, check, chronological);
+      gaps.set(key, {
+        repo: finding.repo,
+        timestamp: b.finishedAt,
+        category: BUILTIN_COVERAGE_GAP,
+        builtinCheck: check,
+        severity: "info",
+        detail: `${check} comparison unverified: ${detail}`,
+        evidenceStatus: "unavailable",
+      });
+    },
+  };
+}
+
 function compareScopes(a: PrescanReport, b: PrescanReport) {
   const baseline = gitleaksScopes(a);
   const latest = gitleaksScopes(b);
@@ -122,6 +224,7 @@ function compareScopes(a: PrescanReport, b: PrescanReport) {
   const latestNpm = npmAuditScopes(b);
   const gitleaksGaps = new Map(b.findings.filter(gitleaksCoverageGap).map((f) => [f.repo, f]));
   const npmAuditGaps = new Map(b.findings.filter(npmAuditCoverageGap).map((f) => [f.repo, f]));
+  const builtin = compareBuiltins(a, b);
   const scanners = new Map([
     [
       "secret-leak",
@@ -154,8 +257,9 @@ function compareScopes(a: PrescanReport, b: PrescanReport) {
 
   function recordAbsence(f: PrescanFinding): void {
     const scanner = scanners.get(scannerCategory(f));
-    const comparable = !scanner || (chronological && scanner.sameScope(f.repo));
-    if (comparable && reportGaps.length === 0) {
+    const check = builtinCheckForCategory(f.category);
+    const comparable = scanner?.sameScope(f.repo) ?? builtin.sameScope(f, check);
+    if (chronological && comparable && reportGaps.length === 0) {
       removed.push(f);
       return;
     }
@@ -163,9 +267,11 @@ function compareScopes(a: PrescanReport, b: PrescanReport) {
     if (scanner && !scanner.gaps.has(f.repo)) {
       scanner.gaps.set(f.repo, scanner.unverified(f.repo, b.finishedAt, chronological));
     }
+    if (check !== undefined) builtin.unverified(f, check, chronological);
   }
 
-  const coverageGaps = () => [...scanners.values()].flatMap(({ gaps }) => [...gaps.values()]);
+  const coverageGaps = () =>
+    [...scanners.values(), builtin].flatMap(({ gaps }) => [...gaps.values()]);
   return { removed, unverified, coverageGaps, reportGaps, recordAbsence };
 }
 
@@ -231,7 +337,7 @@ export function diffReports(a: PrescanReport, b: PrescanReport): PrescanDiff {
   const added: PrescanFinding[] = [];
   const unchanged: PrescanFinding[] = [];
   for (const [key, latest] of bKeys) {
-    const baseline = aKeys.get(key);
+    const baseline = aKeys.get(key) ?? takeLegacyMatch(latest, aKeys, bKeys);
     if (!baseline) {
       added.push(latest);
       continue;
@@ -272,6 +378,7 @@ function renderGaps(diff: PrescanDiff): string[] {
   appendCoverageGaps(lines, "Gitleaks", gaps.filter(gitleaksCoverageGap));
   appendCoverageGaps(lines, "npm audit", gaps.filter(npmAuditCoverageGap));
   appendCoverageGaps(lines, "Bumblebee", gaps.filter(bumblebeeCoverageGap));
+  appendCoverageGaps(lines, "built-in check", gaps.filter(builtinCoverageGap));
   for (const gap of diff.reportGaps ?? []) {
     lines.push(`- Saved ${gap.report} report: ${gap.status}`, "");
   }
@@ -281,13 +388,11 @@ function renderGaps(diff: PrescanDiff): string[] {
 }
 
 export function renderDiff(diff: PrescanDiff): string {
-  const scannerAbsence = diff.removed.some(prescanScannerFinding);
-  const removalLabel = scannerAbsence ? "Removed (absent from scan)" : "Removed (fixed)";
   const lines = [
     "# kit prescan diff",
     "",
     `- **Added (regressions)**: ${diff.added.length}`,
-    `- **${removalLabel}**: ${diff.removed.length}`,
+    `- **Removed (absent from scan)**: ${diff.removed.length}`,
     `- **Unchanged (persistent)**: ${diff.unchanged.length}`,
     "",
     ...renderGaps(diff),
@@ -301,17 +406,18 @@ export function renderDiff(diff: PrescanDiff): string {
     }
   }
   if (diff.removed.length) {
-    const heading = scannerAbsence ? "ABSENT IN COMPARABLE SCAN" : "FIXED — gone since baseline";
-    lines.push(`## ${heading} (${diff.removed.length})`, "");
+    lines.push(`## ABSENT IN COMPARABLE SCAN (${diff.removed.length})`, "");
     for (const f of diff.removed)
       lines.push(`### ${f.repo} — ${f.category} (was ${f.severity})`, f.detail, "");
   }
   const changes = diff.added.length + diff.removed.length;
-  if (changes === 0 && !diff.coverageGaps?.length && !diff.reportGaps?.length) {
+  const { coverageGaps, reportGaps, unverified } = diff;
+  const incomplete = coverageGaps?.length || reportGaps?.length || unverified?.length;
+  if (changes === 0 && !incomplete) {
     lines.push(
       "## No drift",
       "",
-      `${diff.unchanged.length} finding(s) carried over unchanged. No regressions, no fixes.`,
+      `${diff.unchanged.length} finding(s) unchanged. No new findings or verified absences.`,
     );
   }
   return lines.join("\n");

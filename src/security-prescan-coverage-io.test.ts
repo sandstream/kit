@@ -15,7 +15,11 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
-import { readPrescanReportPair, writePrescanReportPair } from "./security-prescan-coverage-io.js";
+import {
+  readPrescanReportPair,
+  writePrescanReportPair,
+  type PrescanCheckWitness,
+} from "./security-prescan-coverage-io.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const witnesses = [
@@ -23,6 +27,11 @@ const witnesses = [
   { repo: String.raw`C:\synthetic\repo two`, scope: "c".repeat(64), history: "d".repeat(64) },
 ];
 const bumblebee = [{ repo: witnesses[0].repo, catalog: "e".repeat(64) }];
+const builtinChecks = [
+  { repo: witnesses[0].repo, check: "gitignore-holes", scope: "f".repeat(64) },
+  { repo: witnesses[0].repo, check: "tracked-secret-files", scope: "e".repeat(64) },
+  { repo: witnesses[1].repo, check: "gitignore-holes", scope: "d".repeat(64) },
+] satisfies PrescanCheckWitness[];
 const jsonl = '\uFEFF{"repo":"/synthetic/café"}\r\n';
 const startedAt = "2026-11-27T09:59:54.456Z";
 const observedAt = "2026-11-27T10:00:00.123Z";
@@ -111,6 +120,80 @@ it("accepts Bumblebee-only reports and rejects malformed Bumblebee witness data"
   ];
   for (const rows of invalid) {
     await writeFile(sidecar, JSON.stringify({ ...envelope, bumblebee: rows }));
+    assert.deepEqual(await readPrescanReportPair(path), {
+      bytes: Buffer.from(jsonl),
+      coverageStatus: "malformed",
+    });
+  }
+});
+
+it("round trips independent built-in checks without a scanner witness", async (t) => {
+  const path = await reportFile(t);
+  const sidecar = await writePrescanReportPair(path, jsonl, [], observedAt, { builtinChecks });
+  assert.ok(sidecar);
+  const envelope = JSON.parse(await readFile(sidecar, "utf8"));
+  assert.equal(envelope.version, "kit-prescan-coverage/v4");
+  assert.deepEqual(await readPrescanReportPair(path), {
+    bytes: Buffer.from(jsonl),
+    coverageStatus: "verified",
+    coverage: [],
+    builtinChecks,
+    startedAt: observedAt,
+    observedAt,
+  });
+});
+
+it("keeps every scanner witness in v4 and verifies original bytes and generation", async (t) => {
+  const path = await reportFile(t);
+  const npmAudit = [{ repo: witnesses[0].repo, lockfile: "package-lock.json" }] as const;
+  const sidecar = await writePrescanReportPair(path, jsonl, witnesses, observedAt, {
+    startedAt,
+    npmAudit,
+    bumblebee,
+    builtinChecks,
+  });
+  assert.ok(sidecar);
+  assert.deepEqual(await readPrescanReportPair(path), {
+    bytes: Buffer.from(jsonl),
+    coverageStatus: "verified",
+    coverage: witnesses,
+    npmAudit,
+    bumblebee,
+    builtinChecks,
+    startedAt,
+    observedAt,
+  });
+
+  await utimes(path, new Date(0), new Date(0));
+  assert.deepEqual(await readPrescanReportPair(path), {
+    bytes: Buffer.from(jsonl),
+    coverageStatus: "stale",
+  });
+  await writeFile(path, "\n");
+  assert.deepEqual(await readPrescanReportPair(path), {
+    bytes: Buffer.from("\n"),
+    coverageStatus: "mismatched",
+  });
+});
+
+it("does not give v4 credit for repeated or malformed built-in witnesses", async (t) => {
+  const path = await reportFile(t);
+  const sidecar = await writePrescanReportPair(path, jsonl, [], observedAt, { builtinChecks });
+  assert.ok(sidecar);
+  const envelope = JSON.parse(await readFile(sidecar, "utf8"));
+  const [witness] = builtinChecks;
+  const invalid = [
+    undefined,
+    [],
+    [witness, { ...witness, scope: "a".repeat(64) }],
+    [{ ...witness, check: "github-meta" }],
+    [{ ...witness, scope: "F".repeat(64) }],
+    [{ ...witness, scope: "f".repeat(63) }],
+    [{ ...witness, repo: "" }],
+    [{ ...witness, extra: true }],
+  ];
+  for (const rows of invalid) {
+    await writeFile(sidecar, JSON.stringify({ ...envelope, builtinChecks: rows }));
     assert.deepEqual(await readPrescanReportPair(path), {
       bytes: Buffer.from(jsonl),
       coverageStatus: "malformed",

@@ -109,7 +109,7 @@ it("reports absent Bumblebee findings with comparable catalog evidence from a la
   assert.match(renderDiff(diff), /ABSENT IN COMPARABLE SCAN/);
 });
 
-it("keeps previous leaks unresolved only for repos with incomplete Gitleaks coverage", () => {
+it("keeps each prior finding unresolved unless its own check has comparable coverage", () => {
   const baseline = report(
     [
       leak,
@@ -123,13 +123,148 @@ it("keeps previous leaks unresolved only for repos with incomplete Gitleaks cove
   assert.deepEqual(diff.added, []);
   assert.deepEqual(
     diff.removed.map(({ repo, category }) => [repo, category]),
-    [
-      [second, "secret-leak"],
-      [first, "gitignore-holes"],
-    ],
+    [[second, "secret-leak"]],
   );
-  assert.deepEqual(diff.coverageGaps, latest.findings);
-  assert.match(renderDiff(diff), /Unverified Gitleaks coverage/);
+  assert.deepEqual(diff.unverified, [baseline.findings[0], baseline.findings[2]]);
+  assert.deepEqual(diff.coverageGaps?.slice(0, 1), latest.findings);
+  const rendered = renderDiff(diff);
+  assert.match(rendered, /Unverified Gitleaks coverage/);
+  assert.match(rendered, /gitignore-holes comparison unverified/);
+});
+
+const workflowDrift = {
+  repo: first,
+  category: "workflow-drift",
+  builtinCheck: "workflow-drift",
+  detail: "fixture workflow missing",
+  severity: "low",
+} as const;
+const workflowWitness = { repo: first, check: "workflow-drift", scope } as const;
+
+it("records comparable absence for a positively attributed built-in finding", () => {
+  const before = { ...report([workflowDrift]), builtinChecks: [workflowWitness] };
+  const after = { ...report([], [], later), builtinChecks: [workflowWitness] };
+  const diff = diffReports(before, after);
+  assert.deepEqual(diff.removed, before.findings);
+  assert.equal(diff.unverified, undefined);
+  assert.equal(diff.coverageGaps, undefined);
+  assert.match(renderDiff(diff), /ABSENT IN COMPARABLE SCAN/);
+  assert.doesNotMatch(renderDiff(diff), /FIXED/);
+});
+
+it("requires both exact witnesses, comparable chronology and readable reports", () => {
+  const before: PrescanReport = { ...report([workflowDrift]), builtinChecks: [workflowWitness] };
+  const after: PrescanReport = { ...report([], [], later), builtinChecks: [workflowWitness] };
+  const cases: [string, PrescanReport, PrescanReport][] = [
+    ["legacy baseline", report([workflowDrift]), after],
+    ["skipped check", before, report([], [], later)],
+    [
+      "wrong check",
+      before,
+      { ...after, builtinChecks: [{ ...workflowWitness, check: "audit-gap" }] },
+    ],
+    ["wrong repo", before, { ...after, builtinChecks: [{ ...workflowWitness, repo: second }] }],
+    [
+      "changed scope",
+      before,
+      { ...after, builtinChecks: [{ ...workflowWitness, scope: history }] },
+    ],
+    ["duplicate witness", before, { ...after, builtinChecks: [workflowWitness, workflowWitness] }],
+    ["overlap", { ...before, finishedAt: later }, after],
+    ["broken findings file", before, { ...after, readGap: "partial" }],
+  ];
+  for (const [label, baseline, latest] of cases) {
+    const diff = diffReports(baseline, latest);
+    assert.deepEqual(diff.removed, [], label);
+    assert.deepEqual(diff.unverified, baseline.findings, label);
+    assert.equal(diff.coverageGaps?.[0]?.category, "prescan-check-coverage", label);
+    assert.doesNotMatch(renderDiff(diff), /No drift/, label);
+  }
+  const overlapping = diffReports({ ...before, finishedAt: later }, after);
+  assert.match(overlapping.coverageGaps?.[0]?.detail ?? "", /starting after the baseline/);
+});
+
+it("requires a SHA-256 scope even if two malformed witness strings agree", () => {
+  const builtinChecks = [{ ...workflowWitness, scope: "invalid" }];
+  const before = { ...report([workflowDrift]), builtinChecks };
+  const after = { ...report([], [], later), builtinChecks };
+  const diff = diffReports(before, after);
+  assert.deepEqual(diff.removed, []);
+  assert.deepEqual(diff.unverified, before.findings);
+});
+
+it("keeps a built-in coverage failure as a diagnostic and rejects conflicting witnesses", () => {
+  const before = { ...report([workflowDrift]), builtinChecks: [workflowWitness] };
+  const after = { ...report([], [], later), builtinChecks: [workflowWitness] };
+  const failure: PrescanFinding = {
+    repo: first,
+    timestamp: later,
+    category: "prescan-check-coverage",
+    builtinCheck: "workflow-drift",
+    severity: "info",
+    detail: "workflow observation unavailable",
+    evidenceStatus: "unavailable",
+    didNotRun: true,
+  };
+  const baselineFailure = { ...before, findings: [...before.findings, failure] };
+  const latestFailure = { ...after, findings: [failure, failure] };
+  for (const diff of [diffReports(baselineFailure, after), diffReports(before, latestFailure)]) {
+    assert.deepEqual(diff.added, []);
+    assert.deepEqual(diff.removed, []);
+    assert.deepEqual(diff.unverified, before.findings);
+    assert.equal(diff.coverageGaps?.length, 1);
+  }
+  assert.deepEqual(diffReports(before, latestFailure).coverageGaps, [failure]);
+});
+
+it("does not borrow built-in coverage for a legacy or unattributed plugin finding", () => {
+  const { builtinCheck: _, ...legacy } = workflowDrift;
+  const before = {
+    ...report([legacy, { ...workflowDrift, category: "plugin-output", detail: "fixture plugin" }]),
+    builtinChecks: [workflowWitness],
+  };
+  const after = { ...report([], [], later), builtinChecks: [workflowWitness] };
+  const diff = diffReports(before, after);
+  assert.deepEqual(diff.removed, []);
+  assert.deepEqual(diff.unverified, before.findings);
+  assert.equal(diff.coverageGaps?.length, 1);
+  assert.match(diff.coverageGaps?.[0]?.detail ?? "", /no verified built-in check/);
+});
+
+it("does not report no drift for an unresolved plugin finding with no known check", () => {
+  const previous = report([{ ...leak, category: "fixture-plugin" }]);
+  const diff = diffReports(previous, report([], [], later));
+  assert.deepEqual(diff.removed, []);
+  assert.deepEqual(diff.unverified, previous.findings);
+  assert.equal(diff.coverageGaps, undefined);
+  assert.match(renderDiff(diff), /Prior findings unresolved: 1/);
+  assert.doesNotMatch(renderDiff(diff), /No drift/);
+});
+
+it("keeps attributed and untagged observations with identical finding details separate", () => {
+  const { builtinCheck: _, ...untagged } = workflowDrift;
+  const before = { ...report([workflowDrift, untagged]), builtinChecks: [workflowWitness] };
+  const after = { ...report([], [], later), builtinChecks: [workflowWitness] };
+  const diff = diffReports(before, after);
+  assert.deepEqual(diff.removed, before.findings.slice(0, 1));
+  assert.deepEqual(diff.unverified, before.findings.slice(1));
+
+  const latestPlugin = report([untagged], [], later);
+  const skippedBuiltin = diffReports(before, latestPlugin);
+  assert.deepEqual(skippedBuiltin.unchanged, latestPlugin.findings);
+  assert.deepEqual(skippedBuiltin.unverified, before.findings.slice(0, 1));
+  assert.deepEqual(skippedBuiltin.removed, []);
+});
+
+it("carries a visible legacy finding into an attributed report without counting a regression", () => {
+  const { builtinCheck: _, ...legacy } = workflowDrift;
+  const before = report([legacy]);
+  const after = report([workflowDrift], [], later);
+  const diff = diffReports(before, after);
+  assert.deepEqual(diff.added, []);
+  assert.deepEqual(diff.unchanged, after.findings);
+  assert.deepEqual(diff.removed, []);
+  assert.equal(diff.unverified, undefined);
 });
 
 it("keeps repeated skips visible without counting them as findings or fixes", () => {
@@ -311,6 +446,32 @@ it("keeps valid rows from broken JSONL and refuses to use the gaps as evidence o
   const malformed = await loadReport(path);
   assert.deepEqual(malformed.findings, []);
   assert.equal(malformed.readGap, "malformed");
+});
+
+it("does not use a saved coverage companion when the findings contain duplicate JSON fields", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "prescan-jsonl-ambiguity-"));
+  t.after(() => rmTemp(dir));
+  const path = join(dir, "latest.jsonl");
+  const kept = { ...npmAuditFinding, timestamp: later };
+  const ambiguous = `{${JSON.stringify(workflowDrift).slice(1, -1)},"severity":"info","timestamp":"${later}"}`;
+  assert.ok(
+    await writePrescanReportPair(
+      path,
+      JSON.stringify(kept) + "\n" + ambiguous + "\n",
+      [],
+      "2026-06-09T00:01:00.000Z",
+      { builtinChecks: [workflowWitness] },
+    ),
+  );
+
+  const latest = await loadReport(path);
+  assert.deepEqual(latest.findings, [kept]);
+  assert.equal(latest.readGap, "partial");
+  assert.equal(latest.builtinChecks, undefined);
+  const baseline = { ...report([workflowDrift]), builtinChecks: [workflowWitness] };
+  const diff = diffReports(baseline, latest);
+  assert.deepEqual(diff.removed, []);
+  assert.deepEqual(diff.unverified, baseline.findings);
 });
 
 it("keeps both findings files when concurrent prescans begin on the same timestamp", async (t) => {

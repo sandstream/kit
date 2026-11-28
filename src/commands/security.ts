@@ -13,11 +13,7 @@
 import { resolve } from "node:path";
 import type { BaselineDiff } from "../advisory-baseline.js";
 import type { PrescanDiff, PrescanReport } from "../security-prescan.js";
-import {
-  bumblebeeCoverageGap,
-  npmAuditCoverageGap,
-  prescanScannerFinding,
-} from "../security-prescan-diff.js";
+import { bumblebeeCoverageGap, npmAuditCoverageGap } from "../security-prescan-diff.js";
 import { c } from "../utils/colors.js";
 import { hasFlag, flagValue } from "../utils/flags.js";
 import { loadConfig } from "../config.js";
@@ -79,10 +75,9 @@ function prescanComparisonDiagnostics(diff: PrescanDiff) {
   return { coverageGaps, reportGaps, unverified };
 }
 
-function printRemovedPrescanFindings(diff: PrescanDiff, historyAbsence: boolean): void {
+function printRemovedPrescanFindings(diff: PrescanDiff): void {
   if (diff.removed.length === 0) return;
-  const heading = historyAbsence ? "Absent from comparable scan" : "Resolved since baseline";
-  console.log(`${c.green}${heading}:${c.reset}`);
+  console.log(`${c.green}Absent from comparable scan:${c.reset}`);
   for (const f of diff.removed.slice(0, 10)) {
     console.log(`  ${c.green}✓${c.reset} ${f.repo} — ${f.category}: ${f.detail.slice(0, 80)}`);
   }
@@ -130,6 +125,7 @@ async function compareCurrentPrescan(
     if (diff.added.length > 30) {
       console.log(`  ${c.dim}…and ${diff.added.length - 30} more${c.reset}`);
     }
+    printRemovedPrescanFindings(diff);
     printPrescanCoverageGaps(diff);
   }
   return diff.added.length === 0 && prescanComparisonComplete(diff);
@@ -169,6 +165,11 @@ function requestedPrescanProblem(
   onlyChecks?: string[],
   skipChecks?: string[],
 ): string | undefined {
+  const unavailable = report.findings.find(
+    ({ builtinCheck, category }) =>
+      category === "prescan-check-coverage" && builtinCheck && onlyChecks?.includes(builtinCheck),
+  );
+  if (unavailable) return `${unavailable.builtinCheck} prescan coverage is incomplete.`;
   return (
     requestedNpmAuditProblem(report, deep, onlyChecks, skipChecks) ??
     requestedBumblebeeProblem(report, deep, onlyChecks, skipChecks)
@@ -347,9 +348,9 @@ async function cmdSecurityPrescanDiff(): Promise<boolean> {
   console.log(
     `${c.bold}Added (regressions)${c.reset}: ${diff.added.length > 0 ? c.red : c.green}${diff.added.length}${c.reset}`,
   );
-  const scannerAbsence = diff.removed.some(prescanScannerFinding);
-  const removalLabel = scannerAbsence ? "Removed (absent from scan)" : "Removed (fixed)";
-  console.log(`${c.bold}${removalLabel}${c.reset}: ${c.green}${diff.removed.length}${c.reset}`);
+  console.log(
+    `${c.bold}Removed (absent from scan)${c.reset}: ${c.green}${diff.removed.length}${c.reset}`,
+  );
   console.log(
     `${c.bold}Unchanged${c.reset}:           ${c.dim}${diff.unchanged.length}${c.reset}\n`,
   );
@@ -363,7 +364,7 @@ async function cmdSecurityPrescanDiff(): Promise<boolean> {
     }
     console.log();
   }
-  printRemovedPrescanFindings(diff, scannerAbsence);
+  printRemovedPrescanFindings(diff);
   printPrescanCoverageGaps(diff);
   return diff.added.length === 0 && prescanComparisonComplete(diff);
 }

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, type FileHandle } from "node:fs/promises";
 import { z } from "zod";
+import { PRESCAN_BUILTIN_CHECK_IDS } from "./security-prescan-check-ids.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { writeFileExclusive } from "./utils/exclusive-file.js";
 import { parseJsonObject } from "./utils/json-object.js";
@@ -10,6 +11,7 @@ import { sameIdentity } from "./utils/same-file.js";
 const COVERAGE_VERSION = "kit-prescan-coverage/v1";
 const MULTI_SCANNER_COVERAGE_VERSION = "kit-prescan-coverage/v2";
 const BUMBLEBEE_COVERAGE_VERSION = "kit-prescan-coverage/v3";
+const BUILTIN_CHECK_COVERAGE_VERSION = "kit-prescan-coverage/v4";
 const MAX_COVERAGE_BYTES = 1024 * 1024;
 const MAX_REPORT_BYTES = 64 * 1024 * 1024;
 const REPORT_SIZE_LIMIT = "Prescan report exceeds the 64 MiB read limit";
@@ -34,9 +36,16 @@ const bumblebeeWitnessSchema = z.strictObject({
   catalog: sha256Schema,
 });
 
+const builtinCheckWitnessSchema = z.strictObject({
+  repo: repoSchema,
+  check: z.enum(PRESCAN_BUILTIN_CHECK_IDS),
+  scope: sha256Schema,
+});
+
 export type PrescanCoverageWitness = z.infer<typeof witnessSchema>;
 export type NpmPrescanCoverageWitness = z.infer<typeof npmWitnessSchema>;
 export type BumblebeePrescanCoverageWitness = z.infer<typeof bumblebeeWitnessSchema>;
+export type PrescanCheckWitness = z.infer<typeof builtinCheckWitnessSchema>;
 
 const coverageFields = {
   reportSha256: sha256Schema,
@@ -51,6 +60,7 @@ const legacyCoverageSchema = z.strictObject({
   witnesses: z.array(witnessSchema).min(1).refine(uniqueRepos),
 });
 const npmCoverageSchema = z.array(npmWitnessSchema).min(1).refine(uniqueRepos);
+const bumblebeeWitnessesSchema = z.array(bumblebeeWitnessSchema).min(1).refine(uniqueRepos);
 const multiScannerCoverageSchema = z.strictObject({
   ...coverageFields,
   version: z.literal(MULTI_SCANNER_COVERAGE_VERSION),
@@ -62,13 +72,22 @@ const bumblebeeCoverageSchema = z.strictObject({
   version: z.literal(BUMBLEBEE_COVERAGE_VERSION),
   witnesses: z.array(witnessSchema).refine(uniqueRepos),
   npmAudit: npmCoverageSchema.optional(),
-  bumblebee: z.array(bumblebeeWitnessSchema).min(1).refine(uniqueRepos),
+  bumblebee: bumblebeeWitnessesSchema,
+});
+const builtinCheckCoverageSchema = z.strictObject({
+  ...coverageFields,
+  version: z.literal(BUILTIN_CHECK_COVERAGE_VERSION),
+  witnesses: z.array(witnessSchema).refine(uniqueRepos),
+  npmAudit: npmCoverageSchema.optional(),
+  bumblebee: bumblebeeWitnessesSchema.optional(),
+  builtinChecks: z.array(builtinCheckWitnessSchema).min(1).refine(uniqueChecks),
 });
 const coverageSchema = z
   .discriminatedUnion("version", [
     legacyCoverageSchema,
     multiScannerCoverageSchema,
     bumblebeeCoverageSchema,
+    builtinCheckCoverageSchema,
   ])
   .refine(({ startedAt, observedAt }) => Date.parse(startedAt) <= Date.parse(observedAt));
 
@@ -81,6 +100,7 @@ type ReportPair =
       coverage: PrescanCoverageWitness[];
       npmAudit?: NpmPrescanCoverageWitness[];
       bumblebee?: BumblebeePrescanCoverageWitness[];
+      builtinChecks?: PrescanCheckWitness[];
       startedAt: string;
       observedAt: string;
     }
@@ -90,6 +110,13 @@ type ReportSnapshot = { bytes: Buffer; stat?: BigIntStats };
 
 function uniqueRepos(witnesses: ReadonlyArray<{ repo: string }>): boolean {
   return new Set(witnesses.map(({ repo }) => repo)).size === witnesses.length;
+}
+
+function uniqueChecks(witnesses: readonly PrescanCheckWitness[]): boolean {
+  return (
+    new Set(witnesses.map(({ repo, check }) => JSON.stringify([repo, check]))).size ===
+    witnesses.length
+  );
 }
 
 function isCanonicalTime(raw: string): boolean {
@@ -182,15 +209,24 @@ export async function readPrescanReportPair(reportPath: string): Promise<ReportP
     coverage: data.witnesses,
     ...("npmAudit" in data && data.npmAudit && { npmAudit: data.npmAudit }),
     ...("bumblebee" in data && { bumblebee: data.bumblebee }),
+    ...("builtinChecks" in data && { builtinChecks: data.builtinChecks }),
     startedAt: data.startedAt,
     observedAt: data.observedAt,
   };
 }
 
-function scannerCoverageFields(
+function coverageVersionFields(
   npmAudit: readonly NpmPrescanCoverageWitness[],
   bumblebee: readonly BumblebeePrescanCoverageWitness[],
+  builtinChecks: readonly PrescanCheckWitness[],
 ) {
+  if (builtinChecks.length > 0)
+    return {
+      version: BUILTIN_CHECK_COVERAGE_VERSION,
+      builtinChecks,
+      ...(npmAudit.length > 0 && { npmAudit }),
+      ...(bumblebee.length > 0 && { bumblebee }),
+    };
   if (bumblebee.length > 0)
     return {
       version: BUMBLEBEE_COVERAGE_VERSION,
@@ -205,6 +241,7 @@ type CoverageOptions = {
   startedAt?: string;
   npmAudit?: readonly NpmPrescanCoverageWitness[];
   bumblebee?: readonly BumblebeePrescanCoverageWitness[];
+  builtinChecks?: readonly PrescanCheckWitness[];
 };
 
 /** Publish findings first. Each file is exclusive, so a collision cannot overwrite a report. */
@@ -213,15 +250,21 @@ export async function writePrescanReportPair(
   jsonl: string,
   coverage: readonly PrescanCoverageWitness[],
   observedAt: string,
-  { startedAt = observedAt, npmAudit = [], bumblebee = [] }: CoverageOptions = {},
+  {
+    startedAt = observedAt,
+    npmAudit = [],
+    bumblebee = [],
+    builtinChecks = [],
+  }: CoverageOptions = {},
 ): Promise<string | undefined> {
   await writeFileExclusive(reportPath, jsonl, 0o600);
-  if (coverage.length === 0 && npmAudit.length === 0 && bumblebee.length === 0) return undefined;
+  if (coverage.length + npmAudit.length + bumblebee.length + builtinChecks.length === 0)
+    return undefined;
   try {
     const { bytes, stat } = await readSnapshot(reportPath);
     if (!stat || !bytes.equals(Buffer.from(jsonl))) return undefined;
     const payload = coverageSchema.safeParse({
-      ...scannerCoverageFields(npmAudit, bumblebee),
+      ...coverageVersionFields(npmAudit, bumblebee, builtinChecks),
       reportSha256: sha256(bytes),
       generationSha256: generationSha256(stat),
       startedAt,

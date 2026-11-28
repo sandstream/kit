@@ -28,11 +28,12 @@
  */
 
 import { type AirGapRefusal, localAirGapRefusal } from "./airgap/local-posture.js";
-import { readFile, writeFile, mkdir, readdir, access } from "node:fs/promises";
+import { writeFile, mkdir, readdir, access } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { exec } from "./utils/exec.js";
+import { parseJsonObject } from "./utils/json-object.js";
 import { scannerRecord, type ScannerEvidenceStatus } from "./check-scanner-evidence.js";
 import type { FindingSource } from "./reported-source-evidence.js";
 import {
@@ -48,8 +49,19 @@ import {
   writePrescanReportPair,
   type BumblebeePrescanCoverageWitness,
   type NpmPrescanCoverageWitness,
+  type PrescanCheckWitness,
   type PrescanCoverageWitness,
 } from "./security-prescan-coverage-io.js";
+import {
+  builtinCoverageGap,
+  builtinRepoScope,
+  observeBuiltinPrescanCheck,
+  prescanFinding as finding,
+} from "./security-prescan-builtin.js";
+import {
+  isPrescanBuiltinCheckId,
+  type PrescanBuiltinCheckId,
+} from "./security-prescan-check-ids.js";
 
 export { diffReports, renderDiff, type PrescanDiff } from "./security-prescan-diff.js";
 
@@ -69,6 +81,7 @@ export interface PrescanFinding {
   expectedReportedFindingCount?: number;
   evidenceStatus?: ScannerEvidenceStatus;
   didNotRun?: true;
+  builtinCheck?: PrescanBuiltinCheckId;
 }
 
 /**
@@ -135,6 +148,7 @@ export interface PrescanReport {
   gitleaksCoverage?: PrescanCoverageWitness[];
   npmAuditCoverage?: NpmPrescanCoverageWitness[];
   bumblebeeCoverage?: BumblebeePrescanCoverageWitness[];
+  builtinChecks?: PrescanCheckWitness[];
   readGap?: "partial" | "malformed";
   reportPath?: string;
   summaryPath?: string;
@@ -211,101 +225,6 @@ async function gitOriginHttpsUrl(repo: string): Promise<{ owner: string; name: s
     return null;
   } catch {
     return null;
-  }
-}
-
-function finding(
-  repo: string,
-  category: string,
-  severity: Severity,
-  detail: string,
-  remediation?: string,
-): PrescanFinding {
-  return {
-    timestamp: new Date().toISOString(),
-    repo,
-    category,
-    severity,
-    detail,
-    remediation,
-  };
-}
-
-// ── Check: gitignore holes ─────────────────────────────────────────────────
-
-const REQUIRED_GITIGNORE = [
-  ".env",
-  ".env.local",
-  ".env.*.local",
-  ".env.*.backup",
-  "*.prod-backup",
-  "*.pem",
-  "id_rsa",
-  ".kit/elevation.json",
-];
-
-async function checkGitignoreHoles(repo: string): Promise<PrescanFinding[]> {
-  const path = join(repo, ".gitignore");
-  let text: string;
-  try {
-    text = await readFile(path, "utf-8");
-  } catch {
-    return [
-      finding(
-        repo,
-        "gitignore-missing",
-        "high",
-        "no .gitignore in repo root",
-        "add .gitignore with at least: .env*, *.pem, id_rsa",
-      ),
-    ];
-  }
-  const lines = text.split("\n").map((l) => l.trim());
-  const missing = REQUIRED_GITIGNORE.filter((p) => !lines.includes(p));
-  if (missing.length === 0) return [];
-  return [
-    finding(
-      repo,
-      "gitignore-holes",
-      "medium",
-      `missing ${missing.length} secret-leak patterns: ${missing.join(", ")}`,
-      `append to .gitignore: ${missing.join(" ")}`,
-    ),
-  ];
-}
-
-// ── Check: tracked secret-shaped files ─────────────────────────────────────
-
-async function checkTrackedSecretFiles(repo: string): Promise<PrescanFinding[]> {
-  try {
-    const { stdout } = await exec("git", ["-C", repo, "ls-files"], {
-      timeout: 15000,
-      maxBuffer: 20_000_000,
-    });
-    const tracked = stdout.split("\n");
-    const matches = tracked
-      .filter((f) => /(?:^|\/)\.env(?:\.|$)|\.pem$|\.key$|id_rsa$|\.prod-backup$|\.bak$/.test(f))
-      .filter(
-        (f) =>
-          // Allowlist anything that looks like a template / example / sample / patch / dist,
-          // and node-modules / vendor / fixtures / third-party demo folders.
-          !/\.(template|example|sample|dist|tmpl|patch|stub|mock|spec)$/.test(f) &&
-          !/(?:^|\/)(node_modules|vendor|__tests__|tests?|fixtures?|demos?|private-demos?|examples?|samples?)\//.test(
-            f,
-          ),
-      );
-    if (matches.length === 0) return [];
-    return [
-      finding(
-        repo,
-        "tracked-secret-files",
-        "critical",
-        `${matches.length} tracked file(s) match secret-file pattern: ${matches.join(", ")}`,
-        `git rm --cached <file> ; add to .gitignore ; rotate any leaked credential`,
-      ),
-    ];
-  } catch {
-    return [];
   }
 }
 
@@ -412,45 +331,6 @@ async function checkGitHubMeta(repo: string): Promise<PrescanFinding[]> {
   return findings;
 }
 
-// ── Deep check: workflow drift ─────────────────────────────────────────────
-
-async function checkWorkflowDrift(repo: string): Promise<PrescanFinding[]> {
-  if (!(await pathExists(join(repo, ".github", "workflows")))) return [];
-  const expectedFiles = ["kit-security.yml", "security.yml"];
-  for (const f of expectedFiles) {
-    if (await pathExists(join(repo, ".github", "workflows", f))) return [];
-  }
-  return [
-    finding(
-      repo,
-      "workflow-drift",
-      "low",
-      "no kit-security workflow in .github/workflows/",
-      "copy templates/github/kit-security.yml from kit",
-    ),
-  ];
-}
-
-// ── Deep check: audit-log gap ──────────────────────────────────────────────
-
-async function checkAuditGap(repo: string): Promise<PrescanFinding[]> {
-  const kitToml = await pathExists(join(repo, ".kit.toml"));
-  if (!kitToml) return [];
-  const auditFile = join(repo, ".kit-audit.jsonl");
-  if (!(await pathExists(auditFile))) {
-    return [
-      finding(
-        repo,
-        "audit-gap",
-        "info",
-        "kit governance configured but .kit-audit.jsonl missing",
-        "run any kit sensitive op to bootstrap; verify [governance.audit].enabled = true",
-      ),
-    ];
-  }
-  return [];
-}
-
 // ── Built-in check registry ────────────────────────────────────────────────
 
 /**
@@ -479,29 +359,35 @@ const BUMBLEBEE_CHECK: PrescanCheck = {
     ctx.bumblebeeInstall ? (await checkBumblebee(repo, ctx.bumblebeeInstall)).rows : [],
 };
 
+function localPrescanCheck(name: PrescanBuiltinCheckId, tier: PrescanCheck["tier"]): PrescanCheck {
+  return {
+    name,
+    tier,
+    scope: "per-repo",
+    run: async (repo) => (await observeBuiltinPrescanCheck(repo, name)).rows,
+  };
+}
+
+const LOCAL_PRESCAN_CHECKS = {
+  "gitignore-holes": localPrescanCheck("gitignore-holes", "default"),
+  "tracked-secret-files": localPrescanCheck("tracked-secret-files", "default"),
+  "workflow-drift": localPrescanCheck("workflow-drift", "deep"),
+  "audit-gap": localPrescanCheck("audit-gap", "deep"),
+};
+
+function localCheckId(check: PrescanCheck): PrescanBuiltinCheckId | undefined {
+  const { name } = check;
+  return isPrescanBuiltinCheckId(name) && check === LOCAL_PRESCAN_CHECKS[name] ? name : undefined;
+}
+
 export const BUILTIN_CHECKS: PrescanCheck[] = [
-  {
-    name: "gitignore-holes",
-    tier: "default",
-    scope: "per-repo",
-    run: (repo) => checkGitignoreHoles(repo),
-  },
-  {
-    name: "tracked-secret-files",
-    tier: "default",
-    scope: "per-repo",
-    run: (repo) => checkTrackedSecretFiles(repo),
-  },
+  LOCAL_PRESCAN_CHECKS["gitignore-holes"],
+  LOCAL_PRESCAN_CHECKS["tracked-secret-files"],
   GITLEAKS_CHECK,
   { name: "github-meta", tier: "default", scope: "per-repo", run: (repo) => checkGitHubMeta(repo) },
   NPM_AUDIT_CHECK,
-  {
-    name: "workflow-drift",
-    tier: "deep",
-    scope: "per-repo",
-    run: (repo) => checkWorkflowDrift(repo),
-  },
-  { name: "audit-gap", tier: "deep", scope: "per-repo", run: (repo) => checkAuditGap(repo) },
+  LOCAL_PRESCAN_CHECKS["workflow-drift"],
+  LOCAL_PRESCAN_CHECKS["audit-gap"],
   {
     name: "bumblebee-catalog-stale",
     tier: "deep",
@@ -533,7 +419,27 @@ type Coverage = {
   gitleaks: PrescanCoverageWitness[];
   npmAudit: NpmPrescanCoverageWitness[];
   bumblebee: BumblebeePrescanCoverageWitness[];
+  builtinChecks: PrescanCheckWitness[];
 };
+
+function ordinaryFindings(rows: PrescanFinding[]): PrescanFinding[] {
+  return rows.map(({ builtinCheck: _builtinCheck, ...row }) => row);
+}
+
+async function recordLocalCoverage(
+  repo: string,
+  start: string | undefined,
+  complete: Set<PrescanBuiltinCheckId>,
+  findings: PrescanFinding[],
+  coverage: Coverage,
+): Promise<void> {
+  if (!complete.size) return;
+  const end = await builtinRepoScope(repo);
+  for (const check of complete) {
+    if (end && end === start) coverage.builtinChecks.push({ repo, check, scope: end });
+    else findings.push(builtinCoverageGap(repo, check, "unavailable"));
+  }
+}
 
 async function runRepoPrescan(
   repo: string,
@@ -542,8 +448,15 @@ async function runRepoPrescan(
   findings: PrescanFinding[],
   coverage: Coverage,
 ): Promise<void> {
+  const start = checks.some(localCheckId) ? await builtinRepoScope(repo) : undefined;
+  const complete = new Set<PrescanBuiltinCheckId>();
   for (const check of checks) {
-    if (check === GITLEAKS_CHECK) {
+    const builtin = localCheckId(check);
+    if (builtin) {
+      const { rows, covered } = await observeBuiltinPrescanCheck(repo, builtin);
+      findings.push(...rows);
+      if (covered) complete.add(builtin);
+    } else if (check === GITLEAKS_CHECK) {
       const { rows, witness } = await checkSecretLeakage(repo);
       findings.push(...rows);
       if (witness) coverage.gitleaks.push({ repo, ...witness });
@@ -556,9 +469,10 @@ async function runRepoPrescan(
       findings.push(...rows);
       if (witness) coverage.bumblebee.push(witness);
     } else {
-      findings.push(...(await check.run(repo, ctx)));
+      findings.push(...ordinaryFindings(await check.run(repo, ctx)));
     }
   }
+  await recordLocalCoverage(repo, start, complete, findings, coverage);
 }
 
 async function persistPrescanPair(
@@ -578,6 +492,7 @@ async function persistPrescanPair(
       startedAt: report.startedAt,
       npmAudit: report.npmAuditCoverage,
       bumblebee: report.bumblebeeCoverage,
+      builtinChecks: report.builtinChecks,
     },
   );
   await writeFile(summaryPath, renderSummary(report), { encoding: "utf-8", mode: 0o600 });
@@ -623,7 +538,7 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
   const repos =
     excludes.length === 0 ? allRepos : allRepos.filter((r) => !excludes.some((p) => r.includes(p)));
   const findings: PrescanFinding[] = [];
-  const coverage: Coverage = { gitleaks: [], npmAudit: [], bumblebee: [] };
+  const coverage: Coverage = { gitleaks: [], npmAudit: [], bumblebee: [], builtinChecks: [] };
 
   const checks = selectChecks(
     [...BUILTIN_CHECKS, ...(opts.extraChecks ?? [])],
@@ -638,7 +553,7 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
   // Globals first (e.g. bumblebee-catalog-stale): they may influence later
   // per-repo decisions, and they're typically O(1) rather than O(repos).
   for (const check of globalChecks) {
-    findings.push(...(await check.run(opts.root, ctx)));
+    findings.push(...ordinaryFindings(await check.run(opts.root, ctx)));
   }
 
   for (const repo of repos) {
@@ -655,6 +570,7 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
     ...(coverage.gitleaks.length && { gitleaksCoverage: coverage.gitleaks }),
     ...(coverage.npmAudit.length && { npmAuditCoverage: coverage.npmAudit }),
     ...(coverage.bumblebee.length && { bumblebeeCoverage: coverage.bumblebee }),
+    ...(coverage.builtinChecks.length && { builtinChecks: coverage.builtinChecks }),
   };
 
   if (opts.persist !== false) {
@@ -711,28 +627,23 @@ function isSavedFinding(value: unknown): value is PrescanFinding {
     typeof value.category === "string" &&
     typeof value.severity === "string" &&
     SAVED_SEVERITIES.has(value.severity) &&
-    typeof value.detail === "string"
+    typeof value.detail === "string" &&
+    (!Object.hasOwn(value, "builtinCheck") || isPrescanBuiltinCheckId(value.builtinCheck))
   );
 }
 
 function readFindings(bytes: Buffer): Pick<PrescanReport, "findings" | "readGap"> {
   const findings: PrescanFinding[] = [];
-  const decoder = new TextDecoder("utf-8", { fatal: true });
   let invalid = false;
   for (let start = 0; start < bytes.length;) {
     const newline = bytes.indexOf(10, start);
     const end = newline === -1 ? bytes.length : newline;
     const line = bytes.subarray(start, end);
     start = end + 1;
-    try {
-      const text = decoder.decode(line).trim();
-      if (!text) continue;
-      const value: unknown = JSON.parse(text);
-      if (isSavedFinding(value)) findings.push(value);
-      else invalid = true;
-    } catch {
-      invalid = true;
-    }
+    if (line.every((byte) => byte === 9 || byte === 13 || byte === 32)) continue;
+    const parsed = parseJsonObject(line, bytes.length);
+    if ("value" in parsed && isSavedFinding(parsed.value)) findings.push(parsed.value);
+    else invalid = true;
   }
   const readGap = invalid ? (findings.length ? "partial" : "malformed") : undefined;
   return { findings, ...(readGap && { readGap }) };
@@ -754,5 +665,6 @@ export async function loadReport(jsonlPath: string): Promise<PrescanReport> {
   if (pair.coverage.length) report.gitleaksCoverage = pair.coverage;
   if (pair.npmAudit) report.npmAuditCoverage = pair.npmAudit;
   if (pair.bumblebee) report.bumblebeeCoverage = pair.bumblebee;
+  if (pair.builtinChecks) report.builtinChecks = pair.builtinChecks;
   return report;
 }
