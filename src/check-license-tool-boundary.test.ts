@@ -1,6 +1,6 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkLicenses } from "./check-security.js";
@@ -31,9 +31,15 @@ it("reports the scanner error after a warning without asking to reinstall the sc
 });
 
 it("uses JSON scan even when --version would fail", async () => {
-  const root = mkdtempSync(join(tmpdir(), "kit-license-version-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "kit-license-version-")));
   try {
-    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "x", version: "1.0.0" }));
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ name: "x", version: "1.0.0", dependencies: { child: "2.0.0" } }),
+    );
+    const child = join(root, "node_modules", "child");
+    mkdirSync(child, { recursive: true });
+    writeFileSync(join(child, "package.json"), JSON.stringify({ name: "child", version: "2.0.0" }));
     const calls: string[][] = [];
     const result = await checkLicenses(root, {
       resolveToolBin: async (name) => {
@@ -48,7 +54,10 @@ it("uses JSON scan even when --version would fail", async () => {
           return { ok: false, stdout: "25.0.1", stderr: "", exitCode: 1 };
         return {
           ok: true,
-          stdout: '{"x@1.0.0":{"licenses":"MIT"}}',
+          stdout: JSON.stringify({
+            "x@1.0.0": { licenses: "MIT", path: root },
+            "child@2.0.0": { licenses: "MIT", path: child },
+          }),
           stderr: "",
           exitCode: 0,
         };
@@ -56,6 +65,7 @@ it("uses JSON scan even when --version would fail", async () => {
     });
     assert.deepEqual(calls, [["--json", "--production"]]);
     assert.equal(result.status, "pass", result.detail);
+    assert.equal(result.evidenceStatus, "complete-empty");
     assert.equal(result.didNotRun, undefined);
   } finally {
     rmTemp(root);

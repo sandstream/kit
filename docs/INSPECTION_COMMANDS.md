@@ -504,6 +504,17 @@ A saved comparison needs complete scans of the same repository with the same
 scanner, profile and catalog bytes. The coverage companion binds this evidence
 to the original report. Without matching evidence, Kit reports prior findings
 as unresolved.
+
+## License inventory evidence
+
+Kit checks the license report against the installed production packages in the
+project. It includes the root and reachable transitive dependencies. Package
+names, versions and paths must match. An omitted, unexpected or changed package leaves
+coverage incomplete even when the scanner exits successfully.
+
+Kit retains readable license findings when it cannot verify coverage. Linked
+or ambiguous installed layouts can also leave coverage incomplete. The root
+needs a name and version in the scanner report.
 The saved report read limit is 64 MiB.
 
 ## Semgrep scan scope

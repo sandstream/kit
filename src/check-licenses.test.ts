@@ -1,6 +1,6 @@
-import { it } from "node:test";
+import { it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkLicenses } from "./check-licenses.js";
@@ -8,6 +8,54 @@ import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const failure: ExecResult = { ok: false, stdout: "", stderr: "", exitCode: 1 };
+const rootPackage = { name: "fixture-root", version: "1.0.0" };
+const mit = { licenses: "MIT" };
+const rootReport = { "fixture-root@1.0.0": mit };
+
+type TestPackage = {
+  name: string;
+  version: string;
+  dependencies?: Record<string, string>;
+  license?: string;
+};
+
+function writeManifest(dir: string, manifest: TestPackage): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify(manifest));
+}
+
+function packageDirectory(root: string, name: string): string {
+  return join(root, "node_modules", ...name.split("/"));
+}
+
+function writeProject(root: string, packages: readonly TestPackage[] = []): void {
+  writeManifest(root, {
+    ...rootPackage,
+    dependencies: Object.fromEntries(packages.map(({ name, version }) => [name, version])),
+  });
+  for (const pkg of packages) writeManifest(packageDirectory(root, pkg.name), pkg);
+}
+
+type FixtureRows = Record<string, { licenses: unknown; licenseFile?: unknown }>;
+
+function installedReport(
+  root: string,
+  packages: readonly TestPackage[],
+  rows: FixtureRows,
+): string {
+  const paths = new Map([["fixture-root@1.0.0", realpathSync(root)]]);
+  for (const { name, version } of packages) {
+    paths.set(name + "@" + version, realpathSync(packageDirectory(root, name)));
+  }
+  return JSON.stringify(
+    Object.fromEntries(
+      Object.entries(rows).map(([id, row]) => {
+        const path = paths.get(id);
+        return [id, path === undefined ? row : { ...row, path }];
+      }),
+    ),
+  );
+}
 
 for (const [name, output, expected] of [
   [
@@ -31,7 +79,7 @@ for (const [name, output, expected] of [
   it(`keeps ${name} visible as an incomplete license scan`, async () => {
     const root = mkdtempSync(join(tmpdir(), "kit-license-result-"));
     try {
-      writeFileSync(join(root, "package.json"), "{}");
+      writeProject(root);
       const result = await checkLicenses(root, {
         resolveToolBin: async () => "scanner",
         execFileNoThrow: async () => ({ ...failure, ...output }),
@@ -49,14 +97,16 @@ for (const [name, output, expected] of [
 it("preserves a copyleft finding when the scanner completes", async () => {
   const root = mkdtempSync(join(tmpdir(), "kit-license-finding-"));
   try {
-    writeFileSync(join(root, "package.json"), "{}");
+    const packages = [{ name: "fixture", version: "1.0.0" }];
+    writeProject(root, packages);
     const result = await checkLicenses(root, {
       resolveToolBin: async () => "scanner",
       execFileNoThrow: async () => ({
         ok: true,
         exitCode: 0,
         stderr: "npm WARN deprecated",
-        stdout: JSON.stringify({
+        stdout: installedReport(root, packages, {
+          ...rootReport,
           "fixture@1.0.0": {
             licenses: "GPL-3.0",
             licenseFile: join(root, "node_modules", "fixture", "LICENSE"),
@@ -88,7 +138,7 @@ it("preserves a copyleft finding when the scanner completes", async () => {
 it("reports a real child process error after its warning and redacts its credential", async () => {
   const root = mkdtempSync(join(tmpdir(), "kit-license-process-"));
   try {
-    writeFileSync(join(root, "package.json"), "{}");
+    writeProject(root);
     const scanner = join(root, "scanner.cjs");
     const token = `ghp_${"A".repeat(40)}`;
     writeFileSync(
@@ -107,19 +157,38 @@ it("reports a real child process error after its warning and redacts its credent
   }
 });
 
-const LGPL_REPORT = JSON.stringify({
+const LGPL_PACKAGES = [
+  { name: "@img/sharp-libvips-darwin-arm64", version: "1.3.4" },
+  { name: "left-pad", version: "1.3.0" },
+];
+const LGPL_REPORT = {
+  ...rootReport,
   "@img/sharp-libvips-darwin-arm64@1.3.4": { licenses: "LGPL-3.0-or-later" },
-  "left-pad@1.3.0": { licenses: "MIT" },
-});
+  "left-pad@1.3.0": mit,
+};
 
-async function licenseResult(kitToml: string | null, report = LGPL_REPORT, exitCode = 0) {
+type LicenseFixtureOptions = {
+  report?: FixtureRows;
+  exitCode?: number;
+  packages?: TestPackage[];
+};
+
+async function licenseResult(
+  kitToml: string | null,
+  { report = LGPL_REPORT, exitCode = 0, packages = LGPL_PACKAGES }: LicenseFixtureOptions = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "kit-license-allow-"));
   try {
-    writeFileSync(join(root, "package.json"), "{}");
+    writeProject(root, packages);
     if (kitToml !== null) writeFileSync(join(root, ".kit.toml"), kitToml);
     return await checkLicenses(root, {
       resolveToolBin: async () => "scanner",
-      execFileNoThrow: async () => ({ ok: exitCode === 0, exitCode, stderr: "", stdout: report }),
+      execFileNoThrow: async () => ({
+        ok: exitCode === 0,
+        exitCode,
+        stderr: "",
+        stdout: installedReport(root, packages, report),
+      }),
     });
   } finally {
     rmTemp(root);
@@ -131,6 +200,7 @@ it("accepts a copyleft package that the repo allowlists with a reason", async ()
     '[licenses.allow]\n"@img/sharp-libvips-*" = { license = "LGPL-3.0-or-later", reason = "dynamically linked optional binary of sharp" }\n',
   );
   assert.equal(result.status, "pass");
+  assert.equal(result.evidenceStatus, "complete-empty");
   assert.match(result.detail, /1 accepted/);
   assert.match(result.detail, /@img\/sharp-libvips-darwin-arm64@1\.3\.4/);
 });
@@ -169,10 +239,17 @@ it("keeps today's verdict when the repo has no .kit.toml", async () => {
 });
 
 it("retains findings from readable entries beside malformed entries or a failed process", async () => {
-  const good = { "@test/pkg@1.0.0": { licenses: "AGPL-3.0", licenseFile: "pkg/LICENSE" } };
+  const good = {
+    ...rootReport,
+    "@test/pkg@1.0.0": { licenses: "AGPL-3.0", licenseFile: "pkg/LICENSE" },
+  };
+  const packages = [{ name: "@test/pkg", version: "1.0.0" }];
   const reports = [
-    await licenseResult(null, JSON.stringify({ ...good, "bad@1": { licenses: 42 } })),
-    await licenseResult(null, JSON.stringify(good), 1),
+    await licenseResult(null, {
+      report: { ...good, "bad@1": { licenses: 42 } },
+      packages,
+    }),
+    await licenseResult(null, { report: good, exitCode: 1, packages }),
   ];
   for (const result of reports) {
     assert.equal(result.evidenceStatus, "partial");
@@ -192,7 +269,13 @@ it("retains findings from readable entries beside malformed entries or a failed 
 it("applies an exception only to its exact license in a native array", async () => {
   const result = await licenseResult(
     '[licenses.allow]\n"example" = { license = "GPL-3.0", reason = "reviewed exception" }\n',
-    JSON.stringify({ "example@1.0.0": { licenses: ["GPL-3.0", "MIT", "AGPL-3.0", "AGPL-3.0"] } }),
+    {
+      report: {
+        ...rootReport,
+        "example@1.0.0": { licenses: ["GPL-3.0", "MIT", "AGPL-3.0", "AGPL-3.0"] },
+      },
+      packages: [{ name: "example", version: "1.0.0" }],
+    },
   );
   assert.equal(result.evidenceStatus, "complete");
   assert.match(result.detail, /1 copyleft license\(s\).*1 accepted/);
@@ -204,10 +287,13 @@ it("applies an exception only to its exact license in a native array", async () 
 
 it("keeps the license and package when optional file metadata is malformed", async () => {
   for (const licenseFile of [null, "", 42, "broken\u001b[31mLICENSE"]) {
-    const result = await licenseResult(
-      null,
-      JSON.stringify({ "fixture@1.0.0": { licenses: "GPL-3.0", licenseFile } }),
-    );
+    const result = await licenseResult(null, {
+      report: {
+        ...rootReport,
+        "fixture@1.0.0": { licenses: "GPL-3.0", licenseFile },
+      },
+      packages: [{ name: "fixture", version: "1.0.0" }],
+    });
     assert.equal(result.status, "warn");
     assert.equal(result.severity, "medium");
     assert.equal(result.hasFindings, true);
@@ -230,9 +316,119 @@ it("does not verify coverage when a successful scanner returns no license inform
     [{ "fixture@1": { licenses: "UNKNOWN" } }, "partial"],
     [{ "fixture@1": { licenses: ["MIT", null] } }, "partial"],
   ] as const) {
-    const result = await licenseResult(null, JSON.stringify(report));
+    const result = await licenseResult(null, { report });
     assert.equal(result.evidenceStatus, expected);
     assert.equal(result.status, "warn");
     assert.equal(result.didNotRun, true);
   }
+});
+
+const transitivePackage = { name: "fixture-transitive", version: "2.0.0", license: "MIT" };
+const parentPackage = {
+  name: "fixture-parent",
+  version: "1.0.0",
+  dependencies: { [transitivePackage.name]: transitivePackage.version },
+};
+function productionFixture(t: TestContext) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "kit-license-production-")));
+  t.after(() => rmTemp(root));
+  writeProject(root, [parentPackage]);
+  const parent = packageDirectory(root, parentPackage.name);
+  const transitive = packageDirectory(parent, transitivePackage.name);
+  writeManifest(transitive, transitivePackage);
+  const directReport = {
+    "fixture-root@1.0.0": { ...mit, path: root },
+    "fixture-parent@1.0.0": { ...mit, path: parent },
+  };
+  const transitiveRow = { ...mit, path: transitive };
+  const exactReport = { ...directReport, "fixture-transitive@2.0.0": transitiveRow };
+  return { root, transitive, transitiveRow, directReport, exactReport };
+}
+
+function successfulReport(
+  rows: Record<string, { licenses: string; path: string }>,
+  onScan?: () => void,
+) {
+  return {
+    resolveToolBin: async () => "scanner",
+    execFileNoThrow: async (): Promise<ExecResult> => {
+      onScan?.();
+      return { ok: true, exitCode: 0, stderr: "", stdout: JSON.stringify(rows) };
+    },
+  };
+}
+
+for (const [description, substitutedId] of [
+  ["omits an installed transitive package", undefined],
+  ["reports a substitute version for an installed transitive package", "fixture-transitive@2.0.1"],
+] as const) {
+  it("marks coverage partial when a successful report " + description, async (t) => {
+    const { root, directReport, transitiveRow } = productionFixture(t);
+    const rows = substitutedId ? { ...directReport, [substitutedId]: transitiveRow } : directReport;
+    const result = await checkLicenses(root, successfulReport(rows));
+    assert.equal(result.status, "warn");
+    assert.equal(result.evidenceStatus, "partial");
+    assert.equal(result.didNotRun, true);
+    assert.equal(result.scanIncomplete, true);
+  });
+}
+
+it("accepts a successful report with the root and all installed production package identities", async (t) => {
+  const { root, exactReport } = productionFixture(t);
+  const result = await checkLicenses(root, successfulReport(exactReport));
+  assert.equal(result.status, "pass");
+  assert.equal(result.evidenceStatus, "complete-empty");
+  assert.equal(result.didNotRun, undefined);
+});
+
+it("marks coverage partial when a package points to a different source directory", async (t) => {
+  const { root, exactReport } = productionFixture(t);
+  const substitute = join(root, "substituted-source");
+  writeManifest(substitute, transitivePackage);
+  const rows = {
+    ...exactReport,
+    "fixture-transitive@2.0.0": { ...mit, path: substitute },
+  };
+  const result = await checkLicenses(root, successfulReport(rows));
+  assert.equal(result.status, "warn");
+  assert.equal(result.evidenceStatus, "partial");
+  assert.equal(result.didNotRun, true);
+  assert.equal(result.scanIncomplete, true);
+});
+
+it("retains a GPL finding when a successful report omits a transitive package", async (t) => {
+  const { root, directReport } = productionFixture(t);
+  const result = await checkLicenses(
+    root,
+    successfulReport({
+      ...directReport,
+      "fixture-parent@1.0.0": { ...directReport["fixture-parent@1.0.0"], licenses: "GPL-3.0" },
+    }),
+  );
+  assert.equal(result.status, "warn");
+  assert.equal(result.evidenceStatus, "partial");
+  assert.equal(result.didNotRun, true);
+  assert.equal(result.scanIncomplete, true);
+  assert.equal(result.hasFindings, true);
+  assert.deepEqual(result.findingSources, [
+    {
+      severity: "medium",
+      package: { ecosystem: "npm", name: "fixture-parent", version: "1.0.0" },
+      evidence: { status: "missing", reported: [{ pattern: "GPL-3.0" }] },
+    },
+  ]);
+});
+
+it("marks coverage partial when a manifest changes without changing its package identity", async (t) => {
+  const { root, transitive, exactReport } = productionFixture(t);
+  const result = await checkLicenses(
+    root,
+    successfulReport(exactReport, () => {
+      writeManifest(transitive, { ...transitivePackage, license: "ISC" });
+    }),
+  );
+  assert.equal(result.status, "warn");
+  assert.equal(result.evidenceStatus, "partial");
+  assert.equal(result.didNotRun, true);
+  assert.equal(result.scanIncomplete, true);
 });

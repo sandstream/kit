@@ -10,6 +10,7 @@ import {
   type ScannerReport,
 } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { readLicenseInventory, type LicenseInventory } from "./license-installed-inventory.js";
 import {
   reportedFindingLabels,
   validatedFindingFile,
@@ -121,6 +122,7 @@ function listed(items: string[]): string {
 }
 
 interface LicenseReport extends ScannerReport {
+  packages: Map<string, string | undefined>;
   accepted: string[];
   violations: string[];
   findingSources: FindingSource[];
@@ -168,7 +170,13 @@ function recordLicense(
 }
 
 function readReport(root: string, stdout: string, rules: AllowRule[]): LicenseReport {
-  const report: LicenseReport = { count: 0, accepted: [], violations: [], findingSources: [] };
+  const report: LicenseReport = {
+    count: 0,
+    packages: new Map(),
+    accepted: [],
+    violations: [],
+    findingSources: [],
+  };
   if (!stdout.trim()) return { ...report, gap: "missing" };
   const packages = scannerObject(stdout);
   if (!packages)
@@ -181,6 +189,7 @@ function readReport(root: string, stdout: string, rules: AllowRule[]): LicenseRe
       report.gap = "partial";
       continue;
     }
+    report.packages.set(pkg, validatedFindingFile(info.path));
     const values = Array.isArray(info.licenses) ? [...new Set(info.licenses)] : [info.licenses];
     if (values.length === 0) report.gap = "partial";
     for (const value of values) {
@@ -194,6 +203,37 @@ function readReport(root: string, stdout: string, rules: AllowRule[]): LicenseRe
   }
   if (report.gap) report.note = "scanner output is not a valid license report for every package";
   return report;
+}
+
+function compareInventory(
+  root: string,
+  before: LicenseInventory,
+  reported: ReadonlyMap<string, string | undefined>,
+): ScannerGap | undefined {
+  if (before.gap)
+    return {
+      status: before.gap,
+      reason: "Kit could not verify the installed production inventory",
+    };
+  const after = readLicenseInventory(root);
+  if (after.gap || before.observation !== after.observation)
+    return {
+      status: "partial",
+      reason: "The installed production inventory changed during the scan",
+    };
+
+  let covered = 0;
+  let extra = 0;
+  for (const [id, path] of reported) {
+    const expected = before.paths.get(id);
+    if (expected === undefined) extra++;
+    else if (path && isAbsolute(path) && relative(expected, path) === "") covered++;
+  }
+  if (covered === before.paths.size && extra === 0) return;
+  return {
+    status: "partial",
+    reason: `The license report verifies ${covered} of ${before.paths.size} installed production package identities and paths${extra ? ` and reports ${extra} outside the inventory` : ""}`,
+  };
 }
 
 function licenseVerdict(report: LicenseReport, invalidRules: string[]): SecurityCheckResult {
@@ -236,18 +276,20 @@ export async function checkLicenses(
 ): Promise<SecurityCheckResult> {
   try {
     await access(resolve(root, "package.json"));
-  } catch {
-    return { ...BASE, status: "skip", detail: "no package.json found" };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT")
+      return { ...BASE, status: "skip", detail: "no package.json found" };
   }
   const bin = await tools.resolveToolBin("license-checker");
   if (!bin) return unavailable();
+  const inventory = readLicenseInventory(root);
   const result = await tools.execFileNoThrow(bin, ["--json", "--production"], {
     timeout: 120_000,
     cwd: root,
   });
   const allowlist = await loadAllowlist(root);
   const report = readReport(root, result.stdout, allowlist.rules);
-  const gap = scannerGap(report, result);
+  const gap = scannerGap(report, result) ?? compareInventory(root, inventory, report.packages);
   if (gap && !result.ok && report.count === 0) return failure(result, gap);
   return scannerEvidence(licenseVerdict(report, allowlist.invalid), report.count, gap);
 }
