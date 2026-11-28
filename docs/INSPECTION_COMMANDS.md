@@ -140,6 +140,10 @@ An advisory group that refers to a missing advisory makes the report incomplete.
 Kit retains the advisories it can read.
 
 `kit scan` reports incomplete delegates separately from their findings.
+Kit merges findings from several delegates by advisory id (CVE or GHSA), or by finding name when there is none.
+A merged row lists every delegate that reported it, for example `[osv-scanner, trivy, grype: same advisory id, not independent confirmations]`.
+Those delegates read one advisory record, often from a shared feed, so the list is not corroboration.
+In `--json`, the finding's `scanners` array holds the same list.
 `kit scan --strict` rejects incomplete coverage.
 A required delegate must complete its scan before the scanner gate can pass.
 A baseline update also needs a completed scan and an approved scanner gate.
