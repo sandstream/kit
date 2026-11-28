@@ -77,15 +77,17 @@ type PathPositions = Map<PathSegment, PathPosition>;
 const MAX_PATH_SEGMENTS = 128;
 
 /**
- * Locate effective terminal keys and array objects in request order.
- * Numbers select an array object's opening brace. Strings select object keys.
+ * Locate effective terminal keys and array entries in request order.
+ * Numbers select an object's opening brace, or a string's opening quote when enabled.
+ * Strings select object keys.
  */
 export function locateJsonPathLines(
   source: string,
   paths: readonly (readonly PathSegment[])[],
+  { includeArrayStrings = false }: { includeArrayStrings?: boolean } = {},
 ): (number | undefined)[] | undefined {
   if (!isJsonObjectText(source)) return undefined;
-  const positions = matchingPathPositions(source, requestedPathTree(paths));
+  const positions = matchingPathPositions(source, requestedPathTree(paths), includeArrayStrings);
   return paths.map((path) => lineAtPath(positions, path));
 }
 
@@ -106,13 +108,17 @@ function requestedPathTree(paths: readonly (readonly PathSegment[])[]): Requeste
   return root;
 }
 
-function matchingPathPositions(source: string, requested: RequestedPaths): PathPositions {
+function matchingPathPositions(
+  source: string,
+  requested: RequestedPaths,
+  includeArrayStrings: boolean,
+): PathPositions {
   const positions: PathPositions = new Map();
   const active = [{ requested, positions, array: false }];
-  for (const { depth, key, line, valueStart } of entryPositions(source)) {
+  for (const { depth, key, line, valueStart } of entryPositions(source, includeArrayStrings)) {
     if (active.length > depth) active.length = depth;
-    // An array-valued element ends the previous scope but has no object position.
-    if (typeof key === "number" && valueStart !== "{") continue;
+    // An array-valued element ends the previous scope but has no selectable position.
+    if (typeof key === "number" && valueStart === "[") continue;
     const parent = active[depth - 1];
     if (!parent || parent.array !== (typeof key === "number")) continue;
     const child = parent.requested.get(key);
@@ -143,7 +149,7 @@ function lineAtPath(root: PathPositions, path: readonly PathSegment[]): number |
 }
 
 /** Walk validated JSON without recursing into nested containers. */
-function* entryPositions(source: string): Generator<EntryPosition> {
+function* entryPositions(source: string, includeArrayStrings = false): Generator<EntryPosition> {
   const tokens = /["{},[\]]|\r\n?|\n/g;
   let depth = 0;
   let line = 1;
@@ -175,7 +181,11 @@ function* entryPositions(source: string): Generator<EntryPosition> {
       case '"': {
         const end = afterString(source, tokens.lastIndex);
         tokens.lastIndex = end;
-        const position = propertyPosition(source, match.index, end, depth, line);
+        const index = arrayIndexes.get(depth);
+        const position =
+          includeArrayStrings && index !== undefined
+            ? { depth, key: index, line, valueStart: '"' }
+            : propertyPosition(source, match.index, end, depth, line);
         if (position) yield position;
         break;
       }

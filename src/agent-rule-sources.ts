@@ -19,11 +19,13 @@
  * Not read, and named as such in the output: see `NOT_COVERED`. A file that exists but cannot be
  * read as its format gives an unparsed row; a rule entry that is not a string does too.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { isUtf8 } from "node:buffer";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, posix, relative, sep, win32 } from "node:path";
 
 import { codexHome } from "./agent-audit-user.js";
-import { parseCodexRules, showPattern, type CodexRule } from "./codex-rules.js";
+import { parseCodexRulesWithPositions, showPattern, type CodexRule } from "./codex-rules.js";
+import { locateJsonPathLines } from "./json-property-lines.js";
 
 export type Harness = "Claude Code" | "Codex" | "Cursor CLI" | "Gemini CLI";
 export type Scope = "user" | "project" | "local" | "managed";
@@ -34,6 +36,8 @@ export interface RawRule {
   scope: Scope;
   /** How the file is shown: `~/…`, a project-relative path, or a system path. */
   file: string;
+  /** The physical line of the current declaration when verified. */
+  line?: number;
   rule: string;
   kind: Kind;
   /** The rule in Claude Code's grant shape, for the trifecta tables. Empty when unparsed. */
@@ -135,17 +139,29 @@ function listDir(dir: string, ext: string): string[] {
   }
 }
 
-type Parsed = { ok: true; value: Record<string, unknown> } | { ok: false };
+type Parsed = { ok: true; value: Record<string, unknown>; text: string } | { ok: false };
+type JsonPath = readonly (string | number)[];
+type JsonRule = RawRule & { path?: JsonPath };
+
+function absentFile(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) === undefined;
+  } catch {
+    return false;
+  }
+}
 
 function readJsonFile(abs: string): Parsed | null {
-  if (!existsSync(abs)) return null;
   try {
-    const v = JSON.parse(readFileSync(abs, "utf8")) as unknown;
+    const bytes = readFileSync(abs);
+    if (!isUtf8(bytes)) return { ok: false };
+    const text = bytes.toString("utf8");
+    const v = JSON.parse(text) as unknown;
     if (typeof v === "object" && v !== null && !Array.isArray(v)) {
-      return { ok: true, value: v as Record<string, unknown> };
+      return { ok: true, value: v as Record<string, unknown>, text };
     }
-  } catch {
-    // fall through: unreadable or not JSON
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" && absentFile(abs)) return null;
   }
   return { ok: false };
 }
@@ -158,13 +174,34 @@ function pick(src: Source): Pick<RawRule, "harness" | "scope" | "file"> {
   return { harness: src.harness, scope: src.scope, file: src.file };
 }
 
+function jsonRuleLines(text: string, rules: JsonRule[]): RawRule[] {
+  const lines =
+    rules.length === 0
+      ? undefined
+      : locateJsonPathLines(
+          text,
+          rules.map(({ path }) => path ?? []),
+          { includeArrayStrings: true },
+        );
+  return rules.map(({ path: _path, ...rule }, index) => {
+    const line = lines?.[index];
+    return line === undefined ? rule : { ...rule, line };
+  });
+}
+
 /** String entries of a rule list; anything else becomes an unparsed row. */
-function listRules(src: Source, v: unknown, kind: Kind, grant: (r: string) => string[]) {
+function listRules(
+  src: Source,
+  v: unknown,
+  kind: Kind,
+  grant: (r: string) => string[],
+  path: JsonPath,
+): JsonRule[] {
   if (v === undefined) return [];
   if (!Array.isArray(v)) return [unparsed(src, `${kind}: not a list`)];
-  return v.map((r): RawRule =>
+  return v.map((r, index): JsonRule =>
     typeof r === "string"
-      ? { ...pick(src), rule: r, kind, grants: grant(r) }
+      ? { ...pick(src), rule: r, kind, grants: grant(r), path: [...path, index] }
       : unparsed(src, `${kind}: ${JSON.stringify(r) ?? String(r)}`),
   );
 }
@@ -178,11 +215,11 @@ function readClaude(src: Source): RawRule[] {
   if (typeof perms !== "object" || perms === null) return [unparsed(src, "permissions")];
   const p = perms as Record<string, unknown>;
   const same = (r: string) => [r];
-  return [
-    ...listRules(src, p.allow, "allow", same),
-    ...listRules(src, p.ask, "ask", same),
-    ...listRules(src, p.deny, "deny", same),
-  ];
+  return jsonRuleLines(parsed.text, [
+    ...listRules(src, p.allow, "allow", same, ["permissions", "allow"]),
+    ...listRules(src, p.ask, "ask", same, ["permissions", "ask"]),
+    ...listRules(src, p.deny, "deny", same, ["permissions", "deny"]),
+  ]);
 }
 
 /** A Codex prefix as Claude Code grants, one per first-word alternative. */
@@ -196,14 +233,17 @@ const CODEX_KIND: Record<string, Kind> = { allow: "allow", prompt: "ask", forbid
 function readCodex(src: Source): RawRule[] {
   let text: string;
   try {
-    text = readFileSync(src.abs, "utf8");
+    const bytes = readFileSync(src.abs);
+    if (!isUtf8(bytes)) return [unparsed(src, "file is not UTF-8")];
+    text = bytes.toString("utf8");
   } catch {
     return [unparsed(src, "file could not be read")];
   }
-  return parseCodexRules(text).map((s): RawRule => {
+  return parseCodexRulesWithPositions(text).map((s): RawRule => {
     if (!s.ok) return unparsed(src, s.text);
     return {
       ...pick(src),
+      line: s.line,
       rule: `prefix_rule: ${showPattern(s.rule.pattern)}`,
       kind: CODEX_KIND[s.rule.decision],
       grants: codexGrants(s.rule),
@@ -248,7 +288,10 @@ function readCursor(src: Source): RawRule[] {
   if (typeof perms !== "object" || perms === null) return [unparsed(src, "permissions")];
   const p = perms as Record<string, unknown>;
   const g = (r: string) => [cursorGrant(r)];
-  return [...listRules(src, p.allow, "allow", g), ...listRules(src, p.deny, "deny", g)];
+  return jsonRuleLines(parsed.text, [
+    ...listRules(src, p.allow, "allow", g, ["permissions", "allow"]),
+    ...listRules(src, p.deny, "deny", g, ["permissions", "deny"]),
+  ]);
 }
 
 const GEMINI_TOOLS: Record<string, string> = {
@@ -273,13 +316,13 @@ function geminiGrant(tool: string): string {
   return name === "Bash" ? `Bash(${m[2]}:*)` : `${name}(${m[2]})`;
 }
 
-function geminiFlags(src: Source, v: Record<string, unknown>): RawRule[] {
+function geminiFlags(src: Source, v: Record<string, unknown>): JsonRule[] {
   const tools = (v.tools ?? {}) as Record<string, unknown>;
   const general = (v.general ?? {}) as Record<string, unknown>;
-  const out: RawRule[] = [];
-  for (const [key, on] of [
-    ["tools.autoAccept", tools.autoAccept],
-    ["autoAccept", v.autoAccept],
+  const out: JsonRule[] = [];
+  for (const [key, on, path] of [
+    ["tools.autoAccept", tools.autoAccept, ["tools", "autoAccept"]],
+    ["autoAccept", v.autoAccept, ["autoAccept"]],
   ] as const) {
     if (on === true)
       out.push({
@@ -287,6 +330,7 @@ function geminiFlags(src: Source, v: Record<string, unknown>): RawRule[] {
         rule: `${key}: true`,
         kind: "allow",
         grants: ["Read", "Glob", "Grep"],
+        path,
       });
   }
   if (general.defaultApprovalMode === "auto_edit") {
@@ -295,6 +339,7 @@ function geminiFlags(src: Source, v: Record<string, unknown>): RawRule[] {
       rule: "general.defaultApprovalMode: auto_edit",
       kind: "allow",
       grants: ["Edit"],
+      path: ["general", "defaultApprovalMode"],
     });
   }
   return out;
@@ -311,11 +356,11 @@ function readGemini(src: Source): RawRule[] {
   }
   const t = (tools ?? {}) as Record<string, unknown>;
   const g = (r: string) => [geminiGrant(r)];
-  return [
-    ...listRules(src, t.allowed, "allow", g),
-    ...listRules(src, t.exclude, "deny", g),
+  return jsonRuleLines(parsed.text, [
+    ...listRules(src, t.allowed, "allow", g, ["tools", "allowed"]),
+    ...listRules(src, t.exclude, "deny", g, ["tools", "exclude"]),
     ...geminiFlags(src, v),
-  ];
+  ]);
 }
 
 function geminiSources(ctx: Ctx): Source[] {

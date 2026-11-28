@@ -289,6 +289,50 @@ describe("locateJsonPathLines array positions", () => {
   });
 });
 
+describe("locateJsonPathLines array string positions", () => {
+  it("locates string elements in the effective array when requested", () => {
+    const source = [
+      "{",
+      '  "rules": ["overwritten"],',
+      '  "r\\u0075les": [',
+      "    42,",
+      '    "repeat",',
+      '    ["nested"],',
+      '    {"name": "object"},',
+      '    "repeat"',
+      "  ]",
+      "}",
+    ].join("\r\n");
+    const paths = [
+      ["rules", 0],
+      ["rules", 1],
+      ["rules", 2],
+      ["rules", 2, 0],
+      ["rules", 3],
+      ["rules", 3, "name"],
+      ["rules", 4],
+    ];
+    assert.deepEqual(locateJsonPathLines(source, paths, { includeArrayStrings: true }), [
+      undefined,
+      5,
+      undefined,
+      undefined,
+      7,
+      7,
+      8,
+    ]);
+    assert.deepEqual(locateJsonPathLines(source, paths), [
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      7,
+      7,
+      undefined,
+    ]);
+  });
+});
+
 describe("locateJsonPathLines array boundaries", () => {
   it("does not attach later nested array entries to an earlier array field", () => {
     const paths = [

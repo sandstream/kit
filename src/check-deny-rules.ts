@@ -56,16 +56,6 @@ function readSettings(path: string): { text?: string; unavailable?: true } {
   }
 }
 
-function markAllowValues(text: string, matching: ReadonlySet<string>): string {
-  const keySeparator = /[ \t\r\n]*:/y;
-  // The JSON has already parsed. Only replace matching values, leaving keys, indexes and lines
-  // intact. The existing JSON locator can then locate the object standing in for each string.
-  return text.replace(/"(?:[^"\\]|\\.)*"/g, (token, offset: number) => {
-    keySeparator.lastIndex = offset + token.length;
-    return !keySeparator.test(text) && matching.has(JSON.parse(token) as string) ? "{}" : token;
-  });
-}
-
 function overrideSources(text: string | undefined, live: DenyOverride[]): FindingSource[] {
   if (text === undefined || live.length === 0) return [];
   const permissions = scannerObject(text)?.permissions;
@@ -75,7 +65,7 @@ function overrideSources(text: string | undefined, live: DenyOverride[]): Findin
   const paths = allows.flatMap((value, index) =>
     typeof value === "string" && matching.has(value) ? [["permissions", "allow", index]] : [],
   );
-  const lines = locateJsonPathLines(markAllowValues(text, matching), paths);
+  const lines = locateJsonPathLines(text, paths, { includeArrayStrings: true });
   return paths.map((_, index) => ({
     severity: "high",
     evidence: reportedPositionOrLabels(LOCAL, lines?.[index], LOCAL_OVERRIDE),

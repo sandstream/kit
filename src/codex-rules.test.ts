@@ -5,7 +5,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { parseCodexRules, showPattern } from "./codex-rules.js";
+import { parseCodexRules, parseCodexRulesWithPositions, showPattern } from "./codex-rules.js";
 
 describe("parseCodexRules", () => {
   it("reads the rule the Codex TUI writes, with allow as the default decision", () => {
@@ -65,4 +65,30 @@ describe("parseCodexRules", () => {
     assert.equal(out.length, 1);
     assert.ok(out[0].ok);
   });
+});
+
+it("locates statement starts across comments, multiline arguments and semicolons", () => {
+  const text = [
+    "# A leading comment",
+    "",
+    "  prefix_rule( # An inline comment",
+    '    pattern=["echo", "a;b"],',
+    '    decision="allow",',
+    '  ); prefix_rule(pattern=["printf"], decision="prompt") # Another comment',
+    "unparsed_statement()",
+    'prefix_rule(pattern=["pwd"], decision="forbidden")',
+  ].join("\r\n");
+  const positioned = parseCodexRulesWithPositions(text);
+  assert.deepEqual(
+    positioned.map(({ line }) => line),
+    [3, 6, 7, 8],
+  );
+  assert.deepEqual(
+    positioned.map(({ line: _line, ...statement }) => statement),
+    parseCodexRules(text),
+  );
+  assert.deepEqual(
+    positioned.map(({ ok }) => ok),
+    [true, true, false, true],
+  );
 });
