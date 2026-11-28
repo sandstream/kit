@@ -17,6 +17,7 @@
 import { resolve } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 import { runGhaAudit } from "./gha-audit.js";
+import { hasCiDocumentContent } from "./gha-workflow-triggers.js";
 import { auditCiCoverage, auditDeploymentImageTags } from "./ci-coverage-audit.js";
 import { collectSourceEvidence, reportedSourcePosition } from "./reported-source-evidence.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
@@ -153,12 +154,17 @@ export function runCiAudit(cwd: string): SecurityCheckResult[] {
   const files = [".gitlab-ci.yml", "bitbucket-pipelines.yml"];
   const out: SecurityCheckResult[] = [];
   const unreadable: string[] = [];
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   let scanned = 0;
   for (const f of files) {
     try {
       const bytes = readRegularFileBytesIfPresent(resolve(cwd, f), 256 * 1024);
       if (!bytes) continue;
-      const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      const content = decoder.decode(bytes);
+      if (!hasCiDocumentContent(content)) {
+        unreadable.push(f);
+        continue;
+      }
       out.push(...auditCiYaml(content, f));
       scanned++;
     } catch {
@@ -196,6 +202,7 @@ export function runCiAudit(cwd: string): SecurityCheckResult[] {
       name: "ci-audit",
       status: "pass",
       detail: `${scanned} CI file(s): images pinned, no remote include, no pipe-to-shell`,
+      evidenceStatus: "complete-empty",
     });
   }
   return out;

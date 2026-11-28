@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { auditCiCoverage, auditDeploymentImageTags } from "./ci-coverage-audit.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
-function fixture(files: Record<string, string>, run: (root: string) => void): void {
+function fixture(files: Record<string, string | Buffer>, run: (root: string) => void): void {
   const root = mkdtempSync(join(tmpdir(), "kit-ci-coverage-"));
   try {
     for (const [name, content] of Object.entries(files)) {
@@ -79,6 +79,32 @@ describe("CI gate coverage", () => {
       },
     );
   });
+});
+
+describe("incomplete CI gate evidence", () => {
+  const incompletePeerInputs = [
+    ["empty", "# No pipeline\n"],
+    ["invalid UTF-8", Buffer.from([0xc3, 0x28])],
+  ] as const;
+  for (const [label, content] of incompletePeerInputs) {
+    it(`keeps gate locations when a peer pipeline contains ${label} input`, () => {
+      fixture(
+        {
+          ".gitlab-ci.yml": "test:\n  script: kit check\n",
+          "bitbucket-pipelines.yml": content,
+        },
+        (root) => {
+          const [result] = auditCiCoverage(root);
+          assert.equal(result?.status, "warn");
+          assert.equal(result?.evidenceStatus, "partial");
+          assert.deepEqual(result?.sourceEvidence, {
+            status: "located",
+            locations: [{ file: ".gitlab-ci.yml", line: 2, pattern: "ci-kit-check" }],
+          });
+        },
+      );
+    });
+  }
 });
 
 describe("deployment image tags", () => {

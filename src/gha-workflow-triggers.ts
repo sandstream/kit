@@ -18,6 +18,20 @@ export function stripComments(text: string): string {
     .join("\n");
 }
 
+const YAML_DOCUMENT_START = /^---(?=[ \t\r\n]|$)/m;
+const YAML_DOCUMENT_METADATA = /^(?:\.\.\.[ \t]*|%(?:YAML|TAG)[ \t][^\r\n]*)\r?$/gm;
+const EMPTY_YAML_VALUE = /^(?:null|Null|NULL|~|\{[ \t\r\n]*\}|\[[ \t\r\n]*\])$/;
+
+/** Detect empty YAML documents before the line-based CI audit. */
+export function hasCiDocumentContent(text: string): boolean {
+  return stripComments(text)
+    .split(YAML_DOCUMENT_START)
+    .some((document) => {
+      const body = document.replace(YAML_DOCUMENT_METADATA, "").trim();
+      return body.length > 0 && !EMPTY_YAML_VALUE.test(body);
+    });
+}
+
 const ON_KEY = /^(?:on|"on"|'on')[ \t]*:[ \t]*(.*)$/;
 
 const unquote = (s: string) => s.trim().replace(/^['"]|['"]$/g, "");

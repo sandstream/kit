@@ -32,7 +32,7 @@ import { auditStaticCloudKeys } from "./gha-static-cloud-keys.js";
 import { auditWriteAll } from "./gha-write-all.js";
 import { auditSecretsDump } from "./gha-secrets-dump.js";
 import { PRT_DEFAULT_BLOCK_DATE, pwnRequest } from "./gha-pwn.js";
-import { workflowTriggerLocations } from "./gha-workflow-triggers.js";
+import { hasCiDocumentContent, workflowTriggerLocations } from "./gha-workflow-triggers.js";
 
 const UNPINNED_RULE = {
   id: "CWE-1357",
@@ -195,7 +195,10 @@ export function runGhaAudit(cwd: string): SecurityCheckResult[] {
     try {
       const bytes = readRegularFileBytesIfPresent(join(dir, f));
       text = bytes ? decoder.decode(bytes) : "";
-      if (!text.trim()) throw new Error("workflow has no readable content");
+      if (!hasCiDocumentContent(text)) {
+        unreadable.push(f);
+        continue;
+      }
     } catch {
       unreadable.push(f); // do NOT silently skip — an unread workflow must not be reported clean
       continue;

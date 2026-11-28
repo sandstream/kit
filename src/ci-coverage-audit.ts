@@ -1,18 +1,11 @@
 /** Read-only CI gate and deployment image tag audit. */
-import {
-  closeSync,
-  constants,
-  existsSync,
-  fstatSync,
-  lstatSync,
-  openSync,
-  readSync,
-  readdirSync,
-} from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 import { falsePositiveMarkSchema } from "./finding-evidence.js";
+import { hasCiDocumentContent } from "./gha-workflow-triggers.js";
 import { collectSourceEvidence, reportedSourcePosition } from "./reported-source-evidence.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 interface SourceFile {
   name: string;
@@ -20,6 +13,7 @@ interface SourceFile {
 }
 const MAX_BYTES = 256 * 1024;
 const MAX_FILES = 1_000;
+const decoder = new TextDecoder("utf-8", { fatal: true });
 const SKIP_DIRS = new Set([
   ".git",
   "node_modules",
@@ -47,31 +41,14 @@ function directoryWithoutLink(path: string): boolean {
 }
 
 function readBounded(root: string, name: string, errors: string[]): SourceFile | null {
-  let fd: number;
   try {
-    fd = openSync(join(root, name), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    const bytes = readRegularFileBytesIfPresent(join(root, name), MAX_BYTES);
+    if (bytes) return { name, content: decoder.decode(bytes) };
   } catch {
-    errors.push(name);
-    return null;
+    // A failed file read contributes incomplete evidence.
   }
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_BYTES) throw new Error("not a bounded regular file");
-    const buffer = Buffer.alloc(MAX_BYTES + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const size = readSync(fd, buffer, length, buffer.length - length, null);
-      if (!size) break;
-      length += size;
-    }
-    if (length > MAX_BYTES) throw new Error("file grew while scanning");
-    return { name, content: buffer.subarray(0, length).toString("utf8") };
-  } catch {
-    errors.push(name);
-    return null;
-  } finally {
-    closeSync(fd);
-  }
+  errors.push(name);
+  return null;
 }
 
 function collect(root: string): { ci: SourceFile[]; deploy: SourceFile[]; errors: string[] } {
@@ -91,7 +68,12 @@ function collect(root: string): { ci: SourceFile[]; deploy: SourceFile[]; errors
     }
     seen.add(name);
     const file = readBounded(root, name, errors);
-    if (file) target.push(file);
+    if (!file) return;
+    if (target === ci && !hasCiDocumentContent(file.content)) {
+      errors.push(name);
+      return;
+    }
+    target.push(file);
   };
   for (const name of [".gitlab-ci.yml", "bitbucket-pipelines.yml"]) {
     if (existsSync(join(root, name))) {

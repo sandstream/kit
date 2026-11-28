@@ -132,6 +132,24 @@ describe("CI lint evidence for ASVS V14.1.1", () => {
     assert.equal(asvsCiEvidence(), "verified");
   });
 
+  const emptyCiDocuments = [
+    ["empty GitLab file", ".gitlab-ci.yml", ""],
+    ["whitespace Bitbucket file", "bitbucket-pipelines.yml", " \t\r\n"],
+    ["comment-only GitHub workflow", ".github/workflows/build.yml", "# No pipeline\r\n"],
+    ["empty GitLab mapping", ".gitlab-ci.yml", "---\n{ # No jobs\n}\n...\n"],
+    ["null Bitbucket document", "bitbucket-pipelines.yml", "--- null # No pipeline\n"],
+  ] as const;
+  for (const [label, file, content] of emptyCiDocuments) {
+    it(`cannot verify CI coverage from a ${label}`, () => {
+      mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+      writeFileSync(join(dir, file), content);
+      const check = ciCoverageEvidence(runGhaAudit(dir), runCiAudit(dir));
+      assert.equal(check.evidenceStatus, "unavailable");
+      assert.equal(check.didNotRun, true);
+      assert.equal(asvsCiEvidence(), "unrun");
+    });
+  }
+
   it("preserves clean GitLab coverage and invalidates it when GitHub reports a finding", () => {
     writeFileSync(join(dir, ".gitlab-ci.yml"), "build:\n  script: echo ok\n");
     assert.equal(asvsCiEvidence(), "verified");

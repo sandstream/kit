@@ -148,6 +148,17 @@ describe("deep triage refuses incomplete SkillSpector evidence", () => {
   for (const [label, report, code, message] of [
     ["invalid output", "not a report", 0, /deep scan malformed/i],
     [
+      "a malformed row with a valid sibling",
+      skillspectorSarif({
+        results: [
+          { ruleId: "sample", level: "warning", message: { text: "Synthetic retained finding" } },
+          { ruleId: "invalid", level: "unknown", message: { text: "Invalid level" } },
+        ],
+      }),
+      0,
+      /Synthetic retained finding[\s\S]+deep scan malformed/i,
+    ],
+    [
       "a blocking risk verdict with a medium finding",
       skillspectorSarif({
         results: [

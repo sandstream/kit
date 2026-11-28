@@ -123,6 +123,7 @@ describe("runCiAudit", () => {
       const results = runCiAudit(dir);
       assert.equal(results.length, 1);
       assert.equal(results[0].status, "pass");
+      assert.equal(results[0].evidenceStatus, "complete-empty");
     } finally {
       rmTemp(dir);
     }
@@ -140,6 +141,20 @@ describe("runCiAudit", () => {
       assert.ok(results.every((r) => r.status !== "skip"));
       assert.ok(results.some((r) => r.name.includes("node:latest")));
       assert.ok(results.some((r) => r.name.startsWith("pipe-to-shell")));
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("keeps a readable finding when the other pipeline has no document content", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-ci-empty-peer-"));
+    try {
+      writeFileSync(join(dir, ".gitlab-ci.yml"), "---\n# No jobs\n");
+      writeFileSync(join(dir, "bitbucket-pipelines.yml"), "image: node:latest\n");
+      const rows = runCiAudit(dir);
+      assert.equal(rows.find((row) => row.name === "ci-audit")?.evidenceStatus, "partial");
+      assert.ok(rows.some((row) => row.name.includes("node:latest")));
+      assert.ok(rows.every((row) => row.status !== "pass"));
     } finally {
       rmTemp(dir);
     }
