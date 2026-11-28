@@ -223,8 +223,8 @@ version, its rule pack (for example a Semgrep `p/` pack fetched at run time) or
 its advisory database (Trivy's or Grype's DB, the OSV feed). Two runs, one with
 a scanner release known to accept bad input and one with its fixed successor,
 produce identical receipts once timestamp and signature are removed (measured
-with osv-scanner stubs reporting 1.9.0 and 2.2.4). So a receipt proves *that* a
-gate ran and how it ended, not *which build* judged it. `verify-attestation`
+with osv-scanner stubs reporting 1.9.0 and 2.2.4). So a receipt proves _that_ a
+gate ran and how it ended, not _which build_ judged it. `verify-attestation`
 prints this limit under every verified verdict. Recording versions would be a
 signed schema change and is not done.
 
