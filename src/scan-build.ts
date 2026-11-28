@@ -1,8 +1,9 @@
-import { open, readdir, stat } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { resolve, join, relative, sep } from "node:path";
 import type { EvidencedSecret } from "./finding-evidence.js";
 import { ArtifactIncompleteError, findArtifactSecrets, MAX_BYTES } from "./scan-build-sourcemap.js";
 import { AsarScanIncompleteError, findAsarSecrets, type ArchiveSecret } from "./scan-build-asar.js";
+import { BuildFileError, openBuildFile, readBuildSpan } from "./scan-build-file.js";
 
 /**
  * Walks built-artifact directories looking for leaked credentials. The
@@ -181,15 +182,72 @@ async function scanDirectory(
   return file;
 }
 
-/** Read at most MAX_BYTES + 1 bytes, so a file that grows after stat() cannot be read whole. */
-async function readBounded(path: string): Promise<string | "too-large"> {
-  const handle = await open(path, "r");
+type TextRead = { content: string; issue?: string };
+
+function buildFileIssue(error: unknown): string {
+  if (error instanceof BuildFileError) {
+    return error.code === "not-regular"
+      ? "file is not a regular file"
+      : "file changed while being scanned";
+  }
+  return "file could not be read completely";
+}
+
+async function readTextArtifact(path: string): Promise<TextRead | "too-large"> {
+  const file = await openBuildFile(path);
+  let content = "";
+  let issue: string | undefined;
   try {
-    const buffer = Buffer.alloc(MAX_BYTES + 1);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    return bytesRead > MAX_BYTES ? "too-large" : buffer.subarray(0, bytesRead).toString("utf-8");
+    if (file.size > BigInt(MAX_BYTES)) return "too-large";
+    const buffer = Buffer.alloc(Number(file.size));
+    const { count, problem } = await readBuildSpan(file.handle, buffer, 0);
+    content = buffer.toString("utf-8", 0, count);
+    if (problem) {
+      issue = problem === "eof" ? "file ended early" : "file could not be read completely";
+    } else {
+      await file.verify();
+    }
+  } catch (error) {
+    issue = buildFileIssue(error);
   } finally {
-    await handle.close();
+    try {
+      await file.handle.close();
+    } catch {
+      issue ??= "file could not be closed after reading";
+    }
+  }
+  return { content, issue };
+}
+
+async function scanTextArtifact(
+  path: string,
+  rel: string,
+  hits: BuildHit[],
+  incomplete: BuildScanIssue[],
+): Promise<void> {
+  let read: TextRead | "too-large";
+  try {
+    read = await readTextArtifact(path);
+  } catch (error) {
+    incomplete.push({ file: rel, detail: `${rel}: ${buildFileIssue(error)}` });
+    return;
+  }
+  if (read === "too-large") {
+    const kind = rel.endsWith(".map") ? "source map" : "file";
+    incomplete.push({ file: rel, detail: `${rel}: ${kind} exceeds 5 MiB` });
+    return;
+  }
+  if (read.issue) incomplete.push({ file: rel, detail: `${rel}: ${read.issue}` });
+  try {
+    const findings = findArtifactSecrets(read.content, rel);
+    if (findings.length) hits.push({ file: rel, findings });
+  } catch (error) {
+    if (error instanceof ArtifactIncompleteError && error.findings.length) {
+      hits.push({ file: rel, findings: error.findings });
+    }
+    if (!read.issue) {
+      incomplete.push({ file: rel, detail: `${rel}: ${(error as Error).message}` });
+    }
   }
 }
 
@@ -213,37 +271,8 @@ export async function scanBuildArtifacts(
   for (const path of files) {
     const rel = reportPath(cwd, path);
     if (!isBrowserVisibleNextArtifact(rel)) continue;
-    if (rel.endsWith(".asar")) {
-      await scanAsar(path, rel, hits, incomplete);
-      continue;
-    }
-    let content: string | "too-large";
-    try {
-      content = await readBounded(path);
-    } catch {
-      incomplete.push({ file: rel, detail: `${rel}: file could not be read` });
-      continue;
-    }
-    if (content === "too-large") {
-      const kind = rel.endsWith(".map") ? "source map" : "file";
-      incomplete.push({ file: rel, detail: `${rel}: ${kind} exceeds 5 MiB` });
-      continue;
-    }
-    let findings: EvidencedSecret[];
-    try {
-      findings = findArtifactSecrets(content, rel);
-    } catch (error) {
-      if (error instanceof ArtifactIncompleteError && error.findings.length) {
-        hits.push({ file: rel, findings: error.findings });
-      }
-      incomplete.push({ file: rel, detail: `${rel}: ${(error as Error).message}` });
-      continue;
-    }
-    if (findings.length > 0) {
-      // Report repository-style paths so diagnostics and baselines are stable
-      // across Windows and POSIX hosts.
-      hits.push({ file: rel, findings });
-    }
+    if (rel.endsWith(".asar")) await scanAsar(path, rel, hits, incomplete);
+    else await scanTextArtifact(path, rel, hits, incomplete);
   }
   if (incomplete.length) throw new BuildScanIncompleteError(incomplete, hits);
   return hits;

@@ -21,6 +21,29 @@ function buildFixture(t: TestContext): string {
   return root;
 }
 
+type BuildRead = (
+  buffer: Buffer,
+  offset: number,
+  length: number,
+  position: number,
+) => Promise<{ bytesRead: number; buffer: Buffer }>;
+
+function mockBuildRead(t: TestContext, path: string, read: BuildRead): () => void {
+  const open = fs.open;
+  const mock = t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+    const handle = await open(...args);
+    if (typeof args[0] === "string" && relative(path, args[0]) === "") {
+      t.mock.method(handle, "read", read);
+    }
+    return handle;
+  });
+  syncBuiltinESMExports();
+  return () => {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  };
+}
+
 for (const withFinding of [false, true]) {
   const finding = withFinding ? "with a prior finding" : "without a finding";
   it(`reports a selected directory loss ${finding}`, async (t) => {
@@ -82,28 +105,16 @@ it("retains archive byte evidence when a later archive window cannot be read", a
   const windowSize = 4 * 1024 * 1024;
   truncateSync(path, windowSize + 32);
 
-  const open = fs.open;
   let failed = false;
-  const mock = t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
-    const handle = await open(...args);
-    if (typeof args[0] === "string" && relative(path, args[0]) === "") {
-      t.mock.method(
-        handle,
-        "read",
-        async (buffer: Buffer, offset: number, length: number, position: number) => {
-          if (position !== 0) {
-            failed = true;
-            throw new Error("fixture archive read failed");
-          }
-          buffer.fill(0, offset, offset + length);
-          archive.copy(buffer, offset, 0, Math.min(length, archive.length));
-          return { bytesRead: length, buffer };
-        },
-      );
+  const restore = mockBuildRead(t, path, async (buffer, offset, length, position) => {
+    if (position !== 0) {
+      failed = true;
+      throw new Error("fixture archive read failed");
     }
-    return handle;
+    buffer.fill(0, offset, offset + length);
+    archive.copy(buffer, offset, 0, Math.min(length, archive.length));
+    return { bytesRead: length, buffer };
   });
-  syncBuiltinESMExports();
   try {
     const report = securityCheckToJson(await checkBuiltBundleSecrets(root));
     assert.equal(failed, true);
@@ -122,7 +133,54 @@ it("retains archive byte evidence when a later archive window cannot be read", a
     ]);
     assert.doesNotMatch(JSON.stringify(report), /sk_live|WxYz123|preview/);
   } finally {
-    mock.mock.restore();
-    syncBuiltinESMExports();
+    restore();
   }
 });
+
+for (const withFinding of [false, true]) {
+  const interruption = withFinding ? "a read error after a finding" : "EOF after a clean prefix";
+  it(`reports incomplete text coverage for ${interruption}`, async (t) => {
+    const root = buildFixture(t);
+    const file = "dist/main.js";
+    const path = join(root, file);
+    const head = withFinding ? `// Fixture.\r\n\r\nconst value = "${DUMMY}";\r\n` : "// Clean.\r\n";
+    const prefix = Buffer.from(head);
+    writeFileSync(path, head + "export const unseen = true;\r\n");
+
+    let interrupted = false;
+    const restore = mockBuildRead(t, path, async (buffer, offset, length, position) => {
+      if (position === 0) {
+        const bytesRead = prefix.copy(buffer, offset, 0, Math.min(length, prefix.length));
+        return { bytesRead, buffer };
+      }
+      interrupted = true;
+      if (withFinding) throw Object.assign(new Error("fixture text read failed"), { code: "EIO" });
+      return { bytesRead: 0, buffer };
+    });
+    try {
+      const report = securityCheckToJson(await checkBuiltBundleSecrets(root));
+      assert.equal(interrupted, true);
+      assert.equal(report.status, "fail");
+      assert.equal(report.didNotRun, true);
+      assert.equal(report.scanIncomplete, true);
+      assert.equal(report.evidenceStatus, "partial");
+      assert.match(report.detail, /dist\/main\.js/);
+      if (withFinding) {
+        assert.equal(report.severity, "critical");
+        assert.deepEqual(report.files, [file]);
+        assert.deepEqual(report.findingSources, [
+          {
+            severity: "critical",
+            evidence: { status: "located", locations: [{ file, line: 3, pattern: "stripe-key" }] },
+          },
+        ]);
+      } else {
+        assert.equal(report.severity, "medium");
+        assert.equal(report.findingSources, undefined);
+      }
+      assert.doesNotMatch(JSON.stringify(report), /sk_live|WxYz123|preview/);
+    } finally {
+      restore();
+    }
+  });
+}
