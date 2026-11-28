@@ -18,6 +18,11 @@ function report(content: unknown, name = "report.json") {
 }
 
 const EMPTY_SARIF = { runs: [{ tool: { driver: { name: "public-scanner" } }, results: [] }] };
+const EMPTY_UNBOUND_IMPORT = {
+  count: 0,
+  findings: [],
+  deploymentEvidence: { status: "unverified", reason: "no-independent-binding" },
+};
 
 it("imports findings from an incomplete SARIF report and labels the coverage", () => {
   const result = fixture.run([
@@ -82,7 +87,7 @@ for (const format of ["sarif", "osv"] as const) {
     const data = format === "sarif" ? EMPTY_SARIF : { results: [] };
     const result = fixture.run(["ingest", "--env", "staging", format, report(data), "--json"]);
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), { count: 0, findings: [] });
+    assert.deepEqual(JSON.parse(result.stdout), EMPTY_UNBOUND_IMPORT);
   });
 }
 
@@ -275,7 +280,7 @@ syncBuiltinESMExports();
     it(`${format}: accepts a legitimate empty report ${JSON.stringify(data)}`, () => {
       const result = fixture.run(["ingest", format, report(data), "--json"]);
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(JSON.parse(result.stdout), { count: 0, findings: [] });
+      assert.deepEqual(JSON.parse(result.stdout), EMPTY_UNBOUND_IMPORT);
     });
   }
 }
@@ -393,6 +398,17 @@ for (const args of [
   ["unknown", "report.json"],
   ["sarif", "report.json", "extra"],
   ["sarif", "report.json", "-x"],
+  ["sarif", "report.json", "--deployment-receipt", "receipt.json"],
+  ["sarif", "report.json", "--deployment-receipt-sha256", "a".repeat(64)],
+  ["sarif", "report.json", "--deployment-receipt=receipt.json", "--deployment-receipt-sha256=0"],
+  [
+    "sarif",
+    "report.json",
+    "--deployment-receipt=receipt.json",
+    "--deployment-receipt-sha256=" + "a".repeat(64),
+    "--deployment-receipt",
+    "receipt.json",
+  ],
 ]) {
   it(`refuses invalid arguments ${JSON.stringify(args)} without writes`, () => {
     report(EMPTY_SARIF);
@@ -415,7 +431,7 @@ for (const args of [
     report(EMPTY_SARIF);
     const result = fixture.run([...args, "--json"]);
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), { count: 0, findings: [] });
+    assert.deepEqual(JSON.parse(result.stdout), EMPTY_UNBOUND_IMPORT);
   });
 }
 
@@ -439,7 +455,7 @@ it("reads a dash-prefixed filename after the option separator", () => {
   const file = report(EMPTY_SARIF, "-report.json");
   const result = fixture.run(["ingest", "sarif", "--json", "--", file]);
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { count: 0, findings: [] });
+  assert.deepEqual(JSON.parse(result.stdout), EMPTY_UNBOUND_IMPORT);
 });
 
 for (const failure of ["missing", "directory", "permissions"] as const) {

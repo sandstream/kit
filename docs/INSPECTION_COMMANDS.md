@@ -128,7 +128,7 @@ Kit ingest reads one local report and prints normalized findings.
 It does not store findings, launch a scanner, or contact a cloud service.
 It suppresses post-command registry notices, including in interactive use.
 
-Exit 0 confirms a valid import, including reports with findings.
+For a report-only import, exit 0 confirms a valid import, including reports with findings.
 A completed SARIF scan without findings has a run with an empty results array.
 Missing results, a stopped run, or a reported execution error indicate a coverage gap.
 A partial report with readable findings prints them and adds `"coverage": "partial"` to JSON output.
@@ -224,6 +224,9 @@ A missing report file has status `missing`. A file Kit cannot read has status `u
 The output states that an external report does not verify the current account state.
 Displayed findings mask recognized credentials and remove terminal controls.
 The parser retains original identities for other consumers.
+
+To verify a historical SARIF observation for a specific artifact and scope,
+supply an independently reviewed [deployment receipt](DEPLOYMENT_OBSERVATIONS.md).
 
 ## Client-exposure check evidence
 

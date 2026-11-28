@@ -309,7 +309,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
   health: ["--accept-user-surfaces", "--attest", "--json", "--mode", "--no-auto-install"],
   hooks: ["--force"],
   identity: ["--public"],
-  ingest: ["--json"],
+  ingest: ["--deployment-receipt", "--deployment-receipt-sha256", "--json"],
   init: [
     "--auto",
     "--category",

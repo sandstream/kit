@@ -1455,8 +1455,18 @@
     },
     "ingest": {
       "kind": "command",
-      "summary": "Validate a local SARIF / OSV / Cloudflare audit report and print normalized findings (kit ingest <sarif|osv|cloudflare-audit> <file>)",
-      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+      "summary": "Validate a local SARIF / OSV / Cloudflare audit report and print findings. Optionally bind a SARIF observation to an independently pinned receipt.",
+      "x-kit-accepted-flags": [
+        "--deployment-receipt",
+        "--deployment-receipt-sha256",
+        "--env",
+        "--help",
+        "--json",
+        "--non-interactive",
+        "--read-only",
+        "--readonly",
+        "--version"
+      ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
       "x-kit-flags-without-values": [
