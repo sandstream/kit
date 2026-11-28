@@ -55,6 +55,63 @@ it("recalls imported work in another clone carrying the same explicit project id
   }
 });
 
+it("keeps conflicting clone registrations out of automatic recall and bookmark scope", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "kit-project-identity-conflict-"));
+  t.after(() => rmTemp(dir));
+  const selected = join(dir, "selected");
+  const reused = join(dir, "reused");
+  const ids = ["018f55d8-df5d-7f2a-a8c9-e3518d89d42f", "018f55d8-df5d-7f2a-a8c9-e3518d89d42e"];
+  const setProject = (root: string, index: number) =>
+    writeFileSync(join(root, ".kit.toml"), `[memory]\nproject_id = "${ids[index]}"\n`);
+  for (const root of [selected, reused]) {
+    mkdirSync(root);
+    setProject(root, 0);
+  }
+  const record = (db: ReturnType<typeof openMemoryDb>, label: string) => {
+    upsertSession(db, { sessionId: label, harness: "codex" });
+    insertMessage(db, {
+      uuid: label,
+      sessionId: label,
+      type: "assistant",
+      content: `conflictingidentitymarker ${label}`,
+      cwd: reused,
+    });
+    saveThread(db, { name: label, sessionId: label, projectPath: reused });
+  };
+  const sourcePath = join(dir, "source.db");
+  const source = openMemoryDb(sourcePath);
+  try {
+    record(source, "historical");
+  } finally {
+    source.close();
+  }
+  setProject(reused, 1);
+  const target = openMemoryDb(join(dir, "target.db"));
+  try {
+    record(target, "current");
+    mergeDb(target, sourcePath);
+    assert.deepEqual(
+      searchMessages(target, "conflictingidentitymarker", { projectPath: selected }),
+      [],
+    );
+    assert.deepEqual(listThreads(target, { projectPath: selected }), []);
+    for (const projectPath of [reused, undefined]) {
+      const hits = searchMessages(target, "conflictingidentitymarker", { projectPath });
+      assert.deepEqual(hits.map(({ uuid }) => uuid).sort(), ["current", "historical"]);
+      assert.deepEqual(
+        listThreads(target, { projectPath })
+          .map(({ name }) => name)
+          .sort(),
+        ["current", "historical"],
+      );
+    }
+    const retained = target.prepare("SELECT DISTINCT project_id FROM memory_projects").all();
+    assert.deepEqual(retained.map(({ project_id }) => project_id).sort(), [...ids].sort());
+  } finally {
+    target.close();
+  }
+});
+
 it(
   "initializes one durable project identity through the real CLI and reuses it",
   { timeout: 90_000 },

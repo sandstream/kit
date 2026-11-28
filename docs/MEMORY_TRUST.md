@@ -48,6 +48,10 @@ Bookmark labels appear on one line so they cannot add another displayed command.
 Saving a bookmark selects a session from the current worktree unless you specify `--session`.
 The bookmark keeps the session's recorded directory separately from its local recall scope.
 Imported paths remain historical evidence. Missing paths remain unknown.
+Automatic bookmark selection and origin inference use messages outside quarantine.
+You can still name an archived session with `kit memory save --session`.
+Named and numbered resume follow the same project scope as the bookmark list.
+Use `kit memory resume --global` to select a bookmark from another project.
 
 Native session files must exist on the current machine for live resume.
 Kit does not check their availability or filter the transcript that the native client opens.

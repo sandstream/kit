@@ -102,7 +102,9 @@ function recordedOrigin(db: DatabaseSync, sessionId: string, scope?: string) {
   const matches = scope ? currentWorktreeScope(scope) : undefined;
   let latest: { cwd: string; recall_cwd: string | null } | undefined;
   const rows = db.prepare(
-    "SELECT cwd, recall_cwd FROM messages WHERE session_id = ? AND cwd IS NOT NULL AND trim(cwd) != '' ORDER BY timestamp DESC, id DESC",
+    `SELECT cwd, recall_cwd FROM messages
+     WHERE session_id = ? AND quarantined IS 0 AND cwd IS NOT NULL AND trim(cwd) != ''
+     ORDER BY timestamp DESC, id DESC`,
   );
   for (const row of rows.iterate(sessionId)) {
     const origin = row as { cwd: string; recall_cwd: string | null };
@@ -175,14 +177,15 @@ export function removeThread(db: DatabaseSync, name: string): boolean {
   return Number(db.prepare("DELETE FROM saved_threads WHERE name = ?").run(name).changes) > 0;
 }
 
-/** Most recent session in this worktree, without sibling or cross-clone recall. */
+/** Most recent visible session in this worktree, without sibling or cross-clone recall. */
 export function latestSessionId(
   db: DatabaseSync,
   opts: { projectPath?: string } = {},
 ): string | undefined {
   const matches = opts.projectPath ? currentWorktreeScope(opts.projectPath) : undefined;
   const rows = db.prepare(
-    "SELECT session_id, COALESCE(recall_cwd, cwd) AS scope FROM messages ORDER BY timestamp DESC, id DESC",
+    `SELECT session_id, COALESCE(recall_cwd, cwd) AS scope FROM messages
+     WHERE quarantined IS 0 ORDER BY timestamp DESC, id DESC`,
   );
   for (const row of rows.iterate()) {
     if (!matches || matches(row.scope as string | null)) return row.session_id as string;
@@ -199,7 +202,9 @@ export function resolveThread(
   if (/^\d+$/.test(ref)) {
     return listThreads(db, opts)[Number(ref) - 1];
   }
-  return getThread(db, ref);
+  return opts.projectPath
+    ? listThreads(db, opts).find((thread) => thread.name === ref)
+    : getThread(db, ref);
 }
 
 export function resumeCommandsForThread(t: SavedThread): string[] {
