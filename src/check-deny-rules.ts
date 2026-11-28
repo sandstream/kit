@@ -26,7 +26,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { KIT_DENY_RULES, denyRulesMarkerPath } from "./agent-config-strict.js";
+import { scannerObject, scannerRecord } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { locateJsonPathLines } from "./json-property-lines.js";
 import {
   allowsOverridingKitDeny,
   heldKitDenyRules,
@@ -34,24 +36,50 @@ import {
   permissionListsOf,
   type DenyOverride,
 } from "./kit-deny-rules.js";
+import {
+  reportedFindingLabels,
+  reportedPositionOrLabels,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 
 const NAME = "deny rule liveness";
 const SETTINGS = ".claude/settings.json";
 const LOCAL = ".claude/settings.local.json";
 const REPAIR = "Run: kit agent-config (it appends the missing deny rules and keeps the rest)";
+const LOCAL_OVERRIDE = "kit-deny-rule-local-override";
 
-function readOrNull(path: string): string | null {
+function readSettings(path: string): { text?: string; unavailable?: true } {
   try {
-    return readFileSync(path, "utf-8");
-  } catch {
-    return null;
+    return { text: readFileSync(path, "utf-8") };
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? {} : { unavailable: true };
   }
 }
 
-function overridesIn(root: string): DenyOverride[] {
-  const local = readOrNull(resolve(root, LOCAL));
-  const lists = local === null ? null : permissionListsOf(local);
-  return lists ? allowsOverridingKitDeny(lists.allow) : [];
+function markAllowValues(text: string, matching: ReadonlySet<string>): string {
+  const keySeparator = /[ \t\r\n]*:/y;
+  // The JSON has already parsed. Only replace matching values, leaving keys, indexes and lines
+  // intact. The existing JSON locator can then locate the object standing in for each string.
+  return text.replace(/"(?:[^"\\]|\\.)*"/g, (token, offset: number) => {
+    keySeparator.lastIndex = offset + token.length;
+    return !keySeparator.test(text) && matching.has(JSON.parse(token) as string) ? "{}" : token;
+  });
+}
+
+function overrideSources(text: string | undefined, live: DenyOverride[]): FindingSource[] {
+  if (text === undefined || live.length === 0) return [];
+  const permissions = scannerObject(text)?.permissions;
+  if (!scannerRecord(permissions) || !Array.isArray(permissions.allow)) return [];
+  const matching = new Set(live.map(({ allow }) => allow));
+  const allows: unknown[] = permissions.allow;
+  const paths = allows.flatMap((value, index) =>
+    typeof value === "string" && matching.has(value) ? [["permissions", "allow", index]] : [],
+  );
+  const lines = locateJsonPathLines(markAllowValues(text, matching), paths);
+  return paths.map((_, index) => ({
+    severity: "high",
+    evidence: reportedPositionOrLabels(LOCAL, lines?.[index], LOCAL_OVERRIDE),
+  }));
 }
 
 function describeOverrides(overrides: DenyOverride[]): string {
@@ -68,28 +96,70 @@ const fail = (detail: string): SecurityCheckResult => ({
   suggestion: REPAIR,
 });
 
+function coverageFailure(
+  detail: string,
+  evidenceStatus: "malformed" | "unavailable",
+): SecurityCheckResult {
+  return { ...fail(detail), didNotRun: true, scanIncomplete: true, evidenceStatus };
+}
+
+function missingRuleFailure(
+  missing: string[],
+  live: DenyOverride[],
+  local: string | undefined,
+): SecurityCheckResult {
+  const allowed = live.length > 0 ? `; ${LOCAL} allows ${describeOverrides(live)}` : "";
+  const findingSources = missing.map<FindingSource>((rule) => ({
+    severity: "high",
+    evidence: reportedFindingLabels(SETTINGS, rule),
+  }));
+  const sources = overrideSources(local, live);
+  findingSources.push(...sources);
+  const located = sources.filter(({ evidence }) => evidence.status === "located").length;
+  return {
+    ...fail(
+      `${missing.length} of kit's deny rule(s) missing from ${SETTINGS}: ${missing.join(", ")}${allowed}`,
+    ),
+    hasFindings: true,
+    findingSources,
+    expectedReportedFindingCount: findingSources.length - located,
+    ...(located > 0 && { expectedLocatedFindingCount: located }),
+  };
+}
+
+function localOverrideReport(cwd: string, missing: string[]) {
+  const local = readSettings(resolve(cwd, LOCAL)).text;
+  const localLists = local === undefined ? null : permissionListsOf(local);
+  const overrides = allowsOverridingKitDeny(localLists?.allow ?? []);
+  const live = overrides.filter((o) => missing.includes(o.deny));
+  return { local, overrides, live };
+}
+
 /** The row. `cwd` is the governed root. */
 export async function checkKitDenyRules(cwd: string = process.cwd()): Promise<SecurityCheckResult> {
-  const text = readOrNull(resolve(cwd, SETTINGS));
-  const lists = text === null ? null : permissionListsOf(text);
+  const { text, unavailable } = readSettings(resolve(cwd, SETTINGS));
+  const lists = text === undefined ? null : permissionListsOf(text);
   const setUp =
     existsSync(denyRulesMarkerPath(cwd)) || heldKitDenyRules(lists?.deny ?? []).length > 0;
   if (!setUp) {
     const detail = "kit agent-config has not written deny rules in this checkout";
     return { category: "exposure", name: NAME, status: "skip", detail };
   }
-  if (text !== null && lists === null) {
-    return fail(`${SETTINGS} does not parse as a JSON object, so none of kit's deny rules apply`);
-  }
-  const missing = missingKitDenyRules(lists?.deny ?? []);
-  const overrides = overridesIn(cwd);
-  const live = overrides.filter((o) => missing.includes(o.deny));
-  if (missing.length > 0) {
-    const allowed = live.length > 0 ? `; ${LOCAL} allows ${describeOverrides(live)}` : "";
-    return fail(
-      `${missing.length} of kit's deny rule(s) missing from ${SETTINGS}: ${missing.join(", ")}${allowed}`,
+  if (unavailable) {
+    return coverageFailure(
+      `${SETTINGS} could not be read, so kit cannot verify the deny rules`,
+      "unavailable",
     );
   }
+  if (text !== undefined && lists === null) {
+    return coverageFailure(
+      `${SETTINGS} does not parse as a JSON object, so none of kit's deny rules apply`,
+      "malformed",
+    );
+  }
+  const missing = missingKitDenyRules(lists?.deny ?? []);
+  const { local, overrides, live } = localOverrideReport(cwd, missing);
+  if (missing.length > 0) return missingRuleFailure(missing, live, local);
   const inert =
     overrides.length > 0
       ? `; ${LOCAL} allows ${describeOverrides(overrides)}, inert while the deny rules stay`

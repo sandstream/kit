@@ -17,6 +17,11 @@ import {
   type DanglingRef,
 } from "./instruction-constraints-repo.js";
 import type { RuleChange } from "./instruction-constraints.js";
+import {
+  reportedPositionOrLabels,
+  validatedGitFindingFile,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 
 const HARNESSES = "Claude Code, Codex, Cursor, Gemini CLI, Copilot, Windsurf";
 const SHOWN = 10;
@@ -29,6 +34,34 @@ const EVIDENCE: Record<DanglingRef["evidence"], string> = {
 };
 
 const plural = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? "" : "s"}`;
+
+function constraintSource(
+  location: { file: string; line: number },
+  pattern: string,
+  revision?: string,
+): FindingSource {
+  const file = validatedGitFindingFile(location.file);
+  return {
+    severity: "low",
+    evidence: reportedPositionOrLabels(
+      file,
+      file === undefined ? undefined : location.line,
+      pattern,
+    ),
+    ...(revision && { revision }),
+  };
+}
+
+function constraintFindingFields(findingSources: FindingSource[]) {
+  const located = findingSources.filter(({ evidence }) => evidence.status === "located").length;
+  const reported = findingSources.length - located;
+  return {
+    hasFindings: true as const,
+    findingSources,
+    ...(located && { expectedLocatedFindingCount: located }),
+    ...(reported && { expectedReportedFindingCount: reported }),
+  };
+}
 
 function danglingRow(root: string): SecurityCheckResult {
   const NAME = "instruction rules naming missing code";
@@ -51,7 +84,11 @@ function danglingRow(root: string): SecurityCheckResult {
       name: NAME,
       status: "warn",
       severity: "low",
-      hasFindings: true,
+      ...constraintFindingFields(
+        scan.dangling.map((finding) =>
+          constraintSource(finding, "instruction-rule-reference-missing"),
+        ),
+      ),
       detail: `${plural(scan.dangling.length, "rule reference")} name code that is gone (${scope})${note}`,
       files: scan.dangling
         .slice(0, SHOWN)
@@ -93,7 +130,15 @@ function headRow(root: string): SecurityCheckResult {
       name: NAME,
       status: "warn",
       severity: "low",
-      hasFindings: true,
+      ...constraintFindingFields(
+        cmp.changes.map((change) =>
+          constraintSource(
+            { file: cmp.prefix + change.file, line: change.line },
+            `instruction-rule-${change.kind}`,
+            cmp.revision,
+          ),
+        ),
+      ),
       detail: `${plural(cmp.changes.length, "committed rule line")} removed or weakened in ${changed} (line numbers are HEAD's)${note}`,
       files: cmp.changes.slice(0, SHOWN).map(describeChange),
       suggestion:
