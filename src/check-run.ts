@@ -194,7 +194,12 @@ async function securityRows(cwd: string, online: boolean | undefined, config: ki
     ...(await checkVendorCliPins(cwd, config.secrets)),
     ...runtimes,
     ...installs,
-    ...(await checkGlobalPackages(cwd)),
+    ...(await checkGlobalPackages(
+      cwd,
+      undefined,
+      config.tools,
+      resolveAirGap(config.air_gap).enabled,
+    )),
     ...checkMiseLatest(cwd),
     ...checkWatchFreshness(cwd),
   ];
