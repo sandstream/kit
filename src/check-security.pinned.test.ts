@@ -65,6 +65,47 @@ describe("checkPinnedVersions", () => {
   });
 });
 
+it("reports unreadable or malformed Python input and preserves known npm pin findings", async () => {
+  const file = "requirements.txt";
+  const invalid = Buffer.concat([
+    Buffer.from("fixture-python==1.2.3\n# fixture "),
+    Buffer.of(0xc3, 0x28),
+  ]);
+  const absentNpmCases = [
+    { name: file, body: invalid, status: "malformed" },
+    { name: file + "/fixture", body: "", status: "unavailable" },
+  ];
+  for (const { name, body, status } of absentNpmCases) {
+    const row = securityCheckToJson(await inRepo({ [name]: body }));
+    assert.equal(row.status, "warn");
+    assert.equal(row.evidenceStatus, status);
+    assert.equal(row.didNotRun, true);
+    assert.equal(row.scanIncomplete, true);
+    assert.match(row.detail, /requirements\.txt/);
+    assert.equal(row.findingSources, undefined);
+  }
+
+  const manifest = JSON.stringify({ dependencies: { alpha: "^1.2.0" } }, null, 2);
+  const row = securityCheckToJson(
+    await inRepo({ "package.json": manifest, [file + "/fixture"]: "" }),
+  );
+  assert.equal(row.status, "warn");
+  assert.equal(row.evidenceStatus, "partial");
+  assert.equal(row.didNotRun, true);
+  assert.equal(row.scanIncomplete, true);
+  assert.equal(row.hasFindings, true);
+  assert.match(row.detail, /1 unpinned dependencies.*requirements\.txt/);
+  assert.deepEqual(
+    row.findingSources?.map(({ evidence }) => evidence),
+    [
+      {
+        status: "located",
+        locations: [{ file: "package.json", line: 3, pattern: "unpinned-node-range" }],
+      },
+    ],
+  );
+});
+
 describe("pinned versions with an invalid npm manifest", () => {
   for (const [label, manifest] of [
     ["null root", "null"],

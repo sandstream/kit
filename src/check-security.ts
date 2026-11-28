@@ -2,7 +2,7 @@ import { advisoryOptionsFor, checkDependencySurface } from "./check-dependency-s
 import { localAirGapRefusal, type AirGapRefusal } from "./airgap/local-posture.js";
 import { auditDecision } from "./audit-exceptions.js";
 import { skipsBasicScan } from "./basic-scan-skip.js";
-import { readFile, access, readdir, realpath } from "node:fs/promises";
+import { access, readdir, realpath } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
@@ -54,7 +54,7 @@ import type { AlpineSourceEvidence } from "./check-apk-sources.js";
 import { checkMavenSbomCoverage } from "./maven-sbom.js";
 import type { SecurityLevel } from "./check-projects.js";
 import { ruleForCheck, type RuleRef } from "./rules/catalog.js";
-import { unpinnedRequirements } from "./pinned-requirements.js";
+import { readPinnedRequirements, unpinnedRequirements } from "./pinned-requirements.js";
 import {
   ensureBumblebee,
   runScan,
@@ -934,8 +934,19 @@ function readPinnedManifest(root: string) {
   return { reason: "package.json could not be parsed safely. Its pins were not checked" };
 }
 
+function pinInputCoverage(npmRead: boolean, npmGap: string | undefined, pythonGap?: ScannerGap) {
+  if (!pythonGap) return npmGap ? { scanIncomplete: true as const } : {};
+  return {
+    scanIncomplete: true,
+    didNotRun: true,
+    evidenceStatus: npmRead ? "partial" : pythonGap.status,
+  } as const;
+}
+
 export async function checkPinnedVersions(root: string): Promise<SecurityCheckResult> {
   const { observed, reason } = readPinnedManifest(root);
+  const { text: requirements, gap: pythonGap } = readPinnedRequirements(root);
+  const coverage = pinInputCoverage(!!observed, reason, pythonGap);
   let unpinnedNode = 0;
   let nodeSources: FindingSource[] = [];
   const checked: string[] = [];
@@ -946,7 +957,7 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
     status,
     detail,
     ...(status === "warn" ? { severity: "medium" as const } : {}),
-    ...(reason ? { scanIncomplete: true as const } : {}),
+    ...coverage,
   });
   if (observed) {
     const { bytes, content, manifest } = observed;
@@ -971,24 +982,23 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
       if (cover.reason) staleLock = cover.reason;
     }
   }
-  const requirements = await readFile(resolve(root, "requirements.txt"), "utf-8").catch(
-    () => undefined,
-  );
   const unpinnedPython = requirements === undefined ? [] : unpinnedRequirements(requirements);
   if (requirements !== undefined) checked.push("requirements.txt");
   const count = unpinnedNode + unpinnedPython.length;
+  const coverageNote = [staleLock, pythonGap?.reason].filter(Boolean).join(". ");
   if (count > 0) {
-    const note = staleLock ? ` (${staleLock})` : "";
+    const note = coverageNote ? ` (${coverageNote})` : "";
     const pythonSources = unpinnedPython.map(({ line }) => ({
       evidence: reportedSourcePosition("requirements.txt", line, "unpinned-python-requirement"),
     }));
     return {
       ...result("warn", `${count} unpinned dependencies${note}`),
+      ...(pythonGap ? { hasFindings: true } : {}),
       findingSources: [...nodeSources, ...pythonSources],
       expectedLocatedFindingCount: count,
     };
   }
-  if (staleLock) return result("warn", staleLock);
+  if (coverageNote) return result("warn", coverageNote);
   if (checked.length === 0) return result("skip", "no package.json or requirements.txt to check");
   return result("pass", `all dependencies pinned (${checked.join(", ")})`);
 }
