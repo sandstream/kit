@@ -8,6 +8,7 @@ import { resolveConfigPath } from "../cli-shared.js";
 import { hasMarker, scanProvidersTracked } from "../scan-detect.js";
 import { DEFAULT_SCAN_TIMEOUT_MS, isFailedRun } from "../scan-abort.js";
 import { sanitizeDisplayText } from "../display-text.js";
+import type { Baseline, BaselineIssue } from "../baseline.js";
 import type { VerifyResult } from "../airgap/threat-data.js";
 import {
   applyScopeGate,
@@ -47,8 +48,15 @@ interface ScanVerdict {
   bad: number;
   gate: ScanGate;
   scopeGaps: ScanScopeGap[];
+  baselineIssue?: BaselineIssue;
   strict: boolean;
   ok: boolean;
+}
+
+interface ScanEvidence {
+  merged: MergedFinding[];
+  runs: ScannerRun[];
+  scopeGaps: ScanScopeGap[];
 }
 
 export async function cmdScan(): Promise<boolean> {
@@ -81,18 +89,20 @@ export async function cmdScan(): Promise<boolean> {
         offline ? {} : await fetchToolingTokens(config, airgap.scanners),
       );
 
-  if (hasFlag(process.argv, "--update-baseline")) {
+  const evidence = { merged, runs, scopeGaps };
+  const update = hasFlag(process.argv, "--update-baseline");
+  const { loadBaselineForGate } = await import("../baseline.js");
+  const { baseline, issue } = await loadBaselineForGate(cwd);
+  if (update) {
     const gate = assessScanHealth(runs, scopeGaps, { ...policy, strict: true });
-    printGate(gate);
-    if (!gate.ok || !hasCompletedScan(runs)) {
-      console.error("Scan coverage cannot support a baseline update.");
-      return false;
-    }
-    await updateScanBaseline(cwd, merged);
-    return true;
+    const covered = gate.ok && hasCompletedScan(runs);
+    if (!issue) printGate(gate);
+    if (!covered) console.error("Scan coverage cannot support a baseline update.");
+    if (!issue) return covered && updateScanBaseline(cwd, merged, baseline);
   }
-  const verdict = await judgeScan(cwd, config, { merged, runs, scopeGaps }, policy);
-  await printVerdict(verdict);
+
+  const verdict = await judgeScan(config, evidence, policy, baseline, issue);
+  await printVerdict(verdict, update);
   return verdict.ok;
 }
 
@@ -300,15 +310,19 @@ async function executeScanners(
  * --update-baseline: freeze the current findings as accepted (#59 noise-reduction), reusing the
  * shared .kit-baseline.json under a "scan" category.
  */
-async function updateScanBaseline(cwd: string, merged: MergedFinding[]): Promise<void> {
+async function updateScanBaseline(
+  cwd: string,
+  merged: MergedFinding[],
+  baseline: Baseline,
+): Promise<boolean> {
   const { dedupKey } = await import("../scanners.js");
-  const { loadBaseline, baselineSet, saveBaseline } = await import("../baseline.js");
-  const bl = await loadBaseline(cwd);
-  baselineSet(bl, "scan", "findings", merged.map(dedupKey));
-  await saveBaseline(bl, cwd);
+  const { baselineSet, saveBaseline } = await import("../baseline.js");
+  baselineSet(baseline, "scan", "findings", merged.map(dedupKey));
+  await saveBaseline(baseline, cwd);
   console.log(
     `${c.green}baseline updated${c.reset}  ${c.dim}${merged.length} scan finding(s) accepted into .kit-baseline.json${c.reset}`,
   );
+  return true;
 }
 
 function scanPolicy(config: kitConfig, planned: readonly ScannerDef[]) {
@@ -329,15 +343,15 @@ function assessScanHealth(
 }
 
 async function judgeScan(
-  cwd: string,
   config: kitConfig,
-  evidence: { merged: MergedFinding[]; runs: ScannerRun[]; scopeGaps: ScanScopeGap[] },
+  { merged, runs, scopeGaps }: ScanEvidence,
   policy: ReturnType<typeof scanPolicy>,
+  baseline: Baseline,
+  baselineIssue?: BaselineIssue,
 ): Promise<ScanVerdict> {
   const { suppressBaselined } = await import("../scanners.js");
-  const { loadBaseline, baselineGet } = await import("../baseline.js");
-  const accepted = new Set(baselineGet(await loadBaseline(cwd), "scan", "findings"));
-  const { merged, runs, scopeGaps } = evidence;
+  const { baselineGet } = await import("../baseline.js");
+  const accepted = new Set(baselineGet(baseline, "scan", "findings"));
   const { kept, suppressed } = suppressBaselined(merged, accepted);
   const { findings, intel } = await withExploitIntel(kept, config);
   // A CVE in CISA KEV is exploited in the wild: it fails the scan whatever its severity label says.
@@ -367,8 +381,9 @@ async function judgeScan(
     bad,
     gate,
     scopeGaps,
+    baselineIssue,
     strict,
-    ok: bad === 0 && gate.ok,
+    ok: !baselineIssue && bad === 0 && gate.ok,
   };
 }
 
@@ -405,7 +420,15 @@ async function withExploitIntel(
   };
 }
 
-async function printVerdict(v: ScanVerdict): Promise<void> {
+function printBaselineIssue(issue: BaselineIssue, update: boolean): void {
+  const label = update ? "Baseline update refused" : "Baseline policy could not be verified";
+  console.error(
+    `${c.red}✗ ${label} (${issue.status}). ${sanitizeDisplayText(issue.detail)}${c.reset}`,
+  );
+}
+
+async function printVerdict(v: ScanVerdict, update: boolean): Promise<void> {
+  if (v.baselineIssue) printBaselineIssue(v.baselineIssue, update);
   const completed = hasCompletedScan(v.runs);
   const reportedMarks = v.runs.flatMap((run) => run.reportedMarks ?? []);
   const coverage =
@@ -422,7 +445,13 @@ async function printVerdict(v: ScanVerdict): Promise<void> {
     }));
     console.log(
       JSON.stringify(
-        toSarif(v.findings, coverage === undefined, scanners, v.scopeGaps, reportedMarks),
+        toSarif(
+          v.findings,
+          coverage === undefined && !v.baselineIssue,
+          scanners,
+          { scopeGaps: v.scopeGaps, baselineIssue: v.baselineIssue },
+          reportedMarks,
+        ),
         null,
         2,
       ),
@@ -443,6 +472,7 @@ async function printVerdict(v: ScanVerdict): Promise<void> {
           exploitIntel: intel,
           coverage,
           ...(v.scopeGaps.length ? { scopeGaps: v.scopeGaps } : {}),
+          ...(v.baselineIssue ? { baselineIssue: v.baselineIssue } : {}),
         },
         null,
         2,
@@ -456,7 +486,7 @@ async function printVerdict(v: ScanVerdict): Promise<void> {
   );
   printRuns(v.runs);
   console.log("");
-  printFindings(v.findings, v.suppressed, completed, v.scopeGaps.length > 0, reportedMarks.length);
+  printFindings(v, completed, reportedMarks.length);
   const kev = v.findings.filter((f) => f.kev).length;
   if (v.bad > 0) {
     console.log(
@@ -493,19 +523,14 @@ function hasCompletedScan(runs: ScannerRun[]): boolean {
   return runs.some((run) => run.status === "ran");
 }
 
-function printFindings(
-  findings: MergedFinding[],
-  suppressed: number,
-  completed: boolean,
-  scopeIncomplete: boolean,
-  reportedMarks: number,
-): void {
+function printFindings(v: ScanVerdict, completed: boolean, reportedMarks: number): void {
+  const { findings, suppressed, scopeGaps, baselineIssue } = v;
   if (findings.length === 0) {
     if (!completed) {
       console.log("  No scanner completed. Scan coverage is unverified.");
       return;
     }
-    if (scopeIncomplete) {
+    if (scopeGaps.length > 0) {
       console.log(
         `  ${c.yellow}Scan coverage is incomplete. No findings from the completed scans.${c.reset}`,
       );
@@ -515,8 +540,9 @@ function printFindings(
       console.log("  No active findings. Review the reported unverified suppression marks.");
       return;
     }
+    const tone = baselineIssue ? c.dim : c.green;
     console.log(
-      `  ${c.green}no findings${suppressed > 0 ? " (after baseline)" : " from the scanners that ran"}${c.reset}`,
+      `  ${tone}no findings${suppressed > 0 ? " (after baseline)" : " from the scanners that ran"}${c.reset}`,
     );
     return;
   }

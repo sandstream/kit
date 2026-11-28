@@ -15,6 +15,7 @@ import {
   SARIF_SOURCE_PATTERN_PROPERTY,
 } from "./sarif-source-evidence.js";
 import type { DeclaredScannerCoverage } from "./adapters/ingest.js";
+import type { BaselineIssue } from "./baseline.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import type { LockPkg } from "./supply-chain.js";
 import type { ScanScopeGap } from "./scan-plan.js";
@@ -117,7 +118,10 @@ export function toSarif(
   findings: SecurityCheckResult[],
   executionSuccessful?: boolean,
   scannerCoverage?: readonly DeclaredScannerCoverage[],
-  scopeGaps?: readonly ScanScopeGap[],
+  {
+    scopeGaps,
+    baselineIssue,
+  }: { scopeGaps?: readonly ScanScopeGap[]; baselineIssue?: BaselineIssue } = {},
   reportedMarks?: readonly SemgrepReportedMark[],
 ): unknown {
   const rules = [...new Map(findings.map((f) => [f.name, f])).values()].map((f) => ({
@@ -138,6 +142,7 @@ export function toSarif(
     ...(scannerCoverage?.length ? { scannerCoverage } : {}),
     ...(scopeGaps?.length ? { scopeGaps } : {}),
     ...(reportedMarks?.length ? { [SARIF_REPORTED_SEMGREP_MARKS_PROPERTY]: reportedMarks } : {}),
+    ...(baselineIssue ? { baselineIssue } : {}),
   };
   return {
     version: "2.1.0",

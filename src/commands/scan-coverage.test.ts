@@ -149,6 +149,7 @@ describe("kit scan: baseline evidence", { skip }, () => {
     });
     assert.equal(result.exitCode, 1);
     assert.match(result.stderr, /coverage cannot support a baseline update/i);
+    assert.match(result.stderr, /baseline update refused \(malformed\)/i);
     assert.equal(readFileSync(baseline, "utf8"), original);
   });
 });
