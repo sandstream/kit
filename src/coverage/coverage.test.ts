@@ -11,9 +11,10 @@ import {
   indexResults,
   type Bucket,
 } from "./coverage.js";
-import { buildStandardReport } from "./standard.js";
+import { buildStandardReport, formatStandardText } from "./standard.js";
 import { NIST_800_53 } from "./nist-800-53.js";
-import type { SecurityCheckResult } from "../check-security.js";
+import { OWASP_LLM_TOP10 } from "./owasp-llm-top10.js";
+import { bumblebeeStaleCatalogVerdict, type SecurityCheckResult } from "../check-security.js";
 
 const VALID_BUCKETS: Bucket[] = ["auto", "gap", "manual", "na"];
 
@@ -124,12 +125,12 @@ describe("coverage honesty disclaimer", () => {
     assert.match(d, /kit coverage --verify/);
   });
 
-  it("a BOUND run reports verified / failing / not-run instead", () => {
+  it("a BOUND run reports verified / failing / unverified instead", () => {
     // The bound branch must not also carry the "run --verify" hint — it IS the verified
     // run, and telling the reader to do what they just did would be noise.
     const s = { ...summarize(buildCoverageEntries()), autoVerified: 6, autoFailing: 0, autoUnrun: 1 };
     const d = honestyDisclaimer(s);
-    assert.match(d, /6 verified-passing, 0 FAILING, 1 not-run/);
+    assert.match(d, /6 verified-passing, 0 FAILING, 1 unverified/);
     assert.match(d, /mapped is not passing/);
     assert.equal(/kit coverage --verify' to bind/.test(d), false);
   });
@@ -309,5 +310,51 @@ describe("coverage --verify: an incomplete backing row does not verify a control
     const pt = report.sections.flatMap((s) => s.entries).find((e) => e.requirement.id === "PT");
     assert.ok(pt, "PT control present");
     assert.equal(pt.evidence, "unrun");
+  });
+});
+
+describe("coverage --verify: scanner evidence status", () => {
+  const name = "bumblebee (supply-chain)";
+  const check: SecurityCheckResult = {
+    category: "supply-chain",
+    name,
+    status: "pass",
+    detail: "fixture",
+  };
+
+  it("requires fresh scanner evidence in both report builders", () => {
+    const scan = { packagesScanned: 12 } as Parameters<typeof bumblebeeStaleCatalogVerdict>[0];
+    const stale = bumblebeeStaleCatalogVerdict(scan, 111, null);
+    assert.equal(stale.status, "pass");
+    assert.equal(stale.evidenceStatus, "stale");
+    const fresh = { ...check, evidenceStatus: "complete-empty" as const };
+    for (const [row, state] of [[stale, "unrun"], [fresh, "verified"]] as const) {
+      const asvsReport = buildCoverageReport([row]);
+      const llmReport = buildStandardReport(OWASP_LLM_TOP10, [row]);
+      const asvs = asvsReport.sections.flatMap((section) => section.entries);
+      const llm = llmReport.sections.flatMap((section) => section.entries);
+      assert.equal(asvs.find((entry) => entry.requirement.id === "V14.2.4")?.evidence, state);
+      assert.equal(llm.find((entry) => entry.requirement.id === "LLM03:2025")?.evidence, state);
+      if (state === "unrun") {
+        assert.match(formatCoverageText(asvsReport), /V14\.2\.4[^\n]*\n[^\n]*\[unverified\]/);
+        assert.match(formatStandardText(llmReport), /LLM03:2025[^\n]*\n[^\n]*\[unverified\]/);
+      }
+    }
+  });
+
+  it("does not verify scanner gaps or an explicitly incomplete run", () => {
+    for (const state of ["missing", "malformed", "partial", "unsupported", "unavailable", "stale"] as const) {
+      assert.equal(indexResults([{ ...check, evidenceStatus: state }]).get(name), "incomplete");
+    }
+    const partial: SecurityCheckResult = {
+      ...check,
+      evidenceStatus: "complete-empty",
+      scanIncomplete: true,
+    };
+    const alongside = { ...check, name: "security policy" };
+    const mapped = ["supply-chain", "security policy"];
+    assert.equal(evidenceFor(mapped, indexResults([partial, alongside])), "unrun");
+    assert.equal(evidenceFor(mapped, indexResults([{ ...partial, status: "fail" }, alongside])), "failing");
+    assert.equal(indexResults([{ ...check, evidenceStatus: "complete" }]).get(name), "pass");
   });
 });

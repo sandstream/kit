@@ -181,8 +181,8 @@ export async function cmdCoverage(): Promise<boolean> {
   const verify = hasFlag(args, "--verify");
 
   // --verify binds AUTO controls to the ACTUAL latest backing-check results, so
-  // "auto" reads as verified/failing/not-run instead of merely "a check is mapped".
-  // Match is by concrete check/rule name; unmatched backing checks stay "not-run".
+  // "auto" reads as verified/failing/unverified instead of merely "a check is mapped".
+  // Match is by concrete check/rule name; unmatched backing checks stay "unverified".
   let results: Awaited<ReturnType<typeof checkSecurity>> | undefined;
   if (verify) {
     const security = await checkSecurity();

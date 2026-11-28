@@ -34,11 +34,10 @@ export type Bucket = "auto" | "gap" | "manual" | "na";
 /**
  * Live evidence state for an AUTO control, bound to the ACTUAL latest result of its
  * backing checks (only set when `kit coverage --verify` passes results in):
- *   verified - a backing check actually ran and passed, and none failed, did not run, or
- *              stopped with findings
- *   failing  - a backing check ran and FAILED (the control is NOT covered this run)
- *   unrun    - no backing check produced a pass this run (skipped / absent), or one of them did
- *              not run or did not finish and reported findings
+ *   verified - a backing check passed, with no failed or incomplete backing checks
+ *   failing  - a backing check failed
+ *   unrun    - no backing check produced a pass this run (skipped / absent), or a backing check
+ *              provided incomplete scanner evidence
  * Without results the field is undefined and AUTO means only "a check is mapped".
  */
 export type EvidenceState = "verified" | "failing" | "unrun";
@@ -55,9 +54,8 @@ export const CHECK_ID_ALIASES: Record<string, string> = {
 };
 
 /**
- * A backing row's status as evidence: its own status, or "incomplete" when it did not run or
- * reported findings it could not finish checking. An incomplete row cannot vouch for a control,
- * and it stops another backing row's pass from vouching for it either.
+ * A backing row's status as evidence. Incomplete or stale scanner evidence blocks verification
+ * even when another backing row passed.
  */
 export type EvidenceStatus = SecurityCheckResult["status"] | "incomplete";
 
@@ -74,10 +72,14 @@ export function evidenceFor(checks: string[], byKey: Map<string, EvidenceStatus>
   return sawPass && !sawIncomplete ? "verified" : "unrun";
 }
 
-/** A fail stays a fail; a row that did not run or did not finish with findings is incomplete. */
+/** Use scanner coverage independently of the check's configured finding severity. */
 function evidenceStatus(r: SecurityCheckResult): EvidenceStatus {
   if (r.status === "fail") return "fail";
-  return r.didNotRun || r.hasFindings ? "incomplete" : r.status;
+  if (r.didNotRun || r.hasFindings || r.scanIncomplete) return "incomplete";
+  const state = r.evidenceStatus;
+  return state === undefined || state === "complete" || state === "complete-empty"
+    ? r.status
+    : "incomplete";
 }
 
 /**
@@ -323,7 +325,7 @@ export function honestyDisclaimer(summary: CoverageSummary): string {
     return (
       base +
       ` This run (--verify): ${summary.autoVerified} verified-passing, ${summary.autoFailing} FAILING, ` +
-      `${summary.autoUnrun} not-run of the ${summary.auto} mapped AUTO controls — mapped is not passing.`
+      `${summary.autoUnrun} unverified of the ${summary.auto} mapped AUTO controls — mapped is not passing.`
     );
   }
   // UNBOUND run. Without this line a reader sees a green AUTO next to "secrets are not
@@ -333,7 +335,7 @@ export function honestyDisclaimer(summary: CoverageSummary): string {
   return (
     base +
     ` AUTO here means a check is MAPPED to the control, not that it ran on this machine —` +
-    ` run 'kit coverage --verify' to bind each one to a live result (verified / FAILING / not-run).`
+    ` run 'kit coverage --verify' to bind each one to a live result (verified / FAILING / unverified).`
   );
 }
 
@@ -382,7 +384,7 @@ const BUCKET_LABEL: Record<Bucket, string> = {
 const EVIDENCE_LABEL: Record<EvidenceState, string> = {
   verified: "verified",
   failing: "FAILING",
-  unrun: "not-run",
+  unrun: "unverified",
 };
 
 /**
@@ -421,7 +423,7 @@ export function formatCoverageText(
   );
   if (s.autoVerified !== undefined) {
     lines.push(
-      `Live (--verify): ${s.autoVerified} verified · ${s.autoFailing} FAILING · ${s.autoUnrun} not-run (of ${s.auto} auto)`,
+      `Live (--verify): ${s.autoVerified} verified · ${s.autoFailing} FAILING · ${s.autoUnrun} unverified (of ${s.auto} auto)`,
     );
   }
   return lines.join("\n");

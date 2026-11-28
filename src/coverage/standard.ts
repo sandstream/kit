@@ -150,7 +150,7 @@ export function standardDisclaimer(descriptor: StandardDescriptor, summary: Stan
   if (summary.autoVerified !== undefined) {
     base +=
       ` This run (--verify): ${summary.autoVerified} verified-passing, ${summary.autoFailing} FAILING, ` +
-      `${summary.autoUnrun} not-run of the ${summary.auto} mapped AUTO ${units} — mapped is not passing.`;
+      `${summary.autoUnrun} unverified of the ${summary.auto} mapped AUTO ${units} — mapped is not passing.`;
   }
   return base;
 }
@@ -192,7 +192,7 @@ const BUCKET_LABEL: Record<Bucket, string> = { auto: "AUTO", gap: "GAP", manual:
 const EVIDENCE_LABEL: Record<EvidenceState, string> = {
   verified: "verified",
   failing: "FAILING",
-  unrun: "not-run",
+  unrun: "unverified",
 };
 
 /** Deterministic plain-text render, grouped by section. */
@@ -225,7 +225,7 @@ export function formatStandardText(
   );
   if (s.autoVerified !== undefined) {
     lines.push(
-      `Live (--verify): ${s.autoVerified} verified · ${s.autoFailing} FAILING · ${s.autoUnrun} not-run (of ${s.auto} auto)`,
+      `Live (--verify): ${s.autoVerified} verified · ${s.autoFailing} FAILING · ${s.autoUnrun} unverified (of ${s.auto} auto)`,
     );
   }
   return lines.join("\n");
