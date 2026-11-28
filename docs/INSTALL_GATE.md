@@ -133,6 +133,25 @@ unscoped npm name `<name>`. When `<name>` is a bin of a scoped package, that is 
   A `kit triage npm <name>` PASS newer than the record also allows it: that is how you say you mean the unscoped package.
 - Without a record the gate triages `<name>` as before. It cannot know a README meant another package until that package has been triaged in this directory.
 
+## A push to the default branch
+
+`gate-bash` refuses `git push origin main` and `git push origin HEAD:main` as commands that cannot be undone.
+A push that names no branch is read against the repository the gate runs in:
+
+- `git push`, `git push origin` and `git push origin HEAD` (or `@`) update the current branch, read from `.git/HEAD`
+  without running git. A worktree's `.git` file is followed to its gitdir, and a subdirectory to the repository above it.
+  On `main` or `master` the push is refused the same way. On a feature branch it is allowed.
+- `push.default=upstream` (or `tracking`) pushes to `branch.<name>.merge`, so a feature branch that tracks `main` is refused.
+  `push.default=matching`, or a `remote.<name>.push` refspec with `*`, can update every branch and is refused.
+  `push.default=nothing` and a detached `HEAD` update no branch. The repository config and the global one
+  (`GIT_CONFIG_GLOBAL`, else `$XDG_CONFIG_HOME/git/config` and `~/.gitconfig`) are read; the system config and `include` are not.
+- A `cd <dir>` in the command and `git -C <dir>` are followed. Every directory the command may push from is checked.
+- **Fail-closed:** a repository whose `HEAD` cannot be read, a `cd` the gate cannot resolve (`$DIR`, `cd -`), `--git-dir`,
+  `--work-tree` or `-c push.*`/`remote.*`/`branch.*` refuses a push that names no branch. Outside any repository the
+  push is allowed, because git itself refuses it. `git push --tags` pushes no branch and stays allowed.
+
+The directory is the one the gate process runs in. `GIT_DIR` set in the command is not read.
+
 ## Limits
 
 This command inspection does not replace dependency checks after a Git update.

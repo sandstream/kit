@@ -1,5 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { irreversibleCommand } from "./install-gate-irreversible.js";
 import { decideBashGate } from "./install-gate.js";
 
@@ -174,5 +179,51 @@ describe("install gate: commands that cannot be undone", () => {
     const verdict = await decideBashGate("bash <<'EOF'\ngit reset --hard\nEOF");
     assert.equal(verdict.block, true);
     assert.match(verdict.reason, /git reset --hard/);
+  });
+});
+
+/** A checkout on `branch`, as files: `.git/HEAD` and an empty config. No git is run. */
+function checkout(root: string, branch: string): string {
+  const dir = join(root, branch);
+  mkdirSync(join(dir, ".git", "objects"), { recursive: true });
+  writeFileSync(join(dir, ".git", "HEAD"), `ref: refs/heads/${branch}\n`);
+  writeFileSync(join(dir, ".git", "config"), "[core]\n\tbare = false\n");
+  return dir;
+}
+
+describe("install gate: a push with no refspec on the default branch (ub-mode-vs-kit)", () => {
+  const cli = resolve(dirname(fileURLToPath(import.meta.url)), "cli.js");
+  const gateBash = (command: string, cwd: string) =>
+    spawnSync(process.execPath, [cli, "gate-bash"], {
+      cwd,
+      input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
+      encoding: "utf-8",
+      env: { ...process.env, KIT_HIDE_HOOK_SKIP_BANNER: "1", KIT_AUDIT_ANCHOR: "0" },
+      timeout: 60_000,
+    });
+
+  it("refuses git push and git push origin HEAD on main, and allows them on a branch", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-push-head-"));
+    const saved = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = join(root, "no-global-config");
+    try {
+      const main = checkout(root, "main");
+      const verdict = await decideBashGate("git push", undefined, main);
+      assert.equal(verdict.block, true, verdict.reason);
+      assert.match(
+        verdict.reason,
+        /push to the default branch \(git push with no refspec to main\)/,
+      );
+      for (const command of ["git push", "git push origin HEAD"]) {
+        const r = gateBash(command, main);
+        assert.equal(r.status, 2, `${command}: ${r.stderr}`);
+        assert.match(r.stderr, /cannot be undone: push to the default branch/);
+        assert.equal(gateBash(command, checkout(root, "feat")).status, 0, command);
+      }
+    } finally {
+      if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = saved;
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

@@ -7,8 +7,14 @@
  * The owner chose the strict option: an agent does not run them. The gate names the command and
  * the class, and asks the agent to hand it to the person.
  *
- * Allowed on purpose: `git push origin <feature-branch>` (how agents deliver work), deleting build
- * output (`rm -rf dist node_modules`), `git restore --staged .`, dry runs.
+ * A push with no refspec (`git push`, `git push origin`) or with `HEAD`/`@` names no branch in the
+ * text; given the command's directory, the branch is read from the repository there
+ * (`install-gate-push-target`), and a push that updates `main`/`master` is refused like
+ * `git push origin main`. A repository whose branch cannot be read refuses it too (fail-closed).
+ *
+ * Allowed on purpose: `git push origin <feature-branch>` (how agents deliver work), a bare
+ * `git push` on a feature branch, deleting build output (`rm -rf dist node_modules`),
+ * `git restore --staged .`, dry runs.
  *
  * Read without execution, like `install-gate-hooks`. Quoted text is data unless a shell runs it
  * (`sh -c '…'`, `$(…)`), which is read again, to a bounded depth.
@@ -22,7 +28,17 @@ import {
   SHELLS,
   WRAPPERS,
 } from "./install-gate-hooks.js";
+import {
+  ALL_BRANCHES,
+  DEFAULT_BRANCHES,
+  defaultBranchPushed,
+  followCd,
+  gitDirs,
+  type PushDirs,
+  UNREADABLE,
+} from "./install-gate-push-target.js";
 import { installScriptBypass, installScriptBypassReason } from "./install-gate-scripts.js";
+import { resolve } from "node:path";
 import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
 
 /** What was caught: the command class, and the command as the refusal names it. */
@@ -35,12 +51,12 @@ type Check = (args: string[]) => Irreversible | null;
 
 const FORCE_PUSH = "force push";
 const DEFAULT_PUSH = "push to the default branch";
+const UNREAD_PUSH = "push whose target branch cannot be read";
 const DISCARD = "discards uncommitted work";
 const DEPLOY = "production deploy";
 const PUBLISH = "package publish";
 const DELETE = "recursive delete of what cannot be rebuilt";
 
-const DEFAULT_BRANCHES = new Set(["main", "master"]);
 // Pathspecs that name the whole working tree.
 const WHOLE_TREE = new Set([".", "./", "*", "./*", ":", ":/", ":/*", ":(top)"]);
 // Targets a recursive delete may not touch. `.git` anywhere is matched by its base name.
@@ -100,7 +116,19 @@ function pushRefspec(spec: string): Irreversible | null {
   return DEFAULT_BRANCHES.has(target) ? hit(DEFAULT_PUSH, `git push to ${target}`) : null;
 }
 
-function gitPush(args: string[]): Irreversible | null {
+/** A push with no refspec, or with `HEAD`/`@`: the target is the branch checked out in `dirs`. */
+function implicitPush(specs: string[], args: string[], dirs?: PushDirs): Irreversible | null {
+  const head = specs.find((s) => s === "HEAD" || s === "@");
+  if (!dirs || (specs.length > 0 && !head) || (specs.length === 0 && args.includes("--tags")))
+    return null;
+  const found = defaultBranchPushed(dirs, head ? "head" : "none");
+  const how = head ? `git push ${head}` : "git push with no refspec";
+  if (found === UNREADABLE) return hit(UNREAD_PUSH, `${how}: the current branch could not be read`);
+  if (found === ALL_BRANCHES) return hit(DEFAULT_PUSH, `${how} to every matching branch`);
+  return found ? hit(DEFAULT_PUSH, `${how} to ${found}`) : null;
+}
+
+function gitPush(args: string[], dirs?: PushDirs): Irreversible | null {
   const refs: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
@@ -118,7 +146,7 @@ function gitPush(args: string[]): Irreversible | null {
     const found = pushRefspec(spec);
     if (found) return found;
   }
-  return null;
+  return implicitPush(refs.slice(1), args, dirs);
 }
 
 function gitReset(args: string[]): Irreversible | null {
@@ -178,7 +206,6 @@ function gitBranch(args: string[]): Irreversible | null {
 }
 
 const GIT_CHECKS = new Map<string, Check>([
-  ["push", gitPush],
   ["reset", gitReset],
   ["clean", gitClean],
   ["stash", gitStash],
@@ -188,9 +215,10 @@ const GIT_CHECKS = new Map<string, Check>([
   ["branch", gitBranch],
 ]);
 
-function gitIrreversible(args: string[]): Irreversible | null {
+function gitIrreversible(args: string[], dirs?: PushDirs): Irreversible | null {
   let i = 0;
   for (; i < args.length && args[i]!.startsWith("-"); i++) if (GIT_VALUE_OPTIONS.has(args[i]!)) i++;
+  if (args[i] === "push") return gitPush(args.slice(i + 1), gitDirs(args.slice(0, i), dirs));
   const check = GIT_CHECKS.get(args[i] ?? "");
   return check ? check(args.slice(i + 1)) : null;
 }
@@ -262,10 +290,15 @@ function wranglerDeploy(args: string[]): Irreversible | null {
 const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 
 /** `npm publish`, or `pnpm dlx vercel --prod`: the runner's tail is a command. */
-function packageManager(tool: string, args: string[], depth: number): Irreversible | null {
+function packageManager(
+  tool: string,
+  args: string[],
+  depth: number,
+  dirs?: PushDirs,
+): Irreversible | null {
   const sub = first(args);
   if (!RUNNER_SUBCOMMANDS.has(sub)) return publishes(tool, args);
-  return depth >= MAX_DEPTH ? null : wrapped(args.slice(args.indexOf(sub) + 1), depth);
+  return depth >= MAX_DEPTH ? null : wrapped(args.slice(args.indexOf(sub) + 1), depth, dirs);
 }
 
 /** The command name, without a path, `.exe` or a runner's `@version`. */
@@ -285,32 +318,32 @@ function knownHead(head: string): boolean {
 }
 
 /** `sudo -u x git …`, `npx -y vercel --prod`, `cmd /c rmdir /s .git`: read from the command on. */
-function wrapped(args: string[], depth: number): Irreversible | null {
+function wrapped(args: string[], depth: number, dirs?: PushDirs): Irreversible | null {
   const k = args.findIndex((a) => knownHead(headOf(a)));
-  return k < 0 ? null : wordsFound(args.slice(k), depth + 1);
+  return k < 0 ? null : wordsFound(args.slice(k), depth + 1, dirs);
 }
 
 /** A shell's command string is run: read each multi-word argument as a command. */
-function shellString(args: string[], depth: number): Irreversible | null {
+function shellString(args: string[], depth: number, dirs?: PushDirs): Irreversible | null {
   for (const arg of args) {
-    const found = /\s/.test(arg) ? commandFound(arg, depth + 1) : null;
+    const found = /\s/.test(arg) ? commandFound(arg, depth + 1, dirs) : null;
     if (found) return found;
   }
-  return wrapped(args, depth);
+  return wrapped(args, depth, dirs);
 }
 
-function wordsFound(words: string[], depth: number): Irreversible | null {
+function wordsFound(words: string[], depth: number, dirs?: PushDirs): Irreversible | null {
   const head = headOf(words[0] ?? "");
   const args = words.slice(1);
-  if (head === "git") return gitIrreversible(args);
+  if (head === "git") return gitIrreversible(args, dirs);
   if (head === "rm") return rmIrreversible(args);
   if (WINDOWS_REMOVERS.has(head)) return windowsRemove(args);
   const deploy = DEPLOYS.get(head);
   if (deploy) return deploy(args);
-  if (PACKAGE_MANAGERS.has(head)) return packageManager(head, args, depth);
+  if (PACKAGE_MANAGERS.has(head)) return packageManager(head, args, depth, dirs);
   if (depth >= MAX_DEPTH) return null;
-  if (WRAPPERS.has(head) || RUNNERS.has(head)) return wrapped(args, depth);
-  return SHELLS.has(head) || head === "eval" ? shellString(args, depth) : null;
+  if (WRAPPERS.has(head) || RUNNERS.has(head)) return wrapped(args, depth, dirs);
+  return SHELLS.has(head) || head === "eval" ? shellString(args, depth, dirs) : null;
 }
 
 /** Grouping characters glued to a word (`(cd x`, `-f)`) are syntax, not part of it. */
@@ -323,24 +356,30 @@ function segmentWords(segment: string): string[] {
   return words.slice(i);
 }
 
-function commandFound(command: string, depth: number): Irreversible | null {
+/** `dirs` collects each `cd` as it is read: a later push may run in any of them. */
+function commandFound(command: string, depth: number, dirs?: PushDirs): Irreversible | null {
   for (const segment of shellSegments(command)) {
-    const found = wordsFound(segmentWords(segment), depth);
+    const words = segmentWords(segment);
+    followCd(dirs, words);
+    const found = wordsFound(words, depth, dirs);
     if (found) return found;
   }
   if (depth >= MAX_DEPTH) return null;
   // `$(…)` and backticks run, even inside double quotes.
   for (const m of command.matchAll(/\$\(([^()]{1,2000})\)|`([^`]{1,2000})`/g)) {
-    const found = commandFound(m[1] ?? m[2]!, depth + 1);
+    const found = commandFound(m[1] ?? m[2]!, depth + 1, dirs);
     if (found) return found;
   }
   return null;
 }
 
-/** The command in `command` that cannot be undone, with its class, or null. Pure. */
-export function irreversibleCommand(command: string): Irreversible | null {
+/**
+ * The command in `command` that cannot be undone, with its class, or null. Pure, except that with
+ * `cwd` a push with no refspec (or with `HEAD`) reads the repository under `cwd` for its branch.
+ */
+export function irreversibleCommand(command: string, cwd?: string): Irreversible | null {
   if (!command || command.length > 100_000) return null;
-  return commandFound(command, 0);
+  return commandFound(command, 0, cwd === undefined ? undefined : [resolve(cwd)]);
 }
 
 /** The refusal: what was caught, its class, and who runs it. */
@@ -359,11 +398,14 @@ export function irreversibleReason(found: Irreversible): string {
 export function policyRefusal(
   command: string,
   heredocs: { command: string; expansions: string[] },
+  cwd?: string,
 ): string | null {
   const grant = installScriptBypass(command);
   if (grant) return installScriptBypassReason(grant);
   const bypass = gitHookBypass(command);
   if (bypass) return hookBypassReason(bypass);
-  const found = [heredocs.command, ...heredocs.expansions].map(irreversibleCommand).find(Boolean);
+  const found = [heredocs.command, ...heredocs.expansions]
+    .map((text) => irreversibleCommand(text, cwd))
+    .find(Boolean);
   return found ? irreversibleReason(found) : null;
 }
