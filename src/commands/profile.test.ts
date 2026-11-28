@@ -157,3 +157,43 @@ describe("cmdProfile freeze output", () => {
     assert.match(logs.join("\n"), /preserved operator-authored sections/);
   });
 });
+
+describe("cmdProfile MCP launch identity", () => {
+  const cfg = (server: unknown) => JSON.stringify({ mcpServers: { postgres: server } });
+
+  it("gates a changed launch argument and passes the original launch", async () => {
+    const config = join(dir, ".mcp.json");
+    writeFileSync(config, cfg({ command: "private-test-launcher", args: ["--original"] }));
+    setArgs("freeze", "--json");
+    assert.equal(await cmdProfile(), true);
+    const { profile } = JSON.parse(logs.join("\n"));
+    const frozen = readFileSync(join(dir, PROFILE_FILE), "utf8");
+    assert.match(profile.mcp[0].launch_sha256, /^[0-9a-f]{64}$/);
+    assert.doesNotMatch(frozen, /private-test-launcher|--original/);
+    setArgs("check", "--gate", "--json");
+    assert.equal(await cmdProfile(), true);
+
+    logs.length = 0;
+    writeFileSync(config, cfg({ command: "private-test-launcher", args: ["--changed"] }));
+    assert.equal(await cmdProfile(), false);
+    const out = JSON.parse(logs.join("\n"));
+    assert.deepEqual(out.entries, [{ kind: "mcp", name: "postgres", status: "identity-drift" }]);
+    assert.equal(readFileSync(join(dir, PROFILE_FILE), "utf8"), frozen);
+  });
+
+  it("preserves the old profile on unsupported or malformed MCP configuration", async () => {
+    const oldProfile = 'version = 1\n[[mcp]]\nname = "postgres"\n';
+    writeFileSync(join(dir, PROFILE_FILE), oldProfile);
+    for (const input of [cfg({ url: "https://test.invalid/?token=synthetic-marker" }), "{"]) {
+      writeFileSync(join(dir, ".mcp.json"), input);
+      setArgs("freeze", "--json");
+      logs.length = 0;
+      assert.equal(await cmdProfile(), false);
+      const stdout = logs.join("\n");
+      const out = JSON.parse(stdout);
+      assert.equal(out.frozen, false);
+      assert.doesNotMatch(stdout, /synthetic-marker/);
+      assert.equal(readFileSync(join(dir, PROFILE_FILE), "utf8"), oldProfile);
+    }
+  });
+});

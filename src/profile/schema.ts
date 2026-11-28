@@ -39,6 +39,11 @@ export interface ProfileComponent {
   version?: string;
 }
 
+export interface ProfileMcpComponent extends ProfileComponent {
+  /** Digest of the static launch declarations for this alias in the project. */
+  launch_sha256?: string;
+}
+
 /** Vault/secrets backend DECLARATION — selection only, never values. */
 export interface ProfileVault {
   /** Global default store (mirrors `.kit.toml` `secrets.store`). */
@@ -98,7 +103,7 @@ export interface KitProfile {
   /** Human label for the profile. */
   name?: string;
   skills?: ProfileComponent[];
-  mcp?: ProfileComponent[];
+  mcp?: ProfileMcpComponent[];
   workflows?: ProfileComponent[];
   plugins?: ProfileComponent[];
   /** Hooks of `.claude/settings.json` (src/profile/hooks.ts). Absent in a profile frozen before kit recorded them. */
@@ -136,13 +141,20 @@ const componentSchema = z
   })
   .strict();
 
+const mcpComponentSchema = componentSchema.extend({
+  launch_sha256: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+});
+
 const kitProfileSchema = z
   .object({
     version: z.number().int(),
     generated: z.string().optional(),
     name: z.string().optional(),
     skills: z.array(componentSchema).optional(),
-    mcp: z.array(componentSchema).optional(),
+    mcp: z.array(mcpComponentSchema).optional(),
     workflows: z.array(componentSchema).optional(),
     plugins: z.array(componentSchema).optional(),
     hooks: z.array(componentSchema).optional(),

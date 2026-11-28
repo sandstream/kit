@@ -100,6 +100,17 @@ describe("parseProfile", () => {
   });
 });
 
+it("validates and binds the optional MCP launch digest to the signed profile bytes", () => {
+  const legacy = `${MINIMAL}[[mcp]]\nname = "db"\n`;
+  const digest = "a".repeat(64);
+  const pinned = `${legacy}launch_sha256 = "${digest}"\n`;
+  const profile = parseProfile(pinned);
+  assert.equal(profile.mcp?.[0].launch_sha256, digest);
+  assert.notEqual(canonicalProfileBytes(profile), canonicalProfileBytes(parseProfile(legacy)));
+  assert.throws(() => parseProfile(pinned.replace(digest, "invalid")), InvalidProfileError);
+  assert.throws(() => parseProfile(pinned.replace("[[mcp]]", "[[skills]]")), InvalidProfileError);
+});
+
 describe("loadProfile", () => {
   it("returns null when no profile is declared (honest skip, not empty profile)", async () => {
     const dir = tmp();

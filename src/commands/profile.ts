@@ -14,7 +14,7 @@
  */
 import { c } from "../utils/colors.js";
 import { hasFlag } from "../utils/flags.js";
-import { discoverAgentToolchain, discoverPlugins } from "../agent-sbom.js";
+import { discoverAgentSkills, discoverPlugins } from "../agent-sbom.js";
 import {
   loadProfile,
   saveProfile,
@@ -51,7 +51,10 @@ function statusMark(status: DriftEntry["status"]): string {
     case "in-sync":
       return `${c.green}✓ in sync ${c.reset}`;
     case "version-drift":
+    case "identity-drift":
       return `${c.yellow}⚠ DRIFT   ${c.reset}`;
+    case "unverified":
+      return `${c.yellow}? UNVERIFIED${c.reset}`;
     case "removed":
       return `${c.yellow}⚠ REMOVED ${c.reset}`;
     case "added":
@@ -63,6 +66,10 @@ function detailFor(e: DriftEntry): string {
   switch (e.status) {
     case "version-drift":
       return `${c.dim}declared ${e.declared}, found ${e.found}${c.reset}`;
+    case "identity-drift":
+      return `${c.dim}MCP launch configuration changed${c.reset}`;
+    case "unverified":
+      return `${c.dim}MCP launch identity could not be verified${c.reset}`;
     case "removed":
       return `${c.dim}declared, not present${c.reset}`;
     case "added":
@@ -115,6 +122,9 @@ function renderDrift(drift: ProfileDrift): void {
     console.log(
       `  ${c.dim}? ${labels[kind]}: declared but not auditable yet (discovery lands later) — not judged.${c.reset}`,
     );
+  }
+  for (const path of drift.mcpIssues ?? []) {
+    console.log(`  ${c.yellow}? UNVERIFIED${c.reset} MCP configuration in ${path}`);
   }
 }
 
@@ -210,13 +220,27 @@ function printFrozen(next: KitProfile, existing: KitProfile | null): void {
 async function profileFreeze(jsonMode: boolean): Promise<boolean> {
   const cwd = process.cwd();
   const existing = await loadProfile();
-  const { skills, mcpServers } = discoverAgentToolchain(cwd);
   const actual = await discoverActualState(cwd, existing?.code_tool_paths);
+  const unverifiedMcp = actual.mcp
+    .filter((server) => !server.launch_sha256)
+    .map(({ name }) => name);
+  if (actual.mcpIssues?.length || unverifiedMcp.length) {
+    if (jsonMode) {
+      console.log(
+        JSON.stringify({ frozen: false, mcpIssues: actual.mcpIssues, unverifiedMcp }, null, 2),
+      );
+    } else {
+      console.error(`${c.red}✗${c.reset} Cannot freeze unverified MCP configuration.`);
+      for (const path of actual.mcpIssues ?? []) console.error(`  File: ${path}`);
+      for (const name of unverifiedMcp) console.error(`  Server: ${name}`);
+    }
+    return false;
+  }
   const next = freezeProfile(
     existing,
     {
-      skills: toComponents(skills),
-      mcp: toComponents(mcpServers),
+      skills: toComponents(discoverAgentSkills(cwd)),
+      mcp: actual.mcp,
       plugins: toComponents(discoverPlugins(cwd)),
       hooks: actual.hooks,
       ...(actual.codeTools ? { code_tools: actual.codeTools } : {}),
