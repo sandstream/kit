@@ -995,7 +995,7 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
     }));
     return {
       ...result("warn", `${count} unpinned dependencies${note}`),
-      ...(pythonGap ? { hasFindings: true } : {}),
+      hasFindings: true,
       findingSources: [...nodeSources, ...pythonSources],
       expectedLocatedFindingCount: count,
     };
