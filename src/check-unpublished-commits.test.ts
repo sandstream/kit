@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   MAX_LINKED_WORKTREES,
+  MAX_UNPUBLISHED_AGE_HOURS,
   MAX_UNPUBLISHED_COMMITS,
   checkUnpublishedCommits,
   unpublishedRow,
@@ -39,7 +40,10 @@ describe("unpublishedRow", () => {
   });
 
   it("warns on a commit a day old, at the boundary", () => {
-    const row = unpublishedRow({ commits: 1, oldest: NOW - 24 * HOUR, worktrees: 0 }, NOW);
+    const row = unpublishedRow(
+      { commits: 1, oldest: NOW - MAX_UNPUBLISHED_AGE_HOURS * HOUR, worktrees: 0 },
+      NOW,
+    );
     assert.equal(row.status, "warn");
     assert.match(row.detail, /older than 24 h/);
   });
