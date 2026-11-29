@@ -22,7 +22,7 @@ type AquaRelease = {
   configKey: string;
   title: string;
   version: string;
-  moduleName: string;
+  advisoryRelease: Release;
   layout: Parameters<typeof observeMiseAquaInstallation>[2];
   files: Readonly<Partial<Record<string, { size: number; sha256: string }>>>;
 };
@@ -38,7 +38,7 @@ const AQUA_RELEASES: readonly AquaRelease[] = [
     configKey: "aqua:aquasecurity/trivy",
     title: "Trivy",
     version: "0.76.1",
-    moduleName: "github.com/aquasecurity/trivy",
+    advisoryRelease: { name: "github.com/aquasecurity/trivy", ecosystem: "Go", version: "v0.76.1" },
     layout: { directory: "aqua-aquasecurity-trivy", executable: "trivy" },
     // Root trivy member of each authenticated immutable release archive.
     // https://github.com/aquasecurity/trivy/releases/expanded_assets/v0.76.1
@@ -65,7 +65,11 @@ const AQUA_RELEASES: readonly AquaRelease[] = [
     configKey: "aqua:trufflesecurity/trufflehog",
     title: "TruffleHog",
     version: "3.99.7",
-    moduleName: "github.com/trufflesecurity/trufflehog/v3",
+    advisoryRelease: {
+      name: "github.com/trufflesecurity/trufflehog/v3",
+      ecosystem: "Go",
+      version: "v3.99.7",
+    },
     layout: { directory: "aqua-trufflesecurity-trufflehog", executable: "trufflehog" },
     // Root trufflehog members. Archive digests verified against the signed checksum manifest.
     // https://github.com/trufflesecurity/trufflehog/releases/tag/v3.99.7
@@ -85,6 +89,33 @@ const AQUA_RELEASES: readonly AquaRelease[] = [
       "linux-x64": {
         size: 37218836,
         sha256: "6d0bac530e0cd46a6c0afca6eb2102b34706aa84faec14b987f2941314ceb02a",
+      },
+    },
+  },
+  {
+    configKey: "aqua:hadolint/hadolint",
+    title: "Hadolint",
+    version: "2.15.1",
+    advisoryRelease: { name: "hadolint", ecosystem: "Hackage", version: "2.15.1" },
+    layout: { directory: "aqua-hadolint-hadolint", executable: "hadolint" },
+    // The signed build attests these raw release files. The installation observer checks POSIX permissions.
+    // https://github.com/hadolint/hadolint/releases/tag/v2.15.1
+    files: {
+      "darwin-arm64": {
+        size: 102616248,
+        sha256: "5c09f3213f8e40406abe048233d985eebef336d4a6a20021be47fadb6cf480a2",
+      },
+      "darwin-x64": {
+        size: 23407592,
+        sha256: "ffe9bb18b23d5ed1eae50237aecdbb523d016e96da0bd4e7aa432040acfc3fde",
+      },
+      "linux-arm64": {
+        size: 60491096,
+        sha256: "f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35b344b5d",
+      },
+      "linux-x64": {
+        size: 55661096,
+        sha256: "c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507",
       },
     },
   },
@@ -269,11 +300,7 @@ async function checkAquaTool(
   if (refusal) {
     return [identity, deferredRow(checks.advisories, { status: "unavailable", reason: refusal })];
   }
-  const release = {
-    name: tool.moduleName,
-    ecosystem: "Go",
-    version: `v${version}`,
-  };
+  const release = tool.advisoryRelease;
   const key = osvReleaseCacheKey(release.ecosystem, release.name, release.version, member.sha256);
   if (!online || isReadOnlyMode()) {
     const cached = cachedAdvisories(checks, key, release, runtime.env);

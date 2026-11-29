@@ -9,6 +9,7 @@ import { gateStatus } from "./check-security.js";
 
 const configured = { "aqua:aquasecurity/trivy": "0.76.1" };
 const truffleHog = { "aqua:trufflesecurity/trufflehog": "3.99.7" };
+const hadolint = { "aqua:hadolint/hadolint": "2.15.1" };
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "kit-aqua-advisories-"));
@@ -25,7 +26,11 @@ function fixture(t: TestContext) {
 
 test("unqualified tool names add no Aqua advisory checks", async () => {
   assert.deepEqual(
-    await checkMiseAquaAdvisories(".", { trivy: "0.76.1", trufflehog: "3.99.7" }),
+    await checkMiseAquaAdvisories(".", {
+      trivy: "0.76.1",
+      trufflehog: "3.99.7",
+      hadolint: "2.15.1",
+    }),
     [],
   );
 });
@@ -136,5 +141,67 @@ test("an unsupported TruffleHog platform never queries advisories", async (t) =>
       ["mise Aqua TruffleHog advisories", "warn", "unsupported"],
     ],
   );
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test(
+  "Hadolint checks its own pinned slot before requesting advisories",
+  { skip: process.platform === "win32" && "Aqua observes physical installations on POSIX" },
+  async (t) => {
+    const { root, installs, runtime } = fixture(t);
+    const fetch = t.mock.method(globalThis, "fetch", async () => {
+      throw new Error("Unverified Hadolint installations must not query advisories");
+    });
+    const options = { runtime: { ...runtime, platform: "darwin", arch: "arm64" }, online: true };
+    const missing = await checkMiseAquaAdvisories(root, hadolint, options);
+    assert.deepEqual(
+      missing.map((row) => row.evidenceStatus),
+      ["missing", "missing"],
+    );
+
+    const slot = join(installs, "aqua-hadolint-hadolint", "2.15.1");
+    mkdirSync(slot, { recursive: true });
+    writeFileSync(join(slot, "hadolint"), "unexpected executable", { mode: 0o755 });
+    const [identity, advisories] = await checkMiseAquaAdvisories(root, hadolint, options);
+    assert.equal(identity.name, "mise Aqua Hadolint identity");
+    assert.equal(identity.status, "fail");
+    assert.equal(identity.evidenceStatus, "complete");
+    assert.equal(identity.hasFindings, true);
+    assert.deepEqual(identity.findingSources?.[0]?.evidence.reported, [
+      { pattern: "hadolint-publisher-mismatch" },
+    ]);
+    assert.equal(advisories.name, "mise Aqua Hadolint advisories");
+    assert.equal(advisories.evidenceStatus, "unavailable");
+    assert.equal(advisories.didNotRun, true);
+    assert.equal(fetch.mock.callCount(), 0);
+  },
+);
+
+test("Hadolint advisory coverage stays unverified on Windows and unknown versions", async (t) => {
+  const { root, runtime } = fixture(t);
+  const fetch = t.mock.method(globalThis, "fetch", async () => {
+    throw new Error("Unsupported Hadolint installations must not query advisories");
+  });
+  const windows = await checkMiseAquaAdvisories(root, hadolint, {
+    runtime: { ...runtime, platform: "win32", arch: "x64" },
+    online: true,
+  });
+  const floating = await checkMiseAquaAdvisories(
+    root,
+    { "aqua:hadolint/hadolint": "latest" },
+    {
+      runtime: { ...runtime, platform: "linux", arch: "arm64" },
+      online: true,
+    },
+  );
+  for (const rows of [windows, floating]) {
+    assert.deepEqual(
+      rows.map((row) => [row.name, row.status, row.evidenceStatus]),
+      [
+        ["mise Aqua Hadolint identity", "warn", "unsupported"],
+        ["mise Aqua Hadolint advisories", "warn", "unsupported"],
+      ],
+    );
+  }
   assert.equal(fetch.mock.callCount(), 0);
 });
