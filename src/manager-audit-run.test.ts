@@ -40,6 +40,7 @@ it("accepts Yarn's silent JSON only with explicit successful clean confirmation"
     manager: "yarn",
     advisories: [],
     evidenceStatus: "complete-empty",
+    lockfile: "yarn.lock",
   });
   const legacy = runAudit(
     fixture.project,
@@ -75,6 +76,7 @@ it("audits the verified Bun lock copy without the project's environment file", (
     env,
   );
   assert.equal(result.evidenceStatus, "complete-empty");
+  assert.equal(result.lockfile, "bun.lock");
   assert.notEqual(readFileSync(cwdReceipt, "utf8"), project);
   assert.equal(existsSync(readFileSync(cwdReceipt, "utf8")), false);
 });
@@ -99,5 +101,6 @@ it("refuses a successful report if the manager's selected lockfile changed", (t)
     env,
   );
   assert.equal(result.evidenceStatus, "stale");
+  assert.equal(result.lockfile, undefined);
   assert.match(result.error ?? "", /inputs changed/);
 });

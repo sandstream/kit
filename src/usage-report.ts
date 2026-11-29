@@ -151,8 +151,8 @@ export interface KeysFacts {
 }
 
 export interface UsageFacts {
-  /** Present only after `--prove`: live negative controls against the floor. */
-  proof?: import("./usage-prove.js").ProofResult;
+  /** Present only after `--prove`. Reports the configured proof and its control outcomes. */
+  proof?: import("./usage-configured-proof.js").UsageConfiguredProof;
   coverage: CoverageFacts;
   standards: StandardsFacts;
   keys: KeysFacts;

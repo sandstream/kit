@@ -166,8 +166,10 @@ async function gatherRuntime(
     }
     // Denial evidence: gate-deny records in .kit-audit.jsonl, attributed to this skill's run
     // windows by session_id. Only structured gate denials establish blocked requests.
+    db.exec("BEGIN");
     const denialActions = await gatherDenialActions(db, skillName);
     evidence = readRunEvidence(db, skillName, { policy, denialActions });
+    db.exec("COMMIT");
   } catch {
     return skipBoth("transcript index unavailable; runtime audit skipped");
   } finally {

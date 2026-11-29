@@ -5,6 +5,7 @@
  * settings without touching the user's other hooks. Re-running adds nothing.
  * Honors KIT_CLAUDE_SETTINGS / KIT_CODEX_HOOKS for tests.
  */
+import { createHash } from "node:crypto";
 import {
   existsSync,
   readFileSync,
@@ -16,6 +17,8 @@ import {
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { kitWrapperPath } from "../kit-wrapper.js";
+import { hookLocation, inspectMemoryHookPaths, type HookInspection } from "./hook-liveness.js";
+import { claudeProfileDir, codexProfileDir } from "./profile-paths.js";
 
 /**
  * Invocation of kit for use inside a lifecycle hook. Hook commands run in a
@@ -88,29 +91,42 @@ const CODEX_RETIRED_MEMORY_HOOKS: MemoryHookDef[] = [
 ];
 
 export function getClaudeSettingsPath(): string {
-  return process.env.KIT_CLAUDE_SETTINGS ?? join(homedir(), ".claude", "settings.json");
+  return process.env.KIT_CLAUDE_SETTINGS ?? join(claudeProfileDir(), "settings.json");
 }
 
 export function getCodexHooksPath(): string {
-  if (process.env.KIT_CODEX_HOOKS) return process.env.KIT_CODEX_HOOKS;
-  const codexHome = process.env.KIT_CODEX_DIR ?? join(homedir(), ".codex");
-  return join(codexHome, "hooks.json");
+  return process.env.KIT_CODEX_HOOKS || join(codexProfileDir(), "hooks.json");
 }
 
 /**
- * A durable marker that memory hooks were installed on this machine. It survives
- * even if the hooks are later stripped from settings.json — that's the whole point:
- * it lets a liveness check tell "never installed" (silent = fine) apart from
- * "was installed, now GONE" (the loop silently degraded to capture-nothing).
+ * Keep the existing marker for a default settings file. A different file has
+ * its own installation evidence, even after its hook definitions disappear.
  */
-function memoryInstallMarkerPath(): string {
-  return process.env.KIT_MEMORY_HOOK_MARKER ?? join(homedir(), ".kit", ".memory-hooks-installed");
+function installMarkerPath(path: string, defaultFile: string, name: string): string {
+  const home = homedir();
+  const key = (file: string) => {
+    const absolute = resolve(file);
+    return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+  };
+  const selected = key(path);
+  const file =
+    selected === key(join(home, defaultFile))
+      ? name
+      : `${name}-${createHash("sha256").update(selected).digest("hex")}`;
+  return join(home, ".kit", file);
 }
 
-function codexMemoryInstallMarkerPath(): string {
+function memoryInstallMarkerPath(settingsPath: string = getClaudeSettingsPath()): string {
+  return (
+    process.env.KIT_MEMORY_HOOK_MARKER ??
+    installMarkerPath(settingsPath, ".claude/settings.json", ".memory-hooks-installed")
+  );
+}
+
+function codexMemoryInstallMarkerPath(hooksPath: string = getCodexHooksPath()): string {
   return (
     process.env.KIT_CODEX_MEMORY_HOOK_MARKER ??
-    join(homedir(), ".kit", ".memory-hooks-codex-installed")
+    installMarkerPath(hooksPath, ".codex/hooks.json", ".memory-hooks-codex-installed")
   );
 }
 
@@ -130,19 +146,19 @@ export interface HookLiveness {
  */
 export function memoryHooksLiveness(
   settingsPath: string = getClaudeSettingsPath(),
-  markerPath: string = memoryInstallMarkerPath(),
+  markerPath: string = memoryInstallMarkerPath(settingsPath),
 ): HookLiveness {
   return hooksLivenessAtPath(settingsPath, markerPath, CLAUDE_MEMORY_HOOKS);
 }
 
 export function codexMemoryHooksLiveness(
   hooksPath: string = getCodexHooksPath(),
-  markerPath: string = codexMemoryInstallMarkerPath(),
+  markerPath: string = codexMemoryInstallMarkerPath(hooksPath),
 ): HookLiveness {
   return hooksLivenessAtPath(hooksPath, markerPath, CODEX_MEMORY_HOOKS);
 }
 
-/** Aggregate only harnesses installed at least once on this machine. */
+/** Aggregate only harness profiles with their own install marker. */
 export function allMemoryHooksLiveness(): HookLiveness {
   const sources = [
     { name: "Claude Code", live: memoryHooksLiveness() },
@@ -153,6 +169,49 @@ export function allMemoryHooksLiveness(): HookLiveness {
     present: sources.flatMap(({ name, live }) => live.present.map((event) => `${name}:${event}`)),
     missing: sources.flatMap(({ name, live }) => live.missing.map((event) => `${name}:${event}`)),
   };
+}
+
+export interface MemoryHookInspectionOptions {
+  home: string;
+  claudeSettings?: string;
+  claudeMarker?: string;
+  codexHooks?: string;
+  codexMarker?: string;
+}
+
+/** Check marker and lifecycle settings evidence without changing existing liveness callers. */
+export function inspectMemoryHooksLiveness(options?: MemoryHookInspectionOptions): HookInspection {
+  const home = options?.home ?? homedir();
+  return inspectMemoryHookPaths([
+    {
+      harness: "Claude Code",
+      marker: hookLocation(
+        home,
+        ".kit/.memory-hooks-installed",
+        options ? options.claudeMarker : memoryInstallMarkerPath(),
+      ),
+      settings: hookLocation(
+        home,
+        ".claude/settings.json",
+        options ? options.claudeSettings : getClaudeSettingsPath(),
+      ),
+      events: CLAUDE_MEMORY_HOOKS.map(({ event, sub }) => ({ event, suffix: hookSuffix(sub) })),
+    },
+    {
+      harness: "Codex",
+      marker: hookLocation(
+        home,
+        ".kit/.memory-hooks-codex-installed",
+        options ? options.codexMarker : codexMemoryInstallMarkerPath(),
+      ),
+      settings: hookLocation(
+        home,
+        ".codex/hooks.json",
+        options ? options.codexHooks : getCodexHooksPath(),
+      ),
+      events: CODEX_MEMORY_HOOKS.map(({ event, sub }) => ({ event, suffix: hookSuffix(sub) })),
+    },
+  ]);
 }
 
 function hooksLivenessAtPath(
@@ -234,7 +293,7 @@ export function installMemoryHooks(path: string = getClaudeSettingsPath()): {
   updated: string[];
   resolved: boolean;
 } {
-  return installHooksAtPath(path, memoryInstallMarkerPath(), CLAUDE_MEMORY_HOOKS);
+  return installHooksAtPath(path, memoryInstallMarkerPath(path), CLAUDE_MEMORY_HOOKS);
 }
 
 export function installCodexMemoryHooks(path: string = getCodexHooksPath()): {
@@ -245,7 +304,7 @@ export function installCodexMemoryHooks(path: string = getCodexHooksPath()): {
 } {
   return installHooksAtPath(
     path,
-    codexMemoryInstallMarkerPath(),
+    codexMemoryInstallMarkerPath(path),
     CODEX_MEMORY_HOOKS,
     CODEX_RETIRED_MEMORY_HOOKS,
   );
@@ -413,13 +472,13 @@ export function uninstallStatusline(path: string = getClaudeSettingsPath()): { r
 export function uninstallMemoryHooks(path: string = getClaudeSettingsPath()): {
   removed: string[];
 } {
-  return uninstallHooksAtPath(path, memoryInstallMarkerPath(), CLAUDE_MEMORY_HOOKS);
+  return uninstallHooksAtPath(path, memoryInstallMarkerPath(path), CLAUDE_MEMORY_HOOKS);
 }
 
 export function uninstallCodexMemoryHooks(path: string = getCodexHooksPath()): {
   removed: string[];
 } {
-  return uninstallHooksAtPath(path, codexMemoryInstallMarkerPath(), [
+  return uninstallHooksAtPath(path, codexMemoryInstallMarkerPath(path), [
     ...CODEX_MEMORY_HOOKS,
     ...CODEX_RETIRED_MEMORY_HOOKS,
   ]);

@@ -24,8 +24,14 @@ const MAX_BYTES = 8 * 1024 * 1024;
  * symlink and `O_NONBLOCK` keeps a named pipe from waiting for a writer, where the platform has
  * them. Where it has no `O_NOFOLLOW` (Windows) the opened file is compared with the path's own
  * entry afterwards, and the read still goes through the descriptor.
+ * With an expected observation, check the file before reading and recheck the descriptor and path
+ * before returning bytes.
  */
-export function readRegularFileBytesIfPresent(path: string, maxBytes = MAX_BYTES): Buffer | null {
+export function readRegularFileBytesIfPresent(
+  path: string,
+  maxBytes = MAX_BYTES,
+  expected?: BigIntStats,
+): Buffer | null {
   let fd: number;
   try {
     fd = openSync(
@@ -44,10 +50,26 @@ export function readRegularFileBytesIfPresent(path: string, maxBytes = MAX_BYTES
     if (!stat.isFile()) throw new Error("is not a regular file");
     if (stat.size > BigInt(maxBytes)) throw new Error("is too large to read");
     if (constants.O_NOFOLLOW === undefined) rejectLink(path, stat);
-    return readFileBytes(fd, Number(stat.size));
+    if (expected) requireObservedFile(expected, stat);
+    const bytes = readFileBytes(fd, Number(stat.size));
+    if (expected) {
+      requireObservedFile(expected, fstatSync(fd, { bigint: true }));
+      requireObservedFile(expected, lstatSync(path, { bigint: true }));
+    }
+    return bytes;
   } finally {
     closeSync(fd);
   }
+}
+
+function requireObservedFile(expected: BigIntStats, actual: BigIntStats): void {
+  if (
+    !sameIdentity(expected, actual) ||
+    expected.size !== actual.size ||
+    expected.mtimeNs !== actual.mtimeNs ||
+    expected.ctimeNs !== actual.ctimeNs
+  )
+    throw new Error("file changed while it was read");
 }
 
 function readFileBytes(fd: number, expectedSize: number): Buffer {

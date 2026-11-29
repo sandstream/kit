@@ -5,7 +5,11 @@ import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { entryExists, readRegularFileIfPresent } from "./upstream-safe-read.js";
+import {
+  entryExists,
+  readRegularFileBytesIfPresent,
+  readRegularFileIfPresent,
+} from "./upstream-safe-read.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 function inDir(body: (dir: string) => void): void {
@@ -87,6 +91,43 @@ it("stops at the observed file size when a repository file grows", (t) =>
       assert.throws(() => readRegularFileIfPresent(file), /size changed/);
       assert.equal(spy.mock.callCount(), 1);
       assert.equal(spy.mock.calls[0].arguments[3], 2);
+    } finally {
+      spy.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }));
+
+it("binds a read to the supplied file observation", () =>
+  inDir((dir) => {
+    const first = join(dir, "source");
+    const second = join(dir, "other");
+    writeFileSync(first, "a");
+    writeFileSync(second, "b");
+    const expected = fs.lstatSync(first, { bigint: true });
+    assert.deepEqual(readRegularFileBytesIfPresent(first, 1, expected), Buffer.from("a"));
+    assert.throws(() => readRegularFileBytesIfPresent(second, 1, expected), /file changed/);
+  }));
+
+it("rechecks an observed file when its contents change during the read", (t) =>
+  inDir((dir) => {
+    const file = join(dir, "source");
+    writeFileSync(file, "a");
+    const expected = fs.lstatSync(file, { bigint: true });
+    const read = fs.readSync;
+    const spy = t.mock.method(
+      fs,
+      "readSync",
+      (fd: number, buffer: Buffer, offset: number, length: number, position: number | null) => {
+        if (offset === 0) {
+          writeFileSync(file, "b");
+          fs.utimesSync(file, 946_684_800, 946_684_800);
+        }
+        return read(fd, buffer, offset, length, position);
+      },
+    );
+    syncBuiltinESMExports();
+    try {
+      assert.throws(() => readRegularFileBytesIfPresent(file, 1, expected), /file changed/);
     } finally {
       spy.mock.restore();
       syncBuiltinESMExports();

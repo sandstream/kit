@@ -13,11 +13,17 @@
  * (`database.rules.json`) are not read. The parser and its limits are in `firebase-rules-parse.ts`.
  */
 
-import { constants } from "node:fs";
-import { open, readFile } from "node:fs/promises";
-import { isAbsolute, join, normalize, relative, resolve } from "node:path";
+import { realpathSync } from "node:fs";
+import { lstat } from "node:fs/promises";
+import { isAbsolute, join, normalize, relative, resolve, sep } from "node:path";
 
 import type { SecurityCheckResult } from "./check-security.js";
+import { sanitizeDisplayText } from "./display-text.js";
+import {
+  reportedSourcePosition,
+  type FindingSeverity,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import {
   documentSegments,
   isOpenCondition,
@@ -26,10 +32,12 @@ import {
   parseRules,
   type AllowRule,
 } from "./firebase-rules-parse.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
+import { parseJsonObject } from "./utils/json-object.js";
 
 const NAME = "firebase security rules";
 const BASE = { category: "exposure", name: NAME } as const;
-const MAX_RULES_BYTES = 1024 * 1024;
+const MAX_SOURCE_BYTES = 1024 * 1024;
 const DEFAULT_FILES = ["firestore.rules", "storage.rules"];
 const WRITE_METHODS = new Set(["write", "create", "update", "delete"]);
 
@@ -40,73 +48,109 @@ interface RulesFile {
 
 interface Located {
   files: string[];
-  /** Notes on firebase.json: unparseable, or a named path outside the project. */
-  notes: string[];
+  declared: Set<string>;
+  gaps: SourceGap[];
 }
 
+type SourceGap = { status: "missing" | "unavailable" | "malformed"; detail: string };
+
+type SourceRead =
+  | { status: "read"; bytes: Buffer; physical: string }
+  | { status: "missing" | "unavailable" | "oversize" };
+
 /** The `rules` paths of one `firestore` or `storage` entry, in object or array form. */
-function rulesPaths(entry: unknown): string[] {
-  const list = Array.isArray(entry) ? entry : [entry];
-  return list
-    .map((e) => (e && typeof e === "object" ? (e as { rules?: unknown }).rules : undefined))
-    .filter((r): r is string => typeof r === "string" && r.length > 0);
+function rulesPaths(entry: unknown, section: string, gaps: SourceGap[]): string[] {
+  if (entry === undefined) return [];
+  const paths: string[] = [];
+  for (const item of Array.isArray(entry) ? entry : [entry]) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+      gaps.push({ status: "malformed", detail: `firebase.json has an invalid ${section} entry` });
+      continue;
+    }
+    if (!Object.hasOwn(item, "rules")) continue;
+    const { rules } = item as { rules: unknown };
+    if (typeof rules === "string" && rules.length > 0) paths.push(rules);
+    else
+      gaps.push({
+        status: "malformed",
+        detail: `firebase.json has an invalid ${section} rules path`,
+      });
+  }
+  return paths;
 }
 
 /** A path from firebase.json, relative to the root; null when it leaves the project. */
 function insideRoot(root: string, named: string): string | null {
   const rel = relative(root, resolve(root, named));
-  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
+  if (rel === "" || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) return null;
   return normalize(rel);
 }
 
-async function namedByFirebaseJson(root: string, notes: string[]): Promise<string[]> {
-  let raw: string;
+async function readSource(root: string, file: string): Promise<SourceRead> {
+  const path = join(root, file);
   try {
-    raw = await readFile(join(root, "firebase.json"), "utf8");
+    const expected = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    if (!expected) return { status: "missing" };
+    if (!expected.isFile()) return { status: "unavailable" };
+    if (expected.size > BigInt(MAX_SOURCE_BYTES)) return { status: "oversize" };
+    const physical = realpathSync.native(path);
+    if (insideRoot(realpathSync.native(root), physical) === null) return { status: "unavailable" };
+    const bytes = readRegularFileBytesIfPresent(physical, MAX_SOURCE_BYTES, expected);
+    if (bytes && relative(physical, realpathSync.native(path)) === "")
+      return { status: "read", bytes, physical };
   } catch {
+    // A failure after observing the entry means the input could not be verified.
+  }
+  return { status: "unavailable" };
+}
+
+function unavailableSource(file: string, status: "unavailable" | "oversize"): SourceGap {
+  const label = sanitizeDisplayText(file);
+  return {
+    status: "unavailable",
+    detail:
+      status === "oversize"
+        ? `${label} is larger than ${MAX_SOURCE_BYTES} bytes`
+        : `${label} could not be read`,
+  };
+}
+
+async function namedByFirebaseJson(root: string, gaps: SourceGap[]): Promise<string[]> {
+  const read = await readSource(root, "firebase.json");
+  if (read.status !== "read") {
+    if (read.status !== "missing") gaps.push(unavailableSource("firebase.json", read.status));
     return [];
   }
-  let config: Record<string, unknown>;
-  try {
-    config = JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    notes.push("firebase.json is not valid JSON, so the rules files it names were not read");
+  const parsed = parseJsonObject(read.bytes, MAX_SOURCE_BYTES);
+  if ("issues" in parsed) {
+    const reason = parsed.issues[0].message;
+    gaps.push({ status: "malformed", detail: `firebase.json could not be parsed. ${reason}` });
     return [];
   }
-  const named = [...rulesPaths(config?.firestore), ...rulesPaths(config?.storage)];
+  const named = [
+    ...rulesPaths(parsed.value.firestore, "firestore", gaps),
+    ...rulesPaths(parsed.value.storage, "storage", gaps),
+  ];
   const out: string[] = [];
   for (const n of named) {
     const rel = insideRoot(root, n);
-    if (rel === null) notes.push(`firebase.json names ${n}, outside the project; not read`);
-    else out.push(rel);
+    if (rel === null) {
+      gaps.push({
+        status: "unavailable",
+        detail: `firebase.json names ${sanitizeDisplayText(n)}, outside the project; not read`,
+      });
+    } else out.push(rel);
   }
   return out;
 }
 
 export async function locateRulesFiles(root: string): Promise<Located> {
-  const notes: string[] = [];
-  const named = await namedByFirebaseJson(root, notes);
-  // Windows and (usually) macOS file names are case-insensitive: one file, one read.
-  const key = (f: string): string => (process.platform === "linux" ? f : f.toLowerCase());
-  const byKey = new Map<string, string>();
-  for (const f of [...DEFAULT_FILES.map(normalize), ...named])
-    if (!byKey.has(key(f))) byKey.set(key(f), f);
-  return { files: [...byKey.values()], notes };
-}
-
-async function readRulesFile(full: string): Promise<string | "missing" | "oversize"> {
-  let handle;
-  try {
-    handle = await open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const info = await handle.stat();
-    if (!info.isFile()) return "missing";
-    if (info.size > MAX_RULES_BYTES) return "oversize";
-    return await handle.readFile("utf8");
-  } catch {
-    return "missing";
-  } finally {
-    await handle?.close();
-  }
+  const gaps: SourceGap[] = [];
+  const declared = new Set(await namedByFirebaseJson(root, gaps));
+  const files = [...new Set([...DEFAULT_FILES, ...declared])];
+  return { files, declared, gaps };
 }
 
 /** The match path as a reader knows it, below the service root. */
@@ -119,24 +163,43 @@ function describe(file: string, a: AllowRule): string {
   return `${file}:${a.line} allow ${a.methods.join(", ")} ${cond} on ${shortPath(a.path)}`;
 }
 
+interface RuleFinding {
+  detail: string;
+  source: FindingSource;
+}
+
 interface RulesFindings {
-  open: string[];
-  signedIn: string[];
-  opensWrite: boolean;
+  open: RuleFinding[];
+  signedIn: RuleFinding[];
   incomplete: string[];
 }
 
+function ruleFinding(
+  file: string,
+  rule: AllowRule,
+  severity: FindingSeverity,
+  pattern: string,
+): RuleFinding {
+  return {
+    detail: describe(file, rule),
+    source: {
+      severity,
+      evidence: reportedSourcePosition(file.replaceAll(sep, "/"), rule.line, pattern),
+    },
+  };
+}
+
 function evaluateRules(sources: RulesFile[]): RulesFindings {
-  const found: RulesFindings = { open: [], signedIn: [], opensWrite: false, incomplete: [] };
+  const found: RulesFindings = { open: [], signedIn: [], incomplete: [] };
   for (const { file, text } of sources) {
     const parsed = parseRules(text);
     if (parsed.incomplete) found.incomplete.push(`${file} (${parsed.incomplete})`);
     for (const a of parsed.allows) {
       if (isOpenCondition(a.condition)) {
-        found.open.push(describe(file, a));
-        found.opensWrite ||= a.methods.some((m) => WRITE_METHODS.has(m));
+        const severity = a.methods.some((m) => WRITE_METHODS.has(m)) ? "critical" : "high";
+        found.open.push(ruleFinding(file, a, severity, "firebase-public-allow"));
       } else if (isSignedInOnly(a.condition) && isWildcardMatch(a.path)) {
-        found.signedIn.push(describe(file, a));
+        found.signedIn.push(ruleFinding(file, a, "medium", "firebase-signed-in-wildcard"));
       }
     }
   }
@@ -150,15 +213,23 @@ const SIGNED_IN_FIX =
 const LIMITS =
   "conditions are compared as text; functions and `||` are not evaluated, and an empty list is not proof the rules are safe";
 
+function findingsDetail(findings: RuleFinding[]): string {
+  return findings.map(({ detail }) => detail).join("; ");
+}
+
 function verdict(found: RulesFindings, count: string): SecurityCheckResult {
   if (found.open.length) {
-    const also = found.signedIn.length ? `; signed-in only: ${found.signedIn.join("; ")}` : "";
+    const also = found.signedIn.length ? `; signed-in only: ${findingsDetail(found.signedIn)}` : "";
     return {
       ...BASE,
       status: "fail",
-      severity: found.opensWrite ? "critical" : "high",
+      severity: found.open.some(({ source }) => source.severity === "critical")
+        ? "critical"
+        : "high",
       hasFindings: true,
-      detail: `${found.open.length} rule(s) open to everyone in ${count}: ${found.open.join("; ")}${also}`,
+      expectedLocatedFindingCount: found.open.length + found.signedIn.length,
+      findingSources: [...found.open, ...found.signedIn].map(({ source }) => source),
+      detail: `${found.open.length} rule(s) open to everyone in ${count}: ${findingsDetail(found.open)}${also}`,
       suggestion: OPEN_FIX,
     };
   }
@@ -168,7 +239,9 @@ function verdict(found: RulesFindings, count: string): SecurityCheckResult {
       status: "warn",
       severity: "medium",
       hasFindings: true,
-      detail: `${found.signedIn.length} wildcard rule(s) need only a signed-in user in ${count}: ${found.signedIn.join("; ")}`,
+      expectedLocatedFindingCount: found.signedIn.length,
+      findingSources: found.signedIn.map(({ source }) => source),
+      detail: `${found.signedIn.length} wildcard rule(s) need only a signed-in user in ${count}: ${findingsDetail(found.signedIn)}`,
       suggestion: SIGNED_IN_FIX,
     };
   }
@@ -179,49 +252,76 @@ function verdict(found: RulesFindings, count: string): SecurityCheckResult {
   };
 }
 
-/** Notes and unread files make the row incomplete: a pass becomes a did-not-run warning. */
-function withNotes(result: SecurityCheckResult, notes: string[]): SecurityCheckResult {
-  if (notes.length === 0) return result;
-  const note = `scan incomplete: ${notes.join("; ")}`;
-  if (result.status === "fail") {
-    return { ...result, detail: `${result.detail}; ${note}`, scanIncomplete: true };
-  }
-  const detail = result.status === "pass" ? note : `${result.detail}; ${note}`;
-  return { ...result, status: "warn", didNotRun: true, scanIncomplete: true, detail };
+function unreadStatus(gaps: SourceGap[]): SourceGap["status"] {
+  if (gaps.some(({ status }) => status === "malformed")) return "malformed";
+  if (gaps.some(({ status }) => status === "unavailable")) return "unavailable";
+  return "missing";
 }
 
-async function readAll(
-  root: string,
-  files: string[],
-  notes: string[],
-): Promise<{ sources: RulesFile[]; missingNamed: string[] }> {
-  const sources: RulesFile[] = [];
-  const missingNamed: string[] = [];
-  for (const file of files) {
-    const read = await readRulesFile(join(root, file));
-    if (read === "oversize") notes.push(`${file} is larger than ${MAX_RULES_BYTES} bytes`);
-    else if (read === "missing") missingNamed.push(file);
-    else sources.push({ file, text: read });
+function withGaps(
+  result: SecurityCheckResult,
+  gaps: SourceGap[],
+  readRules: boolean,
+): SecurityCheckResult {
+  if (gaps.length === 0)
+    return { ...result, evidenceStatus: result.hasFindings ? "complete" : "complete-empty" };
+  const evidenceStatus = readRules ? "partial" : unreadStatus(gaps);
+  const scan = { scanIncomplete: true, evidenceStatus } as const;
+  const note = `scan incomplete: ${gaps.map(({ detail }) => detail).join("; ")}`;
+  if (result.status === "fail") {
+    return { ...result, ...scan, detail: `${result.detail}; ${note}` };
   }
-  return { sources, missingNamed };
+  const detail = result.status === "pass" ? note : `${result.detail}; ${note}`;
+  return { ...result, ...scan, status: "warn", didNotRun: true, detail };
+}
+
+async function readAll(root: string, { files, declared, gaps }: Located): Promise<RulesFile[]> {
+  const sources = new Map<string, RulesFile>();
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  for (const file of files) {
+    const read = await readSource(root, file);
+    if (read.status === "read") {
+      if (sources.has(read.physical)) continue;
+      try {
+        const text = decoder.decode(read.bytes);
+        sources.set(read.physical, { file, text });
+      } catch {
+        gaps.push({
+          status: "malformed",
+          detail: `${sanitizeDisplayText(file)} is not valid UTF-8`,
+        });
+      }
+    } else if (read.status !== "missing") {
+      gaps.push(unavailableSource(file, read.status));
+    } else if (declared.has(file)) {
+      gaps.push({
+        status: "missing",
+        detail: `firebase.json names ${sanitizeDisplayText(file)}, not found`,
+      });
+    }
+  }
+  return [...sources.values()];
 }
 
 export async function checkFirebaseRules(root: string): Promise<SecurityCheckResult> {
-  const { files, notes } = await locateRulesFiles(root);
-  const { sources, missingNamed } = await readAll(root, files, notes);
-  // A default name that is absent is normal; a path firebase.json names and that is absent is not.
-  const named = new Set(files.filter((f) => !DEFAULT_FILES.includes(f)));
-  for (const f of missingNamed) if (named.has(f)) notes.push(`firebase.json names ${f}, not found`);
-  if (sources.length === 0 && notes.length === 0) {
+  const located = await locateRulesFiles(root);
+  const sources = await readAll(root, located);
+  const { gaps } = located;
+  if (sources.length === 0 && gaps.length === 0) {
     return {
       ...BASE,
       status: "skip",
+      evidenceStatus: "missing",
       detail:
         "no Firebase rules files (firestore.rules, storage.rules, or rules named by firebase.json), nothing to read",
     };
   }
   const found = evaluateRules(sources);
   const count = `${sources.length} rules file${sources.length === 1 ? "" : "s"}`;
-  const incomplete = found.incomplete.map((f) => `could not finish reading ${f}`);
-  return withNotes(verdict(found, count), [...notes, ...incomplete]);
+  for (const file of found.incomplete)
+    gaps.push({
+      status: "malformed",
+      detail: `could not finish reading ${sanitizeDisplayText(file)}`,
+    });
+  return withGaps(verdict(found, count), gaps, sources.length > 0);
 }

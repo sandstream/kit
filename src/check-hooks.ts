@@ -1,8 +1,13 @@
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
-import { existsSync, lstatSync, statSync } from "node:fs";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync, lstatSync, realpathSync, type Stats } from "node:fs";
 import type { HooksConfig } from "./config.js";
 import { missingHookCommands, resolveHooksDir } from "./hooks.js";
+import {
+  reportedFindingLabels,
+  validatedFindingFile,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
+import { readRegularFileIfPresent } from "./upstream-safe-read.js";
 
 export interface HookCheckResult {
   hookName: string;
@@ -16,6 +21,8 @@ export interface HookCheckResult {
   executable: boolean;
   upToDate: boolean;
   detail: string;
+  findingEvidence?: SourceEvidence;
+  didNotRun?: true;
 }
 
 /**
@@ -34,12 +41,30 @@ export function hookCheckStatus(h: HookCheckResult): "pass" | "fail" {
  * describe executability (git-for-windows runs hooks regardless), so the check would
  * be a false failure there and is skipped.
  */
-function isExecutable(path: string): boolean {
-  if (process.platform === "win32") return true;
+function isExecutable(entry: Stats): boolean {
+  return process.platform === "win32" || (entry.mode & 0o111) !== 0;
+}
+
+function inspectHookEntry(path: string): Stats | "missing" | "unavailable" {
   try {
-    return (statSync(path).mode & 0o111) !== 0;
+    return lstatSync(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unavailable";
+  }
+}
+
+/** Name the observed directory entry, even when it is a link. */
+function hookSourceFile(cwd: string, path: string): string | undefined {
+  try {
+    const root = realpathSync.native(cwd);
+    const parent = realpathSync.native(dirname(path));
+    const rel = relative(root, resolve(parent, basename(path)));
+    const segments = rel.split(sep);
+    if (isAbsolute(rel) || segments[0] === "..") return undefined;
+    return validatedFindingFile(segments.join("/"));
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -62,7 +87,7 @@ export async function checkHooks(
       continue;
     }
 
-    const result = await checkHook(hooksDir, hookName, commands);
+    const result = checkHook(cwd, hooksDir, hookName, commands);
     results.push(result);
   }
 
@@ -72,61 +97,60 @@ export async function checkHooks(
 /**
  * Check a single git hook
  */
-async function checkHook(
+function checkHook(
+  cwd: string,
   hooksDir: string,
   hookName: string,
   commands: string[],
-): Promise<HookCheckResult> {
+): HookCheckResult {
   const hookPath = resolve(hooksDir, hookName);
-
-  try {
-    if (lstatSync(hookPath).isSymbolicLink()) {
-      return {
-        hookName,
-        installed: false,
-        executable: false,
-        upToDate: false,
-        detail: "symbolic link hook refused; use a regular executable hook file",
-      };
-    }
-  } catch {
-    // The missing-file result below includes dangling links and absent paths.
+  const base = { hookName, installed: false, executable: false, upToDate: false };
+  const entry = inspectHookEntry(hookPath);
+  if (entry === "unavailable") {
+    return { ...base, detail: "could not verify the hook file", didNotRun: true };
   }
-
-  // Check if hook file exists
-  if (!existsSync(hookPath)) {
+  if (entry === "missing") {
     return {
-      hookName,
-      installed: false,
-      executable: false,
-      upToDate: false,
+      ...base,
       detail: "not installed",
+      findingEvidence: reportedFindingLabels(undefined, "git-hook-missing"),
     };
   }
-
-  // Before the content check: a hook git will not execute cannot be up-to-date, whatever
-  // it contains. Checked first so the reported reason is the one that actually stops
-  // enforcement, rather than a content diff the operator would fix to no effect.
-  if (!isExecutable(hookPath)) {
+  const file = hookSourceFile(cwd, hookPath);
+  if (entry.isSymbolicLink()) {
     return {
-      hookName,
-      installed: true,
-      executable: false,
-      upToDate: false,
-      detail: "not executable; git will not run it (run kit hooks install)",
+      ...base,
+      detail: "symbolic link hook refused; use a regular executable hook file",
+      findingEvidence: reportedFindingLabels(file, "git-hook-symbolic-link"),
     };
   }
-
-  return checkHookContent(hookPath, hookName, commands);
+  if (!entry.isFile()) {
+    return {
+      ...base,
+      detail: "the hook path must be a regular file",
+      findingEvidence: reportedFindingLabels(file, "git-hook-not-regular-file"),
+    };
+  }
+  if (!isExecutable(entry)) {
+    return {
+      ...base,
+      installed: true,
+      detail: "not executable; git will not run it (run kit hooks install)",
+      findingEvidence: reportedFindingLabels(file, "git-hook-not-executable"),
+    };
+  }
+  return checkHookContent(hookPath, hookName, commands, file);
 }
 
-async function checkHookContent(
+function checkHookContent(
   hookPath: string,
   hookName: string,
   commands: string[],
-): Promise<HookCheckResult> {
+  file: string | undefined,
+): HookCheckResult {
   try {
-    const content = await readFile(hookPath, "utf-8");
+    const content = readRegularFileIfPresent(hookPath);
+    if (content === null) return unverifiedHookContent(hookName);
     const missing = missingHookCommands(content, commands);
     const upToDate = missing.length === 0;
     const external = !content.includes("# Generated by kit");
@@ -135,6 +159,9 @@ async function checkHookContent(
       installed: true,
       executable: true,
       upToDate,
+      ...(!upToDate && {
+        findingEvidence: reportedFindingLabels(file, "git-hook-command-missing"),
+      }),
       detail: external
         ? upToDate
           ? `externally managed; ${commands.length} configured command(s) present`
@@ -143,15 +170,20 @@ async function checkHookContent(
           ? `${commands.length} command(s)`
           : "outdated (run kit hooks install)",
     };
-  } catch (error) {
-    return {
-      hookName,
-      installed: true,
-      executable: true,
-      upToDate: false,
-      detail: error instanceof Error ? error.message : String(error),
-    };
+  } catch {
+    return unverifiedHookContent(hookName);
   }
+}
+
+function unverifiedHookContent(hookName: string): HookCheckResult {
+  return {
+    hookName,
+    installed: true,
+    executable: true,
+    upToDate: false,
+    detail: "could not read the installed hook",
+    didNotRun: true,
+  };
 }
 
 /**

@@ -42,22 +42,32 @@ export function isSafeImageRef(ref: string): boolean {
   return SAFE_REF.test(ref) && !ref.includes("//") && !ref.endsWith("/");
 }
 
-/** Dockerfile instructions, with `\` continuations joined and comment lines dropped. */
-export function joinContinuations(text: string): string[] {
-  const lines: string[] = [];
-  let current = "";
-  for (const raw of text.split("\n")) {
+export interface DockerfileInstructionPart {
+  text: string;
+  line: number;
+}
+
+/** Physical parts of each Dockerfile instruction, in the order they are joined. */
+export function* dockerfileInstructionParts(text: string): Generator<DockerfileInstructionPart[]> {
+  let parts: DockerfileInstructionPart[] = [];
+  for (const [index, raw] of text.split("\n").entries()) {
     const line = raw.replace(/\r$/, "");
-    if (current === "" && line.trim().startsWith("#")) continue;
-    if (line.trimEnd().endsWith("\\")) {
-      current += `${line.trimEnd().slice(0, -1)} `;
-      continue;
-    }
-    lines.push(current + line);
-    current = "";
+    if (parts.length === 0 && line.trim().startsWith("#")) continue;
+    const trimmed = line.trimEnd();
+    const continues = trimmed.endsWith("\\");
+    parts.push({ text: continues ? trimmed.slice(0, -1) + " " : line, line: index + 1 });
+    if (continues) continue;
+    yield parts;
+    parts = [];
   }
-  if (current !== "") lines.push(current);
-  return lines;
+  if (parts.length) yield parts;
+}
+
+/** Dockerfile instructions with continuations joined and comment lines dropped. */
+function joinContinuations(text: string): string[] {
+  return Array.from(dockerfileInstructionParts(text), (parts) =>
+    parts.map((part) => part.text).join(""),
+  );
 }
 
 function unquote(value: string): string {
@@ -293,6 +303,7 @@ export function imageScanners(
       defs.push({
         id: `osv-scanner:image:${ref}`,
         bin: "osv-scanner",
+        evidence: "osv-image",
         args: ["scan", "image", "--format", "json", ref],
         format: "osv",
         findingsExit: 1,

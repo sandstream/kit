@@ -81,6 +81,11 @@ The `lastModified` field is the HTTP modification time in ISO 8601 format.
 Authenticated APKINDEX rows can also carry `signedAt` and `signingKey`.
 The source statuses separate empty results from missing, malformed, stale, unsupported, and unavailable input.
 
+The JSON report links each known advisory to the Dockerfile line with the package constraint.
+A continued instruction keeps the physical line of the package constraint.
+The package version in the report is the declared floor.
+Preliminary comparisons stay in the coverage note.
+
 ## Dockerfile discovery
 
 Kit reports errors that prevent it from reading a Dockerfile or an included directory.

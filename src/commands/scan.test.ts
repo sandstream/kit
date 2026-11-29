@@ -8,12 +8,13 @@
  */
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { generateKeyPairSync, sign as cryptoSign, createHash } from "node:crypto";
 import { rmTemp } from "../temp-cleanup.test-support.js";
 import {
   EMPTY_SARIF,
+  grypeFindingTool,
   makeFixture,
   scan,
   SOCKET_FAIL,
@@ -30,10 +31,13 @@ const ANSI = /\x1b\[[0-9;]*m/g;
 const plain = (s: string) => s.replace(ANSI, "");
 
 /** A signed threat-data bundle with one artifact that sets env KIT_TD_PROBE. */
-function makeBundle(f: Fixture, overrides = {}): { dir: string; pubPath: string } {
+function makeBundle(
+  f: Fixture,
+  overrides = {},
+  bytes: string | Buffer = "db",
+): { dir: string; pubPath: string } {
   const dir = join(f.dir, ".td");
   mkdirSync(dir);
-  const bytes = "db";
   writeFileSync(join(dir, "db.bin"), bytes);
   const manifest = {
     version: 1,
@@ -187,16 +191,7 @@ describe("kit scan: baseline and tooling tokens", { skip }, () => {
 
   it("--update-baseline accepts the findings; the next run suppresses them and passes", async () => {
     toml(f, '[scan]\ndelegates = ["grype"]\n');
-    const sarif = JSON.stringify({
-      version: "2.1.0",
-      runs: [
-        {
-          tool: { driver: { name: "grype", rules: [] } },
-          results: [{ ruleId: "fixture", level: "error", message: { text: "fixture finding" } }],
-        },
-      ],
-    });
-    tool(f, "grype", `echo '${sarif}'`);
+    grypeFindingTool(f, "fixture-advisory", "error");
     const env = { SOCKET_SECURITY_API_TOKEN: "t" };
     const up = await scan(f, ["--update-baseline"], env);
     assert.equal(up.exitCode, 0, up.stderr);
@@ -241,10 +236,42 @@ describe("kit scan: baseline and tooling tokens", { skip }, () => {
     const j = JSON.parse((await scan(f, ["--json"])).stdout);
     assert.deepEqual(j.runs, [{ id: "socket", status: "no-token", findings: 0 }]);
   });
+
+  it("uses the current scanner token without contacting the tooling vault", async () => {
+    toml(f, '[scan]\ndelegates = ["socket"]\n[scan.tooling]\nproject_id = "fixture"\n');
+    tool(f, "infisical", `: > "${f.dir}/infisical-ran"\nprintf '[]\\n'`);
+    tool(
+      f,
+      "socket",
+      `[ "$SOCKET_SECURITY_API_TOKEN" = scanner-fixture-token ] || exit 1\n: > "${f.dir}/socket-ran"\n${SOCKET_PASS}`,
+    );
+    const result = await scan(f, ["--json"], {
+      SOCKET_SECURITY_API_TOKEN: "scanner-fixture-token",
+    });
+    assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+    assert.equal(existsSync(join(f.dir, "socket-ran")), true);
+    assert.equal(existsSync(join(f.dir, "infisical-ran")), false);
+    assert.doesNotMatch(result.stdout + result.stderr, /scanner-fixture-token/);
+  });
 });
 
 describe("kit scan: air-gap", { skip }, () => {
   useFixture();
+
+  it("does not contact the tooling vault after dropping cloud scanners", async () => {
+    toml(
+      f,
+      '[scan]\ndelegates = ["socket", "grype"]\n[scan.tooling]\nproject_id = "fixture"\n[air_gap]\nenabled = true\n',
+    );
+    tool(f, "infisical", `: > "${f.dir}/infisical-ran"\nprintf '[]\\n'`);
+    tool(f, "socket", `: > "${f.dir}/socket-ran"\n${SOCKET_PASS}`);
+    tool(f, "grype", `: > "${f.dir}/grype-ran"\necho '${EMPTY_SARIF}'`);
+    const result = await scan(f, ["--json"], { SOCKET_SECURITY_API_TOKEN: "" });
+    assert.equal(result.exitCode, 0, result.stdout + result.stderr);
+    assert.equal(existsSync(join(f.dir, "grype-ran")), true);
+    assert.equal(existsSync(join(f.dir, "socket-ran")), false);
+    assert.equal(existsSync(join(f.dir, "infisical-ran")), false);
+  });
 
   it("air-gap drops cloud-only scanners and names them", async () => {
     toml(f, '[scan]\ndelegates = ["socket", "grype"]\n');
@@ -262,10 +289,7 @@ describe("kit scan: air-gap", { skip }, () => {
     tool(f, "grype", `echo '${EMPTY_SARIF}'`);
     const r = await scan(f, [], { KIT_AIRGAP: "1", KIT_SEMGREP_CONFIG: "p/default" });
     assert.equal(r.exitCode, 0, r.stdout + r.stderr);
-    assert.match(
-      plain(r.stderr),
-      /! air-gap: KIT_SEMGREP_CONFIG='p\/default' is a registry config [^\n]*semgrep is NOT run air-gapped/,
-    );
+    assert.match(plain(r.stderr), /! air-gap: configured Semgrep rules require a network request/);
   });
 });
 
@@ -299,10 +323,12 @@ describe("kit scan: air-gap threat data", { skip }, () => {
     assert.equal(existsSync(join(f.dir, "grype-ran")), false);
   });
 
-  it("air-gap with a verified bundle passes its env to the scanners", async () => {
+  it("air-gap verifies a multi-block artifact and passes its env to the scanner", async () => {
     toml(f, '[scan]\ndelegates = ["grype"]\n');
     tool(f, "grype", `echo "$KIT_TD_PROBE" > "${f.dir}/probe"\necho '${EMPTY_SARIF}'`);
-    const b = makeBundle(f);
+    const bytes = Buffer.alloc(9 * 1024 * 1024, 0x61);
+    bytes[bytes.length - 1] = 0x62;
+    const b = makeBundle(f, {}, bytes);
     const r = await scan(f, [], {
       KIT_AIRGAP: "1",
       KIT_THREAT_DATA_DIR: b.dir,
@@ -313,27 +339,43 @@ describe("kit scan: air-gap threat data", { skip }, () => {
       plain(r.stdout),
       /\nverified threat-data bundle: 1 artifact\(s\) signed \+ checksummed\n/,
     );
-    assert.equal(readFileSync(join(f.dir, "probe"), "utf8").trim(), join(b.dir, "db.bin"));
+    assert.equal(
+      readFileSync(join(f.dir, "probe"), "utf8").trim(),
+      realpathSync(join(b.dir, "db.bin")),
+    );
   });
 });
 
-describe("kit scan: threat-data evidence", { skip }, () => {
+const oversizedManifest = { padding: "a".repeat(1024 * 1024) };
+
+function configureBundle(
+  overrides = {},
+  manifest?: "directory" | "missing",
+): Record<string, string> {
+  toml(f, '[scan]\ndelegates = ["grype"]\n');
+  tool(f, "grype", `: > "${f.dir}/grype-ran"\necho '${EMPTY_SARIF}'`);
+  const b = makeBundle(f, overrides);
+  if (manifest) {
+    const path = join(b.dir, "manifest.json");
+    rmSync(path);
+    if (manifest === "directory") mkdirSync(path);
+  }
+  return { KIT_AIRGAP: "1", KIT_THREAT_DATA_DIR: b.dir, KIT_THREAT_DATA_PUBKEY: b.pubPath };
+}
+
+describe("kit scan: invalid threat-data evidence", { skip }, () => {
   useFixture();
 
-  function configureBundle(overrides = {}): Record<string, string> {
-    toml(f, '[scan]\ndelegates = ["grype"]\n');
-    tool(f, "grype", `: > "${f.dir}/grype-ran"\necho '${EMPTY_SARIF}'`);
-    const b = makeBundle(f, overrides);
-    return { KIT_AIRGAP: "1", KIT_THREAT_DATA_DIR: b.dir, KIT_THREAT_DATA_PUBKEY: b.pubPath };
-  }
-
-  for (const [label, overrides, status] of [
-    ["unknown version", { version: 999 }, "unsupported"],
-    ["empty inventory", { artifacts: [] }, "malformed"],
-    ["bad creation date", { created: "2026-02-30T01:00:00Z" }, "malformed"],
+  for (const [label, overrides, status, manifest] of [
+    ["unknown version", { version: 999 }, "unsupported", undefined],
+    ["empty inventory", { artifacts: [] }, "malformed", undefined],
+    ["bad creation date", { created: "2026-02-30T01:00:00Z" }, "malformed", undefined],
+    ["oversized manifest", oversizedManifest, "unsupported", undefined],
+    ["a directory in place of the manifest", {}, "unsupported", "directory"],
+    ["no manifest file", {}, "missing", "missing"],
   ] as const) {
     it(`rejects a signed bundle with ${label} before starting the scanner`, async () => {
-      const r = await scan(f, ["--strict", "--json"], configureBundle(overrides));
+      const r = await scan(f, ["--strict", "--json"], configureBundle(overrides, manifest));
       assert.equal(r.exitCode, 1, r.stdout + r.stderr);
       assert.equal(existsSync(join(f.dir, "grype-ran")), false);
       const report = JSON.parse(r.stdout);
@@ -344,21 +386,30 @@ describe("kit scan: threat-data evidence", { skip }, () => {
     });
   }
 
-  it("reports stale evidence in SARIF and preserves the old baseline", async () => {
-    const env = configureBundle({ created: "2000-01-01T00:00:00Z" });
-    toml(f, '[scan]\ndelegates = ["grype"]\n[air_gap]\nthreat_data_max_age_days = 30\n');
-    const r = await scan(f, ["--sarif"], env);
-    assert.equal(r.exitCode, 1, r.stdout + r.stderr);
-    const run = JSON.parse(r.stdout).runs[0];
-    assert.equal(run.invocations[0].executionSuccessful, false);
-    assert.equal(run.properties.scopeGaps[0].evidenceStatus, "stale");
-    const baseline = join(f.dir, ".kit-baseline.json");
-    const original = '{"scan":{"findings":["previous"]}}\n';
-    writeFileSync(baseline, original);
-    assert.equal((await scan(f, ["--update-baseline"], env)).exitCode, 1);
-    assert.equal(readFileSync(baseline, "utf8"), original);
-    assert.equal(existsSync(join(f.dir, "grype-ran")), false);
-  });
+  for (const [label, overrides, status] of [
+    ["stale bundle", { created: "2000-01-01T00:00:00Z" }, "stale"],
+    ["oversized manifest", oversizedManifest, "unsupported"],
+  ] as const) {
+    it(`reports ${label} evidence in SARIF and preserves the old baseline`, async () => {
+      const env = configureBundle(overrides);
+      toml(f, '[scan]\ndelegates = ["grype"]\n[air_gap]\nthreat_data_max_age_days = 30\n');
+      const r = await scan(f, ["--sarif"], env);
+      assert.equal(r.exitCode, 1, r.stdout + r.stderr);
+      const run = JSON.parse(r.stdout).runs[0];
+      assert.equal(run.invocations[0].executionSuccessful, false);
+      assert.equal(run.properties.scopeGaps[0].evidenceStatus, status);
+      const baseline = join(f.dir, ".kit-baseline.json");
+      const original = '{"scan":{"findings":["previous"]}}\n';
+      writeFileSync(baseline, original);
+      assert.equal((await scan(f, ["--update-baseline"], env)).exitCode, 1);
+      assert.equal(readFileSync(baseline, "utf8"), original);
+      assert.equal(existsSync(join(f.dir, "grype-ran")), false);
+    });
+  }
+});
+
+describe("kit scan: threat-data freshness and successful verification", { skip }, () => {
+  useFixture();
 
   it("requires a signed creation date when a maximum age is configured", async () => {
     const env = configureBundle({ created: undefined });
@@ -406,21 +457,7 @@ describe("kit scan: projects, images and severities", { skip }, () => {
 
   it("a medium finding is printed but does not fail the scan", async () => {
     toml(f, '[scan]\ndelegates = ["grype"]\n');
-    const sarif = JSON.stringify({
-      version: "2.1.0",
-      runs: [
-        {
-          tool: {
-            driver: {
-              name: "grype",
-              rules: [{ id: "R1", properties: { "security-severity": "5.0" } }],
-            },
-          },
-          results: [{ ruleId: "R1", level: "warning", message: { text: "medium thing" } }],
-        },
-      ],
-    });
-    tool(f, "grype", `echo '${sarif}'`);
+    grypeFindingTool(f, "R1", "warning", "5.0");
     const r = await scan(f, []);
     assert.equal(r.exitCode, 0, r.stdout + r.stderr);
     assert.match(plain(r.stdout), /\n {2}MEDIUM {3}[^\n]+ {2}\[grype\]\n/);
@@ -432,6 +469,7 @@ describe("kit scan: projects, images and severities", { skip }, () => {
 const osvMedium = JSON.stringify({
   results: [
     {
+      source: { path: "package-lock.json", type: "lockfile" },
       packages: [
         {
           package: { name: "log4js", version: "1.0.0" },

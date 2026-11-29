@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { auditEndpointEnv, classifyEndpoint, runAgentEndpoint } from "./agent-endpoint.js";
+import { securityCheckToJson } from "./check-run.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const ANTHROPIC = ["api.anthropic.com"];
@@ -100,6 +101,20 @@ describe("runAgentEndpoint", () => {
           ["ANTHROPIC_BASE_URL points at 127.0.0.1 (~/.claude/settings.json)", "warn", "low"],
         ],
       );
+      const projected = rows.map(securityCheckToJson);
+      assert.ok(
+        projected.every(({ hasFindings, scanIncomplete }) => hasFindings && !scanIncomplete),
+      );
+      assert.deepEqual(projected[0].findingSources?.[0]?.evidence, {
+        status: "missing",
+        reported: [{ pattern: "agent-endpoint-cleartext" }, { pattern: "OPENAI_BASE_URL" }],
+      });
+      assert.deepEqual(projected[2].findingSources?.[0]?.evidence, {
+        status: "located",
+        locations: [
+          { file: "~/.claude/settings.json", line: 1, pattern: "agent-endpoint-loopback" },
+        ],
+      });
     } finally {
       rmTemp(root);
       rmTemp(home);
@@ -117,4 +132,39 @@ describe("runAgentEndpoint", () => {
       rmTemp(root);
     }
   });
+});
+
+it("cites the effective escaped env property on its physical CRLF line", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-endpoint-source-"));
+  t.after(() => rmTemp(root));
+  const dir = join(root, ".claude");
+  mkdirSync(dir);
+  writeFileSync(
+    join(dir, "settings.local.json"),
+    [
+      "{",
+      '  "env": {"OPENAI_BASE_URL": "https://api.openai.com"},',
+      String.raw`  "\u0065nv": {`,
+      '    "OPENAI_BASE_URL": "https://api.openai.com",',
+      String.raw`    "OPENAI_BASE_UR\u004c": "https://docs.example.invalid/fixture-path-marker"`,
+      "  }",
+      "}",
+    ].join("\r\n"),
+  );
+
+  const [row, ...others] = runAgentEndpoint(root, root, {}).map(securityCheckToJson);
+  assert.deepEqual(others, []);
+  assert.equal(row.status, "warn");
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "medium",
+      evidence: {
+        status: "located",
+        locations: [
+          { file: ".claude/settings.local.json", line: 5, pattern: "agent-endpoint-third-party" },
+        ],
+      },
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(row), /fixture-path-marker|expectedLocatedFindingCount/);
 });

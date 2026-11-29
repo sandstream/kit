@@ -34,6 +34,7 @@ import {
   installAllInstallGates,
 } from "../agent-config.js";
 import { applyRecommendedHardening } from "../recommended.js";
+import { isReadOnlyMode } from "../read-only-mode.js";
 import { runStep } from "../output.js";
 import { detectStack } from "../stack-detector.js";
 import { scanPlaintextSecrets } from "../scan-plaintext.js";
@@ -238,6 +239,7 @@ function announceMode(config: SetupConfig): SetupProfile {
 
 /** Recommended profile: a flag wins, else ASK. Never wire ~/.claude or git hooks without a yes. */
 async function chooseRecommended(config: SetupConfig, profile: SetupProfile): Promise<boolean> {
+  if (isReadOnlyMode()) return false;
   let recommended: boolean;
   if (hasFlag(process.argv, "--recommended")) {
     recommended = true;
@@ -247,7 +249,7 @@ async function chooseRecommended(config: SetupConfig, profile: SetupProfile): Pr
     recommended = profile.recommended;
   } else {
     recommended = await promptConfirm(
-      `Use the recommended profile? Wires cross-harness memory hooks (in ~/.claude) + git secret-scan + triage${config.context ? " + context-check" : ""} gates after the core steps. [Y/n] `,
+      `Use the recommended profile? Wires cross-harness memory hooks (in ~/.claude) + git secret-scan + triage${config.context ? " + context-check" : ""} gates before verification. [Y/n] `,
       10000,
       profile.recommended,
     );
@@ -255,7 +257,7 @@ async function chooseRecommended(config: SetupConfig, profile: SetupProfile): Pr
   }
   if (recommended) {
     console.log(
-      `${c.dim}Recommended profile on — memory + git hooks wired after the core steps.${c.reset}\n`,
+      `${c.dim}Recommended profile on. Kit wires memory and Git hooks before verification.${c.reset}\n`,
     );
   }
   return recommended;
@@ -373,8 +375,7 @@ async function agentConfigStep(): Promise<void> {
   console.log();
 }
 
-/** Recommended hardening: memory hooks + git hooks (opt-in via --recommended). */
-async function recommendedHardeningStep(config: SetupConfig): Promise<void> {
+async function recommendedHardeningStep(config: SetupConfig): Promise<boolean> {
   console.log(`\n${c.bold}[+] Recommended hardening${c.reset}`);
   const h = await applyRecommendedHardening(config);
   const hook = (name: string, e: string) =>
@@ -394,6 +395,7 @@ async function recommendedHardeningStep(config: SetupConfig): Promise<void> {
     console.log(`  ${icon}${c.reset} git ${r.hookName} ${c.dim}(${r.action})${c.reset}`);
   }
   console.log();
+  return h.hooks.every((r) => r.action !== "failed" && r.satisfied !== false);
 }
 
 /** Project verify (the configured build), run last. cmdCheck audits setup STATE instead. */
@@ -431,12 +433,12 @@ export async function cmdSetup(): Promise<boolean> {
   await migrateStep(config);
   await agentConfigStep();
 
+  const hardeningOk = !recommended || (await recommendedHardeningStep(config));
   console.log(`${c.bold}[6/6] Verify${c.reset}`);
   const verifyOk = await cmdCheck();
-  if (recommended) await recommendedHardeningStep(config);
   const setupVerifyOk = await projectVerifyStep(config);
 
-  const allOk = installOk && loginOk && secretsOk && verifyOk && setupVerifyOk;
+  const allOk = loginOk && secretsOk && hardeningOk && verifyOk && setupVerifyOk;
   printSetupVerdict(allOk);
   return allOk;
 }

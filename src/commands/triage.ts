@@ -4,7 +4,6 @@ import { hasFlag } from "../utils/flags.js";
 import { runTriage, listTriageTools, type TriageType } from "../triage.js";
 import { recordNpxBins } from "../triage-npm-bins.js";
 import { SKIPPED_COMMITS_LOG } from "../hooks.js";
-import { cmdTriageMcp } from "./triage-mcp.js";
 import { discoverPlugins } from "../agent-sbom.js";
 import { scanPluginManifest, manifestHasHighRisk } from "../plugin-triage.js";
 import { triageVaultConfig } from "../vault-triage.js";
@@ -29,7 +28,7 @@ import { cmdTriageCheckSkills } from "../skill-triage-gate.js";
 
 /** `kit triage <name> …` subcommands that are not a package type. */
 const TRIAGE_SUBCOMMANDS: Record<string, (args: string[]) => Promise<boolean>> = {
-  mcp: (args) => cmdTriageMcp(args),
+  mcp: async (args) => (await import("./triage-mcp.js")).cmdTriageMcp(args),
   plugin: (args) => cmdTriagePlugin(args),
   "vault-config": () => cmdTriageVaultConfig(),
   model: (args) => cmdTriageModel(args),
@@ -607,18 +606,8 @@ async function cmdTriageModel(args: string[]): Promise<boolean> {
   // missing scanner is a GAP (surfaced, never a silent clean).
   let scan: import("../malware-scan.js").MalwareScanResult | undefined;
   if (scanBytes) {
-    if (!existsSync(path)) {
-      scan = {
-        verdict: "scanerror",
-        signatures: [],
-        ranScanner: false,
-        isGap: true,
-        detail: "file does not exist — nothing to scan (gap)",
-      };
-    } else {
-      const { scanFileForMalware } = await import("../malware-scan.js");
-      scan = await scanFileForMalware(path);
-    }
+    const { scanFileForMalware } = await import("../malware-scan.js");
+    scan = await scanFileForMalware(path);
   }
 
   const overallPass = r.passed && scan?.verdict !== "malicious";

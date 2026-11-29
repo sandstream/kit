@@ -10,12 +10,21 @@ import { closeSync, openSync, readSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 import {
+  collectSourceEvidence,
+  reportedFindingLabels,
+  reportedSourcePosition,
+  type FindingSeverity,
+  type FindingSource,
+} from "./reported-source-evidence.js";
+import {
   classifyScriptUrl,
   declaresCsp,
   extractScriptTags,
   hasPaymentForm,
   isExternalSrc,
   isPaymentProviderHost,
+  parseLiteralHtml,
+  type ScriptTag,
   type ScriptUrl,
 } from "./browser-scripts-parse.js";
 
@@ -49,6 +58,7 @@ export interface BrowserScriptLimits {
 const LIMITS: BrowserScriptLimits = { maxFiles: 5_000, maxFileBytes: 256 * 1024, maxDepth: 16 };
 // Markup and templates: a skipped one may hide a script, so it makes the scan incomplete.
 const MARKUP = /\.(?:html?|jsx|tsx|vue|svelte|astro|ejs|hbs|handlebars|njk|liquid)$/i;
+const LITERAL_HTML = /\.html?$/i;
 // Code and header config: read for `<Script>` in .js and for a CSP; an oversized one is a bundle.
 const CODE = /\.(?:[cm]?[jt]s)$/i;
 const HEADER_CONFIG = new Set([
@@ -65,6 +75,7 @@ const LAYOUT = /(?:^|\/)(?:pages\/_(?:document|app)|app\/layout)\.[cm]?[jt]sx?$/
 
 interface Found {
   file: string;
+  line: number;
   src: string;
   integrity: boolean;
   url: ScriptUrl;
@@ -135,12 +146,12 @@ function readBounded(root: string, rel: string, max: number, errors: string[]): 
   }
 }
 
-function externalScripts(text: string, file: string): Found[] {
+function externalScripts(tags: ScriptTag[], file: string): Found[] {
   const found: Found[] = [];
-  for (const tag of extractScriptTags(text)) {
+  for (const tag of tags) {
     if (!isExternalSrc(tag.src)) continue;
     const url = classifyScriptUrl(tag.src);
-    if (url) found.push({ file, src: tag.src, integrity: tag.integrity, url });
+    if (url) found.push({ file, ...tag, url });
   }
   return found;
 }
@@ -154,9 +165,11 @@ export function inventoryBrowserScripts(
   for (const file of listFiles(root, limits, inv.errors)) {
     const text = readBounded(root, file, limits.maxFileBytes, inv.errors);
     if (text === null) continue;
-    if (!inv.csp && declaresCsp(text)) inv.csp = true;
-    inv.scripts.push(...externalScripts(text, file));
-    if (MARKUP.test(file) && hasPaymentForm(text)) inv.paymentFiles.push(file);
+    const literal = LITERAL_HTML.test(file) ? parseLiteralHtml(text) : undefined;
+    if (!inv.csp && (literal?.csp ?? declaresCsp(text))) inv.csp = true;
+    inv.scripts.push(...externalScripts(literal?.scripts ?? extractScriptTags(text), file));
+    if (MARKUP.test(file) && (literal?.cardInput ?? hasPaymentForm(text)))
+      inv.paymentFiles.push(file);
   }
   return inv;
 }
@@ -171,37 +184,88 @@ function loadsOn(page: string, file: string): boolean {
   return file === page || (LAYOUT.test(file) && RENDERED_PAGE.test(page));
 }
 
-function paymentHits(inv: BrowserScriptInventory): string[] {
+interface PaymentHit {
+  page: string;
+  file: string;
+  host: string;
+  lines: number[];
+}
+
+function paymentHits(inv: BrowserScriptInventory): PaymentHit[] {
   const third = inv.scripts.filter((s) => !isPaymentProviderHost(s.url.host));
-  const hits = new Set<string>();
-  for (const page of inv.paymentFiles)
-    for (const s of third.filter((x) => loadsOn(page, x.file)))
-      hits.add(`${page}${s.file === page ? "" : ` (via ${s.file})`} loads ${s.url.host}`);
-  return [...hits];
+  const hits = new Map<string, PaymentHit>();
+  for (const page of inv.paymentFiles) {
+    for (const {
+      file,
+      line,
+      url: { host },
+    } of third.filter((s) => loadsOn(page, s.file))) {
+      const key = JSON.stringify([page, file, host]);
+      const hit = hits.get(key);
+      if (hit) hit.lines.push(line);
+      else hits.set(key, { page, file, host, lines: [line] });
+    }
+  }
+  return [...hits.values()];
 }
 
 interface Findings {
-  payment: string[];
-  mutable: string[];
-  noSri: string[];
-  noCsp: number;
+  payment: PaymentHit[];
+  mutable: Found[];
+  noSri: Found[];
+  noCsp: Found[];
+}
+
+// A pinned file with integrity cannot change under the page, so CSP is asked of the others.
+function requiresCsp(s: Found): boolean {
+  return !isPaymentProviderHost(s.url.host) && !(s.url.pin === "pinned" && s.integrity);
 }
 
 function findings(inv: BrowserScriptInventory): Findings {
-  // A pinned file with integrity cannot change under the page, so CSP is asked of the others.
-  const unhashed = inv.scripts.filter(
-    (s) => !isPaymentProviderHost(s.url.host) && !(s.url.pin === "pinned" && s.integrity),
-  );
   return {
     payment: paymentHits(inv),
-    mutable: inv.scripts
-      .filter((s) => s.url.pin === "mutable")
-      .map((s) => `${s.file} ${s.url.host} ${s.url.reason}`),
-    noSri: inv.scripts
-      .filter((s) => s.url.pin === "pinned" && !s.integrity)
-      .map((s) => `${s.file} ${s.url.host}`),
-    noCsp: inv.csp ? 0 : new Set(unhashed.map((s) => s.url.host)).size,
+    mutable: inv.scripts.filter((s) => s.url.pin === "mutable"),
+    noSri: inv.scripts.filter((s) => s.url.pin === "pinned" && !s.integrity),
+    noCsp: inv.csp || inv.errors.length > 0 ? [] : inv.scripts.filter(requiresCsp),
   };
+}
+
+function scriptSource(script: Found, severity: FindingSeverity, pattern: string): FindingSource {
+  return { severity, evidence: reportedSourcePosition(script.file, script.line, pattern) };
+}
+
+function paymentSource({ page, file, lines }: PaymentHit): FindingSource {
+  const reports = lines.map((line) =>
+    reportedSourcePosition(file, line, "browser-script-on-payment-page"),
+  );
+  if (page !== file) reports.push(reportedFindingLabels(page, "browser-script-card-form"));
+  return { severity: "high", evidence: collectSourceEvidence(reports) };
+}
+
+function scriptSources(f: Findings): FindingSource[] {
+  const sources = [
+    ...f.payment.map(paymentSource),
+    ...f.mutable.map((s) => scriptSource(s, "medium", "browser-script-mutable-cdn")),
+    ...f.noSri.map((s) => scriptSource(s, "low", "browser-script-missing-integrity")),
+  ];
+  if (f.noCsp.length) {
+    sources.push({
+      severity: "medium",
+      evidence: collectSourceEvidence(
+        f.noCsp.map((s) => reportedFindingLabels(s.file, "browser-script-missing-csp")),
+      ),
+    });
+  }
+  return sources;
+}
+
+function sourceFiles(sources: FindingSource[]): string[] {
+  const files = new Set<string>();
+  for (const { evidence } of sources) {
+    if (evidence.status === "located") for (const { file } of evidence.locations) files.add(file);
+    for (const { file } of evidence.reported ?? []) if (file) files.add(file);
+  }
+  return [...files];
 }
 
 const FIX = {
@@ -221,21 +285,29 @@ function findingRow(f: Findings): SecurityCheckResult | null {
     parts.push(text);
     fixes.push(FIX[key]);
   };
-  add("payment", f.payment.length, `third-party script beside a card form: ${short(f.payment)}`);
-  add("mutable", f.mutable.length, `mutable CDN URL: ${short(f.mutable)}`);
-  add("noSri", f.noSri.length, `pinned without integrity: ${short(f.noSri)}`);
-  add("noCsp", f.noCsp, `no Content-Security-Policy found for ${f.noCsp} third-party origin(s)`);
+  const payment = f.payment.map(
+    ({ page, file, host }) =>
+      page + (file === page ? "" : " (via " + file + ")") + " loads " + host,
+  );
+  const mutable = f.mutable.map((s) => s.file + " " + s.url.host + " " + s.url.reason);
+  const noSri = f.noSri.map((s) => s.file + " " + s.url.host);
+  const noCsp = new Set(f.noCsp.map((s) => s.url.host)).size;
+  add("payment", payment.length, "third-party script beside a card form: " + short(payment));
+  add("mutable", mutable.length, "mutable CDN URL: " + short(mutable));
+  add("noSri", noSri.length, "pinned without integrity: " + short(noSri));
+  add("noCsp", noCsp, "no Content-Security-Policy found for " + noCsp + " third-party origin(s)");
   if (!parts.length) return null;
-  const files = [
-    ...new Set([...f.payment, ...f.mutable, ...f.noSri].map((x) => x.split(" ")[0] ?? x)),
-  ];
+  const findingSources = scriptSources(f);
+  const files = sourceFiles(findingSources);
   return {
     category: "supply-chain",
     name: BROWSER_SCRIPTS_NAME,
-    status: f.payment.length ? "fail" : "warn",
-    severity: f.payment.length ? "high" : f.mutable.length || f.noCsp ? "medium" : "low",
+    status: payment.length ? "fail" : "warn",
+    severity: payment.length ? "high" : mutable.length || noCsp ? "medium" : "low",
     detail: parts.join("; "),
     ...(files.length ? { files } : {}),
+    hasFindings: true,
+    findingSources,
     suggestion: fixes.join(" "),
   };
 }
@@ -248,15 +320,29 @@ function cleanDetail(inv: BrowserScriptInventory): string {
   return `${n} external script(s) from ${origins} origin(s)${inv.csp ? "; CSP found" : ""}`;
 }
 
+function incompleteBrowserScan(
+  inv: BrowserScriptInventory,
+  row: SecurityCheckResult,
+): SecurityCheckResult {
+  const detail = [row.detail, `${inv.errors.length} path(s) not scanned: ${short(inv.errors)}`];
+  if (!inv.csp && inv.scripts.some(requiresCsp))
+    detail.push("Content-Security-Policy could not be verified");
+  return {
+    ...row,
+    ...(row.status === "fail" ? {} : { didNotRun: true }),
+    detail: detail.filter(Boolean).join("; "),
+    scanIncomplete: true,
+    evidenceStatus: "partial",
+  };
+}
+
 /** Judge an inventory into the single `browser scripts` row. */
 function judgeBrowserScripts(inv: BrowserScriptInventory): SecurityCheckResult {
   const base = { category: "supply-chain" as const, name: BROWSER_SCRIPTS_NAME };
-  const gap = inv.errors.length
-    ? `${inv.errors.length} path(s) not scanned: ${short(inv.errors)}`
-    : "";
   const row = findingRow(findings(inv));
-  if (row) return gap ? { ...row, detail: `${row.detail}; ${gap}` } : row;
-  if (gap) return { ...base, status: "warn", didNotRun: true, detail: gap };
+  if (inv.errors.length > 0)
+    return incompleteBrowserScan(inv, row ?? { ...base, status: "warn", detail: "" });
+  if (row) return row;
   if (!inv.scripts.length)
     return { ...base, status: "skip", detail: "no external <script src> found" };
   return { ...base, status: "pass", detail: cleanDetail(inv) };

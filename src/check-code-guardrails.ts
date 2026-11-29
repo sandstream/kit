@@ -1,7 +1,10 @@
 /** Static code checks for access grants, Dockerfile secrets and disabled guards. */
 import { closeSync, constants, fstatSync, openSync, readSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
+import { scannerEvidence } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { falsePositiveMarkSchema } from "./finding-evidence.js";
+import { reportedSourcePosition } from "./reported-source-evidence.js";
 import { runRequiredInspection } from "./required-security-inspection.js";
 
 const SKIP_DIRS = new Set([
@@ -49,8 +52,11 @@ interface DockerfileReport {
 type DockerfileInspector = (root: string) => Promise<DockerfileReport | null>;
 
 function suppressed(lines: string[], line: number, rule: RuleId): boolean {
-  const marker = new RegExp(`\\bkit-ignore\\s+${rule}:\\s*\\S`, "i");
-  return marker.test(lines[line] ?? "") || marker.test(lines[line - 1] ?? "");
+  const marker = new RegExp("\\bkit-ignore\\s+" + rule + ":\\s*(.*)", "i");
+  return [lines[line], lines[line - 1]].some((text) => {
+    const reason = text?.match(marker)?.[1];
+    return reason !== undefined && falsePositiveMarkSchema.safeParse({ reason }).success;
+  });
 }
 
 function candidates(root: string): { files: string[]; errors: string[] } {
@@ -170,6 +176,7 @@ function result(
   category: "exposure" | "secrets",
   hits: Hit[],
   severity: "high" | "medium",
+  pattern: RuleId,
 ): SecurityCheckResult {
   return hits.length
     ? {
@@ -182,8 +189,14 @@ function result(
           .map((h) => `${h.file}:${h.line} (${h.indicator})`)
           .join(", ")}${hits.length > 5 ? `, +${hits.length - 5} more` : ""}`,
         files: [...new Set(hits.map((h) => h.file))],
+        hasFindings: true,
+        expectedLocatedFindingCount: hits.length,
+        findingSources: hits.map(({ file, line }) => ({
+          severity,
+          evidence: reportedSourcePosition(file, line, pattern),
+        })),
         suggestion:
-          "Remove the unsafe setting or add a rule-specific kit-ignore comment with a reason.",
+          "Remove the unsafe setting or add a rule-specific kit-ignore comment with a reason of at least eight characters.",
       }
     : { category, name, status: "pass", detail: "no matching unsafe code pattern" };
 }
@@ -240,13 +253,19 @@ function unscannedDetail(errors: string[]): string {
   return `${errors.length} source path(s) were not scanned: ${errors.slice(0, 3).join(", ")}`;
 }
 
-export function dockerfileVerdict(report: DockerfileReport): SecurityCheckResult | null {
+export function dockerfileVerdict(
+  report: DockerfileReport,
+  walkErrors: string[] = [],
+): SecurityCheckResult | null {
   if (!Array.isArray(report.hits) || !Array.isArray(report.errors)) return null;
-  const row = result(dockerfileCheck.name, dockerfileCheck.category, report.hits, "high");
-  if (row.status === "pass" && report.errors.length) {
-    return { ...row, status: "warn", didNotRun: true, detail: unscannedDetail(report.errors) };
-  }
-  return row;
+  const row = result(
+    dockerfileCheck.name,
+    dockerfileCheck.category,
+    report.hits,
+    "high",
+    "L2-docker-env-secret",
+  );
+  return withCoverage(row, [...report.errors, ...walkErrors]);
 }
 
 type Scan = "cloud" | "docker" | "guards";
@@ -289,9 +308,11 @@ function scanCandidates(root: string, inlineDocker: boolean) {
   return { hits, errors };
 }
 
-function markUnscanned(row: SecurityCheckResult, errors: string[]): SecurityCheckResult {
-  if (row.status !== "pass" || !errors.length) return row;
-  return { ...row, status: "warn", didNotRun: true, detail: unscannedDetail(errors) };
+function withCoverage(row: SecurityCheckResult, errors: string[]): SecurityCheckResult {
+  const gap = errors.length
+    ? { status: "partial" as const, reason: unscannedDetail(errors) }
+    : undefined;
+  return scannerEvidence(row, row.expectedLocatedFindingCount ?? 0, gap);
 }
 
 /** Scan the supplied project root without invoking shell commands or reading generated trees. */
@@ -304,15 +325,25 @@ export async function checkCodeGuardrails(
     inspectDockerfile === undefined
       ? () => ({ hits: hits.docker, errors: errors.docker })
       : inspectDockerfile && (() => inspectDockerfile(root));
-  const dockerVerdict = await runRequiredInspection(inspection, dockerfileVerdict, (failure) => ({
-    ...dockerfileCheck,
-    status: "fail",
-    didNotRun: true,
-    detail: `Dockerfile inspection is ${failure.kind}`,
-  }));
+  const dockerVerdict = await runRequiredInspection(
+    inspection,
+    (report) => dockerfileVerdict(report, inspectDockerfile ? errors.docker : []),
+    (failure) => ({
+      ...dockerfileCheck,
+      status: "fail",
+      didNotRun: true,
+      detail: `Dockerfile inspection is ${failure.kind}`,
+    }),
+  );
   return [
-    markUnscanned(result("public cloud command", "exposure", hits.cloud, "high"), errors.cloud),
-    markUnscanned(dockerVerdict, errors.docker),
-    markUnscanned(result("commented-out guard", "exposure", hits.guards, "medium"), errors.guards),
+    withCoverage(
+      result("public cloud command", "exposure", hits.cloud, "high", "L2-cloud-public"),
+      errors.cloud,
+    ),
+    dockerVerdict,
+    withCoverage(
+      result("commented-out guard", "exposure", hits.guards, "medium", "L2-commented-guard"),
+      errors.guards,
+    ),
   ];
 }

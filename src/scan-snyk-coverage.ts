@@ -1,11 +1,19 @@
 import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
+import { ingestStrict } from "./adapters/ingest.js";
 import { reportText, scannerObject, scannerRecord } from "./check-scanner-evidence.js";
+import {
+  observeProjectNpmLockfiles,
+  type NpmLockObservation,
+} from "./scan-npm-lock-observation.js";
+import { npmLockfileLabel, npmPackageLines } from "./scan-npm-lock-sources.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
+import { projectSnykSarif, type SnykSourceScope } from "./scan-snyk-source-evidence.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
-type SnykScope = { target: string; count: number; issues: Set<string> };
+type SnykScope = SnykSourceScope & { count: number; issues: Set<string> };
+type SnykAssessment = { evidence: ScannerEvidence; scopes?: SnykScope[] };
 type CoverageGap = Extract<ScannerEvidence, { status: "partial" }>["reportGap"];
 const OUTPUT_LIMIT = 64 * 1024 * 1024;
 
@@ -53,16 +61,30 @@ function issueIds(rows: unknown, key: "id" | "ruleId"): Set<string> | undefined 
   return issues;
 }
 
+function npmFile(item: Record<string, unknown>, target: string): string | undefined {
+  if (item.packageManager !== undefined && item.packageManager !== "npm") return undefined;
+  const declared = npmLockfileLabel(item.displayTargetFile);
+  return declared && declared === npmLockfileLabel(target) ? declared : undefined;
+}
+
 function readScope(item: unknown, root: string): SnykScope | undefined {
   if (!scannerRecord(item) || !reportCount(item.dependencyCount) || item.error !== undefined)
     return undefined;
   if (item.hasUnknownVersions !== undefined && item.hasUnknownVersions !== false) return undefined;
   const target = scopeTarget(root, item.path, item.displayTargetFile);
-  const issues = issueIds(item.vulnerabilities, "id");
+  const vulnerabilities = item.vulnerabilities;
+  if (!Array.isArray(vulnerabilities)) return undefined;
+  const issues = issueIds(vulnerabilities, "id");
   if (!target || !issues || item.ok !== (issues.size === 0)) return undefined;
   if (item.uniqueCount !== issues.size || (item.dependencyCount === 0 && issues.size > 0))
     return undefined;
-  return { target, count: item.dependencyCount, issues };
+  return {
+    target,
+    npmFile: npmFile(item, target),
+    count: item.dependencyCount,
+    issues,
+    vulnerabilities,
+  };
 }
 
 function readSarifScope(run: unknown, scope: SnykScope): boolean {
@@ -81,17 +103,25 @@ export function readSnykCoverage(
   root: string,
   exitCode: number | undefined,
 ): ScannerEvidence {
-  if (text === null) return gap("missing", "Snyk coverage report is missing");
+  return assessSnykReports(text, scannerObject(stdout), root, exitCode).evidence;
+}
+
+function assessSnykReports(
+  text: string | null,
+  sarif: Record<string, unknown> | undefined,
+  root: string,
+  exitCode: number | undefined,
+): SnykAssessment {
+  if (text === null) return { evidence: gap("missing", "Snyk coverage report is missing") };
   let report: unknown;
   try {
     report = JSON.parse(text);
   } catch {
-    return gap("malformed", "Snyk coverage report is not valid JSON");
+    return { evidence: gap("malformed", "Snyk coverage report is not valid JSON") };
   }
   if (!Array.isArray(report) && !scannerRecord(report))
-    return gap("malformed", "Snyk coverage report has an invalid structure");
+    return { evidence: gap("malformed", "Snyk coverage report has an invalid structure") };
   const entries = Array.isArray(report) ? report : [report];
-  const sarif = scannerObject(stdout);
   const runs = sarif?.runs;
   if (
     sarif?.version !== "2.1.0" ||
@@ -99,7 +129,9 @@ export function readSnykCoverage(
     !entries.length ||
     runs.length !== entries.length
   )
-    return gap("partial", "Snyk coverage and SARIF reports do not identify the same runs");
+    return {
+      evidence: gap("partial", "Snyk coverage and SARIF reports do not identify the same runs"),
+    };
   return compareSnykReports(entries, runs, root, exitCode);
 }
 
@@ -108,32 +140,65 @@ function compareSnykReports(
   runs: unknown[],
   root: string,
   exitCode: number | undefined,
-): ScannerEvidence {
+): SnykAssessment {
   const targets = new Set<string>();
+  const scopes: SnykScope[] = [];
   let packageCount = 0;
   let expectedExit = 0;
   for (const [index, entry] of entries.entries()) {
     const scope = readScope(entry, root);
     if (!scope || targets.has(scope.target) || !readSarifScope(runs[index], scope))
-      return gap("partial", "Snyk could not verify the target, dependency count or issue IDs");
+      return {
+        evidence: gap("partial", "Snyk could not verify the target, dependency count or issue IDs"),
+      };
     targets.add(scope.target);
+    scopes.push(scope);
     packageCount += scope.count;
     if (scope.issues.size > 0) expectedExit = 1;
   }
   if (exitCode !== expectedExit)
-    return gap("partial", "Snyk issue evidence does not match the scanner exit code");
-  if (!reportCount(packageCount)) return gap("partial", "Snyk dependency count exceeds the limit");
-  return { status: "complete", packageCount, targetFiles: [...targets] };
+    return { evidence: gap("partial", "Snyk issue evidence does not match the scanner exit code") };
+  if (!reportCount(packageCount))
+    return { evidence: gap("partial", "Snyk dependency count exceeds the limit") };
+  return { evidence: { status: "complete", packageCount, targetFiles: [...targets] }, scopes };
 }
 
-function reportEvidence(path: string, process: ScannerProcess, root: string): ScannerEvidence {
+function reportEvidence(
+  path: string,
+  sarif: Record<string, unknown> | undefined,
+  root: string,
+  exitCode: number | undefined,
+): SnykAssessment {
   try {
     const bytes = readRegularFileBytesIfPresent(path, OUTPUT_LIMIT);
     const text = bytes && new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return readSnykCoverage(text, process.stdout, root, process.exitCode);
+    return assessSnykReports(text, sarif, root, exitCode);
   } catch {
-    return gap("malformed", "Snyk coverage report could not be read");
+    return { evidence: gap("malformed", "Snyk coverage report could not be read") };
   }
+}
+
+function verifiedReport(
+  path: string,
+  process: ScannerProcess,
+  root: string,
+  before: ReadonlyMap<string, NpmLockObservation>,
+): ScannerProcess {
+  const document = scannerObject(process.stdout);
+  const assessment = reportEvidence(path, document, root, process.exitCode);
+  const outcome = ingestStrict("sarif", process.stdout);
+  if (!document || !outcome.ok) return { ...process, evidence: assessment.evidence };
+  if (!outcome.findings.length && !assessment.scopes?.some((scope) => scope.issues.size)) {
+    return { ...process, evidence: assessment.evidence };
+  }
+  const stopped = process.timedOut || process.truncated || process.noNumericExitStatus;
+  const scopes = stopped || outcome.coverage ? undefined : assessment.scopes;
+  const projected = projectSnykSarif(document, root, scopes, npmPackageLines(root, before));
+  const evidence =
+    assessment.evidence.status === "complete" && (projected.disputed || outcome.coverage)
+      ? gap("partial", "Snyk SARIF did not agree with the reported package source")
+      : assessment.evidence;
+  return { ...process, stdout: JSON.stringify(projected.document), evidence };
 }
 
 export async function runSnykWithCoverage(
@@ -157,9 +222,10 @@ export async function runSnykWithCoverage(
   let process: ScannerProcess;
   let cleanupFailed = false;
   try {
+    const before = await observeProjectNpmLockfiles(root);
     const path = join(work, "scope.json");
     process = await run([...args, "--json-file-output=" + path], root);
-    process = { ...process, evidence: reportEvidence(path, process, root) };
+    process = verifiedReport(path, process, root, before);
   } finally {
     try {
       rmSync(work, { recursive: true, force: true, maxRetries: 3 });

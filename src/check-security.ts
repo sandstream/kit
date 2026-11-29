@@ -1,10 +1,9 @@
 import { advisoryOptionsFor, checkDependencySurface } from "./check-dependency-surface.js";
+import { localAirGapRefusal, type AirGapRefusal } from "./airgap/local-posture.js";
 import { auditDecision } from "./audit-exceptions.js";
 import { guardDogWaiver } from "./guarddog-exceptions.js";
 import { skipsBasicScan } from "./basic-scan-skip.js";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-import { readFile, access, readdir } from "node:fs/promises";
+import { access, readdir, realpath } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
@@ -19,10 +18,22 @@ import {
   withRepositoryScope,
 } from "./bumblebee-age.js";
 import { checkEnvGitignored } from "./check-env-gitignore.js";
+import { checkFindingEvidence, manifestFindingSources } from "./check-finding-evidence.js";
+import {
+  aiDevServerRows,
+  isLoopbackHost,
+  readListeners,
+  type Listener,
+} from "./check-ai-devservers.js";
 export { checkEnvGitignored } from "./check-env-gitignore.js";
 import { resolveWorkspaceRoots } from "./workspaces.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
-import { classifyGuardDog, guardDogScope, GUARDDOG_CHECK } from "./guarddog.js";
+import {
+  classifyGuardDog,
+  guardDogScope,
+  GUARDDOG_CHECK,
+  type GuardDogEcosystem,
+} from "./guarddog.js";
 import { rescanArchiveRoots } from "./guarddog-archive-root.js";
 import {
   buildSemgrepArgs,
@@ -30,16 +41,23 @@ import {
   isAirGap,
   isLocalSemgrepConfig,
   PROVIDER_GLOB,
+  SEMGREP_OFFLINE_ENV,
 } from "./scanners.js";
+import { TRIVY_OFFLINE_CONFIG_ARGS, TRIVY_OFFLINE_FS_ARGS } from "./trivy-offline.js";
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
+import {
+  collectSourceEvidence,
+  reportedFindingLabels,
+  reportedSourcePosition,
+  type FindingSource,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
 import type { AlpineSourceEvidence } from "./check-apk-sources.js";
 import { checkMavenSbomCoverage } from "./maven-sbom.js";
 import type { SecurityLevel } from "./check-projects.js";
 import { ruleForCheck, type RuleRef } from "./rules/catalog.js";
-import { hasOsvManifest } from "./osv-manifests.js";
-import { unpinnedRequirements } from "./pinned-requirements.js";
-import { TRIAGE_MAX_AGE_DAYS } from "./commands/triage.js";
+import { readPinnedRequirements, unpinnedRequirements } from "./pinned-requirements.js";
 import {
   ensureBumblebee,
   runScan,
@@ -50,16 +68,18 @@ import {
   type EnsureFailureKind,
   type ScanOutcome,
 } from "./bumblebee.js";
+import { bumblebeeFindingSource, bumblebeeSeverity } from "./bumblebee-report.js";
 import { describeTrivyFsResult } from "./check-trivy-text.js";
-import { osvFinding } from "./osv-summary.js";
-import { OSV_EXITS, readOsvReport } from "./osv-report.js";
+import { checkOsvScanner } from "./osv-source-check.js";
+import { observeProjectNpmLockfiles } from "./scan-npm-lock-observation.js";
+import { npmPackageLines } from "./scan-npm-lock-sources.js";
 import { readTrivyReport } from "./trivy-report.js";
-import { readSemgrepReport } from "./semgrep-report.js";
+import type { SemgrepReportedMark } from "./semgrep-reported-marks.js";
 import { npmAuditLockfile, runNpmAudit } from "./npm-audit-scope.js";
 import { checkPipAudit } from "./check-pip-audit.js";
 import {
   scannerEvidence,
-  scannerGap,
+  scannerReportEvidence,
   scannerObject,
   scannerRecord,
   type ScannerEvidenceStatus,
@@ -68,17 +88,33 @@ import {
 import { checkTranscriptSecrets } from "./check-transcripts.js";
 import { checkLicenses } from "./check-licenses.js";
 import { checkBrowserScripts } from "./check-browser-scripts.js";
+import { checkAllowScripts } from "./check-allow-scripts.js";
 import { npmLockfileCover } from "./check-pinned-lockfile.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
+import { parseJsonObject } from "./utils/json-object.js";
+import type { ReviewGateEvidence } from "./review-gate-local-evidence.js";
 import {
   gitHistoryScope,
+  historyFindingEvidence,
   readBasicSecretGrep,
+  readSecretsIgnore,
+  type SecretsIgnoreEntry,
+  readTrufflehogFinding,
   trufflehogHistoryGap,
   type BasicSecretMatch,
 } from "./history-secret-evidence.js";
 import { scanTrackedProviderSecrets, type ProviderSecretHit } from "./tracked-secret-shapes.js";
+import type { ReplayableInjectionDetector, ReplayableInjectionFinding } from "./memory/scan.js";
 
-const exec = promisify(execFile);
+export {
+  auditAllowScripts,
+  checkAllowScripts,
+  grantsTriageCoverage,
+  type AllowScriptsAudit,
+  type TriageCoverage,
+  type TriageLogRow,
+} from "./check-allow-scripts.js";
+export { parseSecretsIgnore, type SecretsIgnoreEntry } from "./history-secret-evidence.js";
 
 function envFlagDisabled(value: string | undefined): boolean {
   if (!value) return false;
@@ -92,23 +128,6 @@ function envFlagEnabled(value: string | undefined): boolean {
 
 export function bumblebeeDownloadAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
   return !envFlagEnabled(env.KIT_NO_DOWNLOAD) && !isAirGap(env);
-}
-
-/** Map a bumblebee severity label to the SecurityCheckResult severity scale. */
-function toResultSeverity(label: string | null): SecurityCheckResult["severity"] {
-  switch ((label ?? "").toLowerCase()) {
-    case "critical":
-      return "critical";
-    case "high":
-      return "high";
-    case "medium":
-      return "medium";
-    case "low":
-      return "low";
-    default:
-      // A known-compromise match with an unrecognized label is still serious.
-      return "high";
-  }
 }
 
 /**
@@ -127,7 +146,6 @@ export const SECURITY_CATEGORIES = [
   "secrets",
   "governance",
 ] as const;
-
 export type SecurityCategory = (typeof SECURITY_CATEGORIES)[number] | `self-audit/${string}`;
 
 export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIncomplete: true }> {
@@ -151,7 +169,16 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
    */
   didNotRun?: boolean;
   evidenceStatus?: ScannerEvidenceStatus;
+  reviewGate?: ReviewGateEvidence;
   evidenceSources?: AlpineSourceEvidence[];
+  sourceEvidence?: SourceEvidence;
+  findingSources?: FindingSource[];
+  reportedMarks?: SemgrepReportedMark[];
+  /** Counts of physical lines or archive byte positions the local detector found before projection. */
+  expectedLocatedFindingCount?: number;
+  expectedArchiveFindingCount?: number;
+  /** Findings from a report that supplies labels but no physical coordinates. */
+  expectedReportedFindingCount?: number;
   /**
    * An out-of-verdict advisory riding on this result. Some signals must NOT move
    * pass/fail — catalog age is a function of the wall clock, an upstream release is a
@@ -231,6 +258,14 @@ export async function checkDeviceIdOverride(): Promise<SecurityCheckResult> {
     name,
     status: "warn",
     severity: "low",
+    hasFindings: true,
+    expectedReportedFindingCount: 1,
+    findingSources: [
+      {
+        severity: "low",
+        evidence: reportedFindingLabels(undefined, "device-id-override:KIT_DEVICE_ID"),
+      },
+    ],
     detail:
       "KIT_DEVICE_ID override is active — device-fenced auto-close of PAL/security findings trusts this value; unset it unless this device intentionally uses a fixed id",
   };
@@ -245,28 +280,53 @@ export async function checkDeviceIdOverride(): Promise<SecurityCheckResult> {
  * installed (CI / fresh machine) and after a clean `kit memory uninstall` (which
  * clears the marker), so it fails ONLY on genuine silent degradation.
  */
-export async function checkMemoryHooksLiveness(): Promise<SecurityCheckResult> {
+export async function checkMemoryHooksLiveness(
+  options?: import("./memory/install.js").MemoryHookInspectionOptions,
+): Promise<SecurityCheckResult> {
   const name = "memory hooks liveness";
   const category = "secrets" as const;
-  const { allMemoryHooksLiveness } = await import("./memory/install.js");
-  const live = allMemoryHooksLiveness();
-  if (!live.everInstalled) {
+  const { inspectMemoryHooksLiveness } = await import("./memory/install.js");
+  const live = inspectMemoryHooksLiveness(options);
+  if (!live.installed && live.issues.length === 0) {
     return { category, name, status: "skip", detail: "memory hooks not installed here" };
   }
+  const issue = live.issues.map(({ label, status }) => `${label} ${status}`).join(", ");
   if (live.missing.length === 0) {
+    if (issue) {
+      const evidenceStatus = live.present > 0 ? "partial" : live.issues[0].status;
+      return {
+        category,
+        name,
+        status: "warn",
+        severity: "high",
+        didNotRun: true,
+        scanIncomplete: true,
+        evidenceStatus,
+        detail: `could not verify memory hooks liveness (${issue})`,
+      };
+    }
     return {
       category,
       name,
       status: "pass",
-      detail: `${live.present.length} capture hook(s) wired`,
+      detail: `${live.present} capture hook(s) wired`,
     };
   }
+  const missing = live.missing.map(({ label }) => label).join(", ");
+  const findingSources: FindingSource[] = live.missing.map(({ reported }) => ({
+    severity: "high",
+    evidence: { status: "missing", reported },
+  }));
   return {
     category,
     name,
     status: "fail",
     severity: "high",
-    detail: `memory capture is silently OFF — installed here but missing from lifecycle config: ${live.missing.join(", ")}. Run: kit memory install`,
+    hasFindings: true,
+    expectedReportedFindingCount: live.missing.length,
+    findingSources,
+    ...(issue ? { scanIncomplete: true, evidenceStatus: "partial" } : {}),
+    detail: `memory capture is silently OFF. Missing from lifecycle config: ${missing}. Run kit memory install.${issue ? ` Unverified: ${issue}.` : ""}`,
   };
 }
 
@@ -285,7 +345,14 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
   const name = "git hook floor";
   const category = "exposure" as const;
   const root = cwd ?? process.cwd();
-  const { describeHookFloor, judgeHookFloor } = await import("./hook-floor.js");
+  const {
+    describeHookFloor,
+    hookFloorFindingSources,
+    judgeHookFloor,
+    describeWrapper,
+    judgeWrapper,
+    wrapperFindingSource,
+  } = await import("./hook-floor.js");
   let config;
   try {
     const { loadConfig } = await import("./config.js");
@@ -294,25 +361,69 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
   } catch {
     config = undefined;
   }
-  const verdict = judgeHookFloor(describeHookFloor(root, config));
+  const floor = describeHookFloor(root, config);
+  const verdict = judgeHookFloor(floor);
+  const sources = hookFloorFindingSources(floor);
   // The wrapper is the other half of the same floor: the hooks resolve through it, so a hook
   // directory full of correct hooks says nothing if the wrapper's entrypoint is gone (#509).
-  const { describeWrapper, judgeWrapper } = await import("./hook-floor.js");
-  const wrapper = judgeWrapper(describeWrapper());
+  const report = describeWrapper();
+  const wrapper = judgeWrapper(report);
   if (wrapper.status === "fail" || (wrapper.status === "warn" && verdict.status === "pass")) {
-    return wrapper.severity
-      ? {
-          category,
-          name: "git hook floor",
-          status: wrapper.status,
-          severity: wrapper.severity,
-          detail: wrapper.detail,
-        }
-      : { category, name: "git hook floor", status: wrapper.status, detail: wrapper.detail };
+    const source = wrapperFindingSource(report, wrapper);
+    if (source) sources.unshift(source);
+    return { category, name, ...wrapper, ...hookFindingFields(sources) };
   }
-  return verdict.severity
-    ? { category, name, status: verdict.status, severity: verdict.severity, detail: verdict.detail }
-    : { category, name, status: verdict.status, detail: verdict.detail };
+  return { category, name, ...verdict, ...hookFindingFields(sources) };
+}
+
+function hookFindingFields(sources: FindingSource[]) {
+  if (sources.length === 0) return {};
+  const located = sources.filter(({ evidence }) => evidence.status === "located").length;
+  const reported = sources.length - located;
+  return {
+    hasFindings: true as const,
+    findingSources: sources,
+    ...(located > 0 && { expectedLocatedFindingCount: located }),
+    ...(reported > 0 && { expectedReportedFindingCount: reported }),
+  };
+}
+
+function gateLivenessSource(pattern: string, file?: string): FindingSource {
+  return { severity: "high", evidence: reportedFindingLabels(file, pattern) };
+}
+
+async function ungatedCheckoutResult(
+  cwd: string | undefined,
+  env: NodeJS.ProcessEnv,
+): Promise<Omit<SecurityCheckResult, "category" | "name">> {
+  const { getCanonicalProjectRoot } = await import("./memory/canonical-root.js");
+  const { getCurrentProjectRoot } = await import("./memory/project.js");
+  const { gateMarkerPath } = await import("./agent-config.js");
+  // Both come from git (forward slashes on Windows too); resolve() puts them in one form.
+  const here = resolve(getCurrentProjectRoot(cwd));
+  const main = resolve(getCanonicalProjectRoot(cwd));
+  if (main !== here && existsSync(gateMarkerPath(main))) {
+    return {
+      status: "fail",
+      severity: "high",
+      detail: `this is a linked git worktree of ${main}: the gates are installed there, not here, so an agent working in this worktree runs ungated. Run: kit agent-config (in this worktree)`,
+      ...hookFindingFields([gateLivenessSource("pretooluse-gate-worktree-missing")]),
+    };
+  }
+  const { ungatedSessionDetail } = await import("./agent-session.js");
+  const session = ungatedSessionDetail(here, env);
+  if (session) {
+    return {
+      status: "fail",
+      severity: "high",
+      detail: session,
+      ...hookFindingFields([gateLivenessSource("pretooluse-gates-not-installed", ".kit.toml")]),
+    };
+  }
+  return {
+    status: "skip",
+    detail: "enforcement gates not installed in this checkout",
+  };
 }
 
 /**
@@ -343,8 +454,6 @@ export async function checkGateLiveness(
   const { gateLiveness } = await import("./agent-config.js");
   const live = (await import("./gate-liveness-user.js")).withUserGates(gateLiveness(cwd));
   const missing: string[] = [];
-  if (!live.installGate) missing.push("install-gate (gate-bash)");
-  if (!live.envGate) missing.push("env-write-gate (gate-env)");
   if (live.problems.length > 0) {
     return {
       category,
@@ -352,37 +461,36 @@ export async function checkGateLiveness(
       status: "fail",
       severity: "high",
       detail: `PreToolUse gate command cannot reliably start — ${live.problems.join("; ")}`,
+      ...hookFindingFields(live.problemSources ?? []),
     };
   }
   if (!live.everInstalled) {
-    const { getCanonicalProjectRoot } = await import("./memory/canonical-root.js");
-    const { getCurrentProjectRoot } = await import("./memory/project.js");
-    const { gateMarkerPath } = await import("./agent-config.js");
-    // Both come from git (forward slashes on Windows too); resolve() puts them in one form.
-    const here = resolve(getCurrentProjectRoot(cwd));
-    const main = resolve(getCanonicalProjectRoot(cwd));
-    if (main !== here && existsSync(gateMarkerPath(main))) {
-      return {
-        category,
-        name,
-        status: "fail",
-        severity: "high",
-        detail: `this is a linked git worktree of ${main}: the gates are installed there, not here, so an agent working in this worktree runs ungated. Run: kit agent-config (in this worktree)`,
-      };
-    }
-    const { ungatedSessionDetail } = await import("./agent-session.js");
-    const session = ungatedSessionDetail(here, env);
-    if (session) return { category, name, status: "fail", severity: "high", detail: session };
+    return { category, name, ...(await ungatedCheckoutResult(cwd, env)) };
+  }
+  const sources: FindingSource[] = [];
+  const sourceFile = live.everInstalledViaUser
+    ? "~/.claude/settings.json"
+    : ".claude/.kit-gates-installed";
+  if (!live.installGate) {
+    missing.push("install-gate (gate-bash)");
+    sources.push(gateLivenessSource("pretooluse-gate-bash-missing", sourceFile));
+  }
+  if (!live.envGate) {
+    missing.push("env-write-gate (gate-env)");
+    sources.push(gateLivenessSource("pretooluse-gate-env-missing", sourceFile));
+  }
+  const { staleShellGateReport } = await import("./gate-bash-matcher.js");
+  const stale = staleShellGateReport(cwd ?? process.cwd(), live);
+  if (stale) {
     return {
       category,
       name,
-      status: "skip",
-      detail: "enforcement gates not installed in this checkout",
+      status: "fail",
+      severity: "high",
+      detail: stale.detail,
+      ...hookFindingFields(sources.concat(stale.findingSources)),
     };
   }
-  const { staleShellGateDetail } = await import("./gate-bash-matcher.js");
-  const stale = staleShellGateDetail(cwd ?? process.cwd(), live);
-  if (stale) return { category, name, status: "fail", severity: "high", detail: stale };
   if (missing.length === 0) {
     return { category, name, status: "pass", detail: "PreToolUse enforcement gates wired" };
   }
@@ -392,6 +500,18 @@ export async function checkGateLiveness(
     status: "fail",
     severity: "high",
     detail: `enforcement floor has a hole — taught kit here but PreToolUse gate(s) missing from .claude/settings.json: ${missing.join(", ")}. The agent runs un-gated. Run: kit agent-config`,
+    ...hookFindingFields(sources),
+  };
+}
+
+function memorySource({ rowId, rules, incomplete }: ReplayableInjectionFinding): FindingSource {
+  const labels = rowId === undefined ? rules : [`messages#${rowId}.content`, ...rules];
+  return {
+    severity: "high",
+    evidence: {
+      status: incomplete ? "invalid" : "missing",
+      ...(labels.length > 0 ? { reported: labels.map((pattern) => ({ pattern })) } : {}),
+    },
   };
 }
 
@@ -409,12 +529,14 @@ export async function checkGateLiveness(
  * If the store can't be opened/scanned that is a scanner-health failure (`didNotRun`,
  * fails strict by default) — never a silent pass. No store → honest skip.
  */
-export async function checkMemoryInjection(): Promise<SecurityCheckResult> {
+export async function checkMemoryInjection(
+  options: { dbPath?: string; detect?: ReplayableInjectionDetector } = {},
+): Promise<SecurityCheckResult> {
   const name = "memory injection";
   const category = "secrets" as const;
   const { existsSync } = await import("node:fs");
   const { getMemoryDbPath, openMemoryDbReadOnly } = await import("./memory/db.js");
-  const path = getMemoryDbPath();
+  const path = options.dbPath ?? getMemoryDbPath();
   if (!existsSync(path)) {
     return { category, name, status: "skip", detail: "no memory store to scan" };
   }
@@ -433,7 +555,7 @@ export async function checkMemoryInjection(): Promise<SecurityCheckResult> {
   }
   try {
     const { replayableInjectionCount } = await import("./memory/scan.js");
-    const { count, sample, scanned } = replayableInjectionCount(db);
+    const { count, sample, scanned, findings } = replayableInjectionCount(db, options.detect);
     if (scanned === 0) {
       // Empty store ≡ absent store — nothing recallable to scan. Reporting `skip`
       // here (not `pass`) keeps `kit check` deterministic: the first run materializes
@@ -442,12 +564,17 @@ export async function checkMemoryInjection(): Promise<SecurityCheckResult> {
       return { category, name, status: "skip", detail: "memory store empty — nothing to scan" };
     }
     if (count > 0) {
+      const incomplete = findings.some((finding) => finding.incomplete);
       return {
         category,
         name,
         status: "warn",
         severity: "high",
-        detail: `${count} non-quarantined high-confidence injection(s) recallable from the memory store (${sample}) — run \`kit memory scan --injection --quarantine\` (fails under --fail-on-warning)`,
+        detail: `${count} non-quarantined high-confidence injection(s) recallable from the memory store${sample ? ` (${sample})` : ""} — run \`kit memory scan --injection --quarantine\` (fails under --fail-on-warning)`,
+        hasFindings: true,
+        expectedReportedFindingCount: count,
+        findingSources: findings.map(memorySource),
+        ...(incomplete ? { scanIncomplete: true, didNotRun: true, evidenceStatus: "partial" } : {}),
       };
     }
     return { category, name, status: "pass", detail: "no replayable injection in memory recall" };
@@ -505,7 +632,10 @@ async function highFindingsResult(
 /**
  * Run npm audit and check for high/critical vulnerabilities
  */
-export async function checkNpmAudit(root: string): Promise<SecurityCheckResult> {
+export async function checkNpmAudit(
+  root: string,
+  inheritedRefusal?: AirGapRefusal,
+): Promise<SecurityCheckResult> {
   try {
     // Check if package.json exists
     await access(resolve(root, "package.json"));
@@ -545,7 +675,7 @@ export async function checkNpmAudit(root: string): Promise<SecurityCheckResult> 
   }
 
   const timeout = Number(process.env.KIT_NPM_AUDIT_TIMEOUT_MS ?? "") || 300_000;
-  const { report, gap } = await runNpmAudit(root, timeout);
+  const { report, gap, findingSources } = await runNpmAudit(root, timeout, inheritedRefusal);
   const { high, critical } = report.metadata.vulnerabilities;
   const row: SecurityCheckResult =
     high + critical > 0
@@ -556,7 +686,11 @@ export async function checkNpmAudit(root: string): Promise<SecurityCheckResult> 
           status: "pass",
           detail: "no high or critical findings in the npm audit report",
         };
-  return scannerEvidence(row, report.count, gap);
+  return scannerEvidence(
+    findingSources.length ? { ...row, findingSources } : row,
+    report.count,
+    gap,
+  );
 }
 
 /**
@@ -604,196 +738,129 @@ export const LOCKFILE_ECOSYSTEMS: { name: string; manifests: string[]; lockfiles
 ];
 
 export async function checkLockfilesCommitted(root: string): Promise<SecurityCheckResult[]> {
-  const results: SecurityCheckResult[] = [];
-  const present = (f: string): Promise<boolean> =>
-    access(resolve(root, f))
-      .then(() => true)
-      .catch(() => false);
+  const active = (
+    await Promise.all(
+      LOCKFILE_ECOSYSTEMS.map(async (ecosystem) => ({
+        ecosystem,
+        manifests: (
+          await Promise.all(
+            ecosystem.manifests.map((file) =>
+              access(resolve(root, file)).then(
+                () => file,
+                () => undefined,
+              ),
+            ),
+          )
+        ).filter((file) => file !== undefined),
+      })),
+    )
+  ).filter(({ manifests }) => manifests.length > 0);
+  if (active.length === 0) return [];
 
-  // Resolve git-tracked state once — a non-git tree is a single honest warn, not a
-  // per-ecosystem repeat.
-  let gitOk = true;
-  try {
-    await exec("git", ["rev-parse", "--git-dir"], { timeout: 5_000, cwd: root });
-  } catch {
-    gitOk = false;
-  }
-
-  for (const eco of LOCKFILE_ECOSYSTEMS) {
-    const hasManifest = (await Promise.all(eco.manifests.map(present))).some(Boolean);
-    if (!hasManifest) continue;
-
-    if (!gitOk) {
-      results.push({
-        category: "supply-chain",
-        name: eco.name,
-        status: "warn",
-        detail: "git check failed (not in a git repo?)",
-        severity: "low",
-      });
-      continue;
-    }
-
-    // A committed lockfile of ANY kind for this ecosystem satisfies the check.
-    let committed: string | null = null;
-    for (const lf of eco.lockfiles) {
-      const { stdout } = await exec("git", ["ls-files", lf], { timeout: 5_000, cwd: root });
-      if (stdout.trim()) {
-        committed = lf;
-        break;
-      }
-    }
-
-    if (committed) {
-      results.push({
-        category: "supply-chain",
-        name: eco.name,
-        status: "pass",
-        detail: `committed to git (${committed})`,
-      });
-    } else {
-      results.push({
-        category: "supply-chain",
-        name: eco.name,
-        status: "fail",
-        detail: `no committed lockfile for the detected ecosystem (${eco.lockfiles.slice(0, 3).join(" / ")}…)`,
-        severity: "high",
-      });
-    }
-  }
-
-  return results;
+  // A hook can inherit an index or Git directory from a different checkout.
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: "0" };
+  for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"])
+    delete env[name];
+  const paths = active.flatMap(({ ecosystem }) => ecosystem.lockfiles);
+  const git = await execFileNoThrow("git", ["ls-files", "--cached", "-z", "--", ...paths], {
+    timeout: 5_000,
+    cwd: root,
+    env,
+  });
+  const tracked = git.ok ? new Set(git.stdout.split("\0")) : undefined;
+  return active.map(({ ecosystem, manifests }) =>
+    lockfileTrackingRow(ecosystem, manifests, tracked),
+  );
 }
 
-/**
- * Check if local services are exposed to internet
- */
-async function checkServiceExposure(): Promise<SecurityCheckResult[]> {
-  const results: SecurityCheckResult[] = [];
+function lockfileTrackingRow(
+  ecosystem: (typeof LOCKFILE_ECOSYSTEMS)[number],
+  manifests: string[],
+  tracked: ReadonlySet<string> | undefined,
+): SecurityCheckResult {
+  const base = { category: "supply-chain", name: ecosystem.name } as const;
+  if (!tracked) {
+    return {
+      ...base,
+      status: "warn",
+      detail: "git check failed (not in a git repo?)",
+      severity: "low",
+      didNotRun: true,
+      evidenceStatus: "unavailable",
+    };
+  }
+  const committed = ecosystem.lockfiles.find((file) => tracked.has(file));
+  if (committed) return { ...base, status: "pass", detail: `committed to git (${committed})` };
 
-  // Check Ollama (common port 11434)
-  try {
-    const { stdout: ollamaCheck } = await exec(
-      "sh",
-      ["-c", "command -v ollama && ollama ps 2>/dev/null || echo 'not running'"],
-      { timeout: 5_000 },
-    );
+  const severity = "high" as const;
+  const evidence = collectSourceEvidence(
+    manifests.map((file) => reportedFindingLabels(file, "lockfile-missing-from-git-index")),
+  );
+  return {
+    ...base,
+    status: "fail",
+    detail: `no committed lockfile for the detected ecosystem (${ecosystem.lockfiles.slice(0, 3).join(" / ")}…)`,
+    severity,
+    hasFindings: true,
+    expectedReportedFindingCount: 1,
+    findingSources: [{ severity, evidence }],
+  };
+}
 
-    if (ollamaCheck.includes("not running")) {
-      results.push({
-        category: "exposure",
-        name: "Ollama",
-        status: "skip",
-        detail: "not running",
-      });
-    } else {
-      // Check if listening on 0.0.0.0 (exposed) or 127.0.0.1 (localhost only)
-      try {
-        const { stdout: netstat } = await exec(
-          "sh",
-          [
-            "-c",
-            "ss -tlnp 2>/dev/null | grep :11434 || netstat -tlnp 2>/dev/null | grep :11434 || echo 'no listener'",
-          ],
-          { timeout: 5_000 },
-        );
+const SERVICE_EXPOSURE_PORTS = [
+  { name: "Ollama", port: 11434, rule: "ollama" },
+  { name: "Remote API", port: 3199, rule: "remote-api" },
+] as const;
 
-        if (netstat.includes("0.0.0.0:11434") || netstat.includes(":::11434")) {
-          results.push({
-            category: "exposure",
-            name: "Ollama",
-            status: "warn",
-            detail: "exposed on all interfaces (0.0.0.0)",
-            severity: "medium",
-          });
-        } else if (netstat.includes("127.0.0.1:11434")) {
-          results.push({
-            category: "exposure",
-            name: "Ollama",
-            status: "pass",
-            detail: "localhost only",
-          });
-        } else {
-          results.push({
-            category: "exposure",
-            name: "Ollama",
-            status: "skip",
-            detail: "could not determine exposure",
-          });
-        }
-      } catch {
-        results.push({
-          category: "exposure",
-          name: "Ollama",
-          status: "skip",
-          detail: "could not check network exposure",
-        });
-      }
-    }
-  } catch {
-    results.push({
-      category: "exposure",
-      name: "Ollama",
+function wildcardListener(host: string): boolean {
+  return host === "*" || host === "0.0.0.0" || (host.includes(":") && /^[0:]+$/.test(host));
+}
+
+function serviceExposureRow(
+  service: (typeof SERVICE_EXPOSURE_PORTS)[number],
+  listeners: readonly Listener[] | null,
+): SecurityCheckResult {
+  const { name, port, rule } = service;
+  const base = { category: "exposure", name } as const;
+  if (listeners === null) {
+    return {
+      ...base,
       status: "skip",
-      detail: "not installed",
-    });
+      detail: "could not read the local TCP listener table",
+      evidenceStatus: "unavailable",
+    };
+  }
+  const hosts = listeners.filter((listener) => listener.port === port).map(({ host }) => host);
+  if (hosts.length === 0) {
+    return {
+      ...base,
+      status: "skip",
+      detail: `no local listener verified on default port ${port}`,
+      evidenceStatus: "missing",
+    };
+  }
+  if (hosts.every(isLoopbackHost)) {
+    return { ...base, status: "pass", detail: "localhost only" };
   }
 
-  // Check Remote API (common port 3199)
-  try {
-    const { stdout: netstat } = await exec(
-      "sh",
-      [
-        "-c",
-        "ss -tlnp 2>/dev/null | grep :3199 || netstat -tlnp 2>/dev/null | grep :3199 || echo 'no listener'",
-      ],
-      { timeout: 5_000 },
-    );
+  const wildcard = hosts.some(wildcardListener);
+  const binding = wildcard ? "all interfaces" : "a non-loopback address";
+  const pattern = `${rule}-${wildcard ? "wildcard" : "non-loopback"}-listener`;
+  const severity = "medium" as const;
+  return {
+    ...base,
+    status: "warn",
+    detail: `default TCP port ${port} is listening on ${binding} (verify firewall or bind to loopback)`,
+    severity,
+    hasFindings: true,
+    expectedReportedFindingCount: 1,
+    findingSources: [{ severity, evidence: reportedFindingLabels(undefined, pattern) }],
+  };
+}
 
-    if (netstat.includes("no listener")) {
-      results.push({
-        category: "exposure",
-        name: "Remote API",
-        status: "skip",
-        detail: "not running on port 3199",
-      });
-    } else if (netstat.includes("0.0.0.0:3199") || netstat.includes(":::3199")) {
-      results.push({
-        category: "exposure",
-        name: "Remote API",
-        status: "warn",
-        detail: "exposed on all interfaces (verify firewall)",
-        severity: "medium",
-      });
-    } else if (netstat.includes("127.0.0.1:3199") || netstat.includes("[::1]:3199")) {
-      results.push({
-        category: "exposure",
-        name: "Remote API",
-        status: "pass",
-        detail: "localhost only",
-      });
-    } else {
-      // Listening, but NOT on 0.0.0.0 and NOT on loopback → a routable interface
-      // (a LAN IP / global IPv6). Reporting "localhost only" here would greenlight
-      // an exposed approval/audit API. Gate on a POSITIVE loopback match instead.
-      results.push({
-        category: "exposure",
-        name: "Remote API",
-        status: "warn",
-        detail: "listening on a non-loopback address (verify firewall / bind to 127.0.0.1)",
-        severity: "medium",
-      });
-    }
-  } catch {
-    results.push({
-      category: "exposure",
-      name: "Remote API",
-      status: "skip",
-      detail: "could not check network exposure",
-    });
-  }
-
-  return results;
+/** Check whether the default Ollama and Remote API ports expose a local listener. Pure. */
+export function checkServiceExposure(listeners: readonly Listener[] | null): SecurityCheckResult[] {
+  return SERVICE_EXPOSURE_PORTS.map((service) => serviceExposureRow(service, listeners));
 }
 
 /** Version specifiers that are local/protocol refs (workspace:, file:, link:,
@@ -812,277 +879,28 @@ export function unpinnedNodeDeps(
   deps: Record<string, string> | undefined,
   isWorkspaceMember: (name: string) => boolean,
 ): string[] {
+  return unpinnedNodeEntries(deps, isWorkspaceMember).map(
+    ([name, version]) => `${name}@${version}`,
+  );
+}
+
+function unpinnedNodeEntries(
+  deps: Record<string, string> | undefined,
+  isWorkspaceMember: (name: string) => boolean,
+): [string, string][] {
   if (!deps) return [];
-  const unpinned: string[] = [];
+  const unpinned: [string, string][] = [];
   for (const [name, version] of Object.entries(deps)) {
     if (LOCAL_PROTOCOL_REF.test(version)) continue;
     if (isWorkspaceMember(name)) continue;
     // Range specifiers: ^, ~, >, <, >=, <=, *, x
     if (/^[~^><=*x]|[*x]$/.test(version)) {
-      unpinned.push(`${name}@${version}`);
+      unpinned.push([name, version]);
     }
   }
   return unpinned;
 }
 
-/**
- * npm does not run a dependency's `preinstall`/`install`/`postinstall`/`prepare` unless
- * package.json's `allowScripts` names it, so that field IS the record of which dependencies
- * were granted install-time code execution. Shapes measured on npm 11.19.0 — the docs
- * describe `{pkg: "1.2.3"}`, the client writes the version into the KEY:
- *
- *   npm install-scripts approve esbuild                          -> {"esbuild@0.28.1": true}
- *   npm install-scripts approve esbuild --no-allow-scripts-pin   -> {"esbuild": true}
- *   npm install-scripts deny esbuild                             -> {"esbuild": false}
- *
- * A grant is only as good as the review behind it, and two shapes outlive their review: a
- * bare-name key also covers the release nobody has seen yet, and a grant left behind after
- * the dependency is dropped is a standing permission for a name an attacker can
- * re-introduce (`npm install-scripts prune` is what clears those). Pure; exported for tests.
- */
-export interface AllowScriptsAudit {
-  /** Keys pinned to one exact version — the reviewed shape. */
-  pinned: string[];
-  /** Bare-name or range keys: admit versions nobody reviewed. */
-  unpinned: string[];
-  /** Granted, but no longer a declared dependency. */
-  stale: string[];
-  /** Explicit `false` — a denial, not a grant (npm keeps denials winning). */
-  denied: string[];
-  /** Set when the field is not the object map npm writes — the audit could NOT run. */
-  shapeError?: string;
-}
-
-/** An exact npm version (`1.2.3`, `1.2.3-rc.1`) — anything else admits more than one release. */
-const EXACT_NPM_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-
-const ALLOW_SCRIPTS_SHAPE =
-  "npm writes an object mapping `<pkg>` or `<pkg>@<spec>` to true (granted) or false (denied)";
-
-/** Split an allowScripts key into package name + version spec. The spec is whatever follows
- *  the LAST `@`, so a scoped name (`@scope/pkg`) survives with no spec at all. */
-function splitAllowScriptsKey(key: string): { name: string; spec: string } {
-  const at = key.lastIndexOf("@");
-  if (at <= 0) return { name: key, spec: "" };
-  return { name: key.slice(0, at), spec: key.slice(at + 1) };
-}
-
-export function auditAllowScripts(field: unknown, declared: Set<string>): AllowScriptsAudit {
-  const out: AllowScriptsAudit = { pinned: [], unpinned: [], stale: [], denied: [] };
-  if (Array.isArray(field)) {
-    out.shapeError = `allowScripts is an array — ${ALLOW_SCRIPTS_SHAPE}`;
-    return out;
-  }
-  if (typeof field !== "object" || field === null) {
-    out.shapeError = `allowScripts is a ${typeof field} — ${ALLOW_SCRIPTS_SHAPE}`;
-    return out;
-  }
-  for (const [key, value] of Object.entries(field as Record<string, unknown>)) {
-    if (value === false) {
-      out.denied.push(key);
-      continue;
-    }
-    // `true` is what the client writes. A string is tolerated because the docs describe a
-    // range-valued form; anything else is a shape we refuse to guess at, because reading an
-    // unknown allowlist as "no grants" would report the most dangerous state as the safest.
-    if (value !== true && typeof value !== "string") {
-      out.shapeError = `allowScripts["${key}"] is a ${typeof value} — ${ALLOW_SCRIPTS_SHAPE}`;
-      return out;
-    }
-    const { name, spec } = splitAllowScriptsKey(key);
-    if (!declared.has(name)) {
-      out.stale.push(key);
-      continue;
-    }
-    if (EXACT_NPM_VERSION.test(spec)) out.pinned.push(key);
-    else out.unpinned.push(key);
-  }
-  return out;
-}
-
-/** One line of `.kit-triage.jsonl` — the log `kit triage` appends a PASS to, and the
- *  pre-commit `check-deps` gate reads. Only the fields this check needs. */
-export interface TriageLogRow {
-  type: string;
-  target: string;
-  timestamp: string;
-}
-
-/** Did anything ever evaluate the package we granted install-script execution to?
- *
- * The allowScripts audit can only see the SHAPE of a grant. This asks the question that
- * shape cannot answer: an unpinned grant for a package kit triaged yesterday is a different
- * risk from a pinned grant for a package nothing has ever looked at.
- *
- * `ledger === null` means the log does not exist — most repos have never run `kit triage` —
- * and is reported as "the cross-check did not run", never as "nothing was triaged". A
- * confident finding built on an absent file is exactly the failure mode this codebase keeps
- * finding in itself. Pure; exported for tests.
- */
-export interface TriageCoverage {
-  /** Granted, with no matching triage entry at all. */
-  untriaged: string[];
-  /** Granted and triaged, but every entry is older than the freshness window. */
-  stale: string[];
-  /** No ledger to consult — the cross-check could not run. */
-  ledgerMissing?: boolean;
-}
-
-export function grantsTriageCoverage(
-  grantKeys: string[],
-  ledger: TriageLogRow[] | null,
-  now: number,
-  maxAgeDays: number = TRIAGE_MAX_AGE_DAYS,
-): TriageCoverage {
-  if (ledger === null) return { untriaged: [], stale: [], ledgerMissing: true };
-  const cutoff = now - maxAgeDays * 86_400_000;
-  // The ledger records `rest` from an `npm:<rest>` ref, so an entry may carry a version
-  // while the grant key does not (or the reverse). Identity is the NAME.
-  const npmEntries = ledger
-    .filter((row) => row.type === "npm")
-    .map((row) => ({ name: splitAllowScriptsKey(row.target).name, at: Date.parse(row.timestamp) }))
-    .filter((row) => Number.isFinite(row.at));
-  const out: TriageCoverage = { untriaged: [], stale: [] };
-  for (const key of grantKeys) {
-    const { name } = splitAllowScriptsKey(key);
-    const matches = npmEntries.filter((row) => row.name === name);
-    if (matches.length === 0) {
-      out.untriaged.push(key);
-      continue;
-    }
-    if (!matches.some((row) => row.at >= cutoff)) out.stale.push(key);
-  }
-  return out;
-}
-
-/** Read `.kit-triage.jsonl`, tolerating a damaged line rather than failing the check.
- *  Returns null when the log does not exist — see `grantsTriageCoverage`. */
-async function readTriageLedger(root: string): Promise<TriageLogRow[] | null> {
-  let text: string;
-  try {
-    text = await readFile(resolve(root, ".kit-triage.jsonl"), "utf-8");
-  } catch {
-    return null;
-  }
-  const rows: TriageLogRow[] = [];
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const row = JSON.parse(line) as TriageLogRow;
-      if (typeof row.type === "string" && typeof row.target === "string") rows.push(row);
-    } catch {
-      // a torn append is not a reason to fail the check — skip the line
-    }
-  }
-  return rows;
-}
-
-/** The check around `auditAllowScripts`. Root package.json only — that is the manifest npm
- *  consults for the project's grants. */
-export async function checkAllowScripts(root: string): Promise<SecurityCheckResult> {
-  const name = "install-script grants";
-  const rule = ruleForCheck(name);
-  const base = { category: "supply-chain", name, rule } as const;
-  let pkg: {
-    allowScripts?: unknown;
-    dependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-    optionalDependencies?: Record<string, string>;
-  };
-  try {
-    pkg = JSON.parse(await readFile(resolve(root, "package.json"), "utf-8"));
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-      return { ...base, status: "skip", detail: "no package.json" };
-    }
-    return {
-      ...base,
-      status: "warn",
-      didNotRun: true,
-      severity: "medium",
-      detail: `package.json could not be read: ${(err as Error).message}`,
-    };
-  }
-  if (pkg.allowScripts === undefined) {
-    return {
-      ...base,
-      status: "skip",
-      detail: "no install-script grant (only npm 12+ skips dependency install scripts by default)",
-    };
-  }
-  const declared = new Set([
-    ...Object.keys(pkg.dependencies ?? {}),
-    ...Object.keys(pkg.devDependencies ?? {}),
-    ...Object.keys(pkg.optionalDependencies ?? {}),
-  ]);
-  const audit = auditAllowScripts(pkg.allowScripts, declared);
-  if (audit.shapeError) {
-    return {
-      ...base,
-      status: "warn",
-      didNotRun: true,
-      severity: "medium",
-      detail: audit.shapeError,
-      suggestion:
-        "rewrite the field with `npm install-scripts approve <pkg>` so npm owns its shape",
-    };
-  }
-  // The shape audit says how BROAD each grant is. The triage cross-check says whether
-  // anything ever evaluated the package it was granted to — a pinned grant for a package
-  // nothing has looked at is worse than an unpinned grant for one kit cleared yesterday,
-  // so it carries the higher severity.
-  const grants = [...audit.pinned, ...audit.unpinned];
-  const coverage = grantsTriageCoverage(grants, await readTriageLedger(root), Date.now());
-
-  const problems: string[] = [];
-  if (coverage.untriaged.length > 0) {
-    problems.push(
-      `${coverage.untriaged.length} grant(s) never triaged: ${coverage.untriaged.join(", ")} — install-script execution granted to a package nothing evaluated`,
-    );
-  }
-  if (coverage.stale.length > 0) {
-    problems.push(
-      `${coverage.stale.length} grant(s) whose triage is older than ${TRIAGE_MAX_AGE_DAYS} days: ${coverage.stale.join(", ")}`,
-    );
-  }
-  if (audit.unpinned.length > 0) {
-    problems.push(
-      `${audit.unpinned.length} unpinned grant(s): ${audit.unpinned.join(", ")} — covers releases nobody reviewed`,
-    );
-  }
-  if (audit.stale.length > 0) {
-    problems.push(
-      `${audit.stale.length} stale grant(s): ${audit.stale.join(", ")} — no longer a declared dependency`,
-    );
-  }
-  // Reported when the log is absent so a green row cannot be mistaken for "every grant is
-  // triaged" — the check ran, one of its questions could not be asked.
-  const crossCheck = coverage.ledgerMissing
-    ? " · triage cross-check did not run (no .kit-triage.jsonl in this repo)"
-    : "";
-  if (problems.length > 0) {
-    return {
-      ...base,
-      status: "warn",
-      // An untriaged grant is a different class from a too-broad one: nothing has evaluated
-      // the code that will run.
-      severity: coverage.untriaged.length > 0 ? "high" : "medium",
-      detail: problems.join("; ") + crossCheck,
-      suggestion:
-        coverage.untriaged.length > 0
-          ? "triage before granting: `kit triage npm <pkg>`, then re-approve pinned (`npm install-scripts approve <pkg>`); clear outlived grants with `npm install-scripts prune`"
-          : "re-approve pinned (`npm install-scripts approve <pkg>` writes <pkg>@<version> by default), and clear the outlived ones with `npm install-scripts prune`",
-    };
-  }
-  const denied = audit.denied.length > 0 ? ` · ${audit.denied.length} denied` : "";
-  return {
-    ...base,
-    status: "pass",
-    detail: `${audit.pinned.length} grant(s), every one pinned to an exact version${denied}${crossCheck}`,
-  };
-}
-
-/** Names of this repo's workspace member packages (empty set when none / on error). */
 function workspaceMemberNames(cwd: string): Set<string> {
   const names = new Set<string>();
   try {
@@ -1102,81 +920,100 @@ function workspaceMemberNames(cwd: string): Set<string> {
   return names;
 }
 
-/**
- * Check if dependencies use pinned versions. Says which manifests it read: with none, or
- * an unparseable package.json, there is nothing to vouch for, so it never claims "pinned".
- */
+function pinnedDependencyMap(value: unknown): value is Record<string, string> | undefined {
+  if (value === undefined) return true;
+  return scannerRecord(value) && Object.values(value).every((spec) => typeof spec === "string");
+}
+
+function readPinnedManifest(root: string) {
+  try {
+    const bytes = readRegularFileBytesIfPresent(resolve(root, "package.json"));
+    if (!bytes) return {};
+    const parsed = parseJsonObject(bytes, bytes.length);
+    const duplicate =
+      "issues" in parsed && parsed.issues.every(({ code }) => code === "duplicate-json-key");
+    const content = bytes.toString("utf8");
+    const doc = "value" in parsed ? parsed.value : duplicate && scannerObject(content);
+    if (doc && pinnedDependencyMap(doc.dependencies) && pinnedDependencyMap(doc.devDependencies)) {
+      const manifest = { dependencies: doc.dependencies, devDependencies: doc.devDependencies };
+      const reason = duplicate ? "package.json contains duplicate JSON keys" : undefined;
+      return { observed: { bytes, content, manifest }, reason };
+    }
+  } catch {
+    return { reason: "package.json could not be read safely. Its pins were not checked" };
+  }
+  return { reason: "package.json could not be parsed safely. Its pins were not checked" };
+}
+
+function pinInputCoverage(npmRead: boolean, npmGap: string | undefined, pythonGap?: ScannerGap) {
+  if (!pythonGap) return npmGap ? { scanIncomplete: true as const } : {};
+  return {
+    scanIncomplete: true,
+    didNotRun: true,
+    evidenceStatus: npmRead ? "partial" : pythonGap.status,
+  } as const;
+}
+
 export async function checkPinnedVersions(root: string): Promise<SecurityCheckResult> {
-  const unpinned: string[] = [];
+  const { observed, reason } = readPinnedManifest(root);
+  const { text: requirements, gap: pythonGap } = readPinnedRequirements(root);
+  const coverage = pinInputCoverage(!!observed, reason, pythonGap);
+  let unpinnedNode = 0;
+  let nodeSources: FindingSource[] = [];
   const checked: string[] = [];
-  let staleLock: string | undefined;
+  let staleLock = reason;
   const result = (status: "pass" | "warn" | "skip", detail: string): SecurityCheckResult => ({
     category: "supply-chain",
     name: "pinned versions",
     status,
     detail,
     ...(status === "warn" ? { severity: "medium" as const } : {}),
+    ...coverage,
   });
-
-  const packageJsonContent = await readFile(resolve(root, "package.json"), "utf-8").catch(
-    () => undefined,
-  );
-  if (packageJsonContent !== undefined) {
-    let packageJson: {
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    };
-    try {
-      packageJson = JSON.parse(packageJsonContent);
-    } catch {
-      return result("warn", "package.json could not be parsed — its pins were NOT checked");
-    }
+  if (observed) {
+    const { bytes, content, manifest } = observed;
     const members = workspaceMemberNames(root);
     const isMember = (name: string) => members.has(name);
-    const ranges = [
-      ...unpinnedNodeDeps(packageJson.dependencies, isMember),
-      ...unpinnedNodeDeps(packageJson.devDependencies, isMember),
-    ];
-    // A committed lockfile that matches package.json makes `npm ci` install exact versions,
-    // so its ranges are pinned in effect. `[scan] strict_pins = true` turns this off.
-    const cover = ranges.length ? await npmLockfileCover(root, packageJson) : {};
+    const ranges = (["dependencies", "devDependencies"] as const).map((section) => ({
+      section,
+      keys: unpinnedNodeEntries(manifest[section], isMember).map(([key]) => key),
+      pattern: "unpinned-node-range",
+    }));
+    const names = ranges.flatMap(({ keys }) => keys);
+    const rangeCount = names.length;
+    const cover = rangeCount && !reason ? await npmLockfileCover(root, manifest, bytes, names) : {};
     if (cover.covered) {
-      const s = ranges.length === 1 ? "" : "s";
       checked.push(
-        `package.json: ${ranges.length} range${s} resolved by the committed ${cover.covered}`,
+        `package.json: committed ${cover.covered} records exact versions for ${rangeCount} range${rangeCount === 1 ? "" : "s"}`,
       );
     } else {
-      unpinned.push(...ranges);
+      unpinnedNode = rangeCount;
+      if (rangeCount) nodeSources = manifestFindingSources(content, ranges);
       checked.push("package.json");
       if (cover.reason) staleLock = cover.reason;
     }
   }
-
-  const requirements = await readFile(resolve(root, "requirements.txt"), "utf-8").catch(
-    () => undefined,
-  );
-  if (requirements !== undefined) {
-    unpinned.push(...unpinnedRequirements(requirements));
-    checked.push("requirements.txt");
+  const unpinnedPython = requirements === undefined ? [] : unpinnedRequirements(requirements);
+  if (requirements !== undefined) checked.push("requirements.txt");
+  const count = unpinnedNode + unpinnedPython.length;
+  const coverageNote = [staleLock, pythonGap?.reason].filter(Boolean).join(". ");
+  if (count > 0) {
+    const note = coverageNote ? ` (${coverageNote})` : "";
+    const pythonSources = unpinnedPython.map(({ line }) => ({
+      evidence: reportedSourcePosition("requirements.txt", line, "unpinned-python-requirement"),
+    }));
+    return {
+      ...result("warn", `${count} unpinned dependencies${note}`),
+      hasFindings: true,
+      findingSources: [...nodeSources, ...pythonSources],
+      expectedLocatedFindingCount: count,
+    };
   }
-
-  if (unpinned.length > 0) {
-    const note = staleLock ? ` (${staleLock})` : "";
-    return result("warn", `${unpinned.length} unpinned dependencies${note}`);
-  }
+  if (coverageNote) return result("warn", coverageNote);
   if (checked.length === 0) return result("skip", "no package.json or requirements.txt to check");
   return result("pass", `all dependencies pinned (${checked.join(", ")})`);
 }
 
-/**
- * Count trufflehog `--json` findings split by Verified (live) vs unverified. Pure.
- *
- * trufflehog prefixes an info LOG line ({"level":...}); only DetectorName lines are
- * findings. `Verified: true` = trufflehog reached the provider and the credential
- * WORKS (a real, live leak). Unverified = secret-SHAPED but unconfirmed — very often
- * test fixtures / example connection strings / docs. A DetectorName line that won't
- * parse is counted conservatively as unverified (surfaced, just not as critical).
- */
 /**
  * Public-by-design client keys (#250): shapes that SHIP in client bundles on
  * purpose — "rotate now" is wrong advice for them; the real control is key
@@ -1198,42 +1035,6 @@ export interface TrufflehogFinding {
   file?: string;
   detector?: string;
   commit?: string;
-}
-
-/** One accepted historical finding from `.kit-secretsignore`. */
-export interface SecretsIgnoreEntry {
-  commit: string;
-  file: string;
-  detector: string;
-}
-
-/**
- * Parse `.kit-secretsignore` — one accepted historical finding per line, as
- * `<commit>:<file>:<detector>`, with `#` comments and blank lines ignored.
- *
- * Why a file and not a config flag: a repo's history is immutable, so a fixture that
- * was committed once is a finding forever. Without a way to accept it by name, the
- * secrets check sits at warn permanently and stops being read — the failure mode this
- * whole classifier exists to prevent. Unlike a blanket path or regex allowlist, an
- * entry names ONE commit, so it cannot wave through a future occurrence of the same
- * string. (kit's own file records the fixture literals from d9f55af.)
- *
- * `file` may be `*` for the findings trufflehog reports without a path. Commits must be
- * at least 7 hex chars — anything shorter is too ambiguous to accept, and malformed
- * lines are dropped rather than guessed at. Pure.
- */
-export function parseSecretsIgnore(text: string): SecretsIgnoreEntry[] {
-  const entries: SecretsIgnoreEntry[] = [];
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const parts = trimmed.split(":");
-    if (parts.length !== 3) continue;
-    const [commit, file, detector] = parts.map((p) => p.trim());
-    if (!/^[0-9a-f]{7,40}$/i.test(commit) || !file || !detector) continue;
-    entries.push({ commit: commit.toLowerCase(), file, detector });
-  }
-  return entries;
 }
 
 /**
@@ -1383,42 +1184,31 @@ function classifyTrufflehogReport(
 ) {
   const counts = { verified: 0, unverified: 0, publicByDesign: 0, example: 0, ignored: 0 };
   let malformed = false;
+  const findingSources: FindingSource[] = [];
   const lines = stdout === "" ? [] : stdout.replace(/\r?\n$/, "").split(/\r?\n/);
   for (const line of lines) {
     const record = scannerObject(line);
     if (!record || typeof record.DetectorName !== "string" || !record.DetectorName.trim()) {
       malformed = true;
-      if (line.includes('"DetectorName"')) counts.unverified++;
+      if (line.includes('"DetectorName"')) {
+        counts.unverified++;
+        findingSources.push({ severity: "medium", evidence: { status: "invalid" } });
+      }
       continue;
     }
-    const { finding, valid } = readTrufflehogFinding(record, record.DetectorName);
+    const { finding, valid, source } = readTrufflehogFinding(record, record.DetectorName);
     if (!valid) malformed = true;
     const classification = classifyTrufflehogFinding(finding, readFile, ignores);
     counts[classification]++;
+    if (classification === "verified" || classification === "unverified") {
+      if (source.evidence.status === "invalid") malformed = true;
+      findingSources.push({
+        severity: classification === "verified" ? "critical" : "medium",
+        ...source,
+      });
+    }
   }
-  return { counts, malformed };
-}
-
-function readTrufflehogFinding(record: Record<string, unknown>, detector: string) {
-  const metadata = scannerRecord(record.SourceMetadata) ? record.SourceMetadata : undefined;
-  const data = scannerRecord(metadata?.Data) ? metadata.Data : undefined;
-  const git = scannerRecord(data?.Git) ? data.Git : undefined;
-  const file = typeof git?.file === "string" ? git.file : undefined;
-  const commit = typeof git?.commit === "string" ? git.commit : undefined;
-  const finding: TrufflehogFinding = {
-    verified: record.Verified === true,
-    raw: typeof record.Raw === "string" ? record.Raw : "",
-    detector,
-    file,
-    commit,
-  };
-  const valid =
-    typeof record.Verified === "boolean" &&
-    typeof record.Raw === "string" &&
-    git !== undefined &&
-    file === git.file &&
-    commit === git.commit;
-  return { finding, valid };
+  return { counts, malformed, findingSources };
 }
 
 function classifyTrufflehogFinding(
@@ -1457,19 +1247,20 @@ function classifyTrufflehogFinding(
  */
 export function basicSecretScanFiles(lines: string[]): string[] {
   const matches = lines.flatMap((line) => {
-    const match = line.match(/^([^:]+):\d+:(.*)$/);
-    return match ? [{ file: match[1], content: match[2] }] : [];
+    const match = line.match(/^([^:]+):(\d+):(.*)$/);
+    return match ? [{ file: match[1], line: Number(match[2]), content: match[3] }] : [];
   });
-  return basicSecretFiles(matches);
+  return [...new Set(actionableBasicMatches(matches).map(({ file }) => file))];
 }
 
-function basicSecretFiles(matches: BasicSecretMatch[]): string[] {
+function actionableBasicMatches(matches: BasicSecretMatch[]): BasicSecretMatch[] {
   const VALUE_RE =
     /(?:api[_-]?key|secret[_-]?key|password|token|credential)["']?\s*[:=]\s*["']([^"']{20,})/i;
   const TEMPLATE_VALUE =
     /^\s*(\$\{\{[^}]*\}\}|\$\{[A-Za-z_][A-Za-z0-9_:.-]*\}|\{\{[^}]*\}\}|\$\([^)]*\))\s*$/;
-  const files = new Set<string>();
-  for (const { file, content } of matches) {
+  const findings: BasicSecretMatch[] = [];
+  for (const match of matches) {
+    const { file, content } = match;
     if (skipsBasicScan(file, content)) continue;
     const value = content.match(VALUE_RE)?.[1] ?? "";
     if (/^[A-Z][A-Z0-9_]+$/.test(value)) continue; // env-var name, not a secret
@@ -1482,9 +1273,9 @@ function basicSecretFiles(matches: BasicSecretMatch[]): string[] {
     if (DOC_SAMPLE_SECRET_DIGESTS.has(createHash("sha256").update(value.trim()).digest("hex"))) {
       continue;
     }
-    files.add(file);
+    findings.push(match);
   }
-  return [...files];
+  return findings;
 }
 
 const HISTORY_SECRET_SCAN = { category: "secrets", name: "secrets scan" } as const;
@@ -1499,6 +1290,7 @@ async function checkBasicSecretScan(
   root: string,
   hasHistory: boolean,
   scopeLimit?: ScannerGap,
+  env?: NodeJS.ProcessEnv,
 ): Promise<SecurityCheckResult> {
   const process = await execFileNoThrow(
     "git",
@@ -1518,12 +1310,13 @@ async function checkBasicSecretScan(
       "(api[_-]?key|secret[_-]?key|password|token|credential)[\"']?[[:space:]]*[:=][[:space:]]*[\"'][^\"']{20,}",
       "--",
     ],
-    { timeout: 10_000, cwd: root },
+    { timeout: 10_000, cwd: root, env },
   );
   const { matches, gap: grepGap } = readBasicSecretGrep(process);
-  const provider = await scanTrackedProviderSecrets(root);
+  const provider = await scanTrackedProviderSecrets(root, env);
   const gap = grepGap ?? provider.gap;
-  const files = [...new Set([...provider.hits.map((h) => h.file), ...basicSecretFiles(matches)])];
+  const basic = actionableBasicMatches(matches);
+  const files = [...new Set([...provider.hits, ...basic].map(({ file }) => file))];
   if (!gap && !scopeLimit && !hasHistory && files.length === 0) return NO_HISTORY_SECRET_SCOPE;
 
   const limitation =
@@ -1536,7 +1329,9 @@ async function checkBasicSecretScan(
       status: provider.hits.length ? "fail" : "warn",
       severity: provider.hits.length ? "high" : "medium",
       detail,
-      ...(files.length ? { files } : {}),
+      ...(files.length
+        ? { files, findingSources: fallbackFindingSources(provider.hits, basic) }
+        : {}),
     },
     files.length,
     mergeHistoryLimits(
@@ -1548,6 +1343,23 @@ async function checkBasicSecretScan(
       scopeLimit,
     ),
   );
+}
+
+function fallbackFindingSources(
+  provider: ProviderSecretHit[],
+  basic: BasicSecretMatch[],
+): FindingSource[] {
+  const locations = provider.flatMap(({ locations }) => locations);
+  return [
+    ...locations.map(({ file, line, pattern }): FindingSource => ({
+      severity: "high",
+      evidence: reportedSourcePosition(file, line, pattern),
+    })),
+    ...basic.map(({ file, line }): FindingSource => ({
+      severity: "medium",
+      evidence: reportedSourcePosition(file, line, "git-grep-secret-assignment"),
+    })),
+  ];
 }
 
 function basicScanDetail(files: number, matches: number, provider: ProviderSecretHit[]): string {
@@ -1573,8 +1385,24 @@ function historyScopeWarning(gap: ScannerGap): SecurityCheckResult {
   return scannerEvidence({ ...HISTORY_SECRET_SCAN, status: "warn", detail: "" }, 0, gap);
 }
 
-export async function checkSecretsInCode(root: string): Promise<SecurityCheckResult> {
-  const scope = await gitHistoryScope(root);
+function airGapSecretGitEnv(allowLocalClone = false): NodeJS.ProcessEnv {
+  const allowed = process.env.GIT_ALLOW_PROTOCOL;
+  const permitsFile = allowed === undefined || allowed.split(":").includes("file");
+  return {
+    ...process.env,
+    GIT_ALLOW_PROTOCOL: allowLocalClone && permitsFile ? "file" : "",
+    GIT_NO_LAZY_FETCH: "1",
+    GIT_TERMINAL_PROMPT: "0",
+  };
+}
+
+export async function checkSecretsInCode(
+  root: string,
+  inheritedRefusal?: AirGapRefusal,
+): Promise<SecurityCheckResult> {
+  const offline = (inheritedRefusal ?? localAirGapRefusal(root)) !== undefined;
+  const gitEnv = offline ? airGapSecretGitEnv() : undefined;
+  const scope = await gitHistoryScope(root, gitEnv);
   if (scope.kind === "outside") {
     return {
       ...HISTORY_SECRET_SCAN,
@@ -1586,7 +1414,7 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
   if (scope.kind === "unknown") return historyScopeWarning(scope.gap);
 
   const trufflehogBin = await resolveToolBin("trufflehog");
-  if (!trufflehogBin) return checkBasicSecretScan(root, scope.hasContent, scope.limit);
+  if (!trufflehogBin) return checkBasicSecretScan(root, scope.hasContent, scope.limit, gitEnv);
   if (!scope.hasContent)
     return scope.limit ? historyScopeWarning(scope.limit) : NO_HISTORY_SECRET_SCOPE;
 
@@ -1601,8 +1429,14 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
       "--no-ignore-tag",
       "--fail",
       "--fail-on-scan-errors",
+      ...(offline ? ["--no-verification"] : []),
     ],
-    { timeout: 90_000, cwd: root },
+    {
+      timeout: 90_000,
+      cwd: root,
+      // TruffleHog clones a local file URL into a temporary directory before scanning it.
+      env: offline ? airGapSecretGitEnv(true) : undefined,
+    },
   );
 
   const readWorktreeFile = (path: string): string | null => {
@@ -1612,8 +1446,14 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
       return null;
     }
   };
-  const ignores = parseSecretsIgnore(readWorktreeFile(".kit-secretsignore") ?? "");
-  const { counts, malformed } = classifyTrufflehogReport(scan.stdout, readWorktreeFile, ignores);
+  const { entries: ignores, invalidLines } = readSecretsIgnore(
+    readWorktreeFile(".kit-secretsignore") ?? "",
+  );
+  const { counts, malformed, findingSources } = classifyTrufflehogReport(
+    scan.stdout,
+    readWorktreeFile,
+    ignores,
+  );
   const { verified, unverified, publicByDesign, example, ignored } = counts;
   const gap = mergeHistoryLimits(
     trufflehogHistoryGap(scan, {
@@ -1623,7 +1463,25 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
     }),
     scope.limit,
   );
-  return describeTrufflehogResult(counts, gap);
+  const row = describeTrufflehogResult(counts, gap);
+  if (offline) row.detail += ". Provider verification was disabled for this scan";
+  const described = { ...row, ...historyFindingEvidence(findingSources, invalidLines) };
+  return describeHistoryIgnoreProblems(described, invalidLines);
+}
+
+function describeHistoryIgnoreProblems(
+  row: SecurityCheckResult,
+  invalidLines: number[],
+): SecurityCheckResult {
+  if (!invalidLines.length) return row;
+  const lines = invalidLines.slice(0, 10).join(", ");
+  const label = invalidLines.length === 1 ? "line" : "lines";
+  return {
+    ...row,
+    status: row.status === "pass" ? "warn" : row.status,
+    evidenceStatus: row.evidenceStatus === "complete-empty" ? "complete" : row.evidenceStatus,
+    detail: `${row.detail}. ${invalidLines.length} invalid .kit-secretsignore entr${invalidLines.length === 1 ? "y" : "ies"}. Check ${label} ${lines} for a valid match and reason.`,
+  };
 }
 
 function describeTrufflehogResult(
@@ -1631,7 +1489,8 @@ function describeTrufflehogResult(
   gap?: ScannerGap,
 ): SecurityCheckResult {
   const { verified, unverified, publicByDesign, example, ignored } = counts;
-  const total = verified + unverified + publicByDesign + example + ignored;
+  const actionable = verified + unverified;
+  const total = actionable + publicByDesign + example + ignored;
   const notes = [
     publicByDesign > 0
       ? `${publicByDesign} public-by-design client key(s) (Firebase web config / DSN). Check API-key restrictions and security rules.`
@@ -1655,7 +1514,7 @@ function describeTrufflehogResult(
     row.detail =
       "no actionable committed secrets (TruffleHog detectors, history reachable from local Git refs)";
   }
-  const result = scannerEvidence(row, total, gap);
+  const result = scannerEvidence(row, gap ? actionable : total, gap);
   return notes.length ? { ...result, detail: `${result.detail}. ${notes.join(" ")}` } : result;
 }
 
@@ -1682,8 +1541,37 @@ async function checkSocket(): Promise<SecurityCheckResult> {
   };
 }
 
+function readGuardDogTarget(
+  root: string,
+): { ecosystem: GuardDogEcosystem; file: string; manifest: Buffer } | SecurityCheckResult {
+  const candidates = [
+    { ecosystem: "npm", file: "package.json" },
+    { ecosystem: "pypi", file: "requirements.txt" },
+  ] as const;
+  for (const candidate of candidates) {
+    try {
+      const manifest = readRegularFileBytesIfPresent(resolve(root, candidate.file));
+      if (manifest) return { ...candidate, manifest };
+    } catch {
+      return scannerEvidence({ ...GUARDDOG_CHECK, status: "warn", detail: "" }, 0, {
+        status: "unavailable",
+        reason: `kit could not read the GuardDog target ${candidate.file}`,
+        didNotStart: true,
+      });
+    }
+  }
+  return {
+    ...GUARDDOG_CHECK,
+    status: "skip",
+    detail: "no package.json / requirements.txt to scan",
+  };
+}
+
 /** GuardDog verification fetches dependency artifacts from the public registry. */
-export async function checkGuardDog(root: string): Promise<SecurityCheckResult> {
+export async function checkGuardDog(
+  root: string,
+  inheritedRefusal?: AirGapRefusal,
+): Promise<SecurityCheckResult> {
   const base = GUARDDOG_CHECK;
   const envEnabled = ["1", "true", "yes", "on"].includes(
     (process.env.KIT_GUARDDOG ?? "").trim().toLowerCase(),
@@ -1706,34 +1594,23 @@ export async function checkGuardDog(root: string): Promise<SecurityCheckResult> 
     };
   }
 
-  const candidates = [
-    { ecosystem: "npm", file: "package.json" },
-    { ecosystem: "pypi", file: "requirements.txt" },
-  ] as const;
-  let target: ((typeof candidates)[number] & { manifest: Buffer }) | undefined;
-  for (const candidate of candidates) {
-    try {
-      const manifest = readRegularFileBytesIfPresent(resolve(root, candidate.file));
-      if (!manifest) continue;
-      target = { ...candidate, manifest };
-      break;
-    } catch {
-      return scannerEvidence({ ...base, status: "warn", detail: "" }, 0, {
-        status: "unavailable",
-        reason: `kit could not read the GuardDog target ${candidate.file}`,
-        didNotStart: true,
-      });
-    }
-  }
-  if (!target) {
-    return { ...base, status: "skip", detail: "no package.json / requirements.txt to scan" };
-  }
+  const target = readGuardDogTarget(root);
+  if (!("manifest" in target)) return target;
   const { manifest, ecosystem, file } = target;
   const scope = guardDogScope(ecosystem, manifest);
   if (scope.gap === "malformed") {
     return scannerEvidence({ ...base, status: "warn", detail: "" }, 0, {
       status: "malformed",
       reason: `GuardDog target ${file} is malformed`,
+      didNotStart: true,
+    });
+  }
+
+  const refusal = inheritedRefusal ?? localAirGapRefusal(root);
+  if (refusal) {
+    return scannerEvidence({ ...base, status: "warn", detail: "" }, 0, {
+      status: "unavailable",
+      reason: refusal + " GuardDog verification requires package registry access.",
       didNotStart: true,
     });
   }
@@ -1776,8 +1653,8 @@ export async function checkGuardDog(root: string): Promise<SecurityCheckResult> 
  * Scan Dockerfile and filesystem for CVEs using Trivy.
  * Catches OS-level vulnerabilities that npm audit misses.
  */
-async function checkTrivy(root: string): Promise<SecurityCheckResult> {
-  // `trivy fs .` reads the whole tree, so a Dockerfile in `app/` counts as much as one at the root
+async function checkTrivy(root: string, offline: boolean): Promise<SecurityCheckResult> {
+  // Trivy reads the whole tree, so a Dockerfile in `app/` counts as much as one at the root
   // (the same bounded discovery `trivy config` uses).
   if ((await findDockerfiles(root)).length === 0) {
     return {
@@ -1804,19 +1681,34 @@ async function checkTrivy(root: string): Promise<SecurityCheckResult> {
     };
   }
 
+  const target = await trivyScanTarget(root);
+  const npmLines = npmPackageLines(target, await observeProjectNpmLockfiles(target));
   const result = await execFileNoThrow(
     trivyBin,
-    ["fs", ".", "--format", "json", "--severity", "HIGH,CRITICAL", "--quiet"],
+    [
+      "fs",
+      target,
+      "--format",
+      "json",
+      "--severity",
+      "HIGH,CRITICAL",
+      "--quiet",
+      ...(offline ? TRIVY_OFFLINE_FS_ARGS : []),
+    ],
     { timeout: 120_000, cwd: root },
   );
 
-  const report = readTrivyReport(result.stdout, "vulnerability");
+  const report = readTrivyReport(result.stdout, "vulnerability", target, [], npmLines);
   const row: SecurityCheckResult = {
     category: "supply-chain",
     name: "trivy container scan",
     ...describeTrivyFsResult(report.count),
   };
-  return scannerEvidence(row, report.count, scannerGap(report, result));
+  return scannerReportEvidence(row, report, result);
+}
+
+async function trivyScanTarget(root: string): Promise<string> {
+  return realpath(root).catch(() => resolve(root));
 }
 
 /**
@@ -1826,7 +1718,7 @@ async function checkTrivy(root: string): Promise<SecurityCheckResult> {
  * privileged containers, public buckets, missing healthchecks, …). Runs only
  * when there is IaC to scan; resolves trivy mise-first like the CVE scan.
  */
-async function checkTrivyConfig(root: string): Promise<SecurityCheckResult> {
+async function checkTrivyConfig(root: string, offline: boolean): Promise<SecurityCheckResult> {
   const name = "trivy config (IaC)";
   const cwd = root;
   const iac = await findIacFiles(cwd);
@@ -1855,11 +1747,12 @@ async function checkTrivyConfig(root: string): Promise<SecurityCheckResult> {
     };
   }
 
+  const target = await trivyScanTarget(cwd);
   const result = await execFileNoThrow(
     trivyBin,
     [
       "config",
-      ".",
+      target,
       "--skip-dirs",
       PROVIDER_GLOB,
       "--format",
@@ -1867,10 +1760,11 @@ async function checkTrivyConfig(root: string): Promise<SecurityCheckResult> {
       "--severity",
       "HIGH,CRITICAL",
       "--quiet",
+      ...(offline ? TRIVY_OFFLINE_CONFIG_ARGS : []),
     ],
     { timeout: 120_000, cwd: root },
   );
-  const report = readTrivyReport(result.stdout, "configuration", iac);
+  const report = readTrivyReport(result.stdout, "configuration", target, iac);
   const { count } = report;
   const row: SecurityCheckResult =
     count > 0
@@ -1887,7 +1781,7 @@ async function checkTrivyConfig(root: string): Promise<SecurityCheckResult> {
           status: "pass",
           detail: "no high/critical IaC misconfigurations in Trivy reported targets",
         };
-  return scannerEvidence(row, count, scannerGap(report, result));
+  return scannerReportEvidence(row, report, result);
 }
 
 export type JvmKind = "maven" | "gradle";
@@ -1955,7 +1849,7 @@ export async function findJvmProject(
  * locally, or a CI step that caches `~/.m2`). Without it trivy sees only direct
  * deps and silently under-reports, so we warn rather than pass.
  */
-async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
+async function checkMavenAudit(root: string, offline: boolean): Promise<SecurityCheckResult> {
   const found = await findJvmProject(root);
   const name = `trivy fs (${found?.kind ?? "jvm"})`;
   if (!found) {
@@ -2000,6 +1894,8 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
         severity: "medium",
         suggestion:
           "populate the Maven cache: mvn dependency:go-offline (cache ~/.m2 in CI), then re-run",
+        evidenceStatus: "missing",
+        didNotRun: true,
       };
     }
   } else {
@@ -2015,16 +1911,19 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
         severity: "medium",
         suggestion:
           "generate a lockfile: gradle dependencies --write-locks (commit gradle.lockfile), then re-run",
+        evidenceStatus: "missing",
+        didNotRun: true,
       };
     }
   }
 
+  const target = await trivyScanTarget(mavenDir);
   const result = await execFileNoThrow(
     trivyBin,
     [
       "fs",
-      mavenDir,
-      "--offline-scan",
+      target,
+      ...(offline ? TRIVY_OFFLINE_FS_ARGS : ["--offline-scan"]),
       "--scanners",
       "vuln",
       "--format",
@@ -2035,7 +1934,7 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
     ],
     { timeout: 180_000, cwd: root },
   );
-  const report = readTrivyReport(result.stdout, kind);
+  const report = readTrivyReport(result.stdout, kind, target);
   const { count } = report;
   const row: SecurityCheckResult =
     count > 0
@@ -2052,65 +1951,7 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
           status: "pass",
           detail: "no high/critical JVM dependency CVEs",
         };
-  return scannerEvidence(row, count, scannerGap(report, result));
-}
-
-/**
- * Multi-ecosystem dependency CVE scan via osv-scanner (Google OSV). Provisioned
- * only for ecosystems kit has no dedicated scanner for (go/rust/php/…) — for
- * node it's npm audit, for python pip-audit — so it skips cleanly when absent
- * rather than duplicating those. Resolves mise-first.
- */
-async function checkOsvScanner(root: string): Promise<SecurityCheckResult> {
-  const name = "osv-scanner (deps)";
-  // osv covers ecosystems kit has no dedicated scanner for (go/rust/php/ruby/dart).
-  // If none is present, osv legitimately does not apply → an honest skip. If one IS
-  // present, osv absent/failed means those deps are UNSCANNED → WARN (so --strict
-  // catches it), never a silent "clean".
-  const osvEcosystemPresent = (): Promise<boolean> => hasOsvManifest(root);
-  const osvBin = await resolveToolBin("osv-scanner");
-  if (!osvBin) {
-    return (await osvEcosystemPresent())
-      ? {
-          category: "supply-chain",
-          name,
-          status: "warn",
-          detail:
-            "osv-scanner not installed but go/rust/php/ruby manifests are present — those dependency CVEs are UNSCANNED (mise use aqua:google/osv-scanner)",
-          severity: "medium",
-          didNotRun: true,
-        }
-      : {
-          category: "supply-chain",
-          name,
-          status: "skip",
-          detail: "osv-scanner not installed (no go/rust/php/ruby/dart manifests to scan)",
-        };
-  }
-  const result = await execFileNoThrow(osvBin, ["--format", "json", "-r", "."], {
-    timeout: 120_000,
-    cwd: root,
-  });
-  const report = readOsvReport(result.stdout);
-  const gap = scannerGap(report, result, OSV_EXITS);
-  if (gap && report.count === 0 && !(await osvEcosystemPresent()))
-    return {
-      category: "supply-chain",
-      name,
-      status: "skip",
-      detail: "no applicable manifests for OSV",
-      evidenceStatus: gap.status,
-    };
-  const row: SecurityCheckResult =
-    report.count > 0
-      ? osvFinding(name, report)
-      : {
-          category: "supply-chain",
-          name,
-          status: "pass",
-          detail: "no known dependency vulnerabilities",
-        };
-  return scannerEvidence(row, report.count, gap);
+  return scannerReportEvidence(row, report, result);
 }
 
 export { checkLicenses };
@@ -2142,31 +1983,30 @@ function semgrepUnavailable(): SecurityCheckResult {
   };
 }
 
-function semgrepAirGapRefusal(config: string): SecurityCheckResult {
+function semgrepAirGapRefusal(): SecurityCheckResult {
   return {
     category: "supply-chain",
     name: SEMGREP_NAME,
     status: "skip",
-    detail: `air-gap: refusing registry semgrep config '${config}' (would egress) — set KIT_SEMGREP_CONFIG to a local ruleset path`,
+    detail:
+      "air-gap: Semgrep rules require a network request. Set KIT_SEMGREP_CONFIG to a local ruleset path.",
   };
 }
 
-async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
-  // SAST is opt-in. Once requested, a missing scanner is an unscanned warning,
-  // while air-gap mode refuses registry rules before spawning the process.
+async function checkSemgrep(projectRoot: string, offline: boolean): Promise<SecurityCheckResult> {
   if (!process.env.KIT_SEMGREP_CONFIG?.trim()) return semgrepNotConfigured();
+  const config = semgrepConfig(process.env);
+  if (offline && !isLocalSemgrepConfig(config)) return semgrepAirGapRefusal();
+
   const semgrepBin = await resolveToolBin("semgrep");
   if (!semgrepBin) return semgrepUnavailable();
-
-  const config = semgrepConfig(process.env);
-  if (isAirGap(process.env) && !isLocalSemgrepConfig(config)) {
-    return semgrepAirGapRefusal(config);
-  }
-  const result = await execFileNoThrow(semgrepBin, buildSemgrepArgs({ mode: "json", config }), {
-    timeout: 120_000,
-    cwd: root,
-  });
-  const report = readSemgrepReport(result.stdout);
+  const { collectSemgrepReports } = await import("./scan-semgrep-coverage.js");
+  const env = offline ? { ...process.env, ...SEMGREP_OFFLINE_ENV } : process.env;
+  const { process: result, report } = await collectSemgrepReports(
+    projectRoot,
+    buildSemgrepArgs({ mode: "json", config }),
+    (args, root) => execFileNoThrow(semgrepBin, args, { timeout: 120_000, cwd: root, env }),
+  );
   const { count, blocking, scanned } = report;
   const row: SecurityCheckResult =
     count > 0
@@ -2176,6 +2016,7 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
           status: blocking ? "fail" : "warn",
           detail: `${count} security finding(s). Run semgrep scan --config ${config}`,
           severity: blocking ? "high" : "medium",
+          hasFindings: true,
         }
       : {
           category: "supply-chain",
@@ -2184,7 +2025,15 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
           detail: `Semgrep reported ${scanned} scanned file(s) and no findings at warning severity or higher`,
         };
   // This command omits --error, so only exit zero can establish coverage.
-  return scannerEvidence(row, count, scannerGap(report, result));
+  const checked = scannerReportEvidence(row, report, { ...result, exitCode: result.exitCode ?? 1 });
+  const { reportedMarks } = result;
+  return reportedMarks?.length
+    ? {
+        ...checked,
+        reportedMarks,
+        detail: `${checked.detail}. ${reportedMarks.length} unverified suppression mark(s)`,
+      }
+    : checked;
 }
 
 /**
@@ -2251,13 +2100,23 @@ async function bumblebeeFindingsVerdict(
   if (outcome.findings.length === 0) return null;
   // Persist matches under the governed root. Logging failure never hides the scanner verdict.
   await logSupplyChainFindings(outcome.findings, profile, root).catch(() => {});
+  const findingSources = outcome.findings.map((finding) =>
+    bumblebeeFindingSource(finding, bumblebeeSeverity(finding.severity)),
+  );
   return {
     category: "supply-chain",
     name: BUMBLEBEE_NAME,
     status: "fail",
     detail: `${outcome.findings.length} known supply-chain exposure(s): ${describeFindings(outcome.findings)}`,
-    severity: toResultSeverity(maxSeverity(outcome.findings)),
-    files: Array.from(new Set(outcome.findings.map((f) => f.sourceFile).filter(Boolean))),
+    severity: bumblebeeSeverity(maxSeverity(outcome.findings)),
+    files: [
+      ...new Set(
+        findingSources.flatMap(({ evidence }) =>
+          (evidence.reported ?? []).flatMap(({ file }) => (file ? [file] : [])),
+        ),
+      ),
+    ],
+    findingSources,
     suggestion:
       "Remove or downgrade the flagged packages immediately — they match curated known-compromise catalogs. Verify on the source advisory before trusting any replacement.",
   };
@@ -2302,7 +2161,7 @@ async function bumblebeeCatalogAdvisory(
   return bumblebeeStaleCatalogVerdict(outcome, ageDays, update, profile);
 }
 
-async function checkBumblebee(root: string): Promise<SecurityCheckResult> {
+async function checkBumblebee(root: string, offline: boolean): Promise<SecurityCheckResult> {
   const context = bumblebeeContext();
   if (envFlagDisabled(process.env.KIT_BUMBLEBEE)) {
     if (context.required)
@@ -2315,7 +2174,7 @@ async function checkBumblebee(root: string): Promise<SecurityCheckResult> {
     };
   }
   const ensured = await ensureBumblebee({
-    allowDownload: bumblebeeDownloadAllowed(process.env),
+    allowDownload: !offline && bumblebeeDownloadAllowed(process.env),
   });
   if (!ensured.install) return bumblebeeInstallFailure(context, ensured.reason, ensured.kind);
 
@@ -2352,37 +2211,46 @@ function describeFindings(findings: BumblebeeFinding[]): string {
 
 async function runPrimarySecurityChecks(
   root: string,
-  level: SecurityLevel = "all",
+  level: SecurityLevel,
+  refusal: AirGapRefusal | undefined,
 ): Promise<SecurityCheckResult[]> {
+  const offline = refusal !== undefined;
   const { checkCodeGuardrails } = await import("./check-code-guardrails.js");
   // Started only when asked for, so a project run does not scan git history again.
   const repo =
     level === "project"
       ? []
-      : [checkEnvGitignored(root), checkSecretsInCode(root), checkSocket(), checkBumblebee(root)];
-  if (level !== "project") repo.push(checkSemgrep(root));
+      : [
+          checkEnvGitignored(root),
+          checkSecretsInCode(root, refusal),
+          checkSocket(),
+          checkBumblebee(root, offline),
+        ];
+  if (level !== "project") repo.push(checkSemgrep(root, offline));
   const project =
     level === "repo"
       ? []
       : [
-          checkNpmAudit(root),
-          checkPipAudit(root),
+          checkNpmAudit(root, refusal),
+          checkPipAudit(root, undefined, refusal),
           checkPinnedVersions(root),
-          checkTrivy(root),
+          checkTrivy(root, offline),
           checkApkFloors(root),
           checkLicenses(root),
           checkBrowserScripts(root),
-          checkTrivyConfig(root),
-          checkOsvScanner(root),
-          checkMavenAudit(root),
+          checkTrivyConfig(root, offline),
+          checkOsvScanner(root, undefined, offline),
+          checkMavenAudit(root, offline),
           checkMavenSbomCoverage(root),
-          checkGuardDog(root),
+          checkGuardDog(root, refusal),
           checkAllowScripts(root),
         ];
   const lockfileResults = level === "repo" ? [] : await checkLockfilesCommitted(root);
   const codeResults = level === "repo" ? [] : await checkCodeGuardrails(root);
   const surfaceResults =
-    level === "repo" ? [] : await checkDependencySurface(root, await advisoryOptionsFor(root));
+    level === "repo"
+      ? []
+      : await checkDependencySurface(root, await advisoryOptionsFor(root, offline));
   return [
     ...(await Promise.all([...project, ...repo])),
     ...lockfileResults,
@@ -2394,8 +2262,8 @@ async function appendHostSecurityChecks(
   results: SecurityCheckResult[],
   root: string,
 ): Promise<void> {
-  results.push(...(await checkServiceExposure()));
-  results.push(...(await (await import("./check-ai-devservers.js")).checkAiDevServers()));
+  const listeners = await readListeners();
+  results.push(...checkServiceExposure(listeners), ...aiDevServerRows(listeners));
   const { checkDiskEncryption, checkMemoryDirSafety } = await import("./check-disk-encryption.js");
   results.push(await checkDiskEncryption(), checkMemoryDirSafety());
   results.push(await checkMemoryInjection(), await checkMemoryHooksLiveness());
@@ -2420,6 +2288,7 @@ async function loadGovernedConfig(root: string): Promise<import("./config.js").k
 async function appendProjectSecurityChecks(
   results: SecurityCheckResult[],
   root: string,
+  inheritedRefusal?: AirGapRefusal,
 ): Promise<SecurityCheckResult[]> {
   const { checkPolicyAgentWrites } = await import("./check-policy-ops.js");
   results.push(await checkPolicyAgentWrites(root));
@@ -2428,7 +2297,7 @@ async function appendProjectSecurityChecks(
   const scope = await scanScopeFacts(root);
   results.push(await checkScanScope(root, scope));
   const { checkAdvisoryBaseline } = await import("./check-advisory-baseline.js");
-  results.push(await checkAdvisoryBaseline(root));
+  results.push(await checkAdvisoryBaseline(root, undefined, inheritedRefusal));
   const governed = await loadGovernedConfig(root);
   const { checkExposureSet } = await import("./check-exposure-set.js");
   results.push(...(await checkExposureSet(root, governed)));
@@ -2445,8 +2314,9 @@ async function appendProjectSecurityChecks(
   return escalateManifestSkips(results, scope);
 }
 
-function attachRuleCitations(results: SecurityCheckResult[]): SecurityCheckResult[] {
-  return results.map((r) => {
+function finalizeSecurityChecks(results: SecurityCheckResult[]): SecurityCheckResult[] {
+  return results.map((row) => {
+    const r = checkFindingEvidence(row);
     const rule = ruleForCheck(r.name);
     return rule ? { ...r, rule } : r;
   });
@@ -2455,16 +2325,19 @@ function attachRuleCitations(results: SecurityCheckResult[]): SecurityCheckResul
 /**
  * Run all security checks against the governed root. Every filesystem read and scanner spawn
  * receives this root; callers may therefore audit another project without changing process cwd.
+ * Package advisories, Semgrep, Bumblebee, and history secret verification honor the effective air-gap setting.
  */
 export async function checkSecurity(
   cwd?: string,
   level: SecurityLevel = "all",
+  inheritedRefusal?: AirGapRefusal,
 ): Promise<SecurityCheckResult[]> {
   const root = cwd ?? process.cwd();
-  const results = await runPrimarySecurityChecks(root, level);
-  if (level === "project") return attachRuleCitations(results);
+  const refusal = inheritedRefusal ?? localAirGapRefusal(root);
+  const results = await runPrimarySecurityChecks(root, level, refusal);
+  if (level === "project") return finalizeSecurityChecks(results);
   await appendHostSecurityChecks(results, root);
-  return attachRuleCitations(await appendProjectSecurityChecks(results, root));
+  return finalizeSecurityChecks(await appendProjectSecurityChecks(results, root, refusal));
 }
 
 /** Separate findings sink — deliberately NOT the chained audit log. */

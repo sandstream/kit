@@ -1,8 +1,16 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
+import fs, {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import {
   loadBaseline,
   loadBaselineForGate,
@@ -11,6 +19,7 @@ import {
   baselineSet,
   BASELINE_FILE,
   type Baseline,
+  type BaselineIssue,
 } from "./baseline.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -91,24 +100,31 @@ describe("loadBaseline", () => {
 // It used to throw an uncaught exception out of `kit check` (empty stdout in --json —
 // a denial-of-verdict). loadBaselineForGate fails CLOSED: ignore the file (empty
 // baseline suppresses nothing → every finding gates) and report the reason.
-describe("loadBaselineForGate (fail-closed, never throws)", () => {
-  const CASES: Array<[string, string]> = [
-    ["no version field", JSON.stringify({ categories: {} })],
-    ["version:1 but no categories", JSON.stringify({ version: 1 })],
-    ["unsupported version", JSON.stringify({ version: 2, categories: {} })],
-    ["not JSON at all", "this is not json {{{"],
-    ["JSON array, not object", "[1,2,3]"],
-    ["literal null", "null"],
+describe("loadBaselineForGate with damaged input", () => {
+  const CASES: [string, string | Buffer, BaselineIssue["status"]][] = [
+    ["no version field", '{"categories":{}}', "malformed"],
+    ["version:1 but no categories", '{"version":1}', "malformed"],
+    ["unsupported version", '{"version":2,"categories":{}}', "unsupported"],
+    ["not JSON at all", "fixture-private-baseline-data {{{", "malformed"],
+    ["JSON array, not object", "[1,2,3]", "malformed"],
+    ["literal null", "null", "malformed"],
+    ["invalid UTF-8", Buffer.from([0xff]), "malformed"],
+    ["an array category", '{"version":1,"categories":{"scan":[]}}', "malformed"],
+    ["a string list value", '{"version":1,"categories":{"scan":{"findings":"x"}}}', "malformed"],
+    ["non-string entries", '{"version":1,"categories":{"scan":{"findings":[1]}}}', "malformed"],
+    ["duplicate keys", '{"version":1,"categories":{},"categor\\u0069es":{}}', "malformed"],
   ];
-  for (const [name, content] of CASES) {
+  for (const [name, content, status] of CASES) {
     it(`ignores ${name} and returns an empty baseline`, async () => {
       const dir = tmp();
       try {
         writeFileSync(join(dir, BASELINE_FILE), content);
-        const { baseline, ignored } = await loadBaselineForGate(dir);
+        const { baseline, ignored, issue } = await loadBaselineForGate(dir);
         assert.equal(baseline.version, 1);
         assert.deepEqual(baseline.categories, {}, "must suppress nothing");
         assert.ok(ignored, "must report why the baseline was ignored");
+        assert.deepEqual(issue, { status, detail: ignored });
+        assert.doesNotMatch(ignored, /fixture-private-baseline-data/);
         // and the empty baseline is safe to query without throwing
         assert.deepEqual(baselineGet(baseline, "tests", "untested_files"), []);
       } finally {
@@ -116,12 +132,15 @@ describe("loadBaselineForGate (fail-closed, never throws)", () => {
       }
     });
   }
+});
 
+describe("loadBaselineForGate with absent or valid input", () => {
   it("no file → empty baseline, ignored=null (normal case, not an error)", async () => {
     const dir = tmp();
     try {
-      const { baseline, ignored } = await loadBaselineForGate(dir);
+      const { baseline, ignored, issue } = await loadBaselineForGate(dir);
       assert.equal(ignored, null);
+      assert.equal(issue, undefined);
       assert.deepEqual(baseline.categories, {});
     } finally {
       rmTemp(dir);
@@ -139,13 +158,94 @@ describe("loadBaselineForGate (fail-closed, never throws)", () => {
           categories: { tests: { untested_files: ["src/a.ts"] } },
         }),
       );
-      const { baseline, ignored } = await loadBaselineForGate(dir);
+      const { baseline, ignored, issue } = await loadBaselineForGate(dir);
       assert.equal(ignored, null);
+      assert.equal(issue, undefined);
       assert.deepEqual(baselineGet(baseline, "tests", "untested_files"), ["src/a.ts"]);
     } finally {
       rmTemp(dir);
     }
   });
+
+  it("accepts a legacy baseline without generated metadata", async (t) => {
+    const dir = tmp();
+    t.after(() => rmTemp(dir));
+    const categories = { scan: { findings: ["fixture"] } };
+    writeFileSync(join(dir, BASELINE_FILE), JSON.stringify({ version: 1, categories }));
+    const { baseline, ignored } = await loadBaselineForGate(dir);
+    assert.equal(ignored, null);
+    assert.deepEqual(baseline.categories, categories);
+  });
+
+  it("keeps empty baselines independent when two loads have no file", async (t) => {
+    const dir = tmp();
+    t.after(() => rmTemp(dir));
+    const first = await loadBaseline(dir);
+    baselineSet(first, "scan", "findings", ["fixture"]);
+    assert.deepEqual((await loadBaseline(dir)).categories, {});
+  });
+});
+
+describe("loadBaselineForGate file boundaries", () => {
+  it("reports a permission error as unavailable without echoing native details", async (t) => {
+    const dir = tmp();
+    t.after(() => rmTemp(dir));
+    const target = join(dir, BASELINE_FILE);
+    const lstat = fs.lstatSync;
+    const mock = t.mock.method(fs, "lstatSync", (...args: Parameters<typeof lstat>) => {
+      if (typeof args[0] === "string" && relative(target, args[0]) === "") {
+        throw Object.assign(new Error("fixture-private-baseline-path"), { code: "EACCES" });
+      }
+      return lstat(...args);
+    });
+    syncBuiltinESMExports();
+    try {
+      const { baseline, ignored, issue } = await loadBaselineForGate(dir);
+      assert.deepEqual(baseline.categories, {});
+      assert.ok(issue);
+      assert.equal(issue.status, "unavailable");
+      assert.equal(ignored, issue.detail);
+      assert.doesNotMatch(issue.detail, /fixture-private-baseline-path/);
+      await assert.rejects(
+        () => loadBaseline(dir),
+        /failed to read.*baseline file could not be read/,
+      );
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+
+  for (const kind of ["directory", "oversized"] as const) {
+    it(`reports ${kind} baseline input as unsupported`, async (t) => {
+      const dir = tmp();
+      t.after(() => rmTemp(dir));
+      const target = join(dir, BASELINE_FILE);
+      if (kind === "directory") mkdirSync(target);
+      else {
+        writeFileSync(target, "");
+        truncateSync(target, 8 * 1024 * 1024 + 1);
+      }
+      const { baseline, issue } = await loadBaselineForGate(dir);
+      assert.deepEqual(baseline.categories, {});
+      assert.equal(issue?.status, "unsupported");
+    });
+  }
+
+  it(
+    "does not read a symlinked baseline",
+    { skip: process.platform === "win32" ? "file symlinks can require Windows privileges" : false },
+    async (t) => {
+      const dir = tmp();
+      t.after(() => rmTemp(dir));
+      const target = join(dir, "linked.json");
+      writeFileSync(target, '{"version":1,"categories":{"scan":{"findings":["fixture"]}}}');
+      symlinkSync(target, join(dir, BASELINE_FILE));
+      const { baseline, issue } = await loadBaselineForGate(dir);
+      assert.deepEqual(baseline.categories, {});
+      assert.equal(issue?.status, "unsupported");
+    },
+  );
 });
 
 describe("baselineGet / baselineSet", () => {

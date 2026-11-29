@@ -17,8 +17,8 @@ import { checkTools } from "../check-tools.js";
 import { checkServices } from "../check-services.js";
 import { checkSecrets } from "../check-secrets.js";
 import { checkSkills } from "../check-skills.js";
-import { checkSecurity, gateStatus } from "../check-security.js";
-import { securityCheckToJson } from "../check-run.js";
+import { gateStatus } from "../check-security.js";
+import { collectProjectSecurity, securityCheckToJson } from "../check-run.js";
 import { checkLockFiles } from "../check-lock.js";
 import { evaluatePolicy } from "../policy-check.js";
 import { markdownCell } from "../markdown-cell.js";
@@ -129,7 +129,7 @@ export async function cmdCi(): Promise<boolean> {
         ? await step("skills", () => checkSkills(config.skills!))
         : [];
       await autoInstallScanners(config, live); // self-heal missing scanners before scanning
-      const securityResults = await step("security scan", () => checkSecurity());
+      const securityResults = await step("security scan", () => collectProjectSecurity(config));
       const lockResults = await step("lock files", () => checkLockFiles(config));
       // Signed org policy (.kit-policy.toml) — opt-in (absent ⇒ present:false ⇒ no
       // items ⇒ no effect on the verdict). Folds the same evaluatePolicy() the

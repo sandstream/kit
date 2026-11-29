@@ -16,6 +16,7 @@
  * YAML dependency, like the rest of gha-audit.
  */
 import type { SecurityCheckResult } from "./check-security.js";
+import { workflowFindingSource } from "./gha-finding-evidence.js";
 import { parseJobs, type WorkflowJob } from "./gha-skip-gate.js";
 
 const INSTALL_SCRIPTS_RULE = {
@@ -83,7 +84,7 @@ function jobCredentials(job: WorkflowJob, top: WorkflowCredentials): string[] {
   return held;
 }
 
-/** `run:` commands in a job, as [offset in body, command line]. Joins `\` continuations. */
+/** `run:` commands in a job, as [offset in body, command line]. Joins continuations within each step. */
 export function runCommands(body: string[]): [number, string][] {
   const out: [number, string][] = [];
   for (let n = 0; n < body.length; n++) {
@@ -95,12 +96,16 @@ export function runCommands(body: string[]): [number, string][] {
       out.push([n, inline]);
       continue;
     }
-    for (let m = n + 1; m < body.length; m++) {
+    const block: [number, string][] = [];
+    let m = n + 1;
+    for (; m < body.length; m++) {
       if (isContent(body[m]) && indentOf(body[m]) <= keyIndent) break;
-      if (isContent(body[m])) out.push([m, stripComment(body[m]).trim()]);
+      if (isContent(body[m])) block.push([m, stripComment(body[m]).trim()]);
     }
+    for (const command of joinContinuations(block)) out.push(command);
+    n = m - 1;
   }
-  return joinContinuations(out);
+  return out;
 }
 
 function joinContinuations(cmds: [number, string][]): [number, string][] {
@@ -120,43 +125,32 @@ export function scriptedInstalls(body: string[]): [number, string][] {
   return runCommands(body).filter(([, cmd]) => NPM_INSTALL.test(cmd) && !IGNORES_SCRIPTS.test(cmd));
 }
 
-/** `text` as a literal inside a RegExp: every metacharacter, the backslash included, escaped. */
-function escapeRegExp(text: string): string {
-  return text.replace(/[\\^$.*+?()[\]{}|-]/g, "\\$&");
-}
-
-/** Line index (0-based) of each job's header in the workflow, in job order. */
-function jobHeaders(lines: string[], jobs: WorkflowJob[]): number[] {
-  let from = lines.findIndex((l) => /^jobs\s*:/.test(l));
-  return jobs.map((j) => {
-    const re = new RegExp(`^\\s+${escapeRegExp(j.id)}\\s*:\\s*(#.*)?$`);
-    from = lines.findIndex((l, n) => n > from && re.test(l));
-    return from;
-  });
-}
-
 /** Flag npm installs without --ignore-scripts in jobs that hold a credential. Pure. */
 export function auditInstallScripts(content: string, file: string): SecurityCheckResult[] {
   const lines = content.split(/\r?\n/);
   const top = workflowCredentials(lines);
-  const jobs = parseJobs(content);
-  const headers = jobHeaders(lines, jobs);
   const out: SecurityCheckResult[] = [];
-  jobs.forEach((job, j) => {
+  for (const job of parseJobs(content)) {
     const held = jobCredentials(job, top);
-    if (held.length === 0) return;
+    if (held.length === 0) continue;
     for (const [offset, cmd] of scriptedInstalls(job.body.split("\n"))) {
-      out.push(finding(job.id, `${file}:${headers[j] + 2 + offset}`, cmd, held));
+      out.push(finding(job.id, file, job.bodyStartLine + offset, cmd, held));
     }
-  });
+  }
   return out;
 }
 
-function finding(job: string, where: string, cmd: string, held: string[]): SecurityCheckResult {
+function finding(
+  job: string,
+  file: string,
+  line: number,
+  cmd: string,
+  held: string[],
+): SecurityCheckResult {
   const install = NPM_INSTALL.exec(cmd)?.[0] ?? "npm install";
   return {
     category: "supply-chain",
-    name: `install scripts run with credentials: job ${job} (${where})`,
+    name: `install scripts run with credentials: job ${job} (${file}:${line})`,
     status: "warn",
     severity: "high",
     detail:
@@ -167,5 +161,6 @@ function finding(job: string, where: string, cmd: string, held: string[]): Secur
       `add --ignore-scripts to \`${install}\` (run any build step the project needs as its own ` +
       `step), or move the install into a job that holds no secrets and no id-token: write`,
     rule: INSTALL_SCRIPTS_RULE,
+    findingSources: [workflowFindingSource(file, "gha-install-scripts", "high", [line])],
   };
 }

@@ -26,9 +26,10 @@ import {
   describeRemaining,
   worstSeverity,
   detectAuditRunner,
+  runAudit,
   type Advisory,
 } from "./advisory-baseline.js";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -85,6 +86,32 @@ const PNPM_OUTPUT = JSON.stringify({
       title: "Prototype Pollution in minimist",
     },
   },
+});
+
+it("does not start the baseline audit delegate in air gap", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-adv-air-gap-"));
+  t.after(() => rmTemp(root));
+  const marker = join(root, "audit-started");
+  writeFileSync(join(root, "package-lock.json"), '{"lockfileVersion":3,"packages":{"":{}}}');
+  const runner = {
+    manager: "npm",
+    command: [
+      process.execPath,
+      "-e",
+      "require('node:fs').writeFileSync(process.argv[1], '')",
+      marker,
+    ],
+  };
+
+  const fromEnv = runAudit(root, runner, 5_000, { ...process.env, KIT_AIRGAP: "true" });
+  assert.equal(fromEnv.evidenceStatus, "unavailable");
+  assert.match(fromEnv.error ?? "", /air-gap/i);
+  assert.deepEqual(fromEnv.advisories, []);
+
+  writeFileSync(join(root, ".kit.toml"), "version = 1\n[air_gap]\nenabled = true\n");
+  const fromConfig = runAudit(root, runner, 5_000, { ...process.env, KIT_AIRGAP: "0" });
+  assert.deepEqual(fromConfig, fromEnv);
+  assert.equal(existsSync(marker), false);
 });
 
 describe("parseAuditJson", () => {

@@ -4,12 +4,21 @@
  *
  * Every read is bounded: the tree listing by entry count, the text search by file count, file
  * size and total bytes, and each git call by a timeout and an output cap. git is only read
- * (`diff`, `show`, `grep`, `log`, `check-ignore`), never written. A bound reached or a git call
+ * (`diff`, `cat-file`, `grep`, `log`, `check-ignore`), never written. A bound reached or a git call
  * that failed is reported as an incomplete scan, never as a clean one.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, statSync, openSync, readSync, closeSync } from "node:fs";
-import { join, posix } from "node:path";
+import {
+  closeSync,
+  existsSync,
+  lstatSync,
+  openSync,
+  readSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { isAbsolute, join, posix, relative, sep } from "node:path";
 import {
   discoverInstructionFiles,
   isInstructionFile,
@@ -22,6 +31,7 @@ import {
   type ConstraintRef,
   type RuleChange,
 } from "./instruction-constraints.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 const SKIPPED_DIRS = new Set([
   ".git",
@@ -42,6 +52,8 @@ const MAX_SEARCH_FILE_BYTES = 1_000_000;
 const MAX_SEARCH_BYTES = 64_000_000;
 const MAX_HISTORY_LOOKUPS = 100;
 const GIT_TIMEOUT_MS = 15_000;
+const GIT_ID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const PROSE = /\.(md|mdc|markdown|txt|rst)$/i;
 
 interface Git {
@@ -52,25 +64,46 @@ interface Git {
 }
 
 function git(root: string, args: string[], input?: string): Git {
+  const env = { ...process.env };
+  for (const key of [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+  ])
+    delete env[key];
   const r = spawnSync(
     "git",
     ["-C", root, "-c", "core.quotepath=off", "-c", "core.fsmonitor=false", ...args],
     {
-      encoding: "utf8",
       input,
       timeout: GIT_TIMEOUT_MS,
       maxBuffer: 8 * 1024 * 1024,
       windowsHide: true,
-      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
+      env: {
+        ...env,
+        GIT_ALLOW_PROTOCOL: "",
+        GIT_NO_LAZY_FETCH: "1",
+        GIT_NO_REPLACE_OBJECTS: "1",
+        GIT_OPTIONAL_LOCKS: "0",
+        GIT_TERMINAL_PROMPT: "0",
+      },
     },
   );
-  const ok = !r.error && r.status === 0;
-  return { ok, none: !r.error && r.status === 1, out: ok ? r.stdout : "" };
+  if (r.error || r.status !== 0) return { ok: false, none: !r.error && r.status === 1, out: "" };
+  try {
+    return { ok: true, none: false, out: utf8.decode(r.stdout) };
+  } catch {
+    return { ok: false, none: false, out: "" };
+  }
 }
 
-/** True when `root` is in a git work tree with at least one commit. */
-function hasHead(root: string): boolean {
-  return git(root, ["rev-parse", "--verify", "-q", "HEAD^{commit}"]).ok;
+function headRevision(root: string): string | undefined {
+  const revision = git(root, ["rev-parse", "--verify", "-q", "HEAD^{commit}"]).out.trim();
+  return GIT_ID.test(revision) ? revision : undefined;
 }
 
 // --- The tree ---------------------------------------------------------------------------------
@@ -311,7 +344,12 @@ export function scanConstraints(root: string): ConstraintScan {
     ruleLines += text.split(/\r?\n/).filter(isConstraintLine).length;
     refs.push(...constraintRefs(file, text));
   }
-  const ctx: Lookup = { root, index: listTree(root), git: hasHead(root), incomplete };
+  const ctx: Lookup = {
+    root,
+    index: listTree(root),
+    git: headRevision(root) !== undefined,
+    incomplete,
+  };
   if (!ctx.index.complete) incomplete.push(`tree listing over ${MAX_ENTRIES} entries`);
   const paths = refs.filter((r) => r.kind === "path");
   const names = refs.filter((r) => r.kind !== "path");
@@ -331,45 +369,123 @@ export function scanConstraints(root: string): ConstraintScan {
 
 // --- Part b: rule lines removed or weakened since HEAD ----------------------------------------
 
-export interface HeadComparison {
-  /** False when there is no git work tree with a commit: nothing to compare. */
-  compared: boolean;
+export type HeadComparison = {
   changedFiles: string[];
   changes: RuleChange[];
   incomplete: string[];
+} & ({ compared: false } | { compared: true; revision: string; prefix: string });
+
+type ChangedPath = { file: string; mode: string; blob: string };
+
+function readChangedPaths(raw: string): ChangedPath[] | undefined {
+  if (!raw) return [];
+  const pairs = raw.split("\0");
+  if (pairs.pop() !== "" || pairs.length % 2 !== 0) return undefined;
+  const changed: ChangedPath[] = [];
+  for (let i = 0; i < pairs.length; i += 2) {
+    const header = /^:([0-7]{6}) [0-7]{6} ([a-f0-9]+) [a-f0-9]+ [MDT]$/.exec(pairs[i]);
+    const file = pairs[i + 1];
+    if (!header || !GIT_ID.test(header[2]) || !file) return undefined;
+    changed.push({ file, mode: header[1], blob: header[2] });
+  }
+  return changed;
 }
 
-/** Part b: each changed instruction file's committed rule lines against the working tree. */
+/** Null means absent. Undefined means Kit could not read a regular in-tree text file. */
+function workingInstruction(root: string, file: string): string | null | undefined {
+  const parts = file.split("/");
+  if (parts.some((part) => !part || part === "." || part === "..")) return undefined;
+  if (process.platform === "win32" && parts.some((part) => /[\\:<>"|?*]|[. ]$/.test(part))) {
+    return undefined;
+  }
+  const path = join(root, ...parts);
+  let entry;
+  try {
+    entry = lstatSync(path, { bigint: true });
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined;
+  }
+  try {
+    if (!entry.isFile()) return undefined;
+    const canonical = realpathSync(path);
+    const fromRoot = relative(realpathSync(root), canonical);
+    if (isAbsolute(fromRoot) || fromRoot.split(sep)[0] === "..") return undefined;
+    const bytes = readRegularFileBytesIfPresent(canonical, MAX_SEARCH_FILE_BYTES, entry);
+    if (!bytes || bytes.includes(0) || realpathSync(path) !== canonical) return undefined;
+    return utf8.decode(bytes);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Part b: compare the unchanged commit's rule lines with each changed working file. */
 export function compareWithHead(root: string): HeadComparison {
-  if (!hasHead(root)) return { compared: false, changedFiles: [], changes: [], incomplete: [] };
+  const revision = headRevision(root);
+  if (!revision) return { compared: false, changedFiles: [], changes: [], incomplete: [] };
+  const scope = git(root, ["rev-parse", "--show-prefix"]);
+  const prefix = scope.out.replace(/\r?\n$/, "");
+  if (!scope.ok || !scope.out.endsWith("\n") || (prefix && !prefix.endsWith("/"))) {
+    return {
+      compared: true,
+      revision,
+      prefix: "",
+      changedFiles: [],
+      changes: [],
+      incomplete: ["git repository prefix unread"],
+    };
+  }
   const diff = git(root, [
     "diff",
     "--no-renames",
     "--relative",
+    "--no-ext-diff",
+    "--no-textconv",
     "--diff-filter=MDT",
-    "--name-only",
+    "--raw",
+    "--no-abbrev",
     "-z",
-    "HEAD",
+    revision,
     "--",
   ]);
-  if (!diff.ok) {
-    return { compared: true, changedFiles: [], changes: [], incomplete: ["git diff HEAD failed"] };
+  const paths = diff.ok ? readChangedPaths(diff.out) : undefined;
+  if (!paths) {
+    return {
+      compared: true,
+      revision,
+      prefix,
+      changedFiles: [],
+      changes: [],
+      incomplete: ["git diff HEAD failed"],
+    };
   }
   const discovery = discoverInstructionFiles(root);
   const known = new Set(discovery.files);
-  const changed = diff.out
-    .split("\0")
-    .filter((rel) => rel && (known.has(rel) || isInstructionFile(rel)));
+  const changed = paths.filter(({ file }) => known.has(file) || isInstructionFile(file));
   const changes: RuleChange[] = [];
   const incomplete: string[] = [];
-  for (const rel of changed) {
-    const committed = git(root, ["show", `HEAD:./${rel}`]);
-    if (!committed.ok) {
-      incomplete.push(`${rel} (HEAD version unread)`);
+  for (const { file, mode, blob } of changed) {
+    if (mode !== "100644" && mode !== "100755") {
+      incomplete.push(`${file} (HEAD version not a regular file)`);
       continue;
     }
-    const current = readInstructionFile(join(root, ...rel.split("/")));
-    changes.push(...ruleChanges(rel, committed.out, current));
+    const committed = git(root, ["cat-file", "blob", blob]);
+    if (!committed.ok || committed.out.includes("\0")) {
+      incomplete.push(`${file} (HEAD version unread)`);
+      continue;
+    }
+    const current = workingInstruction(root, file);
+    if (current === undefined) {
+      incomplete.push(`${file} (working tree version unread)`);
+      continue;
+    }
+    changes.push(...ruleChanges(file, committed.out, current));
   }
-  return { compared: true, changedFiles: changed, changes, incomplete };
+  return {
+    compared: true,
+    revision,
+    prefix,
+    changedFiles: changed.map(({ file }) => file),
+    changes,
+    incomplete,
+  };
 }

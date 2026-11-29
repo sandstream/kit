@@ -64,6 +64,31 @@ describe("parseAuditExceptions", () => {
     assert.match(r.problems[0], /90 days/);
   });
 
+  it("requires the shared minimum reason length after trimming", () => {
+    const r = parseAuditExceptions(
+      [exception({ reason: "  x  " }), exception({ reason: "  dev only  " })],
+      NOW,
+    );
+    assert.deepEqual(
+      r.exceptions.map(({ reason }) => reason),
+      ["dev only"],
+    );
+    assert.match(r.problems[0], /8 characters/);
+  });
+
+  it("rejects dates which normalize into the following month", () => {
+    const now = new Date("2028-02-01T12:00:00Z");
+    const r = parseAuditExceptions(
+      [exception({ expires: "2028-02-30" }), exception({ expires: "2028-02-29" })],
+      now,
+    );
+    assert.deepEqual(
+      r.exceptions.map(({ expires }) => expires),
+      ["2028-02-29"],
+    );
+    assert.match(r.problems[0], /calendar date/);
+  });
+
   it("refuses a file that is not a list", () => {
     const r = parseAuditExceptions({ advisory: ADVISORY }, NOW);
     assert.equal(r.exceptions.length, 0);
@@ -208,5 +233,15 @@ describe("auditDecision", () => {
       assert.equal(r.covered, false);
       assert.match(r.note, /reason is required/);
     });
+  });
+
+  it("keeps a finding when its exception has a short reason or an invalid calendar date", async () => {
+    for (const entry of [exception({ reason: "x" }), exception({ expires: "2026-11-31" })]) {
+      await withFile(JSON.stringify([entry]), async (dir) => {
+        const r = await auditDecision(dir, report(3), NOW);
+        assert.equal(r.covered, false);
+        assert.match(r.note, /8 characters|calendar date/);
+      });
+    }
   });
 });

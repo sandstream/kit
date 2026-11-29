@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -14,6 +14,21 @@ import { gateMarkerPath } from "./agent-config.js";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] });
+
+let home: string;
+const previousHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "kit-wt-home-"));
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+});
+afterEach(() => {
+  for (const [key, value] of Object.entries(previousHome)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  rmSync(home, { recursive: true, force: true });
+});
 
 function repoWithWorktree(gated: boolean) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "kit-wt-")));
@@ -46,6 +61,17 @@ describe("gate liveness in a linked git worktree", () => {
         /^this is a linked git worktree of .*main: the gates are installed there/,
       );
       assert.match(res.detail, /Run: kit agent-config/);
+      assert.equal(res.hasFindings, true);
+      assert.equal(res.expectedReportedFindingCount, 1);
+      assert.deepEqual(res.findingSources, [
+        {
+          severity: "high",
+          evidence: {
+            status: "missing",
+            reported: [{ pattern: "pretooluse-gate-worktree-missing" }],
+          },
+        },
+      ]);
     } finally {
       r.cleanup();
     }
@@ -61,12 +87,49 @@ describe("gate liveness in a linked git worktree", () => {
       r.cleanup();
     }
   });
+
+  it("reports the installed marker when the local gates are missing", async () => {
+    const r = repoWithWorktree(true);
+    try {
+      const res = await checkGateLiveness(r.main, {});
+      assert.strictEqual(res.status, "fail");
+      assert.equal(res.expectedLocatedFindingCount, undefined);
+      assert.equal(res.expectedReportedFindingCount, 2);
+      assert.deepEqual(
+        res.findingSources?.map((source) => source.evidence),
+        [
+          {
+            status: "missing",
+            reported: [
+              { file: ".claude/.kit-gates-installed", pattern: "pretooluse-gate-bash-missing" },
+            ],
+          },
+          {
+            status: "missing",
+            reported: [
+              { file: ".claude/.kit-gates-installed", pattern: "pretooluse-gate-env-missing" },
+            ],
+          },
+        ],
+      );
+    } finally {
+      r.cleanup();
+    }
+  });
 });
 
 // Measured before this block: a Claude Code cloud session (CLAUDECODE=1) in a fresh clone of a
 // kit-managed repo ran every tool call ungated, and the row said "skip". The env is injected so
 // the verdict does not depend on whichever shell runs the tests.
 describe("gate liveness in an agent session", () => {
+  const ungatedSource = {
+    severity: "high",
+    evidence: {
+      status: "missing",
+      reported: [{ file: ".kit.toml", pattern: "pretooluse-gates-not-installed" }],
+    },
+  };
+
   function freshClone(kitManaged: boolean) {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), "kit-session-")));
     git(dir, "init", "-q");
@@ -84,6 +147,9 @@ describe("gate liveness in an agent session", () => {
         res.detail,
         /^a Claude Code session is running .* runs ungated\. Run: kit agent-config$/,
       );
+      assert.equal(res.hasFindings, true);
+      assert.equal(res.expectedReportedFindingCount, 1);
+      assert.deepEqual(res.findingSources, [ungatedSource]);
     } finally {
       r.cleanup();
     }
@@ -91,10 +157,14 @@ describe("gate liveness in an agent session", () => {
 
   it("names Codex when Codex is the session", async () => {
     const r = freshClone(true);
+    const threadId = "fixture-codex-thread-77b092";
     try {
-      const res = await checkGateLiveness(r.dir, { CODEX_THREAD_ID: "t-1" });
+      const res = await checkGateLiveness(r.dir, { CODEX_THREAD_ID: threadId });
       assert.strictEqual(res.status, "fail");
       assert.match(res.detail, /^a Codex session/);
+      assert.equal(res.hasFindings, true);
+      assert.deepEqual(res.findingSources, [ungatedSource]);
+      assert.ok(!JSON.stringify(res).includes(threadId));
     } finally {
       r.cleanup();
     }

@@ -1,5 +1,44 @@
-import { access, readdir } from "node:fs/promises";
+import { access, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
+
+/**
+ * Packages whose presence means this project builds something a browser downloads.
+ *
+ * The gate matters: kit's own `dist/` is a compiled Node CLI, and scanning it produced 73
+ * "credential shapes" — every one a test fixture or one of kit's own detection patterns. A check
+ * that fails on the repo that ships it is a check nobody keeps. `webpack` is deliberately absent:
+ * plenty of server bundles use it, and the frameworks below are unambiguous.
+ */
+const CLIENT_FRAMEWORKS = [
+  "next",
+  "vite",
+  "react-scripts",
+  "@sveltejs/kit",
+  "nuxt",
+  "astro",
+  "expo",
+  "gatsby",
+  "@vue/cli-service",
+  "@angular/core",
+  "@remix-run/react",
+  "parcel",
+];
+
+export async function frameworkIn(dir: string): Promise<string | null> {
+  try {
+    const pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf-8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const declared = new Set([
+      ...Object.keys(pkg.dependencies ?? {}),
+      ...Object.keys(pkg.devDependencies ?? {}),
+    ]);
+    return CLIENT_FRAMEWORKS.find((f) => declared.has(f)) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 const JS_FILE = /\.[cm]?js$/i;
 

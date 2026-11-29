@@ -134,6 +134,7 @@ describe("osv-scanner with nothing to scan", () => {
     stdout: string;
     stderr?: string;
     exitCode?: number;
+    evidence?: Awaited<ReturnType<ScanDeps["run"]>>["evidence"];
   }): ScanDeps => ({
     resolve: async () => "/bin/osv",
     run: async () => r,
@@ -148,12 +149,21 @@ describe("osv-scanner with nothing to scan", () => {
         stdout: "",
         exitCode: 128,
         stderr: "Scanning dir .\nNo package sources found, --help for usage information.",
+        evidence: { status: "not-applicable", reason: "no planned files" },
       }),
       [osv],
     );
     assert.equal(runs[0].status, "not-applicable");
     assert.equal(runs[0].noTarget, true);
     assert.match(runs[0].reason ?? "", /No package sources found/);
+  });
+
+  it("keeps exit 128 unverified without an inventory", async () => {
+    const { runs } = await runScanners(deps({ ok: false, stdout: "", exitCode: 128 }), [osv]);
+    assert.equal(runs[0].status, "partial");
+    assert.equal(runs[0].reportGap, "missing");
+    assert.equal(runs[0].noTarget, undefined);
+    assert.equal(scanHealthGate(runs, { requiredScanners: ["osv-scanner"] }).ok, false);
   });
 
   it("exit 127 with no output is still an error", async () => {

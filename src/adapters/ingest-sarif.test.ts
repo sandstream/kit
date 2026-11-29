@@ -42,10 +42,10 @@ describe("parseSarif: result kind", () => {
   });
 });
 
-describe("ingestStrict: SARIF review and suppressions", () => {
-  const log = (results: unknown[]) =>
-    JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "t" } }, results }] });
+const log = (results: unknown[]) =>
+  JSON.stringify({ version: "2.1.0", runs: [{ tool: { driver: { name: "t" } }, results }] });
 
+describe("ingestStrict: SARIF review and suppressions", () => {
   it("reads the five SARIF result states as two findings, one of them a warning", () => {
     const outcome = ingestStrict(
       "sarif",
@@ -57,7 +57,7 @@ describe("ingestStrict: SARIF review and suppressions", () => {
           ruleId: "R0",
           level: "error",
           message: { text: "sup" },
-          suppressions: [{ status: "accepted" }],
+          suppressions: [{ status: "accepted", justification: "Synthetic data fixture" }],
         },
         {
           ruleId: "R0",
@@ -83,7 +83,7 @@ describe("ingestStrict: SARIF review and suppressions", () => {
     const outcome = ingestStrict(
       "sarif",
       log([
-        { ruleId: "none", suppressions: [{ kind: "inSource" }] },
+        { ruleId: "none", suppressions: [{ kind: "inSource", justification: "Synthetic data" }] },
         { ruleId: "review", suppressions: [{ status: "underReview" }] },
         { ruleId: "rejected", suppressions: [{ status: "rejected" }] },
         { ruleId: "mixed", suppressions: [{ status: "accepted" }, { status: "rejected" }] },
@@ -104,4 +104,24 @@ describe("ingestStrict: SARIF review and suppressions", () => {
     const plain = ingestStrict("sarif", log([{ ruleId: "x" }]));
     assert.ok(plain.ok && plain.suppressed === undefined);
   });
+});
+
+it("keeps findings when any accepted suppression lacks a valid justification", () => {
+  const cases = [
+    [{ status: "accepted" }],
+    [{ justification: "       " }],
+    [{ justification: "short" }],
+    [{ justification: 12345678 }],
+    [{ justification: "Synthetic data" }, {}],
+  ];
+  const outcome = ingestStrict(
+    "sarif",
+    log(cases.map((suppressions, i) => ({ ruleId: `R${i}`, level: "error", suppressions }))),
+  );
+  assert.ok(outcome.ok);
+  assert.equal(outcome.findings.length, cases.length);
+  assert.ok(outcome.findings.every((finding) => finding.status === "fail"));
+  assert.equal(outcome.suppressed, undefined);
+  assert.equal(outcome.unjustifiedSuppressions, cases.length);
+  assert.equal(outcome.coverage, undefined);
 });

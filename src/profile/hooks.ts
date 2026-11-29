@@ -1,82 +1,204 @@
-/**
- * The hooks of the project's `.claude/settings.json`, as profile components.
- *
- * `kit profile` listed skills, MCP servers and plugins, and reported one that was added. A hook
- * was in none of the lists, although the harness runs it on its own, outside every tool-call gate
- * (kit-research `agent-platform-2027-vs-kit`). With hooks in the profile, `kit profile check`
- * reports a hook that was added or removed, and one whose script file changed.
- *
- * - **Name:** `<event>: <command>`, with the matcher after the event when there is one
- *   (`PreToolUse[Bash]: …`). The command is the identity: a changed command is a removed hook
- *   and an added one.
- * - **Version:** the first 16 hex digits of a SHA-256 over the project script files the command
- *   names, in the order it names them. No version when it names none, or one cannot be read.
- * - **Scope:** `.claude/settings.json` only. `.claude/settings.local.json` and
- *   `~/.claude/settings.json` belong to one machine, and the profile travels between machines.
- *   `kit check` and the gates cover those two.
- */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { scriptPaths } from "../agent-hook-scripts.js";
-import type { DiscoveredComponent } from "./reconcile.js";
+import { lstatSync, realpathSync } from "node:fs";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import { shellWords } from "../install-gate-words.js";
+import { readRegularFileDigest } from "../regular-file-digest.js";
+import { readRegularFileBytesIfPresent } from "../upstream-safe-read.js";
+import { parseJsonObject } from "../utils/json-object.js";
+import { sameIdentity } from "../utils/same-file.js";
+import type { ProfileHookComponent } from "./schema.js";
 
-interface HookGroup {
-  matcher?: unknown;
-  hooks?: unknown;
+const SETTINGS = ".claude/settings.json";
+const LIMIT_BYTES = 8 * 1024 * 1024;
+const SCRIPT = /\.(m?js|cjs|ts|mts|sh|bash|zsh|py|rb|ps1)$/i;
+const INTERPRETERS = new Set([
+  "node",
+  "node.exe",
+  "bun",
+  "python",
+  "python3",
+  "ruby",
+  "sh",
+  "bash",
+  "zsh",
+  "pwsh",
+  "powershell",
+]);
+const PROJECT_PREFIX = /^\$(?:CLAUDE_PROJECT_DIR|\{CLAUDE_PROJECT_DIR\})\//;
+const KIT_PATH = /^\$(?:HOME|\{HOME\})\/\.kit\/bin\/kit$/;
+
+interface HookObservation {
+  hooks: ProfileHookComponent[];
+  issues: string[];
 }
 
-function scriptsDigest(root: string, command: string): string | undefined {
-  const files = scriptPaths(command);
-  if (files.length === 0) return undefined;
-  const hash = createHash("sha256");
-  for (const rel of files) {
-    try {
-      hash
-        .update(rel)
-        .update("\0")
-        .update(readFileSync(resolve(root, rel)));
-    } catch {
-      return undefined;
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function canonical(_key: string, value: unknown): unknown {
+  if (typeof value === "number" && !Number.isFinite(value)) throw new Error("invalid hook number");
+  if (!isObject(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, value[key]]),
+  );
+}
+
+function hash(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value, canonical)).digest("hex");
+}
+
+function literalWord(raw: string, first: boolean): string {
+  const quoted = /^(?:"([^"]*)"|'([^']*)')$/.exec(raw);
+  const word = quoted ? (quoted[1] ?? quoted[2]) : raw;
+  if (first && quoted?.[1] && KIT_PATH.test(word)) return "kit";
+  const local = quoted?.[2] === undefined ? word.replace(PROJECT_PREFIX, "./") : word;
+  if (/[\x00-\x1f\x7f"'\u0060$&;|<>()[\]{}*?~#%\\]/.test(local)) {
+    throw new Error("unsupported hook command");
+  }
+  return local;
+}
+
+/** Resolve literal direct scripts and simple interpreter invocations. Do not resolve PATH. */
+function scriptPath(command: string): { path: string; direct: boolean } | undefined {
+  if (/[\x00-\x1f\x7f]/.test(command)) throw new Error("unsupported hook command");
+  const words = shellWords(command).map((word, index) => literalWord(word, index === 0));
+  const [tool, operand] = words;
+  if (!tool) throw new Error("empty hook command");
+  const launcher = isAbsolute(tool) ? basename(tool) : tool;
+  if (INTERPRETERS.has(launcher)) {
+    if (!operand || operand.startsWith("-") || !SCRIPT.test(operand)) {
+      throw new Error("unsupported script invocation");
+    }
+    return { path: operand, direct: false };
+  }
+  if (tool.includes("/") || SCRIPT.test(tool)) {
+    if (!SCRIPT.test(tool)) throw new Error("unsupported hook script type");
+    return { path: tool, direct: true };
+  }
+  if (!/^[\w.-]+$/.test(tool)) throw new Error("unsupported hook launcher");
+  return undefined;
+}
+
+function projectScriptDigest(root: string, script: string, direct: boolean): string {
+  const parts = script.replace(/^\.\//, "").split("/");
+  if (parts.some((part) => !part || part === "." || part === ".." || part.includes(":"))) {
+    throw new Error("hook script must be project-relative");
+  }
+  const file = parts.pop()!;
+  let parent = realpathSync(root);
+  const directories: { path: string; stat: ReturnType<typeof statDirectory> }[] = [];
+  for (const part of parts) {
+    parent = join(parent, part);
+    directories.push({ path: parent, stat: statDirectory(parent) });
+  }
+  const path = join(parent, file);
+  const stat = lstatSync(path, { bigint: true });
+  const { sha256, executable } = readRegularFileDigest(path, stat, LIMIT_BYTES);
+  for (const directory of directories) {
+    if (!sameIdentity(directory.stat, statDirectory(directory.path))) {
+      throw new Error("hook script directory changed");
     }
   }
-  return hash.digest("hex").slice(0, 16);
+  return hash(["kit-profile-hook-file-v1", script, sha256, direct ? executable : null]);
 }
 
-function entryName(event: string, group: HookGroup, hook: unknown): string {
-  const matcher = typeof group.matcher === "string" && group.matcher ? `[${group.matcher}]` : "";
-  const command = (hook as { command?: unknown } | null)?.command;
-  return `${event}${matcher}: ${typeof command === "string" ? command : JSON.stringify(hook)}`;
+function statDirectory(path: string) {
+  const stat = lstatSync(path, { bigint: true });
+  if (!stat.isDirectory()) throw new Error("unsupported hook script directory");
+  return stat;
 }
 
-/** Hook components of a settings.json text, sorted by name, one per distinct name. Pure but for script reads. */
-export function hooksFromSettings(text: string, root: string): DiscoveredComponent[] {
-  let hooks: unknown;
-  try {
-    hooks = (JSON.parse(text) as { hooks?: unknown } | null)?.hooks;
-  } catch {
-    return [];
+function observeHook(
+  root: string,
+  name: string,
+  group: Record<string, unknown>,
+  row: unknown,
+  switches: readonly unknown[],
+): ProfileHookComponent {
+  if (!isObject(row) || row.type !== "command" || typeof row.command !== "string") {
+    throw new Error("unsupported hook definition");
   }
-  if (!hooks || typeof hooks !== "object") return [];
-  const byName = new Map<string, DiscoveredComponent>();
-  for (const [event, groups] of Object.entries(hooks as Record<string, unknown>)) {
-    for (const group of (Array.isArray(groups) ? groups : []) as HookGroup[]) {
-      for (const hook of Array.isArray(group?.hooks) ? group.hooks : []) {
-        const name = entryName(event, group, hook);
-        const command = (hook as { command?: unknown } | null)?.command;
-        const version = typeof command === "string" ? scriptsDigest(root, command) : undefined;
-        byName.set(name, version ? { name, version } : { name });
+  const script = scriptPath(row.command);
+  const version = script ? projectScriptDigest(root, script.path, script.direct) : undefined;
+  return {
+    name,
+    definition_sha256: hash(["kit-profile-hook-definition-v1", name, switches, group, row]),
+    ...(version === undefined ? {} : { version }),
+  };
+}
+
+function observeEvent(
+  root: string,
+  event: string,
+  groups: unknown,
+  switches: readonly unknown[],
+  result: HookObservation,
+): void {
+  if (!/^[a-zA-Z][a-zA-Z0-9_]{0,79}$/.test(event) || !Array.isArray(groups)) {
+    throw new Error("invalid hook event");
+  }
+  for (const [index, value] of groups.entries()) {
+    if (!isObject(value) || !Array.isArray(value.hooks)) throw new Error("invalid hook group");
+    const { hooks, ...group } = value;
+    if (group.matcher !== undefined && typeof group.matcher !== "string") {
+      throw new Error("invalid hook matcher");
+    }
+    for (const [row, definition] of hooks.entries()) {
+      const name = `${event}[${index + 1}.${row + 1}]`;
+      try {
+        result.hooks.push(observeHook(root, name, group, definition, switches));
+      } catch {
+        result.hooks.push({ name });
+        result.issues.push(`${SETTINGS} (${name})`);
       }
     }
   }
-  return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** The hooks the project's `.claude/settings.json` wires; empty when there is no such file. */
-export function discoverHooks(cwd: string): DiscoveredComponent[] {
+function observeSettings(bytes: Uint8Array, root: string): HookObservation {
+  const parsed = parseJsonObject(bytes, LIMIT_BYTES);
+  if ("issues" in parsed) throw new Error("invalid hook JSON");
+  const { hooks, disableAllHooks, allowManagedHooksOnly } = parsed.value;
+  const switches = [disableAllHooks, allowManagedHooksOnly];
+  if (switches.some((value) => value !== undefined && typeof value !== "boolean")) {
+    throw new Error("invalid hook switch");
+  }
+  const result: HookObservation = { hooks: [], issues: [] };
+  if (hooks === undefined) return result;
+  if (!isObject(hooks)) throw new Error("invalid hook map");
+  for (const event of Object.keys(hooks).sort()) {
+    observeEvent(root, event, hooks[event], switches, result);
+  }
+  return result;
+}
+
+function statIfPresent(path: string) {
   try {
-    return hooksFromSettings(readFileSync(join(cwd, ".claude", "settings.json"), "utf-8"), cwd);
+    return lstatSync(path, { bigint: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+/** Static project hooks only. Reports failed observation without exposing config or command text. */
+export function discoverHooks(cwd: string): HookObservation {
+  try {
+    const root = resolve(cwd);
+    const directory = statIfPresent(join(root, ".claude"));
+    if (!directory) return { hooks: [], issues: [] };
+    if (!directory.isDirectory()) throw new Error("invalid hook settings directory");
+    const path = join(root, SETTINGS);
+    const stat = statIfPresent(path);
+    if (!stat) return { hooks: [], issues: [] };
+    if (!stat.isFile()) throw new Error("invalid hook settings file");
+    const bytes = readRegularFileBytesIfPresent(path, LIMIT_BYTES, stat);
+    if (!bytes) throw new Error("hook settings file disappeared");
+    return observeSettings(bytes, root);
   } catch {
-    return [];
+    return { hooks: [], issues: [SETTINGS] };
   }
 }

@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 
+from semgrep_gate_reasons import confirmed_marks, observe_sources
+
 
 IGNORED_REASONS = {"semgrepignore_patterns_match", "Gitignore_patterns_match"}
 
@@ -132,7 +134,8 @@ def assert_safe_ignore_files(root):
 
 
 SCAN_ARGS = [
-    "semgrep", "scan", "--json", "--strict", "--error", "--metrics=off",
+    "semgrep", "scan", "--json", "--strict", "--disable-nosem", "--no-rewrite-rule-ids",
+    "--error", "--metrics=off",
     "--verbose", "--time", "--max-target-bytes", "1000000",
 ]
 
@@ -157,12 +160,11 @@ def preflight(env):
     return 1 if issues else 0
 
 
-def run_scan(env):
-    with tempfile.TemporaryDirectory(prefix="kit-semgrep-settings-") as settings_dir:
-        env["SEMGREP_SETTINGS_FILE"] = os.path.join(settings_dir, "settings.yml")
-        return subprocess.run(
-            [*SCAN_ARGS, *sys.argv[1:]], stdout=subprocess.PIPE, env=env, text=True, check=False,
-        )
+def run_scan(env, sarif):
+    return subprocess.run(
+        [*SCAN_ARGS, "--sarif-output", sarif, *sys.argv[1:]],
+        stdout=subprocess.PIPE, env=env, text=True, check=False,
+    )
 
 
 def parse_scan(stdout):
@@ -192,7 +194,20 @@ def dump(item):
     return json.dumps(item, ensure_ascii=False)
 
 
-def report(scan, parsed, git_entries):
+def report_findings(results, marks):
+    active = 0
+    for index, result in enumerate(results):
+        reason = marks.get(index)
+        if reason is None:
+            active += 1
+            print(dump(result), file=sys.stderr)
+        else:
+            mark = {key: result[key] for key in ("check_id", "path", "start")}
+            print(f"Semgrep false-positive mark: {dump({**mark, **reason})}", file=sys.stderr)
+    return active
+
+
+def report(scan, parsed, git_entries, marks):
     results, errors, scanned, _, rules, unexpected_skips = parsed
     symlinks, submodules, worktree_issues = git_entries
     for path in symlinks:
@@ -201,21 +216,22 @@ def report(scan, parsed, git_entries):
         print(f"Semgrep did not explicitly ignore tracked submodule: {path!r}", file=sys.stderr)
     for path, reason in worktree_issues:
         print(f"Cannot verify tracked working-tree path {path!r}: {reason}", file=sys.stderr)
-    for result in results:
-        print(dump(result), file=sys.stderr)
+    active = report_findings(results, marks)
     for error in errors:
         print(dump(error), file=sys.stderr)
     for item in unexpected_skips:
         print(f"Semgrep skipped a target: {dump(item)}", file=sys.stderr)
     print(
         f"Semgrep reported {len(rules)} rule identifiers and {len(scanned)} scanned files: "
-        f"{len(results)} findings, {len(errors)} errors, {len(unexpected_skips)} unexpected skips, "
+        f"{active} findings, {len(errors)} errors, {len(unexpected_skips)} unexpected skips, "
         f"{len(symlinks)} unverified symbolic links, {len(submodules)} unverified submodules, "
         f"{len(worktree_issues)} unverified working-tree paths.",
         file=sys.stderr,
     )
-    failed = results or errors or unexpected_skips or symlinks or submodules or worktree_issues
-    return (scan.returncode or 1) if scan.returncode or failed else 0
+    failed = active or errors or unexpected_skips or symlinks or submodules or worktree_issues
+    if scan.returncode != int(bool(results)):
+        return scan.returncode or 1
+    return 1 if failed else 0
 
 
 def main():
@@ -230,8 +246,16 @@ def main():
     env = scrubbed_environment()
     if preflight(env):
         return 1
+    with tempfile.TemporaryDirectory(prefix="kit-semgrep-gate-") as private:
+        return run_gate(env, private)
+
+
+def run_gate(env, private):
+    env["SEMGREP_SETTINGS_FILE"] = os.path.join(private, "settings.yml")
+    sarif = os.path.join(private, "scan.sarif")
+    observed = observe_sources(env)
     try:
-        scan = run_scan(env)
+        scan = run_scan(env, sarif)
     except OSError as error:
         print(f"Semgrep could not start: {error}", file=sys.stderr)
         return 1
@@ -245,7 +269,11 @@ def main():
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f"Cannot verify tracked symbolic links and submodules: {error}", file=sys.stderr)
         return scan.returncode or 1
-    return report(scan, parsed, git_entries)
+    results, errors, _, _, _, unexpected_skips = parsed
+    marks = {}
+    if scan.returncode == 1 and results and observed and not (errors or unexpected_skips or any(git_entries)):
+        marks = confirmed_marks(scan.stdout, results, observed, env, private, sarif)
+    return report(scan, parsed, git_entries, marks)
 
 
 if __name__ == "__main__":

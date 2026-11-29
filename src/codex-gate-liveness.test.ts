@@ -13,6 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { checkCodexHookTrust } from "./codex-hook-trust.js";
+import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const KIT_BLOCK = `[[hooks.PreToolUse]]\nmatcher = "^Bash$"\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = '"$HOME/.kit/bin/kit" gate-bash'\n`;
@@ -24,6 +25,12 @@ function project(config: string | null, marked: boolean): string {
   if (config !== null) writeFileSync(join(root, ".codex", "config.toml"), config);
   if (marked) writeFileSync(join(root, MARKER), "2026-11-28T00:00:00.000Z\n");
   return root;
+}
+
+function unavailableUserHome(root: string): string {
+  const home = join(root, "home");
+  mkdirSync(join(home, ".codex", "config.toml"), { recursive: true });
+  return home;
 }
 
 describe("codex install-gate liveness", () => {
@@ -56,6 +63,54 @@ describe("codex install-gate liveness", () => {
     const rows = checkCodexHookTrust(wired, wired, {});
     assert.equal(rows.length, 1);
     assert.equal(rows[0].name, "codex install-gate trust");
+  });
+
+  it("keeps trust unverified when the marked shell gate exists and user trust is unavailable", (t) => {
+    const root = project(KIT_BLOCK, true);
+    t.after(() => rmTemp(root));
+    const rows = checkCodexHookTrust(root, unavailableUserHome(root), {});
+    assert.equal(rows.length, 1);
+    const [row] = rows;
+    assert.equal(row.name, "codex install-gate trust");
+    assert.equal(row.status, "warn");
+    assert.equal(row.evidenceStatus, "unavailable");
+    assert.equal(row.didNotRun, true);
+    assert.equal(row.scanIncomplete, true);
+  });
+
+  it("keeps a malformed marked project config unverified", (t) => {
+    const root = project("[[hooks.PreToolUse]", true);
+    t.after(() => rmTemp(root));
+    const rows = checkCodexHookTrust(root, root, {});
+    assert.equal(rows.length, 1);
+    const [row] = rows;
+    assert.equal(row.name, "codex install-gate trust");
+    assert.equal(row.status, "warn");
+    assert.equal(row.evidenceStatus, "partial");
+    assert.equal(row.didNotRun, true);
+  });
+
+  it("fails when only the MCP gate remains even if the user config is unavailable", (t) => {
+    const mcpOnly = KIT_BLOCK.replace(
+      'matcher = "^Bash$"',
+      `matcher = ${JSON.stringify(ORCHESTRATION_MCP_MATCHER)}`,
+    );
+    const root = project(mcpOnly, true);
+    t.after(() => rmTemp(root));
+    const rows = checkCodexHookTrust(root, unavailableUserHome(root), {});
+    assert.equal(rows.length, 1);
+    const [row] = rows;
+    assert.equal(row.name, "codex install-gate liveness");
+    assert.equal(row.status, "fail");
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "missing",
+          reported: [{ file: ".codex/config.toml", pattern: "codex-install-gate-missing" }],
+        },
+      },
+    ]);
   });
 });
 

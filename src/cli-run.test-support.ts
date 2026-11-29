@@ -1,5 +1,6 @@
 /** Shared by the cli*.test.ts files: run the built CLI in a fixture directory. */
 import { mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -28,13 +29,24 @@ export function outsideAgentSession(env: NodeJS.ProcessEnv = process.env): NodeJ
   return out;
 }
 
-export function cliFixtureEnv(): NodeJS.ProcessEnv {
+export function cliFixtureEnv(cwd: string): NodeJS.ProcessEnv {
+  const state = join(cwd, ".kit-test-agent-state");
+  const codex = join(state, "codex");
+  const dockerHost =
+    process.platform === "win32"
+      ? `npipe:////./pipe/kit-cli-fixture-${process.pid}`
+      : `unix://${join(tmpdir(), `kit-cli-fixture-${process.pid}.sock`)}`;
   return {
     ...outsideAgentSession(),
-    // Windows CLI fixtures use no host Docker inventory unless a test opts in.
-    ...(process.platform === "win32"
-      ? { DOCKER_HOST: `npipe:////./pipe/kit-cli-fixture-${process.pid}`, DOCKER_CONTEXT: "" }
-      : {}),
+    // Fixture commands must not inspect the developer's agent rules or Docker inventory.
+    HOME: state,
+    USERPROFILE: state,
+    CLAUDE_CONFIG_DIR: join(state, "claude"),
+    CODEX_HOME: codex,
+    KIT_CODEX_DIR: codex,
+    DOCKER_CONFIG: join(state, "docker"),
+    DOCKER_CONTEXT: "",
+    DOCKER_HOST: dockerHost,
   };
 }
 
@@ -53,7 +65,7 @@ export async function runCli(
     const { stdout, stderr } = await exec(process.execPath, [CLI_PATH, ...args], {
       cwd,
       env: {
-        ...cliFixtureEnv(),
+        ...cliFixtureEnv(cwd),
         // Disable governance to avoid budget state side-effects
         KIT_CLAUDE_SETTINGS: join(agentStateDir, "claude-settings.json"),
         KIT_CODEX_HOOKS: join(agentStateDir, "codex-hooks.json"),

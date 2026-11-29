@@ -30,6 +30,13 @@ import {
   type Scope,
 } from "./agent-rule-sources.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import {
+  reportedPositionOrLabels,
+  validatedFindingFile,
+  validatedGitFindingFile,
+  type FindingSeverity,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 
 export interface LedgerRow {
   harness: Harness;
@@ -93,7 +100,17 @@ interface Opts {
   managedDirs?: string[];
 }
 
-function rowsOf(root: string, home: string, env: Record<string, unknown>, o: Opts) {
+type RuleSource = { file?: string; line?: number };
+type ObservedRule = Omit<LedgerRow, "firstSeen"> & { source: RuleSource };
+type RemovedRule = Pick<LedgerRow, "harness" | "scope" | "file" | "rule"> & {
+  kind: "deny" | "ask";
+};
+
+function sourceFile(scope: Scope, file: string): string | undefined {
+  return scope === "managed" ? validatedFindingFile(file) : validatedGitFindingFile(file);
+}
+
+function rowsOf(root: string, home: string, env: Record<string, unknown>, o: Opts): ObservedRule[] {
   return collectRules({
     root,
     home,
@@ -110,6 +127,7 @@ function rowsOf(root: string, home: string, env: Record<string, unknown>, o: Opt
       rule: shown(r.rule),
       kind: r.kind,
       class: cls,
+      source: { file: sourceFile(r.scope, r.file), line: r.line },
     };
   });
 }
@@ -123,27 +141,67 @@ function listed(items: string[]): string {
   return items.slice(0, 5).join("; ") + more;
 }
 
-function parsedFromKey(k: string): Pick<LedgerRow, "harness" | "file" | "kind" | "rule"> | null {
+function removedRuleFromKey(key: string): RemovedRule | undefined {
   try {
-    const [harness, , file, kind, rule] = JSON.parse(k) as string[];
-    return { harness: harness as Harness, file, kind: kind as Kind, rule };
+    const row: unknown = JSON.parse(key);
+    if (!Array.isArray(row) || row.length !== 5 || row.some((part) => typeof part !== "string")) {
+      return undefined;
+    }
+    const [harness, scope, file, kind, rule] = row as string[];
+    if (kind !== "ask" && kind !== "deny") return undefined;
+    if (
+      !HARNESSES.includes(harness as Harness) ||
+      !["user", "project", "local", "managed"].includes(scope)
+    ) {
+      return undefined;
+    }
+    return { harness: harness as Harness, scope: scope as Scope, file, kind, rule };
   } catch {
-    return null;
+    return undefined;
   }
+}
+
+function fileKey({ harness, scope, file }: Pick<LedgerRow, "harness" | "scope" | "file">): string {
+  return JSON.stringify([harness, scope, file]);
+}
+
+function ruleFindingSource(
+  { file, line }: RuleSource,
+  severity: FindingSeverity,
+  pattern: string,
+): FindingSource {
+  return {
+    severity,
+    evidence: reportedPositionOrLabels(file, file === undefined ? undefined : line, pattern),
+  };
+}
+
+function findingFields(findingSources: FindingSource[]) {
+  const located = findingSources.filter(({ evidence }) => evidence.status === "located").length;
+  const reported = findingSources.length - located;
+  return {
+    hasFindings: true as const,
+    findingSources,
+    ...(located > 0 && { expectedLocatedFindingCount: located }),
+    ...(reported > 0 && { expectedReportedFindingCount: reported }),
+  };
+}
+
+function currentFindingFields(rules: ObservedRule[], severity: FindingSeverity, pattern: string) {
+  return findingFields(rules.map(({ source }) => ruleFindingSource(source, severity, pattern)));
 }
 
 const NAME = "agent rules since last accepted";
 
-function driftResults(rows: LedgerRow[], accepted: string[]): SecurityCheckResult[] {
+function driftResults(rows: ObservedRule[], accepted: string[]): SecurityCheckResult[] {
   const before = new Set(accepted);
   const now = new Set(rows.map(keyOf));
   const added = rows.filter((r) => r.kind === "allow" && !before.has(keyOf(r)));
+  const unparsedFiles = new Set(rows.filter(({ kind }) => kind === "unparsed").map(fileKey));
   const removed = accepted
-    .filter((k) => !now.has(k))
-    .map(parsedFromKey)
-    .filter(
-      (r): r is NonNullable<typeof r> => r !== null && (r.kind === "deny" || r.kind === "ask"),
-    );
+    .filter((key) => !now.has(key))
+    .map(removedRuleFromKey)
+    .filter((row): row is RemovedRule => row !== undefined && !unparsedFiles.has(fileKey(row)));
   const out: SecurityCheckResult[] = [];
   if (removed.length) {
     out.push({
@@ -151,7 +209,15 @@ function driftResults(rows: LedgerRow[], accepted: string[]): SecurityCheckResul
       name: `${NAME}: deny or ask rules removed`,
       status: "warn",
       severity: "high",
-      hasFindings: true,
+      ...findingFields(
+        removed.map(({ scope, file, kind }) =>
+          ruleFindingSource(
+            { file: sourceFile(scope, file) },
+            "high",
+            `agent-rule-${kind}-removed`,
+          ),
+        ),
+      ),
       detail: `${removed.length} rule(s) that blocked or prompted are gone: ${listed(removed.map((r) => `${r.kind} ${where(r)}`))}`,
       suggestion: `a permission reply or an agent's edit can remove them; restore them, or if you removed them yourself run \`${ACCEPT}\``,
     });
@@ -162,7 +228,7 @@ function driftResults(rows: LedgerRow[], accepted: string[]): SecurityCheckResul
       name: `${NAME}: new allow rules`,
       status: "warn",
       severity: "medium",
-      hasFindings: true,
+      ...currentFindingFields(added, "medium", "agent-rule-allow-added"),
       detail: `${added.length} allow rule(s) not in the accepted baseline: ${listed(added.map((r) => `${where(r)} [${r.class}]`))}`,
       suggestion: `read them; if you added or expected them, run \`${ACCEPT}\` yourself`,
     });
@@ -170,7 +236,7 @@ function driftResults(rows: LedgerRow[], accepted: string[]): SecurityCheckResul
   return out;
 }
 
-function findingResults(rows: LedgerRow[]): SecurityCheckResult[] {
+function findingResults(rows: ObservedRule[]): SecurityCheckResult[] {
   const out: SecurityCheckResult[] = [];
   const bad = rows.filter((r) => r.kind === "unparsed");
   if (bad.length) {
@@ -179,7 +245,9 @@ function findingResults(rows: LedgerRow[]): SecurityCheckResult[] {
       name: "agent rules: unparsed",
       status: "warn",
       severity: "medium",
-      hasFindings: true,
+      didNotRun: true,
+      scanIncomplete: true,
+      evidenceStatus: "partial",
       detail: `kit could not read ${bad.length} rule(s) or file(s), so it counts none of them as narrow: ${listed(bad.map(where))}`,
       suggestion: "check these by hand; kit reads rule files as text and never evaluates them",
     });
@@ -192,12 +260,17 @@ function findingResults(rows: LedgerRow[]): SecurityCheckResult[] {
         r.class.includes(`nested agent with ${kind}`),
     );
     if (!hits.length) continue;
+    const severity = kind === "approvals off" ? "high" : "medium";
+    const pattern =
+      kind === "approvals off"
+        ? "agent-rule-nested-approvals-off"
+        : "agent-rule-nested-arbitrary-flags";
     out.push({
       category: "exposure",
       name: `agent rules: nested agent with ${kind}`,
       status: "warn",
-      severity: kind === "approvals off" ? "high" : "medium",
-      hasFindings: true,
+      severity,
+      ...currentFindingFields(hits, severity, pattern),
       detail: `${listed(hits.map(where))}. Each starts another coding agent without a prompt${kind === "approvals off" ? ", and that agent asks no one either" : ", with any flags"}`,
       suggestion:
         "remove the rule or make it prompt; a nested agent run unattended is the person's decision",
@@ -213,7 +286,7 @@ function findingResults(rows: LedgerRow[]): SecurityCheckResult[] {
       name: "agent rules: allow rules that hold all three legs",
       status: "warn",
       severity: "medium",
-      hasFindings: true,
+      ...currentFindingFields(wide, "medium", "agent-rule-allow-broad"),
       detail: `${listed(wide.map(where))}. Each runs code the agent chooses without a prompt, like an unrestricted Bash`,
       suggestion: "narrow the rule to the exact command, or make it prompt",
     });
@@ -221,7 +294,7 @@ function findingResults(rows: LedgerRow[]): SecurityCheckResult[] {
   return out;
 }
 
-function baselineResults(rows: LedgerRow[], b: Baseline, o: Opts): SecurityCheckResult[] {
+function baselineResults(rows: ObservedRule[], b: Baseline, o: Opts): SecurityCheckResult[] {
   if (b.accepted !== null) return driftResults(rows, b.accepted);
   if (!o.record) {
     return [
@@ -261,8 +334,11 @@ export function runRuleLedger(
       fresh = true;
     }
   }
-  const rows = plain.map((r) => ({ ...r, firstSeen: seen[keyOf(r)] }));
-  const results = [...findingResults(rows), ...baselineResults(rows, b, o)];
+  const rows = plain.map(({ source: _source, ...row }) => ({
+    ...row,
+    firstSeen: seen[keyOf(row)],
+  }));
+  const results = [...findingResults(plain), ...baselineResults(plain, b, o)];
   if (o.record && (fresh || b.accepted === null)) {
     writeBaseline(home, { accepted: b.accepted ?? rows.map(keyOf), seen });
   }

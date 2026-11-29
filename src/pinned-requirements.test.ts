@@ -12,11 +12,11 @@ describe("unpinnedRequirements", () => {
       "gitingest @ https://example.com/gitingest.tar.gz",
     ].join("\n");
     assert.deepStrictEqual(unpinnedRequirements(body), [
-      "fastapi",
-      "uvicorn",
-      "httpx",
-      "rich",
-      "gitingest",
+      { name: "fastapi", line: 1 },
+      { name: "uvicorn", line: 2 },
+      { name: "httpx", line: 3 },
+      { name: "rich", line: 4 },
+      { name: "gitingest", line: 5 },
     ]);
   });
 

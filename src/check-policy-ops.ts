@@ -25,6 +25,23 @@
  */
 
 import type { SecurityCheckResult } from "./check-security.js";
+import { policyFindingEvidence } from "./config-policy-source.js";
+
+type PolicyOperation = { vendor: string; op: string };
+
+/** Name the registered operations alongside each unknown one. */
+function unknownOperationDetail(unknown: PolicyOperation[], known: readonly PolicyOperation[]) {
+  return unknown
+    .map(({ vendor, op }) => {
+      const real = known.filter((entry) => entry.vendor === vendor).map((entry) => entry.op);
+      const hint =
+        real.length > 0
+          ? `known for ${vendor}: ${real.join(", ")}`
+          : "kit gates no ops for this vendor";
+      return `${vendor} = ["${op}"] (${hint})`;
+    })
+    .join("; ");
+}
 
 /**
  * Report on the project's `[policy.agent_writes]` block.
@@ -50,8 +67,12 @@ export async function checkPolicyAgentWrites(cwd?: string): Promise<SecurityChec
 
   const { loadConfig } = await import("./config.js");
   let policy;
+  let content = "";
   try {
-    policy = (await loadConfig(configPath)).policy;
+    const config = await loadConfig(configPath, undefined, (text) => {
+      content = text;
+    });
+    policy = config.policy;
   } catch (err) {
     return {
       category,
@@ -80,24 +101,13 @@ export async function checkPolicyAgentWrites(cwd?: string): Promise<SecurityChec
   const denied = policyDenyList(policy);
 
   if (unknown.length > 0) {
-    // Name the nearest real ops for each offending vendor. A typo is the common case and the
-    // operator's next question is always "then what is it called?" — answering it in the finding is
-    // the difference between a warning they can act on and one they have to go read source for.
-    const detail = unknown
-      .map(({ vendor, op }) => {
-        const real = POLICY_OPS.filter((o) => o.vendor === vendor).map((o) => o.op);
-        const hint =
-          real.length > 0
-            ? `known for ${vendor}: ${real.join(", ")}`
-            : "kit gates no ops for this vendor";
-        return `${vendor} = ["${op}"] (${hint})`;
-      })
-      .join("; ");
+    const detail = unknownOperationDetail(unknown, POLICY_OPS);
     return {
       category,
       name,
       status: "warn",
       severity: "medium",
+      ...policyFindingEvidence(writes, unknown, content),
       detail: `[policy.agent_writes] names ${unknown.length} op(s) kit never asks about, so ${
         unknown.length === 1 ? "it grants" : "they grant"
       } nothing — and the vendor is still DECLARED, which refuses its real ops: ${detail}`,

@@ -37,26 +37,33 @@ function stringEnd(text: string, i: number): number {
   return Math.min(j, text.length - 1);
 }
 
+type TextStatement = { text: string; offset: number };
+
 /** Top-level statements, with comments removed. Strings and brackets are tracked. */
-function statements(text: string): string[] {
-  const out: string[] = [];
+function statements(text: string): TextStatement[] {
+  const out: TextStatement[] = [];
   let cur = "";
+  let offset: number | undefined;
   let depth = 0;
   const flush = (): void => {
-    if (cur.trim()) out.push(cur.trim());
+    const statement = cur.trim();
+    if (statement && offset !== undefined) out.push({ text: statement, offset });
     cur = "";
+    offset = undefined;
     depth = 0;
   };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === '"' || ch === "'") {
       const end = stringEnd(text, i);
+      offset ??= i;
       cur += text.slice(i, end + 1);
       i = end;
     } else if (ch === "#") {
       while (i + 1 < text.length && text[i + 1] !== "\n") i++;
     } else if ((ch === "\n" || ch === ";") && depth <= 0) flush();
     else {
+      if (offset === undefined && /\S/.test(ch)) offset = i;
       if ("([{".includes(ch)) depth++;
       if (")]}".includes(ch)) depth--;
       cur += ch;
@@ -164,9 +171,25 @@ function ruleOf(statement: string): CodexRule | null {
 
 /** Every top-level statement in a `.rules` file, parsed or returned as unparsed text. */
 export function parseCodexRules(text: string): CodexStatement[] {
-  return statements(text).map((s) => {
-    const rule = ruleOf(s);
-    return rule ? { ok: true, rule } : { ok: false, text: s };
+  return statements(text).map(({ text: statement }) => parsedStatement(statement));
+}
+
+function parsedStatement(text: string): CodexStatement {
+  const rule = ruleOf(text);
+  return rule ? { ok: true, rule } : { ok: false, text };
+}
+
+/** Locate each statement's first token using offsets from the same parser. */
+export function parseCodexRulesWithPositions(text: string): (CodexStatement & { line: number })[] {
+  const breaks = text.matchAll(/\r\n?|\n/g);
+  let next = breaks.next().value;
+  let line = 1;
+  return statements(text).map(({ text: statement, offset }) => {
+    while (next && next.index + next[0].length <= offset) {
+      line++;
+      next = breaks.next().value;
+    }
+    return { ...parsedStatement(statement), line };
   });
 }
 

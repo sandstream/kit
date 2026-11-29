@@ -124,7 +124,7 @@ function incompleteDetail(s: RuntimeEvidenceSummary): string | null {
   const { unknown, error, conflict } = s.outcomes;
   const capture =
     s.capture && !s.capture.complete
-      ? `; ${s.capture.incompleteMessages} message(s) without supported full capture`
+      ? `; ${s.capture.incompleteMessages} message(s) without usable capture evidence`
       : "";
   if (
     unknown + error + conflict + s.unresolvedInvocations + s.unattributedActions === 0 &&

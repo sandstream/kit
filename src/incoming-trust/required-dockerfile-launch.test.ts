@@ -115,7 +115,12 @@ for (const [source, outcome] of [
       const result = runCli(f, f.policy);
       assert.equal(result.status, 1);
       assert.equal(result.receipt.ran, true);
-      assert.equal(result.receipt.outcome, outcome);
+      const { boundaryReason, cleanupStep } = result.receipt;
+      assert.equal(
+        result.receipt.outcome,
+        outcome,
+        JSON.stringify({ boundaryReason, cleanupStep }),
+      );
       assert.equal(result.receipt.requiredCheck.status, "fail");
       assert.equal(result.receipt.requiredCheck.didNotRun, true);
       assert.equal(result.receipt.stdout + result.receipt.stderr, "");

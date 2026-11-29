@@ -133,7 +133,7 @@ jobs:
         # Preserve findings when the scan rejects the image. SARIF availability
         # must not turn a failed vulnerability gate into a successful publish.
         if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-        continue-on-error: true # kit-self-audit: allow-continue-on-error
+        continue-on-error: true # kit-self-audit: allow-continue-on-error: The Trivy scan gates image publication.
         uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
         with:
           sarif_file: trivy-results.sarif

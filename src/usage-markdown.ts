@@ -68,31 +68,49 @@ function floor(f: UsageFacts): string[] {
   return out;
 }
 
+const CONFIGURATION_SUMMARY = {
+  matched: "Configured gate launches matched.",
+  unwired: "Install or env-write gate wiring is missing.",
+  unverified: "Configured gate proof is unverified.",
+};
+
+export function describeUsageProof({
+  configuration,
+  controlsHeld,
+  ok,
+}: NonNullable<UsageFacts["proof"]>): [configuration: string, controls: string] {
+  const controls =
+    controlsHeld === null
+      ? "No controls ran."
+      : controlsHeld
+        ? "Every control held."
+        : "A control did not hold.";
+  return [ok ? "Configured gate proof passed." : CONFIGURATION_SUMMARY[configuration], controls];
+}
+
 function proof(f: UsageFacts): string[] {
   const p = f.proof;
   if (!p) {
     return [
       "## Proof",
       "",
-      "_Not run. `kit usage --prove` runs the floor against inputs it must refuse._",
+      "_Not run. Use `kit usage --prove` to check the configured gates._",
       "",
     ];
   }
   const icon = (ok: boolean, verdict: string): string =>
     ok ? "✅" : verdict === "inconclusive" ? "➖" : "❌";
+  const [configuration, controls] = describeUsageProof(p);
+  const rows = p.controls.map((c) => [`${icon(c.ok, c.verdict)} ${c.name}`, c.observed]);
   return [
     "## Proof",
     "",
-    ...table(
-      ["Control", "Observed"],
-      p.controls.map((c) => [`${icon(c.ok, c.verdict)} ${c.name}`, c.observed]),
-    ),
+    `**${configuration}**`,
     "",
-    p.ok
-      ? "**Every control held.**"
-      : "**A control did not hold: the floor is not doing what it claims.**",
-    ...(p.note ? ["", `_${p.note}_`] : []),
+    controls,
     "",
+    ...(rows.length ? [...table(["Control", "Observed"], rows), ""] : []),
+    ...(p.note ? [`_${p.note}_`, ""] : []),
   ];
 }
 

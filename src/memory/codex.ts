@@ -1,7 +1,7 @@
 /**
  * kit memory — Codex CLI transcript parser (multi-harness).
  *
- * Reads OpenAI Codex rollout logs from ~/.codex/sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl.
+ * Reads rollout logs from sessions/<yyyy>/<mm>/<dd>/rollout-*.jsonl in the selected Codex profile.
  * Each line is { timestamp, type, payload }: a `session_meta` line carries the
  * session id + cwd; `response_item` lines of payload.type "message" carry the actual
  * turns (role + content blocks). We index user/assistant turns (developer/system
@@ -9,23 +9,18 @@
  * uuid so re-indexing is idempotent. RAW + deterministic; no model calls.
  */
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { insertMessage, upsertSession, isFileIndexed, markFileIndexed } from "./db.js";
 import type { IndexResult } from "./parser.js";
 import { captureCodexTool } from "./codex-tools.js";
+import { codexProfileDir } from "./profile-paths.js";
 import {
   captureTranscript,
   transcriptRecord,
   TOOL_CAPTURE_VERSION,
   type TranscriptTools,
 } from "./transcript-tools.js";
-
-function getCodexSessionsDir(): string {
-  const base = process.env.KIT_CODEX_DIR ?? join(homedir(), ".codex");
-  return join(base, "sessions");
-}
 
 interface CodexLine {
   timestamp?: string;
@@ -217,9 +212,9 @@ function storeCodexMessage(
   return added ? 1 : 0;
 }
 
-/** Walk ~/.codex/sessions and index every rollout. Idempotent + incremental (file_index). */
+/** Index each rollout in the selected Codex profile. Idempotent + incremental (file_index). */
 export function indexCodexSessions(db: DatabaseSync): IndexResult {
-  const dir = getCodexSessionsDir();
+  const dir = join(codexProfileDir(), "sessions");
   const result: IndexResult = {
     files: 0,
     sessions: 0,

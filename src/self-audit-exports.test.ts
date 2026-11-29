@@ -136,6 +136,24 @@ describe("self-audit-exports — fixture repository", () => {
     const byName = new Map(rows.map((r) => [r.detail.split(" ")[0], r]));
     assert.equal(byName.get("deadExport")?.status, "fail");
     assert.deepEqual(byName.get("deadExport")?.files, ["src/lib.ts:1"]);
+    assert.deepEqual(byName.get("deadExport")?.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [{ file: "src/lib.ts", line: 1, pattern: "R16-unreferenced-exports" }],
+        },
+      },
+    ]);
+    assert.deepEqual(byName.get("guardedDead")?.findingSources, [
+      {
+        severity: "low",
+        evidence: {
+          status: "located",
+          locations: [{ file: "src/guarded.ts", line: 1, pattern: "R16-unreferenced-exports" }],
+        },
+      },
+    ]);
     assert.equal(byName.get("guardedDead")?.status, "warn");
     assert.equal(
       byName.get("guardedDead")?.severity,
@@ -143,19 +161,19 @@ describe("self-audit-exports — fixture repository", () => {
       "advisory: never gates --fail-on-warning",
     );
   });
+});
 
-  it("passes once nothing is left unreferenced", () => {
-    const clean = mkdtempSync(join(tmpdir(), "kit-r16-clean-"));
-    try {
-      write(clean, "src/a.ts", "export function one() {}\n");
-      write(clean, "src/b.ts", "one();\n");
-      const rows = runExportsAudit(clean);
-      assert.equal(rows.length, 1);
-      assert.equal(rows[0].status, "pass");
-    } finally {
-      rmTemp(clean);
-    }
-  });
+it("passes once nothing is left unreferenced", () => {
+  const clean = mkdtempSync(join(tmpdir(), "kit-r16-clean-"));
+  try {
+    write(clean, "src/a.ts", "export function one() {}\n");
+    write(clean, "src/b.ts", "one();\n");
+    const rows = runExportsAudit(clean);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].status, "pass");
+  } finally {
+    rmTemp(clean);
+  }
 });
 
 describe("self-audit-exports — kit's own tree", () => {

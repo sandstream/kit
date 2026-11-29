@@ -1,5 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { ingestStrict } from "./adapters/ingest.js";
+import { exitGateFinding } from "./scan-exit-gate.js";
+import { runScanners } from "./scanners.js";
 import { lockComponents, toCycloneDX, toSpdx, toSarif } from "./sbom.js";
 import type { LockPkg } from "./supply-chain.js";
 import type { SecurityCheckResult } from "./check-security.js";
@@ -77,4 +80,86 @@ describe("toSarif", () => {
     assert.equal(sarif.runs[0].results[1].level, "note"); // low → note
     assert.equal(sarif.runs[0].tool.driver.rules.length, 2);
   });
+});
+
+it("preserves distinct scanner identities at the same location without exporting private fingerprints", async () => {
+  const privateFingerprints = [
+    "fixture-private-fingerprint-0c07177",
+    "fixture-private-fingerprint-f1129d8",
+  ];
+  const report = JSON.stringify({
+    runs: [
+      {
+        tool: { driver: { name: "fixture" } },
+        results: privateFingerprints.map((primary) => ({
+          ruleId: "fixture-rule",
+          kind: "review",
+          message: { text: "Synthetic review" },
+          fingerprints: { primary },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: "src/fixture.ts" },
+                region: { startLine: 8 },
+              },
+            },
+          ],
+        })),
+      },
+    ],
+  });
+  const { merged, runs } = await runScanners(
+    {
+      resolve: async (bin) => bin,
+      run: async () => ({ ok: true, stdout: report }),
+      hasEnv: () => true,
+      detect: () => true,
+    },
+    [{ id: "fixture", bin: "fixture", args: [], format: "sarif" }],
+  );
+  assert.equal(merged.length, 2);
+  const exported = JSON.stringify(toSarif(merged, true, runs));
+  assert.doesNotMatch(exported, /fixture-private-fingerprint/);
+  const replay = ingestStrict("sarif", exported);
+  assert.ok(replay.ok);
+  assert.equal(replay.coverage, undefined);
+  assert.equal(replay.findings.length, 2);
+  assert.deepEqual(
+    replay.findings.map(({ status, sourceEvidence }) => ({ status, sourceEvidence })),
+    merged.map(({ status, sourceEvidence }) => ({ status, sourceEvidence })),
+  );
+});
+
+it("keeps a generated export rule ID separate from missing source evidence", () => {
+  const native = ingestStrict(
+    "sarif",
+    JSON.stringify({
+      runs: [
+        {
+          tool: { driver: { name: "fixture" } },
+          results: [{ message: { text: "Synthetic unidentified result" } }],
+        },
+      ],
+    }),
+  );
+  assert.ok(native.ok);
+  assert.equal(native.coverage, "partial");
+  assert.deepEqual(native.findings[0].sourceEvidence, { status: "missing" });
+  const exported = JSON.stringify(toSarif(native.findings, false));
+  assert.match(exported, /"ruleId":"fixture: \(rule\)"/);
+  const replay = ingestStrict("sarif", exported);
+  assert.ok(replay.ok);
+  assert.equal(replay.coverage, "partial");
+  assert.equal(replay.findings[0].scanIncomplete, true);
+  assert.deepEqual(replay.findings[0].sourceEvidence, { status: "missing" });
+});
+
+it("does not turn a scanner transport diagnostic into reported source evidence", () => {
+  const failure = exitGateFinding({ id: "socket" }, { ok: false, stdout: "" }, false);
+  assert.equal(failure.sourceEvidence, undefined);
+  assert.equal(failure.findingSources, undefined);
+  const replay = ingestStrict("sarif", JSON.stringify(toSarif([failure], false)));
+  assert.ok(replay.ok);
+  assert.equal(replay.coverage, "partial");
+  assert.deepEqual(replay.findings[0].sourceEvidence, { status: "missing" });
 });

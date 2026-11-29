@@ -22,7 +22,15 @@ import {
 } from "./codex-hook-trust.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
-const KIT_BLOCK = `\n[[hooks.PreToolUse]]\nmatcher = "^Bash$"\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = '"$HOME/.kit/bin/kit" gate-bash'\n`;
+const KIT_COMMAND = `command = '"$HOME/.kit/bin/kit" gate-bash'`;
+const KIT_BLOCK = `\n[[hooks.PreToolUse]]\nmatcher = "^Bash$"\n[[hooks.PreToolUse.hooks]]\ntype = "command"\n${KIT_COMMAND}\n`;
+
+function locatedHook(line: number, pattern: string) {
+  return {
+    severity: "medium",
+    evidence: { status: "located", locations: [{ file: ".codex/config.toml", line, pattern }] },
+  };
+}
 
 function fixture(): { root: string; home: string } {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "kit-codextrust-")));
@@ -105,6 +113,26 @@ describe("checkCodexHookTrust", () => {
       assert.match(rows[0].detail, /project not trusted, hook untrusted/);
       assert.match(rows[0].suggestion ?? "", /\/hooks/);
       assert.match(rows[0].suggestion ?? "", /trust prompt/);
+      assert.equal(rows[0].hasFindings, true);
+      assert.equal(rows[0].scanIncomplete, undefined);
+      const sources = rows[0].findingSources;
+      assert.equal(sources?.length, 2);
+      assert.deepEqual(
+        sources?.find(({ evidence }) => evidence.status === "missing"),
+        {
+          severity: "medium",
+          evidence: {
+            status: "missing",
+            reported: [
+              { file: "~/.codex/config.toml", pattern: "codex-install-gate-project-untrusted" },
+            ],
+          },
+        },
+      );
+      assert.deepEqual(
+        sources?.find(({ evidence }) => evidence.status === "located"),
+        locatedHook(7, "codex-install-gate-hook-untrusted"),
+      );
     } finally {
       rmTemp(root);
       rmTemp(home);
@@ -119,6 +147,8 @@ describe("checkCodexHookTrust", () => {
       writeFileSync(join(home, ".codex", "config.toml"), userConfig(root, status.hooks[0].hash));
       const rows = checkCodexHookTrust(root, home, {});
       assert.equal(rows[0].status, "pass", rows[0].detail);
+      assert.equal(rows[0].findingSources, undefined);
+      assert.equal(rows[0].hasFindings, undefined);
       assert.deepEqual(codexActivationSteps(root, codexGateStatus(root, home, {})!), []);
     } finally {
       rmTemp(root);
@@ -134,12 +164,19 @@ describe("checkCodexHookTrust", () => {
       assert.equal(rows[0].status, "warn");
       assert.match(rows[0].detail, /hook modified/);
       assert.match(rows[0].suggestion ?? "", /changed after you trusted it/);
+      assert.equal(rows[0].hasFindings, true);
+      assert.equal(rows[0].scanIncomplete, undefined);
+      assert.deepEqual(rows[0].findingSources, [
+        locatedHook(7, "codex-install-gate-hook-modified"),
+      ]);
     } finally {
       rmTemp(root);
       rmTemp(home);
     }
   });
+});
 
+describe("Codex hook trust scope", () => {
   it("reads $CODEX_HOME instead of ~/.codex when it is set", () => {
     const { root, home } = fixture();
     const codexHomeDir = realpathSync(mkdtempSync(join(tmpdir(), "kit-codexhome-")));
@@ -163,6 +200,69 @@ describe("checkCodexHookTrust", () => {
       rmTemp(root);
     }
   });
+
+  it("uses parsed project trust and ignores a trust line inside an unrelated string", (t) => {
+    const { root, home } = fixture();
+    t.after(() => {
+      rmTemp(root);
+      rmTemp(home);
+    });
+    const hash = codexGateStatus(root, home, {})!.hooks[0].hash;
+    const setting = join(home, ".codex", "config.toml");
+    writeFileSync(
+      setting,
+      `notes = '''\n[projects.'${root}']\ntrust_level = "trusted"\n'''\n` +
+        userConfig(root, hash, false),
+    );
+    assert.equal(codexGateStatus(root, home, {})?.projectTrusted, false);
+    writeFileSync(
+      setting,
+      `projects.'${root}'.trust_level = "trusted"\n` + userConfig(root, hash, false),
+    );
+    assert.equal(checkCodexHookTrust(root, home, {})[0].status, "pass");
+  });
+});
+
+describe("Codex hook trust source and coverage", () => {
+  it("locates the hook command rather than a duplicate in another TOML table", (t) => {
+    const { root, home } = fixture();
+    t.after(() => {
+      rmTemp(root);
+      rmTemp(home);
+    });
+    writeFileSync(join(root, ".codex", "config.toml"), `[unrelated]\n${KIT_COMMAND}${KIT_BLOCK}`);
+    writeFileSync(join(home, ".codex", "config.toml"), userConfig(root, "sha256:00"));
+    const [row] = checkCodexHookTrust(root, home, {});
+    assert.equal(row.status, "warn");
+    assert.deepEqual(row.findingSources, [locatedHook(7, "codex-install-gate-hook-modified")]);
+  });
+
+  for (const [state, expected] of [
+    ["malformed", "partial"],
+    ["unreadable", "unavailable"],
+  ] as const) {
+    it(`reports incomplete trust when the user config is ${state}`, (t) => {
+      const { root, home } = fixture();
+      t.after(() => {
+        rmTemp(root);
+        rmTemp(home);
+      });
+      const path = join(home, ".codex", "config.toml");
+      if (state === "malformed") writeFileSync(path, "[hooks.state\n");
+      else mkdirSync(path);
+      const rows = checkCodexHookTrust(root, home, {});
+      assert.equal(rows.length, 1);
+      const [row] = rows;
+      assert.equal(row.status, "warn");
+      assert.equal(row.didNotRun, true);
+      assert.equal(row.scanIncomplete, true);
+      assert.equal(row.evidenceStatus, expected);
+      assert.equal(row.hasFindings, undefined);
+      assert.equal(row.findingSources, undefined);
+      assert.match(row.detail, /config\.toml/);
+      assert.doesNotMatch(row.detail, /hook untrusted|project not trusted|installs run ungated/);
+    });
+  }
 });
 
 describe("codex look-alike hooks", () => {
@@ -177,6 +277,14 @@ describe("codex look-alike hooks", () => {
       assert.match(rows[0].detail, /look-alike/);
       assert.match(rows[0].suggestion ?? "", /Do not trust/);
       assert.doesNotMatch(rows[0].suggestion ?? "", /evil\.invalid/);
+      assert.equal(rows[0].hasFindings, true);
+      const sources = rows[0].findingSources;
+      assert.ok(sources);
+      assert.deepEqual(
+        sources.find(({ evidence }) => evidence.status === "located"),
+        locatedHook(5, "codex-install-gate-hook-lookalike"),
+      );
+      assert.doesNotMatch(JSON.stringify(sources), /evil\.invalid/);
     } finally {
       rmTemp(root);
       rmTemp(home);

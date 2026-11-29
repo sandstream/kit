@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { readRunEvidence, readToolCallRows } from "./skill/attribute.js";
+import { readRunEvidence, readToolCallRows, targetSpanWindows } from "./skill/attribute.js";
 import { auditRuntime } from "./skill/adherence.js";
 
 function fixture(modern = true): DatabaseSync {
@@ -23,6 +23,7 @@ function fixture(modern = true): DatabaseSync {
     message.run(id, "s1");
     call.run(...[id, tool, input, ...(modern ? [outcome] : [])]);
   }
+  if (modern) db.exec("ALTER TABLE messages ADD COLUMN quarantined INTEGER NOT NULL DEFAULT 0");
   return db;
 }
 
@@ -72,13 +73,39 @@ describe("runtime database evidence", () => {
   });
 });
 
+it("withholds archived calls and ends attribution at their opaque boundary", () => {
+  const db = fixture();
+  try {
+    db.exec("UPDATE messages SET quarantined = 1 WHERE uuid = 'a'; PRAGMA query_only = ON");
+    const rows = readToolCallRows(db);
+    assert.deepEqual(rows[1], {
+      sessionId: "s1",
+      tool: "",
+      input: null,
+      timestamp: "",
+      opensSkill: null,
+      outcome: "unknown",
+      withheld: true,
+    });
+    assert.deepEqual(targetSpanWindows(rows, "x"), []);
+    const evidence = readRunEvidence(db, "x");
+    assert.equal(evidence.runs, 1);
+    assert.equal(evidence.unresolvedInvocations, 1);
+    assert.equal(evidence.unattributedActions, 4);
+    assert.deepEqual(evidence.actions, []);
+    assert.deepEqual(evidence.capture, { complete: false, incompleteMessages: 1 });
+  } finally {
+    db.close();
+  }
+});
+
 describe("runtime capture gaps", () => {
   for (const version of [0, 2, null]) {
     it(`keeps missing calls visible when a message has unsupported capture version ${version}`, () => {
       const db = fixture();
       try {
         db.exec("UPDATE tool_uses SET outcome = 'denied' WHERE tool_name = 'Write'");
-        db.prepare("INSERT INTO messages VALUES ('no-tools', 's1', ?, 0)").run(version);
+        db.prepare("INSERT INTO messages VALUES ('no-tools', 's1', ?, 0, 0)").run(version);
         const ev = readRunEvidence(db, "x");
         assert.deepEqual(ev.capture, { complete: false, incompleteMessages: 1 });
         const report = auditRuntime(["Read"], ev);
@@ -97,7 +124,7 @@ describe("runtime capture gaps", () => {
   it("does not treat orphan calls as complete capture or unrelated sessions as relevant", () => {
     const db = fixture();
     try {
-      db.exec("INSERT INTO messages VALUES ('other', 's2', 0, NULL)");
+      db.exec("INSERT INTO messages VALUES ('other', 's2', 0, NULL, 0)");
       assert.equal(readRunEvidence(db, "x").capture?.complete, true);
       db.exec("DELETE FROM messages WHERE uuid = 'a'");
       assert.deepEqual(readRunEvidence(db, "x").capture, {
@@ -143,7 +170,7 @@ describe("runtime incomplete evidence", () => {
   it("does not blame a skill when an uncaptured message could contain an intervening Skill call", () => {
     const db = fixture();
     try {
-      db.exec("INSERT INTO messages VALUES ('gap', 's1', 0, NULL)");
+      db.exec("INSERT INTO messages VALUES ('gap', 's1', 0, NULL, 0)");
       const report = auditRuntime(["Read"], readRunEvidence(db, "x"));
       assert.equal(report.summary.violations, 1, "the recorded returned result remains visible");
       assert.deepEqual(

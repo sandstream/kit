@@ -11,7 +11,8 @@
  * never the full URL (a URL can carry a key), and never a token variable's value.
  */
 import type { SecurityCheckResult } from "./check-security.js";
-import { claudeEnvSources } from "./agent-preload.js";
+import { agentEnvFindingEvidence, claudeEnvSources } from "./agent-preload.js";
+import type { FindingSeverity } from "./reported-source-evidence.js";
 
 /** Endpoint variables and the host suffixes that belong to the vendor they point at. */
 const ENDPOINT_VARS: { name: string; vendor: string[] }[] = [
@@ -72,7 +73,7 @@ export function auditEndpointEnv(env: Record<string, unknown>): EndpointFinding[
 
 const ROW: Record<
   Exclude<EndpointKind, "vendor">,
-  Pick<SecurityCheckResult, "status" | "severity"> & { why: string }
+  Pick<SecurityCheckResult, "status"> & { severity: FindingSeverity; why: string }
 > = {
   cleartext: {
     status: "fail",
@@ -112,6 +113,7 @@ export function runAgentEndpoint(
         name: `${f.variable} points at ${f.host} (${s.where})`,
         status: r.status,
         severity: r.severity,
+        ...agentEnvFindingEvidence(s, f.variable, `agent-endpoint-${f.kind}`, r.severity),
         detail: `${f.variable}: ${r.why}`,
         suggestion:
           "confirm you set this and who runs that host; kit cannot tell a chosen gateway from a planted one",

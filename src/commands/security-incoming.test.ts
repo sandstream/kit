@@ -83,6 +83,52 @@ function dependencyFreeRepository(f: Fixture): void {
   );
 }
 
+it(
+  "refuses an incoming run on an actual host without a native delegate",
+  {
+    skip:
+      process.platform === "darwin" && process.arch === "arm64"
+        ? "macOS arm64 exercises the native delegate in the launch tests"
+        : false,
+  },
+  () => {
+    const f = storeFixture();
+    try {
+      const snapshot = join(f.root, "snapshot");
+      const output = join(f.root, "results");
+      mkdirSync(snapshot);
+      writeFileSync(join(snapshot, "main.mjs"), 'console.log("fixture workload ran");\n');
+      const policy = writeJson(f, "policy.json", {
+        schema: 1,
+        entry: "main.mjs",
+        outputDirectory: output,
+        timeoutMs: 5000,
+      });
+      const verification = writeJson(f, "verification.json", f.proof.verification);
+      const refused = incoming(
+        f,
+        "run",
+        "--snapshot-dir",
+        snapshot,
+        "--policy",
+        policy,
+        "--verification",
+        verification,
+        "--json",
+      );
+      assert.equal(refused.status, 1, refused.output);
+      assert.deepEqual(JSON.parse(refused.stdout), {
+        ran: false,
+        reason: "run-platform-unsupported",
+      });
+      assert.equal(existsSync(output), false);
+      assert.equal(existsSync(f.directory), false);
+    } finally {
+      f.cleanup();
+    }
+  },
+);
+
 it("drives enroll, stage, request, approve and status through the real CLI", () => {
   const f = storeFixture();
   try {

@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkMcpLoopbackToken, loopbackServersWithoutToken } from "./check-mcp-loopback-token.js";
+import { checkFindingEvidence } from "./check-finding-evidence.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const HTTP = "http:" + "//";
@@ -56,13 +57,13 @@ describe("loopbackServersWithoutToken", () => {
   });
 });
 
-describe("checkMcpLoopbackToken", () => {
-  function repo(t: { after(fn: () => void): void }): string {
-    const root = mkdtempSync(join(tmpdir(), "kit-mcptok-"));
-    t.after(() => rmTemp(root));
-    return root;
-  }
+function repo(t: { after(fn: () => void): void }): string {
+  const root = mkdtempSync(join(tmpdir(), "kit-mcptok-"));
+  t.after(() => rmTemp(root));
+  return root;
+}
 
+describe("checkMcpLoopbackToken", () => {
   it("warns per config file and names the server", (t) => {
     const root = repo(t);
     writeFileSync(
@@ -99,4 +100,57 @@ describe("checkMcpLoopbackToken", () => {
   it("is quiet without MCP configs", (t) => {
     assert.deepEqual(checkMcpLoopbackToken(repo(t)), []);
   });
+});
+
+it("locates active server definitions in object and array sections", (t) => {
+  const root = repo(t);
+  const rel = ".mcp.json";
+  const server = JSON.stringify({ url: `${HTTP}127.0.0.1:1/mcp` });
+  const credential = "synthetic-token-marker";
+  const authenticated = JSON.stringify({
+    url: `${HTTP}127.0.0.1:1/mcp`,
+    headers: { Authorization: `Bearer ${credential}` },
+  });
+  writeFileSync(
+    join(root, rel),
+    [
+      "{",
+      `  "mcpServers": { "replaced": ${server} },`,
+      '  "mcpServers": {',
+      `    "local": ${server},`,
+      `    "\\u006cocal": ${server},`,
+      `    "authenticated": ${authenticated}`,
+      "  },",
+      `  "servers": { "local": ${server} },`,
+      '  "mcp": [',
+      `    null, ["comma, in a string", ${server}],`,
+      `    ${server}`,
+      "  ]",
+      "}",
+    ].join("\r\n"),
+  );
+
+  const [row] = checkMcpLoopbackToken(root).map(checkFindingEvidence);
+  assert.ok(row);
+  assert.equal(row.status, "warn");
+  assert.equal(row.scanIncomplete, undefined);
+  assert.equal(row.hasFindings, true);
+  assert.deepEqual(row.files, [rel]);
+  const pattern = "mcp-loopback-no-token";
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "medium",
+      evidence: { status: "located", locations: [{ file: rel, line: 5, pattern }] },
+    },
+    {
+      severity: "medium",
+      evidence: { status: "located", locations: [{ file: rel, line: 8, pattern }] },
+    },
+    {
+      severity: "medium",
+      evidence: { status: "located", locations: [{ file: rel, line: 11, pattern }] },
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(row), new RegExp(credential));
+  assert.doesNotMatch(row.detail, /replaced|authenticated/);
 });

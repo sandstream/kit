@@ -14,7 +14,7 @@ import { loadConfig, type kitConfig } from "../config.js";
 import { resolveConfigPath, buildHealthCtx } from "../cli-shared.js";
 import { isReadOnlyMode } from "../read-only-mode.js";
 import { execFileNoThrow } from "../utils/execFileNoThrow.js";
-import type { SentinelSummary } from "../sentinel.js";
+import type { SentinelRunResult, SentinelSummary } from "../sentinel.js";
 
 const SENTINEL_MARKER = /kit-sentinel:([^\s]+?)\s*-->/g;
 
@@ -60,7 +60,7 @@ export async function cmdSentinel(): Promise<boolean> {
   const { runSentinel, healthToRedFindings, proposalSummary, SENTINEL_CACHE } =
     await import("../sentinel.js");
   const { runHealth, selectSensors, defaultHealthDeps } = await import("../health.js");
-  const proposals = await runSentinel(process.cwd(), {
+  const report = await runSentinel(process.cwd(), {
     gatherRed: async () => {
       const ctx = await buildHealthCtx(config);
       return healthToRedFindings(await runHealth(ctx, selectSensors(ctx), defaultHealthDeps));
@@ -78,23 +78,49 @@ export async function cmdSentinel(): Promise<boolean> {
     try {
       const cachePath = resolve(process.cwd(), SENTINEL_CACHE);
       await mkdir(dirname(cachePath), { recursive: true });
-      writeFileSync(cachePath, JSON.stringify(proposalSummary(proposals), null, 2) + "\n");
+      writeFileSync(cachePath, JSON.stringify(proposalSummary(report.proposals), null, 2) + "\n");
     } catch {
       // no cache → status surface simply stays quiet
     }
   }
 
+  printSentinelRun(report, jsonMode);
+  return true;
+}
+
+function printSentinelRun(
+  { proposals, appliedSuppressions, suppressionIssues }: SentinelRunResult,
+  jsonMode: boolean,
+): void {
   if (jsonMode) {
-    console.log(JSON.stringify({ proposals }, null, 2));
-    return true;
+    console.log(
+      JSON.stringify(
+        {
+          proposals,
+          ...(appliedSuppressions.length > 0 && { appliedSuppressions }),
+          ...(suppressionIssues.length > 0 && { suppressionIssues }),
+        },
+        null,
+        2,
+      ),
+    );
+    return;
   }
 
   const fresh = proposals.filter((p) => p.alreadyOpen !== true);
   console.log(
     `${c.bold}kit sentinel${c.reset}  ${c.dim}${proposals.length} proposal(s), ${fresh.length} fresh${c.reset}`,
   );
-  if (proposals.length === 0)
-    console.log(`  ${c.dim}no red findings — nothing to propose${c.reset}`);
+  if (proposals.length === 0) console.log(`  ${c.dim}no proposals remain${c.reset}`);
+  if (appliedSuppressions.length > 0)
+    console.log(
+      `  ${c.dim}${appliedSuppressions.length} reviewed suppression(s) applied${c.reset}`,
+    );
+  for (const issue of suppressionIssues) {
+    const line = issue.line === undefined ? "" : `:${issue.line}`;
+    const id = issue.id === undefined ? "" : ` (${issue.id})`;
+    console.log(`  ${c.yellow}${issue.file}${line} ${issue.key}${id}: ${issue.detail}${c.reset}`);
+  }
   for (const p of proposals) {
     const tag = p.alreadyOpen === true ? ` ${c.dim}(already open)${c.reset}` : "";
     const color = p.class === "human" ? c.red : p.class === "code" ? c.yellow : c.dim;
@@ -103,7 +129,6 @@ export async function cmdSentinel(): Promise<boolean> {
   }
   if (proposals.length > 0)
     console.log(`${c.dim}run with --json and have any agent act on the fresh proposals${c.reset}`);
-  return true;
 }
 
 /** `kit sentinel install` — scaffold the L3 scheduler (GitHub Actions) (#53). */

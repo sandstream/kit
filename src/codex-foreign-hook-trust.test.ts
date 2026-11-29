@@ -98,3 +98,24 @@ describe("codex hook trust that is not kit's", () => {
     }
   });
 });
+
+it("keeps a foreign trust row while the marked project config is malformed", (t) => {
+  const { root, home } = fixture(false);
+  t.after(() => rmTemp(root));
+  t.after(() => rmTemp(home));
+  writeFileSync(join(root, ".codex", ".kit-gate-installed"), "");
+  writeFileSync(join(root, ".codex", "config.toml"), "[[hooks.PreToolUse]");
+  writeFileSync(join(home, ".codex", "config.toml"), pluginTrust);
+
+  const rows = checkCodexHookTrust(root, home, {});
+  const trust = rows.find((row) => row.name === "codex install-gate trust");
+  assert.ok(trust);
+  assert.equal(trust.status, "warn");
+  assert.equal(trust.evidenceStatus, "partial");
+  assert.equal(trust.didNotRun, true);
+  assert.equal(trust.scanIncomplete, true);
+  const foreign = rows.find((row) => row.name === "codex trusted hooks not kit's");
+  assert.ok(foreign);
+  assert.equal(foreign.status, "warn");
+  assert.match(foreign.detail, /vendorx@vendorx:hooks\/codex-hooks\.json \(session_start\)/);
+});

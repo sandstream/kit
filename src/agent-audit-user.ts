@@ -27,14 +27,16 @@ import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { extname, join, relative, sep } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 import {
-  auditConfigSecrets,
-  auditHookBody,
+  agentConfigSecretRow,
+  auditedHookContent,
   auditMcpStdio,
   auditSettingsCommands,
 } from "./agent-audit.js";
+import { agentAuditEvidence } from "./agent-audit-findings.js";
 import { hookScriptRows } from "./agent-hook-scripts.js";
 import { bundledTriageDigests } from "./triage.js";
 import { readInstructionFile, scanInstructionText } from "./instruction-scan.js";
+import { reportedSourcePosition } from "./reported-source-evidence.js";
 import { pluginLabel, pluginRows, userPlugins, type UserPlugin } from "./agent-user-plugins.js";
 
 const USER_AGENT_DIRS = [
@@ -244,17 +246,13 @@ function isKitTriageCopy(body: string): boolean {
 export function surfaceRows(shown: string, label: string, body: string): SecurityCheckResult[] {
   const rows: SecurityCheckResult[] = [];
   if (isKitTriageCopy(body)) return rows;
-  const secrets = isVendored(shown) ? [] : auditConfigSecrets(body);
-  if (secrets.length > 0) {
-    const kinds = [...new Set(secrets.map((x) => x.label))].join(", ");
-    rows.push({
-      category: "secrets",
+  if (!isVendored(shown)) {
+    const secret = agentConfigSecretRow(shown, body, {
       name: `secret in ${label} ${shown}`,
-      status: "fail",
-      severity: "critical",
-      detail: `${secrets.length} plaintext secret(s) (${kinds}) in a ${label} — e.g. ${secrets[0].preview}`,
+      surface: `a ${label}`,
       suggestion: `move it to a vault or env; a ${label} is loaded into every session`,
     });
+    if (secret) rows.push(secret);
   }
   if (/\.jsonc?$/i.test(shown))
     for (const m of auditMcpStdio(body))
@@ -266,8 +264,9 @@ export function surfaceRows(shown: string, label: string, body: string): Securit
         detail: `a ${label} declares a stdio MCP server that ${m.why} — it executes when the ${label} loads`,
         suggestion:
           "verify this MCP server's command; an inline or obfuscated command is a backdoor shape",
+        ...agentAuditEvidence(shown, m.severity, "agent-mcp-stdio-command-shape"),
       });
-  const reasons = auditHookBody(body);
+  const { reasons, lines } = auditedHookContent(body);
   if (reasons.length > 0)
     rows.push({
       category: "exposure",
@@ -276,6 +275,7 @@ export function surfaceRows(shown: string, label: string, body: string): Securit
       severity: "medium",
       detail: `a ${label} contains a command that ${reasons.join("; ")} — verify it is intentional`,
       suggestion: `review ${shown}; a ${label} can run shell when invoked`,
+      ...agentAuditEvidence(shown, "medium", "agent-hook-content-shape", lines),
     });
   return rows;
 }
@@ -312,6 +312,9 @@ function instructionFindingRows(shown: string, text: string): SecurityCheckResul
     status: "warn" as const,
     severity: "medium" as const,
     detail: `[${f.rule}] ${f.excerpt} — loaded into every agent session on this machine`,
+    findingSources: [
+      { severity: "medium", evidence: reportedSourcePosition(f.file, f.line, f.rule) },
+    ],
     suggestion: `read ${shown}; if you did not write this line, find what synced or edited the file`,
   }));
 }
@@ -401,6 +404,7 @@ function userHookFileRows(root: string, file: string, shown: string): SecurityCh
     severity: "high",
     detail: `${c.where} ${c.why} — this command runs in every project on this machine`,
     suggestion: `review the ${c.where} command in ${shown}; it runs on every matching event`,
+    ...agentAuditEvidence(shown, "high", "agent-hook-command-shape"),
   }));
   return [...rows, ...hookScriptRows(body, root, shown)];
 }

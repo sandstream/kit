@@ -19,7 +19,8 @@
 import { join } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 import { discoverInstructionFiles, readInstructionFile } from "./instruction-scan-files.js";
-import { findSecrets } from "./utils/redactSecrets.js";
+import { locateSecretMatches, type FindingEvidence } from "./finding-evidence.js";
+import { reportedSourceEvidence } from "./reported-source-evidence.js";
 
 const NAME = "instruction-file secrets";
 const BASE = { category: "secrets", name: NAME } as const;
@@ -28,13 +29,13 @@ const SUGGESTION =
 
 interface InstructionSecretHit {
   file: string;
-  /** Pattern labels, sorted and unique. Never the matched value. */
-  patterns: string[];
+  /** Source positions only. The report does not retain previews or matched values. */
+  positions: FindingEvidence[];
 }
 
-/** Pure: the pattern labels `findSecrets` matches in one file's text, without the values. */
-function secretPatternsIn(text: string): string[] {
-  return [...new Set(findSecrets(text).map((f) => f.label))].sort();
+function describeHit({ file, positions }: InstructionSecretHit): string {
+  const patterns = [...new Set(positions.map(({ pattern }) => pattern))].sort();
+  return `${file} (${patterns.join(", ")})`;
 }
 
 function plural(n: number, noun: string): string {
@@ -53,8 +54,8 @@ export function checkInstructionSecrets(root: string): SecurityCheckResult[] {
     const text = readInstructionFile(join(root, file));
     if (text === null) unread.push(file);
     else {
-      const patterns = secretPatternsIn(text);
-      if (patterns.length) hits.push({ file, patterns });
+      const positions = locateSecretMatches(file, text).map(({ evidence }) => evidence);
+      if (positions.length) hits.push({ file, positions });
     }
   }
   const gaps = [...unread, ...coverageGaps.map((g) => `${g.path} (${g.reason})`)];
@@ -68,12 +69,19 @@ function resultFor(
 ): SecurityCheckResult {
   const note = gaps.length ? `; scan incomplete, not read: ${gaps.join(", ")}` : "";
   if (hits.length) {
-    const list = hits.map((h) => `${h.file} (${h.patterns.join(", ")})`).join("; ");
+    const list = hits.map(describeHit).join("; ");
     return {
       ...BASE,
       status: "fail",
       severity: "critical",
       hasFindings: true,
+      expectedLocatedFindingCount: hits.reduce((count, hit) => count + hit.positions.length, 0),
+      findingSources: hits.flatMap(({ positions }) =>
+        positions.map((position) => ({
+          severity: "critical" as const,
+          evidence: reportedSourceEvidence(position),
+        })),
+      ),
       ...(gaps.length ? { scanIncomplete: true } : {}),
       detail: `secret pattern in ${plural(hits.length, "instruction file")} of ${read} read: ${list}${note}`,
       suggestion: SUGGESTION,

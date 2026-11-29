@@ -121,6 +121,28 @@ describe("judgePlaintextCredentials", () => {
     assert.equal(open?.status, "warn");
     assert.match(open?.suggestion ?? "", /chmod 600/);
   });
+
+  it("labels each file that triggers the warning without claiming a line", () => {
+    const [r] = judgePlaintextCredentials([
+      cred(),
+      cred({ shown: "~/.netrc", othersCanRead: true }),
+      cred({ shown: "~/.pypirc", ageDays: 90, othersCanRead: true }),
+      cred({ shown: "~/.pgpass", ageDays: 91 }),
+    ]);
+    assert.equal(r.status, "warn");
+    assert.equal(r.expectedReportedFindingCount, 3);
+    assert.deepEqual(
+      r.findingSources,
+      [
+        [{ file: "~/.netrc", pattern: "plaintext-credential-permissions" }],
+        [
+          { file: "~/.pypirc", pattern: "plaintext-credential-permissions" },
+          { file: "~/.pypirc", pattern: "plaintext-credential-age" },
+        ],
+        [{ file: "~/.pgpass", pattern: "plaintext-credential-age" }],
+      ].map((reported) => ({ severity: "medium", evidence: { status: "missing", reported } })),
+    );
+  });
 });
 
 describe("checkPlaintextCredentials", () => {

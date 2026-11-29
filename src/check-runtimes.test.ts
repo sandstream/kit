@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import { securityCheckToJson } from "./check-run.js";
 import { checkRuntimes } from "./check-runtimes.js";
 import type { UpstreamLookup, UpstreamService } from "./upstream-sources.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -206,3 +207,207 @@ describe("checkRuntimes", () => {
       );
     }));
 });
+
+it("reports the actual security release and advisory, distinct from the newest patch", () =>
+  inProject(NODE_PROJECT, async (dir) => {
+    const tag = "v24.21.0";
+    const url = `https://github.com/nodejs/node/releases/tag/${tag}`;
+    const [row] = await checkRuntimes(dir, {
+      readInstalled: installed("24.13.1"),
+      lookup: async () =>
+        nodeLookup({
+          github: [
+            {
+              name: "nodejs/node",
+              ok: true,
+              releases: [
+                rel("v24.22.1", "Plain fixture patch"),
+                {
+                  ...rel(
+                    tag,
+                    "Security release: CVE-2099-23456 details /home/fixture/private-path",
+                  ),
+                  url,
+                  publishedAt: "2026-10-12T08:45:00Z",
+                },
+              ],
+            },
+          ],
+        }),
+      now: () => NOW,
+    });
+    const result = securityCheckToJson(row);
+    assert.equal(result.status, "fail");
+    assert.equal(result.severity, "high");
+    assert.equal(result.hasFindings, true);
+    assert.match(result.suggestion ?? "", /node@24\.22\.1/);
+    assert.deepEqual(result.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "missing",
+          reported: [
+            { pattern: "runtime-node-security-release" },
+            { pattern: "installed Node.js 24.13.1" },
+            { pattern: `nodejs/node release ${tag} published 2026-10-12 ${url}` },
+            { pattern: `nodejs/node ${tag} advisory CVE-2099-23456` },
+          ],
+        },
+      },
+    ]);
+    assert.doesNotMatch(JSON.stringify(result), /private-path/);
+  }));
+
+it("reads an advisory ID from the full publisher notes across the display cutoff", () =>
+  inProject(NODE_PROJECT, async (dir) => {
+    const tag = "v24.21.0";
+    const advisory = "CVE-2026-1234567";
+    const clippedAdvisory = "CVE-2026-1234";
+    const bulletin = "Security release ";
+    const padding = "x".repeat(200 - `${tag}: ${bulletin} `.length - clippedAdvisory.length);
+    const body = `${bulletin}${padding} ${advisory}`;
+    const [row] = await checkRuntimes(dir, {
+      readInstalled: installed("24.13.1"),
+      lookup: async () =>
+        nodeLookup({
+          github: [{ name: "nodejs/node", ok: true, releases: [rel(tag, body)] }],
+        }),
+      now: () => NOW,
+    });
+    const result = securityCheckToJson(row);
+    assert.equal(result.status, "fail");
+    assert.match(result.detail, /\bCVE-2026-1234567\b/);
+    assert.ok(
+      result.findingSources?.[0].evidence.reported?.some(
+        ({ pattern }) => pattern === `nodejs/node ${tag} advisory ${advisory}`,
+      ),
+    );
+    assert.doesNotMatch(JSON.stringify(result), /\bCVE-2026-1234\b/);
+    assert.doesNotMatch(JSON.stringify(result), /x{20,}/);
+  }));
+
+it("retains a confirmed end-of-life finding when the independent release source is unavailable", () =>
+  inProject(NODE_PROJECT, async (dir) => {
+    const [row] = await checkRuntimes(dir, {
+      readInstalled: installed("25.8.0"),
+      lookup: async () => ({ ...NOTHING_CACHED, files: nodeLookup().files }),
+      now: () => NOW,
+    });
+    const result = securityCheckToJson(row);
+    assert.equal(result.status, "fail");
+    assert.equal(result.hasFindings, true);
+    assert.equal(result.scanIncomplete, true);
+    assert.equal(result.evidenceStatus, "partial");
+    assert.deepEqual(result.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "missing",
+          reported: [
+            { pattern: "runtime-node-end-of-life" },
+            { pattern: "installed Node.js 25.8.0" },
+            { pattern: "nodejs/Release:schedule.json v25 end 2026-06-01" },
+            { pattern: "https://api.github.com/repos/nodejs/Release/contents/schedule.json" },
+          ],
+        },
+      },
+    ]);
+  }));
+
+it("reports a Python tag-only patch without inventing a release URL or date", () =>
+  inProject({ "requirements.txt": "" }, async (dir) => {
+    const [row] = await checkRuntimes(dir, {
+      readInstalled: installed("3.13.1"),
+      lookup: async () => ({
+        status: "ok",
+        npm: [],
+        github: [],
+        files: [],
+        tags: [{ name: "python/cpython", ok: true, tags: ["v3.13.2", "v3.14.1"] }],
+      }),
+      now: () => NOW,
+    });
+    assert.equal(row.status, "warn");
+    assert.equal(row.severity, "low");
+    assert.deepEqual(securityCheckToJson(row).findingSources, [
+      {
+        severity: "low",
+        evidence: {
+          status: "missing",
+          reported: [
+            { pattern: "runtime-python-patch" },
+            { pattern: "installed Python 3.13.1" },
+            { pattern: "python/cpython tag v3.13.2" },
+          ],
+        },
+      },
+    ]);
+  }));
+
+it("does not let a malformed schedule or the wrong publisher feed verify a runtime", () =>
+  inProject(NODE_PROJECT, async (dir) => {
+    const cases = [
+      nodeLookup({
+        github: [
+          { name: "fixture/other", ok: true, releases: [rel("v24.22.1", "security release")] },
+        ],
+      }),
+      nodeLookup({
+        files: [
+          { name: "nodejs/Release:schedule.json", ok: true, text: '{"v24":{"end":"2000-02-31"}}' },
+        ],
+      }),
+    ];
+    for (const data of cases) {
+      const [row] = await checkRuntimes(dir, {
+        readInstalled: installed("24.22.1"),
+        lookup: async () => data,
+        now: () => NOW,
+      });
+      assert.equal(row.status, "warn");
+      assert.match(row.detail, /unverified/);
+      assert.equal(row.scanIncomplete, true);
+      assert.equal(row.evidenceStatus, "unavailable");
+      assert.equal(row.hasFindings, undefined);
+      assert.equal(row.findingSources, undefined);
+    }
+  }));
+
+it("keeps an independent publisher finding beside invalid records without exporting an unsafe release URL", () =>
+  inProject(NODE_PROJECT, async (dir) => {
+    const [row] = await checkRuntimes(dir, {
+      readInstalled: installed("24.13.1"),
+      lookup: async () =>
+        nodeLookup({
+          github: [
+            {
+              name: "nodejs/node",
+              ok: true,
+              releases: [
+                {
+                  ...rel("v24.21.0", "Security release: CVE-2099-23456"),
+                  url: "https://github.com/nodejs/node/releases/tag/v24.21.0?fixture-key=private-fixture",
+                  publishedAt: "2026-10-12",
+                },
+                rel("v24.22.1", "Fixture notes"),
+                rel("v24.22.1", "Ambiguous release metadata"),
+              ],
+            },
+          ],
+          files: [{ name: "nodejs/Release:schedule.json", ok: true, text: "invalid fixture JSON" }],
+        }),
+      now: () => NOW,
+    });
+    const result = securityCheckToJson(row);
+    assert.equal(result.status, "fail");
+    assert.equal(result.scanIncomplete, true);
+    assert.equal(result.evidenceStatus, "partial");
+    assert.match(result.suggestion ?? "", /node@24\.21\.0/);
+    assert.deepEqual(result.findingSources?.[0].evidence.reported, [
+      { pattern: "runtime-node-security-release" },
+      { pattern: "installed Node.js 24.13.1" },
+      { pattern: "nodejs/node release v24.21.0 published 2026-10-12" },
+      { pattern: "nodejs/node v24.21.0 advisory CVE-2099-23456" },
+    ]);
+    assert.doesNotMatch(JSON.stringify(result), /private-fixture|24\.22\.1/);
+  }));

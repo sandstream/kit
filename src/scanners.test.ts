@@ -24,6 +24,8 @@ import {
   type ScannerRun,
 } from "./scanners.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { ingestStrict } from "./adapters/ingest.js";
+import { toSarif } from "./sbom.js";
 
 const f = (
   name: string,
@@ -140,6 +142,133 @@ describe("runScanners (injected deps)", () => {
     assert.equal(runs[0].status, "ran");
     assert.equal(runs[0].findings, 0);
   });
+});
+
+it("keeps different SARIF artifacts through scanner merging and export", async () => {
+  const files = ["package-lock.json", "yarn.lock"];
+  const report = {
+    version: "2.1.0",
+    runs: [
+      {
+        tool: { driver: { name: "fixture" } },
+        artifacts: files.map((uri) => ({ location: { uri } })),
+        results: files.map((_, index) => ({
+          ruleId: "fixture-advisory",
+          message: { text: "A synthetic package finding" },
+          locations: [{ physicalLocation: { artifactLocation: { index } } }],
+        })),
+      },
+    ],
+  };
+  const deps: ScanDeps = {
+    resolve: async (bin) => `/usr/bin/${bin}`,
+    run: async () => ({ ok: true, stdout: JSON.stringify(report) }),
+    hasEnv: () => true,
+    detect: () => true,
+  };
+  const { merged, runs } = await runScanners(deps, [
+    { id: "fixture", bin: "fixture", args: [], format: "sarif" },
+  ]);
+  assert.equal(runs[0].findings, 2);
+  assert.equal(merged.length, 2);
+  const exported = ingestStrict("sarif", JSON.stringify(toSarif(merged)));
+  assert.ok(exported.ok);
+  assert.deepEqual(
+    exported.findings.map(({ sourceEvidence }) => sourceEvidence?.reported?.[0]?.file),
+    files,
+  );
+});
+
+function matchedScannerReport(kind: "review" | "fail", line: number): string {
+  return JSON.stringify({
+    version: "2.1.0",
+    runs: [
+      {
+        tool: { driver: { name: "fixture" } },
+        results: [
+          {
+            ruleId: "fixture-rule",
+            kind,
+            level: kind === "review" ? "warning" : "error",
+            fingerprints: { primary: "same-finding" },
+            locations: [
+              {
+                physicalLocation: {
+                  artifactLocation: { uri: "src/fixture.ts" },
+                  region: { startLine: line },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+}
+
+it("keeps an incomplete matching scanner result and the verified position in either merge order", async () => {
+  const healthy: ScannerDef = { id: "healthy", bin: "healthy", args: [], format: "sarif" };
+  const incomplete: ScannerDef = { id: "incomplete", bin: "incomplete", args: [], format: "sarif" };
+  const deps: ScanDeps = {
+    resolve: async (bin) => bin,
+    run: async (bin) => ({
+      ok: true,
+      stdout:
+        bin === "healthy" ? matchedScannerReport("review", 10) : matchedScannerReport("fail", 0),
+    }),
+    hasEnv: () => true,
+    detect: () => true,
+  };
+  for (const defs of [
+    [healthy, incomplete],
+    [incomplete, healthy],
+  ]) {
+    const { merged, runs } = await runScanners(deps, defs);
+    assert.deepEqual(Object.fromEntries(runs.map(({ id, status }) => [id, status])), {
+      healthy: "ran",
+      incomplete: "partial",
+    });
+    assert.equal(merged.length, 1);
+    const [finding] = merged;
+    assert.equal(finding.status, "fail");
+    assert.equal(finding.severity, "high");
+    assert.equal(finding.hasFindings, true);
+    assert.equal(finding.didNotRun, true);
+    assert.equal(finding.scanIncomplete, true);
+    assert.deepEqual(finding.sourceEvidence, {
+      status: "located",
+      locations: [{ file: "src/fixture.ts", line: 10, pattern: "fixture-rule" }],
+      reported: [{ file: "src/fixture.ts", pattern: "fixture-rule" }],
+    });
+    const replay = ingestStrict("sarif", JSON.stringify(toSarif(merged, false, runs)));
+    assert.ok(replay.ok);
+    assert.equal(replay.coverage, "partial");
+    assert.equal(replay.scannerCoverage?.find(({ id }) => id === "incomplete")?.status, "partial");
+    assert.equal(replay.findings[0].status, "fail");
+    assert.deepEqual(replay.findings[0].sourceEvidence, finding.sourceEvidence);
+  }
+});
+
+it("retains incomplete evidence flags after merging a complete duplicate", () => {
+  const base = f("matched fixture", "medium");
+  const complete = { ...base, evidenceStatus: "complete" as const };
+  const incomplete = {
+    ...base,
+    hasFindings: true as const,
+    didNotRun: true,
+    scanIncomplete: true as const,
+    evidenceStatus: "malformed" as const,
+  };
+  for (const findings of [
+    [complete, incomplete],
+    [incomplete, complete],
+  ]) {
+    const [row] = mergeFindings([{ id: "fixture", findings }]);
+    assert.equal(row.hasFindings, true);
+    assert.equal(row.didNotRun, true);
+    assert.equal(row.scanIncomplete, true);
+    assert.equal(row.evidenceStatus, "malformed");
+  }
 });
 
 describe("runScanners with an exit-code delegate", () => {
@@ -293,10 +422,25 @@ describe("isLocalSemgrepConfig (air-gap egress gate)", () => {
     assert.equal(isLocalSemgrepConfig(""), false);
     assert.equal(isLocalSemgrepConfig("  "), false);
   });
+  it("rejects ruleset URLs, remote shares and hosted configuration names", () => {
+    const remoteConfigs = [
+      "https://example.invalid/semgrep.yml",
+      "s/saved-rules",
+      "r2c",
+      "policy",
+      "code,secrets",
+      "//server/share/rules.yml",
+      String.raw`\\server\share\rules.yml`,
+    ];
+    for (const config of remoteConfigs) assert.equal(isLocalSemgrepConfig(config), false, config);
+  });
+
   it("filesystem ruleset paths are local (run air-gapped)", () => {
     assert.equal(isLocalSemgrepConfig("./rules.yml"), true);
     assert.equal(isLocalSemgrepConfig("/abs/rules"), true);
     assert.equal(isLocalSemgrepConfig(" ./local-rules.yml "), true);
+    assert.equal(isLocalSemgrepConfig("rules.yml"), true);
+    assert.equal(isLocalSemgrepConfig(String.raw`C:\kit\rules.yml`), true);
   });
 });
 
@@ -308,6 +452,7 @@ describe("airGapScanners — local semgrep is allowed offline, registry dropped"
     assert.ok(semgrep, "semgrep present in air-gap plan");
     const i = semgrep!.args.indexOf("--config");
     assert.equal(semgrep!.args[i + 1], "./rules.yml", "args rebuilt against the local ruleset");
+    assert.equal(plan.env.SEMGREP_ENABLE_VERSION_CHECK, "0");
   });
   it("drops semgrep when the config is a registry pack (egress)", () => {
     const plan = airGapScanners(SCANNERS, true, { KIT_SEMGREP_CONFIG: "p/default" });

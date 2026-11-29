@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import type { AirGapRefusal } from "./airgap/local-posture.js";
 import {
   isOtherScannerFormat,
   reportText,
@@ -11,6 +12,12 @@ import {
   type ScannerReport,
 } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import {
+  reportedFindingLabels,
+  reportedSourcePosition,
+  validatedFindingLabel,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
@@ -38,8 +45,9 @@ const UNSUPPORTED_PIN =
   "only flat name==version pins are supported, without options, URLs, extras or markers";
 const MAX_VERSION_LENGTH = 1024;
 
-type Pins = Map<string, string>;
-type Affected = { name: string; version: string }[];
+type Pin = { version: string; line: number };
+type Pins = Map<string, Pin>;
+type Affected = (Pin & { name: string; advisories: Set<string> })[];
 
 interface PipReport extends ScannerReport {
   affected: Affected;
@@ -81,6 +89,13 @@ function normalizeLocalPart(part: string): string {
   return /^[0-9]+$/.test(part) ? decimal(part) : part;
 }
 
+function pinSyntaxError(raw: string, index: number): string | undefined {
+  const encoding = index < 2 && /^[ \t]*#.*?coding[:=][ \t]*([\w.-]+)/.exec(raw)?.[1];
+  if (encoding && !/^utf[-_]8$/i.test(encoding)) return "unsupported text encoding";
+  if (/\\[ \t]*$/.test(raw)) return "line continuations are unsupported";
+  return undefined;
+}
+
 function parsePins(text: string): Pins | string {
   // Reject control characters and nonstandard line breaks before ignoring any comments.
   if (/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\ufeff]/.test(text))
@@ -89,9 +104,8 @@ function parsePins(text: string): Pins | string {
   const pins: Pins = new Map();
   for (const [index, raw] of lines.entries()) {
     const location = `requirements.txt line ${index + 1}`;
-    const encoding = index < 2 && /^[ \t]*#.*?coding[:=][ \t]*([\w.-]+)/.exec(raw)?.[1];
-    if (encoding && !/^utf[-_]8$/i.test(encoding)) return `${location}: unsupported text encoding`;
-    if (/\\[ \t]*$/.test(raw)) return `${location}: line continuations are unsupported`;
+    const syntaxError = pinSyntaxError(raw, index);
+    if (syntaxError) return `${location}: ${syntaxError}`;
     const line = raw.replace(/(?:^|[ \t])#.*$/, "");
     if (/^[ \t]*$/.test(line)) continue;
     const match = PIN.exec(line);
@@ -99,9 +113,8 @@ function parsePins(text: string): Pins | string {
     const version = normalizedVersion(match?.[2]);
     if (!name || !version) return `${location}: ${UNSUPPORTED_PIN}`;
     const previous = pins.get(name);
-    if (previous !== undefined && previous !== version)
-      return `${location}: conflicting exact pins`;
-    pins.set(name, version);
+    if (previous && previous.version !== version) return `${location}: conflicting exact pins`;
+    if (!previous) pins.set(name, { version, line: index + 1 });
   }
   return pins;
 }
@@ -126,7 +139,7 @@ function readVulnerabilities(vulns: unknown[], ids: Set<string>): boolean {
 function matchDependency(dep: Record<string, unknown>, pins: Pins) {
   const name = normalizedName(dep.name);
   const version = normalizedVersion(dep.version);
-  if (!name || !version || pins.get(name) !== version || !Array.isArray(dep.vulns))
+  if (!name || !version || pins.get(name)?.version !== version || !Array.isArray(dep.vulns))
     return undefined;
   const vulns: unknown[] = dep.vulns;
   return { name, vulns };
@@ -159,10 +172,11 @@ function readInventory(dependencies: unknown[], pins: Pins): PipReport {
 
   const affected: Affected = [];
   let count = 0;
-  for (const [name, version] of pins) {
-    const found = seen.get(name)?.size ?? 0;
-    if (found > 0) affected.push({ name, version });
-    count += found;
+  for (const [name, pin] of pins) {
+    const advisories = seen.get(name);
+    if (!advisories?.size) continue;
+    affected.push({ name, ...pin, advisories });
+    count += advisories.size;
   }
   if (skipped)
     return { count, affected, gap: "partial", note: "pip-audit returned skipped dependencies" };
@@ -228,6 +242,26 @@ function inputChanged(path: string, bytes: Buffer): boolean {
   }
 }
 
+function pipFindingSources(affected: Affected, file: string | undefined): FindingSource[] {
+  return affected.flatMap(({ name, version, line, advisories }) => {
+    const safeName = validatedFindingLabel(name);
+    const safeVersion = validatedFindingLabel(version);
+    return Array.from(advisories, (advisory) => ({
+      ...(safeName && {
+        package: {
+          ecosystem: "pypi",
+          name: safeName,
+          ...(safeVersion && { version: safeVersion }),
+        },
+      }),
+      evidence:
+        file && validatedFindingLabel(advisory)
+          ? reportedSourcePosition(file, line, advisory)
+          : reportedFindingLabels(file, advisory),
+    }));
+  });
+}
+
 function classify(report: PipReport, run: ExecResult, stale: boolean): SecurityCheckResult {
   const { count, affected } = report;
   let gap = scannerGap(report, run, { findings: 1 });
@@ -241,7 +275,8 @@ function classify(report: PipReport, run: ExecResult, stale: boolean): SecurityC
   if (count > 0) {
     row.status = "fail";
     row.detail = `${count} known ${count === 1 ? "vulnerability" : "vulnerabilities"} in ${affected.length} pinned ${affected.length === 1 ? "package" : "packages"}`;
-    row.affected = affected;
+    row.affected = affected.map(({ name, version }) => ({ name, version }));
+    row.findingSources = pipFindingSources(affected, stale ? undefined : "requirements.txt");
     row.hasFindings = true;
   }
   if (!gap && stale) {
@@ -280,7 +315,7 @@ async function runAudit(pins: Pins, tools: typeof defaultTools): Promise<ExecRes
     });
     if (!bin || !isAbsolute(bin)) return null;
     const snapshot = join(dir, "requirements.txt");
-    const contents = Array.from(pins, ([name, version]) => `${name}==${version}\n`).join("");
+    const contents = Array.from(pins, ([name, { version }]) => `${name}==${version}\n`).join("");
     await writeFile(snapshot, contents, { flag: "wx", mode: 0o600 });
     // An explicit cache directory avoids pip-audit's default `pip cache dir` subprocess.
     return await tools.execFileNoThrow(
@@ -307,6 +342,7 @@ const defaultTools = { resolveToolBin, execFileNoThrow };
 export async function checkPipAudit(
   root: string,
   tools = defaultTools,
+  refusal?: AirGapRefusal,
 ): Promise<SecurityCheckResult> {
   const path = resolve(root, "requirements.txt");
   let bytes: Buffer | null;
@@ -332,6 +368,7 @@ export async function checkPipAudit(
       { ...BASE, status: "pass", detail: "requirements.txt declares no dependencies" },
       0,
     );
+  if (refusal) return unverified("unavailable", refusal);
 
   let run: ExecResult | null;
   try {

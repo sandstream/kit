@@ -341,21 +341,127 @@ describe("judgeInstalls: passing and unverified", () => {
   });
 });
 
-describe("checkRuntimeInstalls", () => {
-  const deps = (over: Record<string, unknown> = {}) => ({
-    platform: "linux",
-    roots: { home: "/h", env: {}, brewPrefixes: [], systemPrefix: "/none" } as InstallRoots,
-    inventory: () => [node("mise", "25.8.0"), node("homebrew", "26.7.0")],
-    winnerPath: () => "/h/.local/share/mise/installs/node/25.8.0/bin/node",
-    realpath: (p: string) => p,
-    detectNode: () => ({ declared: null }),
-    readInstalled: async () => null,
-    lookup: async () => ({ status: "ok", files: [], releases: [], tags: [], errors: [] }) as never,
-    assess: (v: string) => (v === "25.8.0" ? bad("end of life") : good),
-    online: false,
-    ...over,
-  });
+const deps = (over: Record<string, unknown> = {}) => ({
+  platform: "linux",
+  roots: { home: "/h", env: {}, brewPrefixes: [], systemPrefix: "/none" } as InstallRoots,
+  inventory: () => [node("mise", "25.8.0"), node("homebrew", "26.7.0")],
+  winnerPath: () => "/h/.local/share/mise/installs/node/25.8.0/bin/node",
+  realpath: (p: string) => p,
+  detectNode: () => ({ declared: null }),
+  readInstalled: async () => null,
+  lookup: async () => ({ status: "ok", files: [], releases: [], tags: [], errors: [] }) as never,
+  assess: (v: string) => (v === "25.8.0" ? bad("end of life") : good),
+  online: false,
+  ...over,
+});
 
+it("retains the exact selected and resolved Node aliases when another install has the same version", async (t) => {
+  const { root } = machine({});
+  t.after(() => rmTemp(root));
+  const [row] = await checkRuntimeInstalls(
+    root,
+    deps({
+      winnerPath: () => "/h/bin/node",
+      realpath: () => "/h/.nvm/versions/node/v25.8.0/bin/node",
+      inventory: () => [node("mise", "25.8.0", "/h/an-unrelated-install")],
+      readInstalled: async () => assert.fail("parsed versions must not execute Node"),
+    }),
+  );
+  assert.equal(row.status, "fail");
+  assert.equal(row.severity, "high");
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "missing",
+        reported: [
+          { file: "~/bin/node", pattern: "node-path-winner" },
+          { file: "~/.nvm/versions/node/v25.8.0/bin/node", pattern: "node-path-winner" },
+        ],
+      },
+    },
+  ]);
+});
+
+it("locates each use of the configured Node in real hook files without running the hooks", async (t) => {
+  const { root } = machine({
+    ".git/hooks/pre-commit":
+      "#!/bin/sh\r\n/usr/local/bin/node /probe.js\r\n# comment\r\n/usr/local/bin/node /probe.js\r\n",
+    ".git/hooks/pre-push.sample": "/usr/local/bin/node /probe.js\n",
+  });
+  t.after(() => rmTemp(root));
+  const [row] = await checkRuntimeInstalls(
+    root,
+    deps({
+      inventory: () => [node("system", "25.8.0", "/usr/local")],
+      winnerPath: () => "/h/.local/share/mise/installs/node/26.7.0/bin/node",
+    }),
+  );
+  assert.equal(row.status, "warn");
+  assert.equal(row.severity, "low");
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "low",
+      evidence: {
+        status: "located",
+        locations: [2, 4].map((line) => ({
+          file: ".git/hooks/pre-commit",
+          line,
+          pattern: "node-hook-used-install",
+        })),
+        reported: [{ file: "/usr/local/bin/node", pattern: "node-hook-used-install" }],
+      },
+    },
+  ]);
+});
+
+it("keeps the selected shim as a report label when an injected version probe finds a bad version", async (t) => {
+  const { root } = machine({});
+  t.after(() => rmTemp(root));
+  const [row] = await checkRuntimeInstalls(
+    root,
+    deps({
+      winnerPath: () => "/h/.local/share/mise/shims/node",
+      realpath: () => assert.fail("the shim must retain its selected name"),
+      readInstalled: async () => "25.8.0",
+    }),
+  );
+  assert.equal(row.status, "fail");
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "missing",
+        reported: [{ file: "~/.local/share/mise/shims/node", pattern: "node-path-winner" }],
+      },
+    },
+  ]);
+});
+
+it("retains unused inventory paths without guessing a binary or a line", async (t) => {
+  const { root } = machine({});
+  t.after(() => rmTemp(root));
+  const [row] = await checkRuntimeInstalls(
+    root,
+    deps({
+      inventory: () => [node("nvm", "25.8.0", "/h/.nvm/versions/node/v25.8.0")],
+      winnerPath: () => "/h/.local/share/mise/installs/node/26.7.0/bin/node",
+    }),
+  );
+  assert.equal(row.status, "warn");
+  assert.equal(row.severity, "medium");
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "medium",
+      evidence: {
+        status: "missing",
+        reported: [{ file: "~/.nvm/versions/node/v25.8.0", pattern: "node-unused-install" }],
+      },
+    },
+  ]);
+});
+
+describe("checkRuntimeInstalls", () => {
   it("returns one row built from the winner on PATH and every install", async () => {
     const rows = await checkRuntimeInstalls("/project", deps());
     assert.equal(rows.length, 1);

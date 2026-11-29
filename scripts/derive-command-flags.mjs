@@ -251,7 +251,7 @@ const GENERATED_HEADER = `/**
  * This generated table lists the flags accepted by each command.
  * The dispatcher checks the table once for every invocation.
  * Generate it with: node scripts/derive-command-flags.mjs --emit
- * flag-surface.test.ts checks that this file matches the generator.
+ * flag-surface-n-to-z.test.ts checks that these files match the generator.
  *
  * Explicit declarations live in contracts/command-flags.json with behavioral test references.
  * Other commands use a source scan, documented flags, and compatibility flags.
@@ -265,7 +265,7 @@ const GENERATED_HEADER = `/**
 
 `;
 
-function emitFlagTable(name, surface) {
+function emitFlagTable(name, surface, spread) {
   const lines = [`export const ${name}: Record<string, readonly string[]> = {`];
   for (const verb of Object.keys(surface).sort()) {
     const flags = surface[verb];
@@ -280,15 +280,22 @@ function emitFlagTable(name, surface) {
       lines.push(`  ],`);
     }
   }
+  if (spread) lines.push(`  ...${spread},`);
   lines.push("};");
   return lines;
 }
 
 export function emit(surface, bareFlags) {
+  const entries = Object.entries(surface);
+  const first = Object.fromEntries(entries.filter(([verb]) => verb < "n"));
+  const later = Object.fromEntries(entries.filter(([verb]) => verb >= "n"));
+  const laterName = "COMMAND_FLAGS_N_TO_Z";
   const lines = [
     GENERATED_HEADER.replace(/\n+$/, ""),
     "",
-    ...emitFlagTable("COMMAND_FLAGS", surface),
+    `import { ${laterName} } from "./flag-surface-n-to-z.js";`,
+    "",
+    ...emitFlagTable("COMMAND_FLAGS", first, laterName),
     "",
     "/** Declared flags that accept no value. Missing commands have no value contract. */",
     ...emitFlagTable("COMMAND_BARE_FLAGS", bareFlags),
@@ -307,7 +314,11 @@ export function flagsWithoutValuesForCommand(verb: string): readonly string[] | 
   return Object.hasOwn(COMMAND_BARE_FLAGS, verb) ? COMMAND_BARE_FLAGS[verb] : null;
 }
 `);
-  return lines.join("\n");
+  return {
+    "flag-surface.ts": lines.join("\n"),
+    "flag-surface-n-to-z.ts":
+      GENERATED_HEADER + [...emitFlagTable(laterName, later), ""].join("\n"),
+  };
 }
 
 function main() {
@@ -319,9 +330,10 @@ function main() {
 
   if (emitMode) {
     const { surface, bareFlags } = deriveFlagSurface(depth);
-    const out = join(SRC, "flag-surface.ts");
-    writeFileSync(out, emit(surface, bareFlags), "utf-8");
-    console.log(`wrote ${out.slice(ROOT.length + 1)} — ${Object.keys(surface).length} verbs`);
+    for (const [filename, text] of Object.entries(emit(surface, bareFlags))) {
+      writeFileSync(join(SRC, filename), text, "utf-8");
+      console.log(`wrote src/${filename}`);
+    }
     return;
   }
 

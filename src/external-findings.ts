@@ -22,9 +22,19 @@ import { resolve } from "node:path";
 import {
   isOtherScannerFormat,
   scannerObject,
+  scannerRecord,
   type ScannerReportGap,
 } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import {
+  collectSourceEvidence,
+  reportedFindingLabels,
+  reportedSourceEvidence,
+  validatedFindingLabel,
+  type FindingSeverity,
+  type FindingSource,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { redactSecrets } from "./utils/redactSecrets.js";
 import { sameIdentity } from "./utils/same-file.js";
@@ -32,7 +42,7 @@ import { sameIdentity } from "./utils/same-file.js";
 /** The de-facto sink kit-plugin-snyk/wiz/sentrux already append to. */
 export const EXTERNAL_FINDINGS_FILE = ".kit-scan-results.jsonl";
 
-export type ExternalSeverity = "critical" | "high" | "medium" | "low";
+export type ExternalSeverity = FindingSeverity;
 
 export interface ExternalFinding {
   source: string;
@@ -40,6 +50,7 @@ export interface ExternalFinding {
   title?: string;
   id?: string;
   package?: string;
+  evidence?: SourceEvidence;
 }
 
 export interface ParsedExternalFindings {
@@ -86,6 +97,18 @@ function* reportLines(input: string | Buffer): Iterable<string | undefined> {
   }
 }
 
+function externalSourceEvidence(raw: unknown, source: string, id?: string): SourceEvidence {
+  const position = reportedSourceEvidence(raw);
+  if (position.status === "located") return position;
+
+  const entry = scannerRecord(raw) ? raw : undefined;
+  const rule = validatedFindingLabel(entry?.pattern);
+  const identity = safeSourceName(source) ? validatedFindingLabel(id) : undefined;
+  const labels = reportedFindingLabels(entry?.file, rule ?? identity);
+  const missingLine = entry && entry.line === undefined && (entry.pattern === undefined || rule);
+  return missingLine || raw === undefined ? labels : { ...labels, status: "invalid" };
+}
+
 /** Parse finding records and count unusable nonempty records. */
 export function parseExternalFindings(input: string | Buffer): ParsedExternalFindings {
   const findings: ExternalFinding[] = [];
@@ -104,12 +127,14 @@ export function parseExternalFindings(input: string | Buffer): ParsedExternalFin
       malformed++;
       continue;
     }
+    const id = typeof obj.id === "string" ? obj.id : undefined;
     findings.push({
       source,
       severity,
       title: typeof obj.title === "string" ? obj.title : undefined,
-      id: typeof obj.id === "string" ? obj.id : undefined,
+      id,
       package: typeof obj.package === "string" ? obj.package : undefined,
+      evidence: externalSourceEvidence(obj.evidence, source, id),
     });
   }
   return { findings, malformed };
@@ -142,19 +167,37 @@ export function externalFindingResults(parsed: ParsedExternalFindings): Security
  * One finding per `id`, carrying the worst severity any of its records had. A record without an
  * `id` stands for itself. A tool that appends the same finding on every run is counted once.
  */
-function distinctFindings(findings: ExternalFinding[]): ExternalFinding[] {
-  const byId = new Map<string, ExternalFinding>();
-  const out: ExternalFinding[] = [];
+function distinctFindings(
+  findings: ExternalFinding[],
+): (FindingSource & { severity: ExternalSeverity })[] {
+  type Group = { severity: ExternalSeverity; reports: SourceEvidence[] };
+  const byId = new Map<string, Group>();
+  const unkeyed: Group[] = [];
   for (const finding of findings) {
-    if (finding.id === undefined) {
-      out.push(finding);
+    const { id, severity, evidence } = finding;
+    const reports = evidence ? [evidence] : [];
+    if (id === undefined) {
+      unkeyed.push({ severity, reports });
       continue;
     }
-    const seen = byId.get(finding.id);
-    if (!seen) byId.set(finding.id, { ...finding });
-    else if (RANK[finding.severity] > RANK[seen.severity]) seen.severity = finding.severity;
+    const seen = byId.get(id);
+    if (!seen) {
+      byId.set(id, { severity, reports });
+      continue;
+    }
+    if (evidence) seen.reports.push(evidence);
+    if (RANK[severity] > RANK[seen.severity]) seen.severity = severity;
   }
-  return [...byId.values(), ...out];
+  return [...byId.values(), ...unkeyed].map(({ severity, reports }) => ({
+    severity,
+    evidence: collectSourceEvidence(reports),
+  }));
+}
+
+function sourcePositionSummary(findings: FindingSource[]): string {
+  const counts = { located: 0, missing: 0, invalid: 0 };
+  for (const finding of findings) counts[finding.evidence.status]++;
+  return `Source positions: ${counts.located} located, ${counts.missing} missing, ${counts.invalid} invalid.`;
 }
 
 function findingResult(source: string, records: ExternalFinding[]): SecurityCheckResult {
@@ -176,18 +219,21 @@ function findingResult(source: string, records: ExternalFinding[]): SecurityChec
     category: "supply-chain",
     name: `external: ${label}`,
     status: RANK[worst] >= RANK.high ? "fail" : "warn",
-    detail: `${findings.length} finding(s) from ${label} (${summary}${repeated}). Legacy JSONL cannot establish scanner completeness and freshness.`,
+    detail: `${findings.length} finding(s) from ${label} (${summary}${repeated}). ${sourcePositionSummary(findings)} Legacy JSONL cannot establish scanner completeness and freshness.`,
     severity: worst,
     hasFindings: true,
     scanIncomplete: true,
     evidenceStatus: "partial",
+    findingSources: findings,
   };
 }
 
+function safeSourceName(source: string): boolean {
+  return /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(source) && redactSecrets(source) === source;
+}
+
 function sourceLabel(source: string): string {
-  if (/^[a-z0-9][a-z0-9._-]{0,63}$/i.test(source) && redactSecrets(source) === source) {
-    return source;
-  }
+  if (safeSourceName(source)) return source;
   return `source [${createHash("sha256").update(source).digest("hex").slice(0, 12)}]`;
 }
 

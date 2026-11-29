@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, before, describe, it } from "node:test";
+import { npmAuditInventoryDigest, npmAuditJsonDigest } from "./npm-audit-identity.js";
 
 const CLI = fileURLToPath(new URL("./cli.js", import.meta.url));
 const posix = process.platform !== "win32";
@@ -56,15 +57,35 @@ function fixture() {
   const bin = join(home, "bin");
   const calls = join(home, "npm-calls.log");
   mkdirSync(bin);
-  writeFileSync(
-    join(bin, "npm"),
-    `#!/bin/sh\necho "$* token=\${NPM_TOKEN:-none} git=\${GIT_TERMINAL_PROMPT:-unset}" >> '${calls}'\ncase "$1" in\n  audit) echo '${AUDIT}'; exit 1;;\n  outdated) echo '${OUTDATED}'; exit 1;;\nesac\nexit 0\n`,
-  );
-  chmodSync(join(bin, "npm"), 0o755);
   const scripts = join(home, ".claude", "skills", "tillganglighet", "scripts");
+  const lockfile = join(scripts, "package-lock.json");
   mkdirSync(join(scripts, "node_modules"), { recursive: true });
   writeFileSync(join(scripts, "package.json"), '{"dependencies":{"axe-core":"4.10.3"}}');
-  writeFileSync(join(scripts, "package-lock.json"), LOCKFILE);
+  writeFileSync(lockfile, LOCKFILE);
+  const observation = JSON.stringify({
+    state: "complete",
+    lock: npmAuditJsonDigest(realpathSync(lockfile)),
+    inventory: npmAuditInventoryDigest([["node_modules/axe-core", "axe-core", "4.10.3"]]),
+    report: npmAuditJsonDigest(JSON.parse(AUDIT)),
+  });
+  const shim = [
+    `#!${process.execPath}`,
+    "const fs = require('node:fs');",
+    `const args = process.argv.slice(2);`,
+    `const env = process.env;`,
+    `fs.appendFileSync(${JSON.stringify(calls)}, args.join(' ') + ' token=' + (env.NPM_TOKEN || 'none') + ' git=' + (env.GIT_TERMINAL_PROMPT || 'unset') + '\\n');`,
+    "if (args[0] === 'audit') {",
+    `  process.stdout.write(${JSON.stringify(AUDIT)});`,
+    `  if (!env.KIT_NPM_TEST_PARTIAL) process.stderr.write('KIT_NPM_AUDIT_OBSERVATION ' + env.KIT_NPM_AUDIT_OBSERVATION + ' ' + ${JSON.stringify(observation)} + '\\n');`,
+    "  process.exitCode = 1;",
+    "}",
+    "if (args[0] === 'outdated') {",
+    `  process.stdout.write(${JSON.stringify(OUTDATED)});`,
+    "  process.exitCode = 1;",
+    "}",
+  ];
+  writeFileSync(join(bin, "npm"), shim.join("\n") + "\n");
+  chmodSync(join(bin, "npm"), 0o755);
   const run = (extra: Record<string, string> = {}, cwd: string = home) =>
     spawnSync(process.execPath, [CLI, "hooks", "context"], {
       cwd,
@@ -75,12 +96,13 @@ function fixture() {
         USERPROFILE: home,
         PATH: bin + delimiter + (process.env.PATH ?? ""),
         NO_COLOR: "1",
+        KIT_AIRGAP: "0",
         ...extra,
       },
     });
   const npmCalls = () =>
     existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean).length : 0;
-  return { home, bin, calls, run, npmCalls };
+  return { home, bin, calls, lockfile, run, npmCalls };
 }
 
 function declare(title: string, body: (f: () => ReturnType<typeof fixture>) => void): void {
@@ -136,6 +158,20 @@ declare("kit hooks context reports skill dependencies", (f) => {
     assert.equal(r.status, 0);
     assert.match(r.stdout, /kit: skill "tillganglighet"/);
     assert.equal(npmCalls(), before);
+  });
+
+  it("shows a readable finding without caching an unverified audit", () => {
+    rmSync(join(f().home, ".kit"), { recursive: true, force: true });
+    writeFileSync(f().calls, "");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = run({ KIT_NPM_TEST_PARTIAL: "1" });
+      assert.equal(r.status, 0);
+      assert.match(r.stdout, /1 known vulnerability \(1 high\) in axe-core/);
+      assert.match(r.stdout, /npm audit coverage is incomplete/);
+    }
+    const lines = readFileSync(f().calls, "utf8").trim().split("\n");
+    assert.equal(lines.length, 2);
+    assert.ok(lines.every((line) => line.startsWith("audit ")));
   });
 
   it("is silent when KIT_SKILL_DEPS_WATCH=0", () => {
@@ -194,5 +230,31 @@ declare("kit hooks context with a broken or untrusted setup", (f) => {
     });
     assert.equal(r.status, 0);
     assert.doesNotMatch(readFileSync(f().calls, "utf8"), /projskill/);
+  });
+});
+
+declare("kit hooks context in air gap", (f) => {
+  it("starts neither npm command with an empty cache", () => {
+    const { home, run, npmCalls } = f();
+    assert.equal(run({ KIT_AIRGAP: "1" }).status, 0);
+    writeFileSync(join(home, ".kit.toml"), "[air_gap]\nenabled = true\n");
+    assert.equal(run().status, 0);
+    assert.equal(npmCalls(), 0);
+    assert.equal(existsSync(join(home, ".kit", "skill-deps-watch.json")), false);
+    rmSync(join(home, ".kit.toml"));
+  });
+
+  it("reports a fresh cached finding and leaves it untouched when the lockfile changes", () => {
+    const { home, run, npmCalls, lockfile } = f();
+    const cache = join(home, ".kit", "skill-deps-watch.json");
+    assert.match(run().stdout, /1 known vulnerability \(1 high\) in axe-core/);
+    assert.equal(npmCalls(), 2);
+    const before = readFileSync(cache, "utf8");
+    writeFileSync(join(home, ".kit.toml"), "[air_gap]\nenabled = true\n");
+    assert.match(run().stdout, /1 known vulnerability \(1 high\) in axe-core/);
+    writeFileSync(lockfile, LOCKFILE + "\n");
+    assert.doesNotMatch(run().stdout, /known vulnerability/);
+    assert.equal(npmCalls(), 2);
+    assert.equal(readFileSync(cache, "utf8"), before);
   });
 });

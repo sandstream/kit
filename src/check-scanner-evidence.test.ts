@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { realpathSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { it, type TestContext } from "node:test";
 import { runCli } from "./cli-run.test-support.js";
 import { makeFixture, toml, tool } from "./commands/scan.test-support.js";
+import type { FindingSource } from "./reported-source-evidence.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const posix = { skip: process.platform === "win32" ? "scanner fixtures use POSIX shell" : false };
@@ -26,6 +27,7 @@ interface CheckRow {
   scanIncomplete?: true;
   hasFindings?: true;
   evidenceStatus?: string;
+  findingSources?: FindingSource[];
   detail: string;
 }
 
@@ -34,12 +36,27 @@ function reply({ report, exit = 0, interrupted }: Reply): string {
   return "printf '%s\\n' '" + JSON.stringify(report).replaceAll("'", "'\\''") + "'\n" + end;
 }
 
+const expectedTrivyRoot = "fixture-trivy-root";
+
+function trivyReply(response: Reply, root: string): string {
+  const { report } = response;
+  if (
+    report &&
+    typeof report === "object" &&
+    "ArtifactName" in report &&
+    report.ArtifactName === expectedTrivyRoot
+  ) {
+    return reply({ ...response, report: { ...report, ArtifactName: root } });
+  }
+  return reply(response);
+}
+
 async function inspect(
   t: TestContext,
   osv: Reply,
   fs: Reply,
   config = fs,
-  options: { compose?: true; mode?: "default" | "lenient" } = {},
+  options: { compose?: true; mode?: "default" | "lenient"; pip?: Reply } = {},
 ) {
   const fixture = makeFixture();
   t.after(() => rmTemp(fixture.dir));
@@ -49,12 +66,30 @@ async function inspect(
     writeFileSync(join(fixture.dir, "compose.yaml"), "services:\n  fixture:\n    image: scratch\n");
   writeFileSync(join(fixture.dir, "go.mod"), "module example.test/kit-proof\n\ngo 1.24\n");
   writeFileSync(join(fixture.dir, "build.gradle"), "");
-  writeFileSync(join(fixture.dir, "gradle.lockfile"), "# fixture\n");
+  writeFileSync(
+    join(fixture.dir, "gradle.lockfile"),
+    "# fixture\n# dependency rows\nexample:example:1.2.3=runtimeClasspath\n",
+  );
   tool(fixture, "osv-scanner", reply(osv));
+  if (options.pip) {
+    writeFileSync(join(fixture.dir, "requirements.txt"), "example==1.2.3\n");
+    tool(fixture, "pip-audit", reply(options.pip));
+  }
+  const root = realpathSync(fixture.dir);
   tool(
     fixture,
     "trivy",
-    'case "$1" in config)\n' + reply(config) + "\n;;\n*)\n" + reply(fs) + "\n;;\nesac",
+    [
+      '[ "$2" = "$KIT_TEST_TRIVY_ROOT" ] || exit 3',
+      'case "$1" in',
+      "config)",
+      trivyReply(config, root),
+      ";;",
+      "*)",
+      trivyReply(fs, root),
+      ";;",
+      "esac",
+    ].join("\n"),
   );
   const flags =
     options.mode === "default" ? [] : [options.mode === "lenient" ? "--lenient" : "--strict"];
@@ -66,6 +101,7 @@ async function inspect(
     KIT_ADVISORIES: "0",
     KIT_BUMBLEBEE: "0",
     KIT_SEMGREP_CONFIG: "",
+    KIT_TEST_TRIVY_ROOT: root,
   });
   assert.ok(run.stdout.startsWith("{"), run.stdout + run.stderr);
   const out = JSON.parse(run.stdout) as { checks: CheckRow[] };
@@ -81,9 +117,17 @@ async function inspect(
 }
 
 const emptyOsv = { results: [] };
+const coveredOsv = {
+  results: [
+    {
+      source: { path: "go.mod", type: "lockfile" },
+      packages: [{ package: { name: "test-package", version: "1.0.0" } }],
+    },
+  ],
+};
 const trivy = {
   SchemaVersion: 2,
-  ArtifactName: ".",
+  ArtifactName: expectedTrivyRoot,
   ArtifactType: "filesystem",
 };
 const emptyFs = {
@@ -128,7 +172,12 @@ it("refuses to verify valid-looking empty reports from failed scanners", posix, 
 });
 
 it("accepts separately covered empty reports from successful scanners", posix, async (t) => {
-  const result = await inspect(t, { report: emptyOsv }, { report: emptyFs }, { report: emptyIac });
+  const result = await inspect(
+    t,
+    { report: coveredOsv },
+    { report: emptyFs },
+    { report: emptyIac },
+  );
   for (const name of [osvName, trivyFsName, trivyConfigName, trivyJvmName]) {
     const row = result.row(name);
     assert.equal(row.status, "pass", JSON.stringify(row));
@@ -136,6 +185,99 @@ it("accepts separately covered empty reports from successful scanners", posix, a
     assert.equal(row.evidenceStatus, "complete-empty");
   }
 });
+
+it("reports pip-audit and Trivy dependency finding sources in the CLI JSON", posix, async (t) => {
+  const vulnerability = {
+    VulnerabilityID: "CVE-2026-12345",
+    Severity: "HIGH",
+    PkgName: "example:example",
+    InstalledVersion: "1.2.3",
+  };
+  const result = await inspect(
+    t,
+    { report: coveredOsv },
+    {
+      report: {
+        ...trivy,
+        Results: [
+          {
+            ...emptyFs.Results[0],
+            Packages: [
+              {
+                ID: "example",
+                Name: vulnerability.PkgName,
+                Version: "1.2.3",
+                Locations: [{ StartLine: 3 }],
+              },
+            ],
+            Vulnerabilities: [{ ...vulnerability, PkgID: "example" }],
+          },
+        ],
+      },
+    },
+    { report: emptyIac },
+    {
+      pip: {
+        exit: 1,
+        report: {
+          dependencies: [
+            {
+              name: "example",
+              version: "1.2.3",
+              vulns: [{ id: "PYSEC-2026-1", fix_versions: [] }],
+            },
+          ],
+          fixes: [],
+        },
+      },
+    },
+  );
+  assert.equal(result.exitCode, 1);
+  const pip = result.row("pip-audit");
+  assert.equal(pip.evidenceStatus, "complete");
+  assert.deepEqual(pip.findingSources, [
+    {
+      package: { ecosystem: "pypi", name: "example", version: "1.2.3" },
+      evidence: {
+        status: "located",
+        locations: [{ file: "requirements.txt", line: 1, pattern: "PYSEC-2026-1" }],
+      },
+    },
+  ]);
+  for (const name of [trivyFsName, trivyJvmName]) {
+    const row = result.row(name);
+    assert.equal(row.evidenceStatus, "complete");
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        package: { ecosystem: "gradle", name: "example:example", version: "1.2.3" },
+        evidence: {
+          status: "located",
+          locations: [{ file: "gradle.lockfile", line: 3, pattern: "CVE-2026-12345" }],
+        },
+      },
+    ]);
+  }
+});
+
+it(
+  "rejects an empty successful OSV report without evidence of the planned file",
+  posix,
+  async (t) => {
+    const result = await inspect(
+      t,
+      { report: emptyOsv },
+      { report: emptyFs },
+      { report: emptyIac },
+    );
+    const row = result.row(osvName);
+    assert.equal(result.exitCode, 1);
+    assert.equal(row.status, "warn");
+    assert.equal(row.evidenceStatus, "missing");
+    assert.equal(row.didNotRun, true);
+    assert.match(row.detail, /omitted dependency files: go\.mod/);
+  },
+);
 
 it("keeps findings when a scanner returns a damaged or interrupted report", posix, async (t) => {
   const result = await inspect(
@@ -222,11 +364,27 @@ it(
   },
 );
 
+it("requires Trivy coverage to identify the requested project", posix, async (t) => {
+  const otherRoot = resolve("other-trivy-fixture");
+  const result = await inspect(
+    t,
+    { report: coveredOsv },
+    { report: { ...emptyFs, ArtifactName: otherRoot } },
+    { report: { ...emptyIac, ArtifactName: otherRoot } },
+  );
+  for (const name of [trivyFsName, trivyConfigName, trivyJvmName]) {
+    const row = result.row(name);
+    assert.equal(row.evidenceStatus, "partial", name);
+    assert.equal(row.didNotRun, true, name);
+    assert.match(row.detail, /does not identify the requested source/);
+  }
+});
+
 it(
   "keeps default scanner health red when Trivy omits a discovered Compose file",
   posix,
   async (t) => {
-    const osv = { report: emptyOsv };
+    const osv = { report: coveredOsv };
     const fs = { report: emptyFs };
     const config = { report: emptyIac };
     const normal = await inspect(t, osv, fs, config, { compose: true, mode: "default" });

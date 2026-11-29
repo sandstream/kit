@@ -38,12 +38,17 @@ const result = z.object({
     })
     .optional(),
 });
+const scanTool = z.object({
+  driver: z.object({ name: z.string(), version: z.string().min(1).optional() }),
+});
 const run = z.object({
-  tool: z.object({ driver: z.object({ name: z.string(), version: z.string().min(1).optional() }) }),
+  tool: scanTool,
   results: z.array(result).optional(),
   invocations: z.array(invocation).optional(),
 });
 const envelope = z.object({ version: z.string().optional(), runs: z.array(run) });
+const recoveryEnvelope = z.object({ version: z.literal("2.1.0"), runs: z.array(z.unknown()) });
+const recoveryRun = z.object({ tool: scanTool, results: z.array(z.unknown()) });
 
 export type SkillspectorReport =
   | { status: "ok"; findings: SecurityCheckResult[]; evidence: SkillScanEvidence }
@@ -59,6 +64,20 @@ function normalizeFindings(findings: SecurityCheckResult[]): SecurityCheckResult
     category: "supply-chain",
     name: `${SKILLSPECTOR_SOURCE}: ${finding.name.replace(/^[^:]+:\s*/, "")}`,
   }));
+}
+
+/** Recover findings for display on an already refused report. */
+function retainedFindings(value: unknown): SecurityCheckResult[] {
+  const report = recoveryEnvelope.safeParse(value);
+  if (!report.success) return [];
+  const runs = report.data.runs.flatMap((value) => {
+    const scan = recoveryRun.safeParse(value);
+    if (!scan.success || scan.data.tool.driver.name.toLowerCase() !== "skillspector") return [];
+    const results = scan.data.results.filter((row) => result.safeParse(row).success);
+    return results.length ? [{ ...(value as Record<string, unknown>), results }] : [];
+  });
+  const ingested = ingestSarifReport({ version: report.data.version, runs });
+  return ingested.ok ? normalizeFindings(ingested.findings) : [];
 }
 
 function complete(coverage: z.infer<typeof completeness>): boolean {
@@ -148,7 +167,7 @@ export function readSkillspectorReport(stdout: string): SkillspectorReport {
     return {
       status: "malformed",
       detail: "SkillSpector returned an invalid SARIF report.",
-      findings: [],
+      findings: retainedFindings(parsed),
     };
   }
   const { version, runs } = report.data;
@@ -159,7 +178,7 @@ export function readSkillspectorReport(stdout: string): SkillspectorReport {
     return {
       status: "unsupported",
       detail: "Expected SARIF 2.1.0 from SkillSpector.",
-      findings: [],
+      findings: retainedFindings(parsed),
     };
   }
   if (!runs.length)
@@ -168,7 +187,7 @@ export function readSkillspectorReport(stdout: string): SkillspectorReport {
     return {
       status: "unsupported",
       detail: "Expected one SkillSpector run for one skill.",
-      findings: [],
+      findings: retainedFindings(parsed),
     };
   const ingested = ingestSarifReport(parsed);
   const findings = ingested.ok ? normalizeFindings(ingested.findings) : [];

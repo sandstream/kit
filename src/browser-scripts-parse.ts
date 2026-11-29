@@ -9,6 +9,8 @@ export interface ScriptTag {
   src: string;
   /** True when the tag carries an `integrity` attribute. */
   integrity: boolean;
+  /** One-based physical line of the opening script tag. */
+  line: number;
 }
 
 /** How a CDN URL names its version. `vendor` is a third-party URL that is not an npm CDN. */
@@ -29,16 +31,133 @@ const SRC_ATTR =
   /(?:^|\s)src\s*=\s*(?:"([^"]*)"|'([^']*)'|\{\s*["'`]([^"'`$]*)["'`]\s*\}|([^\s"'{}>]+))/i;
 const INTEGRITY_ATTR = /(?:^|\s)integrity\s*=/i;
 
+function lineNumberAt(text: string): (offset: number) => number {
+  const breaks = text.matchAll(/\r\n?|\n/g);
+  let next = breaks.next().value;
+  let line = 1;
+  return (offset) => {
+    while (next && next.index + next[0].length <= offset) {
+      line++;
+      next = breaks.next().value;
+    }
+    return line;
+  };
+}
+
 /** Every `<script src>` / `<Script src>` whose src is a literal string. */
 export function extractScriptTags(text: string): ScriptTag[] {
   const tags: ScriptTag[] = [];
+  const lineAt = lineNumberAt(text);
   for (const match of text.matchAll(SCRIPT_TAG)) {
     const attrs = match[1] ?? "";
     const src = SRC_ATTR.exec(attrs);
     const value = src ? (src[1] ?? src[2] ?? src[3] ?? src[4] ?? "").trim() : "";
-    if (value) tags.push({ src: value, integrity: INTEGRITY_ATTR.test(attrs) });
+    if (value)
+      tags.push({ src: value, integrity: INTEGRITY_ATTR.test(attrs), line: lineAt(match.index) });
   }
   return tags;
+}
+
+type HtmlTag = { name: string; attributes: string; offset: number };
+
+const RAW_HTML_ELEMENTS = new Set([
+  "script",
+  "style",
+  "textarea",
+  "title",
+  "iframe",
+  "xmp",
+  "noembed",
+  "noframes",
+]);
+const HTML_ATTR =
+  /([^\t\n\f\r "'<>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r >]+)))?/g;
+
+function endOfHtmlTag(text: string, start: number): number {
+  let quote = "";
+  for (let i = start; i < text.length; i++) {
+    const char = text[i];
+    if (quote) {
+      if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") quote = char;
+    else if (char === ">") return i;
+  }
+  return -1;
+}
+
+function afterHtmlComment(text: string, start: number): number {
+  if (text.startsWith(">", start)) return start + 1;
+  if (text.startsWith("->", start)) return start + 2;
+  const end = /--!?>/g;
+  end.lastIndex = start;
+  return end.test(text) ? end.lastIndex : text.length;
+}
+
+function rawHtmlClose(text: string, name: string, start: number): number {
+  const close = new RegExp(`</${name}(?=[\\t\\n\\f\\r />])`, "gi");
+  close.lastIndex = start;
+  return close.exec(text)?.index ?? text.length;
+}
+
+function* htmlOpeningTags(text: string): Iterable<HtmlTag> {
+  const opener = new RegExp("<!--|<![a-z]|<\\?|<(/?)([a-z][a-z0-9:-]*)(?=[\\t\\n\\f\\r />])", "gi");
+  for (let match = opener.exec(text); match; match = opener.exec(text)) {
+    const start = opener.lastIndex;
+    if (match[0] === "<!--") {
+      opener.lastIndex = afterHtmlComment(text, start);
+      continue;
+    }
+    const end = endOfHtmlTag(text, start);
+    if (end < 0) return;
+    const name = match[2]?.toLowerCase();
+    const opening = name !== undefined && match[1] !== "/";
+    if (opening) yield { name, attributes: text.slice(start, end), offset: match.index };
+    opener.lastIndex =
+      opening && RAW_HTML_ELEMENTS.has(name) ? rawHtmlClose(text, name, end + 1) : end + 1;
+  }
+}
+
+function htmlAttributes(text: string): ReadonlyMap<string, string> {
+  const attributes = new Map<string, string>();
+  for (const [, name, doubleQuoted, singleQuoted, bare] of text.matchAll(HTML_ATTR)) {
+    const key = name.toLowerCase();
+    if (!attributes.has(key)) attributes.set(key, doubleQuoted ?? singleQuoted ?? bare ?? "");
+  }
+  return attributes;
+}
+
+/** Evidence from literal HTML tags. Executable template and JSX syntax uses the other readers. */
+export function parseLiteralHtml(text: string): {
+  scripts: ScriptTag[];
+  cardInput: boolean;
+  csp: boolean;
+} {
+  const scripts: ScriptTag[] = [];
+  const lineAt = lineNumberAt(text);
+  let cardInput = false;
+  let csp = false;
+  for (const { name, attributes, offset } of htmlOpeningTags(text)) {
+    switch (name) {
+      case "script": {
+        const attrs = htmlAttributes(attributes);
+        const src = attrs.get("src")?.trim();
+        if (src)
+          scripts.push({
+            src,
+            integrity: Boolean(attrs.get("integrity")?.trim()),
+            line: lineAt(offset),
+          });
+        break;
+      }
+      case "input":
+        cardInput ||= isHtmlCardInput(htmlAttributes(attributes));
+        break;
+      case "meta":
+        csp ||= isHtmlCsp(htmlAttributes(attributes));
+        break;
+    }
+  }
+  return { scripts, cardInput, csp };
 }
 
 /** True for `http://`, `https://` and protocol-relative `//host` sources; relative paths are same-origin. */
@@ -56,9 +175,15 @@ function judgeVersion(version: string | undefined): Pick<ScriptUrl, "pin" | "rea
 }
 
 /** `[@scope/]name[@version]` at the start of an npm CDN path. */
-function npmVersion(path: string): string | undefined {
+function npmPin(path: string): Pick<ScriptUrl, "pin" | "reason"> {
   const spec = /^(@[^/@]+\/[^/@]+|[^/@]+)(?:@([^/]*))?/.exec(path);
-  return spec?.[2] === undefined ? undefined : decodeURIComponent(spec[2]);
+  const version = spec?.[2];
+  if (version === undefined) return judgeVersion(undefined);
+  try {
+    return judgeVersion(decodeURIComponent(version));
+  } catch {
+    return { pin: "mutable", reason: "invalid version encoding" };
+  }
 }
 
 const NPM_CDN: { host: RegExp; prefix: RegExp }[] = [
@@ -86,7 +211,7 @@ export function classifyScriptUrl(src: string): ScriptUrl | null {
     return { host, ...judgeVersion(cdnjsVersion(url.pathname)) };
   const cdn = NPM_CDN.find((c) => c.host.test(host) && c.prefix.test(url.pathname));
   if (!cdn) return { host, pin: "vendor" };
-  return { host, ...judgeVersion(npmVersion(url.pathname.replace(cdn.prefix, ""))) };
+  return { host, ...npmPin(url.pathname.replace(cdn.prefix, "")) };
 }
 
 // Hosts that serve hosted payment fields. Loading them on a checkout page is the fix this row
@@ -118,8 +243,27 @@ export function isPaymentProviderHost(host: string): boolean {
 const CARD_AUTOCOMPLETE =
   /\bautoComplete\s*=\s*\{?\s*["'`]\s*cc-(?:number|csc|exp(?:-month|-year)?)\b/i;
 const INPUT_TAG = /<input\b[^>]*>/gi;
-const CARD_NAME =
-  /(?:^|\s)(?:name|id)\s*=\s*\{?\s*["'`][^"'`]*(?:card[-_ ]?(?:number|num|no)|cc[-_]?(?:number|num)|cvc|cvv|csc|card[-_]?code|security[-_]?code)[^"'`]*["'`]/i;
+const CARD_NAME_VALUE =
+  /card[-_ ]?(?:number|num|no)|cc[-_]?(?:number|num)|cvc|cvv|csc|card[-_]?code|security[-_]?code/i;
+const CARD_NAME = new RegExp(
+  String.raw`(?:^|\s)(?:name|id)\s*=\s*\{?\s*["'\x60][^"'\x60]*(?:${CARD_NAME_VALUE.source})[^"'\x60]*["'\x60]`,
+  "i",
+);
+
+function isHtmlCardInput(attrs: ReadonlyMap<string, string>): boolean {
+  return (
+    /^\s*cc-(?:number|csc|exp(?:-month|-year)?)\b/i.test(attrs.get("autocomplete") ?? "") ||
+    CARD_NAME_VALUE.test(attrs.get("name") ?? "") ||
+    CARD_NAME_VALUE.test(attrs.get("id") ?? "")
+  );
+}
+
+function isHtmlCsp(attrs: ReadonlyMap<string, string>): boolean {
+  return (
+    attrs.get("http-equiv")?.trim().toLowerCase() === "content-security-policy" &&
+    Boolean(attrs.get("content")?.trim())
+  );
+}
 
 /** True when the text holds a card input: a `cc-*` autocomplete, or an input named for card number / CVC / CVV. */
 export function hasPaymentForm(text: string): boolean {

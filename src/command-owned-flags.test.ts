@@ -26,7 +26,7 @@ const cases = [
   { verb: "whoami", own: ["--json"], args: ["whoami", "--json"], wrong: "--mode" },
   {
     verb: "ingest",
-    own: ["--json"],
+    own: ["--deployment-receipt", "--deployment-receipt-sha256", "--json"],
     args: ["ingest", "sarif", "report.sarif", "--json"],
     wrong: "--attest",
   },

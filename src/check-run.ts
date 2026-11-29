@@ -17,6 +17,7 @@ import { checkTools, type ToolStatus } from "./check-tools.js";
 import { checkServices, type ServiceStatus } from "./check-services.js";
 import { checkSecrets, type SecretStatus } from "./check-secrets.js";
 import { resolveAirGap } from "./airgap/config.js";
+import { localAirGapRefusal } from "./airgap/local-posture.js";
 import { checkSkills, type SkillCheckResult } from "./check-skills.js";
 import {
   checkHooks,
@@ -26,6 +27,7 @@ import {
 } from "./check-hooks.js";
 import { checkWebSearch, type WebSearchStatus } from "./check-web-search.js";
 import { checkSecurity, type SecurityCheckResult, type GateOpts } from "./check-security.js";
+import { checkFindingEvidence } from "./check-finding-evidence.js";
 import { checkSecurityWithProjects, clientExposureExtras } from "./check-projects.js";
 import { checkLockFiles, type LockCheckResult } from "./check-lock.js";
 import { checkTests, type TestCheckResult } from "./check-tests.js";
@@ -33,6 +35,7 @@ import { checkDeploy, type DeployCheckResult } from "./check-deploy.js";
 import { tagWithDeployed } from "./deployed-exposure.js";
 import { checkRuntimes } from "./check-runtimes.js";
 import { checkGlobalPackages } from "./check-global-packages.js";
+import { checkMisePipxAdvisories } from "./check-mise-pipx-advisories.js";
 import { checkMiseLatest } from "./check-mise-latest.js";
 import { checkRuntimeInstalls } from "./check-installs.js";
 import { checkUpstream, upstreamToJsonChecks, type UpstreamCheckRow } from "./check-upstream.js";
@@ -165,25 +168,36 @@ async function upstreamDimension(
   return run ? await step("upstream versions", () => checkUpstream(cwd)) : [];
 }
 
-/** The security dimension: the scanners, then one row per runtime the project uses. */
-async function securityRows(cwd: string, online: boolean | undefined, config: kitConfig) {
-  const rows = await checkSecurityWithProjects(
+/** Run the security checks for the repository and its configured projects. */
+export function collectProjectSecurity(
+  config: kitConfig,
+  cwd = process.cwd(),
+): Promise<SecurityCheckResult[]> {
+  const refusal = localAirGapRefusal(cwd, process.env, resolveAirGap(config.air_gap).enabled);
+  return checkSecurityWithProjects(
     cwd,
     config.projects?.paths,
-    checkSecurity,
+    (root, level) => checkSecurity(root, level, refusal),
     clientExposureExtras(config),
   );
+}
+
+/** The security dimension: the scanners, then one row per runtime the project uses. */
+async function securityRows(cwd: string, online: boolean | undefined, config: kitConfig) {
+  const rows = await collectProjectSecurity(config, cwd);
   const tagged = await tagWithDeployed(rows, config, cwd, online);
   const runtimes = await checkRuntimes(cwd, { online });
   const installs = await checkRuntimeInstalls(cwd, { online });
   const { checkWatchFreshness } = await import("./check-watch-freshness.js");
   const { checkVendorCliPins } = await import("./check-vendor-cli-pin.js");
+  const inheritedAirGap = resolveAirGap(config.air_gap).enabled;
   return [
     ...tagged,
     ...(await checkVendorCliPins(cwd, config.secrets)),
     ...runtimes,
     ...installs,
-    ...(await checkGlobalPackages(cwd)),
+    ...(await checkGlobalPackages(cwd, undefined, config.tools, inheritedAirGap)),
+    ...(await checkMisePipxAdvisories(cwd, config.tools, inheritedAirGap)),
     ...checkMiseLatest(cwd),
     ...checkWatchFreshness(cwd),
   ];
@@ -316,13 +330,18 @@ export async function runCheckGate(opts: RunCheckOptions = {}): Promise<CheckRun
   };
 }
 
-/**
- * Flatten a check run into the machine-readable rows `kit check --json` emits
- * and `kit review`'s check stage reports — one mapping, so the row shape can't
- * fork between surfaces.
- */
-/** Preserve both findings and incomplete coverage across check and CI output. */
-export function securityCheckToJson(s: SecurityCheckResult): JsonCheck {
+function jsonSecurityEvidence(row: SecurityCheckResult) {
+  return {
+    ...(row.evidenceStatus ? { evidenceStatus: row.evidenceStatus } : {}),
+    ...(row.reviewGate ? { reviewGate: row.reviewGate } : {}),
+    ...(row.evidenceSources ? { evidenceSources: row.evidenceSources } : {}),
+    ...(row.sourceEvidence ? { sourceEvidence: row.sourceEvidence } : {}),
+  };
+}
+
+/** Preserve security findings and coverage in check, review and CI output. */
+export function securityCheckToJson(row: SecurityCheckResult): JsonCheck {
+  const s = checkFindingEvidence(row);
   return {
     name: s.name,
     status: s.status,
@@ -332,8 +351,9 @@ export function securityCheckToJson(s: SecurityCheckResult): JsonCheck {
     ...(s.didNotRun ? { didNotRun: true } : {}),
     ...(s.hasFindings ? { hasFindings: true } : {}),
     ...(s.scanIncomplete ? { scanIncomplete: true } : {}),
-    ...(s.evidenceStatus ? { evidenceStatus: s.evidenceStatus } : {}),
-    ...(s.evidenceSources ? { evidenceSources: s.evidenceSources } : {}),
+    ...jsonSecurityEvidence(s),
+    ...(s.findingSources ? { findingSources: s.findingSources } : {}),
+    ...(s.reportedMarks?.length ? { reportedMarks: s.reportedMarks } : {}),
     // The text table prints these three; a JSON consumer (CI annotations, a GRC importer) must
     // get the same citation, affected files and remediation instead of a poorer copy.
     ...(s.rule ? { rule: s.rule } : {}),
@@ -351,6 +371,23 @@ function secretCheckRow(s: SecretStatus): JsonCheck {
     ...(s.state && { secretState: s.state }),
     ...(s.unverified && { didNotRun: true }),
   };
+}
+
+function hookCheckRow(hook: HookCheckResult): JsonCheck {
+  const evidence = hook.findingEvidence;
+  const checked = securityCheckToJson({
+    category: "exposure",
+    name: hook.hookName,
+    status: hookCheckStatus(hook),
+    detail: hook.detail,
+    ...(evidence && {
+      hasFindings: true,
+      expectedReportedFindingCount: 1,
+      findingSources: [{ evidence }],
+    }),
+    ...(hook.didNotRun && { didNotRun: true, evidenceStatus: "unavailable" }),
+  });
+  return { ...checked, category: "hooks" };
 }
 
 export function checkRunToJsonChecks(r: CheckRunResult): JsonCheck[] {
@@ -380,12 +417,7 @@ export function checkRunToJsonChecks(r: CheckRunResult): JsonCheck[] {
       detail: s.installed ? "installed" : "not installed",
       category: "skills",
     })),
-    ...r.hooks.map((h) => ({
-      name: h.hookName,
-      status: hookCheckStatus(h) as JsonCheck["status"],
-      detail: h.detail,
-      category: "hooks",
-    })),
+    ...r.hooks.map(hookCheckRow),
     ...(r.webSearch
       ? [
           {

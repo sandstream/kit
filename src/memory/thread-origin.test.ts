@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
 import { it } from "node:test";
 import { join } from "node:path";
 import { insertMessage, openMemoryDb, upsertSession } from "./db.js";
@@ -39,6 +40,52 @@ it("explicit session save retains its recorded origin and stays listed from the 
   const resumed = await memory(root, "resume", String(index + 1));
   assert.ok(resumed.includes(`Recorded worktree: ${sibling}`));
   assert.match(resumed, /codex resume foreign-session/);
+});
+
+it("a quarantined session cannot take precedence for an automatic bookmark", async (t) => {
+  const { root, db, memory, record } = await originFixture(t);
+  record("visible", root, "2026-01-01T00:00:00Z");
+  record("archived", root, "2026-01-02T00:00:00Z");
+  db.exec("UPDATE messages SET quarantined = 1 WHERE session_id = 'archived'");
+
+  await memory(root, "save", "automatic");
+  assert.equal(getThread(db, "automatic")?.session_id, "visible");
+  await memory(root, "save", "explicit archive", "--session=archived");
+  const archive = getThread(db, "explicit archive");
+  assert.equal(archive?.session_id, "archived");
+  assert.equal(archive?.project_path, null);
+  assert.equal(
+    db.prepare("SELECT quarantined FROM messages WHERE session_id = 'archived'").get()?.quarantined,
+    1,
+  );
+});
+
+it("a quarantined row cannot replace the recorded origin of a mixed session", async (t) => {
+  const { root, db, memory, record } = await originFixture(t);
+  const recorded = join(root, "visible");
+  const older = "2026-01-01T00:00:00Z";
+  const newer = "2026-01-02T00:00:00Z";
+  record("mixed", recorded, older);
+  record("mixed", join(root, "archive"), newer);
+  db.prepare("UPDATE messages SET quarantined = 1 WHERE timestamp = ?").run(newer);
+
+  await memory(root, "save", "mixed bookmark", "--session=mixed");
+  assert.equal(getThread(db, "mixed bookmark")?.project_path, recorded);
+});
+
+it("named and numbered resume both use the bookmark list's project scope", async (t) => {
+  const { directory, root, memory, record } = await originFixture(t);
+  const unrelated = join(directory, "unrelated");
+  mkdirSync(unrelated);
+  record("visible", root, "2026-01-01T00:00:00Z");
+  await memory(root, "save", "local only");
+
+  assert.match(await memory(root, "resume", "local only"), /codex resume visible/);
+  assert.deepEqual(JSON.parse(await memory(unrelated, "threads", "--json")), []);
+  for (const ref of ["local only", "1"]) {
+    await assert.rejects(memory(unrelated, "resume", ref), /no saved copilot/);
+    assert.match(await memory(unrelated, "resume", ref, "--global"), /codex resume visible/);
+  }
 });
 
 it("replacing a bookmark with a session without recorded cwd clears the old origin", async (t) => {

@@ -11,9 +11,10 @@ import {
   indexResults,
   type Bucket,
 } from "./coverage.js";
-import { buildStandardReport } from "./standard.js";
+import { buildStandardReport, formatStandardText } from "./standard.js";
 import { NIST_800_53 } from "./nist-800-53.js";
-import type { SecurityCheckResult } from "../check-security.js";
+import { OWASP_LLM_TOP10 } from "./owasp-llm-top10.js";
+import { bumblebeeStaleCatalogVerdict, type SecurityCheckResult } from "../check-security.js";
 
 const VALID_BUCKETS: Bucket[] = ["auto", "gap", "manual", "na"];
 
@@ -124,12 +125,12 @@ describe("coverage honesty disclaimer", () => {
     assert.match(d, /kit coverage --verify/);
   });
 
-  it("a BOUND run reports verified / failing / not-run instead", () => {
+  it("a BOUND run reports verified / failing / unverified instead", () => {
     // The bound branch must not also carry the "run --verify" hint — it IS the verified
     // run, and telling the reader to do what they just did would be noise.
     const s = { ...summarize(buildCoverageEntries()), autoVerified: 6, autoFailing: 0, autoUnrun: 1 };
     const d = honestyDisclaimer(s);
-    assert.match(d, /6 verified-passing, 0 FAILING, 1 not-run/);
+    assert.match(d, /6 verified-passing, 0 FAILING, 1 unverified/);
     assert.match(d, /mapped is not passing/);
     assert.equal(/kit coverage --verify' to bind/.test(d), false);
   });
@@ -312,6 +313,99 @@ describe("coverage --verify: an incomplete backing row does not verify a control
   });
 });
 
+describe("coverage --verify: scanner evidence status", () => {
+  const name = "bumblebee (supply-chain)";
+  const check: SecurityCheckResult = {
+    category: "supply-chain",
+    name,
+    status: "pass",
+    detail: "fixture",
+  };
+
+  it("requires fresh scanner evidence in both report builders", () => {
+    const scan = { packagesScanned: 12 } as Parameters<typeof bumblebeeStaleCatalogVerdict>[0];
+    const stale = bumblebeeStaleCatalogVerdict(scan, 111, null);
+    assert.equal(stale.status, "pass");
+    assert.equal(stale.evidenceStatus, "stale");
+    const fresh = { ...check, evidenceStatus: "complete-empty" as const };
+    for (const [row, state] of [[stale, "unrun"], [fresh, "verified"]] as const) {
+      const asvsReport = buildCoverageReport([row]);
+      const llmReport = buildStandardReport(OWASP_LLM_TOP10, [row]);
+      const asvs = asvsReport.sections.flatMap((section) => section.entries);
+      const llm = llmReport.sections.flatMap((section) => section.entries);
+      assert.equal(asvs.find((entry) => entry.requirement.id === "V14.2.4")?.evidence, state);
+      assert.equal(llm.find((entry) => entry.requirement.id === "LLM03:2025")?.evidence, state);
+      if (state === "unrun") {
+        assert.match(formatCoverageText(asvsReport), /V14\.2\.4[^\n]*\n[^\n]*\[unverified\]/);
+        assert.match(formatStandardText(llmReport), /LLM03:2025[^\n]*\n[^\n]*\[unverified\]/);
+      }
+    }
+  });
+
+  it("does not verify scanner gaps or an explicitly incomplete run", () => {
+    for (const state of [
+      "missing",
+      "malformed",
+      "partial",
+      "unsupported",
+      "unavailable",
+      "stale",
+    ] as const) {
+      assert.equal(indexResults([{ ...check, evidenceStatus: state }]).get(name), "incomplete");
+    }
+    const partial: SecurityCheckResult = {
+      ...check,
+      evidenceStatus: "complete-empty",
+      scanIncomplete: true,
+    };
+    const alongside = { ...check, name: "security policy" };
+    const mapped = ["supply-chain", "security policy"];
+    assert.equal(evidenceFor(mapped, indexResults([partial, alongside])), "unrun");
+    assert.equal(
+      evidenceFor(mapped, indexResults([{ ...partial, status: "fail" }, alongside])),
+      "failing",
+    );
+    assert.equal(indexResults([{ ...check, evidenceStatus: "complete" }]).get(name), "pass");
+  });
+});
+
+describe("coverage --verify: conflicting evidence", () => {
+  const [check] = resultsFor("pass", ["bumblebee (supply-chain)"]);
+
+  it("retains failures and incomplete evidence for a repeated name in either order", () => {
+    const stale = { ...check, evidenceStatus: "stale" as const };
+    const failed = { ...check, status: "fail" as const };
+    for (const [row, expected] of [[stale, "unrun"], [failed, "failing"]] as const) {
+      for (const results of [[row, check], [check, row]]) {
+        const report = buildCoverageReport(results);
+        const rows = report.sections.flatMap((section) => section.entries);
+        assert.equal(rows.find((entry) => entry.requirement.id === "V14.2.4")?.evidence, expected);
+      }
+    }
+  });
+
+  it("weighs both curated name spellings when the same run reports both", () => {
+    const cases = [
+      [{ ...check, evidenceStatus: "stale" as const }, { ...check, name: "supply-chain" }, "unrun"],
+      [check, { ...check, name: "supply-chain", status: "fail" as const }, "failing"],
+    ] as const;
+    for (const [first, second, expected] of cases) {
+      const report = buildStandardReport(OWASP_LLM_TOP10, [first, second]);
+      const rows = report.sections.flatMap((section) => section.entries);
+      assert.equal(rows.find((entry) => entry.requirement.id === "LLM03:2025")?.evidence, expected);
+    }
+  });
+
+  it("retains failed rule-id evidence even when a passing check has a different name", () => {
+    const ruleId = "R2-secret-argv";
+    const failed = { ...check, ruleId, status: "fail" as const };
+    const clean = { ...check, ruleId, name: "another backing check" };
+    for (const rows of [[failed, clean], [clean, failed]]) {
+      assert.equal(evidenceFor([ruleId], indexResults(rows)), "failing");
+    }
+  });
+});
+
 describe("coverage --verify: a pass that did not look at this repository verifies nothing", () => {
   // Measured: NIST 800-53 SA and SR read "verified" when their only backing row present was
   // `bumblebee (supply-chain)` passing on the baseline profile, whose detail says it read the
@@ -346,5 +440,16 @@ describe("coverage --verify: a pass that did not look at this repository verifie
 
   it("a machine-scope fail still fails the control", () => {
     assert.equal(family("SR", [{ ...bumblebee, status: "fail" }]), "failing");
+  });
+
+  it("keeps stale and incomplete evidence from an outside-repository pass", () => {
+    const projectPass = { ...bumblebee, outsideRepository: undefined };
+    const stale = { ...bumblebee, evidenceStatus: "stale" as const };
+    const incomplete = { ...bumblebee, scanIncomplete: true as const };
+    assert.equal(family("SR", [bumblebee, projectPass]), "verified");
+    for (const row of [stale, incomplete]) {
+      assert.equal(family("SR", [row, projectPass]), "unrun");
+      assert.equal(family("SR", [projectPass, row]), "unrun");
+    }
   });
 });

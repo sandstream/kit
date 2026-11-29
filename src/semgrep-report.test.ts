@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import type { JsonCheck } from "./cli-checks-shared.js";
 import { runCli } from "./cli-run.test-support.js";
@@ -39,14 +42,62 @@ it("keeps duplicate results and skipped rules from establishing a clean scan", (
 });
 
 it("retains valid findings when other records or coverage data are invalid", () => {
-  const results = [finding("ERROR"), null, finding("WARNING"), { extra: { severity: "ERROR" } }];
+  const results = [
+    { ...finding("ERROR"), start: { line: 7 } },
+    null,
+    finding("WARNING"),
+    { extra: { severity: "ERROR" } },
+  ];
   const partial = readSemgrepReport(JSON.stringify({ ...clean, results }));
   assert.equal(partial.gap, "partial");
   assert.equal(partial.count, 2);
   assert.equal(partial.blocking, true);
+  assert.deepEqual(partial.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file: "sample.js", line: 7, pattern: "sample-rule" }],
+      },
+    },
+    {
+      severity: "medium",
+      evidence: { status: "missing", reported: [{ file: "sample.js", pattern: "sample-rule" }] },
+    },
+  ]);
   const malformed = readSemgrepReport(JSON.stringify({ results }));
   assert.equal(malformed.gap, "malformed");
   assert.equal(malformed.count, 2);
+});
+
+it("distinguishes absent and invalid Semgrep coordinates without discarding safe labels", () => {
+  const starts = [undefined, {}, { line: 0 }, { line: "3" }, 3, null];
+  const results = starts.map((start) => ({ ...finding("WARNING"), start }));
+  const report = readSemgrepReport(JSON.stringify({ ...clean, results }));
+  assert.equal(report.count, starts.length);
+  assert.equal(report.blocking, false);
+  assert.equal(report.gap, undefined);
+  assert.deepEqual(
+    report.findingSources,
+    ["missing", "missing", "invalid", "invalid", "invalid", "invalid"].map((status) => ({
+      severity: "medium",
+      evidence: { status, reported: [{ file: "sample.js", pattern: "sample-rule" }] },
+    })),
+  );
+});
+
+it("keeps only labels that pass validation when a Semgrep coordinate cannot be used", () => {
+  const results = [
+    { ...finding("ERROR"), path: "sample\n.js", start: { line: 7 } },
+    { ...finding("WARNING"), check_id: "sample\n-rule" },
+  ];
+  const report = readSemgrepReport(JSON.stringify({ ...clean, results }));
+  assert.equal(report.count, 2);
+  assert.equal(report.blocking, true);
+  assert.deepEqual(report.findingSources, [
+    { severity: "high", evidence: { status: "invalid", reported: [{ pattern: "sample-rule" }] } },
+    { severity: "medium", evidence: { status: "invalid", reported: [{ file: "sample.js" }] } },
+  ]);
 });
 
 it("recognizes native severity names and excludes informational findings from the gate count", () => {
@@ -57,18 +108,132 @@ it("recognizes native severity names and excludes informational findings from th
   assert.equal(report.blocking, true);
 });
 
+it("binds scoped native paths, including an in-project absolute path", (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "kit-semgrep-scoped-")));
+  t.after(() => rmTemp(root));
+  const file = join(root, "sample.js");
+  writeFileSync(file, "// fixture\nconst value = 1;\n");
+  for (const path of ["sample.js", file]) {
+    const { gap, scanned, findingSources } = readSemgrepReport(
+      JSON.stringify({
+        ...clean,
+        paths: { scanned: [path, path] },
+        results: [{ ...finding("ERROR"), path, start: { line: 2 } }],
+      }),
+      root,
+    );
+    assert.equal(gap, undefined);
+    assert.equal(scanned, 1);
+    assert.deepEqual(findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [{ file: "sample.js", line: 2, pattern: "sample-rule" }],
+        },
+      },
+    ]);
+  }
+});
+
+it("keeps observed scope disputes and missing coordinates visible without certifying them", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-scope-gap-"));
+  t.after(() => rmTemp(root));
+  for (const file of ["sample.js", "other.js"]) writeFileSync(join(root, file), "// fixture\n");
+  const result = readSemgrepReport(
+    JSON.stringify({
+      ...clean,
+      results: [{ ...finding("ERROR"), path: "other.js", start: { line: 1 } }, finding("WARNING")],
+    }),
+    root,
+  );
+  assert.equal(result.gap, "partial");
+  assert.equal(result.count, 2);
+  assert.equal(result.blocking, true);
+  assert.deepEqual(result.findingSources, [
+    {
+      severity: "high",
+      evidence: { status: "invalid", reported: [{ file: "other.js", pattern: "sample-rule" }] },
+    },
+    {
+      severity: "medium",
+      evidence: { status: "missing", reported: [{ file: "sample.js", pattern: "sample-rule" }] },
+    },
+  ]);
+});
+
+it("does not certify invented targets or convert unsupported formats to scope gaps", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-scope-absent-"));
+  t.after(() => rmTemp(root));
+  const absent = readSemgrepReport(JSON.stringify(clean), root);
+  assert.equal(absent.gap, "partial");
+  assert.equal(absent.scanned, 0);
+  assert.equal(
+    readSemgrepReport(JSON.stringify({ version: "2.1.0", runs: [] }), root).gap,
+    "unsupported",
+  );
+});
+
 const posix = { skip: process.platform === "win32" ? "scanner fixture uses POSIX shell" : false };
+
+function sarifEnvelope(results: object[]): object {
+  return { version: "2.1.0", runs: [{ tool: { driver: { name: "Semgrep OSS" } }, results }] };
+}
+
+function pairedFixture(report: object): object {
+  const { results } = report as {
+    results?: Array<ReturnType<typeof finding> & { start?: { line?: number; col?: number } }>;
+  };
+  return sarifEnvelope(
+    (results ?? [])
+      .filter((row) => row?.check_id && row.path)
+      .map((row) => ({
+        ruleId: row.check_id,
+        level: row.extra.severity === "WARNING" ? "warning" : "error",
+        message: { text: "Inert report fixture" },
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: row.path },
+              ...(row.start && {
+                region: { startLine: row.start.line, startColumn: row.start.col },
+              }),
+            },
+          },
+        ],
+      })),
+  );
+}
+
+function shellJson(report: object): string {
+  return `'${JSON.stringify(report).replaceAll("'", "'\\''")}'`;
+}
 
 async function checkWithSemgrep(
   t: TestContext,
   report: object,
-  options: { exit?: number; lenient?: true; missingConfig?: true } = {},
+  options: { exit?: number; lenient?: true; missingConfig?: true; sarif?: object | null } = {},
 ) {
   const fixture = makeFixture();
   t.after(() => rmTemp(fixture.dir));
   toml(fixture, "version = 1\n[memory]\ntrack_findings = false\n");
-  const json = JSON.stringify(report).replaceAll("'", "'\\''");
-  tool(fixture, "semgrep", `printf '%s\\n' '${json}'\nexit ${options.exit ?? 0}`);
+  writeFileSync(join(fixture.dir, "sample.js"), "// fixture\nconst value = 1;\n");
+  const paired = options.sarif === undefined ? pairedFixture(report) : options.sarif;
+  const sidecar = paired
+    ? `while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--sarif-output" ]; then
+    shift
+    printf '%s\\n' ${shellJson(paired)} > "$1"
+    break
+  fi
+  shift
+done\n`
+    : "";
+  tool(
+    fixture,
+    "semgrep",
+    `${sidecar}printf '%s\\n' ${shellJson(report)}\nexit ${options.exit ?? 0}`,
+  );
   const flags = options.lenient ? ["--lenient"] : [];
   const run = await runCli(
     ["check", "--category", "security", "--json", "--no-auto-install", ...flags],
@@ -111,6 +276,114 @@ it("accepts a successful empty Semgrep report with scanned files", posix, async 
   assert.match(row.detail, /1 scanned file/);
 });
 
+it(
+  "keeps a Semgrep finding with a position after the file ends in check JSON",
+  posix,
+  async (t) => {
+    const report = { ...clean, results: [{ ...finding("ERROR"), start: { line: 3 } }] };
+    const { row, exit } = await checkWithSemgrep(t, report, { lenient: true });
+    assert.equal(exit, 1);
+    assert.equal(row.status, "fail");
+    assert.equal(row.evidenceStatus, "partial");
+    assert.equal(row.hasFindings, true);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        evidence: { status: "invalid", reported: [{ file: "sample.js", pattern: "sample-rule" }] },
+      },
+    ]);
+  },
+);
+
+it(
+  "keeps verified extra Semgrep positions and marks an invalid extra partial in check JSON",
+  posix,
+  async (t) => {
+    const report = { ...clean, results: [{ ...finding("ERROR"), start: { line: 2 } }] };
+    const sarif = sarifEnvelope([
+      {
+        ruleId: "sample-rule",
+        level: "error",
+        message: { text: "Ordinary fixture finding" },
+        locations: [2, 1, 3].map((startLine) => ({
+          physicalLocation: { artifactLocation: { uri: "sample.js" }, region: { startLine } },
+        })),
+      },
+    ]);
+    const { row, exit } = await checkWithSemgrep(t, report, { lenient: true, sarif });
+    const labels = { file: "sample.js", pattern: "sample-rule" };
+    assert.equal(exit, 1);
+    assert.equal(row.evidenceStatus, "partial");
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [2, 1].map((line) => ({ ...labels, line })),
+          reported: [labels],
+        },
+      },
+      { severity: "high", evidence: { status: "invalid", reported: [labels] } },
+    ]);
+  },
+);
+
+it(
+  "keeps a Semgrep-reported suppression active when its reason has no verified authority",
+  posix,
+  async (t) => {
+    const sarif = sarifEnvelope([
+      {
+        ruleId: "sample-rule",
+        level: "error",
+        message: { text: "Inert marked observation" },
+        suppressions: [{ kind: "inSource", justification: "Report-only fixture reason" }],
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: "sample.js" },
+              region: { startLine: 2, startColumn: 1 },
+            },
+          },
+        ],
+      },
+    ]);
+    const { row, exit } = await checkWithSemgrep(t, clean, { sarif });
+    assert.equal(exit, 1);
+    assert.equal(row.status, "fail");
+    assert.equal(row.evidenceStatus, "complete");
+    assert.equal(row.hasFindings, true);
+    assert.match(row.detail, /unverified suppression/);
+    assert.doesNotMatch(JSON.stringify(row), /Report-only fixture reason/);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [{ file: "sample.js", line: 2, pattern: "sample-rule" }],
+        },
+      },
+    ]);
+    assert.deepEqual(row.reportedMarks, [
+      {
+        status: "unverified",
+        sourceEvidence: {
+          status: "located",
+          locations: [{ file: "sample.js", line: 2, pattern: "sample-rule" }],
+        },
+      },
+    ]);
+  },
+);
+
+it("does not establish a clean Semgrep check without the paired report", posix, async (t) => {
+  const { row, exit } = await checkWithSemgrep(t, clean, { sarif: null });
+  assert.equal(exit, 1);
+  assert.equal(row.status, "warn");
+  assert.equal(row.evidenceStatus, "partial");
+  assert.equal(row.scanIncomplete, true);
+});
+
 it("marks an exit-zero Semgrep report with scan errors as incomplete", posix, async (t) => {
   const report = { ...clean, errors: [{ code: 3, type: "Syntax error" }] };
   const { row } = await checkWithSemgrep(t, report);
@@ -119,6 +392,28 @@ it("marks an exit-zero Semgrep report with scan errors as incomplete", posix, as
   assert.equal(row.didNotRun, true);
   assert.match(row.detail, /1 scan error/);
 });
+
+it(
+  "retains a scoped-report disagreement without claiming a physical line in check JSON",
+  posix,
+  async (t) => {
+    const report = {
+      ...clean,
+      results: [{ ...finding("ERROR"), path: "another.js", start: { line: 1 } }],
+    };
+    const { row, exit } = await checkWithSemgrep(t, report, { lenient: true });
+    assert.equal(exit, 1);
+    assert.equal(row.status, "fail");
+    assert.equal(row.evidenceStatus, "partial");
+    assert.equal(row.hasFindings, true);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        evidence: { status: "invalid", reported: [{ file: "another.js", pattern: "sample-rule" }] },
+      },
+    ]);
+  },
+);
 
 it(
   "keeps a valid blocking finding from an incomplete Semgrep run in lenient mode",

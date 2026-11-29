@@ -10,19 +10,27 @@
  *
  * A package linked from elsewhere (`npm link`) is a symbolic link and is skipped: its version is
  * whatever the linked folder holds. Volta keeps global packages in its own layout and is not read.
- * Kit's own tools (the scanners kit installs through mise) are not covered here. Node only, and not
- * read on Windows.
+ * Also reads supported top-level npm tools that the project declares for mise. This check does
+ * not read Windows installations.
  */
-import { lstatSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, normalize, resolve } from "node:path";
 
 import type { SecurityCheckResult } from "./check-security.js";
 import { inventoryNodeInstalls } from "./check-installs.js";
 import type { InstallEntry, InstallRoots } from "./check-installs.js";
+import type { ToolConfig } from "./config.js";
+import {
+  hasConfiguredMiseNpmTools,
+  inventoryMiseNpmTools,
+  MISE_KIT_NPM_TOOL_ORIGIN,
+} from "./check-mise-npm-inventory.js";
+import { npmGlobalPrefixes } from "./npm-global-prefix.js";
 import { osvFinding } from "./osv-summary.js";
-import { OSV_EXITS, readOsvReport } from "./osv-report.js";
-import { scannerEvidence, scannerGap } from "./check-scanner-evidence.js";
+import { OSV_EXITS, readOsvReport, type OsvReport } from "./osv-report.js";
+import { runOsvSourceScan } from "./osv-source-check.js";
+import { scannerEvidence, scannerGap, type ScannerGap } from "./check-scanner-evidence.js";
 import { airGapView } from "./triage-cooling.js";
 import type { AirGapView } from "./triage-cooling.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
@@ -38,11 +46,27 @@ export interface GlobalPackage {
 }
 
 const NAME = "global npm packages";
+const LOCKFILE = "package-lock.json";
 const NPM_NAME = /^(@[A-Za-z0-9._-]+\/)?[A-Za-z0-9._-]+$/;
 const VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/;
 const MAX_PER_FOLDER = 500;
 const MAX_UPDATE_NAMES = 5;
 const base = { category: "supply-chain", name: NAME } as const;
+
+const INVENTORY_LIMIT: ScannerGap = {
+  status: "partial",
+  reason: "the global npm package inventory reached a folder limit",
+};
+
+const INVENTORY_UNREADABLE: ScannerGap = {
+  status: "partial",
+  reason: "a global npm package folder or manifest could not be read",
+};
+const PREFIX_UNREADABLE: ScannerGap = {
+  status: "partial",
+  reason: "npm prefix configuration could not be read or resolved",
+};
+type NoteInventoryGap = (gap: ScannerGap) => void;
 
 /** Printable ASCII on one line: a folder name must not forge a line of the report. */
 function plain(value: unknown, max = 80): string {
@@ -51,7 +75,7 @@ function plain(value: unknown, max = 80): string {
     .slice(0, max);
 }
 
-function realFolders(dir: string): string[] {
+function realFolders(dir: string, noteGap?: NoteInventoryGap): string[] {
   try {
     return readdirSync(dir).filter((name) => {
       if (name.startsWith(".")) return false;
@@ -59,15 +83,22 @@ function realFolders(dir: string): string[] {
         const info = lstatSync(join(dir, name));
         return info.isDirectory() && !info.isSymbolicLink();
       } catch {
+        noteGap?.(INVENTORY_UNREADABLE);
         return false;
       }
     });
-  } catch {
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") noteGap?.(INVENTORY_UNREADABLE);
     return [];
   }
 }
 
-function readPackage(dir: string, expected: string): { name: string; version: string } | null {
+function readPackage(
+  dir: string,
+  expected: string,
+  noteGap?: NoteInventoryGap,
+): { name: string; version: string } | null {
   try {
     const text = readRegularFileIfPresent(join(dir, "package.json"));
     if (text === null) return null;
@@ -79,22 +110,29 @@ function readPackage(dir: string, expected: string): { name: string; version: st
       name === expected &&
       typeof version === "string" &&
       VERSION.test(version);
+    if (!ok) noteGap?.(INVENTORY_UNREADABLE);
     return ok ? { name, version } : null;
   } catch {
+    noteGap?.(INVENTORY_UNREADABLE);
     return null;
   }
 }
 
 /** The packages directly under one `node_modules`, scoped ones included. */
-function packagesIn(modules: string): { name: string; version: string }[] {
+function packagesIn(
+  modules: string,
+  noteGap?: NoteInventoryGap,
+): { name: string; version: string }[] {
   const out: { name: string; version: string }[] = [];
-  for (const entry of realFolders(modules).slice(0, MAX_PER_FOLDER)) {
+  const entries = realFolders(modules, noteGap);
+  if (entries.length > MAX_PER_FOLDER) noteGap?.(INVENTORY_LIMIT);
+  for (const entry of entries.slice(0, MAX_PER_FOLDER)) {
     const candidates = entry.startsWith("@")
-      ? realFolders(join(modules, entry)).map((sub) => `${entry}/${sub}`)
+      ? realFolders(join(modules, entry), noteGap).map((sub) => `${entry}/${sub}`)
       : [entry];
     for (const name of candidates) {
       if (!NPM_NAME.test(name)) continue;
-      const found = readPackage(join(modules, name), name);
+      const found = readPackage(join(modules, name), name, noteGap);
       if (found) out.push(found);
     }
   }
@@ -107,7 +145,11 @@ interface ModuleDir {
 }
 
 /** The `node_modules` folders that hold global packages, by manager layout. Volta is not read. */
-function moduleDirs(roots: InstallRoots, installs: InstallEntry[]): ModuleDir[] {
+function moduleDirs(
+  roots: InstallRoots,
+  installs: InstallEntry[],
+  noteGap?: NoteInventoryGap,
+): ModuleDir[] {
   const out: ModuleDir[] = [];
   for (const e of installs) {
     const label = `${e.manager} node ${plain(e.version, 20)}`;
@@ -122,40 +164,26 @@ function moduleDirs(roots: InstallRoots, installs: InstallEntry[]): ModuleDir[] 
       });
     }
   }
-  const prefix = npmPrefix(roots);
-  if (prefix) out.push({ dir: join(prefix, "lib", "node_modules"), where: "npm prefix" });
-  return out;
-}
-
-const HOME_VARIABLE = "$" + "{HOME}";
-
-/** The prefix `npm i -g` installs under, from the environment or from a `prefix=` line in ~/.npmrc. */
-function npmPrefix(roots: InstallRoots): string | null {
-  const env = roots.env;
-  const fromEnv = env.NPM_CONFIG_PREFIX || env.npm_config_prefix;
-  if (fromEnv) return fromEnv;
-  try {
-    const text = readRegularFileIfPresent(join(roots.home, ".npmrc"));
-    const line = text?.split("\n").find((l) => l.trim().startsWith("prefix"));
-    const raw = line?.split("=").slice(1).join("=").trim();
-    if (!raw) return null;
-    const home = env.HOME || roots.home;
-    const expanded = raw.split(HOME_VARIABLE).join(home);
-    return expanded.startsWith("~") ? home + expanded.slice(1) : expanded;
-  } catch {
-    return null;
+  const defaults = [roots.systemPrefix, ...out.map(({ dir }) => dirname(dirname(dir)))];
+  const prefixes = npmGlobalPrefixes(roots.home, roots.env, defaults, () => {
+    noteGap?.(PREFIX_UNREADABLE);
+  });
+  for (const prefix of prefixes) {
+    out.push({ dir: join(prefix, "lib", "node_modules"), where: "npm prefix" });
   }
+  return out;
 }
 
 /** Every global package, once, with every place it lives. Reads folders only. */
 export function inventoryGlobalPackages(
   roots: InstallRoots,
   installs: InstallEntry[],
+  noteGap?: NoteInventoryGap,
 ): GlobalPackage[] {
   const byKey = new Map<string, GlobalPackage>();
   const seen = new Set<string>();
-  for (const { dir, where } of moduleDirs(roots, installs)) {
-    for (const p of packagesIn(dir)) {
+  for (const { dir, where } of moduleDirs(roots, installs, noteGap)) {
+    for (const p of packagesIn(dir, noteGap)) {
       const key = `${p.name}@${p.version}`;
       const known = byKey.get(key);
       const stamp = `${dir}\u0000${key}`;
@@ -182,14 +210,25 @@ export function syntheticLockfile(pkgs: GlobalPackage[]): string {
   return `${JSON.stringify({ name: "kit-global-packages", lockfileVersion: 3, requires: true, packages }, null, 2)}\n`;
 }
 
-function unverified(why: string, suggestion?: string): SecurityCheckResult {
-  return {
+function unverified(
+  why: string,
+  suggestion?: string,
+  miseScope?: { inventoryGap?: ScannerGap },
+): SecurityCheckResult {
+  const row: SecurityCheckResult = {
     ...base,
     status: "warn",
     severity: "medium",
     detail: `unverified: ${plain(why, 200)}`,
     ...(suggestion ? { suggestion } : {}),
   };
+  if (!miseScope) return row;
+  const { inventoryGap } = miseScope;
+  return scannerEvidence(row, 0, {
+    status: "unavailable",
+    reason: inventoryGap ? `${why}. ${inventoryGap.reason}` : why,
+    didNotStart: true,
+  });
 }
 
 function whereText(pkgs: GlobalPackage[], affected: { name: string; version: string }[]): string {
@@ -208,12 +247,71 @@ function whereText(pkgs: GlobalPackage[], affected: { name: string; version: str
     .join("; ");
 }
 
+function globalUpdateSuggestion(
+  pkgs: GlobalPackage[],
+  affected: { name: string; version: string }[],
+): string | undefined {
+  const globalPackages = pkgs.filter((pkg) =>
+    pkg.where.some((origin) => origin !== MISE_KIT_NPM_TOOL_ORIGIN),
+  );
+  const names = affected
+    .filter((item) =>
+      globalPackages.some((pkg) => pkg.name === item.name && pkg.version === item.version),
+    )
+    .map(({ name }) => name)
+    .filter((name) => NPM_NAME.test(name));
+  return (
+    [...new Set(names)]
+      .slice(0, MAX_UPDATE_NAMES)
+      .map((name) => `npm install -g ${name}@latest`)
+      .join("; ") || undefined
+  );
+}
+
+function packageScope(pkgs: GlobalPackage[]): string {
+  return pkgs.some((pkg) => pkg.where.includes(MISE_KIT_NPM_TOOL_ORIGIN))
+    ? "installed npm packages, including configured mise Kit npm tools"
+    : "global npm packages";
+}
+
+function globalInventoryGap(
+  pkgs: GlobalPackage[],
+  report: OsvReport,
+  lockfile?: string,
+): ScannerGap | undefined {
+  if (!report.sources.length && !report.unidentifiedSource)
+    return { status: "missing", reason: "OSV did not report the global npm lockfile" };
+  const sourceMatches = ({ path, type }: OsvReport["sources"][number]) =>
+    type === "lockfile" &&
+    (lockfile ? resolve(dirname(lockfile), path) === lockfile : normalize(path) === LOCKFILE);
+  if (report.unidentifiedSource || !report.sources.every(sourceMatches))
+    return {
+      status: "partial",
+      reason: "OSV reported a source other than the global npm lockfile",
+    };
+  const expected = new Set(pkgs.map(({ name, version }) => JSON.stringify([name, version])));
+  const observed = new Set(
+    report.inventory.map(({ ecosystem, name, version }) =>
+      ecosystem === "npm" && version ? JSON.stringify([name, version]) : "",
+    ),
+  );
+  if (observed.size !== expected.size || [...observed].some((key) => !expected.has(key)))
+    return {
+      status: "partial",
+      reason: "OSV did not report the exact global npm package versions",
+    };
+  return undefined;
+}
+
 /** The verdict for the packages and the scanner output. Pure. */
 export function judgeGlobalPackages(
   pkgs: GlobalPackage[],
   run: GlobalOsvRun | null,
+  inventoryGap?: ScannerGap,
 ): SecurityCheckResult {
   if (pkgs.length === 0) {
+    if (inventoryGap)
+      return scannerEvidence({ ...base, status: "warn", detail: "" }, 0, inventoryGap);
     return {
       ...base,
       status: "skip",
@@ -221,39 +319,39 @@ export function judgeGlobalPackages(
     };
   }
   if (run === null)
-    return unverified(`osv-scanner gave no result for ${pkgs.length} global npm packages`);
+    return scannerEvidence({ ...base, status: "warn", detail: "" }, 0, {
+      status: "unavailable",
+      reason: `osv-scanner gave no result for ${pkgs.length} global npm packages`,
+    });
   const report = readOsvReport(run.stdout);
   const { count } = report;
-  const gap = scannerGap(report, { ...run, ok: run.code === 0, exitCode: run.code }, OSV_EXITS);
+  const gap =
+    scannerGap(report, { ...run, ok: run.code === 0, exitCode: run.code }, OSV_EXITS) ??
+    inventoryGap ??
+    globalInventoryGap(pkgs, report, run.lockfile);
   if (count === 0) {
     const row: SecurityCheckResult = {
       ...base,
       status: "pass",
-      detail: `${pkgs.length} global npm packages, none with a known vulnerability`,
+      detail: `${pkgs.length} ${packageScope(pkgs)}, none with a known vulnerability`,
     };
     return scannerEvidence(row, count, gap);
   }
   const finding = osvFinding(NAME, report);
   const affected = finding.affected ?? [];
-  const names = [...new Set(affected.map((a) => a.name))].filter((n) => NPM_NAME.test(n));
   const detail = finding.detail.replace(/\s*-run: osv-scanner -r \.$/, "");
   return scannerEvidence(
     {
       ...finding,
       detail: `${detail}. Where: ${whereText(pkgs, affected)}`,
-      suggestion: names.length
-        ? names
-            .slice(0, MAX_UPDATE_NAMES)
-            .map((n) => `npm install -g ${n}@latest`)
-            .join("; ")
-        : undefined,
+      suggestion: globalUpdateSuggestion(pkgs, affected),
     },
     count,
     gap,
   );
 }
 
-type GlobalOsvRun = { code: number } & Pick<
+type GlobalOsvRun = { code: number; lockfile?: string } & Pick<
   ExecResult,
   "stdout" | "truncated" | "timedOut" | "noNumericExitStatus" | "didNotStart"
 >;
@@ -262,7 +360,11 @@ export interface GlobalDeps {
   platform: string;
   roots: InstallRoots;
   installs: (roots: InstallRoots) => InstallEntry[];
-  packages: (roots: InstallRoots, installs: InstallEntry[]) => GlobalPackage[];
+  packages: (
+    roots: InstallRoots,
+    installs: InstallEntry[],
+    noteGap?: NoteInventoryGap,
+  ) => GlobalPackage[];
   detectNode: (root: string) => { declared: string | null } | null;
   osvBin: () => Promise<string | null>;
   runOsv: (bin: string, dir: string) => Promise<GlobalOsvRun>;
@@ -278,16 +380,15 @@ function defaultDeps(): GlobalDeps {
   ];
   return {
     platform: process.platform,
-    roots: { home: env.HOME ?? "", env, brewPrefixes: prefixes, systemPrefix: "/usr/local" },
+    roots: { home: env.HOME || homedir(), env, brewPrefixes: prefixes, systemPrefix: "/usr/local" },
     installs: inventoryNodeInstalls,
     packages: inventoryGlobalPackages,
     detectNode: (root) => detectRuntimes(root).find((r) => r.id === "node") ?? null,
     osvBin: () => resolveToolBin("osv-scanner"),
     runOsv: async (bin, dir) => {
-      const r = await execFileNoThrow(bin, ["--format", "json", "-r", "."], {
-        timeout: 120_000,
-        cwd: dir,
-      });
+      const r = await runOsvSourceScan(["--format", "json", "--lockfile", LOCKFILE], (args) =>
+        execFileNoThrow(bin, args, { timeout: 120_000, cwd: dir }),
+      );
       return { ...r, code: r.exitCode };
     },
     airGap: airGapView,
@@ -301,8 +402,10 @@ async function scan(
 ): Promise<GlobalOsvRun | null> {
   const dir = mkdtempSync(join(tmpdir(), "kit-global-packages-"));
   try {
-    writeFileSync(join(dir, "package-lock.json"), syntheticLockfile(pkgs), { mode: 0o600 });
-    return await d.runOsv(bin, dir);
+    const root = realpathSync(dir);
+    const lockfile = join(root, LOCKFILE);
+    writeFileSync(lockfile, syntheticLockfile(pkgs), { mode: 0o600 });
+    return { ...(await d.runOsv(bin, root)), lockfile };
   } catch {
     return null;
   } finally {
@@ -310,34 +413,78 @@ async function scan(
   }
 }
 
-/** The global packages row for a project that uses Node. Nothing for one that does not. */
+function collectPackages(d: GlobalDeps, nodeProject: boolean, tools: ToolConfig | undefined) {
+  const gaps: { globals?: ScannerGap; mise?: ScannerGap } = {};
+  const globals = nodeProject
+    ? d.packages(d.roots, d.installs(d.roots), (gap) => {
+        gaps.globals ??= gap;
+      })
+    : [];
+  const toolPackages = inventoryMiseNpmTools(tools, d.roots, (gap) => {
+    gaps.mise = gap;
+  });
+  const key = (pkg: GlobalPackage) => `${pkg.name}@${pkg.version}`;
+  const combined = new Map(globals.map((pkg) => [key(pkg), pkg]));
+  for (const pkg of toolPackages) {
+    const other = combined.get(key(pkg));
+    combined.set(key(pkg), { ...pkg, where: [...pkg.where, ...(other?.where ?? [])] });
+  }
+  const pkgs = [...combined.values()];
+  const inventoryGap: ScannerGap | undefined = gaps.mise
+    ? {
+        status: gaps.globals || pkgs.length > 0 ? "partial" : gaps.mise.status,
+        reason: gaps.globals ? `${gaps.mise.reason}. ${gaps.globals.reason}` : gaps.mise.reason,
+        ...(pkgs.length ? {} : { didNotStart: true }),
+      }
+    : gaps.globals;
+  return { pkgs, inventoryGap };
+}
+
+/** Check global Node packages and the configured mise npm tool inventory. */
 export async function checkGlobalPackages(
   root: string,
   deps?: Partial<GlobalDeps>,
+  tools?: ToolConfig,
+  inheritedAirGap = false,
 ): Promise<SecurityCheckResult[]> {
   const d: GlobalDeps = { ...defaultDeps(), ...deps };
-  if (d.detectNode(root) === null) return [];
+  const nodeProject = d.detectNode(root) !== null;
+  const miseConfigured = hasConfiguredMiseNpmTools(tools);
+  if (!nodeProject && !miseConfigured) return [];
   if (d.platform === "win32") {
+    if (miseConfigured)
+      return [
+        judgeGlobalPackages([], null, {
+          status: "unsupported",
+          reason: "the configured mise Kit npm tool inventory is not supported on Windows",
+          didNotStart: true,
+        }),
+      ];
     return [{ ...base, status: "skip", detail: "global packages are not read on Windows yet" }];
   }
-  const pkgs = d.packages(d.roots, d.installs(d.roots));
-  if (pkgs.length === 0) return [judgeGlobalPackages(pkgs, null)];
-  if ((await d.airGap(root)).enabled) {
+  const { pkgs, inventoryGap } = collectPackages(d, nodeProject, tools);
+  if (pkgs.length === 0) return [judgeGlobalPackages(pkgs, null, inventoryGap)];
+  const scope = packageScope(pkgs);
+  const miseScope = miseConfigured ? { inventoryGap } : undefined;
+  if (inheritedAirGap || (await d.airGap(root)).enabled) {
     return [
       unverified(
-        `air-gap is on, so the advisories of ${pkgs.length} global npm packages are not queried`,
+        `air-gap is on, so the advisories of ${pkgs.length} ${scope} are not queried`,
+        undefined,
+        miseScope,
       ),
     ];
   }
   const bin = await d.osvBin();
   if (!bin) {
-    const why = `osv-scanner is not installed, so ${pkgs.length} global npm packages are not scanned`;
+    const why = `osv-scanner is not installed, so ${pkgs.length} ${scope} are not scanned`;
     return [
       unverified(
         why,
         "Install osv-scanner (mise use aqua:google/osv-scanner) and run kit check again",
+        miseScope,
       ),
     ];
   }
-  return [judgeGlobalPackages(pkgs, await scan(bin, pkgs, d))];
+  return [judgeGlobalPackages(pkgs, await scan(bin, pkgs, d), inventoryGap)];
 }

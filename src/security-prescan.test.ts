@@ -231,16 +231,16 @@ describe("diffReports", () => {
     assert.equal(diff.unchanged.length, 1);
   });
 
-  it("identifies removed findings when latest is missing baseline entries", () => {
+  it("keeps absent legacy findings unverified without comparable evidence", () => {
     const baseline = mkReport([
       { category: "gitignore-holes", detail: "x" },
-      { category: "secret-leak", detail: "y" },
+      { category: "tracked-secret-files", detail: "y" },
     ]);
     const latest = mkReport([{ category: "gitignore-holes", detail: "x" }]);
     const diff = diffReports(baseline, latest);
     assert.equal(diff.added.length, 0);
-    assert.equal(diff.removed.length, 1);
-    assert.equal(diff.removed[0].category, "secret-leak");
+    assert.equal(diff.removed.length, 0);
+    assert.equal(diff.unverified?.[0].category, "tracked-secret-files");
     assert.equal(diff.unchanged.length, 1);
   });
 
@@ -257,7 +257,7 @@ describe("diffReports", () => {
     const latest = mkReport([{ category: "secret-leak", detail: "file-b leaked" }]);
     const diff = diffReports(baseline, latest);
     assert.equal(diff.added.length, 1);
-    assert.equal(diff.removed.length, 1);
+    assert.deepEqual(diff.unverified, baseline.findings);
     assert.equal(diff.unchanged.length, 0);
   });
 
@@ -283,9 +283,9 @@ describe("diffReports", () => {
     const latest = mkReport([{ category: "new", detail: "regression" }]);
     const md = renderDiff(diffReports(baseline, latest));
     assert.match(md, /Added \(regressions\)\*\*: 1/);
-    assert.match(md, /Removed \(fixed\)\*\*: 1/);
+    assert.match(md, /Removed \(absent from scan\)\*\*: 0/);
     assert.match(md, /REGRESSIONS/);
-    assert.match(md, /FIXED/);
+    assert.match(md, /Prior findings unresolved: 1/);
   });
 
   it("renderDiff handles no-drift case", () => {
@@ -466,7 +466,7 @@ describe("renderDiff", () => {
     const md = renderDiff({ added: [], removed: [], unchanged: [] });
     assert.match(md, /^# kit prescan diff$/m);
     assert.match(md, /- \*\*Added \(regressions\)\*\*: 0$/m);
-    assert.match(md, /- \*\*Removed \(fixed\)\*\*: 0$/m);
+    assert.match(md, /- \*\*Removed \(absent from scan\)\*\*: 0$/m);
     assert.match(md, /- \*\*Unchanged \(persistent\)\*\*: 0$/m);
   });
 
@@ -476,7 +476,7 @@ describe("renderDiff", () => {
     // both render the reassuring No-drift block. Pinning the wording so a
     // future change that distinguishes the two is a deliberate, visible one.
     assert.match(md, /## No drift/);
-    assert.match(md, /0 finding\(s\) carried over unchanged\. No regressions, no fixes\./);
+    assert.match(md, /0 finding\(s\) unchanged\. No new findings or verified absences\./);
   });
 
   it("suppresses the 'No drift' block whenever anything was added", () => {
@@ -490,20 +490,20 @@ describe("renderDiff", () => {
   it("suppresses the 'No drift' block whenever anything was removed", () => {
     const md = renderDiff({ added: [], removed: [mkFinding({})], unchanged: [] });
     assert.ok(!md.includes("No drift"), md);
-    assert.match(md, /## FIXED — gone since baseline \(1\)/);
+    assert.match(md, /## ABSENT IN COMPARABLE SCAN \(1\)/);
   });
 
-  it("places the regressions section before the fixed section", () => {
+  it("places the regressions section before verified absences", () => {
     const md = renderDiff({
       added: [mkFinding({ category: "new-leak" })],
       removed: [mkFinding({ category: "old-hole" })],
       unchanged: [],
     });
     const regressionsAt = md.indexOf("## REGRESSIONS");
-    const fixedAt = md.indexOf("## FIXED");
-    assert.ok(regressionsAt >= 0 && fixedAt >= 0, md);
+    const absentAt = md.indexOf("## ABSENT IN COMPARABLE SCAN");
+    assert.ok(regressionsAt >= 0 && absentAt >= 0, md);
     // Bad news first: regressions are what the reader must act on.
-    assert.ok(regressionsAt < fixedAt, `REGRESSIONS at ${regressionsAt}, FIXED at ${fixedAt}`);
+    assert.ok(regressionsAt < absentAt, `REGRESSIONS at ${regressionsAt}, ABSENT at ${absentAt}`);
   });
 
   it("preserves the caller's ordering of findings within a section", () => {
@@ -556,7 +556,7 @@ describe("renderDiff", () => {
 
   it("omits a section entirely rather than printing an empty heading", () => {
     const addedOnly = renderDiff({ added: [mkFinding({})], removed: [], unchanged: [] });
-    assert.ok(!addedOnly.includes("## FIXED"), addedOnly);
+    assert.ok(!addedOnly.includes("## ABSENT IN COMPARABLE SCAN"), addedOnly);
     const removedOnly = renderDiff({ added: [], removed: [mkFinding({})], unchanged: [] });
     assert.ok(!removedOnly.includes("## REGRESSIONS"), removedOnly);
   });
@@ -571,7 +571,7 @@ describe("renderDiff", () => {
       removed: [],
       unchanged: [],
     });
-    assert.match(md, /- \*\*Removed \(fixed\)\*\*: 0$/m);
+    assert.match(md, /- \*\*Removed \(absent from scan\)\*\*: 0$/m);
     assert.ok(md.includes("## FIXED — gone since baseline (99)"), md);
   });
 

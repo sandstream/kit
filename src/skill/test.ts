@@ -127,6 +127,25 @@ function readTextValue(lines: string[], i: number, value: string): string {
  * as the body.
  */
 export function parseSkillManifest(raw: string): SkillManifest {
+  return parseManifest(raw);
+}
+
+/** The last allowed-tools declaration used by the manifest parser, from the same text. */
+export function parseSkillManifestWithToolSource(raw: string): {
+  manifest: SkillManifest;
+  declaration?: { line: number; value: string };
+} {
+  const source: { declaration?: { line: number; value: string } } = {};
+  const manifest = parseManifest(raw, (line, value) => {
+    source.declaration = { line, value };
+  });
+  return { manifest, ...source };
+}
+
+function parseManifest(
+  raw: string,
+  observeAllowedTools?: (line: number, value: string) => void,
+): SkillManifest {
   const text = raw.replace(/\r\n/g, "\n");
   const fm = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   if (!fm) {
@@ -163,6 +182,7 @@ export function parseSkillManifest(raw: string): SkillManifest {
         blockItems.push(unquote(item[1]));
       }
       manifest.allowedTools = parseList(value, blockItems);
+      observeAllowedTools?.(i + 2, value);
     }
   }
 

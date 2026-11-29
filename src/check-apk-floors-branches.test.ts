@@ -86,6 +86,13 @@ for (const failedBranch of ["v3.23", "v3.24"]) {
       assert.equal(result.didNotRun, true);
       assert.ok(result.detail.includes(failedBranch));
       assert.ok(result.detail.includes(failedBranch === "v3.23" ? NEWER : OLDER));
+      assert.deepEqual(
+        result.findingSources?.map(({ evidence }) => evidence),
+        [
+          { status: "located", locations: [{ file: "Dockerfile", line: 2, pattern: OLDER }] },
+          { status: "located", locations: [{ file: "Dockerfile", line: 5, pattern: NEWER }] },
+        ],
+      );
       assert.equal(gateStatus(result), "fail");
     });
   }

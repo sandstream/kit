@@ -13,6 +13,12 @@
 import type { SecurityCheckResult } from "./check-security.js";
 import type { IngestFormat, IngestGap } from "./adapters/ingest.js";
 import { settleScanner, type ScannerProcess } from "./scan-result.js";
+import { mergeFindingSources, mergeSourceEvidence } from "./reported-source-evidence.js";
+import {
+  TRIVY_OFFLINE_CONFIG_ARGS,
+  TRIVY_OFFLINE_ENV,
+  TRIVY_OFFLINE_FS_ARGS,
+} from "./trivy-offline.js";
 
 /**
  * Downloaded terraform provider binaries. They are vendored Go programs: scanning them produced 54
@@ -56,20 +62,16 @@ export function semgrepConfig(env?: Record<string, string | undefined>): string 
   return env?.KIT_SEMGREP_CONFIG?.trim() || DEFAULT_SEMGREP_CONFIG;
 }
 
-/**
- * True when a semgrep config points at a LOCAL filesystem ruleset (runs with no
- * network). The registry forms FETCH rules from semgrep.dev (egress) and are NOT
- * local: `p/<pack>` (rule packs), `r/<rule>` (single registry rules), and `auto`
- * (which also forces telemetry). Anything else (a relative or absolute path) is a
- * local ruleset. This is the air-gap gate for semgrep — only a local config may
- * run air-gapped. Pure.
- */
+export const SEMGREP_OFFLINE_ENV = { SEMGREP_ENABLE_VERSION_CHECK: "0" } as const;
+const SEMGREP_CLOUD_PRODUCTS = new Set(["code", "policy", "secrets", "supply-chain"]);
+
+/** Reject sources that Semgrep resolves through the network. */
 export function isLocalSemgrepConfig(config: string): boolean {
-  const c = config.trim();
-  if (!c || c === "auto") return false;
-  // p/<pack>, r/<rule>: a registry fetch is egress
-  if (c.startsWith("p/") || c.startsWith("r/")) return false;
-  return true;
+  const value = config.trim();
+  if (!value || /[\x00-\x1f\x7f]/.test(value)) return false;
+  if (value === "auto" || value === "r2c" || /^[prs]\//.test(value)) return false;
+  if (/^(?:[a-z][a-z0-9+.-]*:)?[/\\]{2}/i.test(value)) return false;
+  return !value.split(",").every((product) => SEMGREP_CLOUD_PRODUCTS.has(product));
 }
 
 /**
@@ -100,7 +102,17 @@ export interface ScannerDef {
   /** args that emit SARIF/OSV on stdout */
   args: string[];
   format: IngestFormat; // Format Kit ingests after any native evidence processing.
-  evidence?: "grype-directory" | "trivy-fs" | "trivy-config" | "trivy-image" | "semgrep" | "snyk";
+  evidence?:
+    | "osv-project"
+    | "osv-sbom"
+    | "osv-image"
+    | "grype-directory"
+    | "grype-sbom"
+    | "trivy-fs"
+    | "trivy-config"
+    | "trivy-image"
+    | "semgrep"
+    | "snyk";
   /** env var that must be set (e.g. SNYK_TOKEN) */
   needsToken?: string;
   /** marker files that make the scanner applicable; undefined = always */
@@ -150,7 +162,7 @@ export const SCANNERS: ScannerDef[] = [
     ],
     format: "sarif",
     // run against the pre-synced local DB; never reach out to update it
-    offline: { args: ["--offline-scan", "--skip-db-update"] },
+    offline: { args: TRIVY_OFFLINE_FS_ARGS, env: TRIVY_OFFLINE_ENV },
   },
   {
     // Infrastructure code: Dockerfile and terraform misconfigurations (for example a container that
@@ -162,7 +174,7 @@ export const SCANNERS: ScannerDef[] = [
     format: "sarif",
     detect: ["*.tf", "Dockerfile"],
     // the check bundle is fetched from a registry unless told not to
-    offline: { args: ["--skip-check-update"] },
+    offline: { args: TRIVY_OFFLINE_CONFIG_ARGS, env: TRIVY_OFFLINE_ENV },
   },
   {
     id: "grype",
@@ -192,6 +204,7 @@ export const SCANNERS: ScannerDef[] = [
   {
     id: "osv-scanner",
     bin: "osv-scanner",
+    evidence: "osv-project",
     timeoutMs: 600_000, // resolves Maven transitive dependencies over the network
     args: ["--format", "json", "--experimental-exclude", `g:${PROVIDER_GLOB}`, "-r", "."],
     format: "osv",
@@ -289,7 +302,7 @@ export function airGapScanners(
     if (d.id === "semgrep") {
       const cfg = semgrepConfig(env);
       if (isLocalSemgrepConfig(cfg)) {
-        // Local ruleset → safe to run air-gapped; rebuild args against that config.
+        Object.assign(injectEnv, SEMGREP_OFFLINE_ENV);
         scanners.push({ ...d, args: buildSemgrepArgs({ mode: "delegate", config: cfg }) });
       } else {
         dropped.push(d.id);
@@ -329,9 +342,7 @@ function semgrepAirGapRow(id: string, config: string): AirGapVerifyRow {
   if (isLocalSemgrepConfig(config)) {
     return { id, ok: true, detail: "local ruleset " + config + " (no registry fetch)" };
   }
-  const shown = config || DEFAULT_SEMGREP_CONFIG;
-  const detail = "registry config " + shown + " would fetch rules from the registry (egress)";
-  return { id, ok: false, detail };
+  return { id, ok: false, detail: "Semgrep rules require a network request" };
 }
 
 export function verifyAirGapScanners(
@@ -357,17 +368,26 @@ const ADVISORY_ID = new RegExp(
   "i",
 );
 
-/** Cross-scanner dedup key: a CVE/GHSA id if present in the finding, else its name. */
-export function dedupKey(f: SecurityCheckResult): string {
+function advisoryKey(f: SecurityCheckResult): string | undefined {
   const m = ADVISORY_ID.exec(`${f.name} ${f.detail ?? ""}`);
-  return m ? m[1].toUpperCase() : f.name;
+  return m?.[1].toUpperCase();
+}
+
+/** Stable advisory or name for saved baselines and remediation tracking. */
+export function dedupKey(f: SecurityCheckResult): string {
+  return advisoryKey(f) ?? f.name;
+}
+
+function scannerFindingKey(f: SecurityCheckResult): string {
+  const advisory = advisoryKey(f);
+  if (advisory !== undefined) return JSON.stringify(["advisory", advisory]);
+  if ("fingerprint" in f && typeof f.fingerprint === "string" && f.fingerprint)
+    return JSON.stringify(["sarif", f.name, f.fingerprint]);
+  return JSON.stringify(["name", f.name]);
 }
 
 export interface MergedFinding extends SecurityCheckResult {
-  /**
-   * Which scanners reported this finding's dedupKey (one advisory id, or one finding name). They
-   * read the same advisory record, often from a shared feed: not independent confirmations.
-   */
+  /** Scanners that report the same advisory ID or finding name, often from a shared feed. */
   scanners: string[];
   /** CISA KEV: the CVE is exploited in the wild (set by `kit scan`, see exploit-intel.ts). */
   kev?: { cve: string; dateAdded: string; ransomware: boolean };
@@ -375,20 +395,48 @@ export interface MergedFinding extends SecurityCheckResult {
   epss?: { cve: string; score: number; percentile: number };
 }
 
-/** Collapse findings from many scanners by dedupKey — max severity, union of scanners. */
+function mergedEvidenceStatus(
+  first: SecurityCheckResult["evidenceStatus"],
+  next: SecurityCheckResult["evidenceStatus"],
+): SecurityCheckResult["evidenceStatus"] {
+  if (first === undefined || first === next) return next;
+  if (next === undefined) return first;
+  const firstComplete = first.startsWith("complete");
+  const nextComplete = next.startsWith("complete");
+  if (firstComplete && nextComplete) return "complete";
+  if (firstComplete) return next;
+  if (nextComplete) return first;
+  return "partial";
+}
+
+function mergeFindingOutcome(existing: MergedFinding, incoming: SecurityCheckResult): void {
+  if (incoming.status === "fail") existing.status = "fail";
+  if (incoming.hasFindings) existing.hasFindings = true;
+  if (incoming.didNotRun) existing.didNotRun = true;
+  if (incoming.scanIncomplete) existing.scanIncomplete = true;
+  const evidenceStatus = mergedEvidenceStatus(existing.evidenceStatus, incoming.evidenceStatus);
+  if (evidenceStatus !== undefined) existing.evidenceStatus = evidenceStatus;
+}
+
+/** Merge equivalent findings and retain the maximum severity and contributing scanners. */
 export function mergeFindings(
   perScanner: { id: string; findings: SecurityCheckResult[] }[],
 ): MergedFinding[] {
   const byKey = new Map<string, MergedFinding>();
   for (const { id, findings } of perScanner) {
     for (const f of findings) {
-      const key = dedupKey(f);
+      const key = scannerFindingKey(f);
       const existing = byKey.get(key);
       if (!existing) {
         byKey.set(key, { ...f, scanners: [id] });
         continue;
       }
       if (!existing.scanners.includes(id)) existing.scanners.push(id);
+      mergeFindingOutcome(existing, f);
+      if (f.sourceEvidence)
+        existing.sourceEvidence = mergeSourceEvidence(existing.sourceEvidence, f.sourceEvidence);
+      if (f.findingSources)
+        existing.findingSources = mergeFindingSources(existing.findingSources, f.findingSources);
       if (f.aliases?.length) {
         existing.aliases = [...new Set([...(existing.aliases ?? []), ...f.aliases])];
       }
@@ -427,6 +475,8 @@ export interface ScannerRun {
   checkCount?: number;
   fileCount?: number;
   targetFiles?: string[];
+  imageId?: string;
+  reportedMarks?: ScannerProcess["reportedMarks"];
 }
 
 /** Environment for a scanner child. PWD is reset because Go tools trust it over the real directory. */
@@ -504,6 +554,7 @@ export function scanHealthGate(runs: ScannerRun[], opts: ScanGateOptions = {}): 
 
 export interface ScanDeps {
   resolve(bin: string): Promise<string | null>;
+  onResult?(scanner: ScannerDef, run: ScannerRun): void;
   run(
     bin: string,
     args: string[],
@@ -518,7 +569,6 @@ export interface ScanDeps {
     evidence?: ScannerDef["evidence"],
   ): boolean | Promise<boolean>;
 }
-
 /** Run each applicable+installed scanner, ingest its output, merge into one verdict. */
 export async function runScanners(
   deps: ScanDeps,
@@ -543,6 +593,7 @@ export async function runScanners(
     const res = await deps.run(bin, s.args, s.timeoutMs, s.cwd, s.evidence);
     const settled = settleScanner(s, res);
     runs.push(settled.run);
+    deps.onResult?.(s, settled.run);
     if (settled.findings) perScanner.push({ id: s.id, findings: settled.findings });
   }
   return { merged: mergeFindings(perScanner), runs };

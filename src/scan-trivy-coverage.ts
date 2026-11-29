@@ -5,67 +5,59 @@ import { ingestStrict } from "./adapters/ingest.js";
 import { findIacFiles } from "./check-iac-detect.js";
 import { scannerObject, scannerRecord } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { observeProjectNpmLockfiles } from "./scan-npm-lock-observation.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
-import { readTrivyReport, type TrivyFinding, type TrivyMode } from "./scan-trivy-report.js";
+import { npmPackageLines } from "./scan-npm-lock-sources.js";
+import { confirmTrivyNpmLine } from "./trivy-npm-source.js";
+import {
+  reconcileTrivyNpmSarif,
+  trivyFindingKey,
+  trivyMinimumScore,
+  trivyPackageLabel,
+  trivySarifLocation,
+  trivySeverityFloor,
+} from "./scan-trivy-npm-sarif.js";
+import {
+  fullTrivyImageId,
+  readTrivyReport,
+  type TrivyFinding,
+  type TrivyMode,
+} from "./scan-trivy-report.js";
 
 type Run = (args: string[], cwd: string, limitMs?: number) => Promise<ScannerProcess>;
 type Report = ReturnType<typeof readTrivyReport>;
 
 type Conversion = { process?: ScannerProcess; cleanupFailed?: true };
 
-const minimumScores = { critical: 9, high: 7, medium: 4, low: 0 } as const;
-
-function normalizeUri(uri: string): string {
-  try {
-    return decodeURI(uri).replaceAll("\\", "/");
-  } catch {
-    return uri;
-  }
-}
-
-type FindingLocation = { target?: string; line?: number };
-
-function sarifLocation(row: unknown): FindingLocation {
-  if (!scannerRecord(row) || !Array.isArray(row.locations)) return {};
-  const location = row.locations[0];
-  if (!scannerRecord(location) || !scannerRecord(location.physicalLocation)) return {};
-  const { artifactLocation: artifact, region } = location.physicalLocation;
-  if (!scannerRecord(artifact) || typeof artifact.uri !== "string") return {};
-  const line = scannerRecord(region) ? region.startLine : undefined;
-  return { target: normalizeUri(artifact.uri), line: typeof line === "number" ? line : undefined };
-}
-
-function findingKey(name: string, label?: string, target?: string): string {
-  return JSON.stringify([name, label, target]);
-}
-
-function resultLocations(runs: unknown[]): FindingLocation[] {
+function resultLocations(runs: unknown[]) {
   return runs.flatMap((run) =>
-    scannerRecord(run) && Array.isArray(run.results) ? run.results.map(sarifLocation) : [],
+    scannerRecord(run) && Array.isArray(run.results)
+      ? run.results.map((row) => trivySarifLocation(row))
+      : [],
   );
 }
 
 function missingFindings(
   converted: SecurityCheckResult[],
-  locations: FindingLocation[],
+  locations: ReturnType<typeof resultLocations>,
   native: TrivyFinding[],
 ): TrivyFinding[] {
   const slots = new Map<string, { score: number; line?: number }[]>();
   if (converted.length !== locations.length) return native;
   for (const [index, { name, detail, severity }] of converted.entries()) {
-    const label = /^Package: [^\n]+\nInstalled Version: [^\n]+\n/.exec(detail)?.[0];
+    const label = trivyPackageLabel(detail);
     const { target, line } = locations[index] ?? {};
-    const key = findingKey(name, label, target);
+    const key = trivyFindingKey(name, label, target);
     const scores = slots.get(key) ?? [];
-    scores.push({ score: severity ? (minimumScores[severity] ?? -1) : -1, line });
+    scores.push({ score: severity ? trivySeverityFloor[severity] : -1, line });
     slots.set(key, scores);
   }
   return [...native]
     .sort((left, right) => Number(Boolean(right.line)) - Number(Boolean(left.line)))
     .filter(({ id, packageLabel, target, line, score, secret }) => {
       if (secret) return true;
-      const scores = slots.get(findingKey("Trivy: " + id, packageLabel, target));
-      const floor = Object.values(minimumScores).find((minimum) => Number(score) >= minimum) ?? 0;
+      const scores = slots.get(trivyFindingKey("Trivy: " + id, packageLabel, target));
+      const floor = trivyMinimumScore(score);
       const match =
         scores
           ?.sort((left, right) => left.score - right.score)
@@ -122,25 +114,61 @@ function conversionEvidence(
   };
 }
 
-function recoverSarif(conversion: Conversion, report: Report) {
-  const text = conversion.process?.stdout ?? "";
-  const valid = ingestStrict("sarif", text);
-  const parsed = valid.ok ? scannerObject(text) : undefined;
-  const existing = Array.isArray(parsed?.runs) ? parsed.runs : [];
-  const readable = valid.ok && !valid.coverage;
+function readSarifConversion(text: string) {
+  const outcome = ingestStrict("sarif", text);
+  const doc = outcome.ok ? scannerObject(text) : undefined;
+  const runs = Array.isArray(doc?.runs) ? doc.runs : [];
+  const readable = outcome.ok && !outcome.coverage;
+  return { doc, runs, readable, findings: readable ? outcome.findings : [] };
+}
+
+function sarifCoverage(
+  converted: ReturnType<typeof readSarifConversion>,
+  native: TrivyFinding[],
+  mode: TrivyMode,
+) {
+  const { doc, runs, findings, readable } = converted;
+  if (mode !== "trivy-fs") {
+    return {
+      runs,
+      missing: missingFindings(findings, resultLocations(runs), native),
+      conflict: false,
+      changed: false,
+    };
+  }
+  const npm = reconcileTrivyNpmSarif(runs, native, readable);
+  const ordinary =
+    npm.changed && readable
+      ? readSarifConversion(JSON.stringify({ ...doc, runs: npm.ordinary })).findings
+      : findings;
   const missing = missingFindings(
-    readable ? valid.findings : [],
-    resultLocations(existing),
-    report.findings,
-  );
-  const complete = Boolean(
-    conversion.process?.ok && readable && !missing.some((finding) => !finding.secret),
+    ordinary,
+    resultLocations(npm.ordinary),
+    native.filter((finding) => !finding.npm),
   );
   return {
-    stdout:
-      missing.length || !parsed
-        ? JSON.stringify({ version: "2.1.0", runs: [...existing, fallbackRun(missing)] })
-        : text,
+    runs: npm.projected,
+    missing: [...missing, ...npm.missing],
+    conflict: npm.conflict,
+    changed: npm.changed,
+  };
+}
+
+function recoverSarif(conversion: Conversion, report: Report, mode: TrivyMode) {
+  const text = conversion.process?.stdout ?? "";
+  const converted = readSarifConversion(text);
+  const { runs, missing, conflict, changed } = sarifCoverage(converted, report.findings, mode);
+  const { doc, readable } = converted;
+  const fallback = missing.length > 0 || !doc ? [fallbackRun(missing)] : [];
+  const complete = Boolean(
+    conversion.process?.ok && readable && !conflict && !missing.some((finding) => !finding.secret),
+  );
+  const stdout =
+    changed || fallback.length
+      ? JSON.stringify({ ...doc, version: "2.1.0", runs: [...runs, ...fallback] })
+      : text;
+  return {
+    stdout,
     evidence: conversionEvidence(report.evidence, conversion.cleanupFailed, complete),
   };
 }
@@ -185,11 +213,17 @@ async function convertReport(text: string, cwd: string, run: Run): Promise<Conve
   return { process: result, ...(cleanupFailed ? { cleanupFailed: true } : {}) };
 }
 
+function imageArguments(args: string[], target: string): string[] {
+  if (!fullTrivyImageId(target)) return args;
+  return [...args.slice(0, -1), "--image-src=docker,containerd,podman", target];
+}
+
 export async function runTrivyWithCoverage(
   cwd: string,
   args: string[],
   mode: TrivyMode,
   run: Run,
+  expectedImageId?: string,
 ): Promise<ScannerProcess> {
   let root: string;
   try {
@@ -202,10 +236,25 @@ export async function runTrivyWithCoverage(
       noNumericExitStatus: true,
     };
   }
-  const target = mode === "trivy-image" ? (args.at(-1) ?? "") : ".";
+  const target = mode === "trivy-image" ? (args.at(-1) ?? "") : root;
+  const invocation =
+    mode === "trivy-image"
+      ? imageArguments(args, target)
+      : args.map((arg) => (arg === "." ? target : arg));
   const expectedConfig = mode === "trivy-config" ? await findIacFiles(root) : [];
-  const process = await run(args, root);
-  const report = readTrivyReport(process.stdout, mode, target, root, expectedConfig);
+  const npmBefore = mode === "trivy-fs" ? await observeProjectNpmLockfiles(root) : undefined;
+  const process = await run(invocation, root);
+  const report = readTrivyReport(process.stdout, mode, target, root, {
+    expectedConfig,
+    expectedImageId,
+  });
   const converted = report.convertible ? await convertReport(process.stdout, root, run) : {};
-  return { ...process, ...recoverSarif(converted, report) };
+  if (npmBefore && report.convertible) {
+    const packageLines = npmPackageLines(root, npmBefore);
+    report.findings = report.findings.map((finding) => {
+      const line = confirmTrivyNpmLine(finding.npm, packageLines);
+      return line === undefined ? finding : { ...finding, line };
+    });
+  }
+  return { ...process, ...recoverSarif(converted, report, mode) };
 }

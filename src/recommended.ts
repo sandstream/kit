@@ -1,7 +1,7 @@
-import { resolve } from "node:path";
 import type { kitConfig, HooksConfig } from "./config.js";
+import { directGitHookInvocation } from "./git-hook-script.js";
 import { installMemoryHooks, installCodexMemoryHooks } from "./memory/install.js";
-import { installHooks, type HookInstallResult } from "./hooks.js";
+import { installHooks, recommendedPreCommitCommands, type HookInstallResult } from "./hooks.js";
 import { ensureKitWrapper } from "./kit-wrapper.js";
 import { isReadOnlyMode } from "./read-only-mode.js";
 
@@ -27,8 +27,7 @@ function kitInvocation(): string {
     const wrapper = ensureKitWrapper();
     if (wrapper.action !== "unmanaged" && wrapper.action !== "skipped") return "kit";
   }
-  const entry = process.argv[1];
-  return entry ? `${process.execPath} ${resolve(entry)}` : "kit";
+  return directGitHookInvocation() ?? "kit";
 }
 
 /**
@@ -173,12 +172,7 @@ export async function applyRecommendedHardening(
 
   const kit = kitInvocation();
   const hookConfig: HooksConfig = {
-    "pre-commit": [
-      `${kit} security scan-staged`,
-      `${kit} triage check-deps`,
-      `${kit} triage check-skills`,
-      `${kit} adr check`,
-    ],
+    "pre-commit": recommendedPreCommitCommands(kit),
   };
   // The context-check gate only makes sense once a context is declared.
   if (config.context) {

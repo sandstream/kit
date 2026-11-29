@@ -16,13 +16,15 @@
  * ub-mode-vs-kit, whose subject installs there), so a folder that exists is named as unread.
  * Reading them is a separate decision: each vendor's layout has to be checked first.
  */
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { PROJECT_SKILL_DIRS } from "./agent-sbom.js";
-import { codexHome } from "./agent-audit-user.js";
+import { codexHome, shownIn } from "./agent-audit-user.js";
 import type { SecurityCheckResult } from "./check-security.js";
-import { parseSkillManifest, type SkillManifest } from "./skill/test.js";
+import { reportedPositionOrLabels, validatedFindingFile } from "./reported-source-evidence.js";
+import { parseSkillManifestWithToolSource, type SkillManifest } from "./skill/test.js";
 import { shown } from "./agent-trifecta.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 type SkillScope = "project" | "user";
 
@@ -62,11 +64,82 @@ function realOrSelf(path: string): string {
   }
 }
 
-function readManifest(path: string): SkillManifest | null {
+type AllowedToolsDeclaration = { line: number; value: string };
+type ManifestRead = {
+  manifest: SkillManifest | null;
+  status: "complete" | "malformed" | "unavailable";
+  allowedToolsLine?: number;
+};
+
+interface CheckedSkillPosture extends SkillPosture {
+  source: ManifestRead;
+  file: string;
+}
+
+function supportedToolsValue(value: string): boolean {
+  const text = value.trim();
+  if (/^[{|>]/.test(text) || text.startsWith("[") !== text.endsWith("]")) return false;
+  const list = text.startsWith("[") ? text.slice(1, -1) : text;
+  return list.split(",").every((entry) => {
+    const item = entry.trim();
+    const quote = item[0];
+    return quote === "'" || quote === '"'
+      ? item.length >= 2 && item.endsWith(quote)
+      : !/["']$/.test(item);
+  });
+}
+
+function supportedToolsBlock(lines: string[]): boolean {
+  let separated = false;
+  for (const line of lines) {
+    if (line.trim() === "") {
+      separated = true;
+      continue;
+    }
+    if (!/^[ \t]/.test(line)) return true;
+    const item = /^[ \t]+-[ \t]+(.+)$/.exec(line);
+    if (separated || !item || !supportedToolsValue(item[1])) return false;
+  }
+  return true;
+}
+
+function readableDeclaration(text: string, declaration?: AllowedToolsDeclaration): boolean {
+  const lines = text.split("\n");
+  if (lines[0].trim() !== "---") return true;
+  if (lines[0] !== "---") return false;
+  const closing = lines.findIndex((line, index) => index > 0 && line.startsWith("---"));
+  if (closing < 0 || lines[closing] !== "---") return false;
+  if (
+    lines
+      .slice(1, closing)
+      .some((line) => /^(?:["']allowed[-_]tools["']|allowed[-_]tools[ \t]+)[ \t]*:/i.test(line))
+  )
+    return false;
+  if (declaration === undefined) return true;
+  if (declaration.line > closing || !supportedToolsValue(declaration.value)) return false;
+  return (
+    declaration.value.trim() !== "" || supportedToolsBlock(lines.slice(declaration.line, closing))
+  );
+}
+
+function readManifest(path: string): ManifestRead {
+  let bytes: Buffer | null;
   try {
-    return parseSkillManifest(readFileSync(path, "utf8"));
+    bytes = readRegularFileBytesIfPresent(path);
   } catch {
-    return null;
+    return { manifest: null, status: "unavailable" };
+  }
+  if (bytes === null) return { manifest: null, status: "unavailable" };
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/\r\n?/g, "\n");
+    const { manifest, declaration } = parseSkillManifestWithToolSource(text);
+    return {
+      manifest,
+      status: readableDeclaration(text, declaration) ? "complete" : "malformed",
+      allowedToolsLine: declaration?.line,
+    };
+  } catch {
+    return { manifest: null, status: "malformed" };
   }
 }
 
@@ -101,7 +174,20 @@ export function readSkillPostures(
   home: string,
   env: Record<string, unknown> = {},
 ): SkillPosture[] {
-  const out: SkillPosture[] = [];
+  return checkedSkillPostures(cwd, home, env).map(({ scope, dir, base, manifest }) => ({
+    scope,
+    dir,
+    base,
+    manifest,
+  }));
+}
+
+function checkedSkillPostures(
+  cwd: string,
+  home: string,
+  env: Record<string, unknown>,
+): CheckedSkillPosture[] {
+  const out: CheckedSkillPosture[] = [];
   const seen = new Set<string>();
   for (const [scope, abs, base] of skillBases(cwd, home, env)) {
     for (const dir of skillDirs(abs)) {
@@ -109,7 +195,15 @@ export function readSkillPostures(
       const real = realOrSelf(file);
       if (seen.has(real)) continue;
       seen.add(real);
-      out.push({ scope, dir, base, manifest: readManifest(file) });
+      const source = readManifest(real);
+      out.push({
+        scope,
+        dir,
+        base,
+        manifest: source.manifest,
+        source,
+        file: shownIn(base, abs, file),
+      });
     }
   }
   return out;
@@ -173,13 +267,46 @@ function row(status: "pass" | "warn", name: string, detail: string): SecurityChe
   return { category: "exposure", name, status, detail };
 }
 
-function postureRow(p: SkillPosture): SecurityCheckResult {
+function postureFinding(
+  p: CheckedSkillPosture,
+  label: string,
+  detail: string,
+): SecurityCheckResult {
+  const file = validatedFindingFile(p.file);
+  const line = p.source.allowedToolsLine;
+  const pattern =
+    line === undefined ? "skill-allowed-tools-default" : "skill-allowed-tools-wildcard";
+  const evidence = reportedPositionOrLabels(file, file === undefined ? undefined : line, pattern);
+  return {
+    ...row("warn", label, detail),
+    hasFindings: true,
+    ...(evidence.status === "located"
+      ? { expectedLocatedFindingCount: 1 }
+      : { expectedReportedFindingCount: 1 }),
+    findingSources: [{ evidence }],
+  };
+}
+
+function postureRow(p: CheckedSkillPosture): SecurityCheckResult {
   const where = p.base.endsWith(".claude/skills") ? "" : `, ${p.base}`;
   const label = `skill ${shown(p.dir)} (${p.scope}${where})`;
-  if (!p.manifest) return row("warn", label, "SKILL.md could not be read");
+  if (p.source.status !== "complete" || !p.manifest) {
+    return {
+      ...row(
+        "warn",
+        label,
+        p.source.status === "malformed"
+          ? "SKILL.md tool declaration could not be verified"
+          : "SKILL.md could not be read",
+      ),
+      scanIncomplete: true,
+      didNotRun: true,
+      evidenceStatus: p.source.status === "malformed" ? "malformed" : "unavailable",
+    };
+  }
   const tools = toolsPhrase(p.manifest);
   const detail = `${tools.text}; ${invocationPhrase(p.manifest)}`;
-  return row(tools.bounded ? "pass" : "warn", label, detail);
+  return tools.bounded ? row("pass", label, detail) : postureFinding(p, label, detail);
 }
 
 /**
@@ -192,15 +319,20 @@ export function runAgentSkillPosture(
   home: string,
   env: Record<string, unknown> = {},
 ): SecurityCheckResult[] {
-  const postures = readSkillPostures(cwd, home, env);
+  const postures = checkedSkillPostures(cwd, home, env);
   const unread = unreadSkillFolders(cwd);
-  const unreadRows = unread.length
+  const unreadRows: SecurityCheckResult[] = unread.length
     ? [
-        row(
-          "warn",
-          "skill posture: folders not read",
-          `${unread.join(", ")}: present, but neither this posture nor the agent-audit script scan reads them`,
-        ),
+        {
+          ...row(
+            "warn",
+            "skill posture: folders not read",
+            `${unread.join(", ")}: present, but neither this posture nor the agent-audit script scan reads them`,
+          ),
+          didNotRun: true,
+          scanIncomplete: true,
+          evidenceStatus: "unsupported",
+        },
       ]
     : [];
   if (postures.length === 0) {

@@ -34,12 +34,10 @@ export type Bucket = "auto" | "gap" | "manual" | "na";
 /**
  * Live evidence state for an AUTO control, bound to the ACTUAL latest result of its
  * backing checks (only set when `kit coverage --verify` passes results in):
- *   verified - a backing check actually ran and passed, and none failed, did not run, or
- *              stopped with findings
- *   failing  - a backing check ran and FAILED (the control is NOT covered this run)
- *   unrun    - no backing check produced a pass this run (skipped / absent, or a pass from a
- *              scan that did not look at this repository), or one of them did not run or did
- *              not finish and reported findings
+ *   verified - a repository backing check passed, with no failed or incomplete backing checks
+ *   failing  - a backing check failed
+ *   unrun    - no backing check passed for this repository, or a backing check provided
+ *              incomplete or stale evidence
  * Without results the field is undefined and AUTO means only "a check is mapped".
  */
 export type EvidenceState = "verified" | "failing" | "unrun";
@@ -56,18 +54,37 @@ export const CHECK_ID_ALIASES: Record<string, string> = {
 };
 
 /**
- * A backing row's status as evidence: its own status, or "incomplete" when it did not run or
- * reported findings it could not finish checking. An incomplete row cannot vouch for a control,
- * and it stops another backing row's pass from vouching for it either.
+ * A backing row's status as evidence. Incomplete or stale scanner evidence blocks verification
+ * even when another backing row passed.
  */
 export type EvidenceStatus = SecurityCheckResult["status"] | "incomplete";
+
+const EVIDENCE_PRIORITY: Record<EvidenceStatus, number> = {
+  skip: 0,
+  warn: 1,
+  pass: 2,
+  incomplete: 3,
+  fail: 4,
+};
+
+function strongerEvidence(
+  current: EvidenceStatus | undefined,
+  next: EvidenceStatus,
+): EvidenceStatus {
+  return current === undefined || EVIDENCE_PRIORITY[next] > EVIDENCE_PRIORITY[current]
+    ? next
+    : current;
+}
 
 /** Fold a control's backing-check statuses into one evidence state. */
 export function evidenceFor(checks: string[], byKey: Map<string, EvidenceStatus>): EvidenceState {
   let sawPass = false;
   let sawIncomplete = false;
   for (const c of checks) {
-    const st = byKey.get(c) ?? byKey.get(CHECK_ID_ALIASES[c] ?? "");
+    const direct = byKey.get(c);
+    const alias = CHECK_ID_ALIASES[c];
+    const alternate = alias === undefined ? undefined : byKey.get(alias);
+    const st = alternate === undefined ? direct : strongerEvidence(direct, alternate);
     if (st === "fail") return "failing"; // any failing backing check ⇒ not covered
     if (st === "pass") sawPass = true;
     if (st === "incomplete") sawIncomplete = true;
@@ -75,28 +92,27 @@ export function evidenceFor(checks: string[], byKey: Map<string, EvidenceStatus>
   return sawPass && !sawIncomplete ? "verified" : "unrun";
 }
 
-/**
- * A fail stays a fail; a row that did not run or did not finish with findings is incomplete. A pass
- * from a scan that did not look at this repository (`outsideRepository`) counts as a skip: it is
- * no evidence for a repository control, so it cannot verify one on its own.
- */
+/** Treat an otherwise complete pass from outside this repository as a skip. */
 function evidenceStatus(r: SecurityCheckResult): EvidenceStatus {
   if (r.status === "fail") return "fail";
+  if (r.didNotRun || r.hasFindings || r.scanIncomplete) return "incomplete";
+  const state = r.evidenceStatus;
+  if (state !== undefined && state !== "complete" && state !== "complete-empty") return "incomplete";
   if (r.outsideRepository && r.status === "pass") return "skip";
-  return r.didNotRun || r.hasFindings ? "incomplete" : r.status;
+  return r.status;
 }
 
 /**
  * Index results for evidence binding: by result name AND by self-audit rule id
- * (e.g. "R2-secret-argv"), so the mapping can cite stable rule ids. Last write
- * wins per key.
+ * (e.g. "R2-secret-argv"), so the mapping can cite stable rule ids. Retain
+ * failed and incomplete evidence for repeated keys in either order.
  */
 export function indexResults(results: SecurityCheckResult[]): Map<string, EvidenceStatus> {
   const byKey = new Map<string, EvidenceStatus>();
   for (const r of results) {
     const st = evidenceStatus(r);
-    byKey.set(r.name, st);
-    if (r.ruleId) byKey.set(r.ruleId, st);
+    byKey.set(r.name, strongerEvidence(byKey.get(r.name), st));
+    if (r.ruleId) byKey.set(r.ruleId, strongerEvidence(byKey.get(r.ruleId), st));
   }
   return byKey;
 }
@@ -329,7 +345,7 @@ export function honestyDisclaimer(summary: CoverageSummary): string {
     return (
       base +
       ` This run (--verify): ${summary.autoVerified} verified-passing, ${summary.autoFailing} FAILING, ` +
-      `${summary.autoUnrun} not-run of the ${summary.auto} mapped AUTO controls — mapped is not passing.`
+      `${summary.autoUnrun} unverified of the ${summary.auto} mapped AUTO controls — mapped is not passing.`
     );
   }
   // UNBOUND run. Without this line a reader sees a green AUTO next to "secrets are not
@@ -339,7 +355,7 @@ export function honestyDisclaimer(summary: CoverageSummary): string {
   return (
     base +
     ` AUTO here means a check is MAPPED to the control, not that it ran on this machine —` +
-    ` run 'kit coverage --verify' to bind each one to a live result (verified / FAILING / not-run).`
+    ` run 'kit coverage --verify' to bind each one to a live result (verified / FAILING / unverified).`
   );
 }
 
@@ -388,7 +404,7 @@ const BUCKET_LABEL: Record<Bucket, string> = {
 const EVIDENCE_LABEL: Record<EvidenceState, string> = {
   verified: "verified",
   failing: "FAILING",
-  unrun: "not-run",
+  unrun: "unverified",
 };
 
 /**
@@ -427,7 +443,7 @@ export function formatCoverageText(
   );
   if (s.autoVerified !== undefined) {
     lines.push(
-      `Live (--verify): ${s.autoVerified} verified · ${s.autoFailing} FAILING · ${s.autoUnrun} not-run (of ${s.auto} auto)`,
+      `Live (--verify): ${s.autoVerified} verified · ${s.autoFailing} FAILING · ${s.autoUnrun} unverified (of ${s.auto} auto)`,
     );
   }
   return lines.join("\n");

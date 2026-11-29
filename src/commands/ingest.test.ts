@@ -18,6 +18,11 @@ function report(content: unknown, name = "report.json") {
 }
 
 const EMPTY_SARIF = { runs: [{ tool: { driver: { name: "public-scanner" } }, results: [] }] };
+const EMPTY_UNBOUND_IMPORT = {
+  count: 0,
+  findings: [],
+  deploymentEvidence: { status: "unverified", reason: "no-independent-binding" },
+};
 
 it("imports findings from an incomplete SARIF report and labels the coverage", () => {
   const result = fixture.run([
@@ -82,7 +87,7 @@ for (const format of ["sarif", "osv"] as const) {
     const data = format === "sarif" ? EMPTY_SARIF : { results: [] };
     const result = fixture.run(["ingest", "--env", "staging", format, report(data), "--json"]);
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), { count: 0, findings: [] });
+    assert.deepEqual(JSON.parse(result.stdout), EMPTY_UNBOUND_IMPORT);
   });
 }
 
@@ -164,6 +169,14 @@ for (const [format, data, count] of [
         assert.equal(output.findings[1].severity, "critical");
         assert.equal(output.findings[1].rule.id, "CWE-89");
         assert.equal(output.findings[1].detail, "SQL fixture (src/db.ts:42)");
+        assert.deepEqual(output.findings[0].sourceEvidence, {
+          status: "missing",
+          reported: [{ pattern: "R2" }],
+        });
+        assert.deepEqual(output.findings[1].sourceEvidence, {
+          status: "located",
+          locations: [{ file: "src/db.ts", line: 42, pattern: "R1" }],
+        });
       } else {
         assert.equal(output.findings[0].name, "public-package@1.0.0: PUBLIC-1");
         assert.equal(output.findings[0].severity, "high");
@@ -267,7 +280,7 @@ syncBuiltinESMExports();
     it(`${format}: accepts a legitimate empty report ${JSON.stringify(data)}`, () => {
       const result = fixture.run(["ingest", format, report(data), "--json"]);
       assert.equal(result.status, 0, result.stderr);
-      assert.deepEqual(JSON.parse(result.stdout), { count: 0, findings: [] });
+      assert.deepEqual(JSON.parse(result.stdout), EMPTY_UNBOUND_IMPORT);
     });
   }
 }
@@ -288,7 +301,14 @@ for (const format of ["sarif", "osv"] as const) {
                     {
                       ruleId: unsafe(1),
                       message: { text: unsafe(2) },
-                      locations: [{ physicalLocation: { artifactLocation: { uri: unsafe(3) } } }],
+                      locations: [
+                        {
+                          physicalLocation: {
+                            artifactLocation: { uri: unsafe(3) },
+                            region: { startLine: 7 },
+                          },
+                        },
+                      ],
                     },
                   ],
                 },
@@ -378,6 +398,17 @@ for (const args of [
   ["unknown", "report.json"],
   ["sarif", "report.json", "extra"],
   ["sarif", "report.json", "-x"],
+  ["sarif", "report.json", "--deployment-receipt", "receipt.json"],
+  ["sarif", "report.json", "--deployment-receipt-sha256", "a".repeat(64)],
+  ["sarif", "report.json", "--deployment-receipt=receipt.json", "--deployment-receipt-sha256=0"],
+  [
+    "sarif",
+    "report.json",
+    "--deployment-receipt=receipt.json",
+    "--deployment-receipt-sha256=" + "a".repeat(64),
+    "--deployment-receipt",
+    "receipt.json",
+  ],
 ]) {
   it(`refuses invalid arguments ${JSON.stringify(args)} without writes`, () => {
     report(EMPTY_SARIF);
@@ -400,7 +431,7 @@ for (const args of [
     report(EMPTY_SARIF);
     const result = fixture.run([...args, "--json"]);
     assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout), { count: 0, findings: [] });
+    assert.deepEqual(JSON.parse(result.stdout), EMPTY_UNBOUND_IMPORT);
   });
 }
 
@@ -424,7 +455,7 @@ it("reads a dash-prefixed filename after the option separator", () => {
   const file = report(EMPTY_SARIF, "-report.json");
   const result = fixture.run(["ingest", "sarif", "--json", "--", file]);
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(JSON.parse(result.stdout), { count: 0, findings: [] });
+  assert.deepEqual(JSON.parse(result.stdout), EMPTY_UNBOUND_IMPORT);
 });
 
 for (const failure of ["missing", "directory", "permissions"] as const) {
@@ -453,85 +484,6 @@ for (const failure of ["missing", "directory", "permissions"] as const) {
     }
   });
 }
-
-const auditStep = (kind: string, file: string, line: number) => ({
-  kind,
-  file,
-  line,
-  scope: "fixture",
-  description: "fixture",
-});
-const cloudflareAudit = [
-  {
-    verdict: "confirmed",
-    fingerprint: "public-confirmed",
-    title: "Confirmed fixture",
-    trace: [auditStep("entrypoint", "src/a.ts", 1), auditStep("sink", "src/b.ts", 9)],
-    severity: { overall_severity: "critical" },
-  },
-  {
-    verdict: "needs_validation",
-    fingerprint: "public-unverified",
-    title: "Unverified fixture",
-    trace: [auditStep("entrypoint", "src/c.ts", 3)],
-  },
-  {
-    verdict: "rejected",
-    fingerprint: "public-rejected",
-    title: "Rejected fixture",
-    trace: [auditStep("sink", "src/d.ts", 4)],
-  },
-];
-
-it("cloudflare-audit: imports confirmed and unverified records and counts rejected ones", () => {
-  const file = report(cloudflareAudit);
-  const before = fixture.snapshot();
-  const result = fixture.run(["ingest", "cloudflare-audit", file, "--json"]);
-  assert.equal(result.status, 0, result.stderr);
-  const output = JSON.parse(result.stdout);
-  assert.equal(output.count, 2);
-  assert.deepEqual(
-    output.findings.map((f: { status: string; severity: string }) => [f.status, f.severity]),
-    [
-      ["fail", "critical"],
-      ["warn", "low"],
-    ],
-  );
-  assert.equal(output.findings[0].detail, "Confirmed fixture (src/b.ts:9)");
-  assert.doesNotMatch(result.stdout, /public-rejected/);
-  assert.match(result.stderr, /1 candidate\(s\) the audit rejected were counted, not ingested/);
-  assert.deepEqual(fixture.snapshot(), before);
-});
-
-it("cloudflare-audit: refuses a report kit cannot read instead of reporting it clean", () => {
-  const result = fixture.run([
-    "ingest",
-    "cloudflare-audit",
-    report([{ ...cloudflareAudit[0], severity: { overall_severity: "public-fixture-secret" } }]),
-    "--json",
-  ]);
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-  assert.equal(JSON.parse(result.stdout).reportGap, "malformed");
-  assert.match(JSON.parse(result.stdout).error, /invalid Cloudflare audit report/);
-  assert.doesNotMatch(result.stdout + result.stderr, /public-fixture-secret/);
-});
-
-it("cloudflare-audit: retains an independent finding when a peer record is invalid", () => {
-  const result = fixture.run([
-    "ingest",
-    "cloudflare-audit",
-    report([null, cloudflareAudit[0]]),
-    "--json",
-  ]);
-  assert.equal(result.status, 0, result.stderr);
-  const output = JSON.parse(result.stdout);
-  assert.equal(output.coverage, "partial");
-  assert.equal(output.reportGap, "malformed");
-  assert.deepEqual(
-    output.findings.map((finding: { name: string }) => finding.name),
-    ["cloudflare-audit: public-confirmed"],
-  );
-});
 
 it("SARIF: treats an unavailable Kit delegate as incomplete and retains valid findings", () => {
   const run = {

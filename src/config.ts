@@ -5,6 +5,7 @@ import { warnUnknownConfigKeys } from "./config-unknown-keys.js";
 import { ContextSchema } from "./config-context-schema.js";
 import { ProjectsSchema, type ProjectsConfig } from "./projects-config.js";
 import { resolveActiveEnvironment } from "./config-environment.js";
+import { bindConfigSecretSources } from "./config-secret-sources.js";
 import { isTokenLimit, isOperationLimit } from "./budget-limits.js";
 export { resolveActiveEnvironment } from "./config-environment.js";
 
@@ -1063,15 +1064,17 @@ export function mergeEnvironmentConfig(base: kitConfig, override: EnvOverride): 
   };
 }
 
-export async function loadConfig(path: string, envName?: string): Promise<kitConfig> {
+export async function loadConfig(
+  path: string,
+  envName?: string,
+  onSource?: (content: string) => void,
+): Promise<kitConfig> {
   const content = await readFile(path, "utf-8");
   let raw: Record<string, unknown>;
   try {
     raw = parse(content) as Record<string, unknown>;
   } catch (err) {
-    // A TOML *syntax* error throws out of the parser before schema validation. Convert
-    // it to kit's own tagged, friendly error so the gate can fail CLOSED with a clean
-    // message instead of letting a raw TomlError crash the process (empty --json stdout).
+    // Tag TOML syntax errors like schema errors so the gate can report a failure.
     throw new InvalidConfigError(
       `Invalid .kit.toml: ${err instanceof Error ? err.message : String(err)}`,
     );
@@ -1081,10 +1084,12 @@ export async function loadConfig(path: string, envName?: string): Promise<kitCon
   const base = validateConfig(raw);
   warnUnknownConfigKeys(path, raw, KNOWN_SECTIONS, base.browser);
 
-  // Apply environment override if requested and available
   const activeEnv = envName ?? resolveActiveEnvironment();
   const override = base.env?.[activeEnv];
-  return validateConfig(
+  const config = validateConfig(
     override && activeEnv !== "dev" ? mergeEnvironmentConfig(base, override) : base,
   );
+  const sourceEnvironment = activeEnv !== "dev" && override?.secrets ? activeEnv : undefined;
+  onSource?.(content);
+  return bindConfigSecretSources(config, { path, content, raw, sourceEnvironment });
 }

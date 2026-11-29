@@ -1,9 +1,28 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { analyzeAnonAccess } from "./check-anon-access.js";
+import { splitStatements } from "./anon-sql-statements.js";
 
 const sql = (...statements: string[]) => [{ file: "m.sql", text: statements.join("\n") }];
 const CONTENT_TABLE = `CREATE TABLE public.content (id uuid primary key, body text, phone text);`;
+
+it("counts CRLF lines across comments and dollar-quoted bodies", () => {
+  const raw = [
+    "/* first",
+    "second */",
+    "SELECT $$",
+    "ignored; text",
+    "$$; -- end",
+    "-- comment",
+    "GRANT SELECT ON content TO anon;",
+  ].join("\r\n");
+  const { statements, unterminated } = splitStatements(raw);
+  assert.equal(unterminated, false);
+  assert.deepEqual(
+    statements.map(({ line }) => line),
+    [3, 7],
+  );
+});
 
 describe("analyzeAnonAccess: lexer edge cases", () => {
   const POLICY = "CREATE POLICY p ON content FOR SELECT USING (true);";

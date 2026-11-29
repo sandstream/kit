@@ -13,7 +13,7 @@ import { mkdtempSync, writeFileSync, mkdirSync, symlinkSync, chmodSync } from "n
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { analyzeAnonAccess, checkAnonAccess } from "./check-anon-access.js";
+import { analyzeAnonAccess, checkAnonAccess, checkDatabaseAccess } from "./check-anon-access.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const sql = (...statements: string[]) => [{ file: "m.sql", text: statements.join("\n") }];
@@ -259,6 +259,30 @@ describe("analyzeAnonAccess: parsing that must not hide an open table", () => {
 });
 
 describe("checkAnonAccess: incomplete SQL", () => {
+  it("retains a high finding and its location when a sibling migration is oversized", async () => {
+    const dir = tree({
+      "db/a.sql": `${CONTENT_TABLE}\nGRANT SELECT ON content TO anon;`,
+      "db/z.sql": " ".repeat(2 * 1024 * 1024 + 1),
+    });
+    try {
+      const row = await checkAnonAccess(dir);
+      assert.equal(row.status, "fail");
+      assert.equal(row.scanIncomplete, true);
+      assert.equal(row.evidenceStatus, "partial");
+      assert.match(row.detail, /z\.sql/);
+      assert.deepEqual(row.findingSources, [
+        {
+          severity: "high",
+          evidence: {
+            status: "located",
+            locations: [{ file: "db/a.sql", line: 2, pattern: "anon-select-grant" }],
+          },
+        },
+      ]);
+    } finally {
+      rmTemp(dir);
+    }
+  });
   it("warns that the scan is incomplete instead of passing", async () => {
     const dir = tree({ "db/a.sql": "CREATE TABLE t (id int);\n/* never closed" });
     try {
@@ -342,16 +366,15 @@ describe("analyzeAnonAccess: personal columns", () => {
 });
 
 describe("checkAnonAccess", () => {
-  it("skips with a reason when the project has no SQL files", async () => {
-    const dir = tree({ "package.json": "{}" });
-    try {
-      const r = await checkAnonAccess(dir);
-      assert.equal(r.status, "skip");
-      assert.equal(r.category, "exposure");
-      assert.match(r.detail, /no SQL/i);
-    } finally {
-      rmTemp(dir);
-    }
+  it("skips with a reason when the project has no SQL files", async (t) => {
+    const dir = tree({ ".kit.toml": '[anon_access.public]\nmarkets = ""\n' });
+    t.after(() => rmTemp(dir));
+    const r = await checkAnonAccess(dir);
+    assert.equal(r.status, "skip");
+    assert.equal(r.evidenceStatus, "missing");
+    assert.equal(r.category, "exposure");
+    assert.equal(r.findingSources, undefined);
+    assert.match(r.detail, /no SQL/i);
   });
 
   it("fails with the table and the column for the content case", async () => {
@@ -366,6 +389,17 @@ describe("checkAnonAccess", () => {
       assert.match(r.detail, /content/);
       assert.match(r.detail, /phone/);
       assert.ok(r.suggestion);
+      assert.deepEqual(r.findingSources, [
+        {
+          severity: "high",
+          evidence: {
+            status: "located",
+            locations: [
+              { file: "supabase/migrations/002_policy.sql", line: 1, pattern: "anon-open-policy" },
+            ],
+          },
+        },
+      ]);
     } finally {
       rmTemp(dir);
     }
@@ -437,10 +471,45 @@ describe("checkAnonAccess: results", () => {
       assert.equal(r.status, "warn");
       assert.equal(r.didNotRun, true);
       assert.match(r.detail, /big\.sql/);
+      assert.equal(r.evidenceStatus, "partial");
+      rmTemp(join(dir, "db/ok.sql"));
+      assert.equal((await checkAnonAccess(dir)).evidenceStatus, "unavailable");
     } finally {
       rmTemp(dir);
     }
   });
+});
+
+it("reports the current grant and RLS lines after revocation and re-grant", async () => {
+  const dir = tree({
+    "migrations/001.sql": `${CONTENT_TABLE}\nGRANT SELECT ON content TO anon;`,
+    "migrations/002.sql":
+      "REVOKE SELECT ON content FROM anon;\nALTER TABLE content ENABLE ROW LEVEL SECURITY;",
+    "migrations/003.sql":
+      "/* a comment\nwith two lines */\nGRANT SELECT ON content TO anon;\nALTER TABLE content DISABLE ROW LEVEL SECURITY;",
+  });
+  try {
+    const row = await checkAnonAccess(dir);
+    assert.equal(row.status, "fail");
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [
+            { file: "migrations/003.sql", line: 3, pattern: "anon-select-grant" },
+            { file: "migrations/003.sql", line: 4, pattern: "rls-disabled" },
+          ],
+        },
+      },
+    ]);
+    writeFileSync(join(dir, "migrations/004.sql"), "REVOKE SELECT ON content FROM anon;\n");
+    const closed = await checkAnonAccess(dir);
+    assert.equal(closed.status, "pass");
+    assert.equal(closed.findingSources, undefined);
+  } finally {
+    rmTemp(dir);
+  }
 });
 
 describe("checkAnonAccess: unreadable files", () => {
@@ -450,15 +519,23 @@ describe("checkAnonAccess: unreadable files", () => {
     "reports a file it cannot open as an incomplete scan, not a pass",
     { skip: canTest ? false : "chmod 000 does not stop root or Windows" },
     async () => {
-      const dir = tree({ "db/a.sql": "SELECT 1;", "db/b.sql": "SELECT 2;" });
+      const dir = tree({
+        "db/a.sql": "SELECT 1;",
+        "db/b.sql": "SELECT 2;",
+        "private/c.sql": "SELECT 3;",
+      });
       try {
         chmodSync(join(dir, "db/b.sql"), 0o000);
+        chmodSync(join(dir, "private"), 0o000);
         const r = await checkAnonAccess(dir);
         assert.equal(r.status, "warn");
         assert.equal(r.didNotRun, true);
         assert.match(r.detail, /b\.sql could not be read/);
+        assert.match(r.detail, /private.*could not be read/);
+        assert.equal(r.evidenceStatus, "partial");
       } finally {
         chmodSync(join(dir, "db/b.sql"), 0o600);
+        chmodSync(join(dir, "private"), 0o700);
         rmTemp(dir);
       }
     },
@@ -466,45 +543,57 @@ describe("checkAnonAccess: unreadable files", () => {
 });
 
 describe("checkAnonAccess: tables declared public in .kit.toml", () => {
-  const MIGRATION = [
-    "CREATE TABLE public.markets (id int, name text);",
-    "ALTER TABLE public.markets ENABLE ROW LEVEL SECURITY;",
-    "CREATE POLICY m ON public.markets FOR SELECT TO anon USING (true);",
-    "CREATE TABLE public.guests (id int, email text);",
-    "ALTER TABLE public.guests ENABLE ROW LEVEL SECURITY;",
-    "CREATE POLICY g ON public.guests FOR SELECT TO anon USING (true);",
-  ].join("\n");
+  const MIGRATION = `CREATE TABLE public.markets (id int, name text);
+ALTER TABLE public.markets ENABLE ROW LEVEL SECURITY;
+CREATE POLICY m ON public.markets FOR SELECT TO anon USING (true);
+CREATE TABLE public.guests (id int, email text);
+ALTER TABLE public.guests ENABLE ROW LEVEL SECURITY;
+CREATE POLICY g ON public.guests FOR SELECT TO anon USING (true);`;
 
-  async function run(kitToml: string, migration = MIGRATION) {
+  function run(kitToml: string, migration = MIGRATION) {
     const dir = tree({ "supabase/migrations/1_init.sql": migration, ".kit.toml": kitToml });
-    try {
-      return await checkAnonAccess(dir);
-    } finally {
-      rmTemp(dir);
-    }
+    return checkDatabaseAccess(dir).finally(() => rmTemp(dir));
   }
+
+  function located(severity: "high" | "low", file: string, line: number, pattern: string) {
+    return { severity, evidence: { status: "located", locations: [{ file, line, pattern }] } };
+  }
+  const blankReason = (line: number) =>
+    located("low", ".kit.toml", line, "anon-public-table-reason-missing");
 
   it("passes when each open table without personal columns is declared public with a reason", async () => {
     const onlyMarkets = MIGRATION.split("\n").slice(0, 3).join("\n");
-    const r = await run(
+    const [r] = await run(
       '[anon_access.public]\nmarkets = "country list for the public order page"\n',
       onlyMarkets,
     );
     assert.equal(r.status, "pass");
+    assert.equal(r.findingSources, undefined);
     assert.match(r.detail, /1 declared public: markets/);
   });
 
-  it("still fails for a declared table with a personal column", async () => {
-    const r = await run('[anon_access.public]\nmarkets = "country list"\nguests = "guest list"\n');
+  it("keeps both a personal SQL finding and a blank reason in the same check", async () => {
+    const [r] = await run(
+      '[anon_access.public]\nmarkets = "country list"\nguests = "guest list"\nunused = ""\n',
+    );
     assert.equal(r.status, "fail");
+    assert.equal(r.severity, "high");
     assert.match(r.detail, /guests \(personal columns: email\)/);
     assert.match(r.detail, /anon can read 1 table\(s\)/);
+    assert.deepEqual(r.findingSources, [
+      located("high", "supabase/migrations/1_init.sql", 6, "anon-open-policy"),
+      blankReason(4),
+    ]);
   });
 
-  it("ignores a declaration without a reason and keeps the warning", async () => {
-    const onlyMarkets = MIGRATION.split("\n").slice(0, 3).join("\n");
-    const r = await run('[anon_access.public]\nmarkets = ""\n', onlyMarkets);
+  it("locates each blank reason even when no table is open", async () => {
+    const [r, signed] = await run('[anon_access.public]\nmarkets = ""\nother = ""\n', "SELECT 1;");
     assert.equal(r.status, "warn");
-    assert.match(r.detail, /no reason: markets/);
+    assert.equal(r.severity, "low");
+    assert.equal(r.hasFindings, true);
+    assert.match(r.detail, /no reason: markets, other/);
+    assert.deepEqual(r.findingSources, [blankReason(2), blankReason(3)]);
+    assert.equal(signed.status, "pass");
+    assert.equal(signed.findingSources, undefined);
   });
 });

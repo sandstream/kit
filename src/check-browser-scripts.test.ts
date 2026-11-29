@@ -26,27 +26,61 @@ const PINNED_SRI =
   '<script src="https://unpkg.com/react@18.3.1/umd/react.production.min.js" integrity="sha384-x" crossorigin="anonymous"></script>';
 
 describe("browser scripts: payment pages", () => {
-  it("fails when a third-party script sits on a page with a card form", async (t) => {
+  it("locates the script on a card page and preserves a path with spaces", async (t) => {
     const f = fixture(t);
+    const file = "public/checkout page.html";
     f.put(
-      "public/checkout.html",
-      `<html><head>${OPTIMIZELY}</head><body>${CARD_FORM}</body></html>`,
+      file,
+      ["<!doctype html>", "<html>", "<head>", OPTIMIZELY, "</head>", CARD_FORM].join("\r\n"),
     );
     const row = await checkBrowserScripts(f.root);
     assert.equal(row.status, "fail");
     assert.equal(row.severity, "high");
-    assert.match(row.detail, /public\/checkout\.html loads cdn\.optimizely\.com/);
+    assert.match(row.detail, /public\/checkout page\.html loads cdn\.optimizely\.com/);
     assert.match(row.suggestion ?? "", /hosted fields/);
-    assert.deepEqual(row.files, ["public/checkout.html"]);
+    assert.deepEqual(row.files, [file]);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [{ file, line: 4, pattern: "browser-script-on-payment-page" }],
+        },
+      },
+      {
+        severity: "medium",
+        evidence: {
+          status: "missing",
+          reported: [{ file, pattern: "browser-script-missing-csp" }],
+        },
+      },
+    ]);
   });
 
   it("counts scripts in a Next.js _document against every card page", async (t) => {
     const f = fixture(t);
-    f.put("pages/_document.tsx", `export default () => <Html><Head>${OPTIMIZELY}</Head></Html>;`);
+    f.put(
+      "pages/_document.tsx",
+      ["export default () => <Html><Head>", OPTIMIZELY, OPTIMIZELY, "</Head></Html>;"].join("\n"),
+    );
     f.put("pages/checkout.tsx", `export default () => <input autoComplete="cc-number" />;`);
     const row = await checkBrowserScripts(f.root);
     assert.equal(row.status, "fail");
     assert.match(row.detail, /pages\/checkout\.tsx \(via pages\/_document\.tsx\)/);
+    assert.deepEqual(row.findingSources?.[0], {
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [2, 3].map((line) => ({
+          file: "pages/_document.tsx",
+          line,
+          pattern: "browser-script-on-payment-page",
+        })),
+        reported: [{ file: "pages/checkout.tsx", pattern: "browser-script-card-form" }],
+      },
+    });
+    assert.deepEqual(row.files, ["pages/_document.tsx", "pages/checkout.tsx"]);
+    assert.equal(row.findingSources?.length, 2);
   });
 
   it("does not fail for the payment provider's own script or a card form with no third party", async (t) => {
@@ -62,6 +96,103 @@ describe("browser scripts: payment pages", () => {
   });
 });
 
+it("ignores a commented script and keeps the opening line when it is active", async (t) => {
+  const f = fixture(t);
+  const file = "checkout.html";
+  const text = (open: string, close: string) =>
+    `${CSP_META}\r\n${open}\r${OPTIMIZELY}\n${close}\r\n${CARD_FORM}`;
+  f.put(file, text("<!--", "-->"));
+  const commented = await checkBrowserScripts(f.root);
+  assert.equal(commented.status, "skip");
+  assert.equal(commented.findingSources, undefined);
+
+  f.put(file, text("", ""));
+  const active = await checkBrowserScripts(f.root);
+  assert.equal(active.status, "fail");
+  assert.deepEqual(active.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file, line: 3, pattern: "browser-script-on-payment-page" }],
+      },
+    },
+  ]);
+});
+
+it("does not count attribute or inline script text as active markup", async (t) => {
+  const f = fixture(t);
+  f.put(
+    "plain.htm",
+    [
+      `<div data-example='<!-- <script src="https://example.invalid/inert.js">'></div>`,
+      `<script>const open = "<!--"; const card = '<input autocomplete="cc-number">';</script>`,
+      CSP_META,
+      OPTIMIZELY,
+      `<!-- ${CARD_FORM} -->`,
+    ].join("\n"),
+  );
+  const inventory = inventoryBrowserScripts(f.root);
+  assert.deepEqual(
+    inventory.scripts.map(({ src, line }) => ({ src, line })),
+    [{ src: "https://cdn.optimizely.com/js/1.js", line: 4 }],
+  );
+  assert.deepEqual(inventory.paymentFiles, []);
+  assert.equal(inventory.csp, true);
+  assert.equal((await checkBrowserScripts(f.root)).status, "pass");
+});
+
+it("does not count commented or quoted policy text as an active CSP", async (t) => {
+  const f = fixture(t);
+  const sampleMeta = '<meta http-equiv="Content-Security-Policy" content="default-src none">';
+  f.put("plain.html", `<!-- ${CSP_META} --><div title='${sampleMeta}'></div>${OPTIMIZELY}`);
+  const row = await checkBrowserScripts(f.root);
+  assert.equal(row.status, "warn");
+  assert.match(row.detail, /no Content-Security-Policy found/);
+});
+
+it("retains proven browser findings and marks scope incomplete when a sibling cannot be read", async (t) => {
+  const f = fixture(t);
+  f.put("oversized.html", "x".repeat(256 * 1024 + 1));
+  const gapOnly = await checkBrowserScripts(f.root);
+  assert.equal(gapOnly.status, "warn");
+  assert.equal(gapOnly.didNotRun, true);
+  assert.equal(gapOnly.scanIncomplete, true);
+  assert.equal(gapOnly.evidenceStatus, "partial");
+
+  f.put("index.html", '\n<script src="https://unpkg.com/fixture@latest"></script>');
+  const warn = await checkBrowserScripts(f.root);
+  assert.equal(warn.status, "warn");
+  assert.equal(warn.didNotRun, true);
+  assert.equal(warn.scanIncomplete, true);
+  assert.equal(warn.evidenceStatus, "partial");
+  assert.match(warn.detail, /Content-Security-Policy could not be verified/);
+  assert.deepEqual(warn.findingSources, [
+    {
+      severity: "medium",
+      evidence: {
+        status: "located",
+        locations: [{ file: "index.html", line: 2, pattern: "browser-script-mutable-cdn" }],
+      },
+    },
+  ]);
+
+  f.put("index.html", `\n${OPTIMIZELY}${CARD_FORM}`);
+  const fail = await checkBrowserScripts(f.root);
+  assert.equal(fail.status, "fail");
+  assert.equal(fail.scanIncomplete, true);
+  assert.equal(fail.evidenceStatus, "partial");
+  assert.deepEqual(fail.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file: "index.html", line: 2, pattern: "browser-script-on-payment-page" }],
+      },
+    },
+  ]);
+});
+
 describe("browser scripts: CDN pinning and SRI", () => {
   it("warns on a mutable CDN reference", async (t) => {
     const f = fixture(t);
@@ -70,6 +201,15 @@ describe("browser scripts: CDN pinning and SRI", () => {
     assert.equal(row.status, "warn");
     assert.equal(row.severity, "medium");
     assert.match(row.detail, /mutable CDN URL: index\.html unpkg\.com @latest/);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "medium",
+        evidence: {
+          status: "located",
+          locations: [{ file: "index.html", line: 1, pattern: "browser-script-mutable-cdn" }],
+        },
+      },
+    ]);
   });
 
   it("warns low on a pinned CDN file without integrity", async (t) => {
@@ -82,6 +222,15 @@ describe("browser scripts: CDN pinning and SRI", () => {
     assert.equal(row.status, "warn");
     assert.equal(row.severity, "low");
     assert.match(row.detail, /pinned without integrity: index\.html unpkg\.com/);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "low",
+        evidence: {
+          status: "located",
+          locations: [{ file: "index.html", line: 1, pattern: "browser-script-missing-integrity" }],
+        },
+      },
+    ]);
   });
 
   it("passes with a count when every script is pinned with integrity", async (t) => {
@@ -102,6 +251,15 @@ describe("browser scripts: CSP", () => {
     assert.equal(row.status, "warn");
     assert.match(row.detail, /no Content-Security-Policy found for 1 third-party origin/);
     assert.match(row.suggestion ?? "", /connect-src/);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "medium",
+        evidence: {
+          status: "missing",
+          reported: [{ file: "index.html", pattern: "browser-script-missing-csp" }],
+        },
+      },
+    ]);
   });
 
   for (const [file, text] of [
@@ -190,6 +348,24 @@ describe("browser scripts: scope and bounds", () => {
       ["site/pages/a.html"],
     );
   });
+});
+
+it("retains script positions from pages read before a scan gap", async (t) => {
+  const f = fixture(t);
+  f.put("large.html", "x".repeat(300 * 1024));
+  f.put("index.html", CSP_META + "\n" + '<script src="https://unpkg.com/fixture@latest"></script>');
+  const row = await checkBrowserScripts(f.root);
+  assert.equal(row.status, "warn");
+  assert.match(row.detail, /large\.html/);
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "medium",
+      evidence: {
+        status: "located",
+        locations: [{ file: "index.html", line: 2, pattern: "browser-script-mutable-cdn" }],
+      },
+    },
+  ]);
 });
 
 describe("browser scripts: Next.js layouts", () => {

@@ -1,13 +1,12 @@
 /**
  * Claude Code transcript parser for kit memory.
  *
- * Reads raw session transcripts from ~/.claude/projects/<project>/<session>.jsonl
+ * Reads raw session transcripts from projects/<project>/<session>.jsonl in the selected Claude profile
  * and indexes them into the memory store. RAW + idempotent: one row per message
  * (deduped by uuid), without summaries. Reindex retains existing messages and
  * adds native tool identifiers and response evidence. Sessions retain their harness tag.
  */
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { insertMessage, upsertSession, isFileIndexed, markFileIndexed } from "./db.js";
@@ -22,6 +21,7 @@ import { indexAiderSessions } from "./aider.js";
 import { indexAntigravitySessions } from "./antigravity.js";
 import { extractText, type Content } from "./content.js";
 import { captureClaudeTools } from "./claude-tools.js";
+import { claudeProfileDir } from "./profile-paths.js";
 import {
   captureTranscript,
   transcriptRecord,
@@ -44,8 +44,7 @@ export interface IndexResult {
 }
 
 export function getClaudeProjectsDir(): string {
-  const base = process.env.KIT_CLAUDE_DIR ?? join(homedir(), ".claude");
-  return join(base, "projects");
+  return join(process.env.KIT_CLAUDE_DIR ?? claudeProfileDir(), "projects");
 }
 
 /** Extract tool_use blocks from a message's content. */
@@ -205,7 +204,7 @@ function storeClaudeRecord(
   return added;
 }
 
-/** Walk ~/.claude/projects and index every transcript. Idempotent. */
+/** Index each transcript in the selected Claude profile. Idempotent. */
 export function indexClaudeTranscripts(db: DatabaseSync): IndexResult {
   const projectsDir = getClaudeProjectsDir();
   const result: IndexResult = { files: 0, sessions: 0, messages: 0, toolUses: 0, filesSkipped: 0 };

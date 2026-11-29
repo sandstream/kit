@@ -21,9 +21,10 @@ const GIT = [
   "commit.gpgsign=false",
 ];
 
-function git(root: string, ...args: string[]): void {
+function git(root: string, ...args: string[]): string {
   const r = spawnSync("git", ["-C", root, ...GIT, ...args], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
+  return r.stdout;
 }
 
 function put(root: string, files: Record<string, string>): void {
@@ -110,10 +111,78 @@ describe("instruction constraints: rule lines dropped since HEAD", () => {
     );
     writeFileSync(join(root, "CLAUDE.md"), now);
     const cmp = compareWithHead(root);
+    assert.ok(cmp.compared);
+    assert.equal(cmp.revision, git(root, "rev-parse", "HEAD").trim());
     assert.deepEqual(cmp.changedFiles, ["CLAUDE.md"]);
     assert.deepEqual(
       cmp.changes.map((c) => `${c.line} ${c.kind}`),
       ["3 weakened", "5 removed"],
+    );
+  });
+
+  it("pins historical positions to the original Git object even when a replace ref exists", (t) => {
+    const root = repo(t);
+    const revision = git(root, "rev-parse", "HEAD").trim();
+    const blob = git(root, "rev-parse", "HEAD:CLAUDE.md").trim();
+    put(root, { "alternate.txt": "# Different text\n- Always read `README.md`.\n" });
+    const alternate = git(root, "hash-object", "-w", "alternate.txt").trim();
+    git(root, "replace", blob, alternate);
+    assert.match(git(root, "show", "HEAD:CLAUDE.md"), /Different text/);
+    writeFileSync(join(root, "CLAUDE.md"), CLAUDE.replace("- Never call `eval()`.\n", ""));
+
+    const cmp = compareWithHead(root);
+    assert.ok(cmp.compared);
+    assert.equal(cmp.revision, revision);
+    assert.deepEqual(cmp.incomplete, []);
+    assert.deepEqual(
+      cmp.changes.map(({ file, line, kind }) => ({ file, line, kind })),
+      [{ file: "CLAUDE.md", line: 5, kind: "removed" }],
+    );
+  });
+
+  it("distinguishes an unreadable working version from a verified deletion", (t) => {
+    const root = repo(t);
+    put(root, { "AGENTS.md": "- Always run `scripts/sync.sh`.\n" });
+    git(root, "add", "AGENTS.md");
+    git(root, "commit", "-q", "-m", "add instruction file");
+    writeFileSync(join(root, "CLAUDE.md"), "x".repeat(1_000_001));
+    rmSync(join(root, "AGENTS.md"));
+    const cmp = compareWithHead(root);
+
+    assert.ok(cmp.compared);
+    assert.deepEqual(cmp.incomplete, ["CLAUDE.md (working tree version unread)"]);
+    assert.deepEqual(
+      cmp.changes.map(({ file, line, kind }) => ({ file, line, kind })),
+      [{ file: "AGENTS.md", line: 1, kind: "removed" }],
+    );
+  });
+});
+
+describe("instruction constraints: governed Git scope", () => {
+  it("uses the governed tree even when Git environment selects a different repository", (t) => {
+    const root = repo(t);
+    const other = repo(t);
+    const revision = git(root, "rev-parse", "HEAD").trim();
+    put(other, { "CLAUDE.md": "- Never change these unrelated rules.\n" });
+    git(other, "add", "--", "CLAUDE.md");
+    git(other, "commit", "-q", "-m", "change another project");
+    const keys = { GIT_DIR: join(other, ".git"), GIT_WORK_TREE: other };
+    const previous = Object.fromEntries(Object.keys(keys).map((key) => [key, process.env[key]]));
+    t.after(() => {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+    Object.assign(process.env, keys);
+    writeFileSync(join(root, "CLAUDE.md"), CLAUDE.replace("- Never call `eval()`.\n", ""));
+
+    const cmp = compareWithHead(root);
+    assert.ok(cmp.compared);
+    assert.equal(cmp.revision, revision);
+    assert.deepEqual(
+      cmp.changes.map(({ file, line, kind }) => ({ file, line, kind })),
+      [{ file: "CLAUDE.md", line: 5, kind: "removed" }],
     );
   });
 

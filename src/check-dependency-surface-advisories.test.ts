@@ -57,6 +57,13 @@ describe("checkDependencySurface advisories", () => {
       assert.match(row.detail, /2 known advisories/);
       assert.match(row.detail, /used \(2\)/);
       assert.ok(row.suggestion);
+      assert.deepEqual(
+        row.findingSources,
+        ["GHSA-aaaa-bbbb-cccc", "GHSA-dddd-eeee-ffff"].map((pattern) => ({
+          package: { ecosystem: "npm", name: "used", version: "1.0.0" },
+          evidence: { status: "missing", reported: [{ file: "package-lock.json", pattern }] },
+        })),
+      );
     } finally {
       rmTemp(d);
     }
@@ -125,22 +132,44 @@ describe("checkDependencySurface advisories that did not finish", () => {
       rmTemp(d);
     }
   });
+
+  it("keeps cached advisory evidence without claiming a complete lookup", async () => {
+    const d = dir();
+    try {
+      const rows = await checkDependencySurface(d, {
+        advisories: async () => ({
+          found: new Map([["used@1.0.0", ["GHSA-aaaa-bbbb-cccc"]]]),
+          checked: false,
+          note: "air gap",
+        }),
+      });
+      const advisory = rows.find((r) => r.name === ADV);
+      assert.equal(advisory?.status, "skip");
+      assert.equal(advisory?.evidenceStatus, "partial");
+      assert.deepEqual(advisory?.findingSources?.[0]?.evidence, {
+        status: "missing",
+        reported: [{ file: "package-lock.json", pattern: "GHSA-aaaa-bbbb-cccc" }],
+      });
+    } finally {
+      rmTemp(d);
+    }
+  });
 });
 
-describe("advisoryOptionsFor", () => {
-  const withEnv = async (env: Record<string, string>, run: () => Promise<void>) => {
-    const old = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
-    Object.assign(process.env, env);
-    try {
-      await run();
-    } finally {
-      for (const [k, v] of Object.entries(old)) {
-        if (v === undefined) delete process.env[k];
-        else process.env[k] = v;
-      }
+const withEnv = async (env: Record<string, string>, run: () => Promise<void>) => {
+  const old = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try {
+    await run();
+  } finally {
+    for (const [k, v] of Object.entries(old)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
     }
-  };
+  }
+};
 
+describe("advisoryOptionsFor", () => {
   it("gives no lookup unless asked for: package names must not leave by default", async () => {
     const d = project({ "package.json": {}, ".kit.toml": '[project]\nname = "t"\n' });
     try {
@@ -203,4 +232,44 @@ describe("advisoryOptionsFor", () => {
       rmTemp(d);
     }
   });
+});
+
+it("uses only cached evidence when the governed root declares an air gap", async (t) => {
+  const d = project({
+    "package.json": {},
+    ".kit.toml": "[scan]\nadvisories = true\n[air_gap]\nenabled = false\n",
+    "cache.json": {
+      v: 1,
+      entries: {
+        "cached@1.0.0": {
+          ids: ["GHSA-aaaa-bbbb-cccc"],
+          fetchedAt: new Date().toISOString(),
+        },
+      },
+    },
+  });
+  t.after(() => rmTemp(d));
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ results: [{}] }));
+  const packages = [
+    { name: "cached", version: "1.0.0" },
+    { name: "unseen", version: "1.0.0" },
+  ];
+
+  await withEnv(
+    { KIT_ADVISORIES: "", KIT_AIRGAP: "0", KIT_ADVISORY_CACHE: join(d, "cache.json") },
+    async () => {
+      const { advisories } = await advisoryOptionsFor(d, true);
+      assert.ok(advisories);
+      const offline = await advisories(packages);
+      assert.equal(offline.checked, false);
+      assert.match(offline.note ?? "", /air gap/);
+      assert.deepEqual(offline.found.get("cached@1.0.0"), ["GHSA-aaaa-bbbb-cccc"]);
+      assert.equal(fetch.mock.callCount(), 0);
+
+      const connected = (await advisoryOptionsFor(d)).advisories;
+      assert.ok(connected);
+      assert.equal((await connected(packages)).checked, true);
+      assert.equal(fetch.mock.callCount(), 1);
+    },
+  );
 });

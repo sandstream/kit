@@ -1,8 +1,8 @@
 /**
  * The post-checkout hook that installs the gates in a new worktree. git runs it after every
  * checkout, so it must leave at once, print nothing and not start kit unless the checkout is a new
- * worktree (its previous HEAD is all zeros, or it is a linked worktree kit has not gated yet). These tests install the hook into a real repository and
- * let git run it, with a stub `kit` on PATH that records where and how it was called. A worktree
+ * worktree (its previous HEAD is all zeros, or it is a linked worktree kit has not gated yet).
+ * These tests let Git run the hook in a repository with a stub that records its calls. A worktree
  * that git creates without running the hook (`--no-checkout`, `--orphan`) is gated at its first
  * checkout instead, while it has no kit gate marker.
  */
@@ -23,6 +23,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { installWorktreeGateHook } from "./agent-config.js";
+import { checkHooks, hookCheckStatus } from "./check-hooks.js";
 import { installHooks } from "./hooks.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -37,30 +39,55 @@ const ZEROS64 = "0".repeat(64);
 
 interface Setup {
   root: string;
+  home: string;
   main: string;
   hook: string;
   log: string;
   env: NodeJS.ProcessEnv;
 }
 
-async function setup(): Promise<Setup> {
+async function withHome<T>(home: string, run: () => Promise<T>): Promise<T> {
+  const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+function writeKitStub(path: string, prefix = ""): void {
+  writeFileSync(
+    path,
+    `#!/bin/sh\nprintf '%s\\n' "${prefix}$(pwd) $*" >> "$KIT_POST_CHECKOUT_TEST_LOG"\nexit "\${KIT_STUB_EXIT:-0}"\n`,
+    { mode: 0o755 },
+  );
+}
+
+async function setup(useHomeWrapper = false): Promise<Setup> {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), "kit-post-checkout-")));
   const main = join(root, "main");
   const stubs = join(root, "stubs");
-  const home = join(root, "home");
+  const home = join(root, useHomeWrapper ? "home with O'Brien" : "home");
   mkdirSync(stubs);
   mkdirSync(home);
   const log = join(root, "kit-calls.log");
-  writeFileSync(
-    join(stubs, "kit"),
-    `#!/bin/sh\necho "$(pwd) $*" >> "${log}"\nexit "\${KIT_STUB_EXIT:-0}"\n`,
-  );
-  chmodSync(join(stubs, "kit"), 0o755);
+  writeKitStub(join(stubs, "kit"));
+  if (useHomeWrapper) {
+    const wrapper = join(home, ".kit", "bin", "kit");
+    mkdirSync(dirname(wrapper), { recursive: true });
+    writeKitStub(wrapper, "wrapper ");
+  }
   const env = {
     ...process.env,
     HOME: home,
     USERPROFILE: home,
     PATH: `${stubs}:${process.env.PATH}`,
+    KIT_POST_CHECKOUT_TEST_LOG: log,
   };
   execFileSync("git", ["init", "-q", main]);
   writeFileSync(join(main, "a.txt"), "a\n");
@@ -76,15 +103,15 @@ async function setup(): Promise<Setup> {
     "-qm",
     "a",
   ]);
-  const saved = process.env.HOME;
-  process.env.HOME = home;
-  try {
-    await installHooks({ "post-checkout": [COMMAND] }, join(main, ".git"), main);
-  } finally {
-    if (saved === undefined) delete process.env.HOME;
-    else process.env.HOME = saved;
-  }
-  return { root, main, hook: join(main, ".git", "hooks", "post-checkout"), log, env };
+  await withHome(home, async () => {
+    if (useHomeWrapper) {
+      const result = await installWorktreeGateHook(main);
+      assert.equal(result.action, "created", result.detail);
+    } else {
+      await installHooks({ "post-checkout": [COMMAND] }, join(main, ".git"), main);
+    }
+  });
+  return { root, home, main, hook: join(main, ".git", "hooks", "post-checkout"), log, env };
 }
 
 const calls = (s: Setup): string[] =>
@@ -157,6 +184,35 @@ describe("the post-checkout hook", { skip: SKIP_WINDOWS }, () => {
     }
   });
 });
+
+it(
+  "runs the generated home wrapper with spaces and an apostrophe only in a new worktree",
+  { skip: SKIP_WINDOWS },
+  async () => {
+    const s = await setup(true);
+    try {
+      const [checked] = await withHome(s.home, () =>
+        checkHooks({ "post-checkout": [COMMAND] }, ".git", s.main),
+      );
+      assert.deepEqual(calls(s), [], "Checking a generated hook must not execute it.");
+      const ordinary = spawnSync("sh", [s.hook, "abc123", "def456", "1"], {
+        cwd: s.main,
+        env: s.env,
+        encoding: "utf8",
+      });
+      assert.equal(ordinary.status, 0);
+      assert.equal(ordinary.stdout + ordinary.stderr, "");
+      assert.deepEqual(calls(s), []);
+
+      const wt = join(s.root, "linked");
+      execFileSync("git", ["-C", s.main, "worktree", "add", "-q", wt], { env: s.env });
+      assert.deepEqual(calls(s), [`wrapper ${wt} worktree-gates`]);
+      assert.equal(hookCheckStatus(checked), "pass", checked.detail);
+    } finally {
+      rmTemp(s.root);
+    }
+  },
+);
 
 const gitIn = (cwd: string, env: NodeJS.ProcessEnv, ...args: string[]): void => {
   execFileSync("git", ["-C", cwd, ...args], { env, input: "a.txt\n" });

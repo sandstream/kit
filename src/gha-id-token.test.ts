@@ -26,6 +26,10 @@ describe("auditIdToken: workflow level", () => {
     );
     assert.equal(rows[0].severity, "medium");
     assert.equal(rows[0].rule?.id, "CWE-250");
+    assert.deepEqual(rows[0].findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [{ file: ".github/workflows/w.yml", line: 4, pattern: "gha-workflow-id-token" }],
+    });
   });
 
   it("flags write-all and the flow-map form at top level", () => {
@@ -69,6 +73,10 @@ describe("auditIdToken: job level", () => {
       ["unused id-token: write on job build (w.yml)"],
     );
     assert.equal(rows[0].severity, "low");
+    assert.deepEqual(rows[0].findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [{ file: ".github/workflows/w.yml", line: 8, pattern: "gha-unused-job-id-token" }],
+    });
   });
 
   it("passes each known OIDC user", () => {

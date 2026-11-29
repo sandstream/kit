@@ -4,9 +4,21 @@ type JsonIssue = {
 };
 
 export type JsonObjectResult = { value: Record<string, unknown> } | { issues: JsonIssue[] };
+type JsonValueResult = { value: unknown } | { issues: JsonIssue[] };
+
+/** Detect alternate spellings Go's JSON decoder can match to fixed ASCII field names. */
+export function hasGoJsonKeyAlias(
+  record: Record<string, unknown>,
+  fields: readonly string[],
+): boolean {
+  return Object.keys(record).some((key) => {
+    const folded = key.toLowerCase().replaceAll("\u017f", "s");
+    return fields.some((field) => field !== key && field.toLowerCase() === folded);
+  });
+}
 
 /** Parse JSON data with unambiguous object keys and bounded nesting. */
-export function parseJsonObject(bytes: Uint8Array, maxBytes: number): JsonObjectResult {
+export function parseJsonValue(bytes: Uint8Array, maxBytes: number): JsonValueResult {
   if (bytes.byteLength > maxBytes) {
     return {
       issues: [
@@ -31,6 +43,13 @@ export function parseJsonObject(bytes: Uint8Array, maxBytes: number): JsonObject
   } catch {
     return { issues: [{ code: "invalid-json", message: "Expected a JSON document." }] };
   }
+  return { value };
+}
+
+export function parseJsonObject(bytes: Uint8Array, maxBytes: number): JsonObjectResult {
+  const parsed = parseJsonValue(bytes, maxBytes);
+  if ("issues" in parsed) return parsed;
+  const { value } = parsed;
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return { issues: [{ code: "invalid-schema", message: "Expected a JSON object." }] };
   }

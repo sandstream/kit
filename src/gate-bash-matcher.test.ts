@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installEnvWriteGate, installInstallGate } from "./agent-config.js";
+import { installBrokerGates, installEnvWriteGate, installInstallGate } from "./agent-config.js";
 import { checkGateLiveness } from "./check-security.js";
+import type { FindingEvidence } from "./finding-evidence.js";
 import {
   matcherSelects,
   staleGateBashMatchers,
@@ -20,23 +21,32 @@ interface Group {
 function project(t: { after: (fn: () => void) => void }): string {
   const dir = mkdtempSync(join(tmpdir(), "kit-pwsh-"));
   // An empty HOME, so a real ~/.claude/settings.json cannot add user-level gates.
-  const prevHome = process.env.HOME;
-  process.env.HOME = join(dir, "home");
+  const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  const home = join(dir, "home");
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
   t.after(() => {
-    if (prevHome === undefined) delete process.env.HOME;
-    else process.env.HOME = prevHome;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     rmSync(dir, { recursive: true, force: true });
   });
   mkdirSync(join(dir, ".claude"), { recursive: true });
+  mkdirSync(join(home, ".claude"), { recursive: true });
   return dir;
 }
 
 /** Rewrite kit's gate-bash group to the matcher kit wrote before PowerShell was covered. */
-function downgradeToBashOnly(dir: string): void {
+function downgradeToBashOnly(dir: string): number {
   const path = join(dir, ".claude", "settings.json");
   const s = JSON.parse(readFileSync(path, "utf-8"));
   for (const g of s.hooks.PreToolUse as Group[]) if (holdsGateBash(g)) g.matcher = "Bash";
-  writeFileSync(path, JSON.stringify(s, null, 2));
+  const text = JSON.stringify(s, null, 2);
+  writeFileSync(path, text);
+  const line = text.split("\n").findIndex((row) => row.trim() === '"matcher": "Bash",') + 1;
+  assert.ok(line > 0);
+  return line;
 }
 
 function preToolUse(dir: string): Group[] {
@@ -49,6 +59,43 @@ const holdsGateBash = (g: Group) =>
   g.matcher !== ORCHESTRATION_MCP_MATCHER &&
   (g.hooks ?? []).some((h) => h.command.endsWith("gate-bash"));
 const gate = (command = "/x/kit gate-bash") => ({ type: "command", command });
+const BASH_RULE = "pretooluse-gate-bash-matcher-stale";
+const EGRESS_RULE = "pretooluse-gate-egress-matcher-stale";
+
+function writeStaleMatchers(path: string, groups: Group[]) {
+  const lines = groups.map(({ hooks }) =>
+    [
+      '      {"matcher": "Bash|PowerShell",',
+      '       "\\u006datcher": "Bash",',
+      `       "hooks": ${JSON.stringify(hooks)}}`,
+    ].join("\r\n"),
+  );
+  writeFileSync(
+    path,
+    ["{", '  "hooks": {', '    "PreToolUse": [', lines.join(",\r\n"), "    ]", "  }", "}"].join(
+      "\r\n",
+    ),
+  );
+}
+
+function assertMatcherSources(
+  row: Awaited<ReturnType<typeof checkGateLiveness>>,
+  expected: FindingEvidence[],
+) {
+  assert.equal(row.hasFindings, true);
+  assert.equal(row.expectedLocatedFindingCount, expected.length);
+  assert.equal(row.expectedReportedFindingCount, undefined);
+  assert.ok(row.findingSources);
+  const actual = row.findingSources.map(({ evidence, severity }) => {
+    assert.equal(severity, "high");
+    assert.ok(evidence.status === "located");
+    assert.equal(evidence.locations.length, 1);
+    return evidence.locations[0];
+  });
+  const byPosition = (a: FindingEvidence, b: FindingEvidence) =>
+    a.file.localeCompare(b.file) || a.line - b.line || a.pattern.localeCompare(b.pattern);
+  assert.deepEqual(actual.sort(byPosition), expected.sort(byPosition));
+}
 
 // https://code.claude.com/docs/en/hooks, "PowerShell" tool input: "Match `Bash|PowerShell` in
 // hooks that inspect shell commands ... A hook that matches only `Bash` never fires there."
@@ -67,13 +114,14 @@ describe("Claude Code gate-bash matcher", () => {
     const dir = project(t);
     await installInstallGate(dir);
     await installEnvWriteGate(dir);
-    downgradeToBashOnly(dir);
+    const line = downgradeToBashOnly(dir);
     const before = await checkGateLiveness(dir, {});
     assert.equal(before.status, "fail", before.detail);
     assert.match(
       before.detail,
       /matcher "Bash" does not select both .*PowerShell.*kit agent-config/,
     );
+    assertMatcherSources(before, [{ file: ".claude/settings.json", line, pattern: BASH_RULE }]);
 
     const repaired = await installInstallGate(dir);
     assert.equal(repaired.action, "updated");
@@ -87,6 +135,33 @@ describe("Claude Code gate-bash matcher", () => {
     assert.equal((await installInstallGate(dir)).action, "unchanged");
     const after = await checkGateLiveness(dir, {});
     assert.equal(after.status, "pass", after.detail);
+    assert.equal(after.findingSources, undefined);
+  });
+
+  it("reports each stale local and user matcher at its effective JSON key", async (t) => {
+    const dir = project(t);
+    await installInstallGate(dir);
+    await installEnvWriteGate(dir);
+    await installBrokerGates(dir);
+    const installed = preToolUse(dir);
+    const bash = installed.find(holdsGateBash);
+    const egress = installed.find((group) =>
+      group.hooks?.some(({ command }) => command.endsWith("gate-egress")),
+    );
+    assert.ok(bash);
+    assert.ok(egress);
+
+    writeStaleMatchers(join(dir, ".claude", "settings.local.json"), [bash, bash]);
+    writeStaleMatchers(join(dir, "home", ".claude", "settings.json"), [bash, egress]);
+    const row = await checkGateLiveness(dir, {});
+    assert.equal(row.status, "fail", row.detail);
+    assert.equal(row.severity, "high");
+    assertMatcherSources(row, [
+      { file: ".claude/settings.local.json", line: 5, pattern: BASH_RULE },
+      { file: ".claude/settings.local.json", line: 8, pattern: BASH_RULE },
+      { file: "~/.claude/settings.json", line: 5, pattern: BASH_RULE },
+      { file: "~/.claude/settings.json", line: 8, pattern: EGRESS_RULE },
+    ]);
   });
 });
 
