@@ -91,6 +91,31 @@ export function askedToContinue(assistant: string): boolean {
 const SHORT_WORDS = 3;
 // Distinct sessions that make a short message a pattern rather than chatter.
 const SHORT_MIN_SESSIONS = 3;
+// Bare acknowledgements: recur in nearly every session, so the 3-session rule would rank
+// them above every real correction. Whole message only (normalized), never kept as a
+// short message; "ok, but run the tests first" is not bare and is judged normally.
+const ACKNOWLEDGEMENTS = new Set([
+  "ok",
+  "okay",
+  "k",
+  "yes",
+  "y",
+  "yep",
+  "yeah",
+  "sure",
+  "thanks",
+  "thank you",
+  "thx",
+  "ty",
+  "great",
+  "good",
+  "nice",
+  "cool",
+  "looks good",
+  "lgtm",
+  "perfect",
+  "done",
+]);
 
 /**
  * Harness scaffolding lands in the store as `type='user'` rows but is NOT something
@@ -182,6 +207,7 @@ function addMessage(groups: Map<string, Group>, r: Row, prompted: boolean): void
   const normalized = normalizeInstruction(r.content);
   const words = normalized.split(" ").filter(Boolean);
   if (words.length === 0 || words.length > 50) return;
+  if (words.length < SHORT_WORDS && ACKNOWLEDGEMENTS.has(normalized)) return;
   const key = groupKey(normalized);
   let g = groups.get(key);
   if (!g) {
@@ -234,7 +260,7 @@ function shortQualifies(g: Group, minCount: number): boolean {
  * keeps those seen `minCount`+ times (and in `minSessions`+ distinct sessions), and
  * ranks by distinct sessions, then raw count, then correction-first. Harness
  * scaffolding (see `isBoilerplate`) and very long (> 50 words: one-off context dumps)
- * messages are skipped. A very short message (< 3 words: "ok", "carry on") is kept only
+ * messages are skipped, and so is a bare acknowledgement ("ok", "lgtm"). A very short message (< 3 words: "ok", "carry on") is kept only
  * when it recurs in 3+ distinct sessions, or followed an assistant question `minCount`+
  * times: a one-off "ok" is chatter, but "carry on" typed after every "Should I
  * proceed?" is the cheapest sign of a rule that should exist. Bare continuations

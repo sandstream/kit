@@ -154,13 +154,29 @@ describe("memory learn — short continuations and corrections", () => {
     db.close();
   });
 
+  it("never keeps bare acknowledgements, even across 12 sessions, while carry on groups", () => {
+    const db = fresh();
+    for (let i = 0; i < 12; i++) {
+      askThen(db, `s${i}`, i % 2 ? "OK." : "yes");
+      askThen(db, `s${i}`, i % 2 ? "Thanks!" : "looks good");
+      askThen(db, `s${i}`, i % 2 ? "carry on" : "Continue.");
+    }
+    const cands = learnRecurring(db);
+    assert.equal(cands.length, 1, JSON.stringify(cands));
+    assert.equal(cands[0]?.count, 12);
+    assert.deepEqual(cands[0]?.variants, ["carry on", "continue"]);
+    db.close();
+  });
+
   it("askedToContinue reads a trailing question or a request for confirmation", () => {
     assert.equal(askedToContinue("Tests pass. Want me to commit?"), true);
     assert.equal(askedToContinue("Should I proceed with **step 2?**"), true);
     assert.equal(askedToContinue("Let me know if you want the rest."), true);
     assert.equal(askedToContinue("Why did it fail? The cache was stale. Fixed."), false);
   });
+});
 
+describe("memory learn — correction flag", () => {
   it("isCorrection flags forgot / again / still / remember to, not ordinary sentences", () => {
     const yes = [
       "you forgot to run the tests",
