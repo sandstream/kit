@@ -751,6 +751,7 @@ def triage_repo(rep):
         rep.warn(f"no push in {pushed_days} days -- possibly unmaintained")
     if not (data.get("license") or {}).get("spdx_id"):
         rep.warn("no detected license -- review terms before use")
+    _sibling("copy_signals.py").judge_repo(rep, data, _days_since)  # fork, copied name
 
 
 def _scored_repo(rep):

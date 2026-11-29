@@ -100,6 +100,7 @@ def triage_local_skill(rep):
                  "triage the pack's subdirectories one by one to read the rest")
         rep.incomplete(f"{len(skills) - SKILL_PACK_LIMIT} of {len(skills)} skill(s) not read")
     rep.fact(f"triaged {min(len(skills), SKILL_PACK_LIMIT)} skill(s) in the pack at {target}")
+    _sibling("copy_signals.py").judge_pack(rep, [os.path.basename(os.path.dirname(s)) for s in skills])
     _declare_outside_skills(rep, target, skills)
     return True
 

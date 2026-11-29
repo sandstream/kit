@@ -101,3 +101,18 @@ def judge(rep, label, text, folder):
     if name:
         for message in name_warnings(name, folder):
             rep.warn(f"{label}{message}")
+    copies = _copy_signals()
+    known = {**copies.installed_skills(), **({name: "this skill's frontmatter name"} if name else {})}
+    for message in copies.name_warnings([name, folder], known):
+        rep.warn(f"{label}skill {message}")
+
+
+def _copy_signals():
+    """copy_signals.py from this file's own directory, loaded by path."""
+    import importlib.util
+    import os
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "copy_signals.py")
+    spec = importlib.util.spec_from_file_location("kit_copy_signals", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
