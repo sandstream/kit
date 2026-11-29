@@ -25,6 +25,8 @@ export interface LearnCandidate {
   sessions: number;
   /** True if it reads like a correction/redirection (bilingual sv/en). */
   correction: boolean;
+  /** The distinct wordings grouped into this row, when there is more than one. */
+  variants?: string[];
 }
 
 export interface LearnOptions {
@@ -37,9 +39,65 @@ export interface LearnOptions {
 }
 
 // Correction / redirection signals — bilingual (this user works in sv + en).
-// Word-boundary anchored so "not" doesn't fire inside "notation".
+// Word-boundary anchored so "not" doesn't fire inside "notation". Tested against the
+// NORMALIZED text, where an apostrophe is a space ("don't" → "don t").
 const CORRECTION_RE =
-  /\b(no|nope|don'?t|stop|actually|wrong|instead|not that|nej|sluta|fel|inte|istället|igen)\b/i;
+  /\b(no|nope|don'?t|don t|stop|actually|wrong|instead|not that|nej|sluta|fel|inte|istället|igen|glömde)\b/i;
+
+// "You forgot to …", "again", "still", "remember to": only in the shapes that redirect,
+// so an ordinary sentence ("check again tomorrow", "is the server still running",
+// "I remember the old API") does not read as a correction.
+const NEG = String.raw`(?:not|no|never|\w*n t|wrong|broken|missing|failing|failed|fails)`;
+const REDIRECT_RES = [
+  /\byou(?: ve| have| had)? forg[eo]t(?:ten)?\b/i,
+  /\bforg[eo]t(?:ten)? to\b/i,
+  /\bremember to\b/i,
+  new RegExp(String.raw`\bstill ${NEG}\b`, "i"),
+  new RegExp(String.raw`\b${NEG}\b.*\bagain\b`, "i"),
+  /\b(?:did|doing|done|made|broke|broken) (?:it|that|this|the same \w+) again\b/i,
+];
+
+/** True when a normalized user message reads like a correction or redirection. */
+export function isCorrection(normalized: string): boolean {
+  return CORRECTION_RE.test(normalized) || REDIRECT_RES.some((re) => re.test(normalized));
+}
+
+// One- and two-word continuations that say the same thing ("you stopped; don't").
+// Grouped under one key so "carry on" ×4 and "continue" ×4 are one row of 8, not two
+// rows below the line a person would draw. Exact match on the whole normalized
+// message (minus a leading/trailing "please"), so "continue with the refactor" stays
+// its own instruction.
+const CONTINUATION_KEY = "continue";
+const CONTINUATIONS = new Set([
+  "continue",
+  "carry on",
+  "keep going",
+  "go on",
+  "proceed",
+  "fortsätt",
+]);
+
+/** Grouping key: the shared continuation key for a bare continuation, else the text. */
+function groupKey(normalized: string): string {
+  const bare = normalized.replace(/^(?:please|pls) |(?: please| pls)$/g, "");
+  return CONTINUATIONS.has(bare) ? CONTINUATION_KEY : normalized;
+}
+
+// An assistant turn that stopped to ask: ends in a question mark (markdown allowed
+// after it), or its tail asks for confirmation in so many words.
+const CONFIRM_RE =
+  /\b(?:should i|shall i|do you want|want me to|would you like|let me know if|ok to proceed|okay to proceed)\b/i;
+
+/** True when an assistant message ended by asking the user a question. */
+export function askedToContinue(assistant: string): boolean {
+  const tail = assistant.trim().slice(-300);
+  return /\?[\s*_`)"']*$/.test(tail) || CONFIRM_RE.test(tail);
+}
+
+// A message under this many words is kept only with a recurrence signal (see learnRecurring).
+const SHORT_WORDS = 3;
+// Distinct sessions that make a short message a pattern rather than chatter.
+const SHORT_MIN_SESSIONS = 3;
 
 /**
  * Harness scaffolding lands in the store as `type='user'` rows but is NOT something
@@ -108,51 +166,105 @@ export function normalizeInstruction(raw: string): string {
     .trim();
 }
 
+interface Group {
+  example: string;
+  count: number;
+  sessions: Set<string>;
+  variants: Set<string>;
+  short: boolean;
+  /** Occurrences that directly followed an assistant turn that asked a question. */
+  prompted: number;
+}
+
+interface Row {
+  type: string;
+  content: string;
+  session_id: string;
+  quarantined: number;
+}
+
+/** Fold one user message into its group; boilerplate and context dumps are not counted. */
+function addMessage(groups: Map<string, Group>, r: Row, prompted: boolean): void {
+  if (isBoilerplate(r.content)) return; // harness scaffolding, not a user instruction
+  const normalized = normalizeInstruction(r.content);
+  const words = normalized.split(" ").filter(Boolean);
+  if (words.length === 0 || words.length > 50) return;
+  const key = groupKey(normalized);
+  let g = groups.get(key);
+  if (!g) {
+    const example = r.content.replace(/\s+/g, " ").trim();
+    const short = words.length < SHORT_WORDS || key === CONTINUATION_KEY;
+    g = { example, count: 0, sessions: new Set(), variants: new Set(), short, prompted: 0 };
+    groups.set(key, g);
+  }
+  g.count++;
+  g.sessions.add(r.session_id);
+  g.variants.add(normalized);
+  if (prompted) g.prompted++;
+}
+
+/**
+ * Walk the store in transcript order, so each user message knows whether the turn
+ * right before it (same session) was an assistant asking a question. Quarantined rows
+ * never count, but a quarantined assistant turn still breaks the adjacency.
+ */
+function collectGroups(db: DatabaseSync): Map<string, Group> {
+  const rows = db
+    .prepare(
+      `SELECT type, content, session_id, quarantined FROM messages
+       WHERE type IN ('user', 'assistant') AND content IS NOT NULL AND content != ''
+       ORDER BY session_id, id`,
+    )
+    .all() as unknown as Row[];
+  const groups = new Map<string, Group>();
+  let session = "";
+  let lastAsked = false;
+  for (const r of rows) {
+    if (r.session_id !== session) {
+      session = r.session_id;
+      lastAsked = false;
+    }
+    const clean = r.quarantined === 0;
+    if (r.type === "user" && clean) addMessage(groups, r, lastAsked);
+    lastAsked = r.type === "assistant" && clean && askedToContinue(r.content);
+  }
+  return groups;
+}
+
+/** A short message needs its own signal: 3+ sessions, or answering a question 3+ times. */
+function shortQualifies(g: Group, minCount: number): boolean {
+  return g.sessions.size >= SHORT_MIN_SESSIONS || g.prompted >= minCount;
+}
+
 /**
  * Rank recurring user instructions. Groups user messages by their normalized text,
  * keeps those seen `minCount`+ times (and in `minSessions`+ distinct sessions), and
  * ranks by distinct sessions, then raw count, then correction-first. Harness
- * scaffolding (see `isBoilerplate`), very short (< 3 words: "ok", "kör", "yes") and
- * very long (> 50 words: one-off context dumps) messages are skipped — none is a
- * repeatable user instruction.
+ * scaffolding (see `isBoilerplate`) and very long (> 50 words: one-off context dumps)
+ * messages are skipped. A very short message (< 3 words: "ok", "carry on") is kept only
+ * when it recurs in 3+ distinct sessions, or followed an assistant question `minCount`+
+ * times: a one-off "ok" is chatter, but "carry on" typed after every "Should I
+ * proceed?" is the cheapest sign of a rule that should exist. Bare continuations
+ * ("carry on" / "continue" / "keep going" …) group into one row, flagged a correction.
  */
 export function learnRecurring(db: DatabaseSync, opts: LearnOptions = {}): LearnCandidate[] {
   const minCount = opts.minCount ?? 3;
   const minSessions = opts.minSessions ?? 1;
   const limit = opts.limit ?? 20;
 
-  const rows = db
-    .prepare(
-      `SELECT content, session_id FROM messages
-       WHERE quarantined = 0 AND type = 'user' AND content IS NOT NULL AND content != ''`,
-    )
-    .all() as { content: string; session_id: string }[];
-
-  const groups = new Map<string, { example: string; count: number; sessions: Set<string> }>();
-  for (const r of rows) {
-    if (isBoilerplate(r.content)) continue; // harness scaffolding, not a user instruction
-    const normalized = normalizeInstruction(r.content);
-    const words = normalized.split(" ").filter(Boolean);
-    if (words.length < 3 || words.length > 50) continue;
-    let g = groups.get(normalized);
-    if (!g) {
-      g = { example: r.content.replace(/\s+/g, " ").trim(), count: 0, sessions: new Set() };
-      groups.set(normalized, g);
-    }
-    g.count++;
-    g.sessions.add(r.session_id);
-  }
-
   const candidates: LearnCandidate[] = [];
-  for (const [normalized, g] of groups) {
+  for (const [normalized, g] of collectGroups(db)) {
     if (g.count < minCount || g.sessions.size < minSessions) continue;
-    candidates.push({
+    if (g.short && !shortQualifies(g, minCount)) continue;
+    const cand: LearnCandidate = {
       normalized,
       example: g.example.slice(0, 200),
       count: g.count,
       sessions: g.sessions.size,
-      correction: CORRECTION_RE.test(normalized),
-    });
+      correction: normalized === CONTINUATION_KEY || isCorrection(normalized),
+    };
+    if (g.variants.size > 1) cand.variants = [...g.variants].sort();
+    candidates.push(cand);
   }
   candidates.sort(
     (a, b) =>

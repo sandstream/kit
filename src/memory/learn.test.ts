@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import type { DatabaseSync } from "node:sqlite";
 import { openMemoryDb, insertMessage } from "./db.js";
 import { learnRecurring, normalizeInstruction, isBoilerplate } from "./learn.js";
+import { askedToContinue, isCorrection } from "./learn.js";
 
 describe("memory learn — recurring instruction mining", () => {
   const fresh = () => openMemoryDb(":memory:");
@@ -106,5 +107,80 @@ describe("memory learn — recurring instruction mining", () => {
     assert.equal(learnRecurring(db, { minCount: 2 }).length, 1); // lowered → surfaces
     assert.equal(learnRecurring(db, { minCount: 2, minSessions: 3 }).length, 0); // needs 3 sessions
     db.close();
+  });
+});
+
+// kit-research `rules-that-never-load-vs-kit`: 40 of 64 turns in a 12-session fixture were
+// "carry on" / "continue" / "keep going", and `learn` listed none of them (< 3 words).
+describe("memory learn — short continuations and corrections", () => {
+  const fresh = () => openMemoryDb(":memory:");
+  let n = 0;
+  const turn = (db: DatabaseSync, sessionId: string, type: "user" | "assistant", content: string) =>
+    insertMessage(db, { uuid: `t${n++}`, sessionId, type, role: type, content });
+  const askThen = (db: DatabaseSync, sessionId: string, reply: string) => {
+    turn(db, sessionId, "assistant", "Done with step 1. Should I proceed with the next step?");
+    turn(db, sessionId, "user", reply);
+  };
+
+  it("groups carry on / continue / keep going across 12 sessions into one correction row", () => {
+    const db = fresh();
+    const replies = ["carry on", "Carry on.", "continue", "Continue.", "keep going"];
+    for (let i = 0; i < 12; i++) askThen(db, `s${i}`, replies[i % replies.length] ?? "");
+    const cands = learnRecurring(db);
+    assert.equal(cands.length, 1, JSON.stringify(cands));
+    assert.equal(cands[0]?.count, 12);
+    assert.equal(cands[0]?.sessions, 12);
+    assert.equal(cands[0]?.correction, true);
+    assert.deepEqual(cands[0]?.variants, ["carry on", "continue", "keep going"]);
+    db.close();
+  });
+
+  it("keeps a short reply to an assistant question even within one session", () => {
+    const db = fresh();
+    for (let i = 0; i < 3; i++) askThen(db, "s1", "continue");
+    assert.equal(learnRecurring(db)[0]?.count, 3);
+    db.close();
+  });
+
+  it("drops short chatter that neither spans 3 sessions nor answers a question", () => {
+    const db = fresh();
+    for (let i = 0; i < 4; i++) {
+      turn(db, "s1", "assistant", "I ran the build. It passed.");
+      turn(db, "s1", "user", "ok");
+    }
+    turn(db, "s2", "user", "ok");
+    turn(db, "s3", "user", "continue with the refactor"); // a sentence, not a bare continuation
+    assert.deepEqual(learnRecurring(db), []);
+    db.close();
+  });
+
+  it("askedToContinue reads a trailing question or a request for confirmation", () => {
+    assert.equal(askedToContinue("Tests pass. Want me to commit?"), true);
+    assert.equal(askedToContinue("Should I proceed with **step 2?**"), true);
+    assert.equal(askedToContinue("Let me know if you want the rest."), true);
+    assert.equal(askedToContinue("Why did it fail? The cache was stale. Fixed."), false);
+  });
+
+  it("isCorrection flags forgot / again / still / remember to, not ordinary sentences", () => {
+    const yes = [
+      "you forgot to run the tests",
+      "You forgot to run the tests again",
+      "you ve forgotten the changelog",
+      "it is still not working",
+      "the build still isn't passing",
+      "remember to update the docs",
+      "the import is broken again",
+      "you did it again",
+    ];
+    const no = [
+      "check again tomorrow",
+      "is the server still running",
+      "I remember the old API",
+      "run the tests again after the merge",
+      "still waiting on the review",
+      "please add the export line",
+    ];
+    for (const s of yes) assert.equal(isCorrection(normalizeInstruction(s)), true, s);
+    for (const s of no) assert.equal(isCorrection(normalizeInstruction(s)), false, s);
   });
 });
