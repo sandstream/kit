@@ -955,14 +955,41 @@ function pinInputCoverage(npmRead: boolean, npmGap: string | undefined, pythonGa
   } as const;
 }
 
+async function checkNpmPins(
+  root: string,
+  { observed, reason }: ReturnType<typeof readPinnedManifest>,
+): Promise<{ checked?: string; reason?: string; count: number; sources: FindingSource[] }> {
+  if (!observed) return { reason, count: 0, sources: [] };
+  const { bytes, content, manifest } = observed;
+  const members = workspaceMemberNames(root);
+  const isMember = (name: string) => members.has(name);
+  const ranges = (["dependencies", "devDependencies"] as const).map((section) => ({
+    section,
+    keys: unpinnedNodeEntries(manifest[section], isMember).map(([key]) => key),
+    pattern: "unpinned-node-range",
+  }));
+  const names = ranges.flatMap(({ keys }) => keys);
+  const count = names.length;
+  const cover = count && !reason ? await npmLockfileCover(root, manifest, bytes, names) : {};
+  if (cover.covered) {
+    return {
+      checked: `package.json: committed ${cover.covered} records exact versions for ${count} range${count === 1 ? "" : "s"}`,
+      count: 0,
+      sources: [],
+    };
+  }
+  return {
+    checked: "package.json",
+    reason: cover.reason ?? reason,
+    count,
+    sources: count ? manifestFindingSources(content, ranges) : [],
+  };
+}
+
 export async function checkPinnedVersions(root: string): Promise<SecurityCheckResult> {
-  const { observed, reason } = readPinnedManifest(root);
+  const npmInput = readPinnedManifest(root);
   const { text: requirements, gap: pythonGap } = readPinnedRequirements(root);
-  const coverage = pinInputCoverage(!!observed, reason, pythonGap);
-  let unpinnedNode = 0;
-  let nodeSources: FindingSource[] = [];
-  const checked: string[] = [];
-  let staleLock = reason;
+  const coverage = pinInputCoverage(!!npmInput.observed, npmInput.reason, pythonGap);
   const result = (status: "pass" | "warn" | "skip", detail: string): SecurityCheckResult => ({
     category: "supply-chain",
     name: "pinned versions",
@@ -971,35 +998,13 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
     ...(status === "warn" ? { severity: "medium" as const } : {}),
     ...coverage,
   });
-  if (observed) {
-    const { bytes, content, manifest } = observed;
-    const members = workspaceMemberNames(root);
-    const isMember = (name: string) => members.has(name);
-    const ranges = (["dependencies", "devDependencies"] as const).map((section) => ({
-      section,
-      keys: unpinnedNodeEntries(manifest[section], isMember).map(([key]) => key),
-      pattern: "unpinned-node-range",
-    }));
-    const names = ranges.flatMap(({ keys }) => keys);
-    const rangeCount = names.length;
-    const cover = rangeCount && !reason ? await npmLockfileCover(root, manifest, bytes, names) : {};
-    if (cover.covered) {
-      checked.push(
-        `package.json: committed ${cover.covered} records exact versions for ${rangeCount} range${rangeCount === 1 ? "" : "s"}`,
-      );
-    } else {
-      unpinnedNode = rangeCount;
-      if (rangeCount) nodeSources = manifestFindingSources(content, ranges);
-      checked.push("package.json");
-      if (cover.reason) staleLock = cover.reason;
-    }
-  }
+  const npm = await checkNpmPins(root, npmInput);
   const python =
     requirements === undefined ? undefined : await requirementsPins(root, requirements);
   const unpinnedPython = python?.unpinned ?? [];
-  if (python) checked.push(python.checked);
-  const count = unpinnedNode + unpinnedPython.length;
-  const coverageNote = [staleLock, pythonGap?.reason, python?.reason].filter(Boolean).join(". ");
+  const checked = [npm.checked, python?.checked].filter(Boolean);
+  const count = npm.count + unpinnedPython.length;
+  const coverageNote = [npm.reason, pythonGap?.reason, python?.reason].filter(Boolean).join(". ");
   if (count > 0) {
     const note = coverageNote ? ` (${coverageNote})` : "";
     const pythonSources = unpinnedPython.map(({ line }) => ({
@@ -1008,7 +1013,7 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
     return {
       ...result("warn", `${count} unpinned dependencies${note}`),
       hasFindings: true,
-      findingSources: [...nodeSources, ...pythonSources],
+      findingSources: [...npm.sources, ...pythonSources],
       expectedLocatedFindingCount: count,
     };
   }
