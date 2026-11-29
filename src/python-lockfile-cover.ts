@@ -8,17 +8,18 @@
  * `docs/research/vigil-soc-vs-kit.md`, E2). The npm side already credits a committed lockfile
  * that matches `package.json` (`check-pinned-lockfile.ts`); this is the same rule for Python.
  *
- * Fail closed. A lock counts only when git tracks it, every line in it is an exact pin, and it
+ * Fail closed. A lock counts only when its regular checkout file matches Git HEAD and it
  * pins every unpinned requirement to a version inside the declared range (`pep440-range.ts`).
  * A lock that misses a name, pins one outside its range, holds a range itself, or cannot be read
  * leaves every range unpinned and says why. `[scan] strict_pins = true` turns the credit off.
  */
-import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { isUtf8 } from "node:buffer";
+import { lstatSync, type BigIntStats } from "node:fs";
 import { resolve } from "node:path";
-import { promisify } from "node:util";
+import { parse as parseToml } from "smol-toml";
 
 import { strictPins } from "./check-pinned-lockfile.js";
+import { reportText, scannerRecord } from "./check-scanner-evidence.js";
 import { satisfiesSpecifier } from "./pep440-range.js";
 import {
   isPinnedRequirement,
@@ -27,8 +28,19 @@ import {
   type RequirementSpec,
   unpinnedRequirements,
 } from "./pinned-requirements.js";
+import { sameFileObservation } from "./regular-file-digest.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
+import { exec } from "./utils/exec.js";
+import { parseJsonObject } from "./utils/json-object.js";
 
-const exec = promisify(execFile);
+const MAX_LOCK_BYTES = 16 * 1024 * 1024;
+const GIT_OBJECT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+const TREE_ENTRY = /^([0-7]{6}) (blob|tree|commit) ([0-9a-f]+) +(\d+|-)\t(.+)$/;
+const LOCK_NAME = /^(?:requirements[^/\\:]*\.(?:lock|txt)|(?:uv|poetry|pdm)\.lock|Pipfile\.lock)$/;
+
+type GitRead = (args: string[], maxBuffer: number) => Promise<Buffer>;
+type CommittedLock = { name: string; oid: string; size: number; regular: boolean };
+type MatchingLock = { bytes: Buffer; path: string; observed: BigIntStats };
 
 /** Locked versions per normalized name, or why the file is not a lock kit can credit. */
 type LockPins = Map<string, string[]> | string;
@@ -54,32 +66,36 @@ function requirementsLockPins(text: string): LockPins {
   return pins;
 }
 
-const TOML_STRING = (key: string) => new RegExp(`^${key}\\s*=\\s*"([^"]*)"\\s*$`, "m");
-
 /** `uv.lock`, `poetry.lock`, `pdm.lock`: TOML `[[package]]` tables with `name` and `version`. */
 function tomlLockPins(text: string): LockPins {
-  const pins = new Map<string, string[]>();
-  for (const block of text.split(/^\[\[package\]\]\s*$/m).slice(1)) {
-    const head = block.split(/^\[/m)[0];
-    const name = TOML_STRING("name").exec(head)?.[1];
-    const version = TOML_STRING("version").exec(head)?.[1];
-    if (name && version) add(pins, name, version);
-  }
-  return pins.size ? pins : "lists no [[package]] with a name and version";
-}
-
-/** `Pipfile.lock`: JSON `default` and `develop` maps with `"version": "==1.2.3"`. */
-function pipfileLockPins(text: string): LockPins {
-  let lock: Record<string, Record<string, { version?: unknown }> | undefined>;
+  let packages: unknown;
   try {
-    lock = JSON.parse(text);
+    packages = parseToml(text).package;
   } catch {
     return "could not be parsed";
   }
+  if (!Array.isArray(packages) || !packages.length)
+    return "lists no [[package]] with a name and version";
   const pins = new Map<string, string[]>();
-  for (const section of [lock.default, lock.develop]) {
-    for (const [name, entry] of Object.entries(section ?? {})) {
-      const version = typeof entry?.version === "string" ? entry.version : "";
+  for (const entry of packages) {
+    if (!scannerRecord(entry) || !reportText(entry.name) || !reportText(entry.version))
+      return "contains a [[package]] without its name and version";
+    add(pins, entry.name, entry.version);
+  }
+  return pins;
+}
+
+/** `Pipfile.lock`: JSON `default` and `develop` maps with `"version": "==1.2.3"`. */
+function pipfileLockPins(bytes: Buffer): LockPins {
+  const lock = parseJsonObject(bytes, MAX_LOCK_BYTES);
+  if (!("value" in lock)) return "could not be parsed";
+  const pins = new Map<string, string[]>();
+  for (const section of [lock.value.default, lock.value.develop]) {
+    if (section === undefined) continue;
+    if (!scannerRecord(section)) return "contains an invalid dependency section";
+    for (const [name, entry] of Object.entries(section)) {
+      if (!scannerRecord(entry)) return "contains an invalid dependency entry";
+      const version = typeof entry.version === "string" ? entry.version : "";
       if (/^==[^=]/.test(version)) add(pins, name, version.slice(2));
     }
   }
@@ -89,8 +105,9 @@ function pipfileLockPins(text: string): LockPins {
 const NOT_COMPILED = "is not pip-compile output";
 const COMPILED_HEADER = /^#\s*This file (?:is|was) autogenerated by (?:pip-compile|uv)\b/m;
 
-function lockPins(file: string, text: string): LockPins {
-  if (file === "Pipfile.lock") return pipfileLockPins(text);
+function lockPins(file: string, bytes: Buffer): LockPins {
+  if (file === "Pipfile.lock") return pipfileLockPins(bytes);
+  const text = bytes.toString("utf8");
   if (/^(uv|poetry|pdm)\.lock$/.test(file)) return tomlLockPins(text);
   if (file.endsWith(".txt") && !COMPILED_HEADER.test(text)) return NOT_COMPILED;
   return requirementsLockPins(text);
@@ -108,20 +125,104 @@ function gap(pins: Map<string, string[]>, wanted: RequirementSpec[]): string | u
   return undefined;
 }
 
-/** Tracked candidate lockfiles at the root, pip-format ones first. */
-async function trackedLocks(root: string): Promise<string[]> {
-  const specs = [":(glob)requirements*.lock", ":(glob)requirements*.txt"];
-  const named = ["uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock"];
-  try {
-    const { stdout } = await exec("git", ["ls-files", "-z", "--", ...specs, ...named], {
-      timeout: 5_000,
+function gitReader(root: string): GitRead {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !/^git_/i.test(key)),
+  );
+  const deadline = performance.now() + 5_000;
+  return async (args, maxBuffer) => {
+    const remaining = Math.ceil(deadline - performance.now());
+    if (remaining <= 0) throw new Error("Git lock evidence deadline expired");
+    const { stdout } = await exec("git", ["--no-replace-objects", ...args], {
       cwd: root,
+      encoding: "buffer",
+      // execFile shares this limit between stdout and stderr, including launcher messages.
+      maxBuffer: Math.max(maxBuffer, 4096),
+      timeout: remaining,
+      windowsHide: true,
+      env: {
+        ...env,
+        GIT_OPTIONAL_LOCKS: "0",
+        GIT_NO_LAZY_FETCH: "1",
+        GIT_ALLOW_PROTOCOL: "",
+        GIT_TERMINAL_PROMPT: "0",
+      },
     });
-    const files = stdout.split("\0").filter((f) => f && f !== "requirements.txt");
-    const rank = (f: string) => (f.endsWith(".lock") && f.startsWith("requirements") ? 0 : 1);
-    return files.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+    // The macOS Git launcher can warn about its cache and still return complete bytes.
+    return stdout;
+  };
+}
+
+async function headRevision(git: GitRead): Promise<string | undefined> {
+  try {
+    const head = (await git(["rev-parse", "--verify", "HEAD^{commit}"], 4096))
+      .toString("ascii")
+      .trim();
+    if (GIT_OBJECT.test(head)) return head;
   } catch {
-    return []; // not a git repo, or git is missing: nothing proves a lock is committed
+    // Git is unavailable or this checkout has no committed baseline.
+  }
+  return undefined;
+}
+
+/** Candidate files committed at HEAD in this project directory, pip-format locks first. */
+async function locksAtHead(git: GitRead, head: string): Promise<CommittedLock[]> {
+  try {
+    const listing = await git(["ls-tree", "-lz", head], 1024 * 1024);
+    if (!isUtf8(listing) || (listing.length && listing.at(-1) !== 0)) return [];
+    const locks: CommittedLock[] = [];
+    for (const row of listing.toString("utf8").split("\0").slice(0, -1)) {
+      const entry = TREE_ENTRY.exec(row);
+      if (!entry) continue;
+      const [, mode, type, oid, size, name] = entry;
+      if (name === "requirements.txt" || !LOCK_NAME.test(name) || !GIT_OBJECT.test(oid)) continue;
+      locks.push({
+        name,
+        oid,
+        size: Number(size),
+        regular: /^100(?:644|755)$/.test(mode) && type === "blob",
+      });
+    }
+    const rank = (file: string) =>
+      file.endsWith(".lock") && file.startsWith("requirements") ? 0 : 1;
+    return locks.sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+
+async function readMatchingLock(
+  root: string,
+  git: GitRead,
+  lock: CommittedLock,
+): Promise<MatchingLock | string> {
+  if (!lock.regular) return "is not a regular file at HEAD";
+  if (!Number.isSafeInteger(lock.size) || lock.size > MAX_LOCK_BYTES)
+    return "exceeds its size limit";
+  try {
+    const blob = await git(["cat-file", "blob", lock.oid], Math.max(1, lock.size));
+    if (blob.length !== lock.size) return "could not verify its committed bytes";
+    const path = resolve(root, lock.name);
+    const observed = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!observed?.isFile()) return "could not be read as a regular checkout file";
+    const checkout = readRegularFileBytesIfPresent(path, MAX_LOCK_BYTES, observed);
+    if (!checkout) return "could not be read";
+    if (!isUtf8(blob) || !isUtf8(checkout)) return "is not valid UTF-8";
+    const withLf = (bytes: Buffer) => bytes.toString("utf8").replaceAll("\r\n", "\n");
+    if (!blob.equals(checkout) && withLf(blob) !== withLf(checkout))
+      return "differs from its checkout bytes";
+    return { bytes: checkout, path, observed };
+  } catch {
+    return "could not be read safely";
+  }
+}
+
+async function stillMatchesHead(git: GitRead, head: string, lock: MatchingLock): Promise<boolean> {
+  if ((await headRevision(git)) !== head) return false;
+  try {
+    return sameFileObservation(lock.observed, lstatSync(lock.path, { bigint: true }));
+  } catch {
+    return false;
   }
 }
 
@@ -131,13 +232,19 @@ async function coverFor(
   wanted: RequirementSpec[],
 ): Promise<{ covered?: string; reason?: string }> {
   if (await strictPins(root)) return {};
+  const git = gitReader(root);
+  const head = await headRevision(git);
+  if (!head) return {};
   let reason: string | undefined;
-  for (const file of await trackedLocks(root)) {
-    const text = await readFile(resolve(root, file), "utf-8").catch(() => undefined);
-    const pins = text === undefined ? "could not be read" : lockPins(file, text);
+  for (const lock of await locksAtHead(git, head)) {
+    const input = await readMatchingLock(root, git, lock);
+    const pins = typeof input === "string" ? input : lockPins(lock.name, input.bytes);
     const why = typeof pins === "string" ? pins : gap(pins, wanted);
-    if (why === undefined) return { covered: file };
-    if (why !== NOT_COMPILED) reason ??= `${file} is committed but ${why}`;
+    if (why === undefined && typeof input !== "string") {
+      if (await stillMatchesHead(git, head, input)) return { covered: lock.name };
+      return { reason: "the committed Python lock evidence changed during verification" };
+    }
+    if (why && why !== NOT_COMPILED) reason ??= `${lock.name} is committed but ${why}`;
   }
   return reason ? { reason } : {};
 }
