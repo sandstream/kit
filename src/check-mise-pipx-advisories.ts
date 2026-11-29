@@ -18,6 +18,7 @@ const BASE = { category: "supply-chain", name: "mise Python tool advisories" } a
 const SBOM = "bom.json";
 const SCAN_ARGS = ["--format", "json", "-L", SBOM];
 const PYPI_NAME = /^[A-Za-z0-9]+(?:[-_.]+[A-Za-z0-9]+)*$/u;
+const INCOMPLETE_RETRIEVAL = /^error when retrieving vulns:/mu;
 
 type Distribution = ReturnType<typeof inventoryMisePipxTools>[number];
 type Scope = ReadonlyMap<string, Distribution>;
@@ -115,8 +116,13 @@ function judge(
   const inputGap: ScannerGap | undefined = inputUnchanged
     ? undefined
     : { status: "partial", reason: "the mise Python tool SBOM changed during the scan" };
+  // OSV-Scanner can exit with findings after printing an incomplete lookup error.
+  const retrievalGap: ScannerGap | undefined = INCOMPLETE_RETRIEVAL.test(process.stderr)
+    ? { status: "partial", reason: "OSV did not retrieve all advisories" }
+    : undefined;
   const gap =
     scannerGap(report, process, OSV_EXITS) ??
+    retrievalGap ??
     inputGap ??
     inventoryGap ??
     reportScopeGap(report, scope, file);

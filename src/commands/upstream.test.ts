@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
-import { describeRow, describeRuntime, safeMessage } from "./upstream.js";
+import { cmdUpstream, describeRow, describeRuntime, safeMessage } from "./upstream.js";
 
 const ESC = String.fromCharCode(27);
 
@@ -51,4 +54,50 @@ describe("kit upstream output carries no terminal control characters", () => {
     assert.ok(!safeMessage(new Error(`[upstream.bad${ESC}[2J] must be a table`)).includes(ESC));
     assert.equal(safeMessage("plain"), "plain");
   });
+});
+
+it("reports an unverified configured tool refresh without changing upstream enforcement", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-upstream-tool-"));
+  const cwd = process.cwd();
+  const argv = process.argv;
+  const { KIT_AIRGAP, KIT_READ_ONLY } = process.env;
+  t.after(() => {
+    process.chdir(cwd);
+    process.argv = argv;
+    if (KIT_AIRGAP === undefined) delete process.env.KIT_AIRGAP;
+    else process.env.KIT_AIRGAP = KIT_AIRGAP;
+    if (KIT_READ_ONLY === undefined) delete process.env.KIT_READ_ONLY;
+    else process.env.KIT_READ_ONLY = KIT_READ_ONLY;
+    rmSync(root, { recursive: true, force: true });
+  });
+  process.chdir(root);
+  process.argv = [process.execPath, "kit", "upstream", "check", "--json", "--enforce"];
+  delete process.env.KIT_READ_ONLY;
+  delete process.env.KIT_AIRGAP;
+  writeFileSync(
+    join(root, ".kit.toml"),
+    'version = 1\n[tools]\n"aqua:aquasecurity/trivy" = "0.76.2"\n',
+  );
+  const lines: string[] = [];
+  t.mock.method(console, "log", (line: string) => lines.push(line));
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+
+  assert.equal(await cmdUpstream(), true);
+  const report = JSON.parse(lines.join("\n"));
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.rows, []);
+  assert.deepEqual(report.runtimes, []);
+  assert.deepEqual(
+    report.toolAdvisories.map(
+      ({ name, evidenceStatus }: { name: string; evidenceStatus: string }) => [
+        name,
+        evidenceStatus,
+      ],
+    ),
+    [
+      ["mise Aqua Trivy identity", "unsupported"],
+      ["mise Aqua Trivy advisories", "unsupported"],
+    ],
+  );
+  assert.equal(fetch.mock.callCount(), 0);
 });

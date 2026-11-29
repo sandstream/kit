@@ -1,4 +1,9 @@
 // `kit upstream check` command: what changed upstream for the services this project uses.
+import { resolveAirGap } from "../airgap/config.js";
+import { localAirGapRefusal } from "../airgap/local-posture.js";
+import type { JsonCheck } from "../cli-checks-shared.js";
+import { resolveConfigPath } from "../cli-shared.js";
+import { isReadOnlyMode } from "../read-only-mode.js";
 import { c } from "../utils/colors.js";
 import { hasFlag } from "../utils/flags.js";
 import { stripControl } from "../upstream-sources.js";
@@ -70,7 +75,7 @@ export function describeRuntime(row: RuntimeRow): string[] {
   return lines;
 }
 
-function renderText(report: UpstreamReport): void {
+function renderText(report: UpstreamReport, toolAdvisories: readonly JsonCheck[]): void {
   console.log(
     `${c.bold}kit upstream${c.reset}  ${c.dim}latest versions and release notes of the services in use${c.reset}`,
   );
@@ -89,9 +94,29 @@ function renderText(report: UpstreamReport): void {
     );
     for (const row of report.runtimes) for (const line of describeRuntime(row)) console.log(line);
   }
+  if (toolAdvisories.length > 0) {
+    console.log(`${c.cyan}Tool advisories${c.reset}`);
+    for (const row of toolAdvisories) {
+      const mark = row.status === "pass" ? `${c.green}✓${c.reset}` : `${c.yellow}!${c.reset}`;
+      console.log(`  ${mark} ${row.name}: ${row.detail}`);
+    }
+  }
   for (const s of report.skippedInputs) {
     console.log(`  ${c.yellow}!${c.reset} could not read ${s.path}: ${s.reason}`);
   }
+}
+
+async function refreshToolAdvisories(root: string): Promise<JsonCheck[]> {
+  if (isReadOnlyMode() || localAirGapRefusal(root)) return [];
+  const { loadConfig } = await import("../config.js");
+  // The upstream report still works in projects without a valid Kit config.
+  const config = await loadConfig(resolveConfigPath()).catch(() => undefined);
+  if (!config || resolveAirGap(config.air_gap).enabled) return [];
+  const { checkMiseAquaTrivyAdvisories } = await import("../check-mise-aqua-advisories.js");
+  const rows = await checkMiseAquaTrivyAdvisories(root, config.tools, { online: true });
+  if (rows.length === 0) return [];
+  const { securityCheckToJson } = await import("../check-run.js");
+  return rows.map(securityCheckToJson);
 }
 
 export async function cmdUpstream(): Promise<boolean> {
@@ -102,15 +127,24 @@ export async function cmdUpstream(): Promise<boolean> {
   }
   const { buildUpstreamReport, enforceFails } = await import("../upstream-report.js");
   let report: UpstreamReport;
+  let toolAdvisories: JsonCheck[];
+  const root = process.cwd();
   try {
-    report = await buildUpstreamReport(process.cwd());
+    report = await buildUpstreamReport(root);
+    toolAdvisories = report.status === "skipped" ? [] : await refreshToolAdvisories(root);
   } catch (err) {
     console.error(`${c.red}kit upstream: ${safeMessage(err)}${c.reset}`);
     return false;
   }
   const failed = hasFlag(process.argv, "--enforce") && enforceFails(report);
   if (hasFlag(process.argv, "--json"))
-    console.log(JSON.stringify({ ok: !failed, ...report }, null, 2));
-  else renderText(report);
+    console.log(
+      JSON.stringify(
+        { ok: !failed, ...report, ...(toolAdvisories.length > 0 && { toolAdvisories }) },
+        null,
+        2,
+      ),
+    );
+  else renderText(report, toolAdvisories);
   return !failed;
 }

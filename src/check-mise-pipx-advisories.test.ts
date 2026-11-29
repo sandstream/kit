@@ -103,6 +103,21 @@ it("retains scoped positives when another installed package was not observed", a
   assert.equal(row.suggestion, undefined);
 });
 
+it("retains a scoped positive and reports incomplete OSV advisory retrieval", async (t) => {
+  const { root, deps } = fixture(t);
+  const [row] = await checkMisePipxAdvisories(root, tools, false, {
+    ...deps,
+    exec: async () => ({
+      ...output([{ source, packages: [known, { package: pipAudit }] }], 1),
+      stderr: "error when retrieving vulns: context deadline exceeded\n",
+    }),
+  });
+  assert.equal(row.evidenceStatus, "partial");
+  assert.equal(row.scanIncomplete, true);
+  assert.match(row.detail, /OSV did not retrieve all advisories/);
+  assert.deepEqual(row.findingSources, [knownFinding]);
+});
+
 for (const [label, results] of [
   ["no source", []],
   ["wrong source", [{ source: { ...source, path: "peer/bom.json" }, packages: [known] }]],

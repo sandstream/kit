@@ -35,6 +35,7 @@ import { checkDeploy, type DeployCheckResult } from "./check-deploy.js";
 import { tagWithDeployed } from "./deployed-exposure.js";
 import { checkRuntimes } from "./check-runtimes.js";
 import { checkGlobalPackages } from "./check-global-packages.js";
+import { checkMiseAquaTrivyAdvisories } from "./check-mise-aqua-advisories.js";
 import { checkMisePipxAdvisories } from "./check-mise-pipx-advisories.js";
 import { checkMiseLatest } from "./check-mise-latest.js";
 import { checkRuntimeInstalls } from "./check-installs.js";
@@ -198,6 +199,7 @@ async function securityRows(cwd: string, online: boolean | undefined, config: ki
     ...installs,
     ...(await checkGlobalPackages(cwd, undefined, config.tools, inheritedAirGap)),
     ...(await checkMisePipxAdvisories(cwd, config.tools, inheritedAirGap)),
+    ...(await checkMiseAquaTrivyAdvisories(cwd, config.tools, { inheritedAirGap, online })),
     ...checkMiseLatest(cwd),
     ...checkWatchFreshness(cwd),
   ];
