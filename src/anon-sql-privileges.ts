@@ -117,6 +117,26 @@ export function readableColumns(selected?: TableSelect): Set<string> | undefined
   return new Set(Object.values(selected).flatMap(({ columns }) => [...columns.keys()]));
 }
 
+/** Column grants retain the source of the original grant after a rename. */
+export function renameSelectColumn(
+  privileges: SelectPrivileges,
+  table: string,
+  oldName: string,
+  newName: string,
+): "moved" | "absent" | "conflict" {
+  const roles = Object.values(privileges.get(table) ?? {});
+  if (roles.some(({ columns }) => columns.has(newName))) return "conflict";
+  let moved = false;
+  for (const { columns } of roles) {
+    const source = columns.get(oldName);
+    if (!source) continue;
+    columns.delete(oldName);
+    columns.set(newName, source);
+    moved = true;
+  }
+  return moved ? "moved" : "absent";
+}
+
 export function selectSources(selected: TableSelect): SelectSource[] {
   return Object.values(selected).flatMap(({ table, columns }) =>
     table ? [table] : [...columns.values()],

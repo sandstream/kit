@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { realpathSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { it, type TestContext } from "node:test";
-import { runCli } from "./cli-run.test-support.js";
-import { makeFixture, toml, tool } from "./commands/scan.test-support.js";
+import { cliFixtureEnv, GITIGNORE_CONTENT, runCli } from "./cli-run.test-support.js";
+import { makeFixture, toml, tool, type Fixture } from "./commands/scan.test-support.js";
 import type { FindingSource } from "./reported-source-evidence.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -51,6 +52,23 @@ function trivyReply(response: Reply, root: string): string {
   return reply(response);
 }
 
+const gitConfig = { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+
+function setupGit(fixture: Fixture): void {
+  // Compare scanner health with the required Git inspection and lockfile check satisfied.
+  const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
+  const options = { cwd: fixture.dir, env: { ...cliFixtureEnv(fixture.dir), ...gitConfig } };
+  symlinkSync(git, join(fixture.bin, "git"));
+  execFileSync(git, ["init", "-q", "--template="], options);
+  writeFileSync(join(fixture.dir, ".gitignore"), GITIGNORE_CONTENT);
+  writeFileSync(
+    join(fixture.dir, "package-lock.json"),
+    '{"name":"t","lockfileVersion":3,"packages":{"":{"name":"t"}}}',
+  );
+  writeFileSync(join(fixture.dir, "go.sum"), "");
+  execFileSync(git, ["add", "--", "package-lock.json", "go.sum"], options);
+}
+
 async function inspect(
   t: TestContext,
   osv: Reply,
@@ -60,6 +78,7 @@ async function inspect(
 ) {
   const fixture = makeFixture();
   t.after(() => rmTemp(fixture.dir));
+  if (options.mode) setupGit(fixture);
   toml(fixture, "version = 1\n[memory]\ntrack_findings = false\n");
   writeFileSync(join(fixture.dir, "Dockerfile"), "FROM scratch\nUSER 65532\n");
   if (options.compose)
@@ -105,6 +124,7 @@ async function inspect(
     KIT_BUMBLEBEE: "0",
     KIT_SEMGREP_CONFIG: "",
     KIT_TEST_TRIVY_ROOT: root,
+    ...(options.mode ? gitConfig : {}),
   });
   assert.ok(run.stdout.startsWith("{"), run.stdout + run.stderr);
   const out = JSON.parse(run.stdout) as { checks: CheckRow[] };
@@ -393,6 +413,7 @@ it(
     const fs = { report: emptyFs };
     const config = { report: emptyIac };
     const normal = await inspect(t, osv, fs, config, { compose: true, mode: "default" });
+    assert.equal(normal.row(".env gitignored").status, "pass");
     const partial = normal.row(trivyConfigName);
     assert.equal(partial.status, "warn");
     assert.equal(partial.didNotRun, true);
@@ -400,6 +421,7 @@ it(
     assert.match(partial.detail, /reported 1 of 2 expected/);
     assert.equal(normal.exitCode, 1, JSON.stringify(normal.rows.filter((r) => r.didNotRun)));
     const lenient = await inspect(t, osv, fs, config, { compose: true, mode: "lenient" });
+    assert.equal(lenient.row(".env gitignored").status, "pass");
     assert.equal(lenient.row(trivyConfigName).evidenceStatus, "partial");
     assert.equal(
       lenient.exitCode,

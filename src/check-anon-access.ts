@@ -29,12 +29,13 @@ import {
   grantDefaultAnonSelect,
   isPublicTable,
   readableColumns,
+  renameSelectColumn,
   rolesOf,
   selectSources,
   type SelectPrivileges,
   type SqlLocation,
 } from "./anon-sql-privileges.js";
-import { columnsOf, normTable, splitStatements } from "./anon-sql-statements.js";
+import { columnsOf, normTable, readColumnRename, splitStatements } from "./anon-sql-statements.js";
 import { loadPublicTables, type PublicTables } from "./anon-public-tables.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import {
@@ -77,6 +78,8 @@ export interface AnonAnalysis {
   signedIn: ReadableTable[];
   /** Files with an unterminated quote, comment or dollar quote, which may hide statements. */
   incomplete: string[];
+  /** Files that rename a column without enough schema evidence to replay the change. */
+  unresolvedColumnRenames?: string[];
 }
 
 const PERSONAL_COLUMN =
@@ -95,6 +98,7 @@ interface State {
   disabledRls: Map<string, SqlLocation>;
   policies: Map<string, { table: string; open: boolean; signedIn: boolean; location: SqlLocation }>;
   selectPrivileges: SelectPrivileges;
+  unresolvedColumnRenames: Set<string>;
   /** Supabase only: ALTER DEFAULT PRIVILEGES took select on new public tables away from anon. */
   defaultsRevoked: boolean;
   supabase: boolean;
@@ -154,14 +158,32 @@ function applyPolicy(state: State, stmt: string, location: SqlLocation): void {
 
 const CREATE_TABLE_RE =
   /^create\s+table\s+(?:if\s+not\s+exists\s+)?(\S+?)\s*\(([\s\S]*)\)\s*[\w\s=(),\x27\x22]*$/i;
-const ALTER_TABLE_RE = /^alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(\S+)\s+([\s\S]*)$/i;
+const ALTER_TABLE_RE =
+  /^alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+(\S+)|(\S+?)(?:\s*\*)?)\s+([\s\S]*)$/i;
 const DROP_POLICY_RE = /^drop\s+policy\s+(?:if\s+exists\s+)?(\x22[^\x22]+\x22|\S+)\s+on\s+(\S+)/i;
 
 function policyKey(table: string, name: string): string {
   return `${table}\u0000${name.replace(/\x22/g, "")}`;
 }
 
+function applyColumnRename(state: State, table: string, oldName: string, newName: string): boolean {
+  if (oldName === newName) return true;
+  const columns = state.tables.get(table);
+  if (columns?.has(newName)) return false;
+  const grants = renameSelectColumn(state.selectPrivileges, table, oldName, newName);
+  if (grants === "conflict" || (grants === "absent" && !columns?.has(oldName))) return false;
+  columns?.delete(oldName);
+  addColumns(state, table, [newName]);
+  return true;
+}
+
 function applyAlter(state: State, table: string, action: string, location: SqlLocation): void {
+  const rename = readColumnRename(action);
+  if (rename) {
+    if (rename === "unresolved" || !applyColumnRename(state, table, rename.oldName, rename.newName))
+      state.unresolvedColumnRenames.add(location.file);
+    return;
+  }
   if (/^enable\s+row\s+level\s+security\b/i.test(action)) {
     state.rls.add(table);
     state.disabledRls.delete(table);
@@ -218,7 +240,7 @@ function applyStatement(state: State, raw: string, location: SqlLocation): void 
   const create = stmt.match(CREATE_TABLE_RE);
   if (create) return createTable(state, normTable(create[1]), columnsOf(create[2]), location);
   const alter = stmt.match(ALTER_TABLE_RE);
-  if (alter) return applyAlter(state, normTable(alter[1]), alter[2], location);
+  if (alter) return applyAlter(state, normTable(alter[1] ?? alter[2]), alter[3], location);
   const drop = stmt.match(DROP_POLICY_RE);
   if (drop) {
     state.policies.delete(policyKey(normTable(drop[2]), drop[1]));
@@ -316,6 +338,7 @@ export function analyzeAnonAccess(
     disabledRls: new Map(),
     policies: new Map(),
     selectPrivileges: new Map(),
+    unresolvedColumnRenames: new Set(),
     defaultsRevoked: false,
     supabase: options.supabase === true,
   };
@@ -326,7 +349,12 @@ export function analyzeAnonAccess(
     for (const stmt of statements)
       applyStatement(state, stmt.text, { file: source.file, line: stmt.line });
   }
-  return { ...summarise(state), incomplete };
+  const unresolvedColumnRenames = [...state.unresolvedColumnRenames];
+  return {
+    ...summarise(state),
+    incomplete,
+    ...(unresolvedColumnRenames.length ? { unresolvedColumnRenames } : {}),
+  };
 }
 
 interface Collected {
@@ -459,7 +487,10 @@ export async function checkDatabaseAccess(
   const parseGap = analysis.incomplete.length
     ? `unterminated quote, comment or dollar quote in ${analysis.incomplete.map(sanitizeDisplayText).join(", ")}`
     : "";
-  const gap = [readGap, parseGap].filter(Boolean).join(". ");
+  const renameGap = analysis.unresolvedColumnRenames
+    ? `unresolved column rename in ${analysis.unresolvedColumnRenames.map(sanitizeDisplayText).join(", ")}`
+    : "";
+  const gap = [readGap, parseGap, renameGap].filter(Boolean).join(". ");
   return [
     withIncompleteNote(resultFor(analysis.readable, count, declared), gap),
     withIncompleteNote(signedInResult(analysis.signedIn, count, declared), gap),

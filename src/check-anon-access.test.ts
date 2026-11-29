@@ -347,11 +347,16 @@ describe("analyzeAnonAccess: personal columns", () => {
   it("does not call a plain name or title column personal", () => {
     const r = analyzeAnonAccess(
       sql(
-        `CREATE TABLE products (id int, name text, title text);`,
+        `CREATE TABLE products (id int, name text, title text, phone text);`,
         `CREATE POLICY p ON products FOR SELECT USING (true);`,
+        `ALTER TABLE products RENAME phone TO description;`,
       ),
     );
     assert.deepEqual(r.readable[0].personalColumns, []);
+    assert.deepEqual(r.readable[0].evidence, {
+      status: "located",
+      locations: [{ file: "m.sql", line: 2, pattern: "anon-open-policy" }],
+    });
   });
 
   it("does not take the content of a dollar-quoted function body for statements", () => {
@@ -377,32 +382,27 @@ describe("checkAnonAccess", () => {
     assert.match(r.detail, /no SQL/i);
   });
 
-  it("fails with the table and the column for the content case", async () => {
+  it("fails with the table and the column for the content case", async (t) => {
     const dir = tree({
-      "supabase/migrations/001_content.sql": `${CONTENT_TABLE}\nALTER TABLE content ENABLE ROW LEVEL SECURITY;`,
-      "supabase/migrations/002_policy.sql": `CREATE POLICY "read all" ON content FOR SELECT USING (true);`,
+      "supabase/migrations/001_content.sql": `CREATE TABLE public.content (public_label text);\nALTER TABLE content ENABLE ROW LEVEL SECURITY;\nGRANT SELECT ON content TO anon;`,
+      "supabase/migrations/002_policy.sql": `CREATE POLICY "read all" ON content FOR SELECT TO anon USING (true);\nALTER TABLE public.content RENAME COLUMN public_label TO phone;`,
     });
-    try {
-      const r = await checkAnonAccess(dir);
-      assert.equal(r.status, "fail");
-      assert.equal(r.severity, "high");
-      assert.match(r.detail, /content/);
-      assert.match(r.detail, /phone/);
-      assert.ok(r.suggestion);
-      assert.deepEqual(r.findingSources, [
-        {
-          severity: "high",
-          evidence: {
-            status: "located",
-            locations: [
-              { file: "supabase/migrations/002_policy.sql", line: 1, pattern: "anon-open-policy" },
-            ],
-          },
+    t.after(() => rmTemp(dir));
+    const r = await checkAnonAccess(dir);
+    assert.deepEqual([r.status, r.severity], ["fail", "high"]);
+    assert.match(r.detail, /content \(personal columns: phone\)/);
+    assert.ok(r.suggestion);
+    assert.deepEqual(r.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [
+            { file: "supabase/migrations/002_policy.sql", line: 1, pattern: "anon-open-policy" },
+          ],
         },
-      ]);
-    } finally {
-      rmTemp(dir);
-    }
+      },
+    ]);
   });
 });
 

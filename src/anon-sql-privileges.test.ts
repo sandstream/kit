@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { it } from "node:test";
-import { analyzeAnonAccess } from "./check-anon-access.js";
+import { analyzeAnonAccess, checkAnonAccess } from "./check-anon-access.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const accounts = "CREATE TABLE accounts (id int, email text, phone text);";
 const analyze = (...sql: string[]) =>
@@ -64,6 +68,92 @@ it("unions column privileges and revokes only the columns and role named", () =>
     status: "located",
     locations: [{ file: "migration.sql", line: 2, pattern: "anon-column-grant" }],
   });
+});
+
+it("carries each column grant through a rename and revokes by the new name", () => {
+  const renamed = [
+    "CREATE TABLE public.accounts (label text);",
+    "CREATE TABLE internal.accounts (label text);",
+    "GRANT SELECT (label) ON public.accounts TO anon;",
+    "GRANT SELECT (label) ON public.accounts TO PUBLIC;",
+    "GRANT SELECT (label) ON internal.accounts TO anon;",
+    'ALTER TABLE "public"."accounts" RENAME COLUMN "label" TO "phone";',
+  ];
+  const both = analyze(...renamed);
+  assert.deepEqual(
+    both.readable.map(({ table, personalColumns }) => [table, personalColumns]),
+    [
+      ["accounts", ["phone"]],
+      ["internal.accounts", []],
+    ],
+  );
+  assert.deepEqual(both.readable[0].evidence, {
+    status: "located",
+    locations: [3, 4].map((line) => ({
+      file: "migration.sql",
+      line,
+      pattern: "anon-column-grant",
+    })),
+  });
+
+  const revokeAnon = "REVOKE SELECT (phone) ON public.accounts FROM anon;";
+  const { readable } = analyze(...renamed, revokeAnon);
+  assert.deepEqual(readable[0].personalColumns, ["phone"]);
+  assert.deepEqual(readable[0].evidence, {
+    status: "located",
+    locations: [{ file: "migration.sql", line: 4, pattern: "anon-column-grant" }],
+  });
+
+  const revoked = analyze(
+    ...renamed,
+    revokeAnon,
+    "REVOKE SELECT (phone) ON public.accounts FROM PUBLIC;",
+  );
+  assert.deepEqual(
+    revoked.readable.map(({ table }) => table),
+    ["internal.accounts"],
+  );
+});
+
+it("uses a prior column grant as schema evidence when a migration starts after table creation", () => {
+  const { readable, unresolvedColumnRenames } = analyze(
+    "GRANT SELECT (contact) ON public.people TO anon;",
+    "ALTER TABLE IF EXISTS public.people * RENAME contact TO contact_email;",
+  );
+  assert.deepEqual(readable[0].personalColumns, ["contact_email"]);
+  assert.equal(unresolvedColumnRenames, undefined);
+});
+
+it("marks unresolved renames as partial and preserves a known grant finding", async (t) => {
+  const sources = [
+    { file: "01-grant.sql", text: `${accounts}\nGRANT SELECT (phone) ON accounts TO anon;` },
+    {
+      file: "02-missing.sql",
+      text: "ALTER TABLE accounts RENAME COLUMN missing TO contact_email;",
+    },
+    { file: "03-collision.sql", text: "ALTER TABLE accounts RENAME COLUMN phone TO id;" },
+  ];
+  const analysis = analyzeAnonAccess(sources);
+  assert.deepEqual(analysis.incomplete, []);
+  assert.deepEqual(analysis.unresolvedColumnRenames, ["02-missing.sql", "03-collision.sql"]);
+  assert.deepEqual(analysis.readable[0].personalColumns, ["phone"]);
+
+  const root = mkdtempSync(join(tmpdir(), "kit-anon-column-rename-"));
+  t.after(() => rmTemp(root));
+  for (const { file, text } of sources) writeFileSync(join(root, file), text);
+  const row = await checkAnonAccess(root);
+  assert.deepEqual([row.status, row.evidenceStatus, row.scanIncomplete], ["fail", "partial", true]);
+  assert.match(row.detail, /02-missing\.sql/);
+  assert.match(row.detail, /03-collision\.sql/);
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file: "01-grant.sql", line: 2, pattern: "anon-column-grant" }],
+      },
+    },
+  ]);
 });
 
 it("forgets privileges when a table is dropped and recreated", () => {

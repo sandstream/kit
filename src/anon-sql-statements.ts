@@ -181,6 +181,25 @@ function leadingIdentifier(part: string): string {
   return part.slice(start, end);
 }
 
+const RENAME_COLUMN =
+  /^rename\s+(?:column\s+)?(\x22(?:[^\x22]|\x22\x22)+\x22|[^\s\x22]+)\s+to\s+(\x22(?:[^\x22]|\x22\x22)+\x22|[^\s\x22]+)$/i;
+
+function simpleColumnName(raw: string): string | undefined {
+  const name = leadingIdentifier(raw);
+  const full = raw[0] === DQ ? raw.slice(1, -1) : raw;
+  return name && name === full ? name.toLowerCase() : undefined;
+}
+
+export function readColumnRename(
+  action: string,
+): { oldName: string; newName: string } | "unresolved" | undefined {
+  const match = RENAME_COLUMN.exec(action);
+  if (!match) return /^rename\s+column\b/i.test(action) ? "unresolved" : undefined;
+  const oldName = simpleColumnName(match[1]);
+  const newName = simpleColumnName(match[2]);
+  return oldName && newName ? { oldName, newName } : "unresolved";
+}
+
 export function columnsOf(body: string): string[] {
   const names: string[] = [];
   for (const item of splitTopLevel(body)) {
