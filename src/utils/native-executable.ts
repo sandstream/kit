@@ -14,7 +14,7 @@
  *
  * Nothing is run and nothing past the header is decoded.
  */
-import { closeSync, lstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 
 const EXECUTABLE_HEAD_BYTES = 4096;
 const JAVA_MIN_MAJOR = 45;
@@ -47,13 +47,18 @@ export function executableFormat(head: Buffer, size = head.length): string | nul
   return null;
 }
 
+// Opened without following a symlink and without blocking on a FIFO, then checked through the
+// descriptor, so nothing can change between the check and the read. Windows has neither flag
+// (they are undefined there): the caller's directory walk already skips links and special files.
+const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
 /** executableFormat of a regular file; null for a symlink, a directory or an unreadable file. */
 export function fileExecutableFormat(path: string): string | null {
   let fd: number | undefined;
   try {
-    const st = lstatSync(path);
+    fd = openSync(path, OPEN_FLAGS);
+    const st = fstatSync(fd);
     if (!st.isFile()) return null;
-    fd = openSync(path, "r");
     const head = Buffer.alloc(Math.min(EXECUTABLE_HEAD_BYTES, st.size));
     const n = readSync(fd, head, 0, head.length, 0);
     return executableFormat(head.subarray(0, n), st.size);
