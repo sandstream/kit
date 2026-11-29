@@ -45,8 +45,11 @@ Deterministic, fail-closed, zero-LLM:
   It refuses a nested coding agent started with its approvals off, for the same reason: it skips a
   control. Covered, each flag from the vendor's own CLI reference (`src/nested-agent-bypass.ts`):
   `claude --dangerously-skip-permissions` or `--permission-mode bypassPermissions`; `codex
-  --dangerously-bypass-approvals-and-sandbox`, `--yolo`, or `-a never` with `-s
-  danger-full-access`; `gemini --yolo`, `-y` or `--approval-mode yolo`; `qwen --yolo` or
+  --dangerously-bypass-approvals-and-sandbox`, `--yolo`, `--approve-for-me` / `--not-so-yolo`, or
+  `-a never` with `-s danger-full-access` (`--approve-for-me` keeps the workspace-write sandbox but
+  sets `approvals_reviewer = "auto_review"`, which routes each approval request "to a separate
+  reviewer agent instead of stopping for a person", per developers.openai.com/codex/auto-review
+  and openai/codex `codex-rs/utils/cli/src/shared_options.rs`); `gemini --yolo`, `-y` or `--approval-mode yolo`; `qwen --yolo` or
   `--approval-mode yolo`; Cursor's `agent --force` / `--yolo`; `copilot --allow-all-tools`,
   `--allow-all`, `--yolo` or `COPILOT_ALLOW_ALL`; `kiro-cli --trust-all-tools`; and `droid
   --skip-permissions-unsafe`. It reads through `sh -c`, `env`, `sudo`, `xargs`, `npx` / `npm exec`

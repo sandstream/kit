@@ -68,9 +68,19 @@ const HARNESSES: Harness[] = [
     // https://learn.chatgpt.com/docs/developer-commands?surface=cli (developers.openai.com/codex/cli/
     // reference redirects there) — `--dangerously-bypass-approvals-and-sandbox`
     // (alias `--yolo`): "Run every command without approvals or sandboxing." `--ask-for-approval`
-    // (`-a`) takes `never`; `--sandbox` (`-s`) takes `danger-full-access`.
+    // (`-a`) takes `never`; `--sandbox` (`-s`) takes `danger-full-access`. `--approve-for-me`
+    // (alias `--not-so-yolo`): "Use automatic approval review with on-request approvals and the
+    // workspace-write sandbox"; it sets `approvals_reviewer="auto_review"` (openai/codex 065e18b0,
+    // codex-rs/utils/cli/src/shared_options.rs), which "routes that approval request to a separate
+    // reviewer agent instead of stopping for a person" (developers.openai.com/codex/auto-review).
+    // The sandbox stays, but a model, not a person, approves each escalation out of it.
     agent: "codex",
-    flags: ["--dangerously-bypass-approvals-and-sandbox", "--yolo"],
+    flags: [
+      "--dangerously-bypass-approvals-and-sandbox",
+      "--yolo",
+      "--approve-for-me",
+      "--not-so-yolo",
+    ],
     options: [],
     together: [
       [["-a", "--ask-for-approval"], "never"],
