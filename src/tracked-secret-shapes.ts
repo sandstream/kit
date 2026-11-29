@@ -8,7 +8,8 @@
  * only the shapes that name one provider's credential by its prefix. The generic shapes (keyed
  * assignments, URL credentials, bearer headers) stay with the grep, which reports them unverified,
  * and so do two shapes that are public by design in client code: a JWT (Supabase's anon key) and
- * a Google `AIza` key (Firebase web config). A Stripe publishable key (`pk_`) is public too.
+ * a Google `AIza` key (Firebase web config). A Stripe publishable key (`pk_`) is public too, and
+ * documented example keys and placeholders are skipped (see `isDocumentedExample`).
  */
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -45,14 +46,50 @@ const MAX_FILES = 20_000;
 const CANDIDATE_RUN = "[A-Za-z0-9_+/=-]{16,}";
 
 /** A value whose last 16 characters are one repeated character is a placeholder (`sk_test_AAAA…`). */
-function isPlaceholder(raw: string): boolean {
+function isRepeatPlaceholder(raw: string): boolean {
   const tail = raw.slice(-16);
   return tail.length === 16 && tail.split("").every((ch) => ch === tail[0]);
 }
 
+/**
+ * AWS's documented example credentials, exact values only. Every one is printed on
+ * https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-files.html (access key ids, the
+ * `ASIA` ones for temporary credentials, and their secret access keys). A key that merely ends in
+ * `EXAMPLE` still counts: real access key ids are base32 and can.
+ */
+const AWS_DOCUMENTED_EXAMPLES = new Set([
+  "AKIAIOSFODNN7EXAMPLE",
+  "AKIAI44QH8DHBEXAMPLE",
+  "ASIAIOSFODNN7EXAMPLE",
+  "ASIAI44QH8DHBEXAMPLE",
+  "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+  "je7MtGbClwBF/2Zp9Utk/h3yCo8nvbEXAMPLEKEY",
+]);
+
+const PLACEHOLDER_WORD = /your|example|sample|placeholder|xxxx|changeme|replace/i;
+
+/**
+ * Slack tokens (`xoxb-`, `xoxp-`, `xapp-`, …) carry numeric ids before the secret (Slack's
+ * example user token is the prefix, three numeric ids, then the secret:
+ * https://docs.slack.dev/authentication/tokens), so a value whose first segment is not digits and
+ * that spells a placeholder word (`xoxb-your-bot-token`) cannot be a real token. The word rule is Slack's only: the other providers' keys are random base62
+ * that could spell `your` by chance, so for them only exact documented values are skipped.
+ */
+function isSlackPlaceholder(raw: string): boolean {
+  const [, first = "", ...rest] = raw.split("-");
+  return !/^\d+$/.test(first) && PLACEHOLDER_WORD.test([first, ...rest].join("-"));
+}
+
+function isDocumentedExample(label: string, raw: string): boolean {
+  if (label === "aws-access-key") return AWS_DOCUMENTED_EXAMPLES.has(raw);
+  if (label === "aws-secret-key") return AWS_DOCUMENTED_EXAMPLES.has(raw.slice(-40));
+  if (label === "slack-token" || label === "slack-app-token") return isSlackPlaceholder(raw);
+  return false;
+}
+
 function counts(label: string, raw: string): boolean {
   if (label === "stripe-key" && raw.startsWith("pk_")) return false;
-  return !isPlaceholder(raw);
+  return !isRepeatPlaceholder(raw) && !isDocumentedExample(label, raw);
 }
 
 /** Pure: the provider-shaped labels the shared patterns find in one file's text. */
