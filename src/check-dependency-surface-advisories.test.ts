@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { advisoryOptionsFor, checkDependencySurface } from "./check-dependency-surface.js";
+import {
+  advisoryOptionsFor,
+  checkDependencySurface,
+  type AdvisoryLookup,
+} from "./check-dependency-surface.js";
+import { loadAdvisories } from "./dependency-surface-advisories.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const NAME = "dependency surface";
@@ -29,16 +34,16 @@ const lock = () => ({
 
 const ADV = `${NAME}: advisories`;
 
-describe("checkDependencySurface advisories", () => {
-  const dir = () =>
-    project({
-      "package.json": { dependencies: { used: "1.0.0", idle: "1.0.0" } },
-      "package-lock.json": lock(),
-      "src/a.js": 'import u from "used";\n',
-    });
+const advisoryProject = () =>
+  project({
+    "package.json": { dependencies: { used: "1.0.0", idle: "1.0.0" } },
+    "package-lock.json": lock(),
+    "src/a.js": 'import u from "used";\n',
+  });
 
+describe("checkDependencySurface advisories", () => {
   it("asks for the lockfile's packages and adds one row naming the dependencies that bring advisories", async () => {
-    const d = dir();
+    const d = advisoryProject();
     try {
       const asked: string[] = [];
       const rows = await checkDependencySurface(d, {
@@ -70,7 +75,7 @@ describe("checkDependencySurface advisories", () => {
   });
 
   it("adds no row when nothing is known, and none when no lookup is given", async () => {
-    const d = dir();
+    const d = advisoryProject();
     try {
       const none = await checkDependencySurface(d, {
         advisories: async () => ({ found: new Map(), checked: true }),
@@ -91,15 +96,8 @@ describe("checkDependencySurface advisories", () => {
 });
 
 describe("checkDependencySurface advisories that did not finish", () => {
-  const dir = () =>
-    project({
-      "package.json": { dependencies: { used: "1.0.0", idle: "1.0.0" } },
-      "package-lock.json": lock(),
-      "src/a.js": 'import u from "used";\n',
-    });
-
   it("says plainly when the lookup could not finish, so no row reads as clean", async () => {
-    const d = dir();
+    const d = advisoryProject();
     try {
       const rows = await checkDependencySurface(d, {
         advisories: async () => ({
@@ -111,7 +109,8 @@ describe("checkDependencySurface advisories that did not finish", () => {
       const row = rows.find((r) => r.name === ADV);
       assert.ok(row);
       assert.equal(row.status, "skip");
-      assert.match(row.detail, /not checked/i);
+      assert.equal(row.evidenceStatus, "unavailable");
+      assert.match(row.detail, /advisories incomplete/i);
       assert.match(row.detail, /air gap/);
     } finally {
       rmTemp(d);
@@ -119,7 +118,7 @@ describe("checkDependencySurface advisories that did not finish", () => {
   });
 
   it("keeps the surface rows when the lookup throws", async () => {
-    const d = dir();
+    const d = advisoryProject();
     try {
       const rows = await checkDependencySurface(d, {
         advisories: async () => {
@@ -134,7 +133,7 @@ describe("checkDependencySurface advisories that did not finish", () => {
   });
 
   it("keeps cached advisory evidence without claiming a complete lookup", async () => {
-    const d = dir();
+    const d = advisoryProject();
     try {
       const rows = await checkDependencySurface(d, {
         advisories: async () => ({
@@ -154,6 +153,58 @@ describe("checkDependencySurface advisories that did not finish", () => {
       rmTemp(d);
     }
   });
+});
+
+function simulatedOsv(answers: Record<string, unknown>): AdvisoryLookup {
+  return (packages) =>
+    loadAdvisories(packages, {
+      post: async (_url, body) => {
+        const { queries } = JSON.parse(body) as { queries: { package: { name: string } }[] };
+        return JSON.stringify({ results: queries.map((q) => answers[q.package.name]) });
+      },
+      now: () => Date.UTC(2026, 0, 1),
+      readCache: () => null,
+      writeCache: () => {},
+      offline: false,
+    });
+}
+
+it("reports malformed OSV data as an incomplete advisory row", async (t) => {
+  const d = advisoryProject();
+  t.after(() => rmTemp(d));
+  const rows = await checkDependencySurface(d, {
+    advisories: simulatedOsv({ used: null, idle: { vulns: "invalid" } }),
+  });
+
+  const row = rows.find((r) => r.name === ADV);
+  assert.ok(row);
+  assert.equal(row.status, "skip");
+  assert.equal(row.evidenceStatus, "malformed");
+  assert.match(row.detail, /advisories incomplete/i);
+  assert.equal(row.findingSources, undefined);
+});
+
+it("retains a live OSV advisory when a sibling answer is malformed", async (t) => {
+  const d = advisoryProject();
+  t.after(() => rmTemp(d));
+  const rows = await checkDependencySurface(d, {
+    advisories: simulatedOsv({ used: { vulns: [{ id: "GHSA-aaaa-bbbb-cccc" }] }, idle: null }),
+  });
+
+  const row = rows.find((r) => r.name === ADV);
+  assert.ok(row);
+  assert.equal(row.status, "skip");
+  assert.equal(row.evidenceStatus, "partial");
+  assert.match(row.detail, /retained 1 known advisory/i);
+  assert.deepEqual(row.findingSources, [
+    {
+      package: { ecosystem: "npm", name: "used", version: "1.0.0" },
+      evidence: {
+        status: "missing",
+        reported: [{ file: "package-lock.json", pattern: "GHSA-aaaa-bbbb-cccc" }],
+      },
+    },
+  ]);
 });
 
 const withEnv = async (env: Record<string, string>, run: () => Promise<void>) => {
@@ -239,11 +290,12 @@ it("uses only cached evidence when the governed root declares an air gap", async
     "package.json": {},
     ".kit.toml": "[scan]\nadvisories = true\n[air_gap]\nenabled = false\n",
     "cache.json": {
-      v: 1,
+      v: 2,
       entries: {
         "cached@1.0.0": {
           ids: ["GHSA-aaaa-bbbb-cccc"],
           fetchedAt: new Date().toISOString(),
+          complete: true,
         },
       },
     },

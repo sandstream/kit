@@ -219,14 +219,17 @@ async function advisoryRow(
   const findingSources = advisorySources(packages, source);
   const total = new Set(rows.flatMap((r) => r.ids)).size;
   if (!result.checked) {
-    const partial =
-      total > 0 ? ` ${plural(total, "advisory is", "advisories are")} known from the cache.` : "";
+    const retained =
+      total > 0
+        ? ` The check retained ${plural(total, "known advisory", "known advisories")}.`
+        : "";
     return {
       category: "dependency",
       name: `${NAME}: advisories`,
       status: "skip",
-      detail: `Advisories not checked: ${result.note ?? "the lookup did not finish"}.${partial}`,
-      ...(findingSources.length && { findingSources, evidenceStatus: "partial" as const }),
+      detail: `Advisories incomplete. ${result.note ?? "The lookup did not finish"}.${retained}`,
+      evidenceStatus: result.evidenceStatus ?? (findingSources.length ? "partial" : "unavailable"),
+      ...(findingSources.length > 0 && { findingSources }),
     };
   }
   if (total === 0) return null;
