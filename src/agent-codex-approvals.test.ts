@@ -48,6 +48,23 @@ describe("codexApprovalsOff", () => {
     );
     assert.deepEqual([off.approvals, off.sandbox], [true, true]);
   });
+
+  // `codex --approve-for-me` sets these three (openai/codex 065e18b0, shared_options.rs); with
+  // `auto_review` a reviewer agent decides "instead of stopping for a person"
+  // (developers.openai.com/codex/auto-review).
+  it("reads approvals_reviewer = auto_review as approvals off, the sandbox kept", () => {
+    const off = codexApprovalsOff({
+      approvals_reviewer: "auto_review",
+      approval_policy: "on-request",
+      sandbox_mode: "workspace-write",
+    });
+    assert.deepEqual(
+      [off.approvals, off.sandbox, off.keys],
+      [true, false, ['approvals_reviewer = "auto_review"']],
+    );
+    assert.equal(codexApprovalsOff({ approvals_reviewer: "guardian_subagent" }).approvals, true);
+    assert.deepEqual(codexApprovalsOff({ approvals_reviewer: "user" }).keys, []);
+  });
 });
 
 describe("runCodexApprovals", () => {
@@ -85,6 +102,12 @@ describe("runCodexApprovals", () => {
       rows.map((r) => r.name),
       ["sandbox off: Codex $CODEX_HOME/config.toml"],
     );
+    const review = fixture(t, {
+      "proj/.codex/config.toml": 'approvals_reviewer = "auto_review"\n',
+    });
+    const [row] = runCodexApprovals(review.root, review.home, {});
+    assert.equal(row?.name, "approvals off: Codex .codex/config.toml");
+    assert.match(row?.detail ?? "", /reviewer model, not a person/);
     const quiet = fixture(t, { "proj/.codex/config.toml": 'approval_policy = "on-request"\n' });
     assert.deepEqual(runCodexApprovals(quiet.root, quiet.home, {}), []);
   });

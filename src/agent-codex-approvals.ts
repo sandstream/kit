@@ -9,6 +9,13 @@
  *     without pausing for approval. A granular table auto-rejects prompts, so it is not flagged.
  *   - `sandbox_mode`: `read-only | workspace-write | danger-full-access`.
  *   - `default_permissions`: built-ins `:read-only`, `:workspace`, `:danger-full-access`.
+ *   - `approvals_reviewer`: `user | auto_review` (legacy `guardian_subagent`). From
+ *     developers.openai.com/codex/auto-review (read 2026-11-29): with `auto_review`, "Codex routes
+ *     that approval request to a separate reviewer agent instead of stopping for a person", which
+ *     covers sandbox escalations, network requests and `prompt` command rules. No person approves,
+ *     so it counts as approvals off. It is what `codex --approve-for-me` sets (openai/codex
+ *     065e18b0, codex-rs/utils/cli/src/shared_options.rs), with `approval_policy = "on-request"`
+ *     and `sandbox_mode = "workspace-write"`.
  * Layers, from developers.openai.com/codex/config-advanced:
  *   - `$CODEX_HOME/config.toml` (default `~/.codex`), and `--profile <name>` overlays
  *     `$CODEX_HOME/<name>.config.toml`. Codex before 0.134.0 read `[profiles.<name>]` tables in
@@ -26,20 +33,30 @@ import { codexHome } from "./agent-audit-user.js";
 
 type Table = Record<string, unknown>;
 
+/** `approvals_reviewer` values that route approval requests to a model instead of a person. */
+const MODEL_REVIEWERS = new Set(["auto_review", "guardian_subagent"]);
+
 /** What one config layer turns off, after laying it over `base`. Pure. */
 export function codexApprovalsOff(
   layer: Table,
   base: Table = {},
-): { approvals: boolean; sandbox: boolean; keys: string[] } {
+): { approvals: boolean; sandbox: boolean; reviewer: boolean; keys: string[] } {
   const keys: string[] = [];
   if (layer.approval_policy === "never") keys.push('approval_policy = "never"');
+  if (MODEL_REVIEWERS.has(String(layer.approvals_reviewer))) {
+    keys.push(`approvals_reviewer = "${String(layer.approvals_reviewer)}"`);
+  }
   if (layer.sandbox_mode === "danger-full-access") keys.push('sandbox_mode = "danger-full-access"');
   if (layer.default_permissions === ":danger-full-access") {
     keys.push('default_permissions = ":danger-full-access"');
   }
   const merged = { ...base, ...layer };
+  const never = merged.approval_policy === "never";
+  // With `never` there is nothing to review: the policy alone already says no one approves.
+  const reviewer = !never && MODEL_REVIEWERS.has(String(merged.approvals_reviewer));
   return {
-    approvals: merged.approval_policy === "never",
+    approvals: never || reviewer,
+    reviewer,
     sandbox:
       merged.sandbox_mode === "danger-full-access" ||
       merged.default_permissions === ":danger-full-access",
@@ -81,12 +98,31 @@ function layerRow(where: string, layer: Table, base: Table): SecurityCheckResult
     name: `${off.approvals ? "approvals off" : "sandbox off"}: Codex ${where}`,
     status: "warn",
     severity: "low",
-    detail: off.approvals
-      ? `${set}: Codex runs commands without a prompt; only its sandbox limits what they reach`
-      : `${set}: commands Codex runs are not sandboxed; only its approval prompts stand in the way`,
-    suggestion: off.approvals
-      ? 'set approval_policy = "on-request", or keep sandbox_mode = "workspace-write" or stricter'
-      : 'set sandbox_mode = "workspace-write" and keep approval_policy = "on-request"',
+    ...approvalsOffText(set, off),
+  };
+}
+
+function approvalsOffText(
+  set: string,
+  off: { approvals: boolean; reviewer: boolean },
+): { detail: string; suggestion: string } {
+  if (off.reviewer) {
+    return {
+      detail: `${set}: a reviewer model, not a person, decides the approval requests Codex raises (sandbox escalations, network access, prompt rules), so commands outside its sandbox can run with nobody approving them`,
+      suggestion:
+        'set approvals_reviewer = "user" so a person decides; run under auto-review only where the person chose it',
+    };
+  }
+  if (off.approvals) {
+    return {
+      detail: `${set}: Codex runs commands without a prompt; only its sandbox limits what they reach`,
+      suggestion:
+        'set approval_policy = "on-request", or keep sandbox_mode = "workspace-write" or stricter',
+    };
+  }
+  return {
+    detail: `${set}: commands Codex runs are not sandboxed; only its approval prompts stand in the way`,
+    suggestion: 'set sandbox_mode = "workspace-write" and keep approval_policy = "on-request"',
   };
 }
 

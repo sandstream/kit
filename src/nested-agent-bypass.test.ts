@@ -40,6 +40,9 @@ const BYPASSES: Array<[string, string, string]> = [
     "--dangerously-bypass-approvals-and-sandbox",
   ],
   ['codex exec --yolo "x"', "codex", "--yolo"],
+  // openai/codex 065e18b0 shared_options.rs: a model reviewer, not a person, approves escalations.
+  ['codex exec --approve-for-me "x"', "codex", "--approve-for-me"],
+  ['codex --not-so-yolo "x"', "codex", "--not-so-yolo"],
   ['codex -a never -s danger-full-access "x"', "codex", "-a never -s danger-full-access"],
   [
     'codex --ask-for-approval=never --sandbox=danger-full-access "x"',
@@ -100,6 +103,7 @@ describe("nested agent with approvals off: the classifier", () => {
     'codex exec "x"',
     'codex -a never "x"',
     'codex -s danger-full-access "x"',
+    'codex --sandbox workspace-write --ask-for-approval on-request "x"',
     'gemini --approval-mode default -p "x"',
     "git push --force-with-lease=x origin topic",
     "rm -f build.log",
