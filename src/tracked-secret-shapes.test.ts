@@ -17,6 +17,8 @@ import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const OPENAI = "sk-proj-FAKE0not0a0real0key0000NOTREAL0000KEY00";
 const STRIPE = "sk_test_0000FAKE0000NOTREAL0000KEY00";
+/** Joined at run time so GitHub push protection does not read the fakes below as tokens. */
+const SLACK_BOT = ["xox", "b"].join("");
 
 function repo(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "kit-tracked-shapes-"));
@@ -61,6 +63,37 @@ describe("providerSecretLabels", () => {
 
   it("skips a placeholder whose tail is one repeated character", () => {
     assert.deepEqual(providerSecretLabels("sk_test_AAAAAAAAAAAAAAAAAAAA"), []);
+  });
+});
+
+/** kit-research `docs/research/vigil-soc-vs-kit.md` (E1): both rows were false positives. */
+describe("providerSecretLabels on documented examples and placeholders", () => {
+  it("skips AWS's documented example keys and Slack placeholder words", () => {
+    const text = [
+      'const sample = "AKIAIOSFODNN7EXAMPLE";',
+      "AWS_ACCESS_KEY_ID=ASIAI44QH8DHBEXAMPLE",
+      "aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+      "placeholder: 'xoxb-your-bot-token'",
+      "SLACK_APP_TOKEN=xapp-replace-with-app-token",
+    ].join("\n");
+    assert.deepEqual(providerSecretLabels(text), []);
+  });
+
+  it("still finds real-shaped keys, near misses of the examples included", () => {
+    const cases: Array<[string, string]> = [
+      ["AKIA2E0A8F3B244C9986", "aws-access-key"],
+      ["AKIAIOSFODNN8EXAMPLE", "aws-access-key"],
+      ["aws_secret_access_key = wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEz", "aws-secret-key"],
+      [`${SLACK_BOT}-1234567890-1234567890-AbCdEfGhIjKlMnOpQrStUvWx`, "slack-token"],
+      [`${SLACK_BOT}-1234567890-1234567890-yourAbCdEfGhIjKlMnOpQrSt`, "slack-token"],
+      ["xoxp-abcdefghijklmnop", "slack-token"],
+      ["xapp-1-A0123456789-1234567890-abcdef0123456789", "slack-app-token"],
+    ];
+    for (const [text, label] of cases) assert.deepEqual(providerSecretLabels(text), [label], text);
+  });
+
+  it("keeps the word rule to Slack: other providers' random keys can spell a word", () => {
+    assert.deepEqual(providerSecretLabels("sk_test_yourFAKE0000NOTREAL0000KEY"), ["stripe-key"]);
   });
 });
 
