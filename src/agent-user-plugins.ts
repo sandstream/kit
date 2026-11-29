@@ -44,6 +44,7 @@ import {
   isLoopbackUrl,
 } from "./agent-audit.js";
 import { hookCommands } from "./agent-hook-scripts.js";
+import { executablesRow } from "./agent-executables.js";
 import { readInstructionFile } from "./instruction-scan.js";
 
 /** One enabled plugin version on disk. */
@@ -364,9 +365,11 @@ export function pluginRows(p: UserPlugin): SecurityCheckResult[] {
     events.length > 0 ? `hooks: ${events.join(", ")}` : "no hooks",
     servers.length > 0 ? `MCP servers: ${servers.join(", ")}` : "no MCP servers",
   ].join("; ");
+  const executables = executablesRow(label, p.dir);
   return [
     ...hookRows(p, label, hooks),
     ...mcpRows(p, label, mcp),
+    ...(executables ? [executables] : []),
     row(`user-level ${label}`, "pass", `enabled for every project: ${what}`),
   ];
 }

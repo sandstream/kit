@@ -332,11 +332,11 @@ def frontmatter_hooks(rep, rel, text):
         _scan_script(rep, f"{rel} frontmatter {event} command", command)
 
 
-def _skill_name():
-    """skill_name.py from this file's own directory, loaded by path, as skill_scan.py loads this one."""
+def _sibling(name):
+    """A script from this file's own directory, loaded by path, as skill_scan.py loads this one."""
     import importlib.util
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skill_name.py")
-    spec = importlib.util.spec_from_file_location("kit_skill_name", path)
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
+    spec = importlib.util.spec_from_file_location("kit_" + name[:-3], path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -344,7 +344,7 @@ def _skill_name():
 
 def _skill_frontmatter(rep, rel, text):
     frontmatter_hooks(rep, rel, text)
-    _skill_name().judge(rep, f"{rel}: ", text, rel.split("/")[-2] if "/" in rel else "")
+    _sibling("skill_name.py").judge(rep, f"{rel}: ", text, rel.split("/")[-2] if "/" in rel else "")
     head = text[:400]
     if not head.lstrip().startswith("---"):
         rep.critical(f"{rel}: no YAML frontmatter (--- ... ---)")
@@ -485,11 +485,11 @@ def triage_local_plugin(rep, secrets_in, manifest=None, roots=None):
     _report_hooks(rep, plugin_dir, manifest or {})
     _report_mcp_servers(rep, plugin_dir, manifest or {})
     _report_lsp_servers(rep, plugin_dir, manifest or {})
-    read, unread, skills = 0, [], 0
+    read, unread, skills, binaries = 0, [], 0, _sibling("skill_binaries.py")
     for full in (f for r in (roots or [plugin_dir]) for f in _walk(r)):
         rel = os.path.relpath(full, plugin_dir).replace(os.sep, "/")
-        try:
-            if os.path.islink(full) or os.path.getsize(full) > FILE_LIMIT:
+        try:  # an executable header with text after it is named, not read as a script
+            if os.path.islink(full) or os.path.getsize(full) > FILE_LIMIT or binaries.file_format(full):
                 raise ValueError(rel)
             with open(full, "r", encoding="utf-8") as f:
                 text = f.read()
@@ -504,9 +504,7 @@ def triage_local_plugin(rep, secrets_in, manifest=None, roots=None):
         elif not rel.endswith((".md", ".json")):
             _scan_script(rep, rel, text)
     rep.fact(f"scanned {read} file(s): {skills} skill(s), hooks and scripts")
-    if unread:
-        more = f" and {len(unread) - 10} more" if len(unread) > 10 else ""
-        rep.warn(f"not scanned (binary, symlink or over 1 MB): {', '.join(unread[:10])}{more}")
+    binaries.report_unread(rep, plugin_dir, unread)
 
 
 class _InPlugin:
