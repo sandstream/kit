@@ -137,6 +137,19 @@ const HARNESSES: Harness[] = [
     approvalsOn: "Use `--auto low` or `--auto medium`, which keep Droid's permission checks.",
   },
   {
+    // https://opencode.ai/docs/cli/commands/ — `opencode run --auto`: "Auto-approve permissions
+    // that are not explicitly denied." sst/opencode 6f46fd53 (read as data) gives the root command
+    // and `run` the same flag, and `--yolo` and `--dangerously-skip-permissions` as hidden flags
+    // that do the same (packages/cli/src/commands/commands.ts, handlers/run.ts): listed because the
+    // binary accepts them.
+    agent: "opencode",
+    flags: ["--auto", "--yolo", "--dangerously-skip-permissions"],
+    options: [],
+    together: [],
+    approvalsOn:
+      "Drop the flag: OpenCode then asks before each tool its `permission` config does not allow.",
+  },
+  {
     // pingdotgg/t3code 0.1.13 (read as data): `t3 thread start` calls the server's
     // `t3_thread_launch`, `t3 thread send` its `t3_thread_send` (apps/server/src/cli/thread.ts);
     // `t3 workflow start|resume` runs durable workflows (cli/workflow.ts). None takes a permission
@@ -176,17 +189,21 @@ const CLIS = new Map<string, string>([
   ["@github/copilot", "copilot"],
   ["kiro-cli", "kiro-cli"],
   ["droid", "droid"],
+  ["opencode", "opencode"],
+  ["opencode2", "opencode"],
+  ["@opencode/cli", "opencode"],
+  ["opencode-ai", "opencode"],
   ["t3", "t3"],
 ]);
 
 /**
  * The agent a command word starts, or null: `claude`, `/usr/local/bin/codex`, `gemini.cmd`,
- * `@anthropic-ai/claude-code@2.1.0`. Pure; stable for `agent-audit`.
+ * `@anthropic-ai/claude-code@2.1.0`, `opencode-ai@latest`. Pure; stable for `agent-audit`.
  */
 export function nestedAgentCli(word: string): string | null {
-  const pkg = word.toLowerCase().replace(/(.)@[^/@]*$/, "$1");
+  const pkg = word.toLowerCase().replace(/(.)@[^/\\@]*$/, "$1");
   if (pkg.startsWith("@")) return CLIS.get(pkg) ?? null;
-  return CLIS.get(bin(word).replace(/\.(cmd|ps1|bat)$/, "")) ?? null;
+  return CLIS.get(bin(pkg).replace(/\.(cmd|ps1|bat)$/, "")) ?? null;
 }
 
 /** Arguments before `--`: after it, everything is the prompt or the child's. */

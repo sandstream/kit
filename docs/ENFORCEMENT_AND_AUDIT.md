@@ -48,8 +48,10 @@ Deterministic, fail-closed, zero-LLM:
   --dangerously-bypass-approvals-and-sandbox`, `--yolo`, or `-a never` with `-s
   danger-full-access`; `gemini --yolo`, `-y` or `--approval-mode yolo`; `qwen --yolo` or
   `--approval-mode yolo`; Cursor's `agent --force` / `--yolo`; `copilot --allow-all-tools`,
-  `--allow-all`, `--yolo` or `COPILOT_ALLOW_ALL`; `kiro-cli --trust-all-tools`; and `droid
-  --skip-permissions-unsafe`. It reads through `sh -c`, `env`, `sudo`, `xargs`, `npx` / `npm exec`
+  `--allow-all`, `--yolo` or `COPILOT_ALLOW_ALL`; `kiro-cli --trust-all-tools`; `droid
+  --skip-permissions-unsafe`; and `opencode --auto` (on `opencode` or `opencode run`), with
+  `--yolo` and `--dangerously-skip-permissions`, which OpenCode's docs leave out but its CLI
+  accepts as the same switch. It reads through `sh -c`, `env`, `sudo`, `xargs`, `npx` / `npm exec`
   / `pnpm dlx`, `$(…)`, `cmd /c` and PowerShell `-Command` / `-EncodedCommand`, and through the
   herdr launcher: `herdr … --kind <agent> -- <argv>` is read as `<agent> <argv>`, and `herdr … --
   <cmd …>` as `<cmd …>`; herdr commands without `--` start nothing and pass. The refusal names the
@@ -65,7 +67,7 @@ Deterministic, fail-closed, zero-LLM:
   PreToolUse group of its own; in Codex a second `[[hooks.PreToolUse]]` block, so the trusted
   `^Bash$` hook keeps its hash, and Codex runs the new one only after you trust it in `/hooks` (the
   `codex install-gate trust` row says so until then). Not covered: flags no vendor documents
-  (Codex `--full-auto`, Amp's `--dangerously-allow-all`, OpenCode, Augment's `auggie`), Cline's
+  (Codex `--full-auto`, Amp's `--dangerously-allow-all`, Augment's `auggie`), Cline's
   CLI, which approves everything by default when given a prompt, approval settings in a config
   file or `-c` override rather than on the command line, and launchers that set the mode in their
   own settings (Orca, Paseo, T3 Code).
