@@ -111,11 +111,6 @@ const ALLOWED: { file: string; snippet: string; why: string }[] = [
     why: "comment naming the input tokens matched by the pattern above",
   },
   {
-    file: "src/memory/learn.ts",
-    snippet: '"ok", "kör", "yes"',
-    why: "comment naming short user replies the boilerplate filter drops",
-  },
-  {
     file: "src/memory/learn.test.ts",
     snippet: "ÅÖÄ",
     why: "fixture proving case folding handles non-ASCII letters",

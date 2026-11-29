@@ -42,7 +42,7 @@ export interface LearnOptions {
 // Word-boundary anchored so "not" doesn't fire inside "notation". Tested against the
 // NORMALIZED text, where an apostrophe is a space ("don't" → "don t").
 const CORRECTION_RE =
-  /\b(no|nope|don'?t|don t|stop|actually|wrong|instead|not that|nej|sluta|fel|inte|istället|igen|glömde)\b/i;
+  /\b(no|nope|don'?t|don t|stop|actually|wrong|instead|not that|nej|sluta|fel|inte|istället|igen)\b/i;
 
 // "You forgot to …", "again", "still", "remember to": only in the shapes that redirect,
 // so an ordinary sentence ("check again tomorrow", "is the server still running",
@@ -68,14 +68,7 @@ export function isCorrection(normalized: string): boolean {
 // message (minus a leading/trailing "please"), so "continue with the refactor" stays
 // its own instruction.
 const CONTINUATION_KEY = "continue";
-const CONTINUATIONS = new Set([
-  "continue",
-  "carry on",
-  "keep going",
-  "go on",
-  "proceed",
-  "fortsätt",
-]);
+const CONTINUATIONS = new Set(["continue", "carry on", "keep going", "go on", "proceed"]);
 
 /** Grouping key: the shared continuation key for a bare continuation, else the text. */
 function groupKey(normalized: string): string {
