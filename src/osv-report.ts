@@ -8,6 +8,30 @@ import {
 
 export const OSV_EXITS = { findings: 1, noTarget: 128 };
 
+/** OSV can name local Go replacements without a version or registry identity. */
+export function isGoLocalReplacementPath(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 1024 &&
+    !/[\p{Cc}]/u.test(value) &&
+    /^(?:\.{1,2}$|\.{1,2}[\\/]|[\\/]|[A-Za-z]:[\\/])/.test(value)
+  );
+}
+
+export function isOsvLocalGoInventory(value: unknown): boolean {
+  return (
+    scannerRecord(value) &&
+    value.ecosystem === "Go" &&
+    value.version === "" &&
+    (value.commit === undefined || value.commit === "") &&
+    isGoLocalReplacementPath(value.name)
+  );
+}
+
+export function isGitCommitHash(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(value);
+}
+
 interface OsvPackageIdentity {
   name: string;
   version?: string;

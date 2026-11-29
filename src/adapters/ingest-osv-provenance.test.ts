@@ -112,6 +112,20 @@ it("preserves a validated OSV checkout revision when no package name is reported
   ]);
 });
 
+it("keeps an unscoped versionless Go replacement outside verified inventory", () => {
+  const report = JSON.stringify({
+    results: [
+      {
+        source: { path: "go.mod", type: "lockfile" },
+        packages: [{ package: { name: "./local", ecosystem: "Go", version: "" } }],
+      },
+    ],
+  });
+  const flat = ingestStrict("osv", report);
+  assert.equal(flat.ok, false);
+  if (!flat.ok) assert.equal(flat.reportGap, "malformed");
+});
+
 it("retains a valid SARIF package source alongside a malformed source extension", () => {
   const report = JSON.stringify({
     version: "2.1.0",

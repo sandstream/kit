@@ -7,6 +7,7 @@ import {
   observeOsvCargoSources,
   readOsvProjectCargoCoverage,
 } from "./scan-osv-project-cargo-coverage.js";
+import { observeOsvGoSources, readOsvProjectGoCoverage } from "./scan-osv-project-go-coverage.js";
 import {
   observeOsvNpmSources,
   readOsvProjectNpmCoverage,
@@ -39,12 +40,14 @@ export async function runOsvWithCoverage(
   const { files, incomplete } = await findOsvManifests(root, { excludeProviders, delegate: true });
   const before = incomplete ? undefined : await observeOsvNpmSources(root, files);
   const cargo = incomplete ? undefined : observeOsvCargoSources(root, files);
+  const go = incomplete ? undefined : observeOsvGoSources(root, files);
   const process = await runOsvSourceScan(args, (argv) => run(argv, root));
   const report = readOsvReport(process.stdout);
   const evidence = await readCoverage(root, files, incomplete, process, report);
   if (evidence.status === "complete") {
     const { gap: npmGap, lines } = await readOsvProjectNpmCoverage(before, report, "planned");
-    const gap = npmGap ?? readOsvProjectCargoCoverage(cargo, report);
+    const gap =
+      npmGap ?? readOsvProjectCargoCoverage(cargo, report) ?? readOsvProjectGoCoverage(go, report);
     if (gap) {
       return {
         ...process,

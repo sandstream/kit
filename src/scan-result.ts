@@ -170,9 +170,10 @@ export function settleScanner(scanner: ScannerDef, process: ScannerProcess): Set
 
 function settleScanResult(scanner: ScannerDef, process: ScannerProcess): SettledScan {
   if (scanner.exitGate) return settleExitGate(scanner, process);
-  const outcome = ingestStrict(scanner.format, process.stdout);
-  const findings = outcome.ok ? outcome.findings : [];
   const evidence = declaredEvidence(scanner, process);
+  const incompleteOsvProject = scanner.evidence === "osv-project" && evidence?.status === "partial";
+  const outcome = ingestStrict(scanner.format, process.stdout, incompleteOsvProject);
+  const findings = outcome.ok ? outcome.findings : [];
   const problems = processProblem(scanner, process, findings);
   if (problems && (process.timedOut || process.truncated || process.noNumericExitStatus))
     return bindGrypeFindings(scanner, { run: problems, findings }, evidence);

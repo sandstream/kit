@@ -11,6 +11,7 @@ import type { ExecResult } from "./utils/execFileNoThrow.js";
 const CARGO_LOCK = join("nested", "Cargo.lock");
 const CARGO_NAME = "fixture-crate";
 const CARGO_REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
+const GO_DEPENDENCY = "example.invalid/fixture-module";
 const crateV1 = { package: { name: CARGO_NAME, version: "1.0.0", ecosystem: "crates.io" } };
 const crateV2 = { package: { ...crateV1.package, version: "2.0.0" } };
 
@@ -32,7 +33,10 @@ async function fixture(run: (root: string) => Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), "kit-osv-check-"));
   try {
     await mkdir(join(root, "nested"));
-    await writeFile(join(root, "go.mod"), "");
+    await writeFile(
+      join(root, "go.mod"),
+      `module example.invalid/project\n\ngo 1.23.0\n\nrequire ${GO_DEPENDENCY} v1.0.0\n`,
+    );
     await writeFile(join(root, CARGO_LOCK), cargoLock(["1.0.0", "2.0.0"]));
     await run(root);
   } finally {
@@ -40,7 +44,7 @@ async function fixture(run: (root: string) => Promise<void>) {
   }
 }
 
-const clean = { package: { name: "example", version: "1.0" } };
+const clean = { package: { name: GO_DEPENDENCY, version: "1.0.0", ecosystem: "Go" } };
 
 function source(path: string, packages: object[] = [clean]) {
   return { source: { type: "lockfile", path }, packages };
@@ -112,7 +116,7 @@ it("accepts only the exact optional local Cargo package in an otherwise empty in
     const check = (packages: object[], exitCode = 0) =>
       checkOsvScanner(root, {
         resolve: async () => "osv-scanner",
-        exec: async () => report([source("go.mod", []), source(CARGO_LOCK, packages)], exitCode),
+        exec: async () => report([source("go.mod"), source(CARGO_LOCK, packages)], exitCode),
       });
 
     for (const packages of [[], [crateV1]]) {

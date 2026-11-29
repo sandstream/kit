@@ -11,6 +11,7 @@ import {
   observeOsvCargoSources,
   readOsvProjectCargoCoverage,
 } from "./scan-osv-project-cargo-coverage.js";
+import { observeOsvGoSources, readOsvProjectGoCoverage } from "./scan-osv-project-go-coverage.js";
 import {
   bindOsvProjectNpmSource,
   observeOsvNpmSources,
@@ -116,8 +117,7 @@ export async function checkOsvScanner(
     });
   }
 
-  const before = await planOsvCheckLines(root, npmFiles, incomplete);
-  const cargo = incomplete ? undefined : observeOsvCargoSources(root, files);
+  const sources = await planOsvCheckSources(root, files, npmFiles, incomplete);
   const scanArgs = ["--format", "json", "-r", "."];
   if (offline) scanArgs.push("--offline");
   const result = await runOsvSourceScan(scanArgs, (args) =>
@@ -135,8 +135,33 @@ export async function checkOsvScanner(
       evidenceStatus: gap.status,
     };
   if (gap) return formatOsvCheck(report, gap);
-  const coverage = await readOsvProjectNpmCoverage(before, report, "reported");
-  const inventoryGap = coverage.gap ?? readOsvProjectCargoCoverage(cargo, report);
+  return formatOsvProjectCheck(report, sources);
+}
+
+async function planOsvCheckSources(
+  root: string,
+  files: string[],
+  npmFiles: string[],
+  incomplete: boolean,
+) {
+  if (incomplete) return undefined;
+  const npm = npmFiles.length > 0 ? await observeOsvNpmSources(root, npmFiles) : undefined;
+  return {
+    npm,
+    cargo: observeOsvCargoSources(root, files),
+    go: observeOsvGoSources(root, files),
+  };
+}
+
+async function formatOsvProjectCheck(
+  report: OsvReport,
+  sources: Awaited<ReturnType<typeof planOsvCheckSources>>,
+) {
+  const coverage = await readOsvProjectNpmCoverage(sources?.npm, report, "reported");
+  const inventoryGap =
+    coverage.gap ??
+    readOsvProjectCargoCoverage(sources?.cargo, report) ??
+    readOsvProjectGoCoverage(sources?.go, report);
   return formatOsvCheck(report, inventoryGap, coverage.lines);
 }
 
@@ -149,11 +174,6 @@ function formatOsvCheck(
     ? osvCheckFinding(report, lines)
     : { ...BASE, status: "pass", detail: "no known dependency vulnerabilities" };
   return scannerEvidence(row, report.count, gap);
-}
-
-function planOsvCheckLines(root: string, npmFiles: string[], incomplete: boolean) {
-  if (incomplete || npmFiles.length === 0) return undefined;
-  return observeOsvNpmSources(root, npmFiles);
 }
 
 function osvCheckFinding(report: OsvReport, lines: OsvProjectNpmLines | undefined) {

@@ -11,7 +11,7 @@
 import type { AdvisoryPackage } from "../advisory-import-fact.js";
 import { checkFindingEvidence } from "../check-finding-evidence.js";
 import type { SecurityCheckResult } from "../check-security.js";
-import { readOsvSource } from "../osv-report.js";
+import { isGitCommitHash, isOsvLocalGoInventory, readOsvSource } from "../osv-report.js";
 import {
   reportedFindingLabels,
   validatedFindingLabel,
@@ -323,10 +323,6 @@ function identifiedOsvPackage(value: unknown): boolean {
   );
 }
 
-function isGitCommitHash(value: unknown): value is string {
-  return typeof value === "string" && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(value);
-}
-
 function completeOsvGroups(groups: unknown, ids: ReadonlySet<string>): boolean {
   if (groups === undefined) return true;
   if (!Array.isArray(groups)) return false;
@@ -339,21 +335,21 @@ function completeOsvGroups(groups: unknown, ids: ReadonlySet<string>): boolean {
   );
 }
 
-function osvPackage(value: unknown): value is OsvPackage {
+function osvPackage(value: unknown, allowLocalGo = false): value is OsvPackage {
   if (!isRecord(value) || !osvPackageFields(value)) return false;
   const vulnerabilities = Array.isArray(value.vulnerabilities) ? value.vulnerabilities : [];
   const ids = new Set(vulnerabilities.map((vulnerability: { id: string }) => vulnerability.id));
-  return (
-    completeOsvGroups(value.groups, ids) && (ids.size > 0 || identifiedOsvPackage(value.package))
-  );
+  const identified =
+    identifiedOsvPackage(value.package) || (allowLocalGo && isOsvLocalGoInventory(value.package));
+  return completeOsvGroups(value.groups, ids) && (ids.size > 0 || identified);
 }
 
-function osvResult(value: unknown): value is OsvResult {
+function osvResult(value: unknown, allowLocalGo = false): value is OsvResult {
   return (
     isRecord(value) &&
     (value.source === undefined || verifiedOsvSource(value.source) !== undefined) &&
     Array.isArray(value.packages) &&
-    value.packages.every(osvPackage)
+    value.packages.every((item) => osvPackage(item, allowLocalGo))
   );
 }
 
@@ -387,12 +383,12 @@ function readableOsvResult(value: unknown): OsvResult | undefined {
   return { packages, source: value.source };
 }
 
-function ingestOsvReport(parsed: unknown): IngestOutcome {
+function ingestOsvReport(parsed: unknown, allowLocalGo: boolean): IngestOutcome {
   if (!isRecord(parsed)) return reportFailure("malformed", "not an OSV report");
   const { results } = parsed;
   if (results === null) return reportFailure("missing", "OSV report has no results array");
   if (!Array.isArray(results)) return reportFailure("malformed", "invalid OSV report structure");
-  if (results.every(osvResult)) {
+  if (results.every((result): result is OsvResult => osvResult(result, allowLocalGo))) {
     return { ok: true, findings: verifiedOsvFindings(results) };
   }
   const readable = results.map(readableOsvResult).filter((entry) => entry !== undefined);
@@ -578,7 +574,11 @@ function sarifCoverage(
   );
 }
 
-export function ingestStrict(format: IngestFormat, json: string): IngestOutcome {
+export function ingestStrict(
+  format: IngestFormat,
+  json: string,
+  incompleteOsvProject = false,
+): IngestOutcome {
   if (!json.trim()) return reportFailure("missing", "scanner report is empty");
   let parsed: unknown;
   try {
@@ -587,7 +587,7 @@ export function ingestStrict(format: IngestFormat, json: string): IngestOutcome 
     return reportFailure("malformed", "output is not valid JSON");
   }
   if (format === "sarif") return ingestSarifReport(parsed);
-  if (format === "osv") return withFindingCoverage(ingestOsvReport(parsed));
+  if (format === "osv") return withFindingCoverage(ingestOsvReport(parsed, incompleteOsvProject));
   if (format === "cloudflare-audit") return ingestCloudflareAudit(parsed);
   return { ok: false, reason: "unknown report format" };
 }

@@ -64,7 +64,10 @@ async function inspect(
   writeFileSync(join(fixture.dir, "Dockerfile"), "FROM scratch\nUSER 65532\n");
   if (options.compose)
     writeFileSync(join(fixture.dir, "compose.yaml"), "services:\n  fixture:\n    image: scratch\n");
-  writeFileSync(join(fixture.dir, "go.mod"), "module example.test/kit-proof\n\ngo 1.24\n");
+  writeFileSync(
+    join(fixture.dir, "go.mod"),
+    "module example.test/kit-proof\n\ngo 1.24\n\nrequire example.test/test-package v1.0.0\n",
+  );
   writeFileSync(join(fixture.dir, "build.gradle"), "");
   writeFileSync(
     join(fixture.dir, "gradle.lockfile"),
@@ -121,7 +124,9 @@ const coveredOsv = {
   results: [
     {
       source: { path: "go.mod", type: "lockfile" },
-      packages: [{ package: { name: "test-package", version: "1.0.0" } }],
+      packages: [
+        { package: { name: "example.test/test-package", version: "1.0.0", ecosystem: "Go" } },
+      ],
     },
   ],
 };

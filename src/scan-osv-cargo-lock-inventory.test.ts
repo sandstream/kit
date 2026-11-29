@@ -40,12 +40,12 @@ it("separates canonical registry and optional local identities for Cargo v3 and 
   const rows = [
     packageRow("Foo-bar", "1.0.0", REGISTRY, ["transitive"]),
     packageRow("transitive", "2.0.0-rc.1+label", SPARSE),
-    packageRow("workspace_Å", "0.1.0", undefined, ["Foo-bar"]),
+    packageRow("workspace_\u00c5", "0.1.0", undefined, ["Foo-bar"]),
   ];
   for (const format of [3, 4]) {
     assert.deepEqual(inventory(rows, format), {
       registryKeys: new Set(['["Foo-bar","1.0.0"]', '["transitive","2.0.0-rc.1+label"]']),
-      localKeys: new Set(['["workspace_Å","0.1.0"]']),
+      localKeys: new Set(['["workspace_\u00c5","0.1.0"]']),
       hasUnsupportedSources: false,
     });
   }

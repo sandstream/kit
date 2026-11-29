@@ -10,11 +10,12 @@ import { SCANNERS, scanHealthGate } from "./scanners.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const scanner = SCANNERS.find(({ id }) => id === "osv-scanner")!;
+const GO_DEPENDENCY = "example.invalid/proof-package";
 const source = (path: string, findings = false) => ({
   source: { path, type: "lockfile" },
   packages: [
     {
-      package: { name: "proof-package", version: "1.0.0", ecosystem: "Go" },
+      package: { name: GO_DEPENDENCY, version: "1.0.0", ecosystem: "Go" },
       ...(findings ? { vulnerabilities: [{ id: "test-advisory", summary: "Test finding" }] } : {}),
     },
   ],
@@ -55,7 +56,11 @@ async function workspace(files: string[], verify: (root: string) => Promise<void
     for (const file of files) {
       const path = join(root, file);
       await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, "");
+      const content =
+        file === "go.mod"
+          ? `module example.invalid/project\n\ngo 1.23.0\n\nrequire ${GO_DEPENDENCY} v1.0.0\n`
+          : "";
+      await writeFile(path, content);
     }
     await verify(root);
   } finally {
