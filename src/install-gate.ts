@@ -1250,6 +1250,11 @@ function bareRefusal(command: string, cwd: string, probe: InstallProbe): string 
   return verdicts.find((v) => v?.block)?.reason;
 }
 
+/** Changes to the machine's own security an agent never makes: trusted roots, security controls. */
+function machineRefusal(heredocs: { command: string; expansions: string[] }): string | null {
+  return caTrustRefusal(heredocs) ?? tamperRefusal(heredocs);
+}
+
 async function gateVerdict(
   command: string,
   deps?: GateDeps,
@@ -1258,8 +1263,7 @@ async function gateVerdict(
   const heredocs = splitHeredocs(command);
   const refused =
     policyRefusal(command, heredocs, cwd) ??
-    caTrustRefusal(heredocs) ??
-    tamperRefusal(heredocs) ??
+    machineRefusal(heredocs) ??
     nestedAgentRefusal(heredocs) ??
     ghTokenRefusal(heredocs);
   if (refused) return { block: true, reason: refused, checked: [] };
