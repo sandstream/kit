@@ -11,6 +11,7 @@ import { triageVaultConfig } from "../vault-triage.js";
 import { triageModelArtifact } from "../model-artifact-triage.js";
 import { existsSync, statSync } from "node:fs";
 import { redactSecrets } from "../utils/redactSecrets.js";
+import { npmDepTarget } from "../npm-dep-spec.js";
 import { sanitizeDisplayText } from "../display-text.js";
 import {
   appendTriagePass,
@@ -458,6 +459,10 @@ export async function recordTriageRun(
  * entry within the last `TRIAGE_MAX_AGE_DAYS` days. Exits non-zero on
  * missing entries so the commit fails.
  *
+ * An npm entry is read by its spec (`src/npm-dep-spec.ts`): an alias needs a receipt for the
+ * package it names, and a git or URL spec fails, as the install gate refuses it. A local spec
+ * (`file:`, `link:`, `workspace:`) still asks for a receipt under its key.
+ *
  * Intentionally does NOT walk transitive deps — that's the lockfile's
  * job. The pre-commit gate fires on what the developer is signing off on,
  * which is the manifest entries they wrote.
@@ -479,6 +484,7 @@ async function cmdTriageCheckDeps(): Promise<boolean> {
   };
 
   const newDeps: { ecosystem: "npm" | "pip"; name: string }[] = [];
+  const noRegistry: string[] = [];
 
   // package.json — compare staged vs HEAD top-level dependencies.
   const stagedPkg = gitShow(":package.json");
@@ -497,8 +503,14 @@ async function cmdTriageCheckDeps(): Promise<boolean> {
         : {};
       const stagedDeps = { ...staged.dependencies, ...staged.devDependencies };
       const headDeps = { ...head.dependencies, ...head.devDependencies };
-      for (const name of Object.keys(stagedDeps)) {
-        if (!(name in headDeps)) newDeps.push({ ecosystem: "npm", name });
+      for (const [key, spec] of Object.entries(stagedDeps)) {
+        if (key in headDeps) continue;
+        // The spec decides what installs: an alias names another package, and a git or URL
+        // spec has no registry triage at all, so a receipt for the key proves nothing.
+        const target = npmDepTarget(key, spec);
+        if (target.kind === "remote") noRegistry.push(`${key} (${target.spec})`);
+        else
+          newDeps.push({ ecosystem: "npm", name: target.kind === "registry" ? target.name : key });
       }
     } catch {
       /* malformed package.json — skip */
@@ -524,7 +536,7 @@ async function cmdTriageCheckDeps(): Promise<boolean> {
     }
   }
 
-  if (newDeps.length === 0) return true;
+  if (newDeps.length === 0 && noRegistry.length === 0) return true;
 
   // Build a triage-log index of `<ecosystem>:<name>` → most-recent ISO ts.
   const latest: Record<string, string> = {};
@@ -559,6 +571,12 @@ async function cmdTriageCheckDeps(): Promise<boolean> {
         `  - ${dep.ecosystem}:${dep.name}  (run: kit triage ${dep.ecosystem} ${dep.name})`,
       );
     }
+  }
+
+  for (const entry of noRegistry) {
+    missing.push(
+      `  - ${entry}: no registry triage — the install gate refuses this spec too (fail-closed)`,
+    );
   }
 
   if (missing.length === 0) return true;
