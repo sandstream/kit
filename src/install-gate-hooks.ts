@@ -10,7 +10,13 @@
  * Read without execution. Quoted text is data unless a shell runs it (`sh -c '…'`), which is
  * read again, to a bounded depth.
  */
-import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
+import { windowsShellBodies } from "./install-gate-shells.js";
+import {
+  shellSegments,
+  shellWords,
+  shellWordValue,
+  substitutionBodies,
+} from "./install-gate-words.js";
 
 export const MAX_DEPTH = 3;
 export const SHELLS = new Set([
@@ -141,7 +147,7 @@ function shellStringBypass(args: string[], depth: number): string | null {
     const found = /\s/.test(arg) ? commandBypass(arg, depth + 1) : null;
     if (found) return found;
   }
-  return null;
+  return wrappedBypass(args, depth); // `cmd /c git commit --no-verify`: the command is its words
 }
 
 function segmentBypass(segment: string, depth: number): string | null {
@@ -170,6 +176,12 @@ export function quoteWord(word: string): string {
 function commandBypass(command: string, depth: number): string | null {
   for (const segment of shellSegments(command)) {
     const found = segmentBypass(segment, depth);
+    if (found) return found;
+  }
+  if (depth >= MAX_DEPTH) return null;
+  // `$(…)`, backticks and `cmd /c` run, even inside double quotes.
+  for (const inner of [...substitutionBodies(command), ...windowsShellBodies(command)]) {
+    const found = commandBypass(inner, depth + 1);
     if (found) return found;
   }
   return null;

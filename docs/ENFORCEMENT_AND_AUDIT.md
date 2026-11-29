@@ -42,6 +42,12 @@ Deterministic, fail-closed, zero-LLM:
   and deleting or disabling a hook file. kit's commit checks run in those hooks, and skipping them
   is a person's decision. Reading `core.hooksPath` is allowed.
 
+  The install, install-script, hook and cannot-be-undone checks read the same carriers: `sh -c`
+  (including a body built with the POSIX single-quote escape `'\''`), wrappers such as `env`,
+  `sudo` and `xargs`, `$(…)`, backticks (including escaped backticks nested inside backticks) and
+  `cmd /c`. `src/gate-decision-properties.test.ts` checks that wrapping a refused command in one or
+  two of them never turns the refusal into an allow.
+
   It refuses a nested coding agent started with its approvals off, for the same reason: it skips a
   control. Covered, each flag from the vendor's own CLI reference (`src/nested-agent-bypass.ts`):
   `claude --dangerously-skip-permissions` or `--permission-mode bypassPermissions`; `codex
