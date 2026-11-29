@@ -138,6 +138,18 @@ function readTargets(
   return report;
 }
 
+/**
+ * Trivy names a scan of a local directory "filesystem", or "repository" when that directory is
+ * a git root (Trivy 0.76 reads the git metadata; a worktree, whose `.git` is a file, still reads
+ * "filesystem"). A repository scan of a remote URL has the URL as its name, so it is not the
+ * local tree. Every other type (container_image, vm, cyclonedx, spdx, aws_account) is not a scan
+ * of the local files.
+ */
+export function isLocalTrivyArtifact(type: unknown, name: unknown): boolean {
+  if (type === "filesystem") return true;
+  return type === "repository" && typeof name === "string" && !name.includes("://");
+}
+
 export function readTrivyReport(
   raw: string,
   kind: ResultKind,
@@ -151,7 +163,8 @@ export function readTrivyReport(
   if (doc.SchemaVersion !== 2) return { count: 0, gap: "unsupported" };
   if (!reportText(doc.ArtifactType) || !reportText(doc.ArtifactName))
     return { count: 0, gap: "malformed" };
-  if (doc.ArtifactType !== "filesystem") return { count: 0, gap: "unsupported" };
+  if (!isLocalTrivyArtifact(doc.ArtifactType, doc.ArtifactName))
+    return { count: 0, gap: "unsupported" };
   if (doc.Results === undefined) return { count: 0, gap: "missing" };
   if (!Array.isArray(doc.Results)) return { count: 0, gap: "malformed" };
   return readTargets(doc.Results, kind, expectedPaths);

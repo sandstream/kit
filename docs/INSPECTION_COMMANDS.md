@@ -205,6 +205,8 @@ The JSON security rows use `evidenceStatus` to distinguish complete, complete-em
 Kit keeps readable findings when the scanner returns incomplete evidence.
 The strict security gate fails a check whose coverage remains unverified.
 Trivy requires a reported target for the scan type.
+A Trivy scan of the project must report the local tree: `filesystem` for a plain directory, or `repository` for a git root, which Trivy 0.76 reports for an ordinary clone. Kit reads both the same way.
+An image, VM, SBOM, cloud-account or remote-repository report is unsupported for these checks.
 Its configuration check compares the report with discovered Dockerfile, Compose, and Terraform targets.
 Terraform targets match by directory. If a scanner omits a Compose file, its coverage remains unverified.
 The filesystem check covers files and does not inspect a built image.

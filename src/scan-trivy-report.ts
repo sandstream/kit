@@ -1,7 +1,7 @@
 import { realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { scannerObject, scannerRecord } from "./check-scanner-evidence.js";
-import { expectedTrivyConfigKey, trivyConfigKey } from "./trivy-report.js";
+import { expectedTrivyConfigKey, isLocalTrivyArtifact, trivyConfigKey } from "./trivy-report.js";
 import type { ScannerEvidence } from "./scan-result.js";
 
 export type TrivyMode = "trivy-fs" | "trivy-config" | "trivy-image";
@@ -76,7 +76,7 @@ function matchesSource(report: Record<string, unknown>, mode: TrivyMode, target:
   if (report.ArtifactName !== target) return false;
   if (mode === "trivy-image")
     return report.ArtifactType === "container_image" && matchesImage(report.Metadata, target);
-  return report.ArtifactType === "filesystem";
+  return isLocalTrivyArtifact(report.ArtifactType, report.ArtifactName);
 }
 
 function isPackage(value: unknown): boolean {
