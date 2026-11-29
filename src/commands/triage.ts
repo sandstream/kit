@@ -452,6 +452,100 @@ export async function recordTriageRun(
   }
 }
 
+type NewDep = { ecosystem: "npm" | "pip"; name: string };
+type GitShow = (ref: string) => string | null;
+type NpmManifest = {
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+};
+
+/** New top-level npm entries in the staged package.json, read by spec (see cmdTriageCheckDeps). */
+function stagedNpmDeps(gitShow: GitShow, newDeps: NewDep[], noRegistry: string[]): void {
+  const stagedPkg = gitShow(":package.json");
+  if (!stagedPkg) return;
+  try {
+    const headPkgRaw = gitShow("HEAD:package.json");
+    const staged = JSON.parse(stagedPkg) as NpmManifest;
+    const head = headPkgRaw ? (JSON.parse(headPkgRaw) as NpmManifest) : {};
+    const stagedDeps = { ...staged.dependencies, ...staged.devDependencies };
+    const headDeps = { ...head.dependencies, ...head.devDependencies };
+    for (const [key, spec] of Object.entries(stagedDeps)) {
+      if (key in headDeps) continue;
+      // The spec decides what installs: an alias names another package, and a git or URL
+      // spec has no registry triage at all, so a receipt for the key proves nothing.
+      const target = npmDepTarget(key, spec);
+      if (target.kind === "remote") noRegistry.push(`${key} (${target.spec})`);
+      else newDeps.push({ ecosystem: "npm", name: target.kind === "registry" ? target.name : key });
+    }
+  } catch {
+    /* malformed package.json — skip */
+  }
+}
+
+/** New entries in the staged requirements.txt (line-oriented diff against HEAD). */
+function stagedPipDeps(gitShow: GitShow, newDeps: NewDep[]): void {
+  const stagedReq = gitShow(":requirements.txt");
+  if (!stagedReq) return;
+  const headReq = gitShow("HEAD:requirements.txt") ?? "";
+  const parseLines = (text: string) =>
+    new Set(
+      text
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l && !l.startsWith("#"))
+        .map((l) => l.split(/[<>=!~]/)[0]!.trim()),
+    );
+  const headSet = parseLines(headReq);
+  for (const name of parseLines(stagedReq)) {
+    if (!headSet.has(name)) newDeps.push({ ecosystem: "pip", name });
+  }
+}
+
+/** Triage-log index of `<ecosystem>:<name>` → most-recent ISO ts. */
+function latestTriageIndex(text: string): Record<string, string> {
+  const latest: Record<string, string> = {};
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line) as TriageLogEntry;
+      const key = `${entry.type}:${entry.target}`;
+      const prev = latest[key];
+      if (!prev || entry.timestamp > prev) latest[key] = entry.timestamp;
+    } catch {
+      /* skip malformed line */
+    }
+  }
+  return latest;
+}
+
+/** One line per new dependency without a valid triage receipt, and per non-registry spec. */
+function missingTriageLines(
+  newDeps: NewDep[],
+  noRegistry: string[],
+  latest: Record<string, string>,
+): string[] {
+  const cutoff = Date.now() - TRIAGE_MAX_AGE_DAYS * 24 * 3600 * 1000;
+  const missing: string[] = [];
+  for (const dep of newDeps) {
+    const ts = latest[`${dep.ecosystem}:${dep.name}`];
+    // Parse first and reject non-finite: an unparseable timestamp yields NaN, and
+    // `NaN < cutoff` is false — treating a forged/garbage ts as "fresh triage"
+    // (fail-open). A missing or unparseable ts both count as "no valid triage".
+    const parsed = ts ? Date.parse(ts) : NaN;
+    if (!Number.isFinite(parsed) || parsed < cutoff) {
+      missing.push(
+        `  - ${dep.ecosystem}:${dep.name}  (run: kit triage ${dep.ecosystem} ${dep.name})`,
+      );
+    }
+  }
+  for (const entry of noRegistry) {
+    missing.push(
+      `  - ${entry}: no registry triage — the install gate refuses this spec too (fail-closed)`,
+    );
+  }
+  return missing;
+}
+
 /**
  * `kit triage check-deps` — pre-commit step. Diffs staged dep manifests
  * (package.json, requirements.txt, pyproject.toml) against the cached
@@ -472,7 +566,7 @@ async function cmdTriageCheckDeps(): Promise<boolean> {
   const { readFile } = await import("node:fs/promises");
   const { resolve } = await import("node:path");
 
-  const gitShow = (ref: string): string | null => {
+  const gitShow: GitShow = (ref) => {
     try {
       return execFileSync("git", ["show", ref], {
         encoding: "utf-8",
@@ -483,102 +577,20 @@ async function cmdTriageCheckDeps(): Promise<boolean> {
     }
   };
 
-  const newDeps: { ecosystem: "npm" | "pip"; name: string }[] = [];
+  const newDeps: NewDep[] = [];
   const noRegistry: string[] = [];
-
-  // package.json — compare staged vs HEAD top-level dependencies.
-  const stagedPkg = gitShow(":package.json");
-  if (stagedPkg) {
-    try {
-      const headPkgRaw = gitShow("HEAD:package.json");
-      const staged = JSON.parse(stagedPkg) as {
-        dependencies?: Record<string, string>;
-        devDependencies?: Record<string, string>;
-      };
-      const head = headPkgRaw
-        ? (JSON.parse(headPkgRaw) as {
-            dependencies?: Record<string, string>;
-            devDependencies?: Record<string, string>;
-          })
-        : {};
-      const stagedDeps = { ...staged.dependencies, ...staged.devDependencies };
-      const headDeps = { ...head.dependencies, ...head.devDependencies };
-      for (const [key, spec] of Object.entries(stagedDeps)) {
-        if (key in headDeps) continue;
-        // The spec decides what installs: an alias names another package, and a git or URL
-        // spec has no registry triage at all, so a receipt for the key proves nothing.
-        const target = npmDepTarget(key, spec);
-        if (target.kind === "remote") noRegistry.push(`${key} (${target.spec})`);
-        else
-          newDeps.push({ ecosystem: "npm", name: target.kind === "registry" ? target.name : key });
-      }
-    } catch {
-      /* malformed package.json — skip */
-    }
-  }
-
-  // requirements.txt — line-oriented diff.
-  const stagedReq = gitShow(":requirements.txt");
-  if (stagedReq) {
-    const headReq = gitShow("HEAD:requirements.txt") ?? "";
-    const parseLines = (text: string) =>
-      new Set(
-        text
-          .split("\n")
-          .map((l) => l.trim())
-          .filter((l) => l && !l.startsWith("#"))
-          .map((l) => l.split(/[<>=!~]/)[0]!.trim()),
-      );
-    const stagedSet = parseLines(stagedReq);
-    const headSet = parseLines(headReq);
-    for (const name of stagedSet) {
-      if (!headSet.has(name)) newDeps.push({ ecosystem: "pip", name });
-    }
-  }
-
+  stagedNpmDeps(gitShow, newDeps, noRegistry);
+  stagedPipDeps(gitShow, newDeps);
   if (newDeps.length === 0 && noRegistry.length === 0) return true;
 
-  // Build a triage-log index of `<ecosystem>:<name>` → most-recent ISO ts.
-  const latest: Record<string, string> = {};
+  let latest: Record<string, string> = {};
   try {
-    const text = await readFile(resolve(process.cwd(), TRIAGE_LOG_FILE), "utf-8");
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const entry = JSON.parse(line) as TriageLogEntry;
-        const key = `${entry.type}:${entry.target}`;
-        const prev = latest[key];
-        if (!prev || entry.timestamp > prev) latest[key] = entry.timestamp;
-      } catch {
-        /* skip malformed line */
-      }
-    }
+    latest = latestTriageIndex(await readFile(resolve(process.cwd(), TRIAGE_LOG_FILE), "utf-8"));
   } catch {
     /* no triage log yet */
   }
 
-  const cutoff = Date.now() - TRIAGE_MAX_AGE_DAYS * 24 * 3600 * 1000;
-  const missing: string[] = [];
-  for (const dep of newDeps) {
-    const key = `${dep.ecosystem}:${dep.name}`;
-    const ts = latest[key];
-    // Parse first and reject non-finite: an unparseable timestamp yields NaN, and
-    // `NaN < cutoff` is false — treating a forged/garbage ts as "fresh triage"
-    // (fail-open). A missing or unparseable ts both count as "no valid triage".
-    const parsed = ts ? Date.parse(ts) : NaN;
-    if (!Number.isFinite(parsed) || parsed < cutoff) {
-      missing.push(
-        `  - ${dep.ecosystem}:${dep.name}  (run: kit triage ${dep.ecosystem} ${dep.name})`,
-      );
-    }
-  }
-
-  for (const entry of noRegistry) {
-    missing.push(
-      `  - ${entry}: no registry triage — the install gate refuses this spec too (fail-closed)`,
-    );
-  }
-
+  const missing = missingTriageLines(newDeps, noRegistry, latest);
   if (missing.length === 0) return true;
 
   console.error(`${c.red}✗ Triage missing for ${missing.length} newly-added dep(s):${c.reset}`);
