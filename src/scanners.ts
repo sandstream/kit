@@ -364,7 +364,10 @@ export function dedupKey(f: SecurityCheckResult): string {
 }
 
 export interface MergedFinding extends SecurityCheckResult {
-  /** which scanners reported this finding */
+  /**
+   * Which scanners reported this finding's dedupKey (one advisory id, or one finding name). They
+   * read the same advisory record, often from a shared feed: not independent confirmations.
+   */
   scanners: string[];
   /** CISA KEV: the CVE is exploited in the wild (set by `kit scan`, see exploit-intel.ts). */
   kev?: { cve: string; dateAdded: string; ransomware: boolean };
