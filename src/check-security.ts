@@ -38,7 +38,7 @@ import { checkMavenSbomCoverage } from "./maven-sbom.js";
 import type { SecurityLevel } from "./check-projects.js";
 import { ruleForCheck, type RuleRef } from "./rules/catalog.js";
 import { hasOsvManifest } from "./osv-manifests.js";
-import { unpinnedRequirements } from "./pinned-requirements.js";
+import { requirementsPins } from "./python-lockfile-cover.js";
 import { TRIAGE_MAX_AGE_DAYS } from "./commands/triage.js";
 import {
   ensureBumblebee,
@@ -1109,7 +1109,7 @@ function workspaceMemberNames(cwd: string): Set<string> {
 export async function checkPinnedVersions(root: string): Promise<SecurityCheckResult> {
   const unpinned: string[] = [];
   const checked: string[] = [];
-  let staleLock: string | undefined;
+  const notes: string[] = [];
   const result = (status: "pass" | "warn" | "skip", detail: string): SecurityCheckResult => ({
     category: "supply-chain",
     name: "pinned versions",
@@ -1148,20 +1148,20 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
     } else {
       unpinned.push(...ranges);
       checked.push("package.json");
-      if (cover.reason) staleLock = cover.reason;
+      if (cover.reason) notes.push(cover.reason);
     }
   }
 
-  const requirements = await readFile(resolve(root, "requirements.txt"), "utf-8").catch(
-    () => undefined,
-  );
-  if (requirements !== undefined) {
-    unpinned.push(...unpinnedRequirements(requirements));
-    checked.push("requirements.txt");
+  // A committed Python lock that pins every range counts too (python-lockfile-cover.ts).
+  const python = await requirementsPins(root);
+  if (python) {
+    unpinned.push(...python.unpinned);
+    checked.push(python.checked);
+    if (python.reason) notes.push(python.reason);
   }
 
   if (unpinned.length > 0) {
-    const note = staleLock ? ` (${staleLock})` : "";
+    const note = notes.length ? ` (${notes.join("; ")})` : "";
     return result("warn", `${unpinned.length} unpinned dependencies${note}`);
   }
   if (checked.length === 0) return result("skip", "no package.json or requirements.txt to check");
