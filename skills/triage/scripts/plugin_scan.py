@@ -254,7 +254,7 @@ def _judge_hook(rep, source, event, matcher):
 def _scan_script(rep, rel, text):
     """Line-scan one script or command. Returns the kinds it found that a caller combines with other
     evidence ({"credential-payload"}); every finding is also reported here."""
-    hits = set()
+    hits, rules = set(), _sibling("script_rules.py")
     for n, line in enumerate(text.splitlines(), 1):
         # A shell comment starts a word; `github:o/r#<commit>` keeps its ref.
         code = re.split(r"(?:^|\s)#", line, maxsplit=1)[0] if not line.lstrip().startswith("#!") else ""
@@ -271,6 +271,7 @@ def _scan_script(rep, rel, text):
             hits.add("credential-payload")
             rep.warn(f"{rel}:{n}: sends a credential as the body of a network request")
         _pipe_to_shell(rep, f"{rel}:{n}", code)
+        rules.judge(rep, f"{rel}:{n}", code)
     return hits
 
 
@@ -332,11 +333,11 @@ def frontmatter_hooks(rep, rel, text):
         _scan_script(rep, f"{rel} frontmatter {event} command", command)
 
 
-def _skill_name():
-    """skill_name.py from this file's own directory, loaded by path, as skill_scan.py loads this one."""
+def _sibling(name):
+    """A script from this file's own directory, loaded by path, as skill_scan.py loads this one."""
     import importlib.util
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skill_name.py")
-    spec = importlib.util.spec_from_file_location("kit_skill_name", path)
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
+    spec = importlib.util.spec_from_file_location("kit_" + name[:-3], path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -344,7 +345,7 @@ def _skill_name():
 
 def _skill_frontmatter(rep, rel, text):
     frontmatter_hooks(rep, rel, text)
-    _skill_name().judge(rep, f"{rel}: ", text, rel.split("/")[-2] if "/" in rel else "")
+    _sibling("skill_name.py").judge(rep, f"{rel}: ", text, rel.split("/")[-2] if "/" in rel else "")
     head = text[:400]
     if not head.lstrip().startswith("---"):
         rep.critical(f"{rel}: no YAML frontmatter (--- ... ---)")
