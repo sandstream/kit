@@ -1,7 +1,6 @@
 // `kit upstream check` command: what changed upstream for the services this project uses.
 import { resolveAirGap } from "../airgap/config.js";
 import { localAirGapRefusal } from "../airgap/local-posture.js";
-import type { JsonCheck } from "../cli-checks-shared.js";
 import { resolveConfigPath } from "../cli-shared.js";
 import { isReadOnlyMode } from "../read-only-mode.js";
 import { c } from "../utils/colors.js";
@@ -9,6 +8,8 @@ import { hasFlag } from "../utils/flags.js";
 import { stripControl } from "../upstream-sources.js";
 import type { UpstreamReport, UpstreamRow } from "../upstream-report.js";
 import type { RuntimeRow } from "../upstream-runtime-report.js";
+
+type ToolAdvisoryRow = ReturnType<typeof import("../check-run.js").securityCheckToJson>;
 
 /** An error message with any terminal control character removed, for text a repository can shape. */
 export function safeMessage(err: unknown): string {
@@ -75,7 +76,7 @@ export function describeRuntime(row: RuntimeRow): string[] {
   return lines;
 }
 
-function renderText(report: UpstreamReport, toolAdvisories: readonly JsonCheck[]): void {
+function renderText(report: UpstreamReport, toolAdvisories: readonly ToolAdvisoryRow[]): void {
   console.log(
     `${c.bold}kit upstream${c.reset}  ${c.dim}latest versions and release notes of the services in use${c.reset}`,
   );
@@ -106,7 +107,7 @@ function renderText(report: UpstreamReport, toolAdvisories: readonly JsonCheck[]
   }
 }
 
-async function refreshToolAdvisories(root: string): Promise<JsonCheck[]> {
+async function refreshToolAdvisories(root: string): Promise<ToolAdvisoryRow[]> {
   if (isReadOnlyMode() || localAirGapRefusal(root)) return [];
   const { loadConfig } = await import("../config.js");
   // The upstream report still works in projects without a valid Kit config.
@@ -127,7 +128,7 @@ export async function cmdUpstream(): Promise<boolean> {
   }
   const { buildUpstreamReport, enforceFails } = await import("../upstream-report.js");
   let report: UpstreamReport;
-  let toolAdvisories: JsonCheck[];
+  let toolAdvisories: ToolAdvisoryRow[];
   const root = process.cwd();
   try {
     report = await buildUpstreamReport(root);
