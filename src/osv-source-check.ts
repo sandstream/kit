@@ -11,6 +11,10 @@ import {
   observeOsvCargoSources,
   readOsvProjectCargoCoverage,
 } from "./scan-osv-project-cargo-coverage.js";
+import {
+  observeOsvComposerSources,
+  readOsvProjectComposerCoverage,
+} from "./scan-osv-project-composer-coverage.js";
 import { observeOsvGoSources, readOsvProjectGoCoverage } from "./scan-osv-project-go-coverage.js";
 import {
   bindOsvProjectNpmSource,
@@ -150,6 +154,7 @@ async function planOsvCheckSources(
     npm,
     cargo: observeOsvCargoSources(root, files),
     go: observeOsvGoSources(root, files),
+    composer: observeOsvComposerSources(root, files),
   };
 }
 
@@ -161,7 +166,8 @@ async function formatOsvProjectCheck(
   const inventoryGap =
     coverage.gap ??
     readOsvProjectCargoCoverage(sources?.cargo, report) ??
-    readOsvProjectGoCoverage(sources?.go, report);
+    readOsvProjectGoCoverage(sources?.go, report) ??
+    readOsvProjectComposerCoverage(sources?.composer, report);
   return formatOsvCheck(report, inventoryGap, coverage.lines);
 }
 

@@ -63,6 +63,13 @@ export function isOsvCargoLockName(name: string): boolean {
   );
 }
 
+export function isOsvComposerLockName(name: string): boolean {
+  return (
+    name === "composer.lock" ||
+    (process.platform === "win32" && name.toLowerCase() === "composer.lock")
+  );
+}
+
 function isOsvGoModName(name: string): boolean {
   return name === "go.mod" || (process.platform === "win32" && name.toLowerCase() === "go.mod");
 }
@@ -91,7 +98,10 @@ async function walkOsvManifests(
   let incomplete = false;
   const files: string[] = [];
   const collect = (entry: Dirent, dir: string, path: string): void => {
-    const inventory = isOsvCargoLockName(entry.name) || isOsvGoModName(entry.name);
+    const inventory =
+      isOsvCargoLockName(entry.name) ||
+      isOsvGoModName(entry.name) ||
+      isOsvComposerLockName(entry.name);
     const expected =
       inventory || (delegate ? isDelegateFile(entry.name, dir) : CHECK_FILES.has(entry.name));
     const includeLink = delegate || inventory;

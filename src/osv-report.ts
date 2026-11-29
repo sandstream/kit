@@ -37,6 +37,7 @@ interface OsvPackageIdentity {
   version?: string;
   ecosystem?: string;
   reportedRevision?: true;
+  commit?: string;
 }
 
 interface OsvSource {
@@ -61,11 +62,17 @@ export interface OsvReport extends ScannerReport {
 
 function packageIdentity(value: unknown): OsvPackageIdentity | undefined {
   if (!scannerRecord(value) || !reportText(value.name)) return undefined;
-  const { name, version, ecosystem } = value;
+  const { name, version, ecosystem, commit } = value;
   if (version !== undefined && typeof version !== "string") return undefined;
   if (ecosystem !== undefined && typeof ecosystem !== "string") return undefined;
-  const reportedRevision = value.commit !== undefined && value.commit !== "";
-  return { name, version, ecosystem, ...(reportedRevision && { reportedRevision: true }) };
+  const reportedRevision = commit !== undefined && commit !== "";
+  return {
+    name,
+    version,
+    ecosystem,
+    ...(reportedRevision && { reportedRevision: true }),
+    ...(isGitCommitHash(commit) && { commit }),
+  };
 }
 
 function vulnerability(value: unknown): value is { id: string } {
