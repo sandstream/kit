@@ -35,6 +35,7 @@ import { checkDeploy, type DeployCheckResult } from "./check-deploy.js";
 import { tagWithDeployed } from "./deployed-exposure.js";
 import { checkRuntimes } from "./check-runtimes.js";
 import { checkGlobalPackages } from "./check-global-packages.js";
+import { checkMisePipxAdvisories } from "./check-mise-pipx-advisories.js";
 import { checkMiseLatest } from "./check-mise-latest.js";
 import { checkRuntimeInstalls } from "./check-installs.js";
 import { checkUpstream, upstreamToJsonChecks, type UpstreamCheckRow } from "./check-upstream.js";
@@ -189,17 +190,14 @@ async function securityRows(cwd: string, online: boolean | undefined, config: ki
   const installs = await checkRuntimeInstalls(cwd, { online });
   const { checkWatchFreshness } = await import("./check-watch-freshness.js");
   const { checkVendorCliPins } = await import("./check-vendor-cli-pin.js");
+  const inheritedAirGap = resolveAirGap(config.air_gap).enabled;
   return [
     ...tagged,
     ...(await checkVendorCliPins(cwd, config.secrets)),
     ...runtimes,
     ...installs,
-    ...(await checkGlobalPackages(
-      cwd,
-      undefined,
-      config.tools,
-      resolveAirGap(config.air_gap).enabled,
-    )),
+    ...(await checkGlobalPackages(cwd, undefined, config.tools, inheritedAirGap)),
+    ...(await checkMisePipxAdvisories(cwd, config.tools, inheritedAirGap)),
     ...checkMiseLatest(cwd),
     ...checkWatchFreshness(cwd),
   ];
