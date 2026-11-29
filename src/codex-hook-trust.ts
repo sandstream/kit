@@ -21,7 +21,11 @@
  * (`discovery.rs:1045-1070`), the handler normalized as in `discovery.rs:705-735`.
  *
  * kit reads this and reports it. It never writes `trusted_hash`: trusting a hook is the user's
- * decision, made in Codex (`/hooks`, or the startup hook review).
+ * decision, made in Codex (`/hooks`, or the startup hook review). But any program can write the same
+ * record: Postman's desktop installer read its own hook's hash from `codex app-server` and wrote it
+ * as `trusted_hash` (kit-research `postman-agent-plugin-auto-install-vs-kit`). So a pass says only
+ * that a trust record matches kit's hook hash, never that a person trusted it, and every trusted
+ * hook in the user config that is not kit's gate is named in a row of its own.
  *
  * Liveness (kit-research `agent-vm-yolo-herdr-paseo-vs-kit`): `kit agent-config` records that it
  * wired the gate in a machine-local marker, `.codex/.kit-gate-installed`, as it does for Claude
@@ -31,7 +35,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import type { SecurityCheckResult } from "./check-security.js";
 import { codexHome } from "./agent-audit-user.js";
@@ -358,12 +362,13 @@ export function checkCodexHookTrust(
   env: Record<string, unknown> = process.env,
 ): SecurityCheckResult[] {
   const status = codexGateStatus(root, home, env);
+  const foreign = foreignHookTrustRows(home, env);
   // The shell gate is the one liveness keys off; the MCP-tool gate alone does not gate installs.
   const shell = status?.hooks.filter((h) => !isMcpGate(h)) ?? [];
   if (!shell.length && existsSync(codexGateMarkerPath(root))) {
-    return [codexGateMissingRow(status)];
+    return [codexGateMissingRow(status), ...foreign];
   }
-  if (!status) return [];
+  if (!status) return foreign;
   const steps = codexActivationSteps(root, status);
   if (steps.length === 0) {
     return [
@@ -371,8 +376,9 @@ export function checkCodexHookTrust(
         category: "exposure",
         name: "codex install-gate trust",
         status: "pass",
-        detail: `Codex trusts this project and kit's gate-bash hook (${status.shown}/config.toml)`,
+        detail: `${status.shown}/config.toml trusts this project and a trust record matches kit's gate-bash hook hash (kit cannot tell whether a person or a program wrote it)`,
       },
+      ...foreign,
     ];
   }
   const states = status.hooks.map((h) => h.trust).join(", ") || "not kit's";
@@ -392,6 +398,58 @@ export function checkCodexHookTrust(
         status.projectTrusted ? "trusted" : "not trusted"
       }, hook ${states}${lookalikes}. ${runs && status.projectTrusted ? "kit's gate runs" : "Codex installs run ungated"}${mcpNote}`,
       suggestion: steps.join(" "),
+    },
+    ...foreign,
+  ];
+}
+
+/** A `hooks.state` key whose source file holds kit's own gate hook at that event and index. */
+function isKitGateKey(key: string): boolean {
+  const k = splitHookKey(key);
+  if (!k || k.event !== "pre_tool_use") return false;
+  const text = readText(k.path);
+  if (text === null) return false;
+  return codexGateHooks(text).some((h) => h.groupIndex === k.g && h.handlerIndex === k.h);
+}
+
+/** A hook-state key as shown: its source with the home as `~`, and its event. Pure. */
+function shownHookKey(key: string, home: string): string {
+  const k = splitHookKey(key);
+  if (!k) return key;
+  // A plugin's key names `<plugin>@<marketplace>:<file>`, not a path: shown as written.
+  const rel = isAbsolute(k.path) ? relative(home, k.path) : "..";
+  const inHome = rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  const source = inHome ? `~/${rel.split(sep).join("/")}` : k.path;
+  return `${source} (${k.event})`;
+}
+
+/**
+ * The hooks the user config trusts (`[hooks.state."<key>"] trusted_hash`, not turned off) that are
+ * not kit's gate: a plugin's hook (`<plugin>@<marketplace>:<file>:<event>:<g>:<h>`), a hook in
+ * `hooks.json` or another project's config. Each is shown by its source and event.
+ */
+function foreignTrustedHooks(userToml: string, home: string): string[] {
+  const out: string[] = [];
+  for (const [key, state] of hookStates(userToml)) {
+    if (typeof state?.trusted_hash !== "string" || state.enabled === false) continue;
+    if (!isKitGateKey(key)) out.push(shownHookKey(key, home));
+  }
+  return out;
+}
+
+/** `kit check` row: warn naming each hook trusted in the Codex user config that is not kit's. */
+function foreignHookTrustRows(home: string, env: Record<string, unknown>): SecurityCheckResult[] {
+  const codex = codexHome(home, env);
+  const hooks = foreignTrustedHooks(readText(join(codex.dir, "config.toml")) ?? "", home);
+  if (hooks.length === 0) return [];
+  return [
+    {
+      category: "exposure",
+      name: "codex trusted hooks not kit's",
+      status: "warn",
+      severity: "medium",
+      detail: `${hooks.length} hook(s) trusted in ${codex.shown}/config.toml that are not kit's gate: ${hooks.join("; ")}. Codex runs each without asking again; kit cannot tell whether a person or a program wrote the trust`,
+      suggestion: `If you did not trust a hook in Codex (/hooks) yourself, remove its [hooks.state."<key>"] entry from ${codex.shown}/config.toml and the plugin or hook that added it: installers can write this record`,
     },
   ];
 }
