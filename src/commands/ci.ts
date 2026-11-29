@@ -95,12 +95,8 @@ export async function cmdCi(): Promise<boolean> {
   }
 
   const formatArg = flagValue(args, "--format") as CiFormat | undefined;
-  // Scanner-health STRICT BY DEFAULT (kit's "no false green" floor): a check that
-  // could not RUN (tool/token absent, crashed) is marked didNotRun and FAILS the
-  // gate — a green means every check actually ran. `--lenient` / KIT_CI_LENIENT
-  // downgrades those back to warnings (the pre-3.3 behavior). Finding-level warnings
-  // (things a check RAN and flagged) stay warnings unless `--fail-on-warning`, or the
-  // max-strict `--strict` / KIT_CI_STRICT which fails on ANY warning.
+  // A check that could not run fails by default. Lenient mode downgrades optional
+  // checks only. Finding warnings fail with --fail-on-warning, --strict or KIT_CI_STRICT.
   const lenient = hasFlag(args, "--lenient") || envTruthy(process.env.KIT_CI_LENIENT);
   const strict = hasFlag(args, "--strict") || envTruthy(process.env.KIT_CI_STRICT);
   const failOnWarning = hasFlag(args, "--fail-on-warning") || strict;
@@ -181,11 +177,9 @@ export async function cmdCi(): Promise<boolean> {
         })),
         ...securityResults.map((s) => ({
           ...securityCheckToJson(s),
-          // Scanner-health strict by default: a check that could not run fails the
-          // gate unless --lenient. A finding-warn (the check ran + flagged) is untouched.
           status: gateStatus(s, { lenient, failOnWarning }) as JsonCheck["status"],
           detail:
-            s.didNotRun && !lenient && s.status === "warn"
+            s.didNotRun && !s.requiredInspection && !lenient && s.status === "warn"
               ? `${s.detail}  [did not run — strict default; --lenient to downgrade to warn]`
               : s.detail,
         })),

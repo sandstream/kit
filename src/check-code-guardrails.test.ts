@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
 import { checkCodeGuardrails } from "./check-code-guardrails.js";
-import { checkSecurity } from "./check-security.js";
+import { checkSecurity, gateStatus } from "./check-security.js";
 
 function fixture(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), "kit-code-guardrails-"));
@@ -236,6 +236,8 @@ it("does not report a pass when a candidate source file cannot be scanned", asyn
   assert.equal(guard?.evidenceStatus, "partial");
   assert.equal(guard?.hasFindings, undefined);
   assert.match(guard?.detail ?? "", /src\/large\.ts/);
+  assert.ok(guard);
+  assert.equal(gateStatus(guard, { lenient: true }), "warn");
 });
 
 it("keeps verified findings and identifies skipped siblings for each guardrail", async (t) => {
@@ -313,8 +315,12 @@ it("an unreadable test file or Dockerfile marks only its own row", async (t) => 
   f.put("Dockerfile", "FROM alpine\n" + "#".repeat(256 * 1024 + 1));
   const rows = await checkCodeGuardrails(f.root);
   const by = (name: string) => rows.find((row) => row.name === name);
-  assert.equal(by("literal Dockerfile secret")?.status, "warn");
-  assert.equal(by("literal Dockerfile secret")?.didNotRun, true);
+  const dockerfile = by("literal Dockerfile secret");
+  assert.ok(dockerfile);
+  assert.equal(dockerfile.status, "warn");
+  assert.equal(dockerfile.didNotRun, true);
+  assert.equal(dockerfile.evidenceStatus, "partial");
+  assert.equal(gateStatus(dockerfile, { lenient: true }), "fail");
   assert.equal(by("public cloud command")?.status, "pass");
   assert.equal(by("commented-out guard")?.status, "pass", "the guard scan skips test files");
 });

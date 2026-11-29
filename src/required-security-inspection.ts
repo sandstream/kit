@@ -9,12 +9,13 @@ export async function runRequiredInspection<Report>(
   decide: (report: Report) => SecurityCheckResult | null,
   unverified: (failure: InspectionFailure) => SecurityCheckResult,
 ): Promise<SecurityCheckResult> {
-  if (inspect === null) return unverified({ kind: "unavailable" });
+  const requiredInspection = true;
+  if (inspect === null) return { ...unverified({ kind: "unavailable" }), requiredInspection };
   try {
     const report = await inspect();
     const verdict = report == null ? null : decide(report);
-    return verdict ?? unverified({ kind: "incomplete" });
+    return { ...(verdict ?? unverified({ kind: "incomplete" })), requiredInspection };
   } catch (error) {
-    return unverified({ kind: "failed", error });
+    return { ...unverified({ kind: "failed", error }), requiredInspection };
   }
 }

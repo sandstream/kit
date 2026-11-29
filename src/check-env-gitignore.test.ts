@@ -27,13 +27,15 @@ it("fails when the required inspector is unavailable", async () => {
   assert.equal(gateStatus(result, { lenient: true }), "fail");
 });
 
-it("reports a failed inspection and blocks the default gate", async () => {
+it("reports a failed inspection and blocks both gate modes", async () => {
   const result = await checkEnvGitignored("governed", async () => {
     throw new Error("inspection failed");
   });
+  assert.equal(result.status, "warn");
   assert.equal(result.didNotRun, true);
   assert.equal(result.detail, "inspection failed");
   assert.equal(gateStatus(result), "fail");
+  assert.equal(gateStatus(result, { lenient: true }), "fail");
 });
 
 it("refuses absent, incomplete or contradictory reports", async () => {

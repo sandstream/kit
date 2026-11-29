@@ -59,12 +59,22 @@ it("does not pass ignore protection when it cannot inspect Git", (t) => {
     KIT_NO_DOWNLOAD: "1",
   });
 
-  const check = fixture.run(["check", "--category", "security", "--json"]);
-  assert.equal(check.status, 1, check.stderr);
-  const { ok, checks } = JSON.parse(check.stdout);
-  assert.equal(ok, false);
-  const ignore = checks.find(({ name }: { name: string }) => name === ".env gitignored");
-  assert.ok(ignore);
-  assert.equal(ignore.status, "warn");
-  assert.equal(ignore.didNotRun, true);
+  const args = ["check", "--category", "security", "--json"];
+  const modes = [
+    ["default", [], undefined],
+    ["--lenient", ["--lenient"], undefined],
+    ["KIT_CI_LENIENT", [], "1"],
+  ] as const;
+  for (const [mode, flags, lenient] of modes) {
+    fixture.env.KIT_CI_LENIENT = lenient;
+    const check = fixture.run([...args, ...flags]);
+    assert.equal(check.status, 1, `${mode}: ${check.stdout}${check.stderr}`);
+    const { ok, checks } = JSON.parse(check.stdout);
+    assert.equal(ok, false, mode);
+    const ignore = checks.find(({ name }: { name: string }) => name === ".env gitignored");
+    assert.ok(ignore, mode);
+    assert.equal(ignore.status, "warn", mode);
+    assert.equal(ignore.didNotRun, true, mode);
+    assert.equal(Object.hasOwn(ignore, "requiredInspection"), false, mode);
+  }
 });

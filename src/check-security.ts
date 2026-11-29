@@ -164,11 +164,13 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
    * True when the check could NOT actually run (tool/binary absent, token missing,
    * scan crashed/timed out) — as opposed to running and finding an issue. The CI
    * gate fails these BY DEFAULT (scanner-health strict: green means every check
-   * actually ran); `--lenient` / KIT_CI_LENIENT downgrades them back to a warning.
+   * actually ran). Lenient mode downgrades optional checks to a warning.
    * A legitimate not-applicable skip (no manifest, opt-in not enabled) is NOT
    * didNotRun — it is an honest skip.
    */
   didNotRun?: boolean;
+  /** Unverified evidence from a required inspection fails the gate in every mode. */
+  requiredInspection?: true;
   evidenceStatus?: ScannerEvidenceStatus;
   reviewGate?: ReviewGateEvidence;
   evidenceSources?: AlpineSourceEvidence[];
@@ -206,7 +208,7 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
 }
 
 export interface GateOpts {
-  /** Downgrade a didNotRun result back to a warning (pre-3.3 behavior). */
+  /** Downgrade an optional didNotRun result back to a warning. */
   lenient?: boolean;
   /** Fail on ANY warning, including findings the check actually produced. */
   failOnWarning?: boolean;
@@ -214,17 +216,17 @@ export interface GateOpts {
 
 /**
  * The effective gate status for a security result under kit's scanner-health-STRICT
- * default: a check that could not RUN (`didNotRun`) FAILS unless `lenient`; a
- * finding-level warning (the check ran and flagged something) stays a warning unless
- * `failOnWarning`. pass/skip/fail pass through. Single source of truth so `kit check`
- * and `kit ci` gate identically. Pure + deterministic.
+ * default. An unverified required inspection always fails. An optional check that
+ * could not run fails unless `lenient`. A finding-level warning fails only with
+ * `failOnWarning`. Pass, skip and fail pass through. Both `kit check` and `kit ci`
+ * use this verdict.
  */
 export function gateStatus(
   r: SecurityCheckResult,
   opts: GateOpts = {},
 ): SecurityCheckResult["status"] {
   if (r.status !== "warn") return r.status;
-  if (r.didNotRun && !opts.lenient) return "fail";
+  if (r.didNotRun && (r.requiredInspection || !opts.lenient)) return "fail";
   if (opts.failOnWarning) return "fail";
   return "warn";
 }

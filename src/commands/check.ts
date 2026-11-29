@@ -165,9 +165,8 @@ function parseRunOptions(): RunOptions | undefined {
     return undefined;
   }
 
-  // Scanner-health strict by default (see cmdCi): a check that could not RUN fails;
-  // --lenient / KIT_CI_LENIENT downgrades those to warnings. Finding-warns stay
-  // warnings unless --fail-on-warning / --strict / KIT_CI_STRICT.
+  // A check that could not run fails by default. Lenient mode downgrades optional
+  // checks only. Finding warnings fail with --fail-on-warning, --strict or KIT_CI_STRICT.
   return {
     categories: parsed.categories,
     verifyVercelToken: false,
