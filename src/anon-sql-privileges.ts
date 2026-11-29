@@ -41,10 +41,18 @@ const GRANT = /^grant\s+(.+?)\s+on\s+(?:table\s+)?(.+?)\s+to\s+([\w\x22,\s]+)/i;
 const REVOKE = /^revoke\s+(.+?)\s+on\s+(?:table\s+)?(.+?)\s+from\s+([\w\x22,\s]+)/i;
 const SELECT = /^(?:select|all(?:\s+privileges)?)(?:\s*\(([^)]*)\))?$/i;
 const SCHEMA_TABLES = /^all\s+tables\s+in\s+schema\s+(.+)$/i;
+const SCHEMA_IDENTIFIER = /\x22(?:[^\x22]|\x22\x22)*\x22|[^\s,\x22]+/g;
 
-function targetsPublicSchema(target: string): boolean {
-  const name = target.match(SCHEMA_TABLES)?.[1];
-  return name === '"public"' || name?.toLowerCase() === "public";
+function schemaTargets(
+  schemas: string,
+  tables: Iterable<string>,
+  grantedTables: Iterable<string>,
+): string[] {
+  for (const [name] of schemas.matchAll(SCHEMA_IDENTIFIER)) {
+    if (name === '"public"' || name.toLowerCase() === "public")
+      return [...new Set([...tables, ...grantedTables])].filter(isPublicTable);
+  }
+  return [];
 }
 
 function selection(text: string): { columns?: string[] } | undefined {
@@ -85,13 +93,14 @@ export function applySelectPrivileges(
   const select = selection(change[1]);
   if (!select) return;
   const roles = rolesOf(change[3]);
-  const schema = targetsPublicSchema(change[2].trim());
-  const targets = schema
-    ? [...new Set([...tables, ...privileges.keys()])].filter(isPublicTable)
-    : change[2].split(",").map(normTable);
+  const schemas = change[2].trim().match(SCHEMA_TABLES)?.[1];
+  const targets =
+    schemas === undefined
+      ? change[2].split(",").map(normTable)
+      : schemaTargets(schemas, tables, privileges.keys());
   const pattern = select.columns
     ? "anon-column-grant"
-    : schema
+    : schemas !== undefined
       ? "anon-schema-grant"
       : "anon-select-grant";
   const source = grant ? { ...location, pattern } : undefined;
