@@ -15,14 +15,18 @@
  * The row reads files only. It never runs mise or npm, because either could start the loop.
  * `kit fix` (`pinMiseLatest`) pins each entry to the version installed under mise's data folder.
  */
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
-import { parse } from "smol-toml";
+import { scannerEvidence } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import type { HitlBlock } from "./hitl.js";
+import { inspectMiseConfigs, miseConfigLabel, replaceMiseConfig } from "./mise-latest-config.js";
+import { reportedPositionOrLabels } from "./reported-source-evidence.js";
 import { c } from "./utils/colors.js";
 import { identityOf, sameIdentity } from "./utils/same-file.js";
+
+export { globalMiseConfig, latestNpmTools } from "./mise-latest-config.js";
 
 /** Where the check looks. Injected so tests use a temp folder and never the real machine. */
 export interface MiseLatestEnv {
@@ -38,16 +42,7 @@ const defaultEnv = (): MiseLatestEnv => ({
 });
 
 const NAME = "mise npm: tools at latest";
-
-/** mise's global config file, as mise finds it (MISE_GLOBAL_CONFIG_FILE, MISE_CONFIG_DIR, XDG). */
-export function globalMiseConfig(env: NodeJS.ProcessEnv, home: string): string {
-  const file = env.MISE_GLOBAL_CONFIG_FILE?.trim();
-  if (file) return file;
-  const dir =
-    env.MISE_CONFIG_DIR?.trim() ||
-    join(env.XDG_CONFIG_HOME?.trim() || join(home, ".config"), "mise");
-  return join(dir, "config.toml");
-}
+const PATTERN = "mise-npm-latest";
 
 /** mise's data folder (installs, shims). */
 function miseDataDir(e: MiseLatestEnv): string {
@@ -55,42 +50,6 @@ function miseDataDir(e: MiseLatestEnv): string {
   if (set) return set;
   if (e.platform === "win32") return join(e.env.LOCALAPPDATA?.trim() || e.home, "mise");
   return join(e.env.XDG_DATA_HOME?.trim() || join(e.home, ".local", "share"), "mise");
-}
-
-/** The mise configs in scope: the project's `mise.toml` and `.mise.toml`, and the global one. */
-function configFiles(cwd: string, e: MiseLatestEnv): string[] {
-  const files = [join(cwd, "mise.toml"), join(cwd, ".mise.toml"), globalMiseConfig(e.env, e.home)];
-  return files.filter((f, i) => files.indexOf(f) === i && isFile(f));
-}
-
-function isFile(path: string): boolean {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function pinnedToLatest(value: unknown): boolean {
-  if (value === "latest") return true;
-  if (Array.isArray(value)) return value.some(pinnedToLatest);
-  if (value && typeof value === "object")
-    return (value as { version?: unknown }).version === "latest";
-  return false;
-}
-
-/** The `npm:` tools a mise config pins to `latest`. An unparsable file yields none. */
-export function latestNpmTools(toml: string): string[] {
-  let tools: unknown;
-  try {
-    tools = (parse(toml) as { tools?: unknown }).tools;
-  } catch {
-    return [];
-  }
-  if (!tools || typeof tools !== "object") return [];
-  return Object.entries(tools as Record<string, unknown>)
-    .filter(([name, value]) => /^npm:/i.test(name) && pinnedToLatest(value))
-    .map(([name]) => name);
 }
 
 /**
@@ -153,48 +112,36 @@ export function installedMiseVersion(dataDir: string, tool: string): string | nu
   return real[0] ?? null;
 }
 
-function shown(path: string, home: string): string {
-  return path.startsWith(home) ? `~${path.slice(home.length)}` : path;
-}
-
-interface Hit {
-  file: string;
-  tool: string;
-}
-
-function hits(cwd: string, e: MiseLatestEnv): Hit[] {
-  return configFiles(cwd, e).flatMap((file) => {
-    let text: string;
-    try {
-      text = readFileSync(file, "utf8");
-    } catch {
-      return [];
-    }
-    return latestNpmTools(text).map((tool) => ({ file, tool }));
-  });
-}
-
 /** The `kit check` row (security dimension, category supply-chain). Reads files only. */
 export function checkMiseLatest(
   cwd: string,
   e: MiseLatestEnv = defaultEnv(),
 ): SecurityCheckResult[] {
   const base = { category: "supply-chain", name: NAME } as const;
-  const found = hits(cwd, e);
+  const { hits: found, gap } = inspectMiseConfigs(cwd, e.env, e.home);
   if (found.length === 0) {
     return [
-      { ...base, status: "pass", detail: "no mise config in scope pins an npm: tool to latest" },
+      scannerEvidence(
+        { ...base, status: "pass", detail: "no mise config in scope pins an npm: tool to latest" },
+        0,
+        gap,
+      ),
     ];
   }
-  const list = found.map((h) => `${h.tool} in ${shown(h.file, e.home)}`).join(", ");
+  const label = (file: string) => miseConfigLabel(file, cwd, e.home);
+  const list = found.map((h) => `${h.tool} in ${label(h.file)}`).join(", ");
   const shim = miseNpmShim(e);
   if (!shim) {
     return [
-      {
-        ...base,
-        status: "pass",
-        detail: `${list} at latest, but mise has no npm shim on PATH here, so mise cannot loop on it`,
-      },
+      scannerEvidence(
+        {
+          ...base,
+          status: "pass",
+          detail: `${list} at latest, but mise has no npm shim on PATH here, so mise cannot loop on it`,
+        },
+        0,
+        gap,
+      ),
     ];
   }
   const data = miseDataDir(e);
@@ -202,18 +149,32 @@ export function checkMiseLatest(
     const v = installedMiseVersion(data, h.tool);
     return v ? `${h.tool} → ${v}` : `${h.tool} (not installed: pin an exact version by hand)`;
   });
+  const findingSources = found.map(({ file, line }) => ({
+    severity: "high" as const,
+    evidence: reportedPositionOrLabels(label(file), line, PATTERN),
+  }));
+  const locationGap = findingSources.some(({ evidence }) => evidence.status !== "located");
   return [
-    {
-      ...base,
-      status: "warn",
-      severity: "high",
-      detail:
-        `${list} at "latest" while mise's npm shim (${shown(shim, e.home)}) is on PATH. ` +
-        "To resolve latest, mise runs `npm view <pkg> dist-tags --json` through that shim, which " +
-        "resolves the toolset again: a fork loop that can start thousands of processes when the " +
-        "network is slow.",
-      suggestion: `Run \`kit fix\` to pin each to its installed version (${pins.join(", ")}).`,
-    },
+    scannerEvidence(
+      {
+        ...base,
+        status: "warn",
+        severity: "high",
+        hasFindings: true,
+        detail:
+          `${list} at "latest" while mise's npm shim (${label(shim)}) is on PATH. ` +
+          "To resolve latest, mise runs `npm view <pkg> dist-tags --json` through that shim, which " +
+          "resolves the toolset again: a fork loop that can start thousands of processes when the " +
+          "network is slow",
+        suggestion: `Run \`kit fix\` to pin each to its installed version (${pins.join(", ")}).`,
+        findingSources,
+      },
+      found.length,
+      gap ??
+        (locationGap
+          ? { status: "partial", reason: "could not verify every active version location" }
+          : undefined),
+    ),
   ];
 }
 
@@ -222,6 +183,49 @@ export type PinOutcome =
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+type ConfigHit = ReturnType<typeof inspectMiseConfigs>["hits"][number];
+
+function pinMiseTool(hit: ConfigHit, lines: string[], data: string, label: string): PinOutcome {
+  const { file, tool, line } = hit;
+  const version = installedMiseVersion(data, tool);
+  if (!version)
+    return { file, tool, reason: `${tool} is not installed; set an exact version in ${label}` };
+  const index = (line ?? 0) - 1;
+  const before = lines[index] ?? "";
+  const pattern = new RegExp(
+    `^([ \\t]*(["'])${escapeRe(tool)}\\2[ \\t]*=[ \\t]*)(["'])latest\\3(?=[ \\t]*(?:#|\\r?$))`,
+  );
+  const after = before.replace(
+    pattern,
+    (_m, head: string, _q: string, quote: string) => `${head}${quote}${version}${quote}`,
+  );
+  if (before === after)
+    return {
+      file,
+      tool,
+      reason: `${tool} is not a plain "latest" string; set ${version} in ${label} by hand`,
+    };
+  lines[index] = after;
+  return { file, tool, to: version };
+}
+
+function pinMiseFile(hits: ConfigHit[], data: string, label: string): PinOutcome[] {
+  const { source, text } = hits[0];
+  const lines = text.split("\n");
+  const outcomes = hits.map((hit) => pinMiseTool(hit, lines, data, label));
+  if (!outcomes.some((outcome) => "to" in outcome) || replaceMiseConfig(source, lines.join("\n")))
+    return outcomes;
+  return outcomes.map((outcome) =>
+    "to" in outcome
+      ? {
+          file: outcome.file,
+          tool: outcome.tool,
+          reason: "could not replace the observed configuration",
+        }
+      : outcome,
+  );
 }
 
 /**
@@ -233,7 +237,7 @@ export async function pinMiseLatest(
   cwd: string,
   e: MiseLatestEnv = defaultEnv(),
 ): Promise<PinOutcome[]> {
-  const found = hits(cwd, e);
+  const { hits: found } = inspectMiseConfigs(cwd, e.env, e.home);
   if (found.length === 0) return [];
   const { isReadOnlyMode, refuseWrite } = await import("./read-only-mode.js");
   if (isReadOnlyMode()) {
@@ -243,50 +247,20 @@ export async function pinMiseLatest(
     ];
   }
   const data = miseDataDir(e);
-  const out: PinOutcome[] = [];
-  const byFile = new Map<string, string[]>();
-  for (const h of found) byFile.set(h.file, [...(byFile.get(h.file) ?? []), h.tool]);
-  for (const [file, tools] of byFile) {
-    let text = readFileSync(file, "utf8");
-    let changed = false;
-    for (const tool of tools) {
-      const version = installedMiseVersion(data, tool);
-      if (!version) {
-        out.push({
-          file,
-          tool,
-          reason: `${tool} is not installed; set an exact version in ${shown(file, e.home)}`,
-        });
-        continue;
-      }
-      const line = new RegExp(`^(\\s*(["'])${escapeRe(tool)}\\2\\s*=\\s*)(["'])latest\\3`, "m");
-      if (!line.test(text)) {
-        out.push({
-          file,
-          tool,
-          reason: `${tool} is not a plain "latest" string; set ${version} in ${shown(file, e.home)} by hand`,
-        });
-        continue;
-      }
-      text = text.replace(
-        line,
-        (_m, head: string, _q: string, q: string) => `${head}${q}${version}${q}`,
-      );
-      changed = true;
-      out.push({ file, tool, to: version });
-    }
-    if (changed) writeFileSync(file, text);
-  }
-  return out;
+  const byFile = new Map<string, typeof found>();
+  for (const hit of found) byFile.set(hit.file, [...(byFile.get(hit.file) ?? []), hit]);
+  return [...byFile].flatMap(([file, tools]) =>
+    pinMiseFile(tools, data, miseConfigLabel(file, cwd, e.home)),
+  );
 }
 
-/** What `kit fix` prints and records for the fork loop: nothing unless the row warns. */
+/** What `kit fix` prints and records for a confirmed fork loop risk. */
 export async function migrateMiseLatest(
   cwd: string,
   e: MiseLatestEnv = defaultEnv(),
 ): Promise<{ lines: string[]; fixed: number; manual: Omit<HitlBlock, "owner">[] }> {
   const out = { lines: [] as string[], fixed: 0, manual: [] as Omit<HitlBlock, "owner">[] };
-  if (checkMiseLatest(cwd, e)[0]?.status !== "warn") return out;
+  if (!checkMiseLatest(cwd, e)[0]?.hasFindings) return out;
   for (const o of await pinMiseLatest(cwd, e)) {
     if ("to" in o) {
       out.fixed++;
