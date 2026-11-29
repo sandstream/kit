@@ -4,6 +4,8 @@ import { lstatSync } from "node:fs";
 const DISKUTIL = "/usr/sbin/diskutil";
 const HDIUTIL = "/usr/bin/hdiutil";
 const PLUTIL = "/usr/bin/plutil";
+const DEFAULT_EXECUTABLE_IMAGE_MIB = 256;
+const MAX_EXECUTABLE_IMAGE_MIB = 1024;
 
 function run(tool: string, args: string[], cwd: string, input?: Buffer): Buffer {
   return execFileSync(tool, args, {
@@ -67,18 +69,40 @@ function createDataImage(image: string, source: string, cwd: string): void {
   run(DISKUTIL, args, cwd);
 }
 
+export type ReadOnlyImageOptions = { executable: boolean; imageSizeMiB?: number };
+
 export function mountReadOnlyImage(
   image: string,
   source: string,
   mount: string,
   cwd: string,
-  executable = false,
+  { executable, imageSizeMiB }: ReadOnlyImageOptions = { executable: false },
 ): string {
+  if (
+    typeof executable !== "boolean" ||
+    (imageSizeMiB !== undefined &&
+      (!executable ||
+        !Number.isInteger(imageSizeMiB) ||
+        imageSizeMiB < DEFAULT_EXECUTABLE_IMAGE_MIB ||
+        imageSizeMiB > MAX_EXECUTABLE_IMAGE_MIB))
+  )
+    throw new Error("Invalid executable image size");
   if (executable) {
     // The folder-based diskutil command can undersize an image for the Node executable.
     run(
       HDIUTIL,
-      ["create", "-fs", "APFS", "-format", "UDRO", "-size", "256m", "-srcfolder", source, image],
+      [
+        "create",
+        "-fs",
+        "APFS",
+        "-format",
+        "UDRO",
+        "-size",
+        `${imageSizeMiB ?? DEFAULT_EXECUTABLE_IMAGE_MIB}m`,
+        "-srcfolder",
+        source,
+        image,
+      ],
       cwd,
     );
   } else {

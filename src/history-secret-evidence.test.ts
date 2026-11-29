@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, it } from "node:test";
 import { checkSecretsInCode, gateStatus } from "./check-security.js";
+import { localAirGapRefusal } from "./airgap/local-posture.js";
+import { readSecretsIgnore, readTrufflehogFinding } from "./history-secret-evidence.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const summary = (verified = 0, unverified = 0, chunks = 2) => ({
@@ -44,6 +46,10 @@ async function withRepo(
     PATH: process.env.PATH,
     GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL,
     GIT_CONFIG_NOSYSTEM: process.env.GIT_CONFIG_NOSYSTEM,
+    GIT_ALLOW_PROTOCOL: process.env.GIT_ALLOW_PROTOCOL,
+    GIT_NO_LAZY_FETCH: process.env.GIT_NO_LAZY_FETCH,
+    GIT_TERMINAL_PROMPT: process.env.GIT_TERMINAL_PROMPT,
+    KIT_AIRGAP: process.env.KIT_AIRGAP,
   };
   try {
     const git = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
@@ -83,6 +89,193 @@ async function withRepo(
 }
 
 const shellFixtures = { skip: process.platform === "win32" };
+
+it(
+  "retains TruffleHog commit metadata findings without a file location",
+  shellFixtures,
+  async () => {
+    await withRepo(async (root, tool) => {
+      const metadata = { ...finding(false).SourceMetadata.Data.Git, file: "", line: 3 };
+      tool(
+        "trufflehog",
+        [
+          emit("stdout", { ...finding(false), SourceMetadata: { Data: { Git: metadata } } }),
+          emit("stderr", summary(0, 1), {
+            level: "info-0",
+            msg: "exiting with code 183 because results were found",
+          }),
+          "exit 183",
+        ].join("\n"),
+      );
+      const result = await checkSecretsInCode(root);
+      assert.equal(result.status, "warn");
+      assert.equal(result.evidenceStatus, "complete", result.detail);
+      assert.deepEqual(result.findingSources, [
+        {
+          severity: "medium",
+          revision: metadata.commit,
+          evidence: { status: "missing", reported: [{ pattern: "Synthetic" }] },
+        },
+      ]);
+    });
+  },
+);
+
+it(
+  "disables TruffleHog provider verification when the effective air gap is enabled",
+  shellFixtures,
+  async () => {
+    await withRepo(async (root, tool) => {
+      const receipt = join(root, "scanner-args.txt");
+      const quoted = "'" + receipt.replaceAll("'", "'\\''") + "'";
+      tool(
+        "trufflehog",
+        [
+          `printf '%s\\n' "$@" > ${quoted}`,
+          'printf "%s\\n" "protocol=${GIT_ALLOW_PROTOCOL-unset}" "lazy=${GIT_NO_LAZY_FETCH-unset}" "prompt=${GIT_TERMINAL_PROMPT-unset}" >> ' +
+            quoted,
+          emit("stderr", summary()),
+        ].join("\n"),
+      );
+      const args = () => readFileSync(receipt, "utf8").split("\n");
+      process.env.KIT_AIRGAP = "0";
+      delete process.env.GIT_ALLOW_PROTOCOL;
+      delete process.env.GIT_NO_LAZY_FETCH;
+      delete process.env.GIT_TERMINAL_PROMPT;
+      assert.equal((await checkSecretsInCode(root)).evidenceStatus, "complete-empty");
+      assert.ok(!args().includes("--no-verification"));
+      assert.deepEqual(args().slice(-4, -1), ["protocol=unset", "lazy=unset", "prompt=unset"]);
+
+      const inherited = localAirGapRefusal(root, { KIT_AIRGAP: "1" });
+      assert.ok(inherited);
+      const offline = await checkSecretsInCode(root, inherited);
+      assert.equal(offline.evidenceStatus, "complete-empty");
+      assert.match(offline.detail, /Provider verification was disabled/);
+      assert.equal(
+        args().filter((arg) => arg === "--no-verification").length,
+        1,
+        "inherited posture",
+      );
+      assert.deepEqual(args().slice(-4, -1), ["protocol=file", "lazy=1", "prompt=0"]);
+
+      process.env.KIT_AIRGAP = "1";
+      await checkSecretsInCode(root);
+      assert.ok(args().includes("--no-verification"), "environment posture");
+
+      process.env.KIT_AIRGAP = "0";
+      writeFileSync(join(root, ".kit.toml"), "[air_gap]\nenabled = true\n");
+      await checkSecretsInCode(root);
+      assert.ok(args().includes("--no-verification"), "project posture");
+
+      writeFileSync(join(root, ".kit.toml"), "[air_gap\n");
+      await checkSecretsInCode(root);
+      assert.ok(args().includes("--no-verification"), "unreadable posture");
+
+      process.env.GIT_ALLOW_PROTOCOL = "";
+      await checkSecretsInCode(root);
+      assert.ok(args().includes("protocol="), "do not widen a stricter Git transport allowlist");
+    });
+  },
+);
+
+it("keeps safe TruffleHog labels when a line is absent or an optional coordinate is invalid", () => {
+  const record = finding(false);
+  const git = record.SourceMetadata.Data.Git;
+  const source = (metadata: Record<string, unknown>, rawV2?: string) =>
+    readTrufflehogFinding(
+      { ...record, RawV2: rawV2, SourceMetadata: { Data: { Git: metadata } } },
+      record.DetectorName,
+    ).source;
+  const labels = [{ file: git.file, pattern: record.DetectorName }];
+  assert.deepEqual(source(git), {
+    revision: git.commit,
+    evidence: { status: "missing", reported: labels },
+  });
+  assert.deepEqual(source({ ...git, line: 0 }), {
+    revision: git.commit,
+    evidence: { status: "invalid", reported: labels },
+  });
+  const marker = "private fixture marker";
+  const tainted = source({ ...git, file: marker, line: 2 }, marker);
+  assert.deepEqual(tainted, {
+    revision: git.commit,
+    evidence: { status: "invalid", reported: [{ pattern: record.DetectorName }] },
+  });
+  assert.doesNotMatch(JSON.stringify(tainted), /private fixture marker/);
+  const invalidRevision = readTrufflehogFinding(
+    { ...record, SourceMetadata: { Data: { Git: { file: "", commit: "short", line: 3 } } } },
+    record.DetectorName,
+  );
+  assert.equal(invalidRevision.valid, false);
+  assert.equal(invalidRevision.source.revision, undefined);
+});
+
+it("binds each reason to one entry and reports the line of each rejected exception", () => {
+  const match = "aaaaaaa:sample.txt:Detector";
+  const reason = "Synthetic classifier fixture";
+  const input = [
+    `# reason: ${reason}`,
+    match,
+    match,
+    "# reason: short",
+    match,
+    `# reason: ${reason}`,
+    "",
+    match,
+    `# reason: ${reason}`,
+    "bad-entry",
+    match,
+  ].join("\r\n");
+  assert.deepEqual(readSecretsIgnore(input), {
+    entries: [{ commit: "aaaaaaa", file: "sample.txt", detector: "Detector", reason }],
+    invalidLines: [3, 5, 8, 10, 11],
+  });
+});
+
+it(
+  "preserves historical positions for actionable findings without echoing secret values",
+  shellFixtures,
+  async () => {
+    await withRepo(async (root, tool) => {
+      const raw = "private synthetic marker";
+      const record = finding(true, raw);
+      const git = record.SourceMetadata.Data.Git;
+      const reports = [
+        { ...record, SourceMetadata: { Data: { Git: { ...git, line: 7 } } } },
+        { ...finding(false), SourceMetadata: { Data: { Git: { ...git, line: 0 } } } },
+        { ...record, SourceMetadata: { Data: { Git: { ...git, file: raw, line: 2 } } } },
+      ];
+      tool(
+        "trufflehog",
+        [emit("stdout", ...reports), emit("stderr", summary(2, 1)), "exit 183"].join("\n"),
+      );
+      const result = await checkSecretsInCode(root);
+      assert.equal(result.status, "fail");
+      assert.equal(result.evidenceStatus, "partial");
+      assert.deepEqual(result.findingSources, [
+        {
+          severity: "critical",
+          revision: git.commit,
+          evidence: {
+            status: "located",
+            locations: [{ file: git.file, line: 7, pattern: "Synthetic" }],
+          },
+        },
+        {
+          severity: "medium",
+          revision: git.commit,
+          evidence: { status: "invalid", reported: [{ file: git.file, pattern: "Synthetic" }] },
+        },
+        {
+          severity: "critical",
+          revision: git.commit,
+          evidence: { status: "invalid", reported: [{ pattern: "Synthetic" }] },
+        },
+      ]);
+      assert.doesNotMatch(JSON.stringify(result), /private synthetic marker/);
+    });
+  },
+);
 
 describe("TruffleHog report evidence", shellFixtures, () => {
   it("requires terminal coverage evidence to pass a scan without findings", async () => {
@@ -152,12 +345,82 @@ describe("TruffleHog report evidence", shellFixtures, () => {
   });
 });
 
+it(
+  "reports an invalid exception as a finding without changing history coverage",
+  shellFixtures,
+  async () => {
+    await withRepo(async (root, tool) => {
+      writeFileSync(
+        join(root, ".kit-secretsignore"),
+        "# Ordinary comment\naaaaaaa:sample.txt:Accepted\n",
+      );
+      tool("trufflehog", emit("stderr", summary()));
+      const complete = await checkSecretsInCode(root);
+      assert.equal(complete.evidenceStatus, "complete");
+      assert.equal(complete.didNotRun, undefined);
+      assert.equal(complete.scanIncomplete, undefined);
+
+      tool("trufflehog", emit("stderr", summary(0, 0, 0)));
+      const partial = await checkSecretsInCode(root);
+      assert.equal(partial.evidenceStatus, "partial");
+      assert.equal(partial.didNotRun, true);
+      assert.equal(partial.scanIncomplete, true);
+      assert.equal(gateStatus(partial), "fail");
+
+      for (const row of [complete, partial]) {
+        assert.equal(row.status, "warn");
+        assert.equal(row.hasFindings, true);
+        assert.match(row.detail, /1 invalid \.kit-secretsignore entry.*line 2/);
+        assert.deepEqual(row.findingSources, [
+          {
+            severity: "medium",
+            evidence: {
+              status: "located",
+              locations: [
+                { file: ".kit-secretsignore", line: 2, pattern: "invalid-secrets-ignore-entry" },
+              ],
+            },
+          },
+        ]);
+      }
+    });
+  },
+);
+
 describe("Secret classification and empty Git history", shellFixtures, () => {
+  it("keeps a finding active when its historical exception has no reason", async () => {
+    await withRepo(async (root, tool) => {
+      writeFileSync(
+        join(root, ".kit-secretsignore"),
+        "# Ordinary comment\naaaaaaa:sample.txt:Accepted\n",
+      );
+      const row = finding(false, "synthetic value", "Accepted");
+      tool(
+        "trufflehog",
+        [emit("stdout", row), emit("stderr", summary(0, 1)), "exit 183"].join("\n"),
+      );
+      const result = await checkSecretsInCode(root);
+      assert.equal(result.status, "warn");
+      assert.match(result.detail, /1 unverified/);
+      assert.match(result.detail, /\.kit-secretsignore.*line 2/);
+      assert.equal(result.findingSources?.length, 2);
+      assert.deepEqual(result.findingSources?.[1].evidence, {
+        status: "located",
+        locations: [
+          { file: ".kit-secretsignore", line: 2, pattern: "invalid-secrets-ignore-entry" },
+        ],
+      });
+    });
+  });
+
   it("keeps public, example and accepted matches visible without changing their disposition", async () => {
     await withRepo(async (root, tool) => {
       const publicKey = ["ph", "c_", "a".repeat(40)].join("");
       const example = ["postgres", "://", "fixture:pass@localhost/fixture"].join("");
-      writeFileSync(join(root, ".kit-secretsignore"), "aaaaaaa:sample.txt:Accepted\n");
+      writeFileSync(
+        join(root, ".kit-secretsignore"),
+        "# reason: Synthetic test fixture\naaaaaaa:sample.txt:Accepted\n",
+      );
       const rows = emit(
         "stdout",
         finding(false, publicKey),
@@ -176,6 +439,9 @@ describe("Secret classification and empty Git history", shellFixtures, () => {
       const incomplete = await checkSecretsInCode(root);
       assert.equal(incomplete.status, "warn");
       assert.equal(incomplete.evidenceStatus, "partial");
+      assert.equal(incomplete.hasFindings, undefined);
+      assert.equal(incomplete.findingSources, undefined);
+      assert.equal(gateStatus(incomplete), "fail");
       assert.match(incomplete.detail, /1 accepted historical finding/);
     });
   });
@@ -247,6 +513,15 @@ describe("Restricted Git history coverage", shellFixtures, () => {
       assert.equal(matches.status, "warn");
       assert.equal(matches.evidenceStatus, "partial");
       assert.deepEqual(matches.files, ["sample.txt"]);
+      assert.deepEqual(matches.findingSources, [
+        {
+          severity: "medium",
+          evidence: {
+            status: "located",
+            locations: [{ file: "sample.txt", line: 1, pattern: "git-grep-secret-assignment" }],
+          },
+        },
+      ]);
 
       // Keep native Git for the scope probe and fail only the fallback.
       tool("git", `if [ "$1" = grep ]; then exit 128; fi\nexec '${git}' "$@"`);

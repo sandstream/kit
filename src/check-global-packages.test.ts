@@ -7,7 +7,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -136,6 +136,83 @@ describe("inventoryGlobalPackages: other layouts", () => {
   });
 });
 
+describe("inventoryGlobalPackages: npm prefix configuration", () => {
+  const variable = "$" + "{KIT_PREFIX}";
+  const layouts = [
+    ["quoted value", `prefix="${variable}"`, {}],
+    ["inline comment", `prefix=${variable} # comment`, {}],
+    ["exact key", `prefix-other=/unused\nprefix=${variable}`, {}],
+    ["last declaration", `prefix=/unused\nprefix=${variable}`, {}],
+    ["named user config", "", { npm_config_userconfig: "user.npmrc" }],
+    ["named global config", "", { NPM_CONFIG_GLOBALCONFIG: "global.npmrc" }],
+    ["global config selected by user", 'globalconfig="${HOME}/global.npmrc"', {}],
+    ["normal global config", "", {}],
+  ] as const;
+
+  for (const [label, userConfig, overrides] of layouts) {
+    it(`reads the effective package directory for ${label}`, () => {
+      const { root, roots } = machine({
+        "prefix with spaces/lib/node_modules/tool/package.json": pkgJson("tool", "1.2.3"),
+        "home/.npmrc": userConfig,
+        "home/user.npmrc": `prefix=${variable}`,
+        "home/global.npmrc": `prefix=${variable}`,
+        ...(label === "normal global config"
+          ? { "usr-local/etc/npmrc": `prefix=${variable}` }
+          : {}),
+      });
+      try {
+        const env: NodeJS.ProcessEnv = {
+          HOME: roots.home,
+          KIT_PREFIX: join(root, "prefix with spaces"),
+        };
+        for (const [key, value] of Object.entries(overrides)) env[key] = join(roots.home, value);
+        const packages = inventoryGlobalPackages({ ...roots, env }, []);
+        assert.deepEqual(packages, [{ name: "tool", version: "1.2.3", where: ["npm prefix"] }]);
+      } finally {
+        rmTemp(root);
+      }
+    });
+  }
+
+  it("does not use section fields or lower-priority values in place of the prefix", () => {
+    const { root, roots } = machine({
+      "correct/lib/node_modules/wanted/package.json": pkgJson("wanted", "1.2.3"),
+      "incorrect/lib/node_modules/other/package.json": pkgJson("other", "1.2.3"),
+      "home/.npmrc": "prefix=${USER_PREFIX}\n[section]\nprefix=${OTHER_PREFIX}\n",
+      "home/global.npmrc": "prefix=${OTHER_PREFIX}\n",
+    });
+    try {
+      const env = {
+        USER_PREFIX: join(root, "correct"),
+        OTHER_PREFIX: join(root, "incorrect"),
+        NPM_CONFIG_GLOBALCONFIG: join(roots.home, "global.npmrc"),
+      };
+      const names = (settings: NodeJS.ProcessEnv) =>
+        inventoryGlobalPackages({ ...roots, env: settings }, []).map(({ name }) => name);
+      assert.deepEqual(names(env), ["wanted"]);
+      assert.deepEqual(names({ ...env, npm_config_prefix: env.OTHER_PREFIX }), ["other"]);
+    } finally {
+      rmTemp(root);
+    }
+  });
+
+  it("keeps the check incomplete when an explicitly selected config cannot be read", async () => {
+    const { root, roots } = machine({ "unreadable-as-file": null });
+    try {
+      const env = { NPM_CONFIG_USERCONFIG: join(root, "unreadable-as-file") };
+      const [row] = await checkGlobalPackages(
+        root,
+        makeDeps({ roots: { ...roots, env }, packages: inventoryGlobalPackages }),
+      );
+      assert.equal(row.evidenceStatus, "partial");
+      assert.equal(row.didNotRun, true);
+      assert.match(row.detail, /npm prefix configuration could not be read/);
+    } finally {
+      rmTemp(root);
+    }
+  });
+});
+
 describe("inventoryGlobalPackages: what it leaves out and how it merges", () => {
   it("skips a package linked from elsewhere, a folder whose name does not match, and a bad version", () => {
     const { root, roots } = machine({
@@ -255,7 +332,7 @@ describe("judgeGlobalPackages", () => {
   });
 
   it("passes when the scanner finds nothing, and says how many packages it looked at", () => {
-    const r = judgeGlobalPackages(pkgs, scanOk({}));
+    const r = judgeGlobalPackages(pkgs, scanOk({ "npm@10.9.0": [], "lodash@4.17.20": [] }));
     assert.equal(r.status, "pass");
     assert.match(r.detail, /2 global npm packages/);
   });
@@ -412,4 +489,111 @@ describe("checkGlobalPackages: when it does not look", () => {
     assert.equal(rows[0].status, "warn");
     assert.match(rows[0].detail, /unverified/i);
   });
+});
+
+describe("global OSV inventory evidence", () => {
+  const pkgs = [g("fixture-package", "1.0.0"), g("fixture-package", "2.0.0")];
+
+  it("requires evidence of the synthetic lockfile even after exit zero", () => {
+    const row = judgeGlobalPackages(pkgs, { stdout: '{"results":[]}', code: 0 });
+    assert.equal(row.evidenceStatus, "missing");
+    assert.equal(row.didNotRun, true);
+  });
+
+  it("requires each version of a package and preserves findings during partial coverage", () => {
+    const row = judgeGlobalPackages(pkgs, {
+      stdout: osvOut({ "fixture-package@1.0.0": ["test-advisory"] }),
+      code: 1,
+    });
+    assert.equal(row.evidenceStatus, "partial");
+    assert.equal(row.hasFindings, true);
+    assert.deepEqual(row.affected, [{ name: "fixture-package", version: "1.0.0" }]);
+  });
+
+  it("accepts both versions from the exact lockfile", () => {
+    const row = judgeGlobalPackages(pkgs, {
+      stdout: osvOut({ "fixture-package@1.0.0": [], "fixture-package@2.0.0": [] }),
+      code: 0,
+    });
+    assert.equal(row.status, "pass");
+    assert.equal(row.evidenceStatus, "complete-empty");
+  });
+
+  it("refuses an unrelated lockfile even if the package identities are the same", () => {
+    const row = judgeGlobalPackages(pkgs, {
+      stdout: osvOut({ "fixture-package@1.0.0": [], "fixture-package@2.0.0": [] }).replace(
+        "package-lock.json",
+        "other/package-lock.json",
+      ),
+      code: 0,
+    });
+    assert.equal(row.evidenceStatus, "partial");
+    assert.equal(row.didNotRun, true);
+  });
+});
+
+it("does not clear a global inventory that hit the folder limit", async () => {
+  const files = Object.fromEntries(
+    Array.from({ length: 501 }, (_, index) => {
+      const name = `scope-fixture-${index}`;
+      return [`prefix/lib/node_modules/${name}/package.json`, pkgJson(name, "1.0.0")];
+    }),
+  );
+  const { root, roots } = machine(files);
+  try {
+    roots.env.NPM_CONFIG_PREFIX = join(root, "prefix");
+    const [row] = await checkGlobalPackages(
+      root,
+      makeDeps({
+        roots,
+        packages: inventoryGlobalPackages,
+        runOsv: async (_bin, dir) => {
+          const input = JSON.parse(readFileSync(join(dir, "package-lock.json"), "utf8")) as {
+            packages: Record<string, { version: string }>;
+          };
+          const scanned = Object.entries(input.packages).filter(([name]) => name);
+          assert.equal(scanned.length, 500);
+          return {
+            code: 0,
+            stdout: osvOut(
+              Object.fromEntries(
+                scanned.map(([path, { version }]) => [
+                  `${path.slice("node_modules/".length)}@${version}`,
+                  [],
+                ]),
+              ),
+            ),
+          };
+        },
+      }),
+    );
+    assert.equal(row.evidenceStatus, "partial");
+    assert.equal(row.didNotRun, true);
+    assert.match(row.detail, /inventory reached a folder limit/);
+  } finally {
+    rmTemp(root);
+  }
+});
+
+it("keeps coverage unverified when an installed package manifest cannot be read", async () => {
+  const { root, roots } = machine({
+    "prefix/lib/node_modules/good/package.json": pkgJson("good", "1.0.0"),
+    "prefix/lib/node_modules/broken/package.json": "{",
+  });
+  try {
+    roots.env.NPM_CONFIG_PREFIX = join(root, "prefix");
+    const [row] = await checkGlobalPackages(
+      root,
+      makeDeps({
+        roots,
+        packages: inventoryGlobalPackages,
+        runOsv: async () => ({ code: 0, stdout: osvOut({ "good@1.0.0": [] }) }),
+      }),
+    );
+    assert.equal(row.evidenceStatus, "partial");
+    assert.equal(row.didNotRun, true);
+    assert.match(row.detail, /manifest could not be read/);
+  } finally {
+    rmTemp(root);
+  }
 });

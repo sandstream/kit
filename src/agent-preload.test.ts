@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { auditPreloadEnv, loadedByOptions, runAgentPreload } from "./agent-preload.js";
+import { securityCheckToJson } from "./check-run.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 describe("loadedByOptions", () => {
@@ -77,6 +78,23 @@ describe("runAgentPreload", () => {
       );
       assert.ok(rows.every((r) => r.status === "warn" && r.category === "exposure"));
       assert.match(rows[1].detail, /\.\/planted\.cjs/);
+      const projected = rows.map(securityCheckToJson);
+      assert.ok(
+        projected.every(({ hasFindings, scanIncomplete }) => hasFindings && !scanIncomplete),
+      );
+      const sources = projected.map(({ findingSources }) => findingSources?.[0]?.evidence);
+      assert.deepEqual(sources, [
+        { status: "missing", reported: [{ pattern: "agent-preload" }, { pattern: "LD_PRELOAD" }] },
+        {
+          status: "located",
+          locations: [{ file: ".claude/settings.json", line: 1, pattern: "agent-preload" }],
+        },
+        {
+          status: "located",
+          locations: [{ file: "~/.claude/settings.json", line: 1, pattern: "agent-preload" }],
+        },
+      ]);
+      assert.doesNotMatch(JSON.stringify(sources), /planted\.cjs|\/abs\/|\/lib\//);
     } finally {
       rmTemp(root);
       rmTemp(home);

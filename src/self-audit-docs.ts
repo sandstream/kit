@@ -1,58 +1,47 @@
-// Class 14 analyzer for `kit self-audit`: documented-claim integrity.
+// R14 checks documented commands, flags, configuration and environment variables.
+// It reads the generated OpenCLI contract to avoid a dependency cycle with cli.ts.
+// The accepted-flag extension records the names that dispatch validates.
+// The OpenCLI flags array needs flag types and arity before Kit can generate it.
 //
-// kit's docs tell humans AND agents which commands to run. When a command is
-// renamed or dropped but a doc still names it, the reader gets
-// `Unknown command: <verb>` — and an agent following CLAUDE.md has no way to tell
-// a stale instruction from a live one. That is the same failure class as R11 (a
-// workflow pointing at a moved script), one surface out: a claim about kit that
-// kit does not honour.
+// A code span such as `kit foo` looks like an invocation even in prose about
+// deleted commands. Use the bare verb or put historical notes in exempt docs.
+// A line-level exception would also hide genuine drift.
 //
-// The oracle is `contracts/kit.opencli.json` — the committed, generated command
-// contract. Reading it (rather than importing COMMAND_REGISTRY from cli.ts) keeps
-// this analyzer a leaf: cli.ts dispatches `self-audit`, so an import back would be
-// a module cycle.
-//
-// Pure + deterministic: no network, no LLM. extractDocCommandRefs/docExemption are
-// the testable units; runDocsClaimsAudit is the filesystem-bound orchestrator.
-//
-// Known limitation, found by this rule firing on the fix for its own first finding:
-// a doc cannot state that a command does NOT exist while writing it in command form
-// — `kit foo` in a code span is indistinguishable from an instruction to run it.
-// Name the bare verb instead (`foo`), or put the note in an exempt document. This is
-// deliberate: an escape hatch that suppresses per line would also suppress real
-// drift, and the rule is only worth having if it cannot be waved through.
-//
-// Three claim classes are checked, each against a sound oracle:
-//
-//   commands  → contracts/kit.opencli.json (the committed command contract)
-//   flags     → per-command `x-kit-accepted-flags` in contracts/kit.opencli.json.
-//               That extension is generated from src/flag-surface.ts, the same table
-//               dispatch uses to reject unknown flags.
-//   sections  → config.ts KNOWN_SECTIONS, the explicit set kit validates .kit.toml
-//               against.
-//
-// Deliberately NOT checked: individual TOML *keys*. `ServiceConfig` carries an index
-// signature (`[key: string]: string | undefined`), so user-defined keys under
-// `[services.*]` are legal by design and never appear in source — an oracle over
-// source text produces false positives there (it flagged README's `project_ref`,
-// which is correct usage). A gate that cries wolf is worse than no gate, so key
-// checking is left out rather than shipped unsound.
-//
-// The OpenCLI standard `flags` array remains intentionally omitted until kit models
-// flag types/arity. The namespaced accepted-flag list is narrower: it answers the
-// enforcement question without fabricating metadata a code generator could misuse.
+// KNOWN_SECTIONS is the oracle for TOML sections. ServiceConfig accepts
+// user-defined keys under [services.*], so the audit leaves individual keys unchecked.
 
 import { readFileSync, readdirSync } from "node:fs";
 import { envReadPatterns } from "./env-read-patterns.js";
 import { join } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 import { KNOWN_SECTIONS } from "./config.js";
+import { reportedFindingLabels, reportedSourcePosition } from "./reported-source-evidence.js";
 
 /** Category used for every result this analyzer emits. */
 const DOCS_CATEGORY: SecurityCheckResult["category"] = "self-audit/docs-claims";
+const DOCS_PATTERN = "R14-docs-claims";
 
 /** Own category so the advisory renderer can label the count meaningfully. */
 const FLAG_VALIDATION_CATEGORY: SecurityCheckResult["category"] = "self-audit/flag-validation";
+const FLAG_SURFACE_PATH = "src/flag-surface.ts";
+
+function locatedClaimSources(refs: readonly Pick<DocCommandRef, "file" | "line">[]) {
+  return {
+    files: [...new Set(refs.map(({ file }) => file))],
+    expectedLocatedFindingCount: refs.length,
+    findingSources: refs.map(({ file, line }) => ({
+      severity: "medium" as const,
+      evidence: reportedSourcePosition(file, line, DOCS_PATTERN),
+    })),
+  };
+}
+
+function reportedClaimSource(file?: string, severity: "medium" | "low" = "medium") {
+  return {
+    expectedReportedFindingCount: 1,
+    findingSources: [{ severity, evidence: reportedFindingLabels(file, DOCS_PATTERN) }],
+  };
+}
 
 /**
  * `KIT_*` env vars a doc presents as a switch the reader sets, that no code branch
@@ -300,52 +289,29 @@ export function extractDocFlagRefs(markdownText: string, file: string): DocFlagR
   return refs;
 }
 
-/**
- * Command modules that validate argv against an allowlist, over the total. kit's
- * commands historically read the flags they knew and ignored the rest, which is how
- * `kit check --category` stayed a no-op while being documented in eight places
- * (including the CLAUDE.md kit generates into user projects).
- *
- * Reported as a tracked **warning**, not a fail: the honest state is that one command
- * validates and the rest do not, and each remaining module needs its true flag list
- * read off its own source before it can reject anything — getting that wrong breaks a
- * working invocation. Measuring it first is the same observe→enforce ladder kit uses
- * for runtime gates; the number can only go down, and now it is visible.
- */
-/**
- * Flag-validation coverage, measured over VERBS against the declared flag surface.
- *
- * It used to grep `src/commands/*.ts` for the string `unknownFlags(`, which measured the
- * shape of the fix rather than the property: a module with many handlers could contain one
- * guard and leave its other verbs open, and two verbs (`fix`, `plugin`) do not live under
- * `src/commands` at all, so no amount of grepping there could see them.
- *
- * The property is "every command rejects flags it does not accept". Since the floor lives at
- * dispatch and reads `src/flag-surface.ts` (the same shape as the read-only floor reading
- * `read-only-surface.ts`), coverage is: every verb in COMMAND_REGISTRY has an entry in that
- * table. A verb without one is skipped by the floor — unvalidated, which is exactly what
- * this row must report.
- */
+function flagTableSource(root: string, path: string): string {
+  try {
+    return readFileSync(join(root, path), "utf-8");
+  } catch {
+    return "";
+  }
+}
+
+/** Measure which dispatch verbs have an entry in the generated flag tables. */
 export function flagValidationCoverage(repoRoot: string): {
   validating: string[];
   missing: string[];
 } {
   const validating: string[] = [];
   const missing: string[] = [];
-  let cli: string;
-  let surface: string;
-  try {
-    cli = readFileSync(join(repoRoot, "src", "cli.ts"), "utf-8");
-  } catch {
-    return { validating, missing };
-  }
-  try {
-    surface = readFileSync(join(repoRoot, "src", "flag-surface.ts"), "utf-8");
-  } catch {
-    surface = "";
-  }
+  const cli = flagTableSource(repoRoot, "src/cli.ts");
+  const primary = flagTableSource(repoRoot, FLAG_SURFACE_PATH);
+  const usesExtension =
+    primary.includes('import { COMMAND_FLAGS_N_TO_Z } from "./flag-surface-n-to-z.js";') &&
+    primary.includes("  ...COMMAND_FLAGS_N_TO_Z,");
+  const extension = usesExtension ? flagTableSource(repoRoot, "src/flag-surface-n-to-z.ts") : "";
   const tabled = new Set<string>();
-  for (const m of surface.matchAll(/^ {2}(?:"([^"]+)"|([a-z][a-z0-9]*)):/gm)) {
+  for (const m of `${primary}\n${extension}`.matchAll(/^ {2}(?:"([^"]+)"|([a-z][a-z0-9]*)):/gm)) {
     tabled.add(m[1] ?? m[2]);
   }
   for (const m of cli.matchAll(/["']?([a-z][a-z0-9-]*)["']?\s*:\s*\{\s*handler\s*:/g)) {
@@ -613,6 +579,7 @@ function runDocumentedFlagsAudit(
       severity: "medium",
       detail: `${CONTRACT_PATH} has no modeled accepted flag names — accepted flag names NOT verified`,
       didNotRun: true,
+      ...reportedClaimSource(CONTRACT_PATH),
       suggestion: "regenerate the OpenCLI contract after flag-surface is wired into it",
     };
   }
@@ -625,11 +592,8 @@ function runDocumentedFlagsAudit(
     for (const ref of extractDocFlagRefs(text, file)) {
       checked++;
       const accepted = surface.get(ref.command);
-      if (!accepted) {
-        unverified.push(ref);
-        continue;
-      }
-      if (!accepted.has(ref.flag)) unknown.push(ref);
+      if (!accepted) unverified.push(ref);
+      else if (!accepted.has(ref.flag)) unknown.push(ref);
     }
   }
 
@@ -645,7 +609,7 @@ function runDocumentedFlagsAudit(
           .slice(0, 6)
           .map((u) => `kit ${u.command} ${u.flag} (${u.file}:${u.line})`)
           .join(", "),
-      files: [...new Set(unknown.map((u) => u.file))],
+      ...locatedClaimSources(unknown),
       suggestion:
         "fix the doc, or add the flag to that command's declared flag surface — a real flag on the wrong command still misleads readers",
     };
@@ -664,7 +628,7 @@ function runDocumentedFlagsAudit(
           .slice(0, 6)
           .map((u) => `kit ${u.command} ${u.flag} (${u.file}:${u.line})`)
           .join(", "),
-      files: [...new Set(unverified.map((u) => u.file))],
+      ...locatedClaimSources(unverified),
       didNotRun: true,
       suggestion: "regenerate the OpenCLI contract so every command has x-kit-accepted-flags",
     };
@@ -716,6 +680,7 @@ export function undocumentedCommands(repoRoot: string): SecurityCheckResult {
       severity: "medium",
       detail: "could not read the command surface — coverage NOT verified",
       didNotRun: true,
+      ...reportedClaimSource(),
       suggestion: "regenerate the contract (npm run build) so the inverse audit can run",
     };
   }
@@ -756,6 +721,7 @@ export function undocumentedCommands(repoRoot: string): SecurityCheckResult {
         .slice(0, 10)
         .map((v) => `kit ${v}`)
         .join(", "),
+    ...reportedClaimSource(),
     suggestion:
       "document it, or mark it harness-audience in the contract if no human should type it",
   };
@@ -773,6 +739,7 @@ export function runDocsClaimsAudit(repoRoot: string): SecurityCheckResult[] {
         severity: "medium",
         detail: `${CONTRACT_PATH} missing or unparsable — documented claims NOT verified`,
         didNotRun: true,
+        ...reportedClaimSource(CONTRACT_PATH),
         suggestion: `regenerate the contract (npm run build) so doc drift can be checked`,
       },
     ];
@@ -800,15 +767,8 @@ export function runDocsClaimsAudit(repoRoot: string): SecurityCheckResult[] {
     }
   }
 
-  // One advisory row per module that validates nothing. Row-per-module rather than
-  // one summary row is deliberate: self-audit's advisory renderer reports the row
-  // COUNT per category, so the count becomes the metric itself ("43 command modules
-  // that accept unknown flags") instead of a useless "1 advisory findings", and each
-  // row carries a navigable path.
-  //
-  // severity `low` = advisory: never gates, and `--fail-on-warning` stays green on
-  // kit's own tree, which cli.test.ts pins as an invariant. Inflating this to a real
-  // warning would have broken that guarantee to win visibility — the wrong trade.
+  // Keep one advisory per command so the summary can count missing declarations.
+  // Low severity keeps them outside the warning gate.
   const coverage = flagValidationCoverage(repoRoot);
   const total = coverage.validating.length + coverage.missing.length;
   const flagValidation: SecurityCheckResult[] =
@@ -829,7 +789,8 @@ export function runDocsClaimsAudit(repoRoot: string): SecurityCheckResult[] {
           detail:
             `kit ${verb} accepts unknown flags silently — no entry in the declared flag surface ` +
             `(${coverage.validating.length}/${total} command verbs validate)`,
-          files: ["src/flag-surface.ts:1"],
+          files: [FLAG_SURFACE_PATH],
+          ...reportedClaimSource(FLAG_SURFACE_PATH, "low"),
           suggestion: `run 'node scripts/derive-command-flags.mjs --emit' — a flag that silently does nothing is how 'kit check --category' stayed broken across six majors`,
         }));
 
@@ -867,7 +828,7 @@ export function runDocsClaimsAudit(repoRoot: string): SecurityCheckResult[] {
           .slice(0, 6)
           .map((u) => `${cls.render(u.verb)} (${u.file}:${u.line})`)
           .join(", "),
-      files: [...new Set(unknown.map((u) => u.file))],
+      ...locatedClaimSources(unknown),
       suggestion: `fix the doc, or implement it — a doc naming something kit does not have misleads humans and agents alike`,
     };
   });

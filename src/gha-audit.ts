@@ -20,9 +20,11 @@
  *
  * Pure analyzers (text → findings); `runGhaAudit` reads `.github/workflows/*`.
  */
-import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { resolve, join } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
+import { workflowFindingSource } from "./gha-finding-evidence.js";
 import { auditSkippableGates } from "./gha-skip-gate.js";
 import { auditIdToken } from "./gha-id-token.js";
 import { auditInstallScripts } from "./gha-install-scripts.js";
@@ -31,7 +33,8 @@ import { auditStaticCloudKeys } from "./gha-static-cloud-keys.js";
 import { auditWriteAll } from "./gha-write-all.js";
 import { auditSecretsDump } from "./gha-secrets-dump.js";
 import { auditSecretEgress } from "./gha-secret-egress.js";
-import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, workflowTriggers } from "./gha-pwn.js";
+import { PRT_DEFAULT_BLOCK_DATE, pwnRequest } from "./gha-pwn.js";
+import { hasCiDocumentContent, workflowTriggerLocations } from "./gha-workflow-triggers.js";
 
 const UNPINNED_RULE = {
   id: "CWE-1357",
@@ -52,7 +55,7 @@ function isPinnedSha(ref: string): boolean {
 }
 
 /**
- * The workflow text without the bodies of `|` / `>` block scalars (a `run:` script, a heredoc).
+ * Blank the bodies of `|` / `>` block scalars without changing physical line numbers.
  * Their lines are shell or data, so a `uses:` written there is not a step.
  */
 function withoutBlockScalars(content: string): string {
@@ -60,7 +63,10 @@ function withoutBlockScalars(content: string): string {
   let scalarIndent = -1;
   for (const line of content.split(/\r?\n/)) {
     const indent = line.length - line.trimStart().length;
-    if (scalarIndent >= 0 && (line.trim() === "" || indent > scalarIndent)) continue;
+    if (scalarIndent >= 0 && (line.trim() === "" || indent > scalarIndent)) {
+      kept.push("");
+      continue;
+    }
     scalarIndent = /:\s*[|>][-+0-9]*\s*(#.*)?$/.test(line) ? indent : -1;
     kept.push(line);
   }
@@ -74,30 +80,40 @@ function withoutBlockScalars(content: string): string {
 const USES_RE =
   /(?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)uses:\s*['"]?([A-Za-z0-9._\/-]+)@([^\s'"#,}]+)/gm;
 
-/** Lint one workflow file's text. Pure. */
-export function auditWorkflow(content: string, file: string): SecurityCheckResult[] {
-  const out: SecurityCheckResult[] = [];
-
-  const seen = new Set<string>();
-  for (const m of withoutBlockScalars(content).matchAll(USES_RE)) {
+function unpinnedActions(content: string, file: string): SecurityCheckResult[] {
+  const workflow = withoutBlockScalars(content);
+  const references = new Map<string, { ref: string; lines: number[] }>();
+  let line = 1;
+  let lineEnd = workflow.indexOf("\n");
+  for (const m of workflow.matchAll(USES_RE)) {
+    while (lineEnd !== -1 && lineEnd < m.index) {
+      line++;
+      lineEnd = workflow.indexOf("\n", lineEnd + 1);
+    }
     const action = m[1];
     const ref = m[2];
     if (action.startsWith("./") || action.startsWith("docker://")) continue; // local / docker exempt
     if (isPinnedSha(ref)) continue; // pinned to a full SHA = good
     const key = `${action}@${ref}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({
-      category: "supply-chain",
-      name: `unpinned action ${key} (${file})`,
-      status: "warn",
-      detail: `pin to a full commit SHA, not @${ref} — a moved tag can ship malicious code (CVE-2025-30066 class)`,
-      severity: "medium",
-      suggestion: `replace @${ref} with the action's full 40-char commit SHA`,
-      rule: UNPINNED_RULE,
-    });
+    const existing = references.get(key);
+    if (existing) existing.lines.push(line);
+    else references.set(key, { ref, lines: [line] });
   }
+  return Array.from(references, ([key, { ref, lines }]) => ({
+    category: "supply-chain",
+    name: `unpinned action ${key} (${file})`,
+    status: "warn",
+    detail: `pin to a full commit SHA, not @${ref} — a moved tag can ship malicious code (CVE-2025-30066 class)`,
+    severity: "medium",
+    suggestion: `replace @${ref} with the action's full 40-char commit SHA`,
+    rule: UNPINNED_RULE,
+    findingSources: [workflowFindingSource(file, "gha-unpinned-action", "medium", lines)],
+  }));
+}
 
+/** Lint one workflow file's text. Pure. */
+export function auditWorkflow(content: string, file: string): SecurityCheckResult[] {
+  const out = unpinnedActions(content, file);
   out.push(...pwnRows(content, file));
 
   out.push(...auditSkippableGates(content, file));
@@ -125,9 +141,16 @@ function pwnRows(content: string, file: string): SecurityCheckResult[] {
       suggestion:
         "use pull_request for anything that runs PR code, or keep the PR code as data that no step executes; gate the privileged job on a label or maintainer approval",
       rule: PWN_RULE,
+      findingSources: [
+        workflowFindingSource(file, "gha-privileged-trigger", "high", pwn.triggerLines),
+        workflowFindingSource(file, "gha-pr-code", "high", pwn.codeLines),
+      ],
     });
   }
-  if (workflowTriggers(content).includes("pull_request_target")) {
+  const targetLines = workflowTriggerLocations(content)
+    .filter(({ event }) => event === "pull_request_target")
+    .map(({ line }) => line);
+  if (targetLines.length) {
     rows.push({
       category: "supply-chain",
       name: `pull_request_target default block (${file})`,
@@ -136,6 +159,7 @@ function pwnRows(content: string, file: string): SecurityCheckResult[] {
       detail: `GitHub blocks pull_request_target in public repositories from ${PRT_DEFAULT_BLOCK_DATE} unless an Actions event policy allows it for this workflow; kit has not read this repository's visibility or policies`,
       suggestion:
         "switch to pull_request if the workflow needs no secrets; otherwise allow this file in an Actions event policy (Settings → Actions → Policies) after checking it never runs PR code",
+      findingSources: [workflowFindingSource(file, "gha-pull-request-target", "low", targetLines)],
     });
   }
   return rows;
@@ -144,35 +168,44 @@ function pwnRows(content: string, file: string): SecurityCheckResult[] {
 /** Audit all workflows under .github/workflows. Read-only. */
 export function runGhaAudit(cwd: string): SecurityCheckResult[] {
   const dir = resolve(cwd, ".github", "workflows");
-  if (!existsSync(dir)) {
-    return [
-      {
-        category: "supply-chain",
-        name: "gha-audit",
-        status: "skip",
-        detail: "no .github/workflows directory",
-      },
-    ];
-  }
+  const summary = { category: "supply-chain", name: "gha-audit" } as const;
   let files: string[];
   try {
     files = readdirSync(dir).filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"));
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return [{ ...summary, status: "skip", detail: "no .github/workflows directory" }];
+    }
     return [
       {
-        category: "supply-chain",
-        name: "gha-audit",
-        status: "skip",
+        ...summary,
+        status: "warn",
+        severity: "medium",
         detail: "could not read .github/workflows",
+        evidenceStatus: "unavailable",
+        didNotRun: true,
+        scanIncomplete: true,
       },
     ];
   }
+  if (!files.length)
+    return [{ ...summary, status: "skip", detail: "no GitHub Actions workflows to lint" }];
   const out: SecurityCheckResult[] = [];
   const unreadable: string[] = [];
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   for (const f of files) {
     let text: string;
     try {
-      text = readFileSync(join(dir, f), "utf8");
+      const path = join(dir, f);
+      const expected = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      const bytes = expected?.isFile()
+        ? readRegularFileBytesIfPresent(path, undefined, expected)
+        : null;
+      text = bytes ? decoder.decode(bytes) : "";
+      if (!hasCiDocumentContent(text)) {
+        unreadable.push(f);
+        continue;
+      }
     } catch {
       unreadable.push(f); // do NOT silently skip — an unread workflow must not be reported clean
       continue;
@@ -183,18 +216,20 @@ export function runGhaAudit(cwd: string): SecurityCheckResult[] {
     // Scanner-health: a workflow we could not read was NOT audited, so we must not emit the
     // blanket "all pinned" pass over it (that would be a false green for a supply-chain scanner).
     out.push({
-      category: "supply-chain",
-      name: "gha-audit",
+      ...summary,
       status: "warn",
       severity: "medium",
       detail: `could not read ${unreadable.length} workflow(s): ${unreadable.join(", ")} — not audited`,
+      evidenceStatus: unreadable.length === files.length ? "unavailable" : "partial",
+      didNotRun: true,
+      scanIncomplete: true,
     });
   } else if (out.length === 0) {
     out.push({
-      category: "supply-chain",
-      name: "gha-audit",
+      ...summary,
       status: "pass",
       detail: `${files.length} workflow(s): all actions pinned, no pwn-request, no skippable gate, no write-all, no wide id-token or model-spend permission, no scripted install with credentials, no static cloud key, no secret sent to an outside host`,
+      evidenceStatus: "complete-empty",
     });
   }
   return out;

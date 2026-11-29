@@ -419,6 +419,22 @@ export function sanitizeForPrompt(text: string): SanitizedText {
   return { text: stripUnsafeChars(raw), flagged };
 }
 
+const FORMAT_INJECTION_LABELS = {
+  zeroWidth: "zero-width-char",
+  bidi: "bidi-control",
+  hidden: "hidden-format-char",
+  homoglyph: "homoglyph-trigger",
+} as const;
+
+const HIGH_CONFIDENCE_INJECTION_LABELS = new Set([
+  ...Object.values(FORMAT_INJECTION_LABELS),
+  ...RULES.filter(({ confidence }) => confidence === "high").map(({ label }) => label),
+]);
+
+export function isHighConfidenceInjectionLabel(label: string): boolean {
+  return HIGH_CONFIDENCE_INJECTION_LABELS.has(label);
+}
+
 /**
  * Deterministic injection-pattern findings in a single text cell. Invisible-char
  * hits first (strongest signal), then the phrase rules. One finding per label per
@@ -432,14 +448,14 @@ export function findInjection(text: string): InjectionFinding[] {
   const seenBidi = hasCodepoint(visible, BIDI_CONTROL_CODES);
   if (seenZeroWidth) {
     out.push({
-      label: "zero-width-char",
+      label: FORMAT_INJECTION_LABELS.zeroWidth,
       preview: "hidden zero-width char(s) (U+200B family)",
       confidence: "high",
     });
   }
   if (seenBidi) {
     out.push({
-      label: "bidi-control",
+      label: FORMAT_INJECTION_LABELS.bidi,
       preview: "hidden bidirectional override char(s)",
       confidence: "high",
     });
@@ -450,7 +466,7 @@ export function findInjection(text: string): InjectionFinding[] {
   // text — presence alone is a high-confidence smuggling signal.
   if (!seenZeroWidth && !seenBidi && UNSAFE_CHAR_RE.test(visible)) {
     out.push({
-      label: "hidden-format-char",
+      label: FORMAT_INJECTION_LABELS.hidden,
       preview: "hidden format/invisible char(s) (ASCII smuggling)",
       confidence: "high",
     });
@@ -462,7 +478,7 @@ export function findInjection(text: string): InjectionFinding[] {
   const obfuscated = findObfuscatedTrigger(text);
   if (obfuscated) {
     out.push({
-      label: "homoglyph-trigger",
+      label: FORMAT_INJECTION_LABELS.homoglyph,
       preview: `homoglyph-obfuscated trigger word "${preview(obfuscated)}"`,
       confidence: "high",
     });

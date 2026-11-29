@@ -83,3 +83,46 @@ describe("SkillSpector report outcomes", () => {
     );
   });
 });
+
+describe("SkillSpector findings from refused reports", () => {
+  it("keeps validated findings when a sibling result has malformed severity", () => {
+    const report = readSkillspectorReport(
+      skillspectorSarif({
+        results: [
+          finding,
+          { ...finding, ruleId: "invalid-score", properties: { "security-severity": "99" } },
+        ],
+      }),
+    );
+    assert.equal(report.status, "malformed");
+    assert.equal(report.findings.length, 1);
+    assert.equal(report.findings[0].severity, "high");
+    assert.match(report.findings[0].detail, /example\.txt:3/);
+    assert.equal("evidence" in report, false);
+  });
+
+  it("keeps validated findings from a complete run with a malformed peer", () => {
+    const source = JSON.parse(skillspectorSarif({ results: [finding] }));
+    source.runs.push({ ...source.runs[0], results: "not an array" });
+    const report = readSkillspectorReport(JSON.stringify(source));
+    assert.equal(report.status, "malformed");
+    assert.equal(report.findings.length, 1);
+    assert.match(report.findings[0].detail, /example\.txt:3/);
+    assert.equal("evidence" in report, false);
+  });
+
+  it("retains only SkillSpector findings when an unexpected scanner supplies a peer run", () => {
+    const source = JSON.parse(skillspectorSarif({ results: [finding] }));
+    const foreign = {
+      ...source.runs[0],
+      tool: { driver: { name: "other-scanner", version: "0.1.0" } },
+      results: [{ ...finding, ruleId: "foreign", message: { text: "Foreign finding" } }],
+    };
+    source.runs.push(foreign);
+    const report = readSkillspectorReport(JSON.stringify(source));
+    assert.equal(report.status, "unsupported");
+    assert.equal(report.findings.length, 1);
+    assert.match(report.findings[0].detail, /Synthetic high severity observation/);
+    assert.equal("evidence" in report, false);
+  });
+});

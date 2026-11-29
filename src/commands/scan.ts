@@ -1,5 +1,5 @@
 // `kit scan` command — extracted from cli.ts (incremental split).
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { loadConfig, type kitConfig } from "../config.js";
 import { c } from "../utils/colors.js";
@@ -8,6 +8,7 @@ import { resolveConfigPath } from "../cli-shared.js";
 import { hasMarker, scanProvidersTracked } from "../scan-detect.js";
 import { DEFAULT_SCAN_TIMEOUT_MS, isFailedRun } from "../scan-abort.js";
 import { sanitizeDisplayText } from "../display-text.js";
+import type { Baseline, BaselineIssue } from "../baseline.js";
 import type { VerifyResult } from "../airgap/threat-data.js";
 import {
   applyScopeGate,
@@ -48,8 +49,15 @@ interface ScanVerdict {
   bad: number;
   gate: ScanGate;
   scopeGaps: ScanScopeGap[];
+  baselineIssue?: BaselineIssue;
   strict: boolean;
   ok: boolean;
+}
+
+interface ScanEvidence {
+  merged: MergedFinding[];
+  runs: ScannerRun[];
+  scopeGaps: ScanScopeGap[];
 }
 
 export async function cmdScan(): Promise<boolean> {
@@ -69,27 +77,33 @@ export async function cmdScan(): Promise<boolean> {
   }
 
   const plan = planScans(cwd, config);
-  const { airgap, threatDataGap } = await applyAirGap(plan.scanners, config);
+  const { airgap, offline, threatDataGap } = await applyAirGap(plan.scanners, config);
   const scopeGaps = plannedScopeGaps(plan, airgap.scanners);
   for (const gap of scopeGaps) console.error(`${c.yellow}! ${scanScopeMessage(gap)}${c.reset}`);
   if (threatDataGap) scopeGaps.unshift(threatDataGap);
   const policy = scanPolicy(config, plan.scanners);
   const { merged, runs } = threatDataGap
     ? { merged: [], runs: [] }
-    : await executeScanners(cwd, airgap, await fetchToolingTokens(config, plan.scanners));
+    : await executeScanners(
+        cwd,
+        airgap,
+        offline ? {} : await fetchToolingTokens(config, airgap.scanners),
+      );
 
-  if (hasFlag(process.argv, "--update-baseline")) {
+  const evidence = { merged, runs, scopeGaps };
+  const update = hasFlag(process.argv, "--update-baseline");
+  const { loadBaselineForGate } = await import("../baseline.js");
+  const { baseline, issue } = await loadBaselineForGate(cwd);
+  if (update) {
     const gate = assessScanHealth(runs, scopeGaps, { ...policy, strict: true });
-    printGate(gate);
-    if (!gate.ok || !hasCompletedScan(runs)) {
-      console.error("Scan coverage cannot support a baseline update.");
-      return false;
-    }
-    await updateScanBaseline(cwd, merged);
-    return true;
+    const covered = gate.ok && hasCompletedScan(runs);
+    if (!issue) printGate(gate);
+    if (!covered) console.error("Scan coverage cannot support a baseline update.");
+    if (!issue) return covered && updateScanBaseline(cwd, merged, baseline);
   }
-  const verdict = await judgeScan(cwd, config, { merged, runs, scopeGaps }, policy);
-  await printVerdict(verdict);
+
+  const verdict = await judgeScan(config, evidence, policy, baseline, issue);
+  await printVerdict(verdict, update);
   return verdict.ok;
 }
 
@@ -113,12 +127,13 @@ async function printDelegates(delegates: readonly string[] | undefined): Promise
 async function applyAirGap(
   selected: ScannerDef[],
   config: kitConfig,
-): Promise<{ airgap: AirGapPlan; threatDataGap?: ScanScopeGap }> {
+): Promise<{ airgap: AirGapPlan; offline: boolean; threatDataGap?: ScanScopeGap }> {
   const { airGapScanners } = await import("../scanners.js");
   const { resolveAirGap } = await import("../airgap/config.js");
   const ag = resolveAirGap(config.air_gap, process.env);
   const airgap = airGapScanners(selected, ag.enabled);
-  if (!ag.enabled) return { airgap };
+  const resultPlan = { airgap, offline: ag.enabled };
+  if (!ag.enabled) return resultPlan;
   const info =
     hasFlag(process.argv, "--json") || hasFlag(process.argv, "--sarif")
       ? console.error
@@ -128,13 +143,13 @@ async function applyAirGap(
   );
   await warnRegistrySemgrep();
   const maxAgeDays = config.air_gap?.threat_data_max_age_days;
-  if (!ag.threatDataDir && maxAgeDays === undefined) return { airgap };
+  if (!ag.threatDataDir && maxAgeDays === undefined) return resultPlan;
   const result = await verifyScanThreatData(ag.threatDataDir, ag.threatDataPubkey, maxAgeDays);
   if (!result.ok) {
     const reason = sanitizeDisplayText(result.reason);
     console.error(`${c.red}✗ ${reason} (fail-closed)${c.reset}`);
     return {
-      airgap,
+      ...resultPlan,
       threatDataGap: {
         kind: "threat-data",
         target: sanitizeDisplayText(ag.threatDataDir ?? "offline bundle"),
@@ -147,20 +162,16 @@ async function applyAirGap(
     `${c.dim}verified threat-data bundle: ${result.artifacts} artifact(s) signed + checksummed${c.reset}`,
   );
   Object.assign(airgap.env, result.env);
-  return { airgap };
+  return resultPlan;
 }
 
-/**
- * Loud rejection: a registry KIT_SEMGREP_CONFIG (p/<pack>, r/<rule>, auto) would fetch rules from
- * semgrep.dev = egress, so semgrep is NOT run air-gapped. Only a LOCAL ruleset path enables
- * semgrep offline.
- */
+/** Report when the configured Semgrep rules would require a network request. */
 async function warnRegistrySemgrep(): Promise<void> {
   const { isLocalSemgrepConfig } = await import("../scanners.js");
   const semCfg = process.env.KIT_SEMGREP_CONFIG?.trim();
   if (semCfg && !isLocalSemgrepConfig(semCfg)) {
     console.error(
-      `${c.yellow}! air-gap: KIT_SEMGREP_CONFIG='${semCfg}' is a registry config (would fetch from the semgrep registry = egress) — semgrep is NOT run air-gapped. Point KIT_SEMGREP_CONFIG at a local ruleset path to enable it offline.${c.reset}`,
+      `${c.yellow}! air-gap: configured Semgrep rules require a network request. Set KIT_SEMGREP_CONFIG to a local ruleset path.${c.reset}`,
     );
   }
 }
@@ -190,23 +201,7 @@ async function verifyScanThreatData(
     };
   }
   const { verifyThreatData } = await import("../airgap/threat-data.js");
-  let publicKeyPem: string;
-  try {
-    publicKeyPem = pubRef.startsWith("-----BEGIN ") ? pubRef : readFileSync(pubRef, "utf8");
-  } catch {
-    return {
-      ok: false,
-      status: "missing",
-      reason: "threat-data bundle rejected: public key cannot be read",
-    };
-  }
-  const res = verifyThreatData({
-    dir: tdDir,
-    publicKeyPem,
-    maxAgeDays,
-    readFile: (rel) => readFileSync(resolve(tdDir, rel)),
-    resolvePath: (rel) => resolve(tdDir, rel),
-  });
+  const res = verifyThreatData(tdDir, pubRef, maxAgeDays);
   return res.ok ? res : { ...res, reason: `threat-data bundle rejected: ${res.reason}` };
 }
 
@@ -221,7 +216,8 @@ async function fetchToolingTokens(
 ): Promise<Record<string, string>> {
   const toolingTokens: Record<string, string> = {};
   const tooling = config.scan?.tooling;
-  if (!tooling?.project_id) return toolingTokens;
+  if (!tooling?.project_id || !selected.some((s) => s.needsToken && !process.env[s.needsToken]))
+    return toolingTokens;
   const { fetchInfisicalProjectSecrets } = await import("../secret-backends.js");
   const map = await fetchInfisicalProjectSecrets({
     project_id: tooling.project_id,
@@ -240,11 +236,14 @@ async function executeScanners(
   airgap: AirGapPlan,
   toolingTokens: Record<string, string>,
 ): Promise<{ merged: MergedFinding[]; runs: ScannerRun[] }> {
-  const { runScanners, scannerEnv, dropProviderExclusion } = await import("../scanners.js");
+  const { runScanners, scannerEnv, dropProviderExclusion, PROVIDER_GLOB } =
+    await import("../scanners.js");
   const { resolveToolBin } = await import("../utils/resolveTool.js");
   const { execFileNoThrow } = await import("../utils/execFileNoThrow.js");
-  const { runGrypeDirectory } = await import("../scan-grype-coverage.js");
+  const { runGrypeDirectory, runGrypeSbom } = await import("../scan-grype-coverage.js");
   const { runSemgrepWithCoverage } = await import("../scan-semgrep-coverage.js");
+  const { runOsvWithCoverage, runOsvSbomWithCoverage } = await import("../scan-osv-coverage.js");
+  const { runOsvImageWithCoverage } = await import("../scan-osv-image.js");
   const { runSnykWithCoverage } = await import("../scan-snyk-coverage.js");
   const { findIacFiles } = await import("../check-iac-detect.js");
   const { runTrivyWithCoverage } = await import("../scan-trivy-coverage.js");
@@ -257,10 +256,15 @@ async function executeScanners(
     );
   }
   const planned = scanProviders ? airgap.scanners.map(dropProviderExclusion) : airgap.scanners;
+  const verifiedImages = new Map<string, string>();
 
   return runScanners(
     {
       resolve: (bin) => resolveToolBin(bin),
+      onResult: (scanner, result) => {
+        if (scanner.evidence === "osv-image" && result.status === "ran" && result.imageId)
+          verifiedImages.set(result.id, result.imageId);
+      },
       run: async (bin, args, timeoutMs, projectDir, evidence) => {
         const scannerCwd = projectDir ? resolve(cwd, projectDir) : cwd;
         const run = (argv: string[], directory: string, limitMs?: number) =>
@@ -272,9 +276,24 @@ async function executeScanners(
             env: scannerEnv(process.env, { ...airgap.env, ...toolingTokens }, directory),
           });
         if (evidence === "grype-directory") return runGrypeDirectory(scannerCwd, args, run);
+        if (evidence === "grype-sbom") return runGrypeSbom(scannerCwd, args, run);
         if (evidence === "semgrep") return runSemgrepWithCoverage(scannerCwd, args, run);
         if (evidence === "snyk") return runSnykWithCoverage(scannerCwd, args, run);
-        if (evidence) return runTrivyWithCoverage(scannerCwd, args, evidence, run);
+        if (evidence === "osv-project")
+          return runOsvWithCoverage(scannerCwd, args, run, args.includes(`g:${PROVIDER_GLOB}`));
+        if (evidence === "osv-sbom") return runOsvSbomWithCoverage(scannerCwd, args, run);
+        if (evidence === "osv-image")
+          return runOsvImageWithCoverage(scannerCwd, args, run, (argv, directory) =>
+            execFileNoThrow("docker", argv, {
+              cwd: directory,
+              timeout: timeoutMs ?? DEFAULT_SCAN_TIMEOUT_MS,
+              env: scannerEnv(process.env, { ...airgap.env, ...toolingTokens }, directory),
+            }),
+          );
+        if (evidence) {
+          const imageId = verifiedImages.get(`osv-scanner:image:${args.at(-1)}`);
+          return runTrivyWithCoverage(scannerCwd, args, evidence, run, imageId);
+        }
         return run(args, scannerCwd);
       },
       hasEnv: (name) => Boolean(process.env[name] || toolingTokens[name]),
@@ -292,15 +311,19 @@ async function executeScanners(
  * --update-baseline: freeze the current findings as accepted (#59 noise-reduction), reusing the
  * shared .kit-baseline.json under a "scan" category.
  */
-async function updateScanBaseline(cwd: string, merged: MergedFinding[]): Promise<void> {
+async function updateScanBaseline(
+  cwd: string,
+  merged: MergedFinding[],
+  baseline: Baseline,
+): Promise<boolean> {
   const { dedupKey } = await import("../scanners.js");
-  const { loadBaseline, baselineSet, saveBaseline } = await import("../baseline.js");
-  const bl = await loadBaseline(cwd);
-  baselineSet(bl, "scan", "findings", merged.map(dedupKey));
-  await saveBaseline(bl, cwd);
+  const { baselineSet, saveBaseline } = await import("../baseline.js");
+  baselineSet(baseline, "scan", "findings", merged.map(dedupKey));
+  await saveBaseline(baseline, cwd);
   console.log(
     `${c.green}baseline updated${c.reset}  ${c.dim}${merged.length} scan finding(s) accepted into .kit-baseline.json${c.reset}`,
   );
+  return true;
 }
 
 function scanPolicy(config: kitConfig, planned: readonly ScannerDef[]) {
@@ -321,15 +344,15 @@ function assessScanHealth(
 }
 
 async function judgeScan(
-  cwd: string,
   config: kitConfig,
-  evidence: { merged: MergedFinding[]; runs: ScannerRun[]; scopeGaps: ScanScopeGap[] },
+  { merged, runs, scopeGaps }: ScanEvidence,
   policy: ReturnType<typeof scanPolicy>,
+  baseline: Baseline,
+  baselineIssue?: BaselineIssue,
 ): Promise<ScanVerdict> {
   const { suppressBaselined } = await import("../scanners.js");
-  const { loadBaseline, baselineGet } = await import("../baseline.js");
-  const accepted = new Set(baselineGet(await loadBaseline(cwd), "scan", "findings"));
-  const { merged, runs, scopeGaps } = evidence;
+  const { baselineGet } = await import("../baseline.js");
+  const accepted = new Set(baselineGet(baseline, "scan", "findings"));
   const { kept, suppressed } = suppressBaselined(merged, accepted);
   const { findings, intel } = await withExploitIntel(kept, config);
   // A CVE in CISA KEV is exploited in the wild: it fails the scan whatever its severity label says.
@@ -359,8 +382,9 @@ async function judgeScan(
     bad,
     gate,
     scopeGaps,
+    baselineIssue,
     strict,
-    ok: bad === 0 && gate.ok,
+    ok: !baselineIssue && bad === 0 && gate.ok,
   };
 }
 
@@ -397,8 +421,17 @@ async function withExploitIntel(
   };
 }
 
-async function printVerdict(v: ScanVerdict): Promise<void> {
+function printBaselineIssue(issue: BaselineIssue, update: boolean): void {
+  const label = update ? "Baseline update refused" : "Baseline policy could not be verified";
+  console.error(
+    `${c.red}✗ ${label} (${issue.status}). ${sanitizeDisplayText(issue.detail)}${c.reset}`,
+  );
+}
+
+async function printVerdict(v: ScanVerdict, update: boolean): Promise<void> {
+  if (v.baselineIssue) printBaselineIssue(v.baselineIssue, update);
   const completed = hasCompletedScan(v.runs);
+  const reportedMarks = v.runs.flatMap((run) => run.reportedMarks ?? []);
   const coverage =
     completed && v.gate.failures.length === 0 && v.gate.warnings.length === 0
       ? undefined
@@ -412,7 +445,17 @@ async function printVerdict(v: ScanVerdict): Promise<void> {
       reportGap,
     }));
     console.log(
-      JSON.stringify(toSarif(v.findings, coverage === undefined, scanners, v.scopeGaps), null, 2),
+      JSON.stringify(
+        toSarif(
+          v.findings,
+          coverage === undefined && !v.baselineIssue,
+          scanners,
+          { scopeGaps: v.scopeGaps, baselineIssue: v.baselineIssue },
+          reportedMarks,
+        ),
+        null,
+        2,
+      ),
     );
     return;
   }
@@ -430,6 +473,7 @@ async function printVerdict(v: ScanVerdict): Promise<void> {
           exploitIntel: intel,
           coverage,
           ...(v.scopeGaps.length ? { scopeGaps: v.scopeGaps } : {}),
+          ...(v.baselineIssue ? { baselineIssue: v.baselineIssue } : {}),
         },
         null,
         2,
@@ -443,7 +487,7 @@ async function printVerdict(v: ScanVerdict): Promise<void> {
   );
   printRuns(v.runs);
   console.log("");
-  printFindings(v.findings, v.suppressed, completed, v.scopeGaps.length > 0);
+  printFindings(v, completed, reportedMarks.length);
   const kev = v.findings.filter((f) => f.kev).length;
   if (v.bad > 0) {
     console.log(
@@ -468,6 +512,11 @@ function printRuns(runs: ScannerRun[]): void {
           ? `${r.status}: ${r.reason}`
           : r.status;
     console.log(`  ${mark} ${r.id}  ${c.dim}${note}${c.reset}`);
+    if (r.reportedMarks?.length) {
+      console.log(
+        `    ${c.yellow}${r.reportedMarks.length} reported unverified suppression mark(s)${c.reset}`,
+      );
+    }
   }
 }
 
@@ -486,25 +535,26 @@ function reportedBy(m: MergedFinding, key: string): string {
   return `[${m.scanners.join(", ")}: ${same}, not independent confirmations]`;
 }
 
-function printFindings(
-  findings: MergedFinding[],
-  suppressed: number,
-  completed: boolean,
-  scopeIncomplete: boolean,
-): void {
+function printFindings(v: ScanVerdict, completed: boolean, reportedMarks: number): void {
+  const { findings, suppressed, scopeGaps, baselineIssue } = v;
   if (findings.length === 0) {
     if (!completed) {
       console.log("  No scanner completed. Scan coverage is unverified.");
       return;
     }
-    if (scopeIncomplete) {
+    if (scopeGaps.length > 0) {
       console.log(
         `  ${c.yellow}Scan coverage is incomplete. No findings from the completed scans.${c.reset}`,
       );
       return;
     }
+    if (reportedMarks > 0) {
+      console.log("  No active findings. Review the reported unverified suppression marks.");
+      return;
+    }
+    const tone = baselineIssue ? c.dim : c.green;
     console.log(
-      `  ${c.green}no findings${suppressed > 0 ? " (after baseline)" : " from the scanners that ran"}${c.reset}`,
+      `  ${tone}no findings${suppressed > 0 ? " (after baseline)" : " from the scanners that ran"}${c.reset}`,
     );
     return;
   }

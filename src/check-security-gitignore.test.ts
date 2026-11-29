@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { securityCheckToJson } from "./check-run.js";
 import { checkEnvGitignored, gateStatus } from "./check-security.js";
 import { checkGitignore, findCommittedSensitive, patchGitignore } from "./check-gitignore.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -42,6 +43,27 @@ describe("effective Git ignore protection", () => {
     assert.equal(result.status, "fail");
     assert.match(result.detail, /tracked/);
     assert.ok(result.files?.includes(".env.keys"));
+  });
+
+  it("reports separate sources for a failed probe, a tracked file and an unignored file", async (t) => {
+    const dir = repo(t, ".env*\n!.env.keys\n");
+    writeFileSync(join(dir, ".env.local"), "FIXTURE_CONTENT=local\n");
+    writeFileSync(join(dir, ".env.keys"), "FIXTURE_CONTENT=keys\n");
+    execFileSync("git", ["add", "-f", "--", ".env.local"], { cwd: dir });
+
+    const result = securityCheckToJson(await checkEnvGitignored(dir));
+    assert.equal(result.status, "fail");
+    assert.equal(result.hasFindings, true);
+    assert.equal(result.scanIncomplete, undefined);
+    assert.deepEqual(
+      result.findingSources?.map(({ evidence }) => evidence),
+      [
+        { status: "missing", reported: [{ pattern: "dotenv-ignore-probe:.env.keys" }] },
+        { status: "missing", reported: [{ file: ".env.local", pattern: "dotenv-tracked" }] },
+        { status: "missing", reported: [{ file: ".env.keys", pattern: "dotenv-not-ignored" }] },
+      ],
+    );
+    assert.ok(!JSON.stringify(result).includes("FIXTURE_CONTENT"));
   });
 
   it("commented and inline-commented patterns provide no protection", async (t) => {

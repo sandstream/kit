@@ -8,6 +8,7 @@ import {
   mcpServersFromConfig,
   discoverAgentToolchain,
   discoverPlugins,
+  discoverProfileMcp,
 } from "./agent-sbom.js";
 import { toCycloneDX, toSpdx, type Component } from "./sbom.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -195,4 +196,37 @@ describe("discoverAgentToolchain: Codex skills and MCP servers", () => {
       rmTemp(dir);
     }
   });
+});
+
+it("binds Codex cwd and enabled settings and refuses an opaque env binding", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "kit-mcp-launch-codex-"));
+  t.after(() => rmTemp(dir));
+  mkdirSync(join(dir, ".codex"));
+  const config = join(dir, ".codex", "config.toml");
+  const stdio = '[mcp_servers.search]\ncommand = "fixture-tool"\nargs = ["--query", "test"]\n';
+  writeFileSync(config, stdio + 'cwd = "./first"\nenabled = true\n');
+  const original = discoverProfileMcp(dir);
+  assert.deepEqual(original.issues, []);
+  const first = original.servers[0]?.launch_sha256;
+  assert.match(first ?? "", /^[0-9a-f]{64}$/);
+  writeFileSync(config, stdio + 'cwd = "./second"\nenabled = true\n');
+  const second = discoverProfileMcp(dir).servers[0]?.launch_sha256;
+  assert.match(second ?? "", /^[0-9a-f]{64}$/);
+  assert.notEqual(second, first);
+  writeFileSync(config, stdio + 'cwd = "./second"\nenabled = false\n');
+  const disabled = discoverProfileMcp(dir).servers[0]?.launch_sha256;
+  assert.match(disabled ?? "", /^[0-9a-f]{64}$/);
+  assert.notEqual(disabled, second);
+  writeFileSync(config, stdio + 'env = { SECRET = "marker" }\n');
+  assert.deepEqual(discoverProfileMcp(dir), { issues: [], servers: [{ name: "search" }] });
+});
+
+it("reports ambiguous JSON keys as an incomplete MCP inventory", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "kit-mcp-launch-duplicate-"));
+  t.after(() => rmTemp(dir));
+  writeFileSync(
+    join(dir, ".mcp.json"),
+    '{"mcpServers":{"x":{"command":"first","comman\\u0064":"second"}}}',
+  );
+  assert.deepEqual(discoverProfileMcp(dir), { issues: [".mcp.json"], servers: [] });
 });

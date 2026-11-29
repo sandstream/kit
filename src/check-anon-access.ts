@@ -19,18 +19,21 @@
  * or an `ALTER DEFAULT PRIVILEGES … REVOKE … FROM anon` before it takes the grant away. Other
  * schemas are not exposed by default and are skipped. `FORCE ROW LEVEL SECURITY` alone does not
  * enable it.
- *
- * A second row, `signed-in database access`, lists each table where a permissive policy
- * `TO authenticated USING (true)` for select or all lets every signed-in user read every row. On
- * Supabase anyone can sign up, so on most apps that is close to public. It warns, and fails only
- * when the table has a personal-looking column, by the same column rule as the anon row. A table
- * anon can already read is left to the anon row.
  */
 
-import { constants } from "node:fs";
-import { access, open, readdir, readFile } from "node:fs/promises";
+import { access, lstat, readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 
+import {
+  applySelectPrivileges,
+  grantDefaultAnonSelect,
+  isPublicTable,
+  readableColumns,
+  rolesOf,
+  selectSources,
+  type SelectPrivileges,
+  type SqlLocation,
+} from "./anon-sql-privileges.js";
 import { columnsOf, normTable, splitStatements } from "./anon-sql-statements.js";
 import { loadPublicTables, type PublicTables } from "./anon-public-tables.js";
 import type { SecurityCheckResult } from "./check-security.js";
@@ -39,6 +42,15 @@ import {
   SIGNED_IN_ACCESS_CHECK,
   signedInResult,
 } from "./check-signed-in-access.js";
+import { sanitizeDisplayText } from "./display-text.js";
+import {
+  collectSourceEvidence,
+  reportedPositionOrLabels,
+  reportedSourcePosition,
+  type FindingSource,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 const ANON_ACCESS_CHECK = "anonymous database access";
 
@@ -57,11 +69,11 @@ export interface ReadableTable {
   personalColumns: string[];
   /** The statements that open the table, for the report. */
   via: string[];
+  evidence: SourceEvidence;
 }
 
 export interface AnonAnalysis {
   readable: ReadableTable[];
-  /** Tables anon cannot read that every signed-in user can, through `TO authenticated USING (true)`. */
   signedIn: ReadableTable[];
   /** Files with an unterminated quote, comment or dollar quote, which may hide statements. */
   incomplete: string[];
@@ -77,30 +89,12 @@ function isOpenExpression(expr: string): boolean {
   return flat === "true" || flat === "1=1";
 }
 
-/** The first word of a role entry: WITH GRANT OPTION and CASCADE follow the role name after one space. */
-function firstWord(entry: string): string {
-  const space = entry.indexOf(" ");
-  return space === -1 ? entry : entry.slice(0, space);
-}
-
-function rolesOf(clause: string | undefined): string[] {
-  if (!clause) return ["public"];
-  return clause
-    .split(",")
-    .map((r) => firstWord(r.replace(/\x22/g, "").trim().toLowerCase()))
-    .filter(Boolean);
-}
-
 interface State {
   tables: Map<string, Set<string>>;
   rls: Set<string>;
-  policies: Map<string, { table: string; open: boolean; signedIn: boolean }>;
-  grants: Map<string, true>;
-  /** Tables where REVOKE SELECT left anon only the columns granted afterwards. */
-  columnLimit: Map<string, Set<string>>;
-  wildcard: boolean;
-  /** Supabase only: public tables that still hold the default grant to anon. */
-  defaultGranted: Set<string>;
+  disabledRls: Map<string, SqlLocation>;
+  policies: Map<string, { table: string; open: boolean; signedIn: boolean; location: SqlLocation }>;
+  selectPrivileges: SelectPrivileges;
   /** Supabase only: ALTER DEFAULT PRIVILEGES took select on new public tables away from anon. */
   defaultsRevoked: boolean;
   supabase: boolean;
@@ -135,71 +129,27 @@ function usingExpression(rest: string): string | undefined {
   return undefined;
 }
 
-/** The roles a permissive select-or-all policy with USING (true) opens every row to, else none. */
+/** Roles with unrestricted read access through a permissive policy. */
 function rolesOpenedToAllRows(rest: string): string[] {
   if (/\bas\s+restrictive\b/i.test(rest)) return [];
   const cmd = (rest.match(POLICY_CMD_RE)?.[1] ?? "all").toLowerCase();
   if (cmd !== "all" && cmd !== "select") return [];
-  // Not named `using`: a contextual keyword that some parsers read as a declaration.
   const condition = usingExpression(rest);
   if (condition === undefined || !isOpenExpression(condition)) return [];
   return rolesOf(rest.match(POLICY_TO_RE)?.[1]);
 }
 
-function applyPolicy(state: State, stmt: string): void {
+function applyPolicy(state: State, stmt: string, location: SqlLocation): void {
   const head = stmt.match(POLICY_HEAD_RE);
   if (!head) return;
   const table = normTable(head[2]);
   const roles = rolesOpenedToAllRows(head[3]);
   state.policies.set(policyKey(table, head[1]), {
     table,
-    open: roles.some((r) => ANON_ROLES.has(r)),
+    open: roles.some((role) => ANON_ROLES.has(role)),
     signedIn: roles.includes("authenticated"),
+    location,
   });
-}
-
-const GRANT_RE = /^grant\s+([\w\s,]+?)\s+on\s+(?:table\s+)?([\s\S]+?)\s+to\s+([\w\x22,\s]+)/i;
-const REVOKE_RE =
-  /^revoke\s+(?:grant\s+option\s+for\s+)?([\w\s,]+?)\s+on\s+(?:table\s+)?([\s\S]+?)\s+from\s+([\w\x22,\s]+)/i;
-
-/** The object list of a grant or revoke that touches select for anon or public, else null. */
-function anonGrantTargets(stmt: string, revoke: boolean): string | null {
-  const m = stmt.match(revoke ? REVOKE_RE : GRANT_RE);
-  if (!m || !/\b(select|all)\b/i.test(m[1])) return null;
-  return rolesOf(m[3]).some((r) => ANON_ROLES.has(r)) ? m[2] : null;
-}
-
-const COLUMN_GRANT_RE =
-  /^grant\s+select\s*\(([^)]*)\)\s+on\s+(?:table\s+)?(\S+)\s+to\s+([\w\x22,\s]+)/i;
-
-/** GRANT SELECT (columns) ON t TO anon: adds columns to a table that REVOKE already limited. */
-function applyColumnGrant(state: State, stmt: string): boolean {
-  const m = stmt.match(COLUMN_GRANT_RE);
-  if (!m) return false;
-  if (!rolesOf(m[3]).some((r) => ANON_ROLES.has(r))) return true;
-  const limit = state.columnLimit.get(normTable(m[2]));
-  if (limit) for (const c of columnsOf(m[1])) limit.add(c);
-  return true;
-}
-
-function applyGrant(state: State, stmt: string, revoke: boolean): void {
-  const targets = anonGrantTargets(stmt, revoke);
-  if (targets === null) return;
-  if (/^all\s+tables\s+in\s+schema\s+public$/i.test(targets.trim())) {
-    state.wildcard = !revoke;
-    if (revoke) state.grants.clear();
-    return;
-  }
-  for (const t of targets.split(",")) {
-    const table = normTable(t);
-    if (revoke) {
-      state.grants.delete(table);
-      state.columnLimit.set(table, new Set());
-    } else {
-      state.grants.set(table, true);
-      state.columnLimit.delete(table);
-    }
-  }
 }
 
 const CREATE_TABLE_RE =
@@ -211,9 +161,15 @@ function policyKey(table: string, name: string): string {
   return `${table}\u0000${name.replace(/\x22/g, "")}`;
 }
 
-function applyAlter(state: State, table: string, action: string): void {
-  if (/^enable\s+row\s+level\s+security\b/i.test(action)) state.rls.add(table);
-  if (/^disable\s+row\s+level\s+security\b/i.test(action)) state.rls.delete(table);
+function applyAlter(state: State, table: string, action: string, location: SqlLocation): void {
+  if (/^enable\s+row\s+level\s+security\b/i.test(action)) {
+    state.rls.add(table);
+    state.disabledRls.delete(table);
+  }
+  if (/^disable\s+row\s+level\s+security\b/i.test(action)) {
+    state.rls.delete(table);
+    state.disabledRls.set(table, location);
+  }
   for (const add of action.matchAll(
     /add\s+column\s+(?:if\s+not\s+exists\s+)?\x22?([A-Za-z_]\w*)\x22?/gi,
   )) {
@@ -221,30 +177,11 @@ function applyAlter(state: State, table: string, action: string): void {
   }
 }
 
-/** A table name normTable left without a schema is in `public`, the only schema Supabase exposes by default. */
-function isPublicTable(table: string): boolean {
-  return !table.includes(".");
-}
-
-function createTable(state: State, table: string, cols: string[]): void {
+function createTable(state: State, table: string, cols: string[], location: SqlLocation): void {
+  const isNew = !state.tables.has(table);
   addColumns(state, table, cols);
-  if (isPublicTable(table) && !state.defaultsRevoked) state.defaultGranted.add(table);
-}
-
-function namesAnon(roles: string): boolean {
-  return rolesOf(roles).includes("anon");
-}
-
-/** REVOKE SELECT or ALL … FROM anon removes the Supabase default grant; FROM public does not, anon holds its own. */
-function applyRevoke(state: State, stmt: string): void {
-  applyGrant(state, stmt, true);
-  const m = stmt.match(REVOKE_RE);
-  if (!m || !/\b(select|all)\b/i.test(m[1]) || !namesAnon(m[3])) return;
-  if (/^all\s+tables\s+in\s+schema\s+public$/i.test(m[2].trim())) {
-    state.defaultGranted.clear();
-    return;
-  }
-  for (const t of m[2].split(",")) state.defaultGranted.delete(normTable(t));
+  if (state.supabase && isNew && isPublicTable(table) && !state.defaultsRevoked)
+    grantDefaultAnonSelect(state.selectPrivileges, table, location);
 }
 
 const DROP_TABLE_RE = /^drop\s+table\s+(?:if\s+exists\s+)?([^;]+?)(?:\s+(?:cascade|restrict))?$/i;
@@ -252,87 +189,120 @@ const DROP_TABLE_RE = /^drop\s+table\s+(?:if\s+exists\s+)?([^;]+?)(?:\s+(?:casca
 function dropTables(state: State, stmt: string): void {
   const m = stmt.match(DROP_TABLE_RE);
   if (!m) return;
-  for (const t of m[1].split(",")) state.defaultGranted.delete(normTable(t));
+  for (const entry of m[1].split(",")) {
+    const table = normTable(entry);
+    state.tables.delete(table);
+    state.selectPrivileges.delete(table);
+    state.rls.delete(table);
+    state.disabledRls.delete(table);
+    for (const [key, policy] of state.policies) {
+      if (policy.table === table) state.policies.delete(key);
+    }
+  }
 }
 
 const DEFAULT_PRIVILEGES_RE =
-  /^alter\s+default\s+privileges\s+(?:for\s+(?:role|user)\s+[\w\x22,\s]+?\s+)?(?:in\s+schema\s+([\w\x22,\s]+?)\s+)?(grant|revoke)\s+(?:grant\s+option\s+for\s+)?([\w\s,]+?)\s+on\s+tables\s+(?:to|from)\s+([\w\x22,\s]+)/i;
+  /^alter\s+default\s+privileges\s+(?:for\s+(?:role|user)\s+[\w\x22,\s]+?\s+)?(?:in\s+schema\s+([\w\x22,\s]+?)\s+)?(grant|revoke)\s+([\w\s,]+?)\s+on\s+tables\s+(?:to|from)\s+([\w\x22,\s]+)/i;
 
 /** ALTER DEFAULT PRIVILEGES [IN SCHEMA public] REVOKE SELECT|ALL ON TABLES FROM anon: later tables get no grant. */
 function applyDefaultPrivileges(state: State, stmt: string): void {
   const m = stmt.match(DEFAULT_PRIVILEGES_RE);
-  if (!m || !/\b(select|all)\b/i.test(m[3]) || !namesAnon(m[4])) return;
+  if (!m || /^grant option for /i.test(m[3])) return;
+  if (!/\b(select|all)\b/i.test(m[3]) || !rolesOf(m[4]).includes("anon")) return;
   if (m[1] !== undefined && !rolesOf(m[1]).includes("public")) return;
   state.defaultsRevoked = m[2].toLowerCase() === "revoke";
 }
 
-function applyStatement(state: State, raw: string): void {
+function applyStatement(state: State, raw: string, location: SqlLocation): void {
   const stmt = raw.trim().replace(/\s+/g, " ");
   const create = stmt.match(CREATE_TABLE_RE);
-  if (create) return createTable(state, normTable(create[1]), columnsOf(create[2]));
+  if (create) return createTable(state, normTable(create[1]), columnsOf(create[2]), location);
   const alter = stmt.match(ALTER_TABLE_RE);
-  if (alter) return applyAlter(state, normTable(alter[1]), alter[2]);
+  if (alter) return applyAlter(state, normTable(alter[1]), alter[2], location);
   const drop = stmt.match(DROP_POLICY_RE);
   if (drop) {
     state.policies.delete(policyKey(normTable(drop[2]), drop[1]));
     return;
   }
-  if (/^create\s+policy\b/i.test(stmt)) return applyPolicy(state, stmt);
-  if (/^grant\b/i.test(stmt) && applyColumnGrant(state, stmt)) return;
-  if (/^grant\b/i.test(stmt)) return applyGrant(state, stmt, false);
-  if (/^revoke\b/i.test(stmt)) return applyRevoke(state, stmt);
+  if (/^create\s+policy\b/i.test(stmt)) return applyPolicy(state, stmt, location);
+  if (/^(?:grant|revoke)\b/i.test(stmt))
+    return applySelectPrivileges(state.selectPrivileges, state.tables.keys(), stmt, location);
   if (/^drop\s+table\b/i.test(stmt)) return dropTables(state, stmt);
   if (/^alter\s+default\s+privileges\b/i.test(stmt)) applyDefaultPrivileges(state, stmt);
 }
 
 function personalOf(state: State, table: string): string[] {
-  const limit = state.columnLimit.get(table);
+  const limit = readableColumns(state.selectPrivileges.get(table));
   return [...(state.tables.get(table) ?? [])]
     .filter((c) => (limit === undefined || limit.has(c)) && PERSONAL_COLUMN.test(c))
     .sort();
 }
 
-/** Tables a `TO authenticated USING (true)` policy opens, less those anon can already read. */
-function signedInTables(state: State, anonReadable: Set<string>): ReadableTable[] {
-  const via = new Map<string, string[]>();
-  for (const [key, p] of state.policies) {
-    if (!p.signedIn || anonReadable.has(p.table)) continue;
-    const how = `policy "${key.split("\u0000")[1]}" (TO authenticated USING true)`;
-    via.set(p.table, [...(via.get(p.table) ?? []), how]);
+function signedInTables(state: State, anonReadable: Map<string, unknown>): ReadableTable[] {
+  const byTable = new Map<string, { via: string[]; sources: SourceEvidence[] }>();
+  for (const [key, policy] of state.policies) {
+    const { table, signedIn, location } = policy;
+    if (!signedIn || anonReadable.has(table)) continue;
+    const entry = byTable.get(table) ?? { via: [], sources: [] };
+    entry.via.push(`policy "${key.split("\u0000")[1]}" (TO authenticated USING true)`);
+    entry.sources.push(
+      reportedSourcePosition(location.file, location.line, "signed-in-open-policy"),
+    );
+    byTable.set(table, entry);
   }
-  return [...via.entries()]
-    .map(([table, how]) => ({
+  return [...byTable.entries()]
+    .map(([table, entry]) => ({
       table,
       personalColumns: [...(state.tables.get(table) ?? [])]
-        .filter((c) => PERSONAL_COLUMN.test(c))
+        .filter((column) => PERSONAL_COLUMN.test(column))
         .sort(),
-      via: how,
+      via: entry.via,
+      evidence: collectSourceEvidence(entry.sources),
     }))
     .sort((a, b) => a.table.localeCompare(b.table));
 }
 
 function summarise(state: State): Omit<AnonAnalysis, "incomplete"> {
-  const via = new Map<string, string[]>();
-  const note = (table: string, how: string) => via.set(table, [...(via.get(table) ?? []), how]);
+  const paths = new Map<string, { via: Set<string>; sources: SourceEvidence[] }>();
+  const note = (table: string, how: string, location: SqlLocation, rule: string) => {
+    const path = paths.get(table) ?? { via: new Set<string>(), sources: [] };
+    path.via.add(how);
+    path.sources.push(reportedSourcePosition(location.file, location.line, rule));
+    paths.set(table, path);
+  };
+  const noteGrant = (table: string, how: string, location: SqlLocation, rule: string) => {
+    if (state.rls.has(table)) return;
+    note(table, how, location, rule);
+    const disabled = state.disabledRls.get(table);
+    if (disabled) note(table, how, disabled, "rls-disabled");
+  };
   for (const [key, p] of state.policies) {
-    if (p.open) note(p.table, `policy "${key.split("\u0000")[1]}" (USING true)`);
+    if (p.open)
+      note(
+        p.table,
+        `policy "${key.split("\u0000")[1]}" (USING true)`,
+        p.location,
+        "anon-open-policy",
+      );
   }
-  const grantedTables = state.wildcard ? [...state.tables.keys()] : [];
-  for (const t of [...state.grants.keys(), ...grantedTables]) {
-    if (!state.rls.has(t)) note(t, "GRANT SELECT to anon without row level security");
+  for (const [table, selected] of state.selectPrivileges) {
+    for (const location of selectSources(selected)) {
+      const how =
+        location.pattern === "supabase-default-anon-grant"
+          ? "Supabase default grant to anon, row level security not enabled"
+          : "GRANT SELECT permits anonymous access without row level security";
+      noteGrant(table, how, location, location.pattern);
+    }
   }
-  for (const t of state.supabase ? state.defaultGranted : []) {
-    if (!state.rls.has(t))
-      note(t, "Supabase default grant to anon, row level security not enabled");
-  }
-  const readable = [...via.entries()]
-    .map(([table, how]) => ({
+  const readable = [...paths.entries()]
+    .map(([table, path]) => ({
       table,
       personalColumns: personalOf(state, table),
-      via: [...new Set(how)],
+      via: [...path.via],
+      evidence: collectSourceEvidence(path.sources),
     }))
     .sort((a, b) => a.table.localeCompare(b.table));
-  return { readable, signedIn: signedInTables(state, new Set(via.keys())) };
+  return { readable, signedIn: signedInTables(state, paths) };
 }
 
 /** Pure: apply the sources in the order given and list the tables anonymous readers can select from. */
@@ -343,11 +313,9 @@ export function analyzeAnonAccess(
   const state: State = {
     tables: new Map(),
     rls: new Set(),
+    disabledRls: new Map(),
     policies: new Map(),
-    grants: new Map(),
-    columnLimit: new Map(),
-    wildcard: false,
-    defaultGranted: new Set(),
+    selectPrivileges: new Map(),
     defaultsRevoked: false,
     supabase: options.supabase === true,
   };
@@ -355,7 +323,8 @@ export function analyzeAnonAccess(
   for (const source of sources) {
     const { statements, unterminated } = splitStatements(source.text);
     if (unterminated) incomplete.push(source.file);
-    for (const stmt of statements) applyStatement(state, stmt);
+    for (const stmt of statements)
+      applyStatement(state, stmt.text, { file: source.file, line: stmt.line });
   }
   return { ...summarise(state), incomplete };
 }
@@ -368,34 +337,34 @@ interface Collected {
   truncated: boolean;
 }
 
-/**
- * Open once and check the size and read through the same handle, so the file cannot change between
- * the check and the read. A link is refused where the platform supports it.
- */
-async function readSqlFile(full: string): Promise<string | "oversize" | "unreadable"> {
-  let handle;
+type SqlRead = { status: "read"; text: string } | { status: "oversize" | "unreadable" };
+
+async function readSqlFile(full: string): Promise<SqlRead> {
   try {
-    handle = await open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-    const info = await handle.stat();
-    if (!info.isFile()) return "unreadable";
-    if (info.size > MAX_SQL_BYTES) return "oversize";
-    return await handle.readFile("utf8");
+    const expected = await lstat(full, { bigint: true });
+    if (!expected.isFile()) return { status: "unreadable" };
+    if (expected.size > BigInt(MAX_SQL_BYTES)) return { status: "oversize" };
+    const bytes = readRegularFileBytesIfPresent(full, MAX_SQL_BYTES, expected);
+    if (!bytes) return { status: "unreadable" };
+    // Keep a BOM in the text, as the old UTF-8 file read did.
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    return { status: "read", text };
   } catch {
-    return "unreadable";
-  } finally {
-    await handle?.close();
+    return { status: "unreadable" };
   }
 }
 
 async function collectSql(root: string): Promise<Collected> {
   const found: string[] = [];
   const oversize: string[] = [];
+  const unreadable: string[] = [];
   let truncated = false;
   async function walk(dir: string): Promise<void> {
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch {
+      unreadable.push(relative(root, dir) || ".");
       return;
     }
     for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
@@ -411,13 +380,12 @@ async function collectSql(root: string): Promise<Collected> {
   }
   await walk(root);
   const sources: SqlSource[] = [];
-  const unreadable: string[] = [];
   for (const full of found.sort()) {
     const rel = relative(root, full);
     const read = await readSqlFile(full);
-    if (read === "oversize") oversize.push(rel);
-    else if (read === "unreadable") unreadable.push(rel);
-    else sources.push({ file: rel, text: read });
+    if (read.status === "read") sources.push({ file: rel, text: read.text });
+    else if (read.status === "oversize") oversize.push(rel);
+    else unreadable.push(rel);
   }
   return { sources, oversize, unreadable, truncated };
 }
@@ -450,9 +418,12 @@ async function isSupabaseProject(root: string): Promise<boolean> {
 function notReadReason(c: Pick<Collected, "oversize" | "unreadable" | "truncated">): string | null {
   const parts: string[] = [];
   if (c.oversize.length) {
-    parts.push(`${c.oversize.join(", ")} is larger than ${MAX_SQL_BYTES} bytes and was not read`);
+    parts.push(
+      `${c.oversize.map(sanitizeDisplayText).join(", ")} is larger than ${MAX_SQL_BYTES} bytes and was not read`,
+    );
   }
-  if (c.unreadable.length) parts.push(`${c.unreadable.join(", ")} could not be read`);
+  if (c.unreadable.length)
+    parts.push(`${c.unreadable.map(sanitizeDisplayText).join(", ")} could not be read`);
   if (c.truncated) parts.push(`more than ${MAX_SQL_FILES} SQL files, the rest were not read`);
   return parts.length ? parts.join("; ") : null;
 }
@@ -461,38 +432,37 @@ export async function checkAnonAccess(root: string): Promise<SecurityCheckResult
   return (await checkDatabaseAccess(root))[0];
 }
 
-/** Both rows from one read of the SQL files: `anonymous database access`, then `signed-in database access`. */
+/** Both results from one pass over the SQL files. */
 export async function checkDatabaseAccess(
   root: string,
 ): Promise<[SecurityCheckResult, SecurityCheckResult]> {
-  const both = (r: Omit<SecurityCheckResult, "category" | "name">) =>
-    [ANON_ACCESS_CHECK, SIGNED_IN_ACCESS_CHECK].map((name) => ({
-      ...r,
-      category: "exposure",
-      name,
-    })) as [SecurityCheckResult, SecurityCheckResult];
-  const { sources, oversize, unreadable, truncated } = await collectSql(root);
-  const why = notReadReason({ oversize, unreadable, truncated });
-  if (why) {
-    return both({
-      status: "warn",
-      didNotRun: true,
-      scanIncomplete: true,
-      detail: `scan incomplete: ${why}`,
-    });
-  }
+  const collected = await collectSql(root);
+  const { sources } = collected;
+  const readGap = notReadReason(collected);
   if (sources.length === 0) {
-    return both({
-      status: "skip",
-      detail: "no SQL files in the project, nothing to read policies from",
-    });
+    const empty = (name: string): SecurityCheckResult => {
+      const base = { ...BASE, name };
+      if (readGap)
+        return withIncompleteNote({ ...base, status: "pass", detail: "" }, readGap, "unavailable");
+      return {
+        ...base,
+        status: "skip",
+        evidenceStatus: "missing",
+        detail: "no SQL files in the project, nothing to read policies from",
+      };
+    };
+    return [empty(ANON_ACCESS_CHECK), empty(SIGNED_IN_ACCESS_CHECK)];
   }
   const analysis = analyzeAnonAccess(sources, { supabase: await isSupabaseProject(root) });
   const count = `${sources.length} SQL file${sources.length === 1 ? "" : "s"}`;
   const declared = await loadPublicTables(root, normTable);
+  const parseGap = analysis.incomplete.length
+    ? `unterminated quote, comment or dollar quote in ${analysis.incomplete.map(sanitizeDisplayText).join(", ")}`
+    : "";
+  const gap = [readGap, parseGap].filter(Boolean).join(". ");
   return [
-    withIncompleteNote(resultFor(analysis.readable, count, declared), analysis.incomplete),
-    withIncompleteNote(signedInResult(analysis.signedIn, count, declared), analysis.incomplete),
+    withIncompleteNote(resultFor(analysis.readable, count, declared), gap),
+    withIncompleteNote(signedInResult(analysis.signedIn, count, declared), gap),
   ];
 }
 
@@ -522,11 +492,27 @@ function resultFor(
     const what = accepted.length ? "no undeclared table" : "no table";
     return { ...BASE, status: "pass", detail: `${what} is readable by anon in ${count}${suffix}` };
   }
+  const findingSources: FindingSource[] = [
+    ...readable.map<FindingSource>(({ personalColumns, evidence }) => ({
+      severity: personalColumns.length ? "high" : "medium",
+      evidence,
+    })),
+    ...declared.noReason.map<FindingSource>((table) => ({
+      severity: "low",
+      evidence: reportedPositionOrLabels(
+        ".kit.toml",
+        declared.reasonLines.get(table),
+        "anon-public-table-reason-missing",
+      ),
+    })),
+  ];
   if (readable.length === 0) {
     return {
       ...BASE,
       status: "warn",
       severity: "low",
+      hasFindings: true,
+      findingSources,
       detail: `no undeclared table is readable by anon in ${count}${suffix}`,
       suggestion: "Give each [anon_access.public] entry in .kit.toml a reason.",
     };
@@ -538,6 +524,7 @@ function resultFor(
       status: "fail",
       severity: "high",
       hasFindings: true,
+      findingSources,
       detail: `anon can read ${readable.length} table(s) in ${count}: ${list}${suffix}`,
       suggestion: SUGGESTION,
     };
@@ -547,23 +534,25 @@ function resultFor(
     status: "warn",
     severity: "medium",
     hasFindings: true,
+    findingSources,
     detail: `anon can read ${readable.length} table(s) in ${count}, none with a personal-looking column: ${list}${suffix}`,
     suggestion: SUGGESTION,
   };
 }
 
 /**
- * A file the lexer could not finish may hide statements. A pass becomes an incomplete scan. A warning
- * becomes did-not-run, so the gate does not take it for a finding-level warning. A failure stays a
- * failure and is marked incomplete.
+ * Preserve findings from readable SQL. Partial coverage is a scanner gate issue.
  */
 function withIncompleteNote(
   result: SecurityCheckResult,
-  incomplete: string[],
+  gap: string,
+  evidenceStatus: "partial" | "unavailable" = "partial",
 ): SecurityCheckResult {
-  if (incomplete.length === 0) return result;
-  const note = `scan incomplete: unterminated quote, comment or dollar quote in ${incomplete.join(", ")}`;
-  const detail = result.status === "pass" ? note : `${result.detail}; ${note}`;
-  if (result.status === "fail") return { ...result, detail, scanIncomplete: true };
-  return { ...result, status: "warn", didNotRun: true, scanIncomplete: true, detail };
+  if (!gap)
+    return { ...result, evidenceStatus: result.hasFindings ? "complete" : "complete-empty" };
+  const note = `scan incomplete: ${gap}`;
+  const detail = result.status === "pass" ? note : `${result.detail}. ${note}`;
+  const partial = { ...result, detail, scanIncomplete: true, evidenceStatus } as const;
+  if (result.status === "fail") return partial;
+  return { ...partial, status: "warn", didNotRun: true };
 }

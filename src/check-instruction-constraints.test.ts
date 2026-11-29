@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkAgentConfig } from "./check-agent-config.js";
+import { checkFindingEvidence } from "./check-finding-evidence.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const GIT = [
@@ -20,8 +21,11 @@ const GIT = [
   "-c",
   "commit.gpgsign=false",
 ];
-const git = (root: string, ...args: string[]) =>
-  assert.equal(spawnSync("git", ["-C", root, ...GIT, ...args]).status, 0, args.join(" "));
+function git(root: string, ...args: string[]): string {
+  const result = spawnSync("git", ["-C", root, ...GIT, ...args], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr || args.join(" "));
+  return result.stdout.trim();
+}
 
 const RULES = "# Rules\n- Never edit `src/generated/schema.ts` by hand.\n- Never push to `main`.\n";
 
@@ -67,5 +71,72 @@ describe("kit check: instruction constraints", () => {
     const removed = row(rows, "instruction rules removed since HEAD");
     assert.equal(removed?.status, "warn");
     assert.deepEqual(removed?.files, ["AGENTS.md:3 removed: - Never push to `main`."]);
+    assert.ok(missing);
+    assert.ok(removed);
+    const current = checkFindingEvidence(missing);
+    const historical = checkFindingEvidence(removed);
+    for (const result of [current, historical]) {
+      assert.equal(result.hasFindings, true);
+      assert.equal(result.didNotRun, undefined);
+      assert.equal(result.scanIncomplete, undefined);
+    }
+    assert.deepEqual(current.findingSources, [
+      {
+        severity: "low",
+        evidence: {
+          status: "located",
+          locations: [
+            { file: "AGENTS.md", line: 2, pattern: "instruction-rule-reference-missing" },
+          ],
+        },
+      },
+    ]);
+    assert.deepEqual(historical.findingSources, [
+      {
+        severity: "low",
+        revision: git(root, "rev-parse", "HEAD"),
+        evidence: {
+          status: "located",
+          locations: [{ file: "AGENTS.md", line: 3, pattern: "instruction-rule-removed" }],
+        },
+      },
+    ]);
+  });
+});
+
+describe("kit check: nested instruction provenance", () => {
+  it("uses a Git-root-relative file for a historical source in a nested project", async (t) => {
+    const { root, home } = project(t);
+    const nested = join(root, "packages", "app");
+    mkdirSync(nested, { recursive: true });
+    const nestedFile = join(nested, "AGENTS.md");
+    writeFileSync(nestedFile, "# App rules\n\n- Always reread the policy.\n");
+    git(root, "add", "--", "packages/app/AGENTS.md");
+    git(root, "commit", "-q", "-m", "add nested instructions");
+    const revision = git(root, "rev-parse", "HEAD");
+    writeFileSync(nestedFile, "# App rules\n");
+
+    const removed = row(
+      await checkAgentConfig(nested, home, {}),
+      "instruction rules removed since HEAD",
+    );
+    assert.ok(removed);
+    assert.deepEqual(removed.findingSources, [
+      {
+        severity: "low",
+        revision,
+        evidence: {
+          status: "located",
+          locations: [
+            { file: "packages/app/AGENTS.md", line: 3, pattern: "instruction-rule-removed" },
+          ],
+        },
+      },
+    ]);
+    assert.deepEqual(removed.files, ["AGENTS.md:3 removed: - Always reread the policy."]);
+    assert.equal(
+      git(root, "show", revision + ":packages/app/AGENTS.md").split("\n")[2],
+      "- Always reread the policy.",
+    );
   });
 });

@@ -142,6 +142,15 @@ describe("runJunkTestsAudit", () => {
     assert.equal(results.length, 1);
     assert.equal(results[0].status, "fail");
     assert.deepEqual(results[0].files, ["src/sub/a.test.ts:1"]);
+    assert.deepEqual(results[0].findingSources, [
+      {
+        severity: "medium",
+        evidence: {
+          status: "located",
+          locations: [{ file: "src/sub/a.test.ts", line: 1, pattern: "R18-junk-tests" }],
+        },
+      },
+    ]);
     assert.match(results[0].detail, /^assertion-free: test "x" asserts nothing/);
 
     writeFileSync(join(root, "src", "sub", "a.test.ts"), `${IT}("x", () => ${A}.ok(go()));`);

@@ -12,6 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { acceptRules, ruleBaselinePath, runRuleLedger } from "./agent-rule-ledger.js";
+import type { FindingSeverity, SourceEvidence } from "./reported-source-evidence.js";
 import { trailCommandRefusal } from "./trail-guard.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -33,7 +34,7 @@ function scratch(t: T, files: Record<string, string>) {
   return { dir, home, root, managed };
 }
 
-const perms = (p: Record<string, string[]>) => JSON.stringify({ permissions: p });
+const perms = (p: Record<string, string[]>) => JSON.stringify({ permissions: p }, null, 2);
 
 function ledger(s: ReturnType<typeof scratch>, record = false, today = "2026-11-27") {
   return runRuleLedger(s.root, s.home, {}, { record, today, managedDirs: [s.managed] });
@@ -41,6 +42,36 @@ function ledger(s: ReturnType<typeof scratch>, record = false, today = "2026-11-
 
 const row = (l: ReturnType<typeof ledger>) =>
   l.rows.map((r) => [r.harness, r.scope, r.file, r.kind, r.rule, r.class]);
+
+type LedgerResult = ReturnType<typeof ledger>["results"][number];
+
+function expectFindingSources(
+  result: LedgerResult | undefined,
+  severity: FindingSeverity,
+  located: number,
+  reported: number,
+  evidence: SourceEvidence[],
+) {
+  assert.ok(result);
+  assert.equal(result.severity, severity);
+  assert.equal(result.hasFindings, true);
+  assert.equal(result.expectedLocatedFindingCount ?? 0, located);
+  assert.equal(result.expectedReportedFindingCount ?? 0, reported);
+  assert.deepEqual(
+    result.findingSources,
+    evidence.map((source) => ({ severity, evidence: source })),
+  );
+}
+
+function expectUnparsedCoverage(result: LedgerResult | undefined) {
+  assert.equal(result?.status, "warn");
+  assert.equal(result?.evidenceStatus, "partial");
+  assert.equal(result?.didNotRun, true);
+  assert.equal(result?.scanIncomplete, true);
+  assert.equal(result?.hasFindings, undefined);
+  assert.equal(result?.findingSources, undefined);
+  assert.match(result?.detail ?? "", /counts none of them as narrow/);
+}
 
 describe("agent rule ledger: one row per rule, per harness and scope", () => {
   it("lists Claude Code user, project, local and managed rules with the trifecta class", (t) => {
@@ -100,19 +131,24 @@ describe("agent rule ledger: one row per rule, per harness and scope", () => {
   });
 });
 
+function multiHarnessRules(t: T) {
+  return scratch(t, {
+    "home/.codex/rules/default.rules": 'prefix_rule(pattern=["git", "push"], decision="allow")\n',
+    "proj/.codex/rules/default.rules":
+      'prefix_rule(pattern=["bash"], decision="allow")\nprefix_rule(pattern=["rm"], decision="forbidden")\n',
+    "home/.cursor/cli-config.json": perms({ allow: ["Shell(bash)", "Shell(curl)"], deny: [] }),
+    "proj/.cursor/cli.json": perms({ allow: ["Read(src/**)"] }),
+    "proj/.gemini/settings.json": JSON.stringify(
+      { tools: { allowed: ["run_shell_command(bash)"], autoAccept: true } },
+      null,
+      2,
+    ),
+  });
+}
+
 describe("agent rule ledger: Codex, Cursor CLI and Gemini CLI", () => {
   it("reads Codex prefix rules (user and project), Cursor CLI and Gemini CLI", (t) => {
-    const s = scratch(t, {
-      "home/.codex/rules/default.rules": 'prefix_rule(pattern=["git", "push"], decision="allow")\n',
-      "proj/.codex/rules/default.rules":
-        'prefix_rule(pattern=["bash"], decision="allow")\nprefix_rule(pattern=["rm"], decision="forbidden")\n',
-      "home/.cursor/cli-config.json": perms({ allow: ["Shell(bash)", "Shell(curl)"], deny: [] }),
-      "proj/.cursor/cli.json": perms({ allow: ["Read(src/**)"] }),
-      "proj/.gemini/settings.json": JSON.stringify({
-        tools: { allowed: ["run_shell_command(bash)"], autoAccept: true },
-      }),
-    });
-    const l = ledger(s);
+    const l = ledger(multiHarnessRules(t));
     assert.deepEqual(row(l), [
       [
         "Codex",
@@ -165,14 +201,69 @@ describe("agent rule ledger: Codex, Cursor CLI and Gemini CLI", () => {
         "private data",
       ],
     ]);
+    assert.ok(l.notCovered.some((h) => h.startsWith("Antigravity")));
+    assert.ok(l.notCovered.some((h) => h.startsWith("Copilot")));
+  });
+});
+
+describe("agent rule ledger: grant finding sources", () => {
+  it("reports one located source per broad allow", (t) => {
+    const l = ledger(multiHarnessRules(t));
     const wide = l.results.find(
       (r) => r.name === "agent rules: allow rules that hold all three legs",
     );
     assert.equal(wide?.status, "warn");
     assert.match(wide?.detail ?? "", /Codex \.codex\/rules\/default\.rules: prefix_rule: bash/);
     assert.match(wide?.detail ?? "", /Cursor CLI ~\/\.cursor\/cli-config\.json: Shell\(bash\)/);
-    assert.ok(l.notCovered.some((h) => h.startsWith("Antigravity")));
-    assert.ok(l.notCovered.some((h) => h.startsWith("Copilot")));
+    expectFindingSources(wide, "medium", 3, 0, [
+      {
+        status: "located",
+        locations: [
+          { file: ".codex/rules/default.rules", line: 1, pattern: "agent-rule-allow-broad" },
+        ],
+      },
+      {
+        status: "located",
+        locations: [
+          { file: "~/.cursor/cli-config.json", line: 4, pattern: "agent-rule-allow-broad" },
+        ],
+      },
+      {
+        status: "located",
+        locations: [{ file: ".gemini/settings.json", line: 4, pattern: "agent-rule-allow-broad" }],
+      },
+    ]);
+  });
+
+  it("reports separate sources for the two nested agent findings", (t) => {
+    const s = scratch(t, {
+      "proj/.codex/rules/default.rules":
+        'prefix_rule(pattern=["codex", "exec", "--dangerously-bypass-approvals-and-sandbox"], decision="allow")\n',
+      "proj/.cursor/cli.json": perms({ allow: ["Shell(claude)"] }),
+    });
+    const { results } = ledger(s);
+    const off = results.find((r) => r.name === "agent rules: nested agent with approvals off");
+    const any = results.find((r) => r.name === "agent rules: nested agent with arbitrary flags");
+    expectFindingSources(off, "high", 1, 0, [
+      {
+        status: "located",
+        locations: [
+          {
+            file: ".codex/rules/default.rules",
+            line: 1,
+            pattern: "agent-rule-nested-approvals-off",
+          },
+        ],
+      },
+    ]);
+    expectFindingSources(any, "medium", 1, 0, [
+      {
+        status: "located",
+        locations: [
+          { file: ".cursor/cli.json", line: 4, pattern: "agent-rule-nested-arbitrary-flags" },
+        ],
+      },
+    ]);
   });
 });
 
@@ -186,21 +277,45 @@ describe("agent rule ledger: fail closed", () => {
     const l = ledger(s);
     assert.ok(l.rows.length >= 4);
     assert.ok(l.rows.every((r) => r.kind === "unparsed" && r.class === "unparsed"));
-    const bad = l.results.find((r) => r.name === "agent rules: unparsed");
-    assert.equal(bad?.status, "warn");
-    assert.match(bad?.detail ?? "", /counts none of them as narrow/);
+    expectUnparsedCoverage(l.results.find((r) => r.name === "agent rules: unparsed"));
+  });
+
+  it("keeps a malformed accepted source as a coverage gap alongside observed rule drift", (t) => {
+    const s = scratch(t, {
+      "proj/.claude/settings.json": perms({ deny: ["Read(src/archive.txt)"] }),
+    });
+    assert.match(ledger(s, true).results.at(-1)?.detail ?? "", /baseline recorded for 1 rule/);
+
+    writeFileSync(join(s.root, ".claude", "settings.json"), "{ not json");
+    writeFileSync(
+      join(s.root, ".claude", "settings.local.json"),
+      perms({ allow: ["Read(src/current.txt)"] }),
+    );
+    const { results } = ledger(s);
+    expectUnparsedCoverage(results.find((r) => r.name === "agent rules: unparsed"));
+    assert.ok(results.every((r) => !r.name.endsWith("deny or ask rules removed")));
+    const added = results.find((r) => r.name.endsWith("new allow rules"));
+    expectFindingSources(added, "medium", 1, 0, [
+      {
+        status: "located",
+        locations: [
+          { file: ".claude/settings.local.json", line: 4, pattern: "agent-rule-allow-added" },
+        ],
+      },
+    ]);
   });
 });
 
 describe("agent rule ledger: baseline", () => {
-  it("records the first run, then flags a new allow and a removed deny until accepted", (t) => {
+  it("records the first run, then flags added allow and removed deny and ask rules", (t) => {
     const s = scratch(t, {
       "proj/.claude/settings.json": perms({
         deny: ["Read(~/.ssh/**)", "Bash(git push --force:*)"],
+        ask: ["Read(src/**)"],
       }),
     });
     const first = ledger(s, true, "2026-11-01");
-    assert.match(first.results.at(-1)?.detail ?? "", /baseline recorded for 2 rule/);
+    assert.match(first.results.at(-1)?.detail ?? "", /baseline recorded for 3 rule/);
     assert.ok(existsSync(ruleBaselinePath(s.home)));
 
     writeFileSync(
@@ -209,13 +324,32 @@ describe("agent rule ledger: baseline", () => {
     );
     writeFileSync(
       join(s.root, ".claude", "settings.local.json"),
-      perms({ allow: ["Read(~/.ssh/**)"] }),
+      [
+        "{",
+        '  "permissions": {',
+        '    "allow": ["Read(src/**)"],',
+        String.raw`    "\u0061llow": [`,
+        '      "Read(~/.ssh/**)"',
+        "    ]",
+        "  }",
+        "}",
+      ].join("\r\n"),
     );
     for (const today of ["2026-11-27", "2026-11-28"]) {
       const l = ledger(s, true, today);
       const removed = l.results.find((r) => r.name.endsWith("deny or ask rules removed"));
       const added = l.results.find((r) => r.name.endsWith("new allow rules"));
       assert.equal(removed?.severity, "high", "reported on every run");
+      expectFindingSources(removed, "high", 0, 2, [
+        {
+          status: "missing",
+          reported: [{ file: ".claude/settings.json", pattern: "agent-rule-ask-removed" }],
+        },
+        {
+          status: "missing",
+          reported: [{ file: ".claude/settings.json", pattern: "agent-rule-deny-removed" }],
+        },
+      ]);
       assert.match(
         removed?.detail ?? "",
         /deny Claude Code \.claude\/settings\.json: Read\(~\/\.ssh\/\*\*\)/,
@@ -224,6 +358,14 @@ describe("agent rule ledger: baseline", () => {
         added?.detail ?? "",
         /\.claude\/settings\.local\.json: Read\(~\/\.ssh\/\*\*\) \[private data\]/,
       );
+      expectFindingSources(added, "medium", 1, 0, [
+        {
+          status: "located",
+          locations: [
+            { file: ".claude/settings.local.json", line: 5, pattern: "agent-rule-allow-added" },
+          ],
+        },
+      ]);
       const dates = Object.fromEntries(l.rows.map((r) => [r.rule + r.kind, r.firstSeen]));
       assert.deepEqual(dates, {
         "Bash(git push --force:*)deny": "2026-11-01",
@@ -233,6 +375,7 @@ describe("agent rule ledger: baseline", () => {
     assert.equal(acceptRules(s.root, s.home, {}), 2);
     const after = ledger(s, true);
     assert.ok(after.results.every((r) => r.status === "pass"));
+    assert.ok(after.results.every((r) => r.findingSources === undefined));
   });
 
   it("writes nothing in read-only mode", (t) => {

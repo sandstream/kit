@@ -23,6 +23,56 @@ describe("osvSeverity", () => {
   });
 });
 
+it("retains each advisory's own source and score when neighboring evidence is incomplete", () => {
+  const r = osvFinding(
+    "osv-scanner (deps)",
+    JSON.stringify({
+      results: [
+        {
+          source: { path: "app/package-lock.json", type: "lockfile" },
+          packages: [
+            {
+              ...pkg("a", "1.0.0", ["5.0"]),
+              vulnerabilities: [{ id: "fixture-low" }, { id: "fixture-high" }, null],
+              groups: [
+                { ids: ["fixture-low"], max_severity: "3.0" },
+                { ids: ["fixture-high"], max_severity: "8.0" },
+              ],
+            },
+          ],
+        },
+        {
+          source: { path: "service/go.sum", type: "lockfile" },
+          packages: [
+            {
+              ...pkg("go.example/a", "1.0.0", [], "Go"),
+              vulnerabilities: [{ id: "fixture-unrated" }],
+            },
+          ],
+        },
+      ],
+    }),
+  );
+  const position = (file: string, pattern: string) => ({
+    status: "missing",
+    reported: [{ file, pattern }],
+  });
+  const npm = { ecosystem: "npm", name: "a", version: "1.0.0" };
+  assert.deepEqual(r.findingSources, [
+    { severity: "low", package: npm, evidence: position("app/package-lock.json", "fixture-low") },
+    {
+      severity: "high",
+      package: npm,
+      evidence: position("app/package-lock.json", "fixture-high"),
+    },
+    {
+      severity: "high",
+      package: { ecosystem: "Go", name: "go.example/a", version: "1.0.0" },
+      evidence: position("service/go.sum", "fixture-unrated"),
+    },
+  ]);
+});
+
 describe("osvFinding", () => {
   it("rates the row by the worst hole, not a fixed high", () => {
     const r = osvFinding(

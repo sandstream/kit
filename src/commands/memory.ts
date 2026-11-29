@@ -31,7 +31,7 @@ import {
 import { effectiveMemoryClass, formatClassResolution } from "../memory/effective-class.js";
 import { sparkline, fmtTokens } from "../memory/stats.js";
 import { indexAllHarnesses } from "../memory/parser.js";
-import { mergeDb, type MergeResult } from "../memory/merge.js";
+import type { MergeResult } from "../memory/merge.js";
 import { mergePayloadChanges } from "./memory-merge-summary.js";
 import {
   createProjectMapper,
@@ -60,7 +60,7 @@ import {
   getMemoryKeyPath,
 } from "../memory/backup.js";
 import { ensureKitWrapper } from "../kit-wrapper.js";
-import { syncFromExport } from "../memory/sync.js";
+import { mergeRawExport, syncFromExport } from "../memory/sync.js";
 import {
   loadSyncConfig,
   pushMemory,
@@ -124,6 +124,7 @@ import { memPalClaim, memPalTransition } from "./memory-pal-claims.js";
 import {
   saveThread,
   listThreads,
+  readThreadStore,
   removeThread,
   latestSessionId,
   resolveThread,
@@ -565,7 +566,7 @@ async function memMerge(): Promise<boolean> {
   const remapProject = flagValue(process.argv, "--remap-project");
   const db = openMemoryDb();
   try {
-    const r = mergeDb(db, sourcePath, memoryScopeOptions());
+    const r = mergeRawExport(db, sourcePath, memoryScopeOptions());
     reportPendingTransfer(r);
     if (mergePayloadChanges(r) === 0) {
       // `sessions` is inflated by merge even for a fully-redundant source — don't
@@ -1769,9 +1770,7 @@ async function memSave(): Promise<boolean> {
 async function memThreads(): Promise<boolean> {
   const jsonMode = hasFlag(process.argv, "--json");
   const projectPath = hasFlag(process.argv, "--global") ? undefined : getCurrentProjectRoot();
-  const db = openMemoryDb();
-  const list = listThreads(db, { projectPath });
-  db.close();
+  const list = readThreadStore((db) => listThreads(db, { projectPath })) ?? [];
   if (jsonMode) {
     console.log(JSON.stringify(list));
     return true;
@@ -1799,9 +1798,7 @@ async function memResume(): Promise<boolean> {
     return false;
   }
   const projectPath = hasFlag(process.argv, "--global") ? undefined : getCurrentProjectRoot();
-  const db = openMemoryDb();
-  const t = resolveThread(db, ref, { projectPath });
-  db.close();
+  const t = readThreadStore((db) => resolveThread(db, ref, { projectPath }));
   if (!t) {
     console.error(`${c.red}no saved copilot '${ref}'${c.reset}`);
     return false;

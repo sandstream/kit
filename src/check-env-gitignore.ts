@@ -4,6 +4,7 @@ import {
   type IgnoreCheckResult,
 } from "./check-gitignore.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { reportedFindingLabels } from "./reported-source-evidence.js";
 import { runRequiredInspection } from "./required-security-inspection.js";
 
 type EnvIgnoreInspector = (root: string) => Promise<IgnoreCheckResult | null>;
@@ -41,6 +42,18 @@ function ignoreVerdict(report: IgnoreCheckResult): SecurityCheckResult | null {
       detail: "Git ignores dotenv probe paths; no exposed or tracked dotenv secret files",
     };
   }
+  const severity = "high" as const;
+  const findingSources = [
+    ...report.missingRulePatterns.map((pattern) =>
+      reportedFindingLabels(undefined, `dotenv-ignore-probe:${pattern}`),
+    ),
+    ...[...new Set(report.trackedFiles)].map((path) =>
+      reportedFindingLabels(path, "dotenv-tracked"),
+    ),
+    ...[...new Set(report.unignoredFiles)].map((path) =>
+      reportedFindingLabels(path, "dotenv-not-ignored"),
+    ),
+  ].map((evidence) => ({ severity, evidence }));
   return {
     ...check,
     status: "fail",
@@ -48,7 +61,10 @@ function ignoreVerdict(report: IgnoreCheckResult): SecurityCheckResult | null {
       .map((entry) => `${JSON.stringify(entry.pattern)}: ${entry.reason}`)
       .join("; "),
     files: [...new Set([...report.trackedFiles, ...report.unignoredFiles])],
-    severity: "high",
+    severity,
+    hasFindings: true,
+    expectedReportedFindingCount: findingSources.length,
+    findingSources,
     suggestion:
       "Run kit fix for ignore rules. Review already tracked files separately; ignore rules cannot untrack them.",
   };

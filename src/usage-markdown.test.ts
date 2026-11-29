@@ -81,6 +81,8 @@ describe("kit usage --markdown", () => {
     const proved = renderUsageMarkdown({
       ...facts,
       proof: {
+        configuration: "matched",
+        controlsHeld: false,
         ok: false,
         controls: [
           {
@@ -105,6 +107,19 @@ describe("kit usage --markdown", () => {
       /\| ✅ install gate refuses an unverifiable install \| exit 2, blocked \|/,
     );
     assert.match(proved, /\| ❌ pre-commit refuses a staged credential \| committed \|/);
+    assert.match(proved, /Configured gate launches matched/);
     assert.match(proved, /A control did not hold/);
+    assert.doesNotMatch(proved, /Configured gate proof passed/);
+  });
+
+  it("keeps missing wiring and an unrun proof separate from failed controls", () => {
+    const md = renderUsageMarkdown({
+      ...facts,
+      proof: { ok: false, configuration: "unwired", controlsHeld: null, controls: [] },
+    });
+    assert.match(md, /Install or env-write gate wiring is missing/);
+    assert.match(md, /No controls ran/);
+    assert.doesNotMatch(md, /A control did not hold/);
+    assert.doesNotMatch(md, /\| Control \| Observed \|/);
   });
 });

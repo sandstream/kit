@@ -1,4 +1,10 @@
 import { scannerRecord, type ScannerGap } from "./check-scanner-evidence.js";
+import {
+  reportedFindingLabels,
+  validatedFindingLabel,
+  type FindingSeverity,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import { parseJsonObject } from "./utils/json-object.js";
 
 export const BUMBLEBEE_REPORT_LIMIT = 32 * 1024 * 1024;
@@ -12,6 +18,21 @@ export interface BumblebeeFinding {
   version: string;
   sourceFile: string;
   evidence: string;
+}
+
+export function bumblebeeSeverity(label: string | null): FindingSeverity {
+  switch ((label ?? "").toLowerCase()) {
+    case "critical":
+      return "critical";
+    case "high":
+      return "high";
+    case "medium":
+      return "medium";
+    case "low":
+      return "low";
+    default:
+      return "high";
+  }
 }
 
 export interface ScanOutcome {
@@ -83,6 +104,21 @@ function readFinding(record: RecordData): BumblebeeFinding | undefined {
     ...identity,
     sourceFile: optionalText(record, "source_file"),
     evidence: optionalText(record, "evidence"),
+  };
+}
+
+/** Bumblebee v0.1.0 reports a file and catalog entry, with no line number. */
+export function bumblebeeFindingSource(
+  finding: BumblebeeFinding,
+  severity: FindingSeverity,
+): FindingSource {
+  const ecosystem = validatedFindingLabel(finding.ecosystem);
+  const name = validatedFindingLabel(finding.packageName);
+  const version = validatedFindingLabel(finding.version);
+  return {
+    severity,
+    ...(ecosystem && name ? { package: { ecosystem, name, ...(version && { version }) } } : {}),
+    evidence: reportedFindingLabels(finding.sourceFile || undefined, finding.catalogId),
   };
 }
 

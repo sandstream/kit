@@ -17,7 +17,6 @@
  * git-tracked-plaintext transport.
  */
 import type { DatabaseSync } from "node:sqlite";
-import { openSqlite } from "../utils/sqlite.js";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -44,8 +43,8 @@ export interface SyncOptions extends MergeScopeOptions {
 /**
  * R7: an incoming store is untrusted — after merge its rows are replayed into the
  * agent's prompt (recall/decisions/PAL), so a poisoned entry is a delayed injection
- * vector. Scan the incoming DB BEFORE mergeDb and fail closed on any high-confidence
- * finding, so a poisoned pull can't silently land. Deterministic, read-only.
+ * vector. Scan the open import snapshot before applying rows and fail closed on
+ * any high-confidence finding. Deterministic, read-only.
  * Override for a legitimate false positive with allowUnsafe / KIT_MEMORY_ALLOW_UNSAFE=1.
  * Fail CLOSED on a scan *error*: the incoming store is untrusted, so if we cannot
  * certify it clean we refuse rather than merge blind. (The scan itself is now
@@ -55,16 +54,14 @@ export interface SyncOptions extends MergeScopeOptions {
  * in `messages.content` merged anyway. A throw here now means a genuinely unreadable DB.)
  */
 function scanIncoming(
-  dbPath: string,
+  db: DatabaseSync,
   allowUnsafe: boolean,
-  observe?: (db: DatabaseSync, occurrence: ScanOccurrence) => void,
+  observe?: (occurrence: ScanOccurrence) => void,
   authenticated = false,
 ): { label: string }[] {
   if (allowUnsafe || process.env.KIT_MEMORY_ALLOW_UNSAFE === "1") return [];
-  let high: { label: string }[];
-  const db = openSqlite(dbPath, { readOnly: true });
   try {
-    high = scanDbForInjection(db, observe && ((occurrence) => observe(db, occurrence)), {
+    return scanDbForInjection(db, observe, {
       replayableOnly: authenticated,
     }).filter((f) => f.confidence === "high");
   } catch (e) {
@@ -74,10 +71,7 @@ function scanIncoming(
         "Inspect it, or set KIT_MEMORY_ALLOW_UNSAFE=1 to override.",
       { cause: e },
     );
-  } finally {
-    db.close();
   }
-  return high;
 }
 
 function assertNoHighFindings(high: { label: string }[]): void {
@@ -149,15 +143,34 @@ function withExport<T>(
   }
 }
 
+function mergeCheckedExport(
+  target: DatabaseSync,
+  source: string,
+  opts: SyncOptions,
+  authenticated: boolean,
+): MergeResult {
+  return mergeDb(target, source, opts, (db) => {
+    assertNoHighFindings(scanIncoming(db, !!opts.allowUnsafe, undefined, authenticated));
+  });
+}
+
+/** A plaintext merge uses the same unauthenticated scanner policy as a raw sync. */
+export function mergeRawExport(
+  target: DatabaseSync,
+  source: string,
+  opts: MergeScopeOptions = {},
+): MergeResult {
+  return mergeCheckedExport(target, source, opts, false);
+}
+
 export function syncFromExport(
   target: DatabaseSync,
   exportPath: string,
   opts: SyncOptions = {},
 ): MergeResult {
-  return withExport(exportPath, opts, (path, authenticated) => {
-    assertNoHighFindings(scanIncoming(path, !!opts.allowUnsafe, undefined, authenticated));
-    return mergeDb(target, path, opts);
-  });
+  return withExport(exportPath, opts, (path, authenticated) =>
+    mergeCheckedExport(target, path, opts, authenticated),
+  );
 }
 
 type HistoryFinding = { label: string; kind?: "message" | "action"; id?: string };
@@ -213,19 +226,20 @@ export function syncFromExports(
   target.exec("SAVEPOINT kit_memory_history");
   try {
     for (const path of exports) {
-      const current = withExport(path, opts, (source, authenticated) => {
-        scanIncoming(
-          source,
-          !!opts.allowUnsafe,
-          (db, occurrence) => {
-            if (occurrence.confidence !== "high") return;
-            const finding = historyFinding(db, occurrence);
-            findings.set(JSON.stringify(finding), finding);
-          },
-          authenticated,
-        );
-        return mergeDb(target, source, opts);
-      });
+      const current = withExport(path, opts, (source, authenticated) =>
+        mergeDb(target, source, opts, (db) => {
+          scanIncoming(
+            db,
+            !!opts.allowUnsafe,
+            (occurrence) => {
+              if (occurrence.confidence !== "high") return;
+              const finding = historyFinding(db, occurrence);
+              findings.set(JSON.stringify(finding), finding);
+            },
+            authenticated,
+          );
+        }),
+      );
       current.pendingDifferenceIds.forEach((id) => differences.add(id));
       if (!result) result = current;
       else addMergeResult(result, current);

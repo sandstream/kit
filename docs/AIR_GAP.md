@@ -16,8 +16,9 @@ the internal mirrors below. Heavy scanners must use pre-synced **local databases
 ## Declarative config (recommended)
 
 Everything below can be set with `KIT_*` env vars **or** checked into
-`.kit.toml` so the enclave posture is reproducible and versioned. Env vars
-override the file when both are set.
+`.kit.toml` so the enclave posture is reproducible and versioned. Either source
+can enable air-gap mode. Environment variables override mirror values from the
+file.
 
 ```toml
 [air_gap]
@@ -70,13 +71,31 @@ kit scan      # → air-gap mode: offline scanners only; cloud-only scanners are
 
 What the mode does per scanner:
 
-| Scanner         | Air-gap behavior                                                                                                                                              |
-| :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **trivy**       | adds `--offline-scan --skip-db-update` (pre-sync the DB on a connected host with `trivy --download-db-only`, or point `TRIVY_DB_REPOSITORY` at an OCI mirror) |
-| **grype**       | sets `GRYPE_DB_AUTO_UPDATE=false` (provide a cached DB via `GRYPE_DB_CACHE_DIR`, synced with `grype db update` on a connected host)                           |
-| **osv-scanner** | adds `--offline` (point at a synced local OSV DB)                                                                                                             |
-| **snyk**        | **skipped** — talks to the Snyk cloud                                                                                                                         |
-| **semgrep**     | Registry configs are refused; an explicit local ruleset path can run offline.                                                                                 |
+| Scanner         | Air-gap behavior                                                                                                                                         |
+| :-------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **trivy**       | Uses the pre-synced vulnerability databases and local or embedded checks. Disables updates, telemetry and analyzers that can download Terraform modules. |
+| **grype**       | sets `GRYPE_DB_AUTO_UPDATE=false` (provide a cached DB via `GRYPE_DB_CACHE_DIR`, synced with `grype db update` on a connected host)                      |
+| **osv-scanner** | adds `--offline` (point at a synced local OSV DB)                                                                                                        |
+| **snyk**        | **skipped** — talks to the Snyk cloud                                                                                                                    |
+| **semgrep**     | Registry configs are refused; an explicit local ruleset path can run offline.                                                                            |
+
+Kit's npm advisory checks do not start npm in air-gap mode. `kit check` reports unavailable npm
+coverage, and a direct `kit security advisories --accept` leaves the baseline unchanged. The
+explicit CI npm audit gate reports unavailable coverage and fails. The session-start skill check
+can still show recent findings tied to the same lockfile from its cache.
+
+In `kit check`, air-gap mode also prevents Bumblebee binary downloads and
+refuses Semgrep registry rules before starting the scanner. An installed
+Bumblebee, local Semgrep rules and cached OSV advisory answers remain available.
+Both `kit check` and `kit scan` use the local OSV database and local Trivy data in
+air-gap mode. Kit reports missing scanner data as incomplete coverage. Trivy
+reports findings from the local configuration analyzers. Discovered Terraform
+modules leave the configuration coverage incomplete. Child projects inherit
+the root's air-gap mode.
+
+The `pip-audit` and GuardDog verification checks require registry services.
+For applicable manifests, `kit check` reports unavailable coverage and does
+not start either tool in air-gap mode.
 
 Install scanners through your internal package mirror or an approved binary
 cache. In connected mode kit may provision its pinned Bumblebee binary; air-gap
@@ -106,10 +125,15 @@ The bundle dir contains:
 
 kit verifies the manifest **signature**, then the **SHA-256** of every artifact,
 then sets each artifact's declared `env` var to its absolute path (e.g.
-`GRYPE_DB_CACHE_DIR`) so the scanner uses the verified local DB. **Any failure —
-bad signature, checksum mismatch, missing/extra-path artifact — rejects the whole
-bundle and `kit scan` refuses to run (fail-closed).** The bundle author declares
-the `env` wiring per artifact, so kit hard-codes no scanner-version specifics.
+`GRYPE_DB_CACHE_DIR`). Keep the bundle and key on a local filesystem. Keep the
+bundle read-only during the scan so the scanner reads the same data Kit verified.
+Kit requires regular files for the manifest, signature and artifacts. It refuses
+symbolic links for these files. A bad signature, checksum mismatch or invalid
+path rejects the entire bundle and stops `kit scan`.
+
+The manifest limit is 1 MiB. The signature limit is 1 KiB, and the public key
+limit is 64 KiB. Kit hashes regular artifact files in blocks. The limit is
+16 GiB per artifact and 64 GiB for all artifacts in the bundle.
 
 Set `threat_data_max_age_days` to a positive integer in `[air_gap]` to require
 a signed bundle with an ISO-8601 `created` timestamp. Kit rejects a bundle

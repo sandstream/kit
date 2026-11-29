@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { securityCheckToJson } from "./check-run.js";
 import { checkWorktreeInclude, envEntries } from "./check-worktreeinclude.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -50,6 +51,31 @@ describe("checkWorktreeInclude", () => {
     assert.match(rows[0].detail, /"\.env"/);
     assert.match(rows[0].detail, /"\.env\.local"/);
     assert.doesNotMatch(rows[0].detail, /build\/cache/);
+  });
+
+  it("reports the physical lines of active entries in Windows line endings", (t) => {
+    const body = ["# comment", "", ".env.example", "!.env.local", "apps/.env", ".env.*", ""].join(
+      "\r\n",
+    );
+    const [row] = checkWorktreeInclude(repo(t, body));
+    const json = securityCheckToJson(row);
+    assert.equal(json.status, "warn");
+    assert.deepEqual(json.findingSources, [
+      {
+        severity: "medium",
+        evidence: {
+          status: "located",
+          locations: [{ file: ".worktreeinclude", line: 5, pattern: "worktreeinclude-env-copy" }],
+        },
+      },
+      {
+        severity: "medium",
+        evidence: {
+          status: "located",
+          locations: [{ file: ".worktreeinclude", line: 6, pattern: "worktreeinclude-env-copy" }],
+        },
+      },
+    ]);
   });
 
   it("is quiet when there is no .worktreeinclude", (t) => {

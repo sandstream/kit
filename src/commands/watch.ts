@@ -2,11 +2,13 @@
  * `kit watch` (zero-trust plan Z4): `run` ranks open security PRs and caches the result
  * for the status line, `install` writes the daily scheduler entry, `status` prints the
  * cached segment. Reads GitHub through `gh`; opens PAL items locally, never writes to
- * GitHub.
+ * GitHub. A writable, connected run also refreshes verified Aqua release advisories.
  */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
+import { resolveAirGap } from "../airgap/config.js";
+import type { kitConfig } from "../config.js";
 import { c } from "../utils/colors.js";
 import { writeFileExclusiveSync } from "../utils/exclusive-file.js";
 import { execFileNoThrow } from "../utils/execFileNoThrow.js";
@@ -16,7 +18,6 @@ import {
   cronLine,
   gatherWatch,
   kevLookupFor,
-  type KevSettings,
   launchdPlist,
   palTitlesFor,
   readWatchCache,
@@ -61,13 +62,24 @@ async function openPalItems(titles: string[]): Promise<string[]> {
   }
 }
 
-/** `.kit.toml` when it exists, so `[air_gap]` and `[scan] exploit_intel` reach the KEV lookup. */
-async function projectSettings(): Promise<KevSettings> {
+/** Load the project's settings before either watch lookup. */
+async function projectSettings(): Promise<kitConfig | undefined> {
   const { resolveConfigPath } = await import("../cli-shared.js");
   const path = resolveConfigPath();
-  if (!existsSync(path)) return {};
+  if (!existsSync(path)) return undefined;
   const { loadConfig } = await import("../config.js");
   return loadConfig(path);
+}
+
+async function refreshAquaAdvisories(cwd: string, config: kitConfig | undefined): Promise<void> {
+  const inheritedAirGap = resolveAirGap(config?.air_gap).enabled;
+  if (inheritedAirGap || !config?.tools) return;
+  try {
+    const { checkMiseAquaAdvisories } = await import("../check-mise-aqua-advisories.js");
+    await checkMiseAquaAdvisories(cwd, config.tools, { inheritedAirGap, online: true });
+  } catch {
+    // The PR ranking remains available. The advisory check reports missing or stale evidence.
+  }
 }
 
 async function cmdWatchRun(): Promise<boolean> {
@@ -75,9 +87,14 @@ async function cmdWatchRun(): Promise<boolean> {
     const r = await execFileNoThrow("gh", args, { timeout: 30_000 });
     return { ok: r.ok, stdout: r.stdout };
   };
-  const cache = await gatherWatch(gh, Date.now, kevLookupFor(await projectSettings()));
+  const config = await projectSettings();
+  const cache = await gatherWatch(gh, Date.now, kevLookupFor(config ?? {}));
   const readOnly = isReadOnlyMode();
-  if (!readOnly) writeWatchCache(process.cwd(), cache);
+  const cwd = process.cwd();
+  if (!readOnly) {
+    await refreshAquaAdvisories(cwd, config);
+    writeWatchCache(cwd, cache);
+  }
   let opened: string[] = [];
   if (!readOnly && !hasFlag(process.argv, "--no-pal") && !cache.unverified) {
     opened = await openPalItems(palTitlesFor(cache.ranked, await openPalTitles()));

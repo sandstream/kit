@@ -15,6 +15,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
+import { agentAuditEvidence } from "./agent-audit-findings.js";
+import { locateJsonObjectPropertyLines } from "./json-property-lines.js";
+import type { FindingSeverity } from "./reported-source-evidence.js";
 import { nestedAgentBypass, nestedAgentCli } from "./nested-agent-bypass.js";
 
 export interface Legs {
@@ -163,85 +166,139 @@ export function legsOf(grants: string[]): Legs {
   return out;
 }
 
-/** The `tools` field of an agent definition, or null when the file declares none (inherits all). */
-export function parseAgentTools(markdown: string): string[] | null {
+type ToolDeclaration = { value: string; line?: number };
+
+function toolDeclarations(markdown: string): ToolDeclaration[] | null {
   if (!markdown.startsWith("---")) return null;
   const end = markdown.indexOf("\n---", 3);
   const lines = markdown.slice(3, end < 0 ? undefined : end).split("\n");
   const at = lines.findIndex((l) => l.startsWith("tools:"));
   if (at < 0) return null;
+  const located =
+    end >= 0 && /^---\r?\n/.test(markdown) && /^\n---\r?(?:\n|$)/.test(markdown.slice(end));
+  const declaration = (value: string, index: number): ToolDeclaration => ({
+    value,
+    line: located ? index + 1 : undefined,
+  });
   const inline = lines[at].slice("tools:".length).trim();
   if (inline)
     return inline
       .split(",")
       .map((t) => t.trim())
-      .filter(Boolean);
-  const items: string[] = [];
-  for (const l of lines.slice(at + 1)) {
+      .filter(Boolean)
+      .map((value) => declaration(value, at));
+  const items: ToolDeclaration[] = [];
+  for (const [index, l] of lines.slice(at + 1).entries()) {
     if (!l.trim().startsWith("- ")) break;
-    items.push(l.trim().slice(2).trim());
+    items.push(declaration(l.trim().slice(2).trim(), at + 1 + index));
   }
   return items;
 }
 
-function readJson(path: string): Record<string, unknown> {
-  try {
-    const v = JSON.parse(readFileSync(path, "utf8")) as unknown;
-    return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
+/** The `tools` field of an agent definition, or null when the file declares none (inherits all). */
+export function parseAgentTools(markdown: string): string[] | null {
+  return toolDeclarations(markdown)?.map(({ value }) => value) ?? null;
+}
+
+type GrantSource = { file: string; line?: number };
+type Grant = { value: string; sources: readonly GrantSource[] };
+type PermissionMode = { value: string; source?: GrantSource };
+type PermissionRules = { allow: Grant[]; deny: string[]; ask: string[]; mode?: PermissionMode };
+
+function grantsFrom(values: readonly string[], source?: GrantSource): Grant[] {
+  return values.map((value) => ({ value, sources: source ? [source] : [] }));
 }
 
 function strings(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
 }
 
+function readPermissionRules(path: string, file: string): PermissionRules {
+  try {
+    const body = readFileSync(path, "utf8");
+    const parsed = JSON.parse(body) as { permissions?: Record<string, unknown> } | null;
+    const p = parsed?.permissions ?? {};
+    const mode =
+      typeof p.defaultMode === "string"
+        ? {
+            value: p.defaultMode,
+            source: {
+              file,
+              line: locateJsonObjectPropertyLines(body, ["permissions"])?.get("defaultMode"),
+            },
+          }
+        : undefined;
+    return {
+      allow: grantsFrom(strings(p.allow), { file }),
+      deny: strings(p.deny),
+      ask: strings(p.ask),
+      mode,
+    };
+  } catch {
+    return { allow: [], deny: [], ask: [] };
+  }
+}
+
+function notBlocked(value: string, blocked: Set<string>): boolean {
+  return !blocked.has("*") && !blocked.has(split(value).name);
+}
+
 /** The main session's grants from declared rules and the configured starting mode. */
 function sessionPermissions(
   root: string,
   home: string,
-): { grants: string[]; blocked: Set<string>; mode: string } {
-  const allow: string[] = [];
+): { grants: Grant[]; blocked: Set<string>; mode: string } {
+  const allow: Grant[] = [];
   const deny: string[] = [];
   const ask: string[] = [];
-  let mode = "default";
-  for (const path of [
-    join(home, ".claude", "settings.json"),
-    join(root, ".claude", "settings.json"),
-    join(root, ".claude", "settings.local.json"),
+  let mode: PermissionMode = { value: "default" };
+  for (const [path, file] of [
+    [join(home, ".claude", "settings.json"), "~/.claude/settings.json"],
+    [join(root, ".claude", "settings.json"), ".claude/settings.json"],
+    [join(root, ".claude", "settings.local.json"), ".claude/settings.local.json"],
   ]) {
-    const p = (readJson(path).permissions ?? {}) as Record<string, unknown>;
-    allow.push(...strings(p.allow));
-    deny.push(...strings(p.deny));
-    ask.push(...strings(p.ask));
-    if (typeof p.defaultMode === "string") mode = p.defaultMode;
+    const p = readPermissionRules(path, file);
+    allow.push(...p.allow);
+    deny.push(...p.deny);
+    ask.push(...p.ask);
+    mode = p.mode ?? mode;
   }
   const blocked = new Set([...deny, ...ask].filter((rule) => !rule.includes("(")));
-  if (mode === "bypassPermissions") return { grants: ["*"], blocked, mode };
-  if (mode === "acceptEdits") {
-    allow.push("Edit", "Bash(mkdir *)", "Bash(touch *)", "Bash(mv *)", "Bash(cp *)");
+  if (mode.value === "bypassPermissions") {
+    return { grants: grantsFrom(["*"], mode.source), blocked, mode: mode.value };
+  }
+  if (mode.value === "acceptEdits") {
+    allow.push(
+      ...grantsFrom(
+        ["Edit", "Bash(mkdir *)", "Bash(touch *)", "Bash(mv *)", "Bash(cp *)"],
+        mode.source,
+      ),
+    );
   }
   return {
-    grants: allow.filter((grant) => !blocked.has("*") && !blocked.has(split(grant).name)),
+    grants: allow.filter(({ value }) => notBlocked(value, blocked)),
     blocked,
-    mode,
+    mode: mode.value,
   };
 }
 
 interface AgentFile {
   name: string;
-  tools: string[] | null;
+  tools: Grant[] | null;
 }
 
-function agentFiles(dir: string): AgentFile[] {
+function agentFiles(dir: string, filePrefix: string): AgentFile[] {
   if (!existsSync(dir)) return [];
   const out: AgentFile[] = [];
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".md"))) {
     try {
       out.push({
         name: f.slice(0, -3),
-        tools: parseAgentTools(readFileSync(join(dir, f), "utf8")),
+        tools:
+          toolDeclarations(readFileSync(join(dir, f), "utf8"))?.map(({ value, line }) => ({
+            value,
+            sources: [{ file: `${filePrefix}/${f}`, line }],
+          })) ?? null,
       });
     } catch {
       // unreadable agent file: skip, this check only reports what it can read
@@ -256,9 +313,9 @@ const REMOVE_HINT: Record<string, string> = {
   payload: "keep this agent away from private files and databases",
 };
 
-function writeGrants(grants: string[]): string[] {
-  return grants.filter((grant) => {
-    const { name, arg } = split(grant);
+function writeGrants(grants: readonly Grant[]): Grant[] {
+  return grants.filter(({ value }) => {
+    const { name, arg } = split(value);
     const command = (arg ?? "").split(/[\s:]/)[0];
     const fileCommand = [
       "rm",
@@ -294,6 +351,7 @@ function writeGrants(grants: string[]): string[] {
  * could not place it. Pure; used by the per-rule ledger.
  */
 export function grantClass(grants: string[]): string {
+  const observed = grantsFrom(grants);
   const legs = legsOf(grants);
   const parts: string[] = [];
   if (legs.vector.length && legs.payload.length && legs.egress.length) parts.push("all three legs");
@@ -302,48 +360,92 @@ export function grantClass(grants: string[]): string {
     if (legs.payload.length) parts.push("private data");
     if (legs.egress.length) parts.push("way out");
   }
-  if (writeGrants(grants).length) parts.push("writes");
-  const nested = nestedKinds(grants);
+  if (writeGrants(observed).length) parts.push("writes");
+  const nested = nestedKinds(observed);
   if (nested.length) parts.push(`nested agent with ${nested[0]}`);
   if (legs.unknown.length) parts.push("unclassified");
   return parts.join(", ") || "narrow";
 }
 
+function nestedGrantKind(value: string): NestedAgentKind | null {
+  const { name, arg } = split(value);
+  return name === "Bash" ? nestedAgentGrant(arg) : null;
+}
+
 /** The nested-agent kinds among Bash grants, approvals off first. */
-function nestedKinds(grants: string[]): NestedAgentKind[] {
+function nestedKinds(grants: readonly Grant[]): NestedAgentKind[] {
   const kinds = new Set<NestedAgentKind>();
-  for (const g of grants) {
-    const { name, arg } = split(g);
-    const kind = name === "Bash" ? nestedAgentGrant(arg) : null;
+  for (const { value } of grants) {
+    const kind = nestedGrantKind(value);
     if (kind) kinds.add(kind);
   }
   return (["approvals off", "arbitrary flags"] as const).filter((k) => kinds.has(k));
 }
 
 /** A named row per unit whose grants start a nested agent, worst kind first. */
-function nestedRow(unit: string, grants: string[]): SecurityCheckResult | null {
+function nestedRow(unit: string, grants: readonly Grant[]): SecurityCheckResult | null {
   const kind = nestedKinds(grants)[0];
   if (!kind) return null;
-  const hits = grants.filter(
-    (g) => split(g).name === "Bash" && nestedAgentGrant(split(g).arg) === kind,
-  );
+  const hits = grants.filter(({ value }) => nestedGrantKind(value) === kind);
+  const severity = kind === "approvals off" ? "high" : "medium";
   return {
     category: "exposure",
     name: `nested agent with ${kind}: ${unit}`,
     status: "warn",
-    severity: kind === "approvals off" ? "high" : "medium",
-    detail: `declared permissions let this unit start another coding agent ${kind === "approvals off" ? "that runs every command without asking anyone" : "with any flags, including the ones that turn its approvals off"}: ${hits.slice(0, 3).map(shown).join(", ")}`,
+    severity,
+    detail: `declared permissions let this unit start another coding agent ${kind === "approvals off" ? "that runs every command without asking anyone" : "with any flags, including the ones that turn its approvals off"}: ${hits
+      .slice(0, 3)
+      .map(({ value }) => shown(value))
+      .join(", ")}`,
     suggestion:
       "remove the allow rule, or narrow it to an exact command without a wildcard; a nested agent run unattended is the person's decision",
+    ...grantEvidence(hits, severity, "agent-nested-agent-grant"),
   };
 }
 
-function preapprovedWrites(grants: string[], blocked: Set<string>): string[] {
-  const candidates = grants.includes("*") ? ["Edit", "Bash", "PowerShell"] : writeGrants(grants);
-  return candidates.filter((grant) => !blocked.has("*") && !blocked.has(split(grant).name));
+function wildcards(grants: readonly Grant[]): Grant[] {
+  return grants.filter(({ value }) => value === "*");
 }
 
-function writeRow(unit: string, grants: string[]): SecurityCheckResult | null {
+function alsoFrom(grant: Grant, providers: readonly Grant[]): Grant {
+  return { ...grant, sources: [...grant.sources, ...providers.flatMap(({ sources }) => sources)] };
+}
+
+function preapprovedWrites(grants: Grant[], blocked: Set<string>): Grant[] {
+  const universal = wildcards(grants);
+  const candidates =
+    universal.length > 0
+      ? grantsFrom(["Edit", "Bash", "PowerShell"]).map((grant) => alsoFrom(grant, universal))
+      : writeGrants(grants);
+  return candidates.filter(({ value }) => notBlocked(value, blocked));
+}
+
+function qualifyingGrants(grants: Grant[], values: string[]): Grant[] {
+  const accepted = new Set(values);
+  return grants.filter(({ value }) => accepted.has(value));
+}
+
+function grantEvidence(grants: readonly Grant[], severity: FindingSeverity, pattern: string) {
+  const found = grants
+    .flatMap(({ sources }) => sources)
+    .flatMap(
+      ({ file, line }) => agentAuditEvidence(file, severity, pattern, [line]).findingSources ?? [],
+    );
+  const findingSources = [
+    ...new Map(found.map((source) => [JSON.stringify(source), source])).values(),
+  ];
+  if (findingSources.length === 0) return agentAuditEvidence("", severity, pattern);
+  const located = findingSources.filter(({ evidence }) => evidence.status === "located").length;
+  const reported = findingSources.length - located;
+  return {
+    hasFindings: true as const,
+    findingSources,
+    ...(located > 0 && { expectedLocatedFindingCount: located }),
+    ...(reported > 0 && { expectedReportedFindingCount: reported }),
+  };
+}
+
+function writeRow(unit: string, grants: Grant[]): SecurityCheckResult | null {
   const writes = writeGrants(grants);
   if (!writes.length) return null;
   return {
@@ -351,26 +453,37 @@ function writeRow(unit: string, grants: string[]): SecurityCheckResult | null {
     name: `write access without confirmation: ${unit}`,
     status: "warn",
     severity: "medium",
-    detail: `declared permissions allow writes without a prompt: ${writes.slice(0, 3).map(shown).join(", ")}`,
+    detail: `declared permissions allow writes without a prompt: ${writes
+      .slice(0, 3)
+      .map(({ value }) => shown(value))
+      .join(", ")}`,
     suggestion: "remove the allow rule, change the permission mode, or add an ask rule for writes",
+    ...grantEvidence(writes, "medium", "agent-write-without-confirmation"),
   };
 }
 
-function approvedAgentWrites(session: string[], tools: string[] | null): string[] {
-  const allowed = writeGrants(session);
-  if (tools === null || tools.includes("*")) return allowed;
-  if (allowed.includes("*")) return writeGrants(tools);
-  const toolNames = new Set(writeGrants(tools).map((grant) => split(grant).name));
+function coversWrite(grant: Grant, tool: Grant): boolean {
+  const name = split(grant.value).name;
+  const toolName = split(tool.value).name;
   const fileTools = ["Edit", "Write", "MultiEdit", "NotebookEdit"];
-  return allowed.filter((grant) => {
-    const name = split(grant).name;
-    return (
-      toolNames.has(name) || (name === "Edit" && fileTools.some((tool) => toolNames.has(tool)))
-    );
+  return toolName === name || (name === "Edit" && fileTools.includes(toolName));
+}
+
+function approvedAgentWrites(session: Grant[], tools: Grant[] | null): Grant[] {
+  const allowed = writeGrants(session);
+  if (tools === null) return allowed;
+  const universalTools = wildcards(tools);
+  if (universalTools.length > 0) return allowed.map((grant) => alsoFrom(grant, universalTools));
+  const writeTools = writeGrants(tools);
+  const universalAllow = wildcards(allowed);
+  if (universalAllow.length > 0) return writeTools.map((tool) => alsoFrom(tool, universalAllow));
+  return allowed.flatMap((grant) => {
+    const providers = writeTools.filter((tool) => coversWrite(grant, tool));
+    return providers.length > 0 ? [alsoFrom(grant, providers)] : [];
   });
 }
 
-function unitRow(unit: string, legs: Legs): SecurityCheckResult | null {
+function unitRow(unit: string, legs: Legs, grants: Grant[]): SecurityCheckResult | null {
   if (!legs.vector.length || !legs.payload.length || !legs.egress.length) return null;
   const evidence = (g: string[]): string => [...new Set(g)].slice(0, 3).map(shown).join(", ");
   return {
@@ -382,6 +495,11 @@ function unitRow(unit: string, legs: Legs): SecurityCheckResult | null {
       `holds all three legs. untrusted input: ${evidence(legs.vector)}. ` +
       `private data: ${evidence(legs.payload)}. way out: ${evidence(legs.egress)}`,
     suggestion: `${REMOVE_HINT.egress}; or ${REMOVE_HINT.vector}. A sentence in a web page can then not reach your files.`,
+    ...grantEvidence(
+      qualifyingGrants(grants, [...legs.vector, ...legs.payload, ...legs.egress]),
+      "medium",
+      "agent-tool-trifecta",
+    ),
   };
 }
 
@@ -389,12 +507,12 @@ function unitRow(unit: string, legs: Legs): SecurityCheckResult | null {
 export function runAgentTrifecta(root: string, home: string): SecurityCheckResult[] {
   const { grants: session, blocked, mode } = sessionPermissions(root, home);
   const approvedWrites = mode === "plan" ? [] : preapprovedWrites(session, blocked);
-  const units: { unit: string; grants: string[]; approvedWrites: string[] }[] = [
+  const units: { unit: string; grants: Grant[]; approvedWrites: Grant[] }[] = [
     { unit: "main session", grants: session, approvedWrites },
   ];
   for (const a of [
-    ...agentFiles(join(root, ".claude", "agents")),
-    ...agentFiles(join(home, ".claude", "agents")),
+    ...agentFiles(join(root, ".claude", "agents"), ".claude/agents"),
+    ...agentFiles(join(home, ".claude", "agents"), "~/.claude/agents"),
   ]) {
     units.push({
       unit: `agent ${shown(a.name)}`,
@@ -403,25 +521,28 @@ export function runAgentTrifecta(root: string, home: string): SecurityCheckResul
     });
   }
   const rows: SecurityCheckResult[] = [];
-  const unknown = new Set<string>();
+  const unknown = new Set<Grant>();
   for (const u of units) {
     const write = writeRow(u.unit, u.approvedWrites);
     if (write) rows.push(write);
     const nested = nestedRow(u.unit, u.grants);
     if (nested) rows.push(nested);
-    const legs = legsOf(u.grants);
-    legs.unknown.forEach((g) => unknown.add(g));
-    const row = unitRow(u.unit, legs);
+    const legs = legsOf(u.grants.map(({ value }) => value));
+    qualifyingGrants(u.grants, legs.unknown).forEach((grant) => unknown.add(grant));
+    const row = unitRow(u.unit, legs, u.grants);
     if (row) rows.push(row);
   }
   if (unknown.size > 0) {
+    const grants = [...unknown];
+    const values = [...new Set(grants.map(({ value }) => value))];
     rows.push({
       category: "exposure",
       name: "lethal trifecta: unclassified grants",
       status: "warn",
       severity: "low",
-      detail: `kit cannot place ${[...unknown].slice(0, 5).map(shown).join(", ")} as input, private data or way out, so it counts none of them`,
+      detail: `kit cannot place ${values.slice(0, 5).map(shown).join(", ")} as input, private data or way out, so it counts none of them`,
       suggestion: "check by hand whether any of these reads outside text or sends data out",
+      ...grantEvidence(grants, "low", "agent-unclassified-grant"),
     });
   }
   if (rows.length === 0) {

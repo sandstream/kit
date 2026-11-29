@@ -1,11 +1,16 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { DepGraph, GraphNode } from "./dependency-surface.js";
 import {
   advisoriesPerDirect,
+  defaultAdvisoryDeps,
   loadAdvisories,
   type AdvisoryDeps,
 } from "./dependency-surface-advisories.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const PKGS = [
   { name: "lodash", version: "4.17.20" },
@@ -162,6 +167,175 @@ describe("loadAdvisories when it cannot ask", () => {
     assert.equal(deps.posts.length, 0);
     assert.equal(got.checked, true);
   });
+});
+
+function withBatchPages(...pages: (unknown[] | Error)[]): ReturnType<typeof fakeDeps> {
+  const deps = fakeDeps();
+  deps.post = async (url, body) => {
+    const page = pages[deps.posts.length];
+    deps.posts.push({ url, body });
+    assert.ok(page, "unexpected OSV continuation");
+    if (page instanceof Error) throw page;
+    return JSON.stringify({ results: page });
+  };
+  return deps;
+}
+
+function lodashContinuation(token: string) {
+  return {
+    queries: [
+      {
+        package: { name: "lodash", ecosystem: "npm" },
+        version: "4.17.20",
+        page_token: token,
+      },
+    ],
+  };
+}
+
+it("marks malformed OSV rows incomplete without losing a valid sibling", async () => {
+  const deps = withBatchPages([null, { vulns: "invalid" }, { vulns: [{ id: "GHSA-sibling" }] }]);
+  const result = await loadAdvisories(PKGS, deps);
+
+  assert.deepEqual(result.found, new Map([["clean@1.0.0", ["GHSA-sibling"]]]));
+  assert.equal(result.checked, false);
+  assert.ok(result.note);
+  const saved = JSON.parse(deps.cache.raw ?? "null");
+  assert.equal(saved?.v, 2);
+  assert.equal(saved.entries["clean@1.0.0"].complete, true);
+  assert.equal(saved.entries["lodash@4.17.20"], undefined);
+  assert.equal(saved.entries["zod@4.1.0"], undefined);
+});
+
+it("follows OSV pagination for only the pending package and preserves both pages", async () => {
+  const deps = withBatchPages(
+    [{ vulns: [{ id: "GHSA-first" }], next_page_token: "next+page/=" }, {}, {}],
+    [{ vulns: [{ id: "GHSA-first" }, { id: "GHSA-second" }] }],
+  );
+  const result = await loadAdvisories(PKGS, deps);
+
+  assert.equal(deps.posts.length, 2);
+  assert.equal(deps.posts[1].url, deps.posts[0].url);
+  assert.deepEqual(JSON.parse(deps.posts[1].body), lodashContinuation("next+page/="));
+  assert.equal(result.checked, true);
+  assert.deepEqual(result.found.get("lodash@4.17.20"), ["GHSA-first", "GHSA-second"]);
+});
+
+it("keeps confirmed IDs incomplete and persists them when a continuation fails", async () => {
+  const deps = withBatchPages(
+    [{ vulns: [{ id: "GHSA-first" }], next_page_token: "second" }, { vulns: KNOWN.zod }, {}],
+    new Error("HTTP 503 on continuation"),
+  );
+  const result = await loadAdvisories(PKGS, deps);
+
+  assert.equal(result.checked, false);
+  assert.equal(deps.posts.length, 2);
+  assert.deepEqual(JSON.parse(deps.posts[1].body), lodashContinuation("second"));
+  assert.deepEqual(result.found.get("lodash@4.17.20"), ["GHSA-first"]);
+  assert.deepEqual(result.found.get("zod@4.1.0"), ["GHSA-gggg-hhhh-iiii"]);
+  const saved = JSON.parse(deps.cache.raw ?? "null");
+  assert.equal(saved?.v, 2);
+  const fetchedAt = new Date(deps.clock.now).toISOString();
+  assert.deepEqual(saved.entries["lodash@4.17.20"], {
+    ids: ["GHSA-first"],
+    fetchedAt,
+    complete: false,
+  });
+  assert.equal(saved.entries["zod@4.1.0"].complete, true);
+  assert.equal(saved.entries["clean@1.0.0"].complete, true);
+
+  const offline = fakeDeps({ offline: true, readCache: () => deps.cache.raw });
+  const replay = await loadAdvisories(PKGS, offline);
+  assert.equal(replay.checked, false);
+  assert.deepEqual(replay.found, result.found);
+  assert.equal(offline.posts.length, 0);
+});
+
+it("stops on a repeated OSV continuation token and keeps confirmed advisory IDs", async () => {
+  const deps = withBatchPages(
+    [{ vulns: [{ id: "GHSA-first" }], next_page_token: "repeats" }],
+    [{ vulns: [{ id: "GHSA-second" }], next_page_token: "repeats" }],
+  );
+  const result = await loadAdvisories(PKGS.slice(0, 1), deps);
+
+  assert.equal(result.checked, false);
+  assert.equal(deps.posts.length, 2);
+  assert.deepEqual(JSON.parse(deps.posts[1].body), lodashContinuation("repeats"));
+  assert.deepEqual(result.found.get("lodash@4.17.20"), ["GHSA-first", "GHSA-second"]);
+});
+
+it("treats all v1 cache records as incomplete and retains valid old positive IDs", async () => {
+  const deps = fakeDeps({ offline: true });
+  const fetchedAt = new Date(deps.clock.now).toISOString();
+  deps.cache.raw = JSON.stringify({
+    v: 1,
+    entries: {
+      "lodash@4.17.20": { ids: ["GHSA-legacy-positive"], fetchedAt },
+      "zod@4.1.0": { ids: [], fetchedAt },
+      "clean@1.0.0": { ids: [], fetchedAt },
+    },
+  });
+
+  const result = await loadAdvisories(PKGS, deps);
+  assert.equal(result.checked, false);
+  assert.deepEqual(result.found, new Map([["lodash@4.17.20", ["GHSA-legacy-positive"]]]));
+  assert.equal(deps.posts.length, 0);
+});
+
+it("retains findings when an older parallel lookup finishes after a newer partial lookup", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-osv-cache-order-"));
+  const { KIT_ADVISORY_CACHE, KIT_READ_ONLY } = process.env;
+  t.after(() => {
+    if (KIT_ADVISORY_CACHE === undefined) delete process.env.KIT_ADVISORY_CACHE;
+    else process.env.KIT_ADVISORY_CACHE = KIT_ADVISORY_CACHE;
+    if (KIT_READ_ONLY === undefined) delete process.env.KIT_READ_ONLY;
+    else process.env.KIT_READ_ONLY = KIT_READ_ONLY;
+    rmTemp(root);
+  });
+  process.env.KIT_ADVISORY_CACHE = join(root, "cache.json");
+  process.env.KIT_READ_ONLY = "0";
+  const packageUnderTest = PKGS.slice(0, 1);
+  const baseTime = Date.now() - 500;
+  let resolveOlder!: (value: string) => void;
+  const held = new Promise<string>((resolve) => {
+    resolveOlder = resolve;
+  });
+  const older = loadAdvisories(packageUnderTest, {
+    ...defaultAdvisoryDeps(false),
+    now: () => baseTime,
+    post: () => held,
+  });
+  const newer = await loadAdvisories(packageUnderTest, {
+    ...defaultAdvisoryDeps(false),
+    now: () => baseTime + 10,
+    post: async () =>
+      JSON.stringify({ results: [{ vulns: [{ id: "GHSA-new" }], next_page_token: "" }] }),
+  });
+  resolveOlder(JSON.stringify({ results: [{ vulns: [{ id: "GHSA-old" }] }] }));
+  assert.equal(newer.checked, false);
+  assert.equal((await older).checked, true);
+
+  const replay = await loadAdvisories(packageUnderTest, defaultAdvisoryDeps(true));
+  assert.equal(replay.checked, false);
+  assert.deepEqual(replay.found.get("lodash@4.17.20"), ["GHSA-new", "GHSA-old"]);
+});
+
+it("ignores corrupt v2 records rather than reading them as empty complete results", async () => {
+  const deps = fakeDeps({ offline: true });
+  const fetchedAt = new Date(deps.clock.now).toISOString();
+  deps.cache.raw = JSON.stringify({
+    v: 2,
+    entries: {
+      "lodash@4.17.20": { ids: "invalid", fetchedAt, complete: true },
+      "zod@4.1.0": { ids: ["GHSA-corrupt"], fetchedAt, complete: "true" },
+      "clean@1.0.0": { ids: ["GHSA-valid-sibling"], fetchedAt, complete: true },
+    },
+  });
+
+  const result = await loadAdvisories(PKGS, deps);
+  assert.equal(result.checked, false);
+  assert.deepEqual(result.found, new Map([["clean@1.0.0", ["GHSA-valid-sibling"]]]));
+  assert.equal(deps.posts.length, 0);
 });
 
 function node(id: string, deps: string[] = [], dev = false): GraphNode {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 import { runScan } from "./bumblebee.js";
-import { parseScanOutput } from "./bumblebee-report.js";
+import { bumblebeeFindingSource, parseScanOutput } from "./bumblebee-report.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const schema = { schema_version: "0.1.0", scanner_name: "bumblebee", run_id: "fixture" };
@@ -56,6 +56,38 @@ it("keeps valid findings from a report with bad records", () => {
   const absent = parseScanOutput(ndjson(finding));
   assert.equal(absent.gap?.status, "partial");
   assert.equal(absent.findings.length, 1);
+});
+
+it("preserves the catalog entry and file without inventing a line", () => {
+  const report = parseScanOutput(
+    ndjson(
+      { ...finding, source_line: 17, evidence: "scanner prose" },
+      { ...summary, findings_emitted: 1 },
+    ),
+  );
+  const source = bumblebeeFindingSource(report.findings[0], "high");
+  assert.deepEqual(source, {
+    severity: "high",
+    package: { ecosystem: "npm", name: "test-package", version: "1.0.0" },
+    evidence: {
+      status: "missing",
+      reported: [{ file: "package-lock.json", pattern: "test-catalog" }],
+    },
+  });
+});
+
+it("omits invalid labels and keeps the provenance that remains valid", () => {
+  const report = parseScanOutput(
+    ndjson(
+      { ...finding, source_file: "unsafe\npath", version: "" },
+      { ...summary, findings_emitted: 1 },
+    ),
+  );
+  assert.deepEqual(bumblebeeFindingSource(report.findings[0], "high"), {
+    severity: "high",
+    package: { ecosystem: "npm", name: "test-package" },
+    evidence: { status: "invalid", reported: [{ pattern: "test-catalog" }] },
+  });
 });
 
 it("distinguishes missing, malformed and unsupported reports", () => {

@@ -680,7 +680,7 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
   ingest: {
     handler: cmdIngest,
     stability: "stable",
-    help: "Validate a local SARIF / OSV / Cloudflare audit report and print normalized findings (kit ingest <sarif|osv|cloudflare-audit> <file>)",
+    help: "Validate a local SARIF / OSV / Cloudflare audit report and print findings. Optionally bind a SARIF observation to an independently pinned receipt.",
   },
   "supply-chain": {
     handler: cmdSupplyChain,

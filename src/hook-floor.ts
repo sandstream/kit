@@ -36,12 +36,18 @@ import {
   readFileSync,
   readdirSync,
 } from "node:fs";
-import { execFileSync } from "node:child_process";
 import { resolve, sep } from "node:path";
-import { missingHookCommands, resolveHooksDir } from "./hooks.js";
+import { generatedPrePushCommandLines, originalKitHookCommand } from "./git-hook-script.js";
+import { missingHookCommands } from "./hooks.js";
+import { describeHooksDirectory, gitConfigOriginLabel } from "./git-config-source.js";
 import { pathInWorkingTree } from "./kit-wrapper.js";
 import { homedir } from "node:os";
 import type { kitConfig } from "./config.js";
+import {
+  reportedFindingLabels,
+  reportedPositionOrLabels,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import { sameIdentity } from "./utils/same-file.js";
 
 /** The kit-managed built-in hooks, keyed by the git hook file they install into. */
@@ -57,6 +63,7 @@ export interface HookFloorReport {
   dir: string;
   /** `core.hooksPath` when set — the reason `dir` may not be `<repo>/.git/hooks`. */
   hooksPath?: string;
+  hooksPathOrigin?: string;
   /** True when `dir` is not inside the repo root: the floor lives outside the repo. */
   external: boolean;
   /** False when `dir` does not exist. Every hook is then off, whatever is declared. */
@@ -68,6 +75,7 @@ export interface HookFloorReport {
    * block — nothing to compare the live CLI state against, so the push gate always passes.
    */
   unarmed: string[];
+  contextHook?: { file?: string; line?: number };
 }
 
 /** Is `child` inside `parent`? Realpath-free: callers pass already-resolved paths. */
@@ -97,32 +105,70 @@ function readExecutableHook(path: string): string | null {
   }
 }
 
-function configuredHooks(dir: string, config?: kitConfig): string[] {
-  if (!existsSync(dir)) return [];
+/** Locate a command in the installed template or in a simple standalone hook. */
+function contextCommandLine(body: string): number | undefined {
+  const command =
+    /^(?:kit|"\$HOME\/\.kit\/bin\/kit"|(?:[A-Za-z]:)?(?:[/\\][\p{L}\p{N}_.-]+)*[/\\]\.kit[/\\]bin[/\\]kit)[ \t]+context[ \t]+check(?:[ \t]+--require-declaration)?$/u;
+  const generated = generatedPrePushCommandLines(body).filter((step) =>
+    command.test(originalKitHookCommand(step.command)),
+  );
+  if (generated.length === 1) return generated[0].line;
+  let found: number | undefined;
+  for (const [index, original] of body.split(/\r\n?|\n/).entries()) {
+    const line = original.trim();
+    if (!line || line.startsWith("#")) continue;
+    if (found !== undefined || !command.test(line)) return undefined;
+    found = index + 1;
+  }
+  return found;
+}
+
+// A contract-satisfying external hook is part of the floor too.
+function matchHookContract(
+  file: string,
+  builtin: { name: string; command: string },
+  body: string,
+  config?: kitConfig,
+): { name: string; isBuiltin: boolean } | undefined {
+  const configured = config?.hooks?.[file];
+  const commands = configured?.length ? configured : [builtin.command];
+  if (missingHookCommands(body, commands).length > 0) return undefined;
+  const isBuiltin = commands.some((command) => command.includes(builtin.command));
+  return { name: isBuiltin ? builtin.name : file, isBuiltin };
+}
+
+function configuredHooks(
+  dir: string,
+  repoRoot: string,
+  config?: kitConfig,
+): Pick<HookFloorReport, "installed" | "contextHook"> {
+  if (!existsSync(dir)) return { installed: [] };
   let entries: string[];
   try {
     entries = readdirSync(dir);
   } catch {
     // Unreadable hooks dir: report nothing installed rather than guessing.
-    return [];
+    return { installed: [] };
   }
   const installed: string[] = [];
+  let contextHook: HookFloorReport["contextHook"];
   for (const [file, builtin] of Object.entries(BUILTIN_HOOK_FILES)) {
     if (!entries.includes(file)) continue;
-    const body = readExecutableHook(resolve(dir, file));
+    const path = resolve(dir, file);
+    const body = readExecutableHook(path);
     if (body === null) continue;
-    // An external hook can enforce the same contract as a generated one. Both
-    // readers require a real executable file with the configured command.
-    const configuredCommands = config?.hooks?.[file];
-    const commands = configuredCommands?.length ? configuredCommands : [builtin.command];
-    if (missingHookCommands(body, commands).length === 0) {
-      const isBuiltinContract =
-        !configuredCommands?.length ||
-        configuredCommands.some((command) => command.includes(builtin.command));
-      installed.push(isBuiltinContract ? builtin.name : file);
+    const contract = matchHookContract(file, builtin, body, config);
+    if (!contract) continue;
+    installed.push(contract.name);
+    if (contract.isBuiltin && builtin.name === "context-check" && !config?.context) {
+      const sourceFile = gitConfigOriginLabel(repoRoot, path);
+      contextHook = {
+        file: sourceFile,
+        line: sourceFile === undefined ? undefined : contextCommandLine(body),
+      };
     }
   }
-  return installed.sort();
+  return { installed: installed.sort(), ...(contextHook && { contextHook }) };
 }
 
 /**
@@ -131,34 +177,51 @@ function configuredHooks(dir: string, config?: kitConfig): string[] {
  */
 export function describeHookFloor(cwd = process.cwd(), config?: kitConfig): HookFloorReport {
   const repoRoot = resolve(cwd);
-  const dir = resolve(resolveHooksDir(".git", repoRoot));
-  let hooksPath: string | undefined;
-  try {
-    // Read it directly rather than inferring from `dir`: "hooksPath set to the default" and
-    // "hooksPath unset" resolve identically but are different states to report.
-    const raw = execFileSync("git", ["-C", repoRoot, "config", "--get", "core.hooksPath"], {
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    if (raw) hooksPath = raw;
-  } catch {
-    /* not a repo, unset, or git absent — leave undefined */
-  }
-
+  const configured = describeHooksDirectory(".git", repoRoot);
+  const dir = resolve(configured.dir);
+  const hooksPathOrigin = gitConfigOriginLabel(repoRoot, configured.originFile);
   const exists = existsSync(dir);
-  const installed = configuredHooks(dir, config);
-
+  const { installed, contextHook } = configuredHooks(dir, repoRoot, config);
   const unarmed: string[] = [];
   if (installed.includes("context-check") && !config?.context) unarmed.push("context-check");
 
   return {
     dir,
-    hooksPath,
+    hooksPath: configured.hooksPath,
+    ...(hooksPathOrigin && { hooksPathOrigin }),
     external: !isInside(repoRoot, dir),
     exists,
     installed,
     unarmed,
+    ...(contextHook && { contextHook }),
   };
+}
+
+export function hookFloorFindingSources(report: HookFloorReport): FindingSource[] {
+  const sources: FindingSource[] = [];
+  if (report.hooksPath && !report.exists) {
+    sources.push({
+      severity: "high",
+      evidence: reportedFindingLabels(report.hooksPathOrigin, "git-hook-floor-hooks-path-missing"),
+    });
+  }
+  if (report.unarmed.includes("context-check")) {
+    sources.push({
+      severity: "high",
+      evidence: reportedPositionOrLabels(
+        report.contextHook?.file,
+        report.contextHook?.line,
+        "git-hook-floor-context-unarmed",
+      ),
+    });
+  }
+  if (report.external && report.installed.length > 0) {
+    sources.push({
+      severity: "medium",
+      evidence: reportedFindingLabels(report.hooksPathOrigin, "git-hook-floor-hooks-path-external"),
+    });
+  }
+  return sources;
 }
 
 export interface HookFloorVerdict {
@@ -239,6 +302,8 @@ export interface WrapperReport {
   managed: boolean;
   /** The entrypoint it execs, when it could be read. */
   entry: string | null;
+  /** Physical line containing the parsed entrypoint, if the exec statement occupies one line. */
+  entryLine?: number;
   /** The entrypoint does not exist — every hook on this machine is dead until it returns. */
   entryMissing: boolean;
   /** The entrypoint is inside a git working tree, i.e. a build artifact rather than an install. */
@@ -265,12 +330,32 @@ export function describeWrapper(home = homedir()): WrapperReport {
   // The generated wrapper's last line is `exec "<node>" "<cli>" "$@"`.
   const m = /^exec\s+"([^"]+)"\s+"([^"]+)"/m.exec(body);
   const entry = m?.[2] ?? null;
+  const entryLine =
+    m && !/[\r\n]/.test(m[0]) ? body.slice(0, m.index).split(/\r\n?|\n/).length : undefined;
   return {
     path,
     managed: true,
     entry,
+    ...(entryLine !== undefined && { entryLine }),
     entryMissing: entry !== null && !existsSync(entry),
     entryInWorkingTree: entry !== null && pathInWorkingTree(entry),
+  };
+}
+
+export function wrapperFindingSource(
+  r: WrapperReport,
+  verdict: HookFloorVerdict,
+): FindingSource | undefined {
+  if (verdict.status !== "warn" && verdict.status !== "fail") return undefined;
+  const pattern =
+    r.entry === null
+      ? "git-hook-wrapper-unparsed-target"
+      : r.entryMissing
+        ? "git-hook-wrapper-missing-target"
+        : "git-hook-wrapper-working-tree";
+  return {
+    severity: verdict.severity,
+    evidence: reportedPositionOrLabels("~/.kit/bin/kit", r.entryLine, pattern),
   };
 }
 

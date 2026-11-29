@@ -1,8 +1,16 @@
 import { ingestStrict, type IngestGap, type IngestOutcome } from "./adapters/ingest.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import {
+  collectSourceEvidence,
+  reportedFindingLabels,
+  reportedSourcePosition,
+} from "./reported-source-evidence.js";
 import { abortedRun } from "./scan-abort.js";
 import { exitGateFinding, readSocketPolicy } from "./scan-exit-gate.js";
+import { bindOsvProjectNpmLine, type OsvProjectNpmLines } from "./scan-osv-project-npm-coverage.js";
+import { bindOsvSbomLine, type OsvSbomLines } from "./scan-osv-sbom-lines.js";
 import type { ScannerDef, ScannerRun } from "./scanners.js";
+import type { SemgrepReportedMark } from "./semgrep-reported-marks.js";
 import { redactSecrets } from "./utils/redactSecrets.js";
 
 export type ScannerProcess = {
@@ -13,10 +21,18 @@ export type ScannerProcess = {
   truncated?: boolean;
   timedOut?: boolean;
   noNumericExitStatus?: true;
+  didNotStart?: true;
   evidence?: ScannerEvidence;
+  reportedMarks?: SemgrepReportedMark[];
 };
 
-export type InventoryFinding = { name: string; version: string };
+export type InventoryFinding = {
+  name: string;
+  version: string;
+  packageName: string;
+  sourceFiles: string[];
+  sourcePositions?: { file: string; line: number }[];
+};
 
 export type ScannerEvidence =
   | {
@@ -25,10 +41,13 @@ export type ScannerEvidence =
       checkCount?: number;
       fileCount?: number;
       targetFiles?: string[];
+      imageId?: string;
       requiredFindings?: InventoryFinding[];
+      osvProjectNpmLines?: OsvProjectNpmLines;
+      osvSbomLines?: OsvSbomLines;
     }
   | { status: "not-applicable"; reason: string }
-  | { status: "partial"; reportGap: IngestGap; reason: string };
+  | { status: "partial"; reportGap: IngestGap; reason: string; osvSbomLines?: OsvSbomLines };
 
 type SettledScan = { run: ScannerRun; findings?: SecurityCheckResult[] };
 
@@ -137,30 +156,65 @@ function socketVerdictMatchesExit(process: ScannerProcess, verdict: boolean | un
 
 /** Keep validated findings even when the delegate or its report has incomplete coverage. */
 export function settleScanner(scanner: ScannerDef, process: ScannerProcess): SettledScan {
+  const settled = settleScanResult(scanner, process);
+  const marks = scanner.evidence === "semgrep" && process.reportedMarks;
+  if (marks && marks.length > 0) settled.run.reportedMarks = marks;
+  return settled;
+}
+
+function settleScanResult(scanner: ScannerDef, process: ScannerProcess): SettledScan {
   if (scanner.exitGate) return settleExitGate(scanner, process);
   const outcome = ingestStrict(scanner.format, process.stdout);
   const findings = outcome.ok ? outcome.findings : [];
+  const evidence = declaredEvidence(scanner, process);
   const problems = processProblem(scanner, process, findings);
   if (problems && (process.timedOut || process.truncated || process.noNumericExitStatus))
-    return { run: problems, findings };
+    return bindGrypeFindings(scanner, { run: problems, findings }, evidence);
 
-  if (
-    !process.stdout.trim() &&
-    scanner.noTargetExit !== undefined &&
-    process.exitCode === scanner.noTargetExit
-  ) {
-    return {
-      run: {
-        id: scanner.id,
-        status: "not-applicable",
-        findings: 0,
-        noTarget: true,
-        reason: scannerReason(process.stderr),
-      },
-    };
-  }
+  const noTarget = noTargetRun(scanner, process);
+  if (noTarget) return { run: noTarget };
+
   const settled = settleReport(scanner.id, outcome, problems);
-  return applyScannerEvidence(settled, declaredEvidence(scanner, process));
+  const scoped = applyScannerEvidence(bindGrypeFindings(scanner, settled, evidence), evidence);
+  return bindOsvFindings(scanner, scoped, evidence);
+}
+
+function bindOsvFindings(scanner: ScannerDef, settled: SettledScan, evidence?: ScannerEvidence) {
+  if (!settled.findings || !evidence || evidence.status === "not-applicable") return settled;
+  const { osvSbomLines } = evidence;
+  const { status } = settled.run;
+  if (
+    scanner.evidence === "osv-sbom" &&
+    osvSbomLines &&
+    (status === "ran" || status === "partial")
+  ) {
+    const findings = settled.findings.map((finding) => bindOsvSbomLine(finding, osvSbomLines));
+    return { ...settled, findings };
+  }
+  const osvProjectNpmLines = evidence.status === "complete" && evidence.osvProjectNpmLines;
+  if (scanner.evidence === "osv-project" && osvProjectNpmLines && status === "ran") {
+    const findings = settled.findings.map((finding) =>
+      bindOsvProjectNpmLine(finding, osvProjectNpmLines),
+    );
+    return { ...settled, findings };
+  }
+  return settled;
+}
+
+function noTargetRun(scanner: ScannerDef, process: ScannerProcess): ScannerRun | undefined {
+  if (process.stdout.trim() || scanner.noTargetExit === undefined) return undefined;
+  if (process.exitCode !== scanner.noTargetExit) return undefined;
+  const evidence = declaredEvidence(scanner, process);
+  if (evidence?.status === "complete") return undefined;
+  const base = { id: scanner.id, findings: 0 };
+  if (evidence?.status === "partial")
+    return { ...base, status: "partial", reportGap: evidence.reportGap, reason: evidence.reason };
+  return {
+    ...base,
+    status: "not-applicable",
+    noTarget: true,
+    reason: scannerReason(process.stderr) ?? evidence?.reason,
+  };
 }
 
 function declaredEvidence(
@@ -175,25 +229,165 @@ function declaredEvidence(
   };
 }
 
-function missingInventoryFindings(
+type ScopeEntry = Pick<InventoryFinding, "sourceFiles" | "sourcePositions"> & { index: number };
+
+function grypeInventoryByIdentity(required: InventoryFinding[]): Map<string, ScopeEntry[]> {
+  const identities = new Map<string, ScopeEntry[]>();
+  for (const [index, entry] of required.entries()) {
+    const key = JSON.stringify([entry.name, entry.packageName, entry.version]);
+    const candidates = identities.get(key) ?? [];
+    candidates.push({
+      index,
+      sourceFiles: entry.sourceFiles,
+      sourcePositions: entry.sourcePositions,
+    });
+    identities.set(key, candidates);
+  }
+  return identities;
+}
+
+function grypeClaimedFiles(finding: SecurityCheckResult): string[] {
+  const source = finding.sourceEvidence;
+  const reported = source?.reported?.flatMap(({ file }) => (file ? [file] : [])) ?? [];
+  const located = source?.status === "located" ? source.locations.map(({ file }) => file) : [];
+  // Grype uses a slash-prefixed path inside the scanned directory.
+  return [...new Set([...reported, ...located].map((file) => file.replace(/^\//, "")))];
+}
+
+function grypeSourceEvidence(
+  files: string[],
+  witnesses: ScopeEntry[],
+  pattern: string | undefined,
+) {
+  const [first, ...rest] = witnesses;
+  const exact = (first?.sourcePositions ?? []).filter(
+    ({ file, line }) =>
+      (files.length === 0 || files.includes(file)) &&
+      rest.every((entry) =>
+        entry.sourcePositions?.some((position) => position.file === file && position.line === line),
+      ),
+  );
+  const positions = exact.map(({ file, line }) => reportedSourcePosition(file, line, pattern));
+  const backed = new Set(
+    positions.flatMap((source) =>
+      source.status === "located" ? source.locations.map(({ file }) => file) : [],
+    ),
+  );
+  const labels = files
+    .filter((file) => !backed.has(file))
+    .map((file) => reportedFindingLabels(file, pattern));
+  if (files.length === 0 && backed.size === 0)
+    labels.push(reportedFindingLabels(undefined, pattern));
+  return collectSourceEvidence([...positions, ...labels]);
+}
+
+function projectGrypeFinding(
+  finding: SecurityCheckResult,
+  files: string[],
+  witnesses: ScopeEntry[],
+  summary: string | undefined,
+): SecurityCheckResult {
+  const { findingSources, ...item } = finding;
+  const name = item.name.replace(/^grype: /, "");
+  const pattern = name === item.name || name === "(rule)" ? undefined : name;
+  if (findingSources?.length || witnesses.length === 0) {
+    item.didNotRun = true;
+    item.scanIncomplete = true;
+  }
+  const detail = summary
+    ? [summary.trimEnd(), ...files.map((file) => `(${file})`)].join(" ")
+    : item.detail;
+  return { ...item, detail, sourceEvidence: grypeSourceEvidence(files, witnesses, pattern) };
+}
+
+function assignGrypeRow(
+  row: number,
+  choices: number[][],
+  byRow: Map<number, number>,
+  byInventory: Map<number, number>,
+): void {
+  const queue = [row];
+  const parents = new Map<number, number>();
+  for (const candidate of queue) {
+    for (const entry of choices[candidate]) {
+      if (parents.has(entry)) continue;
+      parents.set(entry, candidate);
+      const assigned = byInventory.get(entry);
+      if (assigned !== undefined) queue.push(assigned);
+      else {
+        // Move earlier rows along this path so an ambiguous row need not steal a unique match.
+        let next: number | undefined = entry;
+        while (next !== undefined) {
+          const owner = parents.get(next)!;
+          byInventory.set(next, owner);
+          const previous = byRow.get(owner);
+          byRow.set(owner, next);
+          next = previous;
+        }
+        return;
+      }
+    }
+  }
+}
+
+function matchedGrypeRows(choices: number[][]): number {
+  const byRow = new Map<number, number>();
+  const byInventory = new Map<number, number>();
+  for (const row of choices.keys()) assignGrypeRow(row, choices, byRow, byInventory);
+  return byInventory.size;
+}
+
+const GRYPE_PACKAGE_REPORT =
+  /^(?:A \S+ vulnerability in \S+ package: |Package )(.+?), version (\S+) was found(?:\s|$)/;
+
+function assessGrypeFindings(
+  findings: SecurityCheckResult[] | undefined,
+  required: InventoryFinding[],
+) {
+  const identities = grypeInventoryByIdentity(required);
+  const choices: number[][] = [];
+  const counted = new Set<string>();
+  let unbound = false;
+  const projected = findings?.map((finding) => {
+    const [summary, packageName, version] = GRYPE_PACKAGE_REPORT.exec(finding.detail) ?? [];
+    const candidates = identities.get(JSON.stringify([finding.name, packageName, version])) ?? [];
+    const files = grypeClaimedFiles(finding);
+    const witnesses = candidates.filter((option) =>
+      files.every((file) => option.sourceFiles.includes(file)),
+    );
+    const bound = files.filter((file) =>
+      candidates.some((option) => option.sourceFiles.includes(file)),
+    );
+    unbound ||= files.length !== bound.length || Boolean(finding.findingSources?.length);
+    const key = JSON.stringify([finding.name, finding.detail]);
+    if (!counted.has(key)) {
+      counted.add(key);
+      choices.push(witnesses.map(({ index }) => index));
+    }
+    return projectGrypeFinding(finding, bound, witnesses, summary);
+  });
+  return { findings: projected, unbound, matched: matchedGrypeRows(choices) };
+}
+
+function bindGrypeFindings(
+  scanner: ScannerDef,
   settled: SettledScan,
-  required: InventoryFinding[] = [],
-): boolean {
-  if (required.length === 0) return false;
-  const reported = new Map<string, Set<string>>();
-  for (const { name, detail } of settled.findings ?? []) {
-    const group = reported.get(name) ?? new Set<string>();
-    group.add(detail);
-    reported.set(name, group);
-  }
-  for (const { name, version } of required) {
-    const group = reported.get(name);
-    const match =
-      group && [...group].find((detail) => detail.includes(`version ${version} was found at:`));
-    if (!group || !match) return true;
-    group.delete(match);
-  }
-  return false;
+  evidence?: ScannerEvidence,
+): SettledScan {
+  if (scanner.evidence !== "grype-directory" && scanner.evidence !== "grype-sbom") return settled;
+  const required = evidence?.status === "complete" ? (evidence.requiredFindings ?? []) : [];
+  const { findings, unbound, matched } = assessGrypeFindings(settled.findings, required);
+  if (settled.run.status !== "ran" || evidence?.status !== "complete")
+    return { ...settled, findings };
+  const missing = matched < required.length;
+  if (!unbound && !missing && !findings?.some((finding) => finding.scanIncomplete))
+    return { ...settled, findings };
+  const reason = unbound
+    ? "Grype reported a finding source outside its matching package inventory"
+    : missing
+      ? "The inventory reports findings missing from the scanner report"
+      : "Grype reported a finding without a matching package inventory entry";
+  return { run: { ...settled.run, status: "partial", reportGap: "partial", reason }, findings };
 }
 
 function applyScannerEvidence(settled: SettledScan, evidence?: ScannerEvidence): SettledScan {
@@ -206,17 +400,8 @@ function applyScannerEvidence(settled: SettledScan, evidence?: ScannerEvidence):
       ...(evidence.checkCount === undefined ? {} : { checkCount: evidence.checkCount }),
       ...(evidence.fileCount === undefined ? {} : { fileCount: evidence.fileCount }),
       ...(evidence.targetFiles === undefined ? {} : { targetFiles: evidence.targetFiles }),
+      ...(evidence.imageId === undefined ? {} : { imageId: evidence.imageId }),
     };
-    if (run.status === "ran" && missingInventoryFindings(settled, evidence.requiredFindings))
-      return {
-        ...settled,
-        run: {
-          ...scoped,
-          status: "partial",
-          reportGap: "partial",
-          reason: "The inventory reports findings missing from the scanner report",
-        },
-      };
     return { ...settled, run: scoped };
   }
   if (run.status !== "ran") return settled;

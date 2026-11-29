@@ -17,6 +17,7 @@ import {
   shellWordValue,
   substitutionBodies,
 } from "./install-gate-words.js";
+import { quoteWord } from "./utils/quoteWord.js";
 
 export const MAX_DEPTH = 3;
 export const SHELLS = new Set([
@@ -166,11 +167,6 @@ function segmentBypass(segment: string, depth: number): string | null {
   if (depth >= MAX_DEPTH) return null;
   if (WRAPPERS.has(head)) return wrappedBypass(args, depth);
   return SHELLS.has(head) || head === "eval" ? shellStringBypass(args, depth) : null;
-}
-
-/** Re-quote a word so joining and re-splitting keeps it one word. */
-export function quoteWord(word: string): string {
-  return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`;
 }
 
 function commandBypass(command: string, depth: number): string | null {

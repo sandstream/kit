@@ -8,8 +8,10 @@
  * all projects; this just filters). Pure read/write — no model calls.
  */
 import type { DatabaseSync } from "node:sqlite";
-import { realpathSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { basename, dirname, posix, resolve, win32 } from "node:path";
+import { assertSupportedMemorySchema } from "./db-schema.js";
+import { getMemoryDbPath, openMemoryDbReadOnly } from "./db.js";
 import {
   getProjectRecallRoots,
   registerProjectIdentity,
@@ -32,6 +34,21 @@ export interface SaveThreadInput {
   projectPath?: string;
   /** Local list scope. This is not evidence of the session's recorded origin. */
   recallProjectPath?: string;
+}
+
+/** Read saved threads from one snapshot without opening a writer or creating a store. */
+export function readThreadStore<T>(read: (db: DatabaseSync) => T): T | undefined {
+  const path = getMemoryDbPath();
+  if (!statSync(path, { throwIfNoEntry: false })) return undefined;
+  const db = openMemoryDbReadOnly(path);
+  try {
+    db.exec("BEGIN");
+    const result = read(db);
+    db.exec("COMMIT");
+    return result;
+  } finally {
+    db.close();
+  }
 }
 
 /**
@@ -102,7 +119,9 @@ function recordedOrigin(db: DatabaseSync, sessionId: string, scope?: string) {
   const matches = scope ? currentWorktreeScope(scope) : undefined;
   let latest: { cwd: string; recall_cwd: string | null } | undefined;
   const rows = db.prepare(
-    "SELECT cwd, recall_cwd FROM messages WHERE session_id = ? AND cwd IS NOT NULL AND trim(cwd) != '' ORDER BY timestamp DESC, id DESC",
+    `SELECT cwd, recall_cwd FROM messages
+     WHERE session_id = ? AND quarantined IS 0 AND cwd IS NOT NULL AND trim(cwd) != ''
+     ORDER BY timestamp DESC, id DESC`,
   );
   for (const row of rows.iterate(sessionId)) {
     const origin = row as { cwd: string; recall_cwd: string | null };
@@ -133,13 +152,20 @@ export function saveThread(db: DatabaseSync, input: SaveThreadInput): void {
 }
 
 export function listThreads(db: DatabaseSync, opts: { projectPath?: string } = {}): SavedThread[] {
+  const hasRecallPath = db
+    .prepare("PRAGMA table_info(saved_threads)")
+    .all()
+    .some((column) => String(column.name).toLowerCase() === "recall_project_path");
+  if (!hasRecallPath && (assertSupportedMemorySchema(db) ?? 0) >= 17)
+    throw new Error("Saved bookmark recall scope is missing; recover from an intact store");
+  const recallPath = hasRecallPath ? "saved_threads.recall_project_path" : "NULL";
   const select = `SELECT
       saved_threads.name,
       saved_threads.session_id,
       sessions.harness AS harness,
       saved_threads.summary,
       saved_threads.project_path,
-      saved_threads.recall_project_path AS recall_path,
+      ${recallPath} AS recall_path,
       saved_threads.saved_at
     FROM saved_threads
     LEFT JOIN sessions ON sessions.session_id = saved_threads.session_id`;
@@ -175,14 +201,15 @@ export function removeThread(db: DatabaseSync, name: string): boolean {
   return Number(db.prepare("DELETE FROM saved_threads WHERE name = ?").run(name).changes) > 0;
 }
 
-/** Most recent session in this worktree, without sibling or cross-clone recall. */
+/** Most recent visible session in this worktree, without sibling or cross-clone recall. */
 export function latestSessionId(
   db: DatabaseSync,
   opts: { projectPath?: string } = {},
 ): string | undefined {
   const matches = opts.projectPath ? currentWorktreeScope(opts.projectPath) : undefined;
   const rows = db.prepare(
-    "SELECT session_id, COALESCE(recall_cwd, cwd) AS scope FROM messages ORDER BY timestamp DESC, id DESC",
+    `SELECT session_id, COALESCE(recall_cwd, cwd) AS scope FROM messages
+     WHERE quarantined IS 0 ORDER BY timestamp DESC, id DESC`,
   );
   for (const row of rows.iterate()) {
     if (!matches || matches(row.scope as string | null)) return row.session_id as string;
@@ -199,7 +226,9 @@ export function resolveThread(
   if (/^\d+$/.test(ref)) {
     return listThreads(db, opts)[Number(ref) - 1];
   }
-  return getThread(db, ref);
+  return opts.projectPath
+    ? listThreads(db, opts).find((thread) => thread.name === ref)
+    : getThread(db, ref);
 }
 
 export function resumeCommandsForThread(t: SavedThread): string[] {

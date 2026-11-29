@@ -143,16 +143,14 @@ async function coverFor(
 }
 
 export interface RequirementsPins {
-  unpinned: string[];
+  unpinned: ReturnType<typeof unpinnedRequirements>;
   /** What the row says it read. */
   checked: string;
   reason?: string;
 }
 
 /** `requirements.txt`'s unpinned requirements, unless a committed lock pins them all. */
-export async function requirementsPins(root: string): Promise<RequirementsPins | undefined> {
-  const text = await readFile(resolve(root, "requirements.txt"), "utf-8").catch(() => undefined);
-  if (text === undefined) return undefined;
+export async function requirementsPins(root: string, text: string): Promise<RequirementsPins> {
   const wanted = requirementLines(text)
     .filter((line) => !isPinnedRequirement(line))
     .map(parseRequirement);

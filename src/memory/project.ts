@@ -320,6 +320,30 @@ function livingWorktrees(porcelain: string): string[] {
   return roots;
 }
 
+function registeredPathKey(path: string): string {
+  const windows = /^(?:[A-Za-z]:[\\/]|\\\\|\/\/)/.test(path);
+  const normalized = windows
+    ? win32.normalize(path).replaceAll("\\", "/").toLowerCase()
+    : posix.normalize(path);
+  return normalized.replace(/\/+$/, "") || "/";
+}
+
+/** Historical registrations can agree on a clone or disagree about a reused path. */
+function unambiguousRegisteredRoots(db: DatabaseSync, id: string): string[] {
+  const roots = db.prepare("SELECT project_id, project_path FROM memory_projects").iterate();
+  const byPath = new Map<string, string | null>();
+  const candidates: { path: string; key: string }[] = [];
+  for (const { project_id: projectId, project_path: path } of roots) {
+    if (typeof projectId !== "string" || typeof path !== "string") continue;
+    const registeredId = projectId.toLowerCase();
+    const key = registeredPathKey(path);
+    const prior = byPath.get(key);
+    byPath.set(key, prior === undefined || prior === registeredId ? registeredId : null);
+    if (registeredId === id) candidates.push({ path, key });
+  }
+  return candidates.filter(({ key }) => byPath.get(key) === id).map(({ path }) => path);
+}
+
 function registeredRecallRoots(projectPath: string, db?: DatabaseSync): string[] {
   // A path imported from another OS is evidence, not a local alias. Resolving /srv on Windows
   // would silently turn it into the current drive's \srv and widen the recall scope.
@@ -331,10 +355,7 @@ function registeredRecallRoots(projectPath: string, db?: DatabaseSync): string[]
   const identity = getProjectIdentity(canonical);
   if (identity && db) {
     try {
-      const registered = db
-        .prepare("SELECT project_path FROM memory_projects WHERE project_id=?")
-        .all(identity.id)
-        .map((row) => String(row.project_path));
+      const registered = unambiguousRegisteredRoots(db, identity.id);
       localRoots.push(identity.root, ...registered);
     } catch {
       // Older read-only stores have no identity registry; retain path-only recall.

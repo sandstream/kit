@@ -5,9 +5,35 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { WRAPPER_MARKER } from "./kit-wrapper.js";
 import { getKitVersionSync } from "./update-check.js";
 import { effectiveHookCommand } from "./portable-gate.js";
+import { reportedPositionOrLabels, type FindingSource } from "./reported-source-evidence.js";
 import { shellSplit } from "./utils/shellSplit.js";
 
 export const GATE_SUBCOMMANDS = ["gate-bash", "gate-env", "gate-egress", "gate-fs", "gate-limits"];
+
+export interface GateCommandObservation {
+  command: string;
+  file?: string;
+  line?: number;
+}
+
+export function gateCommandProblemReport(observations: readonly GateCommandObservation[]): {
+  problems: string[];
+  problemSources?: FindingSource[];
+} {
+  const problems: string[] = [];
+  const problemSources: FindingSource[] = [];
+  for (const { command, file, line } of observations) {
+    const commandProblems = hookCommandProblems(command);
+    for (const detail of commandProblems) {
+      problems.push(detail);
+      problemSources.push({
+        severity: "high",
+        evidence: reportedPositionOrLabels(file, line, "pretooluse-gate-command-cannot-start"),
+      });
+    }
+  }
+  return { problems, ...(problems.length > 0 && { problemSources }) };
+}
 
 export function commandIncludesSubcommand(command: string, sub: string): boolean {
   try {

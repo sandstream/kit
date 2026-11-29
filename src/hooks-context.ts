@@ -22,6 +22,7 @@ import { resolveConfigPath } from "./cli-shared.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isReadOnlyMode } from "./read-only-mode.js";
+import { localAirGapRefusal } from "./airgap/local-posture.js";
 import { realDeps, watchSkillDeps, type WatchDeps } from "./skill-deps-watch.js";
 
 /**
@@ -42,6 +43,7 @@ function skillDepsContext(
       roots: [join(home, ".claude", "skills")],
       cache: join(home, ".kit", "skill-deps-watch.json"),
       readOnly: isReadOnlyMode(),
+      cacheOnly: Boolean(localAirGapRefusal(process.cwd(), env)),
     },
     deps,
   );

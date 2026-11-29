@@ -17,6 +17,45 @@ import { rmTemp } from "./temp-cleanup.test-support.js";
 // Built at runtime (split literal) so kit's own secret-scan doesn't flag this test.
 const FAKE_STRIPE = ["sk", "live", "A".repeat(40)].join("_");
 
+it("locates project config and plugin findings without changing the masked preview", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "kit-agent-secret-lines-"));
+  t.after(() => rmTemp(dir));
+  mkdirSync(join(dir, ".codex"));
+  mkdirSync(join(dir, ".opencode", "plugin"), { recursive: true });
+  const other = "gh" + "p_" + "B".repeat(36);
+  const config = ".codex/config.toml";
+  const plugin = ".opencode/plugin/two  spaces.ts";
+  writeFileSync(
+    join(dir, config),
+    ['display = "' + other + '"', "# a comment", 'name = "' + FAKE_STRIPE + '"'].join("\r\n"),
+  );
+  writeFileSync(join(dir, plugin), '// Heading\rconst note = "' + FAKE_STRIPE + '";\n');
+
+  const rows = runAgentAudit(dir).filter(({ category }) => category === "secrets");
+  assert.equal(rows.length, 2);
+  const [direct, discovered] = rows;
+  assert.equal(direct.name, "secret in " + config);
+  assert.equal(direct.status, "fail");
+  assert.match(direct.detail, /2 plaintext secret/);
+  assert.ok(direct.detail.includes(FAKE_STRIPE.slice(0, 6) + "…" + FAKE_STRIPE.slice(-4)));
+  assert.deepEqual(
+    direct.findingSources?.map(({ evidence }) => evidence),
+    [
+      [1, "github-classic-pat"],
+      [3, "stripe-key"],
+    ].map(([line, pattern]) => ({
+      status: "located",
+      locations: [{ file: config, line, pattern }],
+    })),
+  );
+  assert.deepEqual(discovered.findingSources?.[0]?.evidence, {
+    status: "located",
+    locations: [{ file: plugin, line: 2, pattern: "stripe-key" }],
+  });
+  const output = JSON.stringify(rows);
+  assert.ok(!output.includes(FAKE_STRIPE) && !output.includes(other));
+});
+
 describe("auditConfigSecrets", () => {
   it("flags a plaintext secret embedded in a config blob", () => {
     const cfg = JSON.stringify({

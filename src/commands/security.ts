@@ -11,6 +11,9 @@
  * helpers, no cross-cluster cmd* calls. Mirrors the scan.ts/triage.ts/audit.ts pattern.
  */
 import { resolve } from "node:path";
+import type { BaselineDiff } from "../advisory-baseline.js";
+import type { PrescanDiff, PrescanReport } from "../security-prescan.js";
+import { bumblebeeCoverageGap, npmAuditCoverageGap } from "../security-prescan-diff.js";
 import { c } from "../utils/colors.js";
 import { hasFlag, flagValue } from "../utils/flags.js";
 import { loadConfig } from "../config.js";
@@ -25,9 +28,7 @@ import {
 } from "../security-policy.js";
 import { clearBumblebeeCache } from "../bumblebee.js";
 import { cmdSecurityScanStaged } from "./security-scan-staged.js";
-import { existsSync } from "node:fs";
 import { cmdSecurityScanBuild } from "./security-scan-build.js";
-import { SECRET_SHAPE_COUNT } from "../utils/redactSecrets.js";
 import {
   scanTranscripts,
   transcriptCoverageDetail,
@@ -51,6 +52,147 @@ const DELEGATED_SUBCOMMANDS: Record<string, () => boolean | Promise<boolean>> = 
 
 function delegatedSubcommand(sub: string | undefined) {
   return sub && Object.hasOwn(DELEGATED_SUBCOMMANDS, sub) ? DELEGATED_SUBCOMMANDS[sub] : undefined;
+}
+
+function prescanComparisonComplete(diff: PrescanDiff): boolean {
+  return !diff.coverageGaps?.length && !diff.reportGaps?.length && !diff.unverified?.length;
+}
+
+function printPrescanCoverageGaps(diff: PrescanDiff): void {
+  for (const gap of diff.coverageGaps ?? []) {
+    console.log(`${c.yellow}Unverified coverage${c.reset} for ${gap.repo}: ${gap.detail}`);
+  }
+  for (const gap of diff.reportGaps ?? []) {
+    console.log(`${c.yellow}Saved ${gap.report} report${c.reset}: ${gap.status}`);
+  }
+  if (diff.unverified?.length) {
+    console.log(`${c.yellow}Prior findings unresolved${c.reset}: ${diff.unverified.length}`);
+  }
+}
+
+function prescanComparisonDiagnostics(diff: PrescanDiff) {
+  const { coverageGaps, reportGaps, unverified } = diff;
+  return { coverageGaps, reportGaps, unverified };
+}
+
+function printRemovedPrescanFindings(diff: PrescanDiff): void {
+  if (diff.removed.length === 0) return;
+  console.log(`${c.green}Absent from comparable scan:${c.reset}`);
+  for (const f of diff.removed.slice(0, 10)) {
+    console.log(`  ${c.green}✓${c.reset} ${f.repo} — ${f.category}: ${f.detail.slice(0, 80)}`);
+  }
+  if (diff.removed.length > 10) {
+    console.log(`  ${c.dim}…and ${diff.removed.length - 10} more${c.reset}`);
+  }
+  console.log();
+}
+
+async function compareCurrentPrescan(
+  vsBaseline: string,
+  report: PrescanReport,
+  format: "text" | "json",
+): Promise<boolean> {
+  const { loadReport, diffReports } = await import("../security-prescan.js");
+  const diff = diffReports(await loadReport(vsBaseline), report);
+  if (format === "json") {
+    process.stdout.write(
+      JSON.stringify(
+        {
+          baseline: vsBaseline,
+          addedCount: diff.added.length,
+          removedCount: diff.removed.length,
+          unchangedCount: diff.unchanged.length,
+          added: diff.added,
+          ...prescanComparisonDiagnostics(diff),
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  } else {
+    console.log(
+      `${c.bold}${c.cyan}drift report${c.reset}: ${diff.added.length} new finding(s) since baseline`,
+    );
+    if (diff.added.length === 0 && prescanComparisonComplete(diff)) {
+      console.log(`${c.green}✓ no regressions${c.reset}`);
+    }
+    for (const f of diff.added.slice(0, 30)) {
+      const sevColor = f.severity === "critical" || f.severity === "high" ? c.red : c.yellow;
+      console.log(
+        `  ${sevColor}•${c.reset} ${f.repo} — ${f.category} (${f.severity}): ${f.detail.slice(0, 80)}`,
+      );
+    }
+    if (diff.added.length > 30) {
+      console.log(`  ${c.dim}…and ${diff.added.length - 30} more${c.reset}`);
+    }
+    printRemovedPrescanFindings(diff);
+    printPrescanCoverageGaps(diff);
+  }
+  return diff.added.length === 0 && prescanComparisonComplete(diff);
+}
+
+function requestedNpmAuditProblem(
+  report: PrescanReport,
+  deep: boolean,
+  onlyChecks?: string[],
+  skipChecks?: string[],
+): string | undefined {
+  if (!onlyChecks?.includes("npm-audit") || skipChecks?.includes("npm-audit")) return undefined;
+  if (!deep) return "The npm audit prescan requires --deep.";
+  if (report.findings.some(npmAuditCoverageGap)) {
+    return "npm audit coverage is unavailable or incomplete.";
+  }
+}
+
+function requestedBumblebeeProblem(
+  report: PrescanReport,
+  deep: boolean,
+  onlyChecks?: string[],
+  skipChecks?: string[],
+): string | undefined {
+  const selected = (name: string) => onlyChecks?.includes(name) && !skipChecks?.includes(name);
+  const scan = selected("bumblebee");
+  if (!scan && !selected("bumblebee-catalog-stale")) return undefined;
+  if (!deep) return "The Bumblebee prescan requires --deep.";
+  if (report.findings.some(bumblebeeCoverageGap)) return "Bumblebee coverage is incomplete.";
+  if (scan && (report.repoCount === 0 || report.bumblebeeCoverage?.length !== report.repoCount))
+    return "Bumblebee did not verify coverage for every selected repository.";
+}
+
+function requestedPrescanProblem(
+  report: PrescanReport,
+  deep: boolean,
+  onlyChecks?: string[],
+  skipChecks?: string[],
+): string | undefined {
+  if (report.readGap) return "Prescan report contains inconsistent finding evidence.";
+  const unavailable = report.findings.find(
+    ({ builtinCheck, category }) =>
+      category === "prescan-check-coverage" && builtinCheck && onlyChecks?.includes(builtinCheck),
+  );
+  if (unavailable) return `${unavailable.builtinCheck} prescan coverage is incomplete.`;
+  return (
+    requestedNpmAuditProblem(report, deep, onlyChecks, skipChecks) ??
+    requestedBumblebeeProblem(report, deep, onlyChecks, skipChecks)
+  );
+}
+
+function printPrescanSummary(
+  report: PrescanReport,
+  durSec: number,
+  bySev: Record<string, number>,
+): void {
+  console.log(`${c.bold}Scanned${c.reset} ${report.repoCount} repo(s) in ${durSec}s`);
+  console.log(`${c.bold}Findings${c.reset}: ${report.findings.length} total`);
+  if (bySev.critical) console.log(`  ${c.red}critical${c.reset}: ${bySev.critical}`);
+  if (bySev.high) console.log(`  ${c.red}high    ${c.reset}: ${bySev.high}`);
+  if (bySev.medium) console.log(`  ${c.yellow}medium  ${c.reset}: ${bySev.medium}`);
+  if (bySev.low) console.log(`  ${c.dim}low     ${c.reset}: ${bySev.low}`);
+  if (bySev.info) console.log(`  ${c.dim}info    ${c.reset}: ${bySev.info}`);
+  console.log();
+  if (report.reportPath) console.log(`${c.dim}  raw:${c.reset}     ${report.reportPath}`);
+  if (report.summaryPath) console.log(`${c.dim}  summary:${c.reset} ${report.summaryPath}`);
+  console.log();
 }
 
 async function cmdSecurityPrescan(): Promise<boolean> {
@@ -81,8 +223,7 @@ async function cmdSecurityPrescan(): Promise<boolean> {
   const skipChecks = commaList("--skip");
   const formatArg = flagValue(process.argv, "--format");
   const format: "text" | "json" = formatArg === "json" ? "json" : "text";
-  // --vs-baseline=<path> turns prescan into a drift-detector: run once,
-  // diff against a baseline JSONL, output ONLY new regressions, exit 1 if any.
+  // --vs-baseline compares findings and reports current scan coverage gaps.
   // Designed for cron / systemd-timer / GitHub Actions schedule.
   const vsBaseline = flagValue(process.argv, "--vs-baseline");
   const { runPrescan } = await import("../security-prescan.js");
@@ -108,48 +249,18 @@ async function cmdSecurityPrescan(): Promise<boolean> {
   });
   const durSec = Math.round((Date.now() - startMs) / 1000);
 
-  // --vs-baseline drift mode: diff current report against baseline JSONL,
-  // emit ONLY added (regressions). Cron-friendly: exit 1 on regression.
-  if (vsBaseline) {
-    const { loadReport, diffReports } = await import("../security-prescan.js");
-    const baseline = await loadReport(vsBaseline);
-    const diff = diffReports(baseline, report);
-    if (format === "json") {
-      process.stdout.write(
-        JSON.stringify(
-          {
-            baseline: vsBaseline,
-            addedCount: diff.added.length,
-            removedCount: diff.removed.length,
-            unchangedCount: diff.unchanged.length,
-            added: diff.added,
-          },
-          null,
-          2,
-        ) + "\n",
-      );
-    } else {
-      console.log(
-        `${c.bold}${c.cyan}drift report${c.reset}: ${diff.added.length} new finding(s) since baseline`,
-      );
-      if (diff.added.length === 0) {
-        console.log(`${c.green}✓ no regressions${c.reset}`);
-      } else {
-        for (const f of diff.added.slice(0, 30)) {
-          const sevColor = f.severity === "critical" || f.severity === "high" ? c.red : c.yellow;
-          console.log(
-            `  ${sevColor}•${c.reset} ${f.repo} — ${f.category} (${f.severity}): ${f.detail.slice(0, 80)}`,
-          );
-        }
-        if (diff.added.length > 30)
-          console.log(`  ${c.dim}…and ${diff.added.length - 30} more${c.reset}`);
-      }
-    }
-    return diff.added.length === 0;
-  }
+  const scannerProblem = requestedPrescanProblem(report, deep, onlyChecks, skipChecks);
+  if (scannerProblem) console.error(scannerProblem);
+  if (vsBaseline)
+    return (await compareCurrentPrescan(vsBaseline, report, format)) && !scannerProblem;
 
   const bySev: Record<string, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
   for (const f of report.findings) bySev[f.severity] = (bySev[f.severity] ?? 0) + 1;
+  const requestedGitleaksSkipped =
+    onlyChecks?.includes("secret-leak") &&
+    report.findings.some((finding) => finding.category === "secret-leak-skipped");
+  const ok =
+    bySev.critical === 0 && bySev.high === 0 && !requestedGitleaksSkipped && !scannerProblem;
 
   if (format === "json") {
     // Emit machine-readable summary; raw findings live in report.reportPath.
@@ -167,35 +278,26 @@ async function cmdSecurityPrescan(): Promise<boolean> {
           bySeverity: bySev,
           reportPath: report.reportPath,
           summaryPath: report.summaryPath,
+          coveragePath: report.coveragePath,
+          readGap: report.readGap,
           findings: report.findings,
         },
         null,
         2,
       ) + "\n",
     );
-    return bySev.critical === 0 && bySev.high === 0;
+    return ok;
   }
 
-  console.log(`${c.bold}Scanned${c.reset} ${report.repoCount} repo(s) in ${durSec}s`);
-  console.log(`${c.bold}Findings${c.reset}: ${report.findings.length} total`);
-  if (bySev.critical) console.log(`  ${c.red}critical${c.reset}: ${bySev.critical}`);
-  if (bySev.high) console.log(`  ${c.red}high    ${c.reset}: ${bySev.high}`);
-  if (bySev.medium) console.log(`  ${c.yellow}medium  ${c.reset}: ${bySev.medium}`);
-  if (bySev.low) console.log(`  ${c.dim}low     ${c.reset}: ${bySev.low}`);
-  if (bySev.info) console.log(`  ${c.dim}info    ${c.reset}: ${bySev.info}`);
-  console.log();
-  if (report.reportPath) console.log(`${c.dim}  raw:${c.reset}     ${report.reportPath}`);
-  if (report.summaryPath) console.log(`${c.dim}  summary:${c.reset} ${report.summaryPath}`);
-  console.log();
-
-  return bySev.critical === 0 && bySev.high === 0;
+  printPrescanSummary(report, durSec, bySev);
+  return ok;
 }
 
 /**
  * `kit security prescan-diff <baseline.jsonl> <latest.jsonl>` — drift report.
  *
  * Reads two prescan-JSONL files (the raw report, NOT the summary.md), and
- * surfaces three buckets: added (regressions), removed (fixed), unchanged.
+ * surfaces added, removed and unchanged findings, along with current coverage gaps.
  *
  * Use case: schedule a baseline prescan at first-install, then re-run
  * weekly and diff against the baseline to surface NEW security gaps
@@ -232,12 +334,13 @@ async function cmdSecurityPrescanDiff(): Promise<boolean> {
           unchangedCount: diff.unchanged.length,
           added: diff.added,
           removed: diff.removed,
+          ...prescanComparisonDiagnostics(diff),
         },
         null,
         2,
       ) + "\n",
     );
-    return diff.added.length === 0;
+    return diff.added.length === 0 && prescanComparisonComplete(diff);
   }
 
   console.log(`${c.bold}${c.cyan}kit security prescan-diff${c.reset}`);
@@ -247,7 +350,9 @@ async function cmdSecurityPrescanDiff(): Promise<boolean> {
   console.log(
     `${c.bold}Added (regressions)${c.reset}: ${diff.added.length > 0 ? c.red : c.green}${diff.added.length}${c.reset}`,
   );
-  console.log(`${c.bold}Removed (fixed)${c.reset}:     ${c.green}${diff.removed.length}${c.reset}`);
+  console.log(
+    `${c.bold}Removed (absent from scan)${c.reset}: ${c.green}${diff.removed.length}${c.reset}`,
+  );
   console.log(
     `${c.bold}Unchanged${c.reset}:           ${c.dim}${diff.unchanged.length}${c.reset}\n`,
   );
@@ -261,18 +366,9 @@ async function cmdSecurityPrescanDiff(): Promise<boolean> {
     }
     console.log();
   }
-  if (diff.removed.length) {
-    console.log(`${c.green}Resolved since baseline:${c.reset}`);
-    for (const f of diff.removed.slice(0, 10)) {
-      console.log(`  ${c.green}✓${c.reset} ${f.repo} — ${f.category}: ${f.detail.slice(0, 80)}`);
-    }
-    if (diff.removed.length > 10) {
-      console.log(`  ${c.dim}…and ${diff.removed.length - 10} more${c.reset}`);
-    }
-    console.log();
-  }
-  // Exit 0 = no regressions; 1 = regressions present (CI-friendly).
-  return diff.added.length === 0;
+  printRemovedPrescanFindings(diff);
+  printPrescanCoverageGaps(diff);
+  return diff.added.length === 0 && prescanComparisonComplete(diff);
 }
 
 export async function cmdSecurity(): Promise<boolean> {
@@ -448,13 +544,6 @@ async function cmdSecurityScanArtifact(): Promise<boolean> {
     );
     return false;
   }
-  if (!existsSync(target)) {
-    console.error(
-      `${c.red}✗ scan-artifact: ${target} does not exist — nothing scanned (gap).${c.reset}`,
-    );
-    return false;
-  }
-
   const { scanFileForMalware } = await import("../malware-scan.js");
   const r = await scanFileForMalware(target, undefined, { recursive });
 
@@ -466,9 +555,8 @@ async function cmdSecurityScanArtifact(): Promise<boolean> {
   const engine = r.engine ? ` ${c.dim}(via ${r.engine})${c.reset}` : "";
   if (r.verdict === "clean") {
     console.log(
-      `${c.green}✓ scan-artifact: ${target} — no matches for ${SECRET_SHAPE_COUNT} known credential shapes${c.reset}${engine}`,
+      `${c.green}✓ ClamAV reported no known-malware signature for ${target}${c.reset}${engine}`,
     );
-    console.log(`  ${c.dim}${r.detail}${c.reset}`);
     return true;
   }
   if (r.verdict === "malicious") {
@@ -692,6 +780,7 @@ async function cmdSecurityClearCache(): Promise<boolean> {
 async function cmdSecurityAdvisories(): Promise<boolean> {
   const {
     ADVISORY_BASELINE_FILE,
+    baselineIsCurrent,
     detectAuditRunner,
     readBaseline,
     runAudit,
@@ -702,6 +791,11 @@ async function cmdSecurityAdvisories(): Promise<boolean> {
 
   const root = process.cwd();
   const accept = hasFlag(process.argv, "--accept");
+  const snapshot = readBaseline(root);
+  if (snapshot.status !== "complete" && snapshot.status !== "missing") {
+    console.error(`${c.red}${snapshot.reason}.${c.reset}`);
+    return false;
+  }
 
   const runner = await detectAuditRunner(root);
   if (!runner) {
@@ -721,11 +815,18 @@ async function cmdSecurityAdvisories(): Promise<boolean> {
     return false;
   }
 
-  const baseline = (await readBaseline(root)) ?? { advisories: {} };
+  if (!baselineIsCurrent(root, snapshot)) {
+    console.error(`${c.red}The advisory baseline changed during the audit.${c.reset}`);
+    return false;
+  }
+  const baseline = snapshot.status === "complete" ? snapshot.baseline : { advisories: {} };
   const { added, stale, remaining } = diffAgainstBaseline(outcome.advisories, baseline);
 
   if (accept) {
-    await writeBaseline(root, outcome.advisories);
+    if (!(await writeBaseline(root, outcome.advisories, snapshot))) {
+      console.error(`${c.red}The advisory baseline changed before it could be written.${c.reset}`);
+      return false;
+    }
     console.log(
       `${c.green}✓${c.reset} ${ADVISORY_BASELINE_FILE} now records ${outcome.advisories.length} known advisory(ies)`,
     );
@@ -738,8 +839,19 @@ async function cmdSecurityAdvisories(): Promise<boolean> {
     return true;
   }
 
-  console.log(`${c.bold}${outcome.advisories.length}${c.reset} advisory(ies) reported`);
-  console.log(`${c.dim}known debt:${c.reset} ${describeRemaining(remaining)}`);
+  printAdvisoryDebt(outcome.advisories.length, { added, stale }, describeRemaining(remaining));
+
+  // Reporting, not gating: `kit check --category security` is the gate.
+  return true;
+}
+
+function printAdvisoryDebt(
+  count: number,
+  { added, stale }: Pick<BaselineDiff, "added" | "stale">,
+  remaining: string,
+): void {
+  console.log(`${c.bold}${count}${c.reset} advisory(ies) reported`);
+  console.log(`${c.dim}known debt:${c.reset} ${remaining}`);
 
   if (added.length > 0) {
     console.log(`\n${c.red}NEW since the baseline (${added.length}):${c.reset}`);
@@ -762,6 +874,4 @@ async function cmdSecurityAdvisories(): Promise<boolean> {
       `\n${c.dim}Record the current state deliberately: ${c.reset}${c.bold}kit security advisories --accept${c.reset}`,
     );
   }
-  // Reporting, not gating: `kit check --category security` is the gate.
-  return true;
 }

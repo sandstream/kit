@@ -14,7 +14,6 @@
  * Read without execution, from shell words. A shell's command string (`sh -c '…'`) is read
  * again, to a bounded depth.
  */
-import { quoteWord } from "./install-gate-hooks.js";
 import { windowsShellBodies } from "./install-gate-shells.js";
 import {
   shellSegments,
@@ -22,6 +21,7 @@ import {
   shellWordValue,
   substitutionBodies,
 } from "./install-gate-words.js";
+import { quoteWord } from "./utils/quoteWord.js";
 
 const MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 const SHELLS = new Set([

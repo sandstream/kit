@@ -10,6 +10,12 @@
  * global). No network. The row never prints the address in full, only a masked form.
  */
 import type { SecurityCheckResult } from "./check-security.js";
+import {
+  gitConfigOriginLabel,
+  gitConfigValueArgs,
+  parseGitConfigValue,
+} from "./git-config-source.js";
+import { reportedFindingLabels, validatedFindingLabel } from "./reported-source-evidence.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
 /** Neutral on purpose: the row prints as `<name>: <status>`, so a claim here reads as the finding. */
@@ -37,32 +43,67 @@ export function maskEmail(email: string): string {
   return `${email[0]}***${email.slice(at)}`;
 }
 
-/** The project's effective `user.email`; null outside a git work tree, "" when none is set. */
-async function effectiveEmail(root: string, env: NodeJS.ProcessEnv): Promise<string | null> {
+type EmailRead =
+  | { status: "outside" | "unset" | "unavailable" }
+  | { status: "present"; email: string; originFile?: string };
+
+async function effectiveEmail(root: string, env: NodeJS.ProcessEnv): Promise<EmailRead> {
   const opts = { cwd: root, env, timeout: 10_000 };
   const inside = await execFileNoThrow("git", ["rev-parse", "--is-inside-work-tree"], opts);
-  if (!inside.ok || inside.stdout.trim() !== "true") return null;
-  const got = await execFileNoThrow("git", ["config", "--get", "user.email"], opts);
-  return got.ok ? got.stdout.trim() : "";
+  if (!inside.ok || inside.stdout.trim() !== "true") return { status: "outside" };
+  const got = await execFileNoThrow("git", gitConfigValueArgs("user.email"), opts);
+  if (!got.ok) {
+    return {
+      status:
+        got.exitCode === 1 && !got.noNumericExitStatus && !got.stdout && !got.stderr
+          ? "unset"
+          : "unavailable",
+    };
+  }
+  const record = parseGitConfigValue(got.stdout);
+  if (!record) return { status: "unavailable" };
+  const email = record.value.trim();
+  if (email === "") return { status: "unset" };
+  return { status: "present", email, originFile: record.originFile };
 }
 
-/** One row on the address commits in `root` would carry; none outside a git work tree. */
+/** Inspect the effective Git author address setting within a work tree. */
 export async function checkGitEmail(
   root: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<SecurityCheckResult[]> {
-  const email = await effectiveEmail(root, env);
-  if (email === null) return [];
+  const read = await effectiveEmail(root, env);
+  if (read.status === "outside") return [];
   const row = { category: "exposure" as const, name: NAME };
-  if (email === "") return [{ ...row, status: "skip", detail: "no git user.email is set" }];
-  const masked = maskEmail(email);
+  if (read.status === "unset")
+    return [{ ...row, status: "skip", detail: "no git user.email is set" }];
+  if (read.status !== "present") {
+    return [
+      {
+        ...row,
+        status: "warn",
+        severity: "low",
+        detail: "Git could not verify the effective user.email setting",
+        didNotRun: true,
+        evidenceStatus: "unavailable",
+      },
+    ];
+  }
+  const { email, originFile } = read;
+  const masked = validatedFindingLabel(maskEmail(email)) ?? "***";
   if (isNoReply(email)) return [{ ...row, status: "pass", detail: `${masked} (no-reply)` }];
+  const source = gitConfigOriginLabel(root, originFile, env);
   return [
     {
       ...row,
       status: "warn",
       severity: "low",
       detail: `not a no-reply address (${masked}): every commit publishes it, and agents read git log, so it lands in model context`,
+      hasFindings: true,
+      expectedReportedFindingCount: 1,
+      findingSources: [
+        { severity: "low", evidence: reportedFindingLabels(source, "git-user-email-publishable") },
+      ],
       suggestion:
         "use your GitHub no-reply address (Settings > Emails): git config user.email <id>+<login>@users.noreply.github.com",
     },

@@ -43,3 +43,12 @@ it("locates repeated credential-shaped fixtures across CRLF lines", () => {
   );
   assert.equal(JSON.stringify(matches).includes(fixture), false);
 });
+
+it("counts LF, CRLF and bare CR once each when locating a match", () => {
+  const fixture = ["sk_", "test_", "M".repeat(24)].join("");
+  const source = ["begin\r", fixture, "\r\n", fixture, "\n", fixture].join("");
+  assert.deepEqual(
+    locateSecretMatches("settings.ts", source).map(({ evidence }) => evidence.line),
+    [2, 3, 4],
+  );
+});

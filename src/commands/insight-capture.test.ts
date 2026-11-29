@@ -45,6 +45,43 @@ for (const json of [false, true]) {
   });
 }
 
+it("insight excludes quarantined references and withdraws removal suggestions", async (t) => {
+  const { db, project } = await captureFixture(t);
+  loadedFixture(project);
+  addMessage(db, "captured", 1, "session", 2);
+  addCall(db, "captured", "mcp__referenced__tool", "{}", "returned");
+  addCall(db, "captured", "Skill", '{"skill":"referenced-skill"}', "returned");
+  process.argv = ["node", "kit", "insight", "unused", "--json"];
+  const lines: string[] = [];
+  t.mock.method(console, "log", (...values: unknown[]) => lines.push(values.join(" ")));
+
+  assert.equal(await cmdInsight(), true);
+  const clean = JSON.parse(lines.join("\n"));
+  assert.equal(clean.capture.complete, true);
+  assert.deepEqual(clean.pruneCandidates, ["missing"]);
+  assert.equal(
+    clean.findings.filter((finding: { verdict: string }) => finding.verdict === "used").length,
+    2,
+  );
+
+  db.prepare("UPDATE messages SET quarantined = 1 WHERE uuid = 'captured'").run();
+  lines.length = 0;
+  assert.equal(await cmdInsight(), true);
+  const archived = JSON.parse(lines.join("\n"));
+  assert.equal(archived.capture.complete, false);
+  assert.equal(archived.capture.incompleteMessages, 1);
+  assert.equal(archived.capture.orphanToolCalls, 0);
+  assert.equal(archived.findings.length, 4);
+  assert.ok(
+    archived.findings.every(
+      (finding: { refs: number; verdict: string }) =>
+        finding.refs === 0 && finding.verdict === "unknown",
+    ),
+  );
+  assert.deepEqual(archived.pruneCandidates, []);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM tool_uses").get()?.n, 2);
+});
+
 it("insight reports unknown without creating a missing memory store", async (t) => {
   const { root, project } = await captureFixture(t);
   loadedFixture(project);

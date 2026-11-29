@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { auditCiYaml, runCiAudit } from "./ci-audit.js";
@@ -51,9 +51,22 @@ describe("auditCiYaml — image pinning", () => {
   });
 
   it("does not double-report the same unpinned image", () => {
-    const yml = "image: node:latest\nother:\n  image: node:latest\n";
+    const yml = "build:\r\n\r\n  image: node:latest\r\nother:\r\n  image: node:latest\r\n";
     const findings = auditCiYaml(yml, ".gitlab-ci.yml").filter((f) => f.name.includes("node"));
     assert.equal(findings.length, 1);
+    assert.deepEqual(findings[0].findingSources, [
+      {
+        severity: "medium",
+        evidence: {
+          status: "located",
+          locations: [3, 5].map((line) => ({
+            file: ".gitlab-ci.yml",
+            line,
+            pattern: "ci-unpinned-image",
+          })),
+        },
+      },
+    ]);
   });
 });
 
@@ -65,6 +78,10 @@ describe("auditCiYaml — remote include (GitLab)", () => {
     assert.ok(hit);
     assert.equal(hit?.rule?.id, "OWASP-A08");
     assert.match(hit?.detail ?? "", /evil\.example/);
+    assert.deepEqual(hit.findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [{ file: ".gitlab-ci.yml", line: 2, pattern: "ci-remote-include" }],
+    });
   });
 });
 
@@ -75,6 +92,10 @@ describe("auditCiYaml — pipe-to-shell", () => {
     const hit = findings.find((f) => f.name.startsWith("pipe-to-shell"));
     assert.ok(hit);
     assert.equal(hit?.rule?.id, "CWE-494");
+    assert.deepEqual(hit.findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [{ file: "bitbucket-pipelines.yml", line: 2, pattern: "ci-pipe-to-shell" }],
+    });
   });
 
   it("clean CI → no findings", () => {
@@ -102,6 +123,7 @@ describe("runCiAudit", () => {
       const results = runCiAudit(dir);
       assert.equal(results.length, 1);
       assert.equal(results[0].status, "pass");
+      assert.equal(results[0].evidenceStatus, "complete-empty");
     } finally {
       rmTemp(dir);
     }
@@ -119,6 +141,34 @@ describe("runCiAudit", () => {
       assert.ok(results.every((r) => r.status !== "skip"));
       assert.ok(results.some((r) => r.name.includes("node:latest")));
       assert.ok(results.some((r) => r.name.startsWith("pipe-to-shell")));
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("keeps a readable finding when the other pipeline has no document content", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-ci-empty-peer-"));
+    try {
+      writeFileSync(join(dir, ".gitlab-ci.yml"), "---\n# No jobs\n");
+      writeFileSync(join(dir, "bitbucket-pipelines.yml"), "image: node:latest\n");
+      const rows = runCiAudit(dir);
+      assert.equal(rows.find((row) => row.name === "ci-audit")?.evidenceStatus, "partial");
+      assert.ok(rows.some((row) => row.name.includes("node:latest")));
+      assert.ok(rows.every((row) => row.status !== "pass"));
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("keeps a readable finding when the other pipeline could not be scanned", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-ci-partial-"));
+    try {
+      mkdirSync(join(dir, ".gitlab-ci.yml"));
+      writeFileSync(join(dir, "bitbucket-pipelines.yml"), "image: node:latest\n");
+      const rows = runCiAudit(dir);
+      assert.equal(rows.find((row) => row.name === "ci-audit")?.evidenceStatus, "partial");
+      assert.ok(rows.some((row) => row.findingSources?.[0]?.evidence.status === "located"));
+      assert.ok(rows.every((row) => row.status !== "pass"));
     } finally {
       rmTemp(dir);
     }

@@ -20,83 +20,164 @@
  * Only a changed hash costs a `--version` run; an unchanged binary is hashed and never executed.
  */
 import type { SecurityCheckResult } from "./check-security.js";
+import { locateJsonObjectPropertyLines } from "./json-property-lines.js";
+import { CLI_LOCK_SOURCE, readCliLockSnapshot } from "./lock.js";
 import {
+  collectSourceEvidence,
+  reportedFindingLabels,
+  reportedPositionOrLabels,
+} from "./reported-source-evidence.js";
+import {
+  PINNABLE_CLIS,
   defaultPinDeps,
   expandPath,
   measureCli,
   platformKey,
   projectVendorClis,
-  readAllPins,
   readCliVersion,
   sameShim,
   samePath,
   ShimUnreadable,
   type CliIdentity,
-  type Launch,
   type Measured,
   type PinDeps,
 } from "./vendor-cli-pin.js";
 
 type Row = SecurityCheckResult;
-type VersionOf = (bin: string | Launch) => Promise<string | null>;
+type VersionOf = (bin: string) => Promise<string | null>;
 
-function row(tool: string, status: Row["status"], detail: string, extra: Partial<Row> = {}): Row {
-  return { category: "supply-chain", name: `vendor CLI: ${tool}`, status, detail, ...extra };
+function row(
+  tool: string | undefined,
+  status: Row["status"],
+  detail: string,
+  extra: Partial<Row> = {},
+): Row {
+  return {
+    category: "supply-chain",
+    name: tool ? `vendor CLI: ${tool}` : "vendor CLI pin",
+    status,
+    detail,
+    ...extra,
+  };
 }
 
 const short = (sha: string) => sha.slice(0, 12);
 const accept = (tool: string) => `kit tools pin --accept ${tool}`;
+const versionLabel = (version: string) =>
+  /^\d[\d.]*$/.test(version) ? version : "version label omitted";
 
-function unpinnedRow(tool: string, m: Measured | null, others: string[]): Row {
-  if (!m) return row(tool, "skip", `${tool} is not installed here; nothing to pin`);
-  const elsewhere = others.length ? ` (pinned for ${others.join(", ")} only)` : "";
-  return row(
-    tool,
-    "warn",
-    `unpinned: kit runs whatever ${tool} is first on PATH${elsewhere} — now ${m.realpath}`,
-    { severity: "medium", suggestion: `kit tools pin ${tool}` },
+const driftPatterns = {
+  sha256: "vendor-cli-hash-drift",
+  version: "vendor-cli-version-drift",
+  path: "vendor-cli-path-drift",
+  shim: "vendor-cli-shim-drift",
+};
+
+type PinSource = { label: string; lines: ReadonlyMap<string, number> | undefined };
+
+function drift(
+  severity: "high" | "medium",
+  field: keyof typeof driftPatterns,
+  source: PinSource,
+): Partial<Row> {
+  const position = reportedPositionOrLabels(
+    CLI_LOCK_SOURCE,
+    source.lines?.get(field),
+    driftPatterns[field],
   );
+  const evidence =
+    position.status === "located"
+      ? position
+      : collectSourceEvidence([position, reportedFindingLabels(undefined, source.label)]);
+  return {
+    severity,
+    hasFindings: true,
+    ...(evidence.status === "located"
+      ? { expectedLocatedFindingCount: 1 }
+      : { expectedReportedFindingCount: 1 }),
+    findingSources: [{ severity, evidence }],
+  };
+}
+
+function unverified(
+  tool: string | undefined,
+  status: "malformed" | "unavailable",
+  detail: string,
+): Row {
+  return row(tool, "warn", detail, { severity: "medium", didNotRun: true, evidenceStatus: status });
+}
+
+function validPin(pin: CliIdentity | undefined): pin is CliIdentity {
+  return (
+    !!pin &&
+    typeof pin.path === "string" &&
+    typeof pin.version === "string" &&
+    typeof pin.sha256 === "string" &&
+    /^[a-f\d]{64}$/i.test(pin.sha256) &&
+    (pin.shim === undefined ||
+      (!!pin.shim &&
+        typeof pin.shim.path === "string" &&
+        typeof pin.shim.sha256 === "string" &&
+        /^[a-f\d]{64}$/i.test(pin.shim.sha256)))
+  );
+}
+
+function unpinnedRow(tool: string, m: Measured | null, pinnedElsewhere: boolean): Row {
+  if (!m) return row(tool, "skip", `${tool} is not installed here; nothing to pin`);
+  const elsewhere = pinnedElsewhere ? " (pinned for other platforms only)" : "";
+  return row(tool, "warn", `unpinned: kit runs whatever ${tool} is first on PATH${elsewhere}`, {
+    severity: "medium",
+    suggestion: `kit tools pin ${tool}`,
+  });
 }
 
 async function changedHashRow(
   tool: string,
   pin: CliIdentity,
   m: Measured,
-  moved: string,
-  versionOf: VersionOf,
+  { pathChanged, source }: { pathChanged: boolean; source: PinSource },
+  versionOf: VersionOf | undefined,
 ): Promise<Row> {
-  const version = await versionOf(m.launch);
+  const version = await (versionOf ? versionOf(m.realpath) : readCliVersion(m.launch));
+  const moved = pathChanged ? " The resolved path also changed." : "";
   if (version !== null && version !== pin.version) {
     return row(
       tool,
       "warn",
-      `${tool} ${pin.version} → ${version} (new release); new sha256 ${m.sha256}${moved}. kit refuses to run it until accepted`,
-      { severity: "medium", suggestion: accept(tool) },
+      `${tool} ${versionLabel(pin.version)} → ${versionLabel(version)} (new release). New sha256 ${m.sha256}.${moved} Kit refuses to run it until accepted.`,
+      { ...drift("medium", "version", source), suggestion: accept(tool) },
     );
   }
   const said =
-    version === null ? "its version is unreadable" : `the version is still ${pin.version}`;
+    version === null
+      ? "its version is unreadable"
+      : `the version is still ${versionLabel(pin.version)}`;
   return row(
     tool,
     "fail",
-    `${tool} sha256 changed but ${said} — possible tampering. pinned ${short(pin.sha256)} (${pin.path}); now ${short(m.sha256)} (${m.realpath})${moved}`,
+    `${tool} sha256 changed but ${said}. Possible tampering. Pinned hash ${short(pin.sha256)}. Current hash ${short(m.sha256)}.${moved}`,
     {
-      severity: "high",
+      ...drift("high", "sha256", source),
       suggestion: `Investigate before trusting it; only then: ${accept(tool)}. Vendor signatures are a manual check (docs/THREAT_MODEL.md).`,
     },
   );
 }
 
-/** Win32: the shim changed but the program it starts did not — it may now start something else. */
-function shimChangedRow(tool: string, pin: CliIdentity, m: Measured): Row {
-  const was = pin.shim ? `${pin.shim.path} ${short(pin.shim.sha256)}` : "no shim";
-  const now = m.shim ? `${m.shim.path} ${short(m.shim.sha256)}` : "no shim";
+type PinCheckContext = {
+  deps: PinDeps;
+  versionOf?: VersionOf;
+  content?: string;
+};
+
+function shimChangedRow(tool: string, pin: CliIdentity, m: Measured, source: PinSource): Row {
+  const was = pin.shim ? short(pin.shim.sha256) : "no shim";
+  const now = m.shim ? short(m.shim.sha256) : "no shim";
   return row(
     tool,
     "fail",
-    `${tool}'s Windows .cmd shim changed (pinned ${was}; now ${now}) — possible tampering. kit refuses to run it until accepted`,
+    `${tool}'s Windows .cmd shim changed (pinned ${was}, now ${now}). Possible tampering. Kit refuses to run it until accepted.`,
     {
-      severity: "high",
+      ...drift("high", "shim", source),
       suggestion: `Read the shim before trusting it; only then: ${accept(tool)}`,
     },
   );
@@ -107,35 +188,81 @@ async function judgeVendorCli(
   tool: string,
   pins: Record<string, CliIdentity>,
   m: Measured | null,
-  deps: Pick<PinDeps, "home" | "platform" | "arch">,
-  versionOf: VersionOf = readCliVersion,
+  { deps, versionOf, content }: PinCheckContext,
 ): Promise<Row> {
   const key = platformKey(deps);
   const pin = pins[key];
-  if (!pin) return unpinnedRow(tool, m, Object.keys(pins).sort());
+  if (pin === undefined) return unpinnedRow(tool, m, Object.keys(pins).length > 0);
+  if (!validPin(pin))
+    return unverified(tool, "malformed", `The pin for ${tool} in ${CLI_LOCK_SOURCE} is malformed.`);
   if (!m) {
-    return row(tool, "warn", `${tool} is pinned (${pin.version}, ${pin.path}) but not found`, {
+    return row(tool, "warn", `${tool} is pinned (${versionLabel(pin.version)}) but not found`, {
       severity: "medium",
     });
   }
   const pinnedPath = expandPath(pin.path, deps.home);
   const isMoved = !samePath(pinnedPath, m.realpath, deps.platform);
-  const moved = isMoved ? `; resolves to ${m.realpath}, pinned ${pin.path}` : "";
-  if (m.sha256 !== pin.sha256) return changedHashRow(tool, pin, m, moved, versionOf);
-  if (!sameShim(pin, m, deps)) return shimChangedRow(tool, pin, m);
-  if (isMoved) {
+  const hashChanged = m.sha256 !== pin.sha256;
+  const shimChanged = !sameShim(pin, m, deps);
+  if (!hashChanged && !isMoved && !shimChanged) {
     return row(
       tool,
-      "warn",
-      `${tool} resolves to ${m.realpath}, not the pinned ${pin.path} (PATH shadowing?); same sha256. kit refuses to run it until accepted`,
-      { severity: "medium", suggestion: accept(tool) },
+      "pass",
+      `${tool} ${versionLabel(pin.version)} matches its pin (sha256 ${short(pin.sha256)})`,
     );
   }
+  const source = {
+    label: `${tool}@${key}`,
+    lines:
+      content === undefined
+        ? undefined
+        : locateJsonObjectPropertyLines(content, ["identity", tool, key]),
+  };
+  if (hashChanged) return changedHashRow(tool, pin, m, { pathChanged: isMoved, source }, versionOf);
+  if (shimChanged) return shimChangedRow(tool, pin, m, source);
   return row(
     tool,
-    "pass",
-    `${tool} ${pin.version} matches its pin (sha256 ${short(pin.sha256)}, ${pin.path})`,
+    "warn",
+    `${tool} resolves to a different file (possible PATH shadowing). The sha256 is unchanged. Kit refuses to run it until accepted.`,
+    { ...drift("medium", "path", source), suggestion: accept(tool) },
   );
+}
+
+async function checkVendorCliPin(
+  tool: string,
+  all: Record<string, Record<string, CliIdentity>>,
+  context: PinCheckContext,
+): Promise<Row> {
+  if (!PINNABLE_CLIS.includes(tool)) {
+    return unverified(
+      undefined,
+      "malformed",
+      `${CLI_LOCK_SOURCE} contains an unsupported vendor CLI pin.`,
+    );
+  }
+  const pins = all[tool];
+  if (pins !== undefined && (!pins || typeof pins !== "object" || Array.isArray(pins))) {
+    return unverified(
+      tool,
+      "malformed",
+      `The pins for ${tool} in ${CLI_LOCK_SOURCE} are malformed.`,
+    );
+  }
+  let measured: Measured | null;
+  try {
+    measured = await measureCli(tool, context.deps);
+  } catch (error) {
+    if (error instanceof ShimUnreadable) {
+      return row(tool, "fail", `Kit could not read the Windows .cmd shim for ${tool}.`, {
+        severity: "high",
+        didNotRun: true,
+        evidenceStatus: "unavailable",
+        suggestion: "Install the CLI as an .exe or reinstall it with npm, pnpm or yarn.",
+      });
+    }
+    return unverified(tool, "unavailable", `Could not measure the resolved ${tool} file.`);
+  }
+  return judgeVendorCli(tool, pins ?? {}, measured, context);
 }
 
 export async function checkVendorCliPins(
@@ -144,31 +271,33 @@ export async function checkVendorCliPins(
   deps: PinDeps = defaultPinDeps(cwd),
   versionOf?: VersionOf,
 ): Promise<Row[]> {
-  const all = await readAllPins(cwd);
+  const snapshot = await readCliLockSnapshot(cwd);
+  if (snapshot.status === "unavailable" || snapshot.status === "malformed") {
+    return [
+      unverified(
+        undefined,
+        snapshot.status,
+        `${CLI_LOCK_SOURCE} could not be used to verify vendor CLI pins.`,
+      ),
+    ];
+  }
+  const all = snapshot.status === "complete" ? (snapshot.lock.identity ?? {}) : {};
   const tools = [...new Set([...projectVendorClis(secrets ?? {}), ...Object.keys(all)])].sort();
   if (tools.length === 0) {
     return [
-      {
-        category: "supply-chain",
-        name: "vendor CLI pin",
-        status: "skip",
-        detail: "no vault or cloud CLI in [secrets] and nothing pinned in .kit/cli-lock.json",
-      },
+      row(
+        undefined,
+        "skip",
+        `no vault or cloud CLI in [secrets] and nothing pinned in ${CLI_LOCK_SOURCE}`,
+      ),
     ];
   }
+  const context = {
+    deps,
+    versionOf,
+    content: snapshot.status === "complete" ? snapshot.text : undefined,
+  };
   const rows: Row[] = [];
-  for (const tool of tools) {
-    let m: Measured | null;
-    try {
-      m = await measureCli(tool, deps);
-    } catch (err) {
-      if (err instanceof ShimUnreadable) {
-        rows.push(row(tool, "fail", err.message, { severity: "high" }));
-        continue;
-      }
-      m = null;
-    }
-    rows.push(await judgeVendorCli(tool, all[tool] ?? {}, m, deps, versionOf));
-  }
+  for (const tool of tools) rows.push(await checkVendorCliPin(tool, all, context));
   return rows;
 }

@@ -19,11 +19,21 @@
  *      at the verified file (e.g. `GRYPE_DB_CACHE_DIR`). The bundle author
  *      declares the wiring, so kit hard-codes no scanner-version specifics.
  *
- * Pure/deterministic and dependency-injected (fs + hash) so it is fully tested
- * without real DBs. node:crypto only.
+ * Read bounded metadata and hash regular artifact files in fixed-size blocks.
  */
-import { createHash, createPublicKey, verify as cryptoVerify } from "node:crypto";
+import { createPublicKey, verify as cryptoVerify } from "node:crypto";
+import { lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import type { ScannerReportGap } from "../check-scanner-evidence.js";
 import { isRecord, isTimestamp } from "../exploit-intel-evidence.js";
+import { readRegularFileDigest, RegularFileDigestError } from "../regular-file-digest.js";
+
+const MIB = 1024 * 1024;
+const MAX_MANIFEST_BYTES = MIB;
+const MAX_SIGNATURE_BYTES = 1024;
+const MAX_KEY_BYTES = 64 * 1024;
+const MAX_ARTIFACT_BYTES = 16 * 1024 * MIB;
+const MAX_BUNDLE_ARTIFACT_BYTES = 64 * 1024 * MIB;
 
 export interface ThreatArtifact {
   /** Path of the artifact relative to the bundle dir. */
@@ -75,17 +85,12 @@ function validateThreatArtifact(a: ThreatArtifact, i: number): void {
   if (a.env !== undefined && (typeof a.env !== "string" || !/^[A-Z_][A-Z0-9_]*$/.test(a.env))) {
     throw new Error(`manifest: artifact[${i}] (${a.path}) has an invalid env var name`);
   }
-  if (a.path.includes("..") || a.path.startsWith("/")) {
-    // never let a manifest point outside the bundle dir
+  if (a.path.includes("..") || /^[\\/]|:/.test(a.path) || a.path.includes("\0")) {
     throw new Error(`manifest: artifact[${i}] path escapes the bundle: ${a.path}`);
   }
 }
 
 class UnsupportedManifestVersion extends Error {}
-
-export function sha256Hex(bytes: Buffer): string {
-  return createHash("sha256").update(bytes).digest("hex");
-}
 
 /** Verify a detached Ed25519 signature over the manifest bytes. Never throws. */
 function verifyManifestSignature(
@@ -95,99 +100,161 @@ function verifyManifestSignature(
 ): boolean {
   try {
     const key = createPublicKey(publicKeyPem);
-    // Ed25519: algorithm is null; key type is enforced by the key object.
-    return cryptoVerify(null, manifestBytes, key, signature);
+    return key.asymmetricKeyType === "ed25519" && cryptoVerify(null, manifestBytes, key, signature);
   } catch {
     return false;
   }
 }
 
+type ThreatDataStatus = ScannerReportGap | "stale";
 export type VerifyResult =
   | { ok: true; env: Record<string, string>; artifacts: number }
-  | { ok: false; status: "missing" | "malformed" | "unsupported" | "stale"; reason: string };
+  | { ok: false; status: ThreatDataStatus; reason: string };
 
-export interface VerifyDeps {
-  /** Absolute bundle directory. */
-  dir: string;
-  /** Trusted Ed25519 public key (PEM/SPKI), out-of-band. */
-  publicKeyPem: string;
-  /** Optional freshness limit for the signed creation time. */
-  maxAgeDays?: number;
-  now?: number;
-  /** Read a file under the bundle as bytes; reject (throw) if missing. */
-  readFile: (relPath: string) => Buffer;
-  /** Resolve a bundle-relative path to the absolute path used for env wiring. */
-  resolvePath: (relPath: string) => string;
+class ThreatDataError extends Error {
+  constructor(
+    readonly status: ThreatDataStatus,
+    reason: string,
+  ) {
+    super(reason);
+  }
 }
 
-/**
- * Verify a threat-data bundle end to end: signature over the manifest, then
- * SHA-256 of every artifact. Returns the env map to wire scanners on success;
- * a single problem fails the whole bundle (fail-closed).
- */
-export function verifyThreatData(deps: VerifyDeps): VerifyResult {
-  let manifestBytes: Buffer;
-  let sigB64: Buffer;
+const digestErrors = {
+  "source-changed": ["partial", "changed during verification"],
+  "input-limit": ["unsupported", "exceeds the supported size limit"],
+  "unsupported-file": ["unsupported", "is not a regular file"],
+} as const;
+
+function readError(error: unknown, label: string, observed = false): ThreatDataError {
+  if (error instanceof RegularFileDigestError) {
+    const [status, detail] = digestErrors[error.code];
+    return new ThreatDataError(status, `${label} ${detail}`);
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  if (observed && (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP"))
+    return new ThreatDataError("partial", `${label} changed during verification`);
+  if (code === "ENOENT") return new ThreatDataError("missing", `${label} not found`);
+  if (code === "ENOTDIR" || code === "ELOOP")
+    return new ThreatDataError("unsupported", `${label} has an unsupported path`);
+  return new ThreatDataError("unavailable", `${label} cannot be read`);
+}
+
+function resolveInput(path: string, label: string): string {
   try {
-    manifestBytes = deps.readFile("manifest.json");
-  } catch {
-    return { ok: false, status: "missing", reason: "manifest.json not found in bundle" };
+    return realpathSync(path);
+  } catch (error) {
+    throw readError(error, label);
   }
+}
+
+function observeInput(path: string, label: string) {
   try {
-    sigB64 = deps.readFile("manifest.json.sig");
-  } catch {
-    return {
-      ok: false,
-      status: "missing",
-      reason: "manifest.json.sig (detached signature) not found in bundle",
-    };
+    return lstatSync(path, { bigint: true });
+  } catch (error) {
+    throw readError(error, label);
   }
+}
 
-  const signature = Buffer.from(sigB64.toString("utf8").trim(), "base64");
-  if (!verifyManifestSignature(manifestBytes, signature, deps.publicKeyPem)) {
-    return {
-      ok: false,
-      status: "malformed",
-      reason: "manifest signature does not verify against the trusted key",
-    };
-  }
-
-  let manifest: ThreatManifest;
+function digestInput(
+  path: string,
+  label: string,
+  maxBytes: number,
+  consume?: (chunk: Buffer) => void,
+) {
+  const observed = observeInput(path, label);
   try {
-    manifest = parseManifest(manifestBytes.toString("utf8"));
-  } catch (e) {
-    return {
-      ok: false,
-      status: e instanceof UnsupportedManifestVersion ? "unsupported" : "malformed",
-      reason: (e as Error).message,
-    };
+    return readRegularFileDigest(path, observed, maxBytes, consume);
+  } catch (error) {
+    throw readError(error, label, true);
   }
+}
 
-  const freshness = checkFreshness(manifest.created, deps);
-  if (freshness) return freshness;
+function readMetadata(path: string, label: string, maxBytes: number): Buffer {
+  const chunks: Buffer[] = [];
+  digestInput(path, label, maxBytes, (chunk) => chunks.push(Buffer.from(chunk)));
+  return Buffer.concat(chunks);
+}
 
+function readPublicKey(ref: string): string {
+  if (ref.startsWith("-----BEGIN ")) {
+    if (Buffer.byteLength(ref) > MAX_KEY_BYTES)
+      throw new ThreatDataError("unsupported", "public key exceeds the supported size limit");
+    return ref;
+  }
+  return readMetadata(resolveInput(ref, "public key"), "public key", MAX_KEY_BYTES).toString(
+    "utf8",
+  );
+}
+
+function readManifest(root: string, publicKeyPem: string): ThreatManifest {
+  const bytes = readMetadata(join(root, "manifest.json"), "manifest.json", MAX_MANIFEST_BYTES);
+  const encoded = readMetadata(
+    join(root, "manifest.json.sig"),
+    "manifest.json.sig",
+    MAX_SIGNATURE_BYTES,
+  );
+  const signature = Buffer.from(encoded.toString("utf8").trim(), "base64");
+  if (!verifyManifestSignature(bytes, signature, publicKeyPem))
+    throw new ThreatDataError(
+      "malformed",
+      "manifest signature does not verify against the trusted key",
+    );
+  try {
+    return parseManifest(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes));
+  } catch (error) {
+    const status = error instanceof UnsupportedManifestVersion ? "unsupported" : "malformed";
+    throw new ThreatDataError(status, (error as Error).message);
+  }
+}
+
+function resolveArtifact(root: string, name: string, label: string): string {
+  const source = resolve(root, name);
+  const parent = resolveInput(dirname(source), label);
+  const offset = relative(root, parent);
+  if (offset === ".." || offset.startsWith(".." + sep) || isAbsolute(offset))
+    throw new ThreatDataError("malformed", `${label} escapes the bundle`);
+  return join(parent, basename(source));
+}
+
+function verifyArtifacts(root: string, artifacts: ThreatArtifact[]): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const a of manifest.artifacts) {
-    let bytes: Buffer;
-    try {
-      bytes = deps.readFile(a.path);
-    } catch {
-      return { ok: false, status: "missing", reason: `artifact missing: ${a.path}` };
-    }
-    const actual = sha256Hex(bytes);
-    if (actual.toLowerCase() !== a.sha256.toLowerCase()) {
-      return {
-        ok: false,
-        status: "malformed",
-        reason: `artifact tampered (sha256 mismatch): ${a.path}`,
-      };
-    }
-    if (a.env) env[a.env] = deps.resolvePath(a.path);
+  let remaining = MAX_BUNDLE_ARTIFACT_BYTES;
+  for (const a of artifacts) {
+    const label = `artifact ${a.path}`;
+    const path = resolveArtifact(root, a.path, label);
+    const { size, sha256 } = digestInput(path, label, Math.min(remaining, MAX_ARTIFACT_BYTES));
+    if (sha256 !== a.sha256.toLowerCase())
+      throw new ThreatDataError("malformed", `artifact tampered (sha256 mismatch): ${a.path}`);
+    remaining -= size;
+    if (a.env) env[a.env] = path;
   }
-  return { ok: true, env, artifacts: manifest.artifacts.length };
+  return env;
 }
 
-function checkFreshness(created: string | undefined, { maxAgeDays, now = Date.now() }: VerifyDeps) {
+/** Verify signed metadata and every named artifact before offering scanner env wiring. */
+export function verifyThreatData(
+  dir: string,
+  publicKeyRef: string,
+  maxAgeDays?: number,
+): VerifyResult {
+  try {
+    const root = resolveInput(dir, "bundle directory");
+    if (!observeInput(root, "bundle directory").isDirectory())
+      throw new ThreatDataError("unsupported", "bundle directory is not a directory");
+    const manifest = readManifest(root, readPublicKey(publicKeyRef));
+    const freshness = checkFreshness(manifest.created, maxAgeDays);
+    if (freshness) return freshness;
+    const env = verifyArtifacts(root, manifest.artifacts);
+    return { ok: true, env, artifacts: manifest.artifacts.length };
+  } catch (error) {
+    if (error instanceof ThreatDataError)
+      return { ok: false, status: error.status, reason: error.message };
+    return { ok: false, status: "unavailable", reason: "bundle could not be verified" };
+  }
+}
+
+function checkFreshness(created: string | undefined, maxAgeDays: number | undefined) {
   if (!created) {
     return maxAgeDays === undefined
       ? undefined
@@ -197,7 +264,7 @@ function checkFreshness(created: string | undefined, { maxAgeDays, now = Date.no
           reason: "manifest: freshness policy requires `created`",
         } as const);
   }
-  const ageMs = now - Date.parse(created);
+  const ageMs = Date.now() - Date.parse(created);
   if (ageMs < 0) {
     return {
       ok: false,

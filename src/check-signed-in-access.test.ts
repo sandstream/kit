@@ -113,3 +113,34 @@ describe("checkDatabaseAccess: signed-in database access row", () => {
     }
   });
 });
+
+it("keeps a signed-in policy location when another migration is too large", async () => {
+  const policy = "create policy r on public.invoices for select to authenticated using (true);";
+  const dir = tree({
+    "supabase/migrations/1.sql": [INVOICES, RLS, policy].join("\n"),
+    "supabase/migrations/2.sql": " ".repeat(2 * 1024 * 1024 + 1),
+  });
+  try {
+    const [anon, signed] = await checkDatabaseAccess(dir);
+    assert.equal(anon.evidenceStatus, "partial");
+    assert.equal(signed.status, "fail");
+    assert.equal(signed.evidenceStatus, "partial");
+    assert.deepEqual(signed.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [
+            {
+              file: "supabase/migrations/1.sql",
+              line: 3,
+              pattern: "signed-in-open-policy",
+            },
+          ],
+        },
+      },
+    ]);
+  } finally {
+    rmTemp(dir);
+  }
+});

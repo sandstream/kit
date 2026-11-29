@@ -1,22 +1,24 @@
 /**
- * `enforcement evidence`: what kit can show about the gates beyond "configured". A gate that is wired
- * and never exercised is a belief and not evidence, and a model can go round a gate that was only
- * ever configured. The row joins three facts: the gates are wired (liveness), the negative controls
- * held just now (they run on every check, and their result is not stored, because a stored result
- * is a claim in a file the checked agent can write), and no commit skipped the hook recently.
- * It never reads "pass" from configuration alone.
+ * Enforcement evidence combines observed gate wiring, fresh controls, and recent bypass records.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import {
   checkEnforcementEvidence,
   classifyControls,
   judgeEvidence,
+  readSkippedCommits,
   type EvidenceDeps,
   type EvidenceFacts,
   type GateProof,
 } from "./check-enforcement-evidence.js";
+import { checkFindingEvidence } from "./check-finding-evidence.js";
+import { SKIPPED_COMMITS_LOG } from "./hooks.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const NOW = Date.parse("2026-11-03T12:00:00Z");
 const DAY = 24 * 3_600_000;
@@ -24,33 +26,66 @@ const at = (msAgo: number) => new Date(NOW - msAgo).toISOString();
 
 const wired = { installGate: true, envGate: true, everInstalled: true, problems: [] as string[] };
 const held: GateProof = { total: 6, failed: [], inconclusive: [], notRun: [] };
+const configuredDetector = { status: "configured" } as const;
+const unbound = { notKit: [], otherVersions: [] };
+const testLaunch = { nodePath: "/fixture/node", cliPath: "/fixture/cli.js" };
+const matched: NonNullable<EvidenceFacts["identity"]> = {
+  ...unbound,
+  proofBinding: "matched",
+  proofWitness: "stable",
+  proofLaunches: { "gate-bash": testLaunch, "gate-env": testLaunch },
+};
 
 const facts = (over: Partial<EvidenceFacts> = {}): EvidenceFacts => ({
   liveness: wired,
   proof: held,
-  bypass: { entries: [] },
+  bypass: { entries: [], log: "read" },
   now: NOW,
+  identity: matched,
+  gitDetector: configuredDetector,
   ...over,
 });
 
 describe("judgeEvidence", () => {
-  it("skips, pointing at the liveness row, when the gates are not wired here", () => {
+  it("reports an installed gate with missing wiring as unverified", () => {
     const r = judgeEvidence(facts({ liveness: { ...wired, installGate: false } }));
-    assert.equal(r.status, "skip");
+    assert.equal(r.status, "warn");
+    assert.equal(r.didNotRun, true);
+    assert.equal(r.severity, undefined);
+    assert.match(r.detail, /unverified/);
     assert.match(r.detail, /enforcement gate liveness/);
   });
 
   it("skips when the gates were never installed in this checkout", () => {
-    const r = judgeEvidence(facts({ liveness: { ...wired, everInstalled: false } }));
+    const liveness = { ...wired, everInstalled: false };
+    const r = judgeEvidence(facts({ liveness, gitDetector: { status: "missing" } }));
     assert.equal(r.status, "skip");
   });
 
-  it("passes only with wired gates, controls that held, and no recent skipped hook", () => {
+  it("passes with matched controls and reports only the observed bypass records", () => {
     const r = judgeEvidence(facts());
     assert.equal(r.status, "pass");
+    assert.equal(r.didNotRun, undefined);
     assert.match(r.detail, /6 of 6 negative controls held just now/);
-    assert.match(r.detail, /no skipped hook in the last 14 days/);
+    assert.match(r.detail, /no recent bypass records were observed/i);
+    const absent = judgeEvidence(facts({ bypass: { entries: [], log: "absent" } }));
+    assert.equal(absent.status, "pass");
+    assert.match(absent.detail, /no local bypass log is present/i);
+    const notApplicable = judgeEvidence(facts({ gitDetector: { status: "not-applicable" } }));
+    assert.equal(notApplicable.status, "pass");
+    assert.doesNotMatch(notApplicable.detail, /no recent bypass records|no local bypass log/i);
   });
+
+  for (const gitDetector of [undefined, { status: "missing" }, { status: "unverified" }] as const) {
+    it(`reports a Git detector coverage gap (${gitDetector?.status ?? "unknown"})`, () => {
+      const row = judgeEvidence(facts({ gitDetector }));
+      assert.equal(row.status, "warn");
+      assert.equal(row.didNotRun, true);
+      assert.equal(row.hasFindings, undefined);
+      assert.equal(row.findingSources, undefined);
+      assert.doesNotMatch(row.detail, /no skipped hook|no recent bypass records/i);
+    });
+  }
 
   it("says what stays unproven even when it passes", () => {
     const r = judgeEvidence(facts());
@@ -58,16 +93,10 @@ describe("judgeEvidence", () => {
     assert.match(r.detail, /another tool|settings file/i);
   });
 
-  it("does not claim the wired commands are kit: the controls ran kit's own build", () => {
-    // kit-research verify-against-real-state: a stub that exits 0, wired with an absolute path,
-    // passed liveness and this row. The row must say the wired command itself was not proven.
-    const r = judgeEvidence(facts());
-    assert.match(r.detail, /Not proven: that the wired commands run kit's gate/);
-  });
-
   it("fails, naming the control, when a negative control did not hold", () => {
     const r = judgeEvidence(
       facts({
+        identity: undefined,
         proof: {
           total: 6,
           failed: ["install gate refuses an unverifiable install"],
@@ -80,6 +109,77 @@ describe("judgeEvidence", () => {
     assert.equal(r.severity, "high");
     assert.match(r.detail, /1 of 6 negative controls did not hold/);
     assert.match(r.detail, /install gate refuses an unverifiable install/);
+    assert.deepEqual(checkFindingEvidence(r).findingSources, [
+      {
+        severity: "high",
+        evidence: { status: "missing", reported: [{ pattern: "enforcement-control-failed" }] },
+      },
+    ]);
+  });
+});
+
+describe("judgeEvidence: binding the proof to the wired entrypoint", () => {
+  const uncomparable: NonNullable<EvidenceFacts["identity"]> = {
+    ...unbound,
+    proofBinding: "unverified",
+  };
+
+  for (const [label, identity] of [
+    ["absent", undefined],
+    ["without a comparison", unbound],
+    ["unverified", uncomparable],
+  ] as const) {
+    it("does not credit held controls when identity is " + label, () => {
+      const row = judgeEvidence(facts({ identity }));
+      assert.equal(row.status, "warn");
+      assert.equal(row.didNotRun, true);
+      assert.equal(row.hasFindings, undefined);
+      assert.equal(row.findingSources, undefined);
+      assert.match(row.detail, /unverified/i);
+    });
+  }
+
+  it("reports a known different entrypoint without crediting the controls", () => {
+    const file = ".claude/settings.local.json";
+    const result = judgeEvidence(
+      facts({ identity: { ...uncomparable, otherEntrypointSources: [{ file, line: 7 }] } }),
+    );
+    const row = checkFindingEvidence(result);
+    assert.equal(row.status, "warn");
+    assert.equal(row.didNotRun, true);
+    assert.equal(row.hasFindings, true);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "medium",
+        evidence: {
+          status: "located",
+          locations: [{ file, line: 7, pattern: "enforcement-gate-other-entrypoint" }],
+        },
+      },
+    ]);
+  });
+
+  it("preserves a recent bypass finding when the proof binding is unverified", () => {
+    const entry = {
+      timestamp: at(DAY),
+      sha: "abcdef12",
+      reason: "sentinel-missing",
+      sourceLine: 3,
+    };
+    const result = judgeEvidence(facts({ identity: uncomparable, bypass: { entries: [entry] } }));
+    const row = checkFindingEvidence(result);
+    assert.equal(row.status, "warn");
+    assert.equal(row.didNotRun, true);
+    assert.equal(row.hasFindings, true);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "medium",
+        evidence: {
+          status: "located",
+          locations: [{ file: SKIPPED_COMMITS_LOG, line: 3, pattern: "skipped-commit" }],
+        },
+      },
+    ]);
   });
 });
 
@@ -190,12 +290,70 @@ function deps(over: Partial<EvidenceDeps> = {}) {
       state.proveCalls++;
       return held;
     },
+    identity: () => matched,
+    gitDetector: async () => configuredDetector,
     canRun: () => true,
     skipped: async () => ({ entries: [] }),
     ...over,
   };
   return { ...d, state };
 }
+
+it("points only to the live recent bypass records in the log snapshot", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-bypass-source-"));
+  t.after(() => rmTemp(root));
+  const live = {
+    timestamp: at(DAY),
+    sha: "a".repeat(40),
+    reason: "sentinel-missing",
+    sourceLine: 99,
+  };
+  const orphan = "b".repeat(40);
+  const replay = "c".repeat(40);
+  const reachable = "d".repeat(40);
+  writeFileSync(
+    join(root, SKIPPED_COMMITS_LOG),
+    [
+      JSON.stringify({ ...live, timestamp: at(15 * DAY) }),
+      "{malformed",
+      JSON.stringify(live),
+      "",
+      JSON.stringify({ ...live, reason: "replayed" }),
+      JSON.stringify({ ...live, sha: orphan }),
+      JSON.stringify({ ...live, sha: replay }),
+      JSON.stringify(live),
+      JSON.stringify({ timestamp: at(DAY) }),
+      JSON.stringify({ ...live, sha: reachable }),
+    ].join("\r\n"),
+  );
+  const probe = {
+    resolves: (sha: string) => sha === orphan || sha === reachable,
+    containedByAnyRef: (sha: string) => sha === reachable,
+    createdByReplay: (sha: string) => sha === replay,
+  };
+
+  const row = await checkEnforcementEvidence(
+    root,
+    deps({ skipped: (path) => readSkippedCommits(path, probe) }),
+  );
+  assert.equal(row.status, "warn");
+  assert.match(row.detail, /3 commit\(s\) skipped the hook.*latest dddddddd/);
+  assert.equal(row.didNotRun, true);
+  assert.match(row.detail, /could not verify the entire skipped-hook log/);
+  assert.equal(row.expectedLocatedFindingCount, 3);
+  assert.equal(row.expectedReportedFindingCount, 0);
+  assert.equal(checkFindingEvidence(row).scanIncomplete, undefined);
+  assert.deepEqual(
+    row.findingSources,
+    [3, 8, 10].map((line) => ({
+      severity: "medium",
+      evidence: {
+        status: "located",
+        locations: [{ file: SKIPPED_COMMITS_LOG, line, pattern: "skipped-commit" }],
+      },
+    })),
+  );
+});
 
 describe("checkEnforcementEvidence", () => {
   it("runs the controls on every check and passes when they hold", async () => {
@@ -218,6 +376,38 @@ describe("checkEnforcementEvidence", () => {
     assert.equal(r.status, "fail");
   });
 
+  it("reports unverified when the wired identity could not be read", async () => {
+    const d = deps({
+      identity: () => {
+        throw new Error("fixture identity unavailable");
+      },
+    });
+    const row = await checkEnforcementEvidence("/x", d);
+    assert.equal(row.status, "warn");
+    assert.equal(row.didNotRun, true);
+    assert.equal(row.hasFindings, undefined);
+    assert.equal(row.findingSources, undefined);
+  });
+
+  it("withholds approval when the observed identity changes during the controls", async () => {
+    let witness = "before";
+    const proofLaunches = { "gate-bash": testLaunch, "gate-env": testLaunch };
+    const d = deps({
+      identity: () => ({ ...matched, proofWitness: witness, proofLaunches }),
+      prove: (_root, observed) => {
+        assert.equal(observed, proofLaunches);
+        witness = "after";
+        return held;
+      },
+    });
+    const row = await checkEnforcementEvidence("/x", d);
+    assert.equal(row.status, "warn");
+    assert.equal(row.didNotRun, true);
+    assert.equal(row.findingSources, undefined);
+  });
+});
+
+describe("checkEnforcementEvidence controls and bypass observations", () => {
   it("counts a skipped hook from the log", async () => {
     const d = deps({
       skipped: async () => ({
@@ -227,6 +417,26 @@ describe("checkEnforcementEvidence", () => {
     const r = await checkEnforcementEvidence("/x", d);
     assert.equal(r.status, "warn");
     assert.match(r.detail, /1 commit\(s\) skipped the hook/);
+    assert.equal(r.expectedReportedFindingCount, 1);
+    assert.deepEqual(r.findingSources, [
+      {
+        severity: "medium",
+        evidence: {
+          status: "missing",
+          reported: [{ file: ".kit-skipped-commits.jsonl", pattern: "skipped-commit" }],
+        },
+      },
+    ]);
+    const unwired = deps({
+      liveness: () => ({ ...wired, installGate: false, envGate: false, everInstalled: false }),
+      gitDetector: async () => ({ status: "missing" }),
+      skipped: d.skipped,
+    });
+    const withoutControls = await checkEnforcementEvidence("/x", unwired);
+    assert.equal(unwired.state.proveCalls, 0);
+    assert.equal(withoutControls.status, "warn");
+    assert.equal(withoutControls.hasFindings, true);
+    assert.deepEqual(withoutControls.findingSources, r.findingSources);
   });
 
   it("reports unverified, and does not throw, when the controls cannot run", async () => {
@@ -241,13 +451,41 @@ describe("checkEnforcementEvidence", () => {
     assert.match(r.detail, /spawn failed/);
   });
 
-  it("survives a log that cannot be read", async () => {
+  it("reports incomplete bypass evidence when the log could not be read", async () => {
     const d = deps({
       skipped: async () => {
         throw new Error("unreadable");
       },
     });
-    assert.equal((await checkEnforcementEvidence("/x", d)).status, "pass");
+    const row = await checkEnforcementEvidence("/x", d);
+    assert.equal(row.status, "warn");
+    assert.equal(row.didNotRun, true);
+    assert.equal(row.findingSources, undefined);
+    assert.match(row.detail, /could not verify the entire skipped-hook log/);
+    assert.doesNotMatch(row.detail, /no skipped hook/);
+  });
+});
+
+it("keeps known findings and does not start controls or Git inspection in read-only mode", async (t) => {
+  const gitDetector = t.mock.fn(async () => configuredDetector);
+  const d = deps({
+    canRun: () => false,
+    identity: () => ({ ...unbound, otherEntrypointSources: [{ file: ".claude/settings.json" }] }),
+    skipped: async (_root, canRun) => {
+      assert.equal(canRun, false);
+      return { entries: [{ timestamp: at(DAY), sha: "abcdef12", reason: "sentinel-missing" }] };
+    },
+    gitDetector,
+  });
+  const row = checkFindingEvidence(await checkEnforcementEvidence("/x", d));
+  assert.equal(row.didNotRun, true);
+  assert.match(row.detail, /read-only/);
+  assert.match(row.detail, /1 commit\(s\) skipped the hook/);
+  assert.equal(d.state.proveCalls, 0);
+  assert.equal(gitDetector.mock.callCount(), 0);
+  assert.deepEqual(row.findingSources?.[0]?.evidence, {
+    status: "missing",
+    reported: [{ file: ".claude/settings.json", pattern: "enforcement-gate-other-entrypoint" }],
   });
 });
 
@@ -255,15 +493,8 @@ describe("checkEnforcementEvidence: when it must not run the controls", () => {
   it("never runs them when the gates are not wired", async () => {
     const d = deps({ liveness: () => ({ ...wired, envGate: false }) });
     const r = await checkEnforcementEvidence("/x", d);
-    assert.equal(r.status, "skip");
-    assert.equal(d.state.proveCalls, 0);
-  });
-
-  it("does not run them in read-only mode, and says so", async () => {
-    const d = deps({ canRun: () => false });
-    const r = await checkEnforcementEvidence("/x", d);
+    assert.equal(r.status, "warn");
     assert.equal(r.didNotRun, true);
-    assert.match(r.detail, /read-only/i);
     assert.equal(d.state.proveCalls, 0);
   });
 });

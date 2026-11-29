@@ -33,6 +33,41 @@ describe("checkGhaWorkflows", () => {
     assert.equal(row?.rule?.id, "CWE-1357");
   });
 
+  it("keeps the physical lines of repeated unpinned actions after a run block", async () => {
+    const root = repo({
+      "ci.yml": [
+        "on: push",
+        "jobs:",
+        "  x:",
+        "    steps:",
+        "      - run: |",
+        "          - uses: example/ignored@v1",
+        "          echo example",
+        "      - uses: example/fixture@v1",
+        "      - uses: example/fixture@v1",
+        "      - { uses: example/other@v1, uses: example/fixture@v1 }",
+      ].join("\r\n"),
+    });
+    const rows = await checkGhaWorkflows(root);
+    const refs = rows.filter((row) => row.name.startsWith("unpinned action"));
+    assert.equal(refs.length, 2);
+    const row = refs.find((r) => r.name === "unpinned action example/fixture@v1 (ci.yml)");
+    assert.equal(row?.status, "warn");
+    assert.deepEqual(row?.findingSources, [
+      {
+        severity: "medium",
+        evidence: {
+          status: "located",
+          locations: [8, 9, 10].map((line) => ({
+            file: ".github/workflows/ci.yml",
+            line,
+            pattern: "gha-unpinned-action",
+          })),
+        },
+      },
+    ]);
+  });
+
   it("passes a repository whose workflows are clean", async () => {
     const root = repo({
       "ci.yml": `on: push\njobs:\n  x:\n    steps:\n      - uses: actions/checkout@${"a".repeat(40)}\n`,

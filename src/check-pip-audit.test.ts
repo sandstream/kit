@@ -67,6 +67,22 @@ for (const requirement of ["", "\uFEFF# coding: utf-8\r\n  # comment\r\n\t\r\n"]
   });
 }
 
+it("refuses advisory lookup in air gap but still verifies an empty pin list", async (t) => {
+  const { root, file } = fixture(t, "example==1.2.3\n");
+  const refusal = "Package advisory checks are unavailable in air-gap mode.";
+  const audit = await checkPipAudit(root, unexpectedTools, refusal);
+  assert.equal(audit.status, "warn");
+  assert.equal(audit.evidenceStatus, "unavailable");
+  assert.equal(audit.didNotRun, true);
+  assert.match(audit.detail, /air-gap mode/);
+
+  writeFileSync(file, "# No dependencies\n");
+  const empty = await checkPipAudit(root, unexpectedTools, refusal);
+  assert.equal(empty.status, "pass");
+  assert.equal(empty.evidenceStatus, "complete-empty");
+  assert.equal(empty.didNotRun, undefined);
+});
+
 const unsupported = {
   include: "-r local.txt",
   constraint: "--constraint=constraints.txt",
@@ -200,6 +216,16 @@ it("audits a private canonical snapshot and counts advisories from real exit cod
   assert.equal(result.didNotRun, undefined);
   assert.equal(result.severity, undefined);
   assert.deepEqual(result.affected, [{ name: "demo-name", version }]);
+  assert.deepEqual(
+    result.findingSources,
+    ["PYSEC-1", "CVE-1"].map((pattern) => ({
+      package: { ecosystem: "pypi", name: "demo-name", version },
+      evidence: {
+        status: "located",
+        locations: [{ file: "requirements.txt", line: 2, pattern }],
+      },
+    })),
+  );
   assert.match(result.detail, /2 known vulnerabilities in 1 pinned package/);
   assert.equal(existsSync(dirname(snapshot)), false);
 });
@@ -281,6 +307,15 @@ it("preserves only validated findings when inventory rows or advisories are inva
   assert.equal(result.didNotRun, true);
   assert.equal(result.severity, undefined);
   assert.deepEqual(result.affected, [{ name: "sample", version: "1" }]);
+  assert.deepEqual(result.findingSources, [
+    {
+      package: { ecosystem: "pypi", name: "sample", version: "1" },
+      evidence: {
+        status: "located",
+        locations: [{ file: "requirements.txt", line: 1, pattern: "PYSEC-1" }],
+      },
+    },
+  ]);
   assert.match(result.detail, /^1 known vulnerability in 1 pinned package/);
   assert.match(result.detail, /skipped dependencies/);
 });
@@ -318,6 +353,12 @@ it("marks the result stale if requirements.txt changes during the scan", async (
   assert.equal(result.didNotRun, true);
   assert.equal(result.hasFindings, true);
   assert.deepEqual(result.affected, [{ name: "sample", version: "1" }]);
+  assert.deepEqual(result.findingSources, [
+    {
+      package: { ecosystem: "pypi", name: "sample", version: "1" },
+      evidence: { status: "missing", reported: [{ pattern: "PYSEC-1" }] },
+    },
+  ]);
 });
 
 it("removes the snapshot even when scanner execution throws", async (t) => {

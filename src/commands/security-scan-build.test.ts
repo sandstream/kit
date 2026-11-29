@@ -1,9 +1,10 @@
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdSecurityScanBuild, skippedLine } from "./security-scan-build.js";
+import { runCli } from "../cli-run.test-support.js";
 import { rmTemp } from "../temp-cleanup.test-support.js";
 
 async function runScan(
@@ -133,4 +134,90 @@ describe("skippedLine", () => {
     assert.equal(ok, true);
     assert.match(output, /Not read: 1 file\(s\) by type \(\.exe ×1\)/);
   });
+});
+
+function cliFixture(t: TestContext): string {
+  const dir = mkdtempSync(join(tmpdir(), "kit-scan-build-cli-"));
+  t.after(() => rmTemp(dir));
+  return dir;
+}
+
+function buildOutput(dir: string, name: string, content = "export const value = 1;"): void {
+  const output = join(dir, name);
+  mkdirSync(output);
+  writeFileSync(join(output, "bundle.js"), content);
+}
+
+function runPublicScan(dir: string, ...paths: string[]) {
+  return runCli(["security", "scan-build", ...paths], dir, {
+    KIT_AIRGAP: "1",
+    KIT_NO_DOWNLOAD: "1",
+    KIT_NON_INTERACTIVE: "1",
+    KIT_NO_UPDATE_CHECK: "1",
+    KIT_READ_ONLY: "1",
+  });
+}
+
+const explicitTargets = [
+  {
+    target: "fixtures/requested-output",
+    name: /fixtures[\\/]requested-output/,
+    reason: /does not exist|doesn't exist|not found|missing|absent|could not be read/i,
+    file: false,
+  },
+  {
+    target: "selected-file.txt",
+    name: /selected-file\.txt/,
+    reason: /not a directory|expected (?:a )?directory|non-directory/i,
+    file: true,
+  },
+];
+
+for (const { target, name, reason, file } of explicitTargets) {
+  for (const companion of [false, true]) {
+    const caseName = file ? "a file" : "missing";
+    const suffix = companion ? " beside a clean output directory" : "";
+    it("fails when an explicitly selected build directory is " + caseName + suffix, async (t) => {
+      const dir = cliFixture(t);
+      if (file) writeFileSync(join(dir, target), "ordinary fixture");
+      if (companion) buildOutput(dir, "published");
+      const run = await runPublicScan(dir, target, ...(companion ? ["published"] : []));
+      assert.notEqual(run.exitCode, 0, run.stdout + run.stderr);
+      assert.match(run.stderr, /scan-build: incomplete/);
+      assert.match(run.stderr, name);
+      assert.match(run.stderr, reason);
+      assert.doesNotMatch(run.stdout, /no matches/);
+    });
+  }
+}
+
+it("allows an implicit build scan when no default outputs exist without claiming coverage", async (t) => {
+  const dir = cliFixture(t);
+  const run = await runPublicScan(dir);
+  assert.equal(run.exitCode, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /no default build directories found|nothing was scanned/i);
+  assert.doesNotMatch(run.stdout, /no matches/);
+  assert.doesNotMatch(run.stderr, /incomplete/);
+});
+
+it("passes a scan of a valid explicitly selected build directory", async (t) => {
+  const dir = cliFixture(t);
+  buildOutput(dir, "published");
+  const run = await runPublicScan(dir, "published");
+  assert.equal(run.exitCode, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /scan-build: no matches/);
+  assert.doesNotMatch(run.stderr, /incomplete/);
+});
+
+it("retains a finding from a selected build beside a missing directory", async (t) => {
+  const dir = cliFixture(t);
+  const fakeKey = "sk_" + "live_AbCdEfGhIjKlMnOpQrStUvWxYz123";
+  buildOutput(dir, "published", fakeKey);
+  const run = await runPublicScan(dir, "published", "fixtures/requested-output");
+  assert.notEqual(run.exitCode, 0, run.stdout + run.stderr);
+  assert.match(run.stderr, /scan-build: incomplete/);
+  assert.match(run.stderr, /fixtures[\\/]requested-output/);
+  assert.match(run.stderr, /published\/bundle\.js/);
+  assert.match(run.stderr, /line 1 stripe-key/);
+  assert.doesNotMatch(run.stdout, /no matches/);
 });

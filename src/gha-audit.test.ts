@@ -37,6 +37,15 @@ describe("auditWorkflow", () => {
     assert.equal(pwn?.severity, "high");
     assert.equal(pwn?.rule?.id, "OWASP-A08");
     assert.match(pwn?.detail ?? "", /a checkout of the pull request.s head/);
+    assert.deepEqual(
+      pwn?.findingSources?.flatMap(({ evidence }) =>
+        evidence.status === "located" ? evidence.locations : [],
+      ),
+      [
+        { file: ".github/workflows/danger.yml", line: 2, pattern: "gha-privileged-trigger" },
+        { file: ".github/workflows/danger.yml", line: 8, pattern: "gha-pr-code" },
+      ],
+    );
   });
 });
 
@@ -50,6 +59,12 @@ describe("auditWorkflow: pull_request_target without PR code", () => {
     const block = findings.find((f) => f.name.startsWith("pull_request_target default block"));
     assert.equal(block?.severity, "low");
     assert.match(block?.detail ?? "", /2026-12-02/);
+    assert.deepEqual(block?.findingSources?.[0].evidence, {
+      status: "located",
+      locations: [
+        { file: ".github/workflows/label.yml", line: 2, pattern: "gha-pull-request-target" },
+      ],
+    });
   });
 
   it("clean workflow → no findings", () => {
@@ -79,6 +94,7 @@ describe("runGhaAudit — unreadable workflow never yields a false-green pass", 
       // …and an UNREADABLE one (a directory named *.yml makes readFileSync throw EISDIR).
       mkdirSync(join(wfDir, "deploy.yml"));
       const results = runGhaAudit(dir);
+      assert.equal(results.find((row) => row.name === "gha-audit")?.evidenceStatus, "partial");
       assert.ok(
         results.some((r) => r.status === "warn" && /could not read/.test(r.detail ?? "")),
         "must surface a scanner-health warn for the unreadable workflow",

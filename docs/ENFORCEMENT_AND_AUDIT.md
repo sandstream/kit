@@ -144,6 +144,15 @@ kit also **produces and verifies proof** — of what happened and what's covered
 
 This is the "label + receipt": proof of **what** was produced, and to which standard.
 
+### Self-audit exceptions
+
+Write a specific reason of at least eight characters after the marker.
+
+- For a best-effort workflow step, use `# kit-self-audit: allow-continue-on-error: <reason>` on the finding line.
+- For an intentional fallback, use `// kit-self-audit: allow-catch-success: <reason>` inside the relevant catch block.
+- For a historical count, use `<!-- kit-self-audit: allow-count: <reason> -->` on the same Markdown line.
+- For a manual script, put `kit-self-audit: operator-run: <reason>` in a header comment. Use the script language's line comment prefix.
+
 ## The loop — why they're one tool, not two
 
 The two modes are wired together, and that wiring is kit's thesis:
@@ -174,24 +183,34 @@ who already owns your user account.
 `enforcement gate liveness` answers whether the PreToolUse gates are in the settings. That is a
 belief about a file. The `enforcement evidence` row of `kit check` adds what kit can show:
 
-- **wired**: the install gate and the env-write gate are configured.
-- **refuses**: the negative controls of `kit usage prove` held just now. They run on every check
-  (about two seconds) against kit's own gate code, in throwaway directories. An install kit cannot
-  verify is refused, a harmless command is allowed, a plaintext credential written to `.env` is
-  refused, a harmless write is allowed, and kit's pre-commit hook refuses a staged credential and
-  lets a clean commit through. Nothing is stored between runs: a stored result would be a claim in a
-  file that the checked agent can write.
-- **bypassed**: no commit skipped the pre-commit hook in the last 14 days (the same count as the
-  banner).
+- **Wired.** Kit found configured install and environment-write gates.
+- **Refuses.** The controls from `kit usage --prove` gave the expected result in this check. The
+  install gate refused an unverifiable install and allowed a harmless command. The
+  environment-write gate refused a plaintext credential and allowed a harmless write.
+- **Bypassed.** Kit reports recent records from the local skipped-hook log, including
+  when PreToolUse is absent. It checks the detector pair selected by Git in this checkout.
 
-A control that ran and did not hold is a failure. A control that could not run is unverified. A
-skipped hook is a warning. The row never runs the commands a settings file names, because that file
-is repository content.
+Kit recognizes literal Node launches and generated wrappers with trusted PATH directories.
+It invokes the verified Node and Kit entrypoint with the observed PATH prefix. It checks the files
+and settings before and after the run. A different or unverified launch cannot pass. A
+failed control remains a failure. The Git controls test a blocked and a clean commit in a
+private repository with its own home directory and wrapper.
 
-It does not prove that the wired commands run kit's gate (the controls run this kit's own build; a
-settings entry that points at any executable that exits 0 passes both rows), that another tool than
-Claude Code is gated, that the settings file was not edited after the check, or what the gates allowed and blocked in real sessions (allowed calls are not
-logged). On Windows the two pre-commit hook controls are not run, and the row names them.
+`kit usage --prove` reports the configured proof and the raw controls separately. A checkout
+without gate wiring can still run controls against this Kit installation. That run cannot
+pass the configured proof. In JSON, `proof.ok` is the configured result, `configuration`
+describes the observed wiring, and `controlsHeld` is null when no controls ran.
+Read-only mode can inspect the wiring and leaves the controls unrun.
+
+A missing or unverified detector leaves Git coverage unverified. A readable empty log
+accounts for the records Kit observed. The installed detector describes the current
+configuration. The local log cannot establish continuous coverage of past commits.
+An incomplete Git history leaves reachability unverified. Kit keeps the records it cannot
+rule out and reports their log lines.
+
+The result covers the observed launch at the time of the check. Live Claude Code activity,
+other agents and later settings changes need separate evidence. On Windows, the verdict
+excludes the two Git controls.
 
 Kit's own GitHub CI also lists pull request commits without a matching local hook marker.
 After the local pre-commit checks pass, the commit hook adds a `Kit-Hook-Tree` trailer.

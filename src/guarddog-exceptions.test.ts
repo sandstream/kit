@@ -31,9 +31,15 @@ function report(
   rule = "threat-runtime-environment-read",
   location = "package/dist/examples/a.js:1",
   errors: Record<string, string> = {},
+  otherLocation?: string,
 ) {
-  const hit = { location, code: SOURCE, message: "Detects reading of environment variables" };
-  const result = { issues: 1, errors, results: { [rule]: [hit] } };
+  const locations = otherLocation === undefined ? [location] : [location, otherLocation];
+  const hits = locations.map((location) => ({
+    location,
+    code: SOURCE,
+    message: "Detects reading of environment variables",
+  }));
+  const result = { issues: hits.length, errors, results: { [rule]: hits } };
   const stdout = JSON.stringify([{ dependency: "@scope/fixture", version: "1.0.0", result }]);
   return { exitCode: 0, ok: true, stdout, stderr: "" };
 }
@@ -59,6 +65,30 @@ async function withRepo(entries: unknown, run: (root: string) => Promise<void>) 
 async function classify(root: string, rule?: string, location?: string, now = NOW) {
   return classifyGuardDog(report(rule, location), scope(), false, await guardDogWaiver(root, now));
 }
+
+it("keeps a finding on a different source file with the same bytes", async () => {
+  await withRepo([entry()], async (root) => {
+    const sibling = "dist/examples/b.js";
+    writeFileSync(join(root, "node_modules", "@scope", "fixture", sibling), SOURCE);
+    const scan = report(undefined, undefined, {}, "package/" + sibling + ":1");
+    const result = classifyGuardDog(scan, scope(), false, await guardDogWaiver(root, NOW));
+    assert.equal(result.status, "fail");
+    assert.equal(result.evidenceStatus, "complete");
+    assert.match(result.detail, /^1 malware indicator/);
+    assert.deepEqual(result.findingSources, [
+      {
+        severity: "critical",
+        package: { ecosystem: "npm", name: "@scope/fixture", version: "1.0.0" },
+        evidence: {
+          status: "located",
+          locations: [
+            { file: "package/" + sibling, line: 1, pattern: "threat-runtime-environment-read" },
+          ],
+        },
+      },
+    ]);
+  });
+});
 
 describe("parseGuardDogExceptions", () => {
   it("accepts an exact entry", () => {

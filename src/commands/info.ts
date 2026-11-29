@@ -147,6 +147,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
   const { runAgentEndpoint } = await import("../agent-endpoint.js");
   const { runUserAgentAudit } = await import("../agent-audit-user.js");
   const { runAgentSkillPosture } = await import("../agent-skill-posture.js");
+  const { checkFindingEvidence } = await import("../check-finding-evidence.js");
   const { runCodexApprovals } = await import("../agent-codex-approvals.js");
   const { runT3Audit } = await import("../agent-audit-t3.js");
   const { claudeSandboxNetworkRow } = await import("../claude-sandbox-network.js");
@@ -165,7 +166,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
     ...runT3Audit(process.cwd(), homedir(), process.env),
     ...[claudeSandboxNetworkRow(process.cwd())].filter((r) => r.status !== "skip"),
     ...checkClineAutoApprove(homedir(), process.env),
-  ];
+  ].map(checkFindingEvidence);
   const ledger = ledgerMod.runRuleLedger(process.cwd(), homedir(), process.env, {
     record: !isReadOnlyMode(),
   });

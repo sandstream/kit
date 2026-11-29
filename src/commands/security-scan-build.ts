@@ -9,7 +9,7 @@ import { isTestArtifact } from "../check-client-exposure.js";
 import { sanitizeDisplayText } from "../display-text.js";
 
 export async function cmdSecurityScanBuild(): Promise<boolean> {
-  // Optional positional: extra dirs to scan beyond the defaults.
+  // Positional directories replace the default search.
   const extras = process.argv.slice(4).filter((a) => !a.startsWith("--"));
   const includeTests = process.argv.includes("--include-tests");
   const include = (file: string) => includeTests || !isTestArtifact(file);
@@ -20,20 +20,27 @@ export async function cmdSecurityScanBuild(): Promise<boolean> {
     hits = await scanBuildArtifacts(process.cwd(), extras.length > 0 ? extras : undefined, report);
   } catch (error) {
     if (!(error instanceof BuildScanIncompleteError)) throw error;
-    const issue = error.issues.find((item) => include(item.file));
+    const issue = error.issues.find((item) => item.directoryScope || include(item.file));
     if (issue) {
       incomplete = true;
-      console.error(`${c.red}✗ scan-build: incomplete: ${issue.detail}${c.reset}`);
+      console.error(
+        `${c.red}✗ scan-build: incomplete: ${sanitizeDisplayText(issue.detail)}${c.reset}`,
+      );
     }
     hits = error.hits;
   }
   hits = hits.filter((hit) => include(hit.file));
   if (incomplete && hits.length === 0) return false;
+  if (report.directories?.length === 0) {
+    console.log("scan-build: no default build directories found");
+    return true;
+  }
   if (hits.length === 0) {
     // The denominator belongs in the claim: "no patterns found" reads as "no secrets there", and
     // the honest statement is "none of the shapes kit knows".
+    const scope = sanitizeDisplayText((report.directories ?? []).join(", "));
     console.log(
-      `${c.green}✓ scan-build: no matches for ${SECRET_SHAPE_COUNT} known credential shapes${c.reset}${c.dim}. Kit cannot detect other credential shapes.${c.reset}`,
+      `${c.green}✓ scan-build: no matches for ${SECRET_SHAPE_COUNT} known credential shapes in ${scope}${c.reset}${c.dim}. Kit cannot detect other credential shapes.${c.reset}`,
     );
     printSkipped(report);
     return true;

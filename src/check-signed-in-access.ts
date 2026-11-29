@@ -40,6 +40,10 @@ export function signedInResult(
     status: personal ? "fail" : "warn",
     severity: personal ? "high" : "medium",
     hasFindings: true,
+    findingSources: open.map(({ personalColumns, evidence }) => ({
+      severity: personalColumns.length ? "high" : "medium",
+      evidence,
+    })),
     detail: `every signed-in user can read every row of ${open.length} table(s) in ${count}: ${open.map(describeReadableTable).join("; ")}${suffix}`,
     suggestion: SIGNED_IN_SUGGESTION,
   };

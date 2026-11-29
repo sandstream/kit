@@ -10,6 +10,9 @@ import { hasFlag, envTruthy } from "./utils/flags.js";
 import { escapeWorkflowCmd, xmlEscape } from "./utils/ci-escape.js";
 import type { AlpineSourceEvidence } from "./check-apk-sources.js";
 import type { ScannerEvidenceStatus } from "./check-scanner-evidence.js";
+import type { ReviewGateEvidence } from "./review-gate-local-evidence.js";
+import type { FindingSource, SourceEvidence } from "./reported-source-evidence.js";
+import type { SemgrepReportedMark } from "./semgrep-reported-marks.js";
 import type { RuleRef } from "./rules/catalog.js";
 import type { kitConfig } from "./config.js";
 
@@ -79,7 +82,11 @@ export interface JsonCheck {
   scanIncomplete?: boolean;
   /** Evidence state of a scanner-backed row, when the check reports one. */
   evidenceStatus?: ScannerEvidenceStatus;
+  reviewGate?: ReviewGateEvidence;
   evidenceSources?: AlpineSourceEvidence[];
+  sourceEvidence?: SourceEvidence;
+  findingSources?: FindingSource[];
+  reportedMarks?: SemgrepReportedMark[];
   /** The CWE/OWASP citation the text output shows as `[CWE-798]`, when the check maps one. */
   rule?: RuleRef;
   /** Installation or remediation instructions, as the text output prints them. */

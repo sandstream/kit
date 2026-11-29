@@ -10,9 +10,13 @@
  *
  * See docs/specs/2026-06-23-sentinel-layer2-responder.md.
  */
-import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { resolve } from "node:path";
+import { parse, TomlError } from "smol-toml";
+import { falsePositiveMarkSchema } from "./finding-evidence.js";
 import type { HealthFinding } from "./health.js";
+import { validatedFindingLabel } from "./reported-source-evidence.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 export type FindingClass = "code" | "human" | "noise";
 export type Artifact = "draft-pr" | "issue" | "suppression-pr";
@@ -90,7 +94,9 @@ export function buildProposal(f: RedFinding): Proposal {
   };
   if (artifact !== "issue") proposal.branch = `kit/sentinel/${slug(f.id)}`;
   if (artifact === "suppression-pr") {
-    proposal.suggestedCommands = [`add "${f.id}" to .kit/sentinel-suppress.toml`];
+    proposal.suggestedCommands = [
+      `Add a [[suppress]] table to ${SUPPRESS_FILE} with id = ${JSON.stringify(f.id)} and a reviewed reason of at least eight characters.`,
+    ];
   }
   return proposal;
 }
@@ -114,12 +120,118 @@ export function applyDedup(
   }));
 }
 
-/** Parse `.kit/sentinel-suppress.toml` — `suppress = ["id-a", "id-b"]`. */
-export function parseSuppressions(toml: string): Set<string> {
-  const ids = new Set<string>();
-  const m = /suppress\s*=\s*\[([^\]]*)\]/s.exec(toml);
-  if (m) for (const q of m[1].matchAll(/"([^"]+)"|'([^']+)'/g)) ids.add(q[1] ?? q[2]);
-  return ids;
+const SUPPRESS_FILE = ".kit/sentinel-suppress.toml";
+
+type MarkSource = { file: string; key: string; line?: number; id?: string };
+type SuppressionIssue = MarkSource & { kind: keyof typeof ISSUE_DETAILS; detail: string };
+type Suppressions = { marks: Map<string, MarkSource>; issues: SuppressionIssue[] };
+
+const ISSUE_DETAILS = {
+  "legacy-id": "Add a reviewed reason of at least eight characters to this legacy suppression ID.",
+  "duplicate-id": "Keep one reviewed suppression mark per finding ID.",
+  "invalid-mark": "Provide one finding ID and a reason of at least eight characters.",
+  "malformed-file": "Correct the TOML suppression file.",
+  "unreadable-file": "Check that the suppression file is a readable regular file.",
+};
+
+function suppressionIssue(kind: SuppressionIssue["kind"], source: MarkSource): SuppressionIssue {
+  return { ...source, kind, detail: ISSUE_DETAILS[kind] };
+}
+
+function fileIssue(kind: SuppressionIssue["kind"], line?: number): Suppressions {
+  const source = { file: SUPPRESS_FILE, key: "suppress", ...(line && { line }) };
+  return { marks: new Map(), issues: [suppressionIssue(kind, source)] };
+}
+
+function markRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+const MARK_TABLE = /^[ \t]*\[\[[ \t]*(?:suppress|"suppress"|'suppress')[ \t]*\]\][ \t]*(?:#.*)?$/;
+const WITNESS = "__kit_sentinel_source_line";
+
+function witnessedLine(value: unknown, original: unknown): number | undefined {
+  if (!markRecord(value) || !markRecord(original)) return undefined;
+  const { [WITNESS]: line, ...fields } = value;
+  if (
+    typeof line !== "number" ||
+    !isDeepStrictEqual(Object.entries(fields), Object.entries(original))
+  )
+    return undefined;
+  return line;
+}
+
+/** Reparse annotations on table headers so a lookalike in a string cannot supply a line. */
+function tableLines(toml: string, items: unknown[]): (number | undefined)[] {
+  const text = toml
+    .split(/\r?\n/)
+    .map((line, index) => (MARK_TABLE.test(line) ? `${line}\n${WITNESS} = ${index + 1}` : line))
+    .join("\n");
+  if (text === toml) return [];
+  try {
+    const marked = parse(text).suppress;
+    if (!Array.isArray(marked) || marked.length !== items.length) return [];
+    return items.map((item, index) => witnessedLine(marked[index], item));
+  } catch {
+    return [];
+  }
+}
+
+function markId(item: unknown): string | undefined {
+  return validatedFindingLabel(markRecord(item) ? item.id : item);
+}
+
+function markProblem(item: unknown, id: string | undefined, repeated: boolean) {
+  if (typeof item === "string") return "legacy-id";
+  if (repeated) return "duplicate-id";
+  if (!id || !markRecord(item) || !Object.hasOwn(item, "id")) return "invalid-mark";
+  const { id: _, ...mark } = item;
+  return falsePositiveMarkSchema.safeParse(mark).success ? undefined : "invalid-mark";
+}
+
+/** Validate reviewed marks. Legacy and ambiguous entries leave their proposals visible. */
+export function parseSuppressions(toml: string): Suppressions {
+  let items: unknown;
+  try {
+    items = parse(toml).suppress;
+  } catch (error) {
+    return fileIssue("malformed-file", error instanceof TomlError ? error.line : undefined);
+  }
+  const result: Suppressions = { marks: new Map(), issues: [] };
+  if (items === undefined) return result;
+  if (!Array.isArray(items)) return fileIssue("invalid-mark");
+  const lines = tableLines(toml, items);
+  const counts = new Map<string, number>();
+  const ids = items.map(markId);
+  for (const id of ids) if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+  for (const [index, item] of items.entries()) {
+    const id = ids[index];
+    const line = lines[index];
+    const source = {
+      file: SUPPRESS_FILE,
+      key: `suppress[${index}]`,
+      ...(line && { line }),
+      ...(id && { id }),
+    };
+    const problem = markProblem(item, id, id !== undefined && (counts.get(id) ?? 0) > 1);
+    if (problem) result.issues.push(suppressionIssue(problem, source));
+    else if (id) result.marks.set(id, source);
+  }
+  return result;
+}
+
+function readSuppressions(cwd: string): Suppressions {
+  let bytes: Buffer | null;
+  try {
+    bytes = readRegularFileBytesIfPresent(resolve(cwd, SUPPRESS_FILE));
+  } catch {
+    return fileIssue("unreadable-file");
+  }
+  try {
+    return parseSuppressions(bytes ? new TextDecoder("utf-8", { fatal: true }).decode(bytes) : "");
+  } catch {
+    return fileIssue("malformed-file");
+  }
 }
 
 export interface SentinelDeps {
@@ -129,19 +241,24 @@ export interface SentinelDeps {
   openMarkers(): Promise<ReadonlySet<string> | null>;
 }
 
-/** Build the agent-agnostic proposal set: gather → drop suppressed → build → dedup. */
-export async function runSentinel(cwd: string, deps: SentinelDeps): Promise<Proposal[]> {
-  let suppressed = new Set<string>();
-  try {
-    suppressed = parseSuppressions(
-      readFileSync(resolve(cwd, ".kit", "sentinel-suppress.toml"), "utf8"),
-    );
-  } catch {
-    // no suppress file → nothing suppressed
-  }
+export type SentinelRunResult = {
+  proposals: Proposal[];
+  appliedSuppressions: MarkSource[];
+  suppressionIssues: SuppressionIssue[];
+};
+
+/** Report which marks applied, any problems, and the proposals that remain. */
+export async function runSentinel(cwd: string, deps: SentinelDeps): Promise<SentinelRunResult> {
+  const { marks, issues } = readSuppressions(cwd);
   const findings = await deps.gatherRed();
-  const proposals = buildProposals(findings, suppressed);
-  return applyDedup(proposals, await deps.openMarkers());
+  const observed = new Set(findings.map(({ id }) => id));
+  const appliedSuppressions = [...marks].filter(([id]) => observed.has(id)).map(([, mark]) => mark);
+  const proposals = buildProposals(findings, new Set(marks.keys()));
+  return {
+    proposals: applyDedup(proposals, await deps.openMarkers()),
+    appliedSuppressions,
+    suppressionIssues: issues,
+  };
 }
 
 // ── Layer 3: scheduling + surfacing (#53) ──────────────────────────────────

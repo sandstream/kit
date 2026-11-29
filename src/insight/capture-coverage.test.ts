@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { computeUnused } from "./unused.js";
-import { scanSkillUsage, scanToolCapture, scanToolUsage } from "./usage-scan.js";
+import {
+  hasIndexedToolUsage,
+  scanSkillUsage,
+  scanToolCapture,
+  scanToolUsage,
+} from "./usage-scan.js";
 import { addCall, addMessage, captureFixture } from "./capture-coverage.test-support.js";
 
 const loaded = {
@@ -247,6 +252,55 @@ it("an orphan call prevents complete coverage even when observed messages have v
       .filter((finding) => finding.refs === 0)
       .every((finding) => finding.verdict === "unknown"),
   );
+  assert.deepEqual(report.pruneCandidates, []);
+});
+
+for (const flag of [1, 2, 0.5, "unknown"]) {
+  it(`quarantine flag ${flag} excludes recorded tool and skill references and leaves coverage incomplete`, async (t) => {
+    const { db } = await captureFixture(t);
+    addMessage(db, "excluded", 1, "session", 2);
+    addCall(db, "excluded", "mcp__referenced__tool");
+    addCall(db, "excluded", "Skill", '{"skill":"referenced-skill"}');
+    db.prepare("UPDATE messages SET quarantined = ? WHERE uuid = 'excluded'").run(flag);
+    assert.equal(hasIndexedToolUsage(db), false);
+    assert.deepEqual(scanToolUsage(db), []);
+    assert.deepEqual(scanSkillUsage(db), new Map());
+
+    addMessage(db, "visible", 1, "session", 2);
+    addCall(db, "visible", "mcp__visible__tool");
+    addCall(db, "visible", "Skill", '{"skill":"visible-skill"}');
+    db.exec("PRAGMA query_only = ON");
+    assert.equal(hasIndexedToolUsage(db), true);
+    assert.deepEqual(
+      scanToolUsage(db).map(({ tool }) => tool),
+      ["Skill", "mcp__visible__tool"],
+    );
+    assert.deepEqual(scanSkillUsage(db), new Map([["visible-skill", 1]]));
+    assert.deepEqual(scanToolCapture(db), {
+      complete: false,
+      observedMessages: 2,
+      incompleteMessages: 1,
+      orphanToolCalls: 0,
+    });
+  });
+}
+
+it("a legacy read-only store without a quarantine column preserves positive references only", async (t) => {
+  const { db } = await captureFixture(t);
+  addMessage(db, "legacy", 1, "session", 2);
+  addCall(db, "legacy", "mcp__referenced__tool");
+  addCall(db, "legacy", "Skill", '{"skill":"referenced-skill"}');
+  db.exec("ALTER TABLE messages DROP COLUMN quarantined; PRAGMA query_only = ON");
+  assert.equal(hasIndexedToolUsage(db), true);
+  assert.deepEqual(scanSkillUsage(db), new Map([["referenced-skill", 1]]));
+  assert.deepEqual(scanToolCapture(db), {
+    complete: false,
+    observedMessages: 1,
+    incompleteMessages: 1,
+    orphanToolCalls: 0,
+  });
+  const report = computeUnused(loaded, scanToolUsage(db), scanSkillUsage(db), scanToolCapture(db));
+  assert.equal(report.findings.find((finding) => finding.name === "referenced")?.verdict, "used");
   assert.deepEqual(report.pruneCandidates, []);
 });
 

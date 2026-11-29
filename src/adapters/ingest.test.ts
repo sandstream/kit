@@ -81,6 +81,28 @@ describe("parseSarif", () => {
 });
 
 describe("parseOsv", () => {
+  it("retains the reported file and advisory without inventing a line", () => {
+    const [finding] = parseOsv(
+      JSON.stringify({
+        results: [
+          {
+            source: { path: "app/package-lock.json", type: "lockfile" },
+            packages: [
+              {
+                package: { name: "fixture", version: "1.0.0", ecosystem: "npm" },
+                vulnerabilities: [{ id: "GHSA-aaaa-bbbb-cccc" }],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    assert.deepEqual(finding.sourceEvidence, {
+      status: "missing",
+      reported: [{ file: "app/package-lock.json", pattern: "GHSA-aaaa-bbbb-cccc" }],
+    });
+  });
+
   it("maps package vulnerabilities to dependency findings with OWASP-A06 citation", () => {
     const out = parseOsv(osv);
     assert.equal(out.length, 1);
@@ -140,7 +162,13 @@ describe("ingest dispatch", () => {
       assert.equal(result[0].detail, raw);
       const strict = ingestStrict(format, data);
       assert.ok(strict.ok);
-      assert.deepEqual(strict.findings, result);
+      assert.equal(strict.coverage, "partial");
+      assert.equal(strict.findings.length, 1);
+      const [finding] = strict.findings;
+      assert.equal(finding.name, result[0].name);
+      assert.ok(finding.detail.startsWith(raw));
+      assert.equal(finding.hasFindings, true);
+      assert.equal(finding.scanIncomplete, true);
     }
   });
 

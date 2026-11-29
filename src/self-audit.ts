@@ -23,6 +23,9 @@ import { runCiScriptAudit } from "./self-audit-ci.js";
 import { runDocsClaimsAudit } from "./self-audit-docs.js";
 import { runWiringAudit } from "./self-audit-wiring.js";
 import { slopRules } from "./self-audit-slop.js";
+import { stripComments as stripWorkflowComments } from "./gha-workflow-triggers.js";
+import { catchFalseGreenLines, hasSelfAuditReason } from "./self-audit-annotations.js";
+import { reportedFindingLabels, reportedSourcePosition } from "./reported-source-evidence.js";
 import { ruleForSelfAudit } from "./rules/catalog.js";
 export { resolveKitRoot } from "./self-audit-root.js";
 
@@ -53,10 +56,10 @@ export interface SelfAuditRule {
   run(ctx: SelfAuditCtx): SecurityCheckResult[];
 }
 
-/** A single finding inside one source file (1-based line). */
+/** A finding in a named file, with a 1-based line when the rule observes one. */
 interface Finding {
-  file: SourceFile;
-  line: number;
+  file: Pick<SourceFile, "path">;
+  line?: number;
   detail: string;
   /** Per-finding status override (R1 emits mixed error/warn from one rule). */
   status?: SecurityCheckResult["status"];
@@ -156,41 +159,32 @@ function resultSeverity(sev: SelfAuditSeverity): SecurityCheckResult["severity"]
   }
 }
 
-const CATEGORY_PREFIX = "self-audit/";
-
-/** Short class slug used in the result category, e.g. 'fail-open-ci'. */
-function classSlug(detectionClass: string): string {
-  return detectionClass;
-}
-
-function category(detectionClass: string): SecurityCheckResult["category"] {
-  return `${CATEGORY_PREFIX}${classSlug(detectionClass)}`;
-}
-
 /** Build the standard pass/findings result set for a rule. */
 function shape(rule: SelfAuditRule, findings: Finding[]): SecurityCheckResult[] {
+  const category = `self-audit/${rule.detectionClass}` as const;
   if (findings.length === 0) {
-    return [
-      {
-        category: category(rule.detectionClass),
-        name: rule.name,
-        status: "pass",
-        detail: "no findings",
-      },
-    ];
+    return [{ category, name: rule.name, status: "pass", detail: "no findings" }];
   }
-  // Cite the catalog rule (CWE/OWASP/kit) for this self-audit rule id, if mapped —
-  // surfaces the same citation map `kit check` uses, instead of leaving it dead.
   const ruleRef = ruleForSelfAudit(rule.id);
-  return findings.map((f) => ({
-    category: category(rule.detectionClass),
-    name: rule.name,
-    status: f.status ?? statusForSeverity(rule.severity),
-    severity: f.severity ?? resultSeverity(rule.severity),
-    detail: f.detail,
-    files: [`${f.file.path}:${f.line}`],
-    ...(ruleRef ? { rule: ruleRef } : {}),
-  }));
+  return findings.map((f) => {
+    const { path } = f.file;
+    const severity = f.severity ?? resultSeverity(rule.severity);
+    const located = f.line !== undefined;
+    const evidence = located
+      ? reportedSourcePosition(path, f.line, rule.id)
+      : reportedFindingLabels(path, rule.id);
+    return {
+      category,
+      name: rule.name,
+      status: f.status ?? statusForSeverity(rule.severity),
+      severity,
+      detail: f.detail,
+      files: [located ? `${path}:${f.line}` : path],
+      findingSources: [{ severity, evidence }],
+      ...(located ? { expectedLocatedFindingCount: 1 } : { expectedReportedFindingCount: 1 }),
+      ...(ruleRef ? { rule: ruleRef } : {}),
+    };
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -274,18 +268,22 @@ const R1: SelfAuditRule = {
       const sf: SourceFile = { path: rel, text, lines };
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
-        const trimmed = line.trim();
-        // Skip comment-only lines: a `# ... || true ...` doc note is not a step.
-        const isComment = trimmed.startsWith("#");
-        if (isComment) continue;
-        const annotated = /#\s*kit-self-audit:\s*allow-continue-on-error/.test(line);
+        const code = stripWorkflowComments(line);
+        const trimmed = code.trim();
+        if (!trimmed) continue;
+        const comment = line.slice(code.length).trimStart();
+        if (
+          comment.startsWith("#") &&
+          hasSelfAuditReason(comment.slice(1), "allow-continue-on-error")
+        )
+          continue;
 
         // `|| true` swallows the exit code of a CI step — the exact triage-deps
         // fail-open this rule exists to catch. It GATES (fail/high): a reintroduced
         // `|| true` on a security step would silently pass the gate. The documented
-        // opt-out is the `# kit-self-audit: allow-continue-on-error` annotation for a
+        // opt-out requires an annotation with a reason on the same line as a
         // genuinely best-effort step.
-        if (/\|\|\s*true\b/.test(line) && !annotated) {
+        if (/\|\|\s*true\b/.test(code)) {
           findings.push({
             file: sf,
             line: i + 1,
@@ -305,7 +303,6 @@ const R1: SelfAuditRule = {
         if (
           /\bif\s+!?\s*\S/.test(trimmed) &&
           STATUS_BLIND_SINK.test(trimmed) &&
-          !annotated &&
           !stepSetsPipefail(lines, i)
         ) {
           findings.push({
@@ -317,7 +314,7 @@ const R1: SelfAuditRule = {
           });
         }
         // `continue-on-error: true` is fail-open (WARN) unless explicitly opted-out.
-        if (/continue-on-error:\s*true/.test(line) && !annotated) {
+        if (/continue-on-error:\s*true/.test(code)) {
           findings.push({
             file: sf,
             line: i + 1,
@@ -1042,12 +1039,8 @@ const R12: SelfAuditRule = {
   run(ctx) {
     const findings: Finding[] = [];
     for (const hit of findConflictCopies(ctx.repoRoot)) {
-      // Synthetic SourceFile: these paths are not in ctx.sources (the copy may be
-      // a .js/.md or a whole dir), so we only carry the path for the annotation.
-      const file: SourceFile = { path: hit.path, text: "", lines: [] };
       findings.push({
-        file,
-        line: 1,
+        file: { path: hit.path },
         detail: hit.isDir
           ? `cloud-sync conflict-copy directory '${hit.path}' (a ' 2'/' 3' mirror left by iCloud/Dropbox/OneDrive) — gitignored junk, remove it`
           : `cloud-sync conflict-copy file '${hit.path}' (a ' 2'/' 3' duplicate left by iCloud/Dropbox/OneDrive) — gitignored junk, remove it`,
@@ -1067,12 +1060,6 @@ const R12: SelfAuditRule = {
 // success-shaped return is the unambiguous tell. Skipped when the catch surfaces
 // the error (console/throw/log) or carries the opt-out annotation. WARN (visible),
 // fails under --strict — same calibration as the scanner-health gate.
-const R13_CATCH_RE = /\bcatch\b/;
-const R13_SUCCESS_RETURN_RE =
-  /\breturn\b[^;]*?(?:\b(?:available|ok|verified|passed|success)\s*:\s*true\b|status\s*:\s*["']pass["'])/;
-const R13_SURFACING_RE =
-  /(?:console\.(?:error|warn|log)|throw\b|\blog[A-Z]\w*\s*\(|process\.exitCode)/;
-
 const R13: SelfAuditRule = {
   id: "R13-catch-false-green",
   name: "catch returns a success shape (false green)",
@@ -1082,31 +1069,15 @@ const R13: SelfAuditRule = {
   run(ctx) {
     const findings: Finding[] = [];
     for (const file of ctx.sources) {
-      const lines = file.lines;
-      for (let i = 0; i < lines.length; i++) {
-        if (!R13_CATCH_RE.test(lines[i])) continue;
-        // Bounded window: the catch body until it plausibly closes (cap 14 lines).
-        const end = Math.min(lines.length, i + 14);
-        let win = "";
-        let surfaced = false;
-        let optOut = false;
-        for (let j = i; j < end; j++) {
-          const l = lines[j];
-          win += l + "\n";
-          if (/kit-self-audit:\s*allow-catch-success/.test(l)) optOut = true;
-          if (R13_SURFACING_RE.test(l)) surfaced = true;
-          if (j > i && /^\s*\}\s*$/.test(l)) break; // block close
-        }
-        if (optOut || surfaced) continue;
-        if (R13_SUCCESS_RETURN_RE.test(win)) {
-          findings.push({
-            file,
-            line: i + 1,
-            status: "warn",
-            severity: "medium",
-            detail: `catch returns a success shape without surfacing the error (false green) — report the failure, or annotate '// kit-self-audit: allow-catch-success' if intentional: ${lines[i].trim()}`,
-          });
-        }
+      for (const line of catchFalseGreenLines(file.text)) {
+        findings.push({
+          file,
+          line,
+          status: "warn",
+          severity: "medium",
+          detail:
+            "catch returns a success shape without surfacing the error. Report the failure or document the reason in a '// kit-self-audit: allow-catch-success: <reason>' comment inside the catch.",
+        });
       }
     }
     return shape(R13, findings);
@@ -1291,13 +1262,12 @@ export function runSelfAudit(repoRoot: string, opts?: { only?: string[] }): Secu
   );
   const results: SecurityCheckResult[] = [];
   for (const rule of rules) {
-    // Stamp the stable rule id so consumers (kit coverage --verify) can bind
-    // evidence by id — result names are human-facing and free to change.
-    results.push(...rule.run(ctx).map((r) => ({ ...r, ruleId: rule.id })));
+    const citation = ruleForSelfAudit(rule.id);
+    for (const r of rule.run(ctx)) {
+      const ruleRef = r.rule ?? (r.findingSources ? citation : undefined);
+      results.push({ ...r, ruleId: rule.id, ...(ruleRef ? { rule: ruleRef } : {}) });
+    }
   }
-  // Honest coverage: if source files couldn't be read, self-audit scanned an
-  // incomplete set — a "clean" run is NOT authoritative. Surface it as a WARN
-  // (fails under --strict) rather than letting it pass green silently.
   if (ctx.readErrors && ctx.readErrors.length > 0) {
     results.push({
       category: "self-audit/incomplete",
@@ -1306,6 +1276,13 @@ export function runSelfAudit(repoRoot: string, opts?: { only?: string[] }): Secu
       severity: "medium",
       detail: `${ctx.readErrors.length} source file(s) could not be read — self-audit scanned an incomplete set; a clean result is not authoritative: ${ctx.readErrors.slice(0, 5).join(", ")}${ctx.readErrors.length > 5 ? " …" : ""}`,
       files: ctx.readErrors.slice(0, 20),
+      didNotRun: true,
+      scanIncomplete: true,
+      expectedReportedFindingCount: ctx.readErrors.length,
+      findingSources: ctx.readErrors.map((file) => ({
+        severity: "medium",
+        evidence: reportedFindingLabels(file, "self-audit/incomplete"),
+      })),
     });
   }
   return results;

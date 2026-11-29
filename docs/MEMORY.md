@@ -30,8 +30,8 @@ kit memory index            # index every supported harness into ~/.kit/memory.d
 kit memory search "october pricing decision"
 ```
 
-`install` is idempotent and non-destructive. It merges into
-`~/.claude/settings.json` and `~/.codex/hooks.json`, preserving other hooks.
+`install` is idempotent and non-destructive. It adds hooks to the selected
+profiles and preserves other hooks. See [profile selection](MEMORY_TRUST.md#native-profiles).
 Codex command hooks require explicit review/trust through `/hooks`; until trusted,
 Codex skips them. After activation, `SessionEnd` indexes the just-ended harness
 incrementally — you rarely need to `index` again.
@@ -78,7 +78,7 @@ Tool requests and reported responses have separate evidence states.
 See [tool evidence](MEMORY_TOOL_EVIDENCE.md) for supported formats, coverage, sync, and migration limits.
 
 ```bash
-kit memory index                      # build/refresh from ~/.claude transcripts
+kit memory index                      # build/refresh from the selected native profiles
 kit memory search <query> [--global]  # FTS5; defaults to the current project, --global = across all
 kit memory stats                      # sessions / messages / tool-uses / size
 kit memory suggest | <your-llm>       # BYO-LLM review: kit emits a prompt, never calls a model

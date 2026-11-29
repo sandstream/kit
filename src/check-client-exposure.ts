@@ -1,35 +1,29 @@
 /**
- * What reaches the browser, checked deterministically.
+ * Check which secrets can reach the browser.
  *
- * kit covers credentials that were **committed** (trufflehog over history, the staged-file scan)
- * and `.env` hygiene. Neither sees the failure mode that costs the most: a `VITE_*` or
- * `NEXT_PUBLIC_*` variable holding a real secret is inlined into `dist/` at build time and then
- * sits in every visitor's browser — without ever being committed. `.gitignore` does not protect
- * against it, history scanning cannot see it, and the value is public the moment the site deploys.
- *
- * Two checks, deliberately deterministic rather than clever:
- *
- *   1. **By name.** A client-exposed prefix plus a secret-shaped name is a leak by construction:
- *      the framework will inline it, so the only question is whether the value was meant to be
- *      public. Conventionally-public names are known and excluded (a Stripe publishable key, a
- *      Supabase anon key, a reCAPTCHA site key, a Sentry DSN); anything else needs an explicit
- *      allowlist entry in `.kit.toml` carrying the reason.
- *
- *   2. **By content.** The built output is scanned for real credential shapes. This catches the
- *      case the name check cannot: a key hardcoded in source, which never went through env at all.
- *      The scanner for this already existed (`scanBuildArtifacts`, reachable from
- *      `kit security scan-build`) and was not part of any automatic verdict — so `kit check` never
- *      looked at build output, which is where the leak actually lands.
- *
- * Only names are read from `.env*` files. A check that reports on secrets must not handle their
- * values, and it does not need them: the prefix decides exposure, not the content.
+ * A framework can copy a prefixed environment variable into the build without
+ * the value ever appearing in version control. The name check identifies
+ * secret-shaped declarations and accepts reviewed exceptions with a reason.
+ * The build scan also finds credentials hardcoded into the shipped output.
+ * Environment evidence contains names, annotations, and source positions.
  */
 
 import { readFile, readdir, access } from "node:fs/promises";
 import { join } from "node:path";
-
-import { undeclaredBuildDirs } from "./client-build-discovery.js";
+import { frameworkIn, undeclaredBuildDirs } from "./client-build-discovery.js";
+import { bundleFindingEvidence } from "./check-finding-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { scannerRecord } from "./check-scanner-evidence.js";
+import type { DeclaredSecretSource } from "./config-secret-sources.js";
+import { sanitizeDisplayText } from "./display-text.js";
+import { falsePositiveMarkSchema } from "./finding-evidence.js";
+import type { BuildHit } from "./scan-build.js";
+import {
+  collectSourceEvidence,
+  reportedFindingLabels,
+  reportedSourcePosition,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
 
 /**
  * Prefixes whose variables the framework inlines into the client bundle. Each is a documented
@@ -133,6 +127,7 @@ export async function collectEnvNames(root: string): Promise<Map<string, string[
 export interface EnvDeclaration {
   /** The `.env*` files that declare this name, in read order. */
   sources: string[];
+  positions?: SourceEvidence[];
   /** The author's `@sensitive` annotation. `undefined` when they wrote none. */
   sensitive?: boolean;
 }
@@ -167,13 +162,17 @@ function collectDeclarationsFromText(
   text: string,
 ): void {
   let pending: boolean | undefined;
-  for (const line of text.split("\n")) {
+  for (const [index, line] of text.split("\n").entries()) {
     const parsed = parseEnvDeclarationLine(line, pending);
     pending = parsed.pending;
     if (!parsed.name) continue;
     const prev = byName.get(parsed.name);
     byName.set(parsed.name, {
       sources: [...(prev?.sources ?? []), file],
+      positions: [
+        ...(prev?.positions ?? []),
+        reportedSourcePosition(file, index + 1, CLIENT_SECRET_NAME),
+      ],
       sensitive: prev?.sensitive ?? parsed.sensitive,
     });
   }
@@ -217,7 +216,78 @@ export async function collectEnvDeclarations(root: string): Promise<Map<string, 
   return byName;
 }
 
-const NAME_CHECK = "client-exposed env names";
+const NAME_CHECK = { category: "exposure", name: "client-exposed env names" } as const;
+const CLIENT_SECRET_NAME = "client-exposed-secret-name";
+
+function includeConfigDeclaration(
+  declared: Map<string, EnvDeclaration>,
+  { name, file, line }: DeclaredSecretSource,
+): void {
+  const previous = declared.get(name);
+  if (previous && !file) return;
+  const label = file ? "[secrets] in " + file : "supplied .kit.toml [secrets] configuration";
+  const position =
+    line === undefined
+      ? reportedFindingLabels(file, CLIENT_SECRET_NAME)
+      : reportedSourcePosition(file, line, CLIENT_SECRET_NAME);
+  declared.set(name, {
+    ...previous,
+    sources: [...(previous?.sources ?? []), label],
+    positions: [...(previous?.positions ?? []), position],
+  });
+}
+
+interface ClientNameFinding {
+  name: string;
+  label: string;
+  invalidException: boolean;
+  evidence: SourceEvidence;
+}
+
+function clientNameFindings(
+  declared: Map<string, EnvDeclaration>,
+  allow: unknown,
+): ClientNameFinding[] {
+  const table = scannerRecord(allow) ? allow : undefined;
+  const findings: ClientNameFinding[] = [];
+  for (const [name, entry] of declared) {
+    if (classifyClientName(name, entry.sensitive) !== "leak") continue;
+    const hasException = table !== undefined && Object.hasOwn(table, name);
+    if (hasException && falsePositiveMarkSchema.safeParse({ reason: table[name] }).success)
+      continue;
+    const shown = sanitizeDisplayText(name);
+    const sources = entry.sources.map(sanitizeDisplayText).join(", ");
+    findings.push({
+      name: shown,
+      label: `${shown} (${sources})`,
+      invalidException: table === undefined || hasException,
+      evidence: collectSourceEvidence(entry.positions ?? []),
+    });
+  }
+  return findings;
+}
+
+function clientNameFailure(findings: ClientNameFinding[]): SecurityCheckResult {
+  const names = findings
+    .slice(0, 3)
+    .map((finding) => finding.label)
+    .join(", ");
+  const invalid = findings
+    .filter((finding) => finding.invalidException)
+    .map((finding) => finding.name);
+  const notes = invalid.length
+    ? ` Fix ${invalid.length} invalid exception(s) in [scan.client_exposed_allow] for ${invalid.slice(0, 3).join(", ")}.`
+    : "";
+  return {
+    ...NAME_CHECK,
+    status: "fail",
+    severity: "high",
+    detail: `${findings.length} client-exposed name(s) declare a secret (${names}). A build makes these values public.${notes}`,
+    suggestion:
+      "Remove the client prefix and read the value on the server. For a public value, use [scan.client_exposed_allow] with a reason of at least eight characters.",
+    findingSources: findings.map(({ evidence }) => ({ severity: "high", evidence })),
+  };
+}
 
 /**
  * A client-exposed variable whose name says "secret" fails.
@@ -228,60 +298,23 @@ const NAME_CHECK = "client-exposed env names";
  */
 export async function checkClientExposedNames(
   root: string,
-  allow: Record<string, string> = {},
-  extraNames: string[] = [],
+  allow: unknown = {},
+  extraNames: readonly (string | DeclaredSecretSource)[] = [],
 ): Promise<SecurityCheckResult> {
-  const base: Omit<SecurityCheckResult, "status" | "detail"> = {
-    category: "exposure",
-    name: NAME_CHECK,
-  };
-
   const declared = await collectEnvDeclarations(root);
   for (const name of extraNames)
-    if (!declared.has(name)) declared.set(name, { sources: ["[secrets] in .kit.toml"] });
+    includeConfigDeclaration(declared, typeof name === "string" ? { name } : name);
 
   if (declared.size === 0) {
     return {
-      ...base,
+      ...NAME_CHECK,
       status: "skip",
       detail: "no .env* files or declared keys to read names from",
     };
   }
 
-  const leaks: string[] = [];
-  const allowedWithoutReason: string[] = [];
-  for (const [name, { sources, sensitive }] of declared) {
-    if (classifyClientName(name, sensitive) !== "leak") continue;
-    const reason = allow[name];
-    if (reason === undefined) {
-      leaks.push(`${name} (${sources.join(", ")})`);
-    } else if (reason.trim().length === 0) {
-      allowedWithoutReason.push(name);
-    }
-  }
-
-  if (leaks.length > 0) {
-    return {
-      ...base,
-      status: "fail",
-      severity: "high",
-      detail: `${leaks.length} client-exposed name(s) declare a secret: ${leaks.slice(0, 3).join("; ")}${leaks.length > 3 ? `; +${leaks.length - 3}` : ""} — a build inlines these into the bundle`,
-      suggestion:
-        "Rename to drop the client prefix and read it server-side, or — if the value really is public — allow it with the reason:\n" +
-        "  [scan.client_exposed_allow]\n" +
-        `  ${leaks[0].split(" ")[0]} = "why this is safe to publish"`,
-    };
-  }
-
-  if (allowedWithoutReason.length > 0) {
-    return {
-      ...base,
-      status: "warn",
-      severity: "low",
-      detail: `${allowedWithoutReason.length} allowlisted name(s) carry no reason: ${allowedWithoutReason.join(", ")}`,
-      suggestion: "Give each entry a sentence saying why the value is safe to publish.",
-    };
-  }
+  const findings = clientNameFindings(declared, allow);
+  if (findings.length) return clientNameFailure(findings);
 
   const exposed = [...declared].filter(
     ([n, d]) => classifyClientName(n, d.sensitive) === "public-by-convention",
@@ -294,7 +327,7 @@ export async function checkClientExposedNames(
       ? "every name carries a @sensitive annotation"
       : `${declared.size - annotated} judged by name only — add \`# @sensitive\` to declare rather than infer`;
   return {
-    ...base,
+    ...NAME_CHECK,
     status: "pass",
     detail:
       exposed.length > 0
@@ -304,45 +337,6 @@ export async function checkClientExposedNames(
 }
 
 const BUNDLE_CHECK = "built bundle secrets";
-
-/**
- * Packages whose presence means this project builds something a browser downloads.
- *
- * The gate matters: kit's own `dist/` is a compiled Node CLI, and scanning it produced 73
- * "credential shapes" — every one a test fixture or one of kit's own detection patterns. A check
- * that fails on the repo that ships it is a check nobody keeps. `webpack` is deliberately absent:
- * plenty of server bundles use it, and the frameworks below are unambiguous.
- */
-const CLIENT_FRAMEWORKS = [
-  "next",
-  "vite",
-  "react-scripts",
-  "@sveltejs/kit",
-  "nuxt",
-  "astro",
-  "expo",
-  "gatsby",
-  "@vue/cli-service",
-  "@angular/core",
-  "@remix-run/react",
-  "parcel",
-];
-
-async function frameworkIn(dir: string): Promise<string | null> {
-  try {
-    const pkg = JSON.parse(await readFile(join(dir, "package.json"), "utf-8")) as {
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    };
-    const declared = new Set([
-      ...Object.keys(pkg.dependencies ?? {}),
-      ...Object.keys(pkg.devDependencies ?? {}),
-    ]);
-    return CLIENT_FRAMEWORKS.find((f) => declared.has(f)) ?? null;
-  } catch {
-    return null;
-  }
-}
 
 /** A place in this repo that builds something a browser downloads. `dir` is relative to the root. */
 export interface ClientBuild {
@@ -477,7 +471,8 @@ async function presentBuildDirs(root: string, builds: ClientBuild[]): Promise<st
 function incompleteBundleResult(
   base: Omit<SecurityCheckResult, "status" | "detail">,
   reason: string,
-  known: Array<{ file: string }>,
+  known: BuildHit[],
+  evidenceStatus: "partial" | "unavailable",
 ): SecurityCheckResult {
   return {
     ...base,
@@ -485,7 +480,8 @@ function incompleteBundleResult(
     severity: known.length ? "critical" : "medium",
     didNotRun: true,
     scanIncomplete: true,
-    ...(known.length ? { hasFindings: true } : {}),
+    evidenceStatus,
+    ...bundleFindingEvidence(known),
     detail: `bundle scan could not finish: ${reason.slice(0, 80)}${known.length ? `; credentials also found in ${known.map((h) => h.file).join(", ")}` : ""}`,
     ...(known.length ? { files: known.map((h) => h.file) } : {}),
   };
@@ -553,12 +549,12 @@ async function scanPresentBuilds(
   } catch (e) {
     // A scan that crashed is not a clean scan: didNotRun makes the CI gate treat it as such.
     if (!(e instanceof BuildScanIncompleteError)) {
-      return incompleteBundleResult(base, (e as Error).message, []);
+      return incompleteBundleResult(base, (e as Error).message, [], "unavailable");
     }
-    const issues = e.issues.filter((issue) => !isTestArtifact(issue.file));
+    const issues = e.issues.filter((issue) => issue.directoryScope || !isTestArtifact(issue.file));
     if (issues.length) {
       const known = e.hits.filter((hit) => !isTestArtifact(hit.file));
-      return incompleteBundleResult(base, issues[0].detail, known);
+      return incompleteBundleResult(base, issues[0].detail, known, "partial");
     }
     hits = e.hits;
     ignoredIncomplete = e.issues.map((issue) => issue.file);
@@ -585,6 +581,7 @@ async function scanPresentBuilds(
     ...base,
     status: "fail",
     severity: "critical",
+    ...bundleFindingEvidence(hits),
     detail: `${total} credential shape(s) in built output [${framework}]${aside}: ${hits
       .slice(0, 3)
       .map((h) => h.file)

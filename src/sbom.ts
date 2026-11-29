@@ -8,10 +8,21 @@
  *
  * Pure (data → document); fixture-tested. Reuses supply-chain's lockfile parser.
  */
+import { createHash } from "node:crypto";
+import {
+  SARIF_FINDING_SOURCES_PROPERTY,
+  SARIF_REPORTED_SOURCES_PROPERTY,
+  SARIF_SOURCE_PATTERN_PROPERTY,
+} from "./sarif-source-evidence.js";
 import type { DeclaredScannerCoverage } from "./adapters/ingest.js";
+import type { BaselineIssue } from "./baseline.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import type { LockPkg } from "./supply-chain.js";
 import type { ScanScopeGap } from "./scan-plan.js";
+import {
+  SARIF_REPORTED_SEMGREP_MARKS_PROPERTY,
+  type SemgrepReportedMark,
+} from "./semgrep-reported-marks.js";
 
 export interface Component {
   name: string;
@@ -79,12 +90,39 @@ function sarifLevel(sev: SecurityCheckResult["severity"]): "error" | "warning" |
   return sev === "critical" || sev === "high" ? "error" : sev === "medium" ? "warning" : "note";
 }
 
+function sarifResultProperties(finding: SecurityCheckResult) {
+  const source = finding.sourceEvidence;
+  const findings = finding.findingSources;
+  const missingRowSource = source ? source.status !== "located" : !findings?.length;
+  const reported = source?.reported ?? (missingRowSource ? [] : undefined);
+  const properties = {
+    ...(reported === undefined ? {} : { [SARIF_REPORTED_SOURCES_PROPERTY]: reported }),
+    ...(findings?.length ? { [SARIF_FINDING_SOURCES_PROPERTY]: findings } : {}),
+  };
+  return Object.keys(properties).length ? { properties } : {};
+}
+
+function sarifResultFingerprint(finding: SecurityCheckResult) {
+  if (
+    !("fingerprint" in finding) ||
+    typeof finding.fingerprint !== "string" ||
+    !finding.fingerprint
+  )
+    return {};
+  const digest = createHash("sha256").update(finding.fingerprint).digest("hex");
+  return { fingerprints: { "sandstreamKit/finding/v1": digest } };
+}
+
 /** kit findings → SARIF 2.1.0 (one run, kit as the tool, rules carry the citation). */
 export function toSarif(
   findings: SecurityCheckResult[],
   executionSuccessful?: boolean,
   scannerCoverage?: readonly DeclaredScannerCoverage[],
-  scopeGaps?: readonly ScanScopeGap[],
+  {
+    scopeGaps,
+    baselineIssue,
+  }: { scopeGaps?: readonly ScanScopeGap[]; baselineIssue?: BaselineIssue } = {},
+  reportedMarks?: readonly SemgrepReportedMark[],
 ): unknown {
   const rules = [...new Map(findings.map((f) => [f.name, f])).values()].map((f) => ({
     id: f.name,
@@ -103,6 +141,8 @@ export function toSarif(
   const properties = {
     ...(scannerCoverage?.length ? { scannerCoverage } : {}),
     ...(scopeGaps?.length ? { scopeGaps } : {}),
+    ...(reportedMarks?.length ? { [SARIF_REPORTED_SEMGREP_MARKS_PROPERTY]: reportedMarks } : {}),
+    ...(baselineIssue ? { baselineIssue } : {}),
   };
   return {
     version: "2.1.0",
@@ -116,8 +156,22 @@ export function toSarif(
         ...(executionSuccessful === undefined ? {} : { invocations: [{ executionSuccessful }] }),
         results: findings.map((f) => ({
           ruleId: f.name,
+          ...(f.status === "warn" ? { kind: "review" } : {}),
           level: sarifLevel(f.severity),
           message: { text: f.detail ?? f.name },
+          ...sarifResultFingerprint(f),
+          ...sarifResultProperties(f),
+          ...(f.sourceEvidence?.status === "located"
+            ? {
+                locations: f.sourceEvidence.locations.map(({ file, line, pattern }) => ({
+                  physicalLocation: {
+                    artifactLocation: { uri: file },
+                    region: { startLine: line },
+                  },
+                  properties: { [SARIF_SOURCE_PATTERN_PROPERTY]: pattern },
+                })),
+              }
+            : {}),
         })),
       },
     ],

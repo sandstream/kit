@@ -36,6 +36,16 @@ it("detects public cloud access in shell commands, including continued commands"
   assert.match(result?.detail ?? "", /deploy\.sh:2/);
   assert.match(result?.detail ?? "", /deploy\.sh:4/);
   assert.doesNotMatch(result?.detail ?? "", /safe\.sh/);
+  assert.deepEqual(
+    result?.findingSources,
+    [2, 4].map((line) => ({
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file: "deploy.sh", line, pattern: "L2-cloud-public" }],
+      },
+    })),
+  );
 });
 
 it("detects open ingress and all-address ranges in workflow commands", async (t) => {
@@ -76,6 +86,17 @@ it("detects literal secrets in Dockerfile ENV without printing their values", as
   assert.equal(result?.status, "fail");
   assert.match(result?.detail ?? "", /API_TOKEN/);
   assert.match(result?.detail ?? "", /DB_PASSWORD/);
+  assert.deepEqual(
+    result?.findingSources,
+    Array.from({ length: 2 }, () => ({
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file: "Dockerfile", line: 2, pattern: "L2-docker-env-secret" }],
+      },
+    })),
+  );
+  assert.doesNotMatch(JSON.stringify(result), /secretvalue|another-secret|REFERENCED_SECRET/);
   assert.doesNotMatch(result?.detail ?? "", /secretvalue|another-secret|REFERENCED_SECRET/);
 });
 
@@ -113,6 +134,17 @@ it("passes the governed root to the Dockerfile inspector and derives the finding
   assert.match(docker?.detail ?? "", /Dockerfile:2 \(API_TOKEN\)/);
 });
 
+it("keeps an inspector finding when its source position is invalid", async (t) => {
+  const f = fixture(t);
+  const rows = await checkCodeGuardrails(f.root, async () => ({
+    hits: [{ file: "Dockerfile", line: 0, indicator: "API_TOKEN" }],
+    errors: [],
+  }));
+  const docker = rows.find((row) => row.name === "literal Dockerfile secret");
+  assert.equal(docker?.status, "fail");
+  assert.deepEqual(docker?.findingSources, [{ severity: "high", evidence: { status: "invalid" } }]);
+});
+
 it("detects a commented-out security guard but accepts active code", async (t) => {
   const f = fixture(t);
   f.put(
@@ -124,6 +156,15 @@ it("detects a commented-out security guard but accepts active code", async (t) =
   );
   assert.equal(result?.status, "fail");
   assert.match(result?.detail ?? "", /src\/access\.ts:1/);
+  assert.deepEqual(result?.findingSources, [
+    {
+      severity: "medium",
+      evidence: {
+        status: "located",
+        locations: [{ file: "src/access.ts", line: 1, pattern: "L2-commented-guard" }],
+      },
+    },
+  ]);
   assert.doesNotMatch(result?.detail ?? "", /:4/);
 });
 
@@ -146,12 +187,22 @@ it("requires a reason for each inline suppression", async (t) => {
     results.map((row) => row.status),
     ["pass", "pass", "pass"],
   );
+  for (const reason of ["", "x", " short   "]) {
+    f.put(
+      "deploy.sh",
+      "# kit-ignore L2-cloud-public: " +
+        reason +
+        "\ngcloud run deploy app --allow-unauthenticated\n",
+    );
+    const repeat = await checkCodeGuardrails(f.root);
+    assert.equal(repeat.find((row) => row.name === "public cloud command")?.status, "fail");
+  }
   f.put(
     "deploy.sh",
-    "# kit-ignore L2-cloud-public:\ngcloud run deploy app --allow-unauthenticated\n",
+    "gcloud run deploy app --allow-unauthenticated # kit-ignore l2-cloud-public: demo use\n",
   );
   const repeat = await checkCodeGuardrails(f.root);
-  assert.equal(repeat.find((row) => row.name === "public cloud command")?.status, "fail");
+  assert.equal(repeat.find((row) => row.name === "public cloud command")?.status, "pass");
 });
 
 it("includes the three rules in the project security check", async (t) => {
@@ -181,7 +232,63 @@ it("does not report a pass when a candidate source file cannot be scanned", asyn
   const guard = results.find((row) => row.name === "commented-out guard");
   assert.equal(guard?.status, "warn");
   assert.equal(guard?.didNotRun, true);
+  assert.equal(guard?.scanIncomplete, true);
+  assert.equal(guard?.evidenceStatus, "partial");
+  assert.equal(guard?.hasFindings, undefined);
   assert.match(guard?.detail ?? "", /src\/large\.ts/);
+});
+
+it("keeps verified findings and identifies skipped siblings for each guardrail", async (t) => {
+  const f = fixture(t);
+  const empty = await checkCodeGuardrails(f.root);
+  f.put("deploy.sh", "gcloud run deploy app --allow-unauthenticated\n");
+  f.put("Dockerfile", "FROM alpine\nENV FIXTURE_TOKEN=fixture-value\n");
+  f.put("src/access.ts", "if (!allowed) {\n  // return false;\n}\n");
+  const complete = await checkCodeGuardrails(f.root);
+  const skipped = ["oversized.sh", "Dockerfile.oversized", "src/oversized.ts"];
+  for (const path of skipped) f.put(path, "#".repeat(256 * 1024 + 1));
+  const partial = await checkCodeGuardrails(f.root);
+  assert.equal(partial.length, 3);
+  for (const [index, row] of partial.entries()) {
+    assert.equal(row.status, "fail");
+    assert.equal(row.hasFindings, true);
+    assert.equal(row.didNotRun, true);
+    assert.equal(row.scanIncomplete, true);
+    assert.equal(row.evidenceStatus, "partial");
+    assert.equal(row.severity, complete[index].severity);
+    assert.deepEqual(row.findingSources, complete[index].findingSources);
+    assert.equal(row.findingSources?.[0].evidence.status, "located");
+    assert.ok(row.detail.startsWith(complete[index].detail));
+    assert.ok(row.detail.includes(`skipped ${skipped[index]} (over 256 KB)`));
+    assert.equal(complete[index].evidenceStatus, "complete");
+    assert.equal(complete[index].didNotRun, undefined);
+    assert.equal(empty[index].status, "pass");
+    assert.equal(empty[index].evidenceStatus, "complete-empty");
+  }
+});
+
+it("preserves a Dockerfile inspector finding and its unread file report", async (t) => {
+  const f = fixture(t);
+  f.put(`${"nested/".repeat(17)}fixture.js`, "export {};");
+  const rows = await checkCodeGuardrails(f.root, async () => ({
+    hits: [{ file: "Dockerfile", line: 2, indicator: "FIXTURE_TOKEN" }],
+    errors: ["cannot read Dockerfile.other"],
+  }));
+  const docker = rows.find((row) => row.name === "literal Dockerfile secret");
+  assert.equal(docker?.status, "fail");
+  assert.equal(docker?.evidenceStatus, "partial");
+  assert.equal(docker?.didNotRun, true);
+  assert.match(docker?.detail ?? "", /Dockerfile:2 .*cannot read Dockerfile\.other/);
+  assert.match(docker?.detail ?? "", /file or depth limit reached/);
+  assert.deepEqual(docker?.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file: "Dockerfile", line: 2, pattern: "L2-docker-env-secret" }],
+      },
+    },
+  ]);
 });
 
 it("an oversized source file marks only the row that reads it, and is named as skipped", async (t) => {

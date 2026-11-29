@@ -2,7 +2,7 @@ import { readFile, writeFile, mkdir, readdir, stat } from "node:fs/promises";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve, dirname, join, isAbsolute } from "node:path";
-import { gateSettingsFile, preToolUseGroups } from "./gate-settings.js";
+import { gateSettingsFile, preToolUseGateObservations } from "./gate-settings.js";
 import {
   GATE_BASH_MATCHER,
   addOrchestrationGateGroup,
@@ -17,8 +17,9 @@ import {
   GATE_SUBCOMMANDS,
   commandIncludesSubcommand,
   expandHomePath,
-  hookCommandProblems,
+  gateCommandProblemReport,
 } from "./agent-config-hook-liveness.js";
+import type { FindingSource } from "./reported-source-evidence.js";
 import {
   isKitGateCommand,
   kitGateInvocation,
@@ -874,6 +875,9 @@ export interface GateLiveness {
   egressGate: boolean;
   /** Hook rows exist but cannot reliably spawn; these produce harness-level code 127 noise. */
   problems: string[];
+  problemSources?: FindingSource[];
+  /** A user setting established installation in the absence of the project marker. */
+  everInstalledViaUser?: true;
 }
 
 /** Machine-local marker recording that kit installed the gates here (gitignored, beside them). */
@@ -897,21 +901,16 @@ export function gateLiveness(
   settingsPath: string = resolve(cwd, ".claude/settings.json"),
 ): GateLiveness {
   const everInstalled = existsSync(gateMarkerPath(cwd));
-  const pre = preToolUseGroups(settingsPath); // settings.json and settings.local.json, merged
-  const claudeGateCommands = pre
-    .flatMap((g) => g.hooks ?? [])
-    .map((h) => h.command)
-    .filter((cmd): cmd is string => typeof cmd === "string")
-    .filter((cmd) => GATE_SUBCOMMANDS.some((sub) => commandIncludesSubcommand(cmd, sub)));
-  const allGateCommands = [...claudeGateCommands, ...codexGateCommands(cwd)];
+  const claude = preToolUseGateObservations(settingsPath, cwd);
+  const codex = codexGateCommands(cwd).map((command) => ({ command, file: ".codex/config.toml" }));
   const has = (sub: string) =>
-    claudeGateCommands.some((cmd) => commandIncludesSubcommand(cmd, sub));
+    claude.some(({ command }) => commandIncludesSubcommand(command, sub));
   return {
     everInstalled,
     installGate: has("gate-bash"),
     envGate: has("gate-env"),
     egressGate: has("gate-egress"),
-    problems: allGateCommands.flatMap((cmd) => hookCommandProblems(cmd)),
+    ...gateCommandProblemReport([...claude, ...codex]),
   };
 }
 

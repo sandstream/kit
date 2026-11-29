@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BuildScanIncompleteError, scanBuildArtifacts } from "./scan-build.js";
 import { checkBuiltBundleSecrets } from "./check-client-exposure.js";
+import { securityCheckToJson } from "./check-run.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 function makeRepo(): string {
@@ -96,27 +97,35 @@ describe("source map scan limit reporting", () => {
       rmTemp(dir);
     }
   });
+});
 
-  it("preserves a detected credential when another map is too large", async () => {
-    const dir = makeRepo();
-    try {
-      mkdirSync(join(dir, "dist"), { recursive: true });
-      writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { vite: "^5" } }));
-      writeFileSync(join(dir, "dist", "leak.js"), "sk_" + "live_AbCdEfGhIjKlMnOpQrStUvWxYz123");
-      writeFileSync(join(dir, "dist", "large.js.map"), " ".repeat(5 * 1024 * 1024 + 1));
-      const result = await checkBuiltBundleSecrets(dir);
-      assert.equal(result.status, "fail");
-      assert.equal(result.didNotRun, true);
-      assert.equal(result.severity, "critical");
-      assert.equal(result.scanIncomplete, true);
-      assert.equal(result.hasFindings, true);
-      assert.ok(result.files?.includes("dist/leak.js"));
-      assert.match(result.detail, /source map exceeds 5 MiB/);
-    } finally {
-      rmTemp(dir);
-    }
-  });
+it("preserves a physical line when another build file is incomplete", async (t) => {
+  const dir = makeRepo();
+  t.after(() => rmTemp(dir));
+  const file = "dist/leak.js";
+  const fixture = "sk_" + "live_AbCdEfGhIjKlMnOpQrStUvWxYz123";
+  mkdirSync(join(dir, "dist"), { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { vite: "^5" } }));
+  writeFileSync(join(dir, file), `// Intro.\n\nconst k="${fixture}";\n`);
+  writeFileSync(join(dir, "dist", "large.js.map"), " ".repeat(5 * 1024 * 1024 + 1));
+  const json = securityCheckToJson(await checkBuiltBundleSecrets(dir));
+  assert.equal(json.status, "fail");
+  assert.equal(json.didNotRun, true);
+  assert.equal(json.severity, "critical");
+  assert.equal(json.scanIncomplete, true);
+  assert.equal(json.hasFindings, true);
+  assert.deepEqual(json.files, [file]);
+  assert.match(json.detail, /source map exceeds 5 MiB/);
+  assert.deepEqual(json.findingSources, [
+    {
+      severity: "critical",
+      evidence: { status: "located", locations: [{ file, line: 3, pattern: "stripe-key" }] },
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(json), /sk_live|WxYz123|preview/);
+});
 
+describe("source map malformed content", () => {
   it("reports deeply nested invalid sources as an incomplete scan", async () => {
     const dir = makeRepo();
     try {

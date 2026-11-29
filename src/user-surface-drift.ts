@@ -17,6 +17,7 @@ import { dirname, join } from "node:path";
 import { userSurfaceFiles } from "./agent-audit-user.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import { readInstructionFile } from "./instruction-scan.js";
+import { reportedFindingLabels, validatedFindingFile } from "./reported-source-evidence.js";
 
 const NAME = "user-level agent files since last accepted";
 const ACCEPT = "kit agent-audit --accept-user-surfaces";
@@ -72,12 +73,26 @@ export function diffSurfaces(
   };
 }
 
-function listed(d: SurfaceDrift): string {
-  const all = [
-    ...d.changed.map((k) => `changed ${k}`),
-    ...d.added.map((k) => `added ${k}`),
-    ...d.removed.map((k) => `removed ${k}`),
-  ];
+function surfaceAlias(path: string): string | undefined {
+  if (path.includes("\\")) return undefined;
+  const [root, ...parts] = path.split("/");
+  if (root !== "~" && root !== "$CODEX_HOME") return undefined;
+  if (parts.length === 0 || parts.some((part) => !part || part === "." || part === "..")) {
+    return undefined;
+  }
+  return validatedFindingFile(path);
+}
+
+const DRIFT_KINDS = ["changed", "added", "removed"] as const;
+
+function surfaceChanges(drift: SurfaceDrift) {
+  return DRIFT_KINDS.flatMap((kind) =>
+    drift[kind].map((path) => ({ kind, file: surfaceAlias(path) })),
+  );
+}
+
+function listed(changes: ReturnType<typeof surfaceChanges>): string {
+  const all = changes.map(({ kind, file }) => `${kind} ${file ?? "unverified path"}`);
   const more = all.length > 8 ? ` and ${all.length - 8} more` : "";
   return all.slice(0, 8).join("; ") + more;
 }
@@ -110,8 +125,8 @@ export function userSurfaceDriftRows(
       },
     ];
   }
-  const d = diffSurfaces(before, now);
-  const n = d.added.length + d.changed.length + d.removed.length;
+  const changes = surfaceChanges(diffSurfaces(before, now));
+  const n = changes.length;
   if (n === 0) {
     return [{ ...base, status: "pass", detail: `${Object.keys(now).length} file(s) unchanged` }];
   }
@@ -121,7 +136,12 @@ export function userSurfaceDriftRows(
       status: "warn",
       severity: "medium",
       hasFindings: true,
-      detail: `${n} user-level agent file(s) differ from the accepted baseline, loaded into every session on this machine: ${listed(d)}`,
+      expectedReportedFindingCount: n,
+      findingSources: changes.map(({ file, kind }) => ({
+        severity: "medium",
+        evidence: reportedFindingLabels(file ?? "", `user-surface-${kind}`),
+      })),
+      detail: `${n} user-level agent file(s) differ from the accepted baseline, loaded into every session on this machine: ${listed(changes)}`,
       suggestion: `read them; if you made or expected these changes, run \`${ACCEPT}\` yourself`,
     },
   ];

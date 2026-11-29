@@ -27,6 +27,12 @@ export interface ToolCallRow {
   opensSkill: string | null;
   /** Missing outcomes are legacy requests without result evidence. */
   outcome?: ToolOutcome;
+  /** An archived parent withheld the call, so this row can interrupt a span. */
+  withheld?: true;
+}
+
+function isInvocationBoundary(row: ToolCallRow): boolean {
+  return row.tool === "Skill" || row.withheld === true;
 }
 
 /**
@@ -58,7 +64,7 @@ export function targetSpanWindows(rows: ToolCallRow[], target: string): SpanWind
       closeOpen(""); // previous session's open target span runs to session end
       curSession = row.sessionId;
     }
-    if (row.tool === "Skill") {
+    if (isInvocationBoundary(row)) {
       if (row.outcome === "denied") continue;
       if (row.timestamp) closeOpen(row.timestamp);
       else openTarget = null; // No timestamp means no safe denial window.
@@ -179,7 +185,7 @@ export function attributeRuns(
       active = false;
       possibleTarget = false;
     }
-    if (row.tool === "Skill") {
+    if (isInvocationBoundary(row)) {
       if (row.outcome === "denied") {
         if (row.opensSkill === target) deniedInvocations++;
         continue;
@@ -209,15 +215,31 @@ export function attributeRuns(
   };
 }
 
-/** Read ordered `tool_uses` rows (by `session_id, id`) so spans reconstruct exactly. */
+const UNQUARANTINED_MESSAGE = "typeof(m.quarantined) = 'integer' AND m.quarantined = 0";
+
+/** Read ordered calls. A quarantined parent leaves only an opaque boundary in the session. */
 export function readToolCallRows(db: DatabaseSync): ToolCallRow[] {
   const hasOutcome = db
     .prepare("PRAGMA table_info(tool_uses)")
     .all()
     .some((column) => column.name === "outcome");
+  const hasQuarantine = db
+    .prepare("PRAGMA table_info(messages)")
+    .all()
+    .some((column) => column.name === "quarantined");
+  const visible = hasQuarantine ? `(m.uuid IS NULL OR (${UNQUARANTINED_MESSAGE}))` : "1";
+  const parents = hasQuarantine
+    ? "LEFT JOIN messages m ON m.uuid = t.message_uuid AND m.session_id = t.session_id"
+    : "";
   const raw = db
     .prepare(
-      `SELECT session_id, tool_name, tool_input, timestamp, ${hasOutcome ? "outcome" : "'unknown' AS outcome"} FROM tool_uses ORDER BY session_id, id`,
+      `SELECT t.session_id,
+        CASE WHEN ${visible} THEN t.tool_name END AS tool_name,
+        CASE WHEN ${visible} THEN t.tool_input END AS tool_input,
+        CASE WHEN ${visible} THEN t.timestamp END AS timestamp,
+        CASE WHEN ${visible} THEN ${hasOutcome ? "t.outcome" : "'unknown'"} END AS outcome,
+        NOT ${visible} AS withheld
+      FROM tool_uses t ${parents} ORDER BY t.session_id, t.id`,
     )
     .all() as {
     session_id: string | null;
@@ -225,14 +247,16 @@ export function readToolCallRows(db: DatabaseSync): ToolCallRow[] {
     tool_input: string | null;
     timestamp: string | null;
     outcome: unknown;
+    withheld: number;
   }[];
-  return raw.map((r) => ({
+  return raw.map((r): ToolCallRow => ({
     sessionId: r.session_id ?? "",
     tool: (r.tool_name ?? "").trim(),
     input: r.tool_input,
     timestamp: r.timestamp ?? "",
     opensSkill: parseSkillOpen(r.tool_name ?? "", r.tool_input),
     outcome: toolOutcome(r.outcome),
+    ...(r.withheld === 1 ? { withheld: true } : {}),
   }));
 }
 
@@ -242,11 +266,13 @@ function readCaptureCoverage(
   sessions: Set<string>,
 ): NonNullable<RuntimeEvidence["capture"]> {
   const columns = db.prepare("PRAGMA table_info(messages)").all();
-  const supported = ["tool_capture_version", "tool_capture_count"].every((name) =>
+  const supported = ["tool_capture_version", "tool_capture_count", "quarantined"].every((name) =>
     columns.some((column) => column.name === name),
   );
   if (!columns.length || sessions.size === 0) return { complete: false, incompleteMessages: 0 };
-  const captured = `CASE WHEN tool_capture_version = 1 AND typeof(tool_capture_count) = 'integer'
+  const captured = `CASE WHEN ${UNQUARANTINED_MESSAGE}
+    AND tool_capture_version = 1 AND typeof(tool_capture_version) = 'integer'
+    AND typeof(tool_capture_count) = 'integer'
     AND tool_capture_count >= 0 AND tool_capture_count =
     (SELECT COUNT(*) FROM tool_uses t WHERE t.message_uuid = m.uuid AND t.session_id = m.session_id)
     THEN 0 ELSE 1 END`;

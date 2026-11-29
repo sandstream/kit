@@ -33,7 +33,9 @@ import {
   detectClientBuilds,
   isTestArtifact,
 } from "./check-client-exposure.js";
+import { securityCheckToJson } from "./check-run.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
+import { loadConfig } from "./config.js";
 
 function tree(spec: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "kit-client-exp-"));
@@ -226,6 +228,34 @@ describe("collectEnvDeclarations", () => {
   });
 });
 
+it("keeps unsafe names visible when TOML supplies invalid exception values", async () => {
+  const dir = tree({
+    ".env": "# Example\nVITE_DEMO_SECRET_KEY=synthetic value\nVITE_OTHER_SECRET=y\n",
+    ".kit.toml":
+      'version = 1\n[scan.client_exposed_allow]\nVITE_DEMO_SECRET_KEY = true\nVITE_OTHER_SECRET = "short"\n',
+  });
+  try {
+    const config = await loadConfig(join(dir, ".kit.toml"));
+    const row = await checkClientExposedNames(dir, config.scan?.client_exposed_allow);
+    assert.equal(row.status, "fail");
+    assert.match(row.detail, /VITE_DEMO_SECRET_KEY.*VITE_OTHER_SECRET/);
+    assert.match(row.detail, /2 invalid exception/);
+    assert.deepEqual(
+      row.findingSources,
+      [2, 3].map((line) => ({
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [{ file: ".env", line, pattern: "client-exposed-secret-name" }],
+        },
+      })),
+    );
+    assert.doesNotMatch(JSON.stringify(row), /synthetic value/);
+  } finally {
+    rmTemp(dir);
+  }
+});
+
 describe("checkClientExposedNames", () => {
   it("fails on a secret-shaped client name and says how to resolve it", async () => {
     const dir = tree({ ".env": "VITE_STRIPE_SECRET_KEY=x\nVITE_API_URL=y\n" });
@@ -256,8 +286,8 @@ describe("checkClientExposedNames", () => {
     const dir = tree({ ".env": "VITE_DEMO_SECRET_KEY=x\n" });
     try {
       const r = await checkClientExposedNames(dir, { VITE_DEMO_SECRET_KEY: "  " });
-      assert.equal(r.status, "warn");
-      assert.match(r.detail, /carry no reason/);
+      assert.equal(r.status, "fail");
+      assert.match(r.detail, /invalid exception/);
     } finally {
       rmTemp(dir);
     }
@@ -274,12 +304,18 @@ describe("checkClientExposedNames", () => {
     }
   });
 
-  it("also judges names declared only in .kit.toml", async () => {
+  it("judges supplied config names without asserting a physical location", async () => {
     const dir = tree({ "package.json": "{}" });
     try {
       const r = await checkClientExposedNames(dir, {}, ["NEXT_PUBLIC_ADMIN_TOKEN"]);
       assert.equal(r.status, "fail");
       assert.match(r.detail, /\.kit\.toml/);
+      assert.deepEqual(r.findingSources, [
+        {
+          severity: "high",
+          evidence: { status: "missing", reported: [{ pattern: "client-exposed-secret-name" }] },
+        },
+      ]);
     } finally {
       rmTemp(dir);
     }
@@ -315,24 +351,30 @@ describe("detectClientBuilds", () => {
   });
 });
 
-describe("checkBuiltBundleSecrets", () => {
-  it("finds a credential that was inlined into the bundle", async () => {
-    const dir = tree({
-      "package.json": JSON.stringify({ devDependencies: { vite: "^5" } }),
-      "dist/assets/index-abc.js": `const k="sk_live_${"A".repeat(24)}";export default k;\n`,
-    });
-    try {
-      const r = await checkBuiltBundleSecrets(dir);
-      assert.equal(r.status, "fail");
-      assert.equal(r.severity, "critical");
-      assert.match(r.detail, /dist\/assets\/index-abc\.js/);
-      // Rotation first: removing it from the build does not un-publish what already shipped.
-      assert.match(String(r.suggestion), /Rotate/);
-    } finally {
-      rmTemp(dir);
-    }
+it("reports the physical line of an inlined bundle credential without its value", async (t) => {
+  const file = "dist/assets/index-abc.js";
+  const fixture = "sk_" + "live_AbCdEfGhIjKlMnOpQrStUvWxYz123";
+  const dir = tree({
+    "package.json": JSON.stringify({ devDependencies: { vite: "^5" } }),
+    [file]: `// intro\r\n\r\nconst k="${fixture}";export default k;\r\n`,
   });
+  t.after(() => rmTemp(dir));
+  const r = await checkBuiltBundleSecrets(dir);
+  const json = securityCheckToJson(r);
+  assert.equal(json.status, "fail");
+  assert.equal(json.severity, "critical");
+  assert.deepEqual(json.files, [file]);
+  assert.deepEqual(json.findingSources, [
+    {
+      severity: "critical",
+      evidence: { status: "located", locations: [{ file, line: 3, pattern: "stripe-key" }] },
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(json), /sk_live|WxYz123|preview/);
+  assert.match(String(json.suggestion), /Rotate/);
+});
 
+describe("checkBuiltBundleSecrets", () => {
   it("does not scan a Node CLI's dist — that is not a browser bundle", async () => {
     const dir = tree({
       "package.json": JSON.stringify({ dependencies: { commander: "^12" } }),

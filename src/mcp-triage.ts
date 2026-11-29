@@ -50,7 +50,7 @@ export interface McpTriageResult {
   findings: McpToolFinding[];
   toolsetHash: string;
   drift: McpDrift;
-  /** No high-confidence poisoning AND not a rug-pull (drift !== "changed"). */
+  /** No high-confidence poisoning and no incomplete or changed pin coverage. */
   passed: boolean;
 }
 
@@ -64,7 +64,7 @@ const ENUM_DESCRIPTION_KEYS = [
 ] as const;
 const SCHEMA_CHILD_LISTS = ["anyOf", "oneOf", "allOf", "prefixItems"] as const;
 const SCHEMA_CHILD_MAPS = ["properties", "$defs", "definitions", "patternProperties"] as const;
-const MAX_SCHEMA_DEPTH = 32;
+const MAX_SCHEMA_DEPTH = 64;
 
 /** One readable string in a schema. `prose` marks a description (of the node or of an enum value). */
 interface SchemaText {
@@ -169,6 +169,10 @@ export function analyzeMcpTools(tools: McpToolDef[]): {
   findings: McpToolFinding[];
   toolsetHash: string;
 } {
+  return { findings: poisoningFindings(tools), toolsetHash: hashToolset(tools) };
+}
+
+function poisoningFindings(tools: McpToolDef[]): McpToolFinding[] {
   const findings: McpToolFinding[] = [];
   for (const tool of tools) {
     const name = tool.name || "(unnamed)";
@@ -178,7 +182,7 @@ export function analyzeMcpTools(tools: McpToolDef[]): {
       }
     }
   }
-  return { findings, toolsetHash: hashToolset(tools) };
+  return findings;
 }
 
 /** Recursively collect property-key paths from a JSON schema (for name-based checks). */
@@ -365,19 +369,18 @@ export function classifyDrift(
   return pinnedHash === legacyHash ? "legacy-pin" : "changed";
 }
 
-/**
- * Assemble a full triage result from tool defs + an optional pinned hash. Pure —
- * the caller supplies the pin (read from disk) and decides whether to persist it.
- */
+export function mcpToolFindings(tools: McpToolDef[]): McpToolFinding[] {
+  return [...poisoningFindings(tools), ...checklistFindings(tools)];
+}
+
+/** Assemble the result for a complete manifest and the caller's optional prior pin. */
 export function triageMcpTools(
   server: string,
   tools: McpToolDef[],
   pinnedHash?: string,
 ): McpTriageResult {
-  const { findings: poisoning, toolsetHash } = analyzeMcpTools(tools);
-  // Poisoning findings (can be high-confidence → gate) + advisory MCP-checklist
-  // findings (always heuristic → surfaced, never verdict-flipping).
-  const findings = [...poisoning, ...checklistFindings(tools)];
+  const findings = mcpToolFindings(tools);
+  const toolsetHash = hashToolset(tools);
   const drift = classifyDrift(pinnedHash, toolsetHash, legacyHashToolset(tools));
   const hasHighPoisoning = findings.some((f) => f.confidence === "high");
   return {
@@ -386,39 +389,206 @@ export function triageMcpTools(
     findings,
     toolsetHash,
     drift,
-    passed: !hasHighPoisoning && drift !== "changed",
+    passed: !hasHighPoisoning && (drift === "new" || drift === "unchanged"),
   };
 }
 
-/** Normalize a loaded manifest into a tool-def array. Accepts an array, a
- *  `{ tools: [...] }` tools/list response, or an `{ mcpServers: {...} }` config
- *  with inline `tools`. Returns [] when no tools are present. */
-export function extractToolDefs(manifest: unknown): McpToolDef[] {
-  const asTool = (t: unknown): McpToolDef | null => {
-    if (!t || typeof t !== "object") return null;
-    const o = t as Record<string, unknown>;
-    if (typeof o.name !== "string") return null;
-    return {
-      name: o.name,
-      description: typeof o.description === "string" ? o.description : undefined,
-      inputSchema: o.inputSchema ?? o.input_schema ?? o.parameters,
-      ...(typeof o.title === "string" ? { title: o.title } : {}),
-      ...((o.outputSchema ?? o.output_schema) !== undefined
-        ? { outputSchema: o.outputSchema ?? o.output_schema }
-        : {}),
-      ...(o.annotations !== undefined ? { annotations: o.annotations } : {}),
-    };
-  };
-  if (Array.isArray(manifest)) {
-    return manifest.map(asTool).filter((t): t is McpToolDef => t !== null);
+type ManifestRecord = Record<string, unknown>;
+type ManifestIssue = (message: string) => void;
+type ManifestList = { rows: unknown[]; rpc?: boolean };
+
+const RPC_FIELDS = ["jsonrpc", "id", "result", "error"];
+const INPUT_SCHEMA_FIELDS = ["inputSchema", "input_schema", "parameters"];
+const OUTPUT_SCHEMA_FIELDS = ["outputSchema", "output_schema"];
+const ANNOTATION_TYPES = {
+  title: "string",
+  readOnlyHint: "boolean",
+  destructiveHint: "boolean",
+  idempotentHint: "boolean",
+  openWorldHint: "boolean",
+} as const;
+const MAX_MANIFEST_ISSUES = 24;
+const MAX_METADATA_DEPTH = MAX_SCHEMA_DEPTH;
+const MAX_METADATA_NODES = 100_000;
+
+function isManifestRecord(value: unknown): value is ManifestRecord {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function reportCursor(record: ManifestRecord, issue: ManifestIssue): void {
+  if (Object.hasOwn(record, "nextCursor"))
+    issue("The tools/list response has nextCursor and may be incomplete.");
+}
+
+function listedTools(record: ManifestRecord, issue: ManifestIssue): unknown[] | undefined {
+  if (Array.isArray(record.tools)) return record.tools;
+  issue("Expected a tools array in the tool manifest.");
+  return undefined;
+}
+
+function rpcTools(manifest: ManifestRecord, issue: ManifestIssue): unknown[] | undefined {
+  const { id, result } = manifest;
+  const validId = typeof id === "string" || (typeof id === "number" && Number.isFinite(id));
+  if (manifest.jsonrpc !== "2.0" || !validId || Object.hasOwn(manifest, "error"))
+    issue("Expected a successful JSON-RPC 2.0 tools/list response.");
+  if (!isManifestRecord(result)) {
+    issue("Expected a tools/list result object.");
+    return undefined;
   }
-  if (manifest && typeof manifest === "object") {
-    const o = manifest as Record<string, unknown>;
-    if (Array.isArray(o.tools)) {
-      return o.tools.map(asTool).filter((t): t is McpToolDef => t !== null);
+  if (RPC_FIELDS.some((key) => Object.hasOwn(result, key)))
+    issue("Unexpected nested JSON-RPC fields in the tools/list result.");
+  reportCursor(result, issue);
+  return listedTools(result, issue);
+}
+
+function manifestLists(manifest: unknown, issue: ManifestIssue): ManifestList[] {
+  if (Array.isArray(manifest)) return [{ rows: manifest }];
+  if (!isManifestRecord(manifest)) {
+    issue("Expected an array or tools/list response.");
+    return [];
+  }
+
+  reportCursor(manifest, issue);
+  const direct = Object.hasOwn(manifest, "tools");
+  const rpc = RPC_FIELDS.some((key) => Object.hasOwn(manifest, key));
+  if (direct && rpc) issue("The tool manifest contains ambiguous tools/list representations.");
+  if (!direct && !rpc) issue("Expected an array or tools/list response.");
+  const lists: ManifestList[] = [];
+  const tools = direct ? listedTools(manifest, issue) : undefined;
+  const resultTools = rpc ? rpcTools(manifest, issue) : undefined;
+  if (tools) lists.push({ rows: tools });
+  if (resultTools) lists.push({ rows: resultTools, rpc: manifest.jsonrpc === "2.0" });
+  return lists;
+}
+
+/** Keep invalid or unusually deep data out of the downstream schema walk and recursive hash. */
+function boundedMetadata(root: ManifestRecord): boolean {
+  const pending: { value: unknown; depth: number }[] = [{ value: root, depth: 0 }];
+  let remaining = MAX_METADATA_NODES;
+  while (pending.length > 0) {
+    const item = pending.pop();
+    if (!item || --remaining < 0 || item.depth > MAX_METADATA_DEPTH) return false;
+    const { value, depth } = item;
+    if (!Array.isArray(value) && !isManifestRecord(value)) {
+      if (!isJsonPrimitive(value)) return false;
+      continue;
     }
-    // A raw JSON-RPC `tools/list` response: `{ jsonrpc, id, result: { tools } }`.
-    if (o.result && typeof o.result === "object") return extractToolDefs(o.result);
+    const children = Array.isArray(value) ? value : Object.values(value);
+    if (children.length + pending.length > remaining) return false;
+    for (const child of children) pending.push({ value: child, depth: depth + 1 });
   }
-  return [];
+  return true;
+}
+
+function isJsonPrimitive(value: unknown): boolean {
+  return (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value))
+  );
+}
+
+function readMetadataObject(
+  value: unknown,
+  field: string,
+  issue: ManifestIssue,
+): ManifestRecord | undefined {
+  if (value === undefined) return undefined;
+  if (isManifestRecord(value) && boundedMetadata(value)) return value;
+  issue("Malformed or uninspectable " + field + ".");
+  return undefined;
+}
+
+function readSchemaAlias(
+  tool: ManifestRecord,
+  aliases: readonly string[],
+  issue: ManifestIssue,
+): ManifestRecord | undefined {
+  const values = aliases
+    .map((field) => readMetadataObject(tool[field], field, issue))
+    .filter((value) => value !== undefined);
+  const [primary, ...alternates] = values;
+  if (primary && alternates.length) {
+    const canonical = stableStringify(primary);
+    if (alternates.some((value) => stableStringify(value) !== canonical))
+      issue("Conflicting " + aliases[0] + " aliases.");
+  }
+  return primary;
+}
+
+function readToolText(
+  tool: ManifestRecord,
+  field: string,
+  issue: ManifestIssue,
+): string | undefined {
+  const value = tool[field];
+  if (value !== undefined && typeof value !== "string") issue("Malformed " + field + ".");
+  return typeof value === "string" ? value : undefined;
+}
+
+function readAnnotations(tool: ManifestRecord, issue: ManifestIssue): ManifestRecord | undefined {
+  const annotations = readMetadataObject(tool.annotations, "annotations", issue);
+  if (annotations) {
+    for (const [field, type] of Object.entries(ANNOTATION_TYPES)) {
+      if (Object.hasOwn(annotations, field) && typeof annotations[field] !== type)
+        issue("Malformed annotations." + field + ".");
+    }
+  }
+  return annotations;
+}
+
+function observeTool(tool: unknown, issue: ManifestIssue, rpc?: boolean): McpToolDef | undefined {
+  if (!isManifestRecord(tool) || typeof tool.name !== "string" || tool.name.trim() === "") {
+    issue("Expected a tool object with a non-empty name.");
+    return undefined;
+  }
+  const schema = tool.inputSchema;
+  if (
+    rpc &&
+    (!Object.hasOwn(tool, "inputSchema") ||
+      !isManifestRecord(schema) ||
+      !Object.hasOwn(schema, "type") ||
+      schema.type !== "object")
+  )
+    issue("JSON-RPC tools/list requires a canonical inputSchema with type object.");
+  const title = readToolText(tool, "title", issue);
+  const outputSchema = readSchemaAlias(tool, OUTPUT_SCHEMA_FIELDS, issue);
+  const annotations = readAnnotations(tool, issue);
+  return {
+    name: tool.name,
+    description: readToolText(tool, "description", issue),
+    inputSchema: readSchemaAlias(tool, INPUT_SCHEMA_FIELDS, issue),
+    ...(title !== undefined && { title }),
+    ...(outputSchema !== undefined && { outputSchema }),
+    ...(annotations !== undefined && { annotations }),
+  };
+}
+
+/** Observe the readable tools in an array, tools/list result, or JSON-RPC response. */
+export function observeMcpToolManifest(manifest: unknown): {
+  tools: McpToolDef[];
+  issues: string[];
+} {
+  const tools: McpToolDef[] = [];
+  const issues: string[] = [];
+  const issue: ManifestIssue = (message) => {
+    if (issues.length < MAX_MANIFEST_ISSUES) issues.push(message);
+    else if (issues.length === MAX_MANIFEST_ISSUES)
+      issues.push("Additional tool manifest issues were omitted.");
+  };
+  const names = new Set<string>();
+  let index = 0;
+  for (const { rows, rpc } of manifestLists(manifest, issue)) {
+    for (const item of rows) {
+      index++;
+      const rowIssue = (message: string) => issue("Tool " + index + ". " + message);
+      const tool = observeTool(item, rowIssue, rpc);
+      if (!tool) continue;
+      if (names.has(tool.name)) issue("Tool " + index + " has a duplicate name.");
+      names.add(tool.name);
+      tools.push(tool);
+    }
+  }
+  return { tools, issues };
 }

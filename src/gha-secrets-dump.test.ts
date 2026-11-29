@@ -27,7 +27,16 @@ describe("auditSecretsDump", () => {
   it("matches other spellings and lists every line", () => {
     const step =
       "      - run: echo\n        env:\n          A: ${{ tojson( secrets ) }}\n          B: ${{toJson(secrets)}}\n";
-    assert.match(auditSecretsDump(wf(step), "w.yml")[0]?.detail ?? "", /on lines 11, 12/);
+    const [row] = auditSecretsDump(wf(step), "w.yml");
+    assert.match(row?.detail ?? "", /on lines 11, 12/);
+    assert.deepEqual(row?.findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [11, 12].map((line) => ({
+        file: ".github/workflows/w.yml",
+        line,
+        pattern: "gha-secrets-dump",
+      })),
+    });
   });
 
   it("leaves a named secret, toJSON(vars) and a comment alone", () => {

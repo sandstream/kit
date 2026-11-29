@@ -18,10 +18,15 @@
  *   }
  */
 
-import { readFile, writeFile, access } from "node:fs/promises";
-import { resolve } from "node:path";
+import { lstatSync } from "node:fs";
+import { mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
+import { parseJsonObject } from "./utils/json-object.js";
 
 export const BASELINE_FILE = ".kit-baseline.json";
+const MAX_BASELINE_BYTES = 8 * 1024 * 1024;
+const EMPTY_GENERATED = new Date(0).toISOString();
 
 export interface Baseline {
   version: 1;
@@ -29,85 +34,103 @@ export interface Baseline {
   categories: Record<string, Record<string, string[]>>;
 }
 
-const EMPTY_BASELINE: Baseline = {
-  version: 1,
-  generated: new Date(0).toISOString(),
-  categories: {},
-};
+export interface BaselineIssue {
+  status: "malformed" | "unsupported" | "unavailable";
+  detail: string;
+}
 
-async function pathExists(p: string): Promise<boolean> {
-  try {
-    await access(p);
-    return true;
-  } catch {
-    return false;
+class BaselineReadError extends Error {
+  constructor(
+    readonly status: BaselineIssue["status"],
+    detail: string,
+  ) {
+    super(detail);
   }
 }
 
-/**
- * Strict parse of baseline file content. Throws on anything that isn't a
- * well-formed, version-1 baseline object WITH a `categories` object — a bare
- * `{"version":1}` used to parse "successfully" and then blow up later in
- * `baselineGet` with a `Cannot read properties of undefined` TypeError.
- */
-function parseBaseline(raw: string): Baseline {
-  const parsed: unknown = JSON.parse(raw);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("baseline is not a JSON object");
+function emptyBaseline(): Baseline {
+  return { version: 1, generated: EMPTY_GENERATED, categories: {} };
+}
+
+function dictionary(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validCategories(value: Record<string, unknown>): value is Baseline["categories"] {
+  return Object.values(value).every(
+    (section) =>
+      dictionary(section) &&
+      Object.values(section).every(
+        (entries) => Array.isArray(entries) && entries.every((entry) => typeof entry === "string"),
+      ),
+  );
+}
+
+function parseBaseline(bytes: Buffer): Baseline {
+  const parsed = parseJsonObject(bytes, MAX_BASELINE_BYTES);
+  if ("issues" in parsed) {
+    const [issue] = parsed.issues;
+    const status = issue?.code === "input-limit" ? "unsupported" : "malformed";
+    throw new BaselineReadError(status, issue?.message ?? "baseline has invalid JSON");
   }
-  const o = parsed as Record<string, unknown>;
-  if (o.version !== 1) throw new Error(`unsupported baseline version: ${o.version}`);
-  if (!o.categories || typeof o.categories !== "object" || Array.isArray(o.categories)) {
-    throw new Error("baseline missing 'categories' object");
-  }
-  return parsed as Baseline;
+  const { value } = parsed;
+  const { version, categories, generated } = value;
+  if (typeof version !== "number" || !Number.isSafeInteger(version))
+    throw new BaselineReadError("malformed", "baseline missing integer 'version'");
+  if (version !== 1)
+    throw new BaselineReadError("unsupported", `unsupported baseline version: ${version}`);
+  if (!dictionary(categories))
+    throw new BaselineReadError("malformed", "baseline missing 'categories' object");
+  if (!validCategories(categories))
+    throw new BaselineReadError("malformed", "baseline categories must contain lists of strings");
+  return {
+    ...value,
+    version,
+    categories,
+    generated: typeof generated === "string" ? generated : EMPTY_GENERATED,
+  };
+}
+
+function readBaseline(cwd: string): Baseline {
+  const path = resolve(cwd, BASELINE_FILE);
+  const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (entry === undefined) return emptyBaseline();
+  if (!entry.isFile()) throw new BaselineReadError("unsupported", "baseline is not a regular file");
+  if (entry.size > BigInt(MAX_BASELINE_BYTES))
+    throw new BaselineReadError("unsupported", "baseline exceeds its supported size limit");
+  const bytes = readRegularFileBytesIfPresent(path, MAX_BASELINE_BYTES, entry);
+  if (bytes === null)
+    throw new BaselineReadError("unavailable", "baseline changed during the read");
+  return parseBaseline(bytes);
 }
 
 export async function loadBaseline(cwd = process.cwd()): Promise<Baseline> {
-  const path = resolve(cwd, BASELINE_FILE);
-  if (!(await pathExists(path))) return { ...EMPTY_BASELINE };
-  try {
-    const raw = await readFile(path, "utf-8");
-    return parseBaseline(raw);
-  } catch (err) {
-    throw new Error(
-      `failed to read ${BASELINE_FILE}: ${err instanceof Error ? err.message : String(err)}`,
-      { cause: err },
-    );
-  }
+  const { baseline, issue } = await loadBaselineForGate(cwd);
+  if (issue) throw new Error(`failed to read ${BASELINE_FILE}: ${issue.detail}`);
+  return baseline;
 }
 
-/**
- * Never-throws loader for the GATE paths (`kit check`, `kit review`, MCP `kit_check`).
- * A baseline only ever SUPPRESSES findings, so a malformed / unreadable / tampered file
- * must not crash the gate: we fail CLOSED by ignoring it (an empty baseline suppresses
- * nothing, so every finding gates) and return `ignored` with the reason so the caller
- * can surface it as a visible finding instead of a silent swallow. This is the fix for
- * the crash where a hand-written or corrupted `.kit-baseline.json` (no `version`, no
- * `categories`, non-JSON, null, array, …) took down `kit check` with an uncaught
- * exception and — in `--json` mode — emitted zero stdout (a denial-of-verdict any
- * process able to drop the file could trigger).
- */
+/** An unreadable or damaged baseline cannot suppress findings. */
 export async function loadBaselineForGate(
   cwd = process.cwd(),
-): Promise<{ baseline: Baseline; ignored: string | null }> {
-  const path = resolve(cwd, BASELINE_FILE);
-  if (!(await pathExists(path))) return { baseline: { ...EMPTY_BASELINE }, ignored: null };
+): Promise<{ baseline: Baseline; ignored: string | null; issue?: BaselineIssue }> {
   try {
-    const raw = await readFile(path, "utf-8");
-    return { baseline: parseBaseline(raw), ignored: null };
-  } catch (err) {
-    return {
-      baseline: { ...EMPTY_BASELINE },
-      ignored: err instanceof Error ? err.message : String(err),
-    };
+    return { baseline: readBaseline(cwd), ignored: null };
+  } catch (error) {
+    const issue: BaselineIssue =
+      error instanceof BaselineReadError
+        ? { status: error.status, detail: error.message }
+        : { status: "unavailable", detail: "baseline file could not be read" };
+    return { baseline: emptyBaseline(), ignored: issue.detail, issue };
   }
 }
 
 /** Lookup baseline entries for one category + key. Returns empty array if absent. */
 export function baselineGet(baseline: Baseline, category: string, key: string): string[] {
-  // `?.` on `categories` too: a hand-written baseline may omit it entirely.
-  return baseline.categories?.[category]?.[key] ?? [];
+  const { categories } = baseline;
+  if (!categories || !Object.hasOwn(categories, category)) return [];
+  const section = categories[category];
+  return section && Object.hasOwn(section, key) ? (section[key] ?? []) : [];
 }
 
 /**
@@ -134,10 +157,23 @@ export function baselineSet(
 }
 
 export async function saveBaseline(baseline: Baseline, cwd = process.cwd()): Promise<void> {
-  baseline.generated = new Date().toISOString();
+  const generated = new Date().toISOString();
+  const content = JSON.stringify({ ...baseline, generated }, null, 2) + "\n";
+  if (Buffer.byteLength(content, "utf8") > MAX_BASELINE_BYTES) {
+    throw new Error(`${BASELINE_FILE} exceeds the baseline size limit`);
+  }
+  const categories = Object.keys(baseline.categories);
   const path = resolve(cwd, BASELINE_FILE);
-  await writeFile(path, JSON.stringify(baseline, null, 2) + "\n", "utf-8");
-  // Every caller is a freeze: record that the floor moved (see floor-audit.ts).
-  const { auditFloorFreeze } = await import("./floor-audit.js");
-  await auditFloorFreeze(Object.keys(baseline.categories), cwd);
+  const staging = await mkdtemp(join(dirname(path), ".kit-baseline-"));
+  const temporary = join(staging, "content");
+  try {
+    await writeFile(temporary, content, { encoding: "utf8", flag: "wx", mode: 0o600 });
+    await rename(temporary, path);
+    baseline.generated = generated;
+    // Every caller is a freeze: record that the floor moved after publication.
+    const { auditFloorFreeze } = await import("./floor-audit.js");
+    await auditFloorFreeze(categories, cwd);
+  } finally {
+    await rm(staging, { recursive: true, force: true, maxRetries: 3, retryDelay: 20 });
+  }
 }

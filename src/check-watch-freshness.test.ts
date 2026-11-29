@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { checkWatchFreshness } from "./check-watch-freshness.js";
+import { securityCheckToJson } from "./check-run.js";
 import { watchLaunchdLabel } from "./watch.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -56,7 +57,7 @@ describe("checkWatchFreshness", () => {
     assert.equal(row?.status, "warn");
     assert.match(
       row?.detail ?? "",
-      /^the last kit watch run was 40 days ago \(2026-10-14\): the daily run has stopped/,
+      /^the last recorded kit watch run was 40 days ago \(2026-10-14\): the watch cache is stale/,
     );
     assert.match(row?.suggestion ?? "", /kit watch run/);
   });
@@ -68,7 +69,7 @@ describe("checkWatchFreshness", () => {
     const [workflow] = checkWatchFreshness(cwd, NOW, home);
     assert.match(
       workflow?.detail ?? "",
-      /scheduled \(\.github\/workflows\/kit-watch\.yml\) but has never written/,
+      /scheduler entry \(\.github\/workflows\/kit-watch\.yml\) exists.*cache is missing/,
     );
 
     const { cwd: cwd2, home: home2 } = dirs(t);
@@ -89,5 +90,66 @@ describe("checkWatchFreshness", () => {
       checkWatchFreshness(cwd, NOW, home)[0]?.detail ?? "",
       /unverified: gh not authenticated/,
     );
+  });
+});
+
+describe("watch finding evidence", () => {
+  it("cites the winning timestamp in the same cache snapshot", (t) => {
+    const { cwd, home } = dirs(t);
+    writeFileSync(
+      join(cwd, ".kit", "watch.json"),
+      [
+        "{",
+        '  "at": "2026-11-23T22:00:00Z",',
+        '  "repo": "fixture/watch",',
+        String.raw`  "\u0061t": "2026-10-14T22:00:00Z",`,
+        '  "ranked": []',
+        "}",
+      ].join("\r\n"),
+    );
+    const [row] = checkWatchFreshness(cwd, NOW, home);
+    assert.ok(row);
+    const json = securityCheckToJson(row);
+    assert.equal(json.status, "warn");
+    assert.equal(json.hasFindings, true);
+    assert.equal(json.scanIncomplete, undefined);
+    assert.deepEqual(json.findingSources, [
+      {
+        severity: "medium",
+        evidence: {
+          status: "located",
+          locations: [{ file: ".kit/watch.json", line: 4, pattern: "watch-timestamp-stale" }],
+        },
+      },
+    ]);
+  });
+
+  it("cites a scheduler file when the cache is absent", (t) => {
+    const { cwd, home } = dirs(t);
+    mkdirSync(join(cwd, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(cwd, ".github", "workflows", "kit-watch.yml"), "name: kit-watch\n");
+    const [row] = checkWatchFreshness(cwd, NOW, home);
+    assert.ok(row);
+    const json = securityCheckToJson(row);
+    assert.equal(json.hasFindings, true);
+    assert.deepEqual(json.findingSources?.[0]?.evidence, {
+      status: "missing",
+      reported: [
+        { file: ".github/workflows/kit-watch.yml", pattern: "watch-scheduled-cache-missing" },
+      ],
+    });
+  });
+
+  it("leaves malformed cache data unverified even with a scheduler file", (t) => {
+    const { cwd, home, cache } = dirs(t);
+    mkdirSync(join(cwd, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(cwd, ".github", "workflows", "kit-watch.yml"), "name: kit-watch\n");
+    cache(1, { at: "unreadable timestamp" });
+    const [row] = checkWatchFreshness(cwd, NOW, home);
+    assert.equal(row?.status, "warn");
+    assert.equal(row?.didNotRun, true);
+    assert.equal(row?.evidenceStatus, "malformed");
+    assert.equal(row?.hasFindings, undefined);
+    assert.ok(!row?.detail.includes("unreadable timestamp"));
   });
 });

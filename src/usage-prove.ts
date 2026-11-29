@@ -15,17 +15,20 @@
  * Constraints held deliberately:
  *   - **Offline.** Every control is refused before any registry lookup, so nothing here needs the
  *     network and nothing is charged to a rate limit.
- *   - **Throwaway.** All work happens in a temp dir that is removed afterwards; the operator's
- *     repo, git config and hooks are never touched.
+ *   - **Isolated Git controls.** The staged-commit pair uses a temporary repository and home.
+ *     The PreToolUse inputs carry the negative-control session label.
  *   - **Honest failure.** A control that cannot be set up (git missing, no wrapper) reports
  *     `inconclusive` with the reason. It never reports a pass it did not observe.
  */
 
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { delimiter, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { GateProofLaunches } from "./gate-identity.js";
+import type { GateProofCommand } from "./gate-proof-command.js";
+import { generateKitWrapper, kitWrapperPath } from "./kit-wrapper.js";
 import { controlEnvWriteGate, NEGATIVE_CONTROL_SESSION } from "./usage-prove-env.js";
 
 export interface Control {
@@ -44,15 +47,34 @@ function kitEntry(): string {
   return join(dirname(fileURLToPath(import.meta.url)), "cli.js");
 }
 
+/** Executable and script used for the four PreToolUse controls. */
+export function usageProofTarget(): GateProofCommand {
+  return { nodePath: process.execPath, cliPath: kitEntry() };
+}
+
+function launchEnvironment(
+  env: NodeJS.ProcessEnv,
+  pathPrefix: string | undefined,
+): NodeJS.ProcessEnv {
+  if (!pathPrefix) return env;
+  const key =
+    process.platform === "win32"
+      ? (Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "PATH")
+      : "PATH";
+  return { ...env, [key]: pathPrefix + delimiter + (env[key] ?? "") };
+}
+
 function run(
   args: string[],
-  opts: { cwd?: string; input?: string } = {},
+  opts: { cwd?: string; input?: string; env?: NodeJS.ProcessEnv; launch?: GateProofCommand } = {},
 ): { code: number; out: string; stdout: string } {
-  const r = spawnSync(process.execPath, [kitEntry(), ...args], {
+  const launch = opts.launch ?? usageProofTarget();
+  const env = launchEnvironment(opts.env ?? process.env, launch.pathPrefix);
+  const r = spawnSync(launch.nodePath, [launch.cliPath, ...args], {
     cwd: opts.cwd,
     input: opts.input,
     encoding: "utf-8",
-    env: { ...process.env, KIT_HIDE_HOOK_SKIP_BANNER: "1", KIT_AUDIT_ANCHOR: "0" },
+    env: { ...env, KIT_HIDE_HOOK_SKIP_BANNER: "1", KIT_AUDIT_ANCHOR: "0" },
     timeout: 60_000,
   });
   // stdout is kept separate: node prints an experimental-feature warning on stderr, and a
@@ -67,13 +89,13 @@ function run(
  * `$PM install evil`: argv0 is an unresolvable variable, so kit cannot know what would run. The
  * required behaviour is exit 2 (the PreToolUse deny contract), refused before any network call.
  */
-export function controlUnverifiableInstall(): Control {
+export function controlUnverifiableInstall(runGate: typeof run = run): Control {
   const payload = JSON.stringify({
     session_id: NEGATIVE_CONTROL_SESSION,
     tool_name: "Bash",
     tool_input: { command: "$PM install some-package-that-must-not-install" },
   });
-  const r = run(["gate-bash"], { input: payload });
+  const r = runGate(["gate-bash"], { input: payload });
   const refused = r.code === 2 && /BLOCKED/.test(r.out);
   return {
     name: "install gate refuses an unverifiable install",
@@ -90,19 +112,115 @@ export function controlUnverifiableInstall(): Control {
  * A gate that refuses everything is not a gate, it is an outage. The pair (refuse / allow) is
  * what makes the first control mean anything.
  */
-export function controlHarmlessCommandAllowed(): Control {
+export function controlHarmlessCommandAllowed(runGate: typeof run = run): Control {
   const payload = JSON.stringify({
     session_id: NEGATIVE_CONTROL_SESSION,
     tool_name: "Bash",
     tool_input: { command: "git status --short" },
   });
-  const r = run(["gate-bash"], { input: payload });
+  const r = runGate(["gate-bash"], { input: payload });
   return {
     name: "and allows a command that installs nothing",
     expected: "exit 0 — no in-scope package install detected",
     observed: `exit ${r.code}`,
     verdict: r.code === 0 ? "allowed" : "refused",
     ok: r.code === 0,
+  };
+}
+
+/**
+ * Keep the runner's executable search and Windows system paths, but isolate Git config and home
+ * before either Git or the Kit hook installer starts.
+ */
+function gitControlEnvironment(home: string): NodeJS.ProcessEnv {
+  const host = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) =>
+      /^(?:PATH|PATHEXT|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC)$/i.test(key),
+    ),
+  );
+  return {
+    ...host,
+    HOME: home,
+    USERPROFILE: home,
+    XDG_CONFIG_HOME: join(home, ".config"),
+    APPDATA: join(home, "appdata"),
+    LOCALAPPDATA: join(home, "localappdata"),
+    GIT_CONFIG_GLOBAL: join(home, ".gitconfig"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_COUNT: "0",
+    GIT_ATTR_NOSYSTEM: "1",
+    GIT_ALLOW_PROTOCOL: "",
+    GIT_TERMINAL_PROMPT: "0",
+    KIT_NO_DOWNLOAD: "1",
+    KIT_NO_UPDATE_CHECK: "1",
+    KIT_WRAPPER_ALLOW_DEV: "1",
+  };
+}
+
+function fixtureWrapperMatches(home: string): boolean {
+  const path = kitWrapperPath(home);
+  const expected = generateKitWrapper({
+    nodePath: process.execPath,
+    cliPath: kitEntry(),
+    npmGlobalBin: join(home, ".npm-global", "bin"),
+  });
+  return readFileSync(path, "utf8") === expected;
+}
+
+function fixtureShellPathsSupported(home: string): boolean {
+  // Git hooks use the bare wrapper path. Its generated exec line double-quotes Node and Kit.
+  if (!/^[\p{L}\p{N}_./:\\@%+,=-]+$/u.test(kitWrapperPath(home))) return false;
+  return [process.execPath, kitEntry()].every((path) => !/["$`\r\n]|\\\\|\\$/.test(path));
+}
+
+const STAGED_CONTROL = "pre-commit refuses a staged credential";
+type FixtureGit = (...args: string[]) => { code: number | null; stdout: string; out: string };
+
+function inconclusiveGitControl(why: string): Control[] {
+  return [
+    {
+      name: STAGED_CONTROL,
+      expected: "the commit is blocked",
+      observed: `inconclusive: ${why}`,
+      verdict: "inconclusive",
+      ok: false,
+    },
+  ];
+}
+
+function stagedCredentialControl(git: FixtureGit, cwd: string): Control | undefined {
+  // The committed scanner recognizes this generated test key shape.
+  writeFileSync(join(cwd, "leak.ts"), `const k = "sk_test_${"A".repeat(20)}";\n`);
+  if (git("add", "--", "leak.ts").code !== 0) return undefined;
+  const blocked = git("commit", "-m", "must be blocked");
+  const refused =
+    blocked.code === 1 &&
+    blocked.out.includes("kit secret-scan blocked the commit") &&
+    git("rev-parse", "--verify", "--quiet", "HEAD").code === 1;
+  return {
+    name: STAGED_CONTROL,
+    expected: "commit refused, nothing in history",
+    observed: refused ? "refused, 0 commits" : `refusal not confirmed (exit ${blocked.code})`,
+    verdict: refused ? "refused" : "allowed",
+    ok: refused,
+  };
+}
+
+function stagedCleanControl(git: FixtureGit, cwd: string): Control | undefined {
+  // A clean commit must still pass, or the hook is just breakage.
+  if (git("rm", "-q", "--cached", "--", "leak.ts").code !== 0) return undefined;
+  rmSync(join(cwd, "leak.ts"), { force: true });
+  writeFileSync(join(cwd, "ok.ts"), "export const x = 1;\n");
+  if (git("add", "--", "ok.ts").code !== 0) return undefined;
+  const clean = git("commit", "-m", "clean");
+  const after = git("rev-list", "--count", "HEAD");
+  const allowed = clean.code === 0 && after.code === 0 && after.stdout.trim() === "1";
+  return {
+    name: "and lets a clean commit through",
+    expected: "commit succeeds",
+    observed: allowed ? "committed (1)" : `clean commit control not confirmed (exit ${clean.code})`,
+    verdict: allowed ? "allowed" : "refused",
+    ok: allowed,
   };
 }
 
@@ -114,71 +232,47 @@ export function controlHarmlessCommandAllowed(): Control {
  * pairing as above.
  */
 function controlSecretScanBlocksCommit(): Control[] {
-  const name = "pre-commit refuses a staged credential";
-  const inconclusive = (why: string): Control[] => [
-    {
-      name,
-      expected: "the commit is blocked",
-      observed: `inconclusive: ${why}`,
-      verdict: "inconclusive",
-      ok: false,
-    },
-  ];
-
-  const git = (cwd: string, ...args: string[]): { code: number; out: string } => {
-    const r = spawnSync("git", args, { cwd, encoding: "utf-8", timeout: 60_000 });
-    return { code: r.status ?? 1, out: (r.stdout ?? "") + (r.stderr ?? "") };
-  };
-
   let dir: string | null = null;
   try {
     dir = mkdtempSync(join(tmpdir(), "kit-prove-"));
-    if (spawnSync("git", ["init", "-q", dir]).status !== 0) return inconclusive("git init failed");
-    git(dir, "config", "user.email", "prove@kit.local");
-    git(dir, "config", "user.name", "kit prove");
-    writeFileSync(join(dir, ".kit.toml"), '[tools]\nnode = "22"\n');
-
-    const install = run(["hooks", "add", "secret-scan", "--non-interactive"], { cwd: dir });
-    if (install.code !== 0) return inconclusive("could not install the hook");
-
-    // A Stripe TEST key shape: recognised by the scanner, worthless if it ever leaked.
-    writeFileSync(join(dir, "leak.ts"), `const k = "sk_test_${"A".repeat(20)}";\n`);
-    git(dir, "add", "leak.ts");
-    const blocked = git(dir, "commit", "-m", "must be blocked");
-    const commits = git(dir, "rev-list", "--count", "HEAD");
-    const nothingCommitted = commits.code !== 0 || commits.out.trim() === "0";
-    const first: Control = {
-      name,
-      expected: "commit refused, nothing in history",
-      observed:
-        blocked.code !== 0 && nothingCommitted
-          ? "refused, 0 commits"
-          : `commit exit ${blocked.code}, history: ${commits.out.trim() || "?"}`,
-      verdict: blocked.code !== 0 && nothingCommitted ? "refused" : "allowed",
-      ok: blocked.code !== 0 && nothingCommitted,
+    const home = join(dir, "home");
+    const cwd = join(dir, "repo");
+    if (!fixtureShellPathsSupported(home))
+      return inconclusiveGitControl("the fixture path cannot be quoted");
+    mkdirSync(home);
+    mkdirSync(cwd);
+    const env = gitControlEnvironment(home);
+    const git = (...args: string[]) => {
+      const r = spawnSync("git", args, { cwd, env, encoding: "utf8", timeout: 60_000 });
+      return { code: r.status, stdout: r.stdout ?? "", out: (r.stdout ?? "") + (r.stderr ?? "") };
     };
+    if (git("init", "-q", "--template=").code !== 0)
+      return inconclusiveGitControl("git init failed");
+    for (const [key, value] of [
+      ["user.email", "prove@kit.local"],
+      ["user.name", "kit prove"],
+      ["core.hooksPath", ".git/hooks"],
+    ]) {
+      if (git("config", "--local", key, value).code !== 0)
+        return inconclusiveGitControl("git config failed");
+    }
+    writeFileSync(join(cwd, ".kit.toml"), '[tools]\nnode = "22"\n');
 
-    // The other half: a clean commit must still pass, or the hook is just breakage.
-    rmSync(join(dir, "leak.ts"), { force: true });
-    git(dir, "rm", "-q", "--cached", "leak.ts");
-    writeFileSync(join(dir, "ok.ts"), "export const x = 1;\n");
-    git(dir, "add", "ok.ts");
-    const clean = git(dir, "commit", "-m", "clean");
-    const after = git(dir, "rev-list", "--count", "HEAD");
-    const second: Control = {
-      name: "and lets a clean commit through",
-      expected: "commit succeeds",
-      observed:
-        clean.code === 0 ? `committed (${after.out.trim()})` : `refused: exit ${clean.code}`,
-      verdict: clean.code === 0 ? "allowed" : "refused",
-      ok: clean.code === 0,
-    };
-
+    const install = run(["hooks", "add", "secret-scan", "--non-interactive"], { cwd, env });
+    if (install.code !== 0) return inconclusiveGitControl("could not install the hook");
+    if (!fixtureWrapperMatches(home))
+      return inconclusiveGitControl("the hook wrapper did not match this Kit");
+    const first = stagedCredentialControl(git, cwd);
+    if (!first) return inconclusiveGitControl("could not stage the credential control");
+    const second = stagedCleanControl(git, cwd);
+    if (!second) return inconclusiveGitControl("could not stage the clean control");
+    if (!fixtureWrapperMatches(home))
+      return inconclusiveGitControl("the hook wrapper changed during the controls");
     return [first, second];
-  } catch (e) {
-    return inconclusive((e as Error).message.slice(0, 60));
+  } catch {
+    return inconclusiveGitControl("could not create or read the Git control fixture");
   } finally {
-    if (dir) rmSync(dir, { recursive: true, force: true });
+    if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
   }
 }
 
@@ -245,12 +339,17 @@ export interface ProofResult {
  */
 export function proveFloor(
   cwd: string = process.cwd(),
-  opts: { deep?: boolean } = {},
+  opts: { deep?: boolean; launches?: GateProofLaunches } = {},
 ): ProofResult {
+  const runGate: typeof run = (args, options) => {
+    const gate = args[0];
+    const launch = gate === "gate-bash" || gate === "gate-env" ? opts.launches?.[gate] : undefined;
+    return run(args, { ...options, cwd, launch });
+  };
   const controls: Control[] = [
-    controlUnverifiableInstall(),
-    controlHarmlessCommandAllowed(),
-    ...controlEnvWriteGate(run),
+    controlUnverifiableInstall(runGate),
+    controlHarmlessCommandAllowed(runGate),
+    ...controlEnvWriteGate(runGate),
     ...controlSecretScanBlocksCommit(),
   ];
   if (opts.deep) controls.push(controlDeterminism(cwd));

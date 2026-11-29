@@ -1,5 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   artifactForClass,
   findingMarker,
@@ -16,6 +19,7 @@ import {
   type RedFinding,
 } from "./sentinel.js";
 import type { HealthFinding } from "./health.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 describe("artifactForClass", () => {
   it("maps class → artifact", () => {
@@ -79,6 +83,7 @@ describe("buildProposal", () => {
     assert.equal(p.artifact, "suppression-pr");
     assert.match(p.title, /suppress x:y/);
     assert.ok(p.suggestedCommands?.some((c) => c.includes("sentinel-suppress.toml")));
+    assert.match(p.suggestedCommands?.[0] ?? "", /reason/);
   });
 });
 
@@ -104,12 +109,69 @@ describe("applyDedup", () => {
 });
 
 describe("parseSuppressions", () => {
-  it("reads the suppress = [...] array", () => {
-    const ids = parseSuppressions('# note\nsuppress = ["health:resend", "x:y"]\n');
-    assert.deepEqual([...ids].sort(), ["health:resend", "x:y"]);
+  it("reports legacy bare IDs without applying them", () => {
+    const { marks, issues } = parseSuppressions('# note\nsuppress = ["health:resend", "x:y"]\n');
+    assert.equal(marks.size, 0);
+    assert.deepEqual(
+      issues.map(({ kind, key, id }) => ({ kind, key, id })),
+      [
+        { kind: "legacy-id", key: "suppress[0]", id: "health:resend" },
+        { kind: "legacy-id", key: "suppress[1]", id: "x:y" },
+      ],
+    );
   });
+
+  it("binds positions to actual CRLF mark tables and keeps duplicate IDs invalid", () => {
+    const { marks, issues } = parseSuppressions(
+      [
+        'decoy = """',
+        "[[suppress]]",
+        '"""',
+        "[[suppress]]",
+        'id = "fixture:accepted"',
+        'reason = "Reviewed repeat reminder"',
+        "[[suppress]]",
+        'id = "fixture:ambiguous"',
+        'reason = "Reviewed first reminder"',
+        "[[suppress]]",
+        'id = "fixture:ambiguous"',
+        'reason = "Reviewed second reminder"',
+        "[[suppress]]",
+        'id = "fixture:short"',
+        'reason = "short"',
+      ].join("\r\n"),
+    );
+    assert.deepEqual(
+      [...marks.values()],
+      [
+        {
+          file: ".kit/sentinel-suppress.toml",
+          key: "suppress[0]",
+          line: 4,
+          id: "fixture:accepted",
+        },
+      ],
+    );
+    assert.deepEqual(
+      issues.map(({ kind, line }) => ({ kind, line })),
+      [
+        { kind: "duplicate-id", line: 7 },
+        { kind: "duplicate-id", line: 10 },
+        { kind: "invalid-mark", line: 13 },
+      ],
+    );
+    assert.doesNotMatch(JSON.stringify(issues), /Reviewed first reminder|Reviewed second reminder/);
+  });
+
   it("empty when absent", () => {
-    assert.equal(parseSuppressions("nothing here").size, 0);
+    const { marks, issues } = parseSuppressions("# no entries\n");
+    assert.equal(marks.size, 0);
+    assert.deepEqual(issues, []);
+    const malformed = parseSuppressions('suppress = [{ id = "fixture:one", reason = ]');
+    assert.equal(malformed.marks.size, 0);
+    assert.equal(malformed.issues[0].kind, "malformed-file");
+    assert.equal(malformed.issues[0].file, ".kit/sentinel-suppress.toml");
+    assert.equal(malformed.issues[0].line, 1);
   });
 });
 
@@ -119,8 +181,48 @@ describe("runSentinel (gather → build → dedup)", () => {
       gatherRed: async () => [{ id: "health:vercel", class: "code", title: "deploy failed" }],
       openMarkers: async () => new Set(["health:vercel"]),
     });
-    assert.equal(out.length, 1);
-    assert.equal(out[0].alreadyOpen, true);
+    assert.equal(out.proposals.length, 1);
+    assert.equal(out.proposals[0].alreadyOpen, true);
+  });
+
+  it("applies only matching reviewed IDs and keeps legacy and ambiguous proposals", async (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "kit-sentinel-marks-"));
+    t.after(() => rmTemp(cwd));
+    mkdirSync(join(cwd, ".kit"));
+    writeFileSync(
+      join(cwd, ".kit", "sentinel-suppress.toml"),
+      [
+        "suppress = [",
+        '  "fixture:legacy",',
+        '  { id = "fixture:accepted", reason = "Reviewed duplicate reminder" },',
+        '  { id = "fixture:ambiguous", reason = "Reviewed duplicate reminder" },',
+        '  { id = "fixture:ambiguous", reason = "Reviewed repeat reminder" },',
+        '  { id = "fixture:inactive", reason = "Reviewed repeat reminder" },',
+        "]",
+      ].join("\n"),
+    );
+    const ids = ["fixture:accepted", "fixture:legacy", "fixture:ambiguous", "fixture:control"];
+    const report = await runSentinel(cwd, {
+      gatherRed: async () => ids.map((id) => ({ id, class: "noise", title: "Fixture reminder" })),
+      openMarkers: async () => new Set(["fixture:legacy"]),
+    });
+    assert.deepEqual(
+      report.proposals.map(({ findingId }) => findingId),
+      ids.slice(1),
+    );
+    assert.equal(report.proposals[0].alreadyOpen, true);
+    assert.deepEqual(
+      report.appliedSuppressions.map(({ id }) => id),
+      ["fixture:accepted"],
+    );
+    assert.deepEqual(
+      report.suppressionIssues.map(({ kind }) => kind),
+      ["legacy-id", "duplicate-id", "duplicate-id"],
+    );
+    assert.doesNotMatch(
+      JSON.stringify(report),
+      /Reviewed duplicate reminder|Reviewed repeat reminder/,
+    );
   });
 });
 
