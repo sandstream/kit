@@ -47,7 +47,7 @@ export type ScannerEvidence =
       osvSbomLines?: OsvSbomLines;
     }
   | { status: "not-applicable"; reason: string }
-  | { status: "partial"; reportGap: IngestGap; reason: string };
+  | { status: "partial"; reportGap: IngestGap; reason: string; osvSbomLines?: OsvSbomLines };
 
 type SettledScan = { run: ScannerRun; findings?: SecurityCheckResult[] };
 
@@ -180,14 +180,19 @@ function settleScanResult(scanner: ScannerDef, process: ScannerProcess): Settled
 }
 
 function bindOsvFindings(scanner: ScannerDef, settled: SettledScan, evidence?: ScannerEvidence) {
-  if (settled.run.status !== "ran" || evidence?.status !== "complete" || !settled.findings)
-    return settled;
-  const { osvSbomLines, osvProjectNpmLines } = evidence;
-  if (scanner.evidence === "osv-sbom" && osvSbomLines) {
+  if (!settled.findings || !evidence || evidence.status === "not-applicable") return settled;
+  const { osvSbomLines } = evidence;
+  const { status } = settled.run;
+  if (
+    scanner.evidence === "osv-sbom" &&
+    osvSbomLines &&
+    (status === "ran" || status === "partial")
+  ) {
     const findings = settled.findings.map((finding) => bindOsvSbomLine(finding, osvSbomLines));
     return { ...settled, findings };
   }
-  if (scanner.evidence === "osv-project" && osvProjectNpmLines) {
+  const osvProjectNpmLines = evidence.status === "complete" && evidence.osvProjectNpmLines;
+  if (scanner.evidence === "osv-project" && osvProjectNpmLines && status === "ran") {
     const findings = settled.findings.map((finding) =>
       bindOsvProjectNpmLine(finding, osvProjectNpmLines),
     );

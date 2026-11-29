@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { it } from "node:test";
 import { ingestStrict } from "./adapters/ingest.js";
 import { toSarif } from "./sbom.js";
@@ -398,3 +405,53 @@ it("binds Grype Maven coverage to the planned SBOM and checks findings in both r
     rmTemp(root);
   }
 });
+
+it(
+  "refuses Grype coverage for a reported SBOM alias that resolves to a different file",
+  { skip: process.platform === "win32" && "This fixture requires POSIX symlink resolution" },
+  async () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-grype-sbom-alias-"));
+    try {
+      mkdirSync(join(root, "target"));
+      const nested = join(root, "other", "nested");
+      mkdirSync(nested, { recursive: true });
+      const actual = join(root, "other", "bom.json");
+      const bytes = '{"bomFormat":"CycloneDX","specVersion":"1.6","components":[]}';
+      const planned = join("target", "bom.json");
+      writeFileSync(join(root, planned), bytes);
+      writeFileSync(actual, bytes);
+      symlinkSync(nested, join(root, "target", "jump"), "dir");
+      const target = ["target", "jump", "..", "bom.json"].join(sep);
+      assert.equal(realpathSync.native(root + sep + target), realpathSync.native(actual));
+
+      const scanner = {
+        id: "grype-sbom:.",
+        bin: "grype",
+        args: [`sbom:${planned}`],
+        format: "sarif",
+        evidence: "grype-sbom",
+      } as const;
+      const process = await runGrypeSbom(root, [...scanner.args], async (args) => {
+        const sidecar = args.find((arg) => arg.startsWith("json="));
+        assert.ok(sidecar);
+        writeFileSync(
+          sidecar.slice(5),
+          JSON.stringify({ source: { type: "sbom-file", target }, matches: [] }),
+        );
+        return {
+          ok: true,
+          stdout: JSON.stringify({
+            version: "2.1.0",
+            runs: [{ tool: { driver: { name: "grype" } }, results: [] }],
+          }),
+        };
+      });
+      const { run, findings } = settleScanner({ ...scanner, args: [...scanner.args] }, process);
+      assert.equal(run.status, "partial");
+      assert.equal(run.reportGap, "partial");
+      assert.deepEqual(findings, []);
+    } finally {
+      rmTemp(root);
+    }
+  },
+);

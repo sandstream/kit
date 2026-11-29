@@ -29,7 +29,15 @@ const BOM = JSON.stringify({
   bomFormat: "CycloneDX",
   specVersion: "1.5",
   version: 1,
-  components: [{ type: "library", name: "commons-lang3", version: "3.12.0" }],
+  components: [
+    {
+      type: "library",
+      group: "org.apache.commons",
+      name: "commons-lang3",
+      version: "3.12.0",
+      purl: "pkg:maven/org.apache.commons/commons-lang3@3.12.0",
+    },
+  ],
 });
 
 function writeBom(project: string, body = BOM): string {
@@ -113,7 +121,20 @@ describe("Maven SBOM input and delegates", () => {
                   ok: true,
                   exitCode: 0,
                   stdout: JSON.stringify({
-                    results: [{ source: { type: "sbom", path: "target/bom.json" }, packages: [] }],
+                    results: [
+                      {
+                        source: { type: "sbom", path: "target/bom.json" },
+                        packages: [
+                          {
+                            package: {
+                              ecosystem: "Maven",
+                              name: "org.apache.commons:commons-lang3",
+                              version: "3.12.0",
+                            },
+                          },
+                        ],
+                      },
+                    ],
                   }),
                   stderr: "",
                 };

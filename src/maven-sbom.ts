@@ -15,12 +15,12 @@ import type { SecurityCheckResult } from "./check-security.js";
 import { scannerObject, type ScannerReportGap } from "./check-scanner-evidence.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import { getCurrentProjectRoot, resolveLocalProjectPath } from "./memory/project.js";
+import { MAX_CYCLONEDX_SBOM_BYTES } from "./scan-sbom-source.js";
 import { SCANNERS, isScannerEnabled, type ScannerDef } from "./scanners.js";
 import { identityOf, sameIdentity } from "./utils/same-file.js";
 
 const MAX_DEPTH = 3;
 const MAX_POM_BYTES = 4 * 1024 * 1024;
-const MAX_BOM_BYTES = 64 * 1024 * 1024;
 const SKIP = new Set(["node_modules", ".git", "target", "dist", "build", "vendor", ".m2"]);
 const COMMAND = "mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom";
 
@@ -115,7 +115,7 @@ function readMavenFile(root: string, target: string, maxBytes: number): MavenRea
 }
 
 function inspectBom(root: string, dir: string, path: string): MavenGap | undefined {
-  const file = readMavenFile(root, path, MAX_BOM_BYTES);
+  const file = readMavenFile(root, path, MAX_CYCLONEDX_SBOM_BYTES);
   if (!("text" in file)) {
     return {
       target: dir,

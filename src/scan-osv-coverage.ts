@@ -4,10 +4,16 @@ import { findOsvManifests } from "./osv-manifests.js";
 import { OSV_EXITS, readOsvReport } from "./osv-report.js";
 import { checkOsvSourceScope, runOsvSourceScan } from "./osv-source-check.js";
 import { observeOsvNpmSources, readOsvProjectNpmLines } from "./scan-osv-project-npm-coverage.js";
-import { osvSbomComponentLines } from "./scan-osv-sbom-lines.js";
+import {
+  matchesOsvSbomPackages,
+  observeOsvSbomComponents,
+  osvSbomComponentLines,
+} from "./scan-osv-sbom-lines.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
 import {
+  MAX_CYCLONEDX_SBOM_BYTES,
+  matchesSbomFile,
   observedSbomBytes,
   sameSbom,
   sbomFileLabel,
@@ -44,7 +50,7 @@ export async function runOsvSbomWithCoverage(
   const input = flag === -1 ? "" : (args[flag + 1] ?? "");
   const expected = resolve(root, input);
   const before = input ? await sbomSnapshot(expected) : undefined;
-  if (!before)
+  if (!before || !matchesSbomFile(root, expected, before, input))
     return {
       ok: false,
       stdout: "",
@@ -59,23 +65,60 @@ export async function runOsvSbomWithCoverage(
   const file = plannedPaths.has(sbomSpelling(input))
     ? sbomFileLabel(root, expected, before)
     : undefined;
-  const bytes = file ? observedSbomBytes(expected, before) : undefined;
+  const bytes = observedSbomBytes(expected, before, MAX_CYCLONEDX_SBOM_BYTES);
   const process = await runOsvSourceScan(args, (argv) => run(argv, root));
   const after = await sbomSnapshot(expected);
-  const stableBytes = !bytes || observedSbomBytes(expected, before)?.equals(bytes);
   const report = readOsvReport(process.stdout);
-  const evidence = readSbomCoverage(
-    root,
-    expected,
-    before,
-    stableBytes ? after : undefined,
-    report,
-  );
-  if (evidence.status === "complete") {
-    const lines = readSbomLines({ plannedPaths, file, bytes }, report);
-    if (lines) evidence.osvSbomLines = lines;
-  }
+  const scopeGap = readSbomScopeGap(root, expected, before, after, report);
+  if (scopeGap) return { ...process, evidence: scopeGap };
+  if (!bytes || !observedSbomBytes(expected, before, MAX_CYCLONEDX_SBOM_BYTES)?.equals(bytes))
+    return { ...process, evidence: unreadableSbom };
+  const inventory = observeOsvSbomComponents(bytes);
+  const evidence = readSbomInventoryCoverage(relative(root, expected), inventory, report);
+  const lines = inventory && readSbomLines({ plannedPaths, file, bytes }, report, inventory.paths);
+  if (lines) evidence.osvSbomLines = lines;
   return { ...process, evidence };
+}
+
+type SbomEvidence = Exclude<ScannerEvidence, { status: "not-applicable" }>;
+type SbomGap = Extract<SbomEvidence, { status: "partial" }>;
+
+const unreadableSbom: SbomGap = {
+  status: "partial",
+  reportGap: "partial",
+  reason: "OSV's planned SBOM could not be verified or changed during the scan",
+};
+
+function readSbomInventoryCoverage(
+  target: string,
+  inventory: ReturnType<typeof observeOsvSbomComponents>,
+  report: ReturnType<typeof readOsvReport>,
+): SbomEvidence {
+  if (!inventory)
+    return {
+      status: "partial",
+      reportGap: "malformed",
+      reason: "The planned SBOM does not provide an unambiguous CycloneDX component inventory",
+    };
+  if (inventory.unsupported)
+    return {
+      status: "partial",
+      reportGap: "unsupported",
+      reason: "The planned SBOM contains components without a supported versioned package identity",
+    };
+  if (report.gap)
+    return {
+      status: "partial",
+      reportGap: report.gap === "unavailable" ? "partial" : report.gap,
+      reason: "OSV did not return a complete package report for the planned SBOM",
+    };
+  if (!matchesOsvSbomPackages(inventory.required, report.inventory))
+    return {
+      status: "partial",
+      reportGap: "partial",
+      reason: "OSV's package inventory does not match the planned SBOM components",
+    };
+  return { status: "complete", fileCount: 1, targetFiles: [target] };
 }
 
 type ObservedSbom = {
@@ -87,13 +130,14 @@ type ObservedSbom = {
 function readSbomLines(
   { plannedPaths, file, bytes }: ObservedSbom,
   report: ReturnType<typeof readOsvReport>,
+  paths: NonNullable<ReturnType<typeof observeOsvSbomComponents>>["paths"],
 ) {
   if (!file || !bytes || report.count === 0 || report.gap) return undefined;
   const reportedFiles = new Set(
     report.sources.map(({ path }) => path).filter((path) => plannedPaths.has(sbomSpelling(path))),
   );
   if (reportedFiles.size === 0) return undefined;
-  const components = osvSbomComponentLines(bytes);
+  const components = osvSbomComponentLines(bytes, paths);
   return components?.size ? { file, reportedFiles, components } : undefined;
 }
 
@@ -102,30 +146,25 @@ function sbomSpelling(path: string): string {
   return path.split(sep).join("/").replace(/^\.\//, "");
 }
 
-function readSbomCoverage(
+function readSbomScopeGap(
   root: string,
   expected: string,
   before: SbomSnapshot,
   after: SbomSnapshot | undefined,
   report: ReturnType<typeof readOsvReport>,
-): ScannerEvidence {
-  if (!sameSbom(before, after))
-    return {
-      status: "partial",
-      reportGap: "partial",
-      reason: "OSV's planned SBOM could not be verified or changed during the scan",
-    };
+): SbomGap | undefined {
+  if (!sameSbom(before, after)) return unreadableSbom;
   if (!report.sources.length && !report.unidentifiedSource)
     return { status: "partial", reportGap: "missing", reason: "OSV did not report a scanned SBOM" };
   const matches = ({ type, path }: (typeof report.sources)[number]) =>
-    type === "sbom" && [expected, before.path].includes(resolve(root, path));
+    type === "sbom" && matchesSbomFile(root, expected, before, path);
   if (report.unidentifiedSource || !report.sources.every(matches))
     return {
       status: "partial",
       reportGap: "partial",
       reason: "OSV reported a source other than the planned SBOM",
     };
-  return { status: "complete", fileCount: 1, targetFiles: [relative(root, expected)] };
+  return undefined;
 }
 
 async function readCoverage(

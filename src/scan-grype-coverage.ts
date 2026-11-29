@@ -12,6 +12,7 @@ import {
 } from "./scan-npm-lock-observation.js";
 import type { InventoryFinding, ScannerEvidence, ScannerProcess } from "./scan-result.js";
 import {
+  matchesSbomFile,
   observedSbomBytes,
   readVersionedSbomPurl,
   sameSbom,
@@ -487,7 +488,7 @@ function readGrypeSbomCoverage(
   if (
     type !== "sbom-file" ||
     !reportText(target) ||
-    ![expected, before.path].includes(resolve(cwd, target))
+    !matchesSbomFile(cwd, expected, before, target)
   )
     return {
       status: "partial",
@@ -517,7 +518,7 @@ export async function runGrypeSbom(
   const input = args[0]?.startsWith("sbom:") ? args[0].slice(5) : "";
   const expected = resolve(cwd, input);
   const before = input ? await sbomSnapshot(expected) : undefined;
-  if (!before)
+  if (!before || !matchesSbomFile(cwd, expected, before, input))
     return {
       ok: false,
       stdout: "",

@@ -1,8 +1,9 @@
 import { scannerRecord } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import { locateJsonPathLines } from "./json-property-lines.js";
+import type { OsvReport } from "./osv-report.js";
 import { reportedSourcePosition, type FindingSource } from "./reported-source-evidence.js";
-import { readVersionedSbomPurl } from "./scan-sbom-source.js";
+import { MAX_CYCLONEDX_SBOM_BYTES, readVersionedSbomPurl } from "./scan-sbom-source.js";
 import { hasGoJsonKeyAlias, parseJsonObject } from "./utils/json-object.js";
 
 type JsonPath = readonly (string | number)[];
@@ -46,13 +47,14 @@ function osvPackageName(type: string, path: string): string {
   return name;
 }
 
-function componentKey(purl: unknown): string | undefined {
+function componentKey({ purl, version }: Record<string, unknown>): string | undefined {
   if (typeof purl !== "string") return undefined;
   const normalized = purl.replace(/^pkg:\/*([a-z][a-z0-9.+-]*)\//i, (_, type: string) => {
     return "pkg:" + type.toLowerCase() + "/";
   });
   const parsed = readVersionedSbomPurl(normalized);
   if (!parsed) return undefined;
+  if (version !== undefined && version !== "" && version !== parsed.version) return undefined;
   const ecosystem = ECOSYSTEMS.get(parsed.ecosystem);
   const name = osvPackageName(parsed.ecosystem, parsed.name);
   return ecosystem && name ? keyForPackage(ecosystem, name, parsed.version) : undefined;
@@ -60,41 +62,80 @@ function componentKey(purl: unknown): string | undefined {
 
 type ComponentList = { items: unknown[]; path?: JsonPath };
 
-function componentPaths(bom: Record<string, unknown>) {
-  if (!Array.isArray(bom.components) || hasGoJsonKeyAlias(bom, ["components", "metadata"])) {
+type ComponentInventory = {
+  required: Set<string>;
+  paths: Map<string, JsonPath | undefined>;
+  unsupported: boolean;
+};
+
+function recordComponent(inventory: ComponentInventory, key?: string, path?: JsonPath): void {
+  if (key) inventory.paths.set(key, inventory.paths.has(key) ? undefined : path);
+  // The metadata component identifies the SBOM subject. OSV scans the components list.
+  if (!path) return;
+  if (key) inventory.required.add(key);
+  else inventory.unsupported = true;
+}
+
+function componentPaths(bom: Record<string, unknown>): ComponentInventory | undefined {
+  const components = bom.components === undefined ? [] : bom.components;
+  if (!Array.isArray(components) || hasGoJsonKeyAlias(bom, ["components", "metadata"])) {
     return undefined;
   }
-  const pending: ComponentList[] = [{ items: bom.components, path: ["components"] }];
+  const pending: ComponentList[] = [{ items: components, path: ["components"] }];
   if (scannerRecord(bom.metadata)) {
     if (hasGoJsonKeyAlias(bom.metadata, ["component"])) return undefined;
     if (scannerRecord(bom.metadata.component)) pending.push({ items: [bom.metadata.component] });
   }
-  const candidates = new Map<string, JsonPath | undefined>();
+  const inventory: ComponentInventory = {
+    required: new Set(),
+    paths: new Map(),
+    unsupported: false,
+  };
   for (const { items, path } of pending) {
     for (const [index, component] of items.entries()) {
-      if (!scannerRecord(component) || hasGoJsonKeyAlias(component, ["components", "purl"])) {
+      if (
+        !scannerRecord(component) ||
+        hasGoJsonKeyAlias(component, ["components", "purl", "version"])
+      ) {
         return undefined;
       }
       const position = path && [...path, index];
-      const key = componentKey(component.purl);
-      if (key) candidates.set(key, candidates.has(key) ? undefined : position);
-      if (Array.isArray(component.components)) {
-        pending.push({
-          items: component.components,
-          path: position && [...position, "components"],
-        });
-      }
+      recordComponent(inventory, componentKey(component), position);
+      const nested = component.components;
+      if (nested === undefined) continue;
+      if (!Array.isArray(nested)) return undefined;
+      pending.push({ items: nested, path: position && [...position, "components"] });
     }
   }
-  return candidates;
+  return inventory;
+}
+
+export function observeOsvSbomComponents(bytes: Buffer): ComponentInventory | undefined {
+  const parsed = parseJsonObject(bytes, MAX_CYCLONEDX_SBOM_BYTES);
+  if ("issues" in parsed || parsed.value.bomFormat !== "CycloneDX") return undefined;
+  return componentPaths(parsed.value);
+}
+
+export function matchesOsvSbomPackages(
+  expected: ReadonlySet<string>,
+  reported: OsvReport["inventory"],
+): boolean {
+  const matched = new Set<string>();
+  for (const { ecosystem, name, version, reportedRevision } of reported) {
+    if (!ecosystem || !version || reportedRevision) return false;
+    const key = keyForPackage(ecosystem, name, version);
+    if (!expected.has(key)) return false;
+    matched.add(key);
+  }
+  return matched.size === expected.size;
 }
 
 /** Map unique package identities to actual component openings in the selected CycloneDX JSON. */
-export function osvSbomComponentLines(bytes: Buffer): Map<string, number> | undefined {
-  const parsed = parseJsonObject(bytes, MAX_SBOM_LINE_BYTES);
-  if ("issues" in parsed || parsed.value.bomFormat !== "CycloneDX") return undefined;
-  const paths = componentPaths(parsed.value);
-  if (!paths) return undefined;
+export function osvSbomComponentLines(
+  bytes: Buffer,
+  paths = observeOsvSbomComponents(bytes)?.paths,
+): Map<string, number> | undefined {
+  if (!paths || bytes.length > MAX_SBOM_LINE_BYTES) return undefined;
   const unique = [...paths].filter((entry): entry is [string, JsonPath] => entry[1] !== undefined);
   if (unique.length === 0) return undefined;
   const positions = locateJsonPathLines(
