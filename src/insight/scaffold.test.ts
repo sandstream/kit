@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { slugify, scaffoldFromCandidate } from "./scaffold.js";
+import { ALWAYS_LOADED_RULES, slugify, scaffoldFromCandidate } from "./scaffold.js";
 import type { LearnCandidate } from "../memory/learn.js";
 
 const cand = (over: Partial<LearnCandidate> = {}): LearnCandidate => ({
@@ -45,5 +45,16 @@ describe("scaffoldFromCandidate", () => {
     const { content } = scaffoldFromCandidate(cand({ sessions: 1, correction: true, count: 2 }));
     assert.match(content, /\*\*2×\*\* across \*\*1 session\*\*/);
     assert.match(content, /correction/);
+  });
+});
+
+describe("scaffold — where a rule loads", () => {
+  it("says a skill draft loads only when invoked and names the always-loaded files", () => {
+    const { filename, content } = scaffoldFromCandidate(cand());
+    assert.match(filename, /\.skill\.draft\.md$/); // kit still writes a skill draft
+    assert.match(content, /loads only when it is invoked/);
+    assert.match(content, /CLAUDE\.md \(Claude Code\) or\s+AGENTS\.md \(Codex\)/);
+    assert.match(content, /~\/\.claude\/CLAUDE\.md or ~\/\.codex\/AGENTS\.md/);
+    assert.equal(content.includes(ALWAYS_LOADED_RULES), true);
   });
 });
