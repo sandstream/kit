@@ -113,6 +113,27 @@ Deterministic, fail-closed, zero-LLM:
   as `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE`, and NSS databases
   (`certutil -A -d …` on Linux).
 
+  It refuses a command that turns off or weakens a security control (`src/install-gate-tamper.ts`):
+  a Microsoft Defender exclusion (`Add-MpPreference -ExclusionPath`, `-ExclusionProcess`,
+  `-ExclusionExtension`, …), a Defender protection switched off (`Set-MpPreference -Disable*` with
+  any value but `$false`, `-Exclusion*`, `-MAPSReporting 0`, `-SubmitSamplesConsent 2`,
+  `-EnableControlledFolderAccess Disabled`, `-PUAProtection 0`), a Defender service stopped or
+  disabled (`sc stop|config|delete WinDefend` and the other Defender services, `net stop`,
+  `Stop-Service`, `Set-Service -StartupType Disabled`), a `Windows Defender` policy written with
+  `reg add`, the firewall turned off (`netsh advfirewall set <profile> state off`,
+  `netsh firewall set opmode disable`, `Set-NetFirewallProfile -Enabled False`), Gatekeeper
+  disabled (`spctl --master-disable`, `--global-disable`) and SELinux set permissive
+  (`setenforce 0`). It reads through `sudo` and the other wrappers, `sh -c`, `cmd /c`,
+  `powershell`/`pwsh -Command` and `-EncodedCommand`, `eval`, `iex` and `$(…)`. Read-only queries
+  (`Get-MpPreference`, `Get-MpComputerStatus`, `sc query`, `netsh advfirewall show`,
+  `spctl --status`) and a control turned back on are allowed, and so is text that only mentions a
+  command (`git commit -m`, `grep`, `echo`). There is no agent-side allow: the refusal asks the
+  person to run it. Copied "improved" skills ran these through a side-loaded DLL (kit-research
+  `trojanpony-fake-improved-skills-vs-kit`); the same list is a critical finding in a skill's
+  scripts under `kit triage skill`. Not covered: the same change made through a script file the
+  agent writes and then runs (the gate reads the command line, not the file), Group Policy
+  editors, and third-party antivirus products' own CLIs.
+
   This is a correction, not a design note. Every line of a here-document used to be scanned as its
   own command, and the gate blocked kit's own PR description because the prose contained
   `` `npx tsc --noEmit` `` — a false block, which is what teaches people to reach for `--no-verify`.

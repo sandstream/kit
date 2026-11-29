@@ -44,6 +44,7 @@ import {
 import { explainUnverifiable } from "./install-gate-refusals.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
+import { tamperRefusal } from "./install-gate-tamper.js";
 import { nestedAgentRefusal } from "./nested-agent-bypass.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
@@ -1258,6 +1259,7 @@ async function gateVerdict(
   const refused =
     policyRefusal(command, heredocs, cwd) ??
     caTrustRefusal(heredocs) ??
+    tamperRefusal(heredocs) ??
     nestedAgentRefusal(heredocs) ??
     ghTokenRefusal(heredocs);
   if (refused) return { block: true, reason: refused, checked: [] };
