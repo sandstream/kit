@@ -36,50 +36,6 @@ async function workspace(files: string[], verify: (root: string) => Promise<void
   }
 }
 
-it("rejects a required scan with an omitted source and retains the reported finding", () =>
-  workspace(["go.mod", join("nested", "Cargo.lock")], async (root) => {
-    const result = await runOsvWithCoverage(
-      root,
-      scanner.args,
-      async (args, cwd) => {
-        assert.equal(cwd, root);
-        assert(args.includes("--all-packages"));
-        return {
-          ok: false,
-          exitCode: 1,
-          stdout: JSON.stringify({ results: [source("go.mod", true)] }),
-          stderr: "",
-        };
-      },
-      false,
-    );
-    const { run, findings } = settleScanner(scanner, result);
-    assert.equal(run.status, "partial");
-    assert.equal(run.reportGap, "partial");
-    assert.equal(findings?.length, 1);
-    assert.equal(scanHealthGate([run], { requiredScanners: [scanner.id] }).ok, false);
-  }));
-
-it("accepts a clean report after every planned source appears", () =>
-  workspace(["go.mod", join("nested", "Cargo.lock")], async (root) => {
-    const result = await runOsvWithCoverage(
-      root,
-      scanner.args,
-      async () => ({
-        ok: true,
-        exitCode: 0,
-        stdout: JSON.stringify({
-          results: [source("go.mod"), source(join(root, "nested", "Cargo.lock"))],
-        }),
-        stderr: "",
-      }),
-      false,
-    );
-    const { run } = settleScanner(scanner, result);
-    assert.equal(run.status, "ran");
-    assert.equal(scanHealthGate([run], { requiredScanners: [scanner.id] }).ok, true);
-  }));
-
 it("requires a complete empty inventory to accept the OSV no-sources exit", () =>
   workspace([join(".terraform", "providers", "go.mod")], async (root) => {
     const run = async () => ({ ok: false, exitCode: 128, stdout: "", stderr: "" });

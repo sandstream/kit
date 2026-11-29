@@ -57,6 +57,12 @@ function isDelegateFile(name: string, dir: string): boolean {
 type ManifestOptions = { excludeProviders?: boolean; delegate?: boolean };
 type ManifestInventory = { files: string[]; incomplete: boolean };
 
+export function isOsvCargoLockName(name: string): boolean {
+  return (
+    name === "Cargo.lock" || (process.platform === "win32" && name.toLowerCase() === "cargo.lock")
+  );
+}
+
 export function findOsvManifests(
   root: string,
   options: ManifestOptions = {},
@@ -81,8 +87,11 @@ async function walkOsvManifests(
   let incomplete = false;
   const files: string[] = [];
   const collect = (entry: Dirent, dir: string, path: string): void => {
-    const expected = delegate ? isDelegateFile(entry.name, dir) : CHECK_FILES.has(entry.name);
-    if (expected && (entry.isFile() || (delegate && entry.isSymbolicLink()))) {
+    const cargo = isOsvCargoLockName(entry.name);
+    const expected =
+      cargo || (delegate ? isDelegateFile(entry.name, dir) : CHECK_FILES.has(entry.name));
+    const includeLink = delegate || cargo;
+    if (expected && (entry.isFile() || (includeLink && entry.isSymbolicLink()))) {
       files.push(relative(root, path));
     }
     if (npmFiles && entry.isFile() && NPM_LOCK_FILES.has(entry.name)) {

@@ -8,6 +8,10 @@ import { findOsvCheckManifests } from "./osv-manifests.js";
 import { OSV_EXITS, readOsvReport, type OsvReport } from "./osv-report.js";
 import { osvFinding } from "./osv-summary.js";
 import {
+  observeOsvCargoSources,
+  readOsvProjectCargoCoverage,
+} from "./scan-osv-project-cargo-coverage.js";
+import {
   bindOsvProjectNpmSource,
   observeOsvNpmSources,
   readOsvProjectNpmCoverage,
@@ -113,6 +117,7 @@ export async function checkOsvScanner(
   }
 
   const before = await planOsvCheckLines(root, npmFiles, incomplete);
+  const cargo = incomplete ? undefined : observeOsvCargoSources(root, files);
   const scanArgs = ["--format", "json", "-r", "."];
   if (offline) scanArgs.push("--offline");
   const result = await runOsvSourceScan(scanArgs, (args) =>
@@ -131,7 +136,8 @@ export async function checkOsvScanner(
     };
   if (gap) return formatOsvCheck(report, gap);
   const coverage = await readOsvProjectNpmCoverage(before, report, "reported");
-  return formatOsvCheck(report, coverage.gap, coverage.lines);
+  const inventoryGap = coverage.gap ?? readOsvProjectCargoCoverage(cargo, report);
+  return formatOsvCheck(report, inventoryGap, coverage.lines);
 }
 
 function formatOsvCheck(
