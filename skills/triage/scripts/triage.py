@@ -737,8 +737,7 @@ def triage_repo(rep):
         _declare_repo_probes_unavailable(rep)
         return
 
-    rep.measured(f"{or_}: {data.get('stargazers_count', 0)} stars, "
-             f"license: {(data.get('license') or {}).get('spdx_id') or 'none'}")
+    rep.measured(f"{or_}: {data.get('stargazers_count', 0)} stars, license: {(data.get('license') or {}).get('spdx_id') or 'none'}")
     if data.get("archived"):
         rep.critical(f"repo '{or_}' is ARCHIVED (read-only / unmaintained)")
     if data.get("disabled"):

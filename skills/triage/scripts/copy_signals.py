@@ -78,19 +78,22 @@ def name_warnings(names, known):
     return out
 
 
+def _young_other_owner(data, pname, days_since):
+    owner = str((data.get("owner") or {}).get("login") or "")
+    created = days_since(data.get("created_at"))
+    other = bool(owner and pname) and owner.lower() != pname.split("/")[0].lower()
+    return created if other and created is not None and created < FORK_NEW_DAYS else None
+
+
 def _fork_warnings(data, name, days_since):
     parent, source = data.get("parent") or {}, data.get("source") or {}
-    pname = str(parent.get("full_name") or "")
     out = []
-    bases = [str(p.get("full_name") or "").split("/")[-1] for p in (parent, source)]
-    hit = copied_base(name, bases)
+    hit = copied_base(name, [str(p.get("full_name") or "").split("/")[-1] for p in (parent, source)])
     if hit:
         out.append(f"the fork's name `{name}` is its parent's `{hit[0]}` plus `-{hit[1]}`, the shape of copied "
                    "'improved' skills")
-    owner = str((data.get("owner") or {}).get("login") or "")
-    created = days_since(data.get("created_at"))
-    if owner and pname and owner.lower() != pname.split("/")[0].lower() and created is not None \
-            and created < FORK_NEW_DAYS:
+    created = _young_other_owner(data, str(parent.get("full_name") or ""), days_since)
+    if created is not None:
         out.append(f"forked by another owner {created} days ago")
     stars, pstars = data.get("stargazers_count") or 0, parent.get("stargazers_count")
     if isinstance(pstars, int) and stars > pstars:

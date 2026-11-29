@@ -88,46 +88,45 @@ function scratch(t: T, files: Record<string, string>): string {
   return root;
 }
 
-describe("triage: forks and copied names", () => {
-  let server: Server;
-  let api = "";
-  before(async () => {
-    server = createServer((req, res) => {
-      const repo = REPOS[(req.url ?? "").replace(/^\/repos\//, "")];
-      res.writeHead(repo ? 200 : 404, { "content-type": "application/json" });
-      res.end(JSON.stringify(repo ?? { message: "Not Found" }));
-    });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    const addr = server.address();
-    if (addr === null || typeof addr === "string") throw new Error("no fixture port");
-    api = `http://127.0.0.1:${addr.port}`;
+let server: Server;
+let api = "";
+before(async () => {
+  server = createServer((req, res) => {
+    const repo = REPOS[(req.url ?? "").replace(/^\/repos\//, "")];
+    res.writeHead(repo ? 200 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(repo ?? { message: "Not Found" }));
   });
-  after(() => new Promise<void>((r) => server.close(() => r())));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const addr = server.address();
+  if (addr === null || typeof addr === "string") throw new Error("no fixture port");
+  api = `http://127.0.0.1:${addr.port}`;
+});
+after(() => new Promise<void>((r) => server.close(() => r())));
 
-  /** triage.py with a scratch HOME (and USERPROFILE, which Python reads on Windows) as cwd. */
-  async function run(t: T, args: string[], home: string): Promise<string | null> {
-    const env: NodeJS.ProcessEnv = {
-      ...process.env,
-      KIT_GITHUB_API: api,
-      HOME: home,
-      USERPROFILE: home,
-    };
-    delete env.GITHUB_TOKEN;
-    delete env.GH_TOKEN;
-    delete env.CODEX_HOME;
-    try {
-      return (
-        await exec("python3", ["-I", TRIAGE_PY, ...args], { env, cwd: home, timeout: 30_000 })
-      ).stdout;
-    } catch (err) {
-      if ((err as { code?: string }).code === "ENOENT") {
-        t.skip("python3 not installed: the triage scanner is NOT verified in this run");
-        return null;
-      }
-      throw err;
+/** triage.py with a scratch HOME (and USERPROFILE, which Python reads on Windows) as cwd. */
+async function run(t: T, args: string[], home: string): Promise<string | null> {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    KIT_GITHUB_API: api,
+    HOME: home,
+    USERPROFILE: home,
+  };
+  delete env.GITHUB_TOKEN;
+  delete env.GH_TOKEN;
+  delete env.CODEX_HOME;
+  try {
+    return (await exec("python3", ["-I", TRIAGE_PY, ...args], { env, cwd: home, timeout: 30_000 }))
+      .stdout;
+  } catch (err) {
+    if ((err as { code?: string }).code === "ENOENT") {
+      t.skip("python3 not installed: the triage scanner is NOT verified in this run");
+      return null;
     }
+    throw err;
   }
+}
 
+describe("triage repo: forks and copied repo names", () => {
   it("names the parent of a fork, and marks a renamed young fork as worth a closer look", async (t) => {
     const home = scratch(t, {});
     const fork = await run(t, ["repo", "fakeowner/ponytail-improved"], home);
@@ -166,7 +165,9 @@ describe("triage: forks and copied names", () => {
       /repo `notes-v2` is the name of `notes` \(installed in ~\/\.claude\/skills\) plus `-v2`/,
     );
   });
+});
 
+describe("triage skill: copied skill names", () => {
   it("warns on a skill copied from an installed one, its own name, or a pack sibling", async (t) => {
     const home = scratch(t, {
       ".agents/skills/humanizer/SKILL.md": SKILL("humanizer"),
