@@ -47,7 +47,13 @@ export type ScannerEvidence =
       osvSbomLines?: OsvSbomLines;
     }
   | { status: "not-applicable"; reason: string }
-  | { status: "partial"; reportGap: IngestGap; reason: string; osvSbomLines?: OsvSbomLines };
+  | {
+      status: "partial";
+      reportGap: IngestGap;
+      reason: string;
+      osvSbomLines?: OsvSbomLines;
+      osvProjectNpmLines?: OsvProjectNpmLines;
+    };
 
 type SettledScan = { run: ScannerRun; findings?: SecurityCheckResult[] };
 
@@ -191,8 +197,12 @@ function bindOsvFindings(scanner: ScannerDef, settled: SettledScan, evidence?: S
     const findings = settled.findings.map((finding) => bindOsvSbomLine(finding, osvSbomLines));
     return { ...settled, findings };
   }
-  const osvProjectNpmLines = evidence.status === "complete" && evidence.osvProjectNpmLines;
-  if (scanner.evidence === "osv-project" && osvProjectNpmLines && status === "ran") {
+  const { osvProjectNpmLines } = evidence;
+  if (
+    scanner.evidence === "osv-project" &&
+    osvProjectNpmLines &&
+    (status === "ran" || status === "partial")
+  ) {
     const findings = settled.findings.map((finding) =>
       bindOsvProjectNpmLine(finding, osvProjectNpmLines),
     );

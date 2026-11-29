@@ -38,12 +38,26 @@ function advisory(
   path: string,
   version: string,
   maxSeverity: string,
-  type = "lockfile",
-  commit?: string,
+  {
+    type = "lockfile",
+    commit,
+    otherVersion = version,
+    omitWrapper = false,
+  }: {
+    type?: string;
+    commit?: string;
+    otherVersion?: string;
+    omitWrapper?: boolean;
+  } = {},
 ) {
+  const clean = (name: string, version: string) => ({
+    package: { ecosystem: "npm", name, version },
+  });
   return {
     source: { path, type },
     packages: [
+      ...(omitWrapper ? [] : [clean("wrapper", "1.0.0")]),
+      ...(otherVersion === version ? [] : [clean(NAME, otherVersion)]),
       {
         package: { ecosystem: "npm", name: NAME, version, ...(commit && { commit }) },
         vulnerabilities: [{ id: ADVISORY }],
@@ -67,12 +81,14 @@ async function checkFixture(
     coreType = "lockfile",
     coreCommit,
     omitRequired = false,
+    omitPackage = false,
   }: {
     replace?: boolean;
     duplicate?: boolean;
     coreType?: string;
     coreCommit?: string;
     omitRequired?: boolean;
+    omitPackage?: boolean;
   } = {},
 ) {
   const fixture = await mkdtemp(join(tmpdir(), "kit-osv-check-npm-"));
@@ -98,8 +114,13 @@ async function checkFixture(
           await rename(replacement, join(root, CORE));
         }
         const results = [
-          advisory(CORE, CORE_VERSION, "4.2", coreType, coreCommit),
-          advisory(join(root, APP), APP_VERSION, "8.2"),
+          advisory(CORE, CORE_VERSION, "4.2", {
+            type: coreType,
+            commit: coreCommit,
+            otherVersion: duplicate ? CORE_VERSION : APP_VERSION,
+            omitWrapper: omitPackage,
+          }),
+          advisory(join(root, APP), APP_VERSION, "8.2", { otherVersion: CORE_VERSION }),
           ...(omitRequired ? [] : [{ source: { path: "go.mod", type: "lockfile" }, packages: [] }]),
         ];
         return { ok: false, exitCode: 1, stdout: JSON.stringify({ results }), stderr: "" };
@@ -146,11 +167,43 @@ it("keeps OSV labels for unverified npm evidence and the sibling's line", async 
   ];
   for (const options of cases) {
     const json = await checkFixture(t, options);
-    assert.equal(json.evidenceStatus, "complete");
+    assert.equal(json.evidenceStatus, "duplicate" in options ? "complete" : "partial");
     assert.deepEqual(
       json.findingSources?.map(({ evidence }) => evidence),
       [{ status: "missing", reported: [{ file: CORE, pattern: ADVISORY }] }, located(APP, 9)],
     );
+  }
+});
+
+it("keeps the verified npm finding when OSV omits a version from the same lockfile", async (t) => {
+  const json = await checkFixture(t, { omitPackage: true });
+  assert.equal(json.evidenceStatus, "partial");
+  assert.equal(json.scanIncomplete, true);
+  assert.equal(json.hasFindings, true);
+  assert.match(json.detail, /package versions do not match core\/package-lock\.json/);
+  assert.deepEqual(
+    json.findingSources?.map(({ evidence }) => evidence),
+    [located(CORE, 7), located(APP, 9)],
+  );
+});
+
+it("requires verified npm package evidence even if a reported lockfile has an alternate spelling", async (t) => {
+  const fixture = await mkdtemp(join(tmpdir(), "kit-osv-check-source-path-"));
+  t.after(() => rmTemp(fixture));
+  const root = await realpath(fixture);
+  await writeLock(root, CORE, lockText(CORE_VERSION, APP_VERSION));
+  for (const path of ["././core/./package-lock.json", "core/../unobserved/package-lock.json"]) {
+    const check = await checkOsvScanner(root, {
+      resolve: async () => "fixture-osv",
+      exec: async () => ({
+        ok: true,
+        exitCode: 0,
+        stdout: JSON.stringify({ results: [{ source: { path, type: "lockfile" }, packages: [] }] }),
+        stderr: "",
+      }),
+    });
+    assert.equal(check.status, "warn", path);
+    assert.equal(check.evidenceStatus, "partial", path);
   }
 });
 

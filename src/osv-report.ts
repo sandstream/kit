@@ -31,6 +31,7 @@ export interface OsvReport extends ScannerReport {
   packages: OsvPackage[];
   inventory: OsvPackageIdentity[];
   sources: OsvSource[];
+  inventoryBySource: Map<OsvSource, OsvPackageIdentity[]>;
   unidentifiedSource?: true;
 }
 
@@ -80,7 +81,10 @@ function readPackage(value: unknown, report: OsvReport, source: OsvSource | unde
     return;
   }
   const identity = packageIdentity(value.package);
-  if (identity) report.inventory.push(identity);
+  if (identity) {
+    report.inventory.push(identity);
+    if (source) report.inventoryBySource.get(source)?.push(identity);
+  }
   const vulns = records(value.vulnerabilities, vulnerability);
   const groups = records(value.groups, group);
   if (!identity || vulns.incomplete || groups.incomplete) report.gap = "partial";
@@ -96,7 +100,13 @@ function readPackage(value: unknown, report: OsvReport, source: OsvSource | unde
 }
 
 export function readOsvReport(raw: string): OsvReport {
-  const report: OsvReport = { count: 0, packages: [], inventory: [], sources: [] };
+  const report: OsvReport = {
+    count: 0,
+    packages: [],
+    inventory: [],
+    sources: [],
+    inventoryBySource: new Map(),
+  };
   if (!raw.trim()) return { ...report, gap: "missing" };
   const doc = scannerObject(raw);
   if (!doc) return { ...report, gap: "malformed" };
@@ -108,8 +118,10 @@ export function readOsvReport(raw: string): OsvReport {
       continue;
     }
     const source = readOsvSource(result.source);
-    if (source) report.sources.push(source);
-    else report.unidentifiedSource = true;
+    if (source) {
+      report.sources.push(source);
+      report.inventoryBySource.set(source, []);
+    } else report.unidentifiedSource = true;
     for (const value of result.packages) readPackage(value, report, source);
   }
   return report;

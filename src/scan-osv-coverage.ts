@@ -3,7 +3,10 @@ import { relative, resolve, sep } from "node:path";
 import { findOsvManifests } from "./osv-manifests.js";
 import { OSV_EXITS, readOsvReport } from "./osv-report.js";
 import { checkOsvSourceScope, runOsvSourceScan } from "./osv-source-check.js";
-import { observeOsvNpmSources, readOsvProjectNpmLines } from "./scan-osv-project-npm-coverage.js";
+import {
+  observeOsvNpmSources,
+  readOsvProjectNpmCoverage,
+} from "./scan-osv-project-npm-coverage.js";
 import {
   matchesOsvSbomPackages,
   observeOsvSbomComponents,
@@ -34,8 +37,19 @@ export async function runOsvWithCoverage(
   const process = await runOsvSourceScan(args, (argv) => run(argv, root));
   const report = readOsvReport(process.stdout);
   const evidence = await readCoverage(root, files, incomplete, process, report);
-  if (evidence.status === "complete" && before) {
-    const lines = await readOsvProjectNpmLines(before, report);
+  if (evidence.status === "complete") {
+    const { gap, lines } = await readOsvProjectNpmCoverage(before, report, "planned");
+    if (gap) {
+      return {
+        ...process,
+        evidence: {
+          status: "partial",
+          reportGap: gap.status === "unavailable" ? "partial" : gap.status,
+          reason: gap.reason,
+          osvProjectNpmLines: lines,
+        },
+      };
+    }
     if (lines) evidence.osvProjectNpmLines = lines;
   }
   return { ...process, evidence };

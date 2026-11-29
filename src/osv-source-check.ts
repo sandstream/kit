@@ -10,7 +10,7 @@ import { osvFinding } from "./osv-summary.js";
 import {
   bindOsvProjectNpmSource,
   observeOsvNpmSources,
-  readOsvProjectNpmLines,
+  readOsvProjectNpmCoverage,
   type OsvProjectNpmLines,
 } from "./scan-osv-project-npm-coverage.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
@@ -129,7 +129,16 @@ export async function checkOsvScanner(
       detail: "no applicable manifests for OSV",
       evidenceStatus: gap.status,
     };
-  const lines = !gap && before ? await readOsvProjectNpmLines(before, report) : undefined;
+  if (gap) return formatOsvCheck(report, gap);
+  const coverage = await readOsvProjectNpmCoverage(before, report, "reported");
+  return formatOsvCheck(report, coverage.gap, coverage.lines);
+}
+
+function formatOsvCheck(
+  report: OsvReport,
+  gap: ScannerGap | undefined,
+  lines?: OsvProjectNpmLines,
+): SecurityCheckResult {
   const row: SecurityCheckResult = report.count
     ? osvCheckFinding(report, lines)
     : { ...BASE, status: "pass", detail: "no known dependency vulnerabilities" };

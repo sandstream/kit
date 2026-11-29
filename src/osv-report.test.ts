@@ -35,6 +35,7 @@ describe("OSV report evidence", () => {
       packages: [],
       inventory: [],
       sources: [],
+      inventoryBySource: new Map(),
     });
     assert.equal(readOsvReport("").gap, "missing");
     assert.equal(readOsvReport("{}").gap, "malformed");

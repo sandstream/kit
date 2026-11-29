@@ -37,13 +37,21 @@ function lockText(directVersion: string) {
   ].join("\r\n");
 }
 
-function report(path: string, type: string, directVersion: string, conflictingType: boolean) {
+function report(
+  path: string,
+  type: string,
+  directVersion: string,
+  conflictingType: boolean,
+  omitWrapper: boolean,
+) {
   return JSON.stringify({
     results: [
       {
         source: { path, type },
         packages: [
-          { package: { ecosystem: "npm", name: "fixture-wrapper", version: "1.0.0" } },
+          ...(omitWrapper
+            ? []
+            : [{ package: { ecosystem: "npm", name: "fixture-wrapper", version: "1.0.0" } }]),
           ...(directVersion === npmPackage.version
             ? []
             : [{ package: { ...npmPackage, version: directVersion } }]),
@@ -66,12 +74,14 @@ async function scanFixture(
     claimedFile = FILE,
     claimedType = "lockfile",
     conflictingType = false,
+    omitWrapper = false,
   }: {
     duplicate?: boolean;
     replace?: boolean;
     claimedFile?: string;
     claimedType?: string;
     conflictingType?: boolean;
+    omitWrapper?: boolean;
   } = {},
 ) {
   const fixture = await mkdtemp(join(tmpdir(), "kit-osv-project-npm-"));
@@ -101,7 +111,7 @@ async function scanFixture(
       return {
         ok: false,
         exitCode: 1,
-        stdout: report(claimedFile, claimedType, directVersion, conflictingType),
+        stdout: report(claimedFile, claimedType, directVersion, conflictingType, omitWrapper),
         stderr: "",
       };
     },
@@ -153,9 +163,19 @@ it("keeps OSV positives without lines for external or mismatched source reports"
 
 it("withholds a line when an OSV report assigns different source types to the same path", async (t) => {
   const { run, json } = await scanFixture(t, { conflictingType: true });
-  assert.equal(run.status, "ran");
+  assert.equal(run.status, "partial");
   assert.deepEqual(json.sourceEvidence, {
     status: "missing",
     reported: [{ file: FILE, pattern: ADVISORY }],
+  });
+});
+
+it("keeps a located OSV npm finding while the lockfile package coverage is partial", async (t) => {
+  const { run, json } = await scanFixture(t, { omitWrapper: true });
+  assert.equal(run.status, "partial");
+  assert.equal(run.reportGap, "partial");
+  assert.deepEqual(json.sourceEvidence, {
+    status: "located",
+    locations: [{ file: FILE, line: 10, pattern: ADVISORY }],
   });
 });

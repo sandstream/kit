@@ -100,7 +100,24 @@ it("requires a complete empty inventory to accept the OSV no-sources exit", () =
 it("compares the delegated report with npm lockfiles in each directory", () =>
   workspace(["package-lock.json", join("nested", "package-lock.json")], async (root) => {
     const plan = { requiredScanners: [scanner.id] };
-    const reported = [source("package-lock.json")];
+    const child = join("nested", "package-lock.json");
+    const rootName = "fixture-root-dependency";
+    const childName = "fixture-child-dependency";
+    const npmSource = (path: string, ...names: string[]) => ({
+      source: { path, type: "lockfile" },
+      packages: names.map((name) => ({ package: { name, version: "1.0.0", ecosystem: "npm" } })),
+    });
+    const lockText = (name: string) =>
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          "": { name: "fixture", version: "1.0.0" },
+          [`node_modules/${name}`]: { version: "1.0.0" },
+        },
+      });
+    await writeFile(join(root, "package-lock.json"), lockText(rootName));
+    await writeFile(join(root, child), lockText(childName));
+    const reported = [npmSource("package-lock.json", rootName)];
     const run = async () => ({
       ok: true,
       exitCode: 0,
@@ -112,16 +129,51 @@ it("compares the delegated report with npm lockfiles in each directory", () =>
       await runOsvWithCoverage(root, scanner.args, run, false),
     ).run;
     assert.equal(partial.status, "partial");
-    assert.ok(partial.reason?.includes(join("nested", "package-lock.json")));
+    assert.ok(partial.reason?.includes(child));
     assert.equal(scanHealthGate([partial], plan).ok, false);
 
-    reported.push(source(join(root, "nested", "package-lock.json")));
+    reported[0] = npmSource("package-lock.json", rootName, childName);
+    reported.push(npmSource(join(root, child)));
+    const wrongLock = settleScanner(
+      scanner,
+      await runOsvWithCoverage(root, scanner.args, run, false),
+    ).run;
+    assert.equal(wrongLock.status, "partial");
+    assert.equal(scanHealthGate([wrongLock], plan).ok, false);
+
+    reported[0] = npmSource("package-lock.json", rootName);
+    reported[1] = npmSource(join(root, child), childName);
     const complete = settleScanner(
       scanner,
       await runOsvWithCoverage(root, scanner.args, run, false),
     ).run;
     assert.equal(complete.status, "ran");
     assert.equal(scanHealthGate([complete], plan).ok, true);
+  }));
+
+it("accepts an empty OSV npm result when the observed lockfile has no packages to report", () =>
+  workspace(["package-lock.json"], async (root) => {
+    await writeFile(
+      join(root, "package-lock.json"),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: { "": { name: "fixture", version: "1.0.0" } },
+      }),
+    );
+    const report = await runOsvWithCoverage(
+      root,
+      scanner.args,
+      async () => ({
+        ok: true,
+        exitCode: 0,
+        stdout: JSON.stringify({
+          results: [{ source: { path: "package-lock.json", type: "lockfile" }, packages: [] }],
+        }),
+        stderr: "",
+      }),
+      false,
+    );
+    assert.equal(settleScanner(scanner, report).run.status, "ran");
   }));
 
 it("rejects the wrong or unreported SBOM and retains reported findings", () =>
