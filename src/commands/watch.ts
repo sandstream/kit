@@ -2,7 +2,7 @@
  * `kit watch` (zero-trust plan Z4): `run` ranks open security PRs and caches the result
  * for the status line, `install` writes the daily scheduler entry, `status` prints the
  * cached segment. Reads GitHub through `gh`; opens PAL items locally, never writes to
- * GitHub. A writable, connected run also refreshes the verified Trivy release advisory cache.
+ * GitHub. A writable, connected run also refreshes verified Aqua release advisories.
  */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -71,12 +71,12 @@ async function projectSettings(): Promise<kitConfig | undefined> {
   return loadConfig(path);
 }
 
-async function refreshTrivyAdvisories(cwd: string, config: kitConfig | undefined): Promise<void> {
+async function refreshAquaAdvisories(cwd: string, config: kitConfig | undefined): Promise<void> {
   const inheritedAirGap = resolveAirGap(config?.air_gap).enabled;
   if (inheritedAirGap || !config?.tools) return;
   try {
-    const { checkMiseAquaTrivyAdvisories } = await import("../check-mise-aqua-advisories.js");
-    await checkMiseAquaTrivyAdvisories(cwd, config.tools, { inheritedAirGap, online: true });
+    const { checkMiseAquaAdvisories } = await import("../check-mise-aqua-advisories.js");
+    await checkMiseAquaAdvisories(cwd, config.tools, { inheritedAirGap, online: true });
   } catch {
     // The PR ranking remains available. The advisory check reports missing or stale evidence.
   }
@@ -92,7 +92,7 @@ async function cmdWatchRun(): Promise<boolean> {
   const readOnly = isReadOnlyMode();
   const cwd = process.cwd();
   if (!readOnly) {
-    await refreshTrivyAdvisories(cwd, config);
+    await refreshAquaAdvisories(cwd, config);
     writeWatchCache(cwd, cache);
   }
   let opened: string[] = [];

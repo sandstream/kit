@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { it, type TestContext } from "node:test";
 
-import { observeMiseAquaTrivy } from "./check-mise-aqua-inventory.js";
+import { observeMiseAquaInstallation } from "./check-mise-aqua-inventory.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const bytes = Buffer.from("synthetic Trivy fixture\n");
@@ -24,6 +24,8 @@ const pin = {
   sha256: createHash("sha256").update(bytes).digest("hex"),
   size: bytes.length,
 };
+const trivy = { directory: "aqua-aquasecurity-trivy", executable: "trivy" };
+const trufflehog = { directory: "aqua-trufflesecurity-trufflehog", executable: "trufflehog" };
 const posix = {
   skip: process.platform === "win32" && "Aqua observation requires POSIX permissions",
 };
@@ -38,15 +40,22 @@ function fixture(t: TestContext) {
   return { root, home, installs, roots };
 }
 
-function writeBinary(installs: string, version = pin.version, content = bytes): string {
-  const path = join(installs, "aqua-aquasecurity-trivy", version, "trivy");
+function writeBinary(installs: string, version = pin.version, content = bytes, layout = trivy) {
+  const path = join(installs, layout.directory, version, layout.executable);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content, { mode: 0o700 });
   return path;
 }
 
+function observeTrivy(
+  releasePin: typeof pin,
+  roots: Parameters<typeof observeMiseAquaInstallation>[1],
+) {
+  return observeMiseAquaInstallation(releasePin, roots, trivy);
+}
+
 function assertGap(
-  observed: ReturnType<typeof observeMiseAquaTrivy>,
+  observed: ReturnType<typeof observeMiseAquaInstallation>,
   status: "missing" | "partial" | "unsupported",
   reason: RegExp,
 ): void {
@@ -64,7 +73,7 @@ it(
     const data = join(root, "data");
     writeBinary(join(data, "installs"), pin.version, Buffer.from("wrong"));
     writeBinary(installs, "1.2.4");
-    const observed = observeMiseAquaTrivy(pin, {
+    const observed = observeTrivy(pin, {
       home,
       env: { MISE_INSTALLS_DIR: installs, MISE_DATA_DIR: data },
     });
@@ -86,7 +95,7 @@ it("uses the mise data directory before XDG and home defaults", posix, (t) => {
     [{ XDG_DATA_HOME: xdg }, xdgPath],
     [{}, homePath],
   ] as const) {
-    const observed = observeMiseAquaTrivy(pin, { home, env });
+    const observed = observeTrivy(pin, { home, env });
     assert.ok(observed.kind === "match");
     assert.equal(observed.path, path);
   }
@@ -100,7 +109,7 @@ it("canonicalizes an ancestor alias and invalidates the observation when it move
   const path = writeBinary(join(first, "installs"));
   writeBinary(join(second, "installs"));
   symlinkSync(first, alias, "dir");
-  const observed = observeMiseAquaTrivy(pin, {
+  const observed = observeTrivy(pin, {
     home,
     env: { MISE_INSTALLS_DIR: join(alias, "installs") },
   });
@@ -118,7 +127,7 @@ it("does not follow a link at the installs root, concrete version or binary", po
   const linkedRoot = join(root, "linked-installs");
   symlinkSync(installs, linkedRoot, "dir");
   assertGap(
-    observeMiseAquaTrivy(pin, { home, env: { MISE_INSTALLS_DIR: linkedRoot + "/" } }),
+    observeTrivy(pin, { home, env: { MISE_INSTALLS_DIR: linkedRoot + "/" } }),
     "unsupported",
     /nonphysical directory/,
   );
@@ -127,16 +136,16 @@ it("does not follow a link at the installs root, concrete version or binary", po
   const externalSlot = join(root, "external-version");
   renameSync(slot, externalSlot);
   symlinkSync(externalSlot, slot, "dir");
-  assertGap(observeMiseAquaTrivy(pin, roots), "unsupported", /nonphysical directory/);
+  assertGap(observeTrivy(pin, roots), "unsupported", /nonphysical directory/);
 
   unlinkSync(slot);
   mkdirSync(slot);
   symlinkSync(join(externalSlot, "trivy"), path, "file");
-  assertGap(observeMiseAquaTrivy(pin, roots), "unsupported", /regular file/);
+  assertGap(observeTrivy(pin, roots), "unsupported", /regular file/);
 
   unlinkSync(path);
   linkSync(join(externalSlot, "trivy"), path);
-  assertGap(observeMiseAquaTrivy(pin, roots), "unsupported", /singly linked/);
+  assertGap(observeTrivy(pin, roots), "unsupported", /singly linked/);
 });
 
 it("reports incomplete and alternate installed layouts as coverage gaps", posix, (t) => {
@@ -144,10 +153,10 @@ it("reports incomplete and alternate installed layouts as coverage gaps", posix,
   const path = writeBinary(installs);
   const incomplete = join(dirname(path), "incomplete");
   symlinkSync(join(dirname(path), "missing"), incomplete, "file");
-  assertGap(observeMiseAquaTrivy(pin, roots), "partial", /marked incomplete/);
+  assertGap(observeTrivy(pin, roots), "partial", /marked incomplete/);
   unlinkSync(incomplete);
   mkdirSync(join(dirname(path), ".mise-bins"));
-  assertGap(observeMiseAquaTrivy(pin, roots), "unsupported", /alternate bin layout/);
+  assertGap(observeTrivy(pin, roots), "unsupported", /alternate bin layout/);
 });
 
 it(
@@ -158,16 +167,16 @@ it(
     const different = Buffer.from(bytes);
     different[0] ^= 1;
     const path = writeBinary(installs, pin.version, different);
-    assert.deepEqual(observeMiseAquaTrivy(pin, roots), { kind: "mismatch" });
+    assert.deepEqual(observeTrivy(pin, roots), { kind: "mismatch" });
     writeFileSync(path, bytes.subarray(1));
-    assert.deepEqual(observeMiseAquaTrivy(pin, roots), { kind: "mismatch" });
+    assert.deepEqual(observeTrivy(pin, roots), { kind: "mismatch" });
     writeFileSync(path, bytes);
     chmodSync(path, 0o600);
-    assert.deepEqual(observeMiseAquaTrivy(pin, roots), { kind: "mismatch" });
+    assert.deepEqual(observeTrivy(pin, roots), { kind: "mismatch" });
     chmodSync(path, 0o722);
-    assert.deepEqual(observeMiseAquaTrivy(pin, roots), { kind: "mismatch" });
+    assert.deepEqual(observeTrivy(pin, roots), { kind: "mismatch" });
     unlinkSync(path);
-    assertGap(observeMiseAquaTrivy(pin, roots), "missing", /binary was not found/);
+    assertGap(observeTrivy(pin, roots), "missing", /binary was not found/);
   },
 );
 
@@ -177,7 +186,7 @@ it(
   (t) => {
     const { installs, roots } = fixture(t);
     const path = writeBinary(installs);
-    const observed = observeMiseAquaTrivy(pin, roots);
+    const observed = observeTrivy(pin, roots);
     assert.ok(observed.kind === "match");
     renameSync(path, path + ".old");
     writeBinary(installs);
@@ -196,7 +205,35 @@ it(
       { ...pin, size: 257 * 1024 * 1024 },
       { ...pin, sha256: "bad" },
     ]) {
-      assertGap(observeMiseAquaTrivy(candidate, roots), "unsupported", /release pin/);
+      assertGap(observeTrivy(candidate, roots), "unsupported", /release pin/);
     }
   },
 );
+
+it("binds TruffleHog to its own pinned slot and rechecks that exact binary", posix, (t) => {
+  const { installs, roots } = fixture(t);
+  writeBinary(installs);
+  writeBinary(installs, "1.2.4", bytes, trufflehog);
+  assertGap(observeMiseAquaInstallation(pin, roots, trufflehog), "missing", /installation/);
+
+  const path = writeBinary(installs, pin.version, bytes, trufflehog);
+  const observed = observeMiseAquaInstallation(pin, roots, trufflehog);
+  assert.ok(observed.kind === "match");
+  assert.equal(observed.path, path);
+  assert.equal(observed.unchanged(), true);
+  renameSync(path, path + ".old");
+  writeBinary(installs, pin.version, bytes, trufflehog);
+  assert.equal(observed.unchanged(), false);
+});
+
+it("rejects a layout that traverses to an otherwise matching Aqua file", posix, (t) => {
+  const { installs, roots } = fixture(t);
+  writeBinary(installs);
+  for (const layout of [
+    { ...trivy, directory: `${trufflehog.directory}/../${trivy.directory}` },
+    { ...trivy, executable: `../${pin.version}/${trivy.executable}` },
+    { ...trivy, executable: `..\\${pin.version}\\${trivy.executable}` },
+  ]) {
+    assertGap(observeMiseAquaInstallation(pin, roots, layout), "unsupported", /path components/);
+  }
+});

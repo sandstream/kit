@@ -113,8 +113,8 @@ async function refreshToolAdvisories(root: string): Promise<ToolAdvisoryRow[]> {
   // The upstream report still works in projects without a valid Kit config.
   const config = await loadConfig(resolveConfigPath()).catch(() => undefined);
   if (!config || resolveAirGap(config.air_gap).enabled) return [];
-  const { checkMiseAquaTrivyAdvisories } = await import("../check-mise-aqua-advisories.js");
-  const rows = await checkMiseAquaTrivyAdvisories(root, config.tools, { online: true });
+  const { checkMiseAquaAdvisories } = await import("../check-mise-aqua-advisories.js");
+  const rows = await checkMiseAquaAdvisories(root, config.tools, { online: true });
   if (rows.length === 0) return [];
   const { securityCheckToJson } = await import("../check-run.js");
   return rows.map(securityCheckToJson);

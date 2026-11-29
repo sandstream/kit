@@ -6,15 +6,16 @@ import { readRegularFileDigest, sameFileObservation } from "./regular-file-diges
 
 const VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const SHA256 = /^[a-f0-9]{64}$/;
+const COMPONENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const MAX_BINARY_BYTES = 256 * 1024 * 1024;
-const INSTALL_NAME = "aqua-aquasecurity-trivy";
 const unavailable: ScannerGap = {
   status: "unavailable",
-  reason: "the pinned mise Aqua Trivy installation could not be read or changed during observation",
+  reason: "the pinned mise Aqua installation could not be read or changed during observation",
 };
 
 type Roots = { home: string; env: NodeJS.ProcessEnv };
 type Pin = { version: string; size: number; sha256: string };
+type Layout = { directory: string; executable: string };
 type Directory = { path: string; stat: BigIntStats };
 type Observation =
   | { kind: "match"; path: string; unchanged: () => boolean }
@@ -48,18 +49,18 @@ function installRoot({ home, env }: Roots): string {
 
 function physicalDirectory(path: string): Directory {
   const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  if (!stat) fail("missing", "the pinned mise Aqua Trivy installation was not found");
+  if (!stat) fail("missing", "the pinned mise Aqua installation was not found");
   if (!stat.isDirectory()) {
-    fail("unsupported", "the pinned mise Aqua Trivy installation uses a nonphysical directory");
+    fail("unsupported", "the pinned mise Aqua installation uses a nonphysical directory");
   }
   return { path, stat };
 }
 
 function physicalBinary(path: string): BigIntStats {
   const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  if (!stat) fail("missing", "the pinned mise Aqua Trivy binary was not found");
+  if (!stat) fail("missing", "the pinned mise Aqua binary was not found");
   if (!stat.isFile() || stat.nlink !== 1n) {
-    fail("unsupported", "the pinned mise Aqua Trivy binary is not a singly linked regular file");
+    fail("unsupported", "the pinned mise Aqua binary is not a singly linked regular file");
   }
   return stat;
 }
@@ -79,34 +80,44 @@ function validPin(pin: Pin): boolean {
   );
 }
 
-/** Observe one physical installation from a release pin without resolving or invoking a tool. */
-export function observeMiseAquaTrivy(pin: Pin, roots: Roots): Observation {
-  try {
-    if (process.platform === "win32") {
-      fail("unsupported", "the pinned mise Aqua Trivy layout is only supported on POSIX");
-    }
-    if (!validPin(pin)) {
-      fail("unsupported", "the mise Aqua Trivy release pin is not supported");
-    }
+function verifyInput(pin: Pin, { directory, executable }: Layout): void {
+  if (process.platform === "win32") {
+    fail("unsupported", "the pinned mise Aqua layout is only supported on POSIX");
+  }
+  if (!validPin(pin)) fail("unsupported", "the mise Aqua release pin is not supported");
+  if (
+    directory.length > 96 ||
+    !directory.startsWith("aqua-") ||
+    !COMPONENT.test(directory) ||
+    executable.length > 64 ||
+    !COMPONENT.test(executable)
+  ) {
+    fail("unsupported", "the pinned mise Aqua installation uses unsupported path components");
+  }
+}
 
+/** Observe one physical installation from a release pin without resolving or invoking a tool. */
+export function observeMiseAquaInstallation(pin: Pin, roots: Roots, layout: Layout): Observation {
+  try {
+    verifyInput(pin, layout);
     const requested = physicalDirectory(installRoot(roots));
     const canonical = physicalDirectory(realpathSync.native(requested.path));
     if (!sameFileObservation(requested.stat, canonical.stat)) {
       return { kind: "gap", gap: unavailable };
     }
-    const tool = physicalDirectory(join(canonical.path, INSTALL_NAME));
+    const tool = physicalDirectory(join(canonical.path, layout.directory));
     const slot = physicalDirectory(join(tool.path, pin.version));
     const directories = [requested, canonical, tool, slot];
     const incomplete = join(slot.path, "incomplete");
     const alternateBins = join(slot.path, ".mise-bins");
     if (hasEntry(incomplete)) {
-      fail("partial", "the pinned mise Aqua Trivy installation is marked incomplete");
+      fail("partial", "the pinned mise Aqua installation is marked incomplete");
     }
     if (hasEntry(alternateBins)) {
-      fail("unsupported", "the pinned mise Aqua Trivy installation uses an alternate bin layout");
+      fail("unsupported", "the pinned mise Aqua installation uses an alternate bin layout");
     }
 
-    const path = join(slot.path, "trivy");
+    const path = join(slot.path, layout.executable);
     const stat = physicalBinary(path);
 
     const unchanged = (): boolean => {
