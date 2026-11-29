@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -139,4 +139,24 @@ describe("checkUnpublishedCommits", () => {
     const [kept] = await checkUnpublishedCommits(f.root, f.env, now + 25 * HOUR);
     assert.match(kept?.detail ?? "", /^0 commit\(s\)/);
   });
+  it(
+    "runs no program named by repo-local config",
+    { skip: process.platform === "win32" && "needs a POSIX shell script as the planted program" },
+    async (t) => {
+      const f = fixture(t);
+      f.git(f.base, "init", "-q", "--bare", f.remote);
+      f.git(f.root, "remote", "add", "origin", f.remote);
+      f.commit();
+      const marker = join(f.base, "ran");
+      const planted = join(f.base, "planted.sh");
+      writeFileSync(planted, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`);
+      chmodSync(planted, 0o755);
+      f.git(f.root, "config", "log.showSignature", "true");
+      f.git(f.root, "config", "gpg.program", planted);
+      f.git(f.root, "config", "core.fsmonitor", planted);
+      const [row] = await checkUnpublishedCommits(f.root, f.env);
+      assert.match(row?.detail ?? "", /^1 commit\(s\)/);
+      assert.equal(existsSync(marker), false);
+    },
+  );
 });

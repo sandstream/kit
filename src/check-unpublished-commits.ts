@@ -8,7 +8,7 @@
  *
  * Reads, with the remote-tracking refs as last fetched (no network):
  * - the commits that the checked-out HEAD of some worktree reaches and no remote ref contains
- *   (`<heads> --not --remotes`), and the committer time of the oldest one;
+ *   (`rev-list --timestamp <heads> --not --remotes`), and the committer time of the oldest one;
  * - the number of linked worktrees.
  *
  * Only checked-out work counts. A branch kept after its worktree is removed (for example one
@@ -21,6 +21,19 @@ import type { SecurityCheckResult } from "./check-security.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
 const NAME = "unpublished commits";
+
+/**
+ * `kit check` runs in repositories it does not trust. Repo-local config must not start a
+ * program: no fsmonitor hook, and plumbing (`rev-list`) that verifies no signature.
+ */
+const HARDEN = [
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "log.showSignature=false",
+  "-c",
+  "gpg.program=false",
+];
 
 /** Limits from the global rule "publish continuously": 20 commits, one day, and a sane worktree count. */
 export const MAX_UNPUBLISHED_COMMITS = 20;
@@ -63,12 +76,13 @@ export function unpublishedRow(state: UnpublishedState, now: number): SecurityCh
 
 /** Measures `root`; null outside a git work tree or when the repository has no remote. */
 async function measure(root: string, env: NodeJS.ProcessEnv): Promise<UnpublishedState | null> {
-  const opts = { cwd: root, env, timeout: 20_000 };
-  const inside = await execFileNoThrow("git", ["rev-parse", "--is-inside-work-tree"], opts);
+  const opts = { cwd: root, env: { ...env, GIT_OPTIONAL_LOCKS: "0" }, timeout: 20_000 };
+  const git = (args: string[]) => execFileNoThrow("git", [...HARDEN, ...args], opts);
+  const inside = await git(["rev-parse", "--is-inside-work-tree"]);
   if (!inside.ok || inside.stdout.trim() !== "true") return null;
-  const remotes = await execFileNoThrow("git", ["remote"], opts);
+  const remotes = await git(["remote"]);
   if (!remotes.ok || remotes.stdout.trim() === "") return null;
-  const list = await execFileNoThrow("git", ["worktree", "list", "--porcelain"], opts);
+  const list = await git(["worktree", "list", "--porcelain"]);
   if (!list.ok) return null;
   const lines = list.stdout.split("\n");
   const trees = lines.filter((l) => l.startsWith("worktree ")).length;
@@ -76,16 +90,12 @@ async function measure(root: string, env: NodeJS.ProcessEnv): Promise<Unpublishe
     ...new Set(lines.filter((l) => /^HEAD [0-9a-f]{40,64}$/.test(l)).map((l) => l.slice(5))),
   ];
   if (heads.length === 0) return { commits: 0, oldest: null, worktrees: Math.max(0, trees - 1) };
-  const log = await execFileNoThrow(
-    "git",
-    ["log", "--format=%ct", ...heads, "--not", "--remotes"],
-    opts,
-  );
+  const log = await git(["rev-list", "--timestamp", ...heads, "--not", "--remotes"]);
   if (!log.ok) return null;
   let commits = 0;
   let oldest: number | null = null;
   for (const l of log.stdout.split("\n")) {
-    const t = Number(l.trim());
+    const t = Number(l.split(" ")[0]);
     if (!Number.isFinite(t) || t <= 0) continue;
     commits++;
     if (oldest === null || t < oldest) oldest = t;
