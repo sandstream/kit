@@ -7,15 +7,15 @@ import {
   observeOsvCargoSources,
   readOsvProjectCargoCoverage,
 } from "./scan-osv-project-cargo-coverage.js";
-import {
-  observeOsvComposerSources,
-  readOsvProjectComposerCoverage,
-} from "./scan-osv-project-composer-coverage.js";
 import { observeOsvGoSources, readOsvProjectGoCoverage } from "./scan-osv-project-go-coverage.js";
 import {
   observeOsvNpmSources,
   readOsvProjectNpmCoverage,
 } from "./scan-osv-project-npm-coverage.js";
+import {
+  observeOsvRegistrySources,
+  readOsvProjectRegistryCoverage,
+} from "./scan-osv-project-registry-coverage.js";
 import {
   matchesOsvSbomPackages,
   observeOsvSbomComponents,
@@ -45,7 +45,7 @@ export async function runOsvWithCoverage(
   const before = incomplete ? undefined : await observeOsvNpmSources(root, files);
   const cargo = incomplete ? undefined : observeOsvCargoSources(root, files);
   const go = incomplete ? undefined : observeOsvGoSources(root, files);
-  const composer = incomplete ? undefined : observeOsvComposerSources(root, files);
+  const registry = incomplete ? undefined : observeOsvRegistrySources(root, files);
   const process = await runOsvSourceScan(args, (argv) => run(argv, root));
   const report = readOsvReport(process.stdout);
   const evidence = await readCoverage(root, files, incomplete, process, report);
@@ -55,7 +55,7 @@ export async function runOsvWithCoverage(
       npmGap ??
       readOsvProjectCargoCoverage(cargo, report) ??
       readOsvProjectGoCoverage(go, report) ??
-      readOsvProjectComposerCoverage(composer, report);
+      readOsvProjectRegistryCoverage(registry, report);
     if (gap) {
       return {
         ...process,

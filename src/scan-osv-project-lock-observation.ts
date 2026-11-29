@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, type BigIntStats } from "node:fs";
 import { isAbsolute, join, resolve, sep } from "node:path";
+import type { ScannerGap } from "./check-scanner-evidence.js";
 import { readRegularFileDigest, sameFileObservation } from "./regular-file-digest.js";
 import { validatedGitFindingFile } from "./reported-source-evidence.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
@@ -16,6 +17,9 @@ export type OsvProjectLockPlan = {
   absent: ReadonlySet<string>;
   reportPaths: ReadonlyMap<string, string>;
 };
+
+export type OsvVersionedLockPackage = { name: string; version: string; commit?: string };
+export type OsvVersionedLockInventory = readonly OsvVersionedLockPackage[] | ScannerGap;
 
 function physicalPath(path: string): string | undefined {
   try {

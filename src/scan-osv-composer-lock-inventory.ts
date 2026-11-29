@@ -1,19 +1,10 @@
-import { basename } from "node:path";
 import { scannerRecord, type ScannerGap } from "./check-scanner-evidence.js";
-import { sanitizeDisplayText } from "./display-text.js";
-import { isOsvComposerLockName } from "./osv-manifests.js";
-import { isGitCommitHash, type OsvReport } from "./osv-report.js";
-import {
-  observeOsvProjectLocks,
-  osvProjectLockLabel,
-  readOsvProjectLock,
-  sameOsvProjectRoot,
-  type OsvProjectLockPlan,
+import { isGitCommitHash } from "./osv-report.js";
+import type {
+  OsvVersionedLockInventory,
+  OsvVersionedLockPackage,
 } from "./scan-osv-project-lock-observation.js";
 import { hasGoJsonKeyAlias, parseJsonObject } from "./utils/json-object.js";
-
-type ReportedPackage = OsvReport["inventory"][number];
-type Claim = { path: string; packages: ReportedPackage[] };
 
 const MAX_COMPOSER_LOCK_BYTES = 8 * 1024 * 1024;
 const PACKAGE_NAME = /^[a-z0-9]+(?:[_.-][a-z0-9]+)*\/[a-z0-9]+(?:[_.-][a-z0-9]+)*$/;
@@ -25,21 +16,6 @@ const unsupported: ScannerGap = {
   status: "unsupported",
   reason: "a locked Composer package has no supported version or origin",
 };
-
-function composerLock(path: string): boolean {
-  return isOsvComposerLockName(basename(path));
-}
-
-export function observeOsvComposerSources(
-  root: string,
-  files: readonly string[],
-): OsvProjectLockPlan {
-  return observeOsvProjectLocks(root, files.filter(composerLock));
-}
-
-function packageKey(name: string, version: string, commit?: string): string {
-  return JSON.stringify([name, version, commit?.toLowerCase()]);
-}
 
 function isLocalUrl(url: unknown): boolean {
   return typeof url === "string" && url !== "" && (/^file:/i.test(url) || !REMOTE_URL.test(url));
@@ -87,7 +63,7 @@ function lockedReference(
   return isGitCommitHash(distRef) ? { commit: identity } : {};
 }
 
-function lockedPackage(row: unknown): { name: string; key: string } | ScannerGap {
+function lockedPackage(row: unknown): OsvVersionedLockPackage | ScannerGap {
   if (!scannerRecord(row) || hasGoJsonKeyAlias(row, ["name", "version", "dist", "source"]))
     return malformed;
   const { name, version, dist, source } = row;
@@ -102,10 +78,10 @@ function lockedPackage(row: unknown): { name: string; key: string } | ScannerGap
   const reference = lockedReference(dist, source, version);
   if ("status" in reference) return reference;
   if (!reference.commit && /(?:^dev-|-dev$)/i.test(version)) return unsupported;
-  return { name, key: packageKey(name, version, reference.commit) };
+  return { name, version, ...reference };
 }
 
-function composerInventory(bytes: Buffer): Set<string> | ScannerGap {
+export function readOsvComposerLockInventory(bytes: Buffer): OsvVersionedLockInventory {
   const parsed = parseJsonObject(bytes, MAX_COMPOSER_LOCK_BYTES);
   if ("issues" in parsed) return malformed;
   const { packages, "packages-dev": devPackages } = parsed.value;
@@ -116,84 +92,15 @@ function composerInventory(bytes: Buffer): Set<string> | ScannerGap {
   )
     return malformed;
   const names = new Set<string>();
-  const keys = new Set<string>();
+  const result: OsvVersionedLockPackage[] = [];
   for (const rows of [packages, devPackages]) {
     for (const row of rows) {
       const identity = lockedPackage(row);
       if ("status" in identity) return identity;
       if (names.has(identity.name)) return malformed;
       names.add(identity.name);
-      keys.add(identity.key);
+      result.push(identity);
     }
   }
-  return keys;
-}
-
-function composerClaims(
-  plan: OsvProjectLockPlan,
-  report: OsvReport,
-): Map<string, Claim> | ScannerGap {
-  const claims = new Map<string, Claim>();
-  for (const [source, packages] of report.inventoryBySource) {
-    if (!composerLock(source.path)) continue;
-    const file = osvProjectLockLabel(plan, source.path);
-    if (!file) return { status: "partial", reason: "OSV reported an unobserved composer.lock" };
-    if (source.type !== "lockfile" || claims.has(file))
-      return {
-        status: "partial",
-        reason: `OSV reported ambiguous coverage for ${sanitizeDisplayText(file)}`,
-      };
-    claims.set(file, { path: source.path, packages });
-  }
-  return claims;
-}
-
-function reportedPackageKey(pkg: ReportedPackage): string | undefined {
-  if (pkg.ecosystem !== "Packagist" || !pkg.version || (pkg.reportedRevision && !pkg.commit))
-    return undefined;
-  return packageKey(pkg.name, pkg.version, pkg.commit);
-}
-
-function compareComposerPackages(
-  bytes: Buffer,
-  packages: ReportedPackage[],
-): ScannerGap | undefined {
-  const inventory = composerInventory(bytes);
-  if ("status" in inventory) return inventory;
-  const reported = new Set(packages.map(reportedPackageKey));
-  if (
-    inventory.size !== packages.length ||
-    reported.size !== packages.length ||
-    [...inventory].some((key) => !reported.has(key))
-  )
-    return {
-      status: "partial",
-      reason: "OSV's package inventory does not match the Composer lockfile",
-    };
-  return undefined;
-}
-
-export function readOsvProjectComposerCoverage(
-  plan: OsvProjectLockPlan | undefined,
-  report: OsvReport,
-): ScannerGap | undefined {
-  if (!plan || report.gap || report.unidentifiedSource) return undefined;
-  if (!sameOsvProjectRoot(plan))
-    return { status: "partial", reason: "The Composer source directory changed during the scan" };
-  const claims = composerClaims(plan, report);
-  if ("status" in claims) return claims;
-  for (const file of plan.files.keys()) {
-    const label = sanitizeDisplayText(file);
-    const claim = claims.get(file);
-    if (!claim) return { status: "partial", reason: `OSV did not identify ${label}` };
-    const bytes = readOsvProjectLock(plan, file, claim.path);
-    if (!bytes)
-      return {
-        status: "partial",
-        reason: `${label} could not be verified or changed during the scan`,
-      };
-    const gap = compareComposerPackages(bytes, claim.packages);
-    if (gap) return { ...gap, reason: `${label}: ${gap.reason}` };
-  }
-  return undefined;
+  return result;
 }

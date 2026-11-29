@@ -63,11 +63,13 @@ export function isOsvCargoLockName(name: string): boolean {
   );
 }
 
-export function isOsvComposerLockName(name: string): boolean {
-  return (
-    name === "composer.lock" ||
-    (process.platform === "win32" && name.toLowerCase() === "composer.lock")
-  );
+export function osvRegistryLockKind(name: string): "composer" | "gem" | "pub" | undefined {
+  const windows = process.platform === "win32";
+  const file = windows ? name.toLowerCase() : name;
+  if (file === "composer.lock") return "composer";
+  if (file === "gems.locked" || file === (windows ? "gemfile.lock" : "Gemfile.lock")) return "gem";
+  if (file === "pubspec.lock") return "pub";
+  return undefined;
 }
 
 function isOsvGoModName(name: string): boolean {
@@ -101,11 +103,10 @@ async function walkOsvManifests(
     const inventory =
       isOsvCargoLockName(entry.name) ||
       isOsvGoModName(entry.name) ||
-      isOsvComposerLockName(entry.name);
-    const expected =
-      inventory || (delegate ? isDelegateFile(entry.name, dir) : CHECK_FILES.has(entry.name));
-    const includeLink = delegate || inventory;
-    if (expected && (entry.isFile() || (includeLink && entry.isSymbolicLink()))) {
+      osvRegistryLockKind(entry.name) !== undefined;
+    const expected = delegate ? isDelegateFile(entry.name, dir) : CHECK_FILES.has(entry.name);
+    // The inventory reader must see an exact lock name even when its file type prevents reading it.
+    if (inventory || (expected && (entry.isFile() || (delegate && entry.isSymbolicLink())))) {
       files.push(relative(root, path));
     }
     if (npmFiles && entry.isFile() && NPM_LOCK_FILES.has(entry.name)) {
