@@ -9,6 +9,7 @@ import { relative } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 import type { SyncFinding } from "./memory/pal.js";
 import { resolveLocalProjectPath } from "./memory/project.js";
+import { isReadOnlyMode } from "./read-only-mode.js";
 
 const TRACK_WARN = new Set(["secrets", "exposure", "supply-chain"]);
 
@@ -75,7 +76,8 @@ export function advisoryFindings(results: SecurityCheckResult[]): SyncFinding[] 
 /**
  * Sync security findings into the PAL ledger (track + auto-close cleared ones).
  * Fail-open: returns the sync counts, or null if the store is unavailable —
- * tracking must never break the calling command.
+ * tracking must never break the calling command. Read-only checks report findings
+ * without opening the ledger for writes.
  *
  * `scope` is the dimensions the run actually covered (null for a full run). A run that skipped the
  * security dimension has an empty security list that says nothing about the open findings, so it
@@ -86,7 +88,7 @@ export async function syncSecurityFindings(
   results: SecurityCheckResult[],
   scope: readonly string[] | null = null,
 ): Promise<{ added: number; reopened: number; closed: string[] } | null> {
-  if (scope !== null && !scope.includes("security")) return null;
+  if (isReadOnlyMode() || (scope !== null && !scope.includes("security"))) return null;
   try {
     const { openMemoryDb } = await import("./memory/db.js");
     const { palSyncFindings, palPrune } = await import("./memory/pal.js");
