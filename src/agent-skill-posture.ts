@@ -11,8 +11,9 @@
  * values were declared and which are defaults. Read-only; nothing is run.
  *
  * Other harnesses keep project skills in folders this row does not read (`.cursor/skills`,
- * `.opencode/skills`, `.gemini/skills`, `.github/skills`). A skill installed there was absent with
- * no word said (kit-research unslop-anything-vs-kit), so a folder that exists is named as unread.
+ * `.opencode/skills`, `.gemini/skills`, `.github/skills`, `.grok/skills`). A skill installed there
+ * was absent with no word said (kit-research unslop-anything-vs-kit; `.grok/skills` from
+ * ub-mode-vs-kit, whose subject installs there), so a folder that exists is named as unread.
  * Reading them is a separate decision: each vendor's layout has to be checked first.
  */
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
@@ -147,6 +148,9 @@ const UNREAD_PROJECT_SKILL_DIRS: [rel: string, harness: string][] = [
   [".opencode/skills", "OpenCode"],
   [".gemini/skills", "Gemini CLI"],
   [".github/skills", "GitHub Copilot"],
+  // The path comes from a skill's install instructions (kit-research ub-mode-vs-kit), not from a
+  // vendor document; naming a folder that exists is safe either way.
+  [".grok/skills", "Grok"],
 ];
 
 function isDir(path: string): boolean {
