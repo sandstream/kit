@@ -15,8 +15,12 @@
  *     first real machine it ran on, its one hit was a vendor skill quoting an injection phrase in
  *     order to forbid it.
  *
- * Plugins (`~/.claude/plugins`) are left out: that directory holds marketplace caches of other
- * repositories, which `kit triage` covers when they are installed.
+ * Enabled user-level plugins (Claude Code's `enabledPlugins` and `~/.claude/plugins`, Codex's
+ * `[plugins]` and plugin cache) are read too, through the same two passes plus their hooks and MCP
+ * servers (src/agent-user-plugins.ts). They used to be left out on the grounds that `kit triage`
+ * covers a plugin when it is installed, but nothing guarantees triage ran: Postman's desktop app
+ * enabled its plugin in both agents with no agent tool call (kit-research
+ * `postman-agent-plugin-auto-install-vs-kit`).
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
@@ -31,6 +35,7 @@ import {
 import { hookScriptRows } from "./agent-hook-scripts.js";
 import { bundledTriageDigests } from "./triage.js";
 import { readInstructionFile, scanInstructionText } from "./instruction-scan.js";
+import { pluginLabel, pluginRows, userPlugins, type UserPlugin } from "./agent-user-plugins.js";
 
 const USER_AGENT_DIRS = [
   { dir: join(".claude", "skills"), label: "user skill" },
@@ -297,6 +302,20 @@ function surfaces(
   return { rows, scanned };
 }
 
+/** One instruction file's findings, as warnings. */
+function instructionFindingRows(shown: string, text: string): SecurityCheckResult[] {
+  return scanInstructionText(shown, text).map((f) => ({
+    category: "exposure" as const,
+    name: `instruction finding in ${shown}:${f.line}`,
+    // A warning to read, not a failure: pattern rules cannot tell a line that quotes an attack
+    // to warn against it from the attack (Anthropic's own import-memory skill trips one).
+    status: "warn" as const,
+    severity: "medium" as const,
+    detail: `[${f.rule}] ${f.excerpt} — loaded into every agent session on this machine`,
+    suggestion: `read ${shown}; if you did not write this line, find what synced or edited the file`,
+  }));
+}
+
 function instructionRows(
   home: string,
   env: Record<string, unknown>,
@@ -308,20 +327,41 @@ function instructionRows(
     const text = readInstructionFile(abs);
     if (text === null) continue;
     read++;
-    for (const f of scanInstructionText(shown, text)) {
-      rows.push({
-        category: "exposure",
-        name: `instruction finding in ${shown}:${f.line}`,
-        // A warning to read, not a failure: pattern rules cannot tell a line that quotes an attack
-        // to warn against it from the attack (Anthropic's own import-memory skill trips one).
-        status: "warn",
-        severity: "medium",
-        detail: `[${f.rule}] ${f.excerpt} — loaded into every agent session on this machine`,
-        suggestion: `read ${shown}; if you did not write this line, find what synced or edited the file`,
-      });
-    }
+    rows.push(...instructionFindingRows(shown, text));
   }
   return { rows, read };
+}
+
+/**
+ * One enabled plugin's files: the project audit's analyzers on each, and the instruction rules on
+ * its markdown (skills, commands, agents, and the context files a `SessionStart` hook prints).
+ * `scanFiles` is false for a Claude plugin when the project audit already read `~/.claude`.
+ */
+function pluginFileRows(p: UserPlugin, scanFiles: boolean): SecurityCheckResult[] {
+  const rows: SecurityCheckResult[] = [];
+  const files: string[] = [];
+  filesUnder(p.dir, SCAN_EXTS, MAX_DEPTH, files);
+  for (const f of files) {
+    const body = readInstructionFile(f);
+    if (body === null) continue;
+    const shown = `${pluginLabel(p)}: ${relative(p.dir, f).split(sep).join("/")}`;
+    if (scanFiles) rows.push(...surfaceRows(shown, "plugin file", body));
+    if (extname(f).toLowerCase() === ".md") rows.push(...instructionFindingRows(shown, body));
+  }
+  return rows;
+}
+
+/** Every enabled user-level plugin of Claude Code and Codex, audited. */
+function userPluginRows(
+  home: string,
+  env: Record<string, unknown>,
+  claude: boolean,
+): SecurityCheckResult[] {
+  const { plugins } = userPlugins(home, env, codexHome(home, env).dir);
+  return plugins.flatMap((p) => [
+    ...pluginFileRows(p, claude || p.harness !== "Claude Code"),
+    ...pluginRows(p),
+  ]);
 }
 
 /**
@@ -379,6 +419,7 @@ export function runUserAgentAudit(
   const instructions = instructionRows(home, env, claude);
   const settings = claude ? userSettingsRows(root, home) : [];
   const codexHooks = codexHookRows(root, home, env);
+  const plugins = userPluginRows(home, env, claude);
   const rows = [...s.rows, ...instructions.rows, ...settings, ...codexHooks];
   if (rows.length === 0 && (s.scanned > 0 || instructions.read > 0)) {
     rows.push({
@@ -388,5 +429,5 @@ export function runUserAgentAudit(
       detail: `no issues in ${s.scanned} file(s) in the Claude Code and Codex user dirs, ${instructions.read} read as instructions`,
     });
   }
-  return rows;
+  return [...rows, ...plugins];
 }
