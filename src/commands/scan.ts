@@ -19,6 +19,7 @@ import {
 } from "../scan-plan.js";
 import type { IntelStatus } from "../exploit-intel.js";
 import {
+  dedupKey,
   scanHealthGate,
   type AirGapPlan,
   type MergedFinding,
@@ -474,6 +475,17 @@ function hasCompletedScan(runs: ScannerRun[]): boolean {
   return runs.some((run) => run.status === "ran");
 }
 
+/**
+ * `[grype]` for one scanner. For several: findings merge by advisory id (`dedupKey`), so the row is
+ * one advisory record each scanner reported, often from a shared feed, not independent
+ * confirmations (kit-research `lean-kernel-checker-diversity-vs-kit`).
+ */
+function reportedBy(m: MergedFinding, key: string): string {
+  if (m.scanners.length < 2) return `[${m.scanners.join("")}]`;
+  const same = key === m.name ? "same finding" : "same advisory id";
+  return `[${m.scanners.join(", ")}: ${same}, not independent confirmations]`;
+}
+
 function printFindings(
   findings: MergedFinding[],
   suppressed: number,
@@ -505,7 +517,7 @@ function printFindings(
       : "";
     const epss = m.epss ? `  ${c.dim}EPSS ${m.epss.score.toFixed(2)}${c.reset}` : "";
     console.log(
-      `  ${color}${sev.toUpperCase().padEnd(8)}${c.reset}${kev} ${m.name}${epss}  ${c.dim}[${m.scanners.join("+")}]${c.reset}`,
+      `  ${color}${sev.toUpperCase().padEnd(8)}${c.reset}${kev} ${m.name}${epss}  ${c.dim}${reportedBy(m, dedupKey(m))}${c.reset}`,
     );
   }
 }

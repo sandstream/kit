@@ -1256,7 +1256,7 @@ async function gateVerdict(
 ): Promise<BashGateVerdict> {
   const heredocs = splitHeredocs(command);
   const refused =
-    policyRefusal(command, heredocs) ??
+    policyRefusal(command, heredocs, cwd) ??
     caTrustRefusal(heredocs) ??
     nestedAgentRefusal(heredocs) ??
     ghTokenRefusal(heredocs);

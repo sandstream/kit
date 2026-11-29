@@ -140,6 +140,10 @@ An advisory group that refers to a missing advisory makes the report incomplete.
 Kit retains the advisories it can read.
 
 `kit scan` reports incomplete delegates separately from their findings.
+Kit merges findings from several delegates by advisory id (CVE or GHSA), or by finding name when there is none.
+A merged row lists every delegate that reported it, for example `[osv-scanner, trivy, grype: same advisory id, not independent confirmations]`.
+Those delegates read one advisory record, often from a shared feed, so the list is not corroboration.
+In `--json`, the finding's `scanners` array holds the same list.
 `kit scan --strict` rejects incomplete coverage.
 A required delegate must complete its scan before the scanner gate can pass.
 A baseline update also needs a completed scan and an approved scanner gate.
@@ -205,6 +209,8 @@ The JSON security rows use `evidenceStatus` to distinguish complete, complete-em
 Kit keeps readable findings when the scanner returns incomplete evidence.
 The strict security gate fails a check whose coverage remains unverified.
 Trivy requires a reported target for the scan type.
+A Trivy scan of the project must report the local tree: `filesystem` for a plain directory, or `repository` for a git root, which Trivy 0.76 reports for an ordinary clone. Kit reads both the same way.
+An image, VM, SBOM, cloud-account or remote-repository report is unsupported for these checks.
 Its configuration check compares the report with discovered Dockerfile, Compose, and Terraform targets.
 Terraform targets match by directory. If a scanner omits a Compose file, its coverage remains unverified.
 The filesystem check covers files and does not inspect a built image.

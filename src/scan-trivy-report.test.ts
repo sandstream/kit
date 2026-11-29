@@ -145,6 +145,13 @@ it("requires coverage of each Terraform module and never counts it as package co
         expected,
       );
     assert.equal(readConfig([file], ["main.tf"]).evidence.status, "complete");
+    // Trivy 0.76 reports a git root as "repository" (kit-research vps-ssh-bruteforce-vs-kit).
+    const gitRoot = { ...fsReport, ArtifactType: "repository", Results: [file] };
+    const repository = readTrivyReport(JSON.stringify(gitRoot), "trivy-config", ".", root, [
+      "main.tf",
+    ]);
+    assert.equal(repository.evidence.status, "complete");
+    assert.deepEqual(repository.findings, readConfig([file], ["main.tf"]).findings);
     assert.equal(
       readConfig(
         [row, { ...row, Target: "infra", MisconfSummary: { Exceptions: 1 } }],
