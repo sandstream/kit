@@ -47,6 +47,16 @@ The same reading applies when the agent CLI is run through its npm package
 and `codex plugin marketplace upgrade` fetch from a marketplace that was triaged when it was added
 and pass. Other harnesses that install plugins only from their own UI are not covered.
 
+## Removing a worktree
+
+`gate-bash` refuses `git worktree remove --force` (also `-f`, `-f -f` and any prefix of `--force`) as a
+command that cannot be undone, in the same class as `git clean -f` and `git reset --hard`: it deletes a
+worktree that still holds uncommitted changes or untracked files. The refusal asks the person to run it.
+
+Plain `git worktree remove <path>` stays allowed, because git itself refuses a worktree with uncommitted
+or untracked work. `git worktree prune` stays allowed too: it only drops git's records of worktrees whose
+directories are already gone. A plain `rm -rf <worktree>` of a sibling directory is not covered.
+
 ## Bare installs
 
 A bare `npm install`, `npm ci`, `npm update`, `pnpm install`, `yarn` or `bun install` names no package.

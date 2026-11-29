@@ -48,6 +48,22 @@ const BLOCKED: Array<[string, string, string]> = [
     "deletes an unmerged branch",
     "git branch --delete --force",
   ],
+  [
+    "git worktree remove --force ../wt-old",
+    "discards uncommitted work",
+    "git worktree remove --force",
+  ],
+  ["git worktree remove -f ../wt-old", "discards uncommitted work", "git worktree remove --force"],
+  [
+    "git worktree remove ../wt-old -f -f",
+    "discards uncommitted work",
+    "git worktree remove --force",
+  ],
+  [
+    "git -C repo worktree remove --forc wt",
+    "discards uncommitted work",
+    "git worktree remove --force",
+  ],
   // recursive deletes of what cannot be rebuilt
   ["rm -rf .git", "recursive delete of what cannot be rebuilt", "rm -r .git"],
   ["rm -rf ./.git/", "recursive delete of what cannot be rebuilt", "rm -r ./.git/"],
@@ -122,6 +138,10 @@ const ALLOWED = [
   "git restore --staged .",
   "git switch -c feature",
   "git branch -d feature",
+  "git worktree remove ../wt-old",
+  "git worktree prune",
+  "git worktree add -f ../wt-new feature",
+  "git worktree list",
   "git status",
   "git log --oneline main",
   "rm -rf dist node_modules build .next coverage",
