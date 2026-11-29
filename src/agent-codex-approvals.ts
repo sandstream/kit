@@ -148,27 +148,54 @@ function profileFiles(dir: string): string[] {
   }
 }
 
+/** One Codex config layer: where it is shown, its table, the user table under it, and whether it is the project file. */
+export interface CodexLayer {
+  where: string;
+  table: Table;
+  base: Table;
+  project: boolean;
+}
+
+/**
+ * Every Codex config layer an agent started from `root` may obey: the user `config.toml`, its legacy
+ * `[profiles.<name>]` tables, each `<name>.config.toml` profile file and the project
+ * `.codex/config.toml`. A file that is missing or does not parse is left out.
+ */
+export function codexLayers(
+  root: string,
+  home: string,
+  env: Record<string, unknown> = {},
+): CodexLayer[] {
+  const codex = codexHome(home, env);
+  const user = readToml(join(codex.dir, "config.toml")) ?? {};
+  const layers: CodexLayer[] = [
+    { where: `${codex.shown}/config.toml`, table: user, base: {}, project: false },
+  ];
+  for (const [name, table] of Object.entries(asTable(user.profiles))) {
+    const where = `${codex.shown}/config.toml [profiles.${name}]`;
+    layers.push({ where, table: asTable(table), base: user, project: false });
+  }
+  for (const file of profileFiles(codex.dir)) {
+    const layer = readToml(join(codex.dir, file));
+    const where = `${codex.shown}/${file} (--profile ${file.slice(0, -".config.toml".length)})`;
+    if (layer) layers.push({ where, table: layer, base: user, project: false });
+  }
+  // Run from the home directory, the project file is the user file: report it once.
+  const project = sameDir(join(root, ".codex"), codex.dir)
+    ? null
+    : readToml(join(root, ".codex", "config.toml"));
+  if (project)
+    layers.push({ where: ".codex/config.toml", table: project, base: user, project: true });
+  return layers;
+}
+
 /** Rows for Codex config layers under `root` and the Codex home that turn approvals or the sandbox off. */
 export function runCodexApprovals(
   root: string,
   home: string,
   env: Record<string, unknown> = {},
 ): SecurityCheckResult[] {
-  const codex = codexHome(home, env);
-  const user = readToml(join(codex.dir, "config.toml")) ?? {};
-  const rows: (SecurityCheckResult | null)[] = [layerRow(`${codex.shown}/config.toml`, user, {})];
-  for (const [name, table] of Object.entries(asTable(user.profiles))) {
-    rows.push(layerRow(`${codex.shown}/config.toml [profiles.${name}]`, asTable(table), user));
-  }
-  for (const file of profileFiles(codex.dir)) {
-    const layer = readToml(join(codex.dir, file));
-    const name = file.slice(0, -".config.toml".length);
-    if (layer) rows.push(layerRow(`${codex.shown}/${file} (--profile ${name})`, layer, user));
-  }
-  // Run from the home directory, the project file is the user file: report it once.
-  const project = sameDir(join(root, ".codex"), codex.dir)
-    ? null
-    : readToml(join(root, ".codex", "config.toml"));
-  if (project) rows.push(layerRow(".codex/config.toml", project, user));
-  return rows.filter((r): r is SecurityCheckResult => r !== null);
+  return codexLayers(root, home, env)
+    .map((l) => layerRow(l.where, l.table, l.base))
+    .filter((r): r is SecurityCheckResult => r !== null);
 }
