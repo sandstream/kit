@@ -38,7 +38,7 @@ async function isTracked(root: string, file: string): Promise<boolean> {
   }
 }
 
-async function strictPins(root: string): Promise<boolean> {
+export async function strictPins(root: string): Promise<boolean> {
   try {
     const { loadConfig } = await import("./config.js");
     return (await loadConfig(resolve(root, ".kit.toml"))).scan?.strict_pins === true;

@@ -1,3 +1,0 @@
-### Changed
-
-- **`docs/FEATURES.md` now lists agent config written by programs that are not agents as not covered by the gate.** Desktop apps, installers, IDE extensions and package install scripts write into an agent's config (plugins, hooks, MCP servers, Codex hook trust) without an agent tool call, so kit's pre-tool gate never sees the write; `kit check` and `kit agent-audit` see it only after the fact, on the surfaces they read. Found by kit-research `postman-agent-plugin-auto-install-vs-kit`, where Postman's desktop app enabled a plugin with a `SessionStart` hook in Claude Code and Codex and trusted its own Codex hook.
