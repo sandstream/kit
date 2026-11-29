@@ -215,7 +215,7 @@ it(
 );
 
 const gitIn = (cwd: string, env: NodeJS.ProcessEnv, ...args: string[]): void => {
-  execFileSync("git", ["-C", cwd, ...args], { env, input: "a.txt\n" });
+  execFileSync("git", ["-C", cwd, ...args], { env });
 };
 
 describe(
@@ -232,7 +232,10 @@ describe(
         const wt = join(s.root, "wt");
         gitIn(s.main, s.env, "worktree", "add", "-q", "--no-checkout", wt);
         assert.deepEqual(calls(s), [], "git ran no hook for the add itself");
-        gitIn(wt, s.env, "sparse-checkout", "set", "--no-cone", "--stdin");
+        execFileSync("git", ["-C", wt, "sparse-checkout", "set", "--no-cone", "--stdin"], {
+          env: s.env,
+          input: "a.txt\n",
+        });
         gitIn(wt, s.env, "checkout", "-q");
         assert.deepEqual(calls(s), [`${wt} worktree-gates`]);
       } finally {
