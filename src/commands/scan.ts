@@ -487,7 +487,7 @@ async function printVerdict(v: ScanVerdict, update: boolean): Promise<void> {
   );
   printRuns(v.runs);
   console.log("");
-  printFindings(v, completed, reportedMarks.length);
+  printFindings(v, completed, coverage === "partial", reportedMarks.length);
   const kev = v.findings.filter((f) => f.kev).length;
   if (v.bad > 0) {
     console.log(
@@ -535,14 +535,19 @@ function reportedBy(m: MergedFinding, key: string): string {
   return `[${m.scanners.join(", ")}: ${same}, not independent confirmations]`;
 }
 
-function printFindings(v: ScanVerdict, completed: boolean, reportedMarks: number): void {
-  const { findings, suppressed, scopeGaps, baselineIssue } = v;
+function printFindings(
+  v: ScanVerdict,
+  completed: boolean,
+  incomplete: boolean,
+  reportedMarks: number,
+): void {
+  const { findings, suppressed, baselineIssue } = v;
   if (findings.length === 0) {
     if (!completed) {
       console.log("  No scanner completed. Scan coverage is unverified.");
       return;
     }
-    if (scopeGaps.length > 0) {
+    if (incomplete) {
       console.log(
         `  ${c.yellow}Scan coverage is incomplete. No findings from the completed scans.${c.reset}`,
       );

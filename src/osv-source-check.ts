@@ -4,7 +4,7 @@ import { isAbsolute, relative, resolve, sep } from "node:path";
 import { scannerEvidence, scannerGap, type ScannerGap } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import { sanitizeDisplayText } from "./display-text.js";
-import { findOsvCheckManifests } from "./osv-manifests.js";
+import { findOsvCheckManifests, hasOsvPackageInventory } from "./osv-manifests.js";
 import { OSV_EXITS, readOsvReport, type OsvReport } from "./osv-report.js";
 import { osvFinding } from "./osv-summary.js";
 import {
@@ -75,6 +75,23 @@ export async function checkOsvSourceScope(
   return undefined;
 }
 
+export function unverifiedOsvProjectFiles(
+  report: OsvReport,
+  plannedFiles: readonly string[] = [],
+): ScannerGap | undefined {
+  if (report.gap || report.unidentifiedSource) return undefined;
+  const reported = report.sources.filter(({ type }) => type === "lockfile").map(({ path }) => path);
+  const unverified = [...plannedFiles, ...reported].find((file) => !hasOsvPackageInventory(file));
+  return unverified === undefined
+    ? undefined
+    : {
+        status: "unsupported",
+        reason:
+          "OSV package inventory cannot be independently verified for " +
+          sanitizeDisplayText(unverified),
+      };
+}
+
 function osvInvocation(args: string[], legacy: boolean): string[] {
   const [command, subcommand] = args;
   const explicitMode = command === "scan" && (subcommand === "source" || subcommand === "image");
@@ -107,7 +124,7 @@ export async function checkOsvScanner(
   { resolve: findTool, exec } = deps,
   offline = false,
 ): Promise<SecurityCheckResult> {
-  const [bin, { files, incomplete, npmFiles }] = await Promise.all([
+  const [bin, { files, incomplete, npmFiles, pythonFiles }] = await Promise.all([
     findTool("osv-scanner"),
     findOsvCheckManifests(root),
   ]);
@@ -121,7 +138,7 @@ export async function checkOsvScanner(
     });
   }
 
-  const sources = await planOsvCheckSources(root, files, npmFiles, incomplete);
+  const sources = await planOsvCheckSources(root, files, npmFiles, pythonFiles, incomplete);
   const scanArgs = ["--format", "json", "-r", "."];
   if (offline) scanArgs.push("--offline");
   const result = await runOsvSourceScan(scanArgs, (args) =>
@@ -146,6 +163,7 @@ async function planOsvCheckSources(
   root: string,
   files: string[],
   npmFiles: string[],
+  pythonFiles: string[],
   incomplete: boolean,
 ) {
   if (incomplete) return undefined;
@@ -154,7 +172,7 @@ async function planOsvCheckSources(
     npm,
     cargo: observeOsvCargoSources(root, files),
     go: observeOsvGoSources(root, files),
-    registry: observeOsvRegistrySources(root, files),
+    registry: observeOsvRegistrySources(root, [...files, ...pythonFiles]),
   };
 }
 
@@ -167,7 +185,8 @@ async function formatOsvProjectCheck(
     coverage.gap ??
     readOsvProjectCargoCoverage(sources?.cargo, report) ??
     readOsvProjectGoCoverage(sources?.go, report) ??
-    readOsvProjectRegistryCoverage(sources?.registry, report);
+    readOsvProjectRegistryCoverage(sources?.registry, report, "reported") ??
+    unverifiedOsvProjectFiles(report);
   return formatOsvCheck(report, inventoryGap, coverage.lines);
 }
 

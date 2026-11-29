@@ -130,6 +130,36 @@ describe("kit scan: missing evidence and SARIF export", { skip }, () => {
   });
 });
 
+describe("kit scan: terminal evidence", { skip }, () => {
+  useFixture();
+
+  it("reports incomplete terminal coverage when one scanner finishes and another has no report", async () => {
+    const config = '[scan]\ndelegates = ["grype", "osv-scanner"]\n';
+    tool(f, "grype", "printf '%s\\n' '" + EMPTY_SARIF + "'");
+    tool(f, "osv-scanner", "exit 0");
+
+    const modes = [
+      { config, args: [], exitCode: 0 },
+      { config, args: ["--strict"], exitCode: 1 },
+      {
+        config: config + '[governance.scan]\nrequired_scanners = ["osv-scanner"]\n',
+        args: [],
+        exitCode: 1,
+      },
+    ];
+    for (const mode of modes) {
+      toml(f, mode.config);
+      const result = await scan(f, mode.args, { KIT_EXPLOIT_INTEL: "0" });
+      assert.equal(result.exitCode, mode.exitCode, result.stdout + result.stderr);
+      assert.match(
+        result.stdout,
+        /Scan coverage is incomplete\. No findings from the completed scans\./,
+      );
+      assert.doesNotMatch(result.stdout, /no findings from the scanners that ran/);
+    }
+  });
+});
+
 describe("kit scan: baseline evidence", { skip }, () => {
   useFixture();
 

@@ -117,3 +117,53 @@ it("requires each Ruby and Dart package to match the observed lockfile in both e
     rmTemp(root);
   }
 });
+
+it("binds reported Python packages to each observed requirements file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kit-osv-python-requirements-"));
+  try {
+    const path = "requirements.txt";
+    const input = join(root, path);
+    const core = { package: { ecosystem: "PyPI", name: "fixture-core", version: "1.2.3" } };
+    const peer = { package: { ecosystem: "PyPI", name: "fixture-peer", version: "1.4.0" } };
+    const both = source(path, core, peer);
+    await writeFile(input, "Fixture_Core==1.2.3\nfixture.peer==01.04.0\n");
+    const complete = await inspect(root, [both]);
+    assert.equal(complete.check.evidenceStatus, "complete-empty", complete.check.detail);
+    assert.equal(complete.gate.ok, true);
+
+    const positive = { ...core, vulnerabilities: [{ id: advised }] };
+    const partial = await inspect(root, [source(path, positive)], 1);
+    assert.equal(partial.check.evidenceStatus, "partial");
+    assert.equal(partial.scan.run.reportGap, "partial");
+    assert.equal(partial.gate.ok, false);
+    assert.match(JSON.stringify(partial.scan.findings), /TEST-REGISTRY-COVERAGE/);
+    assert.match(JSON.stringify(partial.check.findingSources), /TEST-REGISTRY-COVERAGE/);
+
+    await writeFile(input, "fixture-core==1.2.3; python_version < '3.11'\nfixture-peer==1.4.0\n");
+    const conditional = await inspect(root, [both]);
+    assert.equal(conditional.check.evidenceStatus, "unsupported");
+    assert.equal(conditional.scan.run.reportGap, "unsupported");
+    assert.equal(conditional.gate.ok, false);
+  } finally {
+    rmTemp(root);
+  }
+});
+
+it("does not credit a named dependency source without an independent inventory", async () => {
+  const root = await mkdtemp(join(tmpdir(), "kit-osv-unverified-lock-"));
+  try {
+    const file = "yarn.lock";
+    await writeFile(join(root, file), '# yarn lockfile v1\nfixture@^1:\n  version "1.2.3"\n');
+    const result = await inspect(root, [source(file)]);
+    assert.equal(result.check.evidenceStatus, "unsupported");
+    assert.equal(result.scan.run.status, "partial");
+    assert.equal(result.scan.run.reportGap, "unsupported");
+    assert.match(result.scan.run.reason ?? "", /yarn[.]lock/);
+    assert.equal(result.gate.ok, false);
+    const optional = scanHealthGate([result.scan.run], {});
+    assert.equal(optional.ok, true);
+    assert.match(optional.warnings.join("\n"), /osv-scanner.*partial/);
+  } finally {
+    rmTemp(root);
+  }
+});

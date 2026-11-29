@@ -2,7 +2,11 @@ import { relative, resolve, sep } from "node:path";
 
 import { findOsvManifests } from "./osv-manifests.js";
 import { OSV_EXITS, readOsvReport } from "./osv-report.js";
-import { checkOsvSourceScope, runOsvSourceScan } from "./osv-source-check.js";
+import {
+  checkOsvSourceScope,
+  runOsvSourceScan,
+  unverifiedOsvProjectFiles,
+} from "./osv-source-check.js";
 import {
   observeOsvCargoSources,
   readOsvProjectCargoCoverage,
@@ -55,7 +59,8 @@ export async function runOsvWithCoverage(
       npmGap ??
       readOsvProjectCargoCoverage(cargo, report) ??
       readOsvProjectGoCoverage(go, report) ??
-      readOsvProjectRegistryCoverage(registry, report);
+      readOsvProjectRegistryCoverage(registry, report) ??
+      unverifiedOsvProjectFiles(report, files);
     if (gap) {
       return {
         ...process,

@@ -116,6 +116,7 @@ it("inventories source formats through the delegate while keeping the check scop
         files: ["go.mod"],
         incomplete: false,
         npmFiles: ["package-lock.json", join("web", "npm-shrinkwrap.json")],
+        pythonFiles: [join("service", "requirements-dev.txt"), join("service", "requirements.txt")],
       });
     },
   ));
@@ -139,6 +140,7 @@ it("limits npm candidates to physical files in the same bounded check walk", () 
         files: ["Cargo.lock"],
         incomplete: true,
         npmFiles: [join("a", "b", "c", "d", "e", "package-lock.json")],
+        pythonFiles: [],
       });
     },
   ));
@@ -153,6 +155,7 @@ it(
         files: [],
         incomplete: false,
         npmFiles: [],
+        pythonFiles: [],
       });
       assert.deepEqual(await findOsvManifests(dir, { delegate: true }), {
         files: ["package-lock.json"],

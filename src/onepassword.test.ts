@@ -1,6 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { check1PasswordStatus, validate1PasswordRef, generate1PasswordRef } from "./onepassword.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 describe("onepassword", () => {
   describe("validate1PasswordRef", () => {
@@ -38,14 +42,22 @@ describe("onepassword", () => {
 
   describe("check1PasswordStatus", () => {
     it("detects when op CLI is not installed", async () => {
-      // This test will fail if op is actually installed
-      // In CI environments, op may be installed, so we skip
-      if (process.env.CI) {
-        return; // Skip in CI
+      const cwd = process.cwd();
+      const path = process.env.PATH;
+      const empty = mkdtempSync(join(tmpdir(), "kit-op-unavailable-"));
+      try {
+        // Isolate both executable resolution and the project vendor-pin lookup.
+        process.chdir(empty);
+        process.env.PATH = empty;
+        const status = await check1PasswordStatus();
+        assert.equal(status.installed, false);
+        assert.equal(status.authenticated, false);
+      } finally {
+        process.chdir(cwd);
+        if (path === undefined) delete process.env.PATH;
+        else process.env.PATH = path;
+        rmTemp(empty);
       }
-
-      const status = await check1PasswordStatus();
-      assert.ok(!status.installed || !status.authenticated);
     });
   });
 });

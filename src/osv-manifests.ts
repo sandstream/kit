@@ -3,17 +3,9 @@ import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
 
-const CHECK_FILES = new Set([
-  "go.mod",
-  "Cargo.lock",
-  "composer.lock",
-  "Gemfile.lock",
-  "pubspec.lock",
-]);
 const NPM_LOCK_FILES = new Set(["package-lock.json", "npm-shrinkwrap.json"]);
 // File names from the OSV source format list and its enabled extractors.
 const DELEGATE_FILES = new Set([
-  ...CHECK_FILES,
   ...NPM_LOCK_FILES,
   "buildscript-gradle.lockfile",
   "bun.lock",
@@ -22,7 +14,6 @@ const DELEGATE_FILES = new Set([
   "deps.json",
   "Directory.Build.props",
   "Directory.Packages.props",
-  "gems.locked",
   "gradle.lockfile",
   "mix.lock",
   "osv-scanner-custom.json",
@@ -49,13 +40,14 @@ function isDelegateFile(name: string, dir: string): boolean {
   return (
     DELEGATE_FILES.has(name) ||
     /\.(?:deps\.json|csproj)$/.test(name) ||
-    (name.endsWith(".txt") && name.includes("requirements")) ||
+    isPythonRequirementsName(name) ||
     (name === "verification-metadata.xml" && basename(dir) === "gradle")
   );
 }
 
 type ManifestOptions = { excludeProviders?: boolean; delegate?: boolean };
 type ManifestInventory = { files: string[]; incomplete: boolean };
+type ReportedLockInputs = { npmFiles: string[]; pythonFiles: string[] };
 
 export function isOsvCargoLockName(name: string): boolean {
   return (
@@ -63,17 +55,37 @@ export function isOsvCargoLockName(name: string): boolean {
   );
 }
 
-export function osvRegistryLockKind(name: string): "composer" | "gem" | "pub" | undefined {
+function isPythonRequirementsName(name: string): boolean {
+  return name.endsWith(".txt") && name.includes("requirements");
+}
+
+export function osvRegistryLockKind(
+  name: string,
+): "composer" | "gem" | "pub" | "python" | undefined {
   const windows = process.platform === "win32";
   const file = windows ? name.toLowerCase() : name;
   if (file === "composer.lock") return "composer";
   if (file === "gems.locked" || file === (windows ? "gemfile.lock" : "Gemfile.lock")) return "gem";
   if (file === "pubspec.lock") return "pub";
+  if (isPythonRequirementsName(file)) return "python";
   return undefined;
 }
 
 function isOsvGoModName(name: string): boolean {
   return name === "go.mod" || (process.platform === "win32" && name.toLowerCase() === "go.mod");
+}
+
+export function hasOsvPackageInventory(file: string): boolean {
+  const base = basename(file);
+  const name = process.platform === "win32" ? base.toLowerCase() : base;
+  return (
+    isOsvCargoLockName(name) ||
+    isOsvGoModName(name) ||
+    // The Go verifier independently refuses unobserved sums before this classification.
+    name === "go.sum" ||
+    osvRegistryLockKind(name) !== undefined ||
+    NPM_LOCK_FILES.has(name)
+  );
 }
 
 export function findOsvManifests(
@@ -85,33 +97,38 @@ export function findOsvManifests(
 
 export async function findOsvCheckManifests(
   root: string,
-): Promise<ManifestInventory & { npmFiles: string[] }> {
-  const npmFiles: string[] = [];
-  const inventory = await walkOsvManifests(root, {}, npmFiles);
-  return { ...inventory, npmFiles: npmFiles.sort() };
+): Promise<ManifestInventory & ReportedLockInputs> {
+  const reported: ReportedLockInputs = { npmFiles: [], pythonFiles: [] };
+  const inventory = await walkOsvManifests(root, {}, reported);
+  return {
+    ...inventory,
+    npmFiles: reported.npmFiles.sort(),
+    pythonFiles: reported.pythonFiles.sort(),
+  };
 }
 
 async function walkOsvManifests(
   root: string,
   { excludeProviders = false, delegate = false }: ManifestOptions,
-  npmFiles?: string[],
+  reported?: ReportedLockInputs,
 ): Promise<ManifestInventory> {
   let remaining = MAX_ENTRIES;
   let incomplete = false;
   const files: string[] = [];
   const collect = (entry: Dirent, dir: string, path: string): void => {
+    const registry = osvRegistryLockKind(entry.name);
     const inventory =
       isOsvCargoLockName(entry.name) ||
       isOsvGoModName(entry.name) ||
-      osvRegistryLockKind(entry.name) !== undefined;
-    const expected = delegate ? isDelegateFile(entry.name, dir) : CHECK_FILES.has(entry.name);
-    // The inventory reader must see an exact lock name even when its file type prevents reading it.
-    if (inventory || (expected && (entry.isFile() || (delegate && entry.isSymbolicLink())))) {
+      (registry !== undefined && (delegate || registry !== "python"));
+    // Keep planned paths even when the node type prevents opening a dependency file.
+    if (inventory || (delegate && isDelegateFile(entry.name, dir))) {
       files.push(relative(root, path));
     }
-    if (npmFiles && entry.isFile() && NPM_LOCK_FILES.has(entry.name)) {
-      npmFiles.push(relative(root, path));
-    }
+    if (!reported) return;
+    const file = relative(root, path);
+    if (entry.isFile() && NPM_LOCK_FILES.has(entry.name)) reported.npmFiles.push(file);
+    if (registry === "python") reported.pythonFiles.push(file);
   };
   const walk = async (dir: string, depth: number): Promise<void> => {
     let entries;
