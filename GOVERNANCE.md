@@ -21,7 +21,7 @@ prod = { read = true, write = false, delete = false }
 # Agent identification and limits
 id = "00000000-0000-0000-0000-000000000000"
 name = "Founding Engineer"
-max_tokens_per_day = 1000000
+max_tokens_per_day = 1000000  # counts nothing yet: no harness reports tokens to it
 max_operations_per_hour = 100
 
 [governance.audit]
@@ -83,11 +83,13 @@ All operations logged to `.kit-audit.jsonl`:
 
 ### 3. Agent Budget Limits
 
-Track token usage and operation counts:
-- Max tokens per day
-- Max operations per hour
-- Block when limits exceeded
-- Reset at midnight (tokens) or hourly (operations)
+Count governed operations:
+- Max operations per hour: each governed kit CLI or MCP operation counts one, and the next one is
+  blocked once the limit is reached. The count resets hourly.
+- Max tokens per day: **counts nothing today.** The ledger adds the token estimate a governed
+  operation passes in, and no caller passes one, so `kit whoami` keeps reading `Tokens: 0/<limit>`
+  and the limit never blocks. kit does not limit what an agent spends on its model. For counts after
+  the fact, `kit usage --tab memory` reports the tokens it indexed from your harness's transcripts.
 
 Governed CLI and MCP operations charge the requested project's allowance before execution.
 A shared local lock serializes admission. The operation itself runs after that lock is released.

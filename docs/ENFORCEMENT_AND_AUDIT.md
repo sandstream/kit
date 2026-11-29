@@ -127,6 +127,38 @@ Deterministic, fail-closed, zero-LLM:
 
 This is the "gravitation": you _can't_ do X. It shapes **how** software gets built.
 
+### What is on by default
+
+Most gates and limits exist but stay off until you turn them on. Measured on 7.6.0, with
+`kit agent-config --non-interactive` in a new repository and no `[governance]` table:
+
+| Gate or limit | Claude Code | Codex | How to turn it on |
+|---|---|---|---|
+| `gate-bash` (install gate, nested-agent and orchestration MCP tools) | **on** (`Bash\|PowerShell`) | **on** (`^Bash$`, once you trust the hook in Codex) | — |
+| `gate-env` (plaintext secrets into `.env*`) | **on** (`Write\|Edit\|NotebookEdit`) | not wired | Claude Code only |
+| `gate-egress` (network outside the signed `[scope].egress`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
+| `gate-fs` (writes outside the signed `[scope].fs`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
+| `gate-limits` (`max_session_minutes`, `max_tool_calls_per_session`, `max_child_agents`) | off, and no limit set | not wired | `kit agent-config --limits-gate` plus the limits under `[governance.agent]`, Claude Code only |
+| Cooling for new releases (`[supply_chain] min_release_age_days`) | **14 days, enforced** | **14 days, enforced** | on; `min_release_age_enforce = false` makes it a warning |
+| `[governance] enabled` (access rules, approvals, operation budget) | off | off | `enabled = true` |
+| `max_operations_per_hour` | 100 once governance is on | same | counts governed kit CLI and MCP operations, whatever the harness |
+| `max_tokens_per_day` | 1,000,000 once governance is on, **counts nothing** | same | no harness or kit command reports tokens to it; see below |
+| GuardDog malware heuristics | off | off | `guarddog = true` under `[scan]` |
+| Semgrep SAST | off | off | `KIT_SEMGREP_CONFIG` |
+
+Cooling is enforced by `gate-bash` and `kit triage`, so it holds wherever the install gate is
+wired. `gate-egress` and `gate-fs` deny everything until a scope is signed, which is why they
+are opt-in. The other harnesses kit wires (Amazon Q, Kiro, Factory Droid, Augment, Antigravity,
+Gemini CLI, Cursor, OpenCode, Cline) get the install gate only; their columns are not listed
+because this table was not measured for them.
+
+**`max_tokens_per_day` limits nothing today.** The ledger adds the token estimate a governed
+operation passes in, and no caller passes one, so the counter stays at 0
+(`kit whoami` reads `Tokens: 0/1,000,000` after any number of governed runs) and the limit
+never blocks. kit does not limit what an agent spends on its model. For counts after the fact,
+`kit usage --tab memory` reports the generated and re-read tokens it indexed from the
+transcripts your harness writes.
+
 ## Mode 2 — the receipt: audit (point-in-time + after-the-fact, evidential)
 
 kit also **produces and verifies proof** — of what happened and what's covered:

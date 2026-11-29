@@ -505,7 +505,7 @@ prod = { read = true, write = false, delete = false }
 [governance.agent]
 id = "agent-123"
 name = "Founding Engineer"
-max_tokens_per_day = 1000000
+max_tokens_per_day = 1000000  # counts nothing yet: no harness reports tokens to it
 max_operations_per_hour = 100
 # Per-session limits, enforced by `kit gate-limits` (opt in: kit agent-config --limits-gate)
 max_session_minutes = 120
@@ -529,7 +529,10 @@ revocation_endpoint = "https://audit.example.com/agents/{agent_id}/status"
 
 - **Environment-based access control**: Different permissions per environment
 - **Audit logging**: All operations logged with automatic secret redaction
-- **Budget limits**: Token (daily) and operation (hourly) tracking
+- **Budget limits**: governed kit operations per hour. `max_tokens_per_day` is checked, but no harness
+  or kit command reports token counts to it, so it stays at 0 and never blocks; `kit usage --tab memory`
+  shows the tokens indexed from transcripts after the fact. See
+  [what is on by default](docs/ENFORCEMENT_AND_AUDIT.md#what-is-on-by-default).
 - **Approval gates**: Interactive prompts for destructive operations
 - **Revocation**: Remote status checking via API
 - **Secret expiration**: warns within 30 days of a secret's expiry date and blocks once it has passed.
