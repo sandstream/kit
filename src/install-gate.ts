@@ -44,6 +44,7 @@ import {
 import { explainUnverifiable } from "./install-gate-refusals.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
+import { tamperRefusal } from "./install-gate-tamper.js";
 import { nestedAgentRefusal } from "./nested-agent-bypass.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
@@ -1249,6 +1250,11 @@ function bareRefusal(command: string, cwd: string, probe: InstallProbe): string 
   return verdicts.find((v) => v?.block)?.reason;
 }
 
+/** Changes to the machine's own security an agent never makes: trusted roots, security controls. */
+function machineRefusal(heredocs: { command: string; expansions: string[] }): string | null {
+  return caTrustRefusal(heredocs) ?? tamperRefusal(heredocs);
+}
+
 async function gateVerdict(
   command: string,
   deps?: GateDeps,
@@ -1257,7 +1263,7 @@ async function gateVerdict(
   const heredocs = splitHeredocs(command);
   const refused =
     policyRefusal(command, heredocs, cwd) ??
-    caTrustRefusal(heredocs) ??
+    machineRefusal(heredocs) ??
     nestedAgentRefusal(heredocs) ??
     ghTokenRefusal(heredocs);
   if (refused) return { block: true, reason: refused, checked: [] };

@@ -365,7 +365,7 @@ function wordsFound(words: string[], depth: number, dirs?: PushDirs): Irreversib
 }
 
 /** Grouping characters glued to a word (`(cd x`, `-f)`) are syntax, not part of it. */
-function segmentWords(segment: string): string[] {
+export function segmentWords(segment: string): string[] {
   const words = shellWords(segment)
     .map((w) => shellWordValue(w).replace(/^[({]+|[)}]+$/g, ""))
     .filter(Boolean);
