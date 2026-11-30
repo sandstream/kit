@@ -74,11 +74,15 @@ import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import {
   gitHistoryScope,
   readBasicSecretGrep,
+  readSecretsIgnore,
+  type SecretsIgnoreEntry,
   readTrufflehogFinding,
   trufflehogHistoryGap,
   type BasicSecretMatch,
 } from "./history-secret-evidence.js";
 import { scanTrackedProviderSecrets, type ProviderSecretHit } from "./tracked-secret-shapes.js";
+
+export { parseSecretsIgnore, type SecretsIgnoreEntry } from "./history-secret-evidence.js";
 
 const exec = promisify(execFile);
 
@@ -1204,42 +1208,6 @@ export interface TrufflehogFinding {
   commit?: string;
 }
 
-/** One accepted historical finding from `.kit-secretsignore`. */
-export interface SecretsIgnoreEntry {
-  commit: string;
-  file: string;
-  detector: string;
-}
-
-/**
- * Parse `.kit-secretsignore` — one accepted historical finding per line, as
- * `<commit>:<file>:<detector>`, with `#` comments and blank lines ignored.
- *
- * Why a file and not a config flag: a repo's history is immutable, so a fixture that
- * was committed once is a finding forever. Without a way to accept it by name, the
- * secrets check sits at warn permanently and stops being read — the failure mode this
- * whole classifier exists to prevent. Unlike a blanket path or regex allowlist, an
- * entry names ONE commit, so it cannot wave through a future occurrence of the same
- * string. (kit's own file records the fixture literals from d9f55af.)
- *
- * `file` may be `*` for the findings trufflehog reports without a path. Commits must be
- * at least 7 hex chars — anything shorter is too ambiguous to accept, and malformed
- * lines are dropped rather than guessed at. Pure.
- */
-export function parseSecretsIgnore(text: string): SecretsIgnoreEntry[] {
-  const entries: SecretsIgnoreEntry[] = [];
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const parts = trimmed.split(":");
-    if (parts.length !== 3) continue;
-    const [commit, file, detector] = parts.map((p) => p.trim());
-    if (!/^[0-9a-f]{7,40}$/i.test(commit) || !file || !detector) continue;
-    entries.push({ commit: commit.toLowerCase(), file, detector });
-  }
-  return entries;
-}
-
 /**
  * True when a finding is explicitly accepted by `.kit-secretsignore`.
  *
@@ -1600,7 +1568,9 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
       return null;
     }
   };
-  const ignores = parseSecretsIgnore(readWorktreeFile(".kit-secretsignore") ?? "");
+  const { entries: ignores, invalidLines } = readSecretsIgnore(
+    readWorktreeFile(".kit-secretsignore") ?? "",
+  );
   const { counts, malformed, findingSources } = classifyTrufflehogReport(
     scan.stdout,
     readWorktreeFile,
@@ -1616,7 +1586,22 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
     scope.limit,
   );
   const row = describeTrufflehogResult(counts, gap);
-  return findingSources.length ? { ...row, findingSources } : row;
+  const described = findingSources.length ? { ...row, findingSources } : row;
+  return describeHistoryIgnoreProblems(described, invalidLines);
+}
+
+function describeHistoryIgnoreProblems(
+  row: SecurityCheckResult,
+  invalidLines: number[],
+): SecurityCheckResult {
+  if (!invalidLines.length) return row;
+  const lines = invalidLines.slice(0, 10).join(", ");
+  const label = invalidLines.length === 1 ? "line" : "lines";
+  return {
+    ...row,
+    status: row.status === "pass" ? "warn" : row.status,
+    detail: `${row.detail}. ${invalidLines.length} invalid .kit-secretsignore entr${invalidLines.length === 1 ? "y" : "ies"}. Check ${label} ${lines} for a valid match and reason.`,
+  };
 }
 
 function describeTrufflehogResult(

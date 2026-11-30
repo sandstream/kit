@@ -7,6 +7,7 @@ import {
 } from "./check-scanner-evidence.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
 import type { TrufflehogFinding } from "./check-security.js";
+import { falsePositiveMarkSchema } from "./finding-evidence.js";
 import { reportedSourcePosition, type FindingSource } from "./reported-source-evidence.js";
 
 const NOT_GIT_REPOSITORY =
@@ -16,6 +17,51 @@ const TRUFFLEHOG_SUMMARY = "finished scanning";
 const TRUFFLEHOG_EXIT_LOG = "exiting with code 183 because results were found";
 const TRUFFLEHOG_HOOK_LOG =
   "Running as a pre-commit hook, overriding default flags for hook context";
+
+export interface SecretsIgnoreEntry {
+  commit: string;
+  file: string;
+  detector: string;
+  reason: string;
+}
+
+const REASON_PREFIX = "# reason:";
+
+function secretsIgnoreEntry(identity: string, precedingLine = ""): SecretsIgnoreEntry | undefined {
+  const parts = identity.split(":").map((part) => part.trim());
+  const [commit, file, detector] = parts;
+  if (parts.length !== 3 || !/^[0-9a-f]{7,40}$/i.test(commit) || !file || !detector)
+    return undefined;
+  const reasonLine = precedingLine.trim();
+  if (!reasonLine.startsWith(REASON_PREFIX)) return undefined;
+  const mark = falsePositiveMarkSchema.safeParse({
+    reason: reasonLine.slice(REASON_PREFIX.length),
+  });
+  if (!mark.success) return undefined;
+  return { commit: commit.toLowerCase(), file, detector, reason: mark.data.reason };
+}
+
+/** Each exception gets the reason on the physical line immediately above it. */
+export function readSecretsIgnore(text: string): {
+  entries: SecretsIgnoreEntry[];
+  invalidLines: number[];
+} {
+  const entries: SecretsIgnoreEntry[] = [];
+  const invalidLines: number[] = [];
+  const lines = text.split("\n");
+  for (const [index, line] of lines.entries()) {
+    const identity = line.trim();
+    if (!identity || identity.startsWith("#")) continue;
+    const entry = secretsIgnoreEntry(identity, lines[index - 1]);
+    if (entry) entries.push(entry);
+    else invalidLines.push(index + 1);
+  }
+  return { entries, invalidLines };
+}
+
+export function parseSecretsIgnore(text: string): SecretsIgnoreEntry[] {
+  return readSecretsIgnore(text).entries;
+}
 
 function trufflehogSource(
   finding: TrufflehogFinding,
