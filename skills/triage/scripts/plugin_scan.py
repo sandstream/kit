@@ -254,7 +254,7 @@ def _judge_hook(rep, source, event, matcher):
 def _scan_script(rep, rel, text):
     """Line-scan one script or command. Returns the kinds it found that a caller combines with other
     evidence ({"credential-payload"}); every finding is also reported here."""
-    hits = set()
+    hits, rules = set(), _sibling("script_rules.py")
     for n, line in enumerate(text.splitlines(), 1):
         # A shell comment starts a word; `github:o/r#<commit>` keeps its ref.
         code = re.split(r"(?:^|\s)#", line, maxsplit=1)[0] if not line.lstrip().startswith("#!") else ""
@@ -271,6 +271,7 @@ def _scan_script(rep, rel, text):
             hits.add("credential-payload")
             rep.warn(f"{rel}:{n}: sends a credential as the body of a network request")
         _pipe_to_shell(rep, f"{rel}:{n}", code)
+        rules.judge(rep, f"{rel}:{n}", code)
     return hits
 
 
