@@ -5,6 +5,7 @@ import {
   type ScannerReport,
 } from "./check-scanner-evidence.js";
 import { parseJsonObject } from "./utils/json-object.js";
+import { reportedSourcePosition } from "./reported-source-evidence.js";
 
 const MAX_SEMGREP_REPORT_BYTES = 64 * 1024 * 1024;
 
@@ -59,13 +60,25 @@ export function readSemgrepDocument(raw: string): SemgrepDocument {
       coverage: { ...report, gap: isOtherScannerFormat(doc) ? "unsupported" : "malformed" },
     };
 
-  for (const entry of doc.results) {
-    const level = semgrepFindingLevel(entry);
-    if (level === undefined) report.gap = "partial";
-    if (level === "blocking" || level === "warning") report.count++;
-    if (level === "blocking") report.blocking = true;
-  }
+  for (const entry of doc.results) addFinding(report, entry);
   return { coverage: assessCoverage(report, doc), document: doc };
+}
+
+function addFinding(report: SemgrepReport, entry: unknown): void {
+  const level = semgrepFindingLevel(entry);
+  if (level === undefined) report.gap = "partial";
+  if (level === "ignored" || level === undefined || !scannerRecord(entry)) return;
+  const extra = entry.extra as Record<string, unknown>;
+  const severity =
+    extra.severity === "CRITICAL" ? "critical" : level === "blocking" ? "high" : "medium";
+  const { start } = entry;
+  const evidence =
+    start === undefined || scannerRecord(start)
+      ? reportedSourcePosition(entry.path, start?.line, entry.check_id)
+      : { status: "invalid" as const };
+  report.count++;
+  if (level === "blocking") report.blocking = true;
+  (report.findingSources ??= []).push({ severity, evidence });
 }
 
 function assessCoverage(report: SemgrepReport, doc: Record<string, unknown>): SemgrepReport {

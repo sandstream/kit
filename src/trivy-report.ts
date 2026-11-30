@@ -7,6 +7,7 @@ import {
   scannerRecord,
   type ScannerReport,
 } from "./check-scanner-evidence.js";
+import { reportedSourcePosition, type FindingSource } from "./reported-source-evidence.js";
 
 type ResultKind = "vulnerability" | "configuration" | "maven" | "gradle";
 type TargetScope = "required" | "supplemental" | "other";
@@ -16,13 +17,8 @@ const CONFIG_STATES = new Set(["FAIL", "PASS", "EXCEPTION"]);
 const PACKAGE_CLASSES = new Set(["os-pkgs", "lang-pkgs"]);
 const JVM_TYPES = new Set(["pom", "gradle", "jar"]);
 
-function classifyRecord(value: unknown, kind: ResultKind): number | undefined {
-  if (
-    !scannerRecord(value) ||
-    typeof value.Severity !== "string" ||
-    !SEVERITIES.has(value.Severity)
-  )
-    return undefined;
+function classifyRecord(value: Record<string, unknown>, kind: ResultKind): number | undefined {
+  if (typeof value.Severity !== "string" || !SEVERITIES.has(value.Severity)) return undefined;
   const high = value.Severity === "HIGH" || value.Severity === "CRITICAL";
   if (kind !== "configuration") return reportText(value.VulnerabilityID) ? Number(high) : undefined;
   if (!reportText(value.ID) || typeof value.Status !== "string" || !CONFIG_STATES.has(value.Status))
@@ -45,16 +41,52 @@ function targetScope(row: Record<string, unknown>, kind: ResultKind): TargetScop
   return JVM_TYPES.has(row.Type) ? "supplemental" : "other";
 }
 
-function readRecords(records: unknown, kind: ResultKind, report: ScannerReport): void {
+function configSourceFile(
+  result: Record<string, unknown>,
+  expectedFiles: ReadonlySet<string>,
+): string | undefined {
+  if (!reportText(result.Target) || !reportText(result.Type)) return undefined;
+  const target = result.Target.replaceAll("\\", "/");
+  if (posix.isAbsolute(target) || /^[a-z]:/i.test(target) || target.split("/").includes(".."))
+    return undefined;
+  const file = posix.normalize(target);
+  if (file === "." || file.endsWith("/")) return undefined;
+  if (result.Type === "terraform" && !file.endsWith(".tf")) return undefined;
+  return expectedFiles.size === 0 || expectedFiles.has(file) ? file : undefined;
+}
+
+function trivySource(record: Record<string, unknown>, file: string | undefined): FindingSource {
+  const severity = record.Severity === "CRITICAL" ? "critical" : "high";
+  const cause = record.CauseMetadata;
+  if (file === undefined || cause === undefined)
+    return { severity, evidence: { status: "missing" } };
+  if (!scannerRecord(cause)) return { severity, evidence: { status: "invalid" } };
+  return { severity, evidence: reportedSourcePosition(file, cause.StartLine, record.ID) };
+}
+
+function readRecords(
+  records: unknown,
+  kind: ResultKind,
+  report: ScannerReport,
+  sourceFile: string | undefined,
+): void {
   if (records === undefined) return;
   if (!Array.isArray(records)) {
     report.gap = "partial";
     return;
   }
   for (const record of records) {
+    if (!scannerRecord(record)) {
+      report.gap = "partial";
+      continue;
+    }
     const count = classifyRecord(record, kind);
-    if (count === undefined) report.gap = "partial";
-    else report.count += count;
+    if (count === undefined) {
+      report.gap = "partial";
+    } else if (count > 0) {
+      report.count += count;
+      (report.findingSources ??= []).push(trivySource(record, sourceFile));
+    }
   }
 }
 
@@ -71,7 +103,12 @@ function checkConfigurationSummary(row: Record<string, unknown>, report: Scanner
   if (declared !== failures) report.gap = "partial";
 }
 
-function readResult(value: unknown, kind: ResultKind, report: ScannerReport): boolean {
+function readResult(
+  value: unknown,
+  kind: ResultKind,
+  report: ScannerReport,
+  expectedFiles: ReadonlySet<string>,
+): boolean {
   if (!scannerRecord(value)) {
     report.gap = "partial";
     return false;
@@ -82,7 +119,9 @@ function readResult(value: unknown, kind: ResultKind, report: ScannerReport): bo
   if (!valid) report.gap = "partial";
   if (scope !== undefined || !jvmMode(kind)) {
     const records = kind === "configuration" ? value.Misconfigurations : value.Vulnerabilities;
-    readRecords(records, kind, report);
+    const sourceFile =
+      kind === "configuration" ? configSourceFile(value, expectedFiles) : undefined;
+    readRecords(records, kind, report, sourceFile);
     if (kind === "configuration") checkConfigurationSummary(value, report);
   }
   return valid && scope === "required";
@@ -121,9 +160,12 @@ function readTargets(
 ): ScannerReport {
   const report: ScannerReport = { count: 0 };
   const targets = new Set<string>();
+  const expectedFiles = new Set(
+    expectedPaths.map((path) => posix.normalize(path.replaceAll("\\", "/"))),
+  );
   let covered = false;
   for (const row of results) {
-    if (!readResult(row, kind, report)) continue;
+    if (!readResult(row, kind, report, expectedFiles)) continue;
     covered = true;
     if (
       kind === "configuration" &&

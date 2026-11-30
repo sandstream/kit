@@ -5,11 +5,8 @@
 import type { SecurityCheckResult } from "../check-security.js";
 import { falsePositiveMarkSchema } from "../finding-evidence.js";
 import type { RuleRef } from "../rules/catalog.js";
-import {
-  indexedSarifEntry,
-  sarifSourceEvidence,
-  type SourceEvidence,
-} from "../sarif-source-evidence.js";
+import type { SourceEvidence } from "../reported-source-evidence.js";
+import { indexedSarifEntry, sarifSourceEvidence } from "../sarif-source-evidence.js";
 import { sanitizeDisplayText } from "../display-text.js";
 
 import {

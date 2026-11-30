@@ -33,7 +33,7 @@ import {
 } from "./scanners.js";
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
-import type { SourceEvidence } from "./sarif-source-evidence.js";
+import type { FindingSource, SourceEvidence } from "./reported-source-evidence.js";
 import type { AlpineSourceEvidence } from "./check-apk-sources.js";
 import { checkMavenSbomCoverage } from "./maven-sbom.js";
 import type { SecurityLevel } from "./check-projects.js";
@@ -60,9 +60,9 @@ import { npmAuditLockfile, runNpmAudit } from "./npm-audit-scope.js";
 import { checkPipAudit } from "./check-pip-audit.js";
 import {
   scannerEvidence,
+  scannerReportEvidence,
   scannerGap,
   scannerObject,
-  scannerRecord,
   type ScannerEvidenceStatus,
   type ScannerGap,
 } from "./check-scanner-evidence.js";
@@ -74,6 +74,7 @@ import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import {
   gitHistoryScope,
   readBasicSecretGrep,
+  readTrufflehogFinding,
   trufflehogHistoryGap,
   type BasicSecretMatch,
 } from "./history-secret-evidence.js";
@@ -154,6 +155,7 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
   evidenceStatus?: ScannerEvidenceStatus;
   evidenceSources?: AlpineSourceEvidence[];
   sourceEvidence?: SourceEvidence;
+  findingSources?: FindingSource[];
   /**
    * An out-of-verdict advisory riding on this result. Some signals must NOT move
    * pass/fail — catalog age is a function of the wall clock, an upstream release is a
@@ -1385,42 +1387,26 @@ function classifyTrufflehogReport(
 ) {
   const counts = { verified: 0, unverified: 0, publicByDesign: 0, example: 0, ignored: 0 };
   let malformed = false;
+  const findingSources: FindingSource[] = [];
   const lines = stdout === "" ? [] : stdout.replace(/\r?\n$/, "").split(/\r?\n/);
   for (const line of lines) {
     const record = scannerObject(line);
     if (!record || typeof record.DetectorName !== "string" || !record.DetectorName.trim()) {
       malformed = true;
-      if (line.includes('"DetectorName"')) counts.unverified++;
+      if (line.includes('"DetectorName"')) {
+        counts.unverified++;
+        findingSources.push({ severity: "medium", evidence: { status: "invalid" } });
+      }
       continue;
     }
-    const { finding, valid } = readTrufflehogFinding(record, record.DetectorName);
+    const { finding, valid, source } = readTrufflehogFinding(record, record.DetectorName);
     if (!valid) malformed = true;
     const classification = classifyTrufflehogFinding(finding, readFile, ignores);
     counts[classification]++;
+    if (classification === "verified") findingSources.push({ severity: "critical", ...source });
+    if (classification === "unverified") findingSources.push({ severity: "medium", ...source });
   }
-  return { counts, malformed };
-}
-
-function readTrufflehogFinding(record: Record<string, unknown>, detector: string) {
-  const metadata = scannerRecord(record.SourceMetadata) ? record.SourceMetadata : undefined;
-  const data = scannerRecord(metadata?.Data) ? metadata.Data : undefined;
-  const git = scannerRecord(data?.Git) ? data.Git : undefined;
-  const file = typeof git?.file === "string" ? git.file : undefined;
-  const commit = typeof git?.commit === "string" ? git.commit : undefined;
-  const finding: TrufflehogFinding = {
-    verified: record.Verified === true,
-    raw: typeof record.Raw === "string" ? record.Raw : "",
-    detector,
-    file,
-    commit,
-  };
-  const valid =
-    typeof record.Verified === "boolean" &&
-    typeof record.Raw === "string" &&
-    git !== undefined &&
-    file === git.file &&
-    commit === git.commit;
-  return { finding, valid };
+  return { counts, malformed, findingSources };
 }
 
 function classifyTrufflehogFinding(
@@ -1615,7 +1601,11 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
     }
   };
   const ignores = parseSecretsIgnore(readWorktreeFile(".kit-secretsignore") ?? "");
-  const { counts, malformed } = classifyTrufflehogReport(scan.stdout, readWorktreeFile, ignores);
+  const { counts, malformed, findingSources } = classifyTrufflehogReport(
+    scan.stdout,
+    readWorktreeFile,
+    ignores,
+  );
   const { verified, unverified, publicByDesign, example, ignored } = counts;
   const gap = mergeHistoryLimits(
     trufflehogHistoryGap(scan, {
@@ -1625,7 +1615,8 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
     }),
     scope.limit,
   );
-  return describeTrufflehogResult(counts, gap);
+  const row = describeTrufflehogResult(counts, gap);
+  return findingSources.length ? { ...row, findingSources } : row;
 }
 
 function describeTrufflehogResult(
@@ -1818,7 +1809,7 @@ async function checkTrivy(root: string): Promise<SecurityCheckResult> {
     name: "trivy container scan",
     ...describeTrivyFsResult(report.count),
   };
-  return scannerEvidence(row, report.count, scannerGap(report, result));
+  return scannerReportEvidence(row, report, result);
 }
 
 /**
@@ -1889,7 +1880,7 @@ async function checkTrivyConfig(root: string): Promise<SecurityCheckResult> {
           status: "pass",
           detail: "no high/critical IaC misconfigurations in Trivy reported targets",
         };
-  return scannerEvidence(row, count, scannerGap(report, result));
+  return scannerReportEvidence(row, report, result);
 }
 
 export type JvmKind = "maven" | "gradle";
@@ -2054,7 +2045,7 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
           status: "pass",
           detail: "no high/critical JVM dependency CVEs",
         };
-  return scannerEvidence(row, count, scannerGap(report, result));
+  return scannerReportEvidence(row, report, result);
 }
 
 /**
@@ -2186,7 +2177,7 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
           detail: `Semgrep reported ${scanned} scanned file(s) and no findings at warning severity or higher`,
         };
   // This command omits --error, so only exit zero can establish coverage.
-  return scannerEvidence(row, count, scannerGap(report, result));
+  return scannerReportEvidence(row, report, result);
 }
 
 /**
