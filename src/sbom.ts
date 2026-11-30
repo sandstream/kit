@@ -118,6 +118,16 @@ export function toSarif(
           ruleId: f.name,
           level: sarifLevel(f.severity),
           message: { text: f.detail ?? f.name },
+          ...(f.sourceEvidence?.status === "located"
+            ? {
+                locations: f.sourceEvidence.locations.map(({ file, line }) => ({
+                  physicalLocation: {
+                    artifactLocation: { uri: file },
+                    region: { startLine: line },
+                  },
+                })),
+              }
+            : {}),
         })),
       },
     ],
