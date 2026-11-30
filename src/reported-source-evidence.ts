@@ -17,7 +17,7 @@ export type FindingSource = {
 };
 
 const safeText = z.string().refine((text) => text.length > 0 && sanitizeDisplayText(text) === text);
-export const reportedLocationSchema = findingEvidenceSchema.extend({
+const reportedLocationSchema = findingEvidenceSchema.extend({
   file: safeText,
   pattern: safeText,
 });
