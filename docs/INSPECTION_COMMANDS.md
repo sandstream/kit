@@ -171,6 +171,10 @@ JSON output includes the reported package or check count when Kit can verify it.
 For configuration scans, Kit requires checked Dockerfile and Compose targets and Terraform modules from its bounded project discovery.
 Kit retains the location and severity of secret findings and removes the matched secret text.
 Semgrep provides its scanned file count and SARIF findings from the same execution.
+Kit pairs each Semgrep JSON result with one SARIF result of the same rule, file, line and column.
+A result in one report but not the other makes coverage incomplete.
+The exception is a SARIF result with a suppression, such as a `nosemgrep` comment, because Semgrep's JSON leaves it out.
+Kit ignores the `requires login` fingerprint that Semgrep OSS writes on every result, so results on different lines stay separate.
 A required Semgrep scan needs verified file coverage.
 Snyk reports the target files and dependency count from the same run.
 Kit compares that count and the issue IDs with the SARIF report.
