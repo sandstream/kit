@@ -31,10 +31,32 @@ export function extractSection(changelog, version) {
   return lines.slice(start).join("\n").trim();
 }
 
-/** Release notes = the section plus verification pointers. */
+/**
+ * GitHub refuses a release body over 125 000 characters (HTTP 422), and the release step
+ * runs after `npm publish`, so an oversized section left v7.7.0 published with no release.
+ * The margin below the limit covers GitHub counting characters differently from
+ * JavaScript's UTF-16 length.
+ */
+const MAX_NOTES = 120_000;
+
+/** Cuts `section` at the last line break that fits `budget`, and says the notes are shortened. */
+function fitSection(section, budget, tag) {
+  if (section.length <= budget) return section;
+  const notice =
+    `\n\n_The notes are shortened: GitHub limits a release to 125 000 characters. ` +
+    `The full list for ${tag} is in the changelog linked below._`;
+  const cut = section.lastIndexOf("\n", Math.max(0, budget - notice.length));
+  return section.slice(0, cut > 0 ? cut : 0).trimEnd() + notice;
+}
+
+/** Release notes = the section plus verification pointers, within GitHub's size limit. */
 export function renderNotes(section, tag) {
+  const tail = renderTail(tag);
+  return `${fitSection(section, MAX_NOTES - tail.length - 1, tag)}\n${tail}`;
+}
+
+function renderTail(tag) {
   return [
-    section,
     "",
     "---",
     "",
