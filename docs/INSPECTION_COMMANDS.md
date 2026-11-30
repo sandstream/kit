@@ -268,6 +268,13 @@ Its configuration check compares the report with discovered Dockerfile, Compose,
 Terraform targets match by directory. If a scanner omits a Compose file, its coverage remains unverified.
 The filesystem check covers files and does not inspect a built image.
 
+## npm audit exceptions
+
+Each exception in `audit-exceptions.json` names one advisory.
+Give a reason with at least eight characters after trimming outer spaces.
+The end date must be a valid calendar date in UTC and at most 90 days ahead.
+The exception ends at the end of that date.
+
 ## Bumblebee finding evidence
 
 The JSON security check lists the affected package and the reported file and catalog rule.
