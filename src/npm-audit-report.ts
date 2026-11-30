@@ -6,13 +6,18 @@ import {
   type ScannerGap,
   type ScannerReport,
 } from "./check-scanner-evidence.js";
+import {
+  reportedFindingLabels,
+  validatedFindingLabel,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
 
 const severities = ["info", "low", "moderate", "high", "critical"] as const;
 const packageName = /^(@[\w.-]+\/)?[\w.~-]+$/i;
 type Severity = (typeof severities)[number];
 type Counts = Record<Severity | "total", number>;
-type Advisory = { severity: Severity; url: string; title?: string };
+type Advisory = { severity: Severity; url: string; title?: string; source?: number };
 type Vulnerability = { name: string; severity: Severity; via: (string | Advisory)[] };
 type Minimum = "info" | "high";
 
@@ -45,8 +50,54 @@ function readVia(value: unknown): (string | Advisory)[] {
     if (reportText(entry)) return [entry];
     if (!scannerRecord(entry) || !isSeverity(entry.severity) || !reportText(entry.url)) return [];
     const title = reportText(entry.title) ? entry.title : undefined;
-    return [{ severity: entry.severity, url: entry.url, title }];
+    const source =
+      typeof entry.source === "number" && Number.isSafeInteger(entry.source) && entry.source > 0
+        ? entry.source
+        : undefined;
+    return [{ severity: entry.severity, url: entry.url, title, ...(source && { source }) }];
   });
+}
+
+function findingSeverity(level: Severity): FindingSource["severity"] {
+  if (level === "moderate") return "medium";
+  return level === "info" ? "low" : level;
+}
+
+function npmAdvisoryId({ url, source }: Advisory): string | undefined {
+  const github = /^https:\/\/github\.com\/advisories\/(GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$/i;
+  const nvd = /^https:\/\/nvd\.nist\.gov\/vuln\/detail\/(CVE-\d{4}-\d{4,19})$/i;
+  const id = github.exec(url)?.[1] ?? nvd.exec(url)?.[1];
+  return id ?? (source === undefined ? undefined : `npm-audit-${source}`);
+}
+
+/** npm reports advisory records and references to other packages, without physical lines. */
+export function npmFindingSources(report: NpmAuditReport, file?: string): FindingSource[] {
+  const result: FindingSource[] = [];
+  for (const { name, severity, via } of Object.values(report.vulnerabilities)) {
+    const pkg = { ecosystem: "npm", name };
+    const inherited: string[] = [];
+    for (const cause of via) {
+      if (typeof cause === "string") {
+        const dependency = validatedFindingLabel(cause);
+        if (dependency) inherited.push(dependency);
+      } else {
+        result.push({
+          package: pkg,
+          severity: findingSeverity(cause.severity),
+          evidence: reportedFindingLabels(file, npmAdvisoryId(cause)),
+        });
+      }
+    }
+    if (inherited.length || via.every((cause) => typeof cause === "string")) {
+      result.push({
+        package: pkg,
+        severity: findingSeverity(severity),
+        ...(inherited.length > 0 && { via: [...new Set(inherited)] }),
+        evidence: reportedFindingLabels(file, undefined),
+      });
+    }
+  }
+  return result;
 }
 
 function readFindings(value: unknown): {
