@@ -211,6 +211,12 @@ The output states that an external report does not verify the current account st
 Displayed findings mask recognized credentials and remove terminal controls.
 The parser retains original identities for other consumers.
 
+## Client-exposure check evidence
+
+Each `[scan.client_exposed_allow]` exception needs a text reason of at least eight characters after
+trimming. An invalid exception leaves the finding active. The JSON result gives the declaration's
+file, line, and rule for names read from `.env*` files.
+
 ## OSV and Trivy security check evidence
 
 Kit checks the process exit status and the report before it verifies coverage.
