@@ -164,6 +164,11 @@ for (const [format, data, count] of [
         assert.equal(output.findings[1].severity, "critical");
         assert.equal(output.findings[1].rule.id, "CWE-89");
         assert.equal(output.findings[1].detail, "SQL fixture (src/db.ts:42)");
+        assert.deepEqual(output.findings[0].sourceEvidence, { status: "missing" });
+        assert.deepEqual(output.findings[1].sourceEvidence, {
+          status: "located",
+          locations: [{ file: "src/db.ts", line: 42, pattern: "R1" }],
+        });
       } else {
         assert.equal(output.findings[0].name, "public-package@1.0.0: PUBLIC-1");
         assert.equal(output.findings[0].severity, "high");
@@ -288,7 +293,14 @@ for (const format of ["sarif", "osv"] as const) {
                     {
                       ruleId: unsafe(1),
                       message: { text: unsafe(2) },
-                      locations: [{ physicalLocation: { artifactLocation: { uri: unsafe(3) } } }],
+                      locations: [
+                        {
+                          physicalLocation: {
+                            artifactLocation: { uri: unsafe(3) },
+                            region: { startLine: 7 },
+                          },
+                        },
+                      ],
                     },
                   ],
                 },

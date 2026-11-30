@@ -58,6 +58,14 @@ function displayFinding<T extends { name: string; detail: string; package?: Advi
   return { ...shown, package: ecosystem === undefined ? { name } : { name, ecosystem } };
 }
 
+function reportSuppressionCounts(suppressed?: number, unjustified?: number): void {
+  if (suppressed) console.error(`${suppressed} suppressed SARIF result(s) are not counted.`);
+  if (unjustified)
+    console.error(
+      `${unjustified} SARIF result(s) kept because a suppression needs a justification of at least 8 characters.`,
+    );
+}
+
 /** Read a scanner report without storage, scanner execution, or network access. */
 export async function cmdIngest(): Promise<boolean> {
   const { jsonMode, positional } = ingestArguments(process.argv.slice(3));
@@ -97,8 +105,7 @@ export async function cmdIngest(): Promise<boolean> {
   const results = findings.reduce((sum, finding) => sum + occurrences(finding), 0);
   console.error("External scanner report. Findings do not verify the current account state.");
   for (const note of outcome.notes ?? []) console.error(note);
-  const { suppressed } = outcome;
-  if (suppressed) console.error(`${suppressed} suppressed SARIF result(s) are not counted.`);
+  reportSuppressionCounts(outcome.suppressed, outcome.unjustifiedSuppressions);
 
   if (jsonMode) {
     console.log(
@@ -110,7 +117,8 @@ export async function cmdIngest(): Promise<boolean> {
           findings,
           coverage: outcome.coverage,
           reportGap: outcome.reportGap,
-          suppressed,
+          suppressed: outcome.suppressed,
+          unjustifiedSuppressions: outcome.unjustifiedSuppressions,
           scannerCoverage,
         },
         null,
@@ -151,5 +159,7 @@ function printFinding(finding: SecurityCheckResult & { importFact?: { text: stri
     `  ${color}${severity.toUpperCase().padEnd(8)}${c.reset} ${finding.name}${citation}${repeated}`,
   );
   console.log(`    ${c.dim}${finding.detail}${c.reset}`);
+  if (finding.sourceEvidence && finding.sourceEvidence.status !== "located")
+    console.log(`    ${c.dim}Source location: ${finding.sourceEvidence.status}${c.reset}`);
   if (finding.importFact) console.log(`    ${c.dim}${finding.importFact.text}${c.reset}`);
 }

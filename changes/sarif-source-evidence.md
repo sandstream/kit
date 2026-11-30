@@ -1,0 +1,3 @@
+### Added
+
+- SARIF imports retain validated file URIs, line numbers and rule IDs with findings. Kit keeps findings visible when source coordinates are missing or invalid. The scan merger preserves locations from multiple scanners, and SARIF export writes them back as physical locations.

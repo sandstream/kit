@@ -3,12 +3,18 @@
  * Pure (string in → findings out); split from `ingest.ts`, which keeps the strict reader.
  */
 import type { SecurityCheckResult } from "../check-security.js";
+import { falsePositiveMarkSchema } from "../finding-evidence.js";
 import type { RuleRef } from "../rules/catalog.js";
+import {
+  indexedSarifEntry,
+  sarifSourceEvidence,
+  type SourceEvidence,
+} from "../sarif-source-evidence.js";
+import { sanitizeDisplayText } from "../display-text.js";
 
 import {
   collapseDuplicates,
   sarifFingerprint,
-  sarifLocation,
   type SarifFinding,
   type SarifResult,
 } from "./ingest-sarif-dedupe.js";
@@ -66,6 +72,7 @@ interface SarifRule {
 }
 export interface SarifRun {
   properties?: Record<string, unknown>;
+  artifacts?: unknown;
   tool?: { driver?: { name?: string; rules?: SarifRule[] } };
   results?: SarifResult[];
 }
@@ -73,26 +80,41 @@ export interface SarifLog {
   runs?: SarifRun[];
 }
 
+function sarifLocation(res: SarifResult, evidence: SourceEvidence): string {
+  if (evidence.status === "located") {
+    const { file, line } = evidence.locations[0];
+    return ` (${file}:${line})`;
+  }
+  const uri = res.locations?.[0]?.physicalLocation?.artifactLocation?.uri;
+  return typeof uri === "string" && uri && sanitizeDisplayText(uri) === uri ? ` (${uri})` : "";
+}
+
+function sarifSeverity(res: SarifResult, rule: SarifRule | undefined): Severity {
+  const cvss = res.properties?.["security-severity"] ?? rule?.properties?.["security-severity"];
+  return cvssToSeverity(cvss) ?? levelToSeverity(res.level ?? rule?.defaultConfiguration?.level);
+}
+
 function sarifFinding(
   tool: string,
   res: SarifResult,
+  rules: SarifRule[],
   rulesById: Map<string, SarifRule>,
-  status: "fail" | "warn",
+  artifacts: unknown,
 ): SarifFinding {
-  const ruleId = res.ruleId ?? "(rule)";
-  const rule = rulesById.get(ruleId);
-  const severity =
-    cvssToSeverity(
-      res.properties?.["security-severity"] ?? rule?.properties?.["security-severity"],
-    ) ?? levelToSeverity(res.level ?? rule?.defaultConfiguration?.level);
+  const indexed = indexedSarifEntry(rules, res.ruleIndex) as SarifRule | undefined;
+  const ruleId = res.ruleId ?? indexed?.id;
+  const ruleName = ruleId ?? "(rule)";
+  const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
+  const sourceEvidence = sarifSourceEvidence(res.locations, artifacts, ruleId);
   return {
     category: "exposure",
-    name: `${tool}: ${ruleId}`,
-    status,
-    detail: `${res.message?.text ?? ruleId}${sarifLocation(res)}`,
-    severity,
+    name: `${tool}: ${ruleName}`,
+    status: res.kind === "review" ? "warn" : "fail",
+    detail: `${res.message?.text ?? ruleName}${sarifLocation(res, sourceEvidence)}`,
+    sourceEvidence,
+    severity: sarifSeverity(res, rule),
     rule: cweRuleFromTags(rule?.properties?.tags),
-    fingerprint: sarifFingerprint(res),
+    fingerprint: sarifFingerprint(res, sourceEvidence, ruleId),
     occurrences: 1,
   };
 }
@@ -115,33 +137,46 @@ export function parseSarif(json: string): SecurityCheckResult[] {
 const SARIF_NOT_FAILED = new Set(["pass", "notApplicable", "informational"]);
 
 /**
- * SARIF 2.1.0 §3.27.23: a result is suppressed when it carries suppressions and each one is accepted
- * (a missing `status` means accepted). An `underReview` or `rejected` suppression keeps it a finding.
+ * SARIF 2.1.0 §3.27.23 treats missing status as accepted. Kit also requires a valid reason
+ * for every accepted mark. Under-review and rejected marks leave the finding active.
  */
-function sarifSuppressed(res: SarifResult): boolean {
-  const list: unknown = res.suppressions;
-  return (
-    Array.isArray(list) &&
-    list.length > 0 &&
-    list.every((s) => isRecord(s) && (s.status === undefined || s.status === "accepted"))
-  );
+function acceptsSuppression(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && (value.status === undefined || value.status === "accepted");
 }
 
-function sarifRules(run: SarifRun): Map<string, SarifRule> {
+function suppressionState(list: unknown): "active" | "accepted" | "unjustified" {
+  if (!Array.isArray(list) || list.length === 0 || !list.every(acceptsSuppression)) return "active";
+  return list.every(
+    ({ justification }) => falsePositiveMarkSchema.safeParse({ reason: justification }).success,
+  )
+    ? "accepted"
+    : "unjustified";
+}
+
+function sarifRules(entries: SarifRule[]): Map<string, SarifRule> {
   const rules = new Map<string, SarifRule>();
-  for (const rule of run.tool?.driver?.rules ?? []) if (rule.id) rules.set(rule.id, rule);
+  for (const rule of entries) if (rule.id) rules.set(rule.id, rule);
   return rules;
 }
 
-export function sarifFindings(log: SarifLog, tally = { suppressed: 0 }): SarifFinding[] {
+export function sarifFindings(
+  log: SarifLog,
+  tally = { suppressed: 0, unjustifiedSuppressions: 0 },
+): SarifFinding[] {
   const out: SarifFinding[] = [];
   for (const run of log.runs ?? []) {
     const tool = run.tool?.driver?.name ?? "sarif";
-    const rulesById = sarifRules(run);
+    const rules = run.tool?.driver?.rules ?? [];
+    const rulesById = sarifRules(rules);
     for (const res of run.results ?? []) {
       if (SARIF_NOT_FAILED.has(String(res.kind))) continue;
-      if (sarifSuppressed(res)) tally.suppressed++;
-      else out.push(sarifFinding(tool, res, rulesById, res.kind === "review" ? "warn" : "fail"));
+      const suppression = suppressionState(res.suppressions);
+      if (suppression === "accepted") {
+        tally.suppressed++;
+        continue;
+      }
+      if (suppression === "unjustified") tally.unjustifiedSuppressions++;
+      out.push(sarifFinding(tool, res, rules, rulesById, run.artifacts));
     }
   }
   return collapseDuplicates(out);
