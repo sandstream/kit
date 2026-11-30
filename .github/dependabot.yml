@@ -23,6 +23,16 @@
 #   - Runtime dependencies are NOT bumped by Dependabot. There are exactly two, pinned, and
 #     ADR-0002 plus src/dependency-floor.test.ts govern them; a change there is a reviewed
 #     decision, not a weekly chore.
+#
+# COOLDOWN: kit holds a release younger than 14 days ([supply_chain] min_release_age_days, default
+# 14), and triage-deps.yml applies that hold in CI. Without a cooldown Dependabot opened PRs (#1203,
+# #1204) for releases days old, which that rule refuses. `cooldown.default-days: 14` makes Dependabot
+# wait as long. GitHub's options reference: semver-*-days "apply only to package managers that
+# support SemVer", and GitHub Actions supports `default-days` only; "The `cooldown` option is only
+# available for *version* updates, not *security* updates", so a security update still opens at
+# once, and kit's own OSV waiver decides whether it may skip the cooling period. A transitive
+# package the lockfile regeneration pulls in at a newer version is not cooled by Dependabot; the
+# triage-deps.yml gate holds it.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
@@ -32,6 +42,8 @@ updates:
       day: "monday"
       time: "05:00"
       timezone: "Etc/UTC"
+    cooldown:
+      default-days: 14
     # One PR for all action bumps instead of one per action: with 56 pinned uses across 7
     # workflows, per-action PRs are the kind of noise that trains maintainers to stop reading
     # them. A single grouped PR keeps the diff reviewable and CI runs once.
@@ -56,6 +68,8 @@ updates:
       timezone: "Etc/UTC"
     allow:
       - dependency-type: "development"
+    cooldown:
+      default-days: 14
     # These majors follow the supported Node floor and the TypeScript ESLint range.
     # Upgrade them deliberately when those policies change.
     ignore:

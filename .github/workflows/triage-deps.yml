@@ -82,21 +82,36 @@ jobs:
           echo "deps=$DEPS_FLAT" >> "$GITHUB_OUTPUT"
           echo "Found new deps: $DEPS_FLAT"
 
-      - name: Verify triage script is present
+      # The cooling period (a release younger than [supply_chain] min_release_age_days, default 14,
+      # is held) runs in kit's TypeScript after triage.py, so triage.py alone never applied it:
+      # Dependabot PR #1204 passed here with releases `kit triage npm` held. kit is built from the
+      # BASE branch and run in that checkout, for three reasons:
+      #   - a version the lockfile already pins is not cooled, and the PR's lockfile pins the bump;
+      #     the base lockfile pins the version in use, which the OSV security-patch waiver needs;
+      #   - the PR cannot lower min_release_age_days in its own .kit.toml to pass itself;
+      #   - the gate's code and triage.py are the merged ones, not the PR's.
+      - name: Build kit from the base branch
         if: steps.detect.outputs.deps != ''
+        env:
+          BASE_REF: ${{ github.base_ref }}
         run: |
-          # .claude/ is gitignored/absent in the checkout — the committed script
-          # lives under skills/. Fail loudly if it's missing rather than silently
-          # passing every dependency untriaged.
-          if [ ! -f skills/triage/scripts/triage.py ]; then
-            echo "::error::skills/triage/scripts/triage.py not found — cannot triage dependencies; failing closed."
-            exit 1
-          fi
+          set -euo pipefail
+          KIT_BASE="$RUNNER_TEMP/kit-base"
+          git worktree add --detach "$KIT_BASE" "origin/${BASE_REF}"
+          cd "$KIT_BASE"
+          npm ci --ignore-scripts --no-audit --no-fund
+          # --prod: the CLI without the compiled tests, which this job does not run.
+          node scripts/build.mjs --prod
+          # Fail closed: without the triage script nothing is triaged.
+          test -f skills/triage/scripts/triage.py
+          echo "KIT_BASE=$KIT_BASE" >> "$GITHUB_ENV"
 
       - name: Run triage on new dependencies
         if: steps.detect.outputs.deps != ''
         env:
           DEPS: ${{ steps.detect.outputs.deps }}
+          KIT_NON_INTERACTIVE: "1"
+          KIT_NO_UPDATE_CHECK: "1"
         run: |
           FAILED=false
           REPORT=""
@@ -113,25 +128,24 @@ jobs:
 
             echo "Triaging: $dep"
             # Capture output AND exit code separately — no `|| true` (that swallowed
-            # the failure so every dep passed untriaged). A non-zero exit, or output
-            # carrying neither marker, is a hard FAILED (fail-closed).
+            # the failure so every dep passed untriaged). `kit triage npm` exits non-zero on
+            # TRIAGE FAILED, TRIAGE INCOMPLETE and TRIAGE HELD: cooling period; a zero exit
+            # without "TRIAGE PASSED" is a hard FAILED too (fail-closed).
             set +e
-            RESULT=$(python3 skills/triage/scripts/triage.py npm "$dep" 2>&1)
+            RESULT=$(cd "$KIT_BASE" && node dist/cli.js triage npm "$dep" 2>&1)
             RC=$?
             set -e
+            echo "$RESULT"
 
             if [ "$RC" -ne 0 ]; then
-              echo "::error::$dep triage errored (exit $RC)"
-              REPORT="$REPORT\n[FAIL] $dep: triage error (exit $RC)"
-              FAILED=true
-            elif echo "$RESULT" | grep -q "TRIAGE WARNING"; then
-              echo "::warning::$dep failed triage"
-              REPORT="$REPORT\n[WARN] $dep: WARNING"
+              VERDICT=$(echo "$RESULT" | grep -m1 -E '^TRIAGE ' || echo "triage error")
+              echo "::error::$dep: $VERDICT (exit $RC)"
+              REPORT="$REPORT\n[FAIL] $dep: $VERDICT (exit $RC)"
               FAILED=true
             elif echo "$RESULT" | grep -q "TRIAGE PASSED"; then
               REPORT="$REPORT\n[PASS] $dep: passed"
             else
-              echo "::error::$dep triage produced no verdict (neither PASSED nor WARNING)"
+              echo "::error::$dep triage exited 0 without TRIAGE PASSED"
               REPORT="$REPORT\n[FAIL] $dep: no verdict"
               FAILED=true
             fi
