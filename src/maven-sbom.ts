@@ -449,7 +449,7 @@ function sbomScanners(
       result.push({
         ...grype,
         id: `grype-sbom:${project.dir}`,
-        evidence: undefined,
+        evidence: "grype-sbom",
         args: [`sbom:${project.bom}`, "-o", "sarif", "-q"],
       });
     }
@@ -457,7 +457,7 @@ function sbomScanners(
       result.push({
         ...osv,
         id: `osv-scanner-sbom:${project.dir}`,
-        evidence: undefined,
+        evidence: "osv-sbom",
         args: ["scan", "source", "--format", "json", "-L", project.bom],
       });
     }

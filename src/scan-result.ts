@@ -192,8 +192,12 @@ function missingInventoryFindings(
   }
   for (const { name, version } of required) {
     const group = reported.get(name);
+    const versionText = `version ${version} was found`;
     const match =
-      group && [...group].find((detail) => detail.includes(`version ${version} was found at:`));
+      group &&
+      [...group].find(
+        (detail) => detail.endsWith(versionText) || detail.includes(versionText + " "),
+      );
     if (!group || !match) return true;
     group.delete(match);
   }
