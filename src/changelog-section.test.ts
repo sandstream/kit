@@ -163,3 +163,100 @@ describe("release notes size", () => {
     assert.ok(kept.length > 0 && kept.every((l) => l === line), "a line was cut in the middle");
   });
 });
+
+/** Each `- ` entry with its continuation lines, up to the next entry, heading, note or rule. */
+function bullets(text: string): string[] {
+  const out: string[] = [];
+  for (const line of text.split("\n")) {
+    if (line.startsWith("- ")) out.push(line);
+    else if (/^(### |_|---)/.test(line)) out.push("");
+    else if (out.length > 0 && out[out.length - 1] !== "") out[out.length - 1] += `\n${line}`;
+  }
+  return out.filter((b) => b !== "").map((b) => b.trimEnd());
+}
+
+/** The `### name` subsection of rendered notes, without the footer. */
+function part(notes: string, name: string): string {
+  const body = notes.slice(0, notes.indexOf("\n---\n"));
+  const from = body.indexOf(`### ${name}`);
+  if (from === -1) return "";
+  const next = body.indexOf("\n### ", from + 1);
+  return body.slice(from, next === -1 ? undefined : next);
+}
+
+function multiLine(tag: string, n: number, width: number): string[] {
+  return Array.from(
+    { length: n },
+    (_, i) => `- ${tag} ${i} ${"a".repeat(width)}\n  continues ${"b".repeat(width)}\n  ends ${i}.`,
+  );
+}
+
+function runSection(sections: Record<string, string[]>) {
+  const dir = mkdtempSync(join(tmpdir(), "kit-changelog-"));
+  const path = join(dir, "CHANGELOG.md");
+  const body = Object.entries(sections)
+    .map(([name, list]) => `### ${name}\n\n${list.join("\n")}\n`)
+    .join("\n");
+  writeFileSync(path, `# Changelog\n\n## [9.9.9]\n\n${body}\n## [9.9.8]\n\n- old\n`);
+  const r = run(["9.9.9", path]);
+  assert.equal(r.status, 0, r.stderr);
+  return r.stdout;
+}
+
+/** No entry in `notes` is a cut-off piece of one: every one is an original entry, whole. */
+function assertWholeBullets(notes: string, original: string[]) {
+  const known = new Set(original.map((b) => b.trimEnd()));
+  for (const b of bullets(notes.slice(0, notes.indexOf("\n---\n")))) {
+    assert.ok(known.has(b), `entry cut in the middle: ${JSON.stringify(b.slice(-80))}`);
+  }
+}
+
+describe("release notes fit at entry boundaries", () => {
+  it("keeps Security whole and shortens the largest other section first", () => {
+    const added = multiLine("added", 20, 100);
+    const fixed = multiLine("fixed", 600, 100);
+    const security = multiLine("security", 40, 100);
+    const notes = runSection({ Added: added, Fixed: fixed, Security: security });
+    assert.ok(notes.length < 120_000, `notes are ${notes.length} characters`);
+    assert.deepEqual(bullets(part(notes, "Security")), security);
+    assert.deepEqual(bullets(part(notes, "Added")), added, "a smaller section was shortened");
+    const kept = bullets(part(notes, "Fixed"));
+    assert.ok(kept.length > 0 && kept.length < fixed.length);
+    assert.deepEqual(kept, fixed.slice(0, kept.length), "Fixed must lose trailing entries only");
+    assert.match(
+      part(notes, "Fixed"),
+      new RegExp(`_… and ${fixed.length - kept.length} more entries in the changelog\\._`),
+    );
+    assert.match(notes, /The notes are shortened/);
+    assertWholeBullets(notes, [...added, ...fixed, ...security]);
+  });
+
+  it("moves to the next section once the largest is no longer the largest", () => {
+    const added = multiLine("added", 300, 100);
+    const fixed = multiLine("fixed", 330, 100);
+    const security = multiLine("sec", 5, 10);
+    const notes = runSection({ Added: added, Fixed: fixed, Security: security });
+    assert.ok(notes.length < 120_000, `notes are ${notes.length} characters`);
+    assert.match(part(notes, "Added"), /_… and \d+ more entries in the changelog\._/);
+    assert.match(part(notes, "Fixed"), /_… and \d+ more entries in the changelog\._/);
+    assert.deepEqual(bullets(part(notes, "Security")), security);
+    assertWholeBullets(notes, [...added, ...fixed, ...security]);
+  });
+
+  it("fits v7.7.0's real notes with all 20 Security entries", () => {
+    // v7.7.0's section is 135 436 characters with `### Security` last; cutting from the
+    // end kept 1 of its 20 entries and stopped at "…not a path that looks like".
+    const changelog = readFileSync(join(REPO_ROOT, "CHANGELOG.md"), "utf8");
+    const at = changelog.indexOf("## [7.7.0]");
+    const section = changelog.slice(at, changelog.indexOf("\n## [", at + 1));
+    assert.ok(section.length > 125_000, "the fixture no longer exceeds the limit");
+    const r = run(["7.7.0"]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.stdout.length < 120_000, `notes are ${r.stdout.length} characters`);
+    const security = bullets(part(section, "Security"));
+    assert.equal(security.length, 20);
+    assert.deepEqual(bullets(part(r.stdout, "Security")), security);
+    assert.match(r.stdout, /more entries in the changelog\._/);
+    assertWholeBullets(r.stdout, bullets(section));
+  });
+});

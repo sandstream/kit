@@ -39,14 +39,68 @@ export function extractSection(changelog, version) {
  */
 const MAX_NOTES = 120_000;
 
-/** Cuts `section` at the last line break that fits `budget`, and says the notes are shortened. */
+const NOTICE = (tag) =>
+  `\n\n_The notes are shortened: GitHub limits a release to 125 000 characters. ` +
+  `The full list for ${tag} is in the changelog linked below._`;
+
+/** `### Security` is never shortened while another section still has an entry to give. */
+const isSecurity = (part) => /^### Security\b/.test(part.head);
+
+/**
+ * Splits a section into its `### ` subsections, and each one into its heading text and
+ * its entries. An entry starts at `- ` in column 0 and runs over every line up to the
+ * next one, so a cut between entries never splits a multi-line bullet.
+ */
+function parseParts(section) {
+  return section.split(/\n(?=### )/).map((text) => {
+    const chunks = text.split(/\n(?=- )/);
+    const head = chunks[0].startsWith("- ") ? "" : chunks.shift();
+    return { text, head, bullets: chunks, kept: chunks.length };
+  });
+}
+
+function renderPart(part) {
+  const omitted = part.bullets.length - part.kept;
+  if (omitted === 0) return part.text;
+  const kept = [part.head, ...part.bullets.slice(0, part.kept)].filter((c) => c !== "");
+  const noun = omitted === 1 ? "entry" : "entries";
+  return `${kept.join("\n").trimEnd()}\n\n_… and ${omitted} more ${noun} in the changelog._\n`;
+}
+
+const renderParts = (parts) => parts.map(renderPart).join("\n").trimEnd();
+
+/** The largest subsection that still has an entry to drop, Security only when none other has. */
+function largestShrinkable(parts) {
+  const open = parts.filter((p) => p.kept > 0);
+  const pool = open.some((p) => !isSecurity(p)) ? open.filter((p) => !isSecurity(p)) : open;
+  let best = null;
+  for (const p of pool) if (!best || renderPart(p).length > renderPart(best).length) best = p;
+  return best;
+}
+
+/**
+ * Fits `section` into `budget` by dropping whole trailing entries from the largest
+ * subsection first, saying in each one how many it left out. The changelog puts
+ * `### Security` last, so cutting from the end dropped 19 of v7.7.0's 20 Security
+ * entries and stopped mid-sentence; Security is now kept whole.
+ */
 function fitSection(section, budget, tag) {
   if (section.length <= budget) return section;
-  const notice =
-    `\n\n_The notes are shortened: GitHub limits a release to 125 000 characters. ` +
-    `The full list for ${tag} is in the changelog linked below._`;
-  const cut = section.lastIndexOf("\n", Math.max(0, budget - notice.length));
-  return section.slice(0, cut > 0 ? cut : 0).trimEnd() + notice;
+  const notice = NOTICE(tag);
+  const parts = parseParts(section);
+  let body = renderParts(parts);
+  while (body.length + notice.length > budget) {
+    const part = largestShrinkable(parts);
+    if (!part) break;
+    part.kept -= 1;
+    body = renderParts(parts);
+  }
+  // Headings and omission lines alone exceed the budget only for a section made of
+  // thousands of headings; the old line cut still bounds the size.
+  if (body.length + notice.length > budget) {
+    body = body.slice(0, Math.max(0, body.lastIndexOf("\n", budget - notice.length))).trimEnd();
+  }
+  return body + notice;
 }
 
 /** Release notes = the section plus verification pointers, within GitHub's size limit. */
