@@ -575,39 +575,55 @@ describe("public-by-design client keys (#250)", () => {
   });
 });
 
+const historicalExceptionReason = "Synthetic classifier fixture";
+const historicalException = (match: string) => `# reason: ${historicalExceptionReason}\n${match}`;
+
+const historicalFixtureRevision = "d9f55afc26db3ed604946b44edf224c293405d3f";
+
+it("parses entries and drops comments, blanks, and malformed lines", () => {
+  const entries = parseSecretsIgnore(
+    [
+      "# a comment",
+      "",
+      "   ",
+      historicalException(`${historicalFixtureRevision}:src/check-security.test.ts:Postgres`),
+      historicalException(`  ${historicalFixtureRevision}:*:Github  `), // surrounding whitespace is trimmed
+      "deadb:too-short-commit:Postgres", // < 7 hex ⇒ too ambiguous to accept
+      "not-hex-at-all:src/x.ts:Postgres",
+      "missing-fields",
+    ].join("\n"),
+  );
+  assert.deepStrictEqual(entries, [
+    {
+      commit: historicalFixtureRevision,
+      file: "src/check-security.test.ts",
+      detector: "Postgres",
+      reason: historicalExceptionReason,
+    },
+    {
+      commit: historicalFixtureRevision,
+      file: "*",
+      detector: "Github",
+      reason: historicalExceptionReason,
+    },
+  ]);
+});
+
 describe(".kit-secretsignore (explicitly accepted historical findings)", () => {
-  const SHA = "d9f55afc26db3ed604946b44edf224c293405d3f";
   const OTHER = "465d436312695591fe47df09b8944cd18779a401";
   const finding = (over: Partial<TrufflehogFinding> = {}): TrufflehogFinding => ({
     verified: false,
     raw: "postgresql://svc_api:8f0a1c2d3e4f@db.acme-prod.io:5432",
     file: "src/check-security.test.ts",
     detector: "Postgres",
-    commit: SHA,
+    commit: historicalFixtureRevision,
     ...over,
   });
 
-  it("parses entries and drops comments, blanks, and malformed lines", () => {
-    const entries = parseSecretsIgnore(
-      [
-        "# a comment",
-        "",
-        "   ",
-        `${SHA}:src/check-security.test.ts:Postgres`,
-        `  ${SHA}:*:Github  `, // surrounding whitespace is trimmed
-        "deadb:too-short-commit:Postgres", // < 7 hex ⇒ too ambiguous to accept
-        "not-hex-at-all:src/x.ts:Postgres",
-        "missing-fields",
-      ].join("\n"),
-    );
-    assert.deepStrictEqual(entries, [
-      { commit: SHA, file: "src/check-security.test.ts", detector: "Postgres" },
-      { commit: SHA, file: "*", detector: "Github" },
-    ]);
-  });
-
   it("ignores a listed finding, and only in the commit it names", () => {
-    const entries = parseSecretsIgnore(`${SHA}:src/check-security.test.ts:Postgres`);
+    const entries = parseSecretsIgnore(
+      historicalException(`${historicalFixtureRevision}:src/check-security.test.ts:Postgres`),
+    );
     assert.strictEqual(isIgnoredFinding(finding(), entries), true);
     // Same secret, same file, same detector — different commit ⇒ still a finding.
     assert.strictEqual(isIgnoredFinding(finding({ commit: OTHER }), entries), false);
@@ -616,7 +632,9 @@ describe(".kit-secretsignore (explicitly accepted historical findings)", () => {
   });
 
   it("accepts an abbreviated commit and a `*` file for findings trufflehog can't place", () => {
-    const entries = parseSecretsIgnore(`${SHA.slice(0, 8)}:*:Postgres`);
+    const entries = parseSecretsIgnore(
+      historicalException(`${historicalFixtureRevision.slice(0, 8)}:*:Postgres`),
+    );
     assert.strictEqual(isIgnoredFinding(finding({ file: undefined }), entries), true);
     assert.strictEqual(
       isIgnoredFinding(finding({ commit: OTHER, file: undefined }), entries),
@@ -625,7 +643,9 @@ describe(".kit-secretsignore (explicitly accepted historical findings)", () => {
   });
 
   it("never ignores a VERIFIED-LIVE finding, even one that is listed", () => {
-    const entries = parseSecretsIgnore(`${SHA}:src/check-security.test.ts:Postgres`);
+    const entries = parseSecretsIgnore(
+      historicalException(`${historicalFixtureRevision}:src/check-security.test.ts:Postgres`),
+    );
     assert.strictEqual(isIgnoredFinding(finding({ verified: true }), entries), false);
   });
 
@@ -635,14 +655,18 @@ describe(".kit-secretsignore (explicitly accepted historical findings)", () => {
         DetectorName: "Postgres",
         Verified: false,
         Raw: "postgresql://svc_api:8f0a1c2d3e4f@db.acme-prod.io:5432",
-        SourceMetadata: { Data: { Git: { commit: SHA, file: "src/check-security.test.ts" } } },
+        SourceMetadata: {
+          Data: { Git: { commit: historicalFixtureRevision, file: "src/check-security.test.ts" } },
+        },
         ...over,
       });
     const stdout = [
       line({}),
       line({ SourceMetadata: { Data: { Git: { commit: OTHER, file: "src/other.ts" } } } }),
     ].join("\n");
-    const entries = parseSecretsIgnore(`${SHA}:src/check-security.test.ts:Postgres`);
+    const entries = parseSecretsIgnore(
+      historicalException(`${historicalFixtureRevision}:src/check-security.test.ts:Postgres`),
+    );
     assert.deepStrictEqual(
       classifyTrufflehogFindings(stdout, () => null, entries),
       {
