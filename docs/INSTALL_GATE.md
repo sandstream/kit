@@ -162,6 +162,24 @@ A push that names no branch is read against the repository the gate runs in:
 
 The directory is the one the gate process runs in. `GIT_DIR` set in the command is not read.
 
+## Upgrading kit itself
+
+`kit upgrade --self` triages kit's own npm package before it installs it, with the same cooling period as any other package: a version younger than 14 days is refused. The update notice names only a version that has passed that period.
+
+A person who publishes kit can skip the wait for a release they signed. List the fingerprint of your release-signing key in `~/.kit/defaults.toml`:
+
+```toml
+[self_upgrade]
+trusted_tag_signers = ["F6BBD5CDAFA615C51F43D73206EA76F88AC0482A"]
+```
+
+When triage refuses the newest version, `kit upgrade --self` then checks two things before it waives the cooling period for that one version:
+
+1. The tag `v<version>` in github.com/sandstream/kit has a good signature from a listed key. kit checks it with your own gpg (`git verify-tag`), and the tag's `package.json` must name `sandstream-kit` at that version.
+2. The npm package has SLSA provenance that names that repository, `.github/workflows/publish.yml` and that exact tag, for the exact tarball npm serves. `npm audit signatures` checks the Sigstore signature of that provenance. This needs npm 11 or later.
+
+If both hold, triage runs again on that exact version with only the cooling check turned off, and kit installs that version. Everything else in triage still applies. Without a listed key, nothing changes. Source: `src/self-upgrade-release.ts`.
+
 ## Limits
 
 This command inspection does not replace dependency checks after a Git update.

@@ -52,6 +52,8 @@ export async function selfUpgrade(): Promise<boolean> {
   console.log(`${c.dim}Triaging sandstream-kit before upgrading itself…${c.reset}`);
   const verdict = await gateInstall("npm:sandstream-kit");
   if (verdict.decision === "blocked") {
+    const signed = await signedReleaseVersion(gateInstall);
+    if (signed) return await installKit(`sandstream-kit@${signed}`);
     console.error(`${c.red}✗ self-upgrade blocked: ${verdict.reason}${c.reset}`);
     console.error(
       `${c.dim}kit will not install an untriaged version of itself. Get online with the triage skill installed, then retry.${c.reset}`,
@@ -59,9 +61,45 @@ export async function selfUpgrade(): Promise<boolean> {
     return false;
   }
   console.log(`${c.green}✓${c.reset} ${verdict.reason} — upgrading…\n`);
+  return await installKit("sandstream-kit@latest");
+}
+
+/**
+ * The version a signed release lets through the cooling period, or null. Only for a user who lists
+ * a trusted tag signer in ~/.kit/defaults.toml (src/self-upgrade-release.ts). Triage still runs on
+ * that exact version, with cooling as the only check turned off.
+ */
+async function signedReleaseVersion(
+  gate: (tool: string) => Promise<{ decision: "pass" | "blocked"; reason: string }>,
+): Promise<string | null> {
+  const release = await import("../self-upgrade-release.js");
+  const signers = release.loadTrustedTagSigners();
+  if (signers.length === 0) return null;
+  const version = await release.latestPublishedVersion();
+  if (!version) return null;
+  console.log(
+    `${c.dim}Checking whether ${version} is a release signed by a trusted key…${c.reset}`,
+  );
+  const proof = await release.verifySignedRelease(version, signers);
+  if (!proof.ok) {
+    console.error(`${c.yellow}! signed release not accepted: ${proof.reason}${c.reset}`);
+    return null;
+  }
+  console.log(
+    `${c.green}✓${c.reset} tag v${version} is signed by ${proof.signer}, and its npm provenance names that tag: cooling waived for ${version}`,
+  );
+  const verdict = await release.withoutCooling(() => gate(`npm:sandstream-kit@${version}`));
+  if (verdict.decision === "blocked") {
+    console.error(`${c.red}✗ triage of the signed release failed: ${verdict.reason}${c.reset}`);
+    return null;
+  }
+  return version;
+}
+
+async function installKit(spec: string): Promise<boolean> {
   try {
     const { exec } = await import("../utils/exec.js");
-    await exec("npm", ["install", "-g", "sandstream-kit@latest"], {
+    await exec("npm", ["install", "-g", spec], {
       timeout: 180_000,
       env: { ...process.env },
     });
