@@ -13,15 +13,42 @@
  */
 const PINNED = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[^\]]*\])?\s*===?\s*[^\s,;*<>=!~]+\s*(;.*)?$/;
 
-export function unpinnedRequirements(content: string): string[] {
-  const unpinned: string[] = [];
+/** The requirement lines of a requirements file: comments, continuations and option lines dropped. */
+export function requirementLines(content: string): string[] {
+  const lines: string[] = [];
   for (const raw of content.split("\n")) {
     const line = raw
       .replace(/\s+#.*$/, "")
       .replace(/\\$/, "")
       .trim();
-    if (!line || line.startsWith("#") || line.startsWith("-")) continue;
-    if (!PINNED.test(line)) unpinned.push(line.split(/[\s<>=!~;@[]/)[0]);
+    if (line && !line.startsWith("#") && !line.startsWith("-")) lines.push(line);
   }
-  return unpinned;
+  return lines;
+}
+
+export function isPinnedRequirement(line: string): boolean {
+  return PINNED.test(line);
+}
+
+export interface RequirementSpec {
+  name: string;
+  /** The version specifier with extras and marker removed (`>=1.2,<2`), empty for a bare name. */
+  spec: string;
+  /** A direct reference (`name @ https://…`): no specifier to check a lock against. */
+  url: boolean;
+}
+
+const REQUIREMENT = /^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*([^;]*?)\s*(?:;.*)?$/;
+
+export function parseRequirement(line: string): RequirementSpec {
+  const m = REQUIREMENT.exec(line);
+  const name = m?.[1] ?? line.split(/[\s<>=!~;@[]/)[0];
+  const spec = m?.[2] ?? "";
+  return { name, spec: spec.replace(/\s+/g, ""), url: !m || spec.startsWith("@") };
+}
+
+export function unpinnedRequirements(content: string): string[] {
+  return requirementLines(content)
+    .filter((line) => !PINNED.test(line))
+    .map((line) => line.split(/[\s<>=!~;@[]/)[0]);
 }

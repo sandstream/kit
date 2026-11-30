@@ -40,7 +40,7 @@ import {
 } from "../memory/remap.js";
 import { buildSuggestPrompt } from "../memory/suggest.js";
 import { learnRecurring } from "../memory/learn.js";
-import { scaffoldFromCandidate } from "../insight/scaffold.js";
+import { ALWAYS_LOADED_RULES, scaffoldFromCandidate } from "../insight/scaffold.js";
 import {
   getCurrentProjectRoot,
   getProjectIdentity,
@@ -360,9 +360,10 @@ async function memLearn(): Promise<boolean> {
     );
     for (const cand of candidates) {
       const flag = cand.correction ? ` ${c.dim}· correction${c.reset}` : "";
+      const also = cand.variants ? ` ${c.dim}(${cand.variants.join(" / ")})${c.reset}` : "";
       const s = cand.sessions === 1 ? "session" : "sessions";
       console.log(
-        `  ${c.bold}${cand.count}×${c.reset} ${c.dim}(${cand.sessions} ${s})${c.reset}${flag}  ${cand.example}`,
+        `  ${c.bold}${cand.count}×${c.reset} ${c.dim}(${cand.sessions} ${s})${c.reset}${flag}  ${cand.example}${also}`,
       );
     }
 
@@ -380,13 +381,13 @@ async function memLearn(): Promise<boolean> {
         console.log(`  ${c.green}✓${c.reset} ${filename}`);
       }
       console.log(
-        `${c.dim}Drafts only — review + fill the steps, then move a keeper into place. kit installs nothing.${c.reset}`,
+        `${c.dim}Drafts only — review + fill the steps, then move a keeper into place. kit installs nothing.\n${ALWAYS_LOADED_RULES}${c.reset}`,
       );
       return true;
     }
 
     console.log(
-      `\n${c.dim}You keep re-typing these. Record the ones worth keeping with ${c.reset}kit memory share${c.dim}, scaffold skill drafts with ${c.reset}kit memory learn --scaffold${c.dim}, or add them to your rules file (CLAUDE.md / AGENTS.md).${c.reset}`,
+      `\n${c.dim}You keep re-typing these. Record the ones worth keeping with ${c.reset}kit memory share${c.dim}, scaffold skill drafts with ${c.reset}kit memory learn --scaffold${c.dim}, or add them to a rules file.\n${ALWAYS_LOADED_RULES}${c.reset}`,
     );
     return true;
   } finally {

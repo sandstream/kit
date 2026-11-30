@@ -77,6 +77,25 @@ recall — with zero manual steps. See [docs/ENV_FUELING.md](docs/ENV_FUELING.md
 
 The 7.x line starts with one breaking change to the skill fingerprint.
 
+- **7.7.0: the gates stop what leaves the box, and kit reads what other programs put in your agent.**
+  The agent gates now refuse GitHub actions that skip review (every `gh pr merge` and the merge
+  API, `gh secret`/`variable set`, `gh workflow run` and dispatches, `gh auth token`), a bare
+  `git push` or `HEAD` push that lands on `main`, `git worktree remove --force`, Codex
+  `--approve-for-me` (a model, not a person, approves), OpenCode `--auto`, agents started through
+  herdr or T3 Code, and refused commands hidden behind more shell carriers. `kit run --inject`
+  hands vault secrets to one command without writing `.env.local`; `kit secrets` still writes the
+  file in 7.x and says kit 8 will stop by default. `kit agent-audit` and `kit check` read enabled
+  user-level Claude Code and Codex plugins, Codex config with approvals or sandbox off, Claude
+  Desktop MCP servers, Cline auto-approve, T3 Code's runtime mode and `t3.json`, Codex hooks
+  trusted by something other than kit, and skill folders kit does not read. `kit gha-audit` flags a
+  secret sent to an outside host. New worktrees get the deny floor and the gates, including sparse
+  ones. Trivy findings in an ordinary git clone are no longer hidden, a committed Python lockfile
+  counts for pinned versions, AWS's documented example keys no longer fail the secrets scan,
+  CLI `kit check` saves its runs, and `kit coverage` no longer counts a scan that skipped the repository. Proposed ADR-0012
+  (leaving the box is a gated action) and ADR-0013 (a terminal-borne answer is not a person's).
+  Things to know before you update: agents can no longer merge, set secrets or run workflows
+  through `gh`, and new warning rows (plugin hooks, foreign Codex trust, unread skill folders) have
+  no accept step yet. macOS is unverified in CI. Full list in the [CHANGELOG](CHANGELOG.md).
 - **7.6.0: no result counts as clean unless the evidence is complete.** A scanner report that is
   missing, partial, stale, malformed or out of scope is now its own outcome, separate from a complete
   report with no findings. This covers npm, pnpm, Yarn, Bun and pip audits, OSV, Trivy, Grype,

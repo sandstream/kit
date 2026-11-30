@@ -18,6 +18,19 @@ export interface SkillScaffold {
 }
 
 /**
+ * Where a rule must live to apply in every session. A skill loads only when it is
+ * invoked, so a correction that recurs across sessions belongs in a file the harness
+ * reads at the start of every session instead (kit-research
+ * `rules-that-never-load-vs-kit`: a routing table in a skill was never invoked).
+ * Text only — kit writes nothing to these files from `memory learn`.
+ */
+export const ALWAYS_LOADED_RULES =
+  "A skill loads only when it is invoked. A rule that must apply in every session " +
+  "belongs in an always-loaded rules file: the project's CLAUDE.md (Claude Code) or " +
+  "AGENTS.md (Codex), or the user-level ~/.claude/CLAUDE.md or ~/.codex/AGENTS.md " +
+  "for every project.";
+
+/**
  * Deterministic slug from free text: lowercased, non-alphanumerics collapsed to
  * single dashes, trimmed, capped to 60 chars. Empty input → "recurring-instruction".
  */
@@ -50,6 +63,8 @@ description: "DRAFT — auto-scaffolded from a recurring ${kind}; edit before us
 > Scaffolded by \`kit memory learn --scaffold\` from an instruction you repeated
 > **${candidate.count}×** across **${sessions}**. This is a DRAFT, not an installed
 > skill — review, fill the steps, then move it into place if it is worth keeping.
+>
+> ${ALWAYS_LOADED_RULES}
 
 ## Intent
 
