@@ -96,6 +96,7 @@ describe("guardDogWaiver", () => {
       const r = await classify(root);
       assert.equal(r.status, "pass");
       assert.equal(r.evidenceStatus, "complete-empty");
+      assert.equal(r.findingSources, undefined);
       assert.match(r.detail, /1 reviewed GuardDog exception\(s\).*the first ends 2027-02-25/);
     });
   });
@@ -124,6 +125,7 @@ describe("guardDogWaiver", () => {
       writeFileSync(file, SOURCE + "fetch('https://example.invalid');\n");
       const changed = await classify(root);
       assert.equal(changed.status, "fail");
+      assert.equal(changed.findingSources?.[0]?.evidence.status, "located");
       assert.match(changed.detail, /not applied, file differs or is not installed/);
       rmSync(join(root, "node_modules"), { recursive: true });
       assert.equal((await classify(root)).status, "fail");

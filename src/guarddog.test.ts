@@ -45,6 +45,57 @@ it("accepts the pinned scanner's empty rule values alongside real findings", () 
   const observed = classifyGuardDog(run(JSON.stringify(hit)), npm);
   assert.equal(observed.status, "fail");
   assert.equal(observed.evidenceStatus, "complete");
+  assert.deepEqual(observed.findingSources, [
+    {
+      severity: "critical",
+      package: { ecosystem: "npm", name: "a", version: "1.0.0" },
+      evidence: {
+        status: "located",
+        locations: [{ file: "README.md", line: 1, pattern: "sample" }],
+      },
+    },
+  ]);
+});
+
+it("retains source positions and package identity in a partial PyPI report", () => {
+  const finding = {
+    location: "pkg\\example.py:2",
+    code: "fixture code",
+    message: "fixture message",
+  };
+  const result = { ...clean, issues: 1, results: { unicode: [finding] } };
+  const rows = [entry("my-package", "1.2", result), entry("my-package", "1.2", result), null];
+  const row = classifyGuardDog(run(JSON.stringify(rows)), pypi, true);
+  assert.equal(row.status, "fail");
+  assert.equal(row.evidenceStatus, "partial");
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "critical",
+      package: { ecosystem: "pypi", name: "my-package", version: "1.2" },
+      evidence: {
+        status: "located",
+        locations: [{ file: "pkg\\example.py", line: 2, pattern: "unicode" }],
+      },
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(row), /fixture code|fixture message/);
+});
+
+it("keeps findings separate when positions are invalid or absent", () => {
+  const locations = ["valid.py:7", "bad.py:0", "../outside.py:4", "name\ncontrol.py:4"];
+  const results = {
+    unicode: locations.map((location) => ({ location, code: "", message: "" })),
+    typosquatting: "Package name is similar to a popular package",
+  };
+  const rows = [entry("a", "1.0.0", { ...clean, issues: 2, results }), entry("b", "2.1.0")];
+  const row = classifyGuardDog(run(JSON.stringify(rows)), npm);
+  assert.equal(row.status, "fail");
+  assert.equal(row.evidenceStatus, "complete");
+  assert.deepEqual(
+    row.findingSources?.map(({ evidence }) => evidence.status),
+    ["located", "invalid", "missing"],
+  );
+  assert.doesNotMatch(JSON.stringify(row), /outside\.py|control\.py|bad\.py|similar to/);
 });
 
 it("separates an empty target from omitted package results and missing stdout", () => {
@@ -236,6 +287,7 @@ it("counts threat and metadata findings, not GuardDog 3 capability inventory", (
   const quiet = classifyGuardDog(run(JSON.stringify([capabilityOnly, entry("b", "2.1.0")])), npm);
   assert.equal(quiet.status, "pass");
   assert.equal(quiet.evidenceStatus, "complete-empty");
+  assert.equal(quiet.findingSources, undefined);
 
   const threats = {
     ...inventory,
@@ -247,6 +299,26 @@ it("counts threat and metadata findings, not GuardDog 3 capability inventory", (
   assert.equal(found.status, "fail");
   assert.equal(found.evidenceStatus, "complete");
   assert.match(found.detail, /^2 malware indicator\(s\)/);
+  assert.deepEqual(
+    found.findingSources?.map(({ evidence }) => evidence),
+    [
+      {
+        status: "located",
+        locations: [{ file: "package/c.js", line: 3, pattern: "threat-runtime-obfuscation" }],
+      },
+      { status: "missing" },
+    ],
+  );
+  const waived = classifyGuardDog(run(JSON.stringify([mixed, entry("b", "2.1.0")])), npm, false, {
+    finding: (_name, _version, rule, location) =>
+      rule === "threat-runtime-obfuscation" && location === "package/c.js:3",
+    summary: () => "",
+  });
+  assert.match(waived.detail, /^1 malware indicator\(s\)/);
+  assert.deepEqual(
+    waived.findingSources?.map(({ evidence }) => evidence),
+    [{ status: "missing" }],
+  );
 
   // A rule error still leaves coverage unverified; capability inventory does not turn it into a hit.
   const errored = { ...inventoryResult, errors: { metadata_mismatch: "failed to run rule" } };
@@ -261,4 +333,29 @@ it("counts threat and metadata findings, not GuardDog 3 capability inventory", (
   const unreadable = entry("a", "1.0.0", { issues: 2, errors: {}, results: { x: 5 } });
   const kept = classifyGuardDog(run(JSON.stringify([unreadable, entry("b", "2.1.0")])), npm);
   assert.match(kept.detail, /^2 malware indicator\(s\)/);
+  assert.deepEqual(
+    kept.findingSources?.map(({ evidence }) => evidence),
+    [{ status: "missing" }],
+  );
+});
+
+it("retains a source position without attributing it to an ambiguous package version", () => {
+  const result = {
+    ...clean,
+    package_version: "2.0.0",
+    issues: 1,
+    results: { unicode: [{ location: "package/example.js:2", code: "", message: "" }] },
+  };
+  const rows = [entry("a", "1.0.0", result), entry("b", "2.1.0")];
+  const row = classifyGuardDog(run(JSON.stringify(rows)), npm);
+  assert.equal(row.evidenceStatus, "partial");
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "critical",
+      evidence: {
+        status: "located",
+        locations: [{ file: "package/example.js", line: 2, pattern: "unicode" }],
+      },
+    },
+  ]);
 });
