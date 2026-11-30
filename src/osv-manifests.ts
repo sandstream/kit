@@ -1,42 +1,92 @@
-/**
- * Does the repo hold a manifest of an ecosystem that only osv-scanner covers
- * (go, rust, php, ruby, dart)? Subprojects count: a Tauri app keeps its lockfile in
- * `src-tauri/`, and a root-only check read that as "nothing to scan" when osv-scanner
- * was missing. The walk is bounded so it stays cheap on every `kit check`.
- */
+/** Inventory of dependency files for the OSV check and the recursive delegate. */
 import { readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join, relative } from "node:path";
 
-const MANIFESTS = new Set([
+const CHECK_FILES = new Set([
   "go.mod",
   "Cargo.lock",
   "composer.lock",
   "Gemfile.lock",
   "pubspec.lock",
 ]);
+// File names from the OSV source format list and its enabled extractors.
+const DELEGATE_FILES = new Set([
+  ...CHECK_FILES,
+  "buildscript-gradle.lockfile",
+  "bun.lock",
+  "cabal.project.freeze",
+  "conan.lock",
+  "deps.json",
+  "Directory.Build.props",
+  "Directory.Packages.props",
+  "gems.locked",
+  "gradle.lockfile",
+  "mix.lock",
+  "npm-shrinkwrap.json",
+  "osv-scanner-custom.json",
+  "package_config.json",
+  "package-lock.json",
+  "Package.resolved",
+  "packages.config",
+  "packages.lock.json",
+  "pdm.lock",
+  "Pipfile.lock",
+  "pnpm-lock.yaml",
+  "poetry.lock",
+  "pom.xml",
+  "pylock.toml",
+  "renv.lock",
+  "stack.yaml.lock",
+  "uv.lock",
+  "yarn.lock",
+]);
 const SKIPPED_DIRS = new Set(["node_modules", "target", ".git", "dist", "vendor", ".venv"]);
 const MAX_DEPTH = 5;
 const MAX_ENTRIES = 5000;
 
-export async function hasOsvManifest(root: string): Promise<boolean> {
-  let seen = 0;
-  const walk = async (dir: string, depth: number): Promise<boolean> => {
+function isDelegateFile(name: string, dir: string): boolean {
+  return (
+    DELEGATE_FILES.has(name) ||
+    /\.(?:deps\.json|csproj)$/.test(name) ||
+    (name.endsWith(".txt") && name.includes("requirements")) ||
+    (name === "verification-metadata.xml" && basename(dir) === "gradle")
+  );
+}
+
+export async function findOsvManifests(
+  root: string,
+  { excludeProviders = false, delegate = false } = {},
+): Promise<{
+  files: string[];
+  incomplete: boolean;
+}> {
+  let remaining = MAX_ENTRIES;
+  let incomplete = false;
+  const files: string[] = [];
+  const walk = async (dir: string, depth: number): Promise<void> => {
     let entries;
     try {
       entries = await readdir(dir, { withFileTypes: true });
     } catch {
-      return false;
+      incomplete = true;
+      return;
     }
     for (const entry of entries) {
-      if (++seen > MAX_ENTRIES) return false;
-      if (entry.isFile() && MANIFESTS.has(entry.name)) return true;
-    }
-    if (depth >= MAX_DEPTH) return false;
-    for (const entry of entries) {
+      if (remaining-- <= 0) {
+        incomplete = true;
+        return;
+      }
+      const path = join(dir, entry.name);
+      const expected = delegate ? isDelegateFile(entry.name, dir) : CHECK_FILES.has(entry.name);
+      if (expected && (entry.isFile() || (delegate && entry.isSymbolicLink())))
+        files.push(relative(root, path));
       if (!entry.isDirectory() || SKIPPED_DIRS.has(entry.name)) continue;
-      if (await walk(join(dir, entry.name), depth + 1)) return true;
+      if (excludeProviders && entry.name === "providers" && basename(dir) === ".terraform")
+        continue;
+      if (depth >= MAX_DEPTH) incomplete = true;
+      else await walk(path, depth + 1);
     }
-    return false;
   };
-  return walk(root, 0);
+  await walk(root, 0);
+  return { files: files.sort(), incomplete };
 }

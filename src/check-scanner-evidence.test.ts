@@ -81,6 +81,14 @@ async function inspect(
 }
 
 const emptyOsv = { results: [] };
+const coveredOsv = {
+  results: [
+    {
+      source: { path: "go.mod", type: "lockfile" },
+      packages: [{ package: { name: "test-package", version: "1.0.0" } }],
+    },
+  ],
+};
 const trivy = {
   SchemaVersion: 2,
   ArtifactName: ".",
@@ -128,7 +136,12 @@ it("refuses to verify valid-looking empty reports from failed scanners", posix, 
 });
 
 it("accepts separately covered empty reports from successful scanners", posix, async (t) => {
-  const result = await inspect(t, { report: emptyOsv }, { report: emptyFs }, { report: emptyIac });
+  const result = await inspect(
+    t,
+    { report: coveredOsv },
+    { report: emptyFs },
+    { report: emptyIac },
+  );
   for (const name of [osvName, trivyFsName, trivyConfigName, trivyJvmName]) {
     const row = result.row(name);
     assert.equal(row.status, "pass", JSON.stringify(row));
@@ -136,6 +149,25 @@ it("accepts separately covered empty reports from successful scanners", posix, a
     assert.equal(row.evidenceStatus, "complete-empty");
   }
 });
+
+it(
+  "rejects an empty successful OSV report without evidence of the planned file",
+  posix,
+  async (t) => {
+    const result = await inspect(
+      t,
+      { report: emptyOsv },
+      { report: emptyFs },
+      { report: emptyIac },
+    );
+    const row = result.row(osvName);
+    assert.equal(result.exitCode, 1);
+    assert.equal(row.status, "warn");
+    assert.equal(row.evidenceStatus, "missing");
+    assert.equal(row.didNotRun, true);
+    assert.match(row.detail, /omitted dependency files: go\.mod/);
+  },
+);
 
 it("keeps findings when a scanner returns a damaged or interrupted report", posix, async (t) => {
   const result = await inspect(
@@ -226,7 +258,7 @@ it(
   "keeps default scanner health red when Trivy omits a discovered Compose file",
   posix,
   async (t) => {
-    const osv = { report: emptyOsv };
+    const osv = { report: coveredOsv };
     const fs = { report: emptyFs };
     const config = { report: emptyIac };
     const normal = await inspect(t, osv, fs, config, { compose: true, mode: "default" });

@@ -432,6 +432,7 @@ describe("kit scan: projects, images and severities", { skip }, () => {
 const osvMedium = JSON.stringify({
   results: [
     {
+      source: { path: "package-lock.json", type: "lockfile" },
       packages: [
         {
           package: { name: "log4js", version: "1.0.0" },

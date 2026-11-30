@@ -234,6 +234,13 @@ Kit checks the process exit status and the report before it verifies coverage.
 The JSON security rows use `evidenceStatus` to distinguish complete, complete-empty, missing, malformed, partial, unsupported, and unavailable evidence.
 Kit keeps readable findings when the scanner returns incomplete evidence.
 The strict security gate fails a check whose coverage remains unverified.
+The project OSV check asks for clean packages in the report so their source paths remain visible.
+It compares those paths with the Go, Rust, PHP, Ruby, and Dart dependency files it discovers.
+If OSV omits a file or Kit reaches an inventory limit, coverage remains unverified.
+The OSV delegate in `kit scan` checks its report against a broader inventory of supported source
+manifests and lockfiles. The inventory includes npm, pnpm, Yarn, Bun, Python, and JVM files.
+A strict scan fails if OSV omits an inventoried file. Kit treats OSV's no-sources response as not
+applicable when the inventory is complete and empty.
 Trivy requires a reported target for the scan type.
 A Trivy scan of the project must report the local tree: `filesystem` for a plain directory, or `repository` for a git root, which Trivy 0.76 reports for an ordinary clone. Kit reads both the same way.
 An image, VM, SBOM, cloud-account or remote-repository report is unsupported for these checks.
