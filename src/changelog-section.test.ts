@@ -1,7 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -125,5 +126,40 @@ describe("changelog-section", () => {
       `package.json is ${pkg.version} but CHANGELOG.md has no section for it — ` +
         `the publish workflow would fail at the release step`,
     );
+  });
+});
+
+describe("release notes size", () => {
+  it("keeps the package version's notes under GitHub's release body limit", () => {
+    const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as {
+      version: string;
+    };
+    const r = run([pkg.version]);
+    assert.equal(r.status, 0);
+    // v7.7.0's section was 135 558 characters; `gh release create` got HTTP 422
+    // "body is too long (maximum is 125000 characters)" after npm had published.
+    assert.ok(r.stdout.length <= 125_000, `notes are ${r.stdout.length} characters`);
+  });
+
+  it("shortens an oversized section at a line break and points to the full changelog", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-changelog-"));
+    const line = "- " + "x".repeat(98);
+    const body = Array.from({ length: 2000 }, () => line).join("\n");
+    const path = join(dir, "CHANGELOG.md");
+    writeFileSync(
+      path,
+      `# Changelog\n\n## [9.9.9]\n\n### Added\n\n${body}\n\n## [9.9.8]\n\n- old\n`,
+    );
+    const r = run(["9.9.9", path]);
+    assert.equal(r.status, 0);
+    assert.ok(r.stdout.length <= 125_000, `notes are ${r.stdout.length} characters`);
+    assert.match(r.stdout, /The notes are shortened/);
+    assert.match(
+      r.stdout,
+      /Full changelog: https:\/\/github\.com\/sandstream\/kit\/blob\/v9\.9\.9\/CHANGELOG\.md/,
+    );
+    assert.match(r.stdout, /git tag -v v9\.9\.9/);
+    const kept = r.stdout.split("\n").filter((l) => l.startsWith("- x"));
+    assert.ok(kept.length > 0 && kept.every((l) => l === line), "a line was cut in the middle");
   });
 });
