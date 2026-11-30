@@ -58,8 +58,16 @@ function displayFinding<T extends { name: string; detail: string; package?: Advi
   return { ...shown, package: ecosystem === undefined ? { name } : { name, ecosystem } };
 }
 
-function reportSuppressionCounts(suppressed?: number, unjustified?: number): void {
+function reportSuppressionCounts(
+  suppressed?: number,
+  unjustified?: number,
+  inSource?: number,
+): void {
   if (suppressed) console.error(`${suppressed} suppressed SARIF result(s) are not counted.`);
+  if (inSource)
+    console.error(
+      `Warning: ${inSource} SARIF result(s) suppressed by a source comment record no reason and are not counted.`,
+    );
   if (unjustified)
     console.error(
       `${unjustified} SARIF result(s) kept because a suppression needs a justification of at least 8 characters.`,
@@ -105,7 +113,11 @@ export async function cmdIngest(): Promise<boolean> {
   const results = findings.reduce((sum, finding) => sum + occurrences(finding), 0);
   console.error("External scanner report. Findings do not verify the current account state.");
   for (const note of outcome.notes ?? []) console.error(note);
-  reportSuppressionCounts(outcome.suppressed, outcome.unjustifiedSuppressions);
+  reportSuppressionCounts(
+    outcome.suppressed,
+    outcome.unjustifiedSuppressions,
+    outcome.inSourceSuppressions,
+  );
 
   if (jsonMode) {
     console.log(
@@ -118,6 +130,7 @@ export async function cmdIngest(): Promise<boolean> {
           coverage: outcome.coverage,
           reportGap: outcome.reportGap,
           suppressed: outcome.suppressed,
+          inSourceSuppressions: outcome.inSourceSuppressions,
           unjustifiedSuppressions: outcome.unjustifiedSuppressions,
           scannerCoverage,
         },
