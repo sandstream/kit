@@ -71,6 +71,25 @@ describe("mergeFindings", () => {
     assert.equal(merged.length, 1);
     assert.deepEqual(merged[0].aliases, ["CVE-2021-1", "CVE-2021-2"]);
   });
+  it("keeps every distinct affected package when findings share an advisory", () => {
+    const first = { name: "fixture", version: "1.0.0" };
+    const second = { name: "fixture", version: "1.2.0" };
+    const finding = f("fixture: GHSA-aaaa-bbbb-cccc", "high");
+    const affected = [first];
+    const merged = mergeFindings([
+      { id: "trivy", findings: [finding] },
+      {
+        id: "osv-scanner",
+        findings: [
+          { ...finding, affected },
+          { ...finding, affected: [second, first] },
+        ],
+      },
+    ]);
+    assert.equal(merged.length, 1);
+    assert.deepEqual(merged[0].affected, [first, second]);
+    assert.deepEqual(affected, [first]);
+  });
   it("sorts by severity (critical first)", () => {
     const merged = mergeFindings([
       { id: "a", findings: [f("low: CVE-2020-1", "low"), f("crit: CVE-2020-2", "critical")] },

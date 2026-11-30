@@ -71,7 +71,7 @@ it("preserves the catalog entry and file without inventing a line", () => {
     package: { ecosystem: "npm", name: "test-package", version: "1.0.0" },
     evidence: {
       status: "missing",
-      reported: { file: "package-lock.json", pattern: "test-catalog" },
+      reported: [{ file: "package-lock.json", pattern: "test-catalog" }],
     },
   });
 });
@@ -86,7 +86,7 @@ it("omits invalid labels and keeps the provenance that remains valid", () => {
   assert.deepEqual(bumblebeeFindingSource(report.findings[0], "high"), {
     severity: "high",
     package: { ecosystem: "npm", name: "test-package" },
-    evidence: { status: "invalid", reported: { pattern: "test-catalog" } },
+    evidence: { status: "invalid", reported: [{ pattern: "test-catalog" }] },
   });
 });
 
@@ -100,7 +100,7 @@ it("keeps the catalog rule when both the file and package version are absent", (
   assert.deepEqual(bumblebeeFindingSource(report.findings[0], "high"), {
     severity: "high",
     package: { ecosystem: "npm", name: "test-package" },
-    evidence: { status: "missing", reported: { pattern: "test-catalog" } },
+    evidence: { status: "missing", reported: [{ pattern: "test-catalog" }] },
   });
 });
 
@@ -111,7 +111,7 @@ it("keeps a valid file when the catalog rule is invalid", () => {
   assert.deepEqual(bumblebeeFindingSource(report.findings[0], "high"), {
     severity: "high",
     package: { ecosystem: "npm", name: "test-package", version: "1.0.0" },
-    evidence: { status: "invalid", reported: { file: "package-lock.json" } },
+    evidence: { status: "invalid", reported: [{ file: "package-lock.json" }] },
   });
 });
 

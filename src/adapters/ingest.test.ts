@@ -81,6 +81,29 @@ describe("parseSarif", () => {
 });
 
 describe("parseOsv", () => {
+  it("retains the reported package, file and advisory without inventing a line", () => {
+    const [finding] = parseOsv(
+      JSON.stringify({
+        results: [
+          {
+            source: { path: "app/package-lock.json", type: "lockfile" },
+            packages: [
+              {
+                package: { name: "fixture", version: "1.0.0", ecosystem: "npm" },
+                vulnerabilities: [{ id: "GHSA-aaaa-bbbb-cccc" }],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    assert.deepEqual(finding.affected, [{ name: "fixture", version: "1.0.0" }]);
+    assert.deepEqual(finding.sourceEvidence, {
+      status: "missing",
+      reported: [{ file: "app/package-lock.json", pattern: "GHSA-aaaa-bbbb-cccc" }],
+    });
+  });
+
   it("maps package vulnerabilities to dependency findings with OWASP-A06 citation", () => {
     const out = parseOsv(osv);
     assert.equal(out.length, 1);
