@@ -241,6 +241,10 @@ The OSV delegate in `kit scan` checks its report against a broader inventory of 
 manifests and lockfiles. The inventory includes npm, pnpm, Yarn, Bun, Python, and JVM files.
 A strict scan fails if OSV omits an inventoried file. Kit treats OSV's no-sources response as not
 applicable when the inventory is complete and empty.
+For a planned Maven SBOM, the OSV report must identify the exact SBOM path.
+Kit keeps reported findings if it cannot verify that path or if the file changes during the scan.
+For Grype, Kit checks the SBOM path in a native JSON report from the same process as the SARIF report.
+Kit also checks that SARIF contains the findings listed in the native report.
 Trivy requires a reported target for the scan type.
 A Trivy scan of the project must report the local tree: `filesystem` for a plain directory, or `repository` for a git root, which Trivy 0.76 reports for an ordinary clone. Kit reads both the same way.
 An image, VM, SBOM, cloud-account or remote-repository report is unsupported for these checks.

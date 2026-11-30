@@ -1,8 +1,14 @@
 import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
-import { scannerObject, scannerRecord } from "./check-scanner-evidence.js";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { reportText, scannerObject, scannerRecord } from "./check-scanner-evidence.js";
 import type { InventoryFinding, ScannerEvidence, ScannerProcess } from "./scan-result.js";
+import {
+  matchesReportedSbom,
+  sameSbom,
+  sbomSnapshot,
+  type SbomSnapshot,
+} from "./scan-sbom-source.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 function inside(root: string, name: string): boolean {
@@ -194,11 +200,14 @@ export function readGrypeDirectoryCoverage(text: string | null, root: string): S
       };
 }
 
-function fileEvidence(report: string, root: string): ScannerEvidence {
+async function fileEvidence(
+  report: string,
+  parse: (text: string | null) => ScannerEvidence | Promise<ScannerEvidence>,
+): Promise<ScannerEvidence> {
   try {
     const bytes = readRegularFileBytesIfPresent(report);
     const text = bytes && new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return readGrypeDirectoryCoverage(text, root);
+    return await parse(text);
   } catch {
     return {
       status: "partial",
@@ -208,21 +217,24 @@ function fileEvidence(report: string, root: string): ScannerEvidence {
   }
 }
 
-export async function runGrypeDirectory(
-  cwd: string,
+type RunGrype = (args: string[], cwd: string) => Promise<ScannerProcess>;
+type LoadEvidence = (report: string) => ScannerEvidence | Promise<ScannerEvidence>;
+
+async function runGrypeWithReport(
+  root: string,
   args: string[],
-  run: (args: string[], cwd: string) => Promise<ScannerProcess>,
+  run: RunGrype,
+  format: string,
+  load: LoadEvidence,
 ): Promise<ScannerProcess> {
-  let root: string;
   let work: string;
   try {
-    root = realpathSync(cwd);
     work = mkdtempSync(join(tmpdir(), "kit-grype-coverage-"));
   } catch {
     return {
       ok: false,
       stdout: "",
-      stderr: "Unable to prepare Grype directory scope",
+      stderr: "Unable to prepare Grype coverage workspace",
       noNumericExitStatus: true,
     };
   }
@@ -230,8 +242,8 @@ export async function runGrypeDirectory(
   let cleanupFailed = false;
   try {
     const report = join(work, "scope.json");
-    process = await run(["dir:" + root, ...args.slice(1), "-o", "cyclonedx-json=" + report], root);
-    process = { ...process, evidence: fileEvidence(report, root) };
+    process = await run([...args, "-o", format + "=" + report], root);
+    process = { ...process, evidence: await load(report) };
   } finally {
     try {
       rmSync(work, { recursive: true, force: true, maxRetries: 3 });
@@ -249,4 +261,117 @@ export async function runGrypeDirectory(
         },
       }
     : process;
+}
+
+export async function runGrypeDirectory(
+  cwd: string,
+  args: string[],
+  run: RunGrype,
+): Promise<ScannerProcess> {
+  let root: string;
+  try {
+    root = realpathSync(cwd);
+  } catch {
+    return {
+      ok: false,
+      stdout: "",
+      stderr: "Unable to prepare Grype directory scope",
+      noNumericExitStatus: true,
+    };
+  }
+  return runGrypeWithReport(
+    root,
+    ["dir:" + root, ...args.slice(1)],
+    run,
+    "cyclonedx-json",
+    (report) => fileEvidence(report, (text) => readGrypeDirectoryCoverage(text, root)),
+  );
+}
+
+function nativeMatch(value: unknown): InventoryFinding | undefined {
+  if (
+    !scannerRecord(value) ||
+    !scannerRecord(value.vulnerability) ||
+    !scannerRecord(value.artifact)
+  )
+    return undefined;
+  const { name, version } = value.artifact;
+  const { id } = value.vulnerability;
+  if (!reportText(name) || !reportText(version) || !reportText(id)) return undefined;
+  return { name: `grype: ${id}-${name}`, version };
+}
+
+async function readGrypeSbomCoverage(
+  text: string | null,
+  cwd: string,
+  expected: string,
+  before: SbomSnapshot,
+): Promise<ScannerEvidence> {
+  if (text === null)
+    return {
+      status: "partial",
+      reportGap: "missing",
+      reason: "Grype did not report a scanned SBOM",
+    };
+  const report = scannerObject(text);
+  if (!report || !Array.isArray(report.matches) || !scannerRecord(report.source))
+    return {
+      status: "partial",
+      reportGap: "malformed",
+      reason: "Grype supplied an invalid SBOM report",
+    };
+  const { type, target } = report.source;
+  if (
+    type !== "sbom-file" ||
+    !reportText(target) ||
+    !(await matchesReportedSbom(cwd, target, expected, before))
+  )
+    return {
+      status: "partial",
+      reportGap: "partial",
+      reason: "Grype reported a source other than the planned SBOM",
+    };
+  const requiredFindings = report.matches.map(nativeMatch);
+  if (!requiredFindings.every((match) => match !== undefined))
+    return {
+      status: "partial",
+      reportGap: "partial",
+      reason: "Grype supplied unreadable SBOM matches",
+    };
+  return {
+    status: "complete",
+    fileCount: 1,
+    targetFiles: [relative(cwd, expected)],
+    requiredFindings,
+  };
+}
+
+export async function runGrypeSbom(
+  cwd: string,
+  args: string[],
+  run: RunGrype,
+): Promise<ScannerProcess> {
+  const input = args[0]?.startsWith("sbom:") ? args[0].slice(5) : "";
+  const expected = resolve(cwd, input);
+  const before = input ? await sbomSnapshot(expected) : undefined;
+  if (!before)
+    return {
+      ok: false,
+      stdout: "",
+      stderr: "Grype could not open the planned SBOM",
+      evidence: {
+        status: "partial",
+        reportGap: "missing",
+        reason: "Grype could not open the planned SBOM",
+      },
+    };
+  return runGrypeWithReport(cwd, args, run, "json", async (report) => {
+    if (!sameSbom(before, await sbomSnapshot(expected)))
+      return {
+        status: "partial",
+        reportGap: "partial",
+        reason: "Grype's planned SBOM changed during the scan",
+      };
+    return fileEvidence(report, (text) => readGrypeSbomCoverage(text, cwd, expected, before));
+  });
 }

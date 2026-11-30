@@ -12,6 +12,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { checkMavenSbomCoverage, mavenSbomScanners, planMavenSbomScans } from "./maven-sbom.js";
+import { runGrypeSbom } from "./scan-grype-coverage.js";
+import { runOsvSbomWithCoverage } from "./scan-osv-coverage.js";
 import { runScanners } from "./scanners.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 import { identityOf, sameIdentity } from "./utils/same-file.js";
@@ -48,6 +50,27 @@ function gapKinds(plan: ReturnType<typeof planMavenSbomScans>): string[][] {
   return plan.gaps.map(({ target, evidenceStatus }) => [target, evidenceStatus]).sort();
 }
 
+function grypeSbomFixture(root: string, args: string[]) {
+  return runGrypeSbom(root, args, async (argv) => {
+    const report = argv.find((arg) => arg.startsWith("json="));
+    assert.ok(report);
+    writeFileSync(
+      report.slice(5),
+      JSON.stringify({
+        source: { type: "sbom-file", target: "target/bom.json" },
+        matches: [],
+      }),
+    );
+    return {
+      ok: true,
+      stdout: JSON.stringify({
+        version: "2.1.0",
+        runs: [{ tool: { driver: { name: "grype" } }, results: [] }],
+      }),
+    };
+  });
+}
+
 describe("Maven SBOM input and delegates", () => {
   it("says direct dependencies only and gives the aggregate BOM command when a pom has no BOM", async () => {
     const root = mavenRepo();
@@ -79,20 +102,22 @@ describe("Maven SBOM input and delegates", () => {
           resolve: async () => "/usr/bin/fake",
           hasEnv: () => true,
           detect: () => true,
-          run: async (_bin, args) => {
+          run: async (_bin, args, _timeout, _cwd, evidence) => {
             seen.push(args);
-            if (args[0] === "sbom:target/bom.json") {
-              return {
-                ok: true,
-                stdout: JSON.stringify({
-                  version: "2.1.0",
-                  runs: [{ tool: { driver: { name: "grype" } }, results: [] }],
-                }),
-              };
-            }
-            if (args.includes("-L") && args.includes("target/bom.json")) {
-              return { ok: true, stdout: '{"results":[]}' };
-            }
+            if (evidence === "grype-sbom" && args[0] === "sbom:target/bom.json")
+              return grypeSbomFixture(root, args);
+            if (evidence === "osv-sbom" && args.includes("-L") && args.includes("target/bom.json"))
+              return runOsvSbomWithCoverage(root, args, async (argv) => {
+                assert.ok(argv.includes("--all-packages"));
+                return {
+                  ok: true,
+                  exitCode: 0,
+                  stdout: JSON.stringify({
+                    results: [{ source: { type: "sbom", path: "target/bom.json" }, packages: [] }],
+                  }),
+                  stderr: "",
+                };
+              });
             return { ok: false, stdout: "", stderr: "scanner did not read the BOM" };
           },
         },
@@ -100,6 +125,8 @@ describe("Maven SBOM input and delegates", () => {
       );
       assert.equal(seen.length, 2);
       assert.ok(result.runs.every((r) => r.status === "ran"));
+      for (const run of result.runs)
+        assert.deepEqual(run.targetFiles, [join("target", "bom.json")]);
       const coverage = await checkMavenSbomCoverage(root);
       assert.equal(coverage.status, "pass");
       assert.match(coverage.detail, /confirms input availability/);
