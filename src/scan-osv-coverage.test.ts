@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { it } from "node:test";
@@ -9,6 +8,7 @@ import { runOsvSbomWithCoverage, runOsvWithCoverage } from "./scan-osv-coverage.
 import { settleScanner } from "./scan-result.js";
 import { SCANNERS, scanHealthGate } from "./scanners.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
+import { writeFileExclusive } from "./utils/exclusive-file.js";
 
 const scanner = SCANNERS.find(({ id }) => id === "osv-scanner")!;
 const source = (path: string, findings = false) => ({
@@ -182,13 +182,18 @@ it("accepts an inherited SBOM path and detects mutation during the scan", () =>
 
 it("accepts different path casing only when it identifies the same SBOM", () =>
   workspace(["target/bom.json"], async (root) => {
+    const planned = join("target", "bom.json");
     const alternate = join("target", "BOM.JSON");
-    const alternatePath = join(root, alternate);
-    const aliasesSameFile = existsSync(alternatePath);
-    if (!aliasesSameFile) await writeFile(alternatePath, "{}");
+    let aliasesSameFile = false;
+    try {
+      await writeFileExclusive(join(root, alternate), "{}");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      aliasesSameFile = true;
+    }
     const report = source(alternate);
     report.source.type = "sbom";
-    const args = ["scan", "source", "-L", join("target", "bom.json")];
+    const args = ["scan", "source", "-L", planned];
     const scanned = await runOsvSbomWithCoverage(root, args, async () => ({
       ok: true,
       exitCode: 0,
@@ -196,4 +201,5 @@ it("accepts different path casing only when it identifies the same SBOM", () =>
       stderr: "",
     }));
     assert.equal(scanned.evidence?.status, aliasesSameFile ? "complete" : "partial");
+    assert.equal(await readFile(join(root, planned), "utf8"), "");
   }));
