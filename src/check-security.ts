@@ -50,6 +50,7 @@ import {
   type EnsureFailureKind,
   type ScanOutcome,
 } from "./bumblebee.js";
+import { bumblebeeFindingSource } from "./bumblebee-report.js";
 import { describeTrivyFsResult } from "./check-trivy-text.js";
 import { checkOsvScanner } from "./osv-source-check.js";
 import { readTrivyReport } from "./trivy-report.js";
@@ -98,7 +99,7 @@ export function bumblebeeDownloadAllowed(env: NodeJS.ProcessEnv = process.env): 
 }
 
 /** Map a bumblebee severity label to the SecurityCheckResult severity scale. */
-function toResultSeverity(label: string | null): SecurityCheckResult["severity"] {
+function toResultSeverity(label: string | null): FindingSource["severity"] {
   switch ((label ?? "").toLowerCase()) {
     case "critical":
       return "critical";
@@ -2168,13 +2169,23 @@ async function bumblebeeFindingsVerdict(
   if (outcome.findings.length === 0) return null;
   // Persist matches under the governed root. Logging failure never hides the scanner verdict.
   await logSupplyChainFindings(outcome.findings, profile, root).catch(() => {});
+  const findingSources = outcome.findings.map((finding) =>
+    bumblebeeFindingSource(finding, toResultSeverity(finding.severity)),
+  );
   return {
     category: "supply-chain",
     name: BUMBLEBEE_NAME,
     status: "fail",
     detail: `${outcome.findings.length} known supply-chain exposure(s): ${describeFindings(outcome.findings)}`,
     severity: toResultSeverity(maxSeverity(outcome.findings)),
-    files: Array.from(new Set(outcome.findings.map((f) => f.sourceFile).filter(Boolean))),
+    files: [
+      ...new Set(
+        findingSources.flatMap(({ evidence }) =>
+          evidence.status !== "located" && evidence.reported?.file ? [evidence.reported.file] : [],
+        ),
+      ),
+    ],
+    findingSources,
     suggestion:
       "Remove or downgrade the flagged packages immediately — they match curated known-compromise catalogs. Verify on the source advisory before trusting any replacement.",
   };
