@@ -2,8 +2,8 @@ import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { ingestStrict } from "./adapters/ingest.js";
+import { sarifFindings, type SarifRun } from "./adapters/ingest-sarif.js";
 import { reportText, scannerObject, scannerRecord } from "./check-scanner-evidence.js";
-import type { SecurityCheckResult } from "./check-security.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
 import { readSemgrepDocument, semgrepFindingLevel } from "./semgrep-report.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
@@ -101,37 +101,64 @@ function key({ id, path, line, column }: Omit<Match, "level">): string {
 
 const normalizedPriority = { critical: 3, high: 2, medium: 1, low: 0 } as const;
 type Reconciliation = { missing: Match[]; complete: boolean };
+/** One SARIF result: its identity, the severity kit reads from it, and whether a mark suppresses it. */
+type SarifEntry = { key?: string; severity?: number; suppressed: boolean; claimed?: boolean };
 
-function reconcile(
-  native: Match[],
-  runs: unknown[],
-  normalized: SecurityCheckResult[],
-): Reconciliation {
-  if (!runs.length || !runs.every(semgrepRun)) return { missing: native, complete: false };
-  const results = runs.flatMap((run) =>
-    scannerRecord(run) && Array.isArray(run.results) ? run.results : [],
-  );
-  if (results.length !== normalized.length) return { missing: native, complete: false };
-  const counts = new Map<string, number[]>();
-  for (const [index, result] of results.entries()) {
-    const match = sarifMatch(result);
-    const severity = normalized[index]?.severity;
-    if (!match || !severity) continue;
-    const signature = key(match);
-    const available = counts.get(signature) ?? [];
-    available.push(normalizedPriority[severity]);
-    counts.set(signature, available);
+function sarifEntry(run: Record<string, unknown>, result: unknown): SarifEntry {
+  const record = scannerRecord(result) ? result : {};
+  const suppressed = Array.isArray(record.suppressions) && record.suppressions.length > 0;
+  const match = sarifMatch(result);
+  if (!match) return { suppressed };
+  try {
+    const single = { ...run, results: [{ ...record, suppressions: undefined }] } as SarifRun;
+    const [finding] = sarifFindings({ runs: [single] });
+    const severity = finding?.severity && normalizedPriority[finding.severity];
+    return { key: key(match), severity, suppressed };
+  } catch {
+    return { suppressed };
   }
-  const missing = native.filter((match) => {
-    if (match.line === undefined) return true;
-    const available = counts.get(key(match)) ?? [];
-    available.sort((left, right) => left - right);
-    const found = available.findIndex((level) => level >= priority[match.level]);
-    if (found < 0) return true;
-    available.splice(found, 1);
-    return false;
-  });
-  return { missing, complete: missing.length === 0 && results.length === native.length };
+}
+
+function sarifEntries(runs: unknown[]): Map<string | undefined, SarifEntry[]> {
+  const byKey = new Map<string | undefined, SarifEntry[]>();
+  for (const run of runs) {
+    if (!scannerRecord(run) || !Array.isArray(run.results)) continue;
+    for (const result of run.results) {
+      const entry = sarifEntry(run, result);
+      byKey.set(entry.key, [...(byKey.get(entry.key) ?? []), entry]);
+    }
+  }
+  return byKey;
+}
+
+/** Claims the least severe unclaimed SARIF result at the native row's location that is not milder. */
+function claim(entries: Map<string | undefined, SarifEntry[]>, match: Match): boolean {
+  if (match.line === undefined) return false;
+  let best: SarifEntry | undefined;
+  for (const entry of entries.get(key(match)) ?? []) {
+    if (entry.claimed || entry.severity === undefined || entry.severity < priority[match.level])
+      continue;
+    if (!best || entry.severity < best.severity!) best = entry;
+  }
+  if (best) best.claimed = true;
+  return best !== undefined;
+}
+
+/**
+ * Pairs each native JSON row with one SARIF result of the same rule, path, line and column. Counts
+ * cannot be compared: Semgrep OSS gives every result the fingerprint `requires login`, so the
+ * normalized findings collapse, and its JSON leaves out results that a `nosemgrep` mark suppresses.
+ * A SARIF result no row claims is accepted only when it carries a suppression.
+ */
+function reconcile(native: Match[], runs: unknown[], ingested: boolean): Reconciliation {
+  if (!ingested || !runs.length || !runs.every(semgrepRun))
+    return { missing: native, complete: false };
+  const entries = sarifEntries(runs);
+  const missing = native.filter((match) => !claim(entries, match));
+  const unexplained = [...entries.values()]
+    .flat()
+    .some((entry) => !entry.claimed && !(entry.suppressed && entry.key));
+  return { missing, complete: missing.length === 0 && !unexplained };
 }
 
 function fallbackRun(matches: Match[]) {
@@ -194,7 +221,7 @@ function pairedOutput(root: string, native: string, sarif: string) {
   const paired = reconcile(
     rows.filter((row) => row !== undefined),
     runs,
-    checked.ok && !checked.coverage ? checked.findings : [],
+    checked.ok && !checked.coverage,
   );
   if (checked.ok && !checked.coverage && paired.complete) return { stdout: sarif, evidence };
   return {

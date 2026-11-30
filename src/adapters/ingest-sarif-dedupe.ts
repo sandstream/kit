@@ -30,12 +30,21 @@ export interface SarifResult {
 /** A SARIF finding keeps the identity the scanner gave it and how many results carried it. */
 export type SarifFinding = SecurityCheckResult & { fingerprint: string; occurrences: number };
 
-/** `name=value` pairs of a SARIF fingerprint map, in key order; non-string values are ignored. */
+/**
+ * Values that name no result. Semgrep OSS writes `matchBasedId/v1: "requires login"` on every result,
+ * so trusting it would merge every finding of a rule into one.
+ */
+const PLACEHOLDER_FINGERPRINTS = new Set(["requires login"]);
+
+/** `name=value` pairs of a SARIF fingerprint map, in key order; non-string and placeholder values are ignored. */
 function fingerprintPairs(map: unknown): string | undefined {
   if (!isRecord(map)) return undefined;
   const pairs = Object.keys(map)
     .sort()
-    .filter((key) => typeof map[key] === "string" && map[key] !== "")
+    .filter((key) => {
+      const value = map[key];
+      return typeof value === "string" && value !== "" && !PLACEHOLDER_FINGERPRINTS.has(value);
+    })
     .map((key) => `${key}=${String(map[key])}`);
   return pairs.length > 0 ? pairs.join(";") : undefined;
 }

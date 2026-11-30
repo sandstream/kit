@@ -57,4 +57,11 @@ describe("SARIF: repeated results collapse by fingerprint", () => {
       [2, 1],
     );
   });
+
+  it("ignores Semgrep's `requires login` placeholder, so different lines stay apart", () => {
+    const placeholder = { fingerprints: { "matchBasedId/v1": "requires login" } };
+    const findings = findingsOf(report([result(3, placeholder), result(6, placeholder)]));
+    assert.equal(findings.length, 2);
+    assert.ok(findings.every((f) => f.fingerprint?.startsWith("location:")));
+  });
 });

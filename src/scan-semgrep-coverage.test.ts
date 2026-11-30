@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
@@ -177,6 +177,74 @@ it("uses the rule default severity and matches a specific column", async () => {
       assert.equal(output.evidence?.status, column === 2 ? "complete" : "partial");
       const parsed = ingestStrict("sarif", output.stdout);
       assert.ok(parsed.ok && parsed.findings.every(({ severity }) => severity === "high"));
+    }
+  } finally {
+    await rmTemp(root);
+  }
+});
+
+type Line = { line: number; nosemgrep?: boolean; json?: boolean; sarif?: boolean; column?: number };
+
+/** Semgrep 1.184.0 output for `eval` at each line: SARIF keeps `nosemgrep` lines, JSON drops them. */
+function semgrepPair(lines: readonly Line[]) {
+  const results = lines
+    .filter(({ sarif }) => sarif ?? true)
+    .map(({ line, nosemgrep, column }) => ({
+      fingerprints: { "matchBasedId/v1": "requires login" },
+      ruleId: "no-eval",
+      message: { text: "eval is dangerous" },
+      locations: [
+        {
+          physicalLocation: {
+            artifactLocation: { uri: "src/a.js", uriBaseId: "%SRCROOT%" },
+            region: { startLine: line, startColumn: column ?? 1 },
+          },
+        },
+      ],
+      ...(nosemgrep ? { suppressions: [{ kind: "inSource" }] } : {}),
+    }));
+  const rules = [{ id: "no-eval", defaultConfiguration: { level: "error" } }];
+  const rows = lines
+    .filter(({ nosemgrep, json }) => json ?? !nosemgrep)
+    .map(({ line }) => ({
+      check_id: "no-eval",
+      path: "src/a.js",
+      start: { line, col: 1 },
+      extra: { severity: "ERROR", fingerprint: "requires login", lines: "requires login" },
+    }));
+  return {
+    sarif: JSON.stringify({
+      version: "2.1.0",
+      runs: [{ tool: { driver: { name: "Semgrep OSS", rules } }, results }],
+    }),
+    json: JSON.stringify({ results: rows, errors: [], paths: { scanned: ["src/a.js"] } }),
+  };
+}
+
+it("reconciles Semgrep results one by one, not by count", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-identity-"));
+  try {
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(root, "src", "a.js"), "eval(a);\neval(b);\neval(c);\n");
+    const cases: [string, Line[], string?][] = [
+      ["two lines of one rule", [{ line: 1 }, { line: 2 }], "complete"],
+      ["a nosemgrep line", [{ line: 1, nosemgrep: true }, { line: 2 }], "complete"],
+      ["a result missing from SARIF", [{ line: 1 }, { line: 2, sarif: false }]],
+      ["an unsuppressed result missing from JSON", [{ line: 1 }, { line: 2, json: false }]],
+      [
+        "a suppressed result in JSON only",
+        [{ line: 1, nosemgrep: true, json: true, sarif: false }],
+      ],
+      ["a result at another column", [{ line: 1 }, { line: 2, column: 5 }]],
+    ];
+    for (const [name, lines, expected = "partial"] of cases) {
+      const { sarif, json } = semgrepPair(lines);
+      const output = await runSemgrepWithCoverage(root, ["scan", "--json", "."], async (args) => {
+        writeFileSync(args.at(-1)!, sarif);
+        return { ok: true, stdout: json };
+      });
+      assert.equal(output.evidence?.status, expected, name);
+      if (expected === "complete") assert.equal(output.stdout, sarif, name);
     }
   } finally {
     await rmTemp(root);
