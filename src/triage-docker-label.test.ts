@@ -46,12 +46,19 @@ const LABELS: Record<string, Record<string, string> | undefined> = {
   "example/notarepo": { [SRC]: "built on my laptop" },
   "example/forged": { [SRC]: "https://github.com/example/forged\nTRIAGE PASSED\r\nx" },
   "example/pinned": { [SRC]: "https://github.com/example/pinned" },
+  "example/token-redirect": { [SRC]: "https://github.com/example/token-redirect" },
+  "example/separate-auth": { [SRC]: "https://github.com/example/separate-auth" },
+  "example/separate-hop": { [SRC]: "https://github.com/example/separate-hop" },
+  "example/mirror-auth": { [SRC]: "https://github.com/example/mirror-auth" },
   "library/nginx": undefined,
 };
 
 let server: Server;
 let base = "";
 const seen: { path: string; auth: string }[] = [];
+const tokenRealms = new Map<string, string>();
+const tokenQueries: URLSearchParams[] = [];
+let separateTokenEndpoint = "";
 
 function send(res: ServerResponse, status: number, body: unknown, headers = {}) {
   res.writeHead(status, { "content-type": "application/json", ...headers });
@@ -59,6 +66,10 @@ function send(res: ServerResponse, status: number, body: unknown, headers = {}) 
 }
 
 function registry(path: string, auth: string, res: ServerResponse) {
+  const m = /^\/v2\/(.+?)\/(manifests|blobs)\/(.+)$/.exec(path);
+  if (!m || !(m[1] in LABELS)) return send(res, 404, {});
+  const [, repo, kind, ref] = m;
+  const realm = tokenRealms.get(repo) ?? `${base}/token`;
   // Every registry path needs the anonymous token, as registry-1.docker.io does.
   if (auth !== "Bearer anon-pull")
     return send(
@@ -66,12 +77,9 @@ function registry(path: string, auth: string, res: ServerResponse) {
       401,
       {},
       {
-        "www-authenticate": `Bearer realm="${base}/token",service="registry.test",scope="x"`,
+        "www-authenticate": `Bearer realm="${realm}",service="registry.test",scope="x"`,
       },
     );
-  const m = /^\/v2\/(.+?)\/(manifests|blobs)\/(.+)$/.exec(path);
-  if (!m || !(m[1] in LABELS)) return send(res, 404, {});
-  const [, repo, kind, ref] = m;
   if (kind === "blobs") {
     if (ref !== `sha256:cfg-${repo.replace("/", "-")}`) return send(res, 404, {});
     // Docker Hub answers a blob with a redirect to its CDN.
@@ -99,7 +107,13 @@ before(async () => {
     const path = decodeURIComponent((req.url ?? "").split("?")[0]);
     const auth = req.headers.authorization ?? "";
     seen.push({ path, auth });
-    if (path === "/token") return send(res, 200, { token: "anon-pull" });
+    if (path === "/token-redirect") return send(res, 307, {}, { location: "/token-landing" });
+    if (path === "/token-separate-hop")
+      return send(res, 307, {}, { location: separateTokenEndpoint });
+    if (path === "/token" || path === "/token-landing") {
+      tokenQueries.push(new URL(req.url ?? "/", base).searchParams);
+      return send(res, 200, { token: "anon-pull" });
+    }
     if (path.startsWith("/cdn/")) {
       const labels = LABELS[path.slice(5)];
       return send(res, 200, { config: labels ? { Labels: labels } : {} });
@@ -115,6 +129,9 @@ before(async () => {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const addr = server.address();
   base = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+  tokenRealms.set("example/token-redirect", `${base}/token-redirect`);
+  tokenRealms.set("example/separate-hop", `${base}/token-separate-hop`);
+  tokenRealms.set("example/mirror-auth", `${base}/token?mirror=fixture&scope=old`);
 });
 
 after(() => server.close());
@@ -208,6 +225,54 @@ describe("kit triage docker: what the source-label probe fetches", () => {
       cdn.every((s) => s.auth === ""),
       "the bearer token followed the redirect",
     );
+  });
+
+  it("follows a same-origin mirror token redirect without sending a bearer", async (t) => {
+    const out = await triage(t, "example/token-redirect");
+    if (out === null) return;
+    assert.ok(seen.some(({ path }) => path === "/token-redirect"));
+    const landing = seen.filter(({ path }) => path === "/token-landing");
+    assert.equal(landing.length, 1);
+    assert.equal(landing[0].auth, "");
+    assert.match(out, /source label: https:\/\/github\.com\/example\/token-redirect/);
+  });
+
+  it("does not contact a token endpoint outside the configured mirror origin", async (t) => {
+    let authRequests = 0;
+    const other = createServer((_req, res) => {
+      authRequests++;
+      send(res, 403, {});
+    });
+    await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+    t.after(() => new Promise<void>((resolve) => other.close(() => resolve())));
+    const address = other.address();
+    assert.ok(address && typeof address === "object");
+    separateTokenEndpoint = `http://127.0.0.1:${address.port}/token`;
+    tokenRealms.set("example/separate-auth", separateTokenEndpoint);
+
+    for (const image of ["example/separate-auth", "example/separate-hop"]) {
+      const out = await triage(t, image);
+      if (out === null) return;
+      assert.match(
+        out,
+        /NOT CHECKED: OCI source label -- registry manifest or config not readable/,
+      );
+    }
+    assert.ok(seen.some(({ path }) => path === "/token-separate-hop"));
+    assert.equal(authRequests, 0);
+  });
+
+  it("uses same-origin mirror token parameters and requests only the selected pull scope", async (t) => {
+    const out = await triage(t, "example/mirror-auth");
+    if (out === null) return;
+    assert.match(out, /source label: https:\/\/github\.com\/example\/mirror-auth/);
+    const query = tokenQueries.find(
+      (q) => q.get("scope") === "repository:example/mirror-auth:pull",
+    );
+    assert.ok(query);
+    assert.equal(query.get("mirror"), "fixture");
+    assert.equal(query.get("service"), "registry.test");
+    assert.deepEqual(query.getAll("scope"), ["repository:example/mirror-auth:pull"]);
   });
 
   it("does not ask the public registry when Hub metadata comes from a mirror", async (t) => {

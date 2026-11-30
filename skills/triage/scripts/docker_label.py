@@ -15,7 +15,8 @@ import urllib.parse
 import urllib.request
 
 # The OCI distribution API, separate from Hub's `/v2/repositories` metadata API.
-REGISTRY = os.environ.get("KIT_DOCKER_V2_REGISTRY", "https://registry-1.docker.io").rstrip("/")
+_DOCKER_HUB = "https://registry-1.docker.io"
+REGISTRY = os.environ.get("KIT_DOCKER_V2_REGISTRY", _DOCKER_HUB).rstrip("/")
 SOURCE, REVISION = "org.opencontainers.image.source", "org.opencontainers.image.revision"
 MAX_BYTES = 1 << 20  # manifests and configs are kilobytes; refuse to buffer more than this
 ACCEPT = ", ".join([
@@ -25,10 +26,11 @@ ACCEPT = ", ".join([
     "application/vnd.docker.distribution.manifest.v2+json",
 ])
 _PROBE = "OCI source label"
+_REDIRECTS = (301, 302, 303, 307, 308)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Blobs redirect to a CDN. Follow by hand, so the bearer token is not sent to that host."""
+    """The caller checks redirects separately for registry blobs and token requests."""
 
     def redirect_request(self, *args, **kwargs):
         return None
@@ -113,6 +115,23 @@ def _pick_platform(entries):
     return images[0]["digest"]
 
 
+def _http_url(value):
+    if re.search(r"[\x00-\x20\x7f\\]", value):
+        raise ValueError("invalid HTTP URL")
+    url = urllib.parse.urlsplit(value)
+    if (url.scheme not in ("https", "http") or not url.hostname
+            or url.username is not None or url.password is not None or "#" in value):
+        raise ValueError("invalid HTTP URL")
+    return url
+
+
+def _origin(url):
+    port = url.port
+    if port is None:
+        port = 443 if url.scheme == "https" else 80
+    return url.scheme, url.hostname, port
+
+
 class _Session:
     """Anonymous pull access: a 401 names the token service, which hands out a pull token."""
 
@@ -121,6 +140,10 @@ class _Session:
         self.scope = f"repository:{api_repo}:pull"
         self.ua = ua
         self.token = None
+        origin = _origin(_http_url(REGISTRY))
+        self.token_origins = {origin}
+        if origin == _origin(_http_url(_DOCKER_HUB)):
+            self.token_origins.add(("https", "auth.docker.io", 443))
         self.opener = urllib.request.build_opener(_NoRedirect)
 
     def json(self, path, accept):
@@ -129,7 +152,7 @@ class _Session:
         except urllib.error.HTTPError as e:
             if e.code != 401 or self.token is not None:
                 raise
-            self.token = _token(e.headers.get("WWW-Authenticate", ""), self.scope, self.ua)
+            self.token = self._token(e.headers.get("WWW-Authenticate", ""))
             return json.loads(self._get(self.base + path, accept, auth=True))
 
     def _get(self, url, accept, auth):
@@ -143,7 +166,7 @@ class _Session:
             with self.opener.open(req, timeout=15) as r:
                 return _read(r)
         except urllib.error.HTTPError as e:
-            location = e.headers.get("Location") if e.code in (301, 302, 303, 307, 308) else None
+            location = e.headers.get("Location") if e.code in _REDIRECTS else None
             if not location or not auth:  # one redirect, the blob's CDN; never a second hop
                 raise
             target = urllib.parse.urljoin(url, location)
@@ -151,18 +174,40 @@ class _Session:
                 raise ValueError("registry redirected outside http(s)")
             return self._get(target, accept, auth=False)
 
+    def _token(self, challenge):
+        params = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
+        if not challenge.lower().startswith("bearer "):
+            raise ValueError("registry did not offer an anonymous bearer token")
+        realm = _http_url(params.get("realm", ""))
+        origin = _origin(realm)
+        if origin not in self.token_origins:
+            raise ValueError("registry named a token service outside its trusted origin")
+        query = [(key, value) for key, value in urllib.parse.parse_qsl(
+            realm.query, keep_blank_values=True) if key not in ("service", "scope")]
+        query += [("service", params.get("service", "")), ("scope", self.scope)]
+        url = realm._replace(query=urllib.parse.urlencode(query)).geturl()
+        body = self._token_body(url, origin)
+        token = (body.get("token") or body.get("access_token")) if isinstance(body, dict) else None
+        if not isinstance(token, str) or not token:
+            raise ValueError("registry did not return an anonymous bearer token")
+        return token
 
-def _token(challenge, scope, ua):
-    params = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
-    realm = params.get("realm", "")
-    if not challenge.lower().startswith("bearer ") or not realm.startswith(("https://", "http://")):
-        raise ValueError("registry asked for credentials that are not an anonymous bearer token")
-    query = urllib.parse.urlencode({"service": params.get("service", ""), "scope": scope})
-    # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-    with urllib.request.urlopen(urllib.request.Request(f"{realm}?{query}", headers=ua),
-                                timeout=15) as r:
-        body = json.loads(_read(r))
-    return body.get("token") or body["access_token"]
+    def _token_body(self, url, origin):
+        for _ in range(urllib.request.HTTPRedirectHandler.max_redirections + 1):
+            try:
+                req = urllib.request.Request(url, headers=self.ua)
+                with self.opener.open(req, timeout=15) as response:
+                    return json.loads(_read(response))
+            except urllib.error.HTTPError as error:
+                location = error.headers.get("Location") if error.code in _REDIRECTS else None
+                if not location:
+                    raise
+                error.close()
+                target = _http_url(urllib.parse.urljoin(url, location))
+                if _origin(target) != origin:
+                    raise ValueError("token service redirected outside its trusted origin")
+                url = target.geturl()
+        raise ValueError("token service exceeded the redirect limit")
 
 
 def _read(response):

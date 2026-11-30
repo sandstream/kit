@@ -193,6 +193,67 @@ describe("triage repo: the target must name a repo this probe can actually check
   });
 });
 
+it("keeps metadata redirects within the selected GitHub API origin", async (t) => {
+  const metadata = JSON.stringify({
+    stargazers_count: 1234,
+    license: { spdx_id: "MIT" },
+    archived: false,
+    disabled: false,
+    pushed_at: new Date(Date.now() - 86_400_000).toISOString(),
+    created_at: new Date(Date.now() - 400 * 86_400_000).toISOString(),
+  });
+  const bind = async (server: Server) => {
+    await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
+    t.after(() => new Promise<void>((closed) => server.close(() => closed())));
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    return `http://127.0.0.1:${address.port}`;
+  };
+  let otherRequests = 0;
+  const other = await bind(
+    createServer((_req, res) => {
+      otherRequests++;
+      res.writeHead(200, { "content-type": "application/json" }).end(metadata);
+    }),
+  );
+  const selected = await bind(
+    createServer((req, res) => {
+      if (req.url === "/mirror/repos/owner/moved") {
+        res.writeHead(302, { location: "current" }).end();
+      } else if (req.url === "/mirror/repos/owner/current") {
+        const authorized = req.headers.authorization === "Bearer fixture-label";
+        res.writeHead(authorized ? 200 : 401, { "content-type": "application/json" }).end(metadata);
+      } else {
+        res.writeHead(302, { location: `${other}/metadata` }).end();
+      }
+    }),
+  );
+
+  const run = (target: string, fixtureLabel = "") =>
+    exec("python3", ["-I", TRIAGE_PY, "repo", target], {
+      env: {
+        ...process.env,
+        KIT_GITHUB_API: `${selected}/mirror`,
+        GITHUB_TOKEN: fixtureLabel,
+        GH_TOKEN: "",
+        NO_PROXY: "127.0.0.1",
+        no_proxy: "127.0.0.1",
+      },
+      timeout: 30_000,
+    });
+  try {
+    const allowed = await run("owner/moved", "fixture-label");
+    assert.match(allowed.stdout, /owner\/moved: 1234 stars, license: MIT/);
+    const refused = await run("owner/separate-origin");
+    assert.match(refused.stdout, /TRIAGE FAILED/);
+    assert.match(refused.stdout, /Probes declared unavailable: 5/);
+    assert.equal(otherRequests, 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    t.skip("python3 not installed. Metadata redirects were not verified.");
+  }
+});
+
 /**
  * A 403 and a 429 are not the same problem, and the old code sent both to one message:
  * "GitHub API rate-limited -- cannot verify (set GITHUB_TOKEN and retry)".
