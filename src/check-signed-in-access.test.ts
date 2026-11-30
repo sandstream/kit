@@ -57,6 +57,16 @@ describe("analyzeAnonAccess: policies open to every signed-in user", () => {
     );
     assert.deepEqual(r.signedIn, []);
   });
+
+  it("keeps the signed-in finding when anon can read only a nonpersonal column", () => {
+    const grant = "grant select (id) on invoices to anon;";
+    const open = "create policy r on invoices for select to authenticated using (true);";
+    const r = analyzeAnonAccess(sql(INVOICES, grant, open));
+    assert.equal(r.readable[0]?.table, "invoices");
+    assert.deepEqual(r.readable[0]?.personalColumns, []);
+    assert.equal(r.signedIn[0]?.table, "invoices");
+    assert.deepEqual(r.signedIn[0]?.personalColumns, ["customer_email"]);
+  });
 });
 
 describe("checkDatabaseAccess: signed-in database access row", () => {
@@ -112,4 +122,36 @@ describe("checkDatabaseAccess: signed-in database access row", () => {
       rmTemp(dir);
     }
   });
+});
+
+it("keeps both findings when another migration exceeds the read limit", async () => {
+  const open = "create policy r on invoices for select to authenticated using (true);";
+  const dir = tree({
+    "db/1.sql": [
+      INVOICES,
+      RLS,
+      open,
+      "create table accounts (email text);",
+      "grant select on accounts to anon;",
+    ].join("\n"),
+    "db/2.sql": " ".repeat(2 * 1024 * 1024 + 1),
+  });
+  try {
+    const [anon, signed] = await checkDatabaseAccess(dir);
+    for (const row of [anon, signed]) {
+      assert.equal(row.status, "fail");
+      assert.equal(row.severity, "high");
+      assert.equal(row.scanIncomplete, true);
+      assert.equal(row.evidenceStatus, "partial");
+      assert.match(row.detail, /db\/2\.sql/);
+    }
+    assert.match(anon.detail, /accounts \(personal columns: email\)/);
+    assert.match(signed.detail, /invoices \(personal columns: customer_email\)/);
+    assert.deepEqual(anon.findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [{ file: "db/1.sql", line: 5, pattern: "anon-select-grant" }],
+    });
+  } finally {
+    rmTemp(dir);
+  }
 });

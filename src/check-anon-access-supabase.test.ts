@@ -32,6 +32,13 @@ describe("analyzeAnonAccess: Supabase default grants", () => {
     assert.deepEqual(names(off), ["invoices"]);
     assert.deepEqual(off.readable[0].personalColumns, ["customer_email"]);
     assert.match(off.readable[0].via[0], /Supabase default grant/);
+    assert.deepEqual(off.readable[0].evidence, {
+      status: "located",
+      locations: [
+        { file: "supabase/migrations/001.sql", line: 1, pattern: "supabase-default-anon-grant" },
+        { file: "supabase/migrations/002.sql", line: 1, pattern: "rls-disabled" },
+      ],
+    });
   });
 
   it("does not list it once a later migration enables RLS, and lists it again after a disable", () => {
