@@ -25,6 +25,7 @@ export type ScannerEvidence =
       checkCount?: number;
       fileCount?: number;
       targetFiles?: string[];
+      imageId?: string;
       requiredFindings?: InventoryFinding[];
     }
   | { status: "not-applicable"; reason: string }
@@ -214,6 +215,7 @@ function applyScannerEvidence(settled: SettledScan, evidence?: ScannerEvidence):
       ...(evidence.checkCount === undefined ? {} : { checkCount: evidence.checkCount }),
       ...(evidence.fileCount === undefined ? {} : { fileCount: evidence.fileCount }),
       ...(evidence.targetFiles === undefined ? {} : { targetFiles: evidence.targetFiles }),
+      ...(evidence.imageId === undefined ? {} : { imageId: evidence.imageId }),
     };
     if (run.status === "ran" && missingInventoryFindings(settled, evidence.requiredFindings))
       return {
