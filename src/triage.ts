@@ -29,9 +29,11 @@ const BUNDLED_TRIAGE_SKILL = resolve(__dirname, "..", "skills", "triage");
  *  sibling it loads run unchecked. */
 export const TRIAGE_SCRIPTS = [
   "scripts/triage.py",
+  "scripts/skill_binaries.py",
   "scripts/skill_scan.py",
   "scripts/plugin_scan.py",
   "scripts/skill_name.py",
+  "scripts/script_rules.py",
   "scripts/docker_scan.py",
   "scripts/docker_label.py",
   "scripts/npm_hooks.py",

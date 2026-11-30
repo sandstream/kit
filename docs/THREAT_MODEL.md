@@ -251,6 +251,23 @@ Those are a separate supply chain worth understanding:
   `pipx run --spec` when given. Neither fails: building your own server, or
   running a well-known one through `npx`, is common, and a failure on every
   such config would be noise.
+- **Skill and plugin scripts that weaken security controls or start a program
+  out of sight.** Copied "improved" skills (kit-research
+  `trojanpony-fake-improved-skills-vs-kit`) started a bundled Windows updater
+  elevated and hidden, and the DLL it loaded added Defender exclusions.
+  `kit triage skill` reads every script, hook command and MCP or LSP launch line
+  in a skill, pack or plugin and fails one that tampers with a security control:
+  `Add-MpPreference -Exclusion*`, `Set-MpPreference -Disable*` (not `$false`),
+  `-Exclusion*`, `-MAPSReporting 0`, `-SubmitSamplesConsent 2`, `sc stop|config|delete`,
+  `net stop`, `Stop-Service` or a disabled `Set-Service` on a Defender service,
+  `reg add` under a `Windows Defender` policy key, `netsh advfirewall set … state off`,
+  `Set-NetFirewallProfile -Enabled False`, `spctl --master-disable` and
+  `setenforce 0`. Read-only queries (`Get-MpPreference`, `Get-MpComputerStatus`,
+  `sc query`) pass. It warns on a program started elevated or hidden:
+  `Start-Process -Verb RunAs`, `-WindowStyle Hidden`, `runas /user:`, a `runas` verb
+  given to ShellExecute, and Node (`windowsHide`/`detached`) or Python
+  (`CREATE_NO_WINDOW`, `DETACHED_PROCESS`) starting a `.exe` from the skill's own
+  folder. These are line rules: a command split over several lines is not seen.
 
 How to harden host CLIs (kit cannot do this for you):
 

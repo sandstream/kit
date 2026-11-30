@@ -23,6 +23,7 @@ import { codexHome } from "./agent-audit-user.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import { parseSkillManifest, type SkillManifest } from "./skill/test.js";
 import { shown } from "./agent-trifecta.js";
+import { executablesRow } from "./agent-executables.js";
 
 type SkillScope = "project" | "user";
 
@@ -33,6 +34,8 @@ interface SkillPosture {
   /** The skills directory it is in, as shown: `.claude/skills`, `~/.agents/skills`, … */
   base: string;
   manifest: SkillManifest | null;
+  /** The skill's absolute directory. */
+  path: string;
 }
 
 /** The skill dirs under `base` that hold a SKILL.md, sorted. Missing base → []. */
@@ -109,7 +112,7 @@ export function readSkillPostures(
       const real = realOrSelf(file);
       if (seen.has(real)) continue;
       seen.add(real);
-      out.push({ scope, dir, base, manifest: readManifest(file) });
+      out.push({ scope, dir, base, manifest: readManifest(file), path: join(abs, dir) });
     }
   }
   return out;
@@ -173,13 +176,23 @@ function row(status: "pass" | "warn", name: string, detail: string): SecurityChe
   return { category: "exposure", name, status, detail };
 }
 
-function postureRow(p: SkillPosture): SecurityCheckResult {
+function postureLabel(p: SkillPosture): string {
   const where = p.base.endsWith(".claude/skills") ? "" : `, ${p.base}`;
-  const label = `skill ${shown(p.dir)} (${p.scope}${where})`;
+  return `skill ${shown(p.dir)} (${p.scope}${where})`;
+}
+
+function postureRow(p: SkillPosture): SecurityCheckResult {
+  const label = postureLabel(p);
   if (!p.manifest) return row("warn", label, "SKILL.md could not be read");
   const tools = toolsPhrase(p.manifest);
   const detail = `${tools.text}; ${invocationPhrase(p.manifest)}`;
   return row(tools.bounded ? "pass" : "warn", label, detail);
+}
+
+/** The posture row, then a row naming any native executable in the skill's folder. */
+function postureRows(p: SkillPosture): SecurityCheckResult[] {
+  const executables = executablesRow(postureLabel(p), p.path);
+  return executables ? [postureRow(p), executables] : [postureRow(p)];
 }
 
 /**
@@ -219,5 +232,5 @@ export function runAgentSkillPosture(
     "skill posture",
     `${postures.length} skill(s): ${project} in this checkout, ${postures.length - project} at user level`,
   );
-  return [summary, ...unreadRows, ...postures.map(postureRow)];
+  return [summary, ...unreadRows, ...postures.flatMap(postureRows)];
 }
