@@ -101,7 +101,14 @@ export interface ScannerDef {
   /** args that emit SARIF/OSV on stdout */
   args: string[];
   format: IngestFormat; // Format Kit ingests after any native evidence processing.
-  evidence?: "grype-directory" | "trivy-fs" | "trivy-config" | "trivy-image" | "semgrep" | "snyk";
+  evidence?:
+    | "osv-project"
+    | "grype-directory"
+    | "trivy-fs"
+    | "trivy-config"
+    | "trivy-image"
+    | "semgrep"
+    | "snyk";
   /** env var that must be set (e.g. SNYK_TOKEN) */
   needsToken?: string;
   /** marker files that make the scanner applicable; undefined = always */
@@ -193,6 +200,7 @@ export const SCANNERS: ScannerDef[] = [
   {
     id: "osv-scanner",
     bin: "osv-scanner",
+    evidence: "osv-project",
     timeoutMs: 600_000, // resolves Maven transitive dependencies over the network
     args: ["--format", "json", "--experimental-exclude", `g:${PROVIDER_GLOB}`, "-r", "."],
     format: "osv",
