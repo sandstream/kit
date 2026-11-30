@@ -168,6 +168,15 @@ function sarifRules(entries: SarifRule[]): Map<string, SarifRule> {
   return rules;
 }
 
+/** Count the result's suppression state. True when the suppression leaves the result out. */
+function leftOutBySuppression(list: unknown, tally: SuppressionTally): boolean {
+  const state = suppressionState(list);
+  if (state === "accepted") tally.suppressed++;
+  else if (state === "inSource") tally.inSourceSuppressions++;
+  else if (state === "unjustified") tally.unjustifiedSuppressions++;
+  return state === "accepted" || state === "inSource";
+}
+
 export function sarifFindings(
   log: SarifLog,
   tally: SuppressionTally = { suppressed: 0, inSourceSuppressions: 0, unjustifiedSuppressions: 0 },
@@ -179,16 +188,7 @@ export function sarifFindings(
     const rulesById = sarifRules(rules);
     for (const res of run.results ?? []) {
       if (SARIF_NOT_FAILED.has(String(res.kind))) continue;
-      const suppression = suppressionState(res.suppressions);
-      if (suppression === "accepted") {
-        tally.suppressed++;
-        continue;
-      }
-      if (suppression === "inSource") {
-        tally.inSourceSuppressions++;
-        continue;
-      }
-      if (suppression === "unjustified") tally.unjustifiedSuppressions++;
+      if (leftOutBySuppression(res.suppressions, tally)) continue;
       out.push(sarifFinding(tool, res, rules, rulesById, run.artifacts));
     }
   }
