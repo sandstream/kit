@@ -12,7 +12,7 @@ import type { AdvisoryPackage } from "../advisory-import-fact.js";
 import type { SecurityCheckResult } from "../check-security.js";
 import type { RuleRef } from "../rules/catalog.js";
 import { ingestCloudflareAudit } from "./ingest-cloudflare-audit.js";
-import { parseSarif, sarifFindings, type SarifRun } from "./ingest-sarif.js";
+import { parseSarif, sarifFindings, type SarifRun, type SuppressionTally } from "./ingest-sarif.js";
 
 export { parseSarif };
 
@@ -146,6 +146,8 @@ export type IngestOutcome = (
       reportGap?: IngestGap;
       /** SARIF results left out because each accepted suppression has a reason. */
       suppressed?: number;
+      /** SARIF results left out by a source comment (`inSource`) that records no reason. */
+      inSourceSuppressions?: number;
       unjustifiedSuppressions?: number;
     }
   | { ok: false; reason: string; reportGap?: IngestGap }
@@ -466,7 +468,7 @@ export function ingestSarifReport(parsed: unknown): IngestOutcome {
   if (runs.length === 0) return reportFailure("missing", "SARIF log contains no runs");
   const readable = runs.map(readableSarifRun).filter(isRecord);
   const normalized = readable as SarifRun[];
-  const tally = { suppressed: 0, unjustifiedSuppressions: 0 };
+  const tally = { suppressed: 0, inSourceSuppressions: 0, unjustifiedSuppressions: 0 };
   const findings = sarifFindings({ runs: normalized }, tally);
   const declared = kitScanCoverage(normalized);
   const counted = sarifCoverage(readable, findings, {
@@ -478,14 +480,13 @@ export function ingestSarifReport(parsed: unknown): IngestOutcome {
   return scannerCoverage.length ? { ...outcome, scannerCoverage } : outcome;
 }
 
-function withSarifSuppressions(
-  outcome: IngestOutcome,
-  { suppressed, unjustifiedSuppressions }: { suppressed: number; unjustifiedSuppressions: number },
-): IngestOutcome {
+function withSarifSuppressions(outcome: IngestOutcome, tally: SuppressionTally): IngestOutcome {
   if (!outcome.ok) return outcome;
+  const { suppressed, inSourceSuppressions, unjustifiedSuppressions } = tally;
   return {
     ...outcome,
     ...(suppressed ? { suppressed } : {}),
+    ...(inSourceSuppressions ? { inSourceSuppressions } : {}),
     ...(unjustifiedSuppressions ? { unjustifiedSuppressions } : {}),
   };
 }

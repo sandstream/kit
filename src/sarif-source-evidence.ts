@@ -1,5 +1,8 @@
-import type { FindingEvidence } from "./finding-evidence.js";
-import { reportedLocationSchema, type SourceEvidence } from "./reported-source-evidence.js";
+import {
+  reportedPositionSchema,
+  type ReportedLocation,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -38,7 +41,7 @@ export function sarifSourceEvidence(
   if (!Array.isArray(positions)) return { status: "invalid" };
 
   let invalid = false;
-  const locations: FindingEvidence[] = [];
+  const locations: ReportedLocation[] = [];
   for (const position of positions) {
     if (!isRecord(position)) {
       invalid = true;
@@ -55,8 +58,8 @@ export function sarifSourceEvidence(
     const index = field(artifact, "index");
     const line = field(region, "startLine");
     const file = artifactUri(artifact, artifacts);
-    const coordinate = { file, line, pattern };
-    const parsed = reportedLocationSchema.safeParse(coordinate);
+    const coordinate = pattern === undefined ? { file, line } : { file, line, pattern };
+    const parsed = reportedPositionSchema.safeParse(coordinate);
     if (parsed.success) locations.push(parsed.data);
     else if (
       (index !== undefined && index !== -1 && file === undefined) ||

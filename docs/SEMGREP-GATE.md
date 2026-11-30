@@ -16,7 +16,8 @@ The scan permits skips from `.semgrepignore` and Git ignore rules. Semgrep may
 omit ignored files, symbolic links, and unsupported file types from its report
 entirely. Individual rules can also exclude paths without reporting a skip. A
 green result does not prove coverage for those files or unsupported languages.
-Inline `nosemgrep` comments can suppress findings as well.
+Inline `nosemgrep` comments can suppress findings as well. `kit ingest` counts them and warns,
+because Semgrep records no reason for them.
 Run the scan from the Git repository root with `.` as its target. Before Semgrep
 starts, the job checks every tracked file and each parent path without following
 symbolic links. It checks again after the scan. Missing tracked regular files and

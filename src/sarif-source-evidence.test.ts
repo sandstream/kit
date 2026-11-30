@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { ingestStrict } from "./adapters/ingest.js";
+import type { SecurityCheckResult } from "./check-security.js";
 import { toSarif } from "./sbom.js";
 import { mergeFindings } from "./scanners.js";
 import { sarifSourceEvidence } from "./sarif-source-evidence.js";
@@ -146,5 +147,40 @@ it("carries distinct locations through scanner merging and SARIF export", () => 
   assert.deepEqual(exported.runs[0].results[0].locations, [
     location({ uri: "src/indexed.ts" }, 2),
     location({ uri: "src/direct.ts" }, 5),
+  ]);
+});
+
+it("keeps a valid location when the result names no rule", () => {
+  assert.deepEqual(sarifSourceEvidence([location({ uri: "src/a.ts" }, 12)], [], undefined), {
+    status: "located",
+    locations: [{ file: "src/a.ts", line: 12 }],
+  });
+  const message = { text: "Synthetic finding" };
+  const { findings } = importResults([{ locations: [location({ uri: "src/a.ts" }, 12)], message }]);
+  assert.equal(findings[0]?.detail, "Synthetic finding (src/a.ts:12)");
+  const exported = toSarif(mergeFindings([{ id: "fixture", findings }])) as {
+    runs: { results: { locations: unknown[] }[] }[];
+  };
+  assert.deepEqual(exported.runs[0].results[0].locations, [location({ uri: "src/a.ts" }, 12)]);
+});
+
+it("exports one physical location when two scanners report the same line", () => {
+  const finding = (pattern: string): SecurityCheckResult => ({
+    category: "exposure",
+    name: "CVE-2024-0001",
+    status: "fail",
+    detail: "Synthetic advisory",
+    sourceEvidence: {
+      status: "located",
+      locations: [{ file: "package-lock.json", line: 7, pattern }],
+    },
+  });
+  const merged = mergeFindings([
+    { id: "first", findings: [finding("CVE-2024-0001")] },
+    { id: "second", findings: [finding("GHSA-aaaa-bbbb-cccc")] },
+  ]);
+  const exported = toSarif(merged) as { runs: { results: { locations: unknown[] }[] }[] };
+  assert.deepEqual(exported.runs[0].results[0].locations, [
+    location({ uri: "package-lock.json" }, 7),
   ]);
 });
