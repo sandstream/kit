@@ -247,6 +247,7 @@ async function executeScanners(
   const { runGrypeDirectory, runGrypeSbom } = await import("../scan-grype-coverage.js");
   const { runSemgrepWithCoverage } = await import("../scan-semgrep-coverage.js");
   const { runOsvWithCoverage, runOsvSbomWithCoverage } = await import("../scan-osv-coverage.js");
+  const { runOsvImageWithCoverage } = await import("../scan-osv-image.js");
   const { runSnykWithCoverage } = await import("../scan-snyk-coverage.js");
   const { findIacFiles } = await import("../check-iac-detect.js");
   const { runTrivyWithCoverage } = await import("../scan-trivy-coverage.js");
@@ -280,6 +281,14 @@ async function executeScanners(
         if (evidence === "osv-project")
           return runOsvWithCoverage(scannerCwd, args, run, args.includes(`g:${PROVIDER_GLOB}`));
         if (evidence === "osv-sbom") return runOsvSbomWithCoverage(scannerCwd, args, run);
+        if (evidence === "osv-image")
+          return runOsvImageWithCoverage(scannerCwd, args, run, (argv, directory) =>
+            execFileNoThrow("docker", argv, {
+              cwd: directory,
+              timeout: timeoutMs ?? DEFAULT_SCAN_TIMEOUT_MS,
+              env: scannerEnv(process.env, { ...airgap.env, ...toolingTokens }, directory),
+            }),
+          );
         if (evidence) return runTrivyWithCoverage(scannerCwd, args, evidence, run);
         return run(args, scannerCwd);
       },

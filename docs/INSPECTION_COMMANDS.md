@@ -245,6 +245,10 @@ For a planned Maven SBOM, the OSV report must identify the exact SBOM path.
 Kit keeps reported findings if it cannot verify that path or if the file changes during the scan.
 For Grype, Kit checks the SBOM path in a native JSON report from the same process as the SARIF report.
 Kit also checks that SARIF contains the findings listed in the native report.
+For an OSV image scan, Kit resolves the requested reference with Docker and exports that exact
+image ID to a temporary archive. Kit compares OSV's reported layer digests with the inspected
+image in order. If Kit cannot bind the scan to the image, it keeps the findings and reports
+unverified coverage.
 Trivy requires a reported target for the scan type.
 A Trivy scan of the project must report the local tree: `filesystem` for a plain directory, or `repository` for a git root, which Trivy 0.76 reports for an ordinary clone. Kit reads both the same way.
 An image, VM, SBOM, cloud-account or remote-repository report is unsupported for these checks.
