@@ -125,17 +125,31 @@ export function provenanceProblem(
 ): string | null {
   const st = slsaStatement(attestations);
   if (!st) return "the package has no SLSA provenance";
+  return subjectProblem(st, version, integrity) ?? workflowProblem(st, version);
+}
+
+/** The statement must be about this exact tarball. */
+function subjectProblem(st: Statement, version: string, integrity: string): string | null {
+  const name = `pkg:npm/${PACKAGE}@${version}`;
+  const subject = st.subject?.find((s) => s.name === name);
+  if (!subject) return `the provenance names no subject ${name}`;
   const want = integrityHex(integrity);
-  const subject = st.subject?.find((s) => s.name === `pkg:npm/${PACKAGE}@${version}`);
-  if (!subject) return `the provenance names no subject pkg:npm/${PACKAGE}@${version}`;
-  if (!want || subject.digest?.sha512 !== want) {
-    return "the provenance digest is not the tarball npm serves";
+  return want && subject.digest?.sha512 === want
+    ? null
+    : "the provenance digest is not the tarball npm serves";
+}
+
+/** The build must be kit's publish workflow, run from the signed tag. */
+function workflowProblem(st: Statement, version: string): string | null {
+  const wf = st.predicate?.buildDefinition?.externalParameters?.workflow ?? {};
+  const expected: [keyof typeof wf, string, string][] = [
+    ["repository", KIT_REPOSITORY, "repository"],
+    ["path", PUBLISH_WORKFLOW, "workflow"],
+    ["ref", `refs/tags/v${version}`, "ref"],
+  ];
+  for (const [key, want, label] of expected) {
+    if (wf[key] !== want) return `the provenance names ${label} ${wf[key] ?? "none"}`;
   }
-  const wf = st.predicate?.buildDefinition?.externalParameters?.workflow;
-  if (wf?.repository !== KIT_REPOSITORY)
-    return `the provenance names ${wf?.repository ?? "no repository"}`;
-  if (wf?.path !== PUBLISH_WORKFLOW) return `the provenance names workflow ${wf?.path ?? "none"}`;
-  if (wf?.ref !== `refs/tags/v${version}`) return `the provenance names ref ${wf?.ref ?? "none"}`;
   return null;
 }
 
@@ -176,48 +190,50 @@ async function tagSigner(version: string, deps: SignedReleaseDeps): Promise<Sign
   }
 }
 
+interface AuditDoc {
+  invalid?: unknown[];
+  verified?: {
+    name?: string;
+    version?: string;
+    attestations?: { provenance?: { predicateType?: string } };
+    attestationBundles?: { predicateType?: string }[];
+  }[];
+}
+
+/** Why `npm audit signatures --json --include-attestations` output does not verify the package. */
+export function auditProblem(doc: AuditDoc, version: string): string | null {
+  if ((doc.invalid?.length ?? 0) > 0) return "npm audit signatures found an invalid signature";
+  // npm 10 accepts --include-attestations but lists nothing as verified (seen with 10.9.9),
+  // so a missing list says nothing about the package: refuse, and name the cause.
+  if (!Array.isArray(doc.verified)) {
+    return "this npm does not list verified attestations (npm 11 or later is needed)";
+  }
+  const own = doc.verified.find((v) => v.name === PACKAGE && v.version === version);
+  const slsa =
+    own?.attestations?.provenance?.predicateType === SLSA_V1 &&
+    (own.attestationBundles ?? []).some((b) => b?.predicateType === SLSA_V1);
+  return slsa ? null : "npm audit signatures did not verify the provenance of the package";
+}
+
 /** Installs the exact version with --ignore-scripts in an empty folder and runs npm audit signatures. */
 async function auditSignatures(version: string, deps: SignedReleaseDeps): Promise<string | null> {
   const dir = deps.tempDir();
   try {
     writeFileSync(join(dir, "package.json"), '{"name":"kit-verify","private":true}');
     const npm = (args: string[]) => deps.run("npm", args, dir);
+    const spec = `${PACKAGE}@${version}`;
     const install = await npm([
       "install",
       "--ignore-scripts",
       "--no-audit",
       "--no-fund",
       "--silent",
-      `${PACKAGE}@${version}`,
+      spec,
     ]);
     if (!install.ok) return "the package could not be downloaded for the signature check";
     const audit = await npm(["audit", "signatures", "--json", "--include-attestations"]);
     if (!audit.ok) return "npm audit signatures failed";
-    const doc = JSON.parse(audit.stdout) as {
-      invalid?: unknown[];
-      missing?: unknown[];
-      verified?: {
-        name?: string;
-        version?: string;
-        attestations?: { provenance?: { predicateType?: string } };
-        attestationBundles?: { predicateType?: string }[];
-      }[];
-    };
-    if ((doc.invalid?.length ?? 0) > 0) return "npm audit signatures found an invalid signature";
-    // npm 10 accepts --include-attestations but lists nothing as verified (seen with 10.9.9),
-    // so a missing list says nothing about the package: refuse, and name the cause.
-    if (!Array.isArray(doc.verified)) {
-      return "this npm does not list verified attestations (npm 11 or later is needed)";
-    }
-    const own = doc.verified?.find((v) => v.name === PACKAGE && v.version === version);
-    const slsaVerified =
-      own?.attestations?.provenance?.predicateType === SLSA_V1 &&
-      Array.isArray(own.attestationBundles) &&
-      own.attestationBundles.some((b) => b?.predicateType === SLSA_V1);
-    if (!slsaVerified) {
-      return "npm audit signatures did not verify the provenance of the package";
-    }
-    return null;
+    return auditProblem(JSON.parse(audit.stdout) as AuditDoc, version);
   } catch (err) {
     return `signature check failed: ${err instanceof Error ? err.message : String(err)}`;
   } finally {

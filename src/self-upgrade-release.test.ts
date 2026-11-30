@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   KIT_REPOSITORY,
+  auditProblem,
   latestPublishedVersion,
   provenanceProblem,
   trustedTagSigners,
@@ -274,5 +275,30 @@ describe("helpers", () => {
       if (before === undefined) delete process.env.KIT_COOLING_ENFORCE;
       else process.env.KIT_COOLING_ENFORCE = before;
     }
+  });
+});
+
+describe("auditProblem", () => {
+  const SLSA = "https://slsa.dev/provenance/v1";
+  const verified = (version: string, bundles = [{ predicateType: SLSA }]) => ({
+    invalid: [],
+    verified: [
+      {
+        name: "sandstream-kit",
+        version,
+        attestations: { provenance: { predicateType: SLSA } },
+        attestationBundles: bundles,
+      },
+    ],
+  });
+
+  it("accepts a verified SLSA provenance for this exact version", () => {
+    assert.equal(auditProblem(verified(VERSION), VERSION), null);
+  });
+
+  it("refuses another version, a missing SLSA bundle, and npm 10's output", () => {
+    assert.match(auditProblem(verified("7.6.0"), VERSION) ?? "", /did not verify/);
+    assert.match(auditProblem(verified(VERSION, []), VERSION) ?? "", /did not verify/);
+    assert.match(auditProblem({ invalid: [] }, VERSION) ?? "", /npm 11 or later/);
   });
 });
