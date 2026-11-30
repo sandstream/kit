@@ -14,6 +14,7 @@ export type FindingSource = {
   severity: FindingSeverity;
   evidence: SourceEvidence;
   revision?: string;
+  package?: { ecosystem: string; name: string; version: string };
 };
 
 const safeText = z.string().refine((text) => text.length > 0 && sanitizeDisplayText(text) === text);

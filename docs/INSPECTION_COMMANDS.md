@@ -291,6 +291,8 @@ If any step fails, for example where GuardDog's kernel sandbox is unavailable, t
 GuardDog 3 `capability-*` rules list what package code can do, such as spawning processes or opening connections.
 Kit does not count them as malware indicators, because GuardDog forms a risk only from a threat rule.
 Threat and metadata rule findings count. A report kit cannot read keeps GuardDog's own `issues` count.
+In JSON, Kit records the package, archive-relative file, line, and rule for active source findings.
+Kit marks missing or invalid positions and does not copy matched code or scanner messages.
 The check runs GuardDog each time. The report has no artifact digest or ruleset identity for reuse.
 Kit ignores legacy GuardDog verdict files.
 

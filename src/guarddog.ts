@@ -6,6 +6,11 @@ import {
   scannerRecord,
   type ScannerReport,
 } from "./check-scanner-evidence.js";
+import {
+  reportedSourceEvidence,
+  type FindingSource,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
 import { parseJsonObject } from "./utils/json-object.js";
 
@@ -162,7 +167,7 @@ function coversSelectors(
   return true;
 }
 
-function sourceFinding(value: unknown): boolean {
+function sourceFinding(value: unknown): value is { location: string } {
   return (
     scannerRecord(value) &&
     reportText(value.location) &&
@@ -200,22 +205,52 @@ function hasRuleFinding(value: unknown): boolean {
   return reportText(value) || (Array.isArray(value) && value.some(sourceFinding));
 }
 
-// GuardDog 3 `capability-*` rules list what code can do (spawn, network, file
-// reads). Its risk engine forms a risk only from a threat, so these hits are
-// inventory and are not counted as malware indicators. GuardDog's `issues`
-// includes them.
-// A reviewed exception covers only a source finding: a metadata text finding names no file.
-// Rule errors are never excepted, so a rule that did not run leaves coverage unverified.
-function indicatorCount(results: Record<string, unknown>, waiver?: RowWaiver): number {
-  let count = 0;
+function guardDogPosition(location: string, pattern: string): SourceEvidence {
+  if (location.length > 1024) return { status: "invalid" };
+  const separator = location.lastIndexOf(":");
+  if (separator <= 0) return { status: "invalid" };
+  const file = location.slice(0, separator);
+  const lineText = location.slice(separator + 1);
+  const line = Number(lineText);
+  if (
+    String(line) !== lineText ||
+    /^(?:[\\/]|[a-z]:)/i.test(file) ||
+    file.split(/[\\/]/).includes("..")
+  )
+    return { status: "invalid" };
+  return reportedSourceEvidence({ file, line, pattern });
+}
+
+type IndicatorSource = { rule: string; evidence: SourceEvidence };
+
+function recordGuardDogSources(
+  sources: Map<string, FindingSource>,
+  indicators: IndicatorSource[],
+  pkg: FindingSource["package"],
+): void {
+  for (const { rule, evidence } of indicators) {
+    const key = JSON.stringify([pkg, rule, evidence]);
+    sources.set(key, { severity: "critical", ...(pkg && { package: pkg }), evidence });
+  }
+}
+
+// Capability rules describe what code can do. Count threat and metadata rules.
+// A reviewed exception can cover a source hit. Metadata findings name no file.
+function indicatorSources(results: Record<string, unknown>, waiver?: RowWaiver): IndicatorSource[] {
+  const sources: IndicatorSource[] = [];
   for (const [rule, value] of Object.entries(results)) {
     if (rule.startsWith("capability-")) continue;
-    if (reportText(value)) count += 1;
-    else if (Array.isArray(value)) {
-      count += value.filter((hit) => !waiver?.(rule, String(hit.location))).length;
+    if (reportText(value)) {
+      sources.push({ rule, evidence: { status: "missing" } });
+    } else if (Array.isArray(value)) {
+      for (const hit of value) {
+        if (sourceFinding(hit) && !waiver?.(rule, hit.location)) {
+          sources.push({ rule, evidence: guardDogPosition(hit.location, rule) });
+        }
+      }
     }
   }
-  return count;
+  return sources;
 }
 
 function issueTotal(issues: unknown): number | undefined {
@@ -224,29 +259,36 @@ function issueTotal(issues: unknown): number | undefined {
     : undefined;
 }
 
-/** The indicator count, and whether kit could read the per-rule results. */
+/** Count the active indicators, or keep GuardDog's count when its rule results are unreadable. */
 function ruleCount(issueCount: number | undefined, results: unknown, waiver?: RowWaiver) {
-  const ruleResults = scannerRecord(results) ? Object.values(results) : undefined;
-  if (issueCount !== undefined && validRuleResults(ruleResults, issueCount > 0)) {
-    return { count: indicatorCount(results as Record<string, unknown>, waiver), readable: true };
+  const byRule = scannerRecord(results) ? results : undefined;
+  const ruleResults = byRule && Object.values(byRule);
+  if (byRule && issueCount !== undefined && validRuleResults(ruleResults, issueCount > 0)) {
+    const sources = indicatorSources(byRule, waiver);
+    return { count: sources.length, sources, readable: true };
   }
-  // Results kit cannot read keep GuardDog's own count.
   const hasFinding = ruleResults?.some(hasRuleFinding) ?? false;
-  return { count: Math.max(issueCount ?? 0, hasFinding ? 1 : 0), readable: false };
+  const count = Math.max(issueCount ?? 0, hasFinding ? 1 : 0);
+  const sources: IndicatorSource[] = count ? [{ rule: "", evidence: { status: "missing" } }] : [];
+  return { count, sources, readable: false };
 }
 
-function countIndicators(result: Record<string, unknown>, waiver?: RowWaiver): ScannerReport {
+function countIndicators(
+  result: Record<string, unknown>,
+  waiver?: RowWaiver,
+): Pick<ScannerReport, "count" | "gap"> & { sources: IndicatorSource[] } {
   const { errors, results } = result;
   const issueCount = issueTotal(result.issues);
   const messages = scannerRecord(errors) ? Object.values(errors) : undefined;
-  const { count, readable } = ruleCount(issueCount, results, waiver);
+  const { count, readable, sources } = ruleCount(issueCount, results, waiver);
+  const report = { count, sources };
   if (issueCount === undefined || !messages || !messages.every(reportText)) {
-    return { count, gap: "malformed" };
+    return { ...report, gap: "malformed" };
   }
   // A download failure has issues: 0 and an errors map, and can omit results.
-  if (messages.length > 0) return { count, gap: "partial" };
-  if (!readable) return { count, gap: "malformed" };
-  return { count };
+  if (messages.length > 0) return { ...report, gap: "partial" };
+  if (!readable) return { ...report, gap: "malformed" };
+  return report;
 }
 
 function packageEnvelope(entry: unknown, namePattern: RegExp) {
@@ -275,6 +317,7 @@ function packageRows(entries: unknown[], ecosystem: GuardDogEcosystem, waiver?: 
   const versionPattern = ecosystem === "npm" ? NPM_VERSION : PYPI_VERSION;
   const versions = new Map<string, Set<string>>();
   const findings = new Map<string, number>();
+  const sources = new Map<string, FindingSource>();
   let malformed = false;
   let partial = false;
   let hasValidRow = false;
@@ -292,17 +335,18 @@ function packageRows(entries: unknown[], ecosystem: GuardDogEcosystem, waiver?: 
     );
     const identity = JSON.stringify([name, version]);
     findings.set(identity, Math.max(findings.get(identity) ?? 0, outcome.count));
+    const { package_version: packageVersion } = entry.result;
+    const exactVersion =
+      versionPattern.test(entry.version) &&
+      (packageVersion === undefined || packageVersion === entry.version);
+    const pkg = exactVersion ? { ecosystem, name, version: entry.version } : undefined;
+    recordGuardDogSources(sources, outcome.sources, pkg);
     if (outcome.gap === "malformed") {
       malformed = true;
       continue;
     }
     hasValidRow = true;
-    const { package_version: packageVersion } = entry.result;
-    if (
-      outcome.gap ||
-      !versionPattern.test(entry.version) ||
-      (packageVersion !== undefined && packageVersion !== entry.version)
-    ) {
+    if (outcome.gap || !exactVersion) {
       partial = true;
       continue;
     }
@@ -311,7 +355,7 @@ function packageRows(entries: unknown[], ecosystem: GuardDogEcosystem, waiver?: 
 
   const count = [...findings.values()].reduce((sum, issues) => sum + issues, 0);
   const gap = rowGap(malformed, hasValidRow || count > 0, partial);
-  return { count, versions, gap };
+  return { count, versions, gap, findingSources: [...sources.values()] };
 }
 
 function rowGap(malformed: boolean, hasUsableEvidence: boolean, partial: boolean) {
@@ -328,18 +372,19 @@ function readGuardDogReport(
   if (!stdout.trim()) return { count: 0, gap: "missing" };
   const entries = parseVerifyEntries(stdout);
   if (!entries) return { count: 0, gap: "malformed" };
-  const { count, versions, gap } = packageRows(entries, scope.ecosystem, waiver);
-  if (gap === "malformed") return { count, gap };
+  const { count, versions, gap, findingSources } = packageRows(entries, scope.ecosystem, waiver);
+  const report = { count, findingSources };
+  if (gap === "malformed") return { ...report, gap };
   if (scope.gap) {
     return {
-      count,
+      ...report,
       gap: scope.gap,
       note: "GuardDog could not verify the selected manifest format or dependency selectors",
     };
   }
   if (entries.length === 0 && scope.selectors.size > 0) {
     return {
-      count,
+      ...report,
       gap: "missing",
       note: "GuardDog returned no package results for a populated manifest",
     };
@@ -349,14 +394,14 @@ function readGuardDogReport(
     /^WARNING: Received keyboard interrupt/m.test(stderr)
   ) {
     return {
-      count,
+      ...report,
       gap: "partial",
       note: "GuardDog reported errors while resolving or scanning dependencies",
     };
   }
   if (gap === "partial") {
     return {
-      count,
+      ...report,
       gap: "partial",
       note: "GuardDog returned invalid package results or could not complete package rules",
     };
@@ -365,7 +410,7 @@ function readGuardDogReport(
     const observed = versions.get(name);
     if (!observed || !coversSelectors(scope.ecosystem, observed, selectors)) {
       return {
-        count,
+        ...report,
         gap: "partial",
         note: "GuardDog did not verify all dependency selectors in the manifest",
       };
@@ -373,12 +418,12 @@ function readGuardDogReport(
   }
   if (versions.size !== scope.selectors.size) {
     return {
-      count,
+      ...report,
       gap: "partial",
       note: "GuardDog reported packages outside the selected manifest",
     };
   }
-  return { count };
+  return report;
 }
 
 export function classifyGuardDog(
@@ -398,6 +443,7 @@ export function classifyGuardDog(
             count + " malware indicator(s). Inspect with guarddog " + scope.ecosystem + " verify",
           severity: "critical",
           hasFindings: true,
+          ...(report.findingSources?.length && { findingSources: report.findingSources }),
         }
       : {
           ...GUARDDOG_CHECK,
