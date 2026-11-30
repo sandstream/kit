@@ -39,14 +39,37 @@ it("keeps duplicate results and skipped rules from establishing a clean scan", (
 });
 
 it("retains valid findings when other records or coverage data are invalid", () => {
-  const results = [finding("ERROR"), null, finding("WARNING"), { extra: { severity: "ERROR" } }];
+  const results = [
+    { ...finding("ERROR"), start: { line: 7 } },
+    null,
+    finding("WARNING"),
+    { extra: { severity: "ERROR" } },
+  ];
   const partial = readSemgrepReport(JSON.stringify({ ...clean, results }));
   assert.equal(partial.gap, "partial");
   assert.equal(partial.count, 2);
   assert.equal(partial.blocking, true);
+  assert.deepEqual(partial.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file: "sample.js", line: 7, pattern: "sample-rule" }],
+      },
+    },
+    { severity: "medium", evidence: { status: "missing" } },
+  ]);
   const malformed = readSemgrepReport(JSON.stringify({ results }));
   assert.equal(malformed.gap, "malformed");
   assert.equal(malformed.count, 2);
+});
+
+it("keeps a finding with an invalid Semgrep start field", () => {
+  const results = [{ ...finding("ERROR"), start: 7 }];
+  const report = readSemgrepReport(JSON.stringify({ ...clean, results }));
+  assert.equal(report.count, 1);
+  assert.equal(report.blocking, true);
+  assert.deepEqual(report.findingSources, [{ severity: "high", evidence: { status: "invalid" } }]);
 });
 
 it("recognizes native severity names and excludes informational findings from the gate count", () => {

@@ -1,13 +1,5 @@
-import { z } from "zod";
-import { sanitizeDisplayText } from "./display-text.js";
-import { findingEvidenceSchema, type FindingEvidence } from "./finding-evidence.js";
-
-export type SourceEvidence =
-  | { status: "located"; locations: [FindingEvidence, ...FindingEvidence[]] }
-  | { status: "missing" | "invalid" };
-
-const safeText = z.string().refine((text) => text.length > 0 && sanitizeDisplayText(text) === text);
-const locationSchema = findingEvidenceSchema.extend({ file: safeText, pattern: safeText });
+import type { FindingEvidence } from "./finding-evidence.js";
+import { reportedLocationSchema, type SourceEvidence } from "./reported-source-evidence.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -64,7 +56,7 @@ export function sarifSourceEvidence(
     const line = field(region, "startLine");
     const file = artifactUri(artifact, artifacts);
     const coordinate = { file, line, pattern };
-    const parsed = locationSchema.safeParse(coordinate);
+    const parsed = reportedLocationSchema.safeParse(coordinate);
     if (parsed.success) locations.push(parsed.data);
     else if (
       (index !== undefined && index !== -1 && file === undefined) ||
@@ -77,18 +69,4 @@ export function sarifSourceEvidence(
   const [first, ...rest] = locations;
   if (first) return { status: "located", locations: [first, ...rest] };
   return { status: invalid ? "invalid" : "missing" };
-}
-
-export function mergeSourceEvidence(
-  before: SourceEvidence | undefined,
-  after: SourceEvidence,
-): SourceEvidence {
-  if (before?.status !== "located") {
-    return before?.status === "invalid" && after.status === "missing" ? before : after;
-  }
-  if (after.status !== "located") return before;
-  const locations = [...before.locations, ...after.locations];
-  const key = ({ file, line, pattern }: FindingEvidence) => JSON.stringify([file, line, pattern]);
-  const unique = new Map(locations.map((location) => [key(location), location]));
-  return { status: "located", locations: [before.locations[0], ...[...unique.values()].slice(1)] };
 }

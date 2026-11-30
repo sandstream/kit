@@ -84,6 +84,42 @@ async function withRepo(
 
 const shellFixtures = { skip: process.platform === "win32" };
 
+it(
+  "preserves historical positions for actionable findings without echoing secret values",
+  shellFixtures,
+  async () => {
+    await withRepo(async (root, tool) => {
+      const raw = "private synthetic marker";
+      const record = finding(true, raw);
+      const git = record.SourceMetadata.Data.Git;
+      const reports = [
+        { ...record, SourceMetadata: { Data: { Git: { ...git, line: 7 } } } },
+        { ...finding(false), SourceMetadata: { Data: { Git: { ...git, line: 0 } } } },
+        { ...record, SourceMetadata: { Data: { Git: { ...git, file: raw, line: 2 } } } },
+      ];
+      tool(
+        "trufflehog",
+        [emit("stdout", ...reports), emit("stderr", summary(2, 1)), "exit 183"].join("\n"),
+      );
+      const result = await checkSecretsInCode(root);
+      assert.equal(result.status, "fail");
+      assert.deepEqual(result.findingSources, [
+        {
+          severity: "critical",
+          revision: git.commit,
+          evidence: {
+            status: "located",
+            locations: [{ file: git.file, line: 7, pattern: "Synthetic" }],
+          },
+        },
+        { severity: "medium", revision: git.commit, evidence: { status: "invalid" } },
+        { severity: "critical", revision: git.commit, evidence: { status: "invalid" } },
+      ]);
+      assert.doesNotMatch(JSON.stringify(result), /private synthetic marker/);
+    });
+  },
+);
+
 describe("TruffleHog report evidence", shellFixtures, () => {
   it("requires terminal coverage evidence to pass a scan without findings", async () => {
     await withRepo(async (root, tool) => {

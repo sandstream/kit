@@ -51,6 +51,28 @@ describe("parseExternalFindings", () => {
 });
 
 describe("externalFindingResults (no-false-green)", () => {
+  it("keeps positions per finding after grouping and retains findings without usable positions", () => {
+    const point = (line: number) => ({ file: "src/a.ts", line, pattern: "vendor/rule.v1" });
+    const input = [
+      { id: "private-id", severity: "medium", evidence: point(4) },
+      { id: "private-id", severity: "high", evidence: point(9) },
+      { id: "private-id", severity: "low", evidence: point(4) },
+      { id: "other", severity: "high" },
+      { severity: "critical", evidence: { ...point(2), file: "src/a\u001b[31m.ts" } },
+    ]
+      .map((finding) => JSON.stringify({ source: "fixture", ...finding }))
+      .join("\n");
+    const [row] = externalFindingResults(parseExternalFindings(input));
+    assert.equal(row.status, "fail");
+    assert.equal(row.evidenceStatus, "partial");
+    assert.deepEqual(row.findingSources, [
+      { severity: "high", evidence: { status: "located", locations: [point(4), point(9)] } },
+      { severity: "high", evidence: { status: "missing" } },
+      { severity: "critical", evidence: { status: "invalid" } },
+    ]);
+    assert.doesNotMatch(JSON.stringify(row), /private-id|31m/);
+  });
+
   it("FAILS a source with high/critical, WARNs medium/low, and never emits pass", () => {
     const results = externalFindingResults({
       findings: [
