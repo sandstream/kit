@@ -119,9 +119,9 @@ describe("kit check names a redirected model endpoint and a code-loading variabl
     const rows = await checkAgentConfig(root, home, {});
     const row = rows.find((r) => /ANTHROPIC_BASE_URL points at router\.example/.test(r.name));
     assert.equal(row?.status, "warn");
-    assert.equal(
-      row?.detail,
-      "ANTHROPIC_BASE_URL: a host that is not the vendor's receives every prompt, tool result and secret the agent reads",
+    assert.match(
+      row?.detail ?? "",
+      /^ANTHROPIC_BASE_URL: a host that is not the vendor's receives every prompt, tool result and secret the agent reads\. Read: .* not read yet: /,
     );
   });
 

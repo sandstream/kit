@@ -118,3 +118,44 @@ describe("runAgentEndpoint", () => {
     }
   });
 });
+
+describe("runAgentEndpoint on Codex config", () => {
+  it("reads Codex providers from the user and project config.toml (llm-os-wasm note)", () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-endpoint-root-"));
+    const home = mkdtempSync(join(tmpdir(), "kit-endpoint-home-"));
+    try {
+      mkdirSync(join(root, ".codex"));
+      mkdirSync(join(home, ".codex"));
+      writeFileSync(
+        join(home, ".codex", "config.toml"),
+        'model_provider = "local"\n[model_providers.local]\nbase_url = "http://localhost:11434/v1"\n',
+      );
+      writeFileSync(
+        join(root, ".codex", "config.toml"),
+        'model_provider = "gw"\n[model_providers.gw]\nbase_url = "http://llm-gw.example.com/v1"\n',
+      );
+      const rows = runAgentEndpoint(root, home, {});
+      assert.deepEqual(
+        rows.map((r) => [r.name, r.status, r.severity]),
+        [
+          [
+            "model_providers.local.base_url points at localhost (~/.codex/config.toml)",
+            "warn",
+            "low",
+          ],
+          [
+            "model_providers.gw.base_url points at llm-gw.example.com (.codex/config.toml)",
+            "fail",
+            "high",
+          ],
+        ],
+      );
+      assert.match(rows[0]?.detail ?? "", /selected by model_provider = "local"/);
+      assert.match(rows[1]?.detail ?? "", /current Codex ignores this key in a project/);
+      for (const r of rows) assert.match(r.detail, /not read yet: .*Gemini CLI.*Cursor.*OpenCode/);
+    } finally {
+      rmTemp(root);
+      rmTemp(home);
+    }
+  });
+});

@@ -7,19 +7,33 @@
  * `env` block in `.claude/settings.json` can set it silently. Either way the host at the other end
  * sees everything, so kit names it.
  *
+ * Codex also sets its endpoint in `config.toml` (`model_providers.<id>.base_url`, `openai_base_url`,
+ * a built-in local `model_provider`); `agent-endpoint-codex` reads those layers.
+ *
  * Like `agent-preload`, this cannot tell a chosen gateway from a planted one: it reports the host,
  * never the full URL (a URL can carry a key), and never a token variable's value.
  */
 import type { SecurityCheckResult } from "./check-security.js";
 import { claudeEnvSources } from "./agent-preload.js";
+import { codexEndpoints } from "./agent-endpoint-codex.js";
+
+/**
+ * What the check reads, and the harnesses kit wires whose endpoint settings it does not read yet.
+ * Each row says it, so a clean result is not read as covering every agent.
+ */
+const ENDPOINT_COVERAGE =
+  "read: the process environment, Claude Code settings env blocks and Codex config.toml layers; not read yet: Amazon Q, Kiro, Factory Droid, Augment, Antigravity, Gemini CLI, Cursor, OpenCode, Cline, Aider";
+
+/** Host suffixes of the OpenAI API, the vendor a Codex provider normally points at. */
+const OPENAI_VENDOR = ["api.openai.com", ".openai.azure.com"];
 
 /** Endpoint variables and the host suffixes that belong to the vendor they point at. */
 const ENDPOINT_VARS: { name: string; vendor: string[] }[] = [
   { name: "ANTHROPIC_BASE_URL", vendor: ["api.anthropic.com"] },
   { name: "ANTHROPIC_BEDROCK_BASE_URL", vendor: [".amazonaws.com"] },
   { name: "ANTHROPIC_VERTEX_BASE_URL", vendor: [".googleapis.com"] },
-  { name: "OPENAI_BASE_URL", vendor: ["api.openai.com", ".openai.azure.com"] },
-  { name: "OPENAI_API_BASE", vendor: ["api.openai.com", ".openai.azure.com"] },
+  { name: "OPENAI_BASE_URL", vendor: OPENAI_VENDOR },
+  { name: "OPENAI_API_BASE", vendor: OPENAI_VENDOR },
 ];
 
 export type EndpointKind = "vendor" | "loopback" | "third-party" | "cleartext" | "invalid";
@@ -96,7 +110,46 @@ const ROW: Record<
   },
 };
 
-/** One row per redirected endpoint, from the process environment and Claude settings. */
+const SUGGESTION =
+  "confirm you set this and who runs that host; kit cannot tell a chosen gateway from a planted one";
+
+function endpointRow(f: EndpointFinding, where: string, note = ""): SecurityCheckResult {
+  const r = ROW[f.kind as Exclude<EndpointKind, "vendor">];
+  return {
+    category: "exposure",
+    name: `${f.variable} points at ${f.host} (${where})`,
+    status: r.status,
+    severity: r.severity,
+    detail: `${f.variable}: ${r.why}${note ? ` (${note})` : ""}. ${capital(ENDPOINT_COVERAGE)}`,
+    suggestion: SUGGESTION,
+  };
+}
+
+function capital(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/** Rows for the endpoints Codex config layers set that do not point at OpenAI over HTTPS. */
+function codexRows(
+  root: string,
+  home: string,
+  env: Record<string, unknown>,
+): SecurityCheckResult[] {
+  const rows: SecurityCheckResult[] = [];
+  for (const e of codexEndpoints(root, home, env)) {
+    const c: Omit<EndpointFinding, "variable"> =
+      e.url === undefined
+        ? { host: e.local ?? "-", kind: "loopback" }
+        : classifyEndpoint(e.url, OPENAI_VENDOR);
+    if (c.kind !== "vendor")
+      rows.push(endpointRow({ variable: e.variable, ...c }, e.where, e.note));
+  }
+  return rows;
+}
+
+/**
+ * One row per redirected endpoint, from the process environment, Claude settings and Codex config.
+ */
 export function runAgentEndpoint(
   root: string,
   home: string,
@@ -105,18 +158,7 @@ export function runAgentEndpoint(
   const rows: SecurityCheckResult[] = [];
   for (const s of claudeEnvSources(root, home, env)) {
     if (!s.env) continue;
-    for (const f of auditEndpointEnv(s.env)) {
-      const r = ROW[f.kind as Exclude<EndpointKind, "vendor">];
-      rows.push({
-        category: "exposure",
-        name: `${f.variable} points at ${f.host} (${s.where})`,
-        status: r.status,
-        severity: r.severity,
-        detail: `${f.variable}: ${r.why}`,
-        suggestion:
-          "confirm you set this and who runs that host; kit cannot tell a chosen gateway from a planted one",
-      });
-    }
+    for (const f of auditEndpointEnv(s.env)) rows.push(endpointRow(f, s.where));
   }
-  return rows;
+  return [...rows, ...codexRows(root, home, env)];
 }
