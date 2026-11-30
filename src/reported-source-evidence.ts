@@ -18,6 +18,7 @@ export type FindingSource = {
   evidence: SourceEvidence;
   revision?: string;
   package?: { ecosystem: string; name: string; version?: string };
+  via?: string[];
 };
 
 const safeText = z.string().refine((text) => text.length > 0 && sanitizeDisplayText(text) === text);

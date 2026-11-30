@@ -80,6 +80,7 @@ export async function runNpmAudit(root: string, timeout: number) {
   if ("status" in scope) return { report: readNpmAuditReport(""), gap: scope };
   const result = await execFileNoThrow("npm", npmAuditArgs("high"), { cwd: root, timeout });
   const report = readNpmAuditReport(result.stdout);
-  const gap = npmAuditGap(report, result, "high") ?? npmScopeGap(root, scope, report.inventory);
-  return { report, gap };
+  const scopeGap = npmScopeGap(root, scope, report.inventory);
+  const gap = npmAuditGap(report, result, "high") ?? scopeGap;
+  return { report, gap, lockfile: scopeGap ? undefined : scope.file };
 }
