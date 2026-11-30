@@ -136,12 +136,15 @@ Missing results, a stopped run, or a reported execution error indicate a coverag
 A partial report with readable findings prints them and adds `"coverage": "partial"` to JSON output.
 A partial report without findings exits 1. Kit reads SARIF 2.1.0.
 SARIF findings include `sourceEvidence` in JSON. A located finding gives the report's file URI,
-physical line, and rule ID. Kit accepts direct and indexed artifact locations. A finding with
+physical line, and rule ID when the result names one. Kit accepts direct and indexed artifact locations. A finding with
 missing or invalid source coordinates remains visible and states that evidence status.
 `kit scan --sarif` exports the validated locations.
 Kit applies a SARIF suppression only when each mark is accepted and has a `justification` of at least
 eight characters after trimming. A mark with no status counts as accepted.
 Kit keeps results with an unreasoned mark and reports their count.
+A source comment mark (`kind: "inSource"`, such as Semgrep's `// nosemgrep`) suppresses the result
+without a reason, because Semgrep writes no justification. Kit prints a warning with their count and
+reports it as `inSourceSuppressions` in JSON.
 
 An OSV package without advisories must include a name, version, and ecosystem, or a full Git commit hash.
 Kit accepts the package inventory from OSV-Scanner's `--all-packages` output.

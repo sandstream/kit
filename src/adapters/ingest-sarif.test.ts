@@ -133,3 +133,28 @@ it("keeps findings when any accepted suppression lacks a valid justification", (
   assert.equal(outcome.unjustifiedSuppressions, cases.length);
   assert.equal(outcome.coverage, undefined);
 });
+
+it("leaves out a source comment suppression without a reason and counts it", () => {
+  // Semgrep 1.184.0 writes `// nosemgrep` and `// nosemgrep: rule-id` as `[{ kind: "inSource" }]`.
+  const outcome = ingestStrict(
+    "sarif",
+    log([
+      { ruleId: "R0", level: "error", suppressions: [{ kind: "inSource" }] },
+      { ruleId: "R1", level: "error", suppressions: [{ kind: "external" }] },
+      { ruleId: "R2", level: "error", suppressions: [{ kind: "inSource" }, { kind: "external" }] },
+      { ruleId: "R3", level: "error", suppressions: [{ kind: "inSource", status: "rejected" }] },
+    ]),
+  );
+  assert.ok(outcome.ok);
+  assert.deepEqual(
+    outcome.findings.map((f) => [f.name, f.status]),
+    [
+      ["t: R1", "fail"],
+      ["t: R2", "fail"],
+      ["t: R3", "fail"],
+    ],
+  );
+  assert.equal(outcome.suppressed, undefined);
+  assert.equal(outcome.inSourceSuppressions, 1);
+  assert.equal(outcome.unjustifiedSuppressions, 2);
+});

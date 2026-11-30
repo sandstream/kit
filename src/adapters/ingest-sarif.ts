@@ -141,13 +141,25 @@ function acceptsSuppression(value: unknown): value is Record<string, unknown> {
   return isRecord(value) && (value.status === undefined || value.status === "accepted");
 }
 
-function suppressionState(list: unknown): "active" | "accepted" | "unjustified" {
+const hasReason = ({ justification }: Record<string, unknown>): boolean =>
+  falsePositiveMarkSchema.safeParse({ reason: justification }).success;
+
+/**
+ * An `inSource` mark is a comment in the reviewed source, such as Semgrep's `// nosemgrep`; Semgrep
+ * 1.184.0 writes it as `{ kind: "inSource" }` with no justification. It suppresses the result and is
+ * counted as a suppression without a recorded reason. Any other unreasoned mark keeps the finding.
+ */
+function suppressionState(list: unknown): "active" | "accepted" | "inSource" | "unjustified" {
   if (!Array.isArray(list) || list.length === 0 || !list.every(acceptsSuppression)) return "active";
-  return list.every(
-    ({ justification }) => falsePositiveMarkSchema.safeParse({ reason: justification }).success,
-  )
-    ? "accepted"
-    : "unjustified";
+  const unreasoned = list.filter((mark) => !hasReason(mark));
+  if (unreasoned.length === 0) return "accepted";
+  return unreasoned.every(({ kind }) => kind === "inSource") ? "inSource" : "unjustified";
+}
+
+export interface SuppressionTally {
+  suppressed: number;
+  inSourceSuppressions: number;
+  unjustifiedSuppressions: number;
 }
 
 function sarifRules(entries: SarifRule[]): Map<string, SarifRule> {
@@ -158,7 +170,7 @@ function sarifRules(entries: SarifRule[]): Map<string, SarifRule> {
 
 export function sarifFindings(
   log: SarifLog,
-  tally = { suppressed: 0, unjustifiedSuppressions: 0 },
+  tally: SuppressionTally = { suppressed: 0, inSourceSuppressions: 0, unjustifiedSuppressions: 0 },
 ): SarifFinding[] {
   const out: SarifFinding[] = [];
   for (const run of log.runs ?? []) {
@@ -170,6 +182,10 @@ export function sarifFindings(
       const suppression = suppressionState(res.suppressions);
       if (suppression === "accepted") {
         tally.suppressed++;
+        continue;
+      }
+      if (suppression === "inSource") {
+        tally.inSourceSuppressions++;
         continue;
       }
       if (suppression === "unjustified") tally.unjustifiedSuppressions++;
