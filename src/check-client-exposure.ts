@@ -27,9 +27,20 @@
 
 import { readFile, readdir, access } from "node:fs/promises";
 import { join } from "node:path";
-
 import { undeclaredBuildDirs } from "./client-build-discovery.js";
+import { collectEnvDeclarations, type EnvDeclaration } from "./client-env-declarations.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { scannerRecord } from "./check-scanner-evidence.js";
+import { sanitizeDisplayText } from "./display-text.js";
+import { falsePositiveMarkSchema } from "./finding-evidence.js";
+import { collectSourceEvidence, type SourceEvidence } from "./reported-source-evidence.js";
+
+export {
+  collectEnvDeclarations,
+  collectEnvNames,
+  parseSensitiveAnnotation,
+  type EnvDeclaration,
+} from "./client-env-declarations.js";
 
 /**
  * Prefixes whose variables the framework inlines into the client bundle. Each is a documented
@@ -66,41 +77,12 @@ const CONVENTIONALLY_PUBLIC =
 export type NameVerdict = "leak" | "public-by-convention" | "not-client-exposed";
 
 /**
- * A `@sensitive` annotation in a `.env*` comment, borrowed from varlock's `.env.schema`
- * decorators (`@sensitive`, `@sensitive=false`).
- *
- * WHY THIS EXISTS. `SENSITIVE_WORD` above INFERS sensitivity from the identifier, and a name is
- * not a declaration. Measured against the built classifier, three real client-exposed credentials
- * come back `not-client-exposed` purely because of how they were spelled:
- *
- *     VITE_TWILIO_AUTH        no listed word ("AUTH" is not in SENSITIVE_WORD)
- *     VITE_OPENAI_SK          abbreviated
- *     NEXT_PUBLIC_DB_DSN      `_DSN` is in CONVENTIONALLY_PUBLIC (Sentry's public DSN), but a
- *                             database DSN carries a password
- *
- * Those are FALSE NEGATIVES in a security check — the direction that matters. The heuristic stays
- * as the floor for repos that annotate nothing; a declaration, where present, wins over it.
- */
-const SENSITIVE_ANNOTATION = /@sensitive(?:\s*=\s*(true|false))?\b/i;
-
-/**
- * Read a `@sensitive` annotation out of one comment or trailing comment.
- * `@sensitive` / `@sensitive=true` -> true, `@sensitive=false` -> false, absent -> undefined.
- * Pure.
- */
-export function parseSensitiveAnnotation(text: string): boolean | undefined {
-  const m = SENSITIVE_ANNOTATION.exec(text);
-  if (!m) return undefined;
-  return m[1] === undefined ? true : m[1].toLowerCase() === "true";
-}
-
-/**
  * Classify one env var NAME. No value is read, and none is needed.
  *
  * `declaredSensitive` is the author's `@sensitive` annotation when they wrote one. Declared beats
  * inferred; inferred beats nothing:
- *   - `true`      -> `leak` on a client-prefixed name, whatever it is called. Catches the three
- *                    false negatives above.
+ *   - `true`      -> `leak` on a client-prefixed name, whatever it is called. This catches names
+ *                    that the heuristic misses.
  *   - `false`     -> `public-by-convention`. An explicit, greppable, reviewable opt-out, which is
  *                    strictly better than the same var passing silently because of its spelling.
  *   - `undefined` -> the name heuristic, unchanged. Nothing regresses for repos that annotate
@@ -118,106 +100,59 @@ export function classifyClientName(name: string, declaredSensitive?: boolean): N
   return "leak";
 }
 
-/**
- * Env var names declared anywhere in the repo's `.env*` files.
- *
- * `.env.example` counts: a placeholder named `VITE_STRIPE_SECRET_KEY` is a template telling the
- * next developer to put a secret somewhere the browser will read it. The name is the defect.
- */
-export async function collectEnvNames(root: string): Promise<Map<string, string[]>> {
-  const decls = await collectEnvDeclarations(root);
-  return new Map([...decls].map(([name, d]) => [name, d.sources]));
+const NAME_CHECK = { category: "exposure", name: "client-exposed env names" } as const;
+
+interface ClientNameFinding {
+  name: string;
+  label: string;
+  invalidException: boolean;
+  evidence: SourceEvidence;
 }
 
-/** One declared env var: where it was seen, and the author's `@sensitive` annotation if any. */
-export interface EnvDeclaration {
-  /** The `.env*` files that declare this name, in read order. */
-  sources: string[];
-  /** The author's `@sensitive` annotation. `undefined` when they wrote none. */
-  sensitive?: boolean;
-}
-
-interface ParsedEnvDeclarationLine {
-  pending?: boolean;
-  name?: string;
-  sensitive?: boolean;
-}
-
-function parseEnvDeclarationLine(line: string, pending?: boolean): ParsedEnvDeclarationLine {
-  const trimmed = line.trim();
-  if (!trimmed) return {};
-  if (trimmed.startsWith("#")) {
-    return { pending: parseSensitiveAnnotation(trimmed) ?? pending };
-  }
-  const eq = trimmed.indexOf("=");
-  if (eq <= 0) return {};
-  const name = trimmed
-    .slice(0, eq)
-    .replace(/^export\s+/, "")
-    .trim();
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return {};
-  const hash = trimmed.indexOf("#", eq);
-  const trailing = hash >= 0 ? parseSensitiveAnnotation(trimmed.slice(hash)) : undefined;
-  return { name, sensitive: trailing ?? pending };
-}
-
-function collectDeclarationsFromText(
-  byName: Map<string, EnvDeclaration>,
-  file: string,
-  text: string,
-): void {
-  let pending: boolean | undefined;
-  for (const line of text.split("\n")) {
-    const parsed = parseEnvDeclarationLine(line, pending);
-    pending = parsed.pending;
-    if (!parsed.name) continue;
-    const prev = byName.get(parsed.name);
-    byName.set(parsed.name, {
-      sources: [...(prev?.sources ?? []), file],
-      sensitive: prev?.sensitive ?? parsed.sensitive,
+function clientNameFindings(
+  declared: Map<string, EnvDeclaration>,
+  allow: unknown,
+): ClientNameFinding[] {
+  const table = scannerRecord(allow) ? allow : undefined;
+  const findings: ClientNameFinding[] = [];
+  for (const [name, entry] of declared) {
+    if (classifyClientName(name, entry.sensitive) !== "leak") continue;
+    const hasException = table !== undefined && Object.hasOwn(table, name);
+    if (hasException && falsePositiveMarkSchema.safeParse({ reason: table[name] }).success)
+      continue;
+    const shown = sanitizeDisplayText(name);
+    const sources = entry.sources.map(sanitizeDisplayText).join(", ");
+    findings.push({
+      name: shown,
+      label: `${shown} (${sources})`,
+      invalidException: table === undefined || hasException,
+      evidence: collectSourceEvidence(entry.positions ?? []),
     });
   }
+  return findings;
 }
 
-async function readOptionalText(path: string): Promise<string | undefined> {
-  try {
-    return await readFile(path, "utf-8");
-  } catch {
-    return undefined;
-  }
+function clientNameFailure(findings: ClientNameFinding[]): SecurityCheckResult {
+  const names = findings
+    .slice(0, 3)
+    .map((finding) => finding.label)
+    .join(", ");
+  const invalid = findings
+    .filter((finding) => finding.invalidException)
+    .map((finding) => finding.name);
+  const notes = invalid.length
+    ? ` Fix ${invalid.length} invalid exception(s) in [scan.client_exposed_allow] for ${invalid.slice(0, 3).join(", ")}.`
+    : "";
+  return {
+    ...NAME_CHECK,
+    status: "fail",
+    severity: "high",
+    detail: `${findings.length} client-exposed name(s) declare a secret (${names}). A build makes these values public.${notes}`,
+    suggestion:
+      "Remove the client prefix and read the value on the server. For a public value, use [scan.client_exposed_allow] with a reason of at least eight characters.",
+    findingSources: findings.map(({ evidence }) => ({ severity: "high", evidence })),
+  };
 }
-
-/**
- * Env var names declared anywhere in the repo's `.env*` files, with any `@sensitive` annotation.
- *
- * An annotation attaches to a var when it is written on the preceding comment line(s) or trailing
- * the declaration itself — both forms people actually use:
- *
- *     # @sensitive
- *     VITE_TWILIO_AUTH=
- *     VITE_OPENAI_SK=          # @sensitive
- *     NEXT_PUBLIC_MAP_STYLE=   # @sensitive=false
- *
- * Values are still never read: the trailing form is parsed from the comment, and the annotation is
- * a boolean, not content. The first annotation wins if a name is declared in several files, so a
- * later `.env.local` cannot silently downgrade one declared sensitive in `.env.example`.
- */
-export async function collectEnvDeclarations(root: string): Promise<Map<string, EnvDeclaration>> {
-  const byName = new Map<string, EnvDeclaration>();
-  let entries: string[];
-  try {
-    entries = await readdir(root);
-  } catch {
-    return byName;
-  }
-  for (const file of entries.filter((f) => f === ".env" || f.startsWith(".env."))) {
-    const text = await readOptionalText(join(root, file));
-    if (text !== undefined) collectDeclarationsFromText(byName, file, text);
-  }
-  return byName;
-}
-
-const NAME_CHECK = "client-exposed env names";
 
 /**
  * A client-exposed variable whose name says "secret" fails.
@@ -228,60 +163,23 @@ const NAME_CHECK = "client-exposed env names";
  */
 export async function checkClientExposedNames(
   root: string,
-  allow: Record<string, string> = {},
+  allow: unknown = {},
   extraNames: string[] = [],
 ): Promise<SecurityCheckResult> {
-  const base: Omit<SecurityCheckResult, "status" | "detail"> = {
-    category: "exposure",
-    name: NAME_CHECK,
-  };
-
   const declared = await collectEnvDeclarations(root);
   for (const name of extraNames)
     if (!declared.has(name)) declared.set(name, { sources: ["[secrets] in .kit.toml"] });
 
   if (declared.size === 0) {
     return {
-      ...base,
+      ...NAME_CHECK,
       status: "skip",
       detail: "no .env* files or declared keys to read names from",
     };
   }
 
-  const leaks: string[] = [];
-  const allowedWithoutReason: string[] = [];
-  for (const [name, { sources, sensitive }] of declared) {
-    if (classifyClientName(name, sensitive) !== "leak") continue;
-    const reason = allow[name];
-    if (reason === undefined) {
-      leaks.push(`${name} (${sources.join(", ")})`);
-    } else if (reason.trim().length === 0) {
-      allowedWithoutReason.push(name);
-    }
-  }
-
-  if (leaks.length > 0) {
-    return {
-      ...base,
-      status: "fail",
-      severity: "high",
-      detail: `${leaks.length} client-exposed name(s) declare a secret: ${leaks.slice(0, 3).join("; ")}${leaks.length > 3 ? `; +${leaks.length - 3}` : ""} — a build inlines these into the bundle`,
-      suggestion:
-        "Rename to drop the client prefix and read it server-side, or — if the value really is public — allow it with the reason:\n" +
-        "  [scan.client_exposed_allow]\n" +
-        `  ${leaks[0].split(" ")[0]} = "why this is safe to publish"`,
-    };
-  }
-
-  if (allowedWithoutReason.length > 0) {
-    return {
-      ...base,
-      status: "warn",
-      severity: "low",
-      detail: `${allowedWithoutReason.length} allowlisted name(s) carry no reason: ${allowedWithoutReason.join(", ")}`,
-      suggestion: "Give each entry a sentence saying why the value is safe to publish.",
-    };
-  }
+  const findings = clientNameFindings(declared, allow);
+  if (findings.length) return clientNameFailure(findings);
 
   const exposed = [...declared].filter(
     ([n, d]) => classifyClientName(n, d.sensitive) === "public-by-convention",
@@ -294,7 +192,7 @@ export async function checkClientExposedNames(
       ? "every name carries a @sensitive annotation"
       : `${declared.size - annotated} judged by name only — add \`# @sensitive\` to declare rather than infer`;
   return {
-    ...base,
+    ...NAME_CHECK,
     status: "pass",
     detail:
       exposed.length > 0

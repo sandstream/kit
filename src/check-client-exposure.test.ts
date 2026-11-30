@@ -34,6 +34,7 @@ import {
   isTestArtifact,
 } from "./check-client-exposure.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
+import { loadConfig } from "./config.js";
 
 function tree(spec: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "kit-client-exp-"));
@@ -226,6 +227,34 @@ describe("collectEnvDeclarations", () => {
   });
 });
 
+it("keeps unsafe names visible when TOML supplies invalid exception values", async () => {
+  const dir = tree({
+    ".env": "# Example\nVITE_DEMO_SECRET_KEY=synthetic value\nVITE_OTHER_SECRET=y\n",
+    ".kit.toml":
+      'version = 1\n[scan.client_exposed_allow]\nVITE_DEMO_SECRET_KEY = true\nVITE_OTHER_SECRET = "short"\n',
+  });
+  try {
+    const config = await loadConfig(join(dir, ".kit.toml"));
+    const row = await checkClientExposedNames(dir, config.scan?.client_exposed_allow);
+    assert.equal(row.status, "fail");
+    assert.match(row.detail, /VITE_DEMO_SECRET_KEY.*VITE_OTHER_SECRET/);
+    assert.match(row.detail, /2 invalid exception/);
+    assert.deepEqual(
+      row.findingSources,
+      [2, 3].map((line) => ({
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [{ file: ".env", line, pattern: "client-exposed-secret-name" }],
+        },
+      })),
+    );
+    assert.doesNotMatch(JSON.stringify(row), /synthetic value/);
+  } finally {
+    rmTemp(dir);
+  }
+});
+
 describe("checkClientExposedNames", () => {
   it("fails on a secret-shaped client name and says how to resolve it", async () => {
     const dir = tree({ ".env": "VITE_STRIPE_SECRET_KEY=x\nVITE_API_URL=y\n" });
@@ -256,8 +285,8 @@ describe("checkClientExposedNames", () => {
     const dir = tree({ ".env": "VITE_DEMO_SECRET_KEY=x\n" });
     try {
       const r = await checkClientExposedNames(dir, { VITE_DEMO_SECRET_KEY: "  " });
-      assert.equal(r.status, "warn");
-      assert.match(r.detail, /carry no reason/);
+      assert.equal(r.status, "fail");
+      assert.match(r.detail, /invalid exception/);
     } finally {
       rmTemp(dir);
     }
@@ -280,6 +309,7 @@ describe("checkClientExposedNames", () => {
       const r = await checkClientExposedNames(dir, {}, ["NEXT_PUBLIC_ADMIN_TOKEN"]);
       assert.equal(r.status, "fail");
       assert.match(r.detail, /\.kit\.toml/);
+      assert.deepEqual(r.findingSources, [{ severity: "high", evidence: { status: "missing" } }]);
     } finally {
       rmTemp(dir);
     }
