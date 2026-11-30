@@ -457,7 +457,7 @@ def _scan_other_files(rep, skill_dir, skill_md, label="", signals=None):
     text files the line rules plugin_scan.py applies to a plugin's scripts. Files that cannot be
     read as text are named, not skipped."""
     signals = signals if signals is not None else {"conceal": [], "credential-payload": []}
-    plugin = _plugin_scan()
+    plugin, binaries = _plugin_scan(), _sibling("skill_binaries.py")
     read, unread = 0, []
     for root, dirs, files in os.walk(skill_dir):
         dirs[:] = sorted(d for d in dirs if d != ".git")
@@ -466,16 +466,15 @@ def _scan_other_files(rep, skill_dir, skill_md, label="", signals=None):
             if full == skill_md:
                 continue
             rel = os.path.relpath(full, skill_dir).replace(os.sep, "/")  # same report on Windows
-            body = _read_text(full)
+            # An executable header with text after it is named, not read as a script.
+            body = None if binaries.file_format(full) else _read_text(full)
             if body is None:
                 unread.append(rel)
                 continue
             read += 1
             _judge_skill_file(rep, plugin, f"{label}{rel}", body, signals)
     rep.fact(f"{label}scanned {read} other file(s) in the skill directory")
-    if unread:
-        more = f" and {len(unread) - 10} more" if len(unread) > 10 else ""
-        rep.warn(f"{label}not scanned (binary, symlink or over 1 MB): {', '.join(unread[:10])}{more}")
+    binaries.report_unread(rep, skill_dir, unread, label)
 
 
 def _judge_skill_file(rep, plugin, where, body, signals):
