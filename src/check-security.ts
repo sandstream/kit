@@ -2181,7 +2181,7 @@ async function bumblebeeFindingsVerdict(
     files: [
       ...new Set(
         findingSources.flatMap(({ evidence }) =>
-          evidence.status !== "located" && evidence.reported?.file ? [evidence.reported.file] : [],
+          (evidence.reported ?? []).flatMap(({ file }) => (file ? [file] : [])),
         ),
       ),
     ],

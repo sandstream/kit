@@ -14,16 +14,22 @@ interface OsvPackageIdentity {
   ecosystem?: string;
 }
 
+interface OsvSource {
+  path: string;
+  type: string;
+}
+
 export interface OsvPackage {
   package?: OsvPackageIdentity;
+  source?: OsvSource;
   vulnerabilities: { id: string }[];
-  groups: { max_severity?: string }[];
+  groups: { max_severity?: string; ids?: string[] }[];
 }
 
 export interface OsvReport extends ScannerReport {
   packages: OsvPackage[];
   inventory: OsvPackageIdentity[];
-  sources: { path: string; type: string }[];
+  sources: OsvSource[];
   unidentifiedSource?: true;
 }
 
@@ -39,11 +45,18 @@ function vulnerability(value: unknown): value is { id: string } {
   return scannerRecord(value) && reportText(value.id);
 }
 
-function group(value: unknown): value is { max_severity?: string } {
+function group(value: unknown): value is OsvPackage["groups"][number] {
   return (
     scannerRecord(value) &&
-    (value.max_severity === undefined || typeof value.max_severity === "string")
+    (value.max_severity === undefined || typeof value.max_severity === "string") &&
+    (value.ids === undefined || (Array.isArray(value.ids) && value.ids.every(reportText)))
   );
+}
+
+export function readOsvSource(value: unknown): OsvSource | undefined {
+  if (scannerRecord(value) && reportText(value.path) && reportText(value.type))
+    return { path: value.path, type: value.type };
+  return undefined;
 }
 
 function records<T>(
@@ -59,7 +72,7 @@ function records<T>(
   return { items, incomplete: items.length !== value.length };
 }
 
-function readPackage(value: unknown, report: OsvReport): void {
+function readPackage(value: unknown, report: OsvReport, source: OsvSource | undefined): void {
   if (!scannerRecord(value)) {
     report.gap = "partial";
     return;
@@ -74,6 +87,7 @@ function readPackage(value: unknown, report: OsvReport): void {
   // Omit the scores when group data was dropped. The formatter treats such advisories as unscored.
   report.packages.push({
     package: identity,
+    ...(source && { source }),
     vulnerabilities: vulns.items,
     groups: groups.incomplete ? [] : groups.items,
   });
@@ -91,11 +105,10 @@ export function readOsvReport(raw: string): OsvReport {
       report.gap = "partial";
       continue;
     }
-    const source = result.source;
-    if (scannerRecord(source) && reportText(source.path) && reportText(source.type))
-      report.sources.push({ path: source.path, type: source.type });
+    const source = readOsvSource(result.source);
+    if (source) report.sources.push(source);
     else report.unidentifiedSource = true;
-    for (const value of result.packages) readPackage(value, report);
+    for (const value of result.packages) readPackage(value, report, source);
   }
   return report;
 }

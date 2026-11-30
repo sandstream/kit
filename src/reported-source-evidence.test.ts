@@ -1,6 +1,24 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { collectSourceEvidence, reportedSourceEvidence } from "./reported-source-evidence.js";
+import {
+  collectSourceEvidence,
+  mergeSourceEvidence,
+  reportedFindingLabels,
+  reportedSourceEvidence,
+} from "./reported-source-evidence.js";
+
+it("keeps distinct reported files when repeat findings have no physical line", () => {
+  const first = reportedFindingLabels("client/package-lock.json", "OSV-1");
+  const second = reportedFindingLabels("server/package-lock.json", "OSV-1");
+  assert.deepEqual(mergeSourceEvidence(first, second), {
+    status: "missing",
+    reported: [
+      { file: "client/package-lock.json", pattern: "OSV-1" },
+      { file: "server/package-lock.json", pattern: "OSV-1" },
+    ],
+  });
+  assert.deepEqual(mergeSourceEvidence(first, first), first);
+});
 
 it("requires a complete safe position before producing located evidence", () => {
   assert.deepEqual(reportedSourceEvidence(undefined), { status: "missing" });

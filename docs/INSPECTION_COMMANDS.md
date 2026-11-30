@@ -249,6 +249,9 @@ name and version. A missing or mismatched inventory leaves coverage unverified.
 Unreadable local manifests and the package folder limit also leave coverage unverified.
 Kit reads the npm prefix from the environment, user configuration, and global configuration.
 Kit leaves coverage unverified if it cannot read the configuration or resolve the prefix.
+In JSON, OSV dependency findings include the reported package version, source file, and each advisory ID.
+OSV does not report a physical line for dependency findings. Kit records that position as missing.
+When `kit scan` groups repeat findings, it retains distinct package versions and source files.
 The OSV delegate in `kit scan` checks its report against a broader inventory of supported source
 manifests and lockfiles. The inventory includes npm, pnpm, Yarn, Bun, Python, and JVM files.
 A strict scan fails if OSV omits an inventoried file. Kit treats OSV's no-sources response as not

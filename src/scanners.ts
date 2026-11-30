@@ -387,6 +387,17 @@ export interface MergedFinding extends SecurityCheckResult {
   epss?: { cve: string; score: number; percentile: number };
 }
 
+function mergeFindingEvidence(existing: MergedFinding, finding: SecurityCheckResult): void {
+  if (finding.sourceEvidence) {
+    existing.sourceEvidence = mergeSourceEvidence(existing.sourceEvidence, finding.sourceEvidence);
+  }
+  if (finding.affected?.length) {
+    const packages = [...(existing.affected ?? []), ...finding.affected];
+    const distinct = new Map(packages.map((p) => [JSON.stringify([p.name, p.version]), p]));
+    existing.affected = [...distinct.values()];
+  }
+}
+
 /** Collapse findings from many scanners by dedupKey — max severity, union of scanners. */
 export function mergeFindings(
   perScanner: { id: string; findings: SecurityCheckResult[] }[],
@@ -401,8 +412,7 @@ export function mergeFindings(
         continue;
       }
       if (!existing.scanners.includes(id)) existing.scanners.push(id);
-      if (f.sourceEvidence)
-        existing.sourceEvidence = mergeSourceEvidence(existing.sourceEvidence, f.sourceEvidence);
+      mergeFindingEvidence(existing, f);
       if (f.aliases?.length) {
         existing.aliases = [...new Set([...(existing.aliases ?? []), ...f.aliases])];
       }
