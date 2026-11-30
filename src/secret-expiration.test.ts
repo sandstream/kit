@@ -1,5 +1,8 @@
-import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it, afterEach, type TestContext } from "node:test";
 import {
   checkSecretExpiration,
   getEnvExpirationHint,
@@ -10,6 +13,7 @@ import {
   type SecretExpiration,
 } from "./secret-expiration.js";
 import type { GovernanceConfig, SecretsConfig } from "./config.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const enabledConfig: GovernanceConfig = {
   enabled: true,
@@ -206,24 +210,73 @@ describe("checkSecretExpiration - store dispatch", () => {
   });
 });
 
+function isolatedOpPath(t: TestContext): string {
+  const dir = mkdtempSync(join(tmpdir(), "kit-expiry-op-path-"));
+  const cwd = process.cwd();
+  const saved = { PATH: process.env.PATH, PATHEXT: process.env.PATHEXT };
+  t.after(() => {
+    process.chdir(cwd);
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmTemp(dir);
+  });
+  // The resolver reads the project pin in cwd and tries mise before PATH.
+  // The empty project and isolated PATH exclude both host resolution routes.
+  const root = realpathSync.native(dir);
+  process.chdir(root);
+  process.env.PATH = root;
+  if (process.platform === "win32") process.env.PATHEXT = ".CMD";
+  return root;
+}
+
+function writeFakeOp(root: string): string {
+  const log = join(root, "op-argv.jsonl");
+  const output = JSON.stringify({
+    fields: [{ id: "expires", type: "DATE", value: "2020-01-01" }],
+  });
+  writeFileSync(
+    join(root, "fixture-op.cjs"),
+    `require("node:fs").appendFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)) + "\\n");
+process.stdout.write(${JSON.stringify(output)});
+`,
+  );
+  if (process.platform === "win32") {
+    // The vendor resolver recognizes this npm-style shim and starts its JS entry directly.
+    writeFileSync(join(root, "op.cmd"), 'node "%~dp0\\fixture-op.cjs" %*\r\n');
+  } else {
+    const node = "'" + process.execPath.replaceAll("'", "'\\''") + "'";
+    writeFileSync(join(root, "op"), `#!/bin/sh\nexec ${node} ./fixture-op.cjs "$@"\n`, {
+      mode: 0o700,
+    });
+  }
+  return log;
+}
+
 describe("get1PasswordExpiration", () => {
-  it("returns null when op CLI is not available", async () => {
-    // op is likely not installed in the test environment; graceful failure
-    const result = await get1PasswordExpiration("op://Personal/MyItem/password");
-    // Either null (op not found) or a string (op installed and returned expiry)
-    assert.ok(result === null || typeof result === "string");
+  it("returns null when the isolated resolver cannot find op", async (t) => {
+    isolatedOpPath(t);
+    assert.equal(await get1PasswordExpiration("op://Personal/MyItem/password"), null);
   });
 
-  it("returns null for invalid ref format", async () => {
-    // Single segment with no vault/item split
-    const result = await get1PasswordExpiration("singlepart");
-    assert.equal(result, null);
+  it("returns null without invoking op for an invalid ref", async (t) => {
+    const log = writeFakeOp(isolatedOpPath(t));
+    assert.equal(await get1PasswordExpiration("singlepart"), null);
+    assert.equal(existsSync(log), false);
   });
 
-  it("handles op:// prefix in ref", async () => {
-    // Should not throw; returns null gracefully if op is unavailable
-    const result = await get1PasswordExpiration("op://MyVault/MyItem/field");
-    assert.ok(result === null || typeof result === "string");
+  it("resolves an op:// ref with the fixture and passes its vault and item as arguments", async (t) => {
+    const log = writeFakeOp(isolatedOpPath(t));
+    assert.equal(
+      await get1PasswordExpiration("op://MyVault/MyItem/field"),
+      "2020-01-01T00:00:00.000Z",
+    );
+    const calls = readFileSync(log, "utf8")
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(calls, [["item", "get", "MyItem", "--vault", "MyVault", "--format", "json"]]);
   });
 });
 

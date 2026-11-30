@@ -2,7 +2,7 @@ import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import {
   checkSecretExpiration,
   get1PasswordExpiration,
@@ -96,7 +96,9 @@ describe(
   },
   () => {
     let dir = "";
-    let savedPath: string | undefined;
+    const cwd = process.cwd();
+    const savedPath = process.env.PATH;
+    const savedExpiry = process.env.STRIPE_SECRET_KEY_EXPIRES_AT;
     const governance: GovernanceConfig = {
       enabled: true,
       secrets: { check_expiration: true, warn_days_before_expiry: 30 },
@@ -122,13 +124,17 @@ describe(
           `process.stdout.write(fs.readFileSync(${JSON.stringify(out)}, "utf8"));\n`,
         { mode: 0o755 },
       );
-      savedPath = process.env.PATH;
-      process.env.PATH = `${dir}${delimiter}${savedPath ?? ""}`;
+      // Resolve only the fixture, with no project pin or host mise on PATH.
+      process.chdir(dir);
+      process.env.PATH = dir;
       delete process.env.STRIPE_SECRET_KEY_EXPIRES_AT;
     });
 
     after(() => {
-      process.env.PATH = savedPath;
+      process.chdir(cwd);
+      if (savedPath === undefined) delete process.env.PATH;
+      else process.env.PATH = savedPath;
+      if (savedExpiry !== undefined) process.env.STRIPE_SECRET_KEY_EXPIRES_AT = savedExpiry;
       rmSync(dir, { recursive: true, force: true });
     });
 
