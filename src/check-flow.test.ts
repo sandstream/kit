@@ -166,6 +166,8 @@ describe("kit check: --json output", () => {
   });
 });
 
+const daysAgo = (days: number): string => new Date(Date.now() - days * 86_400_000).toISOString();
+
 describe("kit check: attestation and update notice", () => {
   let r: Repo;
   before(() => {
@@ -193,12 +195,30 @@ describe("kit check: attestation and update notice", () => {
     mkdirSync(join(r.home, ".kit"), { recursive: true });
     writeFileSync(
       join(r.home, ".kit", "last-update-check.json"),
-      JSON.stringify({ checkedAt: Date.now(), latestVersion: "99.0.0" }),
+      JSON.stringify({
+        checkedAt: Date.now(),
+        latestVersion: "99.0.0",
+        releases: [{ version: "99.0.0", publishedAt: daysAgo(30) }],
+      }),
     );
     const res = await check(r, ["--category", "tests"], { KIT_NO_UPDATE_CHECK: "" });
     const out = plain(res.stdout);
     assert.match(out, /! kit \d+\.\d+\.\d+ → 99\.0\.0 available — run kit upgrade --self/);
     assert.ok(out.indexOf("partial run") < out.indexOf("99.0.0"));
+  });
+
+  it("a cached newer version still in its cooling period prints no notice", async () => {
+    mkdirSync(join(r.home, ".kit"), { recursive: true });
+    writeFileSync(
+      join(r.home, ".kit", "last-update-check.json"),
+      JSON.stringify({
+        checkedAt: Date.now(),
+        latestVersion: "99.0.0",
+        releases: [{ version: "99.0.0", publishedAt: daysAgo(1) }],
+      }),
+    );
+    const res = await check(r, ["--category", "tests"], { KIT_NO_UPDATE_CHECK: "" });
+    assert.doesNotMatch(plain(res.stdout), /99\.0\.0/);
   });
 
   it("[update] check = false suppresses the notice", async () => {

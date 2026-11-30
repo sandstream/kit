@@ -64,4 +64,33 @@ describe("triage-deps.yml: nothing reaches main around the gate", () => {
     assert.doesNotMatch(workflow, /head -\d+/);
     assert.match(workflow, /COUNT" -gt \d+ \]; then[\s\S]*?exit 1/);
   });
+
+  /**
+   * Dependabot PR #1204 passed this job with typescript-eslint@8.74.0, six days old, while
+   * `kit triage npm` held it for the 14-day cooling period. The cooling period runs in kit's
+   * TypeScript after triage.py (`applyCooling`), and the job called triage.py alone. Run inside the
+   * PR's checkout, kit would skip the check too: a version the lockfile pins is not cooled, and the
+   * PR's lockfile pins the bump. So the job runs kit built from the base branch, in that checkout.
+   */
+  it("applies kit's cooling period: kit triage npm from the base branch, not triage.py", () => {
+    assert.doesNotMatch(workflow, /triage\.py npm/);
+    assert.match(workflow, /git worktree add --detach "\$KIT_BASE" "origin\/\$\{BASE_REF\}"/);
+    assert.match(workflow, /cd "\$KIT_BASE"[^\n]*node dist\/cli\.js triage npm "\$dep"/);
+    // The verdict is the exit code: HELD, FAILED and INCOMPLETE all exit non-zero.
+    assert.match(workflow, /if \[ "\$RC" -ne 0 \]; then/);
+    assert.doesNotMatch(workflow, /KIT_COOLING_ENFORCE|KIT_MIN_RELEASE_AGE_DAYS/);
+  });
+});
+
+describe("dependabot.yml: no PR the cooling period refuses", () => {
+  const config = readFileSync(resolve(root, ".github", "dependabot.yml"), "utf8");
+  const entry = (ecosystem: string) =>
+    config.split(/\n {2}- package-ecosystem: /).find((e) => e.startsWith(`"${ecosystem}"`)) ?? "";
+
+  // #1203 and #1204 bumped to releases days old; kit's own rule holds them for 14 days.
+  it("waits 14 days before proposing an npm or GitHub Actions release", () => {
+    for (const ecosystem of ["npm", "github-actions"]) {
+      assert.match(entry(ecosystem), /\n {4}cooldown:\n {6}default-days: 14\n/, ecosystem);
+    }
+  });
 });

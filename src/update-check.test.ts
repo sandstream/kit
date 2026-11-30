@@ -1,11 +1,16 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  DEFAULT_NOTICE_COOLING_DAYS,
   checkForUpdate,
+  installableRelease,
   isValidVersion,
   isNewer,
+  noticeCoolingDays,
   postCommandNoticesAllowed,
+  releasesFrom,
 } from "./update-check.js";
+import { limitFrom } from "./triage-cooling.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 describe("isValidVersion (R1: no poisoned version string reaches a prompt)", () => {
@@ -202,5 +207,71 @@ describe("postCommandNoticesAllowed (MP-7)", () => {
   it("allows them after an ordinary interactive command", () => {
     assert.equal(postCommandNoticesAllowed("check", false, false), true);
     assert.equal(postCommandNoticesAllowed(undefined, false, false), true);
+  });
+});
+
+describe("the update notice waits for the cooling period", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const now = Date.parse("2026-11-30T12:00:00Z");
+  const at = (daysAgo: number) => new Date(now - daysAgo * DAY).toISOString();
+
+  it("announces nothing while the only newer version is younger than the limit", () => {
+    // 2026-11-30: 7.7.0 was hours old, `kit upgrade --self` refused it, and the notice
+    // still asked for the upgrade on every prompt.
+    const releases = [{ version: "7.7.0", publishedAt: at(0.25) }];
+    assert.equal(installableRelease(releases, "7.6.0", 14, now), null);
+  });
+
+  it("announces a version once it is as old as the limit", () => {
+    const releases = [{ version: "7.7.0", publishedAt: at(14) }];
+    assert.equal(installableRelease(releases, "7.6.0", 14, now), "7.7.0");
+  });
+
+  it("picks the newest installable version, not the newest published one", () => {
+    const releases = [
+      { version: "7.8.0", publishedAt: at(2) },
+      { version: "7.7.0", publishedAt: at(20) },
+      { version: "7.6.5", publishedAt: at(30) },
+    ];
+    assert.equal(installableRelease(releases, "7.6.0", 14, now), "7.7.0");
+  });
+
+  it("skips prereleases, older versions and unparseable dates", () => {
+    const releases = [
+      { version: "7.8.0-rc.1", publishedAt: at(30) },
+      { version: "7.5.0", publishedAt: at(30) },
+      { version: "7.9.0", publishedAt: "not a date" },
+    ];
+    assert.equal(installableRelease(releases, "7.6.0", 14, now), null);
+  });
+
+  it("reads the stable versions and their publish times from a packument, newest first", () => {
+    const doc = {
+      versions: { "7.5.0": {}, "7.6.0": {}, "7.7.0": {}, "7.8.0-rc.1": {}, "7.9.0": {} },
+      time: {
+        "7.5.0": at(20),
+        "7.6.0": at(5),
+        "7.7.0": at(1),
+        "7.8.0-rc.1": at(1),
+        modified: at(0),
+      },
+    };
+    assert.deepEqual(
+      releasesFrom(doc).map((r) => r.version),
+      ["7.7.0", "7.6.0", "7.5.0"],
+    );
+    // A version with no publish time is left out.
+    assert.equal(
+      releasesFrom(doc).some((r) => r.version === "7.9.0"),
+      false,
+    );
+  });
+
+  it("uses triage's default limit and its environment overrides", () => {
+    assert.equal(DEFAULT_NOTICE_COOLING_DAYS, limitFrom({}, {}));
+    assert.equal(noticeCoolingDays({}), 14);
+    assert.equal(noticeCoolingDays({ KIT_MIN_RELEASE_AGE_DAYS: "3" }), 3);
+    assert.equal(noticeCoolingDays({ KIT_COOLING_ENFORCE: "0" }), 0);
+    assert.equal(noticeCoolingDays({ KIT_MIN_RELEASE_AGE_DAYS: "soon" }), 14);
   });
 });
