@@ -25,7 +25,7 @@ Enabled governance reports both stored usage and effective limits, including def
 Token limits must be finite and nonnegative. Fractional token limits are allowed.
 Operation limits must be nonnegative safe integers, at most `9007199254740991`.
 Omitted limits use the defaults. An invalid limit must not disable the budget gate.
-The defaults are 1,000,000 tokens per day and 100 operations per hour.
+The defaults are 1,000,000 tokens per day and 100 operations per hour. The token limit counts nothing yet (see below).
 An explicit zero is a zero allowance. It does not disable a limit.
 Invalid budget state produces an error. It must not become zero usage.
 Inspection does not increment or persist budget counters.
@@ -40,6 +40,8 @@ The audit metadata uses `phase: "budget-refund-failed"` and retains the original
 
 Read-only mode retains its non-writing accounting behavior. Inspection and advisory budget checks do not reserve capacity.
 The ledger counts operations and supplied token estimates. It does not measure money transfers or provider invoices.
+No caller supplies a token estimate today, so the token count stays at 0 and `max_tokens_per_day` never blocks.
+`kit usage --tab memory` reports the tokens indexed from harness transcripts, after the fact.
 
 The local `.kit-budget-lock.sqlite` file coordinates short ledger updates through SQLite.
 Do not delete or replace it while Kit processes run. Process exit releases its lock without manual cleanup.
