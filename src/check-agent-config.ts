@@ -36,6 +36,7 @@ export async function checkAgentConfig(
   const { checkPreTrusted } = await import("./check-pretrusted.js");
   const { checkWorktreeInclude } = await import("./check-worktreeinclude.js");
   const { checkGitEmail } = await import("./check-git-email.js");
+  const { checkUnpublishedCommits } = await import("./check-unpublished-commits.js");
   const { checkInstructionSecrets } = await import("./check-instruction-secrets.js");
   const { checkInstructionConstraints } = await import("./check-instruction-constraints.js");
   const { checkPlaintextCredentials } = await import("./check-plaintext-credentials.js");
@@ -58,6 +59,8 @@ export async function checkAgentConfig(
     ...checkPreTrusted(root, home, env),
     ...checkWorktreeInclude(root),
     ...(await checkGitEmail(root)),
+    // Agent work that never reaches a remote has no CI, no review and one copy.
+    ...(await checkUnpublishedCommits(root)),
     ...checkPlaintextCredentials(home),
     ...runAgentPreload(root, home, env),
     ...runAgentEndpoint(root, home, env),
