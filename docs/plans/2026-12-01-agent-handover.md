@@ -20,7 +20,7 @@ person who remembers to do a handover.
 - **Trigger 2:** a warning that the usage limit of the account is near.
   First, find out if Claude Code or Codex gives such a signal to a hook or
   to the status line.
-- **Command:** for example `kit handover`:
+- **Command:** a new subcommand, with the proposed name `handover`:
   1. The agent writes a summary of 2 to 4 lines.
   2. kit keeps the summary in PAL, with a link to the project and the task.
   3. kit writes a short handover file in the repository: the current work
