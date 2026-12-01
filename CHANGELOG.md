@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+### Security
+
+- **`cross-spawn` is overridden to 7.1.0 (GHSA-ghv9-86vm-4v8m).** Dev-only, reached through `eslint` and `@modelcontextprotocol/sdk`. 7.0.0 to 7.0.6 allow command injection on Windows when they spawn batch files. `npm audit` reported it as critical, so the push gate refused every push. 7.1.0 is the first release with the fix, so `kit triage npm` waives the cooling period for it (TRIAGE PASSED). 7.1.1 and 7.1.2 are still held by the cooling period. The package count is the same: 12 direct, 243 in the lockfile.
+
 ## [7.7.0] - 2026-11-29
 
 ### Added
