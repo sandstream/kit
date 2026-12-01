@@ -9,6 +9,7 @@ import {
 import {
   reportedFindingLabels,
   validatedFindingLabel,
+  type FindingSeverity,
   type FindingSource,
 } from "./reported-source-evidence.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
@@ -58,7 +59,7 @@ function readVia(value: unknown): (string | Advisory)[] {
   });
 }
 
-function findingSeverity(level: Severity): FindingSource["severity"] {
+function findingSeverity(level: Severity): FindingSeverity {
   if (level === "moderate") return "medium";
   return level === "info" ? "low" : level;
 }

@@ -151,7 +151,9 @@ export function externalFindingResults(parsed: ParsedExternalFindings): Security
  * One finding per `id`, carrying the worst severity any of its records had. A record without an
  * `id` stands for itself. A tool that appends the same finding on every run is counted once.
  */
-function distinctFindings(findings: ExternalFinding[]): FindingSource[] {
+function distinctFindings(
+  findings: ExternalFinding[],
+): (FindingSource & { severity: ExternalSeverity })[] {
   type Group = { severity: ExternalSeverity; reports: SourceEvidence[] };
   const byId = new Map<string, Group>();
   const unkeyed: Group[] = [];

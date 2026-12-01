@@ -281,6 +281,13 @@ The JSON check keeps advisory IDs and package references for each finding, inclu
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
 npm audit does not supply physical line numbers.
 
+## pip-audit finding evidence
+
+The JSON security check keeps each advisory ID with the audited Python package and version.
+Kit uses the first matching pin in `requirements.txt` when the file still matches the bytes it read.
+If the file changes, Kit keeps the finding from the audit snapshot and omits the file and line.
+The result leaves the severity field unset because pip-audit supplies advisory IDs without severity.
+
 ## Bumblebee finding evidence
 
 The JSON security check lists the affected package and the reported file and catalog rule.

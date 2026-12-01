@@ -14,7 +14,7 @@ type ReportedLabels = { file?: string; pattern?: string };
 
 export type FindingSeverity = "critical" | "high" | "medium" | "low";
 export type FindingSource = {
-  severity: FindingSeverity;
+  severity?: FindingSeverity;
   evidence: SourceEvidence;
   revision?: string;
   package?: { ecosystem: string; name: string; version?: string };
