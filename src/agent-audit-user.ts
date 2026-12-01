@@ -429,5 +429,6 @@ export function runUserAgentAudit(
       detail: `no issues in ${s.scanned} file(s) in the Claude Code and Codex user dirs, ${instructions.read} read as instructions`,
     });
   }
-  return [...rows, ...plugins];
+  // Every row here is about the user's home directory, not the repository being checked.
+  return [...rows, ...plugins].map((row) => ({ ...row, outsideRepository: true as const }));
 }

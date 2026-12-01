@@ -124,6 +124,8 @@ describe("runUserAgentAudit for Codex", () => {
         ),
         rows.map((r) => r.name).join("; "),
       );
+      // A home-directory finding is the same in every worktree; findings-track files it once.
+      assert.ok(rows.length > 0 && rows.every((r) => r.outsideRepository === true));
     } finally {
       rmTemp(home);
       rmTemp(root);

@@ -1,7 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { actionableFindings, securityFindingToSync, advisoryFindings } from "./findings-track.js";
+import {
+  actionableFindings,
+  securityFindingToSync,
+  advisoryFindings,
+  machineFindingsToSync,
+} from "./findings-track.js";
 import type { SecurityCheckResult } from "./check-security.js";
 
 // The bridge from a security finding to a PAL ledger row. The pure half had no tests,
@@ -170,5 +175,42 @@ describe("advisoryFindings", () => {
 
   it("returns an empty array for no input", () => {
     assert.deepEqual(advisoryFindings([]), []);
+  });
+});
+
+describe("machineFindingsToSync", () => {
+  const row = (name: string, status: "fail" | "warn" = "fail"): SecurityCheckResult => ({
+    category: "secrets",
+    name,
+    status,
+    detail: "1 plaintext secret(s) in a plugin file",
+    suggestion: "move it to a vault",
+    outsideRepository: true,
+  });
+
+  it("files one action per plugin and kind, not one per file", () => {
+    const synced = machineFindingsToSync([
+      row("secret in plugin file Claude Code plugin a@m: agents/x.md", "warn"),
+      row("secret in plugin file Claude Code plugin a@m: agents/y.md"),
+      row("secret in plugin file Claude Code plugin a@m: agents/z.md", "warn"),
+      row("secret in plugin file Claude Code plugin a@m: agents/w.md", "warn"),
+      row("secret in plugin file Claude Code plugin b@m: skills/s.md", "warn"),
+    ]);
+    assert.equal(synced.length, 2);
+    const a = synced.find(
+      (f) => f.dedupKey === "secrets:secret in plugin file Claude Code plugin a@m",
+    );
+    assert.ok(a);
+    assert.equal(a.title, "secret in plugin file Claude Code plugin a@m: 4 findings: fail");
+    assert.match(a.detail ?? "", /^agents\/x\.md; agents\/y\.md; agents\/z\.md, and 1 more\./);
+    assert.match(a.detail ?? "", /Fix: move it to a vault$/);
+  });
+
+  it("keeps the text of a single finding, under the same key a group would use", () => {
+    const [only] = machineFindingsToSync([
+      row("secret in plugin file Claude Code plugin b@m: skills/s.md", "warn"),
+    ]);
+    assert.equal(only?.dedupKey, "secrets:secret in plugin file Claude Code plugin b@m");
+    assert.equal(only?.title, "secret in plugin file Claude Code plugin b@m: skills/s.md: warn");
   });
 });
