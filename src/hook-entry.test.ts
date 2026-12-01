@@ -1,9 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { skippedCommitBannerApplies } from "./skip-banner-scope.js";
+import { isAgentHookEntry } from "./hook-entry.js";
 
-describe("skippedCommitBannerApplies", () => {
-  it("stays quiet in the commands an agent harness runs from its hooks", () => {
+describe("isAgentHookEntry", () => {
+  it("names the commands an agent harness runs from its hooks", () => {
     for (const args of [
       ["gate-bash"],
       ["gate-fs", "--json"],
@@ -15,11 +15,11 @@ describe("skippedCommitBannerApplies", () => {
       ["memory", "hook", "user-prompt-submit"],
       ["memory", "hook", "session-start"],
     ]) {
-      assert.equal(skippedCommitBannerApplies(args), false, args.join(" "));
+      assert.equal(isAgentHookEntry(args), true, args.join(" "));
     }
   });
 
-  it("still prints for commands a person or agent runs", () => {
+  it("leaves out commands a person or agent runs", () => {
     for (const args of [
       [],
       ["check"],
@@ -30,7 +30,7 @@ describe("skippedCommitBannerApplies", () => {
       ["memory"],
       ["gatekeeper"],
     ]) {
-      assert.equal(skippedCommitBannerApplies(args), true, args.join(" "));
+      assert.equal(isAgentHookEntry(args), false, args.join(" "));
     }
   });
 });

@@ -9,7 +9,7 @@ import { envTruthy } from "./utils/flags.js";
 import { generateCompletions } from "./completions.js";
 import { checkForUpdate, postCommandNoticesAllowed, printUpdateNotice } from "./update-check.js";
 import { SKIPPED_COMMITS_LOG } from "./hooks.js";
-import { skippedCommitBannerApplies } from "./skip-banner-scope.js";
+import { isAgentHookEntry } from "./hook-entry.js";
 import { cmdFix } from "./fix.js";
 import { c } from "./utils/colors.js";
 import { SUBCOMMAND_HELP } from "./subcommand-help.js";
@@ -563,7 +563,10 @@ async function dispatch(
 
   // Non-interactive / CI / --json / local-only commands: no update check.
   // See postCommandNoticesAllowed.
-  if (postCommandNoticesAllowed(command, hasFlag(ownArgs, "--json"), nonInteractive)) {
+  if (
+    !isAgentHookEntry(ownArgs) &&
+    postCommandNoticesAllowed(command, hasFlag(ownArgs, "--json"), nonInteractive)
+  ) {
     startPostCommandNotices();
   }
 }
@@ -581,7 +584,7 @@ export async function main(): Promise<void> {
     process.env.GITHUB_ACTIONS === "true";
 
   if (!(await applyReadOnlyAndPolicy(ownArgs, flagCommand))) return;
-  if (skippedCommitBannerApplies(ownArgs)) await showSkippedCommitBanner();
+  if (!isAgentHookEntry(ownArgs)) await showSkippedCommitBanner();
 
   try {
     await dispatch(command, flagCommand, ownArgs, nonInteractive);
