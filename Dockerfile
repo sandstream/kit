@@ -58,13 +58,14 @@ WORKDIR /app
 # whole image build with "unable to select packages". The floor keeps the security
 # minimum and still builds when the index moves on. Raise the floor when a fix matters: a floor that
 # still matches the cached layer lets the build keep the vulnerable version (libexpat 2.9.0,
-# CVE-2026-117610 and CVE-2026-118370, fixed in 2.10.0-r0).
+# CVE-2026-117610 and CVE-2026-118370, fixed in 2.10.0-r0; OpenSSL 3.5.9-r1, CVE-2026-124709,
+# fixed in 3.5.9-r2).
 RUN apk add --no-cache --upgrade \
         'bash>=5.3.9-r1' \
         'dumb-init>=1.2.5-r4' \
-        'libcrypto3>=3.5.9-r1' \
+        'libcrypto3>=3.5.9-r2' \
         'libexpat>=2.10.0-r0' \
-        'libssl3>=3.5.9-r1' \
+        'libssl3>=3.5.9-r2' \
         'python3>=3.14.10-r1' \
     && npm install -g npm@11.21.1 --ignore-scripts \
     && npm cache clean --force
