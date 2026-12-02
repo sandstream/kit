@@ -28,6 +28,7 @@ import {
   countQuarantined,
   forgetMemory,
 } from "../memory/db.js";
+import { openMemoryDbForRead } from "../memory/db-read.js";
 import { effectiveMemoryClass, formatClassResolution } from "../memory/effective-class.js";
 import { sparkline, fmtTokens } from "../memory/stats.js";
 import { indexAllHarnesses } from "../memory/parser.js";
@@ -833,7 +834,7 @@ async function memStats(): Promise<boolean> {
   const jsonMode = hasFlag(process.argv, "--json");
   const tokensMode = hasFlag(process.argv, "--tokens");
   const heatmapMode = hasFlag(process.argv, "--heatmap");
-  const db = openMemoryDb();
+  const { db } = openMemoryDbForRead();
   const s = getStats(db);
   const activity = heatmapMode ? dailyActivity(db, 90) : [];
   db.close();
@@ -959,10 +960,10 @@ function searchRawMessages(query: string, projectPath: string | undefined): Sear
   const limit = Number(flagValue(process.argv, "--limit") ?? "20") || 20;
   const includeQuarantined = hasFlag(process.argv, "--include-quarantined");
   const recencyBoost = hasFlag(process.argv, "--fresh");
-  const db = openMemoryDb();
+  const { db, writable } = openMemoryDbForRead();
   const hits = searchMessages(db, query, { limit, projectPath, includeQuarantined, recencyBoost });
   try {
-    recordQuery(db, { query, hitCount: hits.length, projectPath });
+    if (writable) recordQuery(db, { query, hitCount: hits.length, projectPath });
   } catch {
     // logging is non-critical
   }
@@ -1770,7 +1771,7 @@ async function memSave(): Promise<boolean> {
 async function memThreads(): Promise<boolean> {
   const jsonMode = hasFlag(process.argv, "--json");
   const projectPath = hasFlag(process.argv, "--global") ? undefined : getCurrentProjectRoot();
-  const db = openMemoryDb();
+  const { db } = openMemoryDbForRead();
   const list = listThreads(db, { projectPath });
   db.close();
   if (jsonMode) {
@@ -1800,7 +1801,7 @@ async function memResume(): Promise<boolean> {
     return false;
   }
   const projectPath = hasFlag(process.argv, "--global") ? undefined : getCurrentProjectRoot();
-  const db = openMemoryDb();
+  const { db } = openMemoryDbForRead();
   const t = resolveThread(db, ref, { projectPath });
   db.close();
   if (!t) {
