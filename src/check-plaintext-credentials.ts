@@ -13,10 +13,19 @@
  * never prints, hashes or stores a value. No network. The list is the common tools, not every
  * tool: the row says how many files it looked for.
  */
-import { closeSync, fstatSync, openSync, readFileSync, readdirSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import type { SecurityCheckResult } from "./check-security.js";
+import { sameIdentity } from "./utils/same-file.js";
 
 const NAME = "plaintext credentials in the home directory";
 const DAY_MS = 86_400_000;
@@ -82,18 +91,32 @@ interface PlaintextCredential {
 }
 
 /** Size, mode, mtime and text through one descriptor; null when absent, too large or unreadable. */
-function readSmall(path: string): { text: string; mtimeMs: number; mode: number } | null {
+function readSmall(
+  path: string,
+  noFollow = false,
+): { text: string; mtimeMs: number; mode: number } | null {
   let fd: number | undefined;
   try {
-    fd = openSync(path, "r");
+    // A key in ~/.ssh is read only as the regular file named there: no symlink out, no FIFO.
+    const flags = noFollow
+      ? constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
+      : constants.O_RDONLY;
+    fd = openSync(path, flags);
     const st = fstatSync(fd);
     if (!st.isFile() || st.size > READ_LIMIT) return null;
+    // Windows has no O_NOFOLLOW: the entry must still be the file that was opened.
+    if (noFollow && !isEntryOf(path, fd)) return null;
     return { text: readFileSync(fd, "utf-8"), mtimeMs: st.mtimeMs, mode: st.mode };
   } catch {
     return null;
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
+}
+
+function isEntryOf(path: string, fd: number): boolean {
+  const entry = lstatSync(path, { bigint: true });
+  return entry.isFile() && sameIdentity(entry, fstatSync(fd, { bigint: true }));
 }
 
 /** An OpenSSH private key stored without a passphrase: its cipher name is `none`. Pure. */
@@ -115,12 +138,23 @@ export function isUnencryptedPrivateKey(text: string): boolean {
   return head.subarray(19, 19 + len).toString("latin1") === "none";
 }
 
+/** Files in ~/.ssh that are never a private key: public keys, host lists, config. */
+const NOT_A_KEY = /\.pub$|^known_hosts|^config$|^authorized_keys2?$|^environment$|^rc$/i;
+/** At most this many files in ~/.ssh are read. */
+const SSH_FILE_LIMIT = 50;
+
+/**
+ * Every regular file directly in ~/.ssh that could hold a private key. The key is recognised by its
+ * content later, not by its name: `work_rsa`, `deploy_key` and `github.pem` are keys as much as
+ * `id_rsa` is. Symlinks, sockets and directories are skipped.
+ */
 function sshKeys(home: string): { path: string[]; what: string }[] {
   try {
-    return readdirSync(join(home, ".ssh"))
-      .filter((n) => /^id_[a-z0-9_]+$/i.test(n))
+    return readdirSync(join(home, ".ssh"), { withFileTypes: true })
+      .filter((d) => d.isFile() && !NOT_A_KEY.test(d.name))
+      .map((d) => d.name)
       .sort()
-      .slice(0, 20)
+      .slice(0, SSH_FILE_LIMIT)
       .map((n) => ({ path: [".ssh", n], what: "SSH key without a passphrase" }));
   } catch {
     return [];
@@ -134,8 +168,13 @@ export function findPlaintextCredentials(
   platform: string = process.platform,
 ): PlaintextCredential[] {
   const found: PlaintextCredential[] = [];
-  const add = (path: string[], what: string, holds: (text: string) => boolean) => {
-    const file = readSmall(join(home, ...path));
+  const add = (
+    path: string[],
+    what: string,
+    holds: (text: string) => boolean,
+    noFollow = false,
+  ) => {
+    const file = readSmall(join(home, ...path), noFollow);
     if (file === null || !holds(file.text)) return;
     found.push({
       shown: `~/${path.join("/")}`,
@@ -145,7 +184,7 @@ export function findPlaintextCredentials(
     });
   };
   for (const c of CANDIDATES) add(c.path, c.what, (t) => c.marker.test(t));
-  for (const k of sshKeys(home)) add(k.path, k.what, isUnencryptedPrivateKey);
+  for (const k of sshKeys(home)) add(k.path, k.what, isUnencryptedPrivateKey, true);
   return found;
 }
 

@@ -1,0 +1,3 @@
+### Fixed
+
+- **The home-credentials row in `kit check` now finds an SSH private key by its content, not its name.** It looked only at files in `~/.ssh` named `id_*`, so a key without a passphrase saved as `work_rsa`, `deploy_key` or `github.pem` was not listed. kit now reads each regular file directly in `~/.ssh` (`%USERPROFILE%\.ssh` on Windows), at most 50 files of up to 256 KiB each, and lists the ones that hold an unencrypted PEM or OpenSSH private key. It skips `*.pub`, `known_hosts*`, `config`, `authorized_keys`, `environment`, `rc`, directories, sockets and symlinks, and opens each file without following a link out of `~/.ssh`. The passphrase test and the row's verdict are unchanged. Found by kit-research `rsa-2048-ai-lab-rumor-vs-kit`.

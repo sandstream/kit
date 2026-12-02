@@ -5,7 +5,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -67,6 +67,39 @@ describe("findPlaintextCredentials", () => {
       findPlaintextCredentials(dir, NOW).map((c) => c.shown),
       ["~/.ssh/id_ed25519"],
     );
+  });
+
+  it("finds a key by its content, whatever its name, and skips files that are not keys", (t) => {
+    const { dir, put } = home(t);
+    put(".ssh/work_rsa", opensshKey("none"));
+    put(
+      ".ssh/github.pem",
+      "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\n",
+    );
+    put(".ssh/deploy_key", opensshKey("aes256-ctr"));
+    put(".ssh/work_rsa.pub", `ssh-rsa AAAA ${opensshKey("none")}`);
+    put(".ssh/known_hosts", `github.com ssh-ed25519 AAAA\n${opensshKey("none")}`);
+    put(".ssh/config", "Host *\n  IdentityFile ~/.ssh/work_rsa\n");
+    put(".ssh/authorized_keys", "ssh-ed25519 AAAA\n");
+    put(".ssh/huge_key", opensshKey("none") + "x".repeat(300 * 1024));
+    mkdirSync(join(dir, ".ssh", "sockets", "nested_key"), { recursive: true });
+    assert.deepEqual(
+      findPlaintextCredentials(dir, NOW).map((c) => c.shown),
+      ["~/.ssh/github.pem", "~/.ssh/work_rsa"],
+    );
+  });
+
+  it("does not follow a symlink out of ~/.ssh", (t) => {
+    const { dir, put } = home(t);
+    put("elsewhere/key", opensshKey("none"));
+    mkdirSync(join(dir, ".ssh"), { recursive: true });
+    try {
+      symlinkSync(join(dir, "elsewhere", "key"), join(dir, ".ssh", "linked_key"));
+    } catch {
+      t.skip("symlinks need privileges on Windows");
+      return;
+    }
+    assert.deepEqual(findPlaintextCredentials(dir, NOW), []);
   });
 
   it("records the age, and on POSIX whether other accounts can read the file", (t) => {
