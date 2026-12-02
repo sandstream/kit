@@ -12,6 +12,11 @@ import {
 
 import { ensureKitWrapper, kitWrapperPath } from "./kit-wrapper.js";
 import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
+import {
+  claudeCodeVersion,
+  wireSkillShellGate,
+  type SkillShellWiring,
+} from "./skill-shell-gate.js";
 import { portableGateCommand, portableGatesMode } from "./portable-gate.js";
 import {
   GATE_SUBCOMMANDS,
@@ -923,15 +928,18 @@ async function rewriteWiredInstallGate(
   file: string,
   path: string,
   settings: { hooks?: Record<string, SettingsHookGroup[]> },
-  refreshed: boolean,
   desired: string,
+  change: { refreshed: boolean; skill: SkillShellWiring },
 ): Promise<HookInstallResult> {
+  const { refreshed, skill } = change;
   const mcp = addOrchestrationGateGroup(settings.hooks?.PreToolUse ?? [], gateHook(desired));
-  if (!refreshed && !mcp)
-    return { file, action: "unchanged", detail: "install-gate already wired" };
+  if (!refreshed && !mcp && !skill.changed)
+    return { file, action: "unchanged", detail: skill.note ?? "install-gate already wired" };
   const detail = mcp
     ? "install-gate now also runs for MCP tools that start or steer an agent"
-    : "install-gate hook command refreshed";
+    : skill.changed && !refreshed
+      ? "install-gate now also runs for a skill's injected shell commands (PreSkillShellCommand)"
+      : "install-gate hook command refreshed";
   try {
     await writeFile(path, JSON.stringify(settings, null, 2) + "\n", "utf-8");
     return { file, action: "updated", detail };
@@ -972,9 +980,14 @@ export async function installInstallGate(cwd: string = process.cwd()): Promise<H
   const pre = (hooks.PreToolUse ??= []);
   const desired = settingsGateInvocation("gate-bash", cwd);
   const existing = refreshSettingsGateCommand(pre, "gate-bash", desired, widenGateBashMatchers);
+  // A skill's injected shell commands fire PreSkillShellCommand, not PreToolUse (src/skill-shell-gate.ts).
+  const skill = wireSkillShellGate(hooks, gateHook(desired), claudeCodeVersion());
   if (existing.found) {
     markGatesInstalled(cwd); // gate present → record it for liveness (idempotent)
-    return rewriteWiredInstallGate(file, path, settings, existing.updated, desired);
+    return rewriteWiredInstallGate(file, path, settings, desired, {
+      refreshed: existing.updated,
+      skill,
+    });
   }
 
   pre.push({ matcher: GATE_BASH_MATCHER, hooks: [gateHook(desired)] });
@@ -983,7 +996,11 @@ export async function installInstallGate(cwd: string = process.cwd()): Promise<H
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, JSON.stringify(settings, null, 2) + "\n", "utf-8");
     markGatesInstalled(cwd);
-    return { file, action: existed ? "updated" : "created" };
+    return {
+      file,
+      action: existed ? "updated" : "created",
+      ...(skill.note ? { detail: skill.note } : {}),
+    };
   } catch (err) {
     return { file, action: "failed", detail: err instanceof Error ? err.message : String(err) };
   }
