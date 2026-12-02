@@ -16,8 +16,11 @@
  *     `tools.exclude`, `general.defaultApprovalMode: "auto_edit"`, and the older `autoAccept`, in
  *     `~/.gemini/settings.json`, `.gemini/settings.json` and the system files.
  *
- * Not read, and named as such in the output: see `NOT_COVERED`. A file that exists but cannot be
- * read as its format gives an unparsed row; a rule entry that is not a string does too.
+ * Not read, and named as such in the output: see `NOT_COVERED`. That includes Codex MCP server
+ * approval modes (learn.chatgpt.com/docs/config-file/config-reference, checked 2026-12-02:
+ * `mcp_servers.<id>.default_tools_approval_mode` and `tools.<tool>.approval_mode`, each
+ * `auto | prompt | writes | approve`). A file that exists but cannot be read as its format gives
+ * an unparsed row; a rule entry that is not a string does too.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, posix, relative, sep, win32 } from "node:path";
@@ -54,6 +57,7 @@ export const NOT_COVERED = [
   "Cline",
   "Continue",
   "Codex team and system config layers",
+  "Codex MCP server approval modes (mcp_servers.<id>.default_tools_approval_mode, mcp_servers.<id>.tools.<tool>.approval_mode)",
   "Gemini CLI policy files",
   "Claude Code MDM, registry and server-managed policy",
 ];

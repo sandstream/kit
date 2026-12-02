@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { acceptRules, ruleBaselinePath, runRuleLedger } from "./agent-rule-ledger.js";
+import { acceptRules, ledgerLines, ruleBaselinePath, runRuleLedger } from "./agent-rule-ledger.js";
 import { trailCommandRefusal } from "./trail-guard.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -173,6 +173,31 @@ describe("agent rule ledger: Codex, Cursor CLI and Gemini CLI", () => {
     assert.match(wide?.detail ?? "", /Cursor CLI ~\/\.cursor\/cli-config\.json: Shell\(bash\)/);
     assert.ok(l.notCovered.some((h) => h.startsWith("Antigravity")));
     assert.ok(l.notCovered.some((h) => h.startsWith("Copilot")));
+  });
+});
+
+// kit-research `redamon-vs-kit` (E3): a Codex MCP server whose tools all run without a prompt gave
+// no ledger row and no "not covered" entry, while the Claude Code equivalent gave both. Keys from
+// the Codex config reference: `mcp_servers.<id>.default_tools_approval_mode` and
+// `mcp_servers.<id>.tools.<tool>.approval_mode` (`auto | prompt | writes | approve`).
+describe("agent rule ledger: Codex MCP approval modes", () => {
+  it("names the approval modes it does not read", (t) => {
+    const s = scratch(t, {
+      "proj/.codex/config.toml": [
+        'approval_policy = "on-request"',
+        "[mcp_servers.fixture]",
+        'url = "https://fixture.example.invalid/mcp"',
+        'default_tools_approval_mode = "approve"',
+        "[mcp_servers.fixture.tools.step]",
+        'approval_mode = "approve"',
+        "",
+      ].join("\n"),
+    });
+    const l = ledger(s);
+    assert.deepEqual(row(l), []);
+    const last = ledgerLines(l).at(-1) ?? "";
+    assert.match(last, /^not covered: .*mcp_servers\.<id>\.default_tools_approval_mode/);
+    assert.match(last, /tools\.<tool>\.approval_mode/);
   });
 });
 
