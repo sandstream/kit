@@ -73,18 +73,28 @@ function geminiShell(settings: string): string | null {
 
 const asArgs = (v: string): string => v.replace(/[[\],]/g, " ").replace(/\s+/g, " ");
 
+const cliArgs = (agent: string) => (value: string) =>
+  nestedAgentBypass(`${agent} ${asArgs(value)}`)?.flag ?? null;
+const exactly = (re: RegExp) => (value: string) => (re.test(value) ? value : null);
+
+/** Per agent action, the inputs that can turn approvals off, and how to read each one. */
+const OFF_INPUTS: Record<string, Record<string, (value: string) => string | null>> = {
+  claude: {
+    claude_args: cliArgs("claude"),
+    settings: (v) => /bypassPermissions/i.exec(v)?.[0] ?? null,
+  },
+  codex: {
+    "codex-args": cliArgs("codex"),
+    sandbox: exactly(/^danger-full-access$/i),
+    "safety-strategy": exactly(/^unsafe$/i),
+  },
+  gemini: { settings: geminiShell },
+};
+
 /** The approval-off value of one agent-action input, or null. */
 function inputOff(agent: string, input: StepInput): string | null {
-  const key = input.key.toLowerCase();
-  const value = input.value.trim();
-  if (key === "claude_args" || key === "codex-args")
-    return nestedAgentBypass(`${agent} ${asArgs(value)}`)?.flag ?? null;
-  if (agent === "claude" && key === "settings")
-    return /bypassPermissions/i.exec(value)?.[0] ?? null;
-  if (agent === "codex" && key === "sandbox" && /^danger-full-access$/i.test(value)) return value;
-  if (agent === "codex" && key === "safety-strategy" && /^unsafe$/i.test(value)) return value;
-  if (agent === "gemini" && key === "settings") return geminiShell(value);
-  return null;
+  const read = OFF_INPUTS[agent]?.[input.key.toLowerCase()];
+  return read ? read(input.value.trim()) : null;
 }
 
 /** Each place this step turns its agent's approvals off. */
