@@ -58,12 +58,12 @@ export function servicesPromptNotice(
  * SessionStart: a resumed session takes its entries back (clears `ownerEndedAt`), and the session
  * hears about entries in this project whose owning session has ended. Returns the context lines.
  */
-export function servicesSessionStart(
+export async function servicesSessionStart(
   sessionId: string | undefined,
   project: string,
   now: number = Date.now(),
   path: string = servicesFile(),
-): string[] {
+): Promise<string[]> {
   const lines: string[] = [];
   try {
     if (sessionId) {
@@ -71,7 +71,7 @@ export function servicesSessionStart(
         (e) => e.owner.session === sessionId && e.ownerEndedAt,
       );
       if (resumed) {
-        mutateRegistry((reg) => {
+        await mutateRegistry((reg) => {
           for (const e of reg.services) if (e.owner.session === sessionId) delete e.ownerEndedAt;
           return { result: undefined };
         }, path);
@@ -106,16 +106,16 @@ export function servicesSessionStart(
  * is gone. Returns the names it marked. A hook's stdout at SessionEnd reaches no one, which is why
  * the mark is recorded instead of printed.
  */
-export function servicesSessionEnd(
+export async function servicesSessionEnd(
   sessionId: string | undefined,
   now: number = Date.now(),
   path: string = servicesFile(),
-): string[] {
+): Promise<string[]> {
   if (!sessionId) return [];
   try {
     const owned = readRegistry(path).services.filter((e) => e.owner.session === sessionId);
     if (owned.length === 0) return [];
-    return mutateRegistry((reg) => {
+    return await mutateRegistry((reg) => {
       const names: string[] = [];
       for (const e of reg.services) {
         if (e.owner.session !== sessionId) continue;

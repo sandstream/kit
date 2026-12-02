@@ -7,28 +7,32 @@
  * lease). An entry whose lease has ended is safe for anyone to stop.
  *
  * STORAGE. One JSON file under the per-user kit state dir (`~/.kit/services.json`, override with
- * `KIT_SERVICES_FILE`). Every write takes an exclusive lock file, re-reads, applies the change and
+ * `KIT_SERVICES_FILE`). Every write takes an exclusive lock, re-reads, applies the change and
  * publishes it with temp file + rename, so two agents that register at the same moment cannot
  * drop each other's entry. Readers never take the lock: a rename is atomic, so a reader sees the
  * old file or the new file, never half of one.
+ *
+ * LOCK. The lock is the SQLite OS lock the audit log uses (`withSqliteMutex` on
+ * `services.json.lock.sqlite`). Only the holder's own exit or close releases it, and the OS
+ * releases it when the holder dies. Nothing judges it by age: an earlier `wx` lock file was broken
+ * after 30 s, so a holder that paused (laptop sleep, a debugger) lost its lock to a waiter while
+ * still writing, and its release then deleted the waiter's lock (kit-research
+ * `implicit-state-machines-tla-dst-vs-kit`, E1). No age rule is safe while the holder lives.
  */
 
 import {
-  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
-  statSync,
-  unlinkSync,
   writeFileSync,
-  writeSync,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { withSqliteMutex } from "../sqlite-mutex.js";
 
 export const SERVICE_KINDS = ["supabase", "compose", "container", "pid", "port"] as const;
 export type ServiceKind = (typeof SERVICE_KINDS)[number];
@@ -113,50 +117,13 @@ export function readRegistry(path: string = servicesFile()): ServiceRegistry {
   return { version: 1, services: services.filter(isEntry) };
 }
 
-const LOCK_TIMEOUT_MS = 10_000;
-/** A lock older than this is from a crashed writer: a real write holds it for milliseconds. */
-const STALE_LOCK_MS = 30_000;
-
 function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function acquireLock(lockPath: string): number {
-  const deadline = Date.now() + LOCK_TIMEOUT_MS;
-  let delay = 5;
-  for (;;) {
-    try {
-      const fd = openSync(lockPath, "wx", 0o600);
-      writeSync(fd, `${process.pid}\n`);
-      return fd;
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      // Windows reports EPERM while another process is deleting the lock file.
-      if (code !== "EEXIST" && code !== "EPERM" && code !== "EACCES") throw err;
-    }
-    try {
-      if (Date.now() - statSync(lockPath).mtimeMs > STALE_LOCK_MS) {
-        unlinkSync(lockPath);
-        continue;
-      }
-    } catch {
-      // The holder released it between our open and stat: retry at once.
-      continue;
-    }
-    if (Date.now() > deadline) {
-      throw new Error(`services registry is locked by another kit process: ${lockPath}`);
-    }
-    sleepSync(delay + Math.floor(Math.random() * delay));
-    delay = Math.min(delay * 2, 100);
-  }
-}
-
-function releaseLock(lockPath: string, fd: number): void {
-  try {
-    closeSync(fd);
-  } finally {
-    rmSync(lockPath, { force: true });
-  }
+/** The lock file sits next to the registry, at its canonical path (the mutex needs one). */
+function lockPathFor(path: string): string {
+  return join(realpathSync(dirname(path)), `${basename(path)}.lock.sqlite`);
 }
 
 /** Publish the file with temp file + rename. Windows can refuse a rename while a reader has the
@@ -184,21 +151,21 @@ function writeAtomic(path: string, content: string): void {
  * registry in place and returns a value for the caller. When it returns with `write: false`
  * nothing is written (a no-op hook must not churn the file).
  */
-export function mutateRegistry<T>(
+export async function mutateRegistry<T>(
   change: (registry: ServiceRegistry) => { result: T; write?: boolean },
   path: string = servicesFile(),
-): T {
+): Promise<T> {
   mkdirSync(dirname(path), { recursive: true });
-  const lockPath = `${path}.lock`;
-  const fd = acquireLock(lockPath);
-  try {
-    const registry = readRegistry(path);
-    const { result, write = true } = change(registry);
-    if (write) writeAtomic(path, `${JSON.stringify(registry, null, 2)}\n`);
-    return result;
-  } finally {
-    releaseLock(lockPath, fd);
-  }
+  return withSqliteMutex(
+    lockPathFor(path),
+    async () => {
+      const registry = readRegistry(path);
+      const { result, write = true } = change(registry);
+      if (write) writeAtomic(path, `${JSON.stringify(registry, null, 2)}\n`);
+      return result;
+    },
+    "services registry",
+  );
 }
 
 export function findEntry(registry: ServiceRegistry, name: string): ServiceEntry | undefined {
