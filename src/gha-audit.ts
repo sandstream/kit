@@ -17,6 +17,11 @@
  *   - a `run:` step that sends a secret to a host outside GitHub (src/gha-secret-egress.ts).
  *   - `pull_request_target`, which GitHub blocks in public repositories from 2026-12-02 unless
  *     an Actions event policy allows it.
+ *   - text an outsider writes (issue, comment, pull request, discussion, branch name) expanded by
+ *     `${{ }}` in `run:`, in an agent step's `env:` or in an agent action's inputs
+ *     (src/gha-untrusted-text.ts).
+ *   - on a trigger an outsider can start, an agent step with approvals off, and `actions/checkout`
+ *     leaving the job token on disk beside an agent (src/gha-agent-posture.ts).
  *
  * Pure analyzers (text → findings); `runGhaAudit` reads `.github/workflows/*`.
  */
@@ -31,6 +36,8 @@ import { auditStaticCloudKeys } from "./gha-static-cloud-keys.js";
 import { auditWriteAll } from "./gha-write-all.js";
 import { auditSecretsDump } from "./gha-secrets-dump.js";
 import { auditSecretEgress } from "./gha-secret-egress.js";
+import { auditUntrustedText } from "./gha-untrusted-text.js";
+import { auditAgentPosture } from "./gha-agent-posture.js";
 import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, workflowTriggers } from "./gha-pwn.js";
 
 const UNPINNED_RULE = {
@@ -108,6 +115,8 @@ export function auditWorkflow(content: string, file: string): SecurityCheckResul
   out.push(...auditModelSpend(content, file));
   out.push(...auditSecretsDump(content, file));
   out.push(...auditSecretEgress(content, file));
+  out.push(...auditUntrustedText(content, file));
+  out.push(...auditAgentPosture(content, file));
   return out;
 }
 
@@ -194,7 +203,7 @@ export function runGhaAudit(cwd: string): SecurityCheckResult[] {
       category: "supply-chain",
       name: "gha-audit",
       status: "pass",
-      detail: `${files.length} workflow(s): all actions pinned, no pwn-request, no skippable gate, no write-all, no wide id-token or model-spend permission, no scripted install with credentials, no static cloud key, no secret sent to an outside host`,
+      detail: `${files.length} workflow(s): all actions pinned, no pwn-request, no skippable gate, no write-all, no wide id-token or model-spend permission, no scripted install with credentials, no static cloud key, no secret sent to an outside host, no untrusted text in a shell or agent, no agent with approvals off or beside a stored token on an outsider-started trigger`,
     });
   }
   return out;
