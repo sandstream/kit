@@ -47,7 +47,9 @@ import {
   getProjectIdentity,
   initializeProjectIdentity,
 } from "../memory/project.js";
-import { scanDbForSecrets, scanDbForInjection } from "../memory/scan.js";
+import { scanDbForSecrets, scanDbForInjection, type ScanFinding } from "../memory/scan.js";
+import { scanSharedForInjection } from "../memory/scan-shared.js";
+import { STORED_DATA_NOTICE } from "../memory/hook-recall.js";
 import { sanitizeForPrompt } from "../memory/injection.js";
 import type { SearchHit } from "../memory/types.js";
 import {
@@ -452,7 +454,7 @@ async function memHelp(): Promise<boolean> {
   console.log("  kit memory forget <name>    Remove a saved copilot");
   console.log("  kit memory forget-message <uuid>  Verified-forget a memory row (prove it's gone)");
   console.log(
-    "  kit memory scan             Scan the store for stored secrets (--injection for prompt-injection patterns; --injection --quarantine to exclude found rows from recall)",
+    "  kit memory scan             Scan the store for stored secrets (--injection for prompt-injection patterns, the shared tier too; --injection --quarantine to exclude found rows from recall)",
   );
   console.log("  kit memory backup <file>    Encrypted backup (set KIT_MEMORY_PASSPHRASE)");
   console.log("  kit memory restore <file>   Restore an encrypted backup (new machine)");
@@ -1477,35 +1479,43 @@ async function memArea(): Promise<boolean> {
     );
     return true;
   }
+  // Shared rows are team text read back to an agent: framed as data, like the start brief.
   console.log(
-    `${c.bold}${name}${c.reset} ${c.dim}· ${entries.length} entr${entries.length === 1 ? "y" : "ies"}${c.reset}`,
+    `${c.bold}${name}${c.reset} ${c.dim}· ${entries.length} entr${entries.length === 1 ? "y" : "ies"} — ${STORED_DATA_NOTICE}:${c.reset}`,
   );
-  for (const e of entries) {
-    const st = effectiveStatus(e, all);
-    // Active entries read clean; superseded/reversed are badged + dimmed (history, not HEAD).
-    const badge =
-      st === "active" ? "" : ` ${st === "reversed" ? c.red : c.yellow}[${st}]${c.reset}`;
-    const rel = e.reverses
-      ? ` ${c.dim}↩ ${e.reverses}${c.reset}`
-      : e.supersedes
-        ? ` ${c.dim}→ ${e.supersedes}${c.reset}`
-        : "";
-    const age = formatAge(e.ts);
-    const agingCls = classifyAging(e, st);
-    const agingBadge =
-      agingCls === "stale"
-        ? ` ${c.yellow}[stale]${c.reset}`
-        : agingCls === "aging"
-          ? ` ${c.dim}[aging]${c.reset}`
-          : "";
-    const prov = `${e.author}${e.source_ref ? ` @${e.source_ref}` : ""}${age ? ` · ${age}` : ""}`;
-    console.log(
-      `  ${c.bold}[${e.kind}]${c.reset} ${e.title}${badge}${agingBadge}${rel} ${c.dim}— ${prov}${c.reset}`,
-    );
-    if (e.body) console.log(`    ${e.body}`);
-    if (e.refs.length) console.log(`    ${c.dim}refs: ${e.refs.join(", ")}${c.reset}`);
-  }
+  for (const e of entries) printAreaEntry(e, all);
   return true;
+}
+
+/** Recalled text: hidden characters stripped, an injection pattern flagged, as `search` does. */
+function recalled(text: string): string {
+  const s = sanitizeForPrompt(text);
+  return s.flagged ? `${s.text} ${c.red}${INJECTION_TAG}${c.reset}` : s.text;
+}
+
+function printAreaEntry(e: SharedEntry, all: SharedEntry[]): void {
+  const st = effectiveStatus(e, all);
+  // Active entries read clean; superseded/reversed are badged + dimmed (history, not HEAD).
+  const badge = st === "active" ? "" : ` ${st === "reversed" ? c.red : c.yellow}[${st}]${c.reset}`;
+  const rel = e.reverses
+    ? ` ${c.dim}↩ ${e.reverses}${c.reset}`
+    : e.supersedes
+      ? ` ${c.dim}→ ${e.supersedes}${c.reset}`
+      : "";
+  const age = formatAge(e.ts);
+  const agingCls = classifyAging(e, st);
+  const agingBadge =
+    agingCls === "stale"
+      ? ` ${c.yellow}[stale]${c.reset}`
+      : agingCls === "aging"
+        ? ` ${c.dim}[aging]${c.reset}`
+        : "";
+  const prov = `${e.author}${e.source_ref ? ` @${e.source_ref}` : ""}${age ? ` · ${age}` : ""}`;
+  console.log(
+    `  ${c.bold}[${e.kind}]${c.reset} ${recalled(e.title)}${badge}${agingBadge}${rel} ${c.dim}— ${prov}${c.reset}`,
+  );
+  if (e.body) console.log(`    ${recalled(e.body)}`);
+  if (e.refs.length) console.log(`    ${c.dim}refs: ${recalled(e.refs.join(", "))}${c.reset}`);
 }
 
 async function memExport(): Promise<boolean> {
@@ -1609,6 +1619,17 @@ function printInjectionMitigation(totalQuarantined: number): void {
   );
 }
 
+const SCANNED: Record<string, string> = {
+  secret: "the memory store",
+  "injection pattern": "the memory store or the shared tier (.kit/shared)",
+};
+
+// The store's rows and the git-tracked shared tier (a teammate's line arrives by git pull).
+function injectionFindings(db: ReturnType<typeof openMemoryDb>): ScanFinding[] {
+  const all = [...scanDbForInjection(db), ...scanSharedForInjection(getCurrentProjectRoot())];
+  return all.sort((a, b) => Number(b.confidence === "high") - Number(a.confidence === "high"));
+}
+
 async function memScan(): Promise<boolean> {
   const jsonMode = hasFlag(process.argv, "--json");
   // --injection scans for prompt-injection patterns (the store is replayed into
@@ -1619,7 +1640,7 @@ async function memScan(): Promise<boolean> {
     ? "dual-use shapes — exfil/pipe-to-shell/prompt-role refs"
     : "KEY=value patterns — usually env vars / paths";
   const db = openMemoryDb();
-  const findings = injectionMode ? scanDbForInjection(db) : scanDbForSecrets(db);
+  const findings = injectionMode ? injectionFindings(db) : scanDbForSecrets(db);
   // --quarantine (injection mode only): mark high-confidence rows so recall excludes
   // them. Backfills rows indexed before the insert-time gate. Reported on stderr so
   // --json stdout stays a clean findings array.
@@ -1639,7 +1660,7 @@ async function memScan(): Promise<boolean> {
     return !findings.some((f) => f.confidence === "high");
   }
   if (!findings.length) {
-    console.log(`${c.green}✓${c.reset} no ${noun}s found in the memory store`);
+    console.log(`${c.green}✓${c.reset} no ${noun}s found in ${SCANNED[noun]}`);
     return true;
   }
   const high = findings.filter((f) => f.confidence === "high");
