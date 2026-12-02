@@ -158,8 +158,10 @@ function captureResponse(
     session.firstTs ??= ts;
     session.lastTs = ts;
   }
+  const uuid = `codex:${sessionId}:${session.idx++}`; // counted also when skipped: ids stay stable
+  if (role === "user" && isCodexInjectedUserText(textOf(payload.content))) return;
   session.messages += storeCodexMessage(db, tools, payload, {
-    uuid: `codex:${sessionId}:${session.idx++}`,
+    uuid,
     sessionId,
     timestamp: ts,
     cwd,
@@ -178,6 +180,21 @@ function isConversationEvent(type: unknown): boolean {
     "turn_aborted",
     "context_compacted",
   ].includes(String(type));
+}
+
+/**
+ * Codex sends some of its own context as user-role messages: the AGENTS.md files it loaded
+ * and an `<environment_context>` block. Stored as user turns, they showed in recall and in the
+ * session pickup as if the person had written them ("you: # AGENTS.md instructions for …").
+ * The match is strict, so a prompt that only mentions AGENTS.md is still indexed.
+ */
+export function isCodexInjectedUserText(text: string): boolean {
+  const t = text.trim();
+  if (t.startsWith("# AGENTS.md instructions for ") && t.includes("<INSTRUCTIONS>")) return true;
+  for (const tag of ["environment_context", "user_instructions"]) {
+    if (t.startsWith(`<${tag}>`) && t.endsWith(`</${tag}>`)) return true;
+  }
+  return false;
 }
 
 function capturedRole(value: unknown, tools: TranscriptTools): "user" | "assistant" | undefined {
