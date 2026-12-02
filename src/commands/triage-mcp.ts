@@ -1,8 +1,7 @@
 /**
- * `kit triage mcp <server> --tools <manifest.json> [--init <initialize.json>] [--prompts <f>]
- * [--resources <f>] [--resource-templates <f>] [--skills <f>] [--pin]`: static MCP metadata triage
- * (G3). Reads a tools/list manifest, the server's `initialize` result and its prompts, resources,
- * resource templates and MCP skills (from those files or from keys in the manifest), runs kit's
+ * `kit triage mcp <server> --tools <manifest.json> [--init <initialize.json>] [--pin]`: static MCP
+ * metadata triage (G3). Reads a tools/list manifest, the server's `initialize` result and its
+ * prompts, resources, resource templates and MCP skills (keys beside `tools`), runs kit's
  * injection detector over their text (tool poisoning), and compares content hashes against a pin
  * (rug-pull / drift). Exits non-zero on high-confidence poisoning or a silent change. `--pin`
  * records the pin. Deterministic, zero-LLM.
@@ -22,7 +21,6 @@ import {
 import {
   MCP_LISTS,
   classifyListDrift,
-  extractList,
   extractLists,
   listFindings,
   pinListHashes,
@@ -50,42 +48,10 @@ interface McpInputs {
   lists: McpLists;
 }
 
-/** The flag that supplies each list from its own file. */
-const LIST_FLAGS: Record<McpListName, string> = {
-  prompts: "--prompts",
-  resources: "--resources",
-  resourceTemplates: "--resource-templates",
-  skills: "--skills",
-};
-
-const USAGE =
-  "usage: kit triage mcp <server> --tools <manifest.json> [--init <init.json>] [--prompts <f>] [--resources <f>] [--resource-templates <f>] [--skills <f>] [--pin]";
+const USAGE = "usage: kit triage mcp <server> --tools <manifest.json> [--init <init.json>] [--pin]";
 
 async function readJson(path: string): Promise<unknown> {
   return JSON.parse(await readFile(resolve(process.cwd(), path), "utf-8"));
-}
-
-/**
- * The lists in the manifest, then each list given by its own flag, which wins. A file that does
- * not carry its list throws, so a mistyped file is an error and not a silent "not read".
- */
-async function readLists(manifest: unknown, args: string[]): Promise<McpLists> {
-  const lists = extractLists(manifest);
-  // Each flag read by name, so the command's flag table (derive-command-flags) sees it.
-  const paths: Record<McpListName, string | undefined> = {
-    prompts: flagValue(args, "--prompts"),
-    resources: flagValue(args, "--resources"),
-    resourceTemplates: flagValue(args, "--resource-templates"),
-    skills: flagValue(args, "--skills"),
-  };
-  for (const name of MCP_LISTS) {
-    const path = paths[name];
-    if (path === undefined) continue;
-    const list = extractList(await readJson(path), name, true);
-    if (!list) throw new Error(`${path}: no "${name}" list (pass a ${name} list response)`);
-    lists[name] = list;
-  }
-  return lists;
 }
 
 /** Read the manifest, the optional `initialize` result and the lists. Prints and returns null on error. */
@@ -96,8 +62,12 @@ async function readInputs(toolsPath: string, args: string[]): Promise<McpInputs 
     const init = initPath ? await readJson(initPath) : manifest;
     const tools = extractToolDefs(manifest);
     if (tools.length > 0) {
-      const lists = await readLists(manifest, args);
-      return { tools, instructions: extractServerInstructions(init), lists };
+      // `prompts`, `resources`, `resourceTemplates` and `skills` keys beside `tools`.
+      return {
+        tools,
+        instructions: extractServerInstructions(init),
+        lists: extractLists(manifest),
+      };
     }
     console.error(`${c.red}no tool definitions found in ${toolsPath}${c.reset}`);
   } catch (err) {
@@ -136,7 +106,7 @@ function listDriftLine(name: McpListName, drift: ListDrift, count: number | unde
     case "not-pinned":
       return `${c.yellow}! ${name} not pinned yet — review them, then re-pin with --pin${c.reset}`;
     default:
-      return `${c.yellow}! ${name} not read — pass ${LIST_FLAGS[name]} <file> or a "${name}" key in --tools${c.reset}`;
+      return `${c.yellow}! ${name} not read — add the ${name} list as a "${name}" key in the --tools file${c.reset}`;
   }
 }
 

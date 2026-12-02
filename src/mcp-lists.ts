@@ -42,20 +42,14 @@ const asRecord = (v: unknown): Record<string, unknown> | undefined =>
 
 /**
  * The list `name` in a loaded document: `{ <name>: [...] }`, the JSON-RPC response around it,
- * a `skills/get` result (`{ skill }`) for skills, or, when `bareArray` is set, a plain array.
- * undefined when the document does not carry that list.
+ * or a `skills/get` result (`{ skill }`) for skills. undefined when the document does not carry it.
  */
-export function extractList(
-  doc: unknown,
-  name: McpListName,
-  bareArray = false,
-): unknown[] | undefined {
-  if (Array.isArray(doc)) return bareArray ? doc : undefined;
+function extractList(doc: unknown, name: McpListName): unknown[] | undefined {
   const o = asRecord(doc);
   if (!o) return undefined;
   if (Array.isArray(o[name])) return o[name] as unknown[];
   if (name === "skills" && asRecord(o.skill)) return [o.skill];
-  return o.result !== undefined ? extractList(o.result, name, false) : undefined;
+  return o.result !== undefined ? extractList(o.result, name) : undefined;
 }
 
 /** Every list a document carries, keyed by list name. */

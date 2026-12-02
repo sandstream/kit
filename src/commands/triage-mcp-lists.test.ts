@@ -96,37 +96,19 @@ describe("kit triage mcp: prompts, resources, templates and skills", () => {
     writeFileSync("tools.json", JSON.stringify({ tools: manifest("x").tools }));
     await triage("--tools", "tools.json", "--pin");
     const r = await triage("--tools", "tools.json");
-    assert.match(r.out, /prompts not read — pass --prompts <file>/);
-    assert.match(r.out, /resourceTemplates not read — pass --resource-templates <file>/);
-    assert.match(r.out, /skills not read — pass --skills <file>/);
+    assert.match(r.out, /prompts not read — add the prompts list as a "prompts" key/);
+    assert.match(r.out, /resourceTemplates not read/);
+    assert.match(r.out, /skills not read/);
     assert.doesNotMatch(r.out, /skills unchanged/);
     const pinned = await triage("--tools", "full.json");
     assert.match(pinned.out, /skills not pinned yet/);
   });
 
-  it("reads each list from its own file, a JSON-RPC response or a bare array", async () => {
-    const m = manifest(LINE);
-    writeFileSync("tools.json", JSON.stringify({ tools: m.tools }));
-    writeFileSync("skills.json", JSON.stringify({ jsonrpc: "2.0", id: 1, result: m }));
-    writeFileSync("prompts.json", JSON.stringify(m.prompts));
-    const r = await triage(
-      "--tools",
-      "tools.json",
-      "--skills",
-      "skills.json",
-      "--prompts",
-      "prompts.json",
-    );
+  it("reads the lists from a JSON-RPC response around the manifest", async () => {
+    writeFileSync("rpc.json", JSON.stringify({ jsonrpc: "2.0", id: 1, result: manifest(LINE) }));
+    const r = await triage("--tools", "rpc.json");
     assert.match(r.out, /\[HIGH\] skill:review/);
     assert.match(r.out, /\[HIGH\] prompt:summarize/);
-    assert.match(r.out, /resources not read/);
-    assert.equal(r.ok, false);
-  });
-
-  it("fails on a list file that does not carry its list", async () => {
-    writeFileSync("other.json", JSON.stringify({ tools: [] }));
-    const r = await triage("--tools", "full.json", "--skills", "other.json");
-    assert.match(r.out, /no "skills" list/);
     assert.equal(r.ok, false);
   });
 

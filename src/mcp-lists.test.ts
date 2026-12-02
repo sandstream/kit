@@ -1,21 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import {
-  classifyListDrift,
-  extractList,
-  extractLists,
-  listFindings,
-  pinListHashes,
-} from "./mcp-lists.js";
+import { classifyListDrift, extractLists, listFindings, pinListHashes } from "./mcp-lists.js";
 
 describe("mcp prompts, resources, templates and skills", () => {
-  it("finds a list in a result, its JSON-RPC response, skills/get, or a bare array", () => {
-    assert.deepEqual(extractList({ prompts: [1] }, "prompts"), [1]);
-    assert.deepEqual(extractList({ result: { resources: [2] } }, "resources"), [2]);
-    assert.deepEqual(extractList({ result: { skill: { uri: "u" } } }, "skills"), [{ uri: "u" }]);
-    assert.deepEqual(extractList([3], "prompts", true), [3]);
-    assert.equal(extractList([3], "prompts"), undefined);
-    assert.equal(extractList({ tools: [] }, "skills"), undefined);
+  it("finds the lists in a manifest, its JSON-RPC response or a skills/get result", () => {
+    assert.deepEqual(extractLists({ prompts: [1] }).prompts, [1]);
+    assert.deepEqual(extractLists({ result: { resources: [2] } }).resources, [2]);
+    assert.deepEqual(extractLists({ result: { skill: { uri: "u" } } }).skills, [{ uri: "u" }]);
+    assert.deepEqual(extractLists([3]), {});
+    assert.deepEqual(extractLists({ tools: [] }), {});
     assert.deepEqual(Object.keys(extractLists({ tools: [], resourceTemplates: [] })), [
       "resourceTemplates",
     ]);
