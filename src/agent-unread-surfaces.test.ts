@@ -47,6 +47,22 @@ describe("agent files kit does not read", () => {
     ]);
   });
 
+  // kit-research `gemini-cli-actions-cve-2026-85259-vs-kit` E1: a `.gemini/commands/*.toml` whose
+  // prompt runs `!{echo $ISSUE_TITLE}` gave "0 command/agent/skill/plugin file(s)" and no unread row.
+  it("names Gemini CLI custom commands, which can run shell while the prompt is built", (t) => {
+    const root = tree(t, [".gemini/commands/triage.md"]);
+    assert.deepEqual(unreadRuleDirs(root), [
+      ".gemini/commands (Gemini CLI custom commands; `!{…}` in one runs shell)",
+    ]);
+    const [row] = unreadSurfaceRows(root, tree(t, [".gemini/commands/mine.toml"]), {});
+    assert.equal(row?.status, "skip");
+    assert.match(row!.detail, /, ~\/\.gemini\/commands \(Gemini CLI user custom commands/);
+    assert.match(
+      row!.detail,
+      /^present but not read: rule and command folders \.gemini\/commands /,
+    );
+  });
+
   it("names the Claude Code and Codex user MCP configs, honouring CODEX_HOME", (t) => {
     const home = tree(t, [".claude.json", "codex-home/config.toml"]);
     const found = unreadUserMcpConfigs(home, { CODEX_HOME: join(home, "codex-home") });
