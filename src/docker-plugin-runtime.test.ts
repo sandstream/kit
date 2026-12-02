@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compareApkVersions } from "./utils/apk-version.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -78,6 +79,33 @@ describe("Docker plugin runtime", () => {
     assert.doesNotMatch(runtime, /COPY --from=builder[^\n]*\/build\/scripts\s+\.\/scripts/);
     assert.doesNotMatch(runtime, /verify-suite\.sh/);
   });
+});
+
+it("invalidates a cached runtime layer with vulnerable OpenSSL or BusyBox packages", async () => {
+  const dockerfile = await readFile(resolve(repoRoot, "Dockerfile"), "utf-8");
+  const runtime = dockerfile.slice(dockerfile.lastIndexOf("FROM node-base AS runtime"));
+  const apkCommand = runtime.match(/^RUN apk add --no-cache --upgrade \\[\s\S]*?(?=\n {4}&&)/m);
+
+  assert.ok(apkCommand);
+  const floors = new Map(
+    Array.from(apkCommand[0].matchAll(/'([\w-]+)>=(.+?)'/g), ([, name, version]) => [
+      name,
+      version,
+    ]),
+  );
+  const fixes = {
+    busybox: "1.37.0-r32",
+    "busybox-binsh": "1.37.0-r32",
+    libcrypto3: "3.5.10-r0",
+    libssl3: "3.5.10-r0",
+    ssl_client: "1.37.0-r32",
+  };
+  for (const [name, fixed] of Object.entries(fixes)) {
+    const floor = floors.get(name);
+    assert.ok(floor, `${name} is missing from apk add`);
+    const order = compareApkVersions(floor, fixed);
+    assert.ok(order !== null && order >= 0, `${name} must be ${fixed} or later`);
+  }
 });
 
 /**
