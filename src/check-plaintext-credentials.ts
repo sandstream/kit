@@ -17,10 +17,10 @@ import {
   closeSync,
   constants,
   fstatSync,
-  lstatSync,
   openSync,
   readFileSync,
   readdirSync,
+  statSync,
 } from "node:fs";
 import { join } from "node:path";
 
@@ -90,33 +90,30 @@ interface PlaintextCredential {
   othersCanRead: boolean;
 }
 
-/** Size, mode, mtime and text through one descriptor; null when absent, too large or unreadable. */
+/**
+ * Size, mode, mtime and text through one descriptor; null when absent, too large or unreadable.
+ * With `checked`, the path (or the target of a symlink) must be a regular file within the limit
+ * before it is opened, so a FIFO, socket, device or directory is never opened, and the opened
+ * handle must be that same file, so a swap between the check and the open is refused.
+ */
 function readSmall(
   path: string,
-  noFollow = false,
+  checked = false,
 ): { text: string; mtimeMs: number; mode: number } | null {
   let fd: number | undefined;
   try {
-    // A key in ~/.ssh is read only as the regular file named there: no symlink out, no FIFO.
-    const flags = noFollow
-      ? constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
-      : constants.O_RDONLY;
-    fd = openSync(path, flags);
+    const target = checked ? statSync(path, { bigint: true }) : undefined;
+    if (target && (!target.isFile() || target.size > READ_LIMIT)) return null;
+    fd = openSync(path, constants.O_RDONLY | (checked ? (constants.O_NONBLOCK ?? 0) : 0));
     const st = fstatSync(fd);
     if (!st.isFile() || st.size > READ_LIMIT) return null;
-    // Windows has no O_NOFOLLOW: the entry must still be the file that was opened.
-    if (noFollow && !isEntryOf(path, fd)) return null;
+    if (target && !sameIdentity(target, fstatSync(fd, { bigint: true }))) return null;
     return { text: readFileSync(fd, "utf-8"), mtimeMs: st.mtimeMs, mode: st.mode };
   } catch {
     return null;
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
-}
-
-function isEntryOf(path: string, fd: number): boolean {
-  const entry = lstatSync(path, { bigint: true });
-  return entry.isFile() && sameIdentity(entry, fstatSync(fd, { bigint: true }));
 }
 
 /** An OpenSSH private key stored without a passphrase: its cipher name is `none`. Pure. */
@@ -146,12 +143,13 @@ const SSH_FILE_LIMIT = 50;
 /**
  * Every regular file directly in ~/.ssh that could hold a private key. The key is recognised by its
  * content later, not by its name: `work_rsa`, `deploy_key` and `github.pem` are keys as much as
- * `id_rsa` is. Symlinks, sockets and directories are skipped.
+ * `id_rsa` is. A symlink is kept, as main kept a symlinked `id_*` (dotfiles managers link keys);
+ * `readSmall` follows it only to a regular file. Sockets and directories are skipped.
  */
 function sshKeys(home: string): { path: string[]; what: string }[] {
   try {
     return readdirSync(join(home, ".ssh"), { withFileTypes: true })
-      .filter((d) => d.isFile() && !NOT_A_KEY.test(d.name))
+      .filter((d) => (d.isFile() || d.isSymbolicLink()) && !NOT_A_KEY.test(d.name))
       .map((d) => d.name)
       .sort()
       .slice(0, SSH_FILE_LIMIT)
@@ -168,13 +166,8 @@ export function findPlaintextCredentials(
   platform: string = process.platform,
 ): PlaintextCredential[] {
   const found: PlaintextCredential[] = [];
-  const add = (
-    path: string[],
-    what: string,
-    holds: (text: string) => boolean,
-    noFollow = false,
-  ) => {
-    const file = readSmall(join(home, ...path), noFollow);
+  const add = (path: string[], what: string, holds: (text: string) => boolean, checked = false) => {
+    const file = readSmall(join(home, ...path), checked);
     if (file === null || !holds(file.text)) return;
     found.push({
       shown: `~/${path.join("/")}`,

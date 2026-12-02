@@ -6,6 +6,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -89,17 +90,27 @@ describe("findPlaintextCredentials", () => {
     );
   });
 
-  it("does not follow a symlink out of ~/.ssh", (t) => {
+  it("follows a symlinked key, as a dotfiles manager makes, but not one to a directory or FIFO", (t) => {
     const { dir, put } = home(t);
-    put("elsewhere/key", opensshKey("none"));
-    mkdirSync(join(dir, ".ssh"), { recursive: true });
+    put("dotfiles/ssh/id_rsa", opensshKey("none"));
+    mkdirSync(join(dir, "dotfiles", "ssh", "keys"), { recursive: true });
+    const ssh = join(dir, ".ssh");
+    mkdirSync(ssh, { recursive: true });
     try {
-      symlinkSync(join(dir, "elsewhere", "key"), join(dir, ".ssh", "linked_key"));
+      symlinkSync(join(dir, "dotfiles", "ssh", "id_rsa"), join(ssh, "id_rsa"));
+      symlinkSync(join(dir, "dotfiles", "ssh", "keys"), join(ssh, "keys_link"));
     } catch {
-      t.skip("symlinks need privileges on Windows");
+      t.skip("creating a symlink needs a privilege on Windows");
       return;
     }
-    assert.deepEqual(findPlaintextCredentials(dir, NOW), []);
+    if (process.platform !== "win32") {
+      execFileSync("mkfifo", [join(dir, "dotfiles", "pipe")]);
+      symlinkSync(join(dir, "dotfiles", "pipe"), join(ssh, "pipe_key"));
+    }
+    assert.deepEqual(
+      findPlaintextCredentials(dir, NOW).map((c) => c.shown),
+      ["~/.ssh/id_rsa"],
+    );
   });
 
   it("records the age, and on POSIX whether other accounts can read the file", (t) => {
