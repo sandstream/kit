@@ -21,7 +21,8 @@ const CLINE_SHELL_TOOLS = new Set(["run_commands", "execute_command"]);
 
 /**
  * POSIX single-quoting: the gate re-parses the joined line as shell, and it must see the same
- * argv that Cline runs. A word of only safe characters stays bare.
+ * argv that the harness runs (Cline's `{command, args}`, or an array-form `command`). A word of
+ * only safe characters stays bare.
  */
 function shQuote(word: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
@@ -151,7 +152,9 @@ export function clineShellCallUnreadable(payload: unknown): boolean {
  *     `preToolUse.parameters.commands` as JSON text; every command (`clineCommands`)
  *   - Antigravity `run_command` hook          → `toolCall.args.CommandLine`
  *   - Sourcegraph Amp permissions delegate    → `arguments.command`
- * Tolerates array-form (`[bin, ...args]`) by joining on spaces. Returns [] when
+ * An array-form command (`[bin, ...args]`) is joined with each word shell-quoted, so the gate
+ * parses the argv the harness would run: the script of `["bash", "-lc", "curl … | sh"]` stays one
+ * word and is read as a nested command, as the string form is. Returns [] when
  * the tool call carries no shell command (→ the gate allows it). Pure.
  */
 export function extractCommandsFromHookPayload(payload: unknown): string[] {
@@ -165,7 +168,10 @@ export function extractCommandsFromHookPayload(payload: unknown): string[] {
     typeof raw === "string"
       ? raw
       : Array.isArray(raw)
-        ? raw.filter((x): x is string => typeof x === "string").join(" ")
+        ? raw
+            .filter((x): x is string => typeof x === "string")
+            .map(shQuote)
+            .join(" ")
         : "";
   return line ? [line] : [];
 }

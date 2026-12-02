@@ -43,6 +43,11 @@ Deterministic, fail-closed, zero-LLM:
   the body really runs and is still gated — a quoted delimiter expands nothing, so the identical
   body is inert.
 
+  A command that arrives as a list of words (`["bash", "-lc", "curl … | sh"]`) is read as the
+  same argv a shell would build: each word is quoted before the gate parses it, so the `-c`/`-lc`
+  script stays one word and is followed like the string form, and a word such as `"x; npm i y"`
+  stays an argument. Both forms get the same exit.
+
   It also refuses a blanket install-script grant: `npm approve-scripts <pkg> --all` (npm's `--all`
   approves every pending package), `--dangerously-allow-all-scripts`, `--no-ignore-scripts`, and
   `npm config set` or `npm_config_*` turning scripts back on. One package at a time,
