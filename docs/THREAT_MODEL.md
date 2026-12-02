@@ -362,8 +362,12 @@ kit's stance is deterministic defence-in-depth, never model-side "please ignore"
   run through `stripUnsafeChars` (zero-width + bidi-control removed) before the
   hooks build the prompt block, so a hidden payload can't ride recall back in.
 - **Scannable store.** `kit memory scan --injection` deterministically flags
-  injection patterns (hidden chars, instruction-override / role-reprogram = high;
-  pipe-to-shell / exfil / prompt-role refs = heuristic), exit-1 on a high finding.
+  injection patterns (hidden chars, instruction-override / role-reprogram /
+  pipe-to-shell / exfil imperatives = high; prompt-role refs = heuristic), exit-1
+  on a high finding. Pipe-to-shell is the shape `gate-bash` refuses as a Bash call
+  (`curl … | sudo -E bash -`, `bash -c "$(curl …)"`, `eval "$(curl …)"`), and
+  `src/memory/injection-pipe-shell.test.ts` holds a shared list on which the two
+  must agree. `kit triage instructions` uses the same rules.
 - **Guarded pull.** A cross-machine `pull` scans the incoming store before merge
   and fails closed on a high-confidence finding (override:
   `KIT_MEMORY_ALLOW_UNSAFE=1`), so a poisoned store can't silently land. A blob
