@@ -10,7 +10,7 @@
  *     checkout>`, `npm|pnpm|yarn|bun run`, `uv run` and a relative command are named. A warning, not
  *     a failure: building your own server from source is normal in that server's own repository.
  *   - **An unpinned package runner** (kit-research `shrink-anything-vs-kit`): `npx -y <pkg>` and
- *     `uvx <pkg>` without a version run the newest published version at every session start.
+ *     `uvx <pkg>` (and `npm exec`, `uv tool run`, `pnpm dlx`, …) without a version run the newest published version at every session start.
  *     `kit triage skill` warned on that entry and `kit agent-audit` passed it, on purpose
  *     (see `auditMcpStdio`: a failure on every `npx` config is noise). Both now say "unpinned";
  *     here it is a low warning, not a failure. The runner list and the pinned test are the triage
@@ -131,14 +131,21 @@ function interpreted(cmd: string, argv: string[], root: string): string | null {
 }
 
 const RUNNERS = new Set(["npx", "bunx", "uvx"]);
-const TWO_WORD = new Map([
-  ["pnpm", "dlx"],
-  ["yarn", "dlx"],
-  ["pipx", "run"],
-]);
+/**
+ * Runners spelled as a subcommand: `npm exec` (and its alias `npm x`) is `npx`, `uv tool run` is
+ * `uvx` (kit-research `safe-anything-vs-kit`: `npm exec -y <pkg>` and `uv tool run <pkg>` passed).
+ */
+const SUBCOMMAND_RUNNERS: [string, string[]][] = [
+  ["pnpm", ["dlx"]],
+  ["yarn", ["dlx"]],
+  ["pipx", ["run"]],
+  ["npm", ["exec"]],
+  ["npm", ["x"]],
+  ["uv", ["tool", "run"]],
+];
 
-/** Where a runner's package comes from: uvx and pipx install from PyPI, the rest from npm. */
-const PYPI_RUNNERS = new Set(["uvx", "pipx run"]);
+/** Where a runner's package comes from: uvx, `uv tool run` and pipx from PyPI, the rest from npm. */
+const PYPI_RUNNERS = new Set(["uvx", "uv tool run", "pipx run"]);
 /** Options that name the package (`uvx --from x==1`, `npx -p x@1 x-cli`, `pipx run --spec x`). */
 const SOURCE_OPTS = new Set(["--from", "--package", "--spec"]);
 /** Options whose value is not the package (`uvx --python 3.12 x`). `-p` is uv's `--python`. */
@@ -210,12 +217,12 @@ function pinAdvice(spec: string, pypi: boolean): string {
 /** An unpinned runner launch: what it shows (`runner spec`) and how to pin it, or null. */
 function unpinned(l: McpLaunch): { shown: string; advice: string } | null {
   const cmd = bin(l.command);
-  let rest = l.argv;
-  let runner = cmd;
-  if (TWO_WORD.get(cmd) === l.argv[0]) {
-    runner = `${cmd} ${l.argv[0]}`;
-    rest = l.argv.slice(1);
-  } else if (!RUNNERS.has(cmd)) return null;
+  const sub = SUBCOMMAND_RUNNERS.find(
+    ([c, words]) => c === cmd && words.every((w, i) => l.argv[i] === w),
+  );
+  if (!sub && !RUNNERS.has(cmd)) return null;
+  const runner = sub ? [cmd, ...sub[1]].join(" ") : cmd;
+  const rest = l.argv.slice(sub ? sub[1].length : 0);
   const spec = runnerSpec(runner, rest);
   const pypi = PYPI_RUNNERS.has(runner);
   if (!spec || spec.startsWith("$") || pinned(spec, pypi)) return null;
