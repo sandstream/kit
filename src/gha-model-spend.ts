@@ -12,6 +12,7 @@
  * not reported. Deterministic line scan, no YAML dependency.
  */
 import type { SecurityCheckResult } from "./check-security.js";
+import { at, lineOf, topKeyLine } from "./gha-lines.js";
 
 const MODEL_SPEND_RULE = {
   id: "CWE-250",
@@ -53,12 +54,14 @@ export function topLevelPermissions(content: string): string {
 /** One row per model-spend permission granted to the whole workflow. */
 export function auditModelSpend(content: string, file: string): SecurityCheckResult[] {
   const block = topLevelPermissions(content);
+  const lines = content.split(/\r?\n/);
+  const from = topKeyLine(lines, "permissions") - 1;
   return GRANTS.filter((g) => g.re.test(block)).map((g) => ({
     category: "supply-chain" as const,
     name: `workflow-level ${g.grant} (${file})`,
     status: "warn" as const,
     severity: "low" as const,
-    detail: `the top-level permissions grant ${g.grant}, so every job without its own permissions block can ${g.what}, and can send what it reads to a model`,
+    detail: `${at(file, lineOf(lines, g.re, from))}: the top-level permissions grant ${g.grant}, so every job without its own permissions block can ${g.what}, and can send what it reads to a model`,
     suggestion: `grant ${g.grant} only on the job that calls the model, and keep the top-level permissions to what every job needs`,
     rule: MODEL_SPEND_RULE,
   }));

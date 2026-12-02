@@ -17,6 +17,7 @@
  * checks branch protection requires (that needs the API), so it warns rather than fails.
  */
 import type { SecurityCheckResult } from "./check-security.js";
+import { at, jobLine } from "./gha-lines.js";
 
 const SKIP_RULE = {
   id: "CWE-754",
@@ -133,6 +134,7 @@ function aggregates(job: WorkflowJob, target: string): boolean {
 export function auditSkippableGates(content: string, file: string): SecurityCheckResult[] {
   if (!gatesPullRequests(content)) return [];
   const jobs = parseJobs(content);
+  const lines = content.split(/\r?\n/);
   return jobs
     .filter((j) => computedSkip(j.cond) && !jobs.some((a) => aggregates(a, j.id)))
     .map((j) => ({
@@ -141,7 +143,7 @@ export function auditSkippableGates(content: string, file: string): SecurityChec
       status: "warn" as const,
       severity: "medium" as const,
       detail:
-        `job "${j.id}" runs only if \`${j.cond}\`; when that is false the job is skipped, and a ` +
+        `${at(file, jobLine(lines, jobs, j.id))}: job "${j.id}" runs only if \`${j.cond}\`; when that is false the job is skipped, and a ` +
         `skipped job passes a required check, so a pull request can merge without it running`,
       suggestion:
         `add an aggregator job with \`needs: [${j.id}]\` and \`if: always()\` that fails unless ` +

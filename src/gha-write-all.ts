@@ -16,6 +16,7 @@
  */
 import type { SecurityCheckResult } from "./check-security.js";
 import { parseJobs } from "./gha-skip-gate.js";
+import { at, jobLine, topKeyLine } from "./gha-lines.js";
 
 const WRITE_ALL_RULE = {
   id: "CWE-250",
@@ -50,21 +51,23 @@ function isWriteAll(lines: string[], indent: number): boolean {
 /** One row for a workflow-level `write-all`, and one per job that sets it. Pure. */
 export function auditWriteAll(content: string, file: string): SecurityCheckResult[] {
   const out: SecurityCheckResult[] = [];
-  if (isWriteAll(content.split(/\r?\n/), 0)) {
+  const lines = content.split(/\r?\n/);
+  const jobs = parseJobs(content);
+  if (isWriteAll(lines, 0)) {
     out.push({
       category: "supply-chain",
       name: `workflow-level permissions: write-all (${file})`,
       status: "warn",
       severity: "medium",
       detail:
-        `write-all grants write to every scope (${SCOPES}), so the GITHUB_TOKEN of every job ` +
+        `${at(file, topKeyLine(lines, "permissions"))}: write-all grants write to every scope (${SCOPES}), so the GITHUB_TOKEN of every job ` +
         "without its own permissions block, and every action those jobs run, can push commits and " +
         "tags, publish packages, edit pull requests and issues, and mint an OIDC token",
       suggestion: SUGGESTION,
       rule: WRITE_ALL_RULE,
     });
   }
-  for (const job of parseJobs(content)) {
+  for (const job of jobs) {
     const body = job.body.split("\n");
     if (!isWriteAll(body, indentOf(body.find(isContent) ?? ""))) continue;
     out.push({
@@ -73,7 +76,7 @@ export function auditWriteAll(content: string, file: string): SecurityCheckResul
       status: "warn",
       severity: "medium",
       detail:
-        `job "${job.id}" sets write-all, which grants write to every scope (${SCOPES}), so every ` +
+        `${at(file, jobLine(lines, jobs, job.id, /^permissions\s*:/))}: job "${job.id}" sets write-all, which grants write to every scope (${SCOPES}), so every ` +
         "step and action in it can push commits and tags, publish packages, edit pull requests and " +
         "issues, and mint an OIDC token",
       suggestion: SUGGESTION,
