@@ -13,10 +13,19 @@
  * never prints, hashes or stores a value. No network. The list is the common tools, not every
  * tool: the row says how many files it looked for.
  */
-import { closeSync, fstatSync, openSync, readFileSync, readdirSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import type { SecurityCheckResult } from "./check-security.js";
+import { sameIdentity } from "./utils/same-file.js";
 
 const NAME = "plaintext credentials in the home directory";
 const DAY_MS = 86_400_000;
@@ -81,13 +90,24 @@ interface PlaintextCredential {
   othersCanRead: boolean;
 }
 
-/** Size, mode, mtime and text through one descriptor; null when absent, too large or unreadable. */
-function readSmall(path: string): { text: string; mtimeMs: number; mode: number } | null {
+/**
+ * Size, mode, mtime and text through one descriptor; null when absent, too large or unreadable.
+ * With `checked`, the path (or the target of a symlink) must be a regular file within the limit
+ * before it is opened, so a FIFO, socket, device or directory is never opened, and the opened
+ * handle must be that same file, so a swap between the check and the open is refused.
+ */
+function readSmall(
+  path: string,
+  checked = false,
+): { text: string; mtimeMs: number; mode: number } | null {
   let fd: number | undefined;
   try {
-    fd = openSync(path, "r");
+    const target = checked ? statSync(path, { bigint: true }) : undefined;
+    if (target && (!target.isFile() || target.size > READ_LIMIT)) return null;
+    fd = openSync(path, constants.O_RDONLY | (checked ? (constants.O_NONBLOCK ?? 0) : 0));
     const st = fstatSync(fd);
     if (!st.isFile() || st.size > READ_LIMIT) return null;
+    if (target && !sameIdentity(target, fstatSync(fd, { bigint: true }))) return null;
     return { text: readFileSync(fd, "utf-8"), mtimeMs: st.mtimeMs, mode: st.mode };
   } catch {
     return null;
@@ -115,12 +135,24 @@ export function isUnencryptedPrivateKey(text: string): boolean {
   return head.subarray(19, 19 + len).toString("latin1") === "none";
 }
 
+/** Files in ~/.ssh that are never a private key: public keys, host lists, config. */
+const NOT_A_KEY = /\.pub$|^known_hosts|^config$|^authorized_keys2?$|^environment$|^rc$/i;
+/** At most this many files in ~/.ssh are read. */
+const SSH_FILE_LIMIT = 50;
+
+/**
+ * Every regular file directly in ~/.ssh that could hold a private key. The key is recognised by its
+ * content later, not by its name: `work_rsa`, `deploy_key` and `github.pem` are keys as much as
+ * `id_rsa` is. A symlink is kept, as main kept a symlinked `id_*` (dotfiles managers link keys);
+ * `readSmall` follows it only to a regular file. Sockets and directories are skipped.
+ */
 function sshKeys(home: string): { path: string[]; what: string }[] {
   try {
-    return readdirSync(join(home, ".ssh"))
-      .filter((n) => /^id_[a-z0-9_]+$/i.test(n))
+    return readdirSync(join(home, ".ssh"), { withFileTypes: true })
+      .filter((d) => (d.isFile() || d.isSymbolicLink()) && !NOT_A_KEY.test(d.name))
+      .map((d) => d.name)
       .sort()
-      .slice(0, 20)
+      .slice(0, SSH_FILE_LIMIT)
       .map((n) => ({ path: [".ssh", n], what: "SSH key without a passphrase" }));
   } catch {
     return [];
@@ -134,8 +166,8 @@ export function findPlaintextCredentials(
   platform: string = process.platform,
 ): PlaintextCredential[] {
   const found: PlaintextCredential[] = [];
-  const add = (path: string[], what: string, holds: (text: string) => boolean) => {
-    const file = readSmall(join(home, ...path));
+  const add = (path: string[], what: string, holds: (text: string) => boolean, checked = false) => {
+    const file = readSmall(join(home, ...path), checked);
     if (file === null || !holds(file.text)) return;
     found.push({
       shown: `~/${path.join("/")}`,
@@ -145,7 +177,7 @@ export function findPlaintextCredentials(
     });
   };
   for (const c of CANDIDATES) add(c.path, c.what, (t) => c.marker.test(t));
-  for (const k of sshKeys(home)) add(k.path, k.what, isUnencryptedPrivateKey);
+  for (const k of sshKeys(home)) add(k.path, k.what, isUnencryptedPrivateKey, true);
   return found;
 }
 
