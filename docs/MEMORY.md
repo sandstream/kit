@@ -574,9 +574,8 @@ and the committed `.kit/shared/memory.jsonl` format.
 - `kit memory scan` walks every text cell for secrets (reusing kit's
   `SECRET_PATTERNS`) — gitleaks and most scanners only see text files, not SQLite
   cell contents. It reports masked findings and exits non-zero if any are found,
-  so you can use it as a gate. `kit memory scan --injection` looks for
-  prompt-injection patterns instead, in the store and in the shared tier
-  (`.kit/shared/`), which arrives by `git pull` (see [Shared memory](MEMORY_SHARED.md)).
+  so you can use it as a gate. `--injection` scans for prompt injection, in the
+  store and the shared tier `.kit/shared/` too ([Shared memory](MEMORY_SHARED.md)).
 - Backups are encrypted (AES-256-GCM, scrypt). The passphrase is never stored.
 - Shared writes are secret-scanned fail-closed. Verify checks are declarative
   and typed (no shell), and a verify imported or merged from another store is
