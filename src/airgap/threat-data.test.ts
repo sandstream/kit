@@ -131,3 +131,39 @@ describe("verifyThreatData", () => {
     }
   });
 });
+
+describe("verifyThreatData key type", () => {
+  /** A bundle signed with `type`, whose signature verifies with node:crypto. */
+  function signedWith(type: "rsa" | "ed25519") {
+    const dir = mkdtempSync(join(tmpdir(), "kit-td-key-"));
+    const { publicKey, privateKey } =
+      type === "rsa"
+        ? generateKeyPairSync("rsa", { modulusLength: 1024 })
+        : generateKeyPairSync("ed25519");
+    writeFileSync(join(dir, "osv.db"), "db");
+    const artifacts = [{ path: "osv.db", sha256: sha256Hex(Buffer.from("db")) }];
+    const manifest = Buffer.from(JSON.stringify({ version: 1, artifacts }));
+    writeFileSync(join(dir, "manifest.json"), manifest);
+    writeFileSync(
+      join(dir, "manifest.json.sig"),
+      cryptoSign(null, manifest, privateKey).toString("base64"),
+    );
+    return { dir, pub: publicKey.export({ type: "spki", format: "pem" }) as string };
+  }
+
+  it("refuses a trusted key that is not Ed25519, even when its signature verifies", (t) => {
+    const { dir, pub } = signedWith("rsa");
+    t.after(() => rmTemp(dir));
+    const r = verifyThreatData(deps(dir, pub));
+    assert.equal(r.ok, false);
+    if (r.ok) return;
+    assert.equal(r.status, "unsupported");
+    assert.match(r.reason, /trusted key is an rsa key, not Ed25519/);
+  });
+
+  it("still accepts a bundle signed with an Ed25519 key", (t) => {
+    const { dir, pub } = signedWith("ed25519");
+    t.after(() => rmTemp(dir));
+    assert.equal(verifyThreatData(deps(dir, pub)).ok, true);
+  });
+});
