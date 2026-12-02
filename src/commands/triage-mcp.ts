@@ -29,6 +29,13 @@ import {
   type McpListName,
   type McpLists,
 } from "../mcp-lists.js";
+import {
+  diffSkillManifests,
+  skillManifests,
+  unpinnableSkills,
+  type SkillFileChange,
+  type SkillManifests,
+} from "../mcp-skill-files.js";
 
 const MCP_PIN_FILE = ".kit-mcp-pins.json";
 
@@ -38,6 +45,8 @@ interface McpPin extends ListsPin {
   pinnedAt: string;
   /** sha256 of the `initialize` result's `instructions`; absent in older pins. */
   instructionsHash?: string;
+  /** Each MCP skill's file manifest (path → digest and size); absent in older pins. */
+  skillFiles?: SkillManifests;
 }
 
 interface McpInputs {
@@ -130,6 +139,35 @@ function printReport(
   console.log(`  ${c.dim}hash ${result.toolsetHash.slice(0, 16)}…${c.reset}`);
 }
 
+function skillChangeLine(ch: SkillFileChange): string {
+  const what = ch.file ? `${ch.file} ${ch.change}` : ch.change;
+  const detail = ch.detail ? ` (${ch.detail})` : "";
+  return `${c.red}✗ RUG-PULL: skill ${ch.skill}: ${what}${detail}${c.reset}`;
+}
+
+/**
+ * Report each MCP skill's files against the pinned manifest, per file. Nothing is fetched: the
+ * digests and sizes come from `skills/list`. Returns whether any skill or file changed.
+ */
+function reportSkillFiles(pin: McpPin | undefined, skills: unknown[] | undefined): boolean {
+  if (!skills) return false;
+  const now = skillManifests(skills);
+  for (const u of unpinnableSkills(now)) {
+    console.log(`  ${c.yellow}! skill ${u.skill}: ${u.why} — kit cannot pin its files${c.reset}`);
+  }
+  if (!pin) return false;
+  if (!pin.skillFiles) {
+    console.log(`  ${c.yellow}! skill file manifests not pinned yet — re-pin with --pin${c.reset}`);
+    return false;
+  }
+  const changes = diffSkillManifests(pin.skillFiles, now);
+  for (const ch of changes) console.log(`  ${skillChangeLine(ch)}`);
+  if (changes.length === 0 && Object.keys(now).length > 0) {
+    console.log(`  ${c.green}✓ skill files unchanged since pin${c.reset}`);
+  }
+  return changes.length > 0;
+}
+
 /** Record the pin. Text that was not read keeps the hash it was pinned with. */
 async function writePin(
   pinPath: string,
@@ -144,12 +182,15 @@ async function writePin(
       ? old?.instructionsHash
       : hashInstructions(inputs.instructions);
   const listHashes = pinListHashes(old, inputs.lists);
+  const skills = inputs.lists.skills;
+  const skillFiles = skills ? skillManifests(skills) : old?.skillFiles;
   pins[server] = {
     hash: result.toolsetHash,
     toolCount: result.toolCount,
     pinnedAt: new Date().toISOString(),
     ...(instructionsHash === undefined ? {} : { instructionsHash }),
     ...(Object.keys(listHashes).length === 0 ? {} : { listHashes }),
+    ...(skillFiles === undefined ? {} : { skillFiles }),
   };
   try {
     await writeFile(pinPath, JSON.stringify(pins, null, 2) + "\n", "utf-8");
@@ -191,6 +232,7 @@ export async function cmdTriageMcp(args: string[]): Promise<boolean> {
     count: inputs.lists[name]?.length,
   }));
   printReport(server, result, findings, drift, lists);
+  const skillsChanged = reportSkillFiles(pins[server], inputs.lists.skills);
   const poisoned = findings.some((f) => f.confidence === "high");
 
   if (hasFlag(args, "--pin")) {
@@ -198,7 +240,8 @@ export async function cmdTriageMcp(args: string[]): Promise<boolean> {
     return (await writePin(pinPath, pins, server, result, inputs)) && !poisoned;
   }
   const listChanged = lists.some((l) => l.drift === "changed");
-  const passed = result.passed && !poisoned && drift !== "changed" && !listChanged;
+  const passed =
+    result.passed && !poisoned && drift !== "changed" && !listChanged && !skillsChanged;
   if (!passed) {
     console.error(`${c.red}✗ MCP triage failed (poisoning or rug-pull) — review above${c.reset}`);
   }
