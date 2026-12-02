@@ -53,6 +53,11 @@ Deterministic, fail-closed, zero-LLM:
   and deleting or disabling a hook file. kit's commit checks run in those hooks, and skipping them
   is a person's decision. Reading `core.hooksPath` is allowed.
 
+  A command it cannot read in full is blocked, not gated as the part it can read: a command sent as
+  a list whose items are not all strings (`["bash", "-lc", {…}]`), and in the generated OpenCode
+  plugin a `bash`/`shell` call whose `command` is not a string. An empty OpenCode command runs
+  nothing and is allowed.
+
   The install, install-script, hook and cannot-be-undone checks read the same carriers: `sh -c`
   (including a body built with the POSIX single-quote escape `'\''`), wrappers such as `env`,
   `sudo` and `xargs`, `$(…)`, backticks (including escaped backticks nested inside backticks) and

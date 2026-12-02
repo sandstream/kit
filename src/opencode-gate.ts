@@ -163,7 +163,13 @@ const SHELL_TOOLS = ["bash", "shell"];
 
 function gate(tool, command) {
   if (!SHELL_TOOLS.includes(tool ?? "")) return;
-  if (typeof command !== "string" || command === "") return;
+  // Both OpenCode shell tools take "command" as a string. Anything else (a list, an object, a
+  // number, none) cannot be gated as written, so the call is refused, not passed unchecked. An
+  // empty string passes the tool's schema and runs nothing.
+  if (typeof command !== "string") {
+    throw new Error("kit install-gate blocked: the " + tool + " command is not a string, so kit cannot read it");
+  }
+  if (command === "") return;
   try {
     const gate = gateArgv();
     // Windows cannot execFile a .cmd file directly. Only the fixed, local
