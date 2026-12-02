@@ -131,3 +131,5 @@ text-level (a fixture string that looks like an import counts as one). An ADR in
 position declares `enforced_by: [src/x.test.ts]` in its frontmatter — `adr list` prints it
 and `adr check` fails if the file is missing. Silently declaring more than you enforce is
 the failure this exists to prevent; ADR-0002 sat that way for months.
+A block that does not fully parse (TOML error, unknown rule kind or key, missing value) fails
+`adr check` for an accepted ADR, and `adr list` shows it as `enforce block invalid`.

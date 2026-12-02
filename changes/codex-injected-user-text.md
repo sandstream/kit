@@ -1,0 +1,3 @@
+### Fixed
+
+- **kit memory no longer stores Codex's own context as your words.** Codex sends the AGENTS.md files it loaded (`# AGENTS.md instructions for <path>` with an `<INSTRUCTIONS>` block) and an `<environment_context>` block as user-role messages. kit indexed them as user turns, so recall and the session pickup showed them as something you said. On one machine 319 of 4 037 indexed Codex user messages were such blocks. The Codex indexer now skips these exact shapes. A prompt that only mentions AGENTS.md is still indexed. Rows indexed by an older kit stay until the rollout is indexed again.

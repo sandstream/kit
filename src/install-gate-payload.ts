@@ -194,6 +194,26 @@ function rawHookCommand(payload: unknown): unknown {
 }
 
 /**
+ * Why kit cannot read the whole command of a hook payload, or undefined when it can. A Cline shell
+ * call it cannot read in full (`clineShellCallUnreadable`), or an array-form command (`[bin,
+ * ...args]`) with an item that is not a string: the join keeps only the strings, so
+ * `["bash", "-lc", {…}]` would gate a shorter command than the one the harness was asked to run.
+ * The gate blocks both.
+ */
+export function unreadableCommandReason(payload: unknown): string | undefined {
+  if (clineShellCallUnreadable(payload)) {
+    return "cannot read every command of this Cline run_commands call, so it is blocked. Send the commands as a list of strings, or as {command, args} with string args.";
+  }
+  const p = (payload ?? {}) as { tool_input?: { command?: unknown } };
+  if (p.tool_input?.command === undefined && readCline(payload) !== undefined) return undefined;
+  const raw = rawHookCommand(payload);
+  if (Array.isArray(raw) && raw.some((item) => typeof item !== "string")) {
+    return "the command is a list with an item that is not a string, so kit cannot read what would run; it is blocked. Send the command as a string, or as a list of strings.";
+  }
+  return undefined;
+}
+
+/**
  * The shell command of a hook payload as one string; several commands (Cline's `run_commands`)
  * are joined by newlines, so a gate that reads one command still sees each of them. Pure.
  */

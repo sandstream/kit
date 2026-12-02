@@ -115,6 +115,9 @@ describe("checkGateLiveness with user-level gates", () => {
           { matcher: "Bash|PowerShell", hooks: [{ type: "command", command: cmd("gate-bash") }] },
           { matcher: "Write|Edit", hooks: [{ type: "command", command: cmd("gate-env") }] },
         ],
+        PreSkillShellCommand: [
+          { matcher: "Bash|PowerShell", hooks: [{ type: "command", command: cmd("gate-bash") }] },
+        ],
       };
       writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ hooks }));
       const result = await checkGateLiveness(dir, {});

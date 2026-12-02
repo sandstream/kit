@@ -8,7 +8,8 @@
 //   3. records the event in the tamper-evident audit log (itself signed by the
 //      new identity);
 //   4. prints the platform-revocation checklist for the accounts kit does NOT
-//      own (GitHub / Apple / Anthropic) — kit orchestrates + links, you trigger.
+//      own (GitHub / Apple / Anthropic), then this project's declared secret names and
+//      the accounts of the agent harnesses configured in it — kit orchestrates + links, you trigger.
 //
 // Honest boundary: kit owns its own keys, the revocation list + verification
 // against it, and the audit of the revocation. It can NOT log you out of GitHub
@@ -45,6 +46,30 @@ const PLATFORM_CHECKLIST: { label: string; action: string; url: string }[] = [
     url: "",
   },
 ];
+
+/** The platform list, then this project's secret names and harness accounts (names only). */
+async function printChecklist(root: string): Promise<void> {
+  console.log(`\n${c.bold}Now do what kit can't (your platform accounts):${c.reset}`);
+  for (const item of PLATFORM_CHECKLIST) {
+    const link = item.url ? `  ${c.dim}${item.url}${c.reset}` : "";
+    console.log(`  ${c.bold}[ ]${c.reset} ${item.label}: ${item.action}${link}`);
+  }
+  const { projectSecretLines, harnessAccountLines, HARNESS_SCOPE_NOTE } =
+    await import("../panic-project-checklist.js");
+  const show = (l: { text: string; warn?: boolean }) =>
+    console.log(l.warn ? `  ${c.yellow}!${c.reset} ${l.text}` : `  ${l.text}`);
+  console.log(
+    `\n${c.bold}This project's secrets (names only; rotate what the device could read):${c.reset}`,
+  );
+  (await projectSecretLines(root)).forEach(show);
+  console.log(`\n${c.bold}Agent harness accounts configured in this repo:${c.reset}`);
+  harnessAccountLines(root).forEach(show);
+  console.log(`  ${c.dim}${HARNESS_SCOPE_NOTE}${c.reset}`);
+  console.log(
+    `\n${c.dim}kit owns: its identities/keys, the signed revocation list + verification, and this audit record. ` +
+      `It only orchestrates the account revocations above — trigger them yourself.${c.reset}`,
+  );
+}
 
 export async function cmdPanic(): Promise<boolean> {
   const reason = flagValue(process.argv, "--reason") ?? "panic: device/key compromise";
@@ -113,17 +138,7 @@ export async function cmdPanic(): Promise<boolean> {
     `  ${c.dim}revocation is signed + append-only (~/.kit/${"revocations.jsonl"}); distribute the new public key (kit identity show --public) to verifiers${c.reset}`,
   );
 
-  if (!skipChecklist) {
-    console.log(`\n${c.bold}Now do what kit can't (your platform accounts):${c.reset}`);
-    for (const item of PLATFORM_CHECKLIST) {
-      const link = item.url ? `  ${c.dim}${item.url}${c.reset}` : "";
-      console.log(`  ${c.bold}[ ]${c.reset} ${item.label}: ${item.action}${link}`);
-    }
-    console.log(
-      `\n${c.dim}kit owns: its identities/keys, the signed revocation list + verification, and this audit record. ` +
-        `It only orchestrates the account revocations above — trigger them yourself.${c.reset}`,
-    );
-  }
+  if (!skipChecklist) await printChecklist(getCurrentProjectRoot());
 
   // Recovery hint — durable state was never trapped on the device.
   console.log(

@@ -97,7 +97,7 @@ const HELP_ROWS = [
   "  kit triage model <path> --scan-bytes + byte-level malware scan via a local ClamAV delegate (clean/malicious/gap; never a silent pass)",
   "  kit triage skill <path|name>         Evaluate Claude Code / agent skill",
   "  kit triage skill <path|name> --deep  Require a complete SkillSpector static scan",
-  "  kit triage mcp <server> --tools <f>  MCP tool metadata (poisoning) + pin against drift; --init <f> adds the server instructions",
+  "  kit triage mcp <server> --tools <f>  MCP tool metadata (poisoning) + pin against drift; --init <f> adds the server instructions; prompts/resources/resourceTemplates/skills keys in <f> add those lists",
   "  kit triage plugin [name]             Triage kitPlugins (npm supply-chain + manifest-poisoning scan); all declared if no name",
   "  kit triage vault-config              Triage the secret-backend selection (.kit.toml secrets.store + per-key source); never reads secret values",
   "  kit triage all <target>              Auto-detect and run all checks",

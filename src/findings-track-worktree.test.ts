@@ -30,6 +30,15 @@ const CODE_FINDING: SecurityCheckResult = {
   detail: "vulnerable dependency",
 };
 
+// A user-level plugin finding: the same file on the same machine, whichever worktree runs the check.
+const MACHINE_FINDING: SecurityCheckResult = {
+  category: "secrets",
+  name: "secret in plugin file Claude Code plugin demo@market: agents/x.md",
+  status: "fail",
+  detail: "1 plaintext secret(s) in a plugin file",
+  outsideRepository: true,
+};
+
 let base: string;
 let main: string;
 let wtA: string;
@@ -96,5 +105,21 @@ describe("syncSecurityFindings across worktrees (PAL-WT-2)", () => {
     process.chdir(wtA);
     await syncSecurityFindings([]);
     assert.equal(openIds("sec").length, 1, "worktree B still has its finding");
+  });
+
+  it("raises a machine finding once for two worktrees of one repo", async () => {
+    process.chdir(wtA);
+    await syncSecurityFindings([MACHINE_FINDING]);
+    process.chdir(wtB);
+    await syncSecurityFindings([MACHINE_FINDING]);
+    assert.equal(openIds("secmachine").length, 1, "one machine action, not one per worktree");
+    // B's run had no code finding, so it closed B's; the machine row is not filed under "sec".
+    assert.equal(openIds("sec").length, 0, "a machine finding is not filed as a code finding");
+  });
+
+  it("closes the machine finding when the machine no longer has it", async () => {
+    process.chdir(wtA);
+    await syncSecurityFindings([]);
+    assert.equal(openIds("secmachine").length, 0);
   });
 });

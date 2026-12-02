@@ -12,6 +12,9 @@ import { resolveLocalProjectPath } from "./memory/project.js";
 
 const TRACK_WARN = new Set(["secrets", "exposure", "supply-chain"]);
 
+/** PAL source tag for findings about the machine rather than the repository (`outsideRepository`). */
+const MACHINE_SOURCE_TAG = "secmachine";
+
 /** A root run reconciles legacy findings. A direct subproject run owns a separate batch. */
 export function securitySourceTag(repoRoot: string, scanRoot: string): string {
   let projectPath: string;
@@ -51,6 +54,35 @@ export function securityFindingToSync(r: SecurityCheckResult): SyncFinding {
     title: `${r.name}: ${r.status}`,
     detail: detail || undefined,
   };
+}
+
+/**
+ * Machine findings grouped by what they are about. The user-level audit reports one row per
+ * file ("secret in plugin file Claude Code plugin x@y: agents/a.md"), so one installed plugin
+ * gave hundreds of actions. The text before the first ": " names the kind and the plugin or
+ * file; every row that shares it becomes one action that counts the rows and names a few.
+ */
+export function machineFindingsToSync(results: SecurityCheckResult[]): SyncFinding[] {
+  const groups = new Map<string, SecurityCheckResult[]>();
+  for (const r of results) {
+    const subject = r.name.split(": ")[0] ?? r.name;
+    const key = `${r.category}:${subject}`;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  return [...groups.entries()].map(([dedupKey, rows]) => {
+    const first = rows[0] as SecurityCheckResult;
+    if (rows.length === 1) return { ...securityFindingToSync(first), dedupKey };
+    const subject = first.name.split(": ")[0] ?? first.name;
+    const status = rows.some((r) => r.status === "fail") ? "fail" : "warn";
+    const shown = rows.slice(0, 3).map((r) => r.name.slice(subject.length + 2) || r.name);
+    const more = rows.length > shown.length ? `, and ${rows.length - shown.length} more` : "";
+    const fix = first.suggestion ? ` · Fix: ${first.suggestion}` : "";
+    return {
+      dedupKey,
+      title: `${subject}: ${rows.length} findings: ${status}`,
+      detail: `${shown.join("; ")}${more}. \`kit check --category security\` lists them all.${fix}`,
+    };
+  });
 }
 
 /**
@@ -99,11 +131,22 @@ export async function syncSecurityFindings(
     const db = openMemoryDb();
     try {
       const sourceTag = securitySourceTag(scope, process.cwd());
+      const actionable = actionableFindings(results);
       const r = palSyncFindings(
         db,
         sourceTag,
-        actionableFindings(results).map(securityFindingToSync),
+        actionable.filter((f) => !f.outsideRepository).map(securityFindingToSync),
         { scope },
+      );
+      // A finding about the machine (a user-level agent file, an installed Claude Code or Codex
+      // plugin) is the same in every worktree and every subproject. Filed per worktree, one
+      // plugin with 300 findings became 300 actions in each live worktree. They share the main
+      // checkout's scope, under their own tag so the code sync above cannot close them.
+      const m = palSyncFindings(
+        db,
+        MACHINE_SOURCE_TAG,
+        machineFindingsToSync(actionable.filter((f) => f.outsideRepository)),
+        { scope: getCanonicalProjectRoot() },
       );
       // Advisories reconcile under their OWN source tag. palSyncFindings closes every
       // row of its tag that is absent from the batch, so folding advisories into "sec"
@@ -119,9 +162,9 @@ export async function syncSecurityFindings(
       // remember `kit memory pal prune`. It closes findings only, never plans or bug reports.
       palPrune(db);
       return {
-        added: r.added + a.added,
-        reopened: r.reopened + a.reopened,
-        closed: [...r.closed, ...a.closed],
+        added: r.added + m.added + a.added,
+        reopened: r.reopened + m.reopened + a.reopened,
+        closed: [...r.closed, ...m.closed, ...a.closed],
       };
     } finally {
       db.close();

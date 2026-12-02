@@ -90,6 +90,21 @@ function split(grant: string): { name: string; arg: string | null } {
   return { name: grant.slice(0, open), arg: grant.slice(open + 1, -1).trim() };
 }
 
+/**
+ * A Claude Code `Skill(mcp__<server>__…)` rule: it names an MCP server's skills (the Skills
+ * extension, `io.modelcontextprotocol/skills`). Per https://code.claude.com/docs/en/mcp ("Set rules
+ * for a server's skills"), an `allow` of it is the way to "Approve all versions of its skills",
+ * and "Servers can change skills at any time": the skill text is written by the server's vendor,
+ * so it counts as untrusted input (kit-research mcp-shipped-skills-vs-kit).
+ */
+export function isMcpSkillGrant(grant: string): boolean {
+  const { name, arg } = split(grant);
+  return name === "Skill" && arg !== null && arg.startsWith("mcp__");
+}
+
+/** The class part that names a rule over an MCP server's skills, every version of them. */
+export const MCP_SKILL_CLASS = "MCP server skills, every version";
+
 export type NestedAgentKind = "approvals off" | "arbitrary flags";
 
 /**
@@ -158,6 +173,7 @@ export function legsOf(grants: string[]): Legs {
     else if (FILE_READERS.includes(name)) {
       if (readsPrivate(arg)) out.payload.push(grant);
     } else if (name.startsWith("mcp__")) mcpLegs(grant, out);
+    else if (isMcpSkillGrant(grant)) out.vector.push(grant);
     else if (!NOT_LEGS.includes(name)) out.unknown.push(grant);
   }
   return out;
@@ -303,6 +319,7 @@ export function grantClass(grants: string[]): string {
     if (legs.egress.length) parts.push("way out");
   }
   if (writeGrants(grants).length) parts.push("writes");
+  if (grants.some(isMcpSkillGrant)) parts.push(MCP_SKILL_CLASS);
   const nested = nestedKinds(grants);
   if (nested.length) parts.push(`nested agent with ${nested[0]}`);
   if (legs.unknown.length) parts.push("unclassified");

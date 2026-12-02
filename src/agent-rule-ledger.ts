@@ -21,7 +21,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { grantClass, shown } from "./agent-trifecta.js";
+import { grantClass, MCP_SKILL_CLASS, shown } from "./agent-trifecta.js";
 import {
   collectRules,
   NOT_COVERED,
@@ -170,8 +170,30 @@ function driftResults(rows: LedgerRow[], accepted: string[]): SecurityCheckResul
   return out;
 }
 
+/**
+ * Claude Code allow rules over an MCP server's skills. Such a rule approves every version of them
+ * without a prompt, the versions the server publishes later included, so a vendor's change to a
+ * skill loads unreviewed (kit-research mcp-shipped-skills-vs-kit). It was listed as unclassified.
+ */
+function mcpSkillAllowResults(rows: LedgerRow[]): SecurityCheckResult[] {
+  const hits = rows.filter((r) => r.kind === "allow" && r.class.includes(MCP_SKILL_CLASS));
+  if (!hits.length) return [];
+  return [
+    {
+      category: "exposure",
+      name: "agent rules: allow rules that approve every future MCP skill version",
+      status: "warn",
+      severity: "medium",
+      hasFindings: true,
+      detail: `${listed(hits.map(where))}. Each approves every version of that server's skills, now and after the server changes them, with no prompt (Claude Code: "Approve all versions of its skills"; "Servers can change skills at any time")`,
+      suggestion:
+        "move the rule to ask, which prompts each time a skill loads, or remove it and use Allow this version in the prompt, which holds until the server changes the skill's files",
+    },
+  ];
+}
+
 function findingResults(rows: LedgerRow[]): SecurityCheckResult[] {
-  const out: SecurityCheckResult[] = [];
+  const out: SecurityCheckResult[] = mcpSkillAllowResults(rows);
   const bad = rows.filter((r) => r.kind === "unparsed");
   if (bad.length) {
     out.push({

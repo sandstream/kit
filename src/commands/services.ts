@@ -210,7 +210,7 @@ async function cmdAdd(d: ServicesDeps, name: string | undefined): Promise<boolea
   const purpose = flagValue(d.argv, "--purpose");
   if (purpose) entry.purpose = purpose;
 
-  const clash = mutateRegistry((reg) => {
+  const clash = await mutateRegistry((reg) => {
     const existing = findEntry(reg, name);
     if (existing) return { result: existing, write: false };
     reg.services.push(entry);
@@ -340,7 +340,7 @@ async function cmdRenew(
   const me = caller(d);
   const force = hasFlag(d.argv, "--force");
   const now = d.now();
-  const res = mutateRegistry<{ entry?: ServiceEntry; refused?: boolean }>((reg) => {
+  const res = await mutateRegistry<{ entry?: ServiceEntry; refused?: boolean }>((reg) => {
     const entry = findEntry(reg, name);
     if (!entry) return { result: {}, write: false };
     if (!sameOwner(entry.owner, me) && !force)
@@ -401,7 +401,7 @@ async function cmdStop(
     return false;
   }
   if ((await probeEntry(entry, before, d.probe)) === "dead") {
-    removeEntry(d, name);
+    await removeEntry(d, name);
     d.out(`${name} was not running; removed it from the registry.`);
     return true;
   }
@@ -418,13 +418,13 @@ async function cmdStop(
     );
     return false;
   }
-  removeEntry(d, name);
+  await removeEntry(d, name);
   d.out(`${c.green}stopped${c.reset} ${name} (${outcome.detail}); verified gone, entry removed.`);
   return true;
 }
 
-function removeEntry(d: ServicesDeps, name: string): void {
-  mutateRegistry((reg) => {
+async function removeEntry(d: ServicesDeps, name: string): Promise<void> {
+  await mutateRegistry((reg) => {
     const before = reg.services.length;
     reg.services = reg.services.filter((e) => e.name !== name);
     return { result: undefined, write: reg.services.length !== before };
@@ -438,7 +438,7 @@ async function cmdPrune(d: ServicesDeps): Promise<boolean> {
     d.out("nothing to prune: every entry is running or could not be checked.");
     return true;
   }
-  mutateRegistry((reg) => {
+  await mutateRegistry((reg) => {
     reg.services = reg.services.filter((e) => !dead.has(e.name));
     return { result: undefined };
   }, d.file);
@@ -453,7 +453,7 @@ async function cmdAsk(d: ServicesDeps, name: string | undefined): Promise<boolea
   const me = caller(d);
   const now = d.now();
   const message = flagValue(d.argv, "--message");
-  const entry = mutateRegistry<ServiceEntry | undefined>((reg) => {
+  const entry = await mutateRegistry<ServiceEntry | undefined>((reg) => {
     const e = findEntry(reg, name);
     if (!e) return { result: undefined, write: false };
     e.stopRequest = { by: me, at: new Date(now).toISOString(), ...(message ? { message } : {}) };

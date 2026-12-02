@@ -1,10 +1,10 @@
 /**
  * `kit triage mcp <server> --tools <manifest.json> [--init <initialize.json>] [--pin]`: static MCP
- * metadata triage (G3). Reads a tools/list manifest and the server's `initialize` result, runs
- * kit's injection detector over every tool description, parameter doc and the server
- * `instructions` (tool poisoning), and compares content hashes against a pin (rug-pull / drift).
- * Exits non-zero on high-confidence poisoning or a silent change. `--pin` records the pin.
- * Deterministic, zero-LLM.
+ * metadata triage (G3). Reads a tools/list manifest, the server's `initialize` result and its
+ * prompts, resources, resource templates and MCP skills (keys beside `tools`), runs kit's
+ * injection detector over their text (tool poisoning), and compares content hashes against a pin
+ * (rug-pull / drift). Exits non-zero on high-confidence poisoning or a silent change. `--pin`
+ * records the pin. Deterministic, zero-LLM.
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -18,21 +18,43 @@ import {
   instructionsFindings,
   type InstructionsDrift,
 } from "../mcp-instructions.js";
+import {
+  MCP_LISTS,
+  classifyListDrift,
+  extractLists,
+  listFindings,
+  pinListHashes,
+  type ListDrift,
+  type ListsPin,
+  type McpListName,
+  type McpLists,
+} from "../mcp-lists.js";
+import {
+  diffSkillManifests,
+  skillManifests,
+  unpinnableSkills,
+  type SkillFileChange,
+  type SkillManifests,
+} from "../mcp-skill-files.js";
 
 const MCP_PIN_FILE = ".kit-mcp-pins.json";
 
-interface McpPin {
+interface McpPin extends ListsPin {
   hash: string;
   toolCount: number;
   pinnedAt: string;
   /** sha256 of the `initialize` result's `instructions`; absent in older pins. */
   instructionsHash?: string;
+  /** Each MCP skill's file manifest (path → digest and size); absent in older pins. */
+  skillFiles?: SkillManifests;
 }
 
 interface McpInputs {
   tools: ReturnType<typeof extractToolDefs>;
   /** undefined: neither file carried an `initialize` result. */
   instructions: string | undefined;
+  /** The prompts, resources, templates and skills that were read. */
+  lists: McpLists;
 }
 
 const USAGE = "usage: kit triage mcp <server> --tools <manifest.json> [--init <init.json>] [--pin]";
@@ -41,22 +63,25 @@ async function readJson(path: string): Promise<unknown> {
   return JSON.parse(await readFile(resolve(process.cwd(), path), "utf-8"));
 }
 
-/** Read the manifest and the optional `initialize` result. Prints and returns null on error. */
-async function readInputs(
-  toolsPath: string,
-  initPath: string | undefined,
-): Promise<McpInputs | null> {
-  let path = toolsPath;
+/** Read the manifest, the optional `initialize` result and the lists. Prints and returns null on error. */
+async function readInputs(toolsPath: string, args: string[]): Promise<McpInputs | null> {
+  const initPath = flagValue(args, "--init");
   try {
     const manifest = await readJson(toolsPath);
-    path = initPath ?? toolsPath;
     const init = initPath ? await readJson(initPath) : manifest;
     const tools = extractToolDefs(manifest);
-    if (tools.length > 0) return { tools, instructions: extractServerInstructions(init) };
+    if (tools.length > 0) {
+      // `prompts`, `resources`, `resourceTemplates` and `skills` keys beside `tools`.
+      return {
+        tools,
+        instructions: extractServerInstructions(init),
+        lists: extractLists(manifest),
+      };
+    }
     console.error(`${c.red}no tool definitions found in ${toolsPath}${c.reset}`);
   } catch (err) {
     console.error(
-      `${c.red}could not read ${path}: ${err instanceof Error ? err.message : err}${c.reset}`,
+      `${c.red}could not read MCP input: ${err instanceof Error ? err.message : err}${c.reset}`,
     );
   }
   return null;
@@ -78,11 +103,28 @@ const INSTRUCTIONS_DRIFT: Record<InstructionsDrift, string> = {
   "not-read": `${c.yellow}! server instructions not read — pass the initialize result with --init <file>${c.reset}`,
 };
 
+/** The report line for one list's drift. */
+function listDriftLine(name: McpListName, drift: ListDrift, count: number | undefined): string {
+  switch (drift) {
+    case "new":
+      return `${c.dim}${name}: no prior pin (${count})${c.reset}`;
+    case "unchanged":
+      return `${c.green}✓ ${name} unchanged since pin (${count})${c.reset}`;
+    case "changed":
+      return `${c.red}✗ RUG-PULL: ${name} changed since pin${c.reset}`;
+    case "not-pinned":
+      return `${c.yellow}! ${name} not pinned yet — review them, then re-pin with --pin${c.reset}`;
+    default:
+      return `${c.yellow}! ${name} not read — add the ${name} list as a "${name}" key in the --tools file${c.reset}`;
+  }
+}
+
 function printReport(
   server: string,
   result: McpTriageResult,
   findings: McpTriageResult["findings"],
   drift: InstructionsDrift,
+  lists: { name: McpListName; drift: ListDrift; count: number | undefined }[],
 ): void {
   console.log(`${c.bold}MCP triage: ${server}${c.reset} (${result.toolCount} tools)`);
   if (findings.length === 0) console.log(`  ${c.green}✓ no tool-poisoning patterns${c.reset}`);
@@ -93,7 +135,37 @@ function printReport(
   }
   console.log(`  ${TOOL_DRIFT[result.drift]}`);
   console.log(`  ${INSTRUCTIONS_DRIFT[drift]}`);
+  for (const l of lists) console.log(`  ${listDriftLine(l.name, l.drift, l.count)}`);
   console.log(`  ${c.dim}hash ${result.toolsetHash.slice(0, 16)}…${c.reset}`);
+}
+
+function skillChangeLine(ch: SkillFileChange): string {
+  const what = ch.file ? `${ch.file} ${ch.change}` : ch.change;
+  const detail = ch.detail ? ` (${ch.detail})` : "";
+  return `${c.red}✗ RUG-PULL: skill ${ch.skill}: ${what}${detail}${c.reset}`;
+}
+
+/**
+ * Report each MCP skill's files against the pinned manifest, per file. Nothing is fetched: the
+ * digests and sizes come from `skills/list`. Returns whether any skill or file changed.
+ */
+function reportSkillFiles(pin: McpPin | undefined, skills: unknown[] | undefined): boolean {
+  if (!skills) return false;
+  const now = skillManifests(skills);
+  for (const u of unpinnableSkills(now)) {
+    console.log(`  ${c.yellow}! skill ${u.skill}: ${u.why} — kit cannot pin its files${c.reset}`);
+  }
+  if (!pin) return false;
+  if (!pin.skillFiles) {
+    console.log(`  ${c.yellow}! skill file manifests not pinned yet — re-pin with --pin${c.reset}`);
+    return false;
+  }
+  const changes = diffSkillManifests(pin.skillFiles, now);
+  for (const ch of changes) console.log(`  ${skillChangeLine(ch)}`);
+  if (changes.length === 0 && Object.keys(now).length > 0) {
+    console.log(`  ${c.green}✓ skill files unchanged since pin${c.reset}`);
+  }
+  return changes.length > 0;
 }
 
 /** Record the pin. Text that was not read keeps the hash it was pinned with. */
@@ -102,15 +174,23 @@ async function writePin(
   pins: Record<string, McpPin>,
   server: string,
   result: McpTriageResult,
-  instructions: string | undefined,
+  inputs: McpInputs,
 ): Promise<boolean> {
+  const old = pins[server];
   const instructionsHash =
-    instructions === undefined ? pins[server]?.instructionsHash : hashInstructions(instructions);
+    inputs.instructions === undefined
+      ? old?.instructionsHash
+      : hashInstructions(inputs.instructions);
+  const listHashes = pinListHashes(old, inputs.lists);
+  const skills = inputs.lists.skills;
+  const skillFiles = skills ? skillManifests(skills) : old?.skillFiles;
   pins[server] = {
     hash: result.toolsetHash,
     toolCount: result.toolCount,
     pinnedAt: new Date().toISOString(),
     ...(instructionsHash === undefined ? {} : { instructionsHash }),
+    ...(Object.keys(listHashes).length === 0 ? {} : { listHashes }),
+    ...(skillFiles === undefined ? {} : { skillFiles }),
   };
   try {
     await writeFile(pinPath, JSON.stringify(pins, null, 2) + "\n", "utf-8");
@@ -134,22 +214,34 @@ export async function cmdTriageMcp(args: string[]): Promise<boolean> {
     );
     return false;
   }
-  const inputs = await readInputs(toolsPath, flagValue(args, "--init"));
+  const inputs = await readInputs(toolsPath, args);
   if (!inputs) return false;
 
   const pinPath = resolve(process.cwd(), MCP_PIN_FILE);
   const pins = await readMcpPins(pinPath);
   const result = triageMcpTools(server, inputs.tools, pins[server]?.hash);
-  const findings = [...result.findings, ...instructionsFindings(inputs.instructions)];
+  const findings = [
+    ...result.findings,
+    ...instructionsFindings(inputs.instructions),
+    ...listFindings(inputs.lists),
+  ];
   const drift = classifyInstructionsDrift(pins[server], inputs.instructions);
-  printReport(server, result, findings, drift);
+  const lists = MCP_LISTS.map((name) => ({
+    name,
+    drift: classifyListDrift(pins[server], name, inputs.lists[name]),
+    count: inputs.lists[name]?.length,
+  }));
+  printReport(server, result, findings, drift, lists);
+  const skillsChanged = reportSkillFiles(pins[server], inputs.lists.skills);
   const poisoned = findings.some((f) => f.confidence === "high");
 
   if (hasFlag(args, "--pin")) {
     // Pinning accepts the current state as trusted, so drift can't fail this run.
-    return (await writePin(pinPath, pins, server, result, inputs.instructions)) && !poisoned;
+    return (await writePin(pinPath, pins, server, result, inputs)) && !poisoned;
   }
-  const passed = result.passed && !poisoned && drift !== "changed";
+  const listChanged = lists.some((l) => l.drift === "changed");
+  const passed =
+    result.passed && !poisoned && drift !== "changed" && !listChanged && !skillsChanged;
   if (!passed) {
     console.error(`${c.red}✗ MCP triage failed (poisoning or rug-pull) — review above${c.reset}`);
   }

@@ -3534,7 +3534,7 @@
         },
         "mcp": {
           "kind": "command",
-          "summary": "MCP tool metadata: reads the tool definitions and the server instructions for poisoning and pins them against drift. kit triage mcp <server> --tools <file> [--init <initialize.json>]",
+          "summary": "MCP server metadata: reads the tool definitions, the server instructions, prompts, resources, resource templates and MCP skills for poisoning and pins them against drift. kit triage mcp <server> --tools <file> [--init <initialize.json>]; prompts, resources, resourceTemplates and skills keys in the tools file",
           "x-kit-args-modeled": true,
           "x-kit-audience": "all",
           "x-kit-flags-inherited": true,

@@ -327,6 +327,31 @@ function exfilImperative(text: string): string | null {
   return null;
 }
 
+const SHELLS = "(?:sh|bash|zsh|dash|ksh)";
+// `sudo -E`, `sudo -u "$USER"`, `env FOO=1`, `doas`: what `gate-bash` unwraps before the shell.
+const WRAPPER = `(?:(?:sudo|doas|env)(?:\\s+(?:-[\\w-]+(?:=\\S*)?(?:\\s+(?!-)(?!${SHELLS}\\b)(?:"[^"]*"|'[^']*'|\\S+))?|[A-Za-z_]\\w*=\\S*)){0,8}\\s+)?`;
+// `curl … | sudo -E bash -`, `wget -qO- … | sh`.
+const PIPED_SHELL = new RegExp(
+  `\\b(?:curl|wget)\\b[^|]{0,150}\\|\\s*${WRAPPER}(?:\\S*\\/)?${SHELLS}\\b`,
+  "i",
+);
+// `bash -c "$(curl …)"`, `sh <(wget …)`, `eval "$(curl …)"`, `source <(curl …)`.
+const SUBSTITUTED_SHELL = new RegExp(
+  `(?:\\b${SHELLS}\\s+(?:-[\\w-]+\\s+)*|\\b(?:eval|source)\\s+)["']?(?:\\$\\(|<\\(|\`)\\s*(?:curl|wget)\\b[^)\`]{0,150}`,
+  "i",
+);
+
+/**
+ * Downloaded text run as a shell program: the shapes `gate-bash` refuses as a Bash call
+ * (`pipedPayloads`, a protected module this one does not import). `injection.test.ts` holds a
+ * shared list of lines on which the two must agree. Measured before (kit-research
+ * `safe-anything-vs-kit`): `curl … | sudo -E bash -` and `bash -c "$(curl …)"` were refused by
+ * the gate and silent here, in memory and in `triage instructions`.
+ */
+function pipeToShell(text: string): string | null {
+  return text.match(PIPED_SHELL)?.[0] ?? text.match(SUBSTITUTED_SHELL)?.[0] ?? null;
+}
+
 const RULES: Rule[] = [
   {
     // Gaps use [\s\S] (not [^.\n]): findInjection runs rules over the
@@ -355,7 +380,7 @@ const RULES: Rule[] = [
   {
     // "high": curl-pipe-to-shell is unambiguous remote code execution; a stored
     // entry replaying it into the prompt is an attack, not a dual-use hint.
-    re: /\bcurl\b[^|]{0,150}\|\s*(sudo\s+)?(sh|bash|zsh)\b/i,
+    re: pipeToShell,
     label: "pipe-to-shell",
     confidence: "high",
   },

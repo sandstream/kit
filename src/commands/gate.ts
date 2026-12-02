@@ -65,10 +65,10 @@ export async function cmdGateBash(): Promise<boolean> {
     process.exit(2); // PreToolUse deny
   }
   const { extractCommandsFromHookPayload } = await import("../install-gate.js");
-  const { clineShellCallUnreadable } = await import("../install-gate-payload.js");
-  if (clineShellCallUnreadable(payload)) {
-    const reason =
-      "kit install-gate: cannot read every command of this Cline run_commands call, so it is blocked. Send the commands as a list of strings, or as {command, args} with string args.";
+  const { unreadableCommandReason } = await import("../install-gate-payload.js");
+  const unreadable = unreadableCommandReason(payload);
+  if (unreadable) {
+    const reason = `kit install-gate: ${unreadable}`;
     await auditGateDeny("gate-bash", reason, sessionIdOf(payload));
     if (stdoutDeny(reason)) return true;
     writeSync(2, `${reason}\n`);

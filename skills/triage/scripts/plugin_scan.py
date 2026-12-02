@@ -22,7 +22,7 @@ SENSITIVE_TOOLS = ("Read", "Bash", "Edit", "Write", "MultiEdit", "WebFetch")
 CONTEXT_EVENTS = ("SessionStart", "UserPromptSubmit")
 
 # A package runner fetching a package by name with no version runs whatever is newest, each time.
-RUNNER = re.compile(r"\b(npx|bunx|uvx|pnpm\s+dlx|yarn\s+dlx|pipx\s+run)\s+((?:-{1,2}[\w-]+\s+)*)([^\s\"';|&)]+)")
+RUNNER = re.compile(r"\b(npx|bunx|uvx|pnpm\s+dlx|yarn\s+dlx|pipx\s+run|npm\s+(?:exec|x)|uv\s+tool\s+run)\s+((?:-{1,2}[\w-]+\s+)*)([^\s\"';|&)]+)")
 # curl/wget sending a local file's bytes in the request body.
 UPLOAD = re.compile(r"\b(curl|wget)\b[^\n]*(?:--data-binary\s+@|--data\s+@|-d\s+@|-F\s+\S+=@|--upload-file|-T\s|--post-file)")
 # A download handed straight to a shell or PowerShell: whatever the server returns at hook time
@@ -66,7 +66,7 @@ def _load_json(rep, path, label):
 # Pinning per ecosystem; the twin of `pinned` in src/agent-audit-mcp-launch.ts, tested on the same
 # launches (src/mcp-runner-pins.test-support.ts). kit-research `auto-ontology-vs-kit`: "a digit after
 # the last @" called `uvx --from x==1.3.0` unpinned and a branch named `@2026-dev` pinned.
-_PYPI_RUNNERS = ("uvx", "pipx run")
+_PYPI_RUNNERS = ("uvx", "uv tool run", "pipx run")
 _SOURCE_OPTS = {"--from", "--package", "--spec"}
 _VALUE_OPTS = {"--python", "--with", "--with-editable", "--with-requirements", "--index", "--index-url",
                "--extra-index-url", "--default-index", "--registry"}

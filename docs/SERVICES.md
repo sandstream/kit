@@ -6,7 +6,10 @@ it or if it is still needed. `kit services` keeps a local index of who runs what
 index against what actually runs.
 
 The index is one file per user: `~/.kit/services.json` (set `KIT_SERVICES_FILE` to move it).
-Nothing leaves the machine.
+Nothing leaves the machine. Every write holds an OS lock on `services.json.lock.sqlite` next to it,
+the same SQLite lock the audit log uses. The lock is never broken by age: only the writer's own exit
+or its death releases it, so a writer paused mid-write (laptop sleep, a debugger) cannot lose its
+lock to another writer. A writer waits up to 5 s for the lock (`KIT_AUDIT_LOCK_WAIT_MS` raises it).
 
 ## The rule for agents
 

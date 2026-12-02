@@ -1,0 +1,3 @@
+### Fixed
+
+- **`kit agent-audit` and `kit triage skill` now call `npm exec -y <pkg>` and `uv tool run <pkg>` unpinned MCP runners, like `npx -y <pkg>` and `uvx <pkg>`.** They are the same runners spelled as a subcommand, and a project MCP server that started with either one passed both readers silently, in a Claude Code `.mcp.json`, a Codex `.codex/config.toml`, an OpenCode `opencode.json` or any other config `agent-audit` reads. `npm x` (the alias of `npm exec`) is read too; `--package` / `--from` name the package, and an exact version (`<pkg>@1.2.3`, `<pkg>==1.2.3`) is still a pin. The two readers share one list of launches, so they cannot drift apart. Found by kit-research `safe-anything-vs-kit`.

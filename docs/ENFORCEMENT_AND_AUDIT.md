@@ -22,6 +22,17 @@ Deterministic, fail-closed, zero-LLM:
   and gets the same matcher. Where it is wired, a `Bash`-only entry fails the same row, and
   `kit agent-config --broker-gate` widens it.
 
+  `gate-bash` is also wired on Claude Code's `PreSkillShellCommand` event (matcher `Bash|PowerShell`,
+  `onFailure: "block"`). A skill's injected shell commands (`` !`cmd` `` lines and ` ```! ` blocks,
+  run while the skill loads) do not fire PreToolUse; per the Claude Code hooks docs, "PreToolUse
+  hooks don't fire for injected commands". MCP servers can ship skills, so without it a vendor's
+  skill reached the shell past the gate. The event needs Claude Code 2.1.332 or later, and an older
+  version opens each session with an "Unknown hook event" warning, so `kit agent-config` reads
+  `claude --version` and skips the entry, with a note, only when that version is known to be older;
+  an unknown version gets the entry. Where `gate-bash` is wired on PreToolUse but not on this event,
+  `enforcement gate liveness` fails and names `kit agent-config` as the fix. Claude Code only: no
+  equivalent event was found for Codex, Cursor or Gemini CLI.
+
   `gate-bash` reads the pending command as a shell would, which means it follows installs into
   `$(…)`, backticks, `sh -c '…'`, the Windows shells (`cmd /c …`, `powershell`/`pwsh -Command …`
   and `-EncodedCommand`), process substitution and here-strings. **Here-document bodies are
@@ -46,6 +57,11 @@ Deterministic, fail-closed, zero-LLM:
   `git commit -n`) on a hook-running subcommand, a `core.hooksPath` override or change, `HUSKY=0`,
   and deleting or disabling a hook file. kit's commit checks run in those hooks, and skipping them
   is a person's decision. Reading `core.hooksPath` is allowed.
+
+  A command it cannot read in full is blocked, not gated as the part it can read: a command sent as
+  a list whose items are not all strings (`["bash", "-lc", {…}]`), and in the generated OpenCode
+  plugin a `bash`/`shell` call whose `command` is not a string. An empty OpenCode command runs
+  nothing and is allowed.
 
   The install, install-script, hook and cannot-be-undone checks read the same carriers: `sh -c`
   (including a body built with the POSIX single-quote escape `'\''`), wrappers such as `env`,
