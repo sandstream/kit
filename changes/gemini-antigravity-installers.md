@@ -1,0 +1,3 @@
+### Fixed
+
+- **`gemini extensions install`, `gemini skills install` and `agy plugin install` are now triaged by the install gate instead of passing with exit 0.** kit wires its gate into Gemini CLI and Antigravity, yet their own installers, which add code that runs inside the agent, went through unread, and `docs/INSTALL_GATE.md` said only UI-only harnesses were uncovered. They are now read like `claude`/`codex plugin marketplace add`: a GitHub source runs `kit triage repo` (also after Gemini's `--ref`, `--path` and `--scope` values, and through `npx @google/gemini-cli`), a local path passes, an Antigravity store name (`firebase@antigravity-plugins-official`) passes, and any other source or no source is refused. Found by kit-research `relai-agent-eval-loop-vs-kit` (E2).
