@@ -148,12 +148,18 @@ describe(
       git("add", "-A");
       git("-c", "user.email=a@example.invalid", "-c", "user.name=a", "commit", "-qm", "init");
       const cli = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
+      // A Claude Code new enough for PreSkillShellCommand, whatever is installed here.
+      const bin = temp(t, "kit-portable-claude-");
+      writeFileSync(join(bin, "claude"), "#!/bin/sh\necho '2.1.334 (Claude Code)'\n", {
+        mode: 0o755,
+      });
       const run = (...args: string[]) =>
         spawnSync(process.execPath, [cli, "agent-config", ...args], {
           cwd: dir,
           encoding: "utf-8",
           env: {
             ...process.env,
+            PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
             HOME: home,
             KIT_NO_UPDATE_CHECK: "1",
             KIT_HIDE_HOOK_SKIP_BANNER: "1",
@@ -169,6 +175,7 @@ describe(
         portableGateCommand("gate-bash"),
         portableGateCommand("gate-bash"),
         portableGateCommand("gate-env"),
+        portableGateCommand("gate-bash"), // PreSkillShellCommand
       ]);
       assert.equal(existsSync(join(dir, ".claude", "settings.local.json")), false);
 
@@ -177,6 +184,7 @@ describe(
         portableGateCommand("gate-bash"),
         portableGateCommand("gate-bash"),
         portableGateCommand("gate-env"),
+        portableGateCommand("gate-bash"), // PreSkillShellCommand
       ]);
       assert.equal(existsSync(join(dir, ".claude", "settings.local.json")), false);
     });

@@ -89,7 +89,16 @@ function sameTarget(a: string, b: string): boolean {
     : a === b;
 }
 
-/** The kit gate commands a settings text wires, or null when it does not parse as an object. */
+/**
+ * The hook events a kit gate is wired on: PreToolUse, and PreSkillShellCommand for a skill's
+ * injected shell commands (src/skill-shell-gate.ts).
+ */
+const GATE_EVENTS = ["PreToolUse", "PreSkillShellCommand"] as const;
+
+/**
+ * The kit gate commands a settings text wires, one per hook entry on every gate event, or null
+ * when it does not parse as an object.
+ */
 export function kitGateCommands(text: string): string[] | null {
   let settings: unknown;
   try {
@@ -99,9 +108,11 @@ export function kitGateCommands(text: string): string[] | null {
   }
   if (settings === null || typeof settings !== "object" || Array.isArray(settings)) return null;
   const hooks = (settings as { hooks?: Record<string, unknown> }).hooks;
-  const pre = hooks && Array.isArray(hooks.PreToolUse) ? hooks.PreToolUse : [];
+  const groups = GATE_EVENTS.flatMap((e) =>
+    hooks && Array.isArray(hooks[e]) ? (hooks[e] as unknown[]) : [],
+  );
   const out: string[] = [];
-  for (const group of pre as { hooks?: { command?: unknown }[] }[]) {
+  for (const group of groups as { hooks?: { command?: unknown }[] }[]) {
     for (const h of Array.isArray(group?.hooks) ? group.hooks : []) {
       const cmd = h?.command;
       if (typeof cmd === "string" && KIT_GATES.some((s) => commandIncludesSubcommand(cmd, s))) {
@@ -178,10 +189,24 @@ function removalRefusal(wired: string[], next: string | null, name: string): str
   const after = kitGateCommands(next);
   if (after === null)
     return `the write would leave ${name} unparseable, which turns kit's gates off`;
-  if (wired.some((cmd) => !after.includes(cmd))) {
+  if (dropsAny(wired, after)) {
     return `the write would remove or change kit's gate hooks in ${name}`;
   }
   return null;
+}
+
+/**
+ * Whether `after` holds fewer copies of any entry than `before`. The same gate command runs on
+ * PreToolUse and on PreSkillShellCommand, so removing one of the two leaves the text in `after`.
+ */
+function dropsAny(before: string[], after: string[]): boolean {
+  const left = [...after];
+  return before.some((cmd) => {
+    const i = left.indexOf(cmd);
+    if (i < 0) return true;
+    left.splice(i, 1);
+    return false;
+  });
 }
 
 /**
