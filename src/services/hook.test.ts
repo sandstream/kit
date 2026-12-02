@@ -21,8 +21,8 @@ const NOW = Date.parse("2026-11-01T10:00:00Z");
 let dir: string;
 let file: string;
 
-function add(partial: Partial<ServiceEntry> & { name: string }): void {
-  mutateRegistry((reg) => {
+async function add(partial: Partial<ServiceEntry> & { name: string }): Promise<void> {
+  await mutateRegistry((reg) => {
     reg.services.push({
       kind: "container",
       ref: partial.name,
@@ -43,15 +43,15 @@ beforeEach(() => {
 afterEach(() => rmTemp(dir));
 
 describe("servicesPromptNotice", () => {
-  it("is silent with no session, no registry, or nothing to report", () => {
+  it("is silent with no session, no registry, or nothing to report", async () => {
     assert.equal(servicesPromptNotice(undefined, NOW, file), "");
     assert.equal(servicesPromptNotice("S1", NOW, file), "");
-    add({ name: "quiet" });
+    await add({ name: "quiet" });
     assert.equal(servicesPromptNotice("S1", NOW, file), "");
   });
 
-  it("tells the owner about a stop request, in one line, with both answers", () => {
-    add({
+  it("tells the owner about a stop request, in one line, with both answers", async () => {
+    await add({
       name: "db",
       stopRequest: {
         by: { agent: "codex", session: "C9999999" },
@@ -69,10 +69,10 @@ describe("servicesPromptNotice", () => {
     assert.equal(servicesPromptNotice("S2", NOW, file), "");
   });
 
-  it("warns when a lease ends within 30 minutes, and when it has ended", () => {
-    add({ name: "soon", leaseUntil: new Date(NOW + 20 * 60_000).toISOString() });
-    add({ name: "later", leaseUntil: new Date(NOW + 31 * 60_000).toISOString() });
-    add({ name: "past", leaseUntil: new Date(NOW - 60_000).toISOString() });
+  it("warns when a lease ends within 30 minutes, and when it has ended", async () => {
+    await add({ name: "soon", leaseUntil: new Date(NOW + 20 * 60_000).toISOString() });
+    await add({ name: "later", leaseUntil: new Date(NOW + 31 * 60_000).toISOString() });
+    await add({ name: "past", leaseUntil: new Date(NOW - 60_000).toISOString() });
     const line = servicesPromptNotice("S1", NOW, file);
     assert.match(line, /"soon" ends in 20 min/);
     assert.match(line, /"past" has ended/);
@@ -83,22 +83,22 @@ describe("servicesPromptNotice", () => {
     const { writeFileSync } = await import("node:fs");
     writeFileSync(file, "{nope");
     assert.equal(servicesPromptNotice("S1", NOW, file), "");
-    assert.deepEqual(servicesSessionStart("S1", "/repo", NOW, file), []);
-    assert.deepEqual(servicesSessionEnd("S1", NOW, file), []);
+    assert.deepEqual(await servicesSessionStart("S1", "/repo", NOW, file), []);
+    assert.deepEqual(await servicesSessionEnd("S1", NOW, file), []);
   });
 });
 
 describe("servicesSessionEnd / servicesSessionStart", () => {
-  it("marks the ended session's entries, and the next session in the project hears about them", () => {
-    add({ name: "db" });
-    add({ name: "other-session", owner: { agent: "claude", session: "S2" } });
-    add({ name: "elsewhere", project: "/other" });
-    assert.deepEqual(servicesSessionEnd("S1", NOW, file), ["db", "elsewhere"]);
+  it("marks the ended session's entries, and the next session in the project hears about them", async () => {
+    await add({ name: "db" });
+    await add({ name: "other-session", owner: { agent: "claude", session: "S2" } });
+    await add({ name: "elsewhere", project: "/other" });
+    assert.deepEqual(await servicesSessionEnd("S1", NOW, file), ["db", "elsewhere"]);
     const reg = readRegistry(file);
     assert.ok(reg.services.find((e) => e.name === "db")!.ownerEndedAt);
     assert.equal(reg.services.find((e) => e.name === "other-session")!.ownerEndedAt, undefined);
 
-    const lines = servicesSessionStart("S3", "/repo", NOW, file);
+    const lines = await servicesSessionStart("S3", "/repo", NOW, file);
     assert.equal(lines.length, 1);
     assert.match(
       lines[0]!,
@@ -107,17 +107,17 @@ describe("servicesSessionEnd / servicesSessionStart", () => {
     assert.match(lines[0]!, /kit services ls/);
   });
 
-  it("a resumed session takes its entries back", () => {
-    add({ name: "db" });
-    servicesSessionEnd("S1", NOW, file);
-    assert.deepEqual(servicesSessionStart("S1", "/repo", NOW, file), []);
+  it("a resumed session takes its entries back", async () => {
+    await add({ name: "db" });
+    await servicesSessionEnd("S1", NOW, file);
+    assert.deepEqual(await servicesSessionStart("S1", "/repo", NOW, file), []);
     assert.equal(readRegistry(file).services[0]!.ownerEndedAt, undefined);
   });
 
-  it("does not write the file when the session owns nothing", () => {
-    add({ name: "db", owner: { agent: "claude", session: "S2" } });
+  it("does not write the file when the session owns nothing", async () => {
+    await add({ name: "db", owner: { agent: "claude", session: "S2" } });
     const before = readRegistry(file);
-    assert.deepEqual(servicesSessionEnd("S1", NOW, file), []);
+    assert.deepEqual(await servicesSessionEnd("S1", NOW, file), []);
     assert.deepEqual(readRegistry(file), before);
   });
 });

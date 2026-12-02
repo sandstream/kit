@@ -22,8 +22,8 @@ export function lockWaitMs(env: Record<string, string | undefined> = process.env
   return Math.min(Math.max(Number(raw), WAIT_MS), MAX_WAIT_MS);
 }
 
-function timedOut(waitMs: number): Error {
-  return new Error(`Timed out waiting for the audit lock after ${waitMs} ms.`);
+function timedOut(budget: Budget): Error {
+  return new Error(`Timed out waiting for the ${budget.label} lock after ${budget.waitMs} ms.`);
 }
 const localLocks = new Set<string>();
 
@@ -68,17 +68,19 @@ function busy(error: unknown): boolean {
 interface Budget {
   deadline: number;
   waitMs: number;
+  /** What the lock guards, for the timeout message. */
+  label: string;
 }
 
 async function wait(budget: Budget): Promise<void> {
   const remaining = budget.deadline - performance.now();
-  if (remaining <= 0) throw timedOut(budget.waitMs);
+  if (remaining <= 0) throw timedOut(budget);
   await delay(Math.min(20, remaining));
 }
 
 async function acquire(database: DatabaseSync, budget: Budget): Promise<void> {
   for (;;) {
-    if (performance.now() >= budget.deadline) throw timedOut(budget.waitMs);
+    if (performance.now() >= budget.deadline) throw timedOut(budget);
     try {
       database.exec("BEGIN IMMEDIATE");
       return;
@@ -97,13 +99,15 @@ async function acquire(database: DatabaseSync, budget: Budget): Promise<void> {
  * The callback receives the monotonic acquisition deadline for any bounded retry.
  * Do not open raw validation descriptors: closing one can release another SQLite lock.
  * Path checks reject ordinary substitution, but cannot secure hostile parent directories.
+ * `label` names what the lock guards in the timeout message.
  */
 export async function withSqliteMutex<T>(
   path: string,
   operation: (deadline: number) => Promise<T>,
+  label = "audit",
 ): Promise<T> {
   const waitMs = lockWaitMs();
-  const budget: Budget = { deadline: performance.now() + waitMs, waitMs };
+  const budget: Budget = { deadline: performance.now() + waitMs, waitMs, label };
   while (localLocks.has(path)) await wait(budget);
   localLocks.add(path);
   let database: DatabaseSync | undefined;

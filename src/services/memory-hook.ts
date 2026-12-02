@@ -32,5 +32,5 @@ export async function servicesStartLines(): Promise<string[]> {
 
 /** Mark the services this session still owns before the process goes (one file write). */
 export async function markServicesAtSessionEnd(): Promise<void> {
-  servicesSessionEnd(await hookSessionId());
+  await servicesSessionEnd(await hookSessionId());
 }
