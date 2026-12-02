@@ -96,7 +96,7 @@ interface PlaintextCredential {
  * before it is opened, so a FIFO, socket, device or directory is never opened, and the opened
  * handle must be that same file, so a swap between the check and the open is refused.
  */
-function readSmall(
+export function readSmall(
   path: string,
   checked = false,
 ): { text: string; mtimeMs: number; mode: number } | null {
@@ -146,17 +146,23 @@ const SSH_FILE_LIMIT = 50;
  * `id_rsa` is. A symlink is kept, as main kept a symlinked `id_*` (dotfiles managers link keys);
  * `readSmall` follows it only to a regular file. Sockets and directories are skipped.
  */
-function sshKeys(home: string): { path: string[]; what: string }[] {
+export function sshKeyFileNames(home: string): string[] {
   try {
     return readdirSync(join(home, ".ssh"), { withFileTypes: true })
       .filter((d) => (d.isFile() || d.isSymbolicLink()) && !NOT_A_KEY.test(d.name))
       .map((d) => d.name)
       .sort()
-      .slice(0, SSH_FILE_LIMIT)
-      .map((n) => ({ path: [".ssh", n], what: "SSH key without a passphrase" }));
+      .slice(0, SSH_FILE_LIMIT);
   } catch {
     return [];
   }
+}
+
+function sshKeys(home: string): { path: string[]; what: string }[] {
+  return sshKeyFileNames(home).map((n) => ({
+    path: [".ssh", n],
+    what: "SSH key without a passphrase",
+  }));
 }
 
 /** The credential files present under `home`. Reads markers, never returns a value. */
