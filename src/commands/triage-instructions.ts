@@ -5,11 +5,17 @@ import { c } from "../utils/colors.js";
 import { hasFlag } from "../utils/flags.js";
 import { filesReadPhrase, scanInstructions, type InstructionScan } from "../instruction-scan.js";
 import { INSTRUCTION_SCAN_FLOOR, sanitizeInstructionDisplay } from "../instruction-scan-text.js";
+import { unreadRuleDirs } from "../agent-unread-surfaces.js";
 
 const NOT_READ =
   "README files are not read: install lines written for people (`curl … | sh`) would be false positives.";
 
-function render(scan: InstructionScan): void {
+/** Other harnesses' rule folders present here and not read: named, never a finding. */
+function notReadHere(scan: InstructionScan, isDir: boolean): string[] {
+  return isDir ? unreadRuleDirs(scan.root) : [];
+}
+
+function render(scan: InstructionScan, present: string[]): void {
   console.log(`${c.bold}kit triage instructions${c.reset}: ${scan.root}`);
   if (scan.files.length === 0 && scan.complete) {
     console.log(
@@ -31,6 +37,8 @@ function render(scan: InstructionScan): void {
       : `${c.green}no finding${c.reset}`;
   console.log(`\n  ${filesReadPhrase(scan, "instruction file(s)")}: ${verdict}.`);
   console.log(`  ${c.dim}${INSTRUCTION_SCAN_FLOOR} ${NOT_READ}${c.reset}`);
+  if (present.length > 0)
+    console.log(`  ${c.dim}i present here and not read: ${present.join(", ")}${c.reset}`);
 }
 
 function displayScan(scan: InstructionScan): InstructionScan {
@@ -65,7 +73,11 @@ export async function cmdTriageInstructions(args: string[]): Promise<boolean> {
   }
   const scan = scanInstructions(target, isDir);
   const display = displayScan(scan);
-  if (json) console.log(JSON.stringify({ ...display, notRead: NOT_READ }, null, 2));
-  else render(display);
+  const present = notReadHere(scan, isDir);
+  if (json)
+    console.log(
+      JSON.stringify({ ...display, notRead: NOT_READ, presentNotRead: present }, null, 2),
+    );
+  else render(display, present);
   return scan.complete && scan.findings.length === 0;
 }
