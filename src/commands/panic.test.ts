@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdPanic } from "./panic.js";
@@ -48,5 +48,76 @@ describe("kit panic — hardware mandate", () => {
     // Identity was NOT rotated (no fresh file key minted) and nothing was revoked.
     assert.equal(tryLoadIdentity()?.id, id0.id, "identity must be unchanged (no rotation)");
     assert.equal(loadRevocations().length, 0, "no revocation recorded");
+  });
+});
+
+// kit-research `artex-divd-incident-and-advisories-vs-kit`, plan item 2: the checklist names this
+// project's own secrets and the accounts behind its agent harnesses, not only a fixed list.
+describe("kit panic — project checklist", () => {
+  let idDir: string;
+  let cwd: string;
+  const saved = { id: process.env.KIT_IDENTITY_DIR, argv: process.argv, cwd: process.cwd() };
+  const anchor = process.env.KIT_AUDIT_ANCHOR;
+  const log = console.log;
+
+  beforeEach(() => {
+    idDir = mkdtempSync(join(tmpdir(), "kit-panic-id-"));
+    cwd = mkdtempSync(join(tmpdir(), "kit-panic-proj-"));
+    process.env.KIT_IDENTITY_DIR = idDir;
+    process.env.KIT_AUDIT_ANCHOR = "0";
+    delete process.env.KIT_REQUIRE_HARDWARE_IDENTITY;
+    loadOrCreateIdentity();
+    process.chdir(cwd);
+    process.argv = ["node", "kit", "panic"];
+  });
+  afterEach(() => {
+    console.log = log;
+    process.env.KIT_IDENTITY_DIR = saved.id;
+    if (anchor === undefined) delete process.env.KIT_AUDIT_ANCHOR;
+    else process.env.KIT_AUDIT_ANCHOR = anchor;
+    process.argv = saved.argv;
+    process.chdir(saved.cwd);
+    rmTemp(idDir);
+    rmTemp(cwd);
+  });
+
+  async function panicOutput(): Promise<string> {
+    const out: string[] = [];
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    assert.equal(await cmdPanic(), true);
+    console.log = log;
+    return out.join("\n");
+  }
+
+  it("lists declared secret names, never values, and the harness accounts", async () => {
+    writeFileSync(
+      join(cwd, ".kit.toml"),
+      '[secrets.keys]\nOPENAI_API_KEY = { source = "infisical", name = "OPENAI_API_KEY" }\n',
+    );
+    writeFileSync(join(cwd, ".env.example"), "DATABASE_URL=postgres://u:hunter2@db/x\n");
+    mkdirSync(join(cwd, ".codex"));
+    writeFileSync(join(cwd, "CLAUDE.md"), "# rules\n");
+    const out = await panicOutput();
+    assert.match(out, /infisical: OPENAI_API_KEY .*kit secrets incident infisical/);
+    assert.match(out, /\.env\.example only: DATABASE_URL/);
+    assert.doesNotMatch(out, /hunter2/, "a template value must never be printed");
+    assert.match(out, /Claude Code → Anthropic/);
+    assert.match(out, /Codex → OpenAI/);
+    assert.doesNotMatch(out, /Gemini CLI →/, "a harness that is not configured is not listed");
+  });
+
+  it("says so when the manifest cannot be read, without quoting it", async () => {
+    writeFileSync(
+      join(cwd, ".kit.toml"),
+      '[secrets.keys]\nX = { source = "config", value = "s3cr3t-v4lue"\n',
+    );
+    const out = await panicOutput();
+    assert.match(out, /could not read \.kit\.toml .*NOT listed/);
+    assert.doesNotMatch(out, /s3cr3t-v4lue/);
+  });
+
+  it("says so when there is no manifest at all", async () => {
+    const out = await panicOutput();
+    assert.match(out, /kit cannot list this project's secrets; check them by hand/);
   });
 });
