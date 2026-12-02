@@ -228,3 +228,27 @@ it("skips when no OpenCode project is present", async () => {
     rmTemp(dir);
   }
 });
+it("refuses a shell call whose command is not a string, in both plugin forms", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kit-ocgate-nonstring-"));
+  try {
+    mkdirSync(join(dir, ".opencode"), { recursive: true });
+    await installInstallGateOpenCode(dir);
+    const mod = await import(
+      pathToFileURL(join(dir, ".opencode", "plugin", "kit-install-gate.js")).href
+    );
+    const v1 = (await mod.kitInstallGate())["tool.execute.before"];
+    let v2: ((event: unknown) => Promise<void>) | undefined;
+    await mod.default.setup({ tool: { hook: async (_n: string, fn: typeof v2) => (v2 = fn) } });
+    const bad = [["npm", "install", "x"], { cmd: "npm i x" }, 7, null, undefined];
+    for (const command of bad) {
+      const label = JSON.stringify(command) ?? "undefined";
+      await assert.rejects(v1({ tool: "bash" }, { args: { command } }), /not a string/, label);
+      await assert.rejects(v2!({ tool: "shell", input: { command } }), /not a string/, label);
+    }
+    // An empty command runs nothing and stays allowed; other tools are still not gated.
+    await assert.doesNotReject(v1({ tool: "bash" }, { args: { command: "" } }));
+    await assert.doesNotReject(v2!({ tool: "read", input: { command: 7 } }));
+  } finally {
+    rmTemp(dir);
+  }
+});
