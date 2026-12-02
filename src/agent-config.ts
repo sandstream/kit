@@ -928,10 +928,10 @@ async function rewriteWiredInstallGate(
   file: string,
   path: string,
   settings: { hooks?: Record<string, SettingsHookGroup[]> },
-  refreshed: boolean,
   desired: string,
-  skill: SkillShellWiring,
+  change: { refreshed: boolean; skill: SkillShellWiring },
 ): Promise<HookInstallResult> {
+  const { refreshed, skill } = change;
   const mcp = addOrchestrationGateGroup(settings.hooks?.PreToolUse ?? [], gateHook(desired));
   if (!refreshed && !mcp && !skill.changed)
     return { file, action: "unchanged", detail: skill.note ?? "install-gate already wired" };
@@ -984,7 +984,10 @@ export async function installInstallGate(cwd: string = process.cwd()): Promise<H
   const skill = wireSkillShellGate(hooks, gateHook(desired), claudeCodeVersion());
   if (existing.found) {
     markGatesInstalled(cwd); // gate present → record it for liveness (idempotent)
-    return rewriteWiredInstallGate(file, path, settings, existing.updated, desired, skill);
+    return rewriteWiredInstallGate(file, path, settings, desired, {
+      refreshed: existing.updated,
+      skill,
+    });
   }
 
   pre.push({ matcher: GATE_BASH_MATCHER, hooks: [gateHook(desired)] });
