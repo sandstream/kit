@@ -125,6 +125,13 @@ export async function cmdSupplyChain(): Promise<boolean> {
   return fails === 0;
 }
 
+/** A skip row (something kit did not read) is not a pass, so it does not get a check mark. */
+function auditMark(status: string): string {
+  if (status === "fail") return `${c.red}✗${c.reset}`;
+  if (status === "warn") return `${c.yellow}!${c.reset}`;
+  return status === "skip" ? `${c.dim}-${c.reset}` : `${c.green}✓${c.reset}`;
+}
+
 export async function cmdAgentAudit(): Promise<boolean> {
   const jsonMode = hasFlag(process.argv, "--json");
   const drift = await import("../user-surface-drift.js");
@@ -152,6 +159,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
   const { claudeSandboxNetworkRow } = await import("../claude-sandbox-network.js");
   const { runClaudeDesktopAudit } = await import("../agent-audit-claude-desktop.js");
   const { checkClineAutoApprove } = await import("../check-cline-auto-approve.js");
+  const { unreadSurfaceRows } = await import("../agent-unread-surfaces.js");
   const results = [
     ...runAgentAudit(process.cwd()),
     ...runUserAgentAudit(process.cwd(), homedir(), process.env),
@@ -165,6 +173,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
     ...runT3Audit(process.cwd(), homedir(), process.env),
     ...[claudeSandboxNetworkRow(process.cwd())].filter((r) => r.status !== "skip"),
     ...checkClineAutoApprove(homedir(), process.env),
+    ...unreadSurfaceRows(process.cwd(), homedir(), process.env),
   ];
   const ledger = ledgerMod.runRuleLedger(process.cwd(), homedir(), process.env, {
     record: !isReadOnlyMode(),
@@ -184,13 +193,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
     `${c.bold}kit agent-audit${c.reset}  ${c.dim}agent/MCP configs + hooks + risky grants and writes${c.reset}`,
   );
   for (const r of results) {
-    const mark =
-      r.status === "fail"
-        ? `${c.red}✗${c.reset}`
-        : r.status === "warn"
-          ? `${c.yellow}!${c.reset}`
-          : `${c.green}✓${c.reset}`;
-    console.log(`  ${mark} ${r.name}  ${c.dim}${r.detail}${c.reset}`);
+    console.log(`  ${auditMark(r.status)} ${r.name}  ${c.dim}${r.detail}${c.reset}`);
     if (r.suggestion) console.log(`      ${c.dim}${r.suggestion}${c.reset}`);
   }
   for (const line of ledgerMod.ledgerLines(ledger)) console.log(`  ${c.dim}${line}${c.reset}`);
