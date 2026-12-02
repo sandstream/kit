@@ -439,3 +439,40 @@ describe("kit secrets incident: HMAC key identity and snapshot format", () => {
     }
   });
 });
+
+// kit-research `artex-divd-incident-and-advisories-vs-kit`, plan item 3: a credential that issues
+// other credentials gets a line saying rotation does not revoke what it already issued.
+describe("kit secrets incident: credentials that issue credentials", () => {
+  it("adds the revoke-at-the-provider step under issuer keys only", async () => {
+    const cwd = tempProject();
+    try {
+      const h = harness(cwd);
+      const config = configFor({
+        GOOGLE_OAUTH_CLIENT_SECRET: { source: "1password", ref: "op://Dev/oauth/credential" },
+        GITHUB_APP_PRIVATE_KEY: { source: "1password", ref: "op://Dev/app/credential" },
+        STRIPE_SECRET_KEY: { source: "1password", ref: "op://Dev/payments/credential" },
+      });
+      assert.equal(await runSecretsIncident(["1password"], config, h.deps), true);
+      const plan = h.lines.slice(
+        0,
+        h.lines.findIndex((l) => l.includes("Evidence plan")),
+      );
+      const hintAfter = (name: string) => {
+        const i = plan.findIndex((l) => l.includes(name));
+        return plan[i + 2] ?? "";
+      };
+      assert.match(
+        hintAfter("GOOGLE_OAUTH_CLIENT_SECRET"),
+        /OAuth client secret: rotating it does not revoke tokens/,
+      );
+      assert.match(
+        hintAfter("GITHUB_APP_PRIVATE_KEY"),
+        /GitHub App private key: .*installation tokens/,
+      );
+      assert.doesNotMatch(hintAfter("STRIPE_SECRET_KEY"), /does not revoke/);
+      assertNoValues(cwd, h.lines);
+    } finally {
+      rmTemp(cwd);
+    }
+  });
+});

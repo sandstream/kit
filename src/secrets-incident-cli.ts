@@ -21,6 +21,7 @@ import { loadConfig, type kitConfig, type SecretKeyConfig } from "./config.js";
 import { appendAuditEventDirect } from "./audit.js";
 import { EVIDENCE_LIMIT, evidencePlan, type EvidenceStep } from "./secrets-evidence-plan.js";
 import { resetInfisicalCache, resolveViaBackend } from "./secret-backends.js";
+import { issuerRevokeHint } from "./secrets-issuer-hint.js";
 import {
   buildInventory,
   isKnownBackend,
@@ -212,6 +213,8 @@ function printPlan(backend: string, entries: InventoryEntry[], deps: IncidentDep
   for (const e of entries) {
     deps.out(`  ${c.bold}${e.name}${c.reset}  ${c.dim}(${e.rotation.kind})${c.reset}`);
     deps.out(`    ${e.rotation.command}`);
+    const issuer = issuerRevokeHint(e.name);
+    if (issuer) deps.out(`    ${c.yellow}⚠ ${issuer}${c.reset}`);
   }
   deps.out("");
 }
