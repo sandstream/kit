@@ -240,8 +240,9 @@ Those are a separate supply chain worth understanding:
   runs the checkout's own code (`go run ./…`, `cargo run`, `node ./…`,
   `python -m <a package in the checkout>`, `npm run`, `uv run`), whatever a
   commit or branch puts there runs before anyone reads it. A package runner
-  without a version (`npx -y <pkg>`, `uvx <pkg>`) runs whatever was published
-  last. `kit agent-audit` warns (low) on both, and calls the runner unpinned
+  without a version (`npx -y <pkg>`, `uvx <pkg>`, and the same runners spelled
+  `npm exec -y <pkg>`, `npm x`, `uv tool run <pkg>`, `pnpm dlx`, `yarn dlx`,
+  `bunx`, `pipx run`) runs whatever was published last. `kit agent-audit` warns (low) on both, and calls the runner unpinned
   as `kit triage skill` does. Pinned means, per ecosystem: npm
   `name@1.2.3` (an exact semver, not `^1.2.3`, `1` or `latest`), PyPI
   `name==1.2.3` or uv's `name@1.2.3` (not `>=` or `~=`), and a git source only

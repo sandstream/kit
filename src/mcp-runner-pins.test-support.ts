@@ -46,4 +46,13 @@ export const PIN_CASES: [string, string[], string | null][] = [
   ["npx", ["-y", "x@1"], "npx x@1"],
   ["npx", ["-y", "x@2026-dev"], "npx x@2026-dev"],
   ["npx", ["-y", "x@latest"], "npx x@latest"],
+  // The same runners spelled as a subcommand (kit-research `safe-anything-vs-kit`).
+  ["npm", ["exec", "-y", "example-mcp"], "npm exec example-mcp"],
+  ["npm", ["exec", "--yes", "--", "example-mcp"], "npm exec example-mcp"],
+  ["npm", ["exec", "--package=example-mcp", "--", "example-cli"], "npm exec example-mcp"],
+  ["npm", ["exec", "-y", "example-mcp@1.2.3"], null],
+  ["npm", ["x", "-y", "example-mcp"], "npm x example-mcp"],
+  ["uv", ["tool", "run", "example-mcp"], "uv tool run example-mcp"],
+  ["uv", ["tool", "run", "--from", "example-mcp==1.2.3", "example-mcp"], null],
+  ["uv", ["tool", "run", "example-mcp@1.2.3"], null],
 ];
