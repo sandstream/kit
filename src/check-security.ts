@@ -2315,6 +2315,7 @@ async function runPrimarySecurityChecks(
           checkMavenSbomCoverage(root),
           checkGuardDog(root),
           checkAllowScripts(root),
+          import("./check-crypto-inventory.js").then((m) => m.checkCryptoInventory(root)),
         ];
   const lockfileResults = level === "repo" ? [] : await checkLockfilesCommitted(root);
   const codeResults = level === "repo" ? [] : await checkCodeGuardrails(root);
