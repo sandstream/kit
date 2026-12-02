@@ -113,6 +113,24 @@ describe("runCodexApprovals", () => {
   });
 });
 
+// kit-research `redamon-vs-kit` (E2): the row said "or keep sandbox_mode = "workspace-write" or
+// stricter" beside a layer that already had `sandbox_mode = "read-only"`, and the row stayed.
+describe("approvals-off suggestion", () => {
+  it("names only a remedy that clears the row", (t) => {
+    const s = fixture(t, {
+      "proj/.codex/config.toml": 'approval_policy = "never"\nsandbox_mode = "read-only"\n',
+    });
+    const [row] = runCodexApprovals(s.root, s.home, {});
+    assert.equal(row?.name, "approvals off: Codex .codex/config.toml");
+    assert.doesNotMatch(row?.suggestion ?? "", /sandbox_mode/);
+    assert.match(row?.suggestion ?? "", /approval_policy = "on-request"/);
+    const fixed = fixture(t, {
+      "proj/.codex/config.toml": 'approval_policy = "on-request"\nsandbox_mode = "read-only"\n',
+    });
+    assert.deepEqual(runCodexApprovals(fixed.root, fixed.home, {}), []);
+  });
+});
+
 describe("kit agent-audit", () => {
   it("reports a project Codex config with approvals and sandbox off", (t) => {
     const s = fixture(t, { "proj/.codex/config.toml": BOTH });

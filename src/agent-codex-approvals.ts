@@ -116,8 +116,7 @@ function approvalsOffText(
   if (off.approvals) {
     return {
       detail: `${set}: Codex runs commands without a prompt; only its sandbox limits what they reach`,
-      suggestion:
-        'set approval_policy = "on-request", or keep sandbox_mode = "workspace-write" or stricter',
+      suggestion: 'set approval_policy = "on-request"',
     };
   }
   return {
