@@ -2,13 +2,18 @@
  * Default skill posture, for `kit agent-audit`: which skills the agent has in this checkout
  * (`<dir>/<name>/SKILL.md` for Claude Code's `.claude/skills` and Codex's `.agents/skills` and
  * `.codex/skills`) and at user level (`~/.claude/skills`, `~/.agents/skills` and the Codex home's
- * `skills`), what tools each declares (`allowed-tools`), and who may invoke it.
+ * `skills`), which tools each pre-approves (`allowed-tools`) and removes (`disallowed-tools`), and
+ * who may invoke it.
  *
- * `kit skill test` already judges one skill's scope. What nobody printed was the set the agent is
- * actually carrying, with the spec defaults written out. A skill with no `allowed-tools` claims every
- * tool, and one without `disable-model-invocation` may be invoked by the model on its own; both are
- * the defaults, so a skill that says nothing is the one with the widest posture. Each row says which
- * values were declared and which are defaults. Read-only; nothing is run.
+ * `kit skill test` already reads one skill's frontmatter. What nobody printed was the set the agent
+ * is actually carrying, with the spec defaults written out. `allowed-tools` lists tools that run
+ * without asking during the turn that invokes the skill; it does not restrict the skill's tools
+ * (code.claude.com/docs/en/skills; agentskills.io/specification: "pre-approved to run"), so a skill
+ * without it pre-approves nothing. `disallowed-tools` (Claude Code) removes tools while the skill is
+ * active. A skill without `disable-model-invocation` may be invoked by the model on its own, the
+ * default. Each row says which values were declared and which are defaults. Read-only; nothing is
+ * run. Only a wildcard pre-approval warns; how to score other pre-approvals is an owner decision
+ * (kit-research `redamon-vs-kit`, O1).
  *
  * Other harnesses keep project skills in folders this row does not read (`.cursor/skills`,
  * `.opencode/skills`, `.gemini/skills`, `.github/skills`, `.grok/skills`). A skill installed there
@@ -118,14 +123,21 @@ export function readSkillPostures(
   return out;
 }
 
-/** `allowed-tools` as one phrase, and whether it is a bounded declaration. */
-export function toolsPhrase(m: SkillManifest): { text: string; bounded: boolean } {
+/** `allowed-tools` (pre-approved) and `disallowed-tools` (removed) as one phrase; wildcard warns. */
+export function toolsPhrase(m: SkillManifest): { text: string; wildcard: boolean } {
   const tools = m.allowedTools;
-  if (tools === undefined) return { text: "allowed-tools not declared: all tools", bounded: false };
+  const removed = m.disallowedTools?.length
+    ? `, disallowed-tools (removed): ${m.disallowedTools.map(shown).join(", ")}`
+    : "";
+  const phrase = (text: string, wildcard = false) => ({ text: text + removed, wildcard });
+  if (tools === undefined) return phrase("allowed-tools not declared: no tool pre-approved");
   if (tools.some((t) => t === "*" || t === "all"))
-    return { text: `allowed-tools: ${tools.map(shown).join(", ")} (wildcard)`, bounded: false };
-  if (tools.length === 0) return { text: "allowed-tools: none", bounded: true };
-  return { text: `allowed-tools: ${tools.map(shown).join(", ")}`, bounded: true };
+    return phrase(
+      `allowed-tools: ${tools.map(shown).join(", ")} (wildcard: every tool pre-approved)`,
+      true,
+    );
+  if (tools.length === 0) return phrase("allowed-tools: none");
+  return phrase(`allowed-tools (pre-approved): ${tools.map(shown).join(", ")}`);
 }
 
 /** Who may invoke the skill, with `(default)` on each value the skill did not declare. */
@@ -186,7 +198,7 @@ function postureRow(p: SkillPosture): SecurityCheckResult {
   if (!p.manifest) return row("warn", label, "SKILL.md could not be read");
   const tools = toolsPhrase(p.manifest);
   const detail = `${tools.text}; ${invocationPhrase(p.manifest)}`;
-  return row(tools.bounded ? "pass" : "warn", label, detail);
+  return row(tools.wildcard ? "warn" : "pass", label, detail);
 }
 
 /** The posture row, then a row naming any native executable in the skill's folder. */
@@ -196,8 +208,8 @@ function postureRows(p: SkillPosture): SecurityCheckResult[] {
 }
 
 /**
- * One row per installed skill. An undeclared or wildcard `allowed-tools` is a `warn`, the same
- * judgement `kit skill test` makes; nothing here is a `fail`, so the exit code of
+ * One row per installed skill. A wildcard `allowed-tools` is a `warn`, the same judgement
+ * `kit skill test` makes; nothing here is a `fail`, so the exit code of
  * `kit agent-audit` does not change.
  */
 export function runAgentSkillPosture(

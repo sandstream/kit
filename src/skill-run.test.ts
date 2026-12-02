@@ -65,6 +65,10 @@ describe("discoverSkills", () => {
   });
 });
 
+/** A skill whose `allowed-tools` pre-approves every tool: the scope check's one failing case. */
+const WILDCARD = (name: string): string =>
+  `name: ${name}\ndescription: "Does one thing."\nallowed-tools: "*"`;
+
 describe("runSkillGate", () => {
   it("passes a well-formed skill and names each check after it", () => {
     const root = repo();
@@ -80,13 +84,13 @@ describe("runSkillGate", () => {
     assert.equal(
       r.checks.find((c) => c.name === "alpha: scope")?.status,
       "pass",
-      "a bounded allowed-tools list is the passing case",
+      "an allowed-tools list without a wildcard passes",
     );
   });
 
-  it("FAILS a skill that declares no tool scope — the defect this gate was built for", () => {
+  it("FAILS a skill that pre-approves every tool (allowed-tools: *)", () => {
     const root = repo();
-    writeSkill(root, "skills", "alpha", `name: alpha\ndescription: "Does one specific thing."`);
+    writeSkill(root, "skills", "alpha", WILDCARD("alpha"));
     const r = runSkillGate(root);
     assert.equal(r.ok, false);
     const scope = r.checks.find((c) => c.name === "alpha: scope");
@@ -154,7 +158,7 @@ describe("runSkillGate", () => {
     const body = "Body text that is long enough to be a real skill body.\n";
     const dir = writeSkill(root, "skills", "alpha", GOOD("alpha"), body);
     pin(dir, GOOD("alpha"), `# alpha\n\n${body}`);
-    writeSkill(root, "skills", "beta", `name: beta\ndescription: "Does one specific thing."`);
+    writeSkill(root, "skills", "beta", WILDCARD("beta"));
     const r = runSkillGate(root);
     assert.equal(r.ok, false);
     assert.equal(r.checks.find((c) => c.name === "alpha: scope")?.status, "pass");

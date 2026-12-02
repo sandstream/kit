@@ -40,8 +40,8 @@ describe("skill posture phrases", () => {
   it("writes out the spec defaults when a skill declares nothing", () => {
     const m = parseSkillManifest("---\nname: a\ndescription: d\n---\nb");
     assert.deepEqual(toolsPhrase(m), {
-      text: "allowed-tools not declared: all tools",
-      bounded: false,
+      text: "allowed-tools not declared: no tool pre-approved",
+      wildcard: false,
     });
     assert.equal(invocationPhrase(m), "model-invocable (default), user-invokable (default)");
   });
@@ -50,7 +50,10 @@ describe("skill posture phrases", () => {
     const m = parseSkillManifest(
       "---\nname: a\nallowed-tools: Read, Bash\ndisable-model-invocation: true\nuser-invokable: false\n---\nb",
     );
-    assert.deepEqual(toolsPhrase(m), { text: "allowed-tools: Read, Bash", bounded: true });
+    assert.deepEqual(toolsPhrase(m), {
+      text: "allowed-tools (pre-approved): Read, Bash",
+      wildcard: false,
+    });
     assert.equal(invocationPhrase(m), "model-invocation disabled, not user-invokable");
   });
 });
@@ -68,14 +71,14 @@ describe("runAgentSkillPosture", () => {
     assert.deepEqual(byName.get("skill fixture-audit (project)"), {
       category: "exposure",
       name: "skill fixture-audit (project)",
-      status: "warn",
+      status: "pass",
       detail:
-        "allowed-tools not declared: all tools; model-invocable (default), user-invokable (default)",
+        "allowed-tools not declared: no tool pre-approved; model-invocable (default), user-invokable (default)",
     });
     assert.equal(byName.get("skill fixture-lint (user)")?.status, "pass");
     assert.equal(
       byName.get("skill fixture-lint (user)")?.detail,
-      "allowed-tools: Read, Grep, Bash; model-invocation disabled, user-invokable (default)",
+      "allowed-tools (pre-approved): Read, Grep, Bash; model-invocation disabled, user-invokable (default)",
     );
     assert.match(byName.get("skill fixture-notes (user)")?.detail ?? "", /^allowed-tools: none;/);
     assert.equal(byName.get("skill fixture-any (user)")?.status, "warn");
@@ -124,9 +127,12 @@ describe("kit agent-audit prints the skill posture", () => {
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(
       r.stdout,
-      /! skill fixture-audit \(project\) {2}allowed-tools not declared: all tools/,
+      /✓ skill fixture-audit \(project\) {2}allowed-tools not declared: no tool pre-approved/,
     );
-    assert.match(r.stdout, /✓ skill fixture-lint \(user\) {2}allowed-tools: Read, Grep, Bash/);
+    assert.match(
+      r.stdout,
+      /✓ skill fixture-lint \(user\) {2}allowed-tools \(pre-approved\): Read, Grep, Bash/,
+    );
   });
 });
 

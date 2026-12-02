@@ -9,7 +9,7 @@
  * is the default failure, not the exception."* This module is the invocation.
  *
  * WHAT IT DECIDES, AND WHAT IT REFUSES TO. Only module discipline: the contract is declared,
- * the trigger does not collide with a sibling, the tool scope is BOUNDED, and the module
+ * the trigger does not collide with a sibling, `allowed-tools` pre-approves no wildcard, and the module
  * surface still matches its committed snapshot. It never judges whether a skill's output is
  * good — that is a model judgement, delegated to an eval harness and never run by kit
  * (ADR-0001). A skill that passes here is well-engineered, not necessarily useful.

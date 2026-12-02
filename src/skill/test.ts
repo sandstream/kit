@@ -1,7 +1,7 @@
 /**
  * `kit skill test` — deterministic module-discipline linter for a `SKILL.md` (P1).
  * Thesis: an agent skill is becoming a software MODULE, so it inherits the module
- * lifecycle — a declared contract, trigger discipline, a least-privilege scope, and CI
+ * lifecycle — a declared contract, trigger discipline, a declared tool surface, and CI
  * regression. Six of the seven SE practices in the note are deterministic (kit's
  * zero-LLM wheelhouse); one — rubric grading, "is the output any GOOD?" — is
  * irreducibly an LLM judgement and is DELEGATED to an eval harness, never run here.
@@ -11,12 +11,12 @@
  * snapshot):
  *   contract    — required frontmatter present + within the agentskills.io limits (definition of done)
  *   trigger     — a trigger is declared + no sibling collision  (trigger tests, det. half)
- *   scope       — least-privilege manifest declared (bounded)   (least-privilege, declared half)
+ *   scope       — what the manifest pre-approves (`allowed-tools`) and removes (`disallowed-tools`)
  *   regression  — contract+trigger+scope fingerprint vs snapshot (CI regression)
  *
  * HONEST SEAMS — stated in the output, never papered over:
- *   - negative controls + runtime scope ADHERENCE ("does it refrain from / stay within
- *     its declared scope when it actually RUNS") need the skill executed under the
+ *   - negative controls + runtime ADHERENCE ("what does it actually call when it RUNS")
+ *     need the skill executed under the
  *     exec-broker (observe/enforce). That is a runtime pass (P2), not this static one —
  *     reported as OUT here, so a clean static run never reads as "proven at runtime".
  *   - rubric grading is LLM — DELEGATED, never kit. Reported OUT.
@@ -34,12 +34,22 @@ export interface SkillManifest {
   /** Frontmatter `compatibility` (agentskills.io, optional). `""` when the key is present but empty. */
   compatibility?: string;
   /**
-   * `allowed-tools` / `allowed_tools`, normalized to a list:
-   *   - `undefined` → the key was absent (skill implicitly claims ALL tools — not least-privilege)
-   *   - `[]`        → declared but empty (maximally restrictive)
-   *   - `[...]`     → a bounded tool list
+   * `allowed-tools` / `allowed_tools`, normalized to a list. It PRE-APPROVES tools; it does not
+   * bound them. Claude Code: "Tools Claude can use without asking permission during the turn that
+   * invokes this skill" — "It does not restrict which tools are available: every tool remains
+   * callable, and your permission settings still govern tools that are not listed"
+   * (code.claude.com/docs/en/skills). Agent Skills spec: "A space-separated string of tools that
+   * are pre-approved to run. Experimental." (agentskills.io/specification).
+   *   - `undefined` → the key was absent (nothing pre-approved; the session's rules apply)
+   *   - `[]`        → declared but empty (nothing pre-approved)
+   *   - `[...]`     → the tools that run without asking during the turn
    */
   allowedTools?: string[];
+  /**
+   * `disallowed-tools` / `disallowed_tools` (Claude Code; not in the Agent Skills spec): "Tools
+   * removed from Claude's available pool while this skill is active". `undefined` when absent.
+   */
+  disallowedTools?: string[];
   /**
    * Claude Code invocation control (`user-invocable`; the agentskills.io spec does not define
    * it) — whether a human may trigger the skill via a slash command. kit also reads the
@@ -119,10 +129,21 @@ function readTextValue(lines: string[], i: number, value: string): string {
   return isBlockScalar(value) ? readBlockScalar(lines, i) : unquote(value);
 }
 
+/** The `  - item` block-list lines following the key at line `i`, unquoted. */
+function blockListAfter(lines: string[], i: number): string[] {
+  const items: string[] = [];
+  for (let j = i + 1; j < lines.length; j++) {
+    const item = lines[j].match(/^\s+-\s+(.*)$/);
+    if (!item) break;
+    items.push(unquote(item[1]));
+  }
+  return items;
+}
+
 /**
  * Minimal, dependency-free `SKILL.md` parser. Handles a leading `---` frontmatter block with
  * `key: value` scalars, `description` in inline OR YAML block-scalar (`>` / `|`) form, and
- * `allowed-tools` in inline (`[a, b]` / `a, b`) or block-list (`- item`) form. Pure. Never
+ * `allowed-tools` and `disallowed-tools` in inline (`[a, b]` / `a, b`) or block-list (`- item`) form. Pure. Never
  * throws — malformed input yields a manifest with `hasFrontmatter: false` and the whole text
  * as the body.
  */
@@ -154,16 +175,10 @@ export function parseSkillManifest(raw: string): SkillManifest {
     else if (/^user[-_]invo[ck]able$/.test(key)) manifest.userInvokable = parseBool(value);
     else if (key === "disable-model-invocation" || key === "disable_model_invocation")
       manifest.disableModelInvocation = parseBool(value);
-    else if (key === "allowed-tools" || key === "allowed_tools") {
-      // Collect any following `  - item` block-list lines.
-      const blockItems: string[] = [];
-      for (let j = i + 1; j < lines.length; j++) {
-        const item = lines[j].match(/^\s+-\s+(.*)$/);
-        if (!item) break;
-        blockItems.push(unquote(item[1]));
-      }
-      manifest.allowedTools = parseList(value, blockItems);
-    }
+    else if (key === "allowed-tools" || key === "allowed_tools")
+      manifest.allowedTools = parseList(value, blockListAfter(lines, i));
+    else if (key === "disallowed-tools" || key === "disallowed_tools")
+      manifest.disallowedTools = parseList(value, blockListAfter(lines, i));
   }
 
   return manifest;
@@ -323,8 +338,7 @@ export function checkTrigger(m: SkillManifest, siblings: SiblingSkill[] = []): C
 }
 
 /**
- * Tools whose EFFECTS no tier of kit bounds, so a declaration naming one is a smaller claim than
- * the word "bounded" implies.
+ * Tools whose EFFECTS no tier of kit bounds, named whenever a skill pre-approves one.
  *
  * WHY THIS EXISTS. `Bash` passes this check as a declared tool, and a literal `*` fails — yet
  * `Bash` is the larger grant. Measured across every tier for `rm -rf` reached through Bash:
@@ -347,37 +361,45 @@ export function checkTrigger(m: SkillManifest, siblings: SiblingSkill[] = []): C
 const UNBOUNDABLE_TOOLS: ReadonlySet<string> = new Set(["Bash"]);
 
 /**
- * Scope — the DECLARED-least-privilege half. `allowed-tools` must be present and bounded:
- * absent means the skill implicitly claims every tool; a `*` wildcard is not
- * least-privilege. An empty list is the most restrictive (pass). This proves the skill
- * DECLARES a bounded scope — proving it STAYS in scope when it runs is the exec-broker's
- * runtime job (P2), disclaimed separately. Pure.
+ * Scope — what the skill's frontmatter pre-approves and removes. `allowed-tools` lists tools that
+ * run WITHOUT ASKING during the turn that invokes the skill; it does not bound the skill, whose
+ * other tools stay callable under the session's permission rules (see `SkillManifest`). So an
+ * absent or empty list pre-approves nothing and passes. A `*` wildcard pre-approves every tool
+ * and fails. `disallowed-tools` removes tools while the skill is active and is reported.
+ * How to score a list that pre-approves `Bash` or other wide tools is an owner decision
+ * (kit-research `redamon-vs-kit`, O1): such a list passes, with the unboundable tools named.
+ * What a skill does when it runs is the exec-broker's runtime job (P2), disclaimed separately. Pure.
  */
 export function checkScope(m: SkillManifest): CheckResult {
   const posture = skillInvocationPosture(m);
-  const suffix = posture ? ` [${posture}]` : "";
+  const removed = m.disallowedTools?.length
+    ? `; disallowed-tools removes ${m.disallowedTools.length} tool(s) while the skill is active: ${m.disallowedTools.join(", ")}`
+    : "";
+  const suffix = removed + (posture ? ` [${posture}]` : "");
   const s = (status: CheckStatus, detail: string): CheckResult => ({
     id: "scope",
     status,
     detail: detail + suffix,
   });
-  if (m.allowedTools === undefined)
+  const tools = m.allowedTools ?? [];
+  if (tools.some((t) => t === "*" || t === "all"))
     return s(
       "fail",
-      "no allowed-tools declared — skill implicitly claims ALL tools (not least-privilege)",
+      "allowed-tools contains a wildcard (*) — pre-approves every tool to run without asking",
     );
-  if (m.allowedTools.some((t) => t === "*" || t === "all"))
-    return s("fail", "allowed-tools contains a wildcard (*) — not least-privilege");
-  if (m.allowedTools.length === 0)
-    return s("pass", "declares zero tools (maximally least-privilege)");
-  const unbounded = m.allowedTools.filter((t) => UNBOUNDABLE_TOOLS.has(t));
-  if (unbounded.length > 0)
+  if (tools.length === 0)
     return s(
       "pass",
-      `declares ${m.allowedTools.length} tool(s), of which ${unbounded.join(", ")} ` +
-        `cannot be bounded by any tier — its filesystem effects are checked by nothing`,
+      `${m.allowedTools ? "allowed-tools is empty" : "no allowed-tools"}: pre-approves no tool; the session's permission rules apply`,
     );
-  return s("pass", `declares a bounded scope of ${m.allowedTools.length} tool(s)`);
+  const unbounded = tools.filter((t) => UNBOUNDABLE_TOOLS.has(t));
+  const note = unbounded.length
+    ? `, of which ${unbounded.join(", ")} cannot be bounded by any tier — its filesystem effects are checked by nothing`
+    : "";
+  return s(
+    "pass",
+    `pre-approves ${tools.length} tool(s) to run without asking: ${tools.join(", ")}${note}`,
+  );
 }
 
 /**
@@ -491,7 +513,7 @@ export const DISCLAIMED: readonly DisclaimedItem[] = [
   {
     id: "scope-adherence",
     reason:
-      "proving a skill STAYS within its declared scope needs runtime broker mediation (P2); this pass proves only that scope is DECLARED",
+      "proving what a skill calls when it runs needs runtime broker mediation (P2); this pass reads only what the frontmatter DECLARES",
   },
   {
     id: "rubric",
