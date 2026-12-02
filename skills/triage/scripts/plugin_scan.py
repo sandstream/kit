@@ -127,18 +127,68 @@ def _pin_advice(spec, pypi):
     return f"pin an exact version ({'name==1.2.3' if pypi else 'name@1.2.3'})"
 
 
-def _hook_sources(plugin_dir, manifest):
-    """(label, events) for each hook registration: the manifest's inline `hooks`, the file it
-    names, and hooks/hooks.json. events is None when the file cannot be read. A path that leaves
-    the plugin directory is reported, never read."""
+# Codex's manifests (developers.openai.com/codex/plugins): `.codex-plugin/plugin.json`, and a root
+# plugin.json whose `extensions["com.openai"]` holds Codex's fields. The twin of `manifests` in
+# src/agent-user-plugins.ts, which `kit agent-audit` reads after install.
+CODEX_MANIFEST = os.path.join(".codex-plugin", "plugin.json")
+
+
+def _codex_manifests(plugin_dir):
+    """(label, manifest) for Codex's manifests of a plugin; one that cannot be parsed is skipped,
+    as Codex would not load it."""
+    for rel in (CODEX_MANIFEST, "plugin.json"):
+        try:
+            with open(os.path.join(plugin_dir, rel), "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        label = rel.replace(os.sep, "/")
+        yield label, data
+        ext = data.get("extensions")
+        ext = ext.get("com.openai") if isinstance(ext, dict) else None
+        if isinstance(ext, dict):
+            yield f'{label} extensions["com.openai"]', ext
+
+
+def _hook_declarations(plugin_dir, manifest):
+    """(label, value) for each manifest's `hooks`: a path, an inline object, or a list of either.
+    Claude Code's (or a `strict: false` marketplace entry) and Codex's alike (kit-research
+    `relai-agent-eval-loop-vs-kit`: a plugin's Codex hook file was never judged)."""
     declared = manifest.get("hooks") if isinstance(manifest, dict) else None
-    if isinstance(declared, dict):
-        yield "plugin.json", declared.get("hooks", declared)
+    yield "plugin.json", declared
+    for label, codex in _codex_manifests(plugin_dir):
+        if codex != manifest:  # a Codex-only plugin's manifest is already `manifest`
+            yield label, codex.get("hooks")
+
+
+def _hook_files(plugin_dir, manifest):
+    """Split the declared hooks into inline registrations and the files they name."""
+    inline, files, seen = [], [], set()
+    for label, declared in _hook_declarations(plugin_dir, manifest):
+        for value in declared if isinstance(declared, list) else [declared]:
+            key = json.dumps(value, sort_keys=True) if isinstance(value, dict) else None
+            if key and value and key not in seen:  # the same inline hooks in two manifests, once
+                seen.add(key)
+                inline.append((label, value.get("hooks", value)))
+            elif isinstance(value, str):
+                files.append(value)
+    return inline, files + ["hooks/hooks.json"]
+
+
+def _hook_sources(plugin_dir, manifest):
+    """(label, events) for each hook registration: the manifests' inline `hooks`, the files they
+    name, and hooks/hooks.json. events is None when the file cannot be read. A path that leaves
+    the plugin directory is reported, never read."""
+    inline, files = _hook_files(plugin_dir, manifest)
+    yield from inline
     base = os.path.realpath(plugin_dir)
     seen = set()
-    for rel in ([declared] if isinstance(declared, str) else []) + ["hooks/hooks.json"]:
+    for rel in files:
         full = os.path.realpath(os.path.join(plugin_dir, rel))
         label = rel.replace(os.sep, "/")
+        label = label[2:] if label.startswith("./") else label
         if full in seen or not os.path.isfile(full):
             continue
         seen.add(full)
@@ -471,14 +521,17 @@ def judge_mcp_server(rep, source, name, server, owner):
 def _plugin_manifest(rep, plugin_dir, manifest):
     """The plugin's manifest: the one given (a `strict: false` marketplace entry) or plugin.json."""
     if manifest is None:
-        manifest = _load_json(rep, os.path.join(plugin_dir, ".claude-plugin", "plugin.json"), "plugin.json")
+        claude = os.path.join(plugin_dir, ".claude-plugin", "plugin.json")
+        rel = claude if os.path.isfile(claude) else os.path.join(plugin_dir, CODEX_MANIFEST)
+        manifest = _load_json(rep, rel, "plugin.json")
     if isinstance(manifest, dict):
         rep.fact(f"plugin {manifest.get('name', '?')} {manifest.get('version', '')}".rstrip())
     return manifest
 
 
 def triage_local_plugin(rep, secrets_in, manifest=None, roots=None):
-    """Triage a local Claude Code plugin directory (one with .claude-plugin/plugin.json). A
+    """Triage a local Claude Code or Codex plugin directory (one with .claude-plugin/plugin.json
+    or .codex-plugin/plugin.json). A
     marketplace entry with `strict: false` is its own manifest (`manifest`), and when it lists its
     `skills` only those folders are walked (`roots`), not the whole marketplace."""
     plugin_dir = rep.target
