@@ -215,7 +215,7 @@ body`);
   });
 });
 
-describe("checkScope (declared least-privilege)", () => {
+describe("checkScope (allowed-tools pre-approves)", () => {
   const withTools = (tools?: string): SkillManifest =>
     parseSkillManifest(`---
 name: x
@@ -224,16 +224,16 @@ ${tools === undefined ? "" : `allowed-tools: ${tools}`}
 ---
 body`);
 
-  it("fails when allowed-tools is absent", () => {
+  it("passes when allowed-tools is absent: nothing is pre-approved", () => {
     const r = checkScope(withTools(undefined));
-    assert.equal(r.status, "fail");
-    assert.match(r.detail, /ALL tools/);
+    assert.equal(r.status, "pass");
+    assert.match(r.detail, /pre-approves no tool/);
   });
   it("fails on a wildcard", () => {
     assert.equal(checkScope(withTools("*")).status, "fail");
     assert.equal(checkScope(withTools("all")).status, "fail");
   });
-  it("passes a bounded list", () => {
+  it("passes a pre-approval list", () => {
     const r = checkScope(withTools("Read, Grep"));
     assert.equal(r.status, "pass");
     assert.match(r.detail, /2 tool/);

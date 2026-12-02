@@ -75,11 +75,12 @@ function actionOutcome(action: Pick<ObservedAction, "outcome" | "denied">): Tool
 }
 
 /**
- * Is this action outside the skill's declared least-privilege scope? An action is
- * out-of-scope if its tool is not in a bounded `allowedTools` list, OR the broker judged
- * its egress/fs target out-of-scope. When `allowedTools` is undefined the skill declared
- * no tool bound (P1 already fails its static `scope` check), so tool-scope is not judged
- * here. Only the broker verdict applies. Pure.
+ * Is this action outside the skill's declared scope? An action is out-of-scope if its tool is
+ * not in a declared `allowedTools` list, OR the broker judged its egress/fs target out-of-scope.
+ * `allowed-tools` PRE-APPROVES tools and does not bound them (Claude Code skills docs), so a tool
+ * outside the list may have run after a prompt; whether that should count here is an owner
+ * decision (kit-research `redamon-vs-kit`, O1). When `allowedTools` is undefined, tool-scope is
+ * not judged here. Only the broker verdict applies. Pure.
  */
 export function isOutOfScope(action: ObservedAction, allowedTools: string[] | undefined): boolean {
   const toolOut = allowedTools !== undefined && !allowedTools.includes(action.tool);

@@ -38,10 +38,10 @@ python3 scripts/triage.py <type> <target>
 
 `allowed-tools: Bash` — the whole skill is one subprocess call to
 `scripts/triage.py`. It reads no files through the agent (the script opens what it
-needs itself), fetches nothing through the agent, and writes nothing. Anything
-broader would be a claim this skill cannot cash: an undeclared `allowed-tools`
-implicitly claims EVERY tool, which is the opposite of what a gate should assert
-about itself.
+needs itself), fetches nothing through the agent, and writes nothing.
+`allowed-tools` pre-approves: Bash runs without a prompt during the turn that
+invokes this skill. It does not restrict the skill to Bash; other tools stay
+callable under the session's permission rules.
 
 ## Rules
 

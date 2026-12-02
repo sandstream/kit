@@ -19,7 +19,7 @@ ${tools === undefined ? "" : `allowed-tools: ${tools}`}
 ---
 body`);
 
-describe("checkScope — what the verdict may call bounded", () => {
+describe("checkScope — what the verdict may call bounded (allowed-tools pre-approves)", () => {
   // A literal `*` fails while `Bash` passes — and Bash is the larger grant. Measured across every
   // tier for an `rm` reached through Bash: this check passes, `--runtime` returns undefined (no
   // extractable host), gate-fs passes non-write tool calls through, and gate-bash only blocks
@@ -40,8 +40,8 @@ describe("checkScope — what the verdict may call bounded", () => {
     assert.doesNotMatch(r.detail, /bounded scope/);
   });
 
-  it("still calls a genuinely bounded list bounded", () => {
-    assert.match(checkScope(withTools("Read, Grep")).detail, /bounded scope/);
+  it("calls a list without Bash a pre-approval, not a bounded scope", () => {
+    assert.match(checkScope(withTools("Read, Grep")).detail, /pre-approves 2 tool\(s\)/);
   });
 
   it("says nothing about unboundedness when no such tool is declared", () => {
