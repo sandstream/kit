@@ -1,0 +1,3 @@
+### Fixed
+
+- **`kit rig plan` now refuses a `[[defect]]` that is not on the lines its own patch changes.** A hand-written defect declared at line 7 whose patch changes line 3 was accepted, and a reviewer that flagged the planted line then scored recall 0% with the finding unmatched. `plan` now reads each defect's patch with the same range `kit rig plant` derives and exits 1, naming the defect, when the declared `file` is not in the patch or `line_start`..`line_end` does not overlap the lines the patch changes (multi-file patches and CRLF line endings are read per file). A patch kit cannot read as a unified diff is named on stderr and its range is not checked. Found by kit-research `relai-agent-eval-loop-vs-kit` (E4).
