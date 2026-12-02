@@ -346,7 +346,7 @@ function hashCanonical(tools: McpToolDef[], extended: boolean): string {
 }
 
 /** JSON.stringify with object keys sorted recursively, so key order never changes the hash. */
-function stableStringify(value: unknown): string {
+export function stableStringify(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
   const obj = value as Record<string, unknown>;
