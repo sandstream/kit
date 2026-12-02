@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { auditWorkflow } from "./gha-audit.js";
-import { at, jobLine, lineAt, lineOf } from "./gha-lines.js";
+import { at, escapeRegExp, jobLine, lineAt, lineOf } from "./gha-lines.js";
 import { parseJobs } from "./gha-skip-gate.js";
 
 // One workflow that trips every gha-audit rule that reads a job, a step or the top level.
@@ -54,7 +54,7 @@ const WRITE_ALL_TOP =
 
 /** The `file:line` a row carries, in its name or at the start of its detail. */
 function located(row: { name: string; detail: string }, file: string): number {
-  const re = new RegExp(`${file.replace(/\./g, "\\.")}:(\\d+)`);
+  const re = new RegExp(`${escapeRegExp(file)}:(\\d+)`);
   const m = re.exec(row.name) ?? re.exec(row.detail);
   return m ? Number(m[1]) : 0;
 }
@@ -156,6 +156,10 @@ describe("gha-lines helpers", () => {
     assert.equal(jobLine(lines, jobs, "idle"), 30);
     assert.equal(jobLine(lines, jobs, "idle", /^credentials_json/), 30, "not the next job's line");
     assert.equal(jobLine(lines, jobs, "missing"), 1);
+  });
+
+  it("escapeRegExp makes any text a literal, backslashes included", () => {
+    assert.ok(new RegExp(`^${escapeRegExp("a\\b.(c)[d]")}$`).test("a\\b.(c)[d]"));
   });
 
   it("lineAt and at", () => {
