@@ -10,7 +10,8 @@
  *
  * kit never interprets ADR prose (off-charter); it enforces only the explicit
  * toml block. Only `accepted` ADRs gate; an accepted ADR with no rules is surfaced
- * as "documented, not enforced" — never silently green.
+ * as "documented, not enforced" — never silently green. An accepted ADR whose block does not
+ * fully parse (TOML error, unknown kind or key, missing value) fails the gate, never shrinks it.
  *
  * Some decisions are not expressible in the block's grammar (no `paths` negation;
  * patterns match line by line; the manifest is not in the walked file set). Those name
@@ -206,6 +207,22 @@ export interface AdrFindings {
   enforcedCount: number;
   violations: AdrViolation[];
   gaps: AdrViolation[];
+  /** Problems in accepted ADRs' `kit-enforce` blocks. Never baselined: a freeze cannot accept them. */
+  invalidBlocks: AdrViolation[];
+}
+
+/** One finding per problem in an accepted ADR's `kit-enforce` block (none for any other status). */
+function invalidBlockFindings(adr: Adr, file: string): AdrViolation[] {
+  if (adr.status !== "accepted") return [];
+  return adr.enforceErrors.map((error) => ({
+    adrId: adr.id,
+    file,
+    line: error.line,
+    rule: "enforce-block" as const,
+    detail: error.message,
+    message: `${adr.id} kit-enforce block: ${error.message} — not enforced until fixed`,
+    kind: "violation" as const,
+  }));
 }
 
 /** Gather every accepted ADR's findings over the repo. Pure-ish (reads the repo, no gating). */
@@ -217,6 +234,7 @@ export function collectAdrFindings(cwd: string): AdrFindings {
   }));
   const violations: AdrViolation[] = [];
   const gaps: AdrViolation[] = [];
+  const invalidBlocks: AdrViolation[] = [];
   let enforcedCount = 0;
   // One resolver per run: its caches are what make a cross-package walk affordable. Rules
   // without `follow_packages` never call it, so this costs nothing when nobody opted in.
@@ -241,13 +259,14 @@ export function collectAdrFindings(cwd: string): AdrFindings {
         }
       }
     }
+    invalidBlocks.push(...invalidBlockFindings(adr, file));
     if (!adrIsEnforced(adr)) continue;
     enforcedCount++;
     for (const v of evaluateAdr(adr, files, { packages, adrFile: file })) {
       (v.kind === "gap" ? gaps : violations).push(v);
     }
   }
-  return { adrCount: adrs.length, enforcedCount, violations, gaps };
+  return { adrCount: adrs.length, enforcedCount, violations, gaps, invalidBlocks };
 }
 
 /** Snapshot current ADR violations + gaps into the baseline. Returns the number frozen. */
@@ -332,16 +351,21 @@ export async function runAdrGate(cwd = process.cwd()): Promise<AdrGateResult> {
     ...baselineGet(baseline, BASELINE_CATEGORY, "gaps"),
   ]);
 
-  const { enforcedCount, violations, gaps } = collectAdrFindings(cwd);
-  const liveViolations = violations.filter((v) => !frozen.has(adrFindingKey(v)));
+  const { enforcedCount, violations, gaps, invalidBlocks } = collectAdrFindings(cwd);
+  const liveViolations = [
+    ...invalidBlocks,
+    ...violations.filter((v) => !frozen.has(adrFindingKey(v))),
+  ];
   const liveGaps = [...gaps.filter((v) => !frozen.has(adrFindingKey(v))), ...moved];
   const suppressed =
-    violations.length - liveViolations.length + (gaps.length - liveGaps.length + moved.length);
-  // No enforced ADR ⇒ nothing to gate (documented, not enforced) — ok by definition, unless the
-  // floor moved: demoting every ADR must not be the way to a green check.
-  const ok =
-    (enforcedCount === 0 && moved.length === 0) ||
-    (liveViolations.length === 0 && liveGaps.length === 0);
+    violations.length +
+    invalidBlocks.length -
+    liveViolations.length +
+    (gaps.length - liveGaps.length + moved.length);
+  // No enforced ADR and no finding ⇒ nothing to gate (documented, not enforced). A finding still
+  // gates with no enforced ADR: a moved floor (demoting every ADR must not be the way to a green
+  // check), an invalid enforce block (a typo must not be), or an `enforced_by` that is missing.
+  const ok = liveViolations.length === 0 && liveGaps.length === 0;
   return {
     ok,
     adrCount: adrs.length,
@@ -421,6 +445,14 @@ export async function adrCheck(cwd = process.cwd()): Promise<boolean> {
  */
 export function adrListState(adr: Adr): { label: string; tone: "green" | "yellow" | "dim" } {
   const n = adr.rules.length;
+  const problems = adr.enforceErrors.length;
+  if (problems > 0) {
+    const counted = `${problems} problem${problems === 1 ? "" : "s"}`;
+    if (adr.status !== "accepted")
+      return { label: `${adr.status}, enforce block invalid (${counted})`, tone: "yellow" };
+    const partial = n > 0 ? `, ${n} rule${n === 1 ? "" : "s"} enforced` : "";
+    return { label: `enforce block invalid (${counted}${partial})`, tone: "yellow" };
+  }
   if (adrIsEnforced(adr))
     return { label: `enforced (${n} rule${n === 1 ? "" : "s"})`, tone: "green" };
   if (adr.status !== "accepted") return { label: adr.status, tone: "dim" };
@@ -432,6 +464,31 @@ export function adrListState(adr: Adr): { label: string; tone: "green" | "yellow
     };
   }
   return { label: "documented, not enforced", tone: "yellow" };
+}
+
+/** `kit adr list`: each ADR, its label, where it is held, and what is wrong with its block. */
+function adrList(cwd: string): boolean {
+  const adrs = loadAdrs(cwd);
+  if (adrs.length === 0) {
+    console.log(`${c.dim}No ADRs found in ${ADR_DIRS.join(" or ")}.${c.reset}`);
+    return true;
+  }
+  console.log(`${c.bold}ADRs${c.reset}`);
+  for (const { adr, file } of adrs) {
+    const { label, tone } = adrListState(adr);
+    console.log(
+      `  ${adr.id}  ${adr.title}  [${c[tone]}${label}${c.reset}]  ${c.dim}${file}${c.reset}`,
+    );
+    for (const error of adr.enforceErrors) {
+      console.log(`      ${c.yellow}└ ${file}:${error.line} ${error.message}${c.reset}`);
+    }
+    // Where the claim is held when the grammar cannot hold it.
+    const lead = adrIsEnforced(adr) ? "also enforced by" : "enforced by";
+    for (const target of adr.enforcedBy) {
+      console.log(`      ${c.dim}└ ${lead} ${target}${c.reset}`);
+    }
+  }
+  return true;
 }
 
 export async function cmdAdr(): Promise<boolean> {
@@ -465,26 +522,7 @@ export async function cmdAdr(): Promise<boolean> {
     return adrDerive(cwd);
   }
 
-  if (sub === "list") {
-    const adrs = loadAdrs(cwd);
-    if (adrs.length === 0) {
-      console.log(`${c.dim}No ADRs found in ${ADR_DIRS.join(" or ")}.${c.reset}`);
-      return true;
-    }
-    console.log(`${c.bold}ADRs${c.reset}`);
-    for (const { adr, file } of adrs) {
-      const { label, tone } = adrListState(adr);
-      console.log(
-        `  ${adr.id}  ${adr.title}  [${c[tone]}${label}${c.reset}]  ${c.dim}${file}${c.reset}`,
-      );
-      // Where the claim is held when the grammar cannot hold it.
-      const lead = adrIsEnforced(adr) ? "also enforced by" : "enforced by";
-      for (const target of adr.enforcedBy) {
-        console.log(`      ${c.dim}└ ${lead} ${target}${c.reset}`);
-      }
-    }
-    return true;
-  }
+  if (sub === "list") return adrList(cwd);
 
   if (sub === "freeze") {
     const { loadBaseline, saveBaseline, BASELINE_FILE } = await import("../baseline.js");

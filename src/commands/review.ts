@@ -115,7 +115,7 @@ function adrFindings(adr: Awaited<ReturnType<typeof runAdrGate>>): JsonCheck[] {
       },
     ];
   }
-  if (adr.enforcedCount === 0) {
+  if (adr.enforcedCount === 0 && adr.violations.length === 0 && adr.gaps.length === 0) {
     return [
       {
         name: "adr",

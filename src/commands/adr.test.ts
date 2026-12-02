@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adrFindingKey, adrListState, collectAdrFindings, freezeAdrBaseline } from "./adr.js";
+import {
+  adrFindingKey,
+  adrListState,
+  collectAdrFindings,
+  freezeAdrBaseline,
+  runAdrGate,
+} from "./adr.js";
 import { parseAdr } from "../adr.js";
 import { baselineGet, type Baseline } from "../baseline.js";
 import type { AdrViolation } from "../adr.js";
@@ -108,6 +114,12 @@ describe("collectAdrFindings — an enforced_by pointer must point at something 
     assert.equal(f.violations.length, 1);
     assert.equal(f.violations[0].detail, "src/gone.test.ts");
     assert.match(f.violations[0].message, /does not exist/);
+  });
+
+  it("fails the gate even when no accepted ADR carries enforce rules", async () => {
+    // Was: runAdrGate returned ok whenever no ADR was enforced, so this finding printed and passed.
+    dir = seed("enforced_by: [src/gone.test.ts]\n");
+    assert.equal((await runAdrGate(dir)).ok, false);
   });
 
   it("passes when the file is there", () => {

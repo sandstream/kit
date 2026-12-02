@@ -74,6 +74,12 @@ export type AdrRule =
       message?: string;
     };
 
+/** A problem in an ADR's `kit-enforce` block, at a 1-based line of the ADR file. */
+export interface AdrEnforceError {
+  line: number;
+  message: string;
+}
+
 export interface Adr {
   id: string;
   title: string;
@@ -81,6 +87,12 @@ export interface Adr {
   rules: AdrRule[];
   /** True when a ```toml kit-enforce block was present (even if it parsed to zero rules). */
   hasEnforceBlock: boolean;
+  /**
+   * What is wrong with the block: TOML that does not parse, an unknown rule kind or key, a
+   * missing or mistyped value, or a block with no rule. The rule concerned is not enforced,
+   * so an accepted ADR with any error fails `adr check`; it is never dropped in silence.
+   */
+  enforceErrors: AdrEnforceError[];
   /**
    * Repo-relative paths that enforce this ADR's claim OUTSIDE the `kit-enforce` block.
    *
@@ -102,7 +114,8 @@ export interface AdrViolation {
   adrId: string;
   file: string;
   line: number;
-  rule: AdrRuleType;
+  /** `enforce-block`: the ADR's own `kit-enforce` block is invalid (see `enforceErrors`). */
+  rule: AdrRuleType | "enforce-block";
   /** The offending (or missing / unresolved) detail — pattern source or specifier. */
   detail: string;
   message: string;
@@ -159,16 +172,14 @@ function str(o: Record<string, unknown>, k: string): string | undefined {
   return typeof o[k] === "string" ? (o[k] as string) : undefined;
 }
 
-function arr(v: unknown): Record<string, unknown>[] {
-  return Array.isArray(v) ? (v as Record<string, unknown>[]) : [];
-}
-
-type AdrDocument = { frontmatter: string; body: string };
+type AdrDocument = { frontmatter: string; body: string; bodyLine: number };
 
 function parseAdrDocument(raw: string): AdrDocument | null {
   const text = raw.replace(/\r\n/g, "\n");
   const match = text.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-  return match ? { frontmatter: match[1], body: match[2] } : null;
+  if (!match) return null;
+  const bodyLine = text.slice(0, text.length - match[2].length).split("\n").length;
+  return { frontmatter: match[1], body: match[2], bodyLine };
 }
 
 function parseAdrStatus(frontmatter: string): AdrStatus {
@@ -176,53 +187,178 @@ function parseAdrStatus(frontmatter: string): AdrStatus {
   return (STATUSES as string[]).includes(status) ? (status as AdrStatus) : "unknown";
 }
 
-function parsePatternRule(
-  type: "forbid-pattern" | "require-pattern",
-  rule: Record<string, unknown>,
-): AdrRule | null {
-  const pattern = str(rule, "pattern");
-  const paths = str(rule, "paths");
-  return pattern && paths ? { type, pattern, paths, message: str(rule, "message") } : null;
-}
+/** Each rule kind's keys: the required ones (non-empty strings) and every key it accepts. */
+const RULE_KEYS: Record<string, { required: string[]; booleans: string[] }> = {
+  forbid_pattern: { required: ["pattern", "paths"], booleans: [] },
+  require_pattern: { required: ["pattern", "paths"], booleans: [] },
+  forbid_import: { required: ["import", "paths"], booleans: ["transitive", "follow_packages"] },
+};
 
-function parseForbidImportRule(rule: Record<string, unknown>): AdrRule | null {
-  const imported = str(rule, "import");
-  const paths = str(rule, "paths");
-  if (!imported || !paths) return null;
-  return {
-    type: "forbid-import",
-    import: imported,
-    paths,
-    transitive: rule.transitive === true,
-    followPackages: rule.follow_packages === true,
-    message: str(rule, "message"),
-  };
-}
+/** Where a TOML table or key sits in the block, so a finding names the line to fix. */
+class BlockLines {
+  private readonly lines: string[];
+  constructor(
+    source: string,
+    private readonly firstLine: number,
+  ) {
+    this.lines = source.split("\n");
+  }
 
-function parseEnforceRules(source: string): AdrRule[] {
-  try {
-    const parsed = parseToml(source) as Record<string, unknown>;
-    return [
-      ...arr(parsed.forbid_pattern).map((rule) => parsePatternRule("forbid-pattern", rule)),
-      ...arr(parsed.require_pattern).map((rule) => parsePatternRule("require-pattern", rule)),
-      ...arr(parsed.forbid_import).map(parseForbidImportRule),
-    ].filter((rule): rule is AdrRule => rule !== null);
-  } catch {
-    return [];
+  /** File line of the `index`-th `[[kind]]` header (0-based), or the block's first line. */
+  table(kind: string, index: number): number {
+    const header = new RegExp(`^\\s*\\[\\[\\s*"?${kind}"?\\s*\\]\\]`);
+    let seen = -1;
+    for (let i = 0; i < this.lines.length; i++) {
+      if (header.test(this.lines[i]) && ++seen === index) return this.firstLine + i;
+    }
+    return this.firstLine;
+  }
+
+  /** File line of `key =` in the table that starts at `tableLine`, or the table's line. */
+  key(tableLine: number, key: string): number {
+    const assignment = new RegExp(`^\\s*["']?${key.replace(/\W/g, "\\$&")}["']?\\s*=`);
+    for (let i = tableLine - this.firstLine + 1; i < this.lines.length; i++) {
+      if (/^\s*\[/.test(this.lines[i])) break;
+      if (assignment.test(this.lines[i])) return this.firstLine + i;
+    }
+    return tableLine;
   }
 }
 
-function parseEnforcement(body: string): Pick<Adr, "rules" | "hasEnforceBlock"> {
+function buildRule(kind: string, rule: Record<string, unknown>): AdrRule {
+  const paths = str(rule, "paths")!;
+  const message = str(rule, "message");
+  if (kind !== "forbid_import") {
+    const type = kind === "forbid_pattern" ? "forbid-pattern" : "require-pattern";
+    return { type, pattern: str(rule, "pattern")!, paths, message };
+  }
+  return {
+    type: "forbid-import",
+    import: str(rule, "import")!,
+    paths,
+    transitive: rule.transitive === true,
+    followPackages: rule.follow_packages === true,
+    message,
+  };
+}
+
+/** Every problem with one `[[kind]]` table; an empty list means it becomes a rule. */
+function tableErrors(
+  kind: string,
+  rule: Record<string, unknown>,
+  at: number,
+  lines: BlockLines,
+): AdrEnforceError[] {
+  const { required, booleans } = RULE_KEYS[kind];
+  const known = [...required, ...booleans, "message"];
+  const where = `[[${kind}]]`;
+  const errors: AdrEnforceError[] = [];
+  for (const key of Object.keys(rule)) {
+    if (!known.includes(key)) {
+      const message = `${where}: unknown key "${key}" (expected ${known.join(", ")})`;
+      errors.push({ line: lines.key(at, key), message });
+    } else if (booleans.includes(key) && typeof rule[key] !== "boolean") {
+      errors.push({
+        line: lines.key(at, key),
+        message: `${where}: "${key}" must be true or false`,
+      });
+    }
+  }
+  for (const key of [...required, "message"]) {
+    const value = rule[key];
+    if (key === "message" && value === undefined) continue;
+    if (typeof value !== "string" || (key !== "message" && value === "")) {
+      const problem = value === undefined ? `missing "${key}"` : `"${key}" must be a string`;
+      errors.push({
+        line: value === undefined ? at : lines.key(at, key),
+        message: `${where}: ${problem}`,
+      });
+    }
+  }
+  return errors;
+}
+
+function isTableArray(value: unknown): value is Record<string, unknown>[] {
+  return (
+    Array.isArray(value) &&
+    value.every((entry) => entry !== null && typeof entry === "object" && !Array.isArray(entry))
+  );
+}
+
+/** One top-level entry of the block: a known rule kind, or the reason it is not one. */
+function parseKind(
+  kind: string,
+  value: unknown,
+  lines: BlockLines,
+): Pick<Adr, "rules" | "enforceErrors"> {
+  if (!(kind in RULE_KEYS)) {
+    const what = isTableArray(value) ? `unknown rule kind [[${kind}]]` : `unknown key "${kind}"`;
+    const message = `${what} (expected ${Object.keys(RULE_KEYS)
+      .map((k) => `[[${k}]]`)
+      .join(", ")})`;
+    return { rules: [], enforceErrors: [{ line: lines.table(kind, 0), message }] };
+  }
+  if (!isTableArray(value)) {
+    const message = `"${kind}" must be written as [[${kind}]] tables`;
+    return { rules: [], enforceErrors: [{ line: lines.table(kind, 0), message }] };
+  }
+  const rules: AdrRule[] = [];
+  const enforceErrors: AdrEnforceError[] = [];
+  value.forEach((rule, index) => {
+    const errors = tableErrors(kind, rule, lines.table(kind, index), lines);
+    if (errors.length === 0) rules.push(buildRule(kind, rule));
+    enforceErrors.push(...errors);
+  });
+  return { rules, enforceErrors };
+}
+
+/**
+ * Parse the block, failing closed. A TOML error, an unknown kind or key, or a table missing a
+ * required key used to drop the rule silently: `adr check` went green beside the violation
+ * (kit-research `anthropic-rust-migration-verification-loops-vs-kit`, E1). Each is now an
+ * error, and `adr check` fails on an accepted ADR that has one.
+ */
+function parseEnforceRules(
+  source: string,
+  firstLine: number,
+): Pick<Adr, "rules" | "enforceErrors"> {
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = parseToml(source) as Record<string, unknown>;
+  } catch (error) {
+    const at = (error as { line?: unknown }).line;
+    const line = typeof at === "number" ? firstLine + at - 1 : firstLine;
+    const reason = (error instanceof Error ? error.message : String(error)).split("\n")[0];
+    return { rules: [], enforceErrors: [{ line, message: `not valid TOML: ${reason}` }] };
+  }
+  const lines = new BlockLines(source, firstLine);
+  const out: Pick<Adr, "rules" | "enforceErrors"> = { rules: [], enforceErrors: [] };
+  for (const [kind, value] of Object.entries(parsed)) {
+    const { rules, enforceErrors } = parseKind(kind, value, lines);
+    out.rules.push(...rules);
+    out.enforceErrors.push(...enforceErrors);
+  }
+  if (out.rules.length === 0 && out.enforceErrors.length === 0) {
+    out.enforceErrors.push({ line: firstLine, message: "the block declares no rule" });
+  }
+  return out;
+}
+
+function parseEnforcement(
+  body: string,
+  bodyLine: number,
+): Pick<Adr, "rules" | "hasEnforceBlock" | "enforceErrors"> {
   const block = body.match(/```toml\s+kit-enforce\s*\n([\s\S]*?)\n```/);
-  return block
-    ? { rules: parseEnforceRules(block[1]), hasEnforceBlock: true }
-    : { rules: [], hasEnforceBlock: false };
+  if (!block) return { rules: [], hasEnforceBlock: false, enforceErrors: [] };
+  const opening = body.slice(0, block.index! + block[0].length - block[1].length - 4);
+  const firstLine = bodyLine + opening.split("\n").length - 1;
+  return { ...parseEnforceRules(block[1], firstLine), hasEnforceBlock: true };
 }
 
 /**
  * Parse an ADR markdown file. Returns null when it has no `---` frontmatter or no `id`
- * (not an ADR). Never throws — a malformed enforce block yields `hasEnforceBlock: true`
- * with zero rules (surfaced, not a crash).
+ * (not an ADR). Never throws: a malformed enforce block yields `enforceErrors`, which
+ * `adr check` fails on for an accepted ADR and `adr list` shows for any ADR.
  */
 export function parseAdr(raw: string): Adr | null {
   const document = parseAdrDocument(raw);
@@ -233,7 +369,7 @@ export function parseAdr(raw: string): Adr | null {
     id,
     title: scalar(document.frontmatter, "title") ?? id,
     status: parseAdrStatus(document.frontmatter),
-    ...parseEnforcement(document.body),
+    ...parseEnforcement(document.body, document.bodyLine),
     enforcedBy: list(document.frontmatter, "enforced_by"),
   };
 }

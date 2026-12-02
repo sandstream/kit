@@ -58,12 +58,15 @@ describe("parseAdr", () => {
     assert.equal(adrIsEnforced(adr), false);
   });
 
-  it("malformed toml yields zero rules but keeps hasEnforceBlock (surfaced)", () => {
+  it("malformed toml yields zero rules, keeps hasEnforceBlock and records the error", () => {
     const adr = parseAdr(
       "---\nid: A\nstatus: accepted\n---\n```toml kit-enforce\nnot = = valid\n```",
     )!;
     assert.equal(adr.hasEnforceBlock, true);
     assert.equal(adr.rules.length, 0);
+    assert.equal(adr.enforceErrors.length, 1);
+    assert.equal(adr.enforceErrors[0].line, 6);
+    assert.match(adr.enforceErrors[0].message, /not valid TOML/);
   });
 });
 
