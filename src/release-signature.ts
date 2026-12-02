@@ -5,7 +5,10 @@
  *
  *   - minisign (`<file>.minisig`, `--minisign-key`): Ed25519 over the file, or over its BLAKE2b-512
  *     for prehashed `ED` signatures, plus the global signature over the trusted comment;
- *   - cosign with a key (`<file>.sig`, `--cosign-key <pem>`): ECDSA or RSA over SHA-256 of the file.
+ *   - cosign with a key (`<file>.sig`, `--cosign-key <pem>`): RSA PKCS#1 v1.5 or ECDSA over SHA-256
+ *     of the file, or Ed25519 over the file itself, as cosign's `LoadVerifier` does. The key must be
+ *     a type cosign imports (RSA, ECDSA P-256/P-384/P-521, Ed25519), and an RSA key must have at
+ *     least 3072 bits: a signature from a smaller key fails even when it verifies.
  *
  * Anything else (OpenPGP `.asc`, keyless cosign bundles that need Fulcio and Rekor, a signature
  * with no key given) is `unverified` and says why. Nothing is ever a silent pass.
@@ -151,6 +154,54 @@ async function verifyMinisign(
   };
 }
 
+/**
+ * The smallest RSA key kit accepts for a release signature: NSA's stopgap minimum for RSA (the
+ * owner's decision of 2026-12-02, kit-research `rsa-2048-ai-lab-rumor-vs-kit`).
+ */
+const RSA_MIN_BITS = 3072;
+/** The curves cosign's `import-key-pair` accepts (sigstore `cryptoutils.ValidatePubKey`), by node's name. */
+const COSIGN_CURVES: Record<string, string> = {
+  prime256v1: "P-256",
+  secp384r1: "P-384",
+  secp521r1: "P-521",
+};
+const COSIGN_TYPES = "cosign keys are RSA, ECDSA P-256, P-384 or P-521, or Ed25519";
+
+/** The key's type and size for a detail line, or why kit refuses it as a cosign key. */
+function cosignKeyName(key: KeyObject): { name: string } | { refused: string } {
+  const type = key.asymmetricKeyType ?? "unknown";
+  const details = key.asymmetricKeyDetails ?? {};
+  if (type === "ed25519") return { name: "Ed25519" };
+  if (type === "ec") {
+    const curve = COSIGN_CURVES[details.namedCurve ?? ""];
+    if (curve) return { name: `ECDSA ${curve}` };
+    return {
+      refused: `--cosign-key is an EC key on ${details.namedCurve ?? "an unnamed curve"}; ${COSIGN_TYPES}`,
+    };
+  }
+  if (type !== "rsa") return { refused: `--cosign-key has key type ${type}; ${COSIGN_TYPES}` };
+  const bits = details.modulusLength ?? 0;
+  if (bits >= RSA_MIN_BITS) return { name: `RSA ${bits}` };
+  return {
+    refused: `--cosign-key is an RSA ${bits}-bit key, under the ${RSA_MIN_BITS}-bit floor; a signature from it is not accepted (use RSA ${RSA_MIN_BITS}+, ECDSA P-256/P-384/P-521 or Ed25519)`,
+  };
+}
+
+/** Whether `sig` verifies over the file: SHA-256 for RSA and ECDSA, the whole file for Ed25519. */
+async function cosignVerifies(
+  file: SignedFile,
+  key: KeyObject,
+  sig: Buffer,
+): Promise<boolean | null> {
+  if (key.asymmetricKeyType === "ed25519") {
+    const message = await collect(file.bytes());
+    return message && safeVerify(() => verify(null, message, key, sig));
+  }
+  const v = createVerify("SHA256");
+  for await (const chunk of file.bytes()) v.update(chunk);
+  return safeVerify(() => v.verify(key, sig));
+}
+
 async function verifyCosign(
   file: SignedFile,
   sigText: string,
@@ -162,14 +213,20 @@ async function verifyCosign(
   } catch {
     return { status: "fail", detail: "--cosign-key is not a PEM public key" };
   }
+  const named = cosignKeyName(key);
+  if ("refused" in named) return { status: "fail", detail: named.refused };
   const sig = Buffer.from(sigText.trim(), "base64");
   if (sig.length === 0)
     return { status: "fail", detail: `${file.label}.sig is empty or not base64` };
-  const v = createVerify("SHA256");
-  for await (const chunk of file.bytes()) v.update(chunk);
-  return safeVerify(() => v.verify(key, sig))
-    ? { status: "pass", detail: `${file.label} verifies with the given cosign key` }
-    : { status: "fail", detail: `${file.label}.sig does not verify with the given cosign key` };
+  const ok = await cosignVerifies(file, key, sig);
+  if (ok === null)
+    return { status: "unverified", detail: `${file.label} is too large for an Ed25519 check` };
+  return ok
+    ? { status: "pass", detail: `${file.label} verifies with the given cosign key (${named.name})` }
+    : {
+        status: "fail",
+        detail: `${file.label}.sig does not verify with the given cosign key (${named.name})`,
+      };
 }
 
 /** A verifier that throws on a malformed signature has not verified it. */
