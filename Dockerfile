@@ -56,16 +56,19 @@ WORKDIR /app
 # The apk packages use a FLOOR (>=), not an exact pin: Alpine replaces a package in its
 # index when a fix lands (libexpat 2.8.5 became 2.9.0), and an exact pin then fails the
 # whole image build with "unable to select packages". The floor keeps the security
-# minimum and still builds when the index moves on. Raise the floor when a fix matters: a floor that
-# still matches the cached layer lets the build keep the vulnerable version (libexpat 2.9.0,
-# CVE-2026-117610 and CVE-2026-118370, fixed in 2.10.0-r0).
+# minimum and still builds when the index moves on. Raise the floor for each affected package
+# to invalidate cached vulnerable layers. OpenSSL 3.5.10-r0 fixes CVE-2026-107494.
+# BusyBox 1.37.0-r32 fixes CVE-2026-140044 in BusyBox, its shell, and ssl_client.
 RUN apk add --no-cache --upgrade \
         'bash>=5.3.9-r1' \
+        'busybox>=1.37.0-r32' \
+        'busybox-binsh>=1.37.0-r32' \
         'dumb-init>=1.2.5-r4' \
-        'libcrypto3>=3.5.9-r1' \
+        'libcrypto3>=3.5.10-r0' \
         'libexpat>=2.10.0-r0' \
-        'libssl3>=3.5.9-r1' \
+        'libssl3>=3.5.10-r0' \
         'python3>=3.14.10-r1' \
+        'ssl_client>=1.37.0-r32' \
     && npm install -g npm@11.21.1 --ignore-scripts \
     && npm cache clean --force
 
@@ -81,6 +84,29 @@ RUN bundled=/usr/local/lib/node_modules/npm/node_modules \
     && rm -f "$tarball" \
     && npm cache clean --force \
     && npm --version
+
+# npm 11.21.1 bundles tar 7.5.22, which is affected by CVE-2026-140252.
+# The replacement uses the official tar distribution. Patch npm's callers for
+# the tar 8 API until an upstream npm release supports it.
+RUN --mount=type=bind,source=patches/npm-11.21.1-tar-8.patch,target=/tmp/kit-npm-tar.patch \
+    set -eu; \
+    npm_dir=/usr/local/lib/node_modules/npm; \
+    test "$(npm --version)" = 11.21.1; \
+    test "$(node -p "require('$npm_dir/node_modules/tar/package.json').version")" = 7.5.22; \
+    tarball=/tmp/tar-8.0.5.tgz; \
+    wget -q -O "$tarball" https://registry.npmjs.org/tar/-/tar-8.0.5.tgz; \
+    printf '%s  %s\n' \
+        '898ae8487bff895b3905fcbbb97099553c9eeb8a1e72a1044cfde3bf192c0dc2657fc13786b787632853f90bbb6fe2609e2762b4b6906e4e19ba33409cf117f7' \
+        "$tarball" > /tmp/kit-npm-tar.sha512; \
+    sha512sum -c /tmp/kit-npm-tar.sha512; \
+    apk add --no-cache --virtual .kit-npm-tar-patch patch=2.8.1-r0; \
+    patch --batch --forward --fuzz=0 -p1 --directory "$npm_dir" < /tmp/kit-npm-tar.patch; \
+    rm -rf "${npm_dir:?}/node_modules/tar"; \
+    mkdir "$npm_dir/node_modules/tar"; \
+    tar -xzf "$tarball" -C "$npm_dir/node_modules/tar" --strip-components=1; \
+    rm -f "$tarball" /tmp/kit-npm-tar.sha512; \
+    npm cache clean --force; \
+    apk del .kit-npm-tar-patch
 
 # Create non-root user
 RUN addgroup -g 1001 -S kit && \
@@ -107,6 +133,22 @@ ENV NODE_OPTIONS="--enable-source-maps --disable-warning=ExperimentalWarning"
 
 # Switch to non-root user
 USER 1001:1001
+
+# Exercise the exact runtime npm command without network access or package scripts.
+RUN --network=none \
+    set -eu; \
+    scratch="$(mktemp -d)"; \
+    trap 'rm -rf "$scratch"' EXIT; \
+    export npm_config_cache="$scratch/cache"; \
+    test "$(node -p "require('/usr/local/lib/node_modules/npm/node_modules/tar/package.json').version")" = 8.0.5; \
+    mkdir "$scratch/fixture"; \
+    printf '%s\n' '{"name":"kit-image-fixture","version":"1.0.0"}' > "$scratch/fixture/package.json"; \
+    printf '%s\n' 'kit-image-payload' > "$scratch/fixture/payload.txt"; \
+    npm pack "$scratch/fixture" --pack-destination "$scratch" --ignore-scripts --silent; \
+    printf '%s\n' '{"name":"kit-image-probe","version":"1.0.0","private":true}' > "$scratch/package.json"; \
+    npm --prefix "$scratch" install "$scratch/kit-image-fixture-1.0.0.tgz" --offline --ignore-scripts --no-audit --no-fund; \
+    npm --prefix "$scratch" ci --offline --ignore-scripts --no-audit --no-fund; \
+    test "$(cat "$scratch/node_modules/kit-image-fixture/payload.txt")" = kit-image-payload
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
