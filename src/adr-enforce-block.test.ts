@@ -98,7 +98,9 @@ describe("kit adr check: an invalid kit-enforce block fails closed", () => {
     const state = adrListState(parseAdr(adrText(BLOCKS.unknownKind))!);
     assert.equal(state.label, "enforce block invalid (1 problem, 1 rule enforced)");
   });
+});
 
+describe("an invalid kit-enforce block: freeze, proposed ADRs, review and the CLI", () => {
   it("is never baselined: a freeze cannot accept a broken block", async (t) => {
     const dir = repo(t, BLOCKS.typo, { violating: false });
     const { freezeAdrBaseline } = await import("./commands/adr.js");
