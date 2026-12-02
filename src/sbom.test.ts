@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { lockComponents, toCycloneDX, toSpdx, toSarif } from "./sbom.js";
+import { CBOM_FORMAT_NOTE, lockComponents, toCycloneDX, toSpdx, toSarif } from "./sbom.js";
+import { scanCryptoText } from "./crypto-inventory.js";
 import type { LockPkg } from "./supply-chain.js";
 import type { SecurityCheckResult } from "./check-security.js";
 
@@ -76,5 +77,86 @@ describe("toSarif", () => {
     assert.equal(sarif.runs[0].results[0].level, "error"); // high → error
     assert.equal(sarif.runs[0].results[1].level, "note"); // low → note
     assert.equal(sarif.runs[0].tool.driver.rules.length, 2);
+  });
+});
+
+describe("toCycloneDX with a crypto inventory (kit sbom --cbom)", () => {
+  const uses = scanCryptoText(
+    `generateKeyPairSync("rsa", { modulusLength: 1024 });\ncreateHash("md5");\ncreateHash("md5");\ncreateCipheriv("des-ede3-cbc", k, iv);\ncreateECDH("prime256v1");\ncreateCipheriv("aes-256-gcm", k, iv);\n`,
+    "src/app.js",
+  );
+  type Asset = {
+    type: string;
+    name: string;
+    "bom-ref": string;
+    cryptoProperties: { assetType: string; algorithmProperties: Record<string, unknown> };
+    evidence: { occurrences: { location: string; line: number; additionalContext: string }[] };
+    properties: { name: string; value: string }[];
+  };
+  const bom = toCycloneDX(lockComponents(lockPkgs), uses) as {
+    specVersion: string;
+    metadata: { properties: { name: string; value: string }[] };
+    components: Asset[];
+  };
+  const asset = (name: string) => bom.components.find((x) => x.name === name) as Asset;
+
+  it("writes 1.6 with the libraries first and one cryptographic asset per algorithm", () => {
+    assert.equal(bom.specVersion, "1.6");
+    assert.deepEqual(
+      bom.components.map((x) => `${x.type} ${x.name}`),
+      [
+        "library lodash",
+        "library zod",
+        "cryptographic-asset 3DES-CBC",
+        "cryptographic-asset AES-256-GCM",
+        "cryptographic-asset ECDH prime256v1",
+        "cryptographic-asset MD5",
+        "cryptographic-asset RSA-1024",
+      ],
+    );
+    assert.deepEqual(bom.metadata.properties, [
+      { name: "kit:cbom-format", value: CBOM_FORMAT_NOTE },
+    ]);
+    assert.match(CBOM_FORMAT_NOTE, /not yet published; this format may change/);
+  });
+
+  it("records primitive, mode, size, curve, quantum level and each occurrence's file:line", () => {
+    assert.deepEqual(asset("3DES-CBC").cryptoProperties, {
+      assetType: "algorithm",
+      algorithmProperties: { primitive: "block-cipher", mode: "cbc" },
+    });
+    assert.deepEqual(asset("RSA-1024").cryptoProperties.algorithmProperties, {
+      primitive: "pke",
+      parameterSetIdentifier: "1024",
+      nistQuantumSecurityLevel: 0,
+    });
+    assert.deepEqual(asset("ECDH prime256v1").cryptoProperties.algorithmProperties, {
+      primitive: "key-agree",
+      curve: "prime256v1",
+      nistQuantumSecurityLevel: 0,
+    });
+    assert.deepEqual(asset("AES-256-GCM").cryptoProperties.algorithmProperties, {
+      primitive: "ae",
+      mode: "gcm",
+      parameterSetIdentifier: "256",
+    });
+    assert.deepEqual(asset("MD5").evidence.occurrences, [
+      { location: "src/app.js", line: 2, additionalContext: "createHash" },
+      { location: "src/app.js", line: 3, additionalContext: "createHash" },
+    ]);
+    assert.equal(asset("MD5")["bom-ref"], "crypto:md5:hash");
+    assert.deepEqual(asset("MD5").properties, [
+      { name: "kit:crypto-status", value: "broken" },
+      { name: "kit:crypto-reason", value: "MD5 collisions are practical" },
+    ]);
+  });
+
+  it("keeps the plain SBOM at 1.5 with no cryptographic assets", () => {
+    const plain = toCycloneDX(lockComponents(lockPkgs)) as {
+      specVersion: string;
+      metadata?: unknown;
+    };
+    assert.equal(plain.specVersion, "1.5");
+    assert.equal(plain.metadata, undefined);
   });
 });

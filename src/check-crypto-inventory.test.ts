@@ -44,7 +44,7 @@ describe("crypto inventory row", () => {
     );
     assert.match(row.detail, /1 other: SHA-1 x1/);
     assert.deepEqual(row.files, ["src/app.js"]);
-    assert.match(row.suggestion ?? "", /AES-GCM/);
+    assert.match(row.suggestion ?? "", /kit sbom --cbom/);
     assert.equal(ruleForCheck(row.name)?.id, "CWE-327");
   });
 

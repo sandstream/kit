@@ -12,6 +12,7 @@ import type { DeclaredScannerCoverage } from "./adapters/ingest.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import type { LockPkg } from "./supply-chain.js";
 import type { ScanScopeGap } from "./scan-plan.js";
+import { isQuantumVulnerable, type CryptoUse } from "./crypto-inventory.js";
 
 export interface Component {
   name: string;
@@ -42,18 +43,75 @@ function purl(c: Component): string {
   return c.purl ?? `pkg:npm/${c.name}@${c.version}`;
 }
 
-export function toCycloneDX(components: Component[]): unknown {
+/** The CycloneDX 1.6 `algorithmProperties.mode` values; kit's other modes (xts, ocb, siv) are `other`. */
+const CDX_MODES = new Set(["cbc", "ecb", "ccm", "gcm", "cfb", "ofb", "ctr"]);
+
+function cdxMode(mode: string): string {
+  const base = mode.startsWith("cfb") ? "cfb" : mode;
+  return CDX_MODES.has(base) ? base : "other";
+}
+
+const slug = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
+/** One `cryptographic-asset` for every use of the same algorithm; each use is an occurrence. */
+function cryptoAsset(group: CryptoUse[]): Record<string, unknown> {
+  const u = group[0] as CryptoUse;
+  const algorithmProperties = {
+    primitive: u.primitive,
+    ...(u.mode ? { mode: cdxMode(u.mode) } : {}),
+    ...(u.keySize !== undefined ? { parameterSetIdentifier: String(u.keySize) } : {}),
+    ...(u.curve ? { curve: u.curve } : {}),
+    ...(isQuantumVulnerable(u) ? { nistQuantumSecurityLevel: 0 } : {}),
+  };
+  return {
+    type: "cryptographic-asset",
+    "bom-ref": `crypto:${slug(u.algorithm)}:${u.primitive}`,
+    name: u.algorithm,
+    cryptoProperties: { assetType: "algorithm", algorithmProperties },
+    evidence: {
+      occurrences: group.map((o) => ({ location: o.file, line: o.line, additionalContext: o.api })),
+    },
+    properties: [
+      { name: "kit:crypto-status", value: u.status },
+      ...(u.reason ? [{ name: "kit:crypto-reason", value: u.reason }] : []),
+    ],
+  };
+}
+
+/** CycloneDX 1.6 cryptographic assets from a crypto inventory, one per distinct algorithm. */
+function cryptoAssetComponents(uses: CryptoUse[]): Record<string, unknown>[] {
+  const groups = new Map<string, CryptoUse[]>();
+  for (const u of uses) {
+    const key = `${u.algorithm}|${u.primitive}`;
+    groups.set(key, [...(groups.get(key) ?? []), u]);
+  }
+  return [...groups.keys()].sort().map((key) => cryptoAsset(groups.get(key) ?? []));
+}
+
+/** Said in every CBOM until CISA publishes the minimum elements and kit checks against them. */
+export const CBOM_FORMAT_NOTE =
+  "CISA's minimum CBOM elements (EO 14412 section 5(d), due about 2027-03) are not yet published; this format may change";
+
+/**
+ * CycloneDX from library components. With `crypto` (`kit sbom --cbom`) the document is 1.6 and
+ * also carries one `cryptographic-asset` per algorithm the project's source names.
+ */
+export function toCycloneDX(components: Component[], crypto?: CryptoUse[]): unknown {
+  const libraries = components.map((c) => ({
+    type: c.type ?? "library",
+    name: c.name,
+    version: c.version,
+    purl: purl(c),
+    ...(c.provenance ? { properties: [{ name: "kit:provenance", value: c.provenance }] } : {}),
+  }));
+  if (!crypto)
+    return { bomFormat: "CycloneDX", specVersion: "1.5", version: 1, components: libraries };
   return {
     bomFormat: "CycloneDX",
-    specVersion: "1.5",
+    specVersion: "1.6",
     version: 1,
-    components: components.map((c) => ({
-      type: c.type ?? "library",
-      name: c.name,
-      version: c.version,
-      purl: purl(c),
-      ...(c.provenance ? { properties: [{ name: "kit:provenance", value: c.provenance }] } : {}),
-    })),
+    metadata: { properties: [{ name: "kit:cbom-format", value: CBOM_FORMAT_NOTE }] },
+    components: [...libraries, ...cryptoAssetComponents(crypto)],
   };
 }
 

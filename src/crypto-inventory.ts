@@ -293,6 +293,11 @@ const QUANTUM = new Set([
   "signature",
 ]);
 const SIZED = new Set(["rsa", "dsa", "dh"]);
+
+/** True when a large quantum computer breaks the use's family, whatever its size (RSA-1024 too). */
+export function isQuantumVulnerable(use: Pick<CryptoUse, "family">): boolean {
+  return QUANTUM.has(use.family);
+}
 /** Bits of the RFC 2409/3526 groups `getDiffieHellman` names. */
 const MODP_BITS: Record<string, number> = {
   modp1: 768,
