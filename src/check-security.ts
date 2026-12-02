@@ -2379,6 +2379,7 @@ async function appendProjectSecurityChecks(
   results.push(...(await checkAgentConfig(root)));
   results.push(...(await (await import("./check-gha-audit.js")).checkGhaWorkflows(root)));
   results.push(...(await import("./check-own-lifecycle-hook.js")).checkOwnLifecycleHook(root));
+  results.push(await (await import("./check-disclosure-policy.js")).checkDisclosurePolicy(root));
   return escalateManifestSkips(results, scope);
 }
 
