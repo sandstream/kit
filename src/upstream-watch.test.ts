@@ -178,6 +178,11 @@ describe("evaluate", () => {
     assert.match(r.detail, /unpinned/);
   });
 
+  it("adds an entry's standing note to the detail", () => {
+    const r = evaluate(entry({ note: "the user installs it" }), seen("1.0.0"));
+    assert.match(r.detail, /now 1\.0\.0 — the user installs it/);
+  });
+
   it("lists a declared not-watchable entry without asking for attention", () => {
     const r = evaluate(entry({ source: { kind: "none", reason: "private API" } }), null);
     assert.strictEqual(r.state, "not-watchable");
@@ -211,6 +216,29 @@ describe("contracts/upstream-watch.json", () => {
       if (!e.pinned || e.pinned === "latest") continue;
       assert.ok(source(e.owner).includes(e.pinned), `${e.id} pins ${e.pinned} in ${e.owner}`);
     }
+  });
+
+  // Both publish on PyPI; the watch once listed them as having no feed (upstream-watch-2026-12-03).
+  it("watches SkillSpector and Sentrux through their PyPI release feed", async () => {
+    for (const [id, pkg] of [
+      ["scanner/skillspector", "skillspector"],
+      ["plugin-sentrux/result-format", "sentrux"],
+    ]) {
+      const e = contract.entries.find((x) => x.id === id);
+      assert.ok(e, id);
+      assert.deepStrictEqual(e?.source, { kind: "pypi", package: pkg }, id);
+      const was = e.baseline?.version ?? "";
+      assert.match(was, /^\d+\.\d+\.\d+$/, `${id} has a reviewed baseline`);
+      const feed = (version: string) =>
+        fake({ [`https://pypi.org/pypi/${pkg}/json`]: { info: { version } } });
+      const same = evaluate(e, await observe(e.source, feed(was)));
+      assert.strictEqual(same.state, "unchanged", id);
+      const [major, minor] = was.split(".").map(Number);
+      const next = evaluate(e, await observe(e.source, feed(`${major}.${minor + 1}.0`)));
+      assert.strictEqual(next.state, "changed", id);
+    }
+    const skillspector = contract.entries.find((x) => x.id === "scanner/skillspector");
+    assert.match(skillspector?.note ?? "", /neither pins nor installs/);
   });
 
   it("pins the API version the plugin actually sends", () => {

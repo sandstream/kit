@@ -38,6 +38,8 @@ export interface WatchEntry {
   /** What kit pins, when it pins anything. "latest" is reported as unpinned. */
   pinned?: string;
   track?: Track;
+  /** A standing fact a reader needs next to the observation (who installs it, say). */
+  note?: string;
   source: Source;
   baseline?: { version?: string; observedAt: string } | null;
 }
@@ -257,7 +259,11 @@ export function evaluate(
   }
   if (!observed) return { ...base, state: "lookup-failed", detail: error ?? "lookup failed" };
 
-  const extras = [...observed.notes, ...pinNotes(entry, observed)];
+  const extras = [
+    ...observed.notes,
+    ...pinNotes(entry, observed),
+    ...(entry.note ? [entry.note] : []),
+  ];
   const tail = extras.length ? ` — ${extras.join("; ")}` : "";
 
   if (observed.dead.length) {
