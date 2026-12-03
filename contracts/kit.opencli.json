@@ -2566,8 +2566,18 @@
     },
     "sbom": {
       "kind": "command",
-      "summary": "Generate a CycloneDX / SPDX SBOM from the lockfile (SARIF emit via kit scan --sarif)",
-      "x-kit-accepted-flags": ["--agent","--env","--format","--help","--non-interactive","--read-only","--readonly","--version"],
+      "summary": "Generate a CycloneDX / SPDX SBOM from the lockfile (--cbom adds CycloneDX 1.6 cryptographic assets from the source; SARIF emit via kit scan --sarif)",
+      "x-kit-accepted-flags": [
+        "--agent",
+        "--cbom",
+        "--env",
+        "--format",
+        "--help",
+        "--non-interactive",
+        "--read-only",
+        "--readonly",
+        "--version"
+      ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
       "x-kit-flags-without-values": [
