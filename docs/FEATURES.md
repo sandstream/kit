@@ -189,6 +189,7 @@ in to any vault is always your own account action; kit never does it for you.
 - `kit security scan-transcripts`: Scan supported text files in project agent directories and matching Claude, OpenCode, and Codex project caches.
   Kit reports unreadable files, size limits, and other gaps. The command succeeds only after a complete scan with no findings.
   The scan excludes the machine-wide Codex sessions store and agent worktree copies.
+- `kit check` row `crypto inventory`: lists the cryptographic algorithms named as literals in the project's JavaScript/TypeScript, Python, Go, Java/Kotlin, Ruby, PHP and C# source, with `file:line`. It warns on broken ones (MD5, SHA-1 signatures, DES/3DES, RC2/RC4, RSA/DSA/DH under 2048 bits) and on RSA/DSA/DH keys under kit's 3072-bit floor and lists quantum-vulnerable ones (RSA, elliptic curves, Ed25519/X25519, DH) with counts, as information. No key material is read. See [COMMANDS.md](COMMANDS.md#code-guardrails-in-the-security-check)
 - `kit check` row `vulnerability disclosure policy`: warns (low) when the project has no non-empty `SECURITY.md` at the root, in `.github/` or in `docs/`, and no `security.txt` at the root, in `.well-known/` or in `public/` or `static/`. EO 14412 §6(d) asks federal contractors for a disclosure policy
 - `kit check` row `local docker image IOCs`: Compare image names and registry digests in the selected Docker context with published indicators.
   Kit checks the list against the daemon image count. The check does not scan image content.
