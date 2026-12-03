@@ -362,7 +362,9 @@ kit's stance is deterministic defence-in-depth, never model-side "please ignore"
 - **Defanged recall.** Recalled message text, decision titles and PAL titles are
   run through `stripUnsafeChars` (zero-width + bidi-control removed) before the
   hooks build the prompt block, so a hidden payload can't ride recall back in.
-- **Scannable store.** `kit memory scan --injection` deterministically flags
+- **Scannable store.** `kit memory scan --injection` reads the private store and
+  the git-tracked shared tier (`.kit/shared/memory.jsonl`, `.kit/shared/clusters.json`),
+  and deterministically flags
   injection patterns (hidden chars, instruction-override / role-reprogram /
   pipe-to-shell / exfil imperatives = high; prompt-role refs = heuristic), exit-1
   on a high finding. Pipe-to-shell is the shape `gate-bash` refuses as a Bash call
