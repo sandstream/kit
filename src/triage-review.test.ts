@@ -109,7 +109,9 @@ describe("kit triage review classifies each PASS against today's evidence", () =
     assert.deepEqual(calls, []);
     assert.ok(r.rows.every((x) => x.class === "unverifiable" && /air-gap/.test(x.reason!)));
   });
+});
 
+describe("kit triage review: withdrawals and ledger lines", () => {
   it("withdrawals: npm deprecated, PyPI yanked, GitHub release deleted", async () => {
     const tag = "https://api.github.com/repos/o/r/releases/tags/v1.0.0";
     const d = deps(
