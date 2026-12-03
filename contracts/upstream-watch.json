@@ -1,5 +1,5 @@
 {
-  "$comment": "Upstreams kit's plugins, delegated scanners and agent-harness wiring depend on. A harness has a release row and, where the vendor keeps a hooks reference or schema in a public repository, a 'github-file' row whose version is that file's git blob id. Read by scripts/upstream-watch.mjs (weekly, .github/workflows/upstream-watch.yml); the logic is src/upstream-watch.ts. A baseline is the last reviewed state: update it only in a PR, with --write-baseline (add --only=<id prefix>[,…] to write only those rows), after looking at what changed. 'acknowledged' entries must say why. 'note' is a standing fact printed with the row's detail (who installs the tool, say). A row is kind 'none' only when no public release feed exists; say which one was looked for. A pinned row records its version's publish time in pinned_published (written by --record-pins); src/scanner-pin-cooling.test.ts fails while that version is inside the cooling period, and checks that every scanner pin in .kit.toml, mise.toml and the workflows equals the row's pinned.",
+  "$comment": "Upstreams kit's plugins, delegated scanners and agent-harness wiring depend on. A harness has a release row and, where the vendor keeps a hooks reference or schema in a public repository, a 'github-file' row whose version is that file's git blob id. Read by scripts/upstream-watch.mjs (weekly, .github/workflows/upstream-watch.yml); the logic is src/upstream-watch.ts. A baseline is the last reviewed state: update it only in a PR, with --write-baseline (add --only=<id prefix>[,…] to write only those rows), after looking at what changed. 'acknowledged' entries must say why. 'note' is a standing fact printed with the row's detail (who installs the tool, say). A row is kind 'none' only when no public release feed exists; say which one was looked for. Each pinned row's version has its publish time in contracts/upstream-pin-published.json (written by --record-pins); src/scanner-pin-cooling.test.ts fails while that version is inside the cooling period, and checks that every scanner pin in .kit.toml, mise.toml and the workflows equals the row's pinned.",
   "entries": [
     {
       "id": "plugin-github/api-version",
@@ -174,8 +174,7 @@
       "baseline": {
         "version": "v0.77.0",
         "observedAt": "2026-12-03"
-      },
-      "pinned_published": "2026-11-05T12:50:18Z"
+      }
     },
     {
       "id": "scanner/trufflehog",
@@ -189,8 +188,7 @@
       "baseline": {
         "version": "v3.100.1",
         "observedAt": "2026-12-03"
-      },
-      "pinned_published": "2026-11-19T22:36:12Z"
+      }
     },
     {
       "id": "scanner/scc",
@@ -204,8 +202,7 @@
       "baseline": {
         "version": "v4.1.0",
         "observedAt": "2026-10-23"
-      },
-      "pinned_published": "2026-09-07T22:41:49Z"
+      }
     },
     {
       "id": "scanner/hadolint",
@@ -219,8 +216,7 @@
       "baseline": {
         "version": "v2.15.1",
         "observedAt": "2026-10-23"
-      },
-      "pinned_published": "2026-07-31T10:10:16Z"
+      }
     },
     {
       "id": "scanner/bumblebee",
@@ -233,8 +229,7 @@
       "baseline": {
         "version": "v0.1.2",
         "observedAt": "2026-10-23"
-      },
-      "pinned_published": "2026-06-18T15:14:54Z"
+      }
     },
     {
       "id": "scanner/osv-scanner",
@@ -261,8 +256,7 @@
       "baseline": {
         "version": "5.4.3",
         "observedAt": "2026-11-09"
-      },
-      "pinned_published": "2026-11-08T06:53:40.360Z"
+      }
     },
     {
       "id": "scanner/license-checker",
@@ -276,8 +270,7 @@
       "baseline": {
         "version": "25.0.1",
         "observedAt": "2026-10-24"
-      },
-      "pinned_published": "2019-01-10T19:30:32.196Z"
+      }
     },
     {
       "id": "scanner/socket-cli",
@@ -304,8 +297,7 @@
       "baseline": {
         "version": "1.26.1",
         "observedAt": "2026-11-16"
-      },
-      "pinned_published": "2026-11-16T11:22:07.700548Z"
+      }
     },
     {
       "id": "scanner/semgrep",
@@ -319,8 +311,7 @@
       "baseline": {
         "version": "1.188.0",
         "observedAt": "2026-12-03"
-      },
-      "pinned_published": "2026-11-18T00:22:47.885605Z"
+      }
     },
     {
       "id": "scanner/pip-audit",
@@ -348,8 +339,7 @@
         "version": "3.2.0",
         "observedAt": "2026-10-24"
       },
-      "note": "kit runs it through src/guarddog.ts; CI installs this version",
-      "pinned_published": "2026-08-12T11:11:33.487956Z"
+      "note": "kit runs it through src/guarddog.ts; CI installs this version"
     },
     {
       "id": "scanner/skillspector",

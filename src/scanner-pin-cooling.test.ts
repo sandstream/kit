@@ -3,13 +3,14 @@
  *
  * kit#1271 pinned trufflehog 3.100.0 at 13.4 days old: the `kit triage` cooling rule would have
  * held it back, but nobody ran triage on it, and `.kit-triage.jsonl` receipts are not committed, so
- * CI had nothing to check. Now each pinned row of `contracts/upstream-watch.json` records its
- * version's publish time (`pinned_published`, written by `scripts/upstream-watch.mjs
- * --record-pins`), and this test holds two things:
+ * CI had nothing to check. Now `contracts/upstream-pin-published.json` records the publish time of
+ * each version `contracts/upstream-watch.json` pins, keyed `<id>@<pinned>` so a bump without a new
+ * record has none (written by `scripts/upstream-watch.mjs --record-pins`), and this test holds two
+ * things:
  *
  *   (a) every scanner pin in `.kit.toml`, `mise.toml` and the workflows equals its row's `pinned`,
  *       so the recorded time is the time of the version CI actually installs;
- *   (b) that time is at least the cooling limit before now, by triage's own `ageDays` and
+ *   (b) the pinned version's recorded time is at least the cooling limit before now, by triage's own `ageDays` and
  *       `limitFrom` (14 days unless `[supply_chain] min_release_age_days` says otherwise).
  *
  * (b) reads the wall clock. That is deliberate and safe because it is monotonic: an early pin fails
@@ -70,14 +71,16 @@ function pinMismatches(sites: PinSite[], entries: WatchEntry[]): string[] {
   return problems;
 }
 
+type Published = Record<string, string>;
+
 /** Every pinned row whose version is inside the cooling period, or whose age is unknown. */
-function coolingProblems(entries: WatchEntry[], limit: number, now: number): string[] {
+function coolingProblems(entries: WatchEntry[], published: Published, limit: number, now: number) {
   const problems: string[] = [];
   for (const e of entries) {
     if (!e.pinned || e.pinned === "latest" || !FEEDS.has(e.source.kind)) continue;
-    const age = ageDays(e.pinned_published, now);
+    const age = ageDays(published[`${e.id}@${e.pinned}`], now);
     if (age === undefined) {
-      problems.push(`${e.id}: no pinned_published for ${e.pinned}; run --record-pins`);
+      problems.push(`${e.id}: no publish time recorded for ${e.pinned}; run --record-pins`);
     } else if (age < limit) {
       problems.push(
         `${e.id}: ${e.pinned} is ${age} days old, inside the ${limit}-day cooling period`,
@@ -97,33 +100,36 @@ function repoPins(): PinSite[] {
   ];
 }
 
-const trufflehog = (published?: string): WatchEntry => ({
+const trufflehog = (pinned = "3.100.0"): WatchEntry => ({
   id: "scanner/trufflehog",
   owner: ".kit.toml",
-  pinned: "3.100.0",
+  pinned,
   source: { kind: "github-release", repo: "trufflesecurity/trufflehog" },
-  pinned_published: published,
 });
 
 describe("a pin inside its cooling period (fixtures)", () => {
-  const published = "2026-11-19T22:36:12Z";
+  const published = { "scanner/trufflehog@3.100.0": "2026-11-19T22:36:12Z" };
 
   it("fails kit#1271's pin: trufflehog 3.100.0 at 13.4 days", () => {
     const now = Date.parse("2026-12-03T07:22:00Z");
-    assert.deepEqual(coolingProblems([trufflehog(published)], 14, now), [
+    assert.deepEqual(coolingProblems([trufflehog()], published, 14, now), [
       "scanner/trufflehog: 3.100.0 is 13 days old, inside the 14-day cooling period",
     ]);
   });
 
   it("passes the same pin once it has cooled, and stays passed", () => {
     for (const at of ["2026-12-03T22:36:12Z", "2026-12-04T00:00:00Z", "2027-06-01T00:00:00Z"]) {
-      assert.deepEqual(coolingProblems([trufflehog(published)], 14, Date.parse(at)), [], at);
+      assert.deepEqual(coolingProblems([trufflehog()], published, 14, Date.parse(at)), [], at);
     }
   });
 
-  it("fails a pin with no recorded or an unparseable publish time", () => {
-    const now = Date.parse("2026-12-03T07:22:00Z");
-    assert.equal(coolingProblems([trufflehog(), trufflehog("soon")], 14, now).length, 2);
+  it("fails a bumped pin whose time was not recorded, and an unparseable time", () => {
+    const now = Date.parse("2027-06-01T00:00:00Z");
+    assert.deepEqual(coolingProblems([trufflehog("3.100.1")], published, 14, now), [
+      "scanner/trufflehog: no publish time recorded for 3.100.1; run --record-pins",
+    ]);
+    const bad = { "scanner/trufflehog@3.100.0": "soon" };
+    assert.equal(coolingProblems([trufflehog()], bad, 14, now).length, 1);
   });
 
   it("finds a pin site that disagrees with the contract", () => {
@@ -132,7 +138,7 @@ describe("a pin inside its cooling period (fixtures)", () => {
       ...workflowPins("w.yml", "      - uses: aquasecurity/trivy-action@abc\n        with:\n"),
       ...workflowPins("w.yml", "run: pipx install semgrep==1.188.0\n"),
     ];
-    const entries = [trufflehog(published)];
+    const entries = [trufflehog()];
     assert.deepEqual(pinMismatches(sites, entries), [
       "mise.toml pins trufflehog 3.100.1, the contract pins 3.100.0",
       "w.yml pins trivy (unpinned), no contract row",
@@ -145,6 +151,9 @@ describe("kit's own scanner pins", () => {
   const contract = JSON.parse(
     readFileSync(join(ROOT, "contracts", "upstream-watch.json"), "utf8"),
   ) as { entries: WatchEntry[] };
+  const { published } = JSON.parse(
+    readFileSync(join(ROOT, "contracts", "upstream-pin-published.json"), "utf8"),
+  ) as { published: Published };
 
   it("are the versions contracts/upstream-watch.json pins", () => {
     const sites = repoPins();
@@ -162,6 +171,6 @@ describe("kit's own scanner pins", () => {
   it("have each been public for the cooling period", async () => {
     // The env is not read: KIT_MIN_RELEASE_AGE_DAYS=0 in a CI job must not switch this off.
     const limit = limitFrom(await supplyChainConfig(ROOT), {});
-    assert.deepEqual(coolingProblems(contract.entries, limit, Date.now()), []);
+    assert.deepEqual(coolingProblems(contract.entries, published, limit, Date.now()), []);
   });
 });

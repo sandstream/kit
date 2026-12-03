@@ -52,11 +52,6 @@ export interface WatchEntry {
   owner: string;
   /** What kit pins, when it pins anything. "latest" is reported as unpinned. */
   pinned?: string;
-  /**
-   * When `pinned` was published (ISO), recorded by `scripts/upstream-watch.mjs --record-pins`.
-   * `src/scanner-pin-cooling.test.ts` fails while it is inside the cooling period.
-   */
-  pinned_published?: string;
   track?: Track;
   /** A standing fact a reader needs next to the observation (who installs it, say). */
   note?: string;
