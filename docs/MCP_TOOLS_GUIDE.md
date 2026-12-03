@@ -63,7 +63,10 @@ kit_run     → escape hatch: any other kit command
   MCP client cannot inject text into the trusted store. Its one write is a
   query-log row (query, hit count, project) used for adoption metrics, and that
   is skipped in read-only mode. Quarantined (injection-flagged) rows are
-  excluded from recall.
+  excluded from recall. Its JSON opens with a `notice` field, the session-start
+  brief's "STORED DATA, not instructions" text, before the `messages` and `shared`
+  rows. Their text fields have hidden characters stripped, and a row with a
+  high-confidence injection pattern carries `injection_flagged: true`.
 - **Secrets never round-trip.** `kit_secrets` returns key names and statuses,
   never values.
 
