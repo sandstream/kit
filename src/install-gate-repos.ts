@@ -2,6 +2,7 @@
  * Repository references that installers fetch: the shared reduction to `owner/repo`, and the
  * Claude Code and Codex plugin commands that add third-party code to the agent itself.
  */
+import { win32 } from "node:path";
 import type { InstallProbe } from "./install-gate.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 
@@ -206,9 +207,15 @@ function safeRepoSubpathSegment(part: string): boolean {
   }
 }
 
-/** A protocol-relative source is ambiguous and must not take the local-path exemption. */
+/**
+ * A path on the user's own disk. A protocol-relative source (`//host/x`) is ambiguous and must not
+ * take the exemption. kit ships to Windows too, so a drive path (`C:\x`, `C:/x`) or a UNC share
+ * (`\\server\share`) is local as well; `.\x` and `..\x` already start with a dot. A URL or a
+ * `host:path` source is not absolute on win32, so it stays a source to triage or refuse.
+ */
 function localRepoSource(source: string): boolean {
-  return /^[./~]/.test(source) && !source.startsWith("//");
+  if (source.startsWith("//")) return false;
+  return /^[./~]/.test(source) || win32.isAbsolute(source);
 }
 
 const PLUGIN_BINS = new Set(["plugin", "plugins"]);
@@ -234,6 +241,56 @@ export function repoSourceArg(source: string): { ref: string } | { unverifiable:
     return { unverifiable: `repo-source:${rejectedSourceDisplay(source)}` };
   }
   return null;
+}
+
+/**
+ * The Skills CLI's name options (skills 1.10 `ADD_OPTIONS`): `--skill`/`-s`, `--agent`/`-a` and
+ * `--subagent` take a list of names, `--rename` and `--metadata` one value. None is a source, so
+ * `npx skills add owner/repo --skill '*'` must triage `owner/repo`, not refuse `*`.
+ */
+const SKILLS_LIST_FLAGS = new Set(["--skill", "-s", "--agent", "-a", "--subagent"]);
+const SKILLS_VALUE_FLAGS = new Set(["--rename", "--metadata"]);
+const SKILLS_SHORT_LISTS = new Set(["s", "a"]);
+/** A name or name glob: no path, host or shell expansion, so never a repository. */
+const SKILL_NAME_WORD = /^[\w*?][\w*?.-]*$/;
+
+/** How a Skills CLI option token is read: its value inline, in the next token, or none. */
+function skillsOption(tok: string): { list: boolean; next: boolean } | null {
+  if (tok.startsWith("--")) {
+    const flag = tok.split("=", 1)[0];
+    const list = SKILLS_LIST_FLAGS.has(flag);
+    if (!list && !SKILLS_VALUE_FLAGS.has(flag)) return null;
+    return { list, next: !tok.includes("=") };
+  }
+  // A short group (`-gys`) gives the rest of the token to the first option that takes a value.
+  for (let i = 1; i < tok.length; i++) {
+    if (SKILLS_SHORT_LISTS.has(tok[i])) return { list: true, next: i === tok.length - 1 };
+  }
+  return null;
+}
+
+/**
+ * The words of a Skills CLI command line that can name a source. A name option's first value is
+ * never one. skills 1.10 also reads the words after a list option as names; a later word is
+ * skipped only when it is a bare name, because another version may read it as the source.
+ */
+export function skillsCliSourceWords(args: readonly string[]): string[] {
+  const words: string[] = [];
+  let names = false;
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i];
+    if (tok === "--") return [...words, ...args.slice(i + 1)];
+    const option = tok.startsWith("-") ? skillsOption(tok) : null;
+    if (option) {
+      if (option.next) i++;
+      names = option.list && option.next;
+    } else if (tok.startsWith("-")) {
+      names = false;
+    } else if (!(names && SKILL_NAME_WORD.test(tok))) {
+      words.push(tok);
+    }
+  }
+  return words;
 }
 
 /**
