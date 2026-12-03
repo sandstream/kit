@@ -17,6 +17,7 @@
  */
 import type { SecurityCheckResult } from "./check-security.js";
 import { parseJobs, type WorkflowJob } from "./gha-skip-gate.js";
+import { jobHeaders } from "./gha-lines.js";
 
 const INSTALL_SCRIPTS_RULE = {
   id: "CWE-829",
@@ -118,21 +119,6 @@ function joinContinuations(cmds: [number, string][]): [number, string][] {
 /** The npm installs in a job's run steps that do not pass --ignore-scripts. */
 export function scriptedInstalls(body: string[]): [number, string][] {
   return runCommands(body).filter(([, cmd]) => NPM_INSTALL.test(cmd) && !IGNORES_SCRIPTS.test(cmd));
-}
-
-/** `text` as a literal inside a RegExp: every metacharacter, the backslash included, escaped. */
-function escapeRegExp(text: string): string {
-  return text.replace(/[\\^$.*+?()[\]{}|-]/g, "\\$&");
-}
-
-/** Line index (0-based) of each job's header in the workflow, in job order. */
-function jobHeaders(lines: string[], jobs: WorkflowJob[]): number[] {
-  let from = lines.findIndex((l) => /^jobs\s*:/.test(l));
-  return jobs.map((j) => {
-    const re = new RegExp(`^\\s+${escapeRegExp(j.id)}\\s*:\\s*(#.*)?$`);
-    from = lines.findIndex((l, n) => n > from && re.test(l));
-    return from;
-  });
 }
 
 /** Flag npm installs without --ignore-scripts in jobs that hold a credential. Pure. */

@@ -1,0 +1,3 @@
+### Added
+
+- **`kit gha-audit` rows now name the workflow line.** Each GitHub Actions workflow row's detail starts with `file:line` of what it found: the `uses:` line of an unpinned action, the first pull-request-code shape of a pwn request, the `pull_request_target` trigger, the job of a skippable gate, the `permissions:` or `id-token:` line of a wide grant, the key that carries a static cloud key or `models:`/`copilot-requests:` grant, the first `toJSON(secrets)`, and the first command that sends a secret out. Rows used to name only the file. Row names are unchanged (they key kit's findings ledger, so a finding is not reopened when lines move); the install-scripts row already named its line. Found by kit-research `gemini-cli-actions-cve-2026-85259-vs-kit` (D4).
