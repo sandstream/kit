@@ -2,6 +2,7 @@
  * Repository references that installers fetch: the shared reduction to `owner/repo`, and the
  * Claude Code and Codex plugin commands that add third-party code to the agent itself.
  */
+import { win32 } from "node:path";
 import type { InstallProbe } from "./install-gate.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 
@@ -206,9 +207,15 @@ function safeRepoSubpathSegment(part: string): boolean {
   }
 }
 
-/** A protocol-relative source is ambiguous and must not take the local-path exemption. */
+/**
+ * A path on the user's own disk. A protocol-relative source (`//host/x`) is ambiguous and must not
+ * take the exemption. kit ships to Windows too, so a drive path (`C:\x`, `C:/x`) or a UNC share
+ * (`\\server\share`) is local as well; `.\x` and `..\x` already start with a dot. A URL or a
+ * `host:path` source is not absolute on win32, so it stays a source to triage or refuse.
+ */
 function localRepoSource(source: string): boolean {
-  return /^[./~]/.test(source) && !source.startsWith("//");
+  if (source.startsWith("//")) return false;
+  return /^[./~]/.test(source) || win32.isAbsolute(source);
 }
 
 const PLUGIN_BINS = new Set(["plugin", "plugins"]);

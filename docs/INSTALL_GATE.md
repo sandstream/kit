@@ -34,7 +34,8 @@ Remove the source configuration to use the default registry. Kit cannot verify i
 
 `npx skills add <source>` (and the same command through `npm exec`, a shell string or
 another runner) triages the `skills` npm package and each repository source it names: a GitHub
-source runs `kit triage repo`, a local path passes, and any other source, or one the shell would
+source runs `kit triage repo`, a local path passes (a Windows drive path such as `C:\skills\pack` or
+`C:/skills/pack`, or a UNC share, too), and any other source, or one the shell would
 expand (`$`, `` ` ``, `{`, `*`, `?`), is refused. The values of the name options are not sources:
 `--skill`/`-s`, `--agent`/`-a` and `--subagent` (inline as `--skill=*` or `-s*` too) and `--rename`
 and `--metadata`, so `npx skills add owner/repo --skill '*'` triages `owner/repo`. skills 1.10 reads

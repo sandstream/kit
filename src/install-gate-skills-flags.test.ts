@@ -62,6 +62,26 @@ describe("install gate: Skills CLI name flags are not repository sources", () =>
     }
   });
 
+  it("passes a Windows local path and still refuses a host:path source", () => {
+    // kit ships to Windows: a drive or UNC path is the user's own code, as `./pack` is.
+    for (const command of [
+      "npx skills add 'C:\\skills\\pack' --skill '*'",
+      "npx skills add C:/skills/pack -s '*'",
+      "npx skills add '\\\\server\\share\\pack'",
+      "npx skills add owner/repo --skill a 'D:\\pack'",
+    ]) {
+      const p = probe(command);
+      assert.deepEqual(p.unverifiable, [], command);
+      assert.ok(
+        p.repos.every((r) => r === "github:owner/repo"),
+        command,
+      );
+    }
+    for (const source of ["git@gitlab.com:owner/repo.git", "c:owner/repo"]) {
+      assert.equal(probe(`npx skills add ${source} --skill '*'`).unverifiable.length, 1, source);
+    }
+  });
+
   it("does not read the value of a name flag as a source", () => {
     // `--skill` takes a value in every Skills CLI version; a host-like name there is not fetched.
     assert.deepEqual(probe("npx skills add owner/repo --skill 'a/b'"), TRIAGED);
