@@ -4,26 +4,62 @@ import { resolve } from "node:path";
 import { c } from "../utils/colors.js";
 import { flagValue, hasFlag } from "../utils/flags.js";
 import type { Component } from "../sbom.js";
+import type { CryptoUse } from "../crypto-inventory.js";
 
-export async function cmdSbom(): Promise<boolean> {
-  const fmt = (flagValue(process.argv, "--format") ?? "cyclonedx").toLowerCase();
-  if (fmt !== "cyclonedx" && fmt !== "spdx") {
-    console.error(`${c.red}usage: kit sbom [--format cyclonedx|spdx] [--agent]${c.reset}`);
-    process.exitCode = 1;
-    return false;
-  }
-  const { lockComponents, toCycloneDX, toSpdx } = await import("../sbom.js");
+const USAGE = "usage: kit sbom [--format cyclonedx|spdx] [--agent] [--cbom]";
+
+/** Library components from `package-lock.json`; null when there is none to read. */
+async function lockfileComponents(cwd: string): Promise<Component[] | null> {
+  const { lockComponents } = await import("../sbom.js");
   const { parseLockPkgs } = await import("../supply-chain.js");
-  const cwd = process.cwd();
   let lock: Parameters<typeof parseLockPkgs>[0];
   try {
     lock = JSON.parse(readFileSync(resolve(cwd, "package-lock.json"), "utf8"));
   } catch {
+    return null;
+  }
+  return lockComponents(parseLockPkgs(lock));
+}
+
+/**
+ * `--cbom`: the crypto inventory `kit check` uses. An incomplete walk still prints what it
+ * found, says what it missed on stderr and exits 1, so a partial CBOM never reads as complete.
+ */
+async function cryptoUses(cwd: string): Promise<CryptoUse[]> {
+  const { inventoryCrypto } = await import("../check-crypto-inventory.js");
+  const inv = inventoryCrypto(cwd);
+  if (inv.oversized.length)
+    console.error(
+      `${c.yellow}cbom: ${inv.oversized.length} file(s) over the size bound were not read: ${inv.oversized.join(", ")}${c.reset}`,
+    );
+  if (inv.gaps.length) {
+    console.error(`${c.red}cbom: incomplete inventory: ${inv.gaps.join("; ")}${c.reset}`);
+    process.exitCode = 1;
+  }
+  return inv.uses;
+}
+
+export async function cmdSbom(): Promise<boolean> {
+  const fmt = (flagValue(process.argv, "--format") ?? "cyclonedx").toLowerCase();
+  const cbom = hasFlag(process.argv, "--cbom");
+  if ((fmt !== "cyclonedx" && fmt !== "spdx") || (cbom && fmt === "spdx")) {
+    const why = cbom && fmt === "spdx" ? " (--cbom writes CycloneDX 1.6 only)" : "";
+    console.error(`${c.red}${USAGE}${why}${c.reset}`);
+    process.exitCode = 1;
+    return false;
+  }
+  const { toCycloneDX, toSpdx } = await import("../sbom.js");
+  const cwd = process.cwd();
+  const fromLock = await lockfileComponents(cwd);
+  if (!fromLock && !cbom) {
     console.error(`${c.red}no package-lock.json found — SBOM needs a committed lockfile${c.reset}`);
     process.exitCode = 1;
     return false;
   }
-  const components: Component[] = lockComponents(parseLockPkgs(lock));
+  // A CBOM of a project without an npm lockfile (Python, Go, Java) still lists its algorithms.
+  if (!fromLock)
+    console.error(`${c.yellow}cbom: no package-lock.json; no library components${c.reset}`);
+  const components: Component[] = fromLock ?? [];
 
   // --agent (G5): also inventory the agent toolchain — skills, MCP servers, plugins —
   // which no lockfile lists. Opt-in so the default BOM is unchanged. Discovery is
@@ -34,8 +70,9 @@ export async function cmdSbom(): Promise<boolean> {
     components.push(...agentToolchainComponents(discoverAgentToolchain(cwd)));
   }
 
+  const crypto = cbom ? await cryptoUses(cwd) : undefined;
   console.log(
-    JSON.stringify(fmt === "spdx" ? toSpdx(components) : toCycloneDX(components), null, 2),
+    JSON.stringify(fmt === "spdx" ? toSpdx(components) : toCycloneDX(components, crypto), null, 2),
   );
   return true;
 }

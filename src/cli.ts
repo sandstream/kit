@@ -730,7 +730,7 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
   sbom: {
     handler: cmdSbom,
     stability: "stable",
-    help: "Generate a CycloneDX / SPDX SBOM from the lockfile (SARIF emit via kit scan --sarif)",
+    help: "Generate a CycloneDX / SPDX SBOM from the lockfile (--cbom adds CycloneDX 1.6 cryptographic assets from the source; SARIF emit via kit scan --sarif)",
   },
   init: {
     handler: cmdInit,
