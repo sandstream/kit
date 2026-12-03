@@ -17,6 +17,7 @@ import {
   coolingCheck,
   defaultCoolingDeps,
   lockedVersion,
+  newestOlder,
   npmName,
   triagedVersion,
   withCoolingLines,
@@ -128,6 +129,17 @@ describe("coolingCheck (pure, with an injected advisory lookup)", () => {
     });
     assert.equal(r.lines.length, 1);
     assert.equal(r.lines[0].includes("\n"), false);
+  });
+});
+
+// The upstream watch reports this version for every pin. license-checker 25.0.0 and 25.0.1 were
+// published four hours apart on 2019-01-10; whole-day ages tied and the older one was named.
+describe("newestOlder", () => {
+  it("names the newest of two releases published on the same day", () => {
+    const now = Date.parse("2026-12-03T00:00:00Z");
+    const times = { "25.0.0": "2019-01-10T15:11:03.704Z", "25.0.1": "2019-01-10T19:30:32.196Z" };
+    assert.equal(newestOlder(["25.0.0", "25.0.1"], times, 14, now), "25.0.1");
+    assert.equal(newestOlder(["25.0.1", "25.0.0"], times, 14, now), "25.0.1");
   });
 });
 

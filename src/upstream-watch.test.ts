@@ -7,10 +7,12 @@ import {
   needsAttention,
   normalizePath,
   observe,
+  renderJson,
   renderReport,
   versionsDiffer,
   type FetchJson,
   type WatchEntry,
+  type WatchResult,
 } from "./upstream-watch.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -71,6 +73,7 @@ describe("observe", () => {
       fake({
         "https://api.github.com/repos/o/r": { archived: true },
         "https://api.github.com/repos/o/r/releases/latest": { tag_name: "v1.2.3" },
+        "https://api.github.com/repos/o/r/releases?per_page=100": [],
       }),
     );
     assert.deepStrictEqual([o.version, o.dead], ["v1.2.3", ["o/r is archived"]]);
@@ -343,5 +346,75 @@ describe("contracts/upstream-watch.json — agent harnesses", () => {
     for (const e of contract.entries.filter((x) => x.source.kind === "github-file")) {
       assert.match(e.baseline?.version ?? "", /^blob-[0-9a-f]{12}$/, `${e.id} baseline`);
     }
+  });
+});
+
+// kit#1271 pinned trufflehog 3.100.0 at 13.4 days old: nobody ran triage's cooling rule on it. The
+// report now names the version the rule accepts, so a bump copies it instead of computing it.
+describe("the newest version outside the cooling period", () => {
+  const NOW = Date.parse("2026-12-03T07:22:00Z");
+  const ago = (days: number) => new Date(NOW - days * 86_400_000).toISOString();
+  const cooling = { limit: 14, now: NOW };
+  const pinned = (source: WatchEntry["source"]): WatchEntry => ({
+    id: "scanner/x",
+    owner: ".kit.toml",
+    pinned: "3.100.0",
+    source,
+    baseline: { version: "3.100.1", observedAt: "2026-12-03" },
+  });
+
+  it("names 3.99.9 for the trufflehog shape, not the 13.4-day-old 3.100.0", async () => {
+    const source = { kind: "github-release", repo: "trufflesecurity/trufflehog" } as const;
+    const api = "https://api.github.com/repos/trufflesecurity/trufflehog";
+    const o = await observe(
+      source,
+      fake({
+        [api]: {},
+        [`${api}/releases/latest`]: { tag_name: "v3.100.1" },
+        [`${api}/releases?per_page=100`]: [
+          { tag_name: "v3.100.1", published_at: ago(10) },
+          { tag_name: "v3.100.0", published_at: ago(13.4) },
+          { tag_name: "v3.100.0-rc1", published_at: ago(16), prerelease: true },
+          { tag_name: "v3.99.9", published_at: ago(21) },
+        ],
+      }),
+    );
+    const r = evaluate(pinned(source), o, undefined, cooling);
+    assert.deepStrictEqual(r.cooled, { limit: 14, version: "3.99.9" });
+    assert.match(r.detail, /newest outside the 14-day cooling period: 3\.99\.9/);
+    assert.match(renderReport([r], "2026-12-03"), /cooling period: 3\.99\.9/);
+    const json = JSON.parse(renderJson([r], "2026-12-03")) as { results: WatchResult[] };
+    assert.deepStrictEqual(json.results[0].cooled, { limit: 14, version: "3.99.9" });
+  });
+
+  it("reads npm's time map and PyPI's upload times, and says when nothing has cooled", async () => {
+    const npm = { kind: "npm", package: "tool" } as const;
+    const n = await observe(
+      npm,
+      fake({
+        "https://registry.npmjs.org/tool": {
+          "dist-tags": { latest: "3.100.1" },
+          versions: { "3.99.9": {}, "3.100.0": {}, "3.100.1": {} },
+          time: { created: ago(400), "3.99.9": ago(21), "3.100.0": ago(13.4), "3.100.1": ago(10) },
+        },
+      }),
+    );
+    assert.strictEqual(evaluate(pinned(npm), n, undefined, cooling).cooled?.version, "3.99.9");
+    const pypi = { kind: "pypi", package: "tool" } as const;
+    const files = (days: number) => [{ upload_time_iso_8601: ago(days) }];
+    const p = await observe(
+      pypi,
+      fake({
+        "https://pypi.org/pypi/tool/json": {
+          info: { version: "3.100.1" },
+          releases: { "3.99.9": files(21), "3.100.0": files(13.4), "3.100.1": files(10) },
+        },
+      }),
+    );
+    assert.strictEqual(evaluate(pinned(pypi), p, undefined, cooling).cooled?.version, "3.99.9");
+    const young = evaluate(pinned(pypi), p, undefined, { limit: 30, now: NOW });
+    assert.deepStrictEqual(young.cooled, { limit: 30, version: null });
+    assert.match(young.detail, /no release outside the 30-day cooling period/);
+    assert.strictEqual(evaluate(pinned(pypi), p).cooled, undefined);
   });
 });

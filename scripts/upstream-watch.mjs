@@ -2,8 +2,11 @@
 // Weekly upstream watch: observe every entry in contracts/upstream-watch.json, classify it
 // against its baseline (src/upstream-watch.ts), print a markdown report.
 //
-//   node scripts/upstream-watch.mjs [--write-baseline [--only=<id prefix>[,…]]] > report.md
+//   node scripts/upstream-watch.mjs [--json] [--write-baseline [--only=<id prefix>[,…]]] > report.md
 //
+// --json prints the same rows as JSON instead of markdown. Every pinned row with a release feed
+// names the newest version outside the cooling period (`cooled`), by `kit triage`'s rule and
+// limit; a scanner bump takes its version from there.
 // --write-baseline records today's observations as the reviewed state. Run it in a PR,
 // after reading what changed; never from the scheduled workflow. --only limits it to the
 // entries whose id starts with one of the prefixes, so adding rows does not also accept
@@ -12,11 +15,19 @@
 // (see the module header for why it stays out of every verdict).
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { evaluate, needsAttention, observe, renderReport } from "../dist/upstream-watch.js";
+import { limitFrom, supplyChainConfig } from "../dist/triage-cooling.js";
+import {
+  evaluate,
+  needsAttention,
+  observe,
+  renderJson,
+  renderReport,
+} from "../dist/upstream-watch.js";
 
 const CONTRACT = join(import.meta.dirname, "..", "contracts", "upstream-watch.json");
 const args = process.argv.slice(2);
 const writeBaseline = args.includes("--write-baseline");
+const asJson = args.includes("--json");
 const only = args
   .find((a) => a.startsWith("--only="))
   ?.slice("--only=".length)
@@ -39,16 +50,19 @@ async function fetchJson(url) {
 
 const contract = JSON.parse(readFileSync(CONTRACT, "utf8"));
 const today = new Date().toISOString().slice(0, 10);
+// The limit kit triage applies in this repo: [supply_chain] min_release_age_days, else 14.
+const limit = limitFrom(await supplyChainConfig(join(import.meta.dirname, "..")), process.env);
+const cooling = { limit, now: Date.now() };
 const results = [];
 for (const entry of contract.entries) {
   try {
-    results.push(evaluate(entry, await observe(entry.source, fetchJson)));
+    results.push(evaluate(entry, await observe(entry.source, fetchJson), undefined, cooling));
   } catch (error) {
     results.push(evaluate(entry, null, error instanceof Error ? error.message : String(error)));
   }
 }
 
-const report = renderReport(results, today);
+const report = asJson ? renderJson(results, today) : renderReport(results, today);
 process.stdout.write(report);
 
 const attention = needsAttention(results).length;
