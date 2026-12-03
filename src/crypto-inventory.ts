@@ -10,12 +10,18 @@
  * Each use is classified once (kit-research `oncd-nsa-cisa-ai-crypto-statement-vs-kit`):
  *  - `broken`: MD2/MD4/MD5, SHA-1 or MD5 in a signature, DES, 3DES, RC2, RC4, and RSA, DSA or
  *    finite-field DH keys under 2048 bits;
+ *  - `under-floor`: RSA, DSA or finite-field DH keys of 2048 to 3071 bits, under kit's 3072-bit
+ *    floor (the owner's decision of 2026-12-02, after NSA's RSA-3072 stopgap for National Security
+ *    Systems, known from secondary sources); also quantum-vulnerable;
  *  - `quantum-vulnerable`: RSA, DSA, DH, ECDSA/ECDH and other elliptic curves, Ed25519/Ed448,
  *    X25519/X448, and any signature (NIST IR 8547 deprecates them after 2030);
  *  - `ok`: everything else that was recognised (SHA-2, SHA-3, AES, ChaCha20, HMAC-SHA-1, …).
  */
 
-export type CryptoStatus = "broken" | "quantum-vulnerable" | "ok";
+export type CryptoStatus = "broken" | "under-floor" | "quantum-vulnerable" | "ok";
+
+/** kit's minimum RSA, DSA and finite-field DH size: the floor the owner set on 2026-12-02 for cosign keys and the SSH row too. */
+const KEY_FLOOR_BITS = 3072;
 /** The CycloneDX 1.6 `cryptoProperties.algorithmProperties.primitive` values kit can tell apart. */
 export type CryptoPrimitive =
   | "hash"
@@ -429,6 +435,11 @@ function classify(a: Algo): { status: CryptoStatus; reason?: string } {
   if (broken) return { status: "broken", reason: broken };
   if (SIZED.has(a.family) && a.keySize !== undefined && a.keySize < 2048)
     return { status: "broken", reason: `${LABEL[a.family]} key under 2048 bits` };
+  if (SIZED.has(a.family) && a.keySize !== undefined && a.keySize < KEY_FLOOR_BITS)
+    return {
+      status: "under-floor",
+      reason: `${LABEL[a.family]} key under kit's ${KEY_FLOOR_BITS}-bit floor`,
+    };
   if (QUANTUM.has(a.family))
     return { status: "quantum-vulnerable", reason: "breakable by a large quantum computer" };
   return { status: "ok" };

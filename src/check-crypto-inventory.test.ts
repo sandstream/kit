@@ -71,6 +71,26 @@ describe("crypto inventory row", () => {
     assert.match(row.detail, /2 other: SHA-256 x2/);
   });
 
+  it("warns on RSA-2048 under kit's 3072-bit floor, and lists RSA-3072 as information only", async (t) => {
+    const f = fixture(t);
+    f.put("src/rsa.ts", `generateKeyPairSync("rsa", { modulusLength: 2048 });\n`);
+    const floor = await checkCryptoInventory(f.root);
+    assert.equal(floor.status, "warn");
+    assert.equal(floor.severity, "medium");
+    assert.match(
+      floor.detail,
+      /^1 under kit's 3072-bit floor: src\/rsa\.ts:1 RSA-2048 \(RSA key under kit's 3072-bit floor\)$/,
+    );
+    assert.deepEqual(floor.files, ["src/rsa.ts"]);
+    f.put("src/rsa.ts", `generateKeyPairSync("rsa", { modulusLength: 3072 });\n`);
+    const info = await checkCryptoInventory(f.root);
+    assert.equal(info.status, "pass");
+    assert.match(
+      info.detail,
+      /1 quantum-vulnerable \(informational\): RSA-3072 x1; at src\/rsa\.ts:1/,
+    );
+  });
+
   it("skips a project whose source names no algorithm", async (t) => {
     const f = fixture(t);
     f.put("src/index.ts", "export const x = 1;\n");

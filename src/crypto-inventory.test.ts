@@ -28,11 +28,18 @@ describe("crypto inventory: Node", () => {
     assert.equal(uses[4]?.curve, "prime256v1");
   });
 
-  it("reads sizes and curves from a call that spans lines, and keeps 2048-bit RSA out of broken", () => {
+  it("reads sizes and curves from a call that spans lines; 2048-bit RSA is under the floor, not broken", () => {
     const text = `generateKeyPairSync("ec", {\n  namedCurve: "P-256",\n});\ngenerateKeyPairSync("rsa", {\n  modulusLength: 2048,\n});\n`;
     assert.deepEqual(brief(scanCryptoText(text, "k.ts")), [
       "1 EC P-256 quantum-vulnerable",
-      "4 RSA-2048 quantum-vulnerable",
+      "4 RSA-2048 under-floor",
+    ]);
+    const floor = scanCryptoText(text, "k.ts")[1];
+    assert.equal(floor?.reason, "RSA key under kit's 3072-bit floor");
+    const big = `generateKeyPairSync("rsa", { modulusLength: 3072 });\ngenerateKeyPairSync("dsa", { modulusLength: 2048 });\n`;
+    assert.deepEqual(brief(scanCryptoText(big, "b.ts")), [
+      "1 RSA-3072 quantum-vulnerable",
+      "2 DSA-2048 under-floor",
     ]);
   });
 
