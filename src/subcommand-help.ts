@@ -234,9 +234,9 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   "rig ingest":
     "Store a reviewer's findings (JSONL) under the input id; a malformed row is reported by line, --strict refuses the file",
   "rig adjudicate":
-    "Decide caught, missed and false positives from file and line alone, write result.json and sign a receipt",
+    "Decide caught, missed and false positives from file and line alone, sign a receipt, keep it write-once under results/ and copy it to result.json",
   "rig report":
-    "Recall and spread per config for tune and holdout, control false-positive rate, comparisons, and ADR-0007's three limits",
+    "Recall and spread per config for tune and holdout, control false-positive rate, comparisons, ADR-0007's three limits, and every kept adjudication with each outcome a later one changed",
   "rig plant":
     "Turn a past fix into a planted defect: reverse it onto the pinned commit in a throwaway index, write the patch, print the [[defect]] block; refused when the reverse does not apply cleanly",
   "services add":

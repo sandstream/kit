@@ -5,7 +5,8 @@
  *   kit rig plan [rig.toml] [--json]                        the input id and what to run outside kit
  *   kit rig ingest <findings.jsonl> [--manifest p] [--strict] [--json]   store a reviewer's findings
  *   kit rig adjudicate [--manifest p] [--json]              decide caught/missed/false positives, sign
- *   kit rig report [--manifest p] [--json]                  the numbers, with ADR-0007's three limits
+ *   kit rig report [--manifest p] [--json]                  the numbers, ADR-0007's three limits, and
+ *                                                           every kept adjudication and what changed
  *   kit rig plant --from-fix <sha> --split tune|holdout     plant a defect by reversing a past fix
  *
  * The manifest defaults to `rig.toml` in the current directory.
@@ -18,10 +19,12 @@ import { adjudicate } from "../rig/adjudicate.js";
 import { FindingsRefused, ingestFindings, type IngestResult } from "../rig/findings.js";
 import { instrumentsOf, instrumentWarnings } from "../rig/instruments.js";
 import { defectRangeProblems, loadManifest, RigManifestError } from "../rig/manifest.js";
+import { historyLines, outcomeChanges } from "../rig/history.js";
 import { renderPlan, renderReport } from "../rig/render.js";
 import { cmdRigPlant } from "./rig-plant.js";
 import { aggregate, LIMITS, splitWarnings } from "../rig/report.js";
 import {
+  listResults,
   loadFindings,
   otherInputs,
   readResult,
@@ -229,12 +232,12 @@ async function cmdAdjudicate(cwd: string): Promise<boolean> {
     instruments,
     receipt: await sign(cwd, loaded.inputId, shas, summarise(stats)),
   };
-  const path = await writeResult(cwd, result);
+  const { path, record } = await writeResult(cwd, result);
   await audit(cwd, result);
   if (hasFlag(process.argv, "--json")) console.log(JSON.stringify(result, null, 2));
   else
     console.log(
-      `adjudicated ${outcomes.length} run-target(s) from ${shas.length} file(s); wrote ${path}${result.receipt.signature ? " (signed)" : ""}`,
+      `adjudicated ${outcomes.length} run-target(s) from ${shas.length} file(s); kept ${record}, wrote ${path}${result.receipt.signature ? " (signed)" : ""}`,
     );
   return true;
 }
@@ -249,11 +252,20 @@ async function cmdReport(cwd: string): Promise<boolean> {
       `no adjudication for input ${loaded.inputId.slice(0, 12)}; run kit rig adjudicate first`,
     );
   const others = await otherInputs(cwd, loaded.inputId);
+  const records = await listResults(cwd, loaded.inputId);
+  const changes = outcomeChanges(records);
   if (hasFlag(process.argv, "--json")) {
-    console.log(JSON.stringify({ ...result, otherInputs: others, limits: LIMITS }, null, 2));
+    const history = records.map((r) => ({
+      file: r.file,
+      adjudicatedAt: r.result?.adjudicatedAt ?? null,
+      signed: r.result ? r.result.receipt.signature !== null : null,
+    }));
+    const out = { ...result, otherInputs: others, history, changes, limits: LIMITS };
+    console.log(JSON.stringify(out, null, 2));
     return true;
   }
   for (const line of renderReport(result, others)) console.log(line);
+  for (const line of historyLines(records, changes)) console.log(line);
   return true;
 }
 

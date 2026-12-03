@@ -2,7 +2,9 @@
  * Where the rig keeps what it was given and what it decided, under `.kit/rig/<input-id>/`:
  *
  *   findings/<sha256>.jsonl   each ingested file, byte-for-byte, named by its own hash
- *   result.json               the last adjudication: outcomes, stats, warnings, receipt
+ *   results/<ts>-<digest>.json every adjudication, write-once, named by its time and the
+ *                             SHA-256 of its receipt payload (first 16 hex digits)
+ *   result.json               a copy of the latest adjudication, for the readers that want one
  *
  * Keying by the input id means findings for one frozen question are never mixed with findings
  * for another: change the prompt, a patch or the manifest and the id changes with it. Storing
@@ -91,11 +93,39 @@ export async function otherInputs(cwd: string, inputId: string): Promise<string[
   return names.filter((n) => /^[0-9a-f]{64}$/.test(n) && n !== inputId).sort();
 }
 
-export async function writeResult(cwd: string, result: RigResult): Promise<string> {
+/** The write-once file name of one adjudication: its time (Windows-safe) and receipt digest. */
+function recordName(result: RigResult, attempt: number): string {
+  const ts = result.adjudicatedAt.replace(/[:.]/g, "-");
+  const { inputId, findings, summary } = result.receipt;
+  const digest = sha256(receiptPayload(inputId, findings, summary)).slice(0, 16);
+  return `${ts}-${digest}${attempt === 0 ? "" : `-${attempt}`}.json`;
+}
+
+/**
+ * Keep an adjudication: a new write-once record under `results/`, then `result.json` as the
+ * latest copy. A re-adjudication adds a record and never replaces an earlier one. Two records
+ * with the same time and digest get a numbered suffix rather than overwrite each other.
+ */
+export async function writeResult(
+  cwd: string,
+  result: RigResult,
+): Promise<{ path: string; record: string }> {
+  const dir = join(inputDir(cwd, result.inputId), "results");
+  await mkdir(dir, { recursive: true });
+  const body = `${JSON.stringify(result, null, 2)}\n`;
+  let record = "";
+  for (let attempt = 0; !record; attempt++) {
+    const candidate = join(dir, recordName(result, attempt));
+    try {
+      await writeFile(candidate, body, { flag: "wx" });
+      record = candidate;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= 99) throw err;
+    }
+  }
   const path = join(inputDir(cwd, result.inputId), "result.json");
-  await mkdir(inputDir(cwd, result.inputId), { recursive: true });
-  await writeFile(path, `${JSON.stringify(result, null, 2)}\n`);
-  return path;
+  await writeFile(path, body);
+  return { path, record };
 }
 
 export async function readResult(cwd: string, inputId: string): Promise<RigResult | null> {
@@ -106,6 +136,29 @@ export async function readResult(cwd: string, inputId: string): Promise<RigResul
   } catch {
     return null;
   }
+}
+
+/** One kept adjudication; `result` is null when the file could not be read or parsed. */
+export interface ResultRecord {
+  file: string;
+  result: RigResult | null;
+}
+
+/** Every kept adjudication for an input, oldest first (the names start with the ISO time). */
+export async function listResults(cwd: string, inputId: string): Promise<ResultRecord[]> {
+  const dir = join(inputDir(cwd, inputId), "results");
+  const names = (await readdir(dir).catch(() => [] as string[]))
+    .filter((n) => n.endsWith(".json"))
+    .sort();
+  const out: ResultRecord[] = [];
+  for (const file of names) {
+    try {
+      out.push({ file, result: JSON.parse(await readFile(join(dir, file), "utf8")) as RigResult });
+    } catch {
+      out.push({ file, result: null });
+    }
+  }
+  return out;
 }
 
 /** One recall summary per config, rounded to 4 places so the signed bytes are stable. */

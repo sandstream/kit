@@ -1,7 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { rmTemp } from "../temp-cleanup.test-support.js";
@@ -156,6 +163,28 @@ describe("kit rig pipeline", () => {
       const audit = readFileSync(join(dir, ".kit-audit.jsonl"), "utf8");
       assert.match(audit, /"operation":"rig\.adjudicate"/);
       assert.ok(audit.includes(inputId));
+    } finally {
+      rmTemp(dir);
+    }
+  });
+});
+
+describe("kit rig keeps every adjudication", () => {
+  it("lists both adjudications in the report after a re-adjudication", () => {
+    const dir = fixture();
+    try {
+      const { inputId } = pipeline(dir);
+      assert.equal(kit(dir, ["adjudicate"]).status, 0);
+      const names = readdirSync(join(dir, ".kit", "rig", inputId, "results"));
+      assert.equal(names.length, 2);
+      const report = kit(dir, ["report"]).stdout;
+      assert.match(report, /Adjudications \(2 kept, oldest first\):/);
+      assert.match(report, /no outcome changed between adjudications/);
+      const json = JSON.parse(kit(dir, ["report", "--json"]).stdout) as {
+        history: unknown[];
+        changes: unknown[];
+      };
+      assert.deepEqual([json.history.length, json.changes.length], [2, 0]);
     } finally {
       rmTemp(dir);
     }
