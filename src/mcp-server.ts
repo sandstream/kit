@@ -20,7 +20,8 @@ import { runTriage, type TriageType } from "./triage.js";
 import { recordTriageRun } from "./commands/triage.js";
 import { recordNpxBins } from "./triage-npm-bins.js";
 import { openMemoryDb, searchMessages, getMemoryDbPath, recordQuery } from "./memory/db.js";
-import { searchShared } from "./memory/shared.js";
+import { searchShared, type SharedEntry } from "./memory/shared.js";
+import { framedRecall } from "./memory/hook-recall.js";
 import { getCurrentProjectRoot } from "./memory/project.js";
 import { existsSync } from "node:fs";
 import { redactSecrets } from "./utils/redactSecrets.js";
@@ -805,7 +806,7 @@ function register_kit_memory(server: StdioMcpServer): void {
           db.close();
         }
         // Curated shared tier — always project-local, best-effort (parity with CLI).
-        let shared: unknown[] = [];
+        let shared: SharedEntry[] = [];
         try {
           shared = searchShared(root, query);
         } catch {
@@ -815,7 +816,7 @@ function register_kit_memory(server: StdioMcpServer): void {
           content: [
             {
               type: "text" as const,
-              text: JSON.stringify({ messages: hits, shared }, null, 2),
+              text: JSON.stringify(framedRecall(hits, shared), null, 2),
             },
           ],
         };

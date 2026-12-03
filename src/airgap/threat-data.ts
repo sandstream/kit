@@ -22,7 +22,7 @@
  * Pure/deterministic and dependency-injected (fs + hash) so it is fully tested
  * without real DBs. node:crypto only.
  */
-import { createHash, createPublicKey, verify as cryptoVerify } from "node:crypto";
+import { createHash, createPublicKey, verify as cryptoVerify, type KeyObject } from "node:crypto";
 import { isRecord, isTimestamp } from "../exploit-intel-evidence.js";
 
 export interface ThreatArtifact {
@@ -87,15 +87,28 @@ export function sha256Hex(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+/**
+ * The trusted key, refused unless it is Ed25519: node verifies an RSA or ECDSA signature with
+ * `verify(null, ...)` too, so the key object alone does not hold the documented key type.
+ * Never throws.
+ */
+function trustedKey(publicKeyPem: string): KeyObject | string {
+  try {
+    const key = createPublicKey(publicKeyPem);
+    const type = key.asymmetricKeyType ?? "unknown";
+    return type === "ed25519" ? key : `trusted key is an ${type} key, not Ed25519`;
+  } catch {
+    return "trusted key is not a PEM public key";
+  }
+}
+
 /** Verify a detached Ed25519 signature over the manifest bytes. Never throws. */
 function verifyManifestSignature(
   manifestBytes: Buffer,
   signature: Buffer,
-  publicKeyPem: string,
+  key: KeyObject,
 ): boolean {
   try {
-    const key = createPublicKey(publicKeyPem);
-    // Ed25519: algorithm is null; key type is enforced by the key object.
     return cryptoVerify(null, manifestBytes, key, signature);
   } catch {
     return false;
@@ -143,8 +156,10 @@ export function verifyThreatData(deps: VerifyDeps): VerifyResult {
     };
   }
 
+  const key = trustedKey(deps.publicKeyPem);
+  if (typeof key === "string") return { ok: false, status: "unsupported", reason: key };
   const signature = Buffer.from(sigB64.toString("utf8").trim(), "base64");
-  if (!verifyManifestSignature(manifestBytes, signature, deps.publicKeyPem)) {
+  if (!verifyManifestSignature(manifestBytes, signature, key)) {
     return {
       ok: false,
       status: "malformed",

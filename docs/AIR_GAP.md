@@ -101,7 +101,9 @@ The bundle dir contains:
 - `manifest.json` contains `version: 1` and a non-empty `artifacts` array.
   Each artifact has `path` and `sha256` fields and can include an `env` field.
 - `manifest.json.sig` — a base64 **Ed25519** signature over `manifest.json`, made
-  on the connected host with the key whose public half is `KIT_THREAT_DATA_PUBKEY`
+  on the connected host with the key whose public half is `KIT_THREAT_DATA_PUBKEY`.
+  The trusted key must be Ed25519: an RSA or ECDSA key is refused with its type
+  named, even when its signature would verify
 - the artifacts themselves (e.g. `grype.db`, `osv.db`, a bumblebee catalog)
 
 kit verifies the manifest **signature**, then the **SHA-256** of every artifact,
