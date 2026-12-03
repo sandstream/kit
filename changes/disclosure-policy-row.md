@@ -1,0 +1,3 @@
+### Added
+
+- **`kit check` row `vulnerability disclosure policy`.** No check looked for a disclosure policy in a project (0 hits for `SECURITY.md` in `src/`), although EO 14412 §6(d) asks federal contractors for one. The new governance row passes when it finds a non-empty `SECURITY` file (`.md`, `.rst`, `.txt`, … in any letter case) at the root, in `.github/` or in `docs/`, or a `security.txt` (RFC 9116) at the root, in `.well-known/` or in a `public/` or `static/` web root, and names it. Otherwise it warns (low) with a one-line suggestion; an empty file does not count. It reads directory listings and sizes only. An organisation-wide policy in the owner's `.github` repository is not visible to it. Found by kit-research `oncd-nsa-cisa-ai-crypto-statement-vs-kit`.
