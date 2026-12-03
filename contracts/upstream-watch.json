@@ -159,29 +159,29 @@
     {
       "id": "scanner/trivy",
       "owner": ".kit.toml",
-      "pinned": "0.76.1",
+      "pinned": "0.76.2",
       "track": "minor",
       "source": {
         "kind": "github-release",
         "repo": "aquasecurity/trivy"
       },
       "baseline": {
-        "version": "v0.76.1",
-        "observedAt": "2026-10-23"
+        "version": "v0.77.0",
+        "observedAt": "2026-12-03"
       }
     },
     {
       "id": "scanner/trufflehog",
       "owner": ".kit.toml",
-      "pinned": "3.99.7",
+      "pinned": "3.100.0",
       "track": "minor",
       "source": {
         "kind": "github-release",
         "repo": "trufflesecurity/trufflehog"
       },
       "baseline": {
-        "version": "v3.99.7",
-        "observedAt": "2026-11-02"
+        "version": "v3.100.1",
+        "observedAt": "2026-12-03"
       }
     },
     {
@@ -296,15 +296,15 @@
     {
       "id": "scanner/semgrep",
       "owner": ".github/workflows/security.yml",
-      "pinned": "1.184.0",
+      "pinned": "1.186.0",
       "track": "minor",
       "source": {
         "kind": "pypi",
         "package": "semgrep"
       },
       "baseline": {
-        "version": "1.186.0",
-        "observedAt": "2026-11-23"
+        "version": "1.188.0",
+        "observedAt": "2026-12-03"
       }
     },
     {
