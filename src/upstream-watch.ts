@@ -15,6 +15,11 @@
  * Pure: every observer takes an injected `fetchJson`, so this file makes no network call of
  * its own. `scripts/upstream-watch.mjs` supplies the real one.
  *
+ * Agent harnesses (Claude Code, Codex, Gemini CLI, …) are watched too: kit writes their hook and
+ * config formats, which change with the harness's releases, so each has a release row and, where the
+ * vendor publishes a hooks reference or schema in a public repository, a `github-file` row whose
+ * version is that file's git blob id. A format change then shows as `changed`.
+ *
  * Only unambiguous signals are used. An unauthenticated HTTP status is NOT one: measured
  * 2026-10-23, Supabase answers 401 to an existing path and to a made-up one alike.
  */
@@ -25,6 +30,8 @@ export type Source =
   | { kind: "npm"; package: string }
   | { kind: "pypi"; package: string }
   | { kind: "github-release"; repo: string }
+  /** One file in a public repository (a hooks reference, a schema); its version is the blob id. */
+  | { kind: "github-file"; repo: string; path: string }
   /** A vendor's public list of supported API versions; `pinned` is the one kit sends. */
   | { kind: "api-versions"; url: string; pinned: string }
   /** A vendor's public OpenAPI spec; `paths` are the ones kit's plugin calls. */
@@ -109,6 +116,8 @@ export const WATCH_HOSTS = new Set([
 const SAFE_NAME = /^(@[a-z0-9._-]+\/)?[A-Za-z0-9._-]+$/;
 const SAFE_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const SAFE_VERSION = /^[A-Za-z0-9._+~-]{1,64}$/;
+/** A repository-relative file path: plain segments, no `.` or `..`. */
+const SAFE_PATH = /^(?!.*(?:^|\/)\.\.?(?:\/|$))[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 
 function assertWatchedUrl(url: string): void {
   const u = new URL(url);
@@ -121,9 +130,12 @@ function assertSafeSource(source: Source): void {
   const bad =
     (source.kind === "npm" || source.kind === "pypi") && !SAFE_NAME.test(source.package)
       ? source.package
-      : source.kind === "github-release" && !SAFE_REPO.test(source.repo)
+      : (source.kind === "github-release" || source.kind === "github-file") &&
+          !SAFE_REPO.test(source.repo)
         ? source.repo
-        : null;
+        : source.kind === "github-file" && !SAFE_PATH.test(source.path)
+          ? source.path
+          : null;
   if (bad !== null) throw new Error(`refusing malformed name ${JSON.stringify(bad)}`);
 }
 
@@ -169,6 +181,20 @@ const observeGithubRelease: Observer<"github-release"> = async (source, fetchJso
   if (!release.tag_name) throw new Error(`${source.repo} has no latest release`);
   const dead = repo.archived ? [`${source.repo} is archived`] : [];
   return { version: release.tag_name, dead, notes: [] };
+};
+
+/**
+ * A git blob id changes exactly when the file's bytes change. It is prefixed so that
+ * `versionsDiffer` compares it exactly: a bare id that starts with digits would parse as a version.
+ */
+const observeGithubFile: Observer<"github-file"> = async (source, fetchJson) => {
+  const doc = (await fetchJson(
+    `https://api.github.com/repos/${source.repo}/contents/${source.path}`,
+  )) as { type?: string; sha?: string };
+  if (doc.type !== "file" || typeof doc.sha !== "string" || !/^[0-9a-f]{40}$/.test(doc.sha)) {
+    throw new Error(`${source.repo} has no file at ${source.path}`);
+  }
+  return { version: `blob-${doc.sha.slice(0, 12)}`, dead: [], notes: [] };
 };
 
 const observeApiVersions: Observer<"api-versions"> = async (source, fetchJson) => {
@@ -229,6 +255,8 @@ function observeKind(source: Source, fetchJson: FetchJson): Promise<Observation>
       return observePypi(source, fetchJson);
     case "github-release":
       return observeGithubRelease(source, fetchJson);
+    case "github-file":
+      return observeGithubFile(source, fetchJson);
     case "api-versions":
       return observeApiVersions(source, fetchJson);
     case "openapi-paths":
