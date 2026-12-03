@@ -2,10 +2,12 @@
 // Weekly upstream watch: observe every entry in contracts/upstream-watch.json, classify it
 // against its baseline (src/upstream-watch.ts), print a markdown report.
 //
-//   node scripts/upstream-watch.mjs [--write-baseline] > report.md
+//   node scripts/upstream-watch.mjs [--write-baseline [--only=<id prefix>[,…]]] > report.md
 //
 // --write-baseline records today's observations as the reviewed state. Run it in a PR,
-// after reading what changed; never from the scheduled workflow.
+// after reading what changed; never from the scheduled workflow. --only limits it to the
+// entries whose id starts with one of the prefixes, so adding rows does not also accept
+// every other row's drift.
 // Exit code is 0 unless the contract itself is unreadable: drift is reported, not failed on
 // (see the module header for why it stays out of every verdict).
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -15,6 +17,11 @@ import { evaluate, needsAttention, observe, renderReport } from "../dist/upstrea
 const CONTRACT = join(import.meta.dirname, "..", "contracts", "upstream-watch.json");
 const args = process.argv.slice(2);
 const writeBaseline = args.includes("--write-baseline");
+const only = args
+  .find((a) => a.startsWith("--only="))
+  ?.slice("--only=".length)
+  .split(",")
+  .filter(Boolean);
 
 const token = process.env.GITHUB_TOKEN;
 
@@ -51,6 +58,7 @@ if (process.env.GITHUB_OUTPUT)
 
 if (writeBaseline) {
   for (const entry of contract.entries) {
+    if (only && !only.some((prefix) => entry.id.startsWith(prefix))) continue;
     const result = results.find((r) => r.id === entry.id);
     // A failed lookup or a dead upstream is never written as reviewed.
     if (!result?.observed || result.state === "dead") continue;

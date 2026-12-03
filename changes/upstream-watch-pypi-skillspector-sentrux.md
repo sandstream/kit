@@ -1,0 +1,3 @@
+### Fixed
+
+- **The weekly upstream watch now follows SkillSpector and Sentrux through their PyPI release feeds.** Both rows were `not-watchable`, the Sentrux one with "no public format or release feed identified", although both publish on PyPI (`skillspector` 2.13.8, `sentrux` 0.1.6 on 2026-12-03). They now use the watch's PyPI observer, with those versions as the reviewed baseline, and report `changed` on a new minor release. A contract row can carry a `note`, printed with its detail, so the SkillSpector row still says that kit neither pins nor installs it. Found by kit-research `upstream-watch-2026-12-03`.

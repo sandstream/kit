@@ -10,8 +10,8 @@
  * and build directories (`node_modules`, `vendor`, `dist`, …), dot directories and tests are skipped.
  *
  * Broken uses and RSA/DSA/DH keys under kit's 3072-bit floor warn (fail with
- * `KIT_CRYPTO_BROKEN=fail`); quantum-vulnerable ones are listed with
- * counts and never move the verdict.
+ * `KIT_CRYPTO_BROKEN=fail`); quantum-vulnerable ones are listed with counts and never move
+ * the verdict. `kit sbom --cbom` writes every use as a CycloneDX 1.6 cryptographic asset.
  */
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -51,7 +51,7 @@ export interface CryptoInventoryLimits {
 }
 const LIMITS: CryptoInventoryLimits = { maxFiles: 10_000, maxFileBytes: 512 * 1024, maxDepth: 20 };
 
-/** What the walk saw. Exported for the row tests. */
+/** What the walk saw. Exported for `kit sbom --cbom` and the row tests. */
 export interface CryptoInventory {
   uses: CryptoUse[];
   filesScanned: number;
@@ -162,7 +162,7 @@ function summary(inv: CryptoInventory): string {
 }
 
 const FIX =
-  "Replace MD5/SHA-1 signatures with SHA-256 or better, DES/3DES/RC4 with AES-GCM or ChaCha20-Poly1305, and RSA/DSA/DH keys under 3072 bits (kit's floor, the owner's decision after NSA's RSA-3072 stopgap) with larger ones.";
+  "Replace MD5/SHA-1 signatures with SHA-256 or better, DES/3DES/RC4 with AES-GCM or ChaCha20-Poly1305, and RSA/DSA/DH keys under 3072 bits (kit's floor, the owner's decision after NSA's RSA-3072 stopgap) with larger ones. `kit sbom --cbom` lists every use.";
 
 const listed = (uses: CryptoUse[]): string =>
   short(uses.map((u) => `${where(u)} ${u.algorithm} (${u.reason})`));

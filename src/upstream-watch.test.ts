@@ -178,6 +178,11 @@ describe("evaluate", () => {
     assert.match(r.detail, /unpinned/);
   });
 
+  it("adds an entry's standing note to the detail", () => {
+    const r = evaluate(entry({ note: "the user installs it" }), seen("1.0.0"));
+    assert.match(r.detail, /now 1\.0\.0 — the user installs it/);
+  });
+
   it("lists a declared not-watchable entry without asking for attention", () => {
     const r = evaluate(entry({ source: { kind: "none", reason: "private API" } }), null);
     assert.strictEqual(r.state, "not-watchable");
@@ -213,6 +218,29 @@ describe("contracts/upstream-watch.json", () => {
     }
   });
 
+  // Both publish on PyPI; the watch once listed them as having no feed (upstream-watch-2026-12-03).
+  it("watches SkillSpector and Sentrux through their PyPI release feed", async () => {
+    for (const [id, pkg] of [
+      ["scanner/skillspector", "skillspector"],
+      ["plugin-sentrux/result-format", "sentrux"],
+    ]) {
+      const e = contract.entries.find((x) => x.id === id);
+      assert.ok(e, id);
+      assert.deepStrictEqual(e?.source, { kind: "pypi", package: pkg }, id);
+      const was = e.baseline?.version ?? "";
+      assert.match(was, /^\d+\.\d+\.\d+$/, `${id} has a reviewed baseline`);
+      const feed = (version: string) =>
+        fake({ [`https://pypi.org/pypi/${pkg}/json`]: { info: { version } } });
+      const same = evaluate(e, await observe(e.source, feed(was)));
+      assert.strictEqual(same.state, "unchanged", id);
+      const [major, minor] = was.split(".").map(Number);
+      const next = evaluate(e, await observe(e.source, feed(`${major}.${minor + 1}.0`)));
+      assert.strictEqual(next.state, "changed", id);
+    }
+    const skillspector = contract.entries.find((x) => x.id === "scanner/skillspector");
+    assert.match(skillspector?.note ?? "", /neither pins nor installs/);
+  });
+
   it("pins the API version the plugin actually sends", () => {
     for (const e of contract.entries) {
       if (e.source.kind !== "api-versions") continue;
@@ -233,6 +261,87 @@ describe("contracts/upstream-watch.json", () => {
       for (const path of Object.keys(e.source.acknowledged ?? {})) {
         assert.ok(e.source.paths.includes(path), `${e.id}: acknowledged ${path} is not declared`);
       }
+    }
+  });
+});
+
+describe("github-file rows", () => {
+  const url = "https://api.github.com/repos/o/r/contents/docs/hooks.md";
+  const sha = "1234567890abcdef1234567890abcdef12345678";
+
+  it("reports a file's blob id as a version that compares exactly", async () => {
+    const o = await observe(
+      { kind: "github-file", repo: "o/r", path: "docs/hooks.md" },
+      fake({ [url]: { type: "file", sha } }),
+    );
+    assert.strictEqual(o.version, "blob-1234567890ab");
+    const entry: WatchEntry = {
+      id: "harness-x/hooks",
+      owner: "f.ts",
+      source: { kind: "github-file", repo: "o/r", path: "docs/hooks.md" },
+      baseline: { version: "blob-1234567890ff", observedAt: "2026-12-03" },
+    };
+    // Both ids start with the same digits; a numeric compare would call them equal.
+    assert.strictEqual(evaluate(entry, o).state, "changed");
+    const same: WatchEntry = {
+      ...entry,
+      baseline: { version: o.version, observedAt: "2026-12-03" },
+    };
+    assert.strictEqual(evaluate(same, o).state, "unchanged");
+  });
+
+  it("fails the lookup for a directory or a moved file, and refuses a path that climbs", async () => {
+    const dir = { kind: "github-file" as const, repo: "o/r", path: "docs/hooks.md" };
+    await assert.rejects(observe(dir, fake({ [url]: [{ type: "file", sha }] })), /no file at/);
+    await assert.rejects(observe(dir, fake({})), /HTTP 404/);
+    for (const path of ["../secrets", "docs/../../x", "/etc/passwd"]) {
+      await assert.rejects(observe({ ...dir, path }, fake({})), /malformed name/);
+    }
+  });
+});
+
+// The harnesses kit writes a hook, plugin or config for (src/agent-config.ts,
+// src/agent-gate-contracts.ts, src/agent-gate-installers.ts, src/opencode-gate.ts).
+describe("contracts/upstream-watch.json — agent harnesses", () => {
+  const contract = JSON.parse(
+    readFileSync(join(ROOT, "contracts", "upstream-watch.json"), "utf8"),
+  ) as { entries: WatchEntry[] };
+  const harness = (slug: string) =>
+    contract.entries.filter(
+      (e) => e.id === `harness-${slug}` || e.id.startsWith(`harness-${slug}/`),
+    );
+
+  it("has a row for every harness kit wires, watchable or saying why not", () => {
+    for (const slug of [
+      "claude-code",
+      "codex",
+      "gemini-cli",
+      "cursor",
+      "opencode",
+      "copilot-cli",
+      "kiro",
+      "factory-droid",
+      "amazon-q",
+      "augment",
+      "antigravity",
+      "cline",
+    ]) {
+      const rows = harness(slug);
+      assert.ok(rows.length > 0, `no upstream-watch row for ${slug}`);
+      for (const r of rows) {
+        if (r.source.kind === "none") assert.ok(r.source.reason.length > 20, r.id);
+      }
+    }
+  });
+
+  it("watches the release feed and the hooks reference of the harnesses that publish them", () => {
+    for (const slug of ["claude-code", "codex", "gemini-cli", "opencode", "copilot-cli", "cline"]) {
+      const kinds = harness(slug).map((e) => e.source.kind);
+      assert.ok(kinds.includes("npm"), `${slug} release feed`);
+      assert.ok(kinds.includes("github-file"), `${slug} hooks reference or schema`);
+    }
+    for (const e of contract.entries.filter((x) => x.source.kind === "github-file")) {
+      assert.match(e.baseline?.version ?? "", /^blob-[0-9a-f]{12}$/, `${e.id} baseline`);
     }
   });
 });
