@@ -138,7 +138,7 @@ describe("verifyThreatData key type", () => {
     const dir = mkdtempSync(join(tmpdir(), "kit-td-key-"));
     const { publicKey, privateKey } =
       type === "rsa"
-        ? generateKeyPairSync("rsa", { modulusLength: 1024 })
+        ? generateKeyPairSync("rsa", { modulusLength: 2048 })
         : generateKeyPairSync("ed25519");
     writeFileSync(join(dir, "osv.db"), "db");
     const artifacts = [{ path: "osv.db", sha256: sha256Hex(Buffer.from("db")) }];
