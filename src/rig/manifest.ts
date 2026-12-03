@@ -36,6 +36,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { parse as parseToml } from "smol-toml";
+import { plantedRange } from "./plant.js";
 
 export type Split = "tune" | "holdout";
 
@@ -267,4 +268,68 @@ export async function loadManifest(
     }
   }
   return { manifest, inputId: inputId(manifest, files), files };
+}
+
+/**
+ * A unified diff split per file. A file starts at a `diff --git` line, or at a `---`/`+++` header
+ * pair that is not the header of the `diff --git` section it follows.
+ */
+function fileSections(patch: string): string[] {
+  const lines = patch.replace(/\r\n/g, "\n").split("\n");
+  const sections: string[][] = [];
+  let current: string[] | null = null;
+  lines.forEach((line, i) => {
+    const header = /^--- /.test(line) && /^\+\+\+ /.test(lines[i + 1] ?? "");
+    const named = current?.some((l) => /^\+\+\+ /.test(l)) ?? true;
+    if (/^diff --git /.test(line) || (header && named)) {
+      current = [];
+      sections.push(current);
+    }
+    current?.push(line);
+  });
+  return sections.map((s) => s.join("\n"));
+}
+
+/** The new-side range each file of a patch changes, as `kit rig plant` derives it. */
+function patchRanges(patch: string): { file: string; line_start: number; line_end: number }[] {
+  const out: { file: string; line_start: number; line_end: number }[] = [];
+  for (const section of fileSections(patch)) {
+    try {
+      out.push(plantedRange(section));
+    } catch {
+      // a section with no `+++ b/<file>` or no hunk names no range
+    }
+  }
+  return out;
+}
+
+/**
+ * Every `[[defect]]` must sit on the lines its own patch changes, or a reviewer that flags the
+ * planted line scores as a miss (kit-research relai-agent-eval-loop-vs-kit, E4). `refused` names
+ * a defect whose file is not in its patch or whose range does not overlap the patch's; `unread`
+ * names a patch that is not a unified diff kit can read, so its range was not checked.
+ */
+export function defectRangeProblems(
+  m: RigManifest,
+  files: Record<string, string>,
+): { refused: string[]; unread: string[] } {
+  const refused: string[] = [];
+  const unread: string[] = [];
+  for (const d of m.defects) {
+    const ranges = patchRanges(files[d.patch] ?? "");
+    const r = ranges.find((x) => x.file === d.file);
+    if (ranges.length === 0) {
+      unread.push(
+        `${d.id}: ${d.patch} was not read as a unified diff (no "+++ b/<file>" with a hunk); its range was not checked`,
+      );
+    } else if (!r) {
+      const named = ranges.map((x) => x.file).join(", ");
+      refused.push(`${d.id}: declared in ${d.file}, but its patch changes ${named}`);
+    } else if (d.line_end < r.line_start || d.line_start > r.line_end) {
+      refused.push(
+        `${d.id}: declared at lines ${d.line_start}-${d.line_end} of ${d.file}, but ${d.patch} changes ${r.file} lines ${r.line_start}-${r.line_end}`,
+      );
+    }
+  }
+  return { refused, unread };
 }

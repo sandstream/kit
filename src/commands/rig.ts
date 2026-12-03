@@ -17,7 +17,7 @@ import { flagValue, GLOBAL_FLAGS, hasFlag, rejectUnknownFlags } from "../utils/f
 import { adjudicate } from "../rig/adjudicate.js";
 import { FindingsRefused, ingestFindings, type IngestResult } from "../rig/findings.js";
 import { instrumentsOf, instrumentWarnings } from "../rig/instruments.js";
-import { loadManifest, RigManifestError, type RigManifest } from "../rig/manifest.js";
+import { defectRangeProblems, loadManifest, RigManifestError } from "../rig/manifest.js";
 import { renderPlan, renderReport } from "../rig/render.js";
 import { cmdRigPlant } from "./rig-plant.js";
 import { aggregate, LIMITS, splitWarnings } from "../rig/report.js";
@@ -63,7 +63,9 @@ function fail(msg: string): false {
   return false;
 }
 
-async function load(path: string): Promise<{ manifest: RigManifest; inputId: string } | null> {
+type Loaded = Awaited<ReturnType<typeof loadManifest>>;
+
+async function load(path: string): Promise<Loaded | null> {
   try {
     return await loadManifest(resolve(path));
   } catch (err) {
@@ -73,11 +75,21 @@ async function load(path: string): Promise<{ manifest: RigManifest; inputId: str
   }
 }
 
+/** Refuse a corpus whose defects are not on the lines their own patches change. */
+function rangesHold(path: string, loaded: Loaded): boolean {
+  const { refused, unread } = defectRangeProblems(loaded.manifest, loaded.files);
+  for (const line of unread) console.error(`${c.yellow}kit rig: ${path}: ${line}${c.reset}`);
+  if (refused.length === 0) return true;
+  return fail(
+    `${path}: refused, a defect is not on the lines its patch changes:\n  ${refused.join("\n  ")}`,
+  );
+}
+
 async function cmdPlan(): Promise<boolean> {
   if (rejectUnknownFlags("kit rig plan", PLAN_FLAGS)) return false;
   const path = positional([]) ?? "rig.toml";
   const loaded = await load(path);
-  if (!loaded) return false;
+  if (!loaded || !rangesHold(path, loaded)) return false;
   if (hasFlag(process.argv, "--json")) {
     console.log(JSON.stringify({ inputId: loaded.inputId, manifest: loaded.manifest }, null, 2));
     return true;

@@ -127,36 +127,9 @@ def _pin_advice(spec, pypi):
     return f"pin an exact version ({'name==1.2.3' if pypi else 'name@1.2.3'})"
 
 
-def _hook_sources(plugin_dir, manifest):
-    """(label, events) for each hook registration: the manifest's inline `hooks`, the file it
-    names, and hooks/hooks.json. events is None when the file cannot be read. A path that leaves
-    the plugin directory is reported, never read."""
-    declared = manifest.get("hooks") if isinstance(manifest, dict) else None
-    if isinstance(declared, dict):
-        yield "plugin.json", declared.get("hooks", declared)
-    base = os.path.realpath(plugin_dir)
-    seen = set()
-    for rel in ([declared] if isinstance(declared, str) else []) + ["hooks/hooks.json"]:
-        full = os.path.realpath(os.path.join(plugin_dir, rel))
-        label = rel.replace(os.sep, "/")
-        if full in seen or not os.path.isfile(full):
-            continue
-        seen.add(full)
-        if not full.startswith(base + os.sep):
-            yield label, "outside"
-            continue
-        try:
-            with open(full, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError):
-            yield label, None
-            continue
-        yield label, data.get("hooks", data) if isinstance(data, dict) else {}
-
-
 def _report_hooks(rep, plugin_dir, manifest):
     registered = 0
-    for source, events in _hook_sources(plugin_dir, manifest):
+    for source, events in _sibling("plugin_hooks.py").hook_sources(plugin_dir, manifest):
         if events == "outside":
             rep.critical(f"hook file {source} lies outside the plugin directory -- not read")
             continue
@@ -471,14 +444,17 @@ def judge_mcp_server(rep, source, name, server, owner):
 def _plugin_manifest(rep, plugin_dir, manifest):
     """The plugin's manifest: the one given (a `strict: false` marketplace entry) or plugin.json."""
     if manifest is None:
-        manifest = _load_json(rep, os.path.join(plugin_dir, ".claude-plugin", "plugin.json"), "plugin.json")
+        claude = os.path.join(plugin_dir, ".claude-plugin", "plugin.json")
+        rel = claude if os.path.isfile(claude) else os.path.join(plugin_dir, ".codex-plugin", "plugin.json")
+        manifest = _load_json(rep, rel, "plugin.json")
     if isinstance(manifest, dict):
         rep.fact(f"plugin {manifest.get('name', '?')} {manifest.get('version', '')}".rstrip())
     return manifest
 
 
 def triage_local_plugin(rep, secrets_in, manifest=None, roots=None):
-    """Triage a local Claude Code plugin directory (one with .claude-plugin/plugin.json). A
+    """Triage a local Claude Code or Codex plugin directory (one with .claude-plugin/plugin.json
+    or .codex-plugin/plugin.json). A
     marketplace entry with `strict: false` is its own manifest (`manifest`), and when it lists its
     `skills` only those folders are walked (`roots`), not the whole marketplace."""
     plugin_dir = rep.target

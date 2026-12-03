@@ -60,3 +60,58 @@ describe("release signatures", () => {
     assert.equal(keyOnly.status, "fail");
   });
 });
+
+/** A cosign `sign-blob --key` signature over DATA: SHA-256 for RSA and ECDSA, pure Ed25519 (cosign's default). */
+function cosignPair(type: "rsa" | "ec" | "ed25519", option: number | string = 0) {
+  const { publicKey, privateKey } =
+    type === "rsa"
+      ? generateKeyPairSync("rsa", { modulusLength: option as number })
+      : type === "ec"
+        ? generateKeyPairSync("ec", { namedCurve: option as string })
+        : generateKeyPairSync("ed25519");
+  const sig = sign(type === "ed25519" ? null : "sha256", DATA, privateKey).toString("base64");
+  return { pem: publicKey.export({ type: "spki", format: "pem" }).toString(), sig };
+}
+
+const cosign = async (pair: { pem: string; sig: string }) =>
+  checkSignatures([file({ ".sig": pair.sig })], { cosignKey: pair.pem });
+
+describe("cosign key type and size", () => {
+  it("refuses an RSA key under 3072 bits even when its signature verifies, and names the size", async () => {
+    for (const bits of [1024, 2048]) {
+      const r = await cosign(cosignPair("rsa", bits));
+      assert.equal(r.status, "fail", r.detail);
+      assert.match(r.detail, new RegExp(`RSA ${bits}-bit key.*3072-bit floor`));
+    }
+  });
+
+  it("passes RSA 3072, ECDSA P-256/P-384/P-521 and Ed25519 keys, naming the key in the pass line", async () => {
+    const cases: [ReturnType<typeof cosignPair>, RegExp][] = [
+      [cosignPair("rsa", 3072), /RSA 3072/],
+      [cosignPair("ec", "P-256"), /ECDSA P-256/],
+      [cosignPair("ec", "P-384"), /ECDSA P-384/],
+      [cosignPair("ec", "P-521"), /ECDSA P-521/],
+      [cosignPair("ed25519"), /Ed25519/],
+    ];
+    for (const [pair, named] of cases) {
+      const r = await cosign(pair);
+      assert.equal(r.status, "pass", r.detail);
+      assert.match(r.detail, named);
+    }
+  });
+
+  it("refuses key types cosign does not import (secp256k1, P-224, Ed448)", async () => {
+    for (const pair of [cosignPair("ec", "secp256k1"), cosignPair("ec", "P-224")]) {
+      const r = await cosign(pair);
+      assert.equal(r.status, "fail", r.detail);
+      assert.match(r.detail, /cosign keys are/);
+    }
+    const ed448 = generateKeyPairSync("ed448");
+    const r = await cosign({
+      pem: ed448.publicKey.export({ type: "spki", format: "pem" }).toString(),
+      sig: sign(null, DATA, ed448.privateKey).toString("base64"),
+    });
+    assert.equal(r.status, "fail", r.detail);
+    assert.match(r.detail, /key type ed448; cosign keys are/);
+  });
+});

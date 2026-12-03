@@ -71,8 +71,8 @@ def triage_local_skill(rep):
     """Validate a local skill (a SKILL.md or its directory), or every skill in a local pack. False
     when the target is not local."""
     target = rep.target
-    # A Claude Code plugin is triaged as a plugin: its hooks and scripts carry the behaviour.
-    if os.path.isfile(os.path.join(target, ".claude-plugin", "plugin.json")):
+    # A Claude Code or Codex plugin is triaged as a plugin: its hooks and scripts carry the behaviour.
+    if any(os.path.isfile(os.path.join(target, d, "plugin.json")) for d in (".claude-plugin", ".codex-plugin")):
         _plugin_scan().triage_local_plugin(rep, _secrets_in)
         return True
     # A plugin marketplace is triaged plugin by plugin: it holds plugins, not skills.

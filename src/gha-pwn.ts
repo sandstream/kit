@@ -18,6 +18,7 @@
  */
 
 import { parseJobs } from "./gha-skip-gate.js";
+import { lineAt } from "./gha-lines.js";
 
 /** Triggers that run in the base repository's context, with its secrets, for a PR's event. */
 const PRIVILEGED_TRIGGERS = ["pull_request_target", "workflow_run", "issue_comment"];
@@ -164,10 +165,14 @@ function pushGuarded(cond: string): boolean {
   return branches.every((b) => PUSH_GUARD.test(b) || OTHER_EVENT.test(b));
 }
 
-/** The workflow text without the jobs guarded to push-triggered runs, for the `wfRun` shapes. */
+/**
+ * The workflow text with the jobs guarded to push-triggered runs blanked, for the `wfRun` shapes.
+ * Their line breaks stay, so a match's line is still the file's.
+ */
 function withoutPushGuardedJobs(body: string): string {
   let rest = body;
-  for (const job of parseJobs(body)) if (pushGuarded(job.cond)) rest = rest.replace(job.body, "");
+  for (const job of parseJobs(body))
+    if (pushGuarded(job.cond)) rest = rest.replace(job.body, job.body.replace(/[^\n]/g, ""));
   return rest;
 }
 
@@ -181,16 +186,25 @@ const TRIGGERING_ARTIFACT =
   /\bactions\/download-artifact@[^\n]*(?:\n[^\n]*){0,6}?\n\s*run-id:\s*.*github\.event\.workflow_run\.id|\bdawidd6\/action-download-artifact@|\bgh\s+run\s+download\b[^\n]*github\.event\.workflow_run\.id/;
 const RUN_STEP = /^\s*-?\s*run:/m;
 
-function triggeringArtifactShape(triggers: string[], body: string): string | null {
+function triggeringArtifactShape(
+  triggers: string[],
+  body: string,
+): { shape: string; line: number } | null {
   if (!triggers.includes("workflow_run")) return null;
   const m = TRIGGERING_ARTIFACT.exec(body);
   if (!m || !RUN_STEP.test(body.slice(m.index + m[0].length))) return null;
-  return "an artifact from the triggering run, then a run step (workflow_run; make sure the artifact is only read as data, never executed)";
+  return {
+    shape:
+      "an artifact from the triggering run, then a run step (workflow_run; make sure the artifact is only read as data, never executed)",
+    line: lineAt(body, m.index),
+  };
 }
 
 export interface PwnFinding {
   trigger: string;
   shapes: string[];
+  /** The 1-based line of the first shape in the file. */
+  line: number;
 }
 
 /** The privileged triggers of a workflow and the PR-code shapes it contains, or null when not both. */
@@ -199,10 +213,19 @@ export function pwnRequest(text: string): PwnFinding | null {
   if (triggers.length === 0) return null;
   const body = stripComments(text.replace(/\r\n/g, "\n"));
   const unguarded = withoutPushGuardedJobs(body);
-  const shapes = PR_CODE_SHAPES.filter((s) => s.re.test(s.wfRun ? unguarded : body)).map(
-    (s) => s.shape,
-  );
+  const shapes: string[] = [];
+  const lines: number[] = [];
+  for (const s of PR_CODE_SHAPES) {
+    const text = s.wfRun ? unguarded : body;
+    const m = s.re.exec(text);
+    if (!m) continue;
+    shapes.push(s.shape);
+    lines.push(lineAt(text, m.index + (m[0].length - m[0].trimStart().length)));
+  }
   const artifact = triggeringArtifactShape(triggers, unguarded);
-  if (artifact) shapes.push(artifact);
-  return shapes.length ? { trigger: triggers.join(", "), shapes } : null;
+  if (artifact) {
+    shapes.push(artifact.shape);
+    lines.push(artifact.line);
+  }
+  return shapes.length ? { trigger: triggers.join(", "), shapes, line: Math.min(...lines) } : null;
 }

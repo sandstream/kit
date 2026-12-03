@@ -23,6 +23,9 @@
  *   - on a trigger an outsider can start, an agent step with approvals off, and `actions/checkout`
  *     leaving the job token on disk beside an agent (src/gha-agent-posture.ts).
  *
+ * Every row's detail starts with `file:line` (src/gha-lines.ts); the name keeps only the file,
+ * because kit's findings ledger keys a finding by its name.
+ *
  * Pure analyzers (text → findings); `runGhaAudit` reads `.github/workflows/*`.
  */
 import { readdirSync, readFileSync, existsSync } from "node:fs";
@@ -38,7 +41,8 @@ import { auditSecretsDump } from "./gha-secrets-dump.js";
 import { auditSecretEgress } from "./gha-secret-egress.js";
 import { auditUntrustedText } from "./gha-untrusted-text.js";
 import { auditAgentPosture } from "./gha-agent-posture.js";
-import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, workflowTriggers } from "./gha-pwn.js";
+import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, stripComments, workflowTriggers } from "./gha-pwn.js";
+import { at, lineAt, lineOf } from "./gha-lines.js";
 
 const UNPINNED_RULE = {
   id: "CWE-1357",
@@ -60,14 +64,18 @@ function isPinnedSha(ref: string): boolean {
 
 /**
  * The workflow text without the bodies of `|` / `>` block scalars (a `run:` script, a heredoc).
- * Their lines are shell or data, so a `uses:` written there is not a step.
+ * Their lines are shell or data, so a `uses:` written there is not a step. Each removed line is
+ * left empty, so a match's line is still the file's.
  */
 function withoutBlockScalars(content: string): string {
   const kept: string[] = [];
   let scalarIndent = -1;
   for (const line of content.split(/\r?\n/)) {
     const indent = line.length - line.trimStart().length;
-    if (scalarIndent >= 0 && (line.trim() === "" || indent > scalarIndent)) continue;
+    if (scalarIndent >= 0 && (line.trim() === "" || indent > scalarIndent)) {
+      kept.push("");
+      continue;
+    }
     scalarIndent = /:\s*[|>][-+0-9]*\s*(#.*)?$/.test(line) ? indent : -1;
     kept.push(line);
   }
@@ -86,7 +94,8 @@ export function auditWorkflow(content: string, file: string): SecurityCheckResul
   const out: SecurityCheckResult[] = [];
 
   const seen = new Set<string>();
-  for (const m of withoutBlockScalars(content).matchAll(USES_RE)) {
+  const steps = withoutBlockScalars(content);
+  for (const m of steps.matchAll(USES_RE)) {
     const action = m[1];
     const ref = m[2];
     if (action.startsWith("./") || action.startsWith("docker://")) continue; // local / docker exempt
@@ -98,7 +107,7 @@ export function auditWorkflow(content: string, file: string): SecurityCheckResul
       category: "supply-chain",
       name: `unpinned action ${key} (${file})`,
       status: "warn",
-      detail: `pin to a full commit SHA, not @${ref} — a moved tag can ship malicious code (CVE-2025-30066 class)`,
+      detail: `${at(file, lineAt(steps, m.index))}: pin to a full commit SHA, not @${ref} — a moved tag can ship malicious code (CVE-2025-30066 class)`,
       severity: "medium",
       suggestion: `replace @${ref} with the action's full 40-char commit SHA`,
       rule: UNPINNED_RULE,
@@ -129,7 +138,7 @@ function pwnRows(content: string, file: string): SecurityCheckResult[] {
       category: "exposure",
       name: `pwn-request risk (${file})`,
       status: "warn",
-      detail: `${pwn.trigger} runs with the repository's secrets and write token, and this workflow brings in pull-request code: ${pwn.shapes.join("; ")}`,
+      detail: `${at(file, pwn.line)}: ${pwn.trigger} runs with the repository's secrets and write token, and this workflow brings in pull-request code: ${pwn.shapes.join("; ")}`,
       severity: "high",
       suggestion:
         "use pull_request for anything that runs PR code, or keep the PR code as data that no step executes; gate the privileged job on a label or maintainer approval",
@@ -142,12 +151,19 @@ function pwnRows(content: string, file: string): SecurityCheckResult[] {
       name: `pull_request_target default block (${file})`,
       status: "warn",
       severity: "low",
-      detail: `GitHub blocks pull_request_target in public repositories from ${PRT_DEFAULT_BLOCK_DATE} unless an Actions event policy allows it for this workflow; kit has not read this repository's visibility or policies`,
+      detail: `${at(file, prtLine(content))}: GitHub blocks pull_request_target in public repositories from ${PRT_DEFAULT_BLOCK_DATE} unless an Actions event policy allows it for this workflow; kit has not read this repository's visibility or policies`,
       suggestion:
         "switch to pull_request if the workflow needs no secrets; otherwise allow this file in an Actions event policy (Settings → Actions → Policies) after checking it never runs PR code",
     });
   }
   return rows;
+}
+
+/** The line of the `pull_request_target` trigger, searched from the `on:` key. */
+function prtLine(content: string): number {
+  const lines = stripComments(content.replace(/\r\n/g, "\n")).split("\n");
+  const on = lineOf(lines, /^(?:on|"on"|'on')\s*:/);
+  return lineOf(lines, /\bpull_request_target\b/, Math.max(0, on - 1));
 }
 
 /** Audit all workflows under .github/workflows. Read-only. */

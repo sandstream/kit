@@ -19,6 +19,7 @@
  */
 import type { SecurityCheckResult } from "./check-security.js";
 import { parseJobs } from "./gha-skip-gate.js";
+import { at, jobLine, lineOf, topKeyLine } from "./gha-lines.js";
 
 const CREDENTIAL_HYGIENE_RULE = {
   id: "CICD-SEC-6",
@@ -116,9 +117,22 @@ function preamble(content: string): string {
   return (at < 0 ? lines : lines.slice(0, at)).join("\n");
 }
 
+/** The 0-based index of the `jobs:` key, which ends the workflow's preamble (its length without one). */
+const preambleEnd = (lines: string[]): number =>
+  (topKeyLine(lines, "jobs") || lines.length + 1) - 1;
+
+/** A line that carries `cloud`'s static key: its action input, or for AWS an env key. */
+function keyLine(cloud: Cloud): RegExp {
+  return cloud === AWS
+    ? new RegExp(`${cloud.keyInput.source}|${AWS_ENV_SECRET.source}`)
+    : cloud.keyInput;
+}
+
 /** One row per job and cloud that signs in with a stored key, plus one for a workflow-level env key. */
 export function auditStaticCloudKeys(content: string, file: string): SecurityCheckResult[] {
   const out: SecurityCheckResult[] = [];
+  const lines = content.split(/\r?\n/);
+  const jobs = parseJobs(content);
   const top = staticKeys(codeLines(preamble(content))).get(AWS);
   if (top) {
     out.push({
@@ -127,13 +141,14 @@ export function auditStaticCloudKeys(content: string, file: string): SecurityChe
       status: "warn",
       severity: "medium",
       detail:
+        `${at(file, lineOf(lines, AWS_ENV_SECRET, 0, preambleEnd(lines)))}: ` +
         `the top-level env passes a long-lived AWS key (${top.join(", ")}) to every job and every ` +
         "action they run, where OIDC would give each job a short-lived token instead",
       suggestion: `move the key out of the top-level env, then ${suggestion(AWS)}`,
       rule: CREDENTIAL_HYGIENE_RULE,
     });
   }
-  for (const job of parseJobs(content)) {
+  for (const job of jobs) {
     for (const [cloud, keys] of staticKeys(codeLines(job.body))) {
       out.push({
         category: "supply-chain",
@@ -141,6 +156,7 @@ export function auditStaticCloudKeys(content: string, file: string): SecurityChe
         status: "warn",
         severity: "medium",
         detail:
+          `${at(file, jobLine(lines, jobs, job.id, keyLine(cloud)))}: ` +
           `job "${job.id}" signs in to ${cloud.name} with a long-lived key (${keys.join(", ")}) ` +
           "where OIDC would do: the key works from anywhere until it is rotated, and every later " +
           "step and action in the job can read it",

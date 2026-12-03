@@ -23,6 +23,7 @@
  * suggestion says to use the vendor's action instead. Deterministic line scan, no YAML dependency.
  */
 import type { SecurityCheckResult } from "./check-security.js";
+import { at } from "./gha-lines.js";
 
 const CREDENTIAL_HYGIENE_RULE = {
   id: "CICD-SEC-6",
@@ -167,13 +168,15 @@ export function auditSecretEgress(content: string, file: string): SecurityCheckR
   const env = secretEnvNames(lines);
   const registries = publishRegistries(content);
   const sends: string[] = [];
+  let first = 0;
   for (const { n, text } of logicalCommands(runLines(lines))) {
     if (!NET_TOOL.test(text)) continue;
     const secrets = carriedSecrets(text, env);
     if (secrets.length === 0) continue;
     const outside = outsideHosts(text, registries);
-    if (outside.length > 0)
-      sends.push(`line ${n} sends ${secrets.join(", ")} to ${outside.join(", ")}`);
+    if (outside.length === 0) continue;
+    first ||= n;
+    sends.push(`line ${n} sends ${secrets.join(", ")} to ${outside.join(", ")}`);
   }
   if (sends.length === 0) return [];
   return [
@@ -182,7 +185,7 @@ export function auditSecretEgress(content: string, file: string): SecurityCheckR
       name: `secret sent to an outside host (${file})`,
       status: "warn",
       severity: "high",
-      detail: `${sends.join("; ")}: whoever runs that host receives the credential`,
+      detail: `${at(file, first)}: ${sends.join("; ")}: whoever runs that host receives the credential`,
       suggestion:
         "send a secret only to the GitHub API or through the issuing service's own action pinned to a commit SHA; if nobody on the team wrote this step, treat the named secrets as stolen and rotate them",
       rule: CREDENTIAL_HYGIENE_RULE,

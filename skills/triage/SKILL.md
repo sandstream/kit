@@ -21,7 +21,7 @@ python3 scripts/triage.py <type> <target>
 | `npm` | package name | existence, deprecation, age, maintainer count |
 | `pip` | package name | existence, yanked, age, license |
 | `repo` | `owner/repo` or a GitHub URL | archived/disabled, maintenance, license, age |
-| `docker` | image | existence, freshness, publisher |
+| `docker` | image on Docker Hub (`nginx:1.27`, `docker.io/library/nginx:1.27`, `index.docker.io/…`) | existence, freshness, publisher; an image on any other registry (`ghcr.io/…`, `quay.io/…`, `host:port/…`, `localhost/…`) is CRITICAL "not on Docker Hub; registry <host> is not checked", fail closed |
 | `skill` | path or name | validate a local `SKILL.md` (frontmatter, no secrets), else repo-check |
 | `tools` | (none) | list available checks |
 
