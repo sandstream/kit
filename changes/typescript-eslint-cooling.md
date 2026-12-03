@@ -1,3 +1,0 @@
-### Changed
-
-- **The `typescript-eslint` dev dependency goes back to 8.72.2, the newest release past kit's 14-day cooling period.** Dependabot PR #1204 bumped it to 8.74.0, published six days before it merged. `kit triage npm typescript-eslint@8.74.0` answers `TRIAGE HELD: cooling period` and names 8.72.2. The ten `@typescript-eslint/*` packages follow it, and so does the `ignore` copy nested under `@typescript-eslint/eslint-plugin`, which goes from 7.0.17 (five days old) back to 7.0.14. Lint gives the same result: no errors, and the same warnings as 8.74.0. `fast-check@4.11.0` (8 days old) and `@types/node@22.20.7` (5 days old), which #1204 also brought in, stay as they are; the owner decides on them.

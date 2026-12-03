@@ -1,3 +1,0 @@
-### Fixed
-
-- **`kit agent-audit`'s rule ledger now names Codex MCP server approval modes as not covered.** A project `.codex/config.toml` with `[mcp_servers.<id>] default_tools_approval_mode = "approve"` gave no row and no mention, while the Claude Code equivalent (`allow: ["mcp__<server>"]`) gave a ledger row and a warning, so the Codex grant was silently unread. The ledger's `not covered` line now lists `mcp_servers.<id>.default_tools_approval_mode` and `mcp_servers.<id>.tools.<tool>.approval_mode` (Codex config reference: `auto | prompt | writes | approve`). They are still not read into the ledger. Found by kit-research `redamon-vs-kit` (E3).

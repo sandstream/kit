@@ -77,6 +77,23 @@ recall — with zero manual steps. See [docs/ENV_FUELING.md](docs/ENV_FUELING.md
 
 The 7.x line starts with one breaking change to the skill fingerprint.
 
+- **7.8.0: kit names what it does not read, and inventories the cryptography a project uses.**
+  `kit check` has two new rows: `crypto inventory` (the algorithms the project's own source names,
+  with broken or quantum-vulnerable ones flagged) and `vulnerability disclosure policy`.
+  `kit sbom --cbom` writes a CycloneDX 1.6 cryptographic bill of materials beside the library SBOM.
+  `kit agent-audit` and `kit check` now name the agent files and Gemini command folders kit does not
+  read, instead of staying silent. `kit gha-audit` flags text an outsider writes where a shell or a
+  coding agent reads it, and a coding agent with approvals off on a trigger an outsider can start;
+  each row names the workflow line. `kit triage mcp` reads and pins a server's prompts, resources
+  and MCP skills per file. `kit triage skill` names native executables and fails a script that
+  tampers with a security control. `kit panic` lists the project's own secrets and the accounts
+  behind its agent harnesses. Findings about the machine no longer flood the action list: they are
+  filed once per repository, one action per plugin or file. Semgrep 1.186.0, Trivy 0.76.2 and TruffleHog 3.100.0 are the pinned
+  scanners, and `cross-spawn` is overridden to 7.1.0 (GHSA-ghv9-86vm-4v8m). Things to know before you
+  update: `gate-bash` now refuses commands that turn off or weaken a security control, reads a
+  command sent as a list of words as a shell would, and blocks a shell command it cannot read in
+  full. `kit agent-config` also gates the shell commands a Claude Code skill runs while it loads.
+  macOS is unverified in CI. Full list in the [CHANGELOG](CHANGELOG.md).
 - **7.7.0: the gates stop what leaves the box, and kit reads what other programs put in your agent.**
   The agent gates now refuse GitHub actions that skip review (every `gh pr merge` and the merge
   API, `gh secret`/`variable set`, `gh workflow run` and dispatches, `gh auth token`), a bare
