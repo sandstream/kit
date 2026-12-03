@@ -9,7 +9,8 @@
  * Deterministic and bounded: no network, no model, capped file count, size and depth; dependency
  * and build directories (`node_modules`, `vendor`, `dist`, …), dot directories and tests are skipped.
  *
- * Broken uses warn (fail with `KIT_CRYPTO_BROKEN=fail`); quantum-vulnerable ones are listed with
+ * Broken uses and RSA/DSA/DH keys under kit's 3072-bit floor warn (fail with
+ * `KIT_CRYPTO_BROKEN=fail`); quantum-vulnerable ones are listed with
  * counts and never move the verdict.
  */
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync } from "node:fs";
@@ -161,20 +162,29 @@ function summary(inv: CryptoInventory): string {
 }
 
 const FIX =
-  "Replace MD5/SHA-1 signatures with SHA-256 or better, DES/3DES/RC4 with AES-GCM or ChaCha20-Poly1305, and RSA/DSA/DH keys under 2048 bits with larger ones.";
+  "Replace MD5/SHA-1 signatures with SHA-256 or better, DES/3DES/RC4 with AES-GCM or ChaCha20-Poly1305, and RSA/DSA/DH keys under 3072 bits (kit's floor, the owner's decision after NSA's RSA-3072 stopgap) with larger ones.";
 
-function brokenRow(inv: CryptoInventory, broken: CryptoUse[]): SecurityCheckResult {
+const listed = (uses: CryptoUse[]): string =>
+  short(uses.map((u) => `${where(u)} ${u.algorithm} (${u.reason})`));
+
+/** Broken and under-floor uses warn alike; `KIT_CRYPTO_BROKEN=fail` fails on either. */
+function findingRow(inv: CryptoInventory, flagged: CryptoUse[]): SecurityCheckResult {
   const fail = process.env.KIT_CRYPTO_BROKEN === "fail";
-  const listed = broken.map((u) => `${where(u)} ${u.algorithm} (${u.reason})`);
-  const rest = summary(inv);
-  const gap = inv.gaps.length ? `; incomplete: ${short(inv.gaps, 3)}` : "";
+  const broken = flagged.filter((u) => u.status === "broken");
+  const floor = flagged.filter((u) => u.status === "under-floor");
+  const parts = [
+    ...(broken.length ? [`${broken.length} broken: ${listed(broken)}`] : []),
+    ...(floor.length ? [`${floor.length} under kit's 3072-bit floor: ${listed(floor)}`] : []),
+    summary(inv),
+    ...(inv.gaps.length ? [`incomplete: ${short(inv.gaps, 3)}`] : []),
+  ];
   return {
     category: "exposure",
     name: NAME,
     status: fail ? "fail" : "warn",
     severity: "medium",
-    detail: `${broken.length} broken: ${short(listed)}${rest ? `; ${rest}` : ""}${gap}`,
-    files: [...new Set(broken.map((u) => u.file))],
+    detail: parts.filter(Boolean).join("; "),
+    files: [...new Set(flagged.map((u) => u.file))],
     suggestion: FIX,
   };
 }
@@ -182,8 +192,8 @@ function brokenRow(inv: CryptoInventory, broken: CryptoUse[]): SecurityCheckResu
 /** Judge an inventory into the single `crypto inventory` row. */
 export function judgeCryptoInventory(inv: CryptoInventory): SecurityCheckResult {
   const base = { category: "exposure" as const, name: NAME };
-  const broken = inv.uses.filter((u) => u.status === "broken");
-  if (broken.length) return brokenRow(inv, broken);
+  const flagged = inv.uses.filter((u) => u.status === "broken" || u.status === "under-floor");
+  if (flagged.length) return findingRow(inv, flagged);
   const rest = summary(inv);
   if (inv.gaps.length) {
     const detail = `incomplete scan: ${short(inv.gaps, 3)}${rest ? `; ${rest}` : ""}`;
