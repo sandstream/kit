@@ -38,7 +38,7 @@ triages the marketplace repository when it is added. It treats Claude Code and C
 - `claude plugin marketplace add <source>`, `claude plugin install <plugin> --marketplace <source>`
   and `codex plugin marketplace add <source>` (also after Codex's `--ref <ref>` and `--sparse <path>`)
   run `kit triage repo` on a GitHub source (`owner/repo`, an `https://github.com/…` or `git@github.com:…` URL);
-- a local path is the user's own code and passes;
+- a local path is the user's own code and passes, including a Windows drive path (`C:\x`, `C:/x`) or UNC share (`\\server\share`);
 - any other source (another host, a URL to a `marketplace.json`) or no source is refused.
 
 The same reading applies when the agent CLI is run through its npm package
@@ -55,8 +55,7 @@ they get the same reading:
   `agy plugin install <source>` run `kit triage repo` on a GitHub source;
 - a local path passes, and so does an Antigravity store name (`firebase`,
   `firebase@antigravity-plugins-official`), which Antigravity fetches from its own store;
-- any other source (another git host, a Windows drive path such as `C:\plugins\x`) or no source is
-  refused.
+- any other source (another git host, `git@host:repo`, a `file://` URL) or no source is refused.
 
 `gemini extensions update`, `gemini extensions link <path>` and `agy plugin list`/`enable`/`uninstall`
 add no new source and pass. Not covered: a plugin or extension installed from an agent's own UI or

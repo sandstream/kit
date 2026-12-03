@@ -74,6 +74,30 @@ describe("install gate: Gemini CLI and Antigravity installers are triaged", () =
     }
   });
 
+  it("passes a Windows local path and still refuses a host:path source", () => {
+    // kit ships to Windows: a drive or UNC path is the user's own code, not a remote source.
+    for (const [installer, label] of INSTALLERS) {
+      for (const path of [
+        "'C:\\plugins\\x'",
+        "C:/plugins/x",
+        "'d:\\x'",
+        "'\\\\server\\share\\x'",
+        "'.\\x'",
+        "'..\\x'",
+      ]) {
+        const p = probe(`${installer} ${path}`);
+        assert.deepEqual(p.repos, [], `${installer} ${path}`);
+        assert.deepEqual(p.unverifiable, [], `${installer} ${path}`);
+      }
+      for (const source of ["git@gitlab.com:owner/repo.git", "c:owner/repo", "file://C:/x"]) {
+        const p = probe(`${installer} ${source}`);
+        assert.equal(p.unverifiable.length, 1, `${installer} ${source}`);
+        assert.ok(p.unverifiable[0].startsWith(`${label}:`), p.unverifiable[0]);
+        assert.ok(p.unverifiable[0].endsWith(source.slice(-10)), p.unverifiable[0]);
+      }
+    }
+  });
+
   it("blocks the install when repo triage fails", async () => {
     for (const [installer] of INSTALLERS) {
       const checked: string[] = [];
