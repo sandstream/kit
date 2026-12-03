@@ -1,0 +1,3 @@
+### Fixed
+
+- **`kit agent-audit` and `kit check` now name Gemini CLI custom command folders they do not read.** A project with only `.gemini/commands/triage.toml`, whose prompt runs `!{echo $ISSUE_TITLE}` while it is built (the shape behind CVE-2026-85259), gave `no issues in 0 agent config(s) + 0 git hook file(s) + 0 command/agent/skill/plugin file(s)` and no `agent files kit does not read` row. That row now names `.gemini/commands` and, when present, `~/.gemini/commands` (a skip, never a failure), and `kit triage instructions` lists `.gemini/commands` under `present here and not read`. Only presence is checked; the commands are still not read. Found by kit-research `gemini-cli-actions-cve-2026-85259-vs-kit`.

@@ -40,6 +40,7 @@ export async function checkAgentConfig(
   const { checkInstructionSecrets } = await import("./check-instruction-secrets.js");
   const { checkInstructionConstraints } = await import("./check-instruction-constraints.js");
   const { checkPlaintextCredentials } = await import("./check-plaintext-credentials.js");
+  const { checkSshKeySizes } = await import("./check-ssh-key-sizes.js");
   const { userSurfaceDriftRows } = await import("./user-surface-drift.js");
   const { isReadOnlyMode } = await import("./read-only-mode.js");
   const { runAgentPreload } = await import("./agent-preload.js");
@@ -63,6 +64,8 @@ export async function checkAgentConfig(
     // Agent work that never reaches a remote has no CI, no review and one copy.
     ...(await checkUnpublishedCommits(root)),
     ...checkPlaintextCredentials(home),
+    // RSA keys under the 3072-bit floor, with or without a passphrase: a warning, not a failure.
+    ...checkSshKeySizes(home),
     ...runAgentPreload(root, home, env),
     ...runAgentEndpoint(root, home, env),
     ...runRuleLedger(root, home, env, { record: !isReadOnlyMode() }).results,
