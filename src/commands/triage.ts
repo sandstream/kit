@@ -27,6 +27,7 @@ import {
   withLocalSkillSnapshot,
 } from "../skill-triage-binding.js";
 import { cmdTriageCheckSkills } from "../skill-triage-gate.js";
+import { triagedVersion } from "../triage-cooling.js";
 
 /** `kit triage <name> …` subcommands that are not a package type. */
 const TRIAGE_SUBCOMMANDS: Record<string, (args: string[]) => Promise<boolean>> = {
@@ -39,6 +40,7 @@ const TRIAGE_SUBCOMMANDS: Record<string, (args: string[]) => Promise<boolean>> =
   prompt: async (args) => (await import("../triage-prompt.js")).cmdTriagePrompt(args),
   pkg: async (args) => (await import("./triage-pkg.js")).cmdTriagePkg(args),
   release: async (args) => (await import("./triage-release-asset.js")).cmdTriageRelease(args),
+  review: async (args) => (await import("./triage-review.js")).cmdTriageReview(args),
   gem: async (args) => (await import("./triage-gem.js")).cmdTriageGem(args),
   cargo: async (args) => (await import("./triage-release.js")).cmdTriageCargo(args),
   go: async (args) => (await import("./triage-release.js")).cmdTriageGo(args),
@@ -78,6 +80,7 @@ export const TRIAGE_TYPES = [
   "prompt",
   "pkg",
   "release",
+  "review",
   "plugin",
   "vault-config",
   "all",
@@ -108,6 +111,7 @@ const HELP_ROWS = [
   '  kit triage prompt "<text>"|-        Read a pasted install prompt (or stdin) for planted attacks, URLs and repos; fetches nothing',
   "  kit triage pkg <file.pkg>            Check a macOS installer: checksum, publisher Team ID, notarization (macOS)",
   "  kit triage release <url|file>        Check a prebuilt release archive or binary: checksum, signature, age, repository, members",
+  "  kit triage review [--json] [--enforce] [--since <date>]  Re-check past PASS receipts: false passes (flagged later) and missed-known (flagged before)",
 ];
 
 function printTriageHelp(): void {
@@ -183,6 +187,7 @@ async function evaluate(
   }
   await recordTriageRun(type, target, sandbox && type === "npm", false, {
     contentDigest: type === "skill" ? localSkillDigest(target) : undefined,
+    version: triagedVersion(result.output) ?? undefined,
   });
   return true;
 }
@@ -439,7 +444,12 @@ export async function recordTriageRun(
   target: string,
   sandbox: boolean,
   deep = false,
-  opts: { cwd?: string; contentDigest?: string; skillScan?: SkillScanEvidence } = {},
+  opts: {
+    cwd?: string;
+    contentDigest?: string;
+    skillScan?: SkillScanEvidence;
+    version?: string;
+  } = {},
 ): Promise<boolean> {
   try {
     await appendTriagePass({ type, target, sandbox, deep, ...opts });
