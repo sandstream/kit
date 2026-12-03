@@ -101,7 +101,7 @@ jobs:
           limit-severities-for-sarif: true
           # Time-limited, path-scoped waivers only. See the header of the file.
           trivyignores: .trivyignore.yaml
-          version: v0.76.1
+          version: v0.76.2
 
       - name: Explain failed image scan
         if: ${{ !cancelled() && steps.scan.outcome == 'failure' }}

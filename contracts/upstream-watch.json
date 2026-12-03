@@ -159,15 +159,15 @@
     {
       "id": "scanner/trivy",
       "owner": ".kit.toml",
-      "pinned": "0.76.1",
+      "pinned": "0.76.2",
       "track": "minor",
       "source": {
         "kind": "github-release",
         "repo": "aquasecurity/trivy"
       },
       "baseline": {
-        "version": "v0.76.1",
-        "observedAt": "2026-10-23"
+        "version": "v0.77.0",
+        "observedAt": "2026-12-03"
       }
     },
     {

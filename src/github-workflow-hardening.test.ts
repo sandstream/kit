@@ -179,10 +179,10 @@ describe("GitHub workflow hardening", () => {
   it("downloads a fixed Trivy release and verifies its published digest before install", () => {
     const triage = workflow("triage-deps.yml");
     assert.doesNotMatch(triage, /curl[^\n|]*\|\s*(?:sh|bash)\b/);
-    assert.match(triage, /TRIVY_VERSION:\s*"0\.76\.1"/);
+    assert.match(triage, /TRIVY_VERSION:\s*"0\.76\.2"/);
     assert.match(
       triage,
-      /TRIVY_SHA256:\s*"c7cbe3137fb8a48a17574bede3dd6beb16742d1e9772929940fc90082c39d9c0"/,
+      /TRIVY_SHA256:\s*"bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf"/,
     );
     assert.match(triage, /sha256sum --check/);
   });
