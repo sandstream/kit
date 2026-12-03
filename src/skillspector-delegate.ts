@@ -12,27 +12,59 @@ export const SKILLSPECTOR_BIN = "skillspector";
 export { SKILLSPECTOR_SOURCE } from "./skillspector-report.js";
 
 /**
- * Env vars that could switch SkillSpector's optional Stage-2 LLM on (or hand it a provider key). We
- * strip these from the child environment before we run the delegate.
+ * Env vars that could switch SkillSpector's optional Stage-2 LLM on, hand it a provider credential or
+ * point it at a provider endpoint. We strip these from the child environment before we run the
+ * delegate. The list follows the provider table SkillSpector documents (PyPI README, 2.13.8).
  */
 export const LLM_ENV_VARS = [
   "OPENAI_API_KEY",
+  "OPENAI_BASE_URL",
   "ANTHROPIC_API_KEY",
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_SCHEME",
+  "ANTHROPIC_PROXY_API_KEY",
+  "ANTHROPIC_PROXY_ENDPOINT_URL",
+  "ANTHROPIC_PROXY_API_VERSION",
+  "AZURE_OPENAI_API_KEY",
+  "AZURE_OPENAI_ENDPOINT",
+  "AZURE_OPENAI_DEPLOYMENT",
+  "AZURE_OPENAI_API_VERSION",
+  "MINIMAX_API_KEY",
+  "MINIMAX_BASE_URL",
+  "MINIMAX_REGION",
+  "NVIDIA_INFERENCE_KEY",
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "GOOGLE_CLOUD_PROJECT",
+  "GOOGLE_CLOUD_LOCATION",
   "AWS_ACCESS_KEY_ID",
   "AWS_SECRET_ACCESS_KEY",
   "AWS_SESSION_TOKEN",
+  "AWS_PROFILE",
+  "AWS_REGION",
   "OLLAMA_HOST",
+  "OLLAMA_BASE_URL",
 ];
 
-/** Build a child env with every SKILLSPECTOR_* var and known provider key removed (no Stage-2 LLM). */
+/**
+ * A backstop for providers SkillSpector adds after this list was written: any variable that names an
+ * API key or a base URL is stripped too. The static scan needs neither.
+ */
+const LLM_ENV_SUFFIXES = ["_API_KEY", "_BASE_URL"];
+
+/** Whether the delegate must not see `name`. Upper-cased first: Windows env names are case-insensitive. */
+function isLlmEnvVar(name: string): boolean {
+  const k = name.toUpperCase();
+  if (k.startsWith("SKILLSPECTOR_")) return true; // provider/model/config for Stage 2
+  return LLM_ENV_VARS.includes(k) || LLM_ENV_SUFFIXES.some((s) => k.endsWith(s));
+}
+
+/** Build a child env with every SKILLSPECTOR_* var and known provider variable removed (no Stage-2 LLM). */
 export function scrubbedEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(base)) {
-    if (k.startsWith("SKILLSPECTOR_")) continue; // provider/model/config for Stage 2
-    if (LLM_ENV_VARS.includes(k)) continue; // provider API keys
-    out[k] = v;
+    if (!isLlmEnvVar(k)) out[k] = v;
   }
   // Clear the inherited provider setting.
   out.SKILLSPECTOR_PROVIDER = "";
