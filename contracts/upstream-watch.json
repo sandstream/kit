@@ -1,5 +1,5 @@
 {
-  "$comment": "Upstreams kit's plugins and delegated scanners depend on. Read by scripts/upstream-watch.mjs (weekly, .github/workflows/upstream-watch.yml); the logic is src/upstream-watch.ts. A baseline is the last reviewed state: update it only in a PR, with --write-baseline, after looking at what changed. 'acknowledged' entries must say why. 'note' is a standing fact printed with the row's detail (who installs the tool, say). A row is kind 'none' only when no public release feed exists; say which one was looked for.",
+  "$comment": "Upstreams kit's plugins, delegated scanners and agent-harness wiring depend on. A harness has a release row and, where the vendor keeps a hooks reference or schema in a public repository, a 'github-file' row whose version is that file's git blob id. Read by scripts/upstream-watch.mjs (weekly, .github/workflows/upstream-watch.yml); the logic is src/upstream-watch.ts. A baseline is the last reviewed state: update it only in a PR, with --write-baseline (add --only=<id prefix>[,…] to write only those rows), after looking at what changed. 'acknowledged' entries must say why. 'note' is a standing fact printed with the row's detail (who installs the tool, say). A row is kind 'none' only when no public release feed exists; say which one was looked for.",
   "entries": [
     {
       "id": "plugin-github/api-version",
@@ -359,6 +359,231 @@
       "source": {
         "kind": "none",
         "reason": "an OS package (clamscan); its version comes from the host, not from kit"
+      }
+    },
+    {
+      "id": "harness-claude-code/release",
+      "owner": "src/agent-config.ts",
+      "source": {
+        "kind": "npm",
+        "package": "@anthropic-ai/claude-code"
+      },
+      "baseline": {
+        "version": "2.1.335",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-claude-code/settings-schema",
+      "owner": "src/agent-config.ts",
+      "note": "the settings schema Claude Code's docs point `$schema` at; the hooks page (code.claude.com/docs/en/hooks) is HTML",
+      "source": {
+        "kind": "github-file",
+        "repo": "SchemaStore/schemastore",
+        "path": "src/schemas/json/claude-code-settings.json"
+      },
+      "baseline": {
+        "version": "blob-38a553ba85ee",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-codex/release",
+      "owner": "src/agent-config.ts",
+      "source": {
+        "kind": "npm",
+        "package": "@openai/codex"
+      },
+      "baseline": {
+        "version": "0.173.0",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-codex/config-schema",
+      "owner": "src/agent-config.ts",
+      "source": {
+        "kind": "github-file",
+        "repo": "openai/codex",
+        "path": "codex-rs/core/config.schema.json"
+      },
+      "baseline": {
+        "version": "blob-427a0a814b74",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-gemini-cli/release",
+      "owner": "src/agent-gate-contracts.ts",
+      "source": {
+        "kind": "npm",
+        "package": "@google/gemini-cli"
+      },
+      "baseline": {
+        "version": "0.72.0",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-gemini-cli/hooks-reference",
+      "owner": "src/agent-gate-contracts.ts",
+      "source": {
+        "kind": "github-file",
+        "repo": "google-gemini/gemini-cli",
+        "path": "docs/hooks/reference.md"
+      },
+      "baseline": {
+        "version": "blob-14846fe22755",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-opencode/release",
+      "owner": "src/opencode-gate.ts",
+      "source": {
+        "kind": "npm",
+        "package": "opencode-ai"
+      },
+      "baseline": {
+        "version": "1.19.6",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-opencode/plugin-api",
+      "owner": "src/opencode-gate.ts",
+      "note": "the plugin tool contract kit's gate plugin follows",
+      "source": {
+        "kind": "github-file",
+        "repo": "sst/opencode",
+        "path": "packages/plugin/src/promise/tool.ts"
+      },
+      "baseline": {
+        "version": "blob-cb9492b18814",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-copilot-cli/release",
+      "owner": "src/install-gate-payload.ts",
+      "source": {
+        "kind": "npm",
+        "package": "@github/copilot"
+      },
+      "baseline": {
+        "version": "1.0.119",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-copilot-cli/hooks-reference",
+      "owner": "src/install-gate-payload.ts",
+      "source": {
+        "kind": "github-file",
+        "repo": "github/docs",
+        "path": "content/copilot/reference/hooks-reference.md"
+      },
+      "baseline": {
+        "version": "blob-99b71a179900",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-cline/release",
+      "owner": "src/agent-gate-contracts.ts",
+      "note": "the Cline CLI; the VS Code extension's Marketplace feed is not on a watched host",
+      "source": {
+        "kind": "npm",
+        "package": "cline"
+      },
+      "baseline": {
+        "version": "3.0.76",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-cline/hook-files",
+      "owner": "src/agent-gate-contracts.ts",
+      "note": "the hook-file loader kit's Cline gate follows; Cline's hooks docs page only links to it",
+      "source": {
+        "kind": "github-file",
+        "repo": "cline/cline",
+        "path": "sdk/packages/core/src/hooks/hook-file-hooks.ts"
+      },
+      "baseline": {
+        "version": "blob-6f24966677af",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-amazon-q/release",
+      "owner": "src/agent-gate-installers.ts",
+      "source": {
+        "kind": "github-release",
+        "repo": "aws/amazon-q-developer-cli"
+      }
+    },
+    {
+      "id": "harness-amazon-q/agent-schema",
+      "owner": "src/agent-gate-installers.ts",
+      "source": {
+        "kind": "github-file",
+        "repo": "aws/amazon-q-developer-cli",
+        "path": "schemas/agent-v1.json"
+      },
+      "baseline": {
+        "version": "blob-a494a65cd6cc",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-factory-droid/release",
+      "owner": "src/agent-gate-installers.ts",
+      "note": "the hooks reference (docs.factory.com/reference/hooks-reference.md) is a docs page, not a feed the watch reads",
+      "source": {
+        "kind": "npm",
+        "package": "droid"
+      },
+      "baseline": {
+        "version": "1.26.0",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-augment/release",
+      "owner": "src/agent-config.ts",
+      "note": "Auggie's hooks docs are an HTML page, not a feed the watch reads",
+      "source": {
+        "kind": "npm",
+        "package": "@augmentcode/auggie"
+      },
+      "baseline": {
+        "version": "1.2.3",
+        "observedAt": "2026-12-03"
+      }
+    },
+    {
+      "id": "harness-cursor",
+      "owner": "src/agent-gate-installers.ts",
+      "source": {
+        "kind": "none",
+        "reason": "Cursor ships through its own installer, with no npm, PyPI or GitHub release feed; the hooks reference (cursor.com/docs/agent/hooks) is HTML"
+      }
+    },
+    {
+      "id": "harness-kiro",
+      "owner": "src/agent-gate-installers.ts",
+      "source": {
+        "kind": "none",
+        "reason": "Kiro ships through its own installer, with no npm, PyPI or GitHub release feed; the hooks reference (kiro.dev/docs/hooks.md) is not on a watched host"
+      }
+    },
+    {
+      "id": "harness-antigravity",
+      "owner": "src/agent-gate-contracts.ts",
+      "source": {
+        "kind": "none",
+        "reason": "Antigravity is closed source with no public release feed; the hooks page (antigravity.google/docs/hooks.md) is not on a watched host"
       }
     }
   ]
