@@ -165,7 +165,9 @@ function ageDays(iso: string | undefined, now: number): number | undefined {
 
 /**
  * The newest stable version that has been public for at least `limit` days. The triage cooling
- * line names it, and `mise-version.ts` resolves a `latest` pin in `[tools]` to it.
+ * line names it, and `mise-version.ts` resolves a `latest` pin in `[tools]` to it. The limit is in
+ * whole days; "newest" is by publish time, so two releases on the same day do not tie (the watch
+ * named license-checker 25.0.0 over 25.0.1, published four hours later on 2019-01-10).
  */
 export function newestOlder(
   versions: string[],
@@ -173,11 +175,12 @@ export function newestOlder(
   limit: number,
   now: number,
 ) {
-  let best: { v: string; age: number } | null = null;
+  let best: { v: string; at: number } | null = null;
   for (const v of versions) {
     const age = ageDays(times[v], now);
-    if (!triple(v) || age === undefined || age < limit) continue;
-    if (!best || age < best.age) best = { v, age };
+    const at = Date.parse(times[v]);
+    if (!triple(v) || age === undefined || age < limit || !Number.isFinite(at)) continue;
+    if (!best || at > best.at) best = { v, at };
   }
   return best?.v;
 }

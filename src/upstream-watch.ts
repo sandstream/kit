@@ -20,9 +20,17 @@
  * vendor publishes a hooks reference or schema in a public repository, a `github-file` row whose
  * version is that file's git blob id. A format change then shows as `changed`.
  *
+ * Every row with a pin and a release feed (npm, PyPI, GitHub releases) also names the newest version
+ * outside the cooling period, by the rule `kit triage` applies (`newestOlder`, `limitFrom`, 14 days by
+ * default), from the publish times the feed already returns. A bump takes its version from that line
+ * instead of computing it: kit#1271 pinned a 13-day-old trufflehog because nobody ran the rule.
+ *
  * Only unambiguous signals are used. An unauthenticated HTTP status is NOT one: measured
  * 2026-10-23, Supabase answers 401 to an existing path and to a made-up one alike.
  */
+
+import { newestOlder } from "./triage-cooling.js";
+import { pypiReleaseTimes } from "./triage-cooling-pypi.js";
 
 export type Track = "major" | "minor" | "patch";
 
@@ -57,6 +65,14 @@ export interface Observation {
   dead: string[];
   /** Informational lines, never a state on their own. */
   notes: string[];
+  /** Publish time (ISO) per released version, without a leading `v`, when the feed gives them. */
+  published?: Record<string, string>;
+}
+
+/** The cooling rule the report applies: triage's limit in days, and the clock. */
+export interface Cooling {
+  limit: number;
+  now: number;
 }
 
 export type WatchState =
@@ -68,6 +84,8 @@ export interface WatchResult {
   state: WatchState;
   detail: string;
   observed?: Observation;
+  /** The newest version outside the cooling period, for a pinned row with publish times. */
+  cooled?: { limit: number; version: string | null };
 }
 
 export type FetchJson = (url: string) => Promise<unknown>;
@@ -150,6 +168,7 @@ const observeNpm: Observer<"npm"> = async (source, fetchJson) => {
   const doc = (await fetchJson(`https://registry.npmjs.org/${registryName(source.package)}`)) as {
     "dist-tags"?: { latest?: string };
     versions?: Record<string, { deprecated?: string }>;
+    time?: Record<string, unknown>;
   };
   const version = doc["dist-tags"]?.latest;
   if (!version) throw new Error(`npm has no latest tag for ${source.package}`);
@@ -157,18 +176,22 @@ const observeNpm: Observer<"npm"> = async (source, fetchJson) => {
   const dead = deprecated
     ? [`npm marks ${source.package}@${version} deprecated: ${deprecated}`]
     : [];
-  return { version, dead, notes: [] };
+  const versions = Object.keys(doc.versions ?? {});
+  return { version, dead, notes: [], published: publishTimes(versions, doc.time ?? {}) };
 };
 
 const observePypi: Observer<"pypi"> = async (source, fetchJson) => {
   const doc = (await fetchJson(`https://pypi.org/pypi/${source.package}/json`)) as {
     info?: { version?: string; yanked?: boolean; yanked_reason?: string | null };
+    releases?: unknown;
   };
   const version = doc.info?.version;
   if (!version) throw new Error(`PyPI has no version for ${source.package}`);
   const why = doc.info?.yanked_reason ?? "no reason given";
   const dead = doc.info?.yanked ? [`PyPI yanked ${source.package} ${version}: ${why}`] : [];
-  return { version, dead, notes: [] };
+  const feed = doc.releases === undefined ? null : pypiReleaseTimes(doc);
+  const published = feed ? publishTimes(feed.versions, feed.times) : undefined;
+  return { version, dead, notes: [], published };
 };
 
 const observeGithubRelease: Observer<"github-release"> = async (source, fetchJson) => {
@@ -180,8 +203,40 @@ const observeGithubRelease: Observer<"github-release"> = async (source, fetchJso
   )) as { tag_name?: string };
   if (!release.tag_name) throw new Error(`${source.repo} has no latest release`);
   const dead = repo.archived ? [`${source.repo} is archived`] : [];
-  return { version: release.tag_name, dead, notes: [] };
+  const list = await fetchJson(`https://api.github.com/repos/${source.repo}/releases?per_page=100`);
+  return { version: release.tag_name, dead, notes: [], published: githubPublished(list) };
 };
+
+/**
+ * Publish times keyed by version without a leading `v`, the form kit pins. A version that does
+ * not look like one, or a time that does not parse, is dropped rather than reported.
+ */
+function publishTimes(versions: string[], times: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const v of versions) {
+    const at = times[v];
+    const key = v.replace(/^v/, "");
+    if (typeof at !== "string" || Number.isNaN(Date.parse(at)) || !SAFE_VERSION.test(key)) continue;
+    out[key] = at;
+  }
+  return out;
+}
+
+/** A GitHub release list as publish times; drafts and pre-releases are not releases kit pins. */
+function githubPublished(list: unknown): Record<string, string> {
+  if (!Array.isArray(list)) throw new Error("the GitHub release list is not a list");
+  const times: Record<string, unknown> = {};
+  for (const r of list as {
+    tag_name?: unknown;
+    published_at?: unknown;
+    draft?: unknown;
+    prerelease?: unknown;
+  }[]) {
+    if (r?.draft === true || r?.prerelease === true || typeof r?.tag_name !== "string") continue;
+    times[r.tag_name] = r.published_at;
+  }
+  return publishTimes(Object.keys(times), times);
+}
 
 /**
  * A git blob id changes exactly when the file's bytes change. It is prefixed so that
@@ -275,24 +330,54 @@ function pinNotes(entry: WatchEntry, observed: Observation): string[] {
   return [];
 }
 
-/** Classify one entry. `observed` is null when the lookup threw. */
+/**
+ * The newest version outside the cooling period, for a row kit pins whose feed gave publish times.
+ * Same rule as `kit triage`: `newestOlder` over whole days, at the limit `limitFrom` resolves.
+ */
+function cooledFor(
+  entry: WatchEntry,
+  observed: Observation,
+  cooling: Cooling | undefined,
+): WatchResult["cooled"] {
+  if (!cooling || !entry.pinned || !observed.published) return undefined;
+  const times = observed.published;
+  const version = newestOlder(Object.keys(times), times, cooling.limit, cooling.now) ?? null;
+  return { limit: cooling.limit, version };
+}
+
+function cooledNote(cooled: WatchResult["cooled"]): string[] {
+  if (!cooled) return [];
+  const period = `the ${cooled.limit}-day cooling period`;
+  return [
+    cooled.version ? `newest outside ${period}: ${cooled.version}` : `no release outside ${period}`,
+  ];
+}
+
+/**
+ * Classify one entry. `observed` is null when the lookup threw. With `cooling`, a pinned row also
+ * names the newest version outside the cooling period.
+ */
 export function evaluate(
   entry: WatchEntry,
   observed: Observation | null,
   error?: string,
+  cooling?: Cooling,
 ): WatchResult {
-  const base = { id: entry.id, owner: entry.owner };
+  const plain = { id: entry.id, owner: entry.owner };
   if (entry.source.kind === "none") {
-    return { ...base, state: "not-watchable", detail: entry.source.reason };
+    return { ...plain, state: "not-watchable", detail: entry.source.reason };
   }
-  if (!observed) return { ...base, state: "lookup-failed", detail: error ?? "lookup failed" };
+  if (!observed) return { ...plain, state: "lookup-failed", detail: error ?? "lookup failed" };
 
+  const cooled = cooledFor(entry, observed, cooling);
   const extras = [
     ...observed.notes,
     ...pinNotes(entry, observed),
+    ...cooledNote(cooled),
     ...(entry.note ? [entry.note] : []),
   ];
   const tail = extras.length ? ` — ${extras.join("; ")}` : "";
+  const base = { id: entry.id, owner: entry.owner, ...(cooled ? { cooled } : {}) };
 
   if (observed.dead.length) {
     return { ...base, state: "dead", detail: observed.dead.join("; ") + tail, observed };
@@ -332,6 +417,19 @@ export function needsAttention(results: WatchResult[]): WatchResult[] {
   return results.filter((r) => r.state !== "unchanged" && r.state !== "not-watchable");
 }
 
+/** The machine-readable report: one object per row, the cooled version under `cooled`. */
+export function renderJson(results: WatchResult[], date: string): string {
+  const rows = results.map(({ id, owner, state, detail, cooled, observed }) => ({
+    id,
+    owner,
+    state,
+    detail,
+    version: observed?.version ?? null,
+    cooled: cooled ?? null,
+  }));
+  return JSON.stringify({ date, results: rows }, null, 2) + "\n";
+}
+
 export function renderReport(results: WatchResult[], date: string): string {
   const sorted = [...results].sort(
     (a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state) || a.id.localeCompare(b.id),
@@ -362,6 +460,9 @@ export function renderReport(results: WatchResult[], date: string): string {
     "`dead`: gone, deprecated, or no longer accepts what kit sends. `changed`: a new release",
     "since the baseline, which needs a look. `unobserved`: no baseline yet. Accept a reviewed",
     "state with `node scripts/upstream-watch.mjs --write-baseline` in a PR.",
+    "",
+    "A pin moves to the version named `newest outside the N-day cooling period`, never to a newer",
+    "one: that is the version `kit triage` would accept today.",
     "",
   ].join("\n");
 }
