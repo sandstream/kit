@@ -29,6 +29,7 @@ import {
   npmRunnerInvocation,
   ownerRepoArg,
   repoSourceArg,
+  skillsCliSourceWords,
   runnerPluginInstall,
 } from "./install-gate-repos.js";
 import {
@@ -998,7 +999,7 @@ function repoFetcherSources(command: string, throughArgs: string[], probe: Insta
   runnerPluginInstall([command, ...throughArgs], probe); // `npx @openai/codex plugin marketplace add`
   const bare = npmName(binBase(command));
   if (!bare || !REPO_FETCHER_PACKAGES.has(bare)) return;
-  for (const tok of throughArgs) {
+  for (const tok of skillsCliSourceWords(throughArgs)) {
     const source = repoSourceArg(tok);
     if (source && "ref" in source) probe.refs.push(source.ref);
     if (source && "unverifiable" in source) probe.unverifiable.push(source.unverifiable);

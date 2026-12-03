@@ -15,6 +15,7 @@
  * step holds every secret, so kit names it.
  */
 import type { SecurityCheckResult } from "./check-security.js";
+import { at } from "./gha-lines.js";
 
 const SECRETS_DUMP_RULE = {
   id: "CWE-200",
@@ -40,7 +41,7 @@ export function auditSecretsDump(content: string, file: string): SecurityCheckRe
       name: `workflow step takes every secret (${file})`,
       status: "warn",
       severity: "high",
-      detail: `toJSON(secrets) on ${where}: the step receives every secret this job can read, not the ones it needs`,
+      detail: `${at(file, lines[0])}: toJSON(secrets) on ${where}: the step receives every secret this job can read, not the ones it needs`,
       suggestion:
         "pass each secret the step needs by name; if nobody on the team added this step, treat the repository's secrets as stolen and rotate them",
       rule: SECRETS_DUMP_RULE,
