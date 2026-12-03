@@ -1,6 +1,6 @@
 /**
  * Repository references that installers fetch: the shared reduction to `owner/repo`, and the
- * Claude Code and Codex plugin commands that add third-party code to the agent itself.
+ * Claude Code, Codex, Gemini CLI and Antigravity commands that add third-party code to the agent.
  */
 import { win32 } from "node:path";
 import type { InstallProbe } from "./install-gate.js";
@@ -313,6 +313,12 @@ export function skillsCliSourceWords(args: readonly string[]): string[] {
  */
 export function agentPluginInstall(tokens: readonly string[], probe: InstallProbe): boolean {
   const agent = tokens[0];
+  if (agent === "gemini" || agent === "agy") return vendorAgentInstall(tokens, probe);
+  return claudeCodexPluginInstall(tokens, probe);
+}
+
+function claudeCodexPluginInstall(tokens: readonly string[], probe: InstallProbe): boolean {
+  const agent = tokens[0];
   if ((agent !== "claude" && agent !== "codex") || !PLUGIN_BINS.has(tokens[1] ?? "")) return false;
   const rest = tokens.slice(2);
   let source: string | undefined;
@@ -340,18 +346,63 @@ export function agentPluginInstall(tokens: readonly string[], probe: InstallProb
 /** Codex's `--ref <ref>` and `--sparse <path>` take a value that is not the source. */
 const MARKETPLACE_VALUE_FLAGS = new Set(["--ref", "--sparse"]);
 
-function marketplaceSource(args: readonly string[]): string | undefined {
+function marketplaceSource(
+  args: readonly string[],
+  valueFlags: ReadonlySet<string> = MARKETPLACE_VALUE_FLAGS,
+): string | undefined {
   for (let i = 0; i < args.length; i++) {
-    if (MARKETPLACE_VALUE_FLAGS.has(args[i])) i++;
+    if (valueFlags.has(args[i])) i++;
     else if (!args[i].startsWith("-")) return args[i];
   }
   return undefined;
+}
+
+/**
+ * The installers of the other agents kit gates, as their vendors document them:
+ * `gemini extensions install <source> [--ref <ref>] [--auto-update] [--pre-release] [--consent]`,
+ * `gemini skills install <git url | dir> [--scope user|workspace] [--path <dir>] [--consent]` and
+ * Antigravity's `agy plugin install <name[@marketplace]> | <GitHub URL> | <dir>`. Each puts code
+ * that runs inside the agent, so each is triaged as a marketplace add is (kit-research
+ * relai-agent-eval-loop-vs-kit, E2).
+ */
+const VENDOR_INSTALLERS: Record<string, Record<string, string>> = {
+  gemini: {
+    extensions: "gemini-extension",
+    extension: "gemini-extension",
+    skills: "gemini-skill",
+    skill: "gemini-skill",
+  },
+  agy: { plugin: "antigravity-plugin", plugins: "antigravity-plugin" },
+};
+const VENDOR_VALUE_FLAGS = new Set(["--ref", "--path", "--scope"]);
+/** `firebase` or `firebase@antigravity-plugins-official`: a plugin from Antigravity's own store. */
+const ANTIGRAVITY_STORE_NAME = /^[\w.-]+(?:@[\w.-]+)?$/;
+
+function vendorAgentInstall(tokens: readonly string[], probe: InstallProbe): boolean {
+  const groups = VENDOR_INSTALLERS[tokens[0]];
+  const label = Object.hasOwn(groups, tokens[1] ?? "") ? groups[tokens[1]] : undefined;
+  if (!label) return false;
+  if (tokens[2] !== "install") return true; // list, update, link <dir>, uninstall: no new source
+  const source = marketplaceSource(tokens.slice(3), VENDOR_VALUE_FLAGS);
+  if (source === undefined) {
+    probe.isInstall = true;
+    probe.unverifiable.push(`${label}:<none>`);
+    return true;
+  }
+  if (localRepoSource(source)) return true; // the user's own code on disk
+  if (label === "antigravity-plugin" && ANTIGRAVITY_STORE_NAME.test(source)) return true;
+  probe.isInstall = true;
+  const repo = githubOnly(source);
+  if (repo) probe.refs.push(`github:${repo}`);
+  else probe.unverifiable.push(`${label}:${rejectedSourceDisplay(source)}`);
+  return true;
 }
 
 /** The npm packages that ship the agent CLIs: `npx @openai/codex plugin …` is `codex plugin …`. */
 const AGENT_PACKAGES: Record<string, string> = {
   "@anthropic-ai/claude-code": "claude",
   "@openai/codex": "codex",
+  "@google/gemini-cli": "gemini",
   claude: "claude",
   codex: "codex",
 };

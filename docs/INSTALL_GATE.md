@@ -51,14 +51,30 @@ triages the marketplace repository when it is added. It treats Claude Code and C
 - `claude plugin marketplace add <source>`, `claude plugin install <plugin> --marketplace <source>`
   and `codex plugin marketplace add <source>` (also after Codex's `--ref <ref>` and `--sparse <path>`)
   run `kit triage repo` on a GitHub source (`owner/repo`, an `https://github.com/…` or `git@github.com:…` URL);
-- a local path is the user's own code and passes;
+- a local path is the user's own code and passes, including a Windows drive path (`C:\x`, `C:/x`) or UNC share (`\\server\share`);
 - any other source (another host, a URL to a `marketplace.json`) or no source is refused.
 
 The same reading applies when the agent CLI is run through its npm package
 (`npx @anthropic-ai/claude-code plugin …`, `npx @openai/codex plugin …`), a shell string, `env`,
 `cd … &&` or an absolute path. `claude plugin install <plugin>@<marketplace>`, `claude plugin update`
 and `codex plugin marketplace upgrade` fetch from a marketplace that was triaged when it was added
-and pass. Other harnesses that install plugins only from their own UI are not covered.
+and pass.
+
+Gemini CLI and Antigravity have shell installers too, and kit wires its gate into both agents, so
+they get the same reading:
+
+- `gemini extensions install <source>` (after `--ref <ref>`; also through `npx @google/gemini-cli`),
+  `gemini skills install <source>` (after `--path <dir>` and `--scope <scope>`) and
+  `agy plugin install <source>` run `kit triage repo` on a GitHub source;
+- a local path passes, and so does an Antigravity store name (`firebase`,
+  `firebase@antigravity-plugins-official`), which Antigravity fetches from its own store;
+- any other source (another git host, `git@host:repo`, a `file://` URL) or no source is refused.
+
+`gemini extensions update`, `gemini extensions link <path>` and `agy plugin list`/`enable`/`uninstall`
+add no new source and pass. Not covered: a plugin or extension installed from an agent's own UI or
+slash command (`/plugin install`, `/extensions install`, `/skills link`), which never reaches a Bash
+hook, the installers of harnesses whose hook kit does not wire, and Antigravity's store contents,
+which kit does not triage.
 
 ## Removing a worktree
 
