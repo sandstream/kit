@@ -13,3 +13,8 @@ coverage/
 *.jsonl
 package-lock.json
 .kit/
+
+# Markdown is kept as written. Repo scripts and tests read README.md, CHANGELOG.md and SECURITY.md
+# line by line, and the format check covers only *.ts. Running prettier over them reflowed a README
+# block that must match the text kit writes, and grew SECURITY.md past the file-size standard.
+*.md

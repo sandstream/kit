@@ -8,7 +8,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync, type ExecFileSyncOptions } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -158,8 +158,13 @@ describe("the post-checkout hook", { skip: SKIP_WINDOWS }, () => {
   });
 });
 
+// Only a `--stdin` command gets input. Git exits without reading stdin on the others, and a write
+// into the closed pipe failed the test at random with `spawnSync git EPIPE` (the v7.8.0 publish run).
 const gitIn = (cwd: string, env: NodeJS.ProcessEnv, ...args: string[]): void => {
-  execFileSync("git", ["-C", cwd, ...args], { env, input: "a.txt\n" });
+  const options: ExecFileSyncOptions = args.includes("--stdin")
+    ? { env, input: "a.txt\n" }
+    : { env, stdio: ["ignore", "pipe", "pipe"] };
+  execFileSync("git", ["-C", cwd, ...args], options);
 };
 
 describe(
