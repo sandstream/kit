@@ -158,7 +158,8 @@ function lowestPublishedFrom(versions: string[], floor: Triple): string | null {
   return best?.v ?? null;
 }
 
-function ageDays(iso: string | undefined, now: number): number | undefined {
+/** Whole days since `iso`, or undefined when it does not parse. The cooling limit compares against it. */
+export function ageDays(iso: string | undefined, now: number): number | undefined {
   const at = iso ? Date.parse(iso) : Number.NaN;
   return Number.isNaN(at) ? undefined : Math.floor((now - at) / DAY_MS);
 }

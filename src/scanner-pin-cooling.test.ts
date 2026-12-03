@@ -1,0 +1,167 @@
+/**
+ * A scanner pin may not move to a version inside its cooling period.
+ *
+ * kit#1271 pinned trufflehog 3.100.0 at 13.4 days old: the `kit triage` cooling rule would have
+ * held it back, but nobody ran triage on it, and `.kit-triage.jsonl` receipts are not committed, so
+ * CI had nothing to check. Now each pinned row of `contracts/upstream-watch.json` records its
+ * version's publish time (`pinned_published`, written by `scripts/upstream-watch.mjs
+ * --record-pins`), and this test holds two things:
+ *
+ *   (a) every scanner pin in `.kit.toml`, `mise.toml` and the workflows equals its row's `pinned`,
+ *       so the recorded time is the time of the version CI actually installs;
+ *   (b) that time is at least the cooling limit before now, by triage's own `ageDays` and
+ *       `limitFrom` (14 days unless `[supply_chain] min_release_age_days` says otherwise).
+ *
+ * (b) reads the wall clock. That is deliberate and safe because it is monotonic: an early pin fails
+ * until it has cooled, then passes for good. Nothing that passes today can fail later.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ageDays, limitFrom, supplyChainConfig } from "./triage-cooling.js";
+import type { WatchEntry } from "./upstream-watch.js";
+
+const ROOT = join(import.meta.dirname, "..");
+const WORKFLOWS = join(ROOT, ".github", "workflows");
+const FEEDS = new Set(["npm", "pypi", "github-release"]);
+/** Pinned tools that are not scanners kit delegates to, and why each is not watched. */
+const NOT_SCANNERS = new Map([
+  ["typescript", "the compiler kit builds with; package-lock.json pins it"],
+  ["pipx", "the installer CI uses for the Python scanners"],
+]);
+
+interface PinSite {
+  file: string;
+  tool: string;
+  version: string;
+}
+
+/** `"aqua:owner/tool" = "1.2.3"` lines of a mise `[tools]` table (`.kit.toml`, `mise.toml`). */
+function tomlPins(file: string, text: string): PinSite[] {
+  const line = /^"[a-z]+:(?:[^"/]+\/)?([^"/]+)"\s*=\s*"([^"]+)"/gm;
+  return [...text.matchAll(line)].map((m) => ({ file, tool: m[1], version: m[2] }));
+}
+
+/** `pip install x==1.2.3` / `pipx install x==1.2.3`, and the `version:` of a trivy-action step. */
+function workflowPins(file: string, text: string): PinSite[] {
+  const pins = [...text.matchAll(/\bpipx? install (?:--user )?([A-Za-z0-9._-]+)==(\S+)/g)].map(
+    (m) => ({ file, tool: m[1], version: m[2] }),
+  );
+  for (const step of text.split(/\n\s*- (?=name:|uses:)/)) {
+    if (!/uses: aquasecurity\/trivy-action@/.test(step)) continue;
+    const version = /\n\s+version: v?(\S+)/.exec(step)?.[1];
+    pins.push({ file, tool: "trivy", version: version ?? "(unpinned)" });
+  }
+  return pins;
+}
+
+/** Every disagreement between a pin site and the contract, as one line each. */
+function pinMismatches(sites: PinSite[], entries: WatchEntry[]): string[] {
+  const problems: string[] = [];
+  for (const site of sites) {
+    if (NOT_SCANNERS.has(site.tool)) continue;
+    const row = entries.find((e) => e.id === `scanner/${site.tool}`);
+    if (row?.pinned !== site.version) {
+      const want = row ? `the contract pins ${row.pinned ?? "nothing"}` : "no contract row";
+      problems.push(`${site.file} pins ${site.tool} ${site.version}, ${want}`);
+    }
+  }
+  return problems;
+}
+
+/** Every pinned row whose version is inside the cooling period, or whose age is unknown. */
+function coolingProblems(entries: WatchEntry[], limit: number, now: number): string[] {
+  const problems: string[] = [];
+  for (const e of entries) {
+    if (!e.pinned || e.pinned === "latest" || !FEEDS.has(e.source.kind)) continue;
+    const age = ageDays(e.pinned_published, now);
+    if (age === undefined) {
+      problems.push(`${e.id}: no pinned_published for ${e.pinned}; run --record-pins`);
+    } else if (age < limit) {
+      problems.push(
+        `${e.id}: ${e.pinned} is ${age} days old, inside the ${limit}-day cooling period`,
+      );
+    }
+  }
+  return problems;
+}
+
+function repoPins(): PinSite[] {
+  const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
+  const workflows = readdirSync(WORKFLOWS).filter((f) => /\.ya?ml$/.test(f));
+  return [
+    ...tomlPins(".kit.toml", read(".kit.toml")),
+    ...tomlPins("mise.toml", read("mise.toml")),
+    ...workflows.flatMap((f) => workflowPins(f, read(join(".github", "workflows", f)))),
+  ];
+}
+
+const trufflehog = (published?: string): WatchEntry => ({
+  id: "scanner/trufflehog",
+  owner: ".kit.toml",
+  pinned: "3.100.0",
+  source: { kind: "github-release", repo: "trufflesecurity/trufflehog" },
+  pinned_published: published,
+});
+
+describe("a pin inside its cooling period (fixtures)", () => {
+  const published = "2026-11-19T22:36:12Z";
+
+  it("fails kit#1271's pin: trufflehog 3.100.0 at 13.4 days", () => {
+    const now = Date.parse("2026-12-03T07:22:00Z");
+    assert.deepEqual(coolingProblems([trufflehog(published)], 14, now), [
+      "scanner/trufflehog: 3.100.0 is 13 days old, inside the 14-day cooling period",
+    ]);
+  });
+
+  it("passes the same pin once it has cooled, and stays passed", () => {
+    for (const at of ["2026-12-03T22:36:12Z", "2026-12-04T00:00:00Z", "2027-06-01T00:00:00Z"]) {
+      assert.deepEqual(coolingProblems([trufflehog(published)], 14, Date.parse(at)), [], at);
+    }
+  });
+
+  it("fails a pin with no recorded or an unparseable publish time", () => {
+    const now = Date.parse("2026-12-03T07:22:00Z");
+    assert.equal(coolingProblems([trufflehog(), trufflehog("soon")], 14, now).length, 2);
+  });
+
+  it("finds a pin site that disagrees with the contract", () => {
+    const sites = [
+      ...tomlPins("mise.toml", '"aqua:trufflesecurity/trufflehog" = "3.100.1"\nnode = "22"\n'),
+      ...workflowPins("w.yml", "      - uses: aquasecurity/trivy-action@abc\n        with:\n"),
+      ...workflowPins("w.yml", "run: pipx install semgrep==1.188.0\n"),
+    ];
+    const entries = [trufflehog(published)];
+    assert.deepEqual(pinMismatches(sites, entries), [
+      "mise.toml pins trufflehog 3.100.1, the contract pins 3.100.0",
+      "w.yml pins trivy (unpinned), no contract row",
+      "w.yml pins semgrep 1.188.0, no contract row",
+    ]);
+  });
+});
+
+describe("kit's own scanner pins", () => {
+  const contract = JSON.parse(
+    readFileSync(join(ROOT, "contracts", "upstream-watch.json"), "utf8"),
+  ) as { entries: WatchEntry[] };
+
+  it("are the versions contracts/upstream-watch.json pins", () => {
+    const sites = repoPins();
+    for (const tool of ["trivy", "trufflehog", "semgrep", "lizard", "guarddog"]) {
+      assert.ok(
+        sites.some((s) => s.tool === tool),
+        `no pin site found for ${tool}`,
+      );
+    }
+    assert.deepEqual(pinMismatches(sites, contract.entries), []);
+  });
+
+  // Wall clock on purpose: monotonic, see the header. A bump takes its version from the
+  // upstream watch report ("newest outside the 14-day cooling period"), which never fails here.
+  it("have each been public for the cooling period", async () => {
+    // The env is not read: KIT_MIN_RELEASE_AGE_DAYS=0 in a CI job must not switch this off.
+    const limit = limitFrom(await supplyChainConfig(ROOT), {});
+    assert.deepEqual(coolingProblems(contract.entries, limit, Date.now()), []);
+  });
+});

@@ -4,6 +4,9 @@
 //
 //   node scripts/upstream-watch.mjs [--json] [--write-baseline [--only=<id prefix>[,…]]] > report.md
 //
+// --record-pins writes each pinned version's publish time to the row's `pinned_published`, and
+// touches no baseline. Run it in the PR that moves a pin: src/scanner-pin-cooling.test.ts fails
+// while the pinned version is inside the cooling period.
 // --json prints the same rows as JSON instead of markdown. Every pinned row with a release feed
 // names the newest version outside the cooling period (`cooled`), by `kit triage`'s rule and
 // limit; a scanner bump takes its version from there.
@@ -20,6 +23,7 @@ import {
   evaluate,
   needsAttention,
   observe,
+  pinnedPublished,
   renderJson,
   renderReport,
 } from "../dist/upstream-watch.js";
@@ -28,6 +32,7 @@ const CONTRACT = join(import.meta.dirname, "..", "contracts", "upstream-watch.js
 const args = process.argv.slice(2);
 const writeBaseline = args.includes("--write-baseline");
 const asJson = args.includes("--json");
+const recordPins = args.includes("--record-pins");
 const only = args
   .find((a) => a.startsWith("--only="))
   ?.slice("--only=".length)
@@ -78,6 +83,20 @@ if (writeBaseline) {
     if (!result?.observed || result.state === "dead") continue;
     entry.baseline = { version: result.observed.version, observedAt: today };
   }
+}
+
+if (recordPins) {
+  for (const entry of contract.entries) {
+    const observed = results.find((r) => r.id === entry.id)?.observed;
+    const at = observed && pinnedPublished(entry, observed);
+    // A lookup that failed, or a feed that does not list the pinned version, keeps the old value.
+    if (at) entry.pinned_published = at;
+    else if (entry.pinned && entry.pinned !== "latest")
+      process.stderr.write(`${entry.id}: no publish time for ${entry.pinned}, left as it was\n`);
+  }
+}
+
+if (writeBaseline || recordPins) {
   writeFileSync(CONTRACT, JSON.stringify(contract, null, 2) + "\n");
-  process.stderr.write(`baseline written to ${CONTRACT}\n`);
+  process.stderr.write(`contract written to ${CONTRACT}\n`);
 }

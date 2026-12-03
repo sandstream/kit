@@ -12,6 +12,16 @@ function workflow(name: string): string {
   return readFileSync(resolve(root, ".github/workflows", name), "utf8");
 }
 
+/** The semgrep version contracts/upstream-watch.json pins; scanner-pin-cooling.test.ts checks every site. */
+function semgrepPin(): string {
+  const contract = JSON.parse(
+    readFileSync(resolve(root, "contracts", "upstream-watch.json"), "utf8"),
+  ) as { entries: { id: string; pinned?: string }[] };
+  const pinned = contract.entries.find((e) => e.id === "scanner/semgrep")?.pinned ?? "";
+  assert.match(pinned, /^\d+\.\d+\.\d+$/);
+  return pinned.replace(/\./g, "\\.");
+}
+
 function section(text: string, start: string, end: string): string {
   const from = text.indexOf(`\n  ${start}:`);
   const to = text.indexOf(`\n  ${end}:`, from + 1);
@@ -52,12 +62,15 @@ describe("GitHub workflow hardening", () => {
     const security = workflow("security.yml");
     assert.match(security, /python3 -m pip install --user pipx==1\.17\.2/);
     assert.match(security, /pipx install guarddog==3\.2\.0/);
-    assert.match(security, /pipx install semgrep==1\.186\.0/);
+    assert.match(security, new RegExp(`pipx install semgrep==${semgrepPin()}\\s`));
   });
 
   it("runs the pinned Semgrep scanner with every required rule pack", () => {
     const sast = section(workflow("security.yml"), "sast", "codeql");
-    assert.match(sast, /(?:pipx install|pip install|pip3 install) semgrep==1\.186\.0/);
+    assert.match(
+      sast,
+      new RegExp(`(?:pipx install|pip install|pip3 install) semgrep==${semgrepPin()}\\s`),
+    );
     assert.doesNotMatch(sast, /semgrep\/semgrep-action@/);
     const scanStep = sast.match(
       /- name: Semgrep \(application code only\)[\s\S]*?(?=\n {6}- name:|$)/,
