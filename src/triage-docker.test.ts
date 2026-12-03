@@ -41,7 +41,12 @@ const ESTABLISHED = {
   ...YOUNG_POPULAR,
   date_registered: new Date(Date.now() - 900 * DAY).toISOString(),
 };
-const TAGS = new Set(["qdrant/qdrant/tags/latest", "library/nginx/tags/1.27"]);
+const TAGS = new Set([
+  "qdrant/qdrant/tags/latest",
+  "library/nginx/tags/1.27",
+  "library/nginx/tags/latest",
+]);
+const asked: string[] = []; // every Hub path the fixture was asked for
 
 let server: Server;
 let base = "";
@@ -52,6 +57,7 @@ before(async () => {
       /^\/v2\/repositories\//,
       "",
     );
+    asked.push(path);
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { "content-type": "application/json" });
       res.end(JSON.stringify(body));
@@ -154,4 +160,43 @@ describe("kit triage docker: what it does not read", () => {
     assert.match(out, /NOT CHECKED: known vulnerabilities in the image -- .*kit scan/);
     assert.match(out, /^Coverage: PARTIAL/m);
   });
+});
+
+describe("kit triage docker: registry hosts", () => {
+  // Was: the whole reference became the Hub path, so docker.io/library/nginx:latest, the same
+  // image as nginx:latest, failed "not found on Docker Hub" (kit-research mnem-vs-kit, E1).
+  for (const image of [
+    "docker.io/library/nginx:latest",
+    "docker.io/nginx:latest",
+    "index.docker.io/library/nginx:latest",
+  ]) {
+    it(`looks ${image} up on Hub as library/nginx`, async (t) => {
+      const out = await triage(t, image);
+      if (out === null) return;
+      assert.match(out, /library\/nginx: 5000000 pulls, official=True/, out);
+      assert.match(out, /TRIAGE PASSED/);
+    });
+  }
+
+  for (const [image, host] of [
+    ["ghcr.io/example/tool:latest", "ghcr.io"],
+    ["quay.io/example/tool", "quay.io"],
+    ["registry.example.internal:5000/team/tool:1.0", "registry.example.internal:5000"],
+    ["localhost/tool:dev", "localhost"],
+  ]) {
+    it(`fails ${image} closed without asking Docker Hub, naming ${host}`, async (t) => {
+      asked.length = 0;
+      const out = await triage(t, image!);
+      if (out === null) return;
+      assert.deepEqual(asked, [], "a non-Hub image must not be looked up on Docker Hub");
+      assert.ok(
+        out.includes(
+          `CRITICAL: image '${image}' is not on Docker Hub; registry ${host} is not checked`,
+        ),
+        out,
+      );
+      assert.doesNotMatch(out, /not found on Docker Hub/);
+      assert.match(out, /TRIAGE FAILED/);
+    });
+  }
 });

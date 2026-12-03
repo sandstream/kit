@@ -30,6 +30,19 @@ For example, `uv run -- python app.py --config-file=settings.toml` does not sele
 A previous package triage does not verify a source selected by an unread configuration file.
 Remove the source configuration to use the default registry. Kit cannot verify installs with these options.
 
+## Skills CLI
+
+`npx skills add <source>` (and the same command through `npm exec`, a shell string or
+another runner) triages the `skills` npm package and each repository source it names: a GitHub
+source runs `kit triage repo`, a local path passes (a Windows drive path such as `C:\skills\pack` or
+`C:/skills/pack`, or a UNC share, too), and any other source, or one the shell would
+expand (`$`, `` ` ``, `{`, `*`, `?`), is refused. The values of the name options are not sources:
+`--skill`/`-s`, `--agent`/`-a` and `--subagent` (inline as `--skill=*` or `-s*` too) and `--rename`
+and `--metadata`, so `npx skills add owner/repo --skill '*'` triages `owner/repo`. skills 1.10 reads
+every bare word after a list option as one more name; a later word that could be a path, a host or
+a shell expansion is still read as a source, so a parser that takes only one value cannot slip a
+source past the gate.
+
 ## Agent plugin marketplaces
 
 Adding a plugin marketplace is the trust decision for every plugin installed from it, so the gate
@@ -38,14 +51,30 @@ triages the marketplace repository when it is added. It treats Claude Code and C
 - `claude plugin marketplace add <source>`, `claude plugin install <plugin> --marketplace <source>`
   and `codex plugin marketplace add <source>` (also after Codex's `--ref <ref>` and `--sparse <path>`)
   run `kit triage repo` on a GitHub source (`owner/repo`, an `https://github.com/…` or `git@github.com:…` URL);
-- a local path is the user's own code and passes;
+- a local path is the user's own code and passes, including a Windows drive path (`C:\x`, `C:/x`) or UNC share (`\\server\share`);
 - any other source (another host, a URL to a `marketplace.json`) or no source is refused.
 
 The same reading applies when the agent CLI is run through its npm package
 (`npx @anthropic-ai/claude-code plugin …`, `npx @openai/codex plugin …`), a shell string, `env`,
 `cd … &&` or an absolute path. `claude plugin install <plugin>@<marketplace>`, `claude plugin update`
 and `codex plugin marketplace upgrade` fetch from a marketplace that was triaged when it was added
-and pass. Other harnesses that install plugins only from their own UI are not covered.
+and pass.
+
+Gemini CLI and Antigravity have shell installers too, and kit wires its gate into both agents, so
+they get the same reading:
+
+- `gemini extensions install <source>` (after `--ref <ref>`; also through `npx @google/gemini-cli`),
+  `gemini skills install <source>` (after `--path <dir>` and `--scope <scope>`) and
+  `agy plugin install <source>` run `kit triage repo` on a GitHub source;
+- a local path passes, and so does an Antigravity store name (`firebase`,
+  `firebase@antigravity-plugins-official`), which Antigravity fetches from its own store;
+- any other source (another git host, `git@host:repo`, a `file://` URL) or no source is refused.
+
+`gemini extensions update`, `gemini extensions link <path>` and `agy plugin list`/`enable`/`uninstall`
+add no new source and pass. Not covered: a plugin or extension installed from an agent's own UI or
+slash command (`/plugin install`, `/extensions install`, `/skills link`), which never reaches a Bash
+hook, the installers of harnesses whose hook kit does not wire, and Antigravity's store contents,
+which kit does not triage.
 
 ## Removing a worktree
 

@@ -14,6 +14,7 @@
  */
 import type { SecurityCheckResult } from "./check-security.js";
 import { parseJobs } from "./gha-skip-gate.js";
+import { at, jobLine, lineOf, topKeyLine } from "./gha-lines.js";
 
 const ID_TOKEN_RULE = {
   id: "CWE-250",
@@ -96,6 +97,9 @@ function unreadActions(jobLines: string[]): string[] {
   return [...new Set(third)];
 }
 
+/** A line that grants id-token: write, directly or through write-all. */
+const GRANT_LINE = /\bid-token\s*:|^permissions\s*:\s*['"]?write-all/;
+
 function unusedDetail(jobId: string, unread: string[]): string {
   const known = "none of the known OIDC actions or commands appear";
   if (unread.length === 0)
@@ -110,21 +114,23 @@ function unusedDetail(jobId: string, unread: string[]): string {
 export function auditIdToken(content: string, file: string): SecurityCheckResult[] {
   const lines = content.split(/\r?\n/);
   const out: SecurityCheckResult[] = [];
+  const jobs = parseJobs(content);
   if (grantsIdToken(lines, 0)) {
+    const where = at(file, lineOf(lines, GRANT_LINE, topKeyLine(lines, "permissions") - 1));
     out.push({
       category: "supply-chain",
       name: `workflow-level id-token: write (${file})`,
       status: "warn",
       severity: "medium",
       detail:
-        "the top-level permissions grant id-token: write, so every job without its own permissions " +
+        `${where}: the top-level permissions grant id-token: write, so every job without its own permissions ` +
         "block can mint an OIDC token that cloud, registry and signing services accept as this repository",
       suggestion:
         "set the top-level permissions to read (or {}) and grant id-token: write only on the job that signs, publishes or logs in",
       rule: ID_TOKEN_RULE,
     });
   }
-  for (const job of parseJobs(content)) {
+  for (const job of jobs) {
     const body = job.body.split("\n");
     const keyIndent = indentOf(body.find(isContent) ?? "");
     if (!grantsIdToken(body, keyIndent)) continue;
@@ -135,7 +141,7 @@ export function auditIdToken(content: string, file: string): SecurityCheckResult
       name: `unused id-token: write on job ${job.id} (${file})`,
       status: "warn",
       severity: "low",
-      detail: unusedDetail(job.id, unreadActions(body)),
+      detail: `${at(file, jobLine(lines, jobs, job.id, GRANT_LINE))}: ${unusedDetail(job.id, unreadActions(body))}`,
       suggestion:
         "remove id-token: write from this job; if a step does need it, check that the step is one kit knows (src/gha-id-token.ts)",
       rule: ID_TOKEN_RULE,

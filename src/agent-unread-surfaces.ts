@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { codexHome } from "./agent-audit-user.js";
 import type { SecurityCheckResult } from "./check-security.js";
 
-/** Rule folders other harnesses load as instructions, which `kit triage instructions` does not walk. */
+/** Rule and command folders other harnesses load as instructions, which `kit triage instructions` does not walk. */
 const RULE_DIRS: { parts: string[]; harness: string }[] = [
   { parts: [".clinerules"], harness: "Cline" },
   { parts: [".windsurf", "rules"], harness: "Windsurf" },
@@ -23,6 +23,12 @@ const RULE_DIRS: { parts: string[]; harness: string }[] = [
   { parts: [".kiro", "steering"], harness: "Kiro" },
   { parts: [".github", "instructions"], harness: "GitHub Copilot" },
   { parts: [".github", "prompts"], harness: "GitHub Copilot" },
+  // Custom commands (geminicli.com/docs/cli/custom-commands): a TOML `prompt` where `!{…}` runs a
+  // shell command while the prompt is built. kit-research `gemini-cli-actions-cve-2026-85259-vs-kit`.
+  {
+    parts: [".gemini", "commands"],
+    harness: "Gemini CLI custom commands; `!{…}` in one runs shell",
+  },
 ];
 
 function present(path: string): boolean {
@@ -60,17 +66,24 @@ export function unreadUserMcpConfigs(home: string, env: Record<string, unknown>)
   return out;
 }
 
+/** Gemini CLI also loads user commands from `~/.gemini/commands`, in every project. */
+function unreadUserCommandDirs(home: string): string[] {
+  return present(join(home, ".gemini", "commands"))
+    ? ["~/.gemini/commands (Gemini CLI user custom commands; `!{…}` in one runs shell)"]
+    : [];
+}
+
 /** One informational row naming what is present and not read; none when nothing is. */
 export function unreadSurfaceRows(
   root: string,
   home: string,
   env: Record<string, unknown> = {},
 ): SecurityCheckResult[] {
-  const dirs = unreadRuleDirs(root);
+  const dirs = [...unreadRuleDirs(root), ...unreadUserCommandDirs(home)];
   const mcp = unreadUserMcpConfigs(home, env);
   if (dirs.length + mcp.length === 0) return [];
   const parts = [
-    dirs.length ? `rule folders ${dirs.join(", ")}` : "",
+    dirs.length ? `rule and command folders ${dirs.join(", ")}` : "",
     mcp.length ? `MCP server entries in ${mcp.join(", ")}` : "",
   ].filter(Boolean);
   return [

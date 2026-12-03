@@ -12,10 +12,11 @@ import urllib.parse
 
 def triage_docker(rep, t):
     """`t` is the triage.py module: its registry URL, HTTP helper, date helper and thresholds."""
-    # Hub's repository API takes the bare name: `name:tag` or `name@sha256:…` there is HTTP 400.
-    ref = rep.target.split("@", 1)[0]
-    repo, _, tag = ref.rpartition(":") if ":" in ref.rsplit("/", 1)[-1] else (ref, "", "")
-    api_repo = repo if "/" in repo else f"library/{repo}"
+    host, api_repo, tag = _hub_reference(rep.target)
+    if host:  # kit reads Docker Hub only; naming another registry's image "not found" was false
+        rep.critical(f"image '{rep.target}' is not on Docker Hub; registry {host} is not checked "
+                     "by kit -- cannot verify")
+        return
     try:
         data, _ = t._get_json(f"{t.DOCKER_REGISTRY}/v2/repositories/{api_repo}")
         if tag:  # the tag must exist too, or the name alone would vouch for any tag
@@ -42,6 +43,28 @@ def triage_docker(rep, t):
     if not official:
         _unofficial(rep, data, t)
     t._sibling("docker_label.py").check_source_label(rep, api_repo, rep.target.partition("@")[2] or tag, t.UA)
+
+
+_HUB_HOSTS = ("docker.io", "index.docker.io")
+
+
+def _hub_reference(target):
+    """Split an image reference into (registry host or "", Hub repository, tag).
+
+    As Docker reads a reference, the first path segment is a registry host when there is more than
+    one segment and it holds `.` or `:` or is `localhost`. `docker.io/` and `index.docker.io/` are
+    Docker Hub, so `docker.io/nginx:latest` is `library/nginx`; any other host is returned for the
+    caller to report, never looked up on Hub. Hub's repository API takes the bare name:
+    `name:tag` or `name@sha256:…` there is HTTP 400, so the tag and digest are split off.
+    """
+    ref = target.split("@", 1)[0]
+    repo, _, tag = ref.rpartition(":") if ":" in ref.rsplit("/", 1)[-1] else (ref, "", "")
+    first, sep, rest = repo.partition("/")
+    if sep and ("." in first or ":" in first or first == "localhost"):
+        if first.lower() not in _HUB_HOSTS:
+            return first, "", tag
+        repo = rest
+    return "", repo if "/" in repo else f"library/{repo}", tag
 
 
 def _is_official(data, api_repo):
