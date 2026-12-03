@@ -1,5 +1,5 @@
 {
-  "$comment": "Upstreams kit's plugins and delegated scanners depend on. Read by scripts/upstream-watch.mjs (weekly, .github/workflows/upstream-watch.yml); the logic is src/upstream-watch.ts. A baseline is the last reviewed state: update it only in a PR, with --write-baseline, after looking at what changed. 'acknowledged' entries must say why.",
+  "$comment": "Upstreams kit's plugins and delegated scanners depend on. Read by scripts/upstream-watch.mjs (weekly, .github/workflows/upstream-watch.yml); the logic is src/upstream-watch.ts. A baseline is the last reviewed state: update it only in a PR, with --write-baseline, after looking at what changed. 'acknowledged' entries must say why. 'note' is a standing fact printed with the row's detail (who installs the tool, say). A row is kind 'none' only when no public release feed exists; say which one was looked for.",
   "entries": [
     {
       "id": "plugin-github/api-version",
@@ -151,9 +151,15 @@
     {
       "id": "plugin-sentrux/result-format",
       "owner": "packages/kit-plugin-sentrux/src/scan.ts",
+      "track": "minor",
+      "note": "the release feed only: Sentrux publishes no schema for the result kit ingests",
       "source": {
-        "kind": "none",
-        "reason": "ingests a result file; no public format or release feed identified"
+        "kind": "pypi",
+        "package": "sentrux"
+      },
+      "baseline": {
+        "version": "0.1.6",
+        "observedAt": "2026-12-03"
       }
     },
     {
@@ -336,9 +342,15 @@
     {
       "id": "scanner/skillspector",
       "owner": "src/skillspector-delegate.ts",
+      "track": "minor",
+      "note": "kit neither pins nor installs it; the user provisions the binary",
       "source": {
-        "kind": "none",
-        "reason": "kit neither pins nor installs it; the user provisions the binary"
+        "kind": "pypi",
+        "package": "skillspector"
+      },
+      "baseline": {
+        "version": "2.13.8",
+        "observedAt": "2026-12-03"
       }
     },
     {
