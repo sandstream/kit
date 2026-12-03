@@ -1,3 +1,0 @@
-### Added
-
-- `kit upgrade --self` can install a release its owner signed without waiting out the cooling period. List the fingerprint of your release-signing key under `[self_upgrade] trusted_tag_signers` in `~/.kit/defaults.toml`. When triage refuses the newest version, kit checks that the tag `v<version>` in github.com/sandstream/kit has a good signature from a listed key (your own gpg), and that the npm package's SLSA provenance names that repository, `publish.yml` and that tag for the exact tarball npm serves (`npm audit signatures`, npm 11 or later). Then triage runs again on that exact version with only the cooling check off. Without a listed key nothing changes. See docs/INSTALL_GATE.md, "Upgrading kit itself".
