@@ -151,21 +151,6 @@ describe("toCycloneDX with a crypto inventory (kit sbom --cbom)", () => {
     ]);
   });
 
-  it("marks an RSA-2048 key under kit's 3072-bit floor, and RSA-3072 as quantum-vulnerable", () => {
-    const sized = scanCryptoText(
-      `generateKeyPairSync("rsa", { modulusLength: 2048 });\ngenerateKeyPairSync("rsa", { modulusLength: 3072 });\n`,
-      "k.ts",
-    );
-    const doc = toCycloneDX([], sized) as { components: Asset[] };
-    assert.deepEqual(
-      doc.components.map((x) => [x.name, x.properties[0]?.value]),
-      [
-        ["RSA-2048", "under-floor"],
-        ["RSA-3072", "quantum-vulnerable"],
-      ],
-    );
-  });
-
   it("keeps the plain SBOM at 1.5 with no cryptographic assets", () => {
     const plain = toCycloneDX(lockComponents(lockPkgs)) as {
       specVersion: string;
@@ -173,5 +158,24 @@ describe("toCycloneDX with a crypto inventory (kit sbom --cbom)", () => {
     };
     assert.equal(plain.specVersion, "1.5");
     assert.equal(plain.metadata, undefined);
+  });
+});
+
+describe("kit sbom --cbom status against kit's 3072-bit floor", () => {
+  it("marks an RSA-2048 key under kit's 3072-bit floor, and RSA-3072 as quantum-vulnerable", () => {
+    const sized = scanCryptoText(
+      `generateKeyPairSync("rsa", { modulusLength: 2048 });\ngenerateKeyPairSync("rsa", { modulusLength: 3072 });\n`,
+      "k.ts",
+    );
+    const doc = toCycloneDX([], sized) as {
+      components: { name: string; properties: { value: string }[] }[];
+    };
+    assert.deepEqual(
+      doc.components.map((x) => [x.name, x.properties[0]?.value]),
+      [
+        ["RSA-2048", "under-floor"],
+        ["RSA-3072", "quantum-vulnerable"],
+      ],
+    );
   });
 });
