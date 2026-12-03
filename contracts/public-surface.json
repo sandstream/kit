@@ -372,6 +372,7 @@
     "triage prompt",
     "triage release",
     "triage repo",
+    "triage review",
     "triage skill",
     "triage tools",
     "triage vault-config",
