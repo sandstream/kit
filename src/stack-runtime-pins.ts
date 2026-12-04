@@ -47,7 +47,9 @@ async function nodeFromEngines(range: string, installed: InstalledVersion): Prom
 }
 
 /** Resolve the Node major to pin, respecting the repo's existing truth.
- *  Precedence: .tool-versions > Volta > .node-version / .nvmrc > engines.node > 22.
+ *  Precedence: .tool-versions > Volta > .node-version / .nvmrc > engines.node > the installed
+ *  major > 22. A repo that declares nothing gets the Node it runs on: a fixed 22 made `kit lock`
+ *  reject Node 26 in the project `kit init` had just set up.
  *  (Respecting these avoids installing the wrong runtime, the #1 brownfield trap.) */
 export async function resolveNodeVersion(
   cwd: string,
@@ -74,7 +76,8 @@ export async function resolveNodeVersion(
     const fromEngines = await nodeFromEngines(pkg.engines.node, installed);
     if (fromEngines) return fromEngines;
   }
-  return "22";
+  const have = await installed("node");
+  return have?.match(/^v?(\d+)/)?.[1] ?? "22";
 }
 
 /** The installed Python minor when `requires-python` admits it; null when it does not, or
