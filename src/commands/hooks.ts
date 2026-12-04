@@ -6,6 +6,7 @@ import { installHooks, uninstallHooks, type HookInstallResult } from "../hooks.j
 import { isNonInteractive } from "../environment.js";
 import { promptConfirm } from "../utils/prompt.js";
 import { c } from "../utils/colors.js";
+import { join } from "node:path";
 import { ensureKitWrapper } from "../kit-wrapper.js";
 import { runHooksContext } from "../hooks-context.js";
 
@@ -236,7 +237,7 @@ async function cmdHooksAdd(): Promise<boolean> {
   // Check whether the target hook is already present and contains a kit-
   // managed step. If so, just confirm without re-writing.
   const { hooksDir } = await ensureHooksDir();
-  const hookPath = `${hooksDir}/${builtin.hookName}`;
+  const hookPath = join(hooksDir, builtin.hookName);
 
   const { existsSync, readFileSync } = await import("node:fs");
   if (existsSync(hookPath)) {
