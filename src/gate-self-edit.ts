@@ -42,7 +42,11 @@ import {
   codexHookWriteRefusal,
   holdsCodexGate,
 } from "./gate-self-edit-codex.js";
-import { launchCommandRefusal, launchWriteRefusal } from "./gate-self-edit-launch.js";
+import {
+  type LaunchWriteContext,
+  launchCommandRefusal,
+  launchWriteRefusal,
+} from "./gate-self-edit-launch.js";
 import {
   codexRulesWriteRefusal,
   denyRuleWriteRefusal,
@@ -228,11 +232,8 @@ export function gateSettingsWriteRefusal(
   const write = writeOf(payload, cwd);
   if (!write) return null;
   const { input, abs } = write;
-  const compute = (current: string | null) => resultingText(current ?? "", input);
-  const launch = launchWriteRefusal(abs, input, compute, { cwd, home, read, codexHome });
-  if (launch) return launch;
-  const codex = codexFileRefusal(abs, input, { cwd, home, read, codexHome });
-  if (codex !== undefined) return codex;
+  const early = earlyRefusal(abs, input, { cwd, home, read, codexHome });
+  if (early !== undefined) return early;
   const targets = settingsTargets(cwd, home);
   const target = targets.find((t) => sameTarget(t, abs));
   if (!target) return null;
@@ -246,6 +247,19 @@ export function gateSettingsWriteRefusal(
   const gated = wired.length > 0 || targets.some((t) => wiresGate(read(t)));
   if (!gated || next === null) return null;
   return addedHookRefusal(current ?? "", next, basename(target));
+}
+
+/**
+ * An MCP server or hook script refusal (`gate-self-edit-launch.ts`), else a Codex rules or hook
+ * file's own verdict; undefined when the file is neither of those.
+ */
+function earlyRefusal(
+  abs: string,
+  input: Record<string, unknown>,
+  at: LaunchWriteContext,
+): string | null | undefined {
+  const compute = (current: string | null) => resultingText(current ?? "", input);
+  return launchWriteRefusal(abs, input, compute, at) || codexFileRefusal(abs, input, at);
 }
 
 /** The tool input and the absolute path it writes, or null when it names no file. */
