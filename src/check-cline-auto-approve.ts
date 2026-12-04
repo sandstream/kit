@@ -22,7 +22,7 @@
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 
 /** What turns Cline's command approval off, as the file spells it, or null. Pure. */
@@ -65,7 +65,8 @@ export function checkClineAutoApprove(
   env: Record<string, unknown> = process.env,
 ): SecurityCheckResult[] {
   const { dir, shown } = clineDataDir(home, env);
-  const file = `${shown}/globalState.json`;
+  // `shown` is a label in POSIX notation ("~/.cline/data"), never opened: keep it POSIX.
+  const file = posix.join(shown, "globalState.json");
   const state = readJson(join(dir, "globalState.json"));
   if (state === null) return [];
   const found = clineAutoApprovesCommands(state);
