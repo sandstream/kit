@@ -6,6 +6,8 @@
  * (src/gha-skip-gate.ts):
  *   - unpinned action refs: `uses: owner/repo@v1` / `@main` instead of a full
  *     commit SHA (tj-actions/changed-files CVE-2025-30066, ~23k repos).
+ *   - a package a `run:` step installs or runs by name without an exact version (`npm i ajv`,
+ *     `npx x`, `pip install x`, `pipx`, `uvx`, pnpm/yarn/bun) (src/gha-unpinned-install.ts).
  *   - "pwn request": a privileged trigger (`pull_request_target`, `workflow_run`,
  *     `issue_comment`) plus a step that brings pull-request code in (src/gha-pwn.ts).
  *   - `permissions: write-all` at workflow or job level: write to every scope (src/gha-write-all.ts).
@@ -41,6 +43,7 @@ import { auditSecretsDump } from "./gha-secrets-dump.js";
 import { auditSecretEgress } from "./gha-secret-egress.js";
 import { auditUntrustedText } from "./gha-untrusted-text.js";
 import { auditAgentPosture } from "./gha-agent-posture.js";
+import { auditUnpinnedInstalls } from "./gha-unpinned-install.js";
 import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, stripComments, workflowTriggers } from "./gha-pwn.js";
 import { at, lineAt, lineOf } from "./gha-lines.js";
 
@@ -114,6 +117,7 @@ export function auditWorkflow(content: string, file: string): SecurityCheckResul
     });
   }
 
+  out.push(...auditUnpinnedInstalls(content, file));
   out.push(...pwnRows(content, file));
 
   out.push(...auditSkippableGates(content, file));
@@ -219,7 +223,7 @@ export function runGhaAudit(cwd: string): SecurityCheckResult[] {
       category: "supply-chain",
       name: "gha-audit",
       status: "pass",
-      detail: `${files.length} workflow(s): all actions pinned, no pwn-request, no skippable gate, no write-all, no wide id-token or model-spend permission, no scripted install with credentials, no static cloud key, no secret sent to an outside host, no untrusted text in a shell or agent, no agent with approvals off or beside a stored token on an outsider-started trigger`,
+      detail: `${files.length} workflow(s): all actions and named package installs pinned, no pwn-request, no skippable gate, no write-all, no wide id-token or model-spend permission, no scripted install with credentials, no static cloud key, no secret sent to an outside host, no untrusted text in a shell or agent, no agent with approvals off or beside a stored token on an outsider-started trigger`,
     });
   }
   return out;
