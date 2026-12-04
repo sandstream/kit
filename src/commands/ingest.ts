@@ -1,10 +1,12 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { cloudflareRunFailure } from "../adapters/ingest-cloudflare-audit.js";
 import {
   ingestStrict,
   type DeclaredScannerCoverage,
   type IngestFormat,
   type IngestGap,
+  type IngestOutcome,
 } from "../adapters/ingest.js";
 import { withImportFacts, type AdvisoryPackage } from "../advisory-import-fact.js";
 import type { SecurityCheckResult } from "../check-security.js";
@@ -74,6 +76,39 @@ function reportSuppressionCounts(
     );
 }
 
+/** The file to read: a Cloudflare audit run directory stands for the `findings.json` in it. */
+function reportPath(format: IngestFormat, file: string): string {
+  const path = resolve(process.cwd(), file);
+  if (format !== "cloudflare-audit") return path;
+  try {
+    return statSync(path).isDirectory() ? join(path, "findings.json") : path;
+  } catch {
+    return path;
+  }
+}
+
+/** A file's text, or undefined when it is absent or cannot be read. */
+function optionalText(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/** Why the Cloudflare run beside this `findings.json` is not complete, or null (other formats). */
+function cloudflareRunGap(format: IngestFormat, findingsPath: string): string | null {
+  if (format !== "cloudflare-audit") return null;
+  const dir = dirname(findingsPath);
+  return cloudflareRunFailure(
+    optionalText(join(dir, "run-metadata.json")),
+    optionalText(join(dir, "coverage-ledger.json")),
+  );
+}
+
+const FLOOR =
+  "The findings below are a floor, not the whole picture: the run did not cover everything. Exit 1.";
+
 /** Read a scanner report without storage, scanner execution, or network access. */
 export async function cmdIngest(): Promise<boolean> {
   const { jsonMode, positional } = ingestArguments(process.argv.slice(3));
@@ -86,25 +121,30 @@ export async function cmdIngest(): Promise<boolean> {
     console.error(`${c.red}${error}${c.reset}`);
     return false;
   };
-  const usage = "usage: kit ingest <sarif|osv|cloudflare-audit> <file> [--json]";
+  const usage = "usage: kit ingest <sarif|osv|cloudflare-audit> <file|run-dir> [--json]";
   const [format, file] = positional;
   if (positional.length !== 2 || !isIngestFormat(format)) return fail(usage);
 
+  const path = reportPath(format, file);
   let json: string;
   try {
-    json = readFileSync(resolve(process.cwd(), file), "utf8");
+    json = readFileSync(path, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     const reportGap = code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unavailable";
     return fail("could not read report file; check its path and read permissions", reportGap);
   }
+  // A Cloudflare run that does not say it finished fails (exit 1), but what it found is shown.
+  const runGap = cloudflareRunGap(format, path);
+  const gap = runGap === null ? null : sanitizeDisplayText(runGap);
   const outcome = ingestStrict(format, json);
   const scannerCoverage = outcome.scannerCoverage?.map((scanner) => ({
     ...scanner,
     id: sanitizeDisplayText(scanner.id),
     status: sanitizeDisplayText(scanner.status),
   }));
-  if (!outcome.ok) return fail(outcome.reason, outcome.reportGap, scannerCoverage);
+  if (!outcome.ok)
+    return gap ? fail(gap, "partial") : fail(outcome.reason, outcome.reportGap, scannerCoverage);
   // Report identities stay raw in the parsers. Only the CLI display is sanitized.
   const named = outcome.findings.map(displayFinding);
   // One added fact beside a dependency finding: does this project's source import the package?
@@ -112,6 +152,7 @@ export async function cmdIngest(): Promise<boolean> {
   const findings = await withImportFacts(process.cwd(), named);
   const results = findings.reduce((sum, finding) => sum + occurrences(finding), 0);
   console.error("External scanner report. Findings do not verify the current account state.");
+  if (gap) console.error(`${c.red}${gap}${c.reset}\n${FLOOR}`);
   for (const note of outcome.notes ?? []) console.error(note);
   reportSuppressionCounts(
     outcome.suppressed,
@@ -119,27 +160,40 @@ export async function cmdIngest(): Promise<boolean> {
     outcome.inSourceSuppressions,
   );
 
-  if (jsonMode) {
+  if (jsonMode)
     console.log(
-      JSON.stringify(
-        {
-          count: findings.length,
-          // Present only when repeated results collapsed, so `count` stays the finding count.
-          ...(results > findings.length ? { results } : {}),
-          findings,
-          coverage: outcome.coverage,
-          reportGap: outcome.reportGap,
-          suppressed: outcome.suppressed,
-          inSourceSuppressions: outcome.inSourceSuppressions,
-          unjustifiedSuppressions: outcome.unjustifiedSuppressions,
-          scannerCoverage,
-        },
-        null,
-        2,
-      ),
+      JSON.stringify(jsonReport(findings, results, outcome, scannerCoverage, gap), null, 2),
     );
-    return true;
-  }
+  else printReport(format, findings, results);
+  return gap === null;
+}
+
+type ImportedFinding = SecurityCheckResult & { importFact?: { text: string } };
+
+/** The `--json` body. A failed run adds its gap: the findings are a floor and the exit is 1. */
+function jsonReport(
+  findings: ImportedFinding[],
+  results: number,
+  outcome: Extract<IngestOutcome, { ok: true }>,
+  scannerCoverage: DeclaredScannerCoverage[] | undefined,
+  gap: string | null,
+): Record<string, unknown> {
+  return {
+    count: findings.length,
+    // Present only when repeated results collapsed, so `count` stays the finding count.
+    ...(results > findings.length ? { results } : {}),
+    findings,
+    coverage: outcome.coverage,
+    reportGap: outcome.reportGap,
+    suppressed: outcome.suppressed,
+    inSourceSuppressions: outcome.inSourceSuppressions,
+    unjustifiedSuppressions: outcome.unjustifiedSuppressions,
+    scannerCoverage,
+    ...(gap ? { ok: false, error: gap, coverage: "partial", reportGap: "partial" } : {}),
+  };
+}
+
+function printReport(format: IngestFormat, findings: ImportedFinding[], results: number): void {
   console.log(
     `${c.bold}kit ingest${c.reset}  ${c.dim}${format} · ${findings.length} finding(s)${results > findings.length ? ` from ${results} results` : ""}${c.reset}`,
   );
@@ -148,7 +202,6 @@ export async function cmdIngest(): Promise<boolean> {
     (a, b) => (order[a.severity ?? "low"] ?? 9) - (order[b.severity ?? "low"] ?? 9),
   );
   for (const finding of sorted) printFinding(finding, format);
-  return true;
 }
 
 /** How many report results one finding stands for; SARIF duplicates collapse into one finding. */
