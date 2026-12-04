@@ -77,6 +77,18 @@ recall — with zero manual steps. See [docs/ENV_FUELING.md](docs/ENV_FUELING.md
 
 The 7.x line starts with one breaking change to the skill fingerprint.
 
+- **7.9.0: kit says which agent plugins a project needs, and its own gates got stricter.**
+  `kit agent-plugins` names the Claude Code plugins that are on in a project but have nothing to
+  work on there, and the ones in an installed catalog that the project could use. `--apply` turns
+  the unused ones off in `.claude/settings.local.json`; kit never turns a plugin on. Plugin rows in
+  `kit check` and `kit agent-audit` skip a plugin the project turns off, and a documentation example
+  in a plugin is a warning, not a critical failure. `kit gha-audit` flags a `run:` step that
+  installs a package without an exact version. `kit triage review` counts kit's own false passes.
+  `kit init` pins the installed Node major, and CI also runs the whole suite on Node 26. The
+  container image requires libexpat 2.11.0-r0. Things to know before you update: `gate-bash` refuses
+  `git stash` in a repository with more than one worktree, and `kit standards` freezes the count of
+  suppression comments per file. macOS is unverified in CI. Full list in the
+  [CHANGELOG](CHANGELOG.md).
 - **7.8.0: kit names what it does not read, and inventories the cryptography a project uses.**
   `kit check` has two new rows: `crypto inventory` (the algorithms the project's own source names,
   with broken or quantum-vulnerable ones flagged) and `vulnerability disclosure policy`.
