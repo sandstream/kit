@@ -112,7 +112,7 @@ describe("kit triage review classifies each PASS against today's evidence", () =
 });
 
 describe("kit triage review: withdrawals and ledger lines", () => {
-  it("withdrawals: npm deprecated, PyPI yanked, GitHub release deleted", async () => {
+  it("an undated withdrawal is withdrawn-date-unknown, not false-pass", async () => {
     const tag = "https://api.github.com/repos/o/r/releases/tags/v1.0.0";
     const d = deps(
       {
@@ -133,12 +133,15 @@ describe("kit triage review: withdrawals and ledger lines", () => {
     assert.deepEqual(
       r.rows.map((x) => [x.class, x.evidence[0]?.detail]),
       [
-        ["false-pass", "deprecated: use other"],
-        ["false-pass", "yanked: bad build"],
-        ["false-pass", "release no longer served (deleted)"],
+        ["withdrawn-date-unknown", "deprecated: use other"],
+        ["withdrawn-date-unknown", "yanked: bad build"],
+        ["withdrawn-date-unknown", "release no longer served (deleted)"],
       ],
     );
-    assert.match(renderReview(r, "l").join("\n"), /date not published by the source/);
+    const text = renderReview(r, "l").join("\n");
+    assert.match(text, /date not published by the source/);
+    assert.match(text, /WITHDRAWN-DATE-UNKNOWN {2}line 1 {2}npm dep@1\.0\.0/);
+    assert.equal(r.counts["false-pass"], 0);
   });
 
   it("an undated npm deprecation already in a document modified before the PASS is missed-known", async () => {
@@ -185,10 +188,29 @@ describe("the false-pass rate floor", () => {
     assert.match(renderReview(many, "l").join("\n"), /false-pass rate: 0\.0% \(0 of 30/);
   });
 
+  it("leaves withdrawn-date-unknown rows out of the rate and out of the floor", async () => {
+    const d = deps(
+      { [`${NPM}/ok`]: npmDoc("1.0.0"), [`${NPM}/dep`]: npmDoc("1.0.0", { deprecated: "x" }) },
+      { "ok@1.0.0": [], "dep@1.0.0": [] },
+    );
+    const rows = [...Array(29).fill(row("ok@1.0.0")), row("dep@1.0.0")];
+    const short = await review(rows, d);
+    assert.deepEqual([short.counts["withdrawn-date-unknown"], short.verifiable], [1, 29]);
+    assert.equal(short.rate, null, "29 verifiable rows is below the floor");
+    const text = renderReview(short, "l").join("\n");
+    assert.match(text, /29 verifiable row\(s\)/);
+    assert.match(text, /1 withdrawn-date-unknown row\(s\) not counted/);
+    const enough = await review([...rows, row("ok@1.0.0")], d);
+    assert.deepEqual([enough.verifiable, enough.rate], [30, 0]);
+  });
+
   it("classify fails closed: gaps with no evidence are unverifiable, evidence outweighs gaps", () => {
     const at = { passAt: Date.parse(PASS_AT) };
     assert.equal(classify(at, [], ["x"]).class, "unverifiable");
     const later = { kind: "malicious" as const, detail: "MAL", date: "2026-12-01T00:00:00Z" };
     assert.equal(classify(at, [later], ["x"]).class, "false-pass");
+    const undated = { kind: "withdrawn" as const, detail: "yanked", date: null };
+    assert.equal(classify(at, [undated], []).class, "withdrawn-date-unknown");
+    assert.equal(classify(at, [undated, later], []).class, "false-pass", "a dated record decides");
   });
 });

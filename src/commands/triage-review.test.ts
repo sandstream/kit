@@ -52,6 +52,24 @@ describe("kit triage review exit status", () => {
     }
   });
 
+  it("--enforce fails on a withdrawn-date-unknown row", async () => {
+    const yanked: ReviewDeps = {
+      ...flagged,
+      getDoc: async () => ({
+        status: 200,
+        body: { versions: { "1.0.0": { deprecated: "gone" } }, time: {} },
+      }),
+      postJson: async () => ({ vulns: [] }),
+    };
+    const dir = ledgerDir(PASS);
+    try {
+      assert.equal(await quietly(() => cmdTriageReview([], yanked, dir)), true);
+      assert.equal(await quietly(() => cmdTriageReview(["--enforce"], yanked, dir)), false);
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
   it("no ledger passes; an unreadable ledger and a bad --since fail", async () => {
     const none = ledgerDir(null);
     const unreadable = ledgerDir(null);

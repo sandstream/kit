@@ -2,7 +2,8 @@
  * `kit triage review [--json] [--enforce] [--since <date>]`: re-check every triage PASS in
  * `.kit-triage.jsonl` against today's evidence (src/triage-review.ts).
  *
- * Exit status: with `--enforce`, non-zero on any `false-pass` or `missed-known` row. Without it,
+ * Exit status: with `--enforce`, non-zero on any `false-pass`, `missed-known` or
+ * `withdrawn-date-unknown` row. Without it,
  * zero unless the ledger exists and cannot be read, or the arguments are wrong.
  */
 import { readFile } from "node:fs/promises";
@@ -11,7 +12,7 @@ import { c } from "../utils/colors.js";
 import { flagValue, GLOBAL_FLAGS, hasFlag, rejectUnknownFlags } from "../utils/flags.js";
 import { defaultCoolingDeps, fetchRegistryDoc } from "../triage-cooling.js";
 import type { ReviewDeps } from "../triage-review-evidence.js";
-import { renderReview, reviewLedger } from "../triage-review.js";
+import { FLAGGED, renderReview, reviewLedger } from "../triage-review.js";
 import { TRIAGE_LOG_FILE } from "../triage-receipt.js";
 
 const USAGE = "Usage: kit triage review [--json] [--enforce] [--since <YYYY-MM-DD>]";
@@ -57,6 +58,6 @@ export async function cmdTriageReview(
   } else {
     for (const line of renderReview(report, TRIAGE_LOG_FILE)) console.log(line);
   }
-  const flagged = report.counts["false-pass"] + report.counts["missed-known"];
+  const flagged = FLAGGED.reduce((n, cls) => n + report.counts[cls], 0);
   return !(hasFlag(args, "--enforce") && flagged > 0);
 }
