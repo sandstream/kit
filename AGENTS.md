@@ -168,4 +168,4 @@ a file that does not exist, the same idea as an ADR's `enforced_by`. A new rule 
 | No session URL in an issue; no internal IDs or private links; leaks go to a private channel | prose: judgement | on main |
 | Accepted ADRs with a `kit-enforce` block or `enforced_by` | `node dist/cli.js adr check` in `.github/workflows/ci.yml`, `src/dependency-floor.test.ts` | on main |
 | A new suppression comment (`nosemgrep`, `eslint-disable`, `kit-allowlist`) is counted | held by #1291 (open) | #1291 |
-| This table names only files that exist | `src/claude-md-rules-table.test.ts` | this PR |
+| This table names only files that exist | `src/claude-md-rules-table.test.ts` | #1295 |
