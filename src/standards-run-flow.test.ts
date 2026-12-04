@@ -74,6 +74,7 @@ function runWithFakeScc(f: Fixture, opts: { category?: string } = {}) {
   );
 }
 
+const SUPPRESSIONS = "suppressions (comment markers)";
 const names = (r: StandardsRunResult): string[] => r.checks.map((c) => c.name);
 const sizeCheck = (r: StandardsRunResult) => r.checks.find((c) => c.name === "file size (scc)");
 
@@ -85,11 +86,12 @@ describe("runStandardsGate — which dimensions run for each category", () => {
         "complexity (lizard)",
         "duplication (jscpd)",
         "file size (scc)",
+        SUPPRESSIONS,
         "typescript: eslint",
         "typescript: tsc --noEmit",
       ],
     ],
-    ["general", ["complexity (lizard)", "duplication (jscpd)", "file size (scc)"]],
+    ["general", ["complexity (lizard)", "duplication (jscpd)", "file size (scc)", SUPPRESSIONS]],
     ["specific", ["typescript: eslint", "typescript: tsc --noEmit"]],
     ["typescript", ["typescript: eslint", "typescript: tsc --noEmit"]],
     ["python", ["python: ruff", "python: mypy"]],
@@ -106,8 +108,10 @@ describe("runStandardsGate — which dimensions run for each category", () => {
         const r = await runBare(f, { category });
         assert.deepEqual(names(r), expected);
         assert.equal(r.ok, true);
-        assert.equal(r.summary.setupGaps, expected.length);
-        assert.equal(r.summary.score, "0/0");
+        // The suppression count needs no tool, so it runs (and passes) in a bare repo.
+        const ran = expected.includes(SUPPRESSIONS) ? 1 : 0;
+        assert.equal(r.summary.setupGaps, expected.length - ran);
+        assert.equal(r.summary.score, `${ran}/${ran}`);
       } finally {
         dropFixture(f);
       }
@@ -166,7 +170,7 @@ describe("runStandardsGate — enforce", () => {
       const r = await runBare(f, { category: "general", enforce: true });
       assert.equal(r.ok, false);
       assert.equal(r.summary.failed, 3);
-      assert.ok(r.checks.every((c) => c.status === "fail"));
+      assert.ok(r.checks.filter((c) => c.didNotRun).every((c) => c.status === "fail"));
     } finally {
       dropFixture(f);
     }
@@ -216,10 +220,11 @@ describe("runStandardsGate — thresholds reach the checkers", { skip: !POSIX },
       assert.equal(size?.status, "warn");
       assert.match(size?.detail ?? "", /1 file\(s\) over 5 lines/);
       assert.deepEqual(size?.files, ["index.ts (50 lines)"]);
-      assert.equal(r.summary.ran, 1);
+      // scc and the suppression count ran; only scc has a finding.
+      assert.equal(r.summary.ran, 2);
       assert.equal(r.summary.findings, 1);
-      assert.equal(r.summary.passed, 0);
-      assert.equal(r.summary.score, "0/1");
+      assert.equal(r.summary.passed, 1);
+      assert.equal(r.summary.score, "1/2");
       assert.equal(r.summary.setupGaps, 2);
       assert.equal(r.ok, true);
     } finally {

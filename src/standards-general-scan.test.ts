@@ -14,9 +14,9 @@ const branchyCsv = '17,16,150,1,17,"branchy@4-20@main.py",main.py,branchy,"branc
 it("accepts complete valid scanner reports for a nonempty project", () => {
   const { gate } = runToolHealthFixture({ source: safeSource, csv: safeCsv, exitCode: 0 });
   assert.equal(gate.ok, true);
-  assert.equal(gate.checks.length, 3);
+  assert.equal(gate.checks.length, 4);
   assert.ok(gate.checks.every((check) => check.status === "pass" && !check.didNotRun));
-  assert.equal(gate.summary.score, "3/3");
+  assert.equal(gate.summary.score, "4/4");
 });
 
 it("retains threshold findings from a complete zero-exit lizard CSV report", () => {
@@ -36,7 +36,7 @@ it("retains threshold findings from a complete zero-exit lizard CSV report", () 
 it("accepts successful empty reports for a genuinely empty project", () => {
   const { gate } = runToolHealthFixture({ source: "", csv: "", exitCode: 0 });
   assert.equal(gate.ok, true);
-  assert.equal(gate.checks.length, 3);
+  assert.equal(gate.checks.length, 4);
   assert.ok(gate.checks.every((check) => check.status === "pass" && !check.didNotRun));
   assert.equal(gate.summary.setupGaps, 0);
 });
@@ -88,7 +88,7 @@ it("rejects malformed JSON written by a successful jscpd process", (t) => {
   assert.equal(duplication?.didNotRun, true);
   assert.equal(gate.summary.setupGaps, 1);
   assert.equal(gate.summary.findings, 0);
-  assert.equal(gate.summary.passed, 2);
+  assert.equal(gate.summary.passed, 3);
 });
 
 it("rejects an invalid line count in JSON emitted by a successful scc process", (t) => {
@@ -106,7 +106,7 @@ it("rejects an invalid line count in JSON emitted by a successful scc process", 
   assert.equal(size?.didNotRun, true);
   assert.equal(gate.summary.setupGaps, 1);
   assert.equal(gate.summary.findings, 0);
-  assert.equal(gate.summary.passed, 2);
+  assert.equal(gate.summary.passed, 3);
 });
 
 it("preserves the accepted baseline when a scanner report cannot be verified", () => {

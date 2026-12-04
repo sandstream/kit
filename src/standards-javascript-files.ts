@@ -121,6 +121,15 @@ async function inventory(root: string): Promise<string[]> {
   return [...new Set(paths.split("\0").filter(Boolean))];
 }
 
+/**
+ * Project-relative paths of every tracked and unignored file (Git), or of a filesystem walk outside
+ * Git, without the generated and dependency directories. Other general metrics share this list.
+ */
+export async function listProjectFiles(cwd: string): Promise<{ root: string; paths: string[] }> {
+  const root = realpathSync(cwd);
+  return { root, paths: (await inventory(root)).filter(included).sort() };
+}
+
 function readSource(path: string, limit: number): { text: string; bytes: number } {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
