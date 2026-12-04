@@ -122,6 +122,12 @@ Deterministic, fail-closed, zero-LLM:
   server's merge tool (not a shell command), and a GraphQL query read from a file
   (`-F query=@file`).
 
+  It refuses `git stash` that writes or applies the shared stash (plain `git stash`, `push`, `save`,
+  `store`, `pop`, `apply`, `branch`) where the repository has more than one worktree, because every
+  worktree shares `refs/stash`; `list` and `show` stay allowed, and a repository whose worktrees
+  cannot be counted is refused (fail-closed). Details in [INSTALL_GATE.md](INSTALL_GATE.md). Like
+  the rest of `gate-bash`, it holds in every harness whose shell tool kit routes through the gate.
+
   It refuses a system-wide change to the trusted root certificates (`src/ca-trust-store.ts`):
   `update-ca-certificates`, `update-ca-trust`, `trust anchor`, `security add-trusted-cert`,
   `certutil -addstore Root` (or `AuthRoot`), `Import-Certificate` / `Import-PfxCertificate` into

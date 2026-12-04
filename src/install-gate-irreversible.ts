@@ -13,6 +13,9 @@
  * (`install-gate-push-target`), and a push that updates `main`/`master` is refused like
  * `git push origin main`. A repository whose branch cannot be read refuses it too (fail-closed).
  *
+ * `git stash` that writes or applies the stash is refused where the repository has more than one
+ * worktree, since they all share `refs/stash` (`install-gate-stash`).
+ *
  * Allowed on purpose: `git push origin <feature-branch>` (how agents deliver work), a bare
  * `git push` on a feature branch, deleting build output (`rm -rf dist node_modules`),
  * `git restore --staged .`, dry runs.
@@ -39,6 +42,7 @@ import {
   UNREADABLE,
 } from "./install-gate-push-target.js";
 import { installScriptBypass, installScriptBypassReason } from "./install-gate-scripts.js";
+import { sharedStash } from "./install-gate-stash.js";
 import { resolve } from "node:path";
 import {
   shellSegments,
@@ -47,10 +51,11 @@ import {
   substitutionBodies,
 } from "./install-gate-words.js";
 
-/** What was caught: the command class, and the command as the refusal names it. */
+/** What was caught: the command class, the command as the refusal names it, and its own refusal. */
 export interface Irreversible {
   kind: string;
   named: string;
+  reason?: string;
 }
 
 type Check = (args: string[]) => Irreversible | null;
@@ -225,7 +230,6 @@ function gitWorktree(args: string[]): Irreversible | null {
 const GIT_CHECKS = new Map<string, Check>([
   ["reset", gitReset],
   ["clean", gitClean],
-  ["stash", gitStash],
   ["checkout", gitCheckout],
   ["restore", gitRestore],
   ["switch", gitSwitch],
@@ -237,6 +241,10 @@ function gitIrreversible(args: string[], dirs?: PushDirs): Irreversible | null {
   let i = 0;
   for (; i < args.length && args[i]!.startsWith("-"); i++) if (GIT_VALUE_OPTIONS.has(args[i]!)) i++;
   if (args[i] === "push") return gitPush(args.slice(i + 1), gitDirs(args.slice(0, i), dirs));
+  if (args[i] === "stash")
+    return (
+      gitStash(args.slice(i + 1)) ?? sharedStash(args.slice(i + 1), gitDirs(args.slice(0, i), dirs))
+    );
   const check = GIT_CHECKS.get(args[i] ?? "");
   return check ? check(args.slice(i + 1)) : null;
 }
@@ -402,6 +410,7 @@ export function irreversibleCommand(command: string, cwd?: string): Irreversible
 
 /** The refusal: what was caught, its class, and who runs it. */
 export function irreversibleReason(found: Irreversible): string {
+  if (found.reason) return found.reason;
   return (
     `cannot be undone: ${found.kind} (${found.named}). Ask the person to run it themselves; ` +
     "an agent does not run a command that cannot be undone (fail-closed)"
