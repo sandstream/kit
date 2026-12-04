@@ -1,12 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, realpathSync } from "node:fs";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createMcpServer } from "./mcp-server.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 async function connectedClient(): Promise<{ client: Client; close: () => Promise<void> }> {
   const server = createMcpServer();
@@ -47,7 +48,7 @@ describe("MCP working-directory responses", () => {
     } finally {
       if (close) await close();
       process.chdir(savedCwd);
-      await rm(root, { recursive: true, force: true });
+      rmTemp(root);
     }
   });
 
@@ -66,7 +67,7 @@ describe("MCP working-directory responses", () => {
       assert.doesNotMatch(message, /ENOENT/);
     } finally {
       await close();
-      await rm(root, { recursive: true, force: true });
+      rmTemp(root);
     }
   });
 });
