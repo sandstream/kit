@@ -15,6 +15,15 @@
  * `/merges`, its `ccr/auto_merge`, a `secrets` or `variables` path, a workflow's `dispatches|enable|disable` or a
  * repository `dispatches`, and the GraphQL merge mutations.
  *
+ * Access changes are refused too (kit-research `ncsc-se-ai-assisted-attacks-vs-kit`: NCSC puts a
+ * person before "changes of permissions"): a non-GET `gh api` request to a branch's `protection`,
+ * a repository's or organization's `rulesets`, `collaborators/<user>`, a repository's deploy `keys`,
+ * `user/keys`, `teams/<team>/repos/<owner>/<repo>`, `orgs/<org>/members` or `memberships`, a
+ * `PATCH repos/<owner>/<repo>` that sets `visibility`, `private`, `default_branch` or
+ * `security_and_analysis` (or whose body is a file kit cannot read), `gh repo edit` with
+ * `--visibility`, `--default-branch` or a security setting, `gh repo deploy-key add|delete` and
+ * `gh ssh-key add|delete`.
+ *
  * Allowed: reads (`gh api` GETs, `gh pr view|list|checks`, `gh run view`, `gh secret list`) and
  * `gh pr create`, which is how an agent hands work over.
  *
@@ -35,6 +44,7 @@ const SECRET = "changes a secret";
 const VARIABLE = "changes a configuration variable";
 const WORKFLOW = "runs or switches a workflow";
 const TOKEN = "reads or replaces the GitHub token";
+const ACCESS = "changes who can access or change the repository";
 
 const SUBCOMMANDS = new Map<string, Map<string, string>>([
   ["pr", new Map([["merge", MERGE]])],
@@ -69,6 +79,13 @@ const SUBCOMMANDS = new Map<string, Map<string, string>>([
       ["refresh", TOKEN],
       ["login", TOKEN],
       ["switch", TOKEN],
+    ]),
+  ],
+  [
+    "ssh-key",
+    new Map([
+      ["add", ACCESS],
+      ["delete", ACCESS],
     ]),
   ],
 ]);
@@ -106,7 +123,20 @@ const API_WRITES: Array<[RegExp, string]> = [
   [/^(repos|orgs|organizations|repositories)\/.*\/variables(\/|$)/, VARIABLE],
   [/^repos\/[^/]+\/[^/]+\/actions\/workflows\/[^/]+\/(dispatches|enable|disable)$/, WORKFLOW],
   [/^repos\/[^/]+\/[^/]+\/dispatches$/, WORKFLOW],
+  [/^repos\/[^/]+\/[^/]+\/branches\/.+\/protection(\/|$)/, ACCESS],
+  [/^(repos\/[^/]+\/[^/]+|orgs\/[^/]+)\/rulesets(\/|$)/, ACCESS],
+  [/^repos\/[^/]+\/[^/]+\/collaborators\/[^/]+$/, ACCESS],
+  [/^repos\/[^/]+\/[^/]+\/keys(\/|$)/, ACCESS],
+  [/^user\/keys(\/|$)/, ACCESS],
+  [/(^|\/)teams\/[^/]+\/repos\//, ACCESS],
+  [/^orgs\/[^/]+\/(members|memberships)\//, ACCESS],
 ];
+// `PATCH repos/<owner>/<repo>` fields that change visibility, the default branch or security.
+const REPO_ROOT = /^repos\/[^/]+\/[^/]+$/;
+const REPO_ACCESS_FIELD = /^(visibility|private|default_branch|security_and_analysis)(\[|=|$)/;
+// `gh repo edit` flags that change visibility, the default branch or security settings.
+const REPO_EDIT_ACCESS =
+  /^--(visibility|default-branch|enable-advanced-security|enable-secret-scanning|enable-secret-scanning-push-protection)(=|$)/;
 const GRAPHQL_MERGE = /\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch)\b/;
 
 const hit = (kind: string, named: string): GhTokenAction => ({ kind, named });
@@ -147,14 +177,44 @@ function apiEndpoint(args: string[]): string {
   return "";
 }
 
+/** The `key=value` fields of a `gh api` body (`-f`, `-F`, `--field`, `--raw-field`). */
+function apiFields(args: string[]): string[] {
+  const fields: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (/^(-[fF]|--field|--raw-field)$/.test(a)) fields.push(args[++i] ?? "");
+    else if (/^--(raw-)?field=/.test(a)) fields.push(a.slice(a.indexOf("=") + 1));
+    else if (/^-[fF]./.test(a)) fields.push(a.slice(2));
+  }
+  return fields;
+}
+
+/** A repository PATCH that changes visibility, the default branch or security, or one kit cannot read. */
+function repoSettingsPatch(endpoint: string, method: string, args: string[]): boolean {
+  if (method !== "PATCH" || !REPO_ROOT.test(endpoint)) return false;
+  const unread = args.some((a) => a === "--input" || a.startsWith("--input="));
+  return unread || apiFields(args).some((f) => REPO_ACCESS_FIELD.test(f));
+}
+
 function apiAction(args: string[]): GhTokenAction | null {
   const endpoint = apiEndpoint(args);
   if (endpoint === "graphql")
     return args.some((a) => GRAPHQL_MERGE.test(a)) ? hit(MERGE, "gh api graphql (merge)") : null;
   const method = apiMethod(args);
   if (method === "GET" || method === "HEAD") return null;
-  const kind = API_WRITES.find(([path]) => path.test(endpoint))?.[1];
+  const kind =
+    API_WRITES.find(([path]) => path.test(endpoint))?.[1] ??
+    (repoSettingsPatch(endpoint, method, args) ? ACCESS : undefined);
   return kind ? hit(kind, `gh api -X ${method} ${endpoint}`) : null;
+}
+
+/** `gh repo edit` with an access flag, and `gh repo deploy-key add|delete`. */
+function repoAction(words: string[], args: string[]): GhTokenAction | null {
+  const [, sub = "", action = ""] = words;
+  if (sub === "deploy-key" && (action === "add" || action === "delete"))
+    return hit(ACCESS, `gh repo deploy-key ${action}`);
+  const flag = sub === "edit" ? args.find((a) => REPO_EDIT_ACCESS.test(a)) : undefined;
+  return flag ? hit(ACCESS, `gh repo edit ${flag.split("=")[0]}`) : null;
 }
 
 /** `gh alias set <name> <expansion>`: the expansion runs as gh arguments, or as a shell command. */
@@ -167,7 +227,9 @@ function aliasAction(args: string[]): GhTokenAction | null {
 
 /** The action in one `gh` argument list, or null. */
 function ghArgsAction(args: string[]): GhTokenAction | null {
-  const [group = "", sub = ""] = commandWords(args);
+  const words = commandWords(args);
+  const [group = "", sub = ""] = words;
+  if (group === "repo") return repoAction(words, args);
   if (group === "api") return apiAction(args.slice(args.indexOf("api") + 1));
   if (group === "alias" && sub === "set") return aliasAction(args);
   if (group === "auth" && sub === "status" && args.some((a) => a === "--show-token" || a === "-t"))
