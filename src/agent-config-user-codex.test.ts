@@ -87,7 +87,9 @@ describe("installUserCodexGate", () => {
       assert.equal(readFileSync(`${configOf(dir)}.bak`, "utf-8"), original);
     }),
   );
+});
 
+describe("installUserCodexGate: a second run", () => {
   it(
     "is unchanged on a second run",
     withHome(async (home) => {

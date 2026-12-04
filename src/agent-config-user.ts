@@ -100,7 +100,8 @@ interface FloorSettings {
 
 /** Merge the Read deny rules and (off native Windows) the credential denyRead into `file`. */
 function writeReadFloor(file: string, platform: NodeJS.Platform): UserReadFloor {
-  const doc = (existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : {}) as FloorSettings;
+  const text = textOf(file); // one read: the gates may have just created the file
+  const doc = (text === null ? {} : JSON.parse(text)) as FloorSettings;
   const merged = mergeDenyRules(((doc.permissions ??= {}).deny ??= []), KIT_READ_DENY_RULES);
   const win = platform === "win32";
   const addedDenyRead = win ? [] : addCredentialDenyRead((doc.sandbox ??= {}));
