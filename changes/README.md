@@ -16,6 +16,8 @@ instead, `changes/<short-name>.md`, written exactly as the entry should appear u
 - The headings are Keep a Changelog's: `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed`,
   `Security`. One fragment may hold several.
 - `src/changelog-fragments.test.ts` validates every fragment here, so a malformed one fails CI.
+  It also fails CI when `CHANGELOG.md`'s `## [Unreleased]` holds any non-blank line, so a direct
+  edit is caught before it conflicts with every other branch.
 
 Two pull requests never edit the same lines this way, so merging one no longer gives every other
 open branch a CHANGELOG conflict and a full CI rerun.

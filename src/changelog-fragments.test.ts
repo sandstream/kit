@@ -109,3 +109,45 @@ describe("changelog fragments", () => {
     assert.doesNotThrow(() => readFragments(join(REPO_ROOT, "changes")));
   });
 });
+
+/**
+ * The non-blank lines under `## [Unreleased]`, or null when there is no such section. Fragments
+ * are assembled only in a release PR, which in the same commit renames `[Unreleased]` to
+ * `[X.Y.Z]` and adds a fresh empty one (docs/RELEASING.md), so every branch leaves it empty.
+ */
+function unreleasedLines(changelog: string): string[] | null {
+  const lines = changelog.replace(/\r\n/g, "\n").split("\n");
+  const start = lines.findIndex((l) => /^## \[Unreleased\]/.test(l));
+  if (start === -1) return null;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^## /.test(l));
+  return (end === -1 ? rest : rest.slice(0, end)).filter((l) => l.trim() !== "");
+}
+
+const UNRELEASED_HINT =
+  "CHANGELOG.md's [Unreleased] section must stay empty: do not edit CHANGELOG.md in a pull " +
+  "request. Move the entry to a fragment, changes/<name>.md, under its ### heading " +
+  "(changes/README.md); the release assembles it.";
+
+describe("CHANGELOG.md [Unreleased] stays empty", () => {
+  it("finds a line written under [Unreleased] and none in an empty one", () => {
+    const edited = CHANGELOG.replace(
+      "## [Unreleased]\n",
+      "## [Unreleased]\n\n- **Direct edit.**\n",
+    );
+    assert.deepEqual(unreleasedLines("## [Unreleased]\n\n## [1.0.0]\n\n- **Old.**\n"), []);
+    assert.deepEqual(unreleasedLines("## [Unreleased]\r\n\r\n"), []);
+    assert.deepEqual(unreleasedLines(edited), [
+      "- **Direct edit.**",
+      "### Fixed",
+      "- **Existing fix.**",
+    ]);
+    assert.equal(unreleasedLines("## [1.0.0]\n"), null);
+  });
+
+  it("this repository's CHANGELOG.md has nothing under [Unreleased]", () => {
+    const lines = unreleasedLines(readFileSync(join(REPO_ROOT, "CHANGELOG.md"), "utf8"));
+    assert.notEqual(lines, null, "CHANGELOG.md has no `## [Unreleased]` section");
+    assert.deepEqual(lines, [], `${UNRELEASED_HINT}\nFound:\n${(lines ?? []).join("\n")}`);
+  });
+});
