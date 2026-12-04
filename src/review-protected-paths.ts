@@ -72,6 +72,13 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
     prefix: [
       // Every module the install gate is built from, not only its entry file.
       "src/install-gate",
+      // What gate-bash refuses outside install-gate*: the GitHub token actions (`gh pr merge`,
+      // `gh secret set`, ...), the carriers it reads through (`sh -c`, `env`, `xargs`, ...), the
+      // hook matcher that decides which shell tools reach it, and the refusals of edits that would
+      // unwire a gate or a deny rule (kit-research decision-sweep-2026-12-04, item 0.8).
+      "src/gh-token-actions",
+      "src/gate-bash-",
+      "src/gate-self-edit",
       "src/opencode-gate",
       // Human approval and elevation, and the egress broker's gates.
       "src/approval",
