@@ -105,6 +105,9 @@ function cloudflareRunGap(format: IngestFormat, findingsPath: string): string | 
   );
 }
 
+const FLOOR =
+  "The findings below are a floor, not the whole picture: the run did not cover everything. Exit 1.";
+
 /** Read a scanner report without storage, scanner execution, or network access. */
 export async function cmdIngest(): Promise<boolean> {
   const { jsonMode, positional } = ingestArguments(process.argv.slice(3));
@@ -130,16 +133,17 @@ export async function cmdIngest(): Promise<boolean> {
     const reportGap = code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unavailable";
     return fail("could not read report file; check its path and read permissions", reportGap);
   }
-  // A Cloudflare run that does not say it finished is a failed run, whatever its findings hold.
+  // A Cloudflare run that does not say it finished fails (exit 1), but what it found is shown.
   const runGap = cloudflareRunGap(format, path);
-  if (runGap) return fail(sanitizeDisplayText(runGap), "partial");
+  const gap = runGap === null ? null : sanitizeDisplayText(runGap);
   const outcome = ingestStrict(format, json);
   const scannerCoverage = outcome.scannerCoverage?.map((scanner) => ({
     ...scanner,
     id: sanitizeDisplayText(scanner.id),
     status: sanitizeDisplayText(scanner.status),
   }));
-  if (!outcome.ok) return fail(outcome.reason, outcome.reportGap, scannerCoverage);
+  if (!outcome.ok)
+    return gap ? fail(gap, "partial") : fail(outcome.reason, outcome.reportGap, scannerCoverage);
   // Report identities stay raw in the parsers. Only the CLI display is sanitized.
   const named = outcome.findings.map(displayFinding);
   // One added fact beside a dependency finding: does this project's source import the package?
@@ -147,6 +151,7 @@ export async function cmdIngest(): Promise<boolean> {
   const findings = await withImportFacts(process.cwd(), named);
   const results = findings.reduce((sum, finding) => sum + occurrences(finding), 0);
   console.error("External scanner report. Findings do not verify the current account state.");
+  if (gap) console.error(`${c.red}${gap}${c.reset}\n${FLOOR}`);
   for (const note of outcome.notes ?? []) console.error(note);
   reportSuppressionCounts(
     outcome.suppressed,
@@ -168,12 +173,14 @@ export async function cmdIngest(): Promise<boolean> {
           inSourceSuppressions: outcome.inSourceSuppressions,
           unjustifiedSuppressions: outcome.unjustifiedSuppressions,
           scannerCoverage,
+          // A failed run: the findings above are a floor, and the command exits 1.
+          ...(gap ? { ok: false, error: gap, coverage: "partial", reportGap: "partial" } : {}),
         },
         null,
         2,
       ),
     );
-    return true;
+    return gap === null;
   }
   console.log(
     `${c.bold}kit ingest${c.reset}  ${c.dim}${format} · ${findings.length} finding(s)${results > findings.length ? ` from ${results} results` : ""}${c.reset}`,
@@ -183,7 +190,7 @@ export async function cmdIngest(): Promise<boolean> {
     (a, b) => (order[a.severity ?? "low"] ?? 9) - (order[b.severity ?? "low"] ?? 9),
   );
   for (const finding of sorted) printFinding(finding, format);
-  return true;
+  return gap === null;
 }
 
 /** How many report results one finding stands for; SARIF duplicates collapse into one finding. */

@@ -218,10 +218,14 @@ files that the skill writes into the same directory as `findings.json`:
 
 The run fails if either file is missing or unreadable, if `run_status` has any other value
 (`incomplete`, `in_progress`, an unknown value, or none), or if the ledger leaves a unit
-unfinished. A failed run exits 1 with `reportGap: "partial"`, whatever `findings.json` holds. The
-error names the status and its `incomplete_reason`, or the first ten unfinished units and their
-states. An empty `findings.json` from an unfinished run is not evidence of a clean target. A
-ledger unit cannot be tied to one finding, so an unfinished unit fails the whole run.
+unfinished. A failed run exits 1 with `reportGap: "partial"`, whatever `findings.json` holds. Kit
+still prints the findings that the run reported, after a header. The header names the status and
+its `incomplete_reason`, or the first ten unfinished units and their states, and says that the
+findings are a floor, not the whole picture. The `--json` output has the findings and `count`,
+together with `ok: false`, `error` (the gap), `coverage: "partial"` and `reportGap: "partial"`. If
+`findings.json` itself cannot be parsed, the error is the gap alone. An empty `findings.json` from
+an unfinished run is not evidence of a clean target. A ledger unit cannot be tied to one finding,
+so an unfinished unit fails the whole run.
 A damaged Cloudflare report retains readable findings with unique fingerprints.
 A report without readable findings exits 1 if its coverage is incomplete.
 JSON errors include `ok: false`, `error` and an evidence status in `reportGap`.

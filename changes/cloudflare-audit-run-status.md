@@ -7,5 +7,7 @@
   directory (it accepts the run directory too). A missing or unreadable file, a `run_status`
   other than `complete` (including an unknown value or none), or a ledger unit left `deferred`,
   `blocked`, `planned`, `in_progress` or `candidate` exits 1 with `reportGap: "partial"` and names
-  the status or the units. A complete run reads as before. Found by kit-research
+  the status or the units. The findings that such a run did report are still printed, in `--json`
+  too, under a header that calls them a floor, not the whole picture. A complete run reads as
+  before. Found by kit-research
   `cloudflare-security-audit-skill-vs-kit` and `rig-reviewers-plan`.

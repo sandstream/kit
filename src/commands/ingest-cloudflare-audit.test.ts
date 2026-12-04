@@ -76,7 +76,7 @@ function ingest(target: string) {
   return fixture.run(["ingest", "cloudflare-audit", target, "--json"]);
 }
 
-/** The run is refused as a whole: exit 1, a partial evidence status, no finding read as clean. */
+/** The run fails: exit 1, a partial evidence status, and the gap named, whatever was found. */
 function assertFailedRun(result: ReturnType<typeof ingest>, why: RegExp) {
   assert.equal(result.status, 1, result.stdout + result.stderr);
   const output = JSON.parse(result.stdout);
@@ -84,7 +84,7 @@ function assertFailedRun(result: ReturnType<typeof ingest>, why: RegExp) {
   assert.equal(output.reportGap, "partial");
   assert.match(output.error, /Cloudflare audit run is not complete/);
   assert.match(output.error, why);
-  assert.equal(output.count, undefined);
+  return output;
 }
 
 it("cloudflare-audit: imports confirmed and unverified records and counts rejected ones", () => {
@@ -198,4 +198,28 @@ it("cloudflare-audit: a complete run without a readable coverage ledger is a fai
     ingest(runDir({ findings: [], metadata: COMPLETE, ledger: { units: [] } }, "object")),
     /coverage-ledger\.json is not an array/,
   );
+});
+
+const INCOMPLETE = { run_id: "run-1", run_status: "incomplete", incomplete_reason: "budget_spent" };
+
+it("cloudflare-audit: an incomplete run still shows its findings, as a floor, and exits 1", () => {
+  const dir = runDir({ findings: [cloudflareAudit[0]], metadata: INCOMPLETE, ledger: COVERED });
+  const output = assertFailedRun(ingest(dir), /budget_spent/);
+  assert.equal(output.count, 1);
+  assert.equal(output.coverage, "partial");
+  assert.deepEqual(
+    output.findings.map((f: { name: string; status: string }) => [f.name, f.status]),
+    [["cloudflare-audit: public-confirmed", "fail"]],
+  );
+  const text = fixture.run(["ingest", "cloudflare-audit", dir]);
+  assert.equal(text.status, 1, text.stdout + text.stderr);
+  assert.match(text.stderr, /Cloudflare audit run is not complete: run_status is "incomplete"/);
+  assert.match(text.stderr, /a floor, not the whole picture/);
+  assert.match(text.stdout, /CRITICAL\s+cloudflare-audit: public-confirmed/);
+});
+
+it("cloudflare-audit: an incomplete run with a findings.json kit cannot parse still fails", () => {
+  const dir = runDir({ findings: "not json", metadata: INCOMPLETE, ledger: COVERED });
+  const output = assertFailedRun(ingest(dir), /budget_spent/);
+  assert.equal(output.findings, undefined);
 });
