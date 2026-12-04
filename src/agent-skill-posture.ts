@@ -23,7 +23,7 @@
  */
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { PROJECT_SKILL_DIRS } from "./agent-sbom.js";
+import { OTHER_HARNESS_SKILL_DIRS, PROJECT_SKILL_DIRS } from "./agent-sbom.js";
 import { codexHome } from "./agent-audit-user.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import { parseSkillManifest, type SkillManifest } from "./skill/test.js";
@@ -157,17 +157,6 @@ export function invocationPhrase(m: SkillManifest): string {
   return `${model}, ${user}`;
 }
 
-/** Project skill folders other harnesses load and this posture does not read, with their harness. */
-const UNREAD_PROJECT_SKILL_DIRS: [rel: string, harness: string][] = [
-  [".cursor/skills", "Cursor"],
-  [".opencode/skills", "OpenCode"],
-  [".gemini/skills", "Gemini CLI"],
-  [".github/skills", "GitHub Copilot"],
-  // The path comes from a skill's install instructions (kit-research ub-mode-vs-kit), not from a
-  // vendor document; naming a folder that exists is safe either way.
-  [".grok/skills", "Grok"],
-];
-
 function isDir(path: string): boolean {
   try {
     return statSync(path).isDirectory();
@@ -178,7 +167,7 @@ function isDir(path: string): boolean {
 
 /** The unread skill folders present in `cwd`, as shown: `.cursor/skills (Cursor, 2 skill(s))`. */
 function unreadSkillFolders(cwd: string): string[] {
-  return UNREAD_PROJECT_SKILL_DIRS.filter(([rel]) => isDir(join(cwd, ...rel.split("/")))).map(
+  return OTHER_HARNESS_SKILL_DIRS.filter(([rel]) => isDir(join(cwd, ...rel.split("/")))).map(
     ([rel, harness]) =>
       `${rel} (${harness}, ${skillDirs(join(cwd, ...rel.split("/"))).length} skill(s))`,
   );

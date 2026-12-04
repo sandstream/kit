@@ -57,6 +57,7 @@ import { goInstall } from "./install-gate-go.js";
 import { brewInstall } from "./install-gate-brew.js";
 import { githubRepoRef, notePipedPayloads } from "./install-gate-pipe-interp.js";
 import { releaseChains, releaseRefusal, type ReleaseChain } from "./install-gate-release.js";
+import { skillFolderRefusal } from "./install-gate-skill-dirs.js";
 import {
   shellWords,
   shellSegments,
@@ -1256,6 +1257,15 @@ function machineRefusal(heredocs: { command: string; expansions: string[] }): st
   return caTrustRefusal(heredocs) ?? tamperRefusal(heredocs);
 }
 
+/** A release binary run, or a skills folder filled, without a fresh receipt in `cwd`. */
+function fetchedCodeRefusal(
+  probe: InstallProbe,
+  heredocs: { command: string; expansions: string[] },
+  cwd?: string,
+): string | null | undefined {
+  return releaseRefusal(probe.releaseChains ?? [], cwd) ?? skillFolderRefusal(heredocs, cwd);
+}
+
 async function gateVerdict(
   command: string,
   deps?: GateDeps,
@@ -1269,7 +1279,7 @@ async function gateVerdict(
     ghTokenRefusal(heredocs);
   if (refused) return { block: true, reason: refused, checked: [] };
   const probe = parseInstallCommand(command);
-  const release = releaseRefusal(probe.releaseChains ?? [], cwd);
+  const release = fetchedCodeRefusal(probe, heredocs, cwd);
   if (release) return { block: true, reason: release, checked: [] };
   if (!probe.isInstall && !probe.bareInstall && probe.requirementSegments.length === 0) {
     return { block: false, reason: "no in-scope package install detected", checked: [] };
