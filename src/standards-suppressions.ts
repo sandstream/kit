@@ -8,7 +8,7 @@
  * mid-sentence, and a marker inside a string literal, do not count. The string rule tracks `"`,
  * `'` and backtick on one line, and backtick and triple quotes across lines.
  */
-import { lstatSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { listProjectFiles } from "./standards-javascript-files.js";
 
@@ -170,13 +170,28 @@ export interface SuppressionScan {
   issue?: string;
 }
 
+/** Error codes for a path with nothing of its own to read: deleted, a link, a directory. */
+const NOTHING_TO_READ = new Set(["ENOENT", "ELOOP", "EISDIR", "EMLINK"]);
+
 function readText(path: string): string | undefined {
-  const entry = lstatSync(path, { throwIfNoEntry: false });
-  // A link is counted where its target lives; a gitlink or deleted path has nothing to read.
-  if (!entry?.isFile() || entry.size > MAX_BYTES) return undefined;
-  const bytes = readFileSync(path);
-  if (bytes.subarray(0, 8192).includes(0)) return undefined;
-  return bytes.toString("utf8");
+  let fd: number;
+  try {
+    // No follow: a link is counted where its target lives. Read through the descriptor that was
+    // checked, so the file cannot change between the check and the read.
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    if (NOTHING_TO_READ.has((error as NodeJS.ErrnoException).code ?? "")) return undefined;
+    throw error;
+  }
+  try {
+    const entry = fstatSync(fd);
+    if (!entry.isFile() || entry.size > MAX_BYTES) return undefined;
+    const bytes = readFileSync(fd);
+    if (bytes.subarray(0, 8192).includes(0)) return undefined;
+    return bytes.toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Files with at least one suppression comment, keyed by `/`-separated project path. */
@@ -195,7 +210,18 @@ export async function scanSuppressions(cwd: string): Promise<SuppressionScan> {
   const findings: SuppressionFinding[] = [];
   for (const path of inventory.paths) {
     if (SKIPPED_EXTENSIONS.has(extname(path).toLowerCase())) continue;
-    const text = readText(join(inventory.root, path));
+    let text;
+    try {
+      text = readText(join(inventory.root, path));
+    } catch (error) {
+      // An unreadable file leaves its markers uncounted: incomplete evidence, not a clean file.
+      const reason = error instanceof Error ? error.message : String(error);
+      return {
+        findings: [],
+        didNotRun: true,
+        issue: `${path}: ${reason}. Suppression comments remain uncounted.`,
+      };
+    }
     const count = text === undefined ? 0 : countSuppressions(text);
     if (count > 0) findings.push({ file: path.split(/[\\/]/).join("/"), count });
   }
