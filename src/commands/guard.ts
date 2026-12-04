@@ -12,6 +12,7 @@ import type { GateDeps } from "../triage-gate.js";
 import {
   GUARD_TOOLS,
   guardShimsDir,
+  pathDirs,
   guardRcFiles,
   guardLogPath,
   generateShim,
@@ -155,7 +156,7 @@ function guardStatus(): boolean {
       return false;
     }
   });
-  const onPath = (process.env.PATH ?? "").split(":").includes(dir);
+  const onPath = pathDirs(process.env.PATH ?? "").includes(dir);
   const loginPath = loginShellPath();
   const winners = guardPathWinners(dir, loginPath ?? process.env.PATH ?? "");
   const covered = winners.filter((w) => w.kitWins).length;
