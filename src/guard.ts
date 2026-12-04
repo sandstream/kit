@@ -29,7 +29,7 @@ import {
   constants,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { sanitizeDisplayText } from "./display-text.js";
 
 /** The fetch-and-run + install front doors worth standing a guard at. */
@@ -92,12 +92,21 @@ export interface GuardPathWinner {
 }
 
 /** Which executable a shell PATH would actually hit for each guarded tool. */
+/**
+ * The directories of a PATH-style list, split on the platform's delimiter (`:` on POSIX, `;` on
+ * Windows, where `:` sits inside every drive letter). Pure; `sep` is injectable for tests.
+ */
+export function pathDirs(pathEnv: string, sep: string = delimiter): string[] {
+  return pathEnv.split(sep).filter(Boolean);
+}
+
 export function guardPathWinners(
   shimsDir: string,
   pathEnv: string,
   tools: readonly string[] = GUARD_TOOLS,
+  sep: string = delimiter,
 ): GuardPathWinner[] {
-  const dirs = pathEnv.split(":").filter(Boolean);
+  const dirs = pathDirs(pathEnv, sep);
   return tools.map((tool) => {
     const shim = join(shimsDir, tool);
     const installed = isKitShim(shim);
@@ -185,7 +194,7 @@ export function gitCloneObservation(
 /** Shell rc files the PATH block goes into (existing ones + ~/.zshrc as the macOS default). */
 export function guardRcFiles(): string[] {
   const override = process.env.KIT_GUARD_RC;
-  if (override) return override.split(":").filter(Boolean);
+  if (override) return pathDirs(override);
   const home = homedir();
   const zshrc = join(home, ".zshrc");
   const bashrc = join(home, ".bashrc");

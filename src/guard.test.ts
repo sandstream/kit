@@ -30,6 +30,7 @@ import {
   RC_BEGIN,
   RC_END,
   guardPathWinners,
+  pathDirs,
   gitCloneObservation,
 } from "./guard.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -462,4 +463,39 @@ describe("coverage roster", () => {
     }
     assert.ok(!existsSync("/nonexistent"), "sanity");
   });
+});
+
+describe("guard PATH lists split on the platform delimiter", () => {
+  it("splits a Windows PATH on ; and keeps each drive letter whole", () => {
+    assert.deepEqual(pathDirs("C:\\Windows\\system32;C:\\Users\\me\\.kit\\shims;", ";"), [
+      "C:\\Windows\\system32",
+      "C:\\Users\\me\\.kit\\shims",
+    ]);
+    assert.deepEqual(pathDirs("/usr/bin::/opt/kit/shims", ":"), ["/usr/bin", "/opt/kit/shims"]);
+  });
+
+  it(
+    "finds kit's shim first on a ;-separated PATH",
+    {
+      skip:
+        process.platform === "win32" &&
+        "the shim is a POSIX script; executable() checks the mode bit",
+    },
+    () => {
+      const root = mkdtempSync(join(tmpdir(), "kit-guard-delim-"));
+      try {
+        const kitShims = join(root, "kit", "shims");
+        const otherBin = join(root, "other", "bin");
+        mkdirSync(kitShims, { recursive: true });
+        mkdirSync(otherBin, { recursive: true });
+        writeShim("npm", kitShims);
+        writeFileSync(join(otherBin, "npm"), "#!/bin/sh\n", { mode: 0o755 });
+        const covered = guardPathWinners(kitShims, `${kitShims};${otherBin}`, ["npm"], ";")[0];
+        assert.equal(covered.winner, join(kitShims, "npm"));
+        assert.equal(covered.kitWins, true);
+      } finally {
+        rmTemp(root);
+      }
+    },
+  );
 });
