@@ -24,7 +24,7 @@
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join, posix } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { codexGateTomlBlock, kitGateInvocation, replaceTomlGateCommand } from "./agent-config.js";
 import { codexHome } from "./agent-audit-user.js";
@@ -77,7 +77,7 @@ function trustSteps(path: string, shown: string, text: string): string[] {
 /** A note when `hooks.json` sits beside the config: Codex then warns about two hook formats. */
 function twoFormatNote(dir: string, shown: string): string | undefined {
   if (!existsSync(join(dir, "hooks.json"))) return undefined;
-  return `${dirname(shown)}/hooks.json also declares hooks (kit memory writes it); Codex loads both and warns at startup`;
+  return `${posix.join(posix.dirname(shown), "hooks.json")} also declares hooks (kit memory writes it); Codex loads both and warns at startup`;
 }
 
 /** Write kit's gate-bash hook into Codex's user config, merging into what is there. */
@@ -87,7 +87,7 @@ export async function installUserCodexGate(
 ): Promise<UserCodexGateResult> {
   const codex = codexHome(home, env);
   const path = join(codex.dir, "config.toml");
-  const file = `${codex.shown}/config.toml`;
+  const file = posix.join(codex.shown, "config.toml");
   if (isReadOnlyMode()) return { file, action: "skipped", detail: "read-only mode" };
   const before = textOf(path);
   const existing = before ?? "";
