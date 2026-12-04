@@ -2476,7 +2476,7 @@
       "commands": {
         "adjudicate": {
           "kind": "command",
-          "summary": "Decide caught, missed and false positives from file and line alone, write result.json and sign a receipt",
+          "summary": "Decide caught, missed and false positives from file and line alone, sign a receipt, keep it write-once under results/ and copy it to result.json",
           "x-kit-args-modeled": true,
           "x-kit-audience": "all",
           "x-kit-flags-inherited": true,
@@ -2512,7 +2512,7 @@
         },
         "report": {
           "kind": "command",
-          "summary": "Recall and spread per config for tune and holdout, control false-positive rate, comparisons, and ADR-0007's three limits",
+          "summary": "Recall and spread per config for tune and holdout, control false-positive rate, comparisons, ADR-0007's three limits, and every kept adjudication with each outcome a later one changed",
           "x-kit-args-modeled": true,
           "x-kit-audience": "all",
           "x-kit-flags-inherited": true,
