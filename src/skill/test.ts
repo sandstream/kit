@@ -375,7 +375,7 @@ export function checkScope(m: SkillManifest): CheckResult {
   const removed = m.disallowedTools?.length
     ? `; disallowed-tools removes ${m.disallowedTools.length} tool(s) while the skill is active: ${m.disallowedTools.join(", ")}`
     : "";
-  const suffix = removed + (posture ? ` [${posture}]` : "");
+  const suffix = `${removed} [${posture}]`;
   const s = (status: CheckStatus, detail: string): CheckResult => ({
     id: "scope",
     status,
@@ -403,19 +403,29 @@ export function checkScope(m: SkillManifest): CheckResult {
 }
 
 /**
- * Claude Code invocation posture — a short, deterministic description of who may
- * trigger the skill, derived from the `user-invokable` / `disable-model-invocation`
- * fields. `null` when neither field is present (nothing to report). Advisory: it
- * enriches the scope detail; it does not change the pass/fail verdict. The higher-risk
- * posture is "model-invocable" with a broad tool surface — surfaced here so a reviewer
- * (or `kit triage skill`) can weigh the autonomous-exposure surface.
+ * Claude Code invocation posture: who may trigger the skill, from the `user-invokable` /
+ * `disable-model-invocation` fields, with `(default)` on each value the skill did not declare.
+ * An absent field still has a value: the spec default is the permissive one for both
+ * (code.claude.com/docs/en/skills; agentskills.io/specification), so a skill that declares neither
+ * may be invoked by the model on its own. That is the highest-exposure posture, and it printed
+ * nothing until the owner decided on 2026-11-17 that kit prints the default (kit-research
+ * `openclaw-test-audit-skill-vs-kit`). `kit agent-audit`'s skill posture row prints the same phrase.
+ * Advisory: it enriches the scope detail; it does not change the pass/fail verdict. Pure.
  */
-export function skillInvocationPosture(m: SkillManifest): string | null {
-  if (m.userInvokable === undefined && m.disableModelInvocation === undefined) return null;
-  const modelPart =
-    m.disableModelInvocation === true ? "model-invocation disabled" : "model-invocable";
-  const userPart = m.userInvokable === false ? "not user-invokable" : "user-invokable";
-  return `${modelPart}, ${userPart}`;
+export function skillInvocationPosture(m: SkillManifest): string {
+  const model =
+    m.disableModelInvocation === undefined
+      ? "model-invocable (default)"
+      : m.disableModelInvocation
+        ? "model-invocation disabled"
+        : "model-invocable";
+  const user =
+    m.userInvokable === undefined
+      ? "user-invokable (default)"
+      : m.userInvokable
+        ? "user-invokable"
+        : "not user-invokable";
+  return `${model}, ${user}`;
 }
 
 /** The canonical, snapshot-able facts about a skill module (order-stable). */

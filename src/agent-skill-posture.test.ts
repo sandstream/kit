@@ -5,13 +5,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  invocationPhrase,
-  readSkillPostures,
-  runAgentSkillPosture,
-  toolsPhrase,
-} from "./agent-skill-posture.js";
-import { parseSkillManifest } from "./skill/test.js";
+import { readSkillPostures, runAgentSkillPosture, toolsPhrase } from "./agent-skill-posture.js";
+import { parseSkillManifest, skillInvocationPosture } from "./skill/test.js";
 
 function skill(root: string, name: string, frontmatter: string): void {
   const dir = join(root, ".claude", "skills", name);
@@ -43,7 +38,7 @@ describe("skill posture phrases", () => {
       text: "allowed-tools not declared: no tool pre-approved",
       wildcard: false,
     });
-    assert.equal(invocationPhrase(m), "model-invocable (default), user-invokable (default)");
+    assert.equal(skillInvocationPosture(m), "model-invocable (default), user-invokable (default)");
   });
 
   it("prints declared values without the default marker", () => {
@@ -54,7 +49,7 @@ describe("skill posture phrases", () => {
       text: "allowed-tools (pre-approved): Read, Bash",
       wildcard: false,
     });
-    assert.equal(invocationPhrase(m), "model-invocation disabled, not user-invokable");
+    assert.equal(skillInvocationPosture(m), "model-invocation disabled, not user-invokable");
   });
 });
 
