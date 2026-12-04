@@ -8,6 +8,7 @@ import { scanJavaScript } from "./standards-javascript.js";
 import { JAVASCRIPT_EXTENSIONS } from "./standards-javascript-files.js";
 import { readLizardReport } from "./standards-lizard-report.js";
 import { crossCheckScan, jscpdSourceCount } from "./standards-scan-coverage.js";
+import { scanSuppressions, type SuppressionScan } from "./standards-suppressions.js";
 
 /** Directories every general tool should ignore (vendored / generated code). */
 const EXCLUDE_DIRS = [
@@ -199,6 +200,8 @@ export interface GeneralScan {
   };
   duplication: { report: DuplicationReport; didNotRun: boolean; issue?: string; sources?: number };
   size: { findings: SizeFinding[]; didNotRun: boolean; issue?: string };
+  /** Suppression comments per file. A scan without this field leaves the count unverified. */
+  suppressions?: SuppressionScan;
 }
 
 async function runLizard(cwd: string): Promise<GeneralScan["complexity"]> {
@@ -305,11 +308,12 @@ async function runScc(cwd: string): Promise<GeneralScan["size"]> {
 }
 
 export async function scanGeneral(cwd: string): Promise<GeneralScan> {
-  const [lizard, javascript, duplication, size] = await Promise.all([
+  const [lizard, javascript, duplication, size, suppressions] = await Promise.all([
     runLizard(cwd),
     scanJavaScript(cwd),
     runJscpd(cwd),
     runScc(cwd),
+    scanSuppressions(cwd),
   ]);
   const complexity = lizard.didNotRun
     ? lizard
@@ -325,5 +329,5 @@ export async function scanGeneral(cwd: string): Promise<GeneralScan> {
           didNotRun: false,
           engines: javascript.files.length ? "lizard + typescript" : "lizard",
         };
-  return crossCheckScan({ complexity, duplication, size }, duplication.sources);
+  return crossCheckScan({ complexity, duplication, size, suppressions }, duplication.sources);
 }

@@ -108,6 +108,7 @@ function runGeneral(ctx: GateContext): Promise<StandardsCheckResult[]> {
       duplication: baselineGet(baseline, "standards", "duplication"),
       size: baselineGet(baseline, "standards", "size"),
       sizeMetrics: baselineGet(baseline, "standards", "size_metrics"),
+      suppressionMetrics: baselineGet(baseline, "standards", "suppression_metrics"),
     },
   });
 }

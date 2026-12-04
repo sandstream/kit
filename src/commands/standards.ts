@@ -11,7 +11,7 @@ import { resolveConfigPath } from "../cli-shared.js";
 import type { Baseline } from "../baseline.js";
 
 /**
- * General metrics use TypeScript, Lizard, jscpd and scc.
+ * General metrics use TypeScript, Lizard, jscpd, scc and a suppression-comment count.
  * Results warn by default. Enforcement rejects new findings and incomplete analysis.
  */
 /**
@@ -38,6 +38,7 @@ async function freezeStandardsBaseline(baseline: Baseline, cwd: string): Promise
   baselineSet(baseline, "standards", "duplication", general.duplication);
   baselineSet(baseline, "standards", "size", general.size);
   baselineSet(baseline, "standards", "size_metrics", general.sizeMetrics);
+  baselineSet(baseline, "standards", "suppression_metrics", general.suppressionMetrics);
 
   const lang = (await detectStack(cwd)).language;
   let specificCount = 0;
@@ -64,6 +65,7 @@ async function freezeStandardsBaseline(baseline: Baseline, cwd: string): Promise
     general.complexity.length +
     general.duplication.length +
     general.size.length +
+    general.suppressionMetrics.length +
     specificCount +
     pluginKeys.length +
     platformKeys.length

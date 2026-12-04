@@ -10,6 +10,7 @@ import {
   complexityMetricKey,
   sizeKey,
   sizeMetricKey,
+  suppressionMetricKey,
   DEFAULT_STANDARDS_THRESHOLDS,
   type GeneralScan,
 } from "./check-standards.js";
@@ -84,6 +85,7 @@ const CLEAN_SCAN: GeneralScan = {
   complexity: { findings: [{ file: "src/a.ts", fn: "foo", ccn: 3, length: 20 }], didNotRun: false },
   duplication: { report: { percentage: 1.2, pairs: [] }, didNotRun: false },
   size: { findings: [{ file: "src/a.ts", lines: 100 }], didNotRun: false },
+  suppressions: { findings: [], didNotRun: false },
 };
 
 // A scan that breaches every threshold.
@@ -97,12 +99,13 @@ const DIRTY_SCAN: GeneralScan = {
     didNotRun: false,
   },
   size: { findings: [{ file: "src/huge.ts", lines: 1200 }], didNotRun: false },
+  suppressions: { findings: [{ file: "src/huge.ts", count: 1 }], didNotRun: false },
 };
 
 describe("check-standards — checkStandards gating", () => {
   it("passes cleanly when all metrics are under threshold", async () => {
     const r = await checkStandards({ scan: CLEAN_SCAN });
-    assert.equal(r.length, 3);
+    assert.equal(r.length, 4);
     assert.ok(r.every((x) => x.status === "pass"));
   });
 
@@ -188,7 +191,7 @@ describe("check-standards — checkStandards gating", () => {
   it("respects overridden thresholds", async () => {
     // raise the ceilings above the dirty values → all pass
     const r = await checkStandards({
-      scan: DIRTY_SCAN,
+      scan: { ...DIRTY_SCAN, suppressions: CLEAN_SCAN.suppressions },
       thresholds: {
         maxComplexity: 50,
         maxFunctionLines: 400,
@@ -240,6 +243,56 @@ it("allows append-only changelog growth while retaining its frozen size identity
   const size = r.find((x) => x.name.startsWith("file size"));
   assert.equal(size?.status, "warn");
   assert.equal(size?.severity, "low");
+});
+
+describe("check-standards — suppression ratchet", () => {
+  const withMarkers = (...findings: Array<{ file: string; count: number }>): GeneralScan => ({
+    ...CLEAN_SCAN,
+    suppressions: { findings, didNotRun: false },
+  });
+  const frozen = { suppressionMetrics: [suppressionMetricKey({ file: "src/a.ts", count: 2 })] };
+  const run = async (scan: GeneralScan, enforce = true) =>
+    (await checkStandards({ scan, enforce, baseline: frozen })).find((x) =>
+      x.name.startsWith("suppressions"),
+    );
+
+  it("fails a new marker in a frozen file under --enforce, and warns without it", async () => {
+    const scan = withMarkers({ file: "src/a.ts", count: 3 });
+    const fail = await run(scan);
+    assert.equal(fail?.status, "fail");
+    assert.match(fail?.files?.[0] ?? "", /src\/a\.ts \(3 suppression\(s\), 2 frozen\)/);
+    assert.equal((await run(scan, false))?.status, "warn");
+    assert.equal((await run(scan, false))?.severity, "medium");
+  });
+
+  it("passes a removed marker: the count may fall freely", async () => {
+    const lower = await run(withMarkers({ file: "src/a.ts", count: 1 }));
+    assert.equal(lower?.status, "warn");
+    assert.equal(lower?.severity, "low");
+    assert.equal((await run(withMarkers()))?.status, "pass");
+  });
+
+  it("passes a moved marker: same file, same count", async () => {
+    const moved = await run(withMarkers({ file: "src/a.ts", count: 2 }));
+    assert.equal(moved?.status, "warn");
+    assert.equal(moved?.severity, "low");
+  });
+
+  it("fails a new file with any marker, and names test files apart", async () => {
+    const r = await run(
+      withMarkers({ file: "src/a.ts", count: 2 }, { file: "src/b.test.ts", count: 1 }),
+    );
+    assert.equal(r?.status, "fail");
+    assert.match(r?.detail ?? "", /1 file\(s\) gained a suppression comment \(1 test file\(s\)\)/);
+    assert.deepEqual(r?.files, ["src/b.test.ts (1 suppression(s), 0 frozen)"]);
+  });
+
+  it("treats a scan without a suppression count as unverified, failing under --enforce", async () => {
+    const { suppressions: _omitted, ...rest } = CLEAN_SCAN;
+    const r = await run(rest);
+    assert.equal(r?.status, "fail");
+    assert.equal(r?.didNotRun, true);
+  });
 });
 
 describe("check-standards — collectStandardsKeys", () => {
