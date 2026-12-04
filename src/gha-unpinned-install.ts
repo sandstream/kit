@@ -271,20 +271,25 @@ function finding(
   };
 }
 
+/** The rows for one command line: each unpinned or unverifiable spec it installs. */
+function rowsOf(text: string, where: string, file: string): SecurityCheckResult[] {
+  const rows: SecurityCheckResult[] = [];
+  for (const install of simpleCommands(text).map(installOf)) {
+    for (const spec of install?.specs ?? []) {
+      const v = install && verdict(spec, install.eco);
+      if (install && v && v !== "pinned") rows.push(finding(where, file, install, spec, v));
+    }
+  }
+  return rows;
+}
+
 /** Flag packages installed or run by name without an exact version in `run:` steps. Pure. */
 export function auditUnpinnedInstalls(content: string, file: string): SecurityCheckResult[] {
   const out = new Map<string, SecurityCheckResult>();
   for (const step of parseSteps(content)) {
     for (const cmd of runCommands(step)) {
-      for (const words of simpleCommands(cmd.text)) {
-        const install = installOf(words);
-        if (!install) continue;
-        for (const spec of install.specs) {
-          const v = verdict(spec, install.eco);
-          if (!v || v === "pinned") continue;
-          const row = finding(at(file, cmd.line), file, install, spec, v);
-          if (!out.has(row.name)) out.set(row.name, row);
-        }
+      for (const row of rowsOf(cmd.text, at(file, cmd.line), file)) {
+        if (!out.has(row.name)) out.set(row.name, row);
       }
     }
   }
