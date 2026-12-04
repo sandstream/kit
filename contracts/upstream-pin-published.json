@@ -1,0 +1,15 @@
+{
+  "$comment": "When each version contracts/upstream-watch.json pins was published, keyed <row id>@<pinned>. Written by node scripts/upstream-watch.mjs --record-pins; a bump without it has no entry and fails src/scanner-pin-cooling.test.ts.",
+  "published": {
+    "scanner/bumblebee@0.1.2": "2026-06-18T15:14:54Z",
+    "scanner/guarddog@3.2.0": "2026-08-12T11:11:33.487956Z",
+    "scanner/hadolint@2.15.1": "2026-07-31T10:10:16Z",
+    "scanner/jscpd@5.4.3": "2026-11-08T06:53:40.360Z",
+    "scanner/license-checker@25.0.1": "2019-01-10T19:30:32.196Z",
+    "scanner/lizard@1.26.1": "2026-11-16T11:22:07.700548Z",
+    "scanner/scc@4.1.0": "2026-09-07T22:41:49Z",
+    "scanner/semgrep@1.186.0": "2026-11-18T00:22:47.885605Z",
+    "scanner/trivy@0.76.2": "2026-11-05T12:50:18Z",
+    "scanner/trufflehog@3.100.0": "2026-11-19T22:36:12Z"
+  }
+}

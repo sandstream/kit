@@ -38,6 +38,13 @@ CI runs Linux and Windows (`.github/workflows/windows.yml`, four shards plus `wi
 **No CI job runs macOS.** A macOS-specific path is unverified until someone runs it on a Mac, so
 say so in the PR instead of claiming it works.
 
+## Scanner bumps take their version from the upstream watch
+
+A scanner bump takes its version from the upstream watch report (`node scripts/upstream-watch.mjs`, the row's
+`newest outside the 14-day cooling period`), records its publish time with `--record-pins`, and is pushed on the
+predictable branch `upstream/<tool>-<version>`, so two sessions bumping the same tool meet on one branch instead of
+opening two PRs; `src/scanner-pin-cooling.test.ts` fails CI on a pin still inside its cooling period.
+
 ## Changelog entries are fragments
 
 Do not edit `CHANGELOG.md` in a pull request. Add `changes/<name>.md` with the entry under its

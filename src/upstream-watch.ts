@@ -353,6 +353,12 @@ function cooledNote(cooled: WatchResult["cooled"]): string[] {
   ];
 }
 
+/** The publish time of the version an entry pins, from the feed's publish times. */
+export function pinnedPublished(entry: WatchEntry, observed: Observation): string | undefined {
+  if (!entry.pinned || entry.pinned === "latest") return undefined;
+  return observed.published?.[entry.pinned.replace(/^v/, "")];
+}
+
 /**
  * Classify one entry. `observed` is null when the lookup threw. With `cooling`, a pinned row also
  * names the newest version outside the cooling period.

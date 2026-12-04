@@ -4,6 +4,9 @@
 //
 //   node scripts/upstream-watch.mjs [--json] [--write-baseline [--only=<id prefix>[,…]]] > report.md
 //
+// --record-pins writes each pinned version's publish time to contracts/upstream-pin-published.json,
+// keyed `<id>@<pinned>`, and touches no baseline. Run it in the PR that moves a pin: src/scanner-pin-cooling.test.ts fails
+// while the pinned version is inside the cooling period.
 // --json prints the same rows as JSON instead of markdown. Every pinned row with a release feed
 // names the newest version outside the cooling period (`cooled`), by `kit triage`'s rule and
 // limit; a scanner bump takes its version from there.
@@ -20,14 +23,17 @@ import {
   evaluate,
   needsAttention,
   observe,
+  pinnedPublished,
   renderJson,
   renderReport,
 } from "../dist/upstream-watch.js";
 
 const CONTRACT = join(import.meta.dirname, "..", "contracts", "upstream-watch.json");
+const PIN_TIMES = join(import.meta.dirname, "..", "contracts", "upstream-pin-published.json");
 const args = process.argv.slice(2);
 const writeBaseline = args.includes("--write-baseline");
 const asJson = args.includes("--json");
+const recordPins = args.includes("--record-pins");
 const only = args
   .find((a) => a.startsWith("--only="))
   ?.slice("--only=".length)
@@ -53,14 +59,16 @@ const today = new Date().toISOString().slice(0, 10);
 // The limit kit triage applies in this repo: [supply_chain] min_release_age_days, else 14.
 const limit = limitFrom(await supplyChainConfig(join(import.meta.dirname, "..")), process.env);
 const cooling = { limit, now: Date.now() };
-const results = [];
-for (const entry of contract.entries) {
+async function observeEntry(entry) {
   try {
-    results.push(evaluate(entry, await observe(entry.source, fetchJson), undefined, cooling));
+    return evaluate(entry, await observe(entry.source, fetchJson), undefined, cooling);
   } catch (error) {
-    results.push(evaluate(entry, null, error instanceof Error ? error.message : String(error)));
+    return evaluate(entry, null, error instanceof Error ? error.message : String(error));
   }
 }
+
+const results = [];
+for (const entry of contract.entries) results.push(await observeEntry(entry));
 
 const report = asJson ? renderJson(results, today) : renderReport(results, today);
 process.stdout.write(report);
@@ -70,7 +78,7 @@ process.stderr.write(`${attention} of ${results.length} upstream(s) need a look\
 if (process.env.GITHUB_OUTPUT)
   appendFileSync(process.env.GITHUB_OUTPUT, `attention=${attention}\n`);
 
-if (writeBaseline) {
+function writeBaselines() {
   for (const entry of contract.entries) {
     if (only && !only.some((prefix) => entry.id.startsWith(prefix))) continue;
     const result = results.find((r) => r.id === entry.id);
@@ -81,3 +89,26 @@ if (writeBaseline) {
   writeFileSync(CONTRACT, JSON.stringify(contract, null, 2) + "\n");
   process.stderr.write(`baseline written to ${CONTRACT}\n`);
 }
+
+/** Publish times of the versions pinned now, keyed `<id>@<pinned>`; old pins drop out. */
+function recordPinTimes() {
+  const file = JSON.parse(readFileSync(PIN_TIMES, "utf8"));
+  const published = {};
+  for (const entry of contract.entries) {
+    if (!entry.pinned || entry.pinned === "latest") continue;
+    const key = `${entry.id}@${entry.pinned}`;
+    const observed = results.find((r) => r.id === entry.id)?.observed;
+    // A failed lookup, or a feed that does not list the pinned version, keeps a recorded value.
+    const at = (observed && pinnedPublished(entry, observed)) ?? file.published[key];
+    if (at) published[key] = at;
+    else process.stderr.write(`${key}: no publish time found, not recorded\n`);
+  }
+  file.published = Object.fromEntries(
+    Object.entries(published).sort(([a], [b]) => a.localeCompare(b)),
+  );
+  writeFileSync(PIN_TIMES, JSON.stringify(file, null, 2) + "\n");
+  process.stderr.write(`pin publish times written to ${PIN_TIMES}\n`);
+}
+
+if (writeBaseline) writeBaselines();
+if (recordPins) recordPinTimes();
