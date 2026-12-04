@@ -131,24 +131,70 @@ jobs:
           KIT_TEST_SHARD: ${{ matrix.shard }}/4
         run: npm test
 
+  # The same suite on the newest Node line. The shards above run Node 22, the floor that
+  # package.json's engines names, so code that needs a newer API fails there. This job covers the
+  # other end: users who run kit on Node 26. mise.toml pins node = "22" for local work, and
+  # mise-action puts that Node first on PATH, so MISE_NODE_VERSION overrides it here and a step
+  # fails the job if the tests would run on any other major.
+  linux-node-26:
+    name: node 26 shard ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      MISE_NODE_VERSION: "26"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: "npm"
+
+      - name: Provision pinned standards tools
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+
+      - name: The tests run on Node 26
+        run: |
+          node --version
+          case "$(node --version)" in v26.*) ;; *) echo "::error::expected Node 26, got $(node --version)"; exit 1 ;; esac
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Test (shard ${{ matrix.shard }}/4)
+        env:
+          KIT_TEST_SHARD: ${{ matrix.shard }}/4
+        run: npm test
+
   # The single result. Its name is the one branch rules and the review gate read
   # (scripts/agent-review-gate.mjs MAIN_CHECKS), so it stays. It passes only when the checks job
-  # and every shard passed; a failed, cancelled or skipped one fails it.
+  # and every shard on both Node lines passed; a failed, cancelled or skipped one fails it.
   build-and-test:
     name: build-and-test
-    needs: [checks, linux-shard]
+    needs: [checks, linux-shard, linux-node-26]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: The checks job and every Linux shard must have passed
+      - name: The checks job and every Linux shard, on Node 22 and 26, must have passed
         env:
           CHECKS: ${{ needs.checks.result }}
           SHARDS: ${{ needs.linux-shard.result }}
+          NODE26: ${{ needs.linux-node-26.result }}
         run: |
-          echo "checks: $CHECKS, linux-shard: $SHARDS"
+          echo "checks: $CHECKS, linux-shard: $SHARDS, node 26: $NODE26"
           test "$CHECKS" = "success"
           test "$SHARDS" = "success"
+          test "$NODE26" = "success"
 
   # Over 400 net new lines in src/**/*.test.ts and *.test-support.ts fails, unless a commit on the
   # branch carries a `Test-Growth: <reason>` trailer (scripts/test-growth.mjs, also a step of
