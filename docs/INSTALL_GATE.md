@@ -76,6 +76,33 @@ slash command (`/plugin install`, `/extensions install`, `/skills link`), which 
 hook, the installers of harnesses whose hook kit does not wire, and Antigravity's store contents,
 which kit does not triage.
 
+## Adding an MCP server from the shell
+
+`claude mcp add <name> -- <command…>`, `codex mcp add <name> -- <command…>` and `gemini mcp add
+<name> <command> [args…]` store a launch command that the agent runs at every start, outside every
+hook. `claude mcp add x -- npx -y <pkg>` therefore runs `<pkg>` as surely as `npx -y <pkg>` does, so
+the gate reads the stored command as if it ran now:
+
+- everything after the first `--` is the command (Claude Code's `-e`/`--env` takes several values, so
+  the options before it never move it); without `--`, the command starts at the second operand, after
+  each CLI's value options (`--scope`, `--transport`, `--env`, `--header`, Codex's `--url` and OAuth
+  options, Gemini's `--timeout`, `--description` and tool filters);
+- `claude mcp add-json <name> '<json>'` is read the same way, from the JSON's `command` and `args`;
+- the command goes through the same runner triage as a typed one: `npx`, `bunx`, `pnpm dlx`, `uvx`,
+  `uv tool run`, `pipx run`, also inside `cmd /c` or `sh -c`, with the same refusals (an alternate
+  registry, an unreadable target);
+- a launch the gate does not triage passes, as it does when typed (`node ./server.js`, a local binary);
+  so does a remote server (`--transport http|sse`, Codex's `--url`, a URL operand, JSON with only a
+  `url`), which fetches no package when it is added;
+- an add with no command (`claude mcp add x --`, `codex mcp add x`) or with JSON that does not parse to
+  a string `command` and string `args` is refused (`UNVERIFIED MCP SERVER`, fail-closed).
+
+The same reading applies through the agent's npm package (`npx @openai/codex mcp add …`), a shell
+string, `cd … &&` or an absolute path. Not covered: a server added by editing `.mcp.json`,
+`~/.claude.json`, `~/.codex/config.toml` or another harness's MCP file directly, `claude mcp
+add-from-claude-desktop` (it imports servers from Claude Desktop's file), Amazon Q's `q mcp add --command`,
+and harnesses that add servers only from their UI (Cursor, OpenCode, Cline, Windsurf).
+
 ## Removing a worktree
 
 `gate-bash` refuses `git worktree remove --force` (also `-f`, `-f -f` and any prefix of `--force`) as a
