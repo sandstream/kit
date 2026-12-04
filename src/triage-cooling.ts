@@ -7,7 +7,9 @@
  * candidate is the FIRST published release that fixes an advisory for the version the lockfile pins
  * now. Two narrower rules keep the waiver from becoming a way round the cooling period:
  *
- *   - It comes from OSV and nothing else. A release that calls itself a security fix is not one.
+ *   - It comes from an advisory source and nothing else: OSV, or for npm also the npm advisory DB
+ *     (the registry's bulk endpoint, which `npm audit` reads; `triage-cooling-npm-advisories.ts`).
+ *     Either one is enough; the waived line names it. A release that calls itself a fix is not one.
  *   - A newer release than the first fixed one is not waived. An old advisory about the version in
  *     use must not let a brand new release through under its cover.
  *
@@ -25,6 +27,12 @@ import { join } from "node:path";
 import { resolveInstalledVersion } from "./upstream-installed.js";
 import { readRegularFileIfPresent } from "./upstream-safe-read.js";
 import { pipName, pypiJsonUrl, pypiReleaseTimes } from "./triage-cooling-pypi.js";
+import {
+  npmAdvisoryLookup,
+  npmAdvisoryWaiver,
+  type NpmAdvisoryLookup,
+  type WaiverVerdict,
+} from "./triage-cooling-npm-advisories.js";
 import {
   defaultInstallLocator,
   npmProbes,
@@ -46,6 +54,7 @@ export interface SupplyChainConfig {
 }
 
 const DEFAULT_COOLING_DAYS = 14;
+const NPM_REGISTRY = "https://registry.npmjs.org";
 const DAY_MS = 86_400_000;
 const NPM_NAME = /^(@[A-Za-z0-9._-]+\/)?[A-Za-z0-9._-]+$/;
 const STABLE = /^(\d+)\.(\d+)\.(\d+)$/;
@@ -208,6 +217,8 @@ export interface CoolingInput {
   now: number;
   /** A lookup, or the reason advisories must not be queried (air-gap). */
   osv: OsvLookup | { skipped: string };
+  /** npm only: the npm advisory DB, a second source. Absent for pip and under air-gap. */
+  npmAdvisories?: NpmAdvisoryLookup;
   /** How the suggested older version is spelled: npm's `pkg@1.2.3` (default) or pip's `pkg==1.2.3`. */
   pin?: "@" | "==";
 }
@@ -225,15 +236,9 @@ export interface CoolingResult {
   held: boolean;
 }
 
-type Waiver = { waived: string } | { note?: string };
-
-async function waiver(input: CoolingInput): Promise<Waiver> {
-  const { pkg, version, current, osv } = input;
-  if (!current)
-    return {
-      note:
-        input.currentNote ?? "no current version known, so a security patch cannot be recognised",
-    };
+/** The OSV verdict. A refusal (`block`) stands whatever another source says. */
+async function osvWaiver(input: CoolingInput, current: string): Promise<WaiverVerdict> {
+  const { pkg, version, osv } = input;
   if (typeof osv !== "function") return { note: `advisories not queried: ${osv.skipped}` };
   const [before, after] = [await osv(pkg, current), await osv(pkg, version)];
   if (!before || !after) return { note: "advisories could not be checked" };
@@ -242,15 +247,38 @@ async function waiver(input: CoolingInput): Promise<Waiver> {
   if (gone.length === 0 || !currentTriple) return {};
   for (const vuln of gone) {
     const fixed = firstFixed(vuln, pkg, currentTriple);
-    if (!fixed) return { note: `${plain(vuln.id)} names no fixed version` };
+    if (!fixed) return { note: `${plain(vuln.id)} names no fixed version`, block: true };
     const first = lowestPublishedFrom(input.versions, fixed);
     if (first !== version) {
-      return {
-        note: `the first release that fixes ${plain(vuln.id)} is ${plain(pkg)}@${plain(first)}`,
-      };
+      const note = `the first release that fixes ${plain(vuln.id)} is ${plain(pkg)}@${plain(first)}`;
+      return { note, block: true };
     }
   }
-  return { waived: gone.map((v) => plain(v.id)).join(", ") };
+  return { waived: gone.map((v) => plain(v.id)).join(", "), source: "OSV" };
+}
+
+/**
+ * OSV first, then the npm advisory DB when OSV neither waived nor refused. Either source can waive;
+ * a failed source adds a note and never waives, so with both down the hold stands as before.
+ */
+async function waiver(input: CoolingInput): Promise<WaiverVerdict> {
+  const { current } = input;
+  if (!current)
+    return {
+      note:
+        input.currentNote ?? "no current version known, so a security patch cannot be recognised",
+    };
+  const fromOsv = await osvWaiver(input, current);
+  if ("waived" in fromOsv || fromOsv.block || !input.npmAdvisories) return fromOsv;
+  const fromNpm = await npmAdvisoryWaiver(input.npmAdvisories, {
+    pkg: input.pkg,
+    current,
+    candidate: input.version,
+    published: input.versions,
+  });
+  if ("waived" in fromNpm || fromNpm.block) return fromNpm;
+  const notes = [fromOsv.note, fromNpm.note].filter(Boolean);
+  return notes.length > 0 ? { note: notes.join("; ") } : {};
 }
 
 /** The cooling verdict for one release. Pure but for the injected advisory lookup. */
@@ -269,7 +297,9 @@ export async function coolingCheck(input: CoolingInput): Promise<CoolingResult> 
       ? `current ${plain(input.current)} from ${input.currentFrom}`
       : undefined;
   if ("waived" in result) {
-    const why = ["the first release that does", source].filter(Boolean).join("; ");
+    const why = ["the first release that does", source, `source: ${result.source}`]
+      .filter(Boolean)
+      .join("; ");
     const fact = `cooling: waived, ${plain(version)} fixes ${result.waived} (${why})`;
     return { lines: [`  . ${fact}`], held: false };
   }
@@ -475,7 +505,7 @@ export function registrySource(
   }
   if (!npm) return { url: pypiJsonUrl(mirror || "https://pypi.org", pkg), parse: pypiReleaseTimes };
   return {
-    url: registryUrl(mirror || "https://registry.npmjs.org", pkg),
+    url: registryUrl(mirror || NPM_REGISTRY, pkg),
     parse: (doc) => {
       const d = doc as { versions?: Record<string, unknown>; time?: Record<string, string> } | null;
       return d?.versions && d.time ? { versions: Object.keys(d.versions), times: d.time } : null;
@@ -552,6 +582,11 @@ export async function applyCooling(
     currentNote: current.note,
     now: deps.now(),
     osv: osvFor(deps, air.enabled, type === "npm" ? "npm" : "PyPI"),
+    // The registry triage already read; under air-gap advisories stay with the OSV mirror alone.
+    npmAdvisories:
+      type === "npm" && !air.enabled
+        ? npmAdvisoryLookup(deps.postJson, deps.env.KIT_NPM_REGISTRY?.trim() || NPM_REGISTRY)
+        : undefined,
     pin: type === "npm" ? "@" : "==",
   });
   return fold(verdict);

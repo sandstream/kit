@@ -63,6 +63,22 @@ export const report = (version: string) =>
     "",
   ].join("\n");
 
+/** An npm advisory as the registry's bulk endpoint lists it (the source `npm audit` reads). */
+export const npmAdvisory = (ghsa: string, vulnerable: string) => ({
+  id: 1,
+  url: `https://github.com/advisories/${ghsa}`,
+  severity: "high",
+  vulnerable_versions: vulnerable,
+});
+
+const BULK = "/-/npm/v1/security/advisories/bulk";
+
+/** The bulk answer: the advisories listed for the package, as the registry gives them for any version asked. */
+function bulkAnswer(raw: string, bulk: Map<string, unknown[]>): Record<string, unknown[]> {
+  const asked = Object.keys(JSON.parse(raw) as Record<string, string[]>);
+  return Object.fromEntries(asked.filter((n) => bulk.has(n)).map((n) => [n, bulk.get(n) ?? []]));
+}
+
 /** A local registry and OSV, started once for the calling describe block and reset before each test. */
 export function localServices() {
   let server: Server;
@@ -70,7 +86,9 @@ export function localServices() {
   const registry = new Map<string, unknown>();
   /** OSV answers by name@version. */
   const osv = new Map<string, OsvVuln[]>();
-  const state = { down: false, calls: 0 };
+  /** The registry's bulk advisories by package name. */
+  const bulk = new Map<string, unknown[]>();
+  const state = { down: false, calls: 0, bulkDown: false, bulkCalls: 0 };
   const dirs: string[] = [];
 
   before(async () => {
@@ -88,6 +106,17 @@ export function localServices() {
           const vulns = osv.get(`${q.package.name}@${q.version}`) ?? [];
           res.writeHead(200, { "content-type": "application/json" });
           res.end(JSON.stringify(vulns.length ? { vulns } : {}));
+        });
+        return;
+      }
+      if (req.method === "POST" && req.url === BULK) {
+        state.bulkCalls++;
+        let raw = "";
+        req.on("data", (c) => (raw += c));
+        req.on("end", () => {
+          if (state.bulkDown) return void res.writeHead(500).end("down");
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(bulkAnswer(raw, bulk)));
         });
         return;
       }
@@ -109,8 +138,8 @@ export function localServices() {
   beforeEach(() => {
     registry.clear();
     osv.clear();
-    state.down = false;
-    state.calls = 0;
+    bulk.clear();
+    Object.assign(state, { down: false, calls: 0, bulkDown: false, bulkCalls: 0 });
   });
 
   /** The packument: published maps a version to the days ago it was published. */
@@ -142,5 +171,5 @@ export function localServices() {
     };
     return applyCooling(cwd, "npm", "fixture", { passed: true, output: report(version) }, deps);
   };
-  return { registry, osv, state, publish, project, run, url: () => base };
+  return { registry, osv, bulk, state, publish, project, run, url: () => base };
 }
