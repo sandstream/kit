@@ -20,6 +20,22 @@ function detectWith(dir: string, installed: Record<string, string | null>) {
   return detectStack(dir, { installedVersion: async (tool) => installed[tool] ?? null });
 }
 
+describe("detectStack: a repo that declares no Node version", () => {
+  it("pins the installed Node major, and 22 only when none is installed", async () => {
+    // The fallback was always "22". On Node 26, `kit init` wrote node = "22" for a new TypeScript
+    // project and its own lock step then failed: "installed 26.14.0 does not satisfy 22".
+    const dir = await mkdtemp(join(tmpdir(), "kit-detect-none-"));
+    await makeProject(dir, { "package.json": JSON.stringify({ name: "x" }) });
+    try {
+      assert.equal((await detectWith(dir, { node: "26.14.0" })).tools.node, "26");
+      assert.equal((await detectWith(dir, { node: "v22.23.5" })).tools.node, "22");
+      assert.equal((await detectWith(dir, { node: null })).tools.node, "22", "none installed");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("detectStack: a declared range is kept, not narrowed to its floor", () => {
   it("engines >=20.0.0 pins the installed Node 22, not 20", async () => {
     // `>=20.0.0` became `node = "20"`, and `kit init` then failed on the Node 22 it ran on.

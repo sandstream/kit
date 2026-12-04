@@ -499,16 +499,19 @@ describe("global flags before the command word", () => {
 
 describe("kit upgrade rejects a typo'd flag instead of doing something else", () => {
   let tempDir: string;
+  // The Node this test runs on: a fixed "22" failed the happy path on Node 26 ("installed 26.14.0
+  // does not satisfy 22"), which is kit doing its job, not the regression this test looks for.
+  const NODE_MAJOR = process.versions.node.split(".")[0];
   const LOCK = `{
   "tools": {
-    "node": { "version": "22", "source": "mise", "installedAt": "2020-01-01T00:00:00.000Z" }
+    "node": { "version": "${NODE_MAJOR}", "source": "mise", "installedAt": "2020-01-01T00:00:00.000Z" }
   }
 }
 `;
 
   beforeEach(async () => {
     tempDir = await mkdtemp(join(tmpdir(), "kit-upgradeflag-"));
-    await writeFile(join(tempDir, ".kit.toml"), '[tools]\nnode = "22"\n', "utf-8");
+    await writeFile(join(tempDir, ".kit.toml"), `[tools]\nnode = "${NODE_MAJOR}"\n`, "utf-8");
     await mkdir(join(tempDir, ".kit"), { recursive: true });
     await writeFile(join(tempDir, ".kit", "cli-lock.json"), LOCK, "utf-8");
   });
