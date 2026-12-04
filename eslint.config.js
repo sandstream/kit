@@ -100,12 +100,6 @@ export const portabilityPlugin = {
 /** Existing hits, each with the reason it stays. Lowering a count is free; raising one is a protected change. */
 const PORTABILITY_ALLOW = {
   "posix-shell": {
-    "src/check-security.ts": {
-      count: 3,
-      reason:
-        "checkServiceExposure runs `sh -c` for `command -v ollama` and `ss`/`netstat`. Without sh (Windows) " +
-        "exec fails and the Ollama and Remote API rows read skip, Ollama as `not installed`: a known Windows gap.",
-    },
     "src/commands/mcp.ts": {
       count: 1,
       reason:
