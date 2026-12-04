@@ -311,6 +311,37 @@ export function acceptRules(root: string, home: string, env: Record<string, unkn
   return rows.length;
 }
 
+/**
+ * Add the Claude Code user-level rules kit itself just wrote (`kit agent-config --user`) to the
+ * accepted baseline, so removing one later is reported like any accepted deny rule. Only rules
+ * present in the user file as deny rules are added; nothing is removed. Without a baseline nothing is written:
+ * the first `kit check` records every rule, these included. Returns how many were added.
+ */
+export function acceptKitUserRules(
+  home: string,
+  env: Record<string, unknown>,
+  rules: string[],
+  o: Omit<Opts, "record"> = {},
+): number {
+  const b = readBaseline(home);
+  if (b.accepted === null) return 0;
+  const wanted = new Set(rules.map(shown));
+  const today = o.today ?? new Date().toISOString().slice(0, 10);
+  const accepted = new Set(b.accepted);
+  const seen = { ...b.seen };
+  let added = 0;
+  for (const r of rowsOf(home, home, env, { ...o, record: true })) {
+    if (r.harness !== "Claude Code" || r.scope !== "user" || r.kind !== "deny") continue;
+    if (!wanted.has(r.rule)) continue;
+    seen[keyOf(r)] ??= today;
+    if (accepted.has(keyOf(r))) continue;
+    accepted.add(keyOf(r));
+    added++;
+  }
+  if (added > 0) writeBaseline(home, { accepted: [...accepted], seen });
+  return added;
+}
+
 /** The ledger as text lines for `kit agent-audit`. Pure. */
 export function ledgerLines(l: Ledger): string[] {
   const head = `agent rules (${l.rows.length}) read from ${l.read.join(", ")}`;

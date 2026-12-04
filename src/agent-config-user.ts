@@ -3,6 +3,15 @@
  * `~/.claude/settings.json`, which Claude Code applies in every project on the machine. A clone,
  * a new worktree or a repo kit never set up is gated from the first tool call.
  *
+ * The same file gets the secret-read floor the project writer puts in `.claude/settings.json`: the
+ * seven `Read(...)` deny rules (`KIT_READ_DENY_RULES`) and, off native Windows, the credential dirs
+ * in `sandbox.filesystem.denyRead`. kit-research `rules-that-never-load-vs-kit` (D2) measured that a
+ * project kit never configured got none of them. Claude Code merges list settings across scopes
+ * (code.claude.com/docs/en/settings, "Lists merge instead of overriding"), so these add to a
+ * project's own rules. kit does not set `sandbox.enabled` at user level: that would sandbox every
+ * shell command in every project, which is the user's call. The denyRead applies wherever a sandbox
+ * is on.
+ *
  * It reuses the project installers in `agent-config.ts`, pointed at the home directory, so the
  * hook entries, the fail-closed `onFailure: "block"` and the refresh of a stale command are the
  * same. Two things differ, because the user file holds settings for every project:
@@ -12,10 +21,15 @@
  *     `kit memory install` does for the same file).
  * The home directory comes from `os.homedir()`: HOME on POSIX, USERPROFILE on Windows.
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { installEnvWriteGate, installInstallGate, type HookInstallResult } from "./agent-config.js";
+import {
+  KIT_READ_DENY_RULES,
+  addCredentialDenyRead,
+  mergeDenyRules,
+} from "./agent-config-strict.js";
 import { gateSettingsFile } from "./gate-settings.js";
 import { userSettingsPath } from "./gate-liveness-user.js";
 import { isReadOnlyMode } from "./read-only-mode.js";
@@ -28,6 +42,36 @@ export interface UserGatesResult {
   /** Where the file as it was is kept, when kit copied it. */
   backup?: string;
   gates: { gate: "gate-bash" | "gate-env"; result: HookInstallResult }[];
+  /** The secret-read floor, once the file could be merged into. */
+  floor?: UserReadFloor;
+}
+
+/** What the secret-read floor added to the user file. */
+export interface UserReadFloor {
+  addedDeny: string[];
+  addedDenyRead: string[];
+  /** Claude Code's sandbox does not run on native Windows, so no denyRead is written there. */
+  denyRead: "written" | "skipped-win32";
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The keys kit merges into, each with the shape it must already have when present. */
+const SHAPES: { path: string[]; array: boolean }[] = [
+  { path: ["hooks"], array: false },
+  { path: ["hooks", "PreToolUse"], array: true },
+  { path: ["permissions"], array: false },
+  { path: ["permissions", "deny"], array: true },
+  { path: ["sandbox"], array: false },
+  { path: ["sandbox", "filesystem"], array: false },
+  { path: ["sandbox", "filesystem", "denyRead"], array: true },
+];
+
+function valueAt(doc: unknown, path: string[]): unknown {
+  let v = doc;
+  for (const key of path) v = isObject(v) ? v[key] : undefined;
+  return v;
 }
 
 /** Why the existing file cannot be merged into, or null when it can (or does not exist). */
@@ -40,15 +84,30 @@ function refusal(path: string): string | null {
     const why = err instanceof Error ? err.message : String(err);
     return `${path} is not valid JSON (${why}); refusing to overwrite it, which would drop your other settings. Fix or move it, then re-run`;
   }
-  const isObject = (v: unknown) => typeof v === "object" && v !== null && !Array.isArray(v);
   if (!isObject(doc)) return `${path} is not a JSON object; refusing to overwrite it`;
-  const hooks = (doc as { hooks?: unknown }).hooks;
-  if (hooks !== undefined && !isObject(hooks)) return `${path}: "hooks" is not an object`;
-  const pre = (hooks as { PreToolUse?: unknown } | undefined)?.PreToolUse;
-  if (pre !== undefined && !Array.isArray(pre)) {
-    return `${path}: "hooks.PreToolUse" is not an array`;
+  for (const { path: keys, array } of SHAPES) {
+    const v = valueAt(doc, keys);
+    if (v === undefined || (array ? Array.isArray(v) : isObject(v))) continue;
+    return `${path}: "${keys.join(".")}" is not an ${array ? "array" : "object"}`;
   }
   return null;
+}
+
+interface FloorSettings {
+  permissions?: { deny?: string[] };
+  sandbox?: { filesystem?: { denyRead?: string[] } };
+}
+
+/** Merge the Read deny rules and (off native Windows) the credential denyRead into `file`. */
+function writeReadFloor(file: string, platform: NodeJS.Platform): UserReadFloor {
+  const doc = (existsSync(file) ? JSON.parse(readFileSync(file, "utf-8")) : {}) as FloorSettings;
+  const merged = mergeDenyRules(((doc.permissions ??= {}).deny ??= []), KIT_READ_DENY_RULES);
+  const win = platform === "win32";
+  const addedDenyRead = win ? [] : addCredentialDenyRead((doc.sandbox ??= {}));
+  if (merged.added.length > 0 || merged.moved || addedDenyRead.length > 0) {
+    writeFileSync(file, JSON.stringify(doc, null, 2) + "\n", "utf-8");
+  }
+  return { addedDeny: merged.added, addedDenyRead, denyRead: win ? "skipped-win32" : "written" };
 }
 
 function textOf(path: string): string | null {
@@ -67,8 +126,14 @@ function overall(before: string | null, after: string | null, gates: UserGatesRe
   return { action: before === after ? ("unchanged" as const) : ("updated" as const) };
 }
 
-/** Write `gate-bash` and `gate-env` into `<home>/.claude/settings.json`, merging into what is there. */
-export async function installUserGates(home: string = homedir()): Promise<UserGatesResult> {
+/**
+ * Write `gate-bash`, `gate-env` and the secret-read floor into `<home>/.claude/settings.json`,
+ * merging into what is there.
+ */
+export async function installUserGates(
+  home: string = homedir(),
+  platform: NodeJS.Platform = process.platform,
+): Promise<UserGatesResult> {
   const file = userSettingsPath(home);
   if (isReadOnlyMode()) return { file, action: "skipped", detail: "read-only mode", gates: [] };
   const refused = refusal(file);
@@ -90,7 +155,45 @@ export async function installUserGates(home: string = homedir()): Promise<UserGa
     { gate: "gate-bash", result: await installInstallGate(home) },
     { gate: "gate-env", result: await installEnvWriteGate(home) },
   ];
-  return { file, ...overall(before, textOf(file), gates), backup, gates };
+  let floor: UserReadFloor;
+  try {
+    floor = writeReadFloor(file, platform);
+  } catch (err) {
+    const detail = `deny rules: ${err instanceof Error ? err.message : String(err)}`;
+    return { file, action: "failed", detail, backup, gates };
+  }
+  return { file, ...overall(before, textOf(file), gates), backup, gates, floor };
+}
+
+const DENYREAD_LINES: Record<UserReadFloor["denyRead"], (added: number) => string> = {
+  written: (n) =>
+    n > 0
+      ? `${n} credential dir(s) added; it applies wherever the sandbox is on (kit does not turn it on at user level)`
+      : "already present",
+  "skipped-win32": () => "not written: Claude Code's sandbox does not run on native Windows",
+};
+
+function floorLines(f: UserReadFloor): string[] {
+  const deny =
+    f.addedDeny.length > 0
+      ? `${f.addedDeny.length} added (credential dirs, .env*, .env.example carved out)`
+      : "already present";
+  return [
+    `  Read deny rules: ${deny}`,
+    `  sandbox.filesystem.denyRead: ${DENYREAD_LINES[f.denyRead](f.addedDenyRead.length)}`,
+  ];
+}
+
+/**
+ * What each harness gets at user level from `kit agent-config --user`, and the ones that get
+ * nothing there: their gates are written per project only.
+ */
+export function userFloorCoverage(): string[] {
+  return [
+    `Claude Code: gate-bash, gate-env, ${KIT_READ_DENY_RULES.length} Read deny rules, sandbox denyRead (~/.claude/settings.json)`,
+    "Codex: gate-bash only, once trusted in /hooks (no gate-env: apply_patch sends patch text, not a file write; no read deny rule)",
+    "No user-level floor (run `kit agent-config` in each project): Amazon Q, Kiro, Factory Droid, Augment, Antigravity, Gemini CLI, Cursor, OpenCode, Cline, Aider (no pre-tool hook at all)",
+  ];
 }
 
 /** Lines that say what `installUserGates` did, for the command to print. */
@@ -99,9 +202,11 @@ export function describeUserGates(r: UserGatesResult): string[] {
   for (const { gate, result } of r.gates) {
     lines.push(`  ${gate}: ${result.action}${result.detail ? ` (${result.detail})` : ""}`);
   }
+  if (r.floor) lines.push(...floorLines(r.floor));
   if (r.backup) lines.push(`the file as it was: ${r.backup}`);
   if (r.action !== "failed" && r.action !== "skipped") {
-    lines.push("Claude Code now runs these gates in every project on this machine.");
+    const what = r.floor ? "these gates and deny rules" : "these gates";
+    lines.push(`Claude Code now runs ${what} in every project on this machine.`);
   }
   return lines;
 }

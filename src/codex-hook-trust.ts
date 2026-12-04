@@ -242,7 +242,24 @@ function readText(path: string): string | null {
 
 /** The keys a project's `.codex/config.toml` can appear under in a hook-state key. */
 function configPathKeys(root: string): Set<string> {
-  const file = join(root, ".codex", "config.toml");
+  return filePathKeys(join(root, ".codex", "config.toml"));
+}
+
+/**
+ * kit's gate hooks in the Codex config file at `file` (text `text`), each with the trust the user
+ * config `userToml` gives it. For the user layer both are `$CODEX_HOME/config.toml`.
+ */
+export function codexGateTrust(
+  file: string,
+  text: string,
+  userToml: string,
+): (CodexGateHook & { trust: CodexHookTrust })[] {
+  const keys = filePathKeys(file);
+  return codexGateHooks(text).map((h) => ({ ...h, trust: codexHookTrust(h, userToml, keys) }));
+}
+
+/** The keys a config file can appear under in a hook-state key: as given, resolved and real. */
+function filePathKeys(file: string): Set<string> {
   const paths = [file, resolve(file)];
   try {
     paths.push(realpathSync(file));

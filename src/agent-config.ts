@@ -822,7 +822,7 @@ function refreshSettingsGateCommand(
   return { found, updated };
 }
 
-function replaceTomlGateCommand(content: string, sub: string, desired: string): string {
+export function replaceTomlGateCommand(content: string, sub: string, desired: string): string {
   const escapedSub = sub.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const commandLine = new RegExp(
     `^([ \\t]*command[ \\t]*=[ \\t]*)(["'])([^\\n]*\\b${escapedSub}\\b[^\\n]*)\\2([ \\t]*)$`,
@@ -1229,9 +1229,17 @@ async function rewriteWiredCodexGate(w: {
   }
 }
 
+/**
+ * kit's gate-bash as one Codex PreToolUse block for `matcher`. Single-quoted TOML literals: the
+ * invocation has double quotes but no single quotes.
+ */
+export function codexGateTomlBlock(matcher: string, desired: string): string {
+  return `\n[[hooks.PreToolUse]]\nmatcher = '${matcher}'\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = '${desired}'\n`;
+}
+
 /** kit's gate-bash for the orchestration MCP tools, as a Codex PreToolUse block (TOML literals). */
 function codexOrchestrationBlock(desired: string): string {
-  return `\n[[hooks.PreToolUse]]\nmatcher = '${ORCHESTRATION_MCP_MATCHER}'\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = '${desired}'\n`;
+  return codexGateTomlBlock(ORCHESTRATION_MCP_MATCHER, desired);
 }
 
 async function writeInstallGateCodex(cwd: string): Promise<HookInstallResult> {
