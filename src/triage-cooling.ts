@@ -446,6 +446,16 @@ function osvFor(
   };
 }
 
+/** npm's advisory DB on the registry triage already read; under air-gap only an OSV mirror is asked. */
+function npmAdvisoriesFor(
+  type: string,
+  deps: CoolingDeps,
+  air: AirGapView,
+): NpmAdvisoryLookup | undefined {
+  if (type !== "npm" || air.enabled) return undefined;
+  return npmAdvisoryLookup(deps.postJson, deps.env.KIT_NPM_REGISTRY?.trim() || NPM_REGISTRY);
+}
+
 /** Put the cooling lines before the score and, when the period holds the pass back, take the verdict away. */
 export function withCoolingLines(output: string, result: CoolingResult): string {
   if (result.lines.length === 0) return output;
@@ -582,11 +592,7 @@ export async function applyCooling(
     currentNote: current.note,
     now: deps.now(),
     osv: osvFor(deps, air.enabled, type === "npm" ? "npm" : "PyPI"),
-    // The registry triage already read; under air-gap advisories stay with the OSV mirror alone.
-    npmAdvisories:
-      type === "npm" && !air.enabled
-        ? npmAdvisoryLookup(deps.postJson, deps.env.KIT_NPM_REGISTRY?.trim() || NPM_REGISTRY)
-        : undefined,
+    npmAdvisories: npmAdvisoriesFor(type, deps, air),
     pin: type === "npm" ? "@" : "==",
   });
   return fold(verdict);

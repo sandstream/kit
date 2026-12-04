@@ -14,7 +14,7 @@ import { localServices, lock, npmAdvisory, report, vuln } from "./triage-cooling
 const GHSA = "GHSA-w3gc-668g-rf8f";
 
 describe("applyCooling: the npm advisory DB as a second waiver source", () => {
-  const { osv, bulk, state, publish, project, run, url } = localServices();
+  const { osv, bulk, state, publish, project, run } = localServices();
   const locked = () => project({ "package.json": "{}", "package-lock.json": lock("7.1.0") });
 
   it("waives the first fix the npm advisory DB names when OSV has no npm record", async () => {
@@ -55,6 +55,11 @@ describe("applyCooling: the npm advisory DB as a second waiver source", () => {
     );
     assert.equal(r.passed, true);
   });
+});
+
+describe("applyCooling: what the npm advisory DB must not waive", () => {
+  const { osv, bulk, state, publish, project, run, url } = localServices();
+  const locked = () => project({ "package.json": "{}", "package-lock.json": lock("7.1.0") });
 
   it("holds when the candidate is affected by the same advisory", async () => {
     publish({ "7.1.0": 300, "7.1.1": 5 }, "7.1.1");
