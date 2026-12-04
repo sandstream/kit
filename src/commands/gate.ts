@@ -364,17 +364,38 @@ async function gitEgressTargets(command: string, hosts: string[]): Promise<strin
 }
 
 /**
+ * The WebFetch half of `kit gate-egress`: the host of `tool_input.url` must be inside the signed
+ * `[scope].egress`; an unreadable URL or no verified scope denies (src/broker/fetch-tool.ts).
+ */
+async function gateFetchEgress(payload: unknown, url: unknown): Promise<boolean> {
+  const { fetchEgressDenial } = await import("../broker/fetch-tool.js");
+  const { profileBrokerPolicy } = await import("../exec-broker/profile-policy.js");
+  const { policy } = await profileBrokerPolicy(process.cwd());
+  const why = fetchEgressDenial(url, policy ? policy.egress.allow : null);
+  if (why === null) return true;
+  await auditGateDeny("gate-egress", why, sessionIdOf(payload));
+  return await gateDeny(
+    "egress-gate",
+    `${why}\nDeclare the host in .kit-profile.toml [scope].egress and re-sign: \`kit profile sign\`.`,
+  );
+}
+
+/**
  * `kit gate-egress` — PreToolUse egress-gate (exec-broker, Pillar 3). Reads the pending tool
  * call on stdin; if it is a Bash command with explicit http(s) network targets, they must all
  * be inside the SIGNED [scope].egress (via the signed profile policy — fail-closed: a wired gate
  * with no verified scope grants nothing). Off-scope → exit 2 + audit. Under a verified scope,
  * git network commands are resolved to their remote's host too (broker/git-remote-hosts.ts).
  * So are the host targets of bare-host network tools (`nc`, `ping`, `nmap`, `ssh`, …; see
- * broker/bare-hosts.ts), denied like a URL with no verified scope. Other commands pass through.
+ * broker/bare-hosts.ts), denied like a URL with no verified scope. A Claude Code WebFetch call is
+ * checked on its `url` (gateFetchEgress). Other commands pass through.
  */
 export async function cmdGateEgress(): Promise<boolean> {
   const payload = await readHookPayload();
   if (payload === null) return true; // unreadable envelope → never break the agent
+  const { fetchToolCall } = await import("../broker/fetch-tool.js");
+  const fetchCall = fetchToolCall(payload);
+  if (fetchCall) return await gateFetchEgress(payload, fetchCall.url);
   const { extractCommandFromHookPayload } = await import("../install-gate.js");
   const command = extractCommandFromHookPayload(payload);
   if (!command) return true; // not a shell command → allow

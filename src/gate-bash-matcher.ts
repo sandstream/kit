@@ -11,8 +11,9 @@
  * through gate liveness, and `kit agent-config` widens it in place.
  *
  * The opt-in `kit gate-egress` reads shell commands too (PowerShell's `Invoke-WebRequest` among
- * them) and was also installed with `Bash` alone, so the same reading and repair cover it, keyed on
- * its own subcommand; `kit agent-config --broker-gate` widens it.
+ * them) and the `url` of the `WebFetch` tool, so its matcher is `GATE_EGRESS_MATCHER`. It was
+ * installed with `Bash` alone, then `Bash|PowerShell`, so the same reading and repair cover it,
+ * keyed on its own subcommand; `kit agent-config --broker-gate` widens it.
  *
  * `gate-bash` also runs in a group of its own whose matcher selects the MCP tools that start or
  * steer another agent (`ORCHESTRATION_MCP_MATCHER`, src/orchestration-mcp-tools.ts). That group is
@@ -27,8 +28,17 @@ import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
 /** The matcher kit writes for `gate-bash`: an exact-name list, not a regular expression. */
 export const GATE_BASH_MATCHER = "Bash|PowerShell";
 
+/** The matcher kit writes for `gate-egress`: the shell tools and the WebFetch tool. */
+export const GATE_EGRESS_MATCHER = "Bash|PowerShell|WebFetch";
+
 /** The Claude Code tools that run shell commands. */
 const SHELL_TOOLS = ["Bash", "PowerShell"] as const;
+
+/** The Claude Code tools each shell gate must select, and the matcher that selects them. */
+const GATE_TOOLS: Record<ShellGate, { tools: readonly string[]; matcher: string }> = {
+  "gate-bash": { tools: SHELL_TOOLS, matcher: GATE_BASH_MATCHER },
+  "gate-egress": { tools: [...SHELL_TOOLS, "WebFetch"], matcher: GATE_EGRESS_MATCHER },
+};
 
 /**
  * Does a Claude Code matcher select `tool`? The documented rules ("Matcher patterns"): `*`, `""` or
@@ -56,8 +66,10 @@ const isGate =
     typeof hook.command === "string" && commandIncludesSubcommand(hook.command, sub);
 const holdsGate = (sub: ShellGate) => (g: PreToolUseGroup) =>
   g.matcher !== ORCHESTRATION_MCP_MATCHER && (g.hooks ?? []).some(isGate(sub));
-const coversShells = (g: PreToolUseGroup): boolean =>
-  SHELL_TOOLS.every((tool) => matcherSelects(g.matcher, tool));
+const covers =
+  (sub: ShellGate) =>
+  (g: PreToolUseGroup): boolean =>
+    GATE_TOOLS[sub].tools.every((tool) => matcherSelects(g.matcher, tool));
 
 /** The matchers of a shell gate's groups that miss a Claude Code shell tool. */
 export function staleShellGateMatchers(
@@ -65,7 +77,8 @@ export function staleShellGateMatchers(
   sub: ShellGate = "gate-bash",
 ): string[] {
   const holds = holdsGate(sub);
-  return groups.filter((g) => holds(g) && !coversShells(g)).map((g) => g.matcher ?? "");
+  const coversTools = covers(sub);
+  return groups.filter((g) => holds(g) && !coversTools(g)).map((g) => g.matcher ?? "");
 }
 
 /** The matchers of `gate-bash` groups that miss a Claude Code shell tool. */
@@ -110,15 +123,23 @@ export function staleShellGateDetail(
   for (const [sub, label, isWired, fix] of gates) {
     const stale = isWired ? staleGateBashMatchersFor(cwd, home, sub) : [];
     if (stale.length === 0) continue;
-    parts.push(`${label} matcher ${stale.map((m) => JSON.stringify(m)).join(", ")}`);
+    const tools = GATE_TOOLS[sub].tools;
+    const needs =
+      tools.length === 2
+        ? `both of Claude Code's shell tools (${tools.join(", ")})`
+        : `all of the Claude Code tools it reads (${tools.join(", ")})`;
+    parts.push(
+      `${label} matcher ${stale.map((m) => JSON.stringify(m)).join(", ")} does not select ${needs}`,
+    );
     repair.add(fix);
   }
   if (parts.length === 0) return null;
-  return `${parts.join("; ")} does not select both of Claude Code's shell tools (Bash, PowerShell), so a command run through the missing one is not gated. Run: ${[...repair].join(" and ")}`;
+  return `${parts.join("; ")}, so a call through a missing tool is not gated. Run: ${[...repair].join(" and ")}`;
 }
 
 /**
- * Widen every stale `gate-bash` group in place so `gate-bash` runs for both shell tools, once.
+ * Widen every stale `gate-bash` group in place so `gate-bash` runs for both shell tools, once
+ * (`gate-egress`: for the shell tools and WebFetch).
  * A group holding only kit's gate takes the new matcher. A gate that shares its group with other
  * hooks moves to a group of its own, so those hooks keep their matcher. A gate that another group
  * already covers is dropped rather than duplicated. Returns whether anything changed.
@@ -129,18 +150,20 @@ export function widenGateBashMatchers(
 ): boolean {
   const isGateBash = isGate(sub);
   const holdsGateBash = holdsGate(sub);
-  const stale = groups.filter((g) => holdsGateBash(g) && !coversShells(g));
-  let home = groups.find((g) => holdsGateBash(g) && coversShells(g));
+  const coversTools = covers(sub);
+  const { matcher } = GATE_TOOLS[sub];
+  const stale = groups.filter((g) => holdsGateBash(g) && !coversTools(g));
+  let home = groups.find((g) => holdsGateBash(g) && coversTools(g));
   for (const group of stale) {
     const hooks = group.hooks ?? [];
     if (!home && hooks.every(isGateBash)) {
-      group.matcher = GATE_BASH_MATCHER;
+      group.matcher = matcher;
       home = group;
       continue;
     }
     group.hooks = hooks.filter((h) => !isGateBash(h));
     if (!home) {
-      home = { matcher: GATE_BASH_MATCHER, hooks: hooks.filter(isGateBash) };
+      home = { matcher, hooks: hooks.filter(isGateBash) };
       groups.push(home);
     }
   }
