@@ -57,6 +57,27 @@ const INTERPRETERS = [
   "bash",
   "zsh",
 ];
+/**
+ * Container CLIs whose wildcard runs code the agent chooses (kit-research
+ * `elastic-agentic-offensive-frameworks-telemetry-vs-kit`, O2). With the daemon reachable,
+ * `docker run` starts any image with any command and can mount `/`, which is wider than
+ * `Bash(bash:*)`; it was labelled narrow. Counted: the whole CLI (`docker:*`) or its `exec`/`run`
+ * (`docker exec:*`, `docker run *`, `docker compose exec:*`, `docker container run:*`). Other
+ * subcommands (`docker ps:*`) and an exact command stay narrow.
+ */
+const CONTAINER_CLIS = new Set(["docker", "podman", "nerdctl", "kubectl"]);
+const CONTAINER_GROUPS = new Set(["compose", "container"]);
+
+/** A wildcard grant that lets a container CLI run a command of the agent's choosing. Pure. */
+function containerExecGrant(arg: string | null): boolean {
+  if (arg === null || !arg.includes("*")) return false;
+  const words = arg.replace(/:\*$/, " *").split(/\s+/).filter(Boolean);
+  if (!CONTAINER_CLIS.has(words[0] ?? "")) return false;
+  const sub = CONTAINER_GROUPS.has(words[1] ?? "") && words[0] !== "kubectl" ? 2 : 1;
+  const word = words[sub] ?? "";
+  return word === "*" || word === "exec" || word === "run";
+}
+
 const WEB_FAMILY = ["slack", "teams", "mail", "outlook", "discord", "github", "gitlab", "jira"]
   .concat(["atlassian", "confluence", "notion", "intercom", "zendesk", "browser", "chrome"])
   .concat(["playwright", "puppeteer", "fetch", "web", "search"]);
@@ -130,7 +151,10 @@ function bashLegs(grant: string, arg: string | null, out: Legs): void {
     out.vector.push(grant);
     out.payload.push(grant);
     out.egress.push(grant);
-  } else if (INTERPRETERS.includes(first) && (arg ?? "").includes("*")) {
+  } else if (
+    (INTERPRETERS.includes(first) && (arg ?? "").includes("*")) ||
+    containerExecGrant(arg)
+  ) {
     out.vector.push(grant);
     out.payload.push(grant);
     out.egress.push(grant);

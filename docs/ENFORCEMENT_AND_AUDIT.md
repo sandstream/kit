@@ -84,7 +84,13 @@ Deterministic, fail-closed, zero-LLM:
   accepts as the same switch. It reads through `sh -c`, `env`, `sudo`, `xargs`, `npx` / `npm exec`
   / `pnpm dlx`, `$(…)`, `cmd /c` and PowerShell `-Command` / `-EncodedCommand`, and through the
   herdr launcher: `herdr … --kind <agent> -- <argv>` is read as `<agent> <argv>`, and `herdr … --
-  <cmd …>` as `<cmd …>`; herdr commands without `--` start nothing and pass. The refusal names the
+  <cmd …>` as `<cmd …>`; herdr commands without `--` start nothing and pass. For this check
+  only, it also reads the command a container or another host runs: `docker`, `podman` and
+  `nerdctl` `exec|run` (and `container exec|run`), `docker compose exec|run` and `docker-compose`,
+  `kubectl exec|run … -- <cmd>`, and `ssh [options] <host> <cmd …>`, so `docker exec w claude
+  --dangerously-skip-permissions` and `kubectl exec p -- codex exec --yolo` are refused like the
+  bare agent. Install triage and the GitHub token actions do not read inside a container or on
+  another host. A Docker-socket mount or a privileged container is not refused by this check. The refusal names the
   flag and how to run the same agent with approvals on. T3 Code's `t3 thread start`, `t3 thread
   send`, `t3 workflow start` and `t3 workflow resume` are refused whatever their flags: they start
   or steer an agent at the project's default permission mode, which is Full access unless changed,
