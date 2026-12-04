@@ -14,7 +14,10 @@
  *     <plugin>/<version>/` holds each installed version. A plugin is turned on or off by
  *     `"<name>@<marketplace>": true|false` under `enabledPlugins` in `~/.claude/settings.json`, and
  *     a plugin the user has not set starts enabled (`defaultEnabled` defaults to `true`), so every
- *     user-scope install not set to `false` is read.
+ *     user-scope install not set to `false` is read. Run for a project, the project's
+ *     `.claude/settings.json` and then `.claude/settings.local.json` override the user's flag, as
+ *     Claude Code reads them (code.claude.com/docs/en/settings, "Settings precedence"): a plugin the
+ *     project turns off does not load there, so it is not reported there.
  *   - Codex (developers.openai.com/plugins/build/plugins): installs go to
  *     `~/.codex/plugins/cache/$MARKETPLACE_NAME/$PLUGIN_NAME/$VERSION/` and the user's choice is
  *     `[plugins."<plugin>@<marketplace>"] enabled = true` in `~/.codex/config.toml` (or
@@ -129,11 +132,29 @@ function claudePluginsRoot(home: string, env: Record<string, unknown>): string {
     : join(home, ".claude", "plugins");
 }
 
-/** Claude Code plugins enabled at user level: installed for the user and not turned off. */
-function claudePlugins(home: string, env: Record<string, unknown>): UserPlugin[] {
+/**
+ * The `enabledPlugins` flags that apply in `project`: the user's, then the project's shared and
+ * local settings, each overriding the one before. Without a project, the user's alone.
+ */
+function pluginFlags(home: string, project?: string): Obj {
+  const files = [join(home, ".claude", "settings.json")];
+  if (project !== undefined)
+    files.push(
+      join(project, ".claude", "settings.json"),
+      join(project, ".claude", "settings.local.json"),
+    );
+  const flags: Obj = {};
+  for (const file of files) {
+    const enabled = readJson(file)?.enabledPlugins;
+    if (isObj(enabled)) Object.assign(flags, enabled);
+  }
+  return flags;
+}
+
+/** Claude Code plugins enabled for the user (and the project, when given) and not turned off. */
+function claudePlugins(home: string, env: Record<string, unknown>, project?: string): UserPlugin[] {
   const root = claudePluginsRoot(home, env);
-  const enabled = readJson(join(home, ".claude", "settings.json"))?.enabledPlugins;
-  const flags = isObj(enabled) ? enabled : {};
+  const flags = pluginFlags(home, project);
   const installed = installedPaths(readJson(join(root, "installed_plugins.json")));
   const ids = new Set([
     ...installed.keys(),
@@ -180,15 +201,19 @@ function codexPlugins(codexDir: string): { plugins: UserPlugin[]; marketplaces: 
   return { plugins, marketplaces };
 }
 
-/** Every enabled user-level plugin of Claude Code and Codex, and Codex's marketplaces. */
+/**
+ * Every enabled user-level plugin of Claude Code and Codex, and Codex's marketplaces. `project`,
+ * when given, is the folder the agent runs in: its Claude Code settings can turn a plugin off.
+ */
 export function userPlugins(
   home: string,
   env: Record<string, unknown>,
   codexDir: string,
+  project?: string,
 ): { plugins: UserPlugin[]; marketplaces: string[] } {
   const codex = codexPlugins(codexDir);
   return {
-    plugins: [...claudePlugins(home, env), ...codex.plugins],
+    plugins: [...claudePlugins(home, env, project), ...codex.plugins],
     marketplaces: codex.marketplaces,
   };
 }
