@@ -48,6 +48,7 @@ import { cmdMonkeyTest } from "./commands/monkey-test.js";
 import { cmdMap } from "./commands/repomap.js";
 import { cmdBrowser } from "./commands/browser.js";
 import { cmdUsage } from "./commands/usage.js";
+import { cmdAgentPlugins } from "./commands/agent-plugins.js";
 import {
   cmdStatus,
   cmdHealth,
@@ -695,6 +696,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     handler: cmdAgentAudit,
     stability: "stable",
     help: "Audit agent, MCP, and hook configs for secrets, risky grants, and writes",
+  },
+  "agent-plugins": {
+    handler: cmdAgentPlugins,
+    stability: "experimental",
+    help: "Claude Code plugins for this project: which to turn off (nothing here uses them) and which from the installed catalogs are worth a look, from files and dependencies; --apply turns the first off in .claude/settings.local.json; never turns one on (--json)",
   },
   sentinel: {
     handler: cmdSentinel,

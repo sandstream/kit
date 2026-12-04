@@ -56,6 +56,7 @@ export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
   { command: "adr", subcommand: "freeze", operation: "adr-freeze" },
   { command: "agent-config", operation: "agent-config" },
   { command: "analyze", anyFlags: ["--write"], operation: "analyze-write" },
+  { command: "agent-plugins", anyFlags: ["--apply"], operation: "agent-plugins-apply" },
   { command: "audit", subcommand: "anchor", operation: "audit-anchor" },
   {
     command: "auth",

@@ -74,6 +74,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--portable-gates",
     "--user",
   ],
+  "agent-plugins": ["--apply", "--json"],
   airgap: ["--json"],
   analyze: [
     "--attest",

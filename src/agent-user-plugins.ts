@@ -125,7 +125,7 @@ function installedPaths(file: Obj | null): Map<string, string[]> {
 }
 
 /** The Claude Code plugins root: `$CLAUDE_CODE_PLUGIN_CACHE_DIR`, else `~/.claude/plugins`. */
-function claudePluginsRoot(home: string, env: Record<string, unknown>): string {
+export function claudePluginsRoot(home: string, env: Record<string, unknown>): string {
   const set = typeof env.CLAUDE_CODE_PLUGIN_CACHE_DIR === "string";
   return set && String(env.CLAUDE_CODE_PLUGIN_CACHE_DIR).trim() !== ""
     ? String(env.CLAUDE_CODE_PLUGIN_CACHE_DIR)

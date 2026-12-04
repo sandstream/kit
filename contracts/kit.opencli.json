@@ -147,6 +147,20 @@
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
+    "agent-plugins": {
+      "kind": "command",
+      "summary": "Claude Code plugins for this project: which to turn off (nothing here uses them) and which from the installed catalogs are worth a look, from files and dependencies; --apply turns the first off in .claude/settings.local.json; never turns one on (--json)",
+      "x-kit-accepted-flags": ["--apply","--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "all",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "airgap": {
       "commands": {
         "verify": {
