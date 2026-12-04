@@ -353,11 +353,14 @@ function pluginFileRows(p: UserPlugin, scanFiles: boolean): SecurityCheckResult[
 
 /** Every enabled user-level plugin of Claude Code and Codex, audited. */
 function userPluginRows(
+  root: string,
   home: string,
   env: Record<string, unknown>,
   claude: boolean,
 ): SecurityCheckResult[] {
-  const { plugins } = userPlugins(home, env, codexHome(home, env).dir);
+  // Run from a project (not the home folder), its settings can turn a Claude Code plugin off.
+  const project = claude ? root : undefined;
+  const { plugins } = userPlugins(home, env, codexHome(home, env).dir, project);
   return plugins.flatMap((p) => [
     ...pluginFileRows(p, claude || p.harness !== "Claude Code"),
     ...pluginRows(p),
@@ -419,7 +422,7 @@ export function runUserAgentAudit(
   const instructions = instructionRows(home, env, claude);
   const settings = claude ? userSettingsRows(root, home) : [];
   const codexHooks = codexHookRows(root, home, env);
-  const plugins = userPluginRows(home, env, claude);
+  const plugins = userPluginRows(root, home, env, claude);
   const rows = [...s.rows, ...instructions.rows, ...settings, ...codexHooks];
   if (rows.length === 0 && (s.scanned > 0 || instructions.read > 0)) {
     rows.push({
