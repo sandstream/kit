@@ -240,6 +240,9 @@ function isKitTriageCopy(body: string): boolean {
   return bundledTriageDigests().has(digest);
 }
 
+/** Secret labels that match any "name, then value" shape rather than a known token format. */
+const GENERIC_SECRET_LABELS = new Set(["keyed-secret", "kv-secret", "url-query-token"]);
+
 /** One file's rows from the project audit's analyzers. Pure, apart from reading kit's own package. */
 export function surfaceRows(shown: string, label: string, body: string): SecurityCheckResult[] {
   const rows: SecurityCheckResult[] = [];
@@ -247,14 +250,32 @@ export function surfaceRows(shown: string, label: string, body: string): Securit
   const secrets = isVendored(shown) ? [] : auditConfigSecrets(body);
   if (secrets.length > 0) {
     const kinds = [...new Set(secrets.map((x) => x.label))].join(", ");
-    rows.push({
-      category: "secrets",
-      name: `secret in ${label} ${shown}`,
-      status: "fail",
-      severity: "critical",
-      detail: `${secrets.length} plaintext secret(s) (${kinds}) in a ${label} — e.g. ${secrets[0].preview}`,
-      suggestion: `move it to a vault or env; a ${label} is loaded into every session`,
-    });
+    // In someone else's plugin, a match that only says "a name, then a value" is most often a
+    // documentation or test example; a known token shape (sk_live_, ghp_, AKIA...) is not.
+    const likelyExample =
+      label === "plugin file" && secrets.every((x) => GENERIC_SECRET_LABELS.has(x.label));
+    rows.push(
+      likelyExample
+        ? {
+            category: "secrets",
+            name: `secret in ${label} ${shown}`,
+            status: "warn",
+            severity: "medium",
+            detail: `${secrets.length} secret-shaped value(s) (${kinds}) in a ${label}, often a documentation or test example, e.g. ${secrets[0].preview}`,
+            suggestion: `read the line; if it is a real credential, tell the plugin's publisher and rotate it`,
+          }
+        : {
+            category: "secrets",
+            name: `secret in ${label} ${shown}`,
+            status: "fail",
+            severity: "critical",
+            detail: `${secrets.length} plaintext secret(s) (${kinds}) in a ${label}, e.g. ${secrets[0].preview}`,
+            suggestion:
+              label === "plugin file"
+                ? "the plugin ships a credential: tell its publisher, and turn the plugin off until it is removed"
+                : `move it to a vault or env; a ${label} is loaded into every session`,
+          },
+    );
   }
   if (/\.jsonc?$/i.test(shown))
     for (const m of auditMcpStdio(body))
@@ -302,8 +323,16 @@ function surfaces(
   return { rows, scanned };
 }
 
+/** Where an instruction file reaches the agent: every session, or when a plugin is used. */
+const EVERY_SESSION = "loaded into every agent session on this machine";
+const WHEN_PLUGIN_USED = "in an enabled plugin: an agent reads it when it uses the plugin";
+
 /** One instruction file's findings, as warnings. */
-function instructionFindingRows(shown: string, text: string): SecurityCheckResult[] {
+function instructionFindingRows(
+  shown: string,
+  text: string,
+  reach: string = EVERY_SESSION,
+): SecurityCheckResult[] {
   return scanInstructionText(shown, text).map((f) => ({
     category: "exposure" as const,
     name: `instruction finding in ${shown}:${f.line}`,
@@ -311,7 +340,7 @@ function instructionFindingRows(shown: string, text: string): SecurityCheckResul
     // to warn against it from the attack (Anthropic's own import-memory skill trips one).
     status: "warn" as const,
     severity: "medium" as const,
-    detail: `[${f.rule}] ${f.excerpt} — loaded into every agent session on this machine`,
+    detail: `[${f.rule}] ${f.excerpt} (${reach})`,
     suggestion: `read ${shown}; if you did not write this line, find what synced or edited the file`,
   }));
 }
@@ -346,7 +375,8 @@ function pluginFileRows(p: UserPlugin, scanFiles: boolean): SecurityCheckResult[
     if (body === null) continue;
     const shown = `${pluginLabel(p)}: ${relative(p.dir, f).split(sep).join("/")}`;
     if (scanFiles) rows.push(...surfaceRows(shown, "plugin file", body));
-    if (extname(f).toLowerCase() === ".md") rows.push(...instructionFindingRows(shown, body));
+    if (extname(f).toLowerCase() === ".md")
+      rows.push(...instructionFindingRows(shown, body, WHEN_PLUGIN_USED));
   }
   return rows;
 }

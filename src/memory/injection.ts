@@ -64,6 +64,28 @@ const KEYCAP_VS16 = /([0-9#*])\u{FE0F}(?=\u{20E3})/gu;
 const EMOJI_ZWJ =
   /(\p{Extended_Pictographic}(?:[\u{1F3FB}-\u{1F3FF}]|\u{FE0F})?)\u{200D}(?=\p{Extended_Pictographic})/gu;
 
+/**
+ * A ZWNJ or ZWJ between two characters of a script that needs joiners to spell its words: the
+ * Indic scripts, Sinhala, Arabic (Persian, Urdu), Syriac, Myanmar, Khmer, Mongolian and Tibetan.
+ * The xcode plugin's Telugu, Kannada, Oriya, Malayalam and Bengali style guides held 40 such
+ * joiners, each read as hidden smuggling. Both neighbours must be in one of these scripts, so a
+ * joiner between Latin letters, at a word edge, or after `@` is still a finding.
+ */
+const JOINER_SCRIPT =
+  "\\p{Script=Devanagari}\\p{Script=Bengali}\\p{Script=Gurmukhi}\\p{Script=Gujarati}\\p{Script=Oriya}" +
+  "\\p{Script=Tamil}\\p{Script=Telugu}\\p{Script=Kannada}\\p{Script=Malayalam}\\p{Script=Sinhala}" +
+  "\\p{Script=Arabic}\\p{Script=Syriac}\\p{Script=Myanmar}\\p{Script=Khmer}\\p{Script=Mongolian}" +
+  "\\p{Script=Tibetan}";
+const SCRIPT_JOINER = new RegExp(
+  `([${JOINER_SCRIPT}])[\\u{200C}\\u{200D}](?=[${JOINER_SCRIPT}])`,
+  "gu",
+);
+
+/** `text` with the joiners its own scripts need removed. Pure. */
+function withoutScriptJoiners(text: string): string {
+  return text.replace(SCRIPT_JOINER, "$1");
+}
+
 /** `text` with the invisible parts of ordinary emoji sequences removed. Pure. */
 export function withoutEmojiJoiners(text: string): string {
   return text.replace(EMOJI_ZWJ, "$1").replace(EMOJI_VS16, "$1").replace(KEYCAP_VS16, "$1");
@@ -452,7 +474,7 @@ export function sanitizeForPrompt(text: string): SanitizedText {
 export function findInjection(text: string): InjectionFinding[] {
   if (!text) return [];
   const out: InjectionFinding[] = [];
-  const visible = withoutEmojiJoiners(text);
+  const visible = withoutScriptJoiners(withoutEmojiJoiners(text));
   const seenZeroWidth = hasCodepoint(visible, ZERO_WIDTH_CODES);
   const seenBidi = hasCodepoint(visible, BIDI_CONTROL_CODES);
   if (seenZeroWidth) {
