@@ -3,9 +3,13 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { loadConfig } from "./config.js";
-import { hasFlag, readOnlyFlag } from "./utils/flags.js";
-import { envTruthy } from "./utils/flags.js";
+import { hasFlag } from "./utils/flags.js";
+import {
+  applyReadOnlyAndPolicy,
+  GATE_VERBS,
+  readOnlyFloorRefused,
+  usageRefused,
+} from "./cli-policy.js";
 import { generateCompletions } from "./completions.js";
 import { checkForUpdate, postCommandNoticesAllowed, printUpdateNotice } from "./update-check.js";
 import { SKIPPED_COMMITS_LOG } from "./hooks.js";
@@ -13,13 +17,9 @@ import { isAgentHookEntry } from "./hook-entry.js";
 import { cmdFix } from "./fix.js";
 import { c } from "./utils/colors.js";
 import { SUBCOMMAND_HELP } from "./subcommand-help.js";
-import {
-  commandUsageError,
-  normalizeCommandArgs,
-  rejectCommandFlags,
-} from "./command-validation.js";
+import { normalizeCommandArgs } from "./command-validation.js";
 import { didYouMean } from "./utils/didYouMean.js";
-import { KIT_FILE, resolveConfigPath } from "./cli-shared.js";
+import { KIT_FILE } from "./cli-shared.js";
 import { reportUnexpectedCliError } from "./cli-error.js";
 import { cmdEnv } from "./commands/env.js";
 import { cmdContext } from "./commands/context.js";
@@ -319,108 +319,8 @@ function answeredBeforePolicy(
     process.exitCode = cmdVersion() ? 0 : 1;
     return true;
   }
-  const usageError = commandUsageError(ownArgs, args);
-  if (usageError) {
-    if (hasFlag(ownArgs, "--json")) console.log(JSON.stringify({ ok: false, error: usageError }));
-    console.error(usageError);
-    process.exitCode = 2;
-    return true;
-  }
   const flagCommand = command ?? "check";
-  if (Object.hasOwn(COMMANDS, flagCommand) && rejectCommandFlags(flagCommand)) {
-    process.exitCode = GATE_VERBS.has(flagCommand) ? 2 : 1;
-    return true;
-  }
-  return false;
-}
-
-/** Refuse before a handler runs. A gate verb exits 2, so the refusal blocks the guarded operation. */
-function refuseBeforeDispatch(message: string, ownArgs: string[], flagCommand: string): void {
-  if (hasFlag(ownArgs, "--json")) console.log(JSON.stringify({ ok: false, error: message }));
-  console.error(message);
-  process.exitCode = GATE_VERBS.has(flagCommand) ? 2 : 1;
-}
-
-/** A missing configuration file gives no config. An unreadable or invalid file is reported as invalid. */
-async function loadPolicyConfig(): Promise<{
-  invalid: boolean;
-  config?: Awaited<ReturnType<typeof loadConfig>>;
-}> {
-  try {
-    return { invalid: false, config: await loadConfig(resolveConfigPath()) };
-  } catch (error) {
-    const absent = error instanceof Error && "code" in error && error.code === "ENOENT";
-    return { invalid: !absent };
-  }
-}
-
-/**
- * Read-only flag, project policy and their environment. Returns false when main must stop:
- * the exit code is already set. Invalid configuration must not disable policy for handlers
- * that do not reload it.
- */
-async function applyReadOnlyAndPolicy(ownArgs: string[], flagCommand: string): Promise<boolean> {
-  // Activate read-only mode early so subsequent code paths see the env var.
-  // Honored gates: writeSecretToBackend, grantElevation, installHooks, and
-  // every kit-plugin write surface (vercel env-set, github secret-put,
-  // stripe webhook-create, etc).
-  const readOnly = readOnlyFlag(ownArgs);
-  if (readOnly.kind === "invalid") {
-    console.error(
-      `${c.red}invalid value for ${readOnly.flag}: "${readOnly.value}" (expected no value, or a truthy value: 1, true, yes, on)${c.reset}`,
-    );
-    process.exitCode = 2;
-    return false;
-  }
-
-  const loaded = await loadPolicyConfig();
-  if (loaded.invalid) {
-    refuseBeforeDispatch(
-      "Could not read or validate project configuration. Check .kit.toml.",
-      ownArgs,
-      flagCommand,
-    );
-    return false;
-  }
-  const cfgForPolicy = loaded.config;
-
-  if (readOnly.kind === "active") {
-    const { activateReadOnlyMode } = await import("./read-only-mode.js");
-    activateReadOnlyMode("flag");
-  } else if (envTruthy(process.env.KIT_READ_ONLY)) {
-    const { activateReadOnlyMode } = await import("./read-only-mode.js");
-    activateReadOnlyMode("env");
-  }
-
-  // Compute + export KIT_POLICY_HASH (policy identity, for classifiers / agents reading the env)
-  // and KIT_POLICY_DENY (the resolved refusals, for the plugin packages). Also honors
-  // `[policy].default_mode = "read-only"` as a third source for the
-  // read-only gate above (after flag + env-var).
-  try {
-    if (cfgForPolicy?.policy) {
-      // Both policy env vars in one call: the hash (which policy is in force) and the resolved deny
-      // list the `kit-plugin-*` packages read, since they are standalone zero-dep packages kit-core
-      // never calls and the environment is the only channel that reaches them. See `installPolicyEnv`.
-      const { installPolicyEnv } = await import("./policy-gate.js");
-      await installPolicyEnv(cfgForPolicy.policy);
-      // Forces read-only regardless of KIT_READ_ONLY's value (a "0" must not defeat policy);
-      // activateReadOnlyMode() itself no-ops when read-only is already active, so the only
-      // way to skip it is for read-only to already be on (RO-2: this used to skip on any
-      // KIT_READ_ONLY string, including "0" and "false").
-      if (cfgForPolicy.policy.default_mode === "read-only") {
-        const { activateReadOnlyMode } = await import("./read-only-mode.js");
-        activateReadOnlyMode("policy");
-      }
-    }
-  } catch {
-    refuseBeforeDispatch(
-      "Could not initialize project policy. No command was run.",
-      ownArgs,
-      flagCommand,
-    );
-    return false;
-  }
-  return true;
+  return usageRefused(ownArgs, args, flagCommand, Object.hasOwn(COMMANDS, flagCommand));
 }
 
 /** Completions use a shell argument. Returns false for an unknown shell, exit code set. */
@@ -462,24 +362,7 @@ async function runRegisteredHandler(
   handler: () => boolean | Promise<boolean>,
 ): Promise<boolean | undefined> {
   emitDeprecationWarning(resolved);
-  // READ-ONLY FLOOR. The 11 in-module guards are honest but were not exhaustive: a sweep
-  // over the claim "read-only mode refuses every mutation" found `identity init` minting a
-  // private key, `policy init` creating the policy doc, `check-gitignore --fix` rewriting
-  // .gitignore and `upgrade` rewriting both lock files, all exit 0, none audited. The
-  // defect was that nothing ENUMERATED the write surface, so refusing here, once, from a
-  // declared table is what makes the claim checkable (see read-only-surface.ts).
-  const { isReadOnlyMode } = await import("./read-only-mode.js");
-  if (isReadOnlyMode()) {
-    const { matchWriteSurface } = await import("./read-only-surface.js");
-    const mutation = matchWriteSurface(process.argv);
-    if (mutation) {
-      const { refuseWrite } = await import("./read-only-mode.js");
-      const refusal = await refuseWrite(mutation.operation, { command: resolved });
-      console.error(`${c.red}✗ ${refusal.reason}${c.reset}`);
-      process.exitCode = 1;
-      return undefined;
-    }
-  }
+  if (await readOnlyFloorRefused(resolved)) return undefined;
   // PreToolUse gates must fail CLOSED: an internal fault has to DENY (exit 2), never fall
   // through to the generic catch (exit 1 = non-blocking = the op would proceed).
   return GATE_VERBS.has(resolved) ? await runGateFailClosed(resolved, handler) : await handler();
@@ -1051,10 +934,6 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     help: "PreToolUse limits-gate: block (exit 2) a tool call once the session passes [governance.agent] max_session_minutes, max_tool_calls_per_session or max_child_agents",
   },
 };
-
-// PreToolUse deny gates: an internal fault in one must DENY (exit 2), never fall through to the
-// generic exit-1 path (non-blocking → the op would proceed). Dispatched via runGateFailClosed.
-const GATE_VERBS = new Set(["gate-bash", "gate-env", "gate-egress", "gate-fs", "gate-limits"]);
 
 // Derived surfaces — DO NOT hand-edit; add commands to COMMAND_REGISTRY above.
 // Single source of truth for kit's top-level command surface; referenced by main()

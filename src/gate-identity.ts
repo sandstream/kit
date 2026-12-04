@@ -57,7 +57,8 @@ function readSmall(path: string): string | null {
 function wrapperEntry(path: string): string | null {
   const body = readSmall(path);
   if (body === null || !body.includes(WRAPPER_MARKER)) return null;
-  const posix = body.match(/exec "[^"]+" "([^"]+)" "\$@"/);
+  // The wrapper's last line runs the CLI; an indented gate line before it runs gate.js.
+  const posix = body.match(/^exec "[^"]+" "([^"]+)" "\$@"$/m);
   if (posix) return posix[1];
   const cmd = body.match(/^"[^"]+" "([^"]+)" %\*\s*$/m);
   return cmd ? cmd[1] : null;
