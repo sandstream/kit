@@ -15,7 +15,14 @@
  * are invalid because the fingerprint is the stable key. kit-research
  * `twelve-security-repos-list-vs-kit` chose this adapter.
  *
- * Pure: a string in, findings out. No file, network or model access.
+ * The skill says whether a run finished in two other files of the same directory:
+ * `run-metadata.json` (`run_status`) and `coverage-ledger.json` (one status per coverage unit).
+ * `cloudflareRunFailure` reads them first. A run that does not say `complete`, or whose ledger
+ * leaves a unit unfinished, is a failed run, whatever `findings.json` holds: no finding from an
+ * incomplete run is evidence of a clean target (kit-research
+ * `cloudflare-security-audit-skill-vs-kit`, `rig-reviewers-plan`).
+ *
+ * Pure: strings in, findings out. No file, network or model access.
  */
 import type { SecurityCheckResult } from "../check-security.js";
 import type { IngestOutcome } from "./ingest.js";
@@ -24,6 +31,12 @@ type Severity = NonNullable<SecurityCheckResult["severity"]>;
 
 const VERDICTS = new Set(["confirmed", "needs_validation", "rejected"]);
 const SCORES = new Set(["informational", "low", "medium", "high", "critical"]);
+/** Ledger unit states whose work was left undone (the skill's own validator lists them). */
+const UNFINISHED = new Set(["planned", "in_progress", "candidate", "blocked", "deferred"]);
+/** The run states the skill writes besides `complete`; any other value is echoed as unknown. */
+const RUN_STATES = new Set(["in_progress", "incomplete"]);
+/** At most this many unfinished units are named; the rest are counted. */
+const NAMED_UNITS = 10;
 
 interface TraceStep {
   kind?: string;
@@ -140,4 +153,62 @@ export function ingestCloudflareAudit(parsed: unknown): IngestOutcome {
     };
   }
   return { ok: true, findings, notes };
+}
+
+/** A report-supplied word kit may echo: a short identifier, else a neutral stand-in. */
+function shown(value: unknown): string {
+  return typeof value === "string" && /^[A-Za-z0-9][\w.:/-]{0,79}$/.test(value)
+    ? value
+    : "(unnamed)";
+}
+
+function parsedJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Why `run-metadata.json` does not say the run completed, or null when it does. */
+function metadataProblem(text: string | undefined): string | null {
+  if (text === undefined) return "run-metadata.json is missing, so the run never said it completed";
+  const meta = parsedJson(text);
+  if (!isRecord(meta)) return "run-metadata.json is not a JSON object";
+  const status = meta.run_status;
+  if (status === "complete") return null;
+  const said =
+    typeof status !== "string"
+      ? "absent or not text"
+      : RUN_STATES.has(status)
+        ? JSON.stringify(status)
+        : "an unknown value";
+  const why = nonEmpty(meta.incomplete_reason) ? ` (${shown(meta.incomplete_reason)})` : "";
+  return `run_status is ${said}${why}, not "complete"`;
+}
+
+/** Why `coverage-ledger.json` does not show every unit finished, or null when it does. */
+function ledgerProblem(text: string | undefined): string | null {
+  if (text === undefined) return "coverage-ledger.json is missing, so coverage is unverified";
+  const ledger = parsedJson(text);
+  if (!Array.isArray(ledger)) return "coverage-ledger.json is not an array";
+  if (!ledger.every((unit) => isRecord(unit) && nonEmpty(unit.status)))
+    return "coverage-ledger.json has a unit without a status";
+  const open = (ledger as Record<string, string>[]).filter((unit) => UNFINISHED.has(unit.status));
+  if (open.length === 0) return null;
+  const named = open
+    .slice(0, NAMED_UNITS)
+    .map((unit) => `${shown(unit.coverage_id)} (${unit.status})`);
+  const more = open.length > NAMED_UNITS ? ` and ${open.length - NAMED_UNITS} more` : "";
+  return `the coverage ledger leaves ${open.length} coverage unit(s) unfinished: ${named.join(", ")}${more}`;
+}
+
+/**
+ * Why the run that wrote a `findings.json` is not a complete audit, or null when it says it is.
+ * Each argument is the file's text, or undefined when the file is absent or unreadable. The
+ * ledger cannot be mapped to findings or targets, so an unfinished unit fails the whole run.
+ */
+export function cloudflareRunFailure(metadata?: string, ledger?: string): string | null {
+  const problem = metadataProblem(metadata) ?? ledgerProblem(ledger);
+  return problem ? `Cloudflare audit run is not complete: ${problem}` : null;
 }

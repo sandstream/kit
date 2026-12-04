@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { ingestCloudflareAudit } from "./ingest-cloudflare-audit.js";
+import { cloudflareRunFailure, ingestCloudflareAudit } from "./ingest-cloudflare-audit.js";
 import { ingest, ingestStrict } from "./ingest.js";
 
 // Shapes follow the skill's own validator fixtures (validate-findings.test.cjs, MIT), trimmed to
@@ -130,5 +130,46 @@ describe("ingestCloudflareAudit refusals", () => {
     assert.deepEqual(ingest("cloudflare-audit", json), strict.findings);
     assert.deepEqual(ingest("cloudflare-audit", "[null]"), []);
     assert.equal(ingestStrict("cloudflare-audit", "not json").ok, false);
+  });
+});
+
+describe("cloudflareRunFailure", () => {
+  const complete = JSON.stringify({ run_status: "complete" });
+  const covered = JSON.stringify([{ coverage_id: "unit-a", status: "covered" }]);
+
+  it("accepts only a run that says complete with every ledger unit finished", () => {
+    assert.equal(cloudflareRunFailure(complete, covered), null);
+    assert.equal(cloudflareRunFailure(complete, "[]"), null);
+  });
+
+  it("fails a missing, unreadable, incomplete or unknown run status", () => {
+    const cases: [string | undefined, RegExp][] = [
+      [undefined, /run-metadata\.json is missing/],
+      ["{", /not a JSON object/],
+      ["[]", /not a JSON object/],
+      [JSON.stringify({ run_status: "incomplete" }), /run_status is "incomplete"/],
+      [JSON.stringify({ run_status: "in_progress" }), /run_status is "in_progress"/],
+      [JSON.stringify({ run_status: "Complete" }), /run_status is an unknown value/],
+      [
+        JSON.stringify({ run_status: "incomplete", incomplete_reason: "a b\u001b[31m" }),
+        /run_status is "incomplete" \(\(unnamed\)\)/,
+      ],
+      [JSON.stringify({}), /run_status is absent or not text/],
+    ];
+    for (const [metadata, why] of cases)
+      assert.match(cloudflareRunFailure(metadata, covered) ?? "", why);
+  });
+
+  it("names unfinished ledger units and counts those past the first ten", () => {
+    const units = Array.from({ length: 12 }, (_, i) => ({
+      coverage_id: `unit-${i}`,
+      status: i % 2 ? "blocked" : "deferred",
+    }));
+    const why = cloudflareRunFailure(complete, JSON.stringify(units)) ?? "";
+    assert.match(why, /12 coverage unit\(s\) unfinished: unit-0 \(deferred\), unit-1 \(blocked\)/);
+    assert.match(why, /unit-9 \(blocked\) and 2 more$/);
+    assert.doesNotMatch(why, /unit-10/);
+    assert.match(cloudflareRunFailure(complete, "[{}]") ?? "", /a unit without a status/);
+    assert.match(cloudflareRunFailure(complete) ?? "", /coverage-ledger\.json is missing/);
   });
 });

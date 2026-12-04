@@ -122,7 +122,7 @@ Then run `kit auth setup-totp` to enroll a new secret. Do not delete the directo
 ## External scanner reports
 
 Run `kit ingest sarif report.sarif`, `kit ingest osv report.json`, or
-`kit ingest cloudflare-audit findings.json`.
+`kit ingest cloudflare-audit <run-dir>` (or the `findings.json` inside it).
 Add `--json` for structured output.
 Use `--` before a report filename that starts with a hyphen.
 
@@ -209,6 +209,19 @@ record becomes a failure at its own overall severity (`informational` becomes `l
 `needs_validation` record becomes a `low` warning whose detail starts with "unverified". A `rejected`
 record is counted in a note on stderr and not imported. The model judged these records; kit maps them
 and does not judge them again.
+Before it reads a single finding, kit checks that the run says it finished. It reads two more
+files that the skill writes into the same directory as `findings.json`:
+
+- `run-metadata.json`, whose `run_status` must be `complete`;
+- `coverage-ledger.json`, where no unit may still be `planned`, `in_progress`, `candidate`,
+  `blocked` or `deferred`.
+
+The run fails if either file is missing or unreadable, if `run_status` has any other value
+(`incomplete`, `in_progress`, an unknown value, or none), or if the ledger leaves a unit
+unfinished. A failed run exits 1 with `reportGap: "partial"`, whatever `findings.json` holds. The
+error names the status and its `incomplete_reason`, or the first ten unfinished units and their
+states. An empty `findings.json` from an unfinished run is not evidence of a clean target. A
+ledger unit cannot be tied to one finding, so an unfinished unit fails the whole run.
 A damaged Cloudflare report retains readable findings with unique fingerprints.
 A report without readable findings exits 1 if its coverage is incomplete.
 JSON errors include `ok: false`, `error` and an evidence status in `reportGap`.

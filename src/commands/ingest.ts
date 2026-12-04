@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { cloudflareRunFailure } from "../adapters/ingest-cloudflare-audit.js";
 import {
   ingestStrict,
   type DeclaredScannerCoverage,
@@ -74,6 +75,36 @@ function reportSuppressionCounts(
     );
 }
 
+/** The file to read: a Cloudflare audit run directory stands for the `findings.json` in it. */
+function reportPath(format: IngestFormat, file: string): string {
+  const path = resolve(process.cwd(), file);
+  if (format !== "cloudflare-audit") return path;
+  try {
+    return statSync(path).isDirectory() ? join(path, "findings.json") : path;
+  } catch {
+    return path;
+  }
+}
+
+/** A file's text, or undefined when it is absent or cannot be read. */
+function optionalText(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/** Why the Cloudflare run beside this `findings.json` is not complete, or null (other formats). */
+function cloudflareRunGap(format: IngestFormat, findingsPath: string): string | null {
+  if (format !== "cloudflare-audit") return null;
+  const dir = dirname(findingsPath);
+  return cloudflareRunFailure(
+    optionalText(join(dir, "run-metadata.json")),
+    optionalText(join(dir, "coverage-ledger.json")),
+  );
+}
+
 /** Read a scanner report without storage, scanner execution, or network access. */
 export async function cmdIngest(): Promise<boolean> {
   const { jsonMode, positional } = ingestArguments(process.argv.slice(3));
@@ -86,18 +117,22 @@ export async function cmdIngest(): Promise<boolean> {
     console.error(`${c.red}${error}${c.reset}`);
     return false;
   };
-  const usage = "usage: kit ingest <sarif|osv|cloudflare-audit> <file> [--json]";
+  const usage = "usage: kit ingest <sarif|osv|cloudflare-audit> <file|run-dir> [--json]";
   const [format, file] = positional;
   if (positional.length !== 2 || !isIngestFormat(format)) return fail(usage);
 
+  const path = reportPath(format, file);
   let json: string;
   try {
-    json = readFileSync(resolve(process.cwd(), file), "utf8");
+    json = readFileSync(path, "utf8");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     const reportGap = code === "ENOENT" || code === "ENOTDIR" ? "missing" : "unavailable";
     return fail("could not read report file; check its path and read permissions", reportGap);
   }
+  // A Cloudflare run that does not say it finished is a failed run, whatever its findings hold.
+  const runGap = cloudflareRunGap(format, path);
+  if (runGap) return fail(sanitizeDisplayText(runGap), "partial");
   const outcome = ingestStrict(format, json);
   const scannerCoverage = outcome.scannerCoverage?.map((scanner) => ({
     ...scanner,
