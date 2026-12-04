@@ -6,7 +6,11 @@
 # lockfile and omits dev dependencies instead.
 
 # One external base lets Dependabot update the digest used by every stage.
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS node-base
+# The tag names the Alpine branch (3.24): `kit check` judges the apk floors below against that
+# branch's security database, and a tag without one made it assume the newest branch (3.25),
+# whose fixed versions do not exist on 3.24. node:22-alpine and node:22-alpine3.24 resolve to this
+# digest on 2026-12-04. Moving to a newer Alpine branch is a change to this tag.
+FROM node:22-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS node-base
 
 # Stage 1: Builder
 FROM node-base AS builder
@@ -59,13 +63,14 @@ WORKDIR /app
 # minimum and still builds when the index moves on. Raise the floor for each affected package
 # to invalidate cached vulnerable layers. OpenSSL 3.5.10-r0 fixes CVE-2026-107494.
 # BusyBox 1.37.0-r32 fixes CVE-2026-140044 in BusyBox, its shell, and ssl_client.
+# Expat 2.11.0-r0 fixes CVE-2026-124317, CVE-2026-128241 and CVE-2026-134703 on Alpine 3.24.
 RUN apk add --no-cache --upgrade \
         'bash>=5.3.9-r1' \
         'busybox>=1.37.0-r32' \
         'busybox-binsh>=1.37.0-r32' \
         'dumb-init>=1.2.5-r4' \
         'libcrypto3>=3.5.10-r0' \
-        'libexpat>=2.10.0-r0' \
+        'libexpat>=2.11.0-r0' \
         'libssl3>=3.5.10-r0' \
         'python3>=3.14.10-r1' \
         'ssl_client>=1.37.0-r32' \

@@ -67,7 +67,9 @@ function unquote(word: string): string {
 function floorsOf(words: string[], branch: AlpineBranch): ApkFloor[] {
   const floors: ApkFloor[] = [];
   for (let i = 0; i < words.length; i++) {
-    const word = unquote(words[i]);
+    // A separator written against the last package (`patch=2.8.1-r0;`) ends the list after it.
+    const glued = /^(.+?)(&&|\|\||;|\|)$/.exec(words[i]);
+    const word = unquote(glued ? glued[1] : words[i]);
     if (["&&", "||", ";", "|"].includes(word)) break;
     if (VALUE_OPTIONS.has(word)) {
       i++;
@@ -76,6 +78,7 @@ function floorsOf(words: string[], branch: AlpineBranch): ApkFloor[] {
     if (word.startsWith("-")) continue;
     const m = LOWER_BOUND.exec(word);
     if (m) floors.push({ name: m[1], op: m[2], version: m[3], branch });
+    if (glued) break;
   }
   return floors;
 }
