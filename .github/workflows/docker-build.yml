@@ -17,14 +17,18 @@ env:
   IMAGE_NAME: sandstream/kit
 
 jobs:
-  build-and-push:
+  # Runs for pull requests and pushes: builds, scans and (on a PR) smoke-tests the image. It holds
+  # no OIDC token. id-token: write lives only in the push-only `publish` job below, so code from a
+  # pull request never runs in a job that can sign as this repository.
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
       contents: read
       pull-requests: write
-      id-token: write # cosign keyless signing via Sigstore OIDC
       security-events: write # upload Trivy SARIF to Code Scanning
+    outputs:
+      tags: ${{ steps.meta-cli.outputs.tags }}
 
     steps:
       - name: Checkout repository
@@ -35,9 +39,8 @@ jobs:
         with:
           buildkitd-flags: --debug
 
-      # Docker Hub creds — only attempt login when both secrets are set.
-      # Master pushes without creds previously hard-failed; now they
-      # build-only (no push) until DOCKER_USERNAME/PASSWORD are configured.
+      # Docker Hub creds — on push, decides whether the registry build cache is read and whether the
+      # scanned image is handed to the publish job. Without both secrets a push builds and scans only.
       - name: Check Docker Hub creds present
         id: docker-creds
         if: github.event_name != 'pull_request'
@@ -51,14 +54,6 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
             echo "::warning::DOCKER_USERNAME/DOCKER_PASSWORD secrets not set — skipping push to ${REGISTRY}"
           fi
-
-      - name: Log in to Docker Hub
-        if: github.event_name != 'pull_request' && steps.docker-creds.outputs.present == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ secrets.DOCKER_USERNAME }}
-          password: ${{ secrets.DOCKER_PASSWORD }}
 
       - name: Extract metadata (CLI)
         id: meta-cli
@@ -138,11 +133,92 @@ jobs:
         with:
           sarif_file: trivy-results.sarif
 
+      # Hand the exact image Trivy passed to the publish job. Only on push, only when it can be
+      # published, and only after the scan succeeded.
+      - name: Save scanned CLI image
+        if: github.event_name != 'pull_request' && steps.docker-creds.outputs.present == 'true' && steps.scan.outcome == 'success'
+        run: docker save kit:scan -o kit-scan.tar
+
+      - name: Upload scanned CLI image
+        if: github.event_name != 'pull_request' && steps.docker-creds.outputs.present == 'true' && steps.scan.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kit-scan-image
+          path: kit-scan.tar
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Test CLI image
+        if: github.event_name == 'pull_request'
+        run: |
+          docker run --rm kit:scan --version
+          docker run --rm kit:scan --help
+
+      - name: Comment PR with image details
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: 'Docker image built, scanned, and smoke-tested in CI. The PR image is local to this run and is not published.'
+            })
+
+  # Push only (main and v* tags), never pull_request: the one job with id-token: write. It
+  # publishes, signs and attests the image the build job scanned, not a rebuild.
+  publish:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # cosign keyless signing via Sigstore OIDC
+
+    steps:
+      # Only attempt login and publication when both secrets are set.
+      - name: Check Docker Hub creds present
+        id: docker-creds
+        env:
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
+        run: |
+          if [ -n "$DOCKER_USERNAME" ] && [ -n "$DOCKER_PASSWORD" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::DOCKER_USERNAME/DOCKER_PASSWORD secrets not set — skipping push to ${REGISTRY}"
+          fi
+
+      - name: Download scanned CLI image
+        if: steps.docker-creds.outputs.present == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: kit-scan-image
+
+      - name: Load scanned CLI image
+        if: steps.docker-creds.outputs.present == 'true'
+        run: docker load -i kit-scan.tar
+
+      - name: Set up Docker Buildx
+        if: steps.docker-creds.outputs.present == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to Docker Hub
+        if: steps.docker-creds.outputs.present == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
       - name: Push scanned CLI image
         id: push-cli
-        if: github.event_name != 'pull_request' && steps.docker-creds.outputs.present == 'true' && steps.scan.outcome == 'success'
+        if: steps.docker-creds.outputs.present == 'true'
         env:
-          TAGS: ${{ steps.meta-cli.outputs.tags }}
+          TAGS: ${{ needs.build.outputs.tags }}
         run: |
           digest=""
           while IFS= read -r tag; do
@@ -170,16 +246,16 @@ jobs:
       # Consumers verify with:
       #   cosign verify <image> --certificate-identity-regexp '...'
       - name: Install cosign
-        if: github.event_name != 'pull_request' && steps.docker-creds.outputs.present == 'true'
+        if: steps.docker-creds.outputs.present == 'true'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: "v2.4.1"
 
       - name: Sign CLI image (keyless)
-        if: github.event_name != 'pull_request' && steps.docker-creds.outputs.present == 'true' && steps.push-cli.outputs.digest != ''
+        if: steps.docker-creds.outputs.present == 'true' && steps.push-cli.outputs.digest != ''
         env:
           DIGEST: ${{ steps.push-cli.outputs.digest }}
-          TAGS: ${{ steps.meta-cli.outputs.tags }}
+          TAGS: ${{ needs.build.outputs.tags }}
           COSIGN_EXPERIMENTAL: "1"
         run: |
           for tag in $TAGS; do
@@ -188,7 +264,7 @@ jobs:
 
       # SBOM per image — attached to the registry alongside the signature.
       - name: Generate SBOM for CLI image
-        if: github.event_name != 'pull_request' && steps.docker-creds.outputs.present == 'true' && steps.push-cli.outputs.digest != ''
+        if: steps.docker-creds.outputs.present == 'true' && steps.push-cli.outputs.digest != ''
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}@${{ steps.push-cli.outputs.digest }}
@@ -198,7 +274,7 @@ jobs:
           upload-release-assets: false
 
       - name: Attest CLI image SBOM
-        if: github.event_name != 'pull_request' && steps.docker-creds.outputs.present == 'true' && steps.push-cli.outputs.digest != ''
+        if: steps.docker-creds.outputs.present == 'true' && steps.push-cli.outputs.digest != ''
         env:
           DIGEST: ${{ steps.push-cli.outputs.digest }}
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
@@ -206,21 +282,3 @@ jobs:
         run: |
           cosign attest --yes --predicate cli-sbom.cyclonedx.json --type cyclonedx \
             "${IMAGE}@${DIGEST}"
-
-      - name: Test CLI image
-        if: github.event_name == 'pull_request'
-        run: |
-          docker run --rm kit:scan --version
-          docker run --rm kit:scan --help
-
-      - name: Comment PR with image details
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: 'Docker image built, scanned, and smoke-tested in CI. The PR image is local to this run and is not published.'
-            })
