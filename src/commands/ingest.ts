@@ -6,6 +6,7 @@ import {
   type DeclaredScannerCoverage,
   type IngestFormat,
   type IngestGap,
+  type IngestOutcome,
 } from "../adapters/ingest.js";
 import { withImportFacts, type AdvisoryPackage } from "../advisory-import-fact.js";
 import type { SecurityCheckResult } from "../check-security.js";
@@ -159,29 +160,40 @@ export async function cmdIngest(): Promise<boolean> {
     outcome.inSourceSuppressions,
   );
 
-  if (jsonMode) {
+  if (jsonMode)
     console.log(
-      JSON.stringify(
-        {
-          count: findings.length,
-          // Present only when repeated results collapsed, so `count` stays the finding count.
-          ...(results > findings.length ? { results } : {}),
-          findings,
-          coverage: outcome.coverage,
-          reportGap: outcome.reportGap,
-          suppressed: outcome.suppressed,
-          inSourceSuppressions: outcome.inSourceSuppressions,
-          unjustifiedSuppressions: outcome.unjustifiedSuppressions,
-          scannerCoverage,
-          // A failed run: the findings above are a floor, and the command exits 1.
-          ...(gap ? { ok: false, error: gap, coverage: "partial", reportGap: "partial" } : {}),
-        },
-        null,
-        2,
-      ),
+      JSON.stringify(jsonReport(findings, results, outcome, scannerCoverage, gap), null, 2),
     );
-    return gap === null;
-  }
+  else printReport(format, findings, results);
+  return gap === null;
+}
+
+type ImportedFinding = SecurityCheckResult & { importFact?: { text: string } };
+
+/** The `--json` body. A failed run adds its gap: the findings are a floor and the exit is 1. */
+function jsonReport(
+  findings: ImportedFinding[],
+  results: number,
+  outcome: Extract<IngestOutcome, { ok: true }>,
+  scannerCoverage: DeclaredScannerCoverage[] | undefined,
+  gap: string | null,
+): Record<string, unknown> {
+  return {
+    count: findings.length,
+    // Present only when repeated results collapsed, so `count` stays the finding count.
+    ...(results > findings.length ? { results } : {}),
+    findings,
+    coverage: outcome.coverage,
+    reportGap: outcome.reportGap,
+    suppressed: outcome.suppressed,
+    inSourceSuppressions: outcome.inSourceSuppressions,
+    unjustifiedSuppressions: outcome.unjustifiedSuppressions,
+    scannerCoverage,
+    ...(gap ? { ok: false, error: gap, coverage: "partial", reportGap: "partial" } : {}),
+  };
+}
+
+function printReport(format: IngestFormat, findings: ImportedFinding[], results: number): void {
   console.log(
     `${c.bold}kit ingest${c.reset}  ${c.dim}${format} · ${findings.length} finding(s)${results > findings.length ? ` from ${results} results` : ""}${c.reset}`,
   );
@@ -190,7 +202,6 @@ export async function cmdIngest(): Promise<boolean> {
     (a, b) => (order[a.severity ?? "low"] ?? 9) - (order[b.severity ?? "low"] ?? 9),
   );
   for (const finding of sorted) printFinding(finding, format);
-  return gap === null;
 }
 
 /** How many report results one finding stands for; SARIF duplicates collapse into one finding. */
