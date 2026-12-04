@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, appendFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { findSecrets } from "../utils/redactSecrets.js";
+import { findInjection } from "./injection.js";
 import { identityId, verifySignature, localPublicKeys } from "../identity.js";
 import { resolveKeyStore, assertHardwareIdentity, hardwareRequired } from "../keystore/index.js";
 import { policySignersMap, hasPolicyAnchor } from "../policy-trust.js";
@@ -261,11 +262,40 @@ export function readShared(root: string): SharedEntry[] {
 }
 
 /**
- * Promote one entry into the shared store. Fail-closed: refuses (throws) if any
- * text field contains a secret. Only allow-listed fields are persisted — no raw
- * tool output / env dumps can sneak in. Author + source_ref give provenance.
+ * Refuse (throw) on a high-confidence prompt-injection shape, the way a secret is refused: the
+ * shared tier is git-tracked and replayed into every teammate's agent (kit-research `mnem-vs-kit`
+ * E2). A quoted attack, in a code fence or not, is refused too: exempting quotes would exempt an
+ * attacker who quotes the payload (`six-levels-of-agent-use-vs-kit`). Lower-confidence hits are
+ * passed to `warn` and the entry is shared.
  */
-export function shareEntry(root: string, input: ShareInput, now: string): SharedEntry {
+function refuseInjection(scanned: string, warn: (message: string) => void): void {
+  const found = findInjection(scanned);
+  const high = found.filter((f) => f.confidence === "high");
+  const labels = (list: typeof found) => [...new Set(list.map((f) => f.label))].join(", ");
+  if (high.length) {
+    throw new Error(
+      `refused: entry contains ${high.length} prompt-injection pattern(s) (${labels(high)}) — shared memory must be injection-clean`,
+    );
+  }
+  if (found.length) {
+    warn(
+      `warning: entry matches ${found.length} lower-confidence prompt-injection pattern(s) (${labels(found)}); shared, review it before you commit`,
+    );
+  }
+}
+
+/**
+ * Promote one entry into the shared store. Fail-closed: refuses (throws) if any
+ * text field contains a secret or a high-confidence prompt-injection pattern. Only
+ * allow-listed fields are persisted — no raw tool output / env dumps can sneak in.
+ * Author + source_ref give provenance.
+ */
+export function shareEntry(
+  root: string,
+  input: ShareInput,
+  now: string,
+  warn: (message: string) => void = (m) => process.stderr.write(`${m}\n`),
+): SharedEntry {
   const refs = input.refs ?? [];
   const scanned = [input.title, input.body, ...refs].join("\n");
   // entropyBackstop: curated shared memory is prose, never an env dump — so unlike
@@ -279,6 +309,7 @@ export function shareEntry(root: string, input: ShareInput, now: string): Shared
         .join(", ")}) — shared memory must be secret-clean`,
     );
   }
+  refuseInjection([input.area, scanned].join("\n"), warn);
   const entry: SharedEntry = {
     id: randomBytes(3).toString("hex"),
     area: input.area,
