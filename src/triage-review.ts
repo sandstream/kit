@@ -4,18 +4,19 @@
  * `anchor-closed-learning-loop-vs-kit`).
  *
  * Every row lands in one class:
- *  - `false-pass`   the evidence (a `MAL-` record, a withdrawal) came after the PASS;
+ *  - `false-pass`   dated evidence (a `MAL-` record, an unpublish) came after the PASS;
  *  - `missed-known` the evidence was dated before the PASS: a triage bug, named with the kit
  *                   version that wrote the receipt, when the receipt records one;
+ *  - `withdrawn-date-unknown`  a deprecation, yank or removal whose source gives no date, so
+ *                   kit cannot say whether it came before or after the PASS;
  *  - `clean`        every probe ran and found nothing;
  *  - `unverifiable` a probe could not run, the row names no exact release, or the line is
  *                   damaged. Never counted as clean.
  *
- * A withdrawal whose registry publishes no date (a deprecation, a yank, a removed version or
- * release) counts as `false-pass`: triage fails a deprecated, yanked or missing version, so by its
- * own rule the withdrawal followed the PASS. The report says the date is not published. For npm
- * the document's `time.modified` bounds it: modified at or before the PASS means the withdrawal
- * was already there, so the row is `missed-known`.
+ * An undated withdrawal is not guessed into `false-pass`: it has its own class, `--enforce` fails
+ * on it, and it is left out of the false-pass rate (numerator and the verifiable denominator that
+ * counts toward the floor). One date is measured: npm's `time.modified`. A document modified at or
+ * before the PASS means the withdrawal was already there, so the row is `missed-known`.
  *
  * TORN LINES. `check-security.ts` skips a damaged line, because there it only weakens a freshness
  * question. `decision-ledger.ts` reports one, because that ledger is the review surface. This
@@ -34,10 +35,12 @@ import { plain } from "./triage-registry.js";
  */
 export const FALSE_PASS_RATE_MIN_ROWS = 30;
 
-export type ReviewClass = "false-pass" | "missed-known" | "clean" | "unverifiable";
+export type ReviewClass =
+  "false-pass" | "missed-known" | "withdrawn-date-unknown" | "clean" | "unverifiable";
 const REVIEW_CLASSES: readonly ReviewClass[] = [
   "false-pass",
   "missed-known",
+  "withdrawn-date-unknown",
   "clean",
   "unverifiable",
 ];
@@ -127,7 +130,10 @@ export function classify(
     const before = evidence.some(
       (e) => known(e) !== undefined && Date.parse(known(e)!) <= row.passAt,
     );
-    if (!before) return { class: "false-pass" };
+    if (!before) {
+      const dated = evidence.some((e) => e.date !== null);
+      return { class: dated ? "false-pass" : "withdrawn-date-unknown" };
+    }
     return { class: "missed-known", knew: row.kitVersion ? `kit ${row.kitVersion}` : UNKNOWN_KIT };
   }
   if (gaps.length > 0) return { class: "unverifiable", reason: gaps.join("; ") };
@@ -183,6 +189,7 @@ function summarise(rows: ReviewRow[]): ReviewReport {
     number
   >;
   for (const r of rows) counts[r.class]++;
+  // withdrawn-date-unknown is left out of both sides: its date cannot be placed against the PASS.
   const verifiable = counts["false-pass"] + counts["missed-known"] + counts.clean;
   const rate = verifiable >= FALSE_PASS_RATE_MIN_ROWS ? counts["false-pass"] / verifiable : null;
   return { rows, counts, verifiable, rate };
@@ -238,8 +245,15 @@ function evidenceLine(e: Evidence): string {
   return `      ${e.detail}  date not published by the source${bound}`;
 }
 
+/** The classes `--enforce` fails on. */
+export const FLAGGED: readonly ReviewClass[] = [
+  "false-pass",
+  "missed-known",
+  "withdrawn-date-unknown",
+];
+
 function flaggedLines(rows: ReviewRow[]): string[] {
-  const flagged = rows.filter((r) => r.class === "false-pass" || r.class === "missed-known");
+  const flagged = rows.filter((r) => FLAGGED.includes(r.class));
   if (flagged.length === 0) return [];
   const lines = ["", "Flagged:"];
   for (const r of flagged) {
@@ -255,10 +269,11 @@ export function renderReview(report: ReviewReport, ledger: string): string[] {
   const { counts, verifiable, rate } = report;
   const lines = [
     `kit triage review: ${ledger}, ${report.rows.length} PASS row(s)`,
-    ...REVIEW_CLASSES.map((c) => `  ${c.padEnd(13)} ${counts[c]}`),
+    ...REVIEW_CLASSES.map((c) => `  ${c.padEnd(22)} ${counts[c]}`),
     rate === null
       ? `false-pass rate: not given; ${verifiable} verifiable row(s) is too small a sample (the floor is ${FALSE_PASS_RATE_MIN_ROWS})`
       : `false-pass rate: ${(rate * 100).toFixed(1)}% (${counts["false-pass"]} of ${verifiable} verifiable rows)`,
+    `  (${counts["withdrawn-date-unknown"]} withdrawn-date-unknown row(s) not counted in the rate or toward the floor)`,
     ...flaggedLines(report.rows),
   ];
   const unverifiable = report.rows.filter((r) => r.class === "unverifiable");
