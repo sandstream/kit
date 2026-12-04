@@ -68,6 +68,22 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
       // loops-and-graphs-vs-kit: both were approved on the same terms as a leaf file.
       "src/config.ts",
       "src/audit.ts",
+      // The other modules a gate reads a refusal from, outside install-gate*: gate-bash's nested-agent,
+      // trusted-root and orchestration-tool refusals, the triage gate and the receipts and release
+      // URLs it looks up, the deny rules gate-self-edit holds, gate-env's secret writes, the trail
+      // guard, the stop switch and gate-limits' session limits. Exact files, so their tests and
+      // neighbours stay ordinary.
+      "src/nested-agent-bypass.ts",
+      "src/ca-trust-store.ts",
+      "src/kit-deny-rules.ts",
+      "src/triage-gate.ts",
+      "src/env-write-gate.ts",
+      "src/trail-guard.ts",
+      "src/stop-switch.ts",
+      "src/session-limits.ts",
+      "src/orchestration-mcp-tools.ts",
+      "src/release-url.ts",
+      "src/triage-receipt.ts",
     ],
     prefix: [
       // Every module the install gate is built from, not only its entry file.

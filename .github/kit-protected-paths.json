@@ -12,7 +12,7 @@
     "prefix": ["src/secrets", "src/secret-", "src/check-secrets", "src/commands/secrets", "src/vault-", "src/keystore/", "src/audit-anchor", ".env"]
   },
   "permissions": {
-    "exact": ["src/agent-config.ts", "src/commands/gate.ts", "src/hook-floor.ts", "src/environment.ts", "src/commands/auth.ts", "src/config.ts", "src/audit.ts"],
+    "exact": ["src/agent-config.ts", "src/commands/gate.ts", "src/hook-floor.ts", "src/environment.ts", "src/commands/auth.ts", "src/config.ts", "src/audit.ts", "src/nested-agent-bypass.ts", "src/ca-trust-store.ts", "src/kit-deny-rules.ts", "src/triage-gate.ts", "src/env-write-gate.ts", "src/trail-guard.ts", "src/stop-switch.ts", "src/session-limits.ts", "src/orchestration-mcp-tools.ts", "src/release-url.ts", "src/triage-receipt.ts"],
     "prefix": ["src/install-gate", "src/gh-token-actions", "src/gate-bash-", "src/gate-self-edit", "src/opencode-gate", "src/approval", "src/elevation", "src/broker/", "src/exec-broker/", "src/read-only-", "src/policy", "src/check-policy", "src/commands/policy", "src/governance", "src/rbac/"]
   }
 }
