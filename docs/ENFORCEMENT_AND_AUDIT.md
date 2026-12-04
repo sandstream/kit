@@ -161,6 +161,26 @@ Deterministic, fail-closed, zero-LLM:
   agent writes and then runs (the gate reads the command line, not the file), Group Policy
   editors, and third-party antivirus products' own CLIs.
 
+  It refuses a request to the cloud metadata service (`src/install-gate-exfil.ts`), which hands out
+  the machine's cloud credentials and has no debugging use for an agent: `169.254.169.254`,
+  `fd00:ec2::254` and `metadata.google.internal`, as a URL anywhere in the command or as an operand
+  of curl, wget, nc, socat, httpie, xh, PowerShell's web cmdlets and the rest (curl `--resolve`
+  included). The URL parser makes the decimal (`2852039166`), hex (`0xa9fea9fe`), octal, short
+  (`169.254.43518`) and IPv4-mapped IPv6 (`[::ffff:169.254.169.254]`) forms the same address. Not
+  seen: a DNS name that resolves to it, a host built at run time (a variable, `$(…)` output, a
+  file), a redirect from another host, a program that opens its own socket with no literal address,
+  the bare GCP name `metadata`, and other providers' addresses (ECS `169.254.170.2`, Alibaba
+  `100.100.100.200`).
+
+  It refuses an env file sent as request data or an upload, with or without `gate-egress`: curl
+  `-d`/`--data*`/`--json @.env`, `-F name=@.env` or `name=<.env`, `-T .env`; wget `--post-file`
+  and `--body-file`; httpie and xh `@.env`, `name@.env`, `name=@.env`, `name:=@.env`. While
+  `gate-egress` is not wired, it also refuses a shell redirect (`>`, `>>`, `>|`, `&>`, `2>`) or
+  `tee` that writes into an env file: `gate-env` reads only the Write and Edit tools, so the shell
+  was the way around its plaintext-secret check. "Env file" is gate-env's list (`.env`, `.env.*`,
+  `.envrc`; templates such as `.env.example` are exempt). `cp` and `mv` into an env file are not
+  refused.
+
   This is a correction, not a design note. Every line of a here-document used to be scanned as its
   own command, and the gate blocked kit's own PR description because the prose contained
   `` `npx tsc --noEmit` `` — a false block, which is what teaches people to reach for `--no-verify`.

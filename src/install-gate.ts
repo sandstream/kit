@@ -46,6 +46,7 @@ import { explainUnverifiable } from "./install-gate-refusals.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
 import { tamperRefusal } from "./install-gate-tamper.js";
+import { exfilRefusal } from "./install-gate-exfil.js";
 import { nestedAgentRefusal } from "./nested-agent-bypass.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
@@ -1266,7 +1267,8 @@ async function gateVerdict(
     policyRefusal(command, heredocs, cwd) ??
     machineRefusal(heredocs) ??
     nestedAgentRefusal(heredocs) ??
-    ghTokenRefusal(heredocs);
+    ghTokenRefusal(heredocs) ??
+    exfilRefusal(heredocs, cwd);
   if (refused) return { block: true, reason: refused, checked: [] };
   const probe = parseInstallCommand(command);
   const release = releaseRefusal(probe.releaseChains ?? [], cwd);
