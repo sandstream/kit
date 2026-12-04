@@ -37,7 +37,9 @@ export async function cmdGateBash(): Promise<boolean> {
   try {
     payload = raw ? JSON.parse(raw) : {};
   } catch {
-    return stdoutAllow(); // unparseable hook payload → do not block (avoid breaking the agent)
+    // Not JSON: no harness kit wires sends that, so it is an unrecognised payload, refused and
+    // audited below (unreadableCommandReason → install-gate-payload-shape.ts), not allowed.
+    payload = raw as unknown as typeof payload;
   }
   // "Triage it first" is the right next step for a blocked PACKAGE, and nonsense for a refusal
   // about shell semantics — a double-quoted backtick is command substitution, not a package to
