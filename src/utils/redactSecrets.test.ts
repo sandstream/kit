@@ -370,6 +370,28 @@ describe("keyed-secret detection skips labels, not credentials (#580)", () => {
   it("redaction still masks a label-like value", () => {
     assert.equal(redactSecrets(`"password": "Contraseña"`), `"password": "[REDACTED]"`);
   });
+
+  // A synced xlsx skill (scripts/symbol_rows.py:110) was reported as a critical
+  // "secret in user skill": `key=` is the sort key argument and its value is a function name.
+  it("does not flag a snake_case name passed unquoted as a keyword argument", () => {
+    for (const input of [
+      `    listed = _one_line(" | ".join(sorted(late, key=_no_symbol_font_text))) or "none"`,
+      `rows.sort(key=sort_rows_by_column_index)`,
+      `max(items, key=longest_visible_cell_text)`,
+    ])
+      assert.equal(keyed(input), false, input);
+  });
+
+  it("still flags an unquoted value that is not plain snake_case words", () => {
+    for (const input of [
+      `api_key=a1b2c3d4e5f6g7h8i9j0k1`,
+      `token=abc_def_123_ghi_jkl_mno`,
+      `secret=Abc_Def_Ghi_Jkl_Mno_Pqr`,
+      `API_KEY=sort_rows_by_column_index`,
+      `key="_no_symbol_font_text_x"`,
+    ])
+      assert.equal(keyed(input), true, input);
+  });
 });
 
 describe("safeStatusLine", () => {

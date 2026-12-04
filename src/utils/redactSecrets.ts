@@ -511,11 +511,33 @@ export function isLabelLikeKeyedValue(keyAndSeparator: string, value: string): b
   return rest === rest.toLowerCase();
 }
 
+/**
+ * An unquoted `keyed-secret` value that is a snake_case name, such as the function in
+ * `sorted(rows, key=_font_text)`. Python passes a sort key or a callback as an unquoted
+ * name, and a name of 20 or more characters met the unquoted pattern. The value must be at least
+ * two lower-case letter words joined by underscores, with optional leading or trailing
+ * underscores, under a lower-case key. Digits, capitals or quotes still count as a credential,
+ * and so does any all-caps env-style name.
+ *
+ * Accepted miss, as in `isLabelLikeKeyedValue`: a password of lower-case words joined by
+ * underscores, unquoted, under a lower-case key.
+ */
+export function isSnakeCaseNameKeyedValue(keyAndSeparator: string, value: string): boolean {
+  if (!/[a-z]/.test(keyAndSeparator)) return false;
+  return /^_*[a-z]+(?:_[a-z]+)+_*$/.test(value);
+}
+
 /** Matches that are not findings: public demo JWTs, and label-like keyed values (#580). */
 function isBenignMatch(label: string, m: RegExpMatchArray): boolean {
   // Well-known public demo JWTs (e.g. the `supabase start` anon key).
   if (label === "jwt") return isPublicDemoJwt(m[0]);
-  if (label === "keyed-secret") return isLabelLikeKeyedValue(m[1] ?? "", m[3] ?? m[2] ?? "");
+  if (label === "keyed-secret") {
+    // KEYED_QUOTED_RE puts the value in group 3; KEYED_UNQUOTED_RE puts it in group 2.
+    const quoted = m[3] !== undefined;
+    const value = m[3] ?? m[2] ?? "";
+    if (isLabelLikeKeyedValue(m[1] ?? "", value)) return true;
+    return !quoted && isSnakeCaseNameKeyedValue(m[1] ?? "", value);
+  }
   return false;
 }
 
