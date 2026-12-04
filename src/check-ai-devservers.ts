@@ -3,8 +3,8 @@
  *
  * Internet scanners probe the default ports and paths of AI tooling (kit-research
  * `huginn-honeypot-vs-kit`: at least 111 of Krawl's rules name AI and agent tools). The Ollama
- * row reads the listener table (`ss`, then `netstat`) and calls `0.0.0.0` / `::` exposed and
- * `127.0.0.1` local. This row does the same for the default ports below, without a shell:
+ * row (`check-service-exposure.ts`) reads the same listener table and calls `0.0.0.0` / `::`
+ * exposed and `127.0.0.1` local. This row does the same for the default ports below, without a shell:
  *   - Linux: `/proc/net/tcp` and `/proc/net/tcp6`, then `ss -Htln`, then `netstat -tln`;
  *   - macOS: `netstat -an -p tcp`; Windows: `netstat -an`.
  * Deterministic and local: it reads this machine's own listener table and connects to nothing.

@@ -1,0 +1,3 @@
+### Fixed
+
+- **`kit check`'s Ollama and Remote API rows work without a POSIX shell.** They ran `sh -c "command -v ollama && ollama ps"` and `sh -c "ss … | grep … || netstat -tlnp …"`. On Windows there is no `sh`, so the Ollama row said `not installed` even with Ollama installed, and the Remote API row never checked the port; macOS's `netstat` rejects `-tlnp`, so neither row read a listener there. `ollama ps` now runs by argv, and the listener table comes from the same reader as the AI dev servers row (`/proc/net/tcp`, `ss`, or `netstat -an` per platform). The Remote API row now also warns when it listens on a LAN address beside loopback. Found by kit-research `all-code-is-slop-inverse-pyramid-vs-kit`.

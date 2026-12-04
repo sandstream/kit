@@ -680,137 +680,6 @@ export async function checkLockfilesCommitted(root: string): Promise<SecurityChe
   return results;
 }
 
-/**
- * Check if local services are exposed to internet
- */
-async function checkServiceExposure(): Promise<SecurityCheckResult[]> {
-  const results: SecurityCheckResult[] = [];
-
-  // Check Ollama (common port 11434)
-  try {
-    const { stdout: ollamaCheck } = await exec(
-      "sh",
-      ["-c", "command -v ollama && ollama ps 2>/dev/null || echo 'not running'"],
-      { timeout: 5_000 },
-    );
-
-    if (ollamaCheck.includes("not running")) {
-      results.push({
-        category: "exposure",
-        name: "Ollama",
-        status: "skip",
-        detail: "not running",
-      });
-    } else {
-      // Check if listening on 0.0.0.0 (exposed) or 127.0.0.1 (localhost only)
-      try {
-        const { stdout: netstat } = await exec(
-          "sh",
-          [
-            "-c",
-            "ss -tlnp 2>/dev/null | grep :11434 || netstat -tlnp 2>/dev/null | grep :11434 || echo 'no listener'",
-          ],
-          { timeout: 5_000 },
-        );
-
-        if (netstat.includes("0.0.0.0:11434") || netstat.includes(":::11434")) {
-          results.push({
-            category: "exposure",
-            name: "Ollama",
-            status: "warn",
-            detail: "exposed on all interfaces (0.0.0.0)",
-            severity: "medium",
-          });
-        } else if (netstat.includes("127.0.0.1:11434")) {
-          results.push({
-            category: "exposure",
-            name: "Ollama",
-            status: "pass",
-            detail: "localhost only",
-          });
-        } else {
-          results.push({
-            category: "exposure",
-            name: "Ollama",
-            status: "skip",
-            detail: "could not determine exposure",
-          });
-        }
-      } catch {
-        results.push({
-          category: "exposure",
-          name: "Ollama",
-          status: "skip",
-          detail: "could not check network exposure",
-        });
-      }
-    }
-  } catch {
-    results.push({
-      category: "exposure",
-      name: "Ollama",
-      status: "skip",
-      detail: "not installed",
-    });
-  }
-
-  // Check Remote API (common port 3199)
-  try {
-    const { stdout: netstat } = await exec(
-      "sh",
-      [
-        "-c",
-        "ss -tlnp 2>/dev/null | grep :3199 || netstat -tlnp 2>/dev/null | grep :3199 || echo 'no listener'",
-      ],
-      { timeout: 5_000 },
-    );
-
-    if (netstat.includes("no listener")) {
-      results.push({
-        category: "exposure",
-        name: "Remote API",
-        status: "skip",
-        detail: "not running on port 3199",
-      });
-    } else if (netstat.includes("0.0.0.0:3199") || netstat.includes(":::3199")) {
-      results.push({
-        category: "exposure",
-        name: "Remote API",
-        status: "warn",
-        detail: "exposed on all interfaces (verify firewall)",
-        severity: "medium",
-      });
-    } else if (netstat.includes("127.0.0.1:3199") || netstat.includes("[::1]:3199")) {
-      results.push({
-        category: "exposure",
-        name: "Remote API",
-        status: "pass",
-        detail: "localhost only",
-      });
-    } else {
-      // Listening, but NOT on 0.0.0.0 and NOT on loopback → a routable interface
-      // (a LAN IP / global IPv6). Reporting "localhost only" here would greenlight
-      // an exposed approval/audit API. Gate on a POSITIVE loopback match instead.
-      results.push({
-        category: "exposure",
-        name: "Remote API",
-        status: "warn",
-        detail: "listening on a non-loopback address (verify firewall / bind to 127.0.0.1)",
-        severity: "medium",
-      });
-    }
-  } catch {
-    results.push({
-      category: "exposure",
-      name: "Remote API",
-      status: "skip",
-      detail: "could not check network exposure",
-    });
-  }
-
-  return results;
-}
-
 /** Version specifiers that are local/protocol refs (workspace:, file:, link:,
  *  portal:, catalog:) — resolved outside the registry, so "floating" is
  *  meaningless for them. */
@@ -2332,7 +2201,7 @@ async function appendHostSecurityChecks(
   results: SecurityCheckResult[],
   root: string,
 ): Promise<void> {
-  results.push(...(await checkServiceExposure()));
+  results.push(...(await (await import("./check-service-exposure.js")).checkServiceExposure()));
   results.push(...(await (await import("./check-ai-devservers.js")).checkAiDevServers()));
   const { checkDiskEncryption, checkMemoryDirSafety } = await import("./check-disk-encryption.js");
   results.push(await checkDiskEncryption(), checkMemoryDirSafety());
