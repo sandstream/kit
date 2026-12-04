@@ -1,5 +1,166 @@
 ## [Unreleased]
 
+## [7.9.0] - 2026-12-04
+
+### Added
+
+- **`kit agent-plugins`: which Claude Code plugins a project should turn off, and which are worth
+  a look.** It reads what a reader can check in the repository (`Package.swift`, `*.xcodeproj`,
+  `vercel.json`, `supabase/config.toml`, `@sentry/*`, `stripe`, `*.swift` files and so on, for 32
+  plugins) and compares it with the plugins on in the project and the installed catalogs. A plugin
+  is suggested off only when kit has signals for it and none is present; one kit has no signals for
+  is named as not judged. Each plugin worth a look names its triage command first. `--apply` turns
+  the suggested-off plugins off in `.claude/settings.local.json` and keeps every other setting; kit
+  never turns a plugin on. `kit check` has a row `agent plugins for this project`: a low warning
+  when plugins are on that nothing in the project uses, never a failure. In one Swift and Rust app
+  it suggested turning off nine (vercel, stripe, sentry, supabase, ...) and a look at `swift-lsp`
+  and `rust-analyzer-lsp`.
+
+- **`kit gha-audit` flags a package a `run:` step installs by name without an exact version.**
+  `npm install --no-save ajv ajv-formats` resolves the newest release on every CI run, with no
+  lockfile and no cooling period, so a hijacked release runs in the job on its next run
+  (Shai-Hulud class). The new rule covers `npm install|i|add` (with `-g`), `npm exec`, `npx`,
+  `pnpm add|dlx`, `yarn add|global add|dlx`, `bun add`, `bunx`, `pip`/`pip3`/`python -m pip
+  install`, `pipx install|run`, `uvx` and `uv tool install`, at the severity of an unpinned action
+  (medium). `@latest`, `@next`, dist-tags, ranges and partial versions count as unpinned; `npm ci`,
+  bare installs, `pip install -r`, local paths, tarballs and git sources at a full commit do not. A
+  name from a variable is reported (low) as unverifiable. Each row names the package and its
+  `file:line` and suggests the exact pin or a lockfile install. Measured on `cursor/plugins`, where
+  `validate-plugins.yml` installs `ajv` and `ajv-formats` this way and gha-audit reported only its
+  two unpinned actions. kit's own workflows produce no finding. GitHub Actions only; variable
+  values, installs inside scripts or composite actions, and flow-style steps are not seen.
+
+- **`kit standards` counts suppression comments per file and freezes the counts.** A new general
+  gate, `suppressions (comment markers)`, counts the comments that switch a check off
+  (`nosemgrep`, `eslint-disable*`, `@ts-ignore`/`@ts-expect-error`/`@ts-nocheck`, `# noqa`,
+  `# nosec`, `# type: ignore`, `NOLINT`, `trivy:ignore`, `hadolint ignore`, `gitleaks:allow`,
+  `trufflehog:ignore`, `kit-ignore`, `kit-self-audit: allow-…` and more; one table,
+  `SUPPRESSION_MARKERS`). `kit standards freeze` and `kit baseline freeze` record each file's count
+  in `.kit-baseline.json` under `standards.suppression_metrics`. A count may fall; a rise, or a
+  marker in a file with no frozen count, is a new finding that warns, and fails under `--enforce`.
+  Before, a new suppression cost nothing and nothing counted it. Matching is text only, with no
+  parser and no model; a marker counts only when it starts a comment, so markers inside string
+  literals (test fixtures) and prose about markers are not counted. Test files count in the same
+  ratchet. A project that runs `kit standards --enforce` without a frozen count fails on every file
+  with a marker until it runs `kit standards freeze`. See `docs/CODE_METRICS.md`.
+
+- **`kit triage review` counts kit's own false passes.** It reads every PASS in
+  `.kit-triage.jsonl` and checks each against today's evidence, through the same hosts and
+  helpers triage already uses. Mirrors and air-gap are respected, and no host is added.
+  - **npm rows:** the package unpublished, the version removed or deprecated, or an OSV `MAL-`
+    record for that exact version.
+  - **pip rows:** the release removed or yanked, or an OSV `MAL-` record.
+  - **GitHub release rows:** the release deleted or the asset removed.
+  - **Classes.** Each row is one of:
+    - `false-pass`: dated evidence came after the PASS;
+    - `withdrawn-date-unknown`: a deprecation, yank or removal whose source gives no date, so kit
+      cannot place it before or after the PASS. For npm, a registry document last modified at or
+      before the PASS makes the row `missed-known` instead;
+    - `missed-known`: the evidence was dated before the PASS, which is a triage bug. The row names
+      the kit version that wrote the receipt, or says "kit version unknown" for an older receipt;
+    - `clean`;
+    - `unverifiable`, with the reason. This covers skill, repo, docker and brew receipts, a row
+      with no exact version, air-gap, a failed fetch, and a damaged ledger line, which is reported
+      and never dropped. A fetch error is never counted as clean.
+  - **Rate.** A false-pass rate is printed only when at least 30 rows are verifiable
+    (`FALSE_PASS_RATE_MIN_ROWS`). `withdrawn-date-unknown` rows are left out of the rate: out of
+    the false-pass count, and out of the verifiable rows that count toward the floor.
+  - **Exit status.** `--enforce` fails on any `false-pass`, `missed-known` or
+    `withdrawn-date-unknown` row.
+  - **New receipt fields.** New receipts also record `version` (the exact version triage
+    inspected) and `kitVersion`.
+
+  Found by the kit-research note `anchor-closed-learning-loop-vs-kit`.
+
+- **The weekly upstream watch names the version to bump to.** Every row with a pin and a release feed (npm, PyPI, GitHub releases) now reports the newest version outside the cooling period, by the rule `kit triage` applies (`newestOlder`, at the `[supply_chain] min_release_age_days` limit, 14 days by default), from the publish times the feed already returns; GitHub rows read the release list from the same host. The markdown report adds it to the row's detail, and `node scripts/upstream-watch.mjs --json` prints the rows with a `cooled` field. kit#1271 had pinned trufflehog 3.100.0 at 13 days old, when the rule's answer was 3.99.9. `newestOlder` also orders by publish time now, so of two releases published the same day it names the later one (it named license-checker 25.0.0 over 25.0.1). Found by kit-research `upstream-watch-2026-12-03`.
+
+### Changed
+
+- **kit's own lint now fails a filesystem path glued with `"/"` and a `bash`, `sh`, `grep -P`, `sed -i` or `bash -c` in code that runs on users' machines.** Two local ESLint rules in `eslint.config.js` (`kit-portability/slash-path`, `kit-portability/posix-shell`) hold two of `CLAUDE.md`'s macOS and Windows rules for `src/` without tests; existing hits are allowlisted by exact count with a written reason, so the count can only fall without a protected change. Of the seven slash-joined paths they found on main, six now use `node:path` `join()` and one display label uses `posix.join()`, so `kit guard`, `kit hooks add` and `kit coverage --write` name native paths on Windows. Found by kit-research `all-code-is-slop-inverse-pyramid-vs-kit`.
+
+- **`gate-bash` refuses `git stash` that writes or applies the stash when the repository has more
+  than one worktree.** `refs/stash` is shared by every worktree, and one agent's `git stash pop`
+  once applied another agent's stash and swapped changes between two sessions; the rule was prose
+  in kit's `CLAUDE.md` only. Plain `git stash`, `push`, `save`, `store`, `pop`, `apply` and
+  `branch` are refused there, with the number of worktrees and the alternatives (a WIP branch, a
+  separate worktree, `git show origin/main:<path> > <path>`). `list`, `show` and `create` stay
+  allowed. The worktrees are counted with `git worktree list --porcelain` in each directory the
+  command may run git in (`cd`, `git -C`); when they cannot be counted the writing forms are
+  refused (fail-closed). A repository with one worktree keeps today's rule: only `drop` and
+  `clear` are refused. See `docs/INSTALL_GATE.md`.
+
+### Fixed
+
+- **`kit check`'s `alpine apk floors` row reads a package written against a shell separator.**
+  `apk add … patch=2.8.1-r0; \` gave the version `2.8.1-r0;`, which did not parse, so the row
+  stayed unverified for kit's own Dockerfile. A `;`, `&&`, `||` or `|` at the end of a word now
+  ends the package list after that word.
+
+- **`kit guard` splits `PATH` and `KIT_GUARD_RC` on the platform's delimiter instead of `:`.** On Windows, `:` sits inside every drive letter, so `C:\Windows;C:\kit\shims` split into `C`, `\Windows;C` and `\kit\shims`, and the "PATH active in this shell" and "shim wins command resolution" answers could never be right. `kit guard install` and `status` still refuse on native Windows, so no Windows user saw a wrong answer; this removes the latent bug before that changes. POSIX behaviour is unchanged. Found by kit-research `all-code-is-slop-inverse-pyramid-vs-kit`.
+
+- **`kit init` pins the installed Node major when the repository declares none.** It wrote
+  `node = "22"` for any project without `.tool-versions`, Volta, `.node-version`, `.nvmrc` or
+  `engines.node`, so on Node 26 its own lock step failed at once: "installed 26.14.0 does not
+  satisfy 22". It now pins the Node it runs on, and 22 only when no Node is installed. Found by the
+  new Node 26 CI job.
+
+- **Plugin rows in `kit check` and `kit agent-audit` say what kit knows.** Measured in kit's own
+  repository on 2026-12-04:
+  - A generic "name, then value" match (`keyed-secret`, `kv-secret`, `url-query-token`) in a
+    plugin file was a critical failure. It is now a medium warning that says such a value is often
+    a documentation or test example. A known token shape (`sk_live_`, `ghp_`, `AKIA`, ...) stays
+    critical, and a user's own skill keeps the failure. 318 critical rows became warnings.
+  - Instruction findings in a plugin's markdown said "loaded into every agent session on this
+    machine". They now say an agent reads the file when it uses the plugin. Files that are loaded
+    every session, such as `CLAUDE.md`, keep the old text.
+  - A ZWNJ or ZWJ between two letters of a script that needs joiners (the Indic scripts, Sinhala,
+    Arabic, Syriac, Myanmar, Khmer, Mongolian, Tibetan) is no longer `zero-width-char`. The xcode
+    plugin's Telugu, Kannada, Oriya, Malayalam and Bengali style guides gave 40 such findings. A
+    joiner between Latin letters, at a word edge or next to another script is still a finding.
+
+  With the project-level plugin fix, `kit check` in kit's own repository went from 324 failures and
+  256 warnings to 1 and 65.
+
+- **`kit rig adjudicate` keeps every adjudication instead of overwriting the last one.** Each
+  adjudication is now written once, with `wx`, to `.kit/rig/<input-id>/results/<time>-<receipt
+  digest>.json`; `result.json` stays as a copy of the latest for its readers. `kit rig report`
+  lists every kept adjudication and names each run and target whose outcome a later adjudication
+  of the same input changed, with both times. Before, a re-adjudication silently replaced the
+  earlier verdict while the findings it rested on were write-once. Receipts and their signing are
+  unchanged (ADR-0007: kit owns the receipts, never the judgement). Found by the kit-research note
+  `anchor-closed-learning-loop-vs-kit`.
+
+- **A scanner pin can no longer move to a version inside its cooling period.** kit#1271 pinned trufflehog 3.100.0 at 13 days old although `kit triage`'s cooling rule would have held it back: nobody ran triage on it, and triage receipts are not committed, so CI had nothing to check. `contracts/upstream-pin-published.json` now records the publish time of each version `contracts/upstream-watch.json` pins, keyed `<row id>@<pinned>` so that a bump without a new record fails (written by `node scripts/upstream-watch.mjs --record-pins`), and `src/scanner-pin-cooling.test.ts` fails while that version is younger than the cooling limit (triage's `ageDays` and `limitFrom`, 14 days by default; the check reads the wall clock, which only ever turns it from red to green). The same test fails when a scanner pin in `.kit.toml`, `mise.toml` or a workflow differs from the contract's `pinned`; guarddog, pinned in `security.yml` but not in the contract, is now covered. `CLAUDE.md` says a bump takes its version from the watch report and uses the branch `upstream/<tool>-<version>`. Found by kit-research `upstream-watch-2026-12-03`.
+
+- **`kit check`'s Ollama and Remote API rows work without a POSIX shell.** They ran `sh -c "command -v ollama && ollama ps"` and `sh -c "ss … | grep … || netstat -tlnp …"`. On Windows there is no `sh`, so the Ollama row said `not installed` even with Ollama installed, and the Remote API row never checked the port; macOS's `netstat` rejects `-tlnp`, so neither row read a listener there. `ollama ps` now runs by argv, and the listener table comes from the same reader as the AI dev servers row (`/proc/net/tcp`, `ss`, or `netstat -an` per platform). The Remote API row now also warns when it listens on a LAN address beside loopback. Found by kit-research `all-code-is-slop-inverse-pyramid-vs-kit`.
+
+- **`triage-deps.yml` triages pip requirements as pip, at the version pip installs, and no longer
+  skips `@types/*`.** The job kept one list for every ecosystem and ran `kit triage npm` on each
+  entry, so a `requirements.txt` line was checked against the npm registry, or passed under an
+  unrelated npm package of the same name; its parser also cut each line at the first `=`, so the
+  pinned version was never triaged. Each ecosystem now has its own list: pip entries run
+  `kit triage pip name==version`, and a requirement that is not an exact pin (or a `-r`, `-e` or URL
+  line) fails the job. The loop also skipped every `@types/*` package, so neither triage nor the
+  14-day cooling period applied to them (Dependabot PR #1204 brought `@types/node@22.20.7` in at
+  5 days old); they are triaged like any other package now.
+
+- **`kit check` and `kit agent-audit` no longer report a Claude Code plugin the project turns
+  off.** They read `enabledPlugins` from `~/.claude/settings.json` only, so a plugin turned off in
+  the project's `.claude/settings.json` or `.claude/settings.local.json` was still audited and
+  called "loaded into every agent session on this machine". It does not load there. The flags now
+  apply as Claude Code reads them: user, then project, then local, the later one winning. In
+  kit's own repository, whose local settings turn off posthog, sentry, vercel and others, `kit
+  check` went from 324 failures and 256 warnings to 23 and 82; the 620 rows from those plugins are
+  gone.
+
+### Security
+
+- **The container image requires libexpat 2.11.0-r0.** The floor was 2.10.0-r0, which admits
+  versions without the Alpine 3.24 fix for CVE-2026-124317, CVE-2026-128241 and CVE-2026-134703.
+  The base tag now names its Alpine branch (`node:22-alpine3.24`, same digest), so `kit check`
+  judges the floors against 3.24's security database instead of assuming the newest branch: it
+  had reported the BusyBox floors as too low against 3.25, while 1.37.0-r32 is the 3.24 fix.
+
 ## [7.8.0] - 2026-12-03
 
 ### Added
