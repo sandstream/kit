@@ -212,6 +212,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "Check a macOS installer package: checksum, publisher Team ID, notarization. Does not install it",
   "triage release":
     "A prebuilt release archive or binary before it is extracted, run or put on PATH: checksum, signature (minisign or cosign with your key), GitHub release age and repository, archive members. Records a release receipt in .kit-triage.jsonl. Never runs the file",
+  "triage review":
+    "Re-check every PASS in .kit-triage.jsonl against today's evidence (OSV MAL- records; npm unpublished or deprecated, PyPI yanked, GitHub release deleted): false-pass, missed-known, clean or unverifiable, with both dates. --enforce fails on any false-pass or missed-known; --since <date>; --json",
   "triage brew":
     "Homebrew formula or cask: resolves the upstream repository, then scores it as kit triage repo does",
   "triage mcp":

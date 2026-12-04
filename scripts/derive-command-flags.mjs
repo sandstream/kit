@@ -248,8 +248,7 @@ export function deriveFlagSurface(depth = 1) {
 }
 
 const GENERATED_HEADER = `/**
- * This generated table lists the flags accepted by each command.
- * The dispatcher checks the table once for every invocation.
+ * This generated table lists the flags each command accepts; the dispatcher checks it once per run.
  * Generate it with: node scripts/derive-command-flags.mjs --emit
  * flag-surface.test.ts checks that this file matches the generator.
  *
@@ -259,8 +258,7 @@ const GENERATED_HEADER = `/**
  * A generated list does not prove that every accepted flag affects behavior.
  *
  * The dispatcher adds global flags to every command.
- * A command absent from the table is unvalidated.
- * The self-audit reports unvalidated commands.
+ * A command absent from the table is unvalidated, and the self-audit reports it.
  */
 
 `;

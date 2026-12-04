@@ -40,6 +40,12 @@ export interface TriageLogEntry {
   /** For a local skill: the digest of the files triaged (src/skill-triage-binding.ts). */
   contentDigest?: string;
   skillScan?: SkillScanEvidence;
+  /** The exact version triage inspected, when it read one (npm, pip). `kit triage review` needs
+   *  it to ask about the release that passed, not whatever is newest now. */
+  version?: string;
+  /** The kit that wrote the receipt, and so the rules it ran: `kit triage review` names it on a
+   *  row whose evidence was already known at the PASS. Absent in receipts written before it. */
+  kitVersion?: string;
 }
 
 export interface TriagePassInput {
@@ -51,6 +57,14 @@ export interface TriagePassInput {
   triagedSpec?: string;
   contentDigest?: string;
   skillScan?: SkillScanEvidence;
+  version?: string;
+}
+
+/** The version `kit --version` prints, read from the same package.json; undefined if unreadable. */
+async function kitVersion(): Promise<string | undefined> {
+  const { getKitVersionSync } = await import("./update-check.js");
+  const v = getKitVersionSync();
+  return v === "unknown" ? undefined : v;
 }
 
 /** Append one PASS receipt. Callers decide whether a write failure blocks their operation. */
@@ -65,7 +79,10 @@ export async function appendTriagePass(input: TriagePassInput): Promise<void> {
     ...(input.triagedSpec ? { triagedSpec: input.triagedSpec } : {}),
     ...(input.contentDigest ? { contentDigest: input.contentDigest } : {}),
     ...(input.skillScan ? { skillScan: input.skillScan } : {}),
+    ...(input.version ? { version: input.version } : {}),
   };
+  const kit = await kitVersion();
+  if (kit) entry.kitVersion = kit;
   await appendFile(
     resolve(input.cwd ?? process.cwd(), TRIAGE_LOG_FILE),
     JSON.stringify(entry) + "\n",
