@@ -23,7 +23,7 @@ describe("Docker plugin runtime", () => {
     const fromLines = dockerfile.split("\n").filter((line) => line.startsWith("FROM "));
 
     assert.equal(fromLines.length, 4);
-    assert.match(fromLines[0], /^FROM node:22-alpine@sha256:[a-f0-9]{64} AS node-base$/);
+    assert.match(fromLines[0], /^FROM node:22-alpine3\.\d+@sha256:[a-f0-9]{64} AS node-base$/);
     assert.deepEqual(fromLines.slice(1), [
       "FROM node-base AS builder",
       "FROM node-base AS prod-deps",
