@@ -54,6 +54,23 @@ describe("dockerfile apk floors: parsing", () => {
       ["zlib", "=", "1.3.1-r0", "branch"],
     ]);
   });
+
+  it("ends a package list at a separator written against the last word", () => {
+    // kit's own Dockerfile: `apk add --no-cache --virtual .x patch=2.8.1-r0; \` gave the version
+    // `2.8.1-r0;`, which did not parse, and the whole floor check stayed unverified.
+    const text = [
+      "FROM alpine:3.24",
+      "RUN apk add --virtual .x patch=2.8.1-r0; echo done=1",
+      "RUN apk add 'bash>=5.3.9-r1'&& echo a=1",
+    ].join("\n");
+    assert.deepEqual(
+      parseApkFloors(text).map((f) => [f.name, f.op, f.version]),
+      [
+        ["patch", "=", "2.8.1-r0"],
+        ["bash", ">=", "5.3.9-r1"],
+      ],
+    );
+  });
 });
 
 describe("dockerfile apk floors: secdb and APKINDEX", () => {
