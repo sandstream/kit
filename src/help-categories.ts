@@ -54,6 +54,7 @@ export const HELP_CATEGORIES: [string, string[]][] = [
       "gha-audit",
       "upstream",
       "agent-audit",
+      "agent-plugins",
       "verify-provenance",
       "ingest",
       "sentinel",

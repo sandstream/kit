@@ -51,6 +51,7 @@ export async function checkAgentConfig(
   const { runT3Audit } = await import("./agent-audit-t3.js");
   const { checkClineAutoApprove } = await import("./check-cline-auto-approve.js");
   const { unreadSurfaceRows } = await import("./agent-unread-surfaces.js");
+  const { pluginAdviceRow } = await import("./agent-plugin-suggest.js");
   return [
     ...runAgentAudit(root),
     ...checkInstructionSecrets(root),
@@ -79,5 +80,7 @@ export async function checkAgentConfig(
     ...checkClineAutoApprove(home, env),
     // Other harnesses' rule folders and user MCP configs kit does not read: named, not failed.
     ...unreadSurfaceRows(root, home, env),
+    // Plugins on that the project does not use: their hooks run and their rows land here for nothing.
+    pluginAdviceRow(root, home, env),
   ];
 }
