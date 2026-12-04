@@ -44,7 +44,7 @@ export async function cmdGateBash(): Promise<boolean> {
   // triage. Appending it there is what made a correct block read as a mis-parse (#501), so the
   // advice follows the reason instead of being stapled to every refusal.
   const triageAdvice = (reason: string, lead = ". "): string =>
-    /COMMAND SUBSTITUTION|UNVERIFIED COMMAND|UNVERIFIED SOURCE|cannot be undone|trusted root|a security control|approvals off|the session's token/.test(
+    /COMMAND SUBSTITUTION|UNVERIFIED COMMAND|UNVERIFIED SOURCE|cannot be undone|trusted root|a security control|approvals off|the session's token|untriaged_scripts/.test(
       reason,
     )
       ? ""
@@ -517,6 +517,8 @@ async function gateEachCommand(
   triageAdvice: (reason: string, lead?: string) => string,
 ): Promise<true | { checked: BashGateVerdict["checked"]; notes: string[] }> {
   const { decideBashGate } = await import("../install-gate.js");
+  const { untriagedScriptsMode } = await import("../install-gate-untriaged.js");
+  const untriaged = await untriagedScriptsMode(process.cwd()); // [policy].untriaged_scripts
   const { trailCommandRefusal } = await import("../trail-guard.js");
   const { homedir } = await import("node:os");
   const { gateSettingsCommandRefusal } = await import("../gate-self-edit.js");
@@ -531,7 +533,7 @@ async function gateEachCommand(
     }
     const selfEdit = gateSettingsCommandRefusal(command, process.cwd(), homedir());
     if (await refuseTrail("gate-bash", selfEdit, payload)) return true;
-    const verdict = await decideBashGate(command, undefined, process.cwd());
+    const verdict = await decideBashGate(command, undefined, process.cwd(), untriaged);
     if (verdict.block) {
       await auditGateDeny("gate-bash", verdict.reason, sessionIdOf(payload));
       // Cline reads a stdout JSON verdict and exits 0. Antigravity and Gemini CLI get a stdout

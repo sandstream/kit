@@ -262,6 +262,8 @@ export interface PolicyConfig {
   agent_writes?: PolicyAgentWritesConfig;
   /** Force read-only mode for this repo. Same effect as `--read-only` flag. */
   default_mode?: "read-write" | "read-only";
+  /** "deny": gate-bash refuses what it names untriaged (install-gate-untriaged.ts). */
+  untriaged_scripts?: "notice" | "deny";
 }
 
 export interface GovernanceAuditConfig {
@@ -991,6 +993,7 @@ export const kitConfigSchema = z
         // instead of silently not matching cli.ts's `=== "read-only"` gate (which
         // would leave the repo writable while the operator believed it was locked).
         default_mode: z.enum(["read-write", "read-only"]).optional(),
+        untriaged_scripts: z.enum(["notice", "deny"]).optional(),
         // vendor → array of allowed ops. A bare string would substring-match wrongly.
         agent_writes: z.record(z.string(), z.array(z.string())).optional(),
       })

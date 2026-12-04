@@ -99,6 +99,11 @@ export const KNOBS: KnobGroup[] = [
         desc: '"read-only" locks the repo to read-only without a CLI flag',
       },
       {
+        name: "[policy].untriaged_scripts",
+        kind: "config",
+        desc: '"deny" refuses the bare installs and remote scripts gate-bash only names (default "notice")',
+      },
+      {
         name: "[policy.agent_writes]",
         kind: "config",
         desc: 'pre-authorize specific agent vendor ops (e.g. sentry = ["resolve_issue"])',

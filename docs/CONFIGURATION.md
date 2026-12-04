@@ -26,7 +26,7 @@ kit accepts **28 sections**.
 | [`[licenses]`](#licenses) | Copyleft packages this repo accepts in the license check, each with the exact license and a reason. | `kit check --category security` |
 | [`[mcp]`](#mcp) | Declared MCP-server connections for this project. | [docs](MCP_TOOLS_GUIDE.md) |
 | [`[memory]`](#memory) | Memory capture and PAL behaviour, including this project's sensitivity class. | `kit memory` |
-| [`[policy]`](#policy) | Which vendor writes an agent may perform, pre-approved by operation. | `kit governance` |
+| [`[policy]`](#policy) | Which vendor writes an agent may perform, pre-approved by operation, and whether the install gate refuses the untriaged scripts it names. | `kit governance` |
 | [`[projects]`](#projects) | The project directories of a repository that holds several projects. | `kit check` |
 | [`[scan]`](#scan) | Scanner settings: which delegates run, the GuardDog toggle, a vault project for scanner tokens, container images to scan (images, images_from_dockerfiles), reviewed exceptions for the staged-secret scan ([[scan.allow]]), the client-exposed env allowlist, strict_pins, exploit_intel (CISA KEV and FIRST EPSS marks on kit scan findings), and advisories (opt in: `kit check` asks OSV for advisories per direct dependency and sends package names and versions to api.osv.dev). | `kit scan --list-delegates` |
 | [`[secrets]`](#secrets) | Which vault backs this project's secrets, and the key names it needs. | `kit secrets` |
@@ -237,11 +237,14 @@ Set up with `kit memory`. Fuller treatment: [`docs/MEMORY.md`](MEMORY.md).
 
 ## policy
 
-Which vendor writes an agent may perform, pre-approved by operation.
+Which vendor writes an agent may perform, pre-approved by operation, and whether the install gate refuses the untriaged scripts it names.
 
-**What it buys.** An agent's write is checked against a declared list at kit's choke points — and an empty list is a lock, not a wildcard.
+**What it buys.** An agent's write is checked against a declared list at kit's choke points — and an empty list is a lock, not a wildcard. untriaged_scripts = "deny" turns the gate's note on a bare install that runs lifecycle scripts into a refusal.
 
 ```toml
+[policy]
+untriaged_scripts = "deny"
+
 [policy.agent_writes]
 vercel = ["env:add"]
 ```
