@@ -29,7 +29,7 @@ it("does not certify file size when scc lists no file but lizard measured a func
   assert.equal(size?.status, "fail");
   assert.equal(size?.didNotRun, true);
   assert.equal(gate.summary.setupGaps, 1);
-  assert.equal(gate.summary.passed, 2);
+  assert.equal(gate.summary.passed, 3);
 });
 
 for (const [name, sources] of [
@@ -50,7 +50,7 @@ for (const [name, sources] of [
     assert.equal(duplication?.status, "fail");
     assert.equal(duplication?.didNotRun, true);
     assert.equal(gate.summary.setupGaps, 1);
-    assert.equal(gate.summary.passed, 2);
+    assert.equal(gate.summary.passed, 3);
   });
 }
 

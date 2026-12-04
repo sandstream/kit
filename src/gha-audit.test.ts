@@ -84,7 +84,11 @@ describe("runGhaAudit — unreadable workflow never yields a false-green pass", 
         "must surface a scanner-health warn for the unreadable workflow",
       );
       assert.ok(
-        !results.some((r) => r.status === "pass" && /all actions pinned/.test(r.detail ?? "")),
+        !results.some(
+          (r) =>
+            r.status === "pass" &&
+            /all actions and named package installs pinned/.test(r.detail ?? ""),
+        ),
         "must NOT emit the blanket all-pinned pass when a workflow was not audited",
       );
     } finally {

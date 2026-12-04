@@ -6,7 +6,7 @@ Use this command to enforce the general code-quality gate:
 kit standards --category general --enforce --json
 ```
 
-The general gate measures complexity, function length, duplication and file length.
+The general gate measures complexity, function length, duplication, file length and suppression comments.
 The default limits are CCN 15, 80 function lines, 5% duplication and 600 file lines.
 CCN equals one plus the number of counted decisions.
 Set project limits in `[standards.general]`.
@@ -25,6 +25,7 @@ A score excludes incomplete gates. Read the gap count and verdict with the score
 | Other supported language complexity | Lizard | Functions reported by that language parser. |
 | Duplication | jscpd | Blocks reported by the configured tool version. |
 | File length | scc | Files reported by the configured tool version. |
+| Suppression comments | Kit (text match, no tool) | Tracked and unignored files, without prose and data formats. |
 
 Provision TypeScript as a tool, separately from project runtime dependencies.
 The supported compiler versions are 5.9.3 and 6.0.3. New generated tool configurations select 6.0.3.
@@ -76,6 +77,50 @@ A successful empty Lizard report alone does not prove that a nonempty project ha
 The report reader checks the shape of a worker report: source hash, one module body, body spans, decision offsets and counts.
 It does not parse the source again. A worker report that leaves out a function or its decisions passes the reader.
 The worker and the reader are parts of the same program. Calibration and the parser tests guard the worker against that defect.
+
+## Suppression comments
+
+A suppression comment switches a check off for a line or a file: `// nosemgrep`, `// eslint-disable-next-line`, `// @ts-expect-error`, `# noqa`.
+The gate counts these comments per file and freezes each count in `.kit-baseline.json` under `standards.suppression_metrics`, as entries such as `src/x.ts|suppressions=3`.
+A count may fall. A higher count, or any marker in a file without a frozen count, is a new finding: a warning by default and a failure with `--enforce`.
+Moving a marker inside a file, with the same count, is not a finding.
+There is no threshold. The only way to raise a count is a visible `kit standards freeze`, which changes the baseline in the same diff.
+
+`SUPPRESSION_MARKERS` in `src/standards-suppressions.ts` is the one list of markers:
+
+| Scanner | Markers |
+| --- | --- |
+| Semgrep | `nosemgrep` |
+| ESLint | `eslint-disable`, `eslint-disable-line`, `eslint-disable-next-line` |
+| TypeScript | `@ts-ignore`, `@ts-expect-error`, `@ts-nocheck` |
+| Biome, Deno, Prettier | `biome-ignore`, `deno-lint-ignore`, `prettier-ignore` |
+| Coverage | `c8 ignore`, `v8 ignore`, `istanbul ignore` |
+| Python | `noqa`, `nosec`, `type: ignore`, `pyright: ignore`, `pylint: disable` |
+| C, C++, Go | `NOLINT`, `NOLINTNEXTLINE`, `nolint` |
+| Shell, Ruby | `shellcheck disable`, `rubocop:disable` |
+| Infrastructure | `trivy:ignore`, `tfsec:ignore`, `checkov:skip`, `hadolint ignore` |
+| Secret scanners | `gitleaks:allow`, `trufflehog:ignore` |
+| Kit | `kit-ignore <rule>:`, `kit-self-audit: allow-…`, `kit-self-audit: operator-run` |
+
+Matching is text only and the same for every language. It needs no parser and no model.
+A marker counts when it starts a comment: it follows `//`, `/*`, `#`, `--`, `<!--` or the `*` of a block-comment line, with only whitespace between.
+A comment that starts with a marker can chain more markers, as in `# noqa: E501  # type: ignore`, and each one counts.
+A marker inside a string literal does not count. Kit tracks `"`, `'` and backtick strings on a line, and backtick and triple-quoted strings across lines, so test fixtures such as `"// nosemgrep"` are not counted.
+Prose that names a marker in the middle of a comment does not count.
+Files with the extensions `.md`, `.mdx`, `.markdown`, `.txt`, `.rst`, `.adoc`, `.json`, `.lock`, `.map` and `.svg` are skipped: a marker there documents a scanner and cannot switch one off.
+Binary files and files over 2 MiB are skipped.
+
+Test files count, in the same per-file ratchet. A `@ts-expect-error` or `eslint-disable` in a test silences the same scanners as in source.
+A finding names how many of the new files are test files.
+
+Known limits of the text match:
+
+- A quote that does not open a string, such as an apostrophe in a Rust lifetime or a quote in a JavaScript regular expression literal, hides the rest of that line.
+- A `#` after whitespace is read as a comment opener, also in a language where it is not one. Code after it on that line is not scanned.
+- A marker on a later line of a block comment counts only when the line starts with it.
+- The count does not tell whether a marker is justified. It only makes a new one visible.
+
+The markers live in the repository, so the ratchet holds whatever agent or person wrote them.
 
 ## Reports and baselines
 

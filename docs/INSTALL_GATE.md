@@ -86,6 +86,31 @@ Plain `git worktree remove <path>` stays allowed, because git itself refuses a w
 or untracked work. `git worktree prune` stays allowed too: it only drops git's records of worktrees whose
 directories are already gone. A plain `rm -rf <worktree>` of a sibling directory is not covered.
 
+## Stashing in a repository with more than one worktree
+
+`refs/stash` lives in the repository's common directory, so every worktree of a repository shares one
+stash stack. With several agents in several worktrees, one agent's `git stash pop` can apply the entry
+another agent pushed; that once swapped changes between two sessions.
+
+So where the repository has more than one worktree, `gate-bash` refuses the `git stash` forms that write
+the stack (`git stash`, `git stash -m …`, `push`, `save`, `store`) or apply an entry from it (`pop`,
+`apply`, `branch`). The refusal names the number of worktrees and the alternatives: commit to a WIP
+branch, use a separate worktree, or restore a file with `git show origin/main:<path> > <path>`.
+`git stash list`, `git stash show` and `git stash create` stay allowed. `git stash drop` and
+`git stash clear` are refused in every repository, as commands that cannot be undone. In a repository
+with exactly one worktree every other form stays allowed.
+
+- The worktrees are counted with `git worktree list --porcelain`, run in each directory the command may
+  run git in: the gate's directory, each `cd`, and `git -C <dir>`. A worktree git marks `prunable` (its
+  directory is gone) and a bare repository's own entry are not counted.
+- The command is read like the rest of the gate: `git -c k=v stash`, quoted words, chains, `sh -c '…'`
+  and `$(…)`.
+- Fail-closed: when the count cannot be read (git does not run, the directory is not a repository, or
+  `--git-dir`/`--work-tree` points elsewhere) the writing forms are refused.
+- Not covered: `GIT_DIR=… git stash` (an environment assignment is not read), and `--autostash` on
+  `git rebase`, `git merge` and `git pull`, which writes the stash only when re-applying the
+  changes conflicts.
+
 ## Bare installs
 
 A bare `npm install`, `npm ci`, `npm update`, `pnpm install`, `yarn` or `bun install` names no package.

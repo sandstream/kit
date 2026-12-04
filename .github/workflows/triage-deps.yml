@@ -49,38 +49,63 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          NEW_DEPS=""
+          set -eu
+          # No globbing: `name[extra]==1.0` is a pattern to an unquoted `for`, and a file in the
+          # checkout that matches it would replace the requirement.
+          set -f
+          # One list per ecosystem: each list is triaged against its own registry. A pip requirement
+          # in the npm list was checked against npm, or passed under an npm package of the same name.
+          NPM_DEPS=""
+          PIP_DEPS=""
+          CHANGED=$(git diff "origin/${BASE_REF}...HEAD" --name-only)
 
           # npm: every name@version the lockfile diff adds, scoped packages included, so triage
           # checks the exact version that will be installed (scripts/lockfile-changed-packages.sh).
-          if git diff "origin/${BASE_REF}...HEAD" --name-only | grep -q "package-lock.json"; then
-            NEW_DEPS=$(git diff "origin/${BASE_REF}...HEAD" -- package-lock.json | bash scripts/lockfile-changed-packages.sh)
+          if grep -q "package-lock.json" <<<"$CHANGED"; then
+            NPM_DEPS=$(git diff "origin/${BASE_REF}...HEAD" -- package-lock.json | bash scripts/lockfile-changed-packages.sh)
           fi
 
-          # pnpm
-          if git diff "origin/${BASE_REF}...HEAD" --name-only | grep -q "pnpm-lock.yaml"; then
+          # pnpm installs from the npm registry, so its packages join the npm list.
+          if grep -q "pnpm-lock.yaml" <<<"$CHANGED"; then
             PNPM_DEPS=$(git diff "origin/${BASE_REF}...HEAD" -- pnpm-lock.yaml | grep '^\+.*npmjs.org' | grep -oP '/([^/]+)/-/' | sed 's|/||g;s|-/||' | sort -u)
-            NEW_DEPS="$NEW_DEPS $PNPM_DEPS"
+            NPM_DEPS="$NPM_DEPS $PNPM_DEPS"
           fi
 
-          # pip
-          if git diff "origin/${BASE_REF}...HEAD" --name-only | grep -q "requirements.txt"; then
-            PIP_DEPS=$(git diff "origin/${BASE_REF}...HEAD" -- requirements.txt | grep '^\+[^+]' | sed 's/^+//' | cut -d= -f1 | sort -u)
-            NEW_DEPS="$NEW_DEPS $PIP_DEPS"
+          # pip: each added requirement as name==version, the version pip will install. Comments,
+          # environment markers (`; python_version...`), line continuations and `--hash=` options
+          # are dropped. Anything else fails closed: an unpinned or ranged requirement (`name`,
+          # `name>=1`) has no version to triage, and `-r`, `-e` or a URL installs what this job
+          # never reads.
+          if grep -q "requirements.txt" <<<"$CHANGED"; then
+            PIP_LINES=$(git diff "origin/${BASE_REF}...HEAD" -- requirements.txt \
+              | grep '^+[^+]' \
+              | sed -e 's/^+//' -e 's/#.*//' -e 's/;.*//' -e 's/\\$//' -e 's/[[:space:]]//g' \
+              | grep -v -e '^$' -e '^--hash=' | sort -u)
+            for req in $PIP_LINES; do
+              if ! [[ "$req" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]*\])?==[0-9][0-9A-Za-z.!+-]*$ ]]; then
+                echo "::error::requirements.txt: '$req' is not pinned as name==version; triage needs the exact version pip will install."
+                exit 1
+              fi
+              PIP_DEPS="$PIP_DEPS $req"
+            done
           fi
 
           # Collapse newlines to spaces so multi-line value fits single-line GITHUB_OUTPUT format.
           # Scoped packages like @upstash/foo would otherwise be parsed as separate keys.
-          DEPS_FLAT=$(echo "$NEW_DEPS" | tr '\n' ' ' | sed 's/  */ /g' | sed 's/^ //;s/ $//')
+          flat() { echo "$1" | tr '\n' ' ' | sed 's/  */ /g' | sed 's/^ //;s/ $//'; }
+          NPM_FLAT=$(flat "$NPM_DEPS")
+          PIP_FLAT=$(flat "$PIP_DEPS")
           # No silent cap: a list cut short would let the rest merge untriaged. Past the cap the
           # job fails closed and asks for a smaller PR (a grouped bump can be split).
-          COUNT=$(echo "$DEPS_FLAT" | wc -w)
+          COUNT=$(echo "$NPM_FLAT $PIP_FLAT" | wc -w)
           if [ "$COUNT" -gt 150 ]; then
             echo "::error::$COUNT changed packages is more than one triage run covers (150); split the PR."
             exit 1
           fi
-          echo "deps=$DEPS_FLAT" >> "$GITHUB_OUTPUT"
-          echo "Found new deps: $DEPS_FLAT"
+          echo "npm=$NPM_FLAT" >> "$GITHUB_OUTPUT"
+          echo "pip=$PIP_FLAT" >> "$GITHUB_OUTPUT"
+          echo "New npm deps: $NPM_FLAT"
+          echo "New pip deps: $PIP_FLAT"
 
       # The cooling period (a release younger than [supply_chain] min_release_age_days, default 14,
       # is held) runs in kit's TypeScript after triage.py, so triage.py alone never applied it:
@@ -91,7 +116,7 @@ jobs:
       #   - the PR cannot lower min_release_age_days in its own .kit.toml to pass itself;
       #   - the gate's code and triage.py are the merged ones, not the PR's.
       - name: Build kit from the base branch
-        if: steps.detect.outputs.deps != ''
+        if: steps.detect.outputs.npm != '' || steps.detect.outputs.pip != ''
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -107,48 +132,70 @@ jobs:
           echo "KIT_BASE=$KIT_BASE" >> "$GITHUB_ENV"
 
       - name: Run triage on new dependencies
-        if: steps.detect.outputs.deps != ''
+        if: steps.detect.outputs.npm != '' || steps.detect.outputs.pip != ''
         env:
-          DEPS: ${{ steps.detect.outputs.deps }}
+          NPM_DEPS: ${{ steps.detect.outputs.npm }}
+          PIP_DEPS: ${{ steps.detect.outputs.pip }}
           KIT_NON_INTERACTIVE: "1"
           KIT_NO_UPDATE_CHECK: "1"
         run: |
+          set -f # no globbing of the unquoted lists below (see the detect step)
           FAILED=false
           REPORT=""
 
-          # Validate each dep matches npm package name format before passing to triage.
-          # Pkg names from package-lock diff are attacker-controllable, so enforce strict regex.
-          for dep in $DEPS; do
-            [ -z "$dep" ] && continue
-            [[ "$dep" == "@types/"* ]] && continue
-            if ! [[ "$dep" =~ ^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(@[0-9A-Za-z.+-]+)?$ ]]; then
-              echo "::warning::Skipping invalid package name: $dep"
-              continue
-            fi
-
-            echo "Triaging: $dep"
-            # Capture output AND exit code separately — no `|| true` (that swallowed
-            # the failure so every dep passed untriaged). `kit triage npm` exits non-zero on
-            # TRIAGE FAILED, TRIAGE INCOMPLETE and TRIAGE HELD: cooling period; a zero exit
-            # without "TRIAGE PASSED" is a hard FAILED too (fail-closed).
+          # Triage one entry against its own registry: `kit triage npm` or `kit triage pip`.
+          # Capture output AND exit code separately — no `|| true` (that swallowed
+          # the failure so every dep passed untriaged). `kit triage` exits non-zero on
+          # TRIAGE FAILED, TRIAGE INCOMPLETE and TRIAGE HELD: cooling period; a zero exit
+          # without "TRIAGE PASSED" is a hard FAILED too (fail-closed).
+          triage_one() {
+            local eco="$1" dep="$2" RESULT RC VERDICT
+            echo "Triaging ($eco): $dep"
             set +e
-            RESULT=$(cd "$KIT_BASE" && node dist/cli.js triage npm "$dep" 2>&1)
+            RESULT=$(cd "$KIT_BASE" && node dist/cli.js triage "$eco" "$dep" 2>&1)
             RC=$?
             set -e
             echo "$RESULT"
 
             if [ "$RC" -ne 0 ]; then
               VERDICT=$(echo "$RESULT" | grep -m1 -E '^TRIAGE ' || echo "triage error")
-              echo "::error::$dep: $VERDICT (exit $RC)"
-              REPORT="$REPORT\n[FAIL] $dep: $VERDICT (exit $RC)"
+              echo "::error::$eco $dep: $VERDICT (exit $RC)"
+              REPORT="$REPORT\n[FAIL] $eco $dep: $VERDICT (exit $RC)"
               FAILED=true
             elif echo "$RESULT" | grep -q "TRIAGE PASSED"; then
-              REPORT="$REPORT\n[PASS] $dep: passed"
+              REPORT="$REPORT\n[PASS] $eco $dep: passed"
             else
-              echo "::error::$dep triage exited 0 without TRIAGE PASSED"
-              REPORT="$REPORT\n[FAIL] $dep: no verdict"
+              echo "::error::$eco $dep triage exited 0 without TRIAGE PASSED"
+              REPORT="$REPORT\n[FAIL] $eco $dep: no verdict"
               FAILED=true
             fi
+          }
+
+          # Validate each dep matches npm package name format before passing to triage.
+          # Pkg names from package-lock diff are attacker-controllable, so enforce strict regex.
+          # @types/* is triaged like any other package: it is published code that installs and
+          # can carry install scripts, and the cooling period applies to it too (Dependabot
+          # PR #1204 brought @types/node@22.20.7 in at 5 days old while this loop skipped it).
+          for dep in $NPM_DEPS; do
+            [ -z "$dep" ] && continue
+            if ! [[ "$dep" =~ ^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*(@[0-9A-Za-z.+-]+)?$ ]]; then
+              echo "::warning::Skipping invalid package name: $dep"
+              continue
+            fi
+            triage_one npm "$dep"
+          done
+
+          # pip entries are name==version, checked again here: requirements.txt is
+          # attacker-controllable too, and only an exact pin reaches triage.
+          for dep in $PIP_DEPS; do
+            [ -z "$dep" ] && continue
+            if ! [[ "$dep" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]*\])?==[0-9][0-9A-Za-z.!+-]*$ ]]; then
+              echo "::error::pip $dep is not name==version"
+              REPORT="$REPORT\n[FAIL] pip $dep: not name==version"
+              FAILED=true
+              continue
+            fi
+            triage_one pip "$dep"
           done
 
           echo -e "\n## Triage Results\n$REPORT"

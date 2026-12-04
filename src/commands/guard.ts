@@ -5,6 +5,7 @@
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { c } from "../utils/colors.js";
 import { isReadOnlyMode } from "../read-only-mode.js";
 import type { GateDeps } from "../triage-gate.js";
@@ -105,7 +106,7 @@ function uninstallGuard(): boolean {
   const dir = guardShimsDir();
   let removed = 0;
   for (const tool of GUARD_TOOLS) {
-    const path = `${dir}/${tool}`;
+    const path = join(dir, tool);
     try {
       if (existsSync(path) && readFileSync(path, "utf-8").includes(SHIM_MARKER)) {
         rmSync(path);
@@ -149,9 +150,7 @@ function guardStatus(): boolean {
   const dir = guardShimsDir();
   const shims = GUARD_TOOLS.filter((t) => {
     try {
-      return (
-        existsSync(`${dir}/${t}`) && readFileSync(`${dir}/${t}`, "utf-8").includes(SHIM_MARKER)
-      );
+      return existsSync(join(dir, t)) && readFileSync(join(dir, t), "utf-8").includes(SHIM_MARKER);
     } catch {
       return false;
     }

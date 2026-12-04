@@ -7,6 +7,7 @@
  */
 import { hasFlag, flagValue } from "../utils/flags.js";
 import { c } from "../utils/colors.js";
+import { join } from "node:path";
 import { checkSecurity, type SecurityCheckResult } from "../check-security.js";
 import { analyzeRepo, renderClaudeMd, renderRulesMd } from "../analyze.js";
 import { resolveKitRoot, runSelfAudit, SELF_AUDIT_RULES } from "../self-audit.js";
@@ -368,7 +369,7 @@ export async function cmdAnalyze(): Promise<boolean> {
   if (writeDir) {
     const { writeFile } = await import("node:fs/promises");
     if (wantClaude) {
-      const path = `${writeDir}/CLAUDE.md.draft`;
+      const path = join(writeDir, "CLAUDE.md.draft");
       await writeFile(path, renderClaudeMd(report), "utf-8");
       console.log(`  ${c.green}✓${c.reset} wrote ${path}`);
       if (report.hasClaudeMd) {
@@ -378,7 +379,7 @@ export async function cmdAnalyze(): Promise<boolean> {
       }
     }
     if (wantRules) {
-      const path = `${writeDir}/RULES.md.draft`;
+      const path = join(writeDir, "RULES.md.draft");
       await writeFile(path, renderRulesMd(report), "utf-8");
       console.log(`  ${c.green}✓${c.reset} wrote ${path}`);
       if (report.hasRulesMd) {

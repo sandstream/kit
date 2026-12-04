@@ -8,6 +8,118 @@
 import js from "@eslint/js";
 import tseslint from "typescript-eslint";
 import globals from "globals";
+import { relative, sep } from "node:path";
+
+// Portability, MACHINE-ENFORCED. CLAUDE.md ("You are on Linux; kit also runs on macOS and
+// Windows") says to build paths with node:path and to keep bash, `grep -P` and `sed -i` out of
+// code that runs on users' machines. These selectors hold the shapes of those rules that are
+// precise on kit's own src/ (measured in the PR that added them; kit-research
+// `all-code-is-slop-inverse-pyramid-vs-kit`). Paths compared as strings stay prose: every
+// selector tried there matched mostly correct code (realpath on both sides, `dirname(d) === d`,
+// repository-relative finding keys).
+const FS_CALL =
+  "/^(existsSync|readFileSync|writeFileSync|appendFileSync|statSync|lstatSync|readdirSync|mkdirSync|rmSync|rmdirSync|unlinkSync|renameSync|copyFileSync|cpSync|openSync|accessSync|realpathSync|chmodSync|symlinkSync|readlinkSync|createReadStream|createWriteStream|readFile|writeFile|appendFile|stat|lstat|readdir|mkdir|rm|rmdir|unlink|rename|copyFile|cp|open|access|realpath|chmod|symlink|readlink|opendir|opendirSync)$/";
+const FS_CALLS = `:matches(CallExpression[callee.name=${FS_CALL}], CallExpression[callee.property.name=${FS_CALL}])`;
+const PATH_NAME = "/(^path|Path|^dir|Dir|^file|File)$/";
+const SHELL_TEXT =
+  "/\\bgrep\\s+(-[a-zA-Z]*P|--perl-regexp)|\\bsed\\s+(-[a-zA-Z]*i|--in-place)|\\bbash\\s+-[a-z]*c\\b/";
+const SPAWN = "/^(spawn|spawnSync|execFile|execFileSync|exec|execSync)$/";
+const POSIX_SHELL = "/^(\\/(usr\\/)?bin\\/)?(ba|z|da)?sh$/";
+
+/** Each rule: the selectors it reports, and what to do instead. */
+export const PORTABILITY_RULES = {
+  "slash-path": {
+    message:
+      "Build a filesystem path with node:path join(), not by gluing strings with \"/\" (CLAUDE.md, Paths). " +
+      "A label in POSIX notation that is never opened can use posix.join().",
+    selectors: [
+      // existsSync(`${dir}/${name}`), readFileSync(dir + "/" + name)
+      `${FS_CALLS} > TemplateLiteral.arguments > TemplateElement[value.raw=/\\//]`,
+      `${FS_CALLS} > BinaryExpression.arguments[operator="+"] Literal[value=/\\//]`,
+      // const hookPath = `${hooksDir}/${name}`; const dir = root + "/x"
+      `VariableDeclarator[id.name=${PATH_NAME}] > TemplateLiteral.init > TemplateElement[value.raw=/^\\//]`,
+      `VariableDeclarator[id.name=${PATH_NAME}] > BinaryExpression.init[operator="+"] Literal[value=/^\\/|\\/$/]`,
+    ],
+  },
+  "posix-shell": {
+    message:
+      "No bash, sh, `grep -P`, `sed -i` or `bash -c` in code that runs on users' machines: Windows has no POSIX " +
+      "shell, and macOS grep and sed differ (CLAUDE.md, Processes and shells). Use node APIs or execFile with a tool's own arguments.",
+    selectors: [
+      `:matches(Literal[value=${SHELL_TEXT}], TemplateElement[value.raw=${SHELL_TEXT}])`,
+      `:matches(CallExpression[callee.name=${SPAWN}], CallExpression[callee.property.name=${SPAWN}]) > Literal.arguments:first-child[value=${POSIX_SHELL}]`,
+      `Property[key.name="shell"] > Literal.value[value=${POSIX_SHELL}]`,
+    ],
+  },
+};
+
+/**
+ * A rule that reports every node its selectors match. Its option is the allowlist:
+ * `{ "<repo-relative file>": { count, reason } }`. A file with exactly `count` hits is quiet;
+ * one hit more fails, and so does one fewer, so the count is lowered as hits are fixed.
+ */
+function selectorRule({ message, selectors }) {
+  return {
+    meta: {
+      type: "problem",
+      schema: [
+        {
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            properties: { count: { type: "integer", minimum: 1 }, reason: { type: "string", minLength: 20 } },
+            required: ["count", "reason"],
+            additionalProperties: false,
+          },
+        },
+      ],
+      messages: {
+        hit: `${message} ({{found}} in this file; allowlisted: {{allowed}})`,
+        stale: "The portability allowlist in eslint.config.js says {{allowed}} for this file, but {{found}} remain: lower it.",
+      },
+    },
+    create(context) {
+      const file = relative(context.cwd, context.filename).split(sep).join("/");
+      const allowed = context.options[0]?.[file]?.count ?? 0;
+      const hits = [];
+      const listeners = Object.fromEntries(selectors.map((s) => [s, (node) => hits.push(node)]));
+      listeners["Program:exit"] = (program) => {
+        const data = { found: hits.length, allowed };
+        if (hits.length > allowed) for (const node of hits) context.report({ node, messageId: "hit", data });
+        else if (hits.length < allowed) context.report({ node: program, messageId: "stale", data });
+      };
+      return listeners;
+    },
+  };
+}
+
+export const portabilityPlugin = {
+  rules: Object.fromEntries(Object.entries(PORTABILITY_RULES).map(([name, rule]) => [name, selectorRule(rule)])),
+};
+
+/** Existing hits, each with the reason it stays. Lowering a count is free; raising one is a protected change. */
+const PORTABILITY_ALLOW = {
+  "posix-shell": {
+    "src/check-security.ts": {
+      count: 3,
+      reason:
+        "checkServiceExposure runs `sh -c` for `command -v ollama` and `ss`/`netstat`. Without sh (Windows) " +
+        "exec fails and the Ollama and Remote API rows read skip, Ollama as `not installed`: a known Windows gap.",
+    },
+    "src/commands/mcp.ts": {
+      count: 1,
+      reason:
+        "`kit mcp web` runs the bash wizard kit ships (scripts/chatgpt-web-wizard.sh); without bash it prints " +
+        "that the setup could not start.",
+    },
+    "src/incoming-trust/runtime-stage-macos.ts": {
+      count: 1,
+      reason:
+        "macOS only: sealed-candidate.ts returns sealed-platform-unsupported on every other platform before it " +
+        "starts this /bin/sh stage.",
+    },
+  },
+};
 
 export default tseslint.config(
   {
@@ -138,6 +250,18 @@ export default tseslint.config(
           ],
         },
       ],
+    },
+  },
+  {
+    // Portability rules above, for code that runs on users' machines: src/ without tests.
+    // scripts/ is out of scope: CI and contributors run it, and no .mjs script ships
+    // (package.json `files` ships only a .sh and a .ps1 from scripts/).
+    files: ["src/**/*.ts"],
+    ignores: ["**/*.test.ts", "**/*.test-support.ts"],
+    plugins: { "kit-portability": portabilityPlugin },
+    rules: {
+      "kit-portability/slash-path": "error",
+      "kit-portability/posix-shell": ["error", PORTABILITY_ALLOW["posix-shell"]],
     },
   },
   {

@@ -75,10 +75,34 @@ describe("triage-deps.yml: nothing reaches main around the gate", () => {
   it("applies kit's cooling period: kit triage npm from the base branch, not triage.py", () => {
     assert.doesNotMatch(workflow, /triage\.py npm/);
     assert.match(workflow, /git worktree add --detach "\$KIT_BASE" "origin\/\$\{BASE_REF\}"/);
-    assert.match(workflow, /cd "\$KIT_BASE"[^\n]*node dist\/cli\.js triage npm "\$dep"/);
+    assert.match(workflow, /cd "\$KIT_BASE"[^\n]*node dist\/cli\.js triage "\$eco" "\$dep"/);
     // The verdict is the exit code: HELD, FAILED and INCOMPLETE all exit non-zero.
     assert.match(workflow, /if \[ "\$RC" -ne 0 \]; then/);
     assert.doesNotMatch(workflow, /KIT_COOLING_ENFORCE|KIT_MIN_RELEASE_AGE_DAYS/);
+  });
+
+  /**
+   * The job kept one list for every ecosystem and triaged each entry with `kit triage npm`, so a
+   * requirements.txt line was checked against the npm registry, or passed under an unrelated npm
+   * package of the same name. The pip parser also kept only the text before the first `=`, so the
+   * version pip installs was never triaged.
+   */
+  it("triages pip requirements with kit triage pip, as name==version, in their own list", () => {
+    assert.doesNotMatch(workflow, /cut -d= -f1/);
+    assert.doesNotMatch(workflow, /NEW_DEPS="\$NEW_DEPS \$PIP_DEPS"/);
+    assert.match(workflow, /echo "pip=\$PIP_FLAT" >> "\$GITHUB_OUTPUT"/);
+    assert.match(workflow, /PIP_DEPS: \$\{\{ steps\.detect\.outputs\.pip \}\}/);
+    assert.match(workflow, /for dep in \$PIP_DEPS; do[\s\S]*?==[\s\S]*?triage_one pip "\$dep"/);
+    assert.match(workflow, /for dep in \$NPM_DEPS; do[\s\S]*?triage_one npm "\$dep"/);
+    // A requirement that is not an exact pin has no version to triage: the job fails, not skips.
+    assert.match(workflow, /is not pinned as name==version[^\n]*\n\s+exit 1/);
+    // `name[extra]==1` is a glob pattern to an unquoted `for`: both steps turn globbing off.
+    assert.equal(workflow.match(/^\s+set -f\b/gm)?.length, 2);
+  });
+
+  // Dependabot PR #1204 brought @types/node@22.20.7 in at 5 days old: the loop skipped @types/*.
+  it("triages @types/* like any other package, cooling period included", () => {
+    assert.doesNotMatch(workflow, /@types\/[^\n]*continue/);
   });
 });
 

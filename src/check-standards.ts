@@ -83,6 +83,9 @@ export const complexityMetricKey = (f: {
 }): string => `${complexityKey(f)}|ccn=${f.ccn}|length=${f.length}`;
 /** Stable baseline key for a size finding. */
 export const sizeKey = (f: { file: string }): string => f.file;
+/** Frozen suppression-comment count for one file (`standards.suppression_metrics`). */
+export const suppressionMetricKey = (f: { file: string; count: number }): string =>
+  `${f.file}|suppressions=${f.count}`;
 /** Frozen magnitude for a known oversized file; stored beside its identity key. */
 export const sizeMetricKey = (f: { file: string; lines: number }): string =>
   `${sizeKey(f)}|lines=${f.lines}`;
@@ -106,6 +109,15 @@ function sizeMetricMap(entries: string[]): Map<string, number> {
   const metrics = new Map<string, number>();
   for (const entry of entries) {
     const match = /^(.*)\|lines=(\d+)$/.exec(entry);
+    if (match) metrics.set(match[1]!, Number(match[2]));
+  }
+  return metrics;
+}
+
+function suppressionMetricMap(entries: string[]): Map<string, number> {
+  const metrics = new Map<string, number>();
+  for (const entry of entries) {
+    const match = /^(.*)\|suppressions=(\d+)$/.exec(entry);
     if (match) metrics.set(match[1]!, Number(match[2]));
   }
   return metrics;
@@ -145,6 +157,7 @@ export interface CheckStandardsOptions {
     duplication?: string[];
     size?: string[];
     sizeMetrics?: string[];
+    suppressionMetrics?: string[];
   };
   /** Injected pre-computed scan (tests / reuse). Falls back to running the tools. */
   scan?: GeneralScan;
@@ -251,6 +264,40 @@ function sizeResult(
   });
 }
 
+const SUPPRESSIONS = "suppressions (comment markers)";
+const TEST_FILE = /\.(?:test|spec)\.|(?:^|\/)(?:tests?|__tests__)\//;
+
+/**
+ * Suppression ratchet: per file, the comments that switch a check off may fall but never rise.
+ * A file absent from `suppression_metrics` has a frozen count of zero.
+ */
+function suppressionResult(
+  scan: GeneralScan["suppressions"],
+  baseline: CheckStandardsOptions["baseline"],
+  enforce: boolean,
+): StandardsCheckResult {
+  if (!scan || scan.didNotRun) {
+    const issue =
+      scan?.issue ?? "No suppression count was supplied. Suppressions remain unverified.";
+    return didNotRunResult(SUPPRESSIONS, "suppression scan", enforce, issue);
+  }
+  const frozen = suppressionMetricMap(baseline?.suppressionMetrics ?? []);
+  const present = scan.findings.filter((finding) => finding.count > 0);
+  const fresh = present.filter((finding) => finding.count > (frozen.get(finding.file) ?? 0));
+  const inTests = fresh.filter((finding) => TEST_FILE.test(finding.file)).length;
+  return buildResult({
+    name: SUPPRESSIONS,
+    total: present.length,
+    fresh: fresh.length,
+    enforce,
+    passDetail: "no comment switches a check off",
+    freshDetail: `${fresh.length} file(s) gained a suppression comment (${inTests} test file(s)); fix the finding, or freeze the new count in the open`,
+    files: fresh
+      .slice(0, 10)
+      .map((f) => `${f.file} (${f.count} suppression(s), ${frozen.get(f.file) ?? 0} frozen)`),
+  });
+}
+
 export async function checkStandards(
   opts: CheckStandardsOptions = {},
 ): Promise<StandardsCheckResult[]> {
@@ -262,6 +309,7 @@ export async function checkStandards(
     complexityResult(scan.complexity, cwd, t, opts.baseline, enforce),
     duplicationResult(scan.duplication, t, opts.baseline, enforce),
     sizeResult(scan.size, cwd, t, opts.baseline, enforce),
+    suppressionResult(scan.suppressions, opts.baseline, enforce),
   ];
 }
 
@@ -308,10 +356,16 @@ export async function collectStandardsKeys(
   duplication: string[];
   size: string[];
   sizeMetrics: string[];
+  suppressionMetrics: string[];
 }> {
   const t: StandardsThresholds = { ...DEFAULT_STANDARDS_THRESHOLDS, ...thresholds };
   const scan = await scanGeneral(cwd);
-  if (scan.complexity.didNotRun || scan.duplication.didNotRun || scan.size.didNotRun) {
+  if (
+    scan.complexity.didNotRun ||
+    scan.duplication.didNotRun ||
+    scan.size.didNotRun ||
+    scan.suppressions?.didNotRun !== false
+  ) {
     throw new Error(
       "Cannot freeze standards while general analysis is incomplete. The existing baseline is unchanged.",
     );
@@ -347,5 +401,8 @@ export async function collectStandardsKeys(
         .filter((f) => !isGeneratedStandardsMetadata(f.file))
         .filter((f) => f.lines > t.maxFileLines)
         .map(sizeMetricKey);
-  return { complexity, complexityMetrics, duplication, size, sizeMetrics };
+  const suppressionMetrics = (scan.suppressions?.findings ?? [])
+    .filter((f) => f.count > 0)
+    .map(suppressionMetricKey);
+  return { complexity, complexityMetrics, duplication, size, sizeMetrics, suppressionMetrics };
 }

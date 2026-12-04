@@ -1,0 +1,3 @@
+### Changed
+
+- **kit's own lint now fails a filesystem path glued with `"/"` and a `bash`, `sh`, `grep -P`, `sed -i` or `bash -c` in code that runs on users' machines.** Two local ESLint rules in `eslint.config.js` (`kit-portability/slash-path`, `kit-portability/posix-shell`) hold two of `CLAUDE.md`'s macOS and Windows rules for `src/` without tests; existing hits are allowlisted by exact count with a written reason, so the count can only fall without a protected change. Of the seven slash-joined paths they found on main, six now use `node:path` `join()` and one display label uses `posix.join()`, so `kit guard`, `kit hooks add` and `kit coverage --write` name native paths on Windows. Found by kit-research `all-code-is-slop-inverse-pyramid-vs-kit`.
