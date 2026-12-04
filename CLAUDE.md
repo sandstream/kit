@@ -140,3 +140,32 @@ and `adr check` fails if the file is missing. Silently declaring more than you e
 the failure this exists to prevent; ADR-0002 sat that way for months.
 A block that does not fully parse (TOML error, unknown rule kind or key, missing value) fails
 `adr check` for an accepted ADR, and `adr list` shows it as `enforce block invalid`.
+
+## How each rule here is held
+
+A mechanical rule belongs in code: a test, a lint rule, a gate or a workflow. Prose is kept for
+judgement. Each rule above names what holds it; a row "held by #n (open)" waits for that pull
+request, and its merge updates the row. `src/claude-md-rules-table.test.ts` fails when a row names
+a file that does not exist, the same idea as an ADR's `enforced_by`. A new rule adds a row.
+
+| Rule | What holds it | PR |
+|---|---|---|
+| Build paths with `node:path`, never with `/` | held by #1294 (open): lint `kit-portability/slash-path` | #1294 |
+| Compare paths as `realpath`s, not strings | prose: judgement (measured too imprecise to lint, #1294) | #1294 |
+| No `bash`, `grep -P` or `sed -i` in user-run code | held by #1294 (open): lint `kit-portability/posix-shell` | #1294 |
+| POSIX-only signals; open files on Windows; `chmod` and symlinks via `src/utils/secure-perms.ts` | prose: judgement | on main |
+| File ids (`ino`) need `bigint` stats | `src/file-identity-discipline.test.ts` | on main |
+| A POSIX-only test skips on `win32`, never deleted | prose: judgement (a deletion is a diff property, judged in review) | on main |
+| Say macOS is unverified in the PR | prose: judgement | on main |
+| A scanner pin is outside its cooling period | `src/scanner-pin-cooling.test.ts` | on main |
+| A scanner bump uses the branch `upstream/<tool>-<version>` | prose: judgement | on main |
+| Do not edit `CHANGELOG.md` in a pull request | held by #1290 (open): `[Unreleased]` stays empty | #1290 |
+| A changelog fragment is well-formed | `src/changelog-fragments.test.ts` | on main |
+| Never `git stash` in a shared repo | held by #1289 (open); today `src/install-gate-irreversible.ts` stops only `drop` and `clear` | #1289 |
+| Run `node scripts/prepush.mjs` before you push | prose, backstopped: `.github/workflows/ci.yml` repeats each step | on main |
+| Every new source file has a test | `.github/workflows/ci.yml` (test-coverage gate), `scripts/prepush.mjs` | on main |
+| No session URL in a PR body or commit message | `.github/workflows/pr-hygiene.yml`, `scripts/prepush.mjs` | on main |
+| No session URL in an issue; no internal IDs or private links; leaks go to a private channel | prose: judgement | on main |
+| Accepted ADRs with a `kit-enforce` block or `enforced_by` | `node dist/cli.js adr check` in `.github/workflows/ci.yml`, `src/dependency-floor.test.ts` | on main |
+| A new suppression comment (`nosemgrep`, `eslint-disable`, `kit-allowlist`) is counted | held by #1291 (open) | #1291 |
+| This table names only files that exist | `src/claude-md-rules-table.test.ts` | this PR |
