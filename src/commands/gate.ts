@@ -200,10 +200,12 @@ export async function cmdGateEnv(): Promise<boolean> {
 /**
  * Shared stdin reader for the exec-broker gates: the pending-tool-call JSON, or `null` when
  * the envelope is unreadable/unparseable. The envelope comes from the agent HARNESS (not the
- * model), so an unparseable one is a harness/config problem — fail-open like gate-bash/gate-env
- * (never break the agent on garbage), while the scope decisions themselves stay fail-closed.
+ * model), so an unparseable one is a harness/config problem — fail-open like gate-env (never
+ * break the agent on garbage), while the scope decisions themselves stay fail-closed. `keepText`
+ * (gate-egress): a body that is not JSON, or JSON `null`, comes back as its text, which
+ * unreadableCommandReason denies as gate-bash does; an empty body is still `null`.
  */
-async function readHookPayload(): Promise<unknown | null> {
+async function readHookPayload(keepText = false): Promise<unknown | null> {
   let raw: string;
   try {
     const chunks: Buffer[] = [];
@@ -213,9 +215,10 @@ async function readHookPayload(): Promise<unknown | null> {
     return null;
   }
   try {
-    return raw ? (JSON.parse(raw) as unknown) : null;
+    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    return parsed === null && keepText && raw ? raw : parsed;
   } catch {
-    return null;
+    return keepText ? raw : null;
   }
 }
 
@@ -396,11 +399,12 @@ async function gateFetchEgress(payload: unknown, url: unknown): Promise<boolean>
  * checked on its `url` (gateFetchEgress). The command is read as gate-bash reads it: a string or an
  * argv list (Codex, Claude Code, install-gate-payload.ts). One it cannot read in full (a list with
  * an item that is not a string, a command that is not text, a shell call with no command) is denied:
- * the hosts in the part it could not read would otherwise pass unchecked. Other commands pass.
+ * the hosts in the part it could not read would otherwise pass unchecked, and so is a body that is
+ * not JSON. Other commands pass.
  */
 export async function cmdGateEgress(): Promise<boolean> {
-  const payload = await readHookPayload();
-  if (payload === null) return true; // unreadable envelope → never break the agent
+  const payload = await readHookPayload(true);
+  if (payload === null) return true; // no stdin or an empty body → never break the agent
   const { fetchToolCall } = await import("../broker/fetch-tool.js");
   const fetchCall = fetchToolCall(payload);
   if (fetchCall) return await gateFetchEgress(payload, fetchCall.url);
