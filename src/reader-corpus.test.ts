@@ -88,29 +88,29 @@ async function gateBash(texts: Map<string, string>, root: string): Promise<strin
   return out;
 }
 
-/** An agent-audit row as `file:line agent-audit <rule>`: the line of the hook event or server. */
+/** Where a server or hook event is declared: a TOML table header, or a JSON key. */
+const needleFor = (file: string, name: string, server: boolean) =>
+  file.endsWith(".toml") && server ? `[mcp_servers.${name}]` : `"${name}"`;
+
+const ROW = /^(.*?)(?: "([^"]+)")? in (\S+)(?: \(hooks\.(\w+)\))?$/;
+
+/** One agent-audit row as `file:line agent-audit <rule>` findings: the line of its event or server. */
+function rowFindings(texts: Map<string, string>, name: string, detail: string): string[] {
+  const [, what = name, server, where = "?", event] = ROW.exec(name) ?? [];
+  const file = where.replace(/\\/g, "/");
+  const text = texts.get(file) ?? "";
+  // A cleartext row names up to three servers in its detail: one finding per server.
+  const servers = server ? [server] : [...detail.matchAll(/([\w-]+) → /g)].map((x) => x[1]!);
+  const names = event ? [event] : servers;
+  return (names.length ? names : ["?"]).map(
+    (n) => `${file}:${lineOf(text, needleFor(file, n, !event))} agent-audit ${slug(what)}`,
+  );
+}
+
 function auditFindings(texts: Map<string, string>, root: string): string[] {
-  const out: string[] = [];
-  for (const row of runAgentAudit(root)) {
-    if (row.status === "pass") continue;
-    const m = /^(.*?)(?: "([^"]+)")? in (\S+)(?: \(hooks\.(\w+)\))?$/.exec(row.name);
-    const file = m?.[3]?.replace(/\\/g, "/") ?? "?";
-    const text = texts.get(file) ?? "";
-    const rule = slug(m?.[1] ?? row.name);
-    const named = m?.[2] ?? m?.[4];
-    if (named) {
-      const needle = file.endsWith(".toml") && m?.[2] ? `[mcp_servers.${named}]` : `"${named}"`;
-      out.push(`${file}:${lineOf(text, needle)} agent-audit ${rule}`);
-      continue;
-    }
-    // A cleartext row names up to three servers in its detail: one finding per server.
-    const servers = [...row.detail.matchAll(/([\w-]+) → /g)].map((x) => x[1]!);
-    for (const s of servers.length ? servers : ["?"])
-      out.push(
-        `${file}:${lineOf(text, file.endsWith(".toml") ? `[mcp_servers.${s}]` : `"${s}"`)} agent-audit ${rule}`,
-      );
-  }
-  return out;
+  return runAgentAudit(root)
+    .filter((row) => row.status !== "pass")
+    .flatMap((row) => rowFindings(texts, row.name, row.detail));
 }
 
 function instructionFindings(root: string): string[] {
