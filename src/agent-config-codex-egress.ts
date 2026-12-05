@@ -42,7 +42,7 @@ import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
 import { isReadOnlyMode } from "./read-only-mode.js";
 
 /** The matcher kit writes for Codex's gate-egress group: Codex's one shell tool name. */
-export const CODEX_EGRESS_MATCHER = "^Bash$";
+const CODEX_EGRESS_MATCHER = "^Bash$";
 
 /**
  * Does a Codex matcher select `tool`? Per the hooks page, `"*"`, `""` or no matcher match every
@@ -99,7 +99,7 @@ export async function installBrokerGatesCodex(
   if (!existsSync(resolve(cwd, ".codex")) && !existsSync(resolve(cwd, "AGENTS.md"))) {
     return { file, action: "skipped", detail: "no Codex project detected" };
   }
-  let existing = "";
+  let existing: string;
   let existed = false;
   try {
     existing = await readFile(path, "utf-8");
