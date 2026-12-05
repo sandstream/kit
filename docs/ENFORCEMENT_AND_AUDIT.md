@@ -69,6 +69,18 @@ Deterministic, fail-closed, zero-LLM:
   plugin a `bash`/`shell` call whose `command` is not a string. An empty OpenCode command runs
   nothing and is allowed.
 
+  A payload `gate-bash` does not recognise is an audited deny, on every harness kit wires: a body
+  that is not a JSON object (or not JSON), a command field that is not text or a list, a shell tool
+  call with no command (`Bash`, `PowerShell`, `execute_bash`, `execute_cmd`, `shell`, `Execute`,
+  `bash`, `launch-process`, `run_shell_command`, `run_command`, Cursor's `beforeShellExecution`,
+  Cline's `run_commands`), and an object that names no tool, event or command. Each writes a
+  `gate-bash` line to kit's audit log with the reason. Allowed, because a harness sends them: an
+  empty body, an event that names no tool, an empty command string, and a tool that is not a shell
+  tool (Gemini CLI and Cline run the gate for every tool, Claude Code's orchestration group for MCP
+  tools). `src/install-gate-payload-shape.test.ts` holds one fixture per harness. Cursor's entry
+  also sets `failClosed: true`, so a gate that crashes, times out or prints nothing blocks
+  (Cursor's hooks docs, `cursor.com/docs/agent/hooks`, checked 2026-12-04).
+
   The install, install-script, hook and cannot-be-undone checks read the same carriers: `sh -c`
   (including a body built with the POSIX single-quote escape `'\''`), wrappers such as `env`,
   `sudo` and `xargs`, `$(…)`, backticks (including escaped backticks nested inside backticks) and
@@ -90,7 +102,13 @@ Deterministic, fail-closed, zero-LLM:
   accepts as the same switch. It reads through `sh -c`, `env`, `sudo`, `xargs`, `npx` / `npm exec`
   / `pnpm dlx`, `$(…)`, `cmd /c` and PowerShell `-Command` / `-EncodedCommand`, and through the
   herdr launcher: `herdr … --kind <agent> -- <argv>` is read as `<agent> <argv>`, and `herdr … --
-  <cmd …>` as `<cmd …>`; herdr commands without `--` start nothing and pass. The refusal names the
+  <cmd …>` as `<cmd …>`; herdr commands without `--` start nothing and pass. For this check
+  only, it also reads the command a container or another host runs: `docker`, `podman` and
+  `nerdctl` `exec|run` (and `container exec|run`), `docker compose exec|run` and `docker-compose`,
+  `kubectl exec|run … -- <cmd>`, and `ssh [options] <host> <cmd …>`, so `docker exec w claude
+  --dangerously-skip-permissions` and `kubectl exec p -- codex exec --yolo` are refused like the
+  bare agent. Install triage and the GitHub token actions do not read inside a container or on
+  another host. A Docker-socket mount or a privileged container is not refused by this check. The refusal names the
   flag and how to run the same agent with approvals on. T3 Code's `t3 thread start`, `t3 thread
   send`, `t3 workflow start` and `t3 workflow resume` are refused whatever their flags: they start
   or steer an agent at the project's default permission mode, which is Full access unless changed,
@@ -116,8 +134,17 @@ Deterministic, fail-closed, zero-LLM:
   through `gh api`: a non-GET request (any method spelling: `-X PUT`, `-XPUT`, `--method=put`, or a
   body that makes it a POST) to a pull request's `/merge` or `ccr/auto_merge`, to `/merges`, to a
   `secrets` or `variables` path, to a workflow's `dispatches|enable|disable` or to a repository's
-  `dispatches`, and the GraphQL merge mutations. That the token allows an action does not make it
-  the agent's decision: the refusal names the action and asks the agent to hand it to the person.
+  `dispatches`, and the GraphQL merge mutations. Access changes are refused the same way: a non-GET
+  `gh api` request to a branch's `protection` (and its subpaths), a repository's or organization's
+  `rulesets`, `collaborators/<user>`, a repository's deploy `keys`, `user/keys`,
+  `teams/<team>/repos/<owner>/<repo>` (also under `orgs/<org>/`), `orgs/<org>/members/<user>` or
+  `memberships/<user>`; a `PATCH repos/<owner>/<repo>` that sets `visibility`, `private`,
+  `default_branch` or `security_and_analysis`, or whose body is an `--input` file kit cannot read;
+  `gh repo edit` with `--visibility`, `--default-branch`, `--enable-advanced-security`,
+  `--enable-secret-scanning` or `--enable-secret-scanning-push-protection`; and
+  `gh repo deploy-key add|delete` and `gh ssh-key add|delete`. That the token allows an action does
+  not make it the agent's decision: the refusal names the action and asks the agent to hand it to
+  the person.
   Reads stay allowed (`gh api` GETs, `gh pr view|list|checks`, `gh run view`, `gh secret list`), and
   so does `gh pr create`. It reads through the same carriers as the nested-agent check
   (`src/gate-bash-carriers.ts`), so `command gh`, `exec gh`, an absolute path, `gh.exe`, a quoted
@@ -125,8 +152,10 @@ Deterministic, fail-closed, zero-LLM:
   `gate-bash`, so every harness whose shell tool kit routes through `gate-bash` is covered (the
   end-to-end test drives the Claude Code and Codex payloads); an agent kit writes only a rules file
   for (Copilot) is not. Not covered: the same request sent with `curl` and a token, a GitHub MCP
-  server's merge tool (not a shell command), and a GraphQL query read from a file
-  (`-F query=@file`).
+  server's merge tool (not a shell command), a GraphQL query read from a file
+  (`-F query=@file`), GraphQL access mutations (`updateBranchProtectionRule` and the like),
+  repository webhooks, GPG and SSH signing keys, outside collaborators on an organization, and team
+  membership (`orgs/<org>/teams/<team>/memberships`).
 
   It refuses `git stash` that writes or applies the shared stash (plain `git stash`, `push`, `save`,
   `store`, `pop`, `apply`, `branch`) where the repository has more than one worktree, because every
@@ -166,6 +195,32 @@ Deterministic, fail-closed, zero-LLM:
   scripts under `kit triage skill`. Not covered: the same change made through a script file the
   agent writes and then runs (the gate reads the command line, not the file), Group Policy
   editors, and third-party antivirus products' own CLIs.
+  On Linux it also refuses host tampering (`src/install-gate-tamper-linux.ts`, kit-research
+  `weak-password-honeypot-xorddos-vs-kit`): a system service stopped, disabled or masked, the
+  firewall turned off with `ufw disable`, a file made immutable with `chattr +i`, a write to
+  `/etc/cron*`, `/etc/init.d`, `/etc/rc*.d`, `/etc/rc.local` or `/etc/systemd/system`, and a system
+  binary replaced under `/bin`, `/sbin`, `/usr/bin` or `/usr/sbin`. `docs/INSTALL_GATE.md` lists
+  the shapes and what passes.
+
+  It refuses a request to the cloud metadata service (`src/install-gate-exfil.ts`), which hands out
+  the machine's cloud credentials and has no debugging use for an agent: `169.254.169.254`,
+  `fd00:ec2::254` and `metadata.google.internal`, as a URL anywhere in the command or as an operand
+  of curl, wget, nc, socat, httpie, xh, PowerShell's web cmdlets and the rest (curl `--resolve`
+  included). The URL parser makes the decimal (`2852039166`), hex (`0xa9fea9fe`), octal, short
+  (`169.254.43518`) and IPv4-mapped IPv6 (`[::ffff:169.254.169.254]`) forms the same address. Not
+  seen: a DNS name that resolves to it, a host built at run time (a variable, `$(…)` output, a
+  file), a redirect from another host, a program that opens its own socket with no literal address,
+  the bare GCP name `metadata`, and other providers' addresses (ECS `169.254.170.2`, Alibaba
+  `100.100.100.200`).
+
+  It refuses an env file sent as request data or an upload, with or without `gate-egress`: curl
+  `-d`/`--data*`/`--json @.env`, `-F name=@.env` or `name=<.env`, `-T .env`; wget `--post-file`
+  and `--body-file`; httpie and xh `@.env`, `name@.env`, `name=@.env`, `name:=@.env`. While
+  `gate-egress` is not wired, it also refuses a shell redirect (`>`, `>>`, `>|`, `&>`, `2>`) or
+  `tee` that writes into an env file: `gate-env` reads only the Write and Edit tools, so the shell
+  was the way around its plaintext-secret check. "Env file" is gate-env's list (`.env`, `.env.*`,
+  `.envrc`; templates such as `.env.example` are exempt). `cp` and `mv` into an env file are not
+  refused.
 
   This is a correction, not a design note. Every line of a here-document used to be scanned as its
   own command, and the gate blocked kit's own PR description because the prose contained
@@ -290,7 +345,13 @@ can lack it. The required CI gates still judge the change.
 `kit agent-config` writes twelve Claude Code deny rules into the project `.claude/settings.json`:
 the credential directories (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gcloud`), `.env` and
 `.env.*` with `.env.example` carved back out, the four force-push forms and `git reset --hard`.
-`kit agent-config --user` writes gate hooks only, no deny rule.
+`kit agent-config --user` writes the seven `Read(...)` rules (credential directories and `.env*`
+with the carve-out) into `~/.claude/settings.json`, and off native Windows the four credential
+directories into its `sandbox.filesystem.denyRead`, so a project kit never set up keeps the
+secret-read floor. It does not turn the sandbox on at user level, and it leaves the Bash rules to
+the project: at user level `gate-bash` already refuses force push and `reset --hard`. It adds those
+seven rules to the accepted rule baseline (`~/.kit/agent-rules.json`) when one exists, so the agent
+rule ledger reports one that is later removed.
 
 The `deny rule liveness` row of `kit check` reads them back:
 

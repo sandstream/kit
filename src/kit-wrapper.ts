@@ -20,9 +20,16 @@
  * secrets are written. The generator is pure so the assembled PATH + exec line
  * are unit-testable without touching the filesystem.
  */
-import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync } from "node:fs";
+import {
+  existsSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+  chmodSync,
+  mkdirSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 /** Marker that identifies a kit-managed wrapper. ensureKitWrapper refuses to
  *  clobber a ~/.kit/bin/kit that does not contain it. */
@@ -37,6 +44,8 @@ export interface WrapperSpec {
   miseShimsDir?: string;
   /** npm global bin (~/.npm-global/bin) — where a global `kit` install lands. */
   npmGlobalBin?: string;
+  /** kit's slim gate entry (`dist/gate.js`), run for the gate verbs when it is readable. */
+  gatePath?: string;
 }
 
 export type WrapperAction = "written" | "updated" | "unchanged" | "unmanaged" | "skipped";
@@ -107,9 +116,41 @@ export function generateKitWrapper(spec: WrapperSpec): string {
     `  echo "[kit] for memory hooks, also run: kit memory install" >&2`,
     "  exit 127",
     "fi",
+    ...gateDispatch(spec),
     `exec "${spec.nodePath}" "${spec.cliPath}" "$@"`,
     "",
   ].join("\n");
+}
+
+/** The gate verbs the slim entry serves (fast-gate-startup plan). */
+const GATE_VERBS = "gate-bash|gate-env|gate-egress|gate-fs|gate-limits";
+
+/**
+ * Lines that send a gate verb to `gate.js` when the spec names one: the same decisions as
+ * `cli.js` (gate-run.test.ts), without loading the whole CLI on every tool call. A missing
+ * `gate.js` falls through to the CLI line, so the wrapper never fails for want of it. The exec is
+ * indented: the wrapper's readers take the unindented last line as the CLI it runs.
+ */
+function gateDispatch(spec: WrapperSpec): string[] {
+  if (!spec.gatePath) return [];
+  return [
+    'case "$1" in',
+    `  ${GATE_VERBS})`,
+    `    if [ -r "${spec.gatePath}" ]; then exec "${spec.nodePath}" "${spec.gatePath}" "$@"; fi`,
+    "    ;;",
+    "esac",
+  ];
+}
+
+/** `gate.js` next to the real `cli.js` behind `cliEntry` (an npm bin link, or cli.js itself). */
+export function gateEntryBeside(cliEntry: string): string | undefined {
+  try {
+    const cli = realpathSync(cliEntry);
+    const gate = join(dirname(cli), "gate.js");
+    return basename(cli) === "cli.js" && existsSync(gate) ? gate : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -248,6 +289,17 @@ export function pathInWorkingTree(p: string, exists: (q: string) => boolean = ex
   return false;
 }
 
+/** The wrapper's spec: the options given, else this process's node and the detected tool dirs. */
+function wrapperSpec(opts: EnsureWrapperOpts, home: string, cliEntry: string): WrapperSpec {
+  return {
+    nodePath: opts.nodePath ?? process.execPath,
+    cliPath: cliEntry,
+    miseShimsDir: opts.miseShimsDir ?? defaultMiseShimsDir(home),
+    npmGlobalBin: opts.npmGlobalBin ?? join(home, ".npm-global", "bin"),
+    gatePath: gateEntryBeside(cliEntry),
+  };
+}
+
 /**
  * Create or refresh ~/.kit/bin/kit. Idempotent (no write when already current),
  * 0755, and never clobbers an unmanaged file at that path. Returns what it did.
@@ -279,12 +331,7 @@ export function ensureKitWrapper(opts: EnsureWrapperOpts = {}): EnsureWrapperRes
   const cliEntry = choice.path;
   if (choice.warning) console.error(`[kit] wrapper: ${choice.warning}`);
 
-  const spec: WrapperSpec = {
-    nodePath: opts.nodePath ?? process.execPath,
-    cliPath: cliEntry,
-    miseShimsDir: opts.miseShimsDir ?? defaultMiseShimsDir(home),
-    npmGlobalBin: opts.npmGlobalBin ?? join(home, ".npm-global", "bin"),
-  };
+  const spec = wrapperSpec(opts, home, cliEntry);
   const desired = generateKitWrapper(spec);
 
   if (existsSync(path)) {

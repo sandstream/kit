@@ -76,6 +76,33 @@ slash command (`/plugin install`, `/extensions install`, `/skills link`), which 
 hook, the installers of harnesses whose hook kit does not wire, and Antigravity's store contents,
 which kit does not triage.
 
+## Adding an MCP server from the shell
+
+`claude mcp add <name> -- <command…>`, `codex mcp add <name> -- <command…>` and `gemini mcp add
+<name> <command> [args…]` store a launch command that the agent runs at every start, outside every
+hook. `claude mcp add x -- npx -y <pkg>` therefore runs `<pkg>` as surely as `npx -y <pkg>` does, so
+the gate reads the stored command as if it ran now:
+
+- everything after the first `--` is the command (Claude Code's `-e`/`--env` takes several values, so
+  the options before it never move it); without `--`, the command starts at the second operand, after
+  each CLI's value options (`--scope`, `--transport`, `--env`, `--header`, Codex's `--url` and OAuth
+  options, Gemini's `--timeout`, `--description` and tool filters);
+- `claude mcp add-json <name> '<json>'` is read the same way, from the JSON's `command` and `args`;
+- the command goes through the same runner triage as a typed one: `npx`, `bunx`, `pnpm dlx`, `uvx`,
+  `uv tool run`, `pipx run`, also inside `cmd /c` or `sh -c`, with the same refusals (an alternate
+  registry, an unreadable target);
+- a launch the gate does not triage passes, as it does when typed (`node ./server.js`, a local binary);
+  so does a remote server (`--transport http|sse`, Codex's `--url`, a URL operand, JSON with only a
+  `url`), which fetches no package when it is added;
+- an add with no command (`claude mcp add x --`, `codex mcp add x`) or with JSON that does not parse to
+  a string `command` and string `args` is refused (`UNVERIFIED MCP SERVER`, fail-closed).
+
+The same reading applies through the agent's npm package (`npx @openai/codex mcp add …`), a shell
+string, `cd … &&` or an absolute path. Not covered: a server added by editing `.mcp.json`,
+`~/.claude.json`, `~/.codex/config.toml` or another harness's MCP file directly, `claude mcp
+add-from-claude-desktop` (it imports servers from Claude Desktop's file), Amazon Q's `q mcp add --command`,
+and harnesses that add servers only from their UI (Cursor, OpenCode, Cline, Windsurf).
+
 ## Removing a worktree
 
 `gate-bash` refuses `git worktree remove --force` (also `-f`, `-f -f` and any prefix of `--force`) as a
@@ -85,6 +112,27 @@ worktree that still holds uncommitted changes or untracked files. The refusal as
 Plain `git worktree remove <path>` stays allowed, because git itself refuses a worktree with uncommitted
 or untracked work. `git worktree prune` stays allowed too: it only drops git's records of worktrees whose
 directories are already gone. A plain `rm -rf <worktree>` of a sibling directory is not covered.
+
+## Cloud deletions and skipped infrastructure approval
+
+`gate-bash` refuses these as commands that cannot be undone, like `git push --force`: the refusal names
+the command and asks the person to run it themselves (`src/install-gate-cloud.ts`).
+
+- **Cloud resource deletion**: `aws s3 rb`, `aws s3 rm --recursive`, `aws ec2 terminate-instances`,
+  `aws iam delete-user`, `aws cloudtrail stop-logging`, `aws kms schedule-key-deletion`,
+  `aws cloudformation delete-stack` and `sam delete`. These are the shapes of Elastic's *Destructive AWS
+  CLI* rule, each measured at exit 0 before. AWS global options before the service (`--profile`,
+  `--region`, …) are skipped.
+- **Infrastructure change with approval skipped**: `terraform apply` and `terraform destroy` with
+  `-auto-approve` (also `--auto-approve` and `-auto-approve=true`), after `-chdir=…` too.
+
+They are read through the same carriers as the rest of the class (`sudo`, `env`, `sh -c`, `$(…)`, …).
+Allowed: reads (`aws s3 ls`, `terraform plan`), a single-object `aws s3 rm`, dry runs (`--dryrun`,
+`--dry-run`), and `terraform apply` or `destroy` without `-auto-approve`, which stops at terraform's own
+"Enter a value: yes" question after the harness has asked about the command. Not covered: `gcloud` and
+`az` deletions (not measured yet), cloud IAM grants, OpenTofu (`tofu`), and approval skipped another way
+(`TF_CLI_ARGS`, `yes | terraform apply`, or applying a saved plan file, which terraform does not ask
+about).
 
 ## Stashing in a repository with more than one worktree
 
@@ -220,6 +268,42 @@ unscoped npm name `<name>`. When `<name>` is a bin of a scoped package, that is 
 - A local `node_modules/.bin/<name>` still allows it, as before, unless the command may change directory first.
   A `kit triage npm <name>` PASS newer than the record also allows it: that is how you say you mean the unscoped package.
 - Without a record the gate triages `<name>` as before. It cannot know a README meant another package until that package has been triaged in this directory.
+
+## Linux host tampering
+
+`gate-bash` refuses the Linux twins of the Windows and macOS security-control rows, with the same
+reply: it names the command and asks the person to run it themselves. A honeypot bot's post-login
+playbook ran 18 command shapes through the gate and 16 passed (kit-research
+`weak-password-honeypot-xorddos-vs-kit`). Refused now:
+
+- **a system service stopped, disabled or masked**: `systemctl stop|disable|mask|kill <unit>` and
+  `service <unit> stop`, for any unit. The bot stopped `aegis` and `YDService`, cloud agents whose
+  names no list of security units would carry, so a list would fail open on the next vendor's
+  agent. `systemctl --user` acts on the user's own session services and passes, as do `status`,
+  `restart` and `list-units`;
+- **the firewall turned off**: `ufw disable` (`systemctl stop firewalld` is a stopped service);
+- **a file made immutable**: `chattr +i` (also `+ai`, `=i`, `-R`), anywhere, because it locks a
+  later fix out; `chattr -i` passes;
+- **a boot or schedule path written**: `/etc/cron*` (`/etc/crontab`, `/etc/cron.d`, `/etc/cron.hourly`,
+  …), `/etc/init.d`, `/etc/rc*.d`, `/etc/rc.local` and `/etc/systemd/system`, by a redirect (`>`,
+  `>>`), `tee`, `sed -i`, or as the destination of `cp`, `mv`, `install`, `ln` or `rsync`;
+- **a system binary replaced**: any `mv` operand, or the destination of `cp`, `install`, `ln`,
+  `rsync`, `tee` or a redirect, under `/bin`, `/sbin`, `/usr/bin` or `/usr/sbin`. `/usr/local/bin`
+  is where a user installs their own tools, and passes.
+
+Paths are read as POSIX paths, normalised (`/etc/../etc/crontab`), and resolved against a literal
+`cd /dir` earlier in the command; a relative path with no such `cd` is not read. A scratch copy
+(`/tmp/s/etc/crontab`, `/tmp/s/bin/wget`) is not the host's and passes. The gate reads through
+`sudo` and the other wrappers, `sh -c` and `$(…)`, and text that only mentions a command (`git
+commit -m`, `grep`, `echo`) passes.
+
+Of the 16 measured shapes, 9 are refused. These pass, with the reason: a scratch copy run from a
+scratch directory or from `/dev/shm` (tmpfs is ordinary scratch space), `sed -i` on a scratch
+crontab, renaming binaries in a scratch `bin`, writing a scratch `init.d` script, and `shutdown -h
+now`, which stops the machine but weakens no control. Not refused, because the note did not
+measure them: `iptables -F`/`nft flush ruleset`, a user crontab (`crontab <file>`), `systemctl
+--user` units and `~/.config/systemd/user`, and the same changes made from a script file the agent
+writes and then runs.
 
 ## A push to the default branch
 

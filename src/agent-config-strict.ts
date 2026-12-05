@@ -44,6 +44,13 @@ export const KIT_DENY_RULES: string[] = [
 ];
 
 /**
+ * The `Read(...)` half of `KIT_DENY_RULES`: the secret-read floor. `kit agent-config --user` writes
+ * these into `~/.claude/settings.json` too, so a project kit never set up keeps them. The Bash rules
+ * stay per project: at user level `gate-bash` already refuses force push and `reset --hard`.
+ */
+export const KIT_READ_DENY_RULES: string[] = KIT_DENY_RULES.filter((r) => r.startsWith("Read("));
+
+/**
  * Machine-local marker that `kit agent-config` wrote the deny rules here (gitignored `.claude/`,
  * beside the gate marker). The `deny rule liveness` row keys off it, so a checkout whose gates came
  * from `kit setup` or `kit hooks gates`, which write no deny rule, is not failed for lacking them.
@@ -79,9 +86,12 @@ interface StrictSettings {
 }
 
 /** Append the missing kit deny rules; keep the user's own and their order. Returns what was added. */
-export function mergeDenyRules(deny: string[]): { added: string[]; moved: boolean } {
+export function mergeDenyRules(
+  deny: string[],
+  rules: readonly string[] = KIT_DENY_RULES,
+): { added: string[]; moved: boolean } {
   const added: string[] = [];
-  for (const rule of KIT_DENY_RULES) {
+  for (const rule of rules) {
     if (deny.includes(rule)) continue;
     deny.push(rule);
     added.push(rule);
@@ -112,10 +122,15 @@ function mergeSandbox(
     sandbox.enabled = true;
     state = "enabled";
   }
+  return { state, added: addCredentialDenyRead(sandbox) };
+}
+
+/** Append the credential dirs missing from `sandbox.filesystem.denyRead`; returns what was added. */
+export function addCredentialDenyRead(sandbox: { filesystem?: { denyRead?: string[] } }): string[] {
   const denyRead = ((sandbox.filesystem ??= {}).denyRead ??= []);
   const added = CREDENTIAL_DIRS.filter((dir) => !denyRead.includes(dir));
   denyRead.push(...added);
-  return { state, added };
+  return added;
 }
 
 async function readSettings(path: string): Promise<{ settings: StrictSettings; existed: boolean }> {

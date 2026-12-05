@@ -7,12 +7,14 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describeUserGates, installUserGates } from "./agent-config-user.js";
+import { describeUserGates, installUserGates, userFloorCoverage } from "./agent-config-user.js";
 import { userGateCommands, userSettingsPath } from "./gate-liveness-user.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
 
 type Settings = {
+  permissions?: { allow?: string[]; deny?: string[] };
+  sandbox?: { enabled?: boolean; filesystem?: { denyRead?: string[] } };
   hooks?: { PreToolUse?: { matcher?: string; hooks: { command: string; onFailure?: string }[] }[] };
   [k: string]: unknown;
 };
@@ -67,7 +69,10 @@ describe("installUserGates", () => {
       assert.equal(r.action, "updated", r.detail);
       const after = read(home);
       assert.equal(after.model, "opus");
-      assert.deepEqual(after.permissions, original.permissions);
+      assert.deepEqual(
+        (after.permissions as { allow?: string[] }).allow,
+        original.permissions.allow,
+      );
       assert.deepEqual(after.statusLine, original.statusLine);
       assert.deepEqual(after.hooks?.["Stop" as "PreToolUse"], original.hooks.Stop);
       const commands = (after.hooks?.PreToolUse ?? []).flatMap((g) =>
@@ -93,6 +98,95 @@ describe("installUserGates", () => {
   );
 });
 
+/** The seven `Read(...)` rules `kit agent-config` writes per project, in the order it writes them. */
+const READ_FLOOR = [
+  "Read(~/.ssh/**)",
+  "Read(~/.aws/**)",
+  "Read(~/.gnupg/**)",
+  "Read(~/.config/gcloud/**)",
+  "Read(.env)",
+  "Read(.env.*)",
+  "Read(!.env.example)",
+];
+const DENY_READ = ["~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gcloud"];
+
+describe("installUserGates: the secret-read floor", () => {
+  it(
+    "writes the Read deny rules and the sandbox denyRead, without turning the sandbox on",
+    withHome(async (home) => {
+      const r = await installUserGates(home, "linux");
+      assert.equal(r.action, "created", r.detail);
+      const after = read(home);
+      assert.deepEqual(after.permissions?.deny, READ_FLOOR);
+      assert.deepEqual(after.sandbox?.filesystem?.denyRead, DENY_READ);
+      assert.equal(after.sandbox?.enabled, undefined, "kit leaves the sandbox switch to the user");
+      assert.deepEqual(r.floor, {
+        addedDeny: READ_FLOOR,
+        addedDenyRead: DENY_READ,
+        denyRead: "written",
+      });
+    }),
+  );
+
+  it(
+    "merges into the user's deny rules and sandbox without dropping or reordering one",
+    withHome(async (home) => {
+      mkdirSync(join(home, ".claude"));
+      const mine = {
+        permissions: { allow: ["Bash(ls:*)"], deny: ["Bash(rm -rf:*)", "Read(.env)"] },
+        sandbox: { enabled: false, filesystem: { denyRead: ["~/secrets"] }, network: { x: 1 } },
+      };
+      writeFileSync(userSettingsPath(home), JSON.stringify(mine));
+      const r = await installUserGates(home, "linux");
+      assert.equal(r.action, "updated", r.detail);
+      const after = read(home);
+      const deny = after.permissions?.deny ?? [];
+      assert.deepEqual(
+        deny.slice(0, 2),
+        ["Bash(rm -rf:*)", "Read(.env)"],
+        "the user's own stay first",
+      );
+      for (const rule of READ_FLOOR) assert.equal(deny.filter((d) => d === rule).length, 1, rule);
+      assert.ok(
+        deny.indexOf("Read(!.env.example)") > deny.indexOf("Read(.env.*)"),
+        "carve-out last",
+      );
+      assert.deepEqual(after.permissions?.allow, ["Bash(ls:*)"]);
+      assert.deepEqual(after.sandbox?.filesystem?.denyRead, ["~/secrets", ...DENY_READ]);
+      assert.equal(after.sandbox?.enabled, false, "an explicit off stays off");
+      assert.deepEqual((after.sandbox as { network?: unknown }).network, { x: 1 });
+      assert.deepEqual(
+        r.floor?.addedDeny,
+        READ_FLOOR.filter((x) => x !== "Read(.env)"),
+      );
+    }),
+  );
+
+  it(
+    "is unchanged on a second run, with no duplicate rule",
+    withHome(async (home) => {
+      await installUserGates(home, "linux");
+      const first = readFileSync(userSettingsPath(home), "utf-8");
+      const r = await installUserGates(home, "linux");
+      assert.equal(r.action, "unchanged", r.detail);
+      assert.equal(readFileSync(userSettingsPath(home), "utf-8"), first);
+      assert.deepEqual(r.floor, { addedDeny: [], addedDenyRead: [], denyRead: "written" });
+    }),
+  );
+
+  it(
+    "writes the deny rules but no sandbox key on native Windows, where the sandbox does not run",
+    withHome(async (home) => {
+      const r = await installUserGates(home, "win32");
+      assert.equal(r.action, "created", r.detail);
+      const after = read(home);
+      assert.deepEqual(after.permissions?.deny, READ_FLOOR);
+      assert.equal(after.sandbox, undefined);
+      assert.equal(r.floor?.denyRead, "skipped-win32");
+    }),
+  );
+});
+
 describe("installUserGates: what it refuses", () => {
   it(
     "refuses a file that is not JSON, and leaves it as it was",
@@ -108,10 +202,18 @@ describe("installUserGates: what it refuses", () => {
   );
 
   it(
-    "refuses a file whose hooks cannot take a PreToolUse entry",
+    "refuses a file whose hooks, deny rules or denyRead cannot take kit's entries",
     withHome(async (home) => {
       mkdirSync(join(home, ".claude"));
-      for (const doc of ["[]", '{"hooks":[]}', '{"hooks":{"PreToolUse":{}}}']) {
+      const docs = [
+        "[]",
+        '{"hooks":[]}',
+        '{"hooks":{"PreToolUse":{}}}',
+        '{"permissions":[]}',
+        '{"permissions":{"deny":"Read(.env)"}}',
+        '{"sandbox":{"filesystem":{"denyRead":"~/.ssh"}}}',
+      ];
+      for (const doc of docs) {
         writeFileSync(userSettingsPath(home), doc);
         const r = await installUserGates(home);
         assert.equal(r.action, "failed", doc);
@@ -157,5 +259,30 @@ describe("describeUserGates", () => {
     ]);
     const failed = describeUserGates({ file: "/f", action: "failed", detail: "why", gates: [] });
     assert.deepEqual(failed, ["/f: failed (why)"]);
+  });
+
+  it("names the deny rules and the denyRead it wrote, and says the sandbox stays the user's", () => {
+    const lines = describeUserGates({
+      file: "/h/.claude/settings.json",
+      action: "created",
+      gates: [],
+      floor: { addedDeny: READ_FLOOR, addedDenyRead: [], denyRead: "skipped-win32" },
+    });
+    assert.deepEqual(lines.slice(1), [
+      "  Read deny rules: 7 added (credential dirs, .env*, .env.example carved out)",
+      "  sandbox.filesystem.denyRead: not written: Claude Code's sandbox does not run on native Windows",
+      "Claude Code now runs these gates and deny rules in every project on this machine.",
+    ]);
+  });
+});
+
+describe("userFloorCoverage", () => {
+  it("names what each harness gets at user level, and every harness that gets nothing", () => {
+    const lines = userFloorCoverage();
+    assert.match(lines[0], /Claude Code: gate-bash, gate-env, 7 Read deny rules, sandbox denyRead/);
+    assert.match(lines[1], /Codex: gate-bash/);
+    for (const name of ["Cursor", "Gemini CLI", "OpenCode", "Cline", "Amazon Q", "Kiro", "Aider"]) {
+      assert.match(lines[2], new RegExp(name), name);
+    }
   });
 });

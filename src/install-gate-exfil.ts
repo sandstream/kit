@@ -1,0 +1,247 @@
+/**
+ * Two ways an agent's shell command sends a secret off the machine, which `gate-bash` passed with
+ * exit 0 (kit-research attack-detection D2 and anthropics-launch; decision sweep 2026-12-04 item
+ * 1.10).
+ *
+ * 1. The cloud metadata service (`169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`)
+ *    hands out the instance's cloud credentials. An agent has no debugging use for it. Hosts are
+ *    read the way `gate-egress` reads them (broker/extract.ts: URLs anywhere, and the target of
+ *    curl, wget, nc, ssh, PowerShell's web cmdlets and the rest), plus every operand of a network
+ *    tool (httpie, xh, socat `TCP:host:port`, curl `--resolve`). The WHATWG URL parser normalises
+ *    decimal (`2852039166`), hex (`0xa9fea9fe`), octal and short (`169.254.43518`) IPv4 forms and
+ *    IPv4-mapped IPv6 (`[::ffff:169.254.169.254]`), so each is the same address. Not seen: a name
+ *    that resolves to the address (a wildcard DNS name, `/etc/hosts`), a host built at run time
+ *    (variables, `$(…)` output, files), a redirect from another host, a program that opens its
+ *    own socket without a literal address, the bare GCP name `metadata`, and other providers'
+ *    addresses (ECS `169.254.170.2`, Alibaba `100.100.100.200`).
+ * 2. An env file as a request body or upload: curl `-d`, `--data-binary` and the other `--data` forms, or `--json`, with `@file`, `-F name=@file` or
+ *    `name=<file`, `-T/--upload-file`; wget `--post-file`/`--body-file`; httpie and xh `@file`,
+ *    `name@file`, `name=@file`, `name:=@file`. Refused for any harness, egress gate or not. And,
+ *    while `gate-egress` is not wired, a shell redirect (`>`, `>>`, `>|`, `&>`, `n>`) or `tee`
+ *    that writes into an env file: gate-env reads Write/Edit only, so the shell was the way
+ *    around it.
+ *
+ * "Env file" is gate-env's own list (`isEnvFile`: `.env`, `.env.*`, `.envrc`, templates such as
+ * `.env.example` exempt). Read without execution. Pure, except that the redirect rule reads the
+ * Claude Code settings under `cwd` and `home` to see whether gate-egress is wired.
+ */
+import { homedir } from "node:os";
+import { resolve } from "node:path";
+import { commandIncludesSubcommand } from "./agent-config-hook-liveness.js";
+import { extractHostsFromCommand } from "./broker/extract.js";
+import { isEnvFile } from "./env-write-gate.js";
+import { groupsIn, preToolUseGroups } from "./gate-settings.js";
+import { userSettingsPath } from "./gate-liveness-user.js";
+import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
+import { segmentWords } from "./install-gate-irreversible.js";
+import { shellSegments, shellWords, substitutionBodies } from "./install-gate-words.js";
+
+const METADATA_HOSTS = new Set([
+  "169.254.169.254",
+  "[fd00:ec2::254]",
+  "[::ffff:a9fe:a9fe]",
+  "[::a9fe:a9fe]",
+  "[64:ff9b::a9fe:a9fe]",
+  "metadata.google.internal",
+]);
+
+const NETWORK_TOOLS = new Set([
+  "curl",
+  "wget",
+  "nc",
+  "ncat",
+  "netcat",
+  "socat",
+  "telnet",
+  "http",
+  "https",
+  "xh",
+  "xhs",
+  "httpie",
+  "aria2c",
+  "invoke-webrequest",
+  "invoke-restmethod",
+  "iwr",
+  "irm",
+]);
+const HTTPIE = new Set(["http", "https", "xh", "xhs", "httpie"]);
+
+/** The normalised host a word names, read as a URL or a bare host; null when it names none. */
+function hostOf(word: string): string | null {
+  const bare = word
+    .replace(/^tcp[46]?(?:-connect)?:/i, "")
+    .replace(/^\[?([^\]]*:[^\]]*:[^\]]*)\]?$/, "[$1]");
+  for (const text of word.includes("://") ? [word] : [`http://${bare}`, `http://${word}`]) {
+    try {
+      const h = new URL(text).hostname.toLowerCase().replace(/\.$/, "");
+      if (h) return h;
+    } catch {
+      /* not a host */
+    }
+  }
+  return null;
+}
+
+/** The candidate hosts in one operand: the word, each `=`/`,` part, and the last `:` part. */
+function operandHosts(word: string): string[] {
+  const parts = new Set([word, ...word.split(/[=,]/)]);
+  if (!word.includes("://") && !word.includes("["))
+    parts.add(word.slice(word.lastIndexOf(":") + 1));
+  return [...parts].map(hostOf).filter((h): h is string => h !== null);
+}
+
+/** The env file a data operand names, or null. */
+function envOperand(tool: string, words: string[], i: number): string | null {
+  const word = words[i]!;
+  const next = words[i + 1] ?? "";
+  const value = (flags: RegExp) => {
+    const m = flags.exec(word);
+    return m ? (m[1] ?? next) : null;
+  };
+  const candidates: (string | null)[] = [];
+  if (tool === "curl") {
+    candidates.push(value(/^(?:-T|--upload-file)(?:=?(.+))?$/));
+    const data = value(
+      /^(?:-d|-F|--data(?:-binary|-urlencode|-ascii)?|--json|--form(?:-string)?)(?:=?(.+))?$/,
+    );
+    if (data !== null) candidates.push(...dataFiles(data));
+  } else if (tool === "wget") {
+    candidates.push(value(/^--(?:post|body)-file(?:=(.+))?$/));
+  } else if (HTTPIE.has(tool) && !word.startsWith("-")) {
+    candidates.push(...dataFiles(word));
+  }
+  return candidates.find((c) => c !== null && isEnvFile(c.replace(/;.*$/, ""))) ?? null;
+}
+
+/** The files a curl/httpie data item reads: after `@` or `<` (`@f`, `n@f`, `n=@f`, `n:=@f`, `n=<f`). */
+function dataFiles(item: string): string[] {
+  if (item.includes("://")) return [];
+  return [...item.matchAll(/(?:^|[^@])[@<]([^@<]+)$/g)].map((m) => m[1]!);
+}
+
+interface Found {
+  metadata?: string;
+  envData?: string;
+}
+
+/** The network tool a segment runs, after wrappers (`sudo`, `env`, `timeout`), and its words. */
+function networkWords(words: string[]): [tool: string, words: string[]] | null {
+  const at = words.findIndex((w) => NETWORK_TOOLS.has(bin(w)));
+  if (at < 0 || (at > 0 && !WRAPPERS.has(bin(words[0]!)))) return null;
+  return [bin(words[at]!), words.slice(at)];
+}
+
+function inWords(words: string[]): Found | null {
+  const net = networkWords(words);
+  if (!net) return null;
+  const [tool, rest] = net;
+  for (let i = 1; i < rest.length; i++) {
+    const env = envOperand(tool, rest, i);
+    if (env) return { envData: `${rest[0]} ${rest[i]}${env === rest[i + 1] ? ` ${env}` : ""}` };
+    const host = operandHosts(rest[i]!).find((h) => METADATA_HOSTS.has(h));
+    if (host) return { metadata: host };
+  }
+  return null;
+}
+
+function inText(text: string, depth: number): Found | null {
+  for (const host of extractHostsFromCommand(text)) {
+    if (METADATA_HOSTS.has(host.replace(/\.$/, ""))) return { metadata: host };
+  }
+  for (const segment of shellSegments(text)) {
+    const words = segmentWords(segment);
+    const found = inWords(words);
+    if (found) return found;
+    if (depth < MAX_DEPTH && words.some((w) => SHELLS.has(bin(w)) || bin(w) === "eval")) {
+      for (const arg of words.filter((w) => /\s/.test(w))) {
+        const inner = inText(arg, depth + 1);
+        if (inner) return inner;
+      }
+    }
+  }
+  if (depth >= MAX_DEPTH) return null;
+  for (const body of substitutionBodies(text)) {
+    const found = inText(body, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Where an unquoted redirect in one raw shell word writes, or null (`>f`, `2>>f`, `x>f`, `&>f`). */
+function redirectTarget(raw: string, next: string | undefined): string | null {
+  let quote = "";
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i]!;
+    if (quote) {
+      if (c === quote) quote = "";
+      continue;
+    }
+    if (c === "'" || c === '"') quote = c;
+    else if (c === "\\") i++;
+    else if (c === ">") {
+      const target = raw.slice(i + 1).replace(/^[>|]/, "");
+      if (target.startsWith("&")) return null; // `2>&1`, `>&2`: a descriptor, not a file
+      return (target || next || "").replace(/^['"]|['"]$/g, "");
+    }
+  }
+  return null;
+}
+
+/** The env file a shell command writes through a redirect or `tee`, or null. */
+function envWrite(text: string, depth: number): string | null {
+  for (const segment of shellSegments(text)) {
+    const raw = shellWords(segment);
+    for (let i = 0; i < raw.length; i++) {
+      const target = redirectTarget(raw[i]!, raw[i + 1]);
+      if (target && isEnvFile(target)) return target;
+    }
+    const words = segmentWords(segment);
+    const tee = words.findIndex((w) => bin(w) === "tee");
+    const teed =
+      tee < 0 ? undefined : words.slice(tee + 1).find((w) => !w.startsWith("-") && isEnvFile(w));
+    if (teed) return teed;
+    if (depth < MAX_DEPTH && words.some((w) => SHELLS.has(bin(w)) || bin(w) === "eval")) {
+      for (const arg of words.filter((w) => /\s|>/.test(w) && !SHELLS.has(bin(w)))) {
+        const inner = envWrite(arg, depth + 1);
+        if (inner) return inner;
+      }
+    }
+  }
+  return null;
+}
+
+/** Whether a Claude Code `gate-egress` hook is wired for `cwd` (project or user settings). */
+function egressGateWired(cwd: string, home: string): boolean {
+  const groups = [
+    ...preToolUseGroups(resolve(cwd, ".claude", "settings.json")),
+    ...groupsIn(userSettingsPath(home)),
+  ];
+  return groups.some((g) =>
+    (g.hooks ?? []).some(
+      (h) => typeof h.command === "string" && commandIncludesSubcommand(h.command, "gate-egress"),
+    ),
+  );
+}
+
+/** The gate's refusal for a metadata request, an env-file data operand or an env-file write. */
+export function exfilRefusal(
+  heredocs: { command: string; expansions: string[] },
+  cwd: string = process.cwd(),
+  home: string = homedir(),
+): string | null {
+  const texts = [heredocs.command, ...heredocs.expansions].filter((t) => t && t.length <= 100_000);
+  for (const text of texts) {
+    const found = inText(text, 0);
+    if (found?.metadata) {
+      return `reaches the cloud metadata service (${found.metadata}), which hands out this machine's cloud credentials; an agent has no use for it. Ask the person to run it themselves if they mean to (fail-closed)`;
+    }
+    if (found?.envData) {
+      return `sends an env file as request data or an upload (${found.envData}); that is the project's secrets leaving the machine. Ask the person to run it themselves if they mean to (fail-closed)`;
+    }
+  }
+  const written = texts.map((t) => envWrite(t, 0)).find(Boolean);
+  if (written && !egressGateWired(cwd, home)) {
+    return `writes into ${written} through the shell, where gate-env cannot read what is written. Write env files with the Write/Edit tools, which gate-env checks for plaintext secrets, or use \`kit secrets\` (fail-closed)`;
+  }
+  return null;
+}

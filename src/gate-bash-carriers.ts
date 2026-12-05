@@ -6,10 +6,14 @@
  * (`herdr pane new --kind claude -- <argv>`) all run another command. A classifier names the commands it cares about (`isTarget`) and reads one of them
  * (`read`); this walk finds them behind any carrier, to a bounded depth.
  *
+ * A reader that sets `remote` also reads through container and remote carriers (`docker exec`,
+ * `kubectl exec … --`, `ssh host …`; `gate-bash-remote`). Only the nested-agent classifier does.
+ *
  * Shared by the nested-agent classifier (`nested-agent-bypass`) and the GitHub token actions
  * (`gh-token-actions`), so both read the same carriers. Read without execution: quoted text is data
  * unless a shell runs it.
  */
+import { REMOTE_CARRIERS, remoteCommand } from "./gate-bash-remote.js";
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { windowsShellBodies } from "./install-gate-shells.js";
 import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
@@ -20,6 +24,8 @@ export interface CommandReader<T> {
   isTarget(word: string): boolean;
   /** Read one target command: its word, arguments and the assignments before it. */
   read(head: string, args: string[], env: string[]): T | null;
+  /** Also read the command a container or another host runs (`docker exec c <cmd>`, `ssh h <cmd>`). */
+  remote?: boolean;
 }
 
 const RUNNERS = new Set(["npx", "bunx", "pnpx"]);
@@ -53,7 +59,8 @@ class Walk<T> {
       WRAPPERS.has(head) ||
       RUNNERS.has(head) ||
       PACKAGE_MANAGERS.has(head) ||
-      LAUNCHERS.has(head)
+      LAUNCHERS.has(head) ||
+      (this.reader.remote === true && REMOTE_CARRIERS.has(head))
     );
   }
 
@@ -74,9 +81,20 @@ class Walk<T> {
     return this.wrapped(args, depth);
   }
 
+  /** The command a container or another host runs: words like `sudo`'s, or an ssh string. */
+  private remote(head: string, args: string[], depth: number): T | null {
+    const inner = remoteCommand(head, args);
+    if (!inner) return null;
+    return "words" in inner
+      ? this.wrapped(inner.words, depth)
+      : this.command(inner.text, depth + 1);
+  }
+
   /** A wrapper, runner, package-manager runner or shell around another command. */
   private viaCarrier(head: string, args: string[], depth: number): T | null {
     if (depth >= MAX_DEPTH) return null;
+    if (this.reader.remote === true && REMOTE_CARRIERS.has(head))
+      return this.remote(head, args, depth);
     if (WRAPPERS.has(head) || RUNNERS.has(head)) return this.wrapped(args, depth);
     if (LAUNCHERS.has(head)) {
       const launched = launchedCommand(args);

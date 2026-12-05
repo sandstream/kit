@@ -261,6 +261,9 @@ function harnessHit(h: Harness, args: readonly string[], env: string[]): string 
 
 const READER: CommandReader<NestedAgentBypass> = {
   isTarget: (word) => nestedAgentCli(word) !== null,
+  // An agent started inside a container or on another host still runs unattended
+  // (kit-research elastic-agentic-offensive-frameworks-telemetry-vs-kit, O1).
+  remote: true,
   read(head, args, env) {
     const harness = BY_AGENT.get(nestedAgentCli(head)!)!;
     const flag = harnessHit(harness, args, env);

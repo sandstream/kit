@@ -104,7 +104,7 @@ describe("current version: npm's global install", () => {
     const prefix = dir(t, { "lib/node_modules/fixture/package.json": manifest("7.5.0") });
     const r = await triage(dir(t), deps({ env: { npm_config_prefix: prefix } }));
     assert.match(r.output, WAIVED);
-    assert.match(r.output, /current 7\.5\.0 from the global install\)/);
+    assert.match(r.output, /current 7\.5\.0 from the global install; source: OSV\)/);
     assert.doesNotMatch(r.output, /no current version known/);
     assert.equal(r.passed, true, r.output);
   });
@@ -157,7 +157,7 @@ describe("current version: node_modules and the lockfile", () => {
     });
     const r = await triage(cwd, deps());
     assert.match(r.output, WAIVED);
-    assert.match(r.output, /current 7\.5\.0 from node_modules\)/);
+    assert.match(r.output, /current 7\.5\.0 from node_modules; source: OSV\)/);
     assert.equal(r.passed, true, r.output);
   });
 
@@ -171,7 +171,7 @@ describe("current version: node_modules and the lockfile", () => {
     const advisories = { ...ADVISORY, "fixture@7.4.0": [vuln("GHSA-fixture-0002", "7.4.1")] };
     const published = { ...PUBLISHED, "7.4.1": 200 };
     const r = await triage(cwd, deps({}, advisories, published));
-    assert.match(r.output, /current 7\.5\.0 from the project lockfile\)/);
+    assert.match(r.output, /current 7\.5\.0 from the project lockfile; source: OSV\)/);
     assert.equal(r.passed, true, r.output);
   });
 

@@ -76,7 +76,9 @@ The original native-Windows blockers have been resolved cross-platform:
    cannot be established; the native path has its own required CI test.
 3. **Self-healing hook wrapper.** `kit hooks add` / `kit memory install` emit a
    POSIX `~/.kit/bin/kit` wrapper AND a `~/.kit/bin/kit.cmd` companion shim so a
-   bare `kit` resolves from cmd/PowerShell as well as from a hook's `sh`.
+   bare `kit` resolves from cmd/PowerShell as well as from a hook's `sh`. The POSIX
+   wrapper sends the PreToolUse gate verbs (`gate-bash`, `gate-env`, …) to the slim
+   `dist/gate.js` entry; on Windows the gate hooks name `node …\dist\gate.js` directly.
 4. **The build is cross-platform.** `npm run build` shells out only to node
    helpers (`scripts/clean-dist.mjs` for `rm -rf dist`, `scripts/chmod-cli.mjs`
    for the no-op-on-Windows `chmod +x`) plus `tsc` — no POSIX shell required.
