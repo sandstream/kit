@@ -21,7 +21,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { parseInstallCommand, splitHeredocs } from "./install-gate.js";
+import { parseInstallCommand } from "./install-gate.js";
+import { splitHeredocs } from "./install-gate-heredoc.js";
 
 /** Does the gate consider this command an install it must triage (i.e. would it block)? */
 function gated(command: string): boolean {
