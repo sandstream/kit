@@ -25,9 +25,6 @@ import { fileURLToPath } from "node:url";
 
 export const TEST_GROWTH_LIMIT = 400;
 
-/** The protected allowed-signers file: the keys whose signed `Test-Growth:` reason counts. */
-export const HUMAN_SIGNERS = ".github/kit-human-signers";
-
 /** A test file or test support file under src/. */
 export function isTestFile(path) {
   return /^src\/.+\.(test|test-support)\.ts$/.test(path.split("\\").join("/"));
@@ -56,6 +53,9 @@ export function growthReasons(messages) {
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
+
+/** The protected allowed-signers file: the keys whose signed `Test-Growth:` reason counts. */
+export const HUMAN_SIGNERS = ".github/kit-human-signers";
 
 /** The key lines of an allowed-signers file: not blank, not a `#` comment. */
 export function signerLines(text) {
