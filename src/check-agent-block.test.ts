@@ -60,7 +60,9 @@ describe("agent block liveness row", () => {
     assert.deepEqual(r.files, [".cursorrules", "GEMINI.md"]);
     assert.match(r.suggestion ?? "", /kit agent-config/);
   });
+});
 
+describe("agent block liveness row: stale blocks and other targets", () => {
   it("warns on a block whose text no longer matches KIT_INSTRUCTION", async (t) => {
     const dir = project(t);
     await writeAgentConfig(dir);
@@ -96,7 +98,9 @@ describe("agent block liveness row", () => {
     assert.equal(r.status, "warn");
     assert.ok(r.files?.includes(join(".clinerules", "kit.md")), r.detail);
   });
+});
 
+describe("agent block liveness row: profile and wiring", () => {
   it("counts the personal-profile section kit agent-config adds as current", async (t) => {
     const dir = project(t);
     const userRules = {
