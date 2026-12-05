@@ -1,7 +1,8 @@
 /**
  * kit-research `kit-compatibility-top-repos.md`, Re-run 2026-12-04: spring-framework and retrofit,
  * Java repos, were read as Kotlin. Their Groovy `build.gradle` applies the Kotlin plugin for a few
- * Kotlin extension modules, and that build signal decided the language. The sources decide now.
+ * Kotlin extension modules, and that build signal decided the language. apache/spark, a Scala repo
+ * built with Maven, was read as Java. The sources decide now.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -34,7 +35,7 @@ async function language(files: Record<string, string>): Promise<string> {
 const GROOVY_WITH_KOTLIN_PLUGIN = "plugins { id 'org.jetbrains.kotlin.jvm' version '2.1.0' }\n";
 const KOTLIN_DSL = 'plugins { kotlin("jvm") version "2.1.0" }\n';
 
-describe("detectStack on JVM repos: the sources decide Java or Kotlin", () => {
+describe("detectStack on JVM repos: the sources decide Java, Kotlin or Scala", () => {
   it("reads a Java repo with a few Kotlin extension modules as Java", async () => {
     const files = {
       "build.gradle": GROOVY_WITH_KOTLIN_PLUGIN,
@@ -52,6 +53,21 @@ describe("detectStack on JVM repos: the sources decide Java or Kotlin", () => {
       ...sources("gradle", ".gradle.kts", 8),
     };
     assert.equal(await language(files), "java");
+  });
+
+  it("reads a Maven-built Scala repo as Scala, and a Java repo with some Scala as Java", async () => {
+    const scala = {
+      "pom.xml": "<project/>",
+      ...sources(join("core", "src", "main", "scala"), ".scala", 7),
+      ...sources(join("launcher", "src", "main", "java"), ".java", 3),
+    };
+    assert.equal(await language(scala), "scala");
+    const java = {
+      "pom.xml": "<project/>",
+      ...sources(join("core", "src", "main", "java"), ".java", 7),
+      ...sources(join("table", "src", "main", "scala"), ".scala", 3),
+    };
+    assert.equal(await language(java), "java");
   });
 
   it("still reads a Kotlin repo as Kotlin, and a source-less Kotlin build too", async () => {

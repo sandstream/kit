@@ -391,17 +391,22 @@ async function detectFromDotnet(cwd: string): Promise<DetectedStack | null> {
 }
 
 /**
- * Java or Kotlin, by the sources: more `.kt` than `.java` files is Kotlin. The build decides
- * only when no JVM source is found (Android, a `.kts` build or the Kotlin plugin mean Kotlin).
- * A Java repo whose Groovy build applies the Kotlin plugin for a few extension modules
- * (spring-framework, retrofit) used to read as Kotlin; `.kts` build scripts are not counted.
+ * The JVM language, by the sources: the most `.java`, `.kt` or `.scala` files wins, Java on a tie.
+ * The build decides only when no JVM source is found (Android, a `.kts` build or the Kotlin plugin
+ * mean Kotlin). A Java repo whose Groovy build applies the Kotlin plugin for a few extension
+ * modules (spring-framework, retrofit) used to read as Kotlin, and a Maven-built Scala repo
+ * (spark) as Java; `.kts` build scripts are not counted.
  */
-async function jvmLanguage(cwd: string, buildSaysKotlin: boolean): Promise<"java" | "kotlin"> {
+async function jvmLanguage(cwd: string, buildSaysKotlin: boolean): Promise<string> {
   const exts = await sourceExtCounts(cwd);
-  const java = exts[".java"] ?? 0;
-  const kotlin = exts[".kt"] ?? 0;
-  if (java + kotlin === 0) return buildSaysKotlin ? "kotlin" : "java";
-  return kotlin > java ? "kotlin" : "java";
+  const counts: [string, number][] = [
+    ["java", exts[".java"] ?? 0],
+    ["kotlin", exts[".kt"] ?? 0],
+    ["scala", exts[".scala"] ?? 0],
+  ];
+  const [top, topN] = counts.reduce((best, next) => (next[1] > best[1] ? next : best));
+  if (topN === 0) return buildSaysKotlin ? "kotlin" : "java";
+  return top;
 }
 
 async function detectFromJvm(cwd: string): Promise<DetectedStack | null> {
