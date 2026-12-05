@@ -37,6 +37,12 @@ function toolName(p: Record<string, unknown>): string | undefined {
   return text(p.tool_name) ?? text(p.toolName) ?? text(p.tool) ?? text(call?.name);
 }
 
+/** A shell tool, or Cursor's shell event: a call that must carry a command. */
+function isShellCall(tool: string | undefined, event: string | undefined): boolean {
+  if (tool !== undefined && SHELL_TOOLS.has(tool.toLowerCase())) return true;
+  return event !== undefined && SHELL_EVENTS.has(event);
+}
+
 const DENY = "so kit cannot tell what would run; it is blocked (fail-closed).";
 
 /**
@@ -57,10 +63,7 @@ export function unrecognisedPayloadReason(
   const p = payload as Record<string, unknown>;
   const tool = toolName(p);
   const event = text(p.hook_event_name);
-  if (
-    (tool !== undefined && SHELL_TOOLS.has(tool.toLowerCase())) ||
-    (event !== undefined && SHELL_EVENTS.has(event))
-  ) {
+  if (isShellCall(tool, event)) {
     return `the ${tool ?? event} shell call carries no command kit can read, ${DENY}`;
   }
   if (tool !== undefined || event !== undefined || Object.keys(p).length === 0) return undefined;
