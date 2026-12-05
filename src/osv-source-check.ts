@@ -7,7 +7,7 @@ import { sanitizeDisplayText } from "./display-text.js";
 import { findOsvManifests } from "./osv-manifests.js";
 import { OSV_EXITS, readOsvReport, type OsvReport } from "./osv-report.js";
 import { osvFinding } from "./osv-summary.js";
-import { execFileNoThrow } from "./utils/execFileNoThrow.js";
+import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
 
 const BASE = { category: "supply-chain", name: "osv-scanner (deps)" } as const;
@@ -60,6 +60,18 @@ export async function checkOsvSourceScope(
   return undefined;
 }
 
+/** The general error, with the last line osv-scanner wrote to stderr, which names the cause. */
+function osvGeneralError(result: ExecResult, report: OsvReport): ScannerGap | undefined {
+  if (result.ok || result.exitCode !== OSV_EXITS.generalError) return undefined;
+  const lines = result.stderr.split(/\r?\n/).map((line) => line.trim());
+  const said = lines.filter(Boolean).at(-1);
+  const message = said ? `: ${sanitizeDisplayText(said).slice(0, 200)}` : "";
+  return {
+    status: report.sources.length || report.count ? "partial" : "unavailable",
+    reason: `osv-scanner logged an error (exit 127, its general-error code)${message}`,
+  };
+}
+
 export async function runOsvSourceScan(
   args: string[],
   run: (args: string[]) => ReturnType<typeof execFileNoThrow>,
@@ -94,6 +106,7 @@ export async function checkOsvScanner(
   );
   const report = readOsvReport(result.stdout);
   const gap =
+    osvGeneralError(result, report) ??
     scannerGap(report, result, OSV_EXITS) ??
     (await checkOsvSourceScope(root, report, files, incomplete));
   if (gap && !applicable && report.count === 0 && report.sources.length === 0)
