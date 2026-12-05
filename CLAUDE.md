@@ -165,7 +165,9 @@ A block that does not fully parse (TOML error, unknown rule kind or key, missing
 A mechanical rule belongs in code: a test, a lint rule, a gate or a workflow. Prose is kept for
 judgement. Each rule above names what holds it; a row "held by #n (open)" waits for that pull
 request, and its merge replaces it with the file that holds the rule. `src/claude-md-rules-table.test.ts` fails when a row names
-a file that does not exist, the same idea as an ADR's `enforced_by`. A new rule adds a row.
+a file that does not exist, the same idea as an ADR's `enforced_by`, and when a PR column says
+`this PR` (it names nothing once merged) or a merged PR is still "held by #n (open)". A new rule adds
+a row that names its PR by number.
 
 | Rule | What holds it | PR |
 |---|---|---|
@@ -187,5 +189,6 @@ a file that does not exist, the same idea as an ADR's `enforced_by`. A new rule 
 | No session URL in an issue; no internal IDs or private links; leaks go to a private channel | prose: judgement | on main |
 | Accepted ADRs with a `kit-enforce` block or `enforced_by` | `node dist/cli.js adr check` in `.github/workflows/ci.yml`, `src/dependency-floor.test.ts` | on main |
 | A new suppression comment (`nosemgrep`, `eslint-disable`, `kit-allowlist`) is counted | `src/standards-suppressions.ts` (frozen in `.kit-baseline.json` `suppression_metrics`), `src/standards-suppressions.test.ts` | #1291 |
-| The owner merges protected and wide changes; an agent does not merge | `scripts/agent-review-gate.mjs` ("not approved" for `src/review-protected-paths.ts` and `src/review-protected-paths-wide.ts`), `src/gh-token-actions.ts` (gate-bash refuses `gh pr merge`), `src/gh-token-actions.test.ts`; the ruleset admin bypass is a setting for the owner | this PR |
+| The owner merges protected and wide changes; an agent does not merge | `scripts/agent-review-gate.mjs` ("not approved" for `src/review-protected-paths.ts` and `src/review-protected-paths-wide.ts`), `src/gh-token-actions.ts` (gate-bash refuses `gh pr merge`), `src/gh-token-actions.test.ts`; the ruleset admin bypass is a setting for the owner | #1308 |
 | This table names only files that exist | `src/claude-md-rules-table.test.ts` | #1295 |
+| This table's PR column names a PR by number, never `this PR`; a merged PR is not "held by #n (open)" | `src/claude-md-rules-table.test.ts` | #1332 |
