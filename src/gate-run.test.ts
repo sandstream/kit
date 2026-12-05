@@ -45,7 +45,7 @@ const CASES: Record<string, Case[]> = {
   "gate-bash": [
     { name: "allow", payload: bash("ls -la src"), status: 0 },
     { name: "deny", payload: INSTALL, status: 2 },
-    { name: "malformed", payload: MALFORMED, status: 0 },
+    { name: "malformed", payload: MALFORMED, status: 2 },
     { name: "empty stdin", payload: "", status: 0 },
     { name: "deny, cline", payload: INSTALL, status: 0, args: ["--format", "cline"] },
     { name: "deny, gemini", payload: INSTALL, status: 2, args: ["--format=gemini"] },
