@@ -195,6 +195,12 @@ Deterministic, fail-closed, zero-LLM:
   scripts under `kit triage skill`. Not covered: the same change made through a script file the
   agent writes and then runs (the gate reads the command line, not the file), Group Policy
   editors, and third-party antivirus products' own CLIs.
+  On Linux it also refuses host tampering (`src/install-gate-tamper-linux.ts`, kit-research
+  `weak-password-honeypot-xorddos-vs-kit`): a system service stopped, disabled or masked, the
+  firewall turned off with `ufw disable`, a file made immutable with `chattr +i`, a write to
+  `/etc/cron*`, `/etc/init.d`, `/etc/rc*.d`, `/etc/rc.local` or `/etc/systemd/system`, and a system
+  binary replaced under `/bin`, `/sbin`, `/usr/bin` or `/usr/sbin`. `docs/INSTALL_GATE.md` lists
+  the shapes and what passes.
 
   It refuses a request to the cloud metadata service (`src/install-gate-exfil.ts`), which hands out
   the machine's cloud credentials and has no debugging use for an agent: `169.254.169.254`,

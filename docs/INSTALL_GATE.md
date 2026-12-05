@@ -295,6 +295,42 @@ unscoped npm name `<name>`. When `<name>` is a bin of a scoped package, that is 
   A `kit triage npm <name>` PASS newer than the record also allows it: that is how you say you mean the unscoped package.
 - Without a record the gate triages `<name>` as before. It cannot know a README meant another package until that package has been triaged in this directory.
 
+## Linux host tampering
+
+`gate-bash` refuses the Linux twins of the Windows and macOS security-control rows, with the same
+reply: it names the command and asks the person to run it themselves. A honeypot bot's post-login
+playbook ran 18 command shapes through the gate and 16 passed (kit-research
+`weak-password-honeypot-xorddos-vs-kit`). Refused now:
+
+- **a system service stopped, disabled or masked**: `systemctl stop|disable|mask|kill <unit>` and
+  `service <unit> stop`, for any unit. The bot stopped `aegis` and `YDService`, cloud agents whose
+  names no list of security units would carry, so a list would fail open on the next vendor's
+  agent. `systemctl --user` acts on the user's own session services and passes, as do `status`,
+  `restart` and `list-units`;
+- **the firewall turned off**: `ufw disable` (`systemctl stop firewalld` is a stopped service);
+- **a file made immutable**: `chattr +i` (also `+ai`, `=i`, `-R`), anywhere, because it locks a
+  later fix out; `chattr -i` passes;
+- **a boot or schedule path written**: `/etc/cron*` (`/etc/crontab`, `/etc/cron.d`, `/etc/cron.hourly`,
+  …), `/etc/init.d`, `/etc/rc*.d`, `/etc/rc.local` and `/etc/systemd/system`, by a redirect (`>`,
+  `>>`), `tee`, `sed -i`, or as the destination of `cp`, `mv`, `install`, `ln` or `rsync`;
+- **a system binary replaced**: any `mv` operand, or the destination of `cp`, `install`, `ln`,
+  `rsync`, `tee` or a redirect, under `/bin`, `/sbin`, `/usr/bin` or `/usr/sbin`. `/usr/local/bin`
+  is where a user installs their own tools, and passes.
+
+Paths are read as POSIX paths, normalised (`/etc/../etc/crontab`), and resolved against a literal
+`cd /dir` earlier in the command; a relative path with no such `cd` is not read. A scratch copy
+(`/tmp/s/etc/crontab`, `/tmp/s/bin/wget`) is not the host's and passes. The gate reads through
+`sudo` and the other wrappers, `sh -c` and `$(…)`, and text that only mentions a command (`git
+commit -m`, `grep`, `echo`) passes.
+
+Of the 16 measured shapes, 9 are refused. These pass, with the reason: a scratch copy run from a
+scratch directory or from `/dev/shm` (tmpfs is ordinary scratch space), `sed -i` on a scratch
+crontab, renaming binaries in a scratch `bin`, writing a scratch `init.d` script, and `shutdown -h
+now`, which stops the machine but weakens no control. Not refused, because the note did not
+measure them: `iptables -F`/`nft flush ruleset`, a user crontab (`crontab <file>`), `systemctl
+--user` units and `~/.config/systemd/user`, and the same changes made from a script file the agent
+writes and then runs.
+
 ## A push to the default branch
 
 `gate-bash` refuses `git push origin main` and `git push origin HEAD:main` as commands that cannot be undone.
