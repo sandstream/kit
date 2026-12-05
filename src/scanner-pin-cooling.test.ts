@@ -153,12 +153,7 @@ describe("a pin inside its cooling period (fixtures)", () => {
   });
 
   it("reads the pin from a vendored rule file's header, and an unreadable header as a mismatch", () => {
-    const row: WatchEntry = {
-      id: "scanner/gitleaks-rules",
-      owner: "src/gitleaks-rules.json",
-      pinned: "8.30.1",
-      source: { kind: "github-release", repo: "gitleaks/gitleaks" },
-    };
+    const row: WatchEntry = { ...trufflehog("8.30.1"), id: "scanner/gitleaks-rules" };
     const header = (version: string) => JSON.stringify({ source: { tag: `v${version}`, version } });
     const file = join("src", "gitleaks-rules.json");
     assert.deepEqual(pinMismatches(dataFilePins(file, header("8.30.1")), [row]), []);

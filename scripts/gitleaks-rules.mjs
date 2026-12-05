@@ -65,49 +65,56 @@ function fail(message) {
   process.exit(1);
 }
 
-const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-const floor = /(\d+)/.exec(pkg.engines.node)[1];
-if (process.versions.node.split(".")[0] !== floor) {
-  fail(`run on Node ${floor} (the engine floor, ${pkg.engines.node}), not ${process.version}`);
+/** The engine floor's Node major; the compile check is the running engine's. */
+function checkEngine() {
+  const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+  const floor = /(\d+)/.exec(pkg.engines.node)[1];
+  if (process.versions.node.split(".")[0] !== floor) {
+    fail(`run on Node ${floor} (the engine floor, ${pkg.engines.node}), not ${process.version}`);
+  }
+  return pkg.engines.node;
 }
 
-const contract = JSON.parse(readFileSync(join(ROOT, "contracts", "upstream-watch.json"), "utf8"));
-const row = contract.entries.find((e) => e.id === ROW);
-const tag = flag("--tag") ?? (row?.pinned ? `v${row.pinned}` : undefined);
-if (!tag) fail(`no --tag and no pinned ${ROW} row in contracts/upstream-watch.json`);
-const version = tag.replace(/^v/, "");
-if (row && row.pinned !== version) {
-  fail(`${ROW} pins ${row.pinned}; move the row's pinned to ${version} first`);
+/** The tag to read: --tag, else the pinned row; they must agree. */
+function resolveTag() {
+  const contract = JSON.parse(readFileSync(join(ROOT, "contracts", "upstream-watch.json"), "utf8"));
+  const row = contract.entries.find((e) => e.id === ROW);
+  const tag = flag("--tag") ?? (row?.pinned ? `v${row.pinned}` : undefined);
+  if (!tag) fail(`no --tag and no pinned ${ROW} row in contracts/upstream-watch.json`);
+  const version = tag.replace(/^v/, "");
+  if (row && row.pinned !== version) {
+    fail(`${ROW} pins ${row.pinned}; move the row's pinned to ${version} first`);
+  }
+  return { tag, version };
 }
 
 const git = (dir, ...a) => execFileSync("git", ["-C", dir, ...a], { encoding: "utf8" }).trim();
-let checkout = flag("--checkout");
-let scratch;
-if (!checkout) {
-  scratch = mkdtempSync(join(tmpdir(), "kit-gitleaks-"));
-  checkout = join(scratch, "gitleaks");
-  execFileSync(
-    "git",
-    ["clone", "--quiet", "--depth", "1", "--branch", tag, `https://github.com/${REPO}`, checkout],
-    {
-      stdio: "inherit",
-      env: { ...process.env, GIT_LFS_SKIP_SMUDGE: "1" },
-    },
-  );
+
+/** The commit, TOML bytes and LICENSE text at `tag`, from --checkout or a shallow clone. */
+function readSource(tag) {
+  let checkout = flag("--checkout");
+  const scratch = checkout ? undefined : mkdtempSync(join(tmpdir(), "kit-gitleaks-"));
+  try {
+    if (scratch) {
+      checkout = join(scratch, "gitleaks");
+      const url = `https://github.com/${REPO}`;
+      execFileSync("git", ["clone", "--quiet", "--depth", "1", "--branch", tag, url, checkout], {
+        stdio: "inherit",
+        env: { ...process.env, GIT_LFS_SKIP_SMUDGE: "1" },
+      });
+    }
+    const commit = git(checkout, "rev-parse", "HEAD");
+    const tagged = git(checkout, "rev-parse", `${tag}^{commit}`);
+    if (commit !== tagged) throw new Error(`${checkout} is at ${commit}, not ${tag} (${tagged})`);
+    const toml = readFileSync(join(checkout, "config", "gitleaks.toml"));
+    const license = readFileSync(join(checkout, "LICENSE"), "utf8");
+    if (!/^MIT License/.test(license))
+      throw new Error("LICENSE is no longer MIT; vendoring needs a new decision");
+    return { commit, toml, license };
+  } finally {
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+  }
 }
-let commit;
-let toml;
-let license;
-try {
-  commit = git(checkout, "rev-parse", "HEAD");
-  const tagged = git(checkout, "rev-parse", `${tag}^{commit}`);
-  if (commit !== tagged) fail(`${checkout} is at ${commit}, not ${tag} (${tagged})`);
-  toml = readFileSync(join(checkout, "config", "gitleaks.toml"));
-  license = readFileSync(join(checkout, "LICENSE"), "utf8");
-} finally {
-  if (scratch) rmSync(scratch, { recursive: true, force: true });
-}
-if (!/^MIT License/.test(license)) fail("LICENSE is no longer MIT; vendoring needs a new decision");
 
 /**
  * A regex source in which kit's own patterns would read a credential (gcp-api-key's allowlist
@@ -190,76 +197,93 @@ function tooSlow(rule) {
   return slowOnHostileInputs(re, rule.keywords ?? [], PROBE_BYTES, SLOW_MS);
 }
 
-const config = parse(toml.toString("utf8"));
-const rules = [];
-const dropped = [];
-const limited = [];
-for (const r of config.rules) {
-  const d = ruleData(r);
-  if (d.reason) {
-    dropped.push({ id: r.id, reason: d.reason });
-    continue;
-  }
-  const slow = tooSlow(d.rule);
-  if (slow) {
+/** Every rule, shipped or dropped with the reason. */
+function convertRules(config) {
+  const rules = [];
+  const dropped = [];
+  const limited = [];
+  for (const r of config.rules) {
+    const d = ruleData(r);
+    const slow = d.reason ? undefined : tooSlow(d.rule);
     // The measured times vary by machine, so they go to the console, not the data file.
-    console.log(`  timed ${r.id}: ${slow.measured}`);
-    dropped.push({ id: r.id, reason: slow.reason });
-    continue;
+    if (slow) console.log(`  timed ${r.id}: ${slow.measured}`);
+    if (d.reason || slow) {
+      dropped.push({ id: r.id, reason: d.reason ?? slow.reason });
+      continue;
+    }
+    if (d.limits.length) limited.push({ id: r.id, limits: d.limits });
+    rules.push(d.rule);
   }
-  if (d.limits.length) limited.push({ id: r.id, limits: d.limits });
-  rules.push(d.rule);
+  return { rules, dropped, limited };
 }
 
-const global = { ...config.allowlist };
-delete global.description;
-const globalDropped = [];
-for (const key of ["regexes", "paths"]) {
-  // One global allowlist regex that does not translate is left out (and listed), not the rules.
-  global[key] = (global[key] ?? []).filter((re) => {
-    const p = pattern(
-      re,
-      key === "regexes" ? "a global allowlist regex" : "a global allowlist path",
-    );
-    if (p.reason) globalDropped.push({ pattern: re, reason: p.reason });
-    return !p.reason;
-  });
+/** The global allowlist; one entry that does not translate is left out and listed, not the rules. */
+function convertGlobalAllowlist(config) {
+  const global = { ...config.allowlist };
+  delete global.description;
+  const globalDropped = [];
+  for (const key of ["regexes", "paths"]) {
+    const what = key === "regexes" ? "a global allowlist regex" : "a global allowlist path";
+    global[key] = (global[key] ?? []).filter((re) => {
+      const p = pattern(re, what);
+      if (p.reason) globalDropped.push({ pattern: re, reason: p.reason });
+      return !p.reason;
+    });
+  }
+  return { allowlist: allowlistData(global, "global allowlist").allowlist, globalDropped };
 }
-const allowlist = allowlistData(global, "global allowlist").allowlist;
 
-const data = {
-  $comment:
-    "Generated by scripts/gitleaks-rules.mjs from gitleaks' config/gitleaks.toml at the tag below. Do not edit: regenerate. Read by src/gitleaks-rules.ts for the secrets-scan fallback only.",
-  source: {
-    repo: REPO,
-    tag,
-    version,
-    commit,
-    file: "config/gitleaks.toml",
-    sha256: createHash("sha256").update(toml).digest("hex"),
-    minVersion: config.minVersion,
-  },
-  engine: { node: pkg.engines.node, generatedWith: process.version },
-  license: { spdx: "MIT", text: license.trim() },
-  counts: { upstream: config.rules.length, shipped: rules.length, dropped: dropped.length },
-  allowlist,
-  globalAllowlistDropped: globalDropped,
-  featureLimited: limited,
-  dropped,
-  rules,
-};
+/** One rule per line keeps the file reviewable in a diff and under the repository's file-size limit. */
+function render(data) {
+  const line = (v) => JSON.stringify(v);
+  const body = Object.entries(data).map(([k, v]) =>
+    Array.isArray(v) && v.length
+      ? `  ${line(k)}: [\n${v.map((x) => `    ${line(x)}`).join(",\n")}\n  ]`
+      : `  ${line(k)}: ${line(v)}`,
+  );
+  return `{\n${body.join(",\n")}\n}\n`;
+}
 
-// One rule per line keeps the file reviewable in a diff and under the repository's file-size limit.
-const line = (v) => JSON.stringify(v);
-const body = Object.entries(data).map(([k, v]) => {
-  if (Array.isArray(v) && v.length)
-    return `  ${line(k)}: [\n${v.map((x) => `    ${line(x)}`).join(",\n")}\n  ]`;
-  return `  ${line(k)}: ${line(v)}`;
-});
-writeFileSync(OUT, `{\n${body.join(",\n")}\n}\n`);
-console.log(
-  `gitleaks-rules: ${tag} (${commit.slice(0, 8)}): ${rules.length} of ${config.rules.length} rules shipped, ${dropped.length} dropped, ${limited.length} feature-limited`,
-);
-for (const d of dropped) console.log(`  dropped ${d.id}: ${d.reason}`);
-for (const d of globalDropped) console.log(`  dropped from the global allowlist: ${d.reason}`);
-for (const l of limited) console.log(`  limited ${l.id}: ${l.limits.join("; ")}`);
+function main() {
+  const engine = checkEngine();
+  const { tag, version } = resolveTag();
+  let source;
+  try {
+    source = readSource(tag);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+  const { commit, toml, license } = source;
+  const config = parse(toml.toString("utf8"));
+  const { rules, dropped, limited } = convertRules(config);
+  const { allowlist, globalDropped } = convertGlobalAllowlist(config);
+  const data = {
+    $comment:
+      "Generated by scripts/gitleaks-rules.mjs from gitleaks' config/gitleaks.toml at the tag below. Do not edit: regenerate. Read by src/gitleaks-rules.ts for the secrets-scan fallback only.",
+    source: {
+      repo: REPO,
+      tag,
+      version,
+      commit,
+      file: "config/gitleaks.toml",
+      sha256: createHash("sha256").update(toml).digest("hex"),
+      minVersion: config.minVersion,
+    },
+    engine: { node: engine, generatedWith: process.version },
+    license: { spdx: "MIT", text: license.trim() },
+    counts: { upstream: config.rules.length, shipped: rules.length, dropped: dropped.length },
+    allowlist,
+    globalAllowlistDropped: globalDropped,
+    featureLimited: limited,
+    dropped,
+    rules,
+  };
+  writeFileSync(OUT, render(data));
+  const counts = `${rules.length} of ${config.rules.length} rules shipped, ${dropped.length} dropped, ${limited.length} feature-limited`;
+  console.log(`gitleaks-rules: ${tag} (${commit.slice(0, 8)}): ${counts}`);
+  for (const d of dropped) console.log(`  dropped ${d.id}: ${d.reason}`);
+  for (const d of globalDropped) console.log(`  dropped from the global allowlist: ${d.reason}`);
+  for (const l of limited) console.log(`  limited ${l.id}: ${l.limits.join("; ")}`);
+}
+
+main();

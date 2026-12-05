@@ -18,3 +18,12 @@
   `src/gitleaks-rules-corpus.test.ts`, which runs kit's secret corpus through the rules and lists
   every disagreement exactly. One of them: gitleaks' `github-app-token` misses GitHub's stateless
   `ghs_<app id>_<JWT>` installation token.
+
+### Changed
+
+- **`contracts/upstream-watch.json` puts an object of plain values on one line.** The file had
+  reached 592 of the repository's 600-line limit, so one more row put it over. A row's `source`
+  and `baseline` now take one line each where they fit in 100 columns. The content is unchanged,
+  and the file went from 607 to 399 lines with the gitleaks row. `--write-baseline` writes the
+  same format (`renderContract` in `src/upstream-watch.ts`), and `src/upstream-watch.test.ts`
+  fails when the committed file is in another format.

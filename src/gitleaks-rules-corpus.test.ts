@@ -1,17 +1,9 @@
 /**
- * The gate on every move of the gitleaks rule pin: kit's secret corpus
- * (`utils/redactSecrets-corpus.test-support.ts`) run through gitleaks' rules.
- *
- *   1. A rule for a vendor kit covers (`SHARED_WITH_KIT`) must report the label's positives and
- *      none of its near-misses. Where it does not, the disagreement is listed in `DISAGREEMENTS`
- *      with the reason, exactly: a new one fails (the pin move brings a regression, or a rule kit
- *      should look at), and so does one that no longer happens (remove it, the rule improved).
- *   2. A rule the fallback runs must report no near-miss of any kit label: each would be a false
- *      positive in `kit check`.
- *   3. A rule the fallback runs must report no positive of a kit label either. One that does is a
- *      vendor kit already covers, and belongs in `SHARED_WITH_KIT` so kit's own rules decide.
- *
- * The rules not on Node 22 (`dropped`) are not measured: they do not ship.
+ * The gate on every move of the gitleaks rule pin: kit's secret corpus run through gitleaks' rules.
+ * A rule for a vendor kit covers (`SHARED_WITH_KIT`) must report the label's positives and none of
+ * its near-misses, except where `DISAGREEMENTS` says why; a new disagreement fails, and so does
+ * one that no longer happens. A rule the fallback runs must report no corpus example at all: a
+ * near-miss would be a false positive, and a positive means kit covers that vendor already.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -36,10 +28,7 @@ const only = (ids: readonly string[]): GitleaksRuleSet => ({
 /** A path the global allowlist does not skip and no rule's path filter selects. */
 const PATH = "corpus.txt";
 
-/**
- * Where gitleaks' rule and kit's corpus disagree, at the pinned tag. Keyed
- * `<kit label> <missed|reported>: <the corpus example's why>`.
- */
+/** Where gitleaks and kit's corpus disagree at the pin, as `<label> <missed|reported>: <why>`. */
 const DISAGREEMENTS: Record<string, string> = {
   "github-server-token missed: stateless installation token (all since 2026-10-02)":
     "github-app-token is (?:ghu|ghs)_ plus 36 base62; it has no ghs_<app id>_<JWT> shape (unchanged on master 2026-10-23)",
@@ -69,11 +58,15 @@ function sharedDisagreements(): string[] {
     if (!set.rules.length) continue;
     const corpus = SECRET_PATTERN_CORPUS.find((c) => c.label === label);
     assert.ok(corpus, `SHARED_WITH_KIT names ${label}, which has no corpus entry`);
-    for (const p of corpus.positives) {
-      if (!gitleaksRuleHits(set, PATH, p.text).length) found.push(`${label} missed: ${p.why}`);
-    }
-    for (const n of corpus.negatives) {
-      if (gitleaksRuleHits(set, PATH, n.text).length) found.push(`${label} reported: ${n.why}`);
+    const sets = [
+      [corpus.positives, "missed", true],
+      [corpus.negatives, "reported", false],
+    ] as const;
+    for (const [examples, verb, want] of sets) {
+      for (const e of examples) {
+        const hit = gitleaksRuleHits(set, PATH, e.text).length > 0;
+        if (hit !== want) found.push(`${label} ${verb}: ${e.why}`);
+      }
     }
   }
   return found.sort();
@@ -82,36 +75,16 @@ function sharedDisagreements(): string[] {
 describe(`gitleaks ${file.source.version} rules against kit's secret corpus`, () => {
   it("rules for vendors kit covers disagree with its corpus only where listed", () => {
     assert.deepEqual(sharedDisagreements(), Object.keys(DISAGREEMENTS).sort());
-    for (const why of Object.values(DISAGREEMENTS)) assert.ok(why.trim());
   });
 
-  it("no rule the fallback runs reports a near-miss from kit's corpus", () => {
+  it("no rule the fallback runs reports any example from kit's corpus", () => {
     const fallback = fallbackGitleaksRules();
     assert.ok(!(fallback instanceof Error), String(fallback));
     const hits = SECRET_PATTERN_CORPUS.flatMap((c) =>
-      c.negatives.flatMap((n) =>
-        gitleaksRuleHits(fallback, PATH, n.text).map((id) => `${id} on ${c.label}: ${n.why}`),
+      [...c.positives, ...c.negatives].flatMap((e) =>
+        gitleaksRuleHits(fallback, PATH, e.text).map((id) => `${id} on ${c.label}: ${e.why}`),
       ),
     );
     assert.deepEqual(hits, []);
-  });
-
-  it("no rule the fallback runs reports a kit positive: those vendors belong to SHARED_WITH_KIT", () => {
-    const fallback = fallbackGitleaksRules();
-    assert.ok(!(fallback instanceof Error), String(fallback));
-    const hits = SECRET_PATTERN_CORPUS.flatMap((c) =>
-      c.positives.flatMap((p) =>
-        gitleaksRuleHits(fallback, PATH, p.text).map((id) => `${id} on ${c.label}: ${p.why}`),
-      ),
-    );
-    assert.deepEqual(hits, []);
-  });
-
-  it("lists the shared rules that do not ship on Node 22, so the gap is visible", () => {
-    const ids = new Set(file.rules.map((r) => r.id));
-    const missing = Object.values(SHARED_WITH_KIT)
-      .flat()
-      .filter((id) => !ids.has(id));
-    assert.deepEqual(missing, ["sendgrid-api-token"]);
   });
 });

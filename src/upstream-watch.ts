@@ -472,3 +472,33 @@ export function renderReport(results: WatchResult[], date: string): string {
     "",
   ].join("\n");
 }
+
+/**
+ * The contract file's text: JSON indented by two spaces, except that an object or array holding
+ * only strings, numbers, booleans or null goes on one line when it fits in `width` columns. The
+ * file stays under the repository's 600-line limit as rows are added (a row's `source` and
+ * `baseline` take one line each, not four), and every writer produces the same text.
+ */
+export function renderContract(value: unknown, width = 100): string {
+  const flat = (v: unknown) => v === null || typeof v !== "object";
+  const render = (v: unknown, indent: string, lead: number): string => {
+    if (flat(v)) return JSON.stringify(v);
+    const array = Array.isArray(v);
+    const entries = array
+      ? (v as unknown[]).map((x) => ["", x] as const)
+      : Object.entries(v as object);
+    const key = (k: string) => (array ? "" : `${JSON.stringify(k)}: `);
+    const [open, close] = array ? ["[", "]"] : ["{", "}"];
+    if (!entries.length) return `${open}${close}`;
+    if (entries.every(([, x]) => flat(x))) {
+      const line = `${open} ${entries.map(([k, x]) => key(k) + JSON.stringify(x)).join(", ")} ${close}`;
+      if (lead + line.length <= width) return line;
+    }
+    const inner = `${indent}  `;
+    const body = entries.map(
+      ([k, x]) => inner + key(k) + render(x, inner, inner.length + key(k).length),
+    );
+    return `${open}\n${body.join(",\n")}\n${indent}${close}`;
+  };
+  return `${render(value, "", 0)}\n`;
+}

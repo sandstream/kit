@@ -49,23 +49,32 @@ interface State {
   dotAll: boolean;
 }
 
+/** Go escapes JavaScript reads differently, refused. */
+function refusedEscape(src: string, i: number, inClass: boolean): string | undefined {
+  const c = src[i + 1];
+  if ("QECpPZ".includes(c) || (inClass && (c === "z" || c === "A"))) return `the Go escape \\${c}`;
+  if (c === "x" && src[i + 2] === "{") return "the Go escape \\x{…}";
+  if (/[0-9]/.test(c)) return `the octal or back-reference escape \\${c}`;
+  return undefined;
+}
+
+/** The JavaScript for Go's `\s`, `\S`, `\z` and `\A`, or undefined to copy the escape. */
+function rewrittenEscape(c: string, inClass: boolean, st: State): string | undefined {
+  if (c === "s") return inClass ? GO_SPACE : `[${GO_SPACE}]`;
+  if (c === "S" && !inClass) return `[^${GO_SPACE}]`;
+  if (c === "S") st.limits.push("\\S inside a character class keeps JavaScript's wider whitespace");
+  if (c === "z" && !inClass) return "(?![\\s\\S])";
+  if (c === "A" && !inClass) return "(?<![\\s\\S])";
+  return undefined;
+}
+
 /** One escape at `src[i]` (the backslash). Returns the next index, or a refusal. */
 function escape(src: string, i: number, inClass: boolean, st: State): number | string {
   const c = src[i + 1];
   if (c === undefined) return "a trailing backslash";
-  if (c === "s") st.out += inClass ? GO_SPACE : `[${GO_SPACE}]`;
-  else if (c === "S") {
-    if (!inClass) st.out += `[^${GO_SPACE}]`;
-    else {
-      st.out += "\\S";
-      st.limits.push("\\S inside a character class keeps JavaScript's wider whitespace");
-    }
-  } else if (c === "z" && !inClass) st.out += "(?![\\s\\S])";
-  else if (c === "A" && !inClass) st.out += "(?<![\\s\\S])";
-  else if ("QECpPZ".includes(c) || c === "z" || c === "A") return `the Go escape \\${c}`;
-  else if (c === "x" && src[i + 2] === "{") return "the Go escape \\x{…}";
-  else if (/[0-9]/.test(c)) return `the octal or back-reference escape \\${c}`;
-  else st.out += `\\${c}`;
+  const refused = refusedEscape(src, i, inClass);
+  if (refused) return refused;
+  st.out += rewrittenEscape(c, inClass, st) ?? `\\${c}`;
   return i + 2;
 }
 
