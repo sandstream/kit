@@ -68,6 +68,14 @@ function explainForeignSource(tokens: readonly string[]): string | null {
  * hides the defect rather than fixing it. So: name it, and give the fix.
  */
 export function explainUnverifiable(tokens: readonly string[]): string | null {
+  const mcp = tokens.find((t) => /^\w+-mcp-add(?:-json)?:/.test(t));
+  if (mcp) {
+    return (
+      `UNVERIFIED MCP SERVER: ${mcp}. The agent would run this server's launch command at every ` +
+      "start, and kit cannot read it. Give the command after `--` (or valid JSON with a string " +
+      "`command` and `args`) so its package can be triaged (fail-closed)."
+    );
+  }
   const piped = explainPiped(tokens);
   if (piped) return piped;
   const carrier = explainCarrier(tokens) ?? explainForeignSource(tokens);

@@ -53,6 +53,7 @@ import { windowsShellBodies } from "./install-gate-shells.js";
 import { installNotes, withNotes } from "./install-gate-notes.js";
 import { untriagedRefusal, type UntriagedScriptsMode } from "./install-gate-untriaged.js";
 import { gemInstall } from "./install-gate-gem.js";
+import { mcpAddLaunch } from "./install-gate-mcp-add.js";
 import { cargoInstall } from "./install-gate-cargo.js";
 import { goInstall } from "./install-gate-go.js";
 import { brewInstall } from "./install-gate-brew.js";
@@ -1047,6 +1048,7 @@ function applyNpmRunner(
   probe.unverifiable.push(...refused);
   recordTargets({ scheme: "npm", toName: npmName }, runner.packages, probe);
   repoFetcherSources(runner.argv[0] ?? "", runner.argv.slice(1), probe);
+  mcpAddLaunch(runner.argv, probe, (launch) => scanSegment(launch, probe)); // `npx @openai/codex mcp add`
   const shell = shellChildRefusal(runner.packages, runner.argv);
   if (shell) probe.unverifiable.push(shell);
   if (runner.shadowable) {
@@ -1188,6 +1190,7 @@ function scanSegment(segment: string, probe: InstallProbe): void {
   const cmdRaw = raw.filter((t, i) => i >= start || !t.startsWith("-"));
 
   if (indirectInstall(tokens, probe) || agentPluginInstall(tokens, probe)) return;
+  if (mcpAddLaunch(tokens, probe, (launch) => scanSegment(launch, probe))) return;
   if (gemInstall(tokens, probe)) return;
   const lead = raw.slice(0, start); // env assignments can move a registry: the parsers read them
   if (REGISTRY_INSTALLS.some((record) => record(tokens, probe, lead))) return;
