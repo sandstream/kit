@@ -1257,6 +1257,14 @@ function machineRefusal(heredocs: { command: string; expansions: string[] }): st
   return caTrustRefusal(heredocs) ?? tamperRefusal(heredocs);
 }
 
+/** Actions that leave the machine: forge tokens and secrets, the metadata service, env files as data. */
+function leavingRefusal(
+  heredocs: { command: string; expansions: string[] },
+  cwd?: string,
+): string | null {
+  return ghTokenRefusal(heredocs) ?? exfilRefusal(heredocs, cwd);
+}
+
 async function gateVerdict(
   command: string,
   deps?: GateDeps,
@@ -1267,8 +1275,7 @@ async function gateVerdict(
     policyRefusal(command, heredocs, cwd) ??
     machineRefusal(heredocs) ??
     nestedAgentRefusal(heredocs) ??
-    ghTokenRefusal(heredocs) ??
-    exfilRefusal(heredocs, cwd);
+    leavingRefusal(heredocs, cwd);
   if (refused) return { block: true, reason: refused, checked: [] };
   const probe = parseInstallCommand(command);
   const release = releaseRefusal(probe.releaseChains ?? [], cwd);
