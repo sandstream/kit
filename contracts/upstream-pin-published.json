@@ -2,6 +2,7 @@
   "$comment": "When each version contracts/upstream-watch.json pins was published, keyed <row id>@<pinned>. Written by node scripts/upstream-watch.mjs --record-pins; a bump without it has no entry and fails src/scanner-pin-cooling.test.ts.",
   "published": {
     "scanner/bumblebee@0.1.2": "2026-06-18T15:14:54Z",
+    "scanner/gitleaks-rules@8.30.1": "2026-03-21T02:17:57Z",
     "scanner/guarddog@3.2.0": "2026-08-12T11:11:33.487956Z",
     "scanner/hadolint@2.15.1": "2026-07-31T10:10:16Z",
     "scanner/jscpd@5.4.3": "2026-11-08T06:53:40.360Z",
