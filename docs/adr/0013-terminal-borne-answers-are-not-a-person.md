@@ -87,6 +87,25 @@ names no `enforced_by:` file.
   cited below, describes agents typing into each other's panes until one picked an answer to the
   person's open question.
 
+## First concrete mechanism: the signed `Test-Growth:` reason
+
+Added on 2026-12-05 while this ADR is proposed; its status does not change. kit's own repository
+caps test growth at 400 net new lines (`scripts/test-growth.mjs`), and a `Test-Growth: <reason>`
+commit trailer lifts the cap. Any agent could write that trailer itself (measured: exit 0). Every
+commit, PR, label and review on the repository comes from the same GitHub account, and GitHub's
+"verified" badge is the web-flow key an agent can trigger through the API, so none of them tells a
+person from an agent.
+
+The trailer now counts only in a commit whose SSH signature `git verify-commit` checks against
+`.github/kit-human-signers`, a protected allowed-signers file read from the base branch, with
+`gpg.minTrustLevel=fully` and no network. This applies the rule above to a git-level answer: a
+reason the agent's own commit carries is not a person's. It is held at the git and CI floor, so it
+does not depend on the harness. It meets this ADR's second channel only when the listed key needs a
+physical action (an `sk-` key). A key in a file can be used by any process running as its owner, so
+an agent running as that user could still sign. The file's header says so, and the key the owner
+lists decides the strength. `src/test-growth-signed.test.ts` holds the mechanism. That file is not
+an `enforced_by:` entry for this ADR, which would need the tests listed under Consequences.
+
 ## Rationale
 
 - **A terminal check proves a terminal.** The kit-research note on out-of-loop approvals named this
