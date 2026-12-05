@@ -31,7 +31,8 @@ describe("Git ignore process evidence", { skip: process.platform === "win32" }, 
   it("still reports real missing patterns on a clean exit 1", () => {
     const result = gitignoreProcessProbe("no-match");
     assert.deepEqual(result.helper.missing, [".env", ".env.local", ".env.*.local", ".env.keys"]);
-    assert.equal(result.gate.status, "fail");
+    // The fixture holds no dotenv file, so the missing rules are a warning, not a failure.
+    assert.equal(result.gate.status, "warn");
     assert.equal(result.gate.didNotRun, undefined);
     assert.match(result.gate.detail, /default dotenv file/);
   });
