@@ -3,11 +3,20 @@
 // 5,228 changed lines, 3,234 of them tests (a `.test.tsx` among them). Round 1 adds a logic file,
 // its test and 14 more test files, and each round touches three of the base files. Shape only.
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
+// An empty global config keeps this machine's hooks and settings out of the fixture. A real file,
+// because git on Windows cannot open `os.devNull` (`\\.\nul`) as a config file.
+const CONFIG_DIR = mkdtempSync(join(tmpdir(), "kit-scope-gitconfig-"));
+writeFileSync(join(CONFIG_DIR, "gitconfig"), "");
+process.on("exit", () => rmSync(CONFIG_DIR, { recursive: true, force: true }));
+const GIT_ENV = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: join(CONFIG_DIR, "gitconfig"),
+  GIT_CONFIG_NOSYSTEM: "1",
+};
 const IDENTITY = ["-c", "user.name=kit", "-c", "user.email=kit@example.invalid"];
 
 function git(cwd: string, ...args: string[]): string {
