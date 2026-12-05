@@ -27,8 +27,9 @@ jobs:
       contents: read
       pull-requests: write
       security-events: write # upload Trivy SARIF to Code Scanning
-    outputs:
-      tags: ${{ steps.meta-cli.outputs.tags }}
+    # No job outputs: the image tags name the Docker Hub account, which equals the DOCKER_USERNAME
+    # secret, so GitHub drops a job output that carries them ("Skip output 'tags' since it may
+    # contain secret") and publish saw no tags. They travel in the image artifact instead.
 
     steps:
       - name: Checkout repository
@@ -137,14 +138,20 @@ jobs:
       # published, and only after the scan succeeded.
       - name: Save scanned CLI image
         if: github.event_name != 'pull_request' && steps.docker-creds.outputs.present == 'true' && steps.scan.outcome == 'success'
-        run: docker save kit:scan -o kit-scan.tar
+        env:
+          TAGS: ${{ steps.meta-cli.outputs.tags }}
+        run: |
+          docker save kit:scan -o kit-scan.tar
+          printf '%s\n' "$TAGS" > kit-scan-tags.txt
 
       - name: Upload scanned CLI image
         if: github.event_name != 'pull_request' && steps.docker-creds.outputs.present == 'true' && steps.scan.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kit-scan-image
-          path: kit-scan.tar
+          path: |
+            kit-scan.tar
+            kit-scan-tags.txt
           if-no-files-found: error
           retention-days: 1
 
@@ -202,6 +209,16 @@ jobs:
         if: steps.docker-creds.outputs.present == 'true'
         run: docker load -i kit-scan.tar
 
+      - name: Read scanned image tags
+        id: published-tags
+        if: steps.docker-creds.outputs.present == 'true'
+        run: |
+          {
+            echo "tags<<KIT_TAGS_EOF"
+            cat kit-scan-tags.txt
+            echo "KIT_TAGS_EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
         if: steps.docker-creds.outputs.present == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -218,7 +235,7 @@ jobs:
         id: push-cli
         if: steps.docker-creds.outputs.present == 'true'
         env:
-          TAGS: ${{ needs.build.outputs.tags }}
+          TAGS: ${{ steps.published-tags.outputs.tags }}
         run: |
           digest=""
           while IFS= read -r tag; do
@@ -255,7 +272,7 @@ jobs:
         if: steps.docker-creds.outputs.present == 'true' && steps.push-cli.outputs.digest != ''
         env:
           DIGEST: ${{ steps.push-cli.outputs.digest }}
-          TAGS: ${{ needs.build.outputs.tags }}
+          TAGS: ${{ steps.published-tags.outputs.tags }}
           COSIGN_EXPERIMENTAL: "1"
         run: |
           for tag in $TAGS; do
