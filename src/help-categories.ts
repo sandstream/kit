@@ -66,7 +66,17 @@ export const HELP_CATEGORIES: [string, string[]][] = [
   ],
   [
     "Agents & memory",
-    ["memory", "agent-config", "mcp", "skills", "skill", "context", "hooks", "insight"],
+    [
+      "memory",
+      "agent-config",
+      "agent-text",
+      "mcp",
+      "skills",
+      "skill",
+      "context",
+      "hooks",
+      "insight",
+    ],
   ],
   [
     "Governance & access",
