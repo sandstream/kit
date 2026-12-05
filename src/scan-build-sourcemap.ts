@@ -20,6 +20,7 @@ export class ArtifactIncompleteError extends Error {
   }
 }
 
+import { base64DecoderLiterals } from "./scan-build-base64.js";
 import { MAX_MAP_SOURCES, skipJsonValue, type SourceBudget } from "./scan-build-json.js";
 import { scanMalformedObject } from "./scan-build-malformed.js";
 export { MAX_BYTES } from "./scan-build-json.js";
@@ -40,7 +41,16 @@ const UNSAFE_RAW_LABELS = new Set([
 const OPAQUE_MIN_LENGTH = 20;
 const OPAQUE_MIN_ENTROPY = 4.2;
 
+/** Build matches, plus those in base64 literals passed to a decoder (on the literal's offset). */
 export function findBuildMatches(content: string): SecretMatch[] {
+  const findings = directBuildMatches(content);
+  for (const { offset, decoded } of base64DecoderLiterals(content)) {
+    for (const match of directBuildMatches(decoded)) findings.push({ ...match, offset });
+  }
+  return findings;
+}
+
+function directBuildMatches(content: string): SecretMatch[] {
   const findings = findSecretMatches(content).filter(
     (finding) =>
       !BUILD_IRRELEVANT_LABELS.has(finding.label) && !BUILD_GENERIC_LABELS.has(finding.label),

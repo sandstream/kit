@@ -130,8 +130,10 @@ export const SECRET_PATTERNS: RedactPattern[] = [
   // that breaks the bare `sk-[alnum]{40,}` run below, so list the prefixes.
   { re: /\bsk-(proj|ant|svcacct|admin)-[A-Za-z0-9_-]{20,}/g, label: "ai-api-key" },
   { re: /\bsk-[A-Za-z0-9]{40,}/g, label: "openai-key" },
-  // Resend
-  { re: /\bre_[A-Za-z0-9_]{20,}/g, label: "resend-key" },
+  // Resend — `re_`, 8 base58 characters, `_`, 24 base58 characters (the shape TruffleHog's
+  // Resend detector matches). The old `re_[A-Za-z0-9_]{20,}` read snake_case identifiers such as a
+  // vendored GNU regex's `re_compile_fastmap_iter` as keys (kit-research, sweep 2026-12-04).
+  { re: /\bre_[1-9A-HJ-NP-Za-km-z]{8}_[1-9A-HJ-NP-Za-km-z]{24}\b/g, label: "resend-key" },
   // Azure storage connection string — the `AccountKey=<base64>` component is the
   // credential; the rest (AccountName, EndpointSuffix) is not. Azure keys are 88-char
   // base64 ending in `==`; match 40+ base64 chars to be safe.
