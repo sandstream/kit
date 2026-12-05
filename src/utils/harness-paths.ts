@@ -179,7 +179,6 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     shape: "file",
     source: CLAUDE_MCP,
     key: "mcpServers",
-    unread: ["agent-audit-user"],
   }),
 
   // Codex
@@ -230,7 +229,6 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     shape: "file",
     source: CODEX_MCP,
     key: "mcp_servers",
-    unread: ["agent-audit-user"],
   }),
 
   // Cursor (cursor.com/docs/context/skills redirects to Grok Build's docs, which cover both)

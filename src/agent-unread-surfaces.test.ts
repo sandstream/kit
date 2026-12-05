@@ -61,24 +61,24 @@ describe("agent files kit does not read", () => {
 });
 
 describe("agent files kit does not read: rows and commands", () => {
-  it("names the Claude Code and Codex user MCP configs, honouring CODEX_HOME", (t) => {
+  // decision-sweep-2026-12-04 Wave 2, item 2.3: the user audit reads both (agent-audit-user-mcp.ts).
+  it("no longer names the Claude Code and Codex user MCP configs, which the user audit reads", (t) => {
     const home = tree(t, [".claude.json", "codex-home/config.toml"]);
-    const found = unreadUserMcpConfigs(home, { CODEX_HOME: join(home, "codex-home") });
-    assert.equal(found.length, 2);
-    assert.match(found[0]!, /^~\/\.claude\.json \(Claude Code MCP servers/);
-    assert.match(found[1]!, /^\$CODEX_HOME\/config\.toml \(Codex \[mcp_servers\]/);
+    assert.deepEqual(unreadUserMcpConfigs(home, { CODEX_HOME: join(home, "codex-home") }), []);
   });
 
   it("gives no row when nothing is present, and a skip row (never a failure) when something is", (t) => {
     const empty = tree(t, []);
     assert.deepEqual(unreadSurfaceRows(empty, empty, {}), []);
+    // 2.2 reads the rule folders and 2.3 the user MCP configs: Gemini CLI's commands stay unread.
     const root = tree(t, [".gemini/commands/a.toml"]);
-    const home = tree(t, [".codex/config.toml"]);
+    const home = tree(t, [".gemini/commands/mine.toml", ".codex/config.toml"]);
     const [row, ...rest] = unreadSurfaceRows(root, home, {});
     assert.equal(rest.length, 0);
     assert.equal(row?.status, "skip");
-    assert.match(row!.detail, /\.gemini\/commands \(Gemini CLI/);
-    assert.match(row!.detail, /~\/\.codex\/config\.toml \(Codex/);
+    assert.match(row!.detail, /\.gemini\/commands \(Gemini CLI custom/);
+    assert.match(row!.detail, /~\/\.gemini\/commands \(Gemini CLI user custom/);
+    assert.doesNotMatch(row!.detail, /config\.toml/);
   });
 
   it("is part of kit check's agent-config view", async (t) => {
