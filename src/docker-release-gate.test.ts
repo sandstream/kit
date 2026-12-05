@@ -29,16 +29,26 @@ function step(name: string): { start: number; body: string; run: string } {
   return { start, body: block.join("\n"), run };
 }
 
+/** One job's text: from `  <id>:` to the next job or the end of the file. */
+function job(id: string): string {
+  const from = workflow.indexOf(`\n  ${id}:\n`);
+  assert.ok(from >= 0, `missing workflow job ${id}`);
+  const next = workflow.slice(from + 1).search(/\n {2}[A-Za-z0-9_-]+:\n/);
+  return next < 0 ? workflow.slice(from) : workflow.slice(from, from + 1 + next);
+}
+
 function assertBuildScanPush(): void {
   const build = step("Build CLI image locally");
   const scan = step("Image vulnerability scan");
   const upload = step("Upload Trivy scan results");
+  const save = step("Save scanned CLI image");
   const push = step("Push scanned CLI image");
   const sign = step("Sign CLI image (keyless)");
   const sbom = step("Generate SBOM for CLI image");
   const attest = step("Attest CLI image SBOM");
-  assert.ok(build.start < scan.start && scan.start < upload.start && upload.start < push.start);
-  assert.ok(push.start < sign.start && sign.start < sbom.start && sbom.start < attest.start);
+  assert.ok(build.start < scan.start && scan.start < upload.start && upload.start < save.start);
+  assert.ok(save.start < push.start && push.start < sign.start);
+  assert.ok(sign.start < sbom.start && sbom.start < attest.start);
   assert.match(build.body, /\n {10}load: true(?:\n|$)/);
   assert.match(build.body, /\n {10}tags: kit:scan(?:\n|$)/);
   assert.doesNotMatch(build.body, /\n {10}push:|type=registry[^\n]*buildcache,mode=max/);
@@ -48,9 +58,12 @@ function assertBuildScanPush(): void {
   assert.doesNotMatch(scan.body, /continue-on-error/);
   assert.match(upload.body, /!cancelled\(\)/);
   assert.match(upload.body, /continue-on-error: true/);
-  assert.ok(push.body.includes("github.event_name != 'pull_request'"));
+  for (const row of [save, step("Upload scanned CLI image")]) {
+    assert.ok(row.body.includes("github.event_name != 'pull_request'"));
+    assert.ok(row.body.includes("steps.docker-creds.outputs.present == 'true'"));
+    assert.ok(row.body.includes("steps.scan.outcome == 'success'"));
+  }
   assert.ok(push.body.includes("steps.docker-creds.outputs.present == 'true'"));
-  assert.ok(push.body.includes("steps.scan.outcome == 'success'"));
   for (const row of [sign, sbom, attest]) {
     assert.match(row.body, /steps\.push-cli\.outputs\.digest/);
     assert.doesNotMatch(row.body, /steps\.build-cli\.outputs\.digest/);
@@ -109,6 +122,29 @@ describe("Docker image release gate (CI-08)", () => {
       comment.body,
       /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
     );
+  });
+
+  it("signs only in a push-only job that publishes the scanned image, not a rebuild", () => {
+    const build = job("build");
+    const publish = job("publish");
+    assert.doesNotMatch(build, /\n {4,}id-token:/);
+    assert.match(build, /\n {6}tags: \$\{\{ steps\.meta-cli\.outputs\.tags \}\}\n/);
+    assert.match(build, /name: kit-scan-image\n {10}path: kit-scan\.tar/);
+    assert.match(publish, /\n {4}needs: build\n {4}if: github\.event_name == 'push'\n/);
+    assert.match(publish, /\n {6}id-token: write /);
+    assert.match(
+      publish,
+      /download-artifact@[a-f0-9]{40}[^\n]*\n[^\n]*\n {10}name: kit-scan-image/,
+    );
+    assert.match(publish, /run: docker load -i kit-scan\.tar/);
+    assert.doesNotMatch(publish, /build-push-action|pull_request/);
+    for (const name of ["Push scanned CLI image", "Sign CLI image (keyless)"]) {
+      assert.ok(publish.includes(`- name: ${name}`), `${name} must run in the publish job`);
+      assert.match(step(name).body, /TAGS: \$\{\{ needs\.build\.outputs\.tags \}\}/);
+    }
+    for (const name of ["Install cosign", "Generate SBOM for CLI image", "Attest CLI image SBOM"]) {
+      assert.ok(publish.includes(`- name: ${name}`), `${name} must run in the publish job`);
+    }
   });
 
   it(
