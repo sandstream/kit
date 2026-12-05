@@ -26,7 +26,18 @@ pull-request workflow finishes. Once every check on the head commit has finished
   `src/gate-self-edit*`), the other modules a gate reads a refusal from (`nested-agent-bypass`,
   `ca-trust-store`, `orchestration-mcp-tools`, `triage-gate` with `triage-receipt` and
   `release-url`, `kit-deny-rules`, `env-write-gate`, `trail-guard`, `stop-switch` and
-  `session-limits`, each as its exact `src/<name>.ts`), `docs/adr/` with the code that enforces
+  `session-limits`, each as its exact `src/<name>.ts`), what a gate's verdict is computed from
+  beyond those (the deny rules in `agent-config-strict` and the reading of a gate hook command in
+  `agent-config-hook-liveness`, `portable-gate`, `kit-wrapper` and `utils/shellSplit`; the settings
+  files `gate-settings` and `gate-liveness-user` name; the triage run behind the install refusal in
+  `triage`, `triage-npm-bins`, `triage-warnings`, the per-ecosystem `triage-cargo`, `-gem`, `-go`
+  and `-registry`, the cooling period in `triage-cooling`, `-cooling-npm-advisories`,
+  `-cooling-pypi` and `-current-version`, the sandbox in `triage-sandbox`, `-sandbox-binary` and
+  `-sandbox-blob`, and the registries in `airgap/config`; the skill folders and digests in
+  `agent-sbom` and `skill-triage-binding`; the PowerShell patterns in
+  `utils/powershell-download-exec`; the signed profile in `profile/schema`, `profile/sign`,
+  `signed-file-pair` and `identity`; and the gate entries `cli`, `gate`, `gate-run`, `cli-policy`
+  and `command-validation`, again each as its exact file), `docs/adr/` with the code that enforces
   it, `.kit-baseline.json`, `scripts/prepush*`, `eslint.config.js`, `.semgrepignore` and
   `.kit-secretsignore`. The rules come from the default branch, never from the pull request;
 - no changed module is _wide_: imported by 20 or more non-test modules

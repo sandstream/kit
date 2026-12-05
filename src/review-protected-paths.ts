@@ -84,6 +84,52 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
       "src/orchestration-mcp-tools.ts",
       "src/release-url.ts",
       "src/triage-receipt.ts",
+      // What the gates read a verdict from beyond their refusal modules, re-traced from
+      // src/commands/gate.ts, src/gate.ts and src/gate-run.ts. Deny rules and the reading of a gate
+      // hook command: KIT_DENY_RULES, GATE_SUBCOMMANDS and the wrapper and portable forms they match.
+      "src/agent-config-strict.ts",
+      "src/agent-config-hook-liveness.ts",
+      "src/portable-gate.ts",
+      "src/kit-wrapper.ts",
+      // The settings files gate-bash's matcher and the exfil refusal read (project and user level), and
+      // the tokenizer that finds a gate verb in a hook command.
+      "src/gate-settings.ts",
+      "src/gate-liveness-user.ts",
+      "src/utils/shellSplit.ts",
+      // The triage run behind the install refusal: its PASS/WARN/FAIL, the per-ecosystem registry
+      // lookups, the cooling period and its waivers, the sandbox, and the air-gap registries it uses.
+      "src/triage.ts",
+      "src/triage-npm-bins.ts",
+      "src/triage-warnings.ts",
+      "src/triage-cargo.ts",
+      "src/triage-gem.ts",
+      "src/triage-go.ts",
+      "src/triage-registry.ts",
+      "src/triage-cooling.ts",
+      "src/triage-cooling-npm-advisories.ts",
+      "src/triage-cooling-pypi.ts",
+      "src/triage-current-version.ts",
+      "src/triage-sandbox.ts",
+      "src/triage-sandbox-binary.ts",
+      "src/triage-sandbox-blob.ts",
+      "src/airgap/config.ts",
+      // Which skill folders the skill-dir refusal watches, and the digest a skill receipt is bound to.
+      // The PowerShell download-and-run patterns the pipe-to-interpreter refusal reads.
+      "src/agent-sbom.ts",
+      "src/skill-triage-binding.ts",
+      "src/utils/powershell-download-exec.ts",
+      // The signed profile gate-egress and gate-fs load, and the signature check under it.
+      "src/profile/schema.ts",
+      "src/profile/sign.ts",
+      "src/signed-file-pair.ts",
+      "src/identity.ts",
+      // The entries that dispatch a gate verb: the full CLI, the slim gate entry, its dispatcher, the
+      // usage, read-only and policy steps before a handler, and the argument normalisation.
+      "src/cli.ts",
+      "src/gate.ts",
+      "src/gate-run.ts",
+      "src/cli-policy.ts",
+      "src/command-validation.ts",
     ],
     prefix: [
       // Every module the install gate is built from, not only its entry file.
