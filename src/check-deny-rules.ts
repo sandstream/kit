@@ -4,7 +4,8 @@
  *
  * `kit agent-config` writes twelve deny rules (`KIT_DENY_RULES`: credential directories, `.env*`
  * with the `.env.example` carve-out, force push, `git reset --hard`) into the project
- * `.claude/settings.json`; `--user` writes no deny rule. kit-research
+ * `.claude/settings.json`; `--user` writes the seven `Read(...)` ones into `~/.claude/settings.json`,
+ * which this row does not read (the agent rule ledger does). kit-research
  * `prismor-always-allowed-rules-vs-kit` deleted five of them and added three allows to
  * `.claude/settings.local.json`, and no `kit check` row changed. `enforcement gate liveness`
  * checks the hooks only.

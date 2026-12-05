@@ -26,7 +26,7 @@ import { join } from "node:path";
 import { PROJECT_SKILL_DIRS } from "./agent-sbom.js";
 import { codexHome } from "./agent-audit-user.js";
 import type { SecurityCheckResult } from "./check-security.js";
-import { parseSkillManifest, type SkillManifest } from "./skill/test.js";
+import { parseSkillManifest, skillInvocationPosture, type SkillManifest } from "./skill/test.js";
 import { shown } from "./agent-trifecta.js";
 import { executablesRow } from "./agent-executables.js";
 
@@ -140,23 +140,6 @@ export function toolsPhrase(m: SkillManifest): { text: string; wildcard: boolean
   return phrase(`allowed-tools (pre-approved): ${tools.map(shown).join(", ")}`);
 }
 
-/** Who may invoke the skill, with `(default)` on each value the skill did not declare. */
-export function invocationPhrase(m: SkillManifest): string {
-  const model =
-    m.disableModelInvocation === undefined
-      ? "model-invocable (default)"
-      : m.disableModelInvocation
-        ? "model-invocation disabled"
-        : "model-invocable";
-  const user =
-    m.userInvokable === undefined
-      ? "user-invokable (default)"
-      : m.userInvokable
-        ? "user-invokable"
-        : "not user-invokable";
-  return `${model}, ${user}`;
-}
-
 /** Project skill folders other harnesses load and this posture does not read, with their harness. */
 const UNREAD_PROJECT_SKILL_DIRS: [rel: string, harness: string][] = [
   [".cursor/skills", "Cursor"],
@@ -197,7 +180,7 @@ function postureRow(p: SkillPosture): SecurityCheckResult {
   const label = postureLabel(p);
   if (!p.manifest) return row("warn", label, "SKILL.md could not be read");
   const tools = toolsPhrase(p.manifest);
-  const detail = `${tools.text}; ${invocationPhrase(p.manifest)}`;
+  const detail = `${tools.text}; ${skillInvocationPosture(p.manifest)}`;
   return row(tools.wildcard ? "warn" : "pass", label, detail);
 }
 

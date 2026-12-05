@@ -39,7 +39,14 @@ mock.module(${JSON.stringify(triage)}, {
 
   after(() => rmSync(cwd, { recursive: true, force: true }));
 
-  function gate(command: string, format?: "cline") {
+  /** Codex sends the Claude Code shape plus `hook_event_name`; both reach `kit gate-bash`. */
+  function gate(
+    command: string,
+    format?: "cline",
+    harness: "Claude Code" | "Codex" = "Claude Code",
+  ) {
+    const payload = { tool_name: "Bash", tool_input: { command } };
+    const codex = { hook_event_name: "PreToolUse", ...payload };
     const result = spawnSync(
       process.execPath,
       [
@@ -52,7 +59,7 @@ mock.module(${JSON.stringify(triage)}, {
       ],
       {
         cwd,
-        input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
+        input: JSON.stringify(harness === "Codex" ? codex : payload),
         encoding: "utf8",
         timeout: 30_000,
         env: {

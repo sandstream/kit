@@ -74,7 +74,8 @@ function managedWrapperProblems(path: string): string[] {
     return [];
   }
   if (!body.includes(WRAPPER_MARKER)) return [];
-  const match = body.match(/exec "([^"]+)" "([^"]+)" "\$@"/);
+  // The CLI line, at the start of a line: an indented gate.js line comes before it.
+  const match = body.match(/^exec "([^"]+)" "([^"]+)" "\$@"$/m);
   if (!match) {
     return [`managed kit wrapper is malformed: ${path}. Run: kit agent-config`];
   }

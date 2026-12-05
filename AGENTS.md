@@ -79,6 +79,25 @@ commit messages (`origin/main..HEAD`) nor the PR text hold a session URL. The PR
 `--allow "<check name>"` names a `kit review` check that fails for a reason outside your change, for
 example `enforcement gate liveness` in a worktree. It must be the exact name, and it is printed.
 
+## The owner merges protected and wide changes
+
+An agent opens the pull request; it does not merge it. A change that touches a protected path
+(`.github/kit-protected-paths.json`) or a module imported by many others (the review gate's wide
+lane) is merged by the owner, a person. The owner chose this session rule on 2026-11-17 instead of
+giving agent sessions their own non-admin GitHub identity (kit-research
+`spec-driven-human-holds-the-keys-vs-kit`). Two things hold it today:
+
+- The review gate (`scripts/agent-review-gate.mjs`) comments "not approved" and approves nothing
+  when a changed file is in a protected class (`src/review-protected-paths.ts`) or a changed module
+  has `WIDE_IMPORTERS` or more importers (`src/review-protected-paths-wide.ts`).
+- `gate-bash` refuses every `gh pr merge`, and the same merge through `gh api`
+  (`src/gh-token-actions.ts`, kit#1148).
+
+**The gap.** The ruleset "main: PR + green CI" lets the admin role bypass it in `pull_request`
+mode, and an agent session that holds the owner's token acts as that admin. An agent that reaches
+GitHub some way `gate-bash` does not see is held only by this rule, with a person acting as admin
+as the backstop. Removing the bypass is a repository setting for the owner, not a code change.
+
 ## Public artifacts — issue, PR & commit hygiene
 
 `sandstream/kit` is a **public** repository. When opening issues or PRs or writing commits here:
@@ -168,4 +187,5 @@ a file that does not exist, the same idea as an ADR's `enforced_by`. A new rule 
 | No session URL in an issue; no internal IDs or private links; leaks go to a private channel | prose: judgement | on main |
 | Accepted ADRs with a `kit-enforce` block or `enforced_by` | `node dist/cli.js adr check` in `.github/workflows/ci.yml`, `src/dependency-floor.test.ts` | on main |
 | A new suppression comment (`nosemgrep`, `eslint-disable`, `kit-allowlist`) is counted | `src/standards-suppressions.ts` (frozen in `.kit-baseline.json` `suppression_metrics`), `src/standards-suppressions.test.ts` | #1291 |
+| The owner merges protected and wide changes; an agent does not merge | `scripts/agent-review-gate.mjs` ("not approved" for `src/review-protected-paths.ts` and `src/review-protected-paths-wide.ts`), `src/gh-token-actions.ts` (gate-bash refuses `gh pr merge`), `src/gh-token-actions.test.ts`; the ruleset admin bypass is a setting for the owner | this PR |
 | This table names only files that exist | `src/claude-md-rules-table.test.ts` | #1295 |

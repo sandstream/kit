@@ -1,3 +1,5 @@
+import { unrecognisedPayloadReason } from "./install-gate-payload-shape.js";
+
 /**
  * Copilot CLI's camelCase \`preToolUse\` payload carries the tool arguments in \`toolArgs\`, which its
  * docs type as \`unknown\`: an object, or the arguments as a JSON string. The command is read from
@@ -198,7 +200,7 @@ function rawHookCommand(payload: unknown): unknown {
  * call it cannot read in full (`clineShellCallUnreadable`), or an array-form command (`[bin,
  * ...args]`) with an item that is not a string: the join keeps only the strings, so
  * `["bash", "-lc", {…}]` would gate a shorter command than the one the harness was asked to run.
- * The gate blocks both.
+ * The gate blocks both, and a payload shape it does not know (install-gate-payload-shape.ts).
  */
 export function unreadableCommandReason(payload: unknown): string | undefined {
   if (clineShellCallUnreadable(payload)) {
@@ -210,7 +212,7 @@ export function unreadableCommandReason(payload: unknown): string | undefined {
   if (Array.isArray(raw) && raw.some((item) => typeof item !== "string")) {
     return "the command is a list with an item that is not a string, so kit cannot read what would run; it is blocked. Send the command as a string, or as a list of strings.";
   }
-  return undefined;
+  return unrecognisedPayloadReason(payload, raw);
 }
 
 /**

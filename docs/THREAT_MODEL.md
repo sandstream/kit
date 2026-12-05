@@ -462,6 +462,14 @@ and "nested agent with arbitrary flags" for a wildcard such as `Bash(claude:*)` 
 `Shell(claude)`. The agents and flags are the table `gate-bash` refuses them by
 (`src/nested-agent-bypass.ts`). An exact command (`Bash(claude --version)`) stays narrow.
 
+A wildcard grant to a container CLI's `exec` or `run` counts as all three legs too: `Bash(docker:*)`,
+`Bash(docker exec:*)`, `Bash(docker run:*)`, `Bash(docker compose exec:*)`, the same for `podman` and
+`nerdctl`, `Bash(kubectl exec:*)`, `Bash(kubectl run:*)` and `Bash(kubectl:*)`, and the Codex, Cursor CLI
+and Gemini CLI rules that map to them (`prefix_rule(pattern=["docker"])`, `Shell(podman)`,
+`run_shell_command(nerdctl)`). With the daemon reachable, `docker run` starts any image with any command
+and can mount `/`, which is wider than `Bash(bash:*)`. Other subcommands (`Bash(docker ps:*)`) and an
+exact command stay narrow.
+
 The audit cannot see approvals or mode changes made during a session.
 It does not classify every shell command or write-capable MCP tool.
 It places MCP servers by name, so that classification can be wrong.

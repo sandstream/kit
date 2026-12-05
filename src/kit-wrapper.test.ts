@@ -2,8 +2,12 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, statSync, mkdirSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { hookCommandProblems } from "./agent-config-hook-liveness.js";
 import {
+  gateEntryBeside,
   generateKitWrapper,
   generateKitCmdWrapper,
   wrapperPathDirs,
@@ -168,5 +172,41 @@ describe("ensureKitWrapper", () => {
       process.argv[1] = prevArgv;
       rmTemp(home);
     }
+  });
+});
+
+describe("the wrapper sends gate verbs to the slim gate.js", () => {
+  const stub = (dir: string, name: string) => {
+    const path = join(dir, name);
+    writeFileSync(path, `process.stdout.write(${JSON.stringify(name)} + " " + process.argv[2]);\n`);
+    return path;
+  };
+
+  it("names gate.js only next to a real cli.js", () => {
+    const dist = join(dirname(fileURLToPath(import.meta.url)));
+    assert.equal(gateEntryBeside(join(dist, "cli.js")), join(dist, "gate.js"));
+    assert.equal(gateEntryBeside("/nonexistent/dist/cli.js"), undefined);
+    assert.equal(generateKitWrapper(SPEC).includes("case "), false, "no gate.js, no dispatch");
+  });
+
+  it("runs gate.js for a gate verb, the CLI for the rest and when gate.js is gone", (t) => {
+    if (process.platform === "win32") return t.skip("the POSIX wrapper needs sh");
+    const dir = mkdtempSync(join(tmpdir(), "kit-wrapper-gate-"));
+    t.after(() => rmTemp(dir));
+    const spec = {
+      nodePath: process.execPath,
+      cliPath: stub(dir, "cli.js"),
+      gatePath: stub(dir, "gate.js"),
+    };
+    const wrapper = join(dir, "kit");
+    writeFileSync(wrapper, generateKitWrapper(spec), { mode: 0o755 });
+    const run = (verb: string) => spawnSync("sh", [wrapper, verb], { encoding: "utf-8" }).stdout;
+    assert.equal(run("gate-env"), "gate.js gate-env");
+    assert.equal(run("gate-limits"), "gate.js gate-limits");
+    assert.equal(run("status"), "cli.js status");
+    // The wrapper's readers still find the CLI line, not the gate line.
+    assert.deepEqual(hookCommandProblems(`"${wrapper}" gate-bash`), []);
+    rmTemp(spec.gatePath);
+    assert.equal(run("gate-bash"), "cli.js gate-bash");
   });
 });

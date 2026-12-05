@@ -121,3 +121,67 @@ it("protects the config and audit modules every gate reads, but not their neighb
     );
   }
 });
+
+it("protects gate-bash's refusal rules that live outside install-gate*", () => {
+  // kit-research decision-sweep-2026-12-04, item 0.8: an agent pull request could weaken the
+  // `gh pr merge` / `gh secret set` refusals in src/gh-token-actions.ts without the owner.
+  const refusalRules = [
+    "src/gh-token-actions.ts",
+    "src/gh-token-actions.test.ts",
+    "src/gate-bash-carriers.ts",
+    "src/gate-bash-matcher.ts",
+    "src/gate-bash-refusal.test.ts",
+    "src/gate-self-edit.ts",
+    "src/gate-self-edit-rules.ts",
+    "src/gate-self-edit-codex.ts",
+  ];
+  for (const rules of [loadProtectedPathRules(process.cwd()), DEFAULT_PROTECTED_PATH_RULES]) {
+    assert.deepEqual(
+      classifyProtectedPaths(refusalRules, rules),
+      refusalRules.map((path) => ({ path, classes: ["permissions"] })),
+    );
+    assert.deepEqual(
+      classifyProtectedPaths(
+        ["src/gate-identity.ts", "src/gate-settings.ts", "src/gh-pr.ts"],
+        rules,
+      ),
+      [],
+    );
+  }
+});
+
+it("protects the modules the gates read a refusal from outside install-gate*", () => {
+  // Each one decides a gate refusal, or holds what one depends on (deny rules, receipts, limits).
+  const refusalModules = [
+    "src/nested-agent-bypass.ts",
+    "src/ca-trust-store.ts",
+    "src/kit-deny-rules.ts",
+    "src/triage-gate.ts",
+    "src/env-write-gate.ts",
+    "src/trail-guard.ts",
+    "src/stop-switch.ts",
+    "src/session-limits.ts",
+    "src/orchestration-mcp-tools.ts",
+    "src/release-url.ts",
+    "src/triage-receipt.ts",
+  ];
+  for (const rules of [loadProtectedPathRules(process.cwd()), DEFAULT_PROTECTED_PATH_RULES]) {
+    assert.deepEqual(
+      classifyProtectedPaths(refusalModules, rules),
+      refusalModules.map((path) => ({ path, classes: ["permissions"] })),
+    );
+    // Exact files: their tests and same-named neighbours stay ordinary.
+    assert.deepEqual(
+      classifyProtectedPaths(
+        [
+          "src/trail-guard-accept.test.ts",
+          "src/triage-gate.test.ts",
+          "src/triage.ts",
+          "src/release-urls.ts",
+        ],
+        rules,
+      ),
+      [],
+    );
+  }
+});

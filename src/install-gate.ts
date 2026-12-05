@@ -46,12 +46,15 @@ import { explainUnverifiable } from "./install-gate-refusals.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
 import { tamperRefusal } from "./install-gate-tamper.js";
+import { exfilRefusal } from "./install-gate-exfil.js";
 import { nestedAgentRefusal } from "./nested-agent-bypass.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import { windowsShellBodies } from "./install-gate-shells.js";
 import { installNotes, withNotes } from "./install-gate-notes.js";
+import { untriagedRefusal, type UntriagedScriptsMode } from "./install-gate-untriaged.js";
 import { gemInstall } from "./install-gate-gem.js";
+import { mcpAddLaunch } from "./install-gate-mcp-add.js";
 import { cargoInstall } from "./install-gate-cargo.js";
 import { goInstall } from "./install-gate-go.js";
 import { brewInstall } from "./install-gate-brew.js";
@@ -1046,6 +1049,7 @@ function applyNpmRunner(
   probe.unverifiable.push(...refused);
   recordTargets({ scheme: "npm", toName: npmName }, runner.packages, probe);
   repoFetcherSources(runner.argv[0] ?? "", runner.argv.slice(1), probe);
+  mcpAddLaunch(runner.argv, probe, (launch) => scanSegment(launch, probe)); // `npx @openai/codex mcp add`
   const shell = shellChildRefusal(runner.packages, runner.argv);
   if (shell) probe.unverifiable.push(shell);
   if (runner.shadowable) {
@@ -1187,6 +1191,7 @@ function scanSegment(segment: string, probe: InstallProbe): void {
   const cmdRaw = raw.filter((t, i) => i >= start || !t.startsWith("-"));
 
   if (indirectInstall(tokens, probe) || agentPluginInstall(tokens, probe)) return;
+  if (mcpAddLaunch(tokens, probe, (launch) => scanSegment(launch, probe))) return;
   if (gemInstall(tokens, probe)) return;
   const lead = raw.slice(0, start); // env assignments can move a registry: the parsers read them
   if (REGISTRY_INSTALLS.some((record) => record(tokens, probe, lead))) return;
@@ -1235,9 +1240,13 @@ export async function decideBashGate(
   command: string,
   deps?: GateDeps,
   cwd?: string,
+  untriagedScripts: UntriagedScriptsMode = "notice",
 ): Promise<BashGateVerdict> {
   const verdict = await gateVerdict(command, deps, cwd);
-  return withNotes(verdict, installNotes(command, cwd, parseInstallCommand(command).bareSegments));
+  const notes = installNotes(command, cwd, parseInstallCommand(command).bareSegments);
+  const refused = untriagedScripts === "deny" && untriagedRefusal(command, notes);
+  if (!verdict.block && refused) return { block: true, reason: refused, checked: verdict.checked };
+  return withNotes(verdict, notes);
 }
 
 /** Why a package-less install (`npm install`, `pip install -r <file>`) in `cwd` is refused, or undefined. */
@@ -1256,6 +1265,14 @@ function machineRefusal(heredocs: { command: string; expansions: string[] }): st
   return caTrustRefusal(heredocs) ?? tamperRefusal(heredocs);
 }
 
+/** Actions that leave the machine: forge tokens and secrets, the metadata service, env files as data. */
+function leavingRefusal(
+  heredocs: { command: string; expansions: string[] },
+  cwd?: string,
+): string | null {
+  return ghTokenRefusal(heredocs) ?? exfilRefusal(heredocs, cwd);
+}
+
 async function gateVerdict(
   command: string,
   deps?: GateDeps,
@@ -1266,7 +1283,7 @@ async function gateVerdict(
     policyRefusal(command, heredocs, cwd) ??
     machineRefusal(heredocs) ??
     nestedAgentRefusal(heredocs) ??
-    ghTokenRefusal(heredocs);
+    leavingRefusal(heredocs, cwd);
   if (refused) return { block: true, reason: refused, checked: [] };
   const probe = parseInstallCommand(command);
   const release = releaseRefusal(probe.releaseChains ?? [], cwd);

@@ -4,6 +4,7 @@
  * `team`. Independent leaves (no cross-cluster cmd* calls), each returning a
  * boolean verdict for the COMMANDS dispatch table.
  */
+import { homedir } from "node:os";
 import { installSessionStartCheck } from "../session-start-gate.js";
 import { c } from "../utils/colors.js";
 import { hasFlag, flagInt } from "../utils/flags.js";
@@ -21,9 +22,13 @@ import {
   installAiderRules,
   loadUserRulesProfile,
 } from "../agent-config.js";
-import { describeStrictResult, installStrictSettings } from "../agent-config-strict.js";
+import {
+  KIT_READ_DENY_RULES,
+  describeStrictResult,
+  installStrictSettings,
+} from "../agent-config-strict.js";
 import { agentConfigPlanStep } from "../agent-config-plan.js";
-import { describeUserGates, installUserGates } from "../agent-config-user.js";
+import { describeUserGates, installUserGates, userFloorCoverage } from "../agent-config-user.js";
 import { ensureKitWrapper } from "../kit-wrapper.js";
 import { isReadOnlyMode } from "../read-only-mode.js";
 import type { GateInstallEntry } from "../agent-config.js";
@@ -106,9 +111,10 @@ async function installPermissionsAndStrict(): ReturnType<typeof installKitPermis
 }
 
 /**
- * `kit agent-config --user`: the PreToolUse gates in ~/.claude/settings.json only, so Claude Code
- * runs them in every project on this machine. No project file is touched. The wrapper is refreshed
- * first, as for the project gates, so the hook names `$HOME/.kit/bin/kit` and not a node path.
+ * `kit agent-config --user`: the PreToolUse gates and the secret-read deny rules in
+ * ~/.claude/settings.json, and kit's gate-bash in Codex's user config, so both run in every project
+ * on this machine. No project file is touched. The wrapper is refreshed first, as for the project
+ * gates, so the hook names `$HOME/.kit/bin/kit` and not a node path.
  */
 async function cmdAgentConfigUser(): Promise<boolean> {
   console.log(`${c.bold}${c.cyan}kit agent-config --user${c.reset}`);
@@ -116,7 +122,21 @@ async function cmdAgentConfigUser(): Promise<boolean> {
   if (!isReadOnlyMode()) ensureKitWrapper();
   const result = await installUserGates();
   for (const line of describeUserGates(result)) console.log(`  ${line}`);
-  return result.action !== "failed";
+  if (result.floor && !isReadOnlyMode()) {
+    const { acceptKitUserRules } = await import("../agent-rule-ledger.js");
+    const n = acceptKitUserRules(homedir(), process.env, KIT_READ_DENY_RULES);
+    if (n > 0)
+      console.log(
+        `  ${n} deny rule(s) added to the accepted rule baseline: kit check reports one that is removed`,
+      );
+  }
+  const codex = await import("../agent-config-user-codex.js");
+  const gate = await codex.installUserCodexGate();
+  console.log(`\n  ${c.bold}Codex${c.reset}`);
+  for (const line of codex.describeUserCodexGate(gate)) console.log(`  ${line}`);
+  console.log(`\n  ${c.bold}User-level floor per harness${c.reset}`);
+  for (const line of userFloorCoverage()) console.log(`  ${line}`);
+  return result.action !== "failed" && gate.action !== "failed";
 }
 
 /**
@@ -266,6 +286,8 @@ async function cmdAgentConfig(): Promise<boolean> {
     } else {
       console.log(`    ${c.dim}· Claude Code skipped: ${r.detail ?? r.action}${c.reset}`);
     }
+    const { UNGATED_FETCH_TOOLS } = await import("../broker/fetch-tool.js");
+    console.log(`    ${c.yellow}!${c.reset} ${c.dim}${UNGATED_FETCH_TOOLS}.${c.reset}`);
   }
   console.log(
     `\n${c.dim}Blocks regenerate in place on re-run; edit outside the markers freely. ` +

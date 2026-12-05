@@ -11,7 +11,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { acceptRules, ledgerLines, ruleBaselinePath, runRuleLedger } from "./agent-rule-ledger.js";
+import {
+  acceptKitUserRules,
+  acceptRules,
+  ledgerLines,
+  ruleBaselinePath,
+  runRuleLedger,
+} from "./agent-rule-ledger.js";
 import { trailCommandRefusal } from "./trail-guard.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -258,6 +264,22 @@ describe("agent rule ledger: baseline", () => {
     assert.equal(acceptRules(s.root, s.home, {}), 2);
     const after = ledger(s, true);
     assert.ok(after.results.every((r) => r.status === "pass"));
+  });
+
+  it("accepts the user-level deny rules kit wrote, so removing one is reported", (t) => {
+    const s = scratch(t, { "home/.claude/settings.json": perms({ allow: ["Bash(ls:*)"] }) });
+    const opts = { managedDirs: [s.managed], today: "2026-12-04" };
+    assert.equal(acceptKitUserRules(s.home, {}, ["Read(.env)"], opts), 0, "no baseline: no write");
+    assert.equal(existsSync(ruleBaselinePath(s.home)), false);
+    ledger(s, true);
+    const floor = perms({ allow: ["Bash(ls:*)"], deny: ["Read(.env)", "Read(~/.ssh/**)"] });
+    writeFileSync(join(s.home, ".claude", "settings.json"), floor);
+    const rules = ["Read(.env)", "Read(~/.ssh/**)"];
+    assert.equal(acceptKitUserRules(s.home, {}, rules, opts), 2);
+    assert.equal(acceptKitUserRules(s.home, {}, rules, opts), 0, "idempotent");
+    writeFileSync(join(s.home, ".claude", "settings.json"), perms({ allow: ["Bash(ls:*)"] }));
+    const removed = ledger(s).results.find((r) => r.name.endsWith("deny or ask rules removed"));
+    assert.match(removed?.detail ?? "", /~\/\.claude\/settings\.json: Read\(\.env\)/);
   });
 
   it("writes nothing in read-only mode", (t) => {
