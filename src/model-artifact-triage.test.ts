@@ -53,3 +53,20 @@ describe("triageModelArtifact", () => {
     assert.equal(a.passed, b.passed);
   });
 });
+
+describe("triageModelArtifact provenance inputs", () => {
+  it("fails on a checksum mismatch, even for a data-only format", () => {
+    const r = triageModelArtifact("m.safetensors", {
+      checksumMismatch: "the file is a; it says b",
+    });
+    assert.equal(r.passed, false);
+    assert.ok(r.findings.some((f) => f.confidence === "high" && f.label === "checksum mismatch"));
+  });
+
+  it("reports a present signature as not verified and keeps unverified provenance", () => {
+    const r = triageModelArtifact("m.gguf", { signaturePresent: true });
+    assert.equal(r.passed, true);
+    assert.ok(r.findings.some((f) => f.label === "signature present, not verified"));
+    assert.ok(r.findings.some((f) => f.label === "unverified provenance"));
+  });
+});
