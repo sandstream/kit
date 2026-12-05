@@ -3,6 +3,12 @@
  * `~/.claude/settings.json`, which Claude Code applies in every project on the machine. A clone,
  * a new worktree or a repo kit never set up is gated from the first tool call.
  *
+ * With `--broker-gate`, `gate-egress` too, on the project's matcher (`Bash|PowerShell|WebFetch`),
+ * as Codex's user config gets it (src/agent-config-user-codex.ts). It stays opt-in: a user-level
+ * egress gate runs in every project and denies every network target it reads where no signed
+ * `[scope].egress` is verified. `gate-fs` is not written at user level. kit's gate-egress already in
+ * the file is refreshed (command and matcher) on any `--user` run, as Codex's is.
+ *
  * The same file gets the secret-read floor the project writer puts in `.claude/settings.json`: the
  * seven `Read(...)` deny rules (`KIT_READ_DENY_RULES`) and, off native Windows, the credential dirs
  * in `sandbox.filesystem.denyRead`. kit-research `rules-that-never-load-vs-kit` (D2) measured that a
@@ -24,14 +30,20 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { installEnvWriteGate, installInstallGate, type HookInstallResult } from "./agent-config.js";
+import {
+  installBrokerGates,
+  installEnvWriteGate,
+  installInstallGate,
+  type HookInstallResult,
+} from "./agent-config.js";
 import {
   KIT_READ_DENY_RULES,
   addCredentialDenyRead,
   mergeDenyRules,
 } from "./agent-config-strict.js";
 import { gateSettingsFile } from "./gate-settings.js";
-import { userSettingsPath } from "./gate-liveness-user.js";
+import { userGateCommands, userSettingsPath } from "./gate-liveness-user.js";
+import { commandIncludesSubcommand } from "./agent-config-hook-liveness.js";
 import { isReadOnlyMode } from "./read-only-mode.js";
 
 export interface UserGatesResult {
@@ -41,7 +53,7 @@ export interface UserGatesResult {
   detail?: string;
   /** Where the file as it was is kept, when kit copied it. */
   backup?: string;
-  gates: { gate: "gate-bash" | "gate-env"; result: HookInstallResult }[];
+  gates: { gate: "gate-bash" | "gate-env" | "gate-egress"; result: HookInstallResult }[];
   /** The secret-read floor, once the file could be merged into. */
   floor?: UserReadFloor;
 }
@@ -127,13 +139,20 @@ function overall(before: string | null, after: string | null, gates: UserGatesRe
   return { action: before === after ? ("unchanged" as const) : ("updated" as const) };
 }
 
+/** What `installUserGates` writes besides gate-bash, gate-env and the floor. */
+export interface UserGatesOptions {
+  /** `--broker-gate`: also write kit's gate-egress hook. */
+  egress?: boolean;
+}
+
 /**
  * Write `gate-bash`, `gate-env` and the secret-read floor into `<home>/.claude/settings.json`,
- * merging into what is there.
+ * merging into what is there; `gate-egress` too when asked, or when kit's is already there.
  */
 export async function installUserGates(
   home: string = homedir(),
   platform: NodeJS.Platform = process.platform,
+  opts: UserGatesOptions = {},
 ): Promise<UserGatesResult> {
   const file = userSettingsPath(home);
   if (isReadOnlyMode()) return { file, action: "skipped", detail: "read-only mode", gates: [] };
@@ -146,6 +165,9 @@ export async function installUserGates(
     return { file, action: "failed", detail, gates: [] };
   }
   const before = textOf(file);
+  const egress =
+    opts.egress === true ||
+    userGateCommands(home).some((cmd) => commandIncludesSubcommand(cmd, "gate-egress"));
   let backup: string | undefined;
   if (before !== null) {
     backup = `${file}.bak`;
@@ -156,6 +178,8 @@ export async function installUserGates(
     { gate: "gate-bash", result: await installInstallGate(home) },
     { gate: "gate-env", result: await installEnvWriteGate(home) },
   ];
+  if (egress)
+    gates.push({ gate: "gate-egress", result: await installBrokerGates(home, { fs: false }) });
   let floor: UserReadFloor;
   try {
     floor = writeReadFloor(file, platform);
@@ -191,7 +215,7 @@ function floorLines(f: UserReadFloor): string[] {
  */
 export function userFloorCoverage(): string[] {
   return [
-    `Claude Code: gate-bash, gate-env, ${KIT_READ_DENY_RULES.length} Read deny rules, sandbox denyRead (~/.claude/settings.json)`,
+    `Claude Code: gate-bash, gate-env, ${KIT_READ_DENY_RULES.length} Read deny rules, sandbox denyRead, and gate-egress with --broker-gate (~/.claude/settings.json; no gate-fs)`,
     "Codex: gate-bash, and gate-egress with --broker-gate, once trusted in /hooks (no gate-env: apply_patch sends patch text, not a file write; no read deny rule)",
     "No user-level floor (run `kit agent-config` in each project): Amazon Q, Kiro, Factory Droid, Augment, Antigravity, Gemini CLI, Cursor, OpenCode, Cline, Aider (no pre-tool hook at all)",
   ];
@@ -202,6 +226,13 @@ export function describeUserGates(r: UserGatesResult): string[] {
   const lines = [`${r.file}: ${r.action}${r.detail ? ` (${r.detail})` : ""}`];
   for (const { gate, result } of r.gates) {
     lines.push(`  ${gate}: ${result.action}${result.detail ? ` (${result.detail})` : ""}`);
+  }
+  if (
+    r.action !== "failed" &&
+    r.action !== "skipped" &&
+    !r.gates.some((g) => g.gate === "gate-egress")
+  ) {
+    lines.push("  gate-egress: not written (opt in with --broker-gate)");
   }
   if (r.floor) lines.push(...floorLines(r.floor));
   if (r.backup) lines.push(`the file as it was: ${r.backup}`);

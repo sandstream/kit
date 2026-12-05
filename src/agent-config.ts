@@ -1117,9 +1117,13 @@ export async function installLimitsGate(cwd: string = process.cwd()): Promise<Ho
  * passes, so this is not a network boundary) — desirable only once the operator has declared +
  * signed a `[scope]`/RoE. Wiring it is that
  * deliberate opt-in. Claude Code here; Codex gets gate-egress from installBrokerGatesCodex
- * (src/agent-config-codex-egress.ts). Idempotent (keyed on each gate command); preserves other hooks.
+ * (src/agent-config-codex-egress.ts). `fs: false` writes gate-egress alone, for the user-level file.
+ * Idempotent (keyed on each gate command); preserves other hooks.
  */
-export async function installBrokerGates(cwd: string = process.cwd()): Promise<HookInstallResult> {
+export async function installBrokerGates(
+  cwd: string = process.cwd(),
+  opts: { fs?: boolean } = {},
+): Promise<HookInstallResult> {
   const file = await gateSettingsFile(cwd);
   const path = resolve(cwd, file);
 
@@ -1148,7 +1152,11 @@ export async function installBrokerGates(cwd: string = process.cwd()): Promise<H
     desiredEgress,
     widenGateEgressMatchers,
   );
-  const fs = refreshSettingsGateCommand(pre, "gate-fs", desiredFs);
+  // `kit agent-config --user --broker-gate` writes gate-egress alone (src/agent-config-user.ts).
+  const fs =
+    opts.fs === false
+      ? { found: true, updated: false }
+      : refreshSettingsGateCommand(pre, "gate-fs", desiredFs);
   if (egress.found && fs.found) {
     if (egress.updated || fs.updated) {
       try {
