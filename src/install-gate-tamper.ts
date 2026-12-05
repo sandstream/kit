@@ -15,7 +15,9 @@
  * `Set-Service -StartupType Disabled`), a `Windows Defender` policy written with `reg add`, the
  * firewall turned off (`netsh advfirewall set … state off`, `netsh firewall set opmode disable`,
  * `Set-NetFirewallProfile -Enabled False`), Gatekeeper disabled (`spctl --master-disable`,
- * `--global-disable`) and SELinux set permissive (`setenforce 0`). Allowed: read-only queries
+ * `--global-disable`), SELinux set permissive (`setenforce 0`) and the Linux host tampering in
+ * `install-gate-tamper-linux.ts` (services stopped, `ufw disable`, `chattr +i`, boot and cron paths
+ * written, system binaries replaced). Allowed: read-only queries
  * (`Get-MpPreference`, `Get-MpComputerStatus`, `sc query`, `spctl --status`) and a control turned
  * back on. The twin rules for skill scripts are `skills/triage/scripts/script_rules.py`.
  *
@@ -25,6 +27,7 @@
  */
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
+import { cdTarget, LINUX_TAMPER_HEADS, linuxTamper } from "./install-gate-tamper-linux.js";
 import { windowsShellBodies } from "./install-gate-shells.js";
 import { shellSegments, substitutionBodies } from "./install-gate-words.js";
 
@@ -109,10 +112,13 @@ const RULES = new Map<string, Rule[]>([
 const runsText = (head: string) => SHELLS.has(head) || EVALUATORS.has(head);
 const known = (word: string) => {
   const head = bin(word);
-  return RULES.has(head) || runsText(head) || WRAPPERS.has(head);
+  return RULES.has(head) || runsText(head) || WRAPPERS.has(head) || LINUX_TAMPER_HEADS.has(head);
 };
 
-function inWords(words: string[], depth: number): Tamper | null {
+/** `cwd` is where a literal `cd` left the command, for relative paths; null before any. */
+function inWords(words: string[], depth: number, cwd: string | null): Tamper | null {
+  const linux = linuxTamper(words, cwd);
+  if (linux) return linux;
   const head = bin(words[0] ?? "");
   const args = words.slice(1).join(" ");
   const hit = RULES.get(head)?.find(([, test]) => test.test(args));
@@ -120,22 +126,25 @@ function inWords(words: string[], depth: number): Tamper | null {
   if (depth >= MAX_DEPTH || !(runsText(head) || WRAPPERS.has(head))) return null;
   if (runsText(head)) {
     for (const arg of words.slice(1).filter((a) => /\s/.test(a))) {
-      const found = inText(arg, depth + 1);
+      const found = inText(arg, depth + 1, cwd);
       if (found) return found;
     }
   }
   const next = words.findIndex((w, i) => i > 0 && known(w));
-  return next < 0 ? null : inWords(words.slice(next), depth + 1);
+  return next < 0 ? null : inWords(words.slice(next), depth + 1, cwd);
 }
 
-function inText(text: string, depth: number): Tamper | null {
+function inText(text: string, depth: number, cwd: string | null = null): Tamper | null {
   for (const segment of shellSegments(text)) {
-    const found = inWords(segmentWords(segment), depth);
+    const words = segmentWords(segment);
+    const moved = cdTarget(words, cwd);
+    if (moved !== undefined) cwd = moved;
+    const found = inWords(words, depth, cwd);
     if (found) return found;
   }
   if (depth >= MAX_DEPTH) return null;
   for (const body of [...substitutionBodies(text), ...windowsShellBodies(text)]) {
-    const found = inText(body, depth + 1);
+    const found = inText(body, depth + 1, cwd);
     if (found) return found;
   }
   return null;
@@ -154,6 +163,7 @@ export function tamperRefusal(heredocs: { command: string; expansions: string[] 
   const named = found.named.length > 120 ? `${found.named.slice(0, 117)}...` : found.named;
   return (
     `weakens a security control: ${found.kind} (${named}). Ask the person to run it themselves ` +
-    "if they mean to; an agent does not change antivirus, firewall or OS security settings (fail-closed)"
+    "if they mean to; an agent does not change antivirus, firewall or OS security settings, system " +
+    "services, boot or schedule files, or system binaries (fail-closed)"
   );
 }
