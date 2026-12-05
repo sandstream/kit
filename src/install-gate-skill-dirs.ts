@@ -8,8 +8,7 @@
  * skill <source>` receipt in the gate's directory (`.kit-triage.jsonl`, the 7-day window every
  * receipt reader uses); a local source also has to still hold the files that were triaged.
  *
- * The skills directories are the ones kit already names: `PROJECT_SKILL_DIRS` (agent-sbom) and the
- * other harnesses' folders (agent-skill-posture), at any depth (a project's `.claude/skills` or the
+ * The skills directories are the harness table's (src/utils/harness-paths.ts), at any depth (a project's `.claude/skills` or the
  * home directory's), plus `$CODEX_HOME/skills` and the user-level folders that sit elsewhere.
  * Destinations are resolved with `node:path` against the gate's directory and each literal `cd`,
  * with `~`, `$HOME` and set environment variables expanded, and compared by realpath, without
@@ -20,7 +19,6 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
-import { OTHER_HARNESS_SKILL_DIRS, PROJECT_SKILL_DIRS } from "./agent-sbom.js";
 
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
@@ -29,18 +27,18 @@ import { windowsShellBodies } from "./install-gate-shells.js";
 import { shellSegments, substitutionBodies } from "./install-gate-words.js";
 import { readSkillDir, skillDigest } from "./skill-triage-binding.js";
 import { TRIAGE_LOG_FILE, TRIAGE_MAX_AGE_DAYS } from "./triage-receipt.js";
+import { harnessPaths } from "./utils/harness-paths.js";
 
-/** The `<dir>/skills` folders, by their parent's name, that a harness loads skills from. */
+/**
+ * The `<dir>/skills` folders, by their parent's name, that a harness loads skills from: every project
+ * skills folder in the harness table (src/utils/harness-paths.ts), read by kit or not, since a copy
+ * into any of them is an install.
+ */
 const SKILL_PARENTS = new Set(
-  [...PROJECT_SKILL_DIRS, ...OTHER_HARNESS_SKILL_DIRS.map(([rel]) => rel)].map((rel) =>
-    rel.split("/")[0]!.toLowerCase(),
-  ),
+  harnessPaths({ surface: "skills", base: "project" }).map((h) => h.parts[0]!.toLowerCase()),
 );
-/** User-level folders outside that shape, from the vendors' docs: OpenCode and Copilot CLI. */
-const USER_SKILL_DIRS = [
-  [".config", "opencode", "skills"],
-  [".copilot", "skills"],
-];
+/** User-level skills folders, from the same table: OpenCode's `~/.config/opencode/skills` and the rest. */
+const USER_SKILL_DIRS = harnessPaths({ surface: "skills", base: "home" }).map((h) => [...h.parts]);
 
 /** Per command, the options that take the next word as a value (and so name no path). */
 const VALUE_OPTIONS: Record<string, ReadonlySet<string>> = {
