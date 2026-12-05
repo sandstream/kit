@@ -10,7 +10,7 @@
 import type { SecurityCheckResult } from "./check-security.js";
 import { assessFromLookup, serviceFor } from "./upstream-runtime-report.js";
 import { detectRuntimes, readInstalledVersion, RUNTIME_SPECS } from "./upstream-runtimes.js";
-import type { RuntimeAssessment, RuntimeSpec } from "./upstream-runtimes.js";
+import type { RuntimeAssessment, RuntimeId, RuntimeSpec } from "./upstream-runtimes.js";
 import { lookupUpstream } from "./upstream-sources.js";
 import type { UpstreamLookup, UpstreamService } from "./upstream-sources.js";
 
@@ -26,6 +26,8 @@ export interface RuntimeCheckDeps {
   now?: () => number;
   /** Fetch instead of reading the cache only. CI uses this; a normal run does not. */
   online?: boolean;
+  /** Only these runtimes (`kit init` asks about Node alone); all detected ones when absent. */
+  ids?: readonly RuntimeId[];
 }
 
 const BREW: Record<string, string> = { node: "node", php: "php", python: "python@3" };
@@ -124,6 +126,7 @@ export async function checkRuntimes(
   const now = deps.now ?? Date.now;
   const rows: SecurityCheckResult[] = [];
   for (const detected of detectRuntimes(root)) {
+    if (deps.ids && !deps.ids.includes(detected.id)) continue;
     const spec = RUNTIME_SPECS.find((s) => s.id === detected.id) as RuntimeSpec;
     const installed = await readInstalled(spec, root);
     const found = await lookup(serviceFor(spec), {

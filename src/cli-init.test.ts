@@ -101,3 +101,30 @@ describe("kit init — existing config and low confidence", () => {
     assert.equal(result.exitCode, 1, "should exit 1 when confidence too low");
   });
 });
+
+describe("kit init — Node version mismatch", () => {
+  it("warns and continues when the installed Node does not satisfy the project's engines", async () => {
+    const projectDir = join(tempDir, "engines-mismatch-project");
+    const home = join(tempDir, "engines-mismatch-home");
+    await mkdir(projectDir, { recursive: true });
+    await mkdir(home, { recursive: true });
+    await writeFile(join(projectDir, ".gitignore"), GITIGNORE_CONTENT, "utf-8");
+    // No Node release is 99, so the installed one never satisfies the pin.
+    await writeFile(
+      join(projectDir, "package.json"),
+      JSON.stringify({ engines: { node: "99" }, dependencies: { next: "14.0.0" } }),
+      "utf-8",
+    );
+
+    // An empty home has no release-data cache: the security status is unverified, not a stop.
+    const result = await runCli(["init", "--no-setup", "--non-interactive"], projectDir, {
+      HOME: home,
+      USERPROFILE: home,
+    });
+
+    assert.equal(result.exitCode, 0, `init must continue: ${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /node: installed \S+ does not satisfy 99/);
+    assert.match(result.stdout, /Setup skipped \(--no-setup\)/);
+    assert.match(await readFile(join(projectDir, ".kit.toml"), "utf-8"), /node = "99"/);
+  });
+});

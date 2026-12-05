@@ -341,6 +341,24 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
  * An agent session (`env`, see `agent-session.ts`) in a kit-managed checkout that never installed
  * the gates fails too: a fresh cloud clone otherwise runs every tool call ungated behind a skip.
  */
+/**
+ * A hole in gates that are wired: a shell-gate matcher that misses a tool, gate-bash missing on the
+ * skill shell event, or Codex's egress gate missing or off Bash (src/agent-config-codex-egress.ts).
+ */
+async function wiredGateHoleDetail(
+  root: string,
+  live: { installGate: boolean; egressGate: boolean },
+): Promise<string | null> {
+  const { staleShellGateDetail } = await import("./gate-bash-matcher.js");
+  const { missingSkillShellGateDetail } = await import("./skill-shell-gate.js");
+  const { codexEgressLivenessDetail } = await import("./agent-config-codex-egress.js");
+  return (
+    staleShellGateDetail(root, live) ??
+    missingSkillShellGateDetail(root, live.installGate) ??
+    codexEgressLivenessDetail(root, live.egressGate)
+  );
+}
+
 export async function checkGateLiveness(
   cwd?: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -387,11 +405,7 @@ export async function checkGateLiveness(
       detail: "enforcement gates not installed in this checkout",
     };
   }
-  const { staleShellGateDetail } = await import("./gate-bash-matcher.js");
-  const { missingSkillShellGateDetail } = await import("./skill-shell-gate.js");
-  const stale =
-    staleShellGateDetail(cwd ?? process.cwd(), live) ??
-    missingSkillShellGateDetail(cwd ?? process.cwd(), live.installGate);
+  const stale = await wiredGateHoleDetail(cwd ?? process.cwd(), live);
   if (stale) return { category, name, status: "fail", severity: "high", detail: stale };
   if (missing.length === 0) {
     return { category, name, status: "pass", detail: "PreToolUse enforcement gates wired" };
