@@ -128,8 +128,17 @@ Deterministic, fail-closed, zero-LLM:
   through `gh api`: a non-GET request (any method spelling: `-X PUT`, `-XPUT`, `--method=put`, or a
   body that makes it a POST) to a pull request's `/merge` or `ccr/auto_merge`, to `/merges`, to a
   `secrets` or `variables` path, to a workflow's `dispatches|enable|disable` or to a repository's
-  `dispatches`, and the GraphQL merge mutations. That the token allows an action does not make it
-  the agent's decision: the refusal names the action and asks the agent to hand it to the person.
+  `dispatches`, and the GraphQL merge mutations. Access changes are refused the same way: a non-GET
+  `gh api` request to a branch's `protection` (and its subpaths), a repository's or organization's
+  `rulesets`, `collaborators/<user>`, a repository's deploy `keys`, `user/keys`,
+  `teams/<team>/repos/<owner>/<repo>` (also under `orgs/<org>/`), `orgs/<org>/members/<user>` or
+  `memberships/<user>`; a `PATCH repos/<owner>/<repo>` that sets `visibility`, `private`,
+  `default_branch` or `security_and_analysis`, or whose body is an `--input` file kit cannot read;
+  `gh repo edit` with `--visibility`, `--default-branch`, `--enable-advanced-security`,
+  `--enable-secret-scanning` or `--enable-secret-scanning-push-protection`; and
+  `gh repo deploy-key add|delete` and `gh ssh-key add|delete`. That the token allows an action does
+  not make it the agent's decision: the refusal names the action and asks the agent to hand it to
+  the person.
   Reads stay allowed (`gh api` GETs, `gh pr view|list|checks`, `gh run view`, `gh secret list`), and
   so does `gh pr create`. It reads through the same carriers as the nested-agent check
   (`src/gate-bash-carriers.ts`), so `command gh`, `exec gh`, an absolute path, `gh.exe`, a quoted
@@ -137,8 +146,10 @@ Deterministic, fail-closed, zero-LLM:
   `gate-bash`, so every harness whose shell tool kit routes through `gate-bash` is covered (the
   end-to-end test drives the Claude Code and Codex payloads); an agent kit writes only a rules file
   for (Copilot) is not. Not covered: the same request sent with `curl` and a token, a GitHub MCP
-  server's merge tool (not a shell command), and a GraphQL query read from a file
-  (`-F query=@file`).
+  server's merge tool (not a shell command), a GraphQL query read from a file
+  (`-F query=@file`), GraphQL access mutations (`updateBranchProtectionRule` and the like),
+  repository webhooks, GPG and SSH signing keys, outside collaborators on an organization, and team
+  membership (`orgs/<org>/teams/<team>/memberships`).
 
   It refuses `git stash` that writes or applies the shared stash (plain `git stash`, `push`, `save`,
   `store`, `pop`, `apply`, `branch`) where the repository has more than one worktree, because every
