@@ -166,72 +166,6 @@ describe("checkRuntimes", () => {
       assert.match(rows[0].suggestion ?? "", /kit upstream check/);
     }));
 
-  it("fails an end-of-life major from the pinned table when nothing is cached (a fresh machine)", () =>
-    inProject(NODE_PROJECT, async (dir) => {
-      const rows = await checkRuntimes(dir, {
-        readInstalled: installed("18.20.8"),
-        lookup: async () => NOTHING_CACHED,
-        now: () => NOW,
-      });
-      assert.equal(rows[0].status, "fail");
-      assert.match(rows[0].detail, /18 line reached end of life on 2025-04-30/);
-      assert.match(rows[0].detail, /pinned nodejs\/Release schedule/);
-    }));
-
-  it("fails an end-of-life major from the pinned table when the lookup is skipped (air gap)", () =>
-    inProject(NODE_PROJECT, async (dir) => {
-      const skipped: UpstreamLookup = {
-        status: "skipped",
-        reason: "air gap",
-        npm: [],
-        github: [],
-        tags: [],
-        files: [],
-      };
-      const rows = await checkRuntimes(dir, {
-        readInstalled: installed("20.19.0"),
-        lookup: async () => skipped,
-        now: () => NOW,
-      });
-      assert.equal(rows[0].status, "fail");
-      assert.match(rows[0].detail, /20 line reached end of life on 2026-04-30/);
-    }));
-
-  it("uses a fresh cache's schedule over the pinned table", () =>
-    inProject(NODE_PROJECT, async (dir) => {
-      // The cache dates the 20 line later than the pinned table does: the cache wins.
-      const later = nodeLookup({
-        github: [{ name: "nodejs/node", ok: true, releases: [rel("v20.19.0", "x")] }],
-        files: [
-          {
-            name: "nodejs/Release:schedule.json",
-            ok: true,
-            text: JSON.stringify({ v20: { end: "2027-04-30" } }),
-          },
-        ],
-      });
-      const rows = await checkRuntimes(dir, {
-        readInstalled: installed("20.19.0"),
-        lookup: async () => later,
-        now: () => NOW,
-      });
-      assert.equal(rows[0].status, "pass");
-      assert.match(rows[0].detail, /supported until 2027-04-30/);
-    }));
-
-  it("stays unverified, never green or failed, for a major the pinned table does not list", () =>
-    inProject(NODE_PROJECT, async (dir) => {
-      for (const version of ["99.0.0", "24.13.1"]) {
-        const rows = await checkRuntimes(dir, {
-          readInstalled: installed(version),
-          lookup: async () => NOTHING_CACHED,
-          now: () => NOW,
-        });
-        assert.equal(rows[0].status, "warn", version);
-        assert.match(rows[0].detail, /unverified/, version);
-      }
-    }));
-
   it("reads the cache only by default, and fetches only with online", () =>
     inProject(NODE_PROJECT, async (dir) => {
       const seen: boolean[] = [];
@@ -270,5 +204,75 @@ describe("checkRuntimes", () => {
         }),
         [],
       );
+    }));
+});
+
+describe("checkRuntimes: the pinned end-of-life table, with nothing fresh cached", () => {
+  it("fails an end-of-life major from the pinned table when nothing is cached (a fresh machine)", () =>
+    inProject(NODE_PROJECT, async (dir) => {
+      const rows = await checkRuntimes(dir, {
+        readInstalled: installed("18.20.8"),
+        lookup: async () => NOTHING_CACHED,
+        now: () => NOW,
+      });
+      assert.equal(rows[0].status, "fail");
+      assert.match(rows[0].detail, /18 line reached end of life on 2025-04-30/);
+      assert.match(rows[0].detail, /pinned nodejs\/Release schedule/);
+    }));
+
+  it("fails an end-of-life major from the pinned table when the lookup is skipped (air gap)", () =>
+    inProject(NODE_PROJECT, async (dir) => {
+      const skipped: UpstreamLookup = {
+        status: "skipped",
+        reason: "air gap",
+        npm: [],
+        github: [],
+        tags: [],
+        files: [],
+      };
+      const rows = await checkRuntimes(dir, {
+        readInstalled: installed("20.19.0"),
+        lookup: async () => skipped,
+        now: () => NOW,
+      });
+      assert.equal(rows[0].status, "fail");
+      assert.match(rows[0].detail, /20 line reached end of life on 2026-04-30/);
+    }));
+});
+
+describe("checkRuntimes: the pinned table never overrides a fresh cache or names an unlisted major", () => {
+  it("uses a fresh cache's schedule over the pinned table", () =>
+    inProject(NODE_PROJECT, async (dir) => {
+      // The cache dates the 20 line later than the pinned table does: the cache wins.
+      const later = nodeLookup({
+        github: [{ name: "nodejs/node", ok: true, releases: [rel("v20.19.0", "x")] }],
+        files: [
+          {
+            name: "nodejs/Release:schedule.json",
+            ok: true,
+            text: JSON.stringify({ v20: { end: "2027-04-30" } }),
+          },
+        ],
+      });
+      const rows = await checkRuntimes(dir, {
+        readInstalled: installed("20.19.0"),
+        lookup: async () => later,
+        now: () => NOW,
+      });
+      assert.equal(rows[0].status, "pass");
+      assert.match(rows[0].detail, /supported until 2027-04-30/);
+    }));
+
+  it("stays unverified, never green or failed, for a major the pinned table does not list", () =>
+    inProject(NODE_PROJECT, async (dir) => {
+      for (const version of ["99.0.0", "24.13.1"]) {
+        const rows = await checkRuntimes(dir, {
+          readInstalled: installed(version),
+          lookup: async () => NOTHING_CACHED,
+          now: () => NOW,
+        });
+        assert.equal(rows[0].status, "warn", version);
+        assert.match(rows[0].detail, /unverified/, version);
+      }
     }));
 });

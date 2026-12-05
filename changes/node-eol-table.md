@@ -7,5 +7,6 @@
   dates (`src/node-eol-table.ts`, read from nodejs/Release at commit `6065a837`) when the cache
   holds no fresh schedule: a past end date fails, a major the table does not list stays unverified,
   and a fresh cache still decides on its own. No network call is made. The weekly upstream watch
-  gains the row `runtime/node-release-schedule`, which reports the table as `changed` until it is
+  reads a new contract, `contracts/upstream-watch-copies.json`, whose row
+  `runtime/node-release-schedule` reports the table as `changed` until it is
   refreshed whenever upstream's `schedule.json` moves past the blob it was read from.

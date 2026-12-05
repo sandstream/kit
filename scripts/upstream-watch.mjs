@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Weekly upstream watch: observe every entry in contracts/upstream-watch.json, classify it
+// Weekly upstream watch: observe every entry in contracts/upstream-watch.json and
+// contracts/upstream-watch-copies.json, classify it
 // against its baseline (src/upstream-watch.ts), print a markdown report.
 //
 //   node scripts/upstream-watch.mjs [--json] [--write-baseline [--only=<id prefix>[,…]]] > report.md
@@ -31,7 +32,9 @@ import {
   renderReport,
 } from "../dist/upstream-watch.js";
 
-const CONTRACT = join(import.meta.dirname, "..", "contracts", "upstream-watch.json");
+const CONTRACTS = ["upstream-watch.json", "upstream-watch-copies.json"].map((name) =>
+  join(import.meta.dirname, "..", "contracts", name),
+);
 const PIN_TIMES = join(import.meta.dirname, "..", "contracts", "upstream-pin-published.json");
 const args = process.argv.slice(2);
 const writeBaseline = args.includes("--write-baseline");
@@ -57,7 +60,8 @@ async function fetchJson(url) {
   return res.json();
 }
 
-const contract = JSON.parse(readFileSync(CONTRACT, "utf8"));
+const contracts = CONTRACTS.map((path) => ({ path, doc: JSON.parse(readFileSync(path, "utf8")) }));
+const entries = contracts.flatMap((c) => c.doc.entries);
 const today = new Date().toISOString().slice(0, 10);
 // The limit kit triage applies in this repo: [supply_chain] min_release_age_days, else 14.
 const limit = limitFrom(await supplyChainConfig(join(import.meta.dirname, "..")), process.env);
@@ -71,7 +75,7 @@ async function observeEntry(entry) {
 }
 
 const results = [];
-for (const entry of contract.entries) results.push(await observeEntry(entry));
+for (const entry of entries) results.push(await observeEntry(entry));
 
 const report = asJson ? renderJson(results, today) : renderReport(results, today);
 process.stdout.write(report);
@@ -82,22 +86,24 @@ if (process.env.GITHUB_OUTPUT)
   appendFileSync(process.env.GITHUB_OUTPUT, `attention=${attention}\n`);
 
 function writeBaselines() {
-  for (const entry of contract.entries) {
-    if (only && !only.some((prefix) => entry.id.startsWith(prefix))) continue;
-    const result = results.find((r) => r.id === entry.id);
-    // A failed lookup or a dead upstream is never written as reviewed.
-    if (!result?.observed || result.state === "dead") continue;
-    entry.baseline = { version: result.observed.version, observedAt: today };
+  for (const { path, doc } of contracts) {
+    for (const entry of doc.entries) {
+      if (only && !only.some((prefix) => entry.id.startsWith(prefix))) continue;
+      const result = results.find((r) => r.id === entry.id);
+      // A failed lookup or a dead upstream is never written as reviewed.
+      if (!result?.observed || result.state === "dead") continue;
+      entry.baseline = { version: result.observed.version, observedAt: today };
+    }
+    writeFileSync(path, JSON.stringify(doc, null, 2) + "\n");
+    process.stderr.write(`baseline written to ${path}\n`);
   }
-  writeFileSync(CONTRACT, JSON.stringify(contract, null, 2) + "\n");
-  process.stderr.write(`baseline written to ${CONTRACT}\n`);
 }
 
 /** Publish times of the versions pinned now, keyed `<id>@<pinned>`; old pins drop out. */
 function recordPinTimes() {
   const file = JSON.parse(readFileSync(PIN_TIMES, "utf8"));
   const published = {};
-  for (const entry of contract.entries) {
+  for (const entry of entries) {
     if (!entry.pinned || entry.pinned === "latest" || entry.source.kind === "github-file") continue;
     const key = `${entry.id}@${entry.pinned}`;
     const observed = results.find((r) => r.id === entry.id)?.observed;
