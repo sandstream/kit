@@ -56,6 +56,10 @@ agent-write pre-approval** — which vendor operations the operator pre-authoriz
 versioned and signed independently of project config. They are complementary
 layers.
 
+`.kit.toml [policy].untriaged_scripts = "deny"` is a third, separate key: `gate-bash` refuses the bare
+installs that run lifecycle scripts and the remote scripts it otherwise only names. Off (`"notice"`) by
+default. See [Install gate boundaries](INSTALL_GATE.md#refusing-what-the-gate-only-names-policyuntriaged_scripts).
+
 > **`[policy.agent_writes]` is ENFORCED as of 6.3.2, and reaches the plugin write surfaces
 > from 6.4.0.** It was declarative through 6.3.1 — parsed, folded into `KIT_POLICY_HASH`, and
 > consulted by nothing — and this note said so. What it enforces now:

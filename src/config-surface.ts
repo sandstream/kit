@@ -180,9 +180,10 @@ export const CONFIG_SECTIONS: Record<string, ConfigSection> = {
     docs: "docs/MCP_TOOLS_GUIDE.md",
   },
   policy: {
-    purpose: "Which vendor writes an agent may perform, pre-approved by operation.",
-    buys: "An agent's write is checked against a declared list at kit's choke points — and an empty list is a lock, not a wildcard.",
-    example: '[policy.agent_writes]\nvercel = ["env:add"]',
+    purpose:
+      "Which vendor writes an agent may perform, pre-approved by operation, and whether the install gate refuses the untriaged scripts it names.",
+    buys: "An agent's write is checked against a declared list at kit's choke points — and an empty list is a lock, not a wildcard. untriaged_scripts = \"deny\" turns the gate's note on a bare install that runs lifecycle scripts into a refusal.",
+    example: '[policy]\nuntriaged_scripts = "deny"\n\n[policy.agent_writes]\nvercel = ["env:add"]',
     docs: "docs/POLICY.md",
     command: "kit governance",
   },

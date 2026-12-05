@@ -51,6 +51,7 @@ import { ghTokenRefusal } from "./gh-token-actions.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import { windowsShellBodies } from "./install-gate-shells.js";
 import { installNotes, withNotes } from "./install-gate-notes.js";
+import { untriagedRefusal, type UntriagedScriptsMode } from "./install-gate-untriaged.js";
 import { gemInstall } from "./install-gate-gem.js";
 import { cargoInstall } from "./install-gate-cargo.js";
 import { goInstall } from "./install-gate-go.js";
@@ -1235,9 +1236,13 @@ export async function decideBashGate(
   command: string,
   deps?: GateDeps,
   cwd?: string,
+  untriagedScripts: UntriagedScriptsMode = "notice",
 ): Promise<BashGateVerdict> {
   const verdict = await gateVerdict(command, deps, cwd);
-  return withNotes(verdict, installNotes(command, cwd, parseInstallCommand(command).bareSegments));
+  const notes = installNotes(command, cwd, parseInstallCommand(command).bareSegments);
+  const refused = untriagedScripts === "deny" && untriagedRefusal(command, notes);
+  if (!verdict.block && refused) return { block: true, reason: refused, checked: verdict.checked };
+  return withNotes(verdict, notes);
 }
 
 /** Why a package-less install (`npm install`, `pip install -r <file>`) in `cwd` is refused, or undefined. */

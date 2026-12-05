@@ -151,6 +151,30 @@ are held to the same rule, with the same message. `pip-sync` with no file reads 
 The gate does not triage transitive dependencies, and a receipt matches a package by name, not by version.
 Receipts are per directory, so triage from the directory you install in.
 
+## Refusing what the gate only names: `[policy].untriaged_scripts`
+
+The gate names, on stderr, what an allowed command runs without triage: a bare install that runs lifecycle scripts
+(the project's own `preinstall`, `install`, `postinstall` or `prepare`, and the install scripts of locked packages),
+and a remote script from a host it does not triage. A non-GitHub download piped to a shell is already refused.
+Naming is the default. To refuse instead, opt in in `.kit.toml`:
+
+```toml
+[policy]
+untriaged_scripts = "deny"   # default "notice"
+```
+
+With `"deny"`, `gate-bash` refuses each command it would have named, and says what it runs and the safe
+alternative: triage first (`kit triage npm <name>` for each package it names; download a remote script, read it, then
+run the file), or run the install with `--ignore-scripts`, which the gate allows. It also refuses, fail-closed, a
+command of that class it cannot read: a download piped into a command named by a variable or a substitution
+(`curl … | $SHELL`), and a command over 100,000 characters that mentions a download or an install. A value other than
+`"notice"` or `"deny"` fails to load; while the key is set in a `.kit.toml` that does not load, the gate treats it
+as `"deny"`.
+
+The key is unsigned config, like the rest of `[policy]`: an agent that can edit `.kit.toml` can set it back to
+`"notice"`. It narrows what the gate allows and never grants anything. It applies to every harness that routes its
+shell tool through `gate-bash`.
+
 ## Prebuilt binaries and release archives
 
 A download alone is allowed. A download that the same command then extracts and runs, makes executable, builds or puts on PATH
