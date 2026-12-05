@@ -9,13 +9,16 @@
  * assignments, URL credentials, bearer headers) stay with the grep, which reports them unverified,
  * and so do two shapes that are public by design in client code: a JWT (Supabase's anon key) and
  * a Google `AIza` key (Firebase web config). A Stripe publishable key (`pk_`) is public too, and
- * documented example keys and placeholders are skipped (see `isDocumentedExample`).
+ * documented example keys and placeholders are skipped (see `isDocumentedExample`). A GitHub or
+ * npm token whose CRC32 checksum does not hold is not one of their tokens, so it is skipped too
+ * (see `secret-token-checksum.ts`).
  */
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { skipsBasicScan } from "./basic-scan-skip.js";
 import type { ScannerGap } from "./check-scanner-evidence.js";
+import { tokenChecksum } from "./secret-token-checksum.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 import { SECRET_PATTERNS } from "./utils/redactSecrets.js";
 
@@ -87,8 +90,17 @@ function isDocumentedExample(label: string, raw: string): boolean {
   return false;
 }
 
+/** The labels whose tokens carry a checksum in their documented 40-character form. */
+const CHECKSUMMED = new Set([
+  "github-classic-pat",
+  "github-oauth",
+  "github-server-token",
+  "npm-token",
+]);
+
 function counts(label: string, raw: string): boolean {
   if (label === "stripe-key" && raw.startsWith("pk_")) return false;
+  if (CHECKSUMMED.has(label) && tokenChecksum(raw) === "invalid") return false;
   return !isRepeatPlaceholder(raw) && !isDocumentedExample(label, raw);
 }
 
