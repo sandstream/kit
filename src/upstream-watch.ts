@@ -19,8 +19,8 @@
  * config formats, which change with the harness's releases, so each has a release row and, where the
  * vendor publishes a hooks reference or schema in a public repository, a `github-file` row whose
  * version is that file's git blob id. A format change then shows as `changed`. A `github-file` row
- * with a `pinned` blob is a file kit keeps a copy of (`contracts/upstream-watch-copies.json`, the Node
- * end-of-life table in `node-eol-table.ts`); it stays `changed` until the copy and the pin are refreshed.
+ * with a `pinned` blob is a file kit keeps a copy of (the Node end-of-life table in
+ * `node-eol-table.ts`); it stays `changed` until the copy and the pin are refreshed.
  *
  * Every row with a pin and a release feed (npm, PyPI, GitHub releases) also names the newest version
  * outside the cooling period, by the rule `kit triage` applies (`newestOlder`, `limitFrom`, 14 days by
@@ -485,4 +485,34 @@ export function renderReport(results: WatchResult[], date: string): string {
     "one: that is the version `kit triage` would accept today.",
     "",
   ].join("\n");
+}
+
+/**
+ * The contract file's text: JSON indented by two spaces, except that an object or array holding
+ * only strings, numbers, booleans or null goes on one line when it fits in `width` columns. The
+ * file stays under the repository's 600-line limit as rows are added (a row's `source` and
+ * `baseline` take one line each, not four), and every writer produces the same text.
+ */
+export function renderContract(value: unknown, width = 100): string {
+  const flat = (v: unknown) => v === null || typeof v !== "object";
+  const render = (v: unknown, indent: string, lead: number): string => {
+    if (flat(v)) return JSON.stringify(v);
+    const array = Array.isArray(v);
+    const entries = array
+      ? (v as unknown[]).map((x) => ["", x] as const)
+      : Object.entries(v as object);
+    const key = (k: string) => (array ? "" : `${JSON.stringify(k)}: `);
+    const [open, close] = array ? ["[", "]"] : ["{", "}"];
+    if (!entries.length) return `${open}${close}`;
+    if (entries.every(([, x]) => flat(x))) {
+      const line = `${open} ${entries.map(([k, x]) => key(k) + JSON.stringify(x)).join(", ")} ${close}`;
+      if (lead + line.length <= width) return line;
+    }
+    const inner = `${indent}  `;
+    const body = entries.map(
+      ([k, x]) => inner + key(k) + render(x, inner, inner.length + key(k).length),
+    );
+    return `${open}\n${body.join(",\n")}\n${indent}${close}`;
+  };
+  return `${render(value, "", 0)}\n`;
 }

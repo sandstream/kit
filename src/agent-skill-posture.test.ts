@@ -90,7 +90,7 @@ describe("runAgentSkillPosture", () => {
     mkdirSync(empty);
     assert.deepEqual(
       runAgentSkillPosture(empty, empty).map((r) => r.detail),
-      ["no skills in .claude/skills, .agents/skills or .codex/skills here or at user level"],
+      ["no skills in any harness skill folder kit reads, here or at user level"],
     );
     assert.equal(readSkillPostures(f.home, f.home).length, 3);
     assert.ok(readSkillPostures(f.home, f.home).every((p) => p.scope === "project"));

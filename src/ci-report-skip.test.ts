@@ -94,9 +94,9 @@ describe("GitHub step summary", () => {
       assert.equal(count("⚠️"), warnings, "warn rows vs footer");
       assert.equal(count("➖"), skipped, "skip rows vs footer");
 
-      // Both real blockers stay visible among the many unrelated skips.
+      const fails = md.split("\n").filter((l) => l.startsWith("| ❌")); // unset secret, Git protection
       assert.ok(skipped > 5, "a bare directory skips most checks");
-      assert.equal(failed, 2, "unset secret plus unverifiable Git protection");
+      assert.equal(failed, 2, fails.join("\n"));
       const gitRow = md.split("\n").find((line) => line.includes(".env gitignored"));
       assert.ok(gitRow, "Git verification must be included in the summary");
       assert.ok(gitRow.startsWith("| ❌ |"), "Git verification failure must stay a blocker");

@@ -7,6 +7,7 @@ import {
   needsAttention,
   normalizePath,
   observe,
+  renderContract,
   renderJson,
   renderReport,
   versionsDiffer,
@@ -436,5 +437,17 @@ describe("the newest version outside the cooling period", () => {
     assert.deepStrictEqual(young.cooled, { limit: 30, version: null });
     assert.match(young.detail, /no release outside the 30-day cooling period/);
     assert.strictEqual(evaluate(pinned(pypi), p).cooled, undefined);
+  });
+});
+
+describe("renderContract", () => {
+  it("is the committed contract's format, which keeps the file under 600 lines", () => {
+    const text = readFileSync(join(ROOT, "contracts", "upstream-watch.json"), "utf8");
+    assert.strictEqual(renderContract(JSON.parse(text)), text);
+    assert.ok(text.split("\n").length <= 600);
+    assert.strictEqual(
+      renderContract({ a: { b: 1 }, c: [] }),
+      '{\n  "a": { "b": 1 },\n  "c": []\n}\n',
+    );
   });
 });

@@ -8,7 +8,7 @@
  * integer majors are kept (the `v0.x` lines are not a major `lineOf` can name). A major the table
  * does not list stays unverified, never supported.
  *
- * `contracts/upstream-watch-copies.json` row `runtime/node-release-schedule` pins the file's blob id, and
+ * `contracts/upstream-watch.json` row `runtime/node-release-schedule` pins the file's blob id, and
  * `scripts/upstream-watch.mjs` reports when upstream has moved past it; `node-eol-table.test.ts`
  * holds the row's pin and `NODE_EOL_SOURCE` equal. Refresh both together from the new file.
  */

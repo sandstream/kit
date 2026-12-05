@@ -26,13 +26,10 @@ describe("the pinned Node end-of-life table", () => {
 
   it("is watched: the upstream-watch row pins the blob the table was read from", () => {
     const contract = JSON.parse(
-      readFileSync(
-        join(import.meta.dirname, "..", "contracts", "upstream-watch-copies.json"),
-        "utf8",
-      ),
+      readFileSync(join(import.meta.dirname, "..", "contracts", "upstream-watch.json"), "utf8"),
     ) as { entries: WatchEntry[] };
     const row = contract.entries.find((e) => e.id === "runtime/node-release-schedule");
-    assert.ok(row, "contracts/upstream-watch-copies.json has no runtime/node-release-schedule row");
+    assert.ok(row, "contracts/upstream-watch.json has no runtime/node-release-schedule row");
     assert.deepEqual(row.source, {
       kind: "github-file",
       repo: NODE_EOL_SOURCE.repo,

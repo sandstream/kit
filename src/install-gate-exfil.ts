@@ -16,22 +16,16 @@
  *    addresses (ECS `169.254.170.2`, Alibaba `100.100.100.200`).
  * 2. An env file as a request body or upload: curl `-d`, `--data-binary` and the other `--data` forms, or `--json`, with `@file`, `-F name=@file` or
  *    `name=<file`, `-T/--upload-file`; wget `--post-file`/`--body-file`; httpie and xh `@file`,
- *    `name@file`, `name=@file`, `name:=@file`. Refused for any harness, egress gate or not. And,
- *    while `gate-egress` is not wired, a shell redirect (`>`, `>>`, `>|`, `&>`, `n>`) or `tee`
- *    that writes into an env file: gate-env reads Write/Edit only, so the shell was the way
- *    around it.
+ *    `name@file`, `name=@file`, `name:=@file`. Refused for any harness, egress gate or not. And
+ *    a shell redirect (`>`, `>>`, `>|`, `&>`, `n>`) or `tee` that writes into an env file, also
+ *    whether or not `gate-egress` is wired: gate-env reads Write/Edit only, so the shell was the
+ *    way around it (`printenv >> .env` puts every secret of the session in the file).
  *
  * "Env file" is gate-env's own list (`isEnvFile`: `.env`, `.env.*`, `.envrc`, templates such as
- * `.env.example` exempt). Read without execution. Pure, except that the redirect rule reads the
- * Claude Code settings under `cwd` and `home` to see whether gate-egress is wired.
+ * `.env.example` exempt). Read without execution. Pure.
  */
-import { homedir } from "node:os";
-import { resolve } from "node:path";
-import { commandIncludesSubcommand } from "./agent-config-hook-liveness.js";
 import { extractHostsFromCommand } from "./broker/extract.js";
 import { isEnvFile } from "./env-write-gate.js";
-import { groupsIn, preToolUseGroups } from "./gate-settings.js";
-import { userSettingsPath } from "./gate-liveness-user.js";
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
 import { shellSegments, shellWords, substitutionBodies } from "./install-gate-words.js";
@@ -210,25 +204,8 @@ function envWrite(text: string, depth: number): string | null {
   return null;
 }
 
-/** Whether a Claude Code `gate-egress` hook is wired for `cwd` (project or user settings). */
-function egressGateWired(cwd: string, home: string): boolean {
-  const groups = [
-    ...preToolUseGroups(resolve(cwd, ".claude", "settings.json")),
-    ...groupsIn(userSettingsPath(home)),
-  ];
-  return groups.some((g) =>
-    (g.hooks ?? []).some(
-      (h) => typeof h.command === "string" && commandIncludesSubcommand(h.command, "gate-egress"),
-    ),
-  );
-}
-
 /** The gate's refusal for a metadata request, an env-file data operand or an env-file write. */
-export function exfilRefusal(
-  heredocs: { command: string; expansions: string[] },
-  cwd: string = process.cwd(),
-  home: string = homedir(),
-): string | null {
+export function exfilRefusal(heredocs: { command: string; expansions: string[] }): string | null {
   const texts = [heredocs.command, ...heredocs.expansions].filter((t) => t && t.length <= 100_000);
   for (const text of texts) {
     const found = inText(text, 0);
@@ -240,7 +217,7 @@ export function exfilRefusal(
     }
   }
   const written = texts.map((t) => envWrite(t, 0)).find(Boolean);
-  if (written && !egressGateWired(cwd, home)) {
+  if (written) {
     return `writes into ${written} through the shell, where gate-env cannot read what is written. Write env files with the Write/Edit tools, which gate-env checks for plaintext secrets, or use \`kit secrets\` (fail-closed)`;
   }
   return null;
