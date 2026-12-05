@@ -390,7 +390,10 @@ async function gateFetchEgress(payload: unknown, url: unknown): Promise<boolean>
  * git network commands are resolved to their remote's host too (broker/git-remote-hosts.ts).
  * So are the host targets of bare-host network tools (`nc`, `ping`, `nmap`, `ssh`, …; see
  * broker/bare-hosts.ts), denied like a URL with no verified scope. A Claude Code WebFetch call is
- * checked on its `url` (gateFetchEgress). Other commands pass through.
+ * checked on its `url` (gateFetchEgress). The command is read as gate-bash reads it: a string or an
+ * argv list (Codex, Claude Code, install-gate-payload.ts). One it cannot read in full (a list with
+ * an item that is not a string, a command that is not text, a shell call with no command) is denied:
+ * the hosts in the part it could not read would otherwise pass unchecked. Other commands pass.
  */
 export async function cmdGateEgress(): Promise<boolean> {
   const payload = await readHookPayload();
@@ -398,6 +401,12 @@ export async function cmdGateEgress(): Promise<boolean> {
   const { fetchToolCall } = await import("../broker/fetch-tool.js");
   const fetchCall = fetchToolCall(payload);
   if (fetchCall) return await gateFetchEgress(payload, fetchCall.url);
+  const { unreadableCommandReason } = await import("../install-gate-payload.js");
+  const unreadable = unreadableCommandReason(payload);
+  if (unreadable) {
+    await auditGateDeny("gate-egress", unreadable, sessionIdOf(payload));
+    return await gateDeny("egress-gate", unreadable);
+  }
   const { extractCommandFromHookPayload } = await import("../install-gate.js");
   const command = extractCommandFromHookPayload(payload);
   if (!command) return true; // not a shell command → allow

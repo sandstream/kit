@@ -32,6 +32,10 @@
  * Code's gates. Where the marker is present and kit's gate is gone from `.codex/config.toml`, the
  * row fails and names `kit agent-config`; before, the row disappeared and `kit check` went quieter.
  * No marker and no gate: kit never wired it here, and there is no row.
+ *
+ * kit's opt-in `gate-egress` hook (`kit agent-config --broker-gate`, src/agent-config-codex-egress.ts)
+ * is kit's too: the trust steps and the trust row name it, and a trust record for it is not a
+ * foreign hook. Liveness still keys off gate-bash alone.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -117,8 +121,13 @@ export function codexCommandHookHash(
   return codexVersionHash(identity);
 }
 
-/** One `kit gate-bash` handler in a project `.codex/config.toml`, with its Codex key and hash. */
+/** The kit gates kit writes into a Codex config: the install gate and the opt-in egress gate. */
+export type CodexKitGate = "gate-bash" | "gate-egress";
+
+/** One kit gate handler in a project `.codex/config.toml`, with its Codex key and hash. */
 export interface CodexGateHook {
+  /** Which kit gate the handler runs. */
+  gate: CodexKitGate;
   groupIndex: number;
   handlerIndex: number;
   hash: string;
@@ -167,15 +176,40 @@ export function codexGateHooks(
   configToml: string,
   platform: NodeJS.Platform = process.platform,
 ): CodexGateHook[] {
-  return preToolUseHandlers(configToml)
-    .filter(({ handler }) => isKitGateCommand(effectiveCommand(handler, platform), "gate-bash"))
-    .map(({ groupIndex, handlerIndex, matcher, handler }) => ({
-      groupIndex,
-      handlerIndex,
-      hash: codexCommandHookHash("pre_tool_use", matcher, handler, platform),
-      command: effectiveCommand(handler, platform),
-      ...(matcher === undefined ? {} : { matcher }),
-    }));
+  return codexKitHooks(configToml, platform).filter((h) => h.gate === "gate-bash");
+}
+
+/**
+ * kit's own PreToolUse handlers of either gate, `gate-bash` and the opt-in `gate-egress`
+ * (`kit agent-config --broker-gate`), each the exact line kit writes. Pure.
+ */
+export function codexKitHooks(
+  configToml: string,
+  platform: NodeJS.Platform = process.platform,
+): CodexGateHook[] {
+  const gateOf = (command: string): CodexKitGate | null =>
+    isKitGateCommand(command, "gate-bash")
+      ? "gate-bash"
+      : isKitGateCommand(command, "gate-egress")
+        ? "gate-egress"
+        : null;
+  return preToolUseHandlers(configToml).flatMap(
+    ({ groupIndex, handlerIndex, matcher, handler }) => {
+      const command = effectiveCommand(handler, platform);
+      const gate = gateOf(command);
+      if (gate === null) return [];
+      return [
+        {
+          gate,
+          groupIndex,
+          handlerIndex,
+          hash: codexCommandHookHash("pre_tool_use", matcher, handler, platform),
+          command,
+          ...(matcher === undefined ? {} : { matcher }),
+        },
+      ];
+    },
+  );
 }
 
 /** PreToolUse handlers that mention gate-bash but are not a line kit writes. Pure. */
@@ -255,7 +289,7 @@ export function codexGateTrust(
   userToml: string,
 ): (CodexGateHook & { trust: CodexHookTrust })[] {
   const keys = filePathKeys(file);
-  return codexGateHooks(text).map((h) => ({ ...h, trust: codexHookTrust(h, userToml, keys) }));
+  return codexKitHooks(text).map((h) => ({ ...h, trust: codexHookTrust(h, userToml, keys) }));
 }
 
 /** The keys a config file can appear under in a hook-state key: as given, resolved and real. */
@@ -286,7 +320,7 @@ export function codexGateStatus(
 ): CodexGateStatus | null {
   const project = readText(join(root, ".codex", "config.toml"));
   if (project === null) return null;
-  const hooks = codexGateHooks(project);
+  const hooks = codexKitHooks(project);
   const lookalikes = codexLookalikeCount(project);
   if (hooks.length === 0 && lookalikes === 0) return null;
   const codex = codexHome(home, env);
@@ -303,7 +337,7 @@ export function codexGateStatus(
 /** The steps a person takes to make Codex run kit's gate; empty when it already runs. Pure. */
 export function codexActivationSteps(root: string, status: CodexGateStatus): string[] {
   const steps: string[] = [];
-  if (status.hooks.length === 0) {
+  if (!status.hooks.some((h) => h.gate === "gate-bash")) {
     steps.push(
       "Run `kit agent-config` to add kit's own gate-bash hook; the one in .codex/config.toml is not kit's.",
     );
@@ -380,8 +414,9 @@ export function checkCodexHookTrust(
 ): SecurityCheckResult[] {
   const status = codexGateStatus(root, home, env);
   const foreign = foreignHookTrustRows(home, env);
-  // The shell gate is the one liveness keys off; the MCP-tool gate alone does not gate installs.
-  const shell = status?.hooks.filter((h) => !isMcpGate(h)) ?? [];
+  // The shell gate is the one liveness keys off; the MCP-tool gate alone does not gate installs,
+  // and the opt-in egress gate does not either.
+  const shell = status?.hooks.filter((h) => h.gate === "gate-bash" && !isMcpGate(h)) ?? [];
   if (!shell.length && existsSync(codexGateMarkerPath(root))) {
     return [codexGateMissingRow(status), ...foreign];
   }
@@ -393,7 +428,7 @@ export function checkCodexHookTrust(
         category: "exposure",
         name: "codex install-gate trust",
         status: "pass",
-        detail: `${status.shown}/config.toml trusts this project and a trust record matches kit's gate-bash hook hash (kit cannot tell whether a person or a program wrote it)`,
+        detail: `${status.shown}/config.toml trusts this project and a trust record matches kit's ${gatesNamed(status)} (kit cannot tell whether a person or a program wrote it)`,
       },
       ...foreign,
     ];
@@ -404,7 +439,9 @@ export function checkCodexHookTrust(
   const runs = shell.length > 0 && shell.every((h) => h.trust === "trusted");
   const mcp = status.hooks.filter((h) => isMcpGate(h) && h.trust !== "trusted");
   const mcpNote =
-    mcp.length > 0 ? "; MCP tools that start an agent run ungated until their hook is trusted" : "";
+    (mcp.length > 0
+      ? "; MCP tools that start an agent run ungated until their hook is trusted"
+      : "") + egressNote(status);
   return [
     {
       category: "exposure",
@@ -420,13 +457,27 @@ export function checkCodexHookTrust(
   ];
 }
 
+/** kit's gates wired in the project config, as the pass row names their hashes. Pure. */
+function gatesNamed(status: CodexGateStatus): string {
+  const gates = [...new Set(status.hooks.map((h) => h.gate))];
+  return `${gates.join(" and ")} hook ${gates.length > 1 ? "hashes" : "hash"}`;
+}
+
+/** What an egress hook Codex will not run leaves open, or "" when there is none. Pure. */
+function egressNote(status: CodexGateStatus): string {
+  const egress = status.hooks.filter((h) => h.gate === "gate-egress");
+  if (egress.length === 0) return "";
+  if (status.projectTrusted && egress.every((h) => h.trust === "trusted")) return "";
+  return "; network targets in Codex shell commands go unchecked until kit's gate-egress hook runs";
+}
+
 /** A `hooks.state` key whose source file holds kit's own gate hook at that event and index. */
 function isKitGateKey(key: string): boolean {
   const k = splitHookKey(key);
   if (!k || k.event !== "pre_tool_use") return false;
   const text = readText(k.path);
   if (text === null) return false;
-  return codexGateHooks(text).some((h) => h.groupIndex === k.g && h.handlerIndex === k.h);
+  return codexKitHooks(text).some((h) => h.groupIndex === k.g && h.handlerIndex === k.h);
 }
 
 /** A hook-state key as shown: its source with the home as `~`, and its event. Pure. */

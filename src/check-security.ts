@@ -389,9 +389,11 @@ export async function checkGateLiveness(
   }
   const { staleShellGateDetail } = await import("./gate-bash-matcher.js");
   const { missingSkillShellGateDetail } = await import("./skill-shell-gate.js");
+  const { codexEgressLivenessDetail } = await import("./agent-config-codex-egress.js");
   const stale =
     staleShellGateDetail(cwd ?? process.cwd(), live) ??
-    missingSkillShellGateDetail(cwd ?? process.cwd(), live.installGate);
+    missingSkillShellGateDetail(cwd ?? process.cwd(), live.installGate) ??
+    codexEgressLivenessDetail(cwd ?? process.cwd(), live.egressGate);
   if (stale) return { category, name, status: "fail", severity: "high", detail: stale };
   if (missing.length === 0) {
     return { category, name, status: "pass", detail: "PreToolUse enforcement gates wired" };
