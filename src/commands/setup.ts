@@ -51,13 +51,6 @@ import {
   hasLockableContext,
   gcpProjectMismatch,
 } from "../context-lock.js";
-import {
-  readkitMeta,
-  readSkillsLock,
-  readCliLock,
-  updateSkillsLock,
-  updateCliLock,
-} from "../lock.js";
 import { resolveInitServices, userDefaultsPath } from "../user-defaults.js";
 import { cmdInstall } from "./install.js";
 import { cmdLogin } from "./login.js";
@@ -66,6 +59,7 @@ import { cmdCheck } from "./check.js";
 import { cmdHooks } from "./hooks.js";
 import { recordFirstInstallPrompt } from "./setup-marker.js";
 import { initGitStep } from "./init-git.js";
+import { ensureInitLocks, initRuntimeGate } from "../init-runtime.js";
 
 export async function cmdDoctor(): Promise<boolean> {
   let config: ReturnType<typeof Object.create> = {};
@@ -913,49 +907,9 @@ export async function cmdInit(): Promise<boolean> {
     await offerContextLock(configPath, nonInteractive);
   }
 
-  // Check if lock files exist
-  const kitMeta = await readkitMeta();
-  const skillsLock = await readSkillsLock();
-  const cliLock = await readCliLock();
+  if (!(await initRuntimeGate())) return false;
 
-  if (kitMeta) {
-    console.log(`${c.dim}kit: ${kitMeta.name}@${kitMeta.version}${c.reset}\n`);
-  }
-
-  if (!skillsLock && !cliLock) {
-    console.log(`${c.yellow}No lock files found.${c.reset}`);
-    console.log(`${c.dim}Generating lock files from .kit.toml...${c.reset}\n`);
-
-    // Generate lock files from config
-    await runStep("generate lock files", async () => {
-      const skills: Record<string, string> = {};
-      if (config.skills?.required) {
-        Object.assign(skills, config.skills.required);
-      }
-      if (config.skills?.optional) {
-        Object.assign(skills, config.skills.optional);
-      }
-
-      await updateSkillsLock(
-        skills,
-        kitMeta?.name ? `${kitMeta.name}@${kitMeta.version}` : undefined,
-      );
-
-      const tools: Record<
-        string,
-        { version: string; source: "mise" | "npm" | "pip" | "manual"; auth?: string }
-      > = {};
-      if (config.tools) {
-        // See fix.ts: the version and source are measured, not the declared string and a
-        // hardcoded "mise" (#500).
-        const { resolveLockEntries } = await import("../tool-inventory.js");
-        Object.assign(tools, await resolveLockEntries(config.tools));
-      }
-
-      await updateCliLock(tools);
-    });
-    console.log();
-  }
+  await ensureInitLocks(config);
 
   // --no-setup: stop after .kit.toml + lock files; skip install / login / secrets.
   // (Mirrors `kit clone --no-setup`; previously `kit init` silently ignored this flag

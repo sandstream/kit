@@ -10,6 +10,7 @@
 import { execFile } from "node:child_process";
 import { readFile, writeFile, access } from "node:fs/promises";
 import { resolve } from "node:path";
+import { isEnvFile } from "./env-write-gate.js";
 
 export interface IgnoreCheckResult {
   exists: boolean;
@@ -17,6 +18,13 @@ export interface IgnoreCheckResult {
   missingPatterns: { pattern: string; reason: string }[];
   trackedFiles: string[];
   unignoredFiles: string[];
+  /**
+   * Real dotenv files in the working tree (gate-env's `isEnvFile`: templates such as `.env.example`
+   * are not counted). Set by `checkEnvIgnoreProtection` only: tracked and untracked files always,
+   * ignored ones only when a rule is missing and no other dotenv file was found. Files inside an
+   * ignored directory are not listed: Git reports the directory, not its files.
+   */
+  envFiles?: string[];
 }
 
 interface RequiredEntry {
@@ -183,14 +191,15 @@ async function inspectPatterns(
   cwd: string,
   entries: RequiredEntry[],
   sensitive: (path: string) => boolean,
+  present?: (path: string) => boolean,
 ): Promise<IgnoreCheckResult> {
   await requireWorktree(cwd);
-  const trackedFiles = (await git(cwd, ["ls-files", "--cached", "-z"]))
-    .split("\0")
-    .filter((path) => path && sensitive(path));
-  const unignoredFiles = (await git(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]))
-    .split("\0")
-    .filter((path) => path && sensitive(path));
+  const tracked = (await git(cwd, ["ls-files", "--cached", "-z"])).split("\0");
+  const unignored = (await git(cwd, ["ls-files", "--others", "--exclude-standard", "-z"])).split(
+    "\0",
+  );
+  const trackedFiles = tracked.filter((path) => path && sensitive(path));
+  const unignoredFiles = unignored.filter((path) => path && sensitive(path));
   const paths = entries.flatMap((entry) => entry.paths ?? [entry.pattern]);
   // --no-index measures the rules; tracked files are independently rejected above.
   const ignored = new Set(
@@ -228,6 +237,7 @@ async function inspectPatterns(
     missingPatterns: missing,
     trackedFiles,
     unignoredFiles,
+    ...(present ? { envFiles: [...tracked, ...unignored].filter((p) => p && present(p)) } : {}),
   };
 }
 
@@ -237,7 +247,18 @@ export async function checkGitignore(cwd: string = process.cwd()): Promise<Ignor
 
 export async function checkEnvIgnoreProtection(cwd: string): Promise<IgnoreCheckResult> {
   // Keep the security gate's established dotenv floor; broader backup protection is repaired by fix.
-  return inspectPatterns(cwd, ENV_PATTERNS, isEnvSecret);
+  const report = await inspectPatterns(cwd, ENV_PATTERNS, isEnvSecret, isEnvFile);
+  const found = report.envFiles ?? [];
+  // Ignored files matter only when a rule is missing and nothing else was found: an ignored .env is
+  // still a secret file on disk, so a missing rule next to it is a real gap. --directory reports an
+  // ignored directory once instead of every file in it (node_modules).
+  if (report.missingPatterns.length === 0 || found.length > 0) return report;
+  const ignored = (
+    await git(cwd, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])
+  )
+    .split("\0")
+    .filter((path) => path && isEnvFile(path));
+  return { ...report, envFiles: ignored };
 }
 
 export function confirmsEnvIgnoreProtection(report: IgnoreCheckResult): boolean {
