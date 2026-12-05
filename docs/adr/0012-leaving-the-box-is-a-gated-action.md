@@ -120,6 +120,12 @@ Each of these passed on `main` on 2026-12-04 (`gate-bash` exit 0, or `gate-egres
   the access fields, `gh api -X PUT repos/o/r/actions/permissions` and `gh run rerun` (measured
   exit 0 on 2026-12-05). kit#1148 and #1321 cover the secrets, variables, workflow runs, the token
   and access changes (above), not these.
+- **Class 3, through an MCP tool:** a GitHub MCP server's `mcp__github__merge_pull_request`
+  (measured `gate-bash` exit 0 on 2026-12-05, with a Claude Code and a Codex payload). The refusal
+  reads `gh pr merge` and the merge endpoint in a shell command; this call has none, and no
+  PreToolUse matcher kit writes selects the tool, so in a harness the gate does not even run.
+  Gating forge-write MCP tools, and how to treat one that routes to a person first (pogon's
+  `merge_pull_request`), is the owner's decision.
 - **Class 2, outside the list:** `git push origin HEAD:trunk`. The gate knows the default branch
   only by the names `main` and `master`, not from the repository.
 - **Class 1, without the opt-in:** a request to any host other than the metadata service, when no
