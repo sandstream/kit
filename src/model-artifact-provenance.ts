@@ -24,10 +24,6 @@ export interface ModelProvenance {
 
 /** A checksum file is a few lines; anything larger is not one. */
 const MAX_SIDECAR_BYTES = 64 * 1024;
-
-/**
- * The file's SHA-256, streamed through the one descriptor that was checked to be a regular file
- * (no stat-then-open race), or null when the path is not a regular file.
  */
 /**
  * The file's SHA-256, read in chunks through the one handle that was checked to be a regular file
