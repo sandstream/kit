@@ -290,7 +290,13 @@ can lack it. The required CI gates still judge the change.
 `kit agent-config` writes twelve Claude Code deny rules into the project `.claude/settings.json`:
 the credential directories (`~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config/gcloud`), `.env` and
 `.env.*` with `.env.example` carved back out, the four force-push forms and `git reset --hard`.
-`kit agent-config --user` writes gate hooks only, no deny rule.
+`kit agent-config --user` writes the seven `Read(...)` rules (credential directories and `.env*`
+with the carve-out) into `~/.claude/settings.json`, and off native Windows the four credential
+directories into its `sandbox.filesystem.denyRead`, so a project kit never set up keeps the
+secret-read floor. It does not turn the sandbox on at user level, and it leaves the Bash rules to
+the project: at user level `gate-bash` already refuses force push and `reset --hard`. It adds those
+seven rules to the accepted rule baseline (`~/.kit/agent-rules.json`) when one exists, so the agent
+rule ledger reports one that is later removed.
 
 The `deny rule liveness` row of `kit check` reads them back:
 
