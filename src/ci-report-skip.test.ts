@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 
 import { statusIcon, statusRank } from "./commands/ci.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
-import { outsideAgentSession } from "./cli-run.test-support.js";
+import { cliFixtureEnv } from "./cli-run.test-support.js";
 
 const CLI_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "cli.js");
 
@@ -44,7 +44,13 @@ function runCi(dir: string, args: string[], env: Record<string, string> = {}): s
     cwd: dir,
     encoding: "utf-8",
     env: {
-      ...outsideAgentSession(),
+      // No agent session, and on Windows a Docker endpoint that does not exist (the CLI fixtures'
+      // own isolation). Off Windows, the same with a socket path that does not exist: a host
+      // Docker daemon, slow or not, is no part of what this file measures.
+      ...cliFixtureEnv(),
+      ...(process.platform === "win32"
+        ? {}
+        : { DOCKER_HOST: `unix://${join(dir, "no-docker.sock")}`, DOCKER_CONTEXT: "" }),
       KIT_HIDE_HOOK_SKIP_BANNER: "1",
       KIT_AUDIT_ANCHOR: "0",
       // The unset secret and unverifiable Git protection are blockers; unrelated skips are not.
@@ -101,6 +107,29 @@ describe("GitHub step summary", () => {
       assert.ok(gitRow, "Git verification must be included in the summary");
       assert.ok(gitRow.startsWith("| ❌ |"), "Git verification failure must stay a blocker");
       assert.match(gitRow, /could not be verified/);
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  // Windows shard 4 failed this file three times with a third ❌ row, each run 20-28 s against
+  // 1-9 s for the passes: `local docker image IOCs` asked the runner's real Docker daemon, hit its
+  // 15 s limit and, strict by default, became a "did not run" failure. The fixture must not depend
+  // on the machine's Docker at all.
+  it("reads no Docker inventory from the machine, so a slow daemon cannot add a failure", () => {
+    const dir = bareRepo();
+    const summary = join(dir, "summary.md");
+    try {
+      runCi(dir, ["--format", "github"], {
+        GITHUB_ACTIONS: "true",
+        GITHUB_STEP_SUMMARY: summary,
+      });
+      const row = readFileSync(summary, "utf-8")
+        .split("\n")
+        .find((line) => line.includes("local docker image IOCs"));
+      assert.ok(row, "the Docker row must be in the summary");
+      assert.ok(row.startsWith("| ➖ |"), row);
+      assert.match(row, /Docker (daemon is not reachable|CLI is not installed)/);
     } finally {
       rmTemp(dir);
     }
