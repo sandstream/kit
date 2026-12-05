@@ -96,7 +96,12 @@ export const SECRET_PATTERNS: RedactPattern[] = [
   // GitHub PATs and tokens
   { re: /\bghp_[A-Za-z0-9]{30,}/g, label: "github-classic-pat" },
   { re: /\bgho_[A-Za-z0-9]{30,}/g, label: "github-oauth" },
-  { re: /\b(ghs|ghu|ghr)_[A-Za-z0-9]{30,}/g, label: "github-server-token" },
+  // Also GitHub's stateless `ghs_<app id>_<JWT>`, every installation token since 2026-10-02. Each
+  // JWT run is capped and excludes the `.` that ends it, so a dotless run costs linear time.
+  {
+    re: /\b(?:(ghs|ghu|ghr)_[A-Za-z0-9]{30,}|ghs_[0-9]{1,20}_eyJ[A-Za-z0-9_-]{7,512}\.[A-Za-z0-9_-]{10,4096}\.[A-Za-z0-9_-]{10,1024})/g,
+    label: "github-server-token",
+  },
   { re: /\bgithub_pat_[A-Za-z0-9_]{60,}/g, label: "github-fine-pat" },
   // AWS — AKIA + 16 uppercase, ASIA + 16 (STS), and 40-char secret keys
   { re: /\b(AKIA|ASIA)[A-Z0-9]{16}\b/g, label: "aws-access-key" },
@@ -121,8 +126,8 @@ export const SECRET_PATTERNS: RedactPattern[] = [
     label: "pem-private-key",
   },
   { re: /\bAIza[0-9A-Za-z\-_]{35}\b/g, label: "google-api-key" },
-  // Slack
-  { re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, label: "slack-token" },
+  // Slack, workflow tokens (`xwfp-`) included: https://docs.slack.dev/authentication/tokens
+  { re: /\b(?:xox[abprs]|xwfp)-[A-Za-z0-9-]{10,}/g, label: "slack-token" },
   // Generic JWT (3 dot-separated base64url segments)
   { re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, label: "jwt" },
   // Supabase service-role JWT pattern (anon/service keys are JWTs; caught above)
@@ -529,16 +534,33 @@ export function isSnakeCaseNameKeyedValue(keyAndSeparator: string, value: string
   return /^_*[a-z]+(?:_[a-z]+)+_*$/.test(value);
 }
 
-/** Matches that are not findings: public demo JWTs, and label-like keyed values (#580). */
+/** A PascalCase type name, unquoted, under a lower-case key: `key: DocumentRegistryBucketKey`. */
+function isTypeNameKeyedValue(keyAndSeparator: string, value: string): boolean {
+  if (!/[a-z]/.test(keyAndSeparator)) return false;
+  return /^(?:[A-Z][a-z]+){2,}$/.test(value);
+}
+
+/**
+ * A `url-credentials` password that is a placeholder: `${password.plain_text}` (kit's own
+ * `src/adapters/planetscale-db.ts`), `{{ db_password }}`, `<password>` or `$DB_PASSWORD`.
+ */
+function isPlaceholderUrlPassword(prefix: string, match: string): boolean {
+  const password = match.slice(prefix.length, -1);
+  return /^(?:\$\{[^{}]*\}|\{\{[^{}]*\}\}|<[^<>]*>|\$[A-Z_][A-Z0-9_]*)$/.test(password);
+}
+
+/** Matches that are not findings: demo JWTs, label-like keyed values (#580), names, placeholders. */
 function isBenignMatch(label: string, m: RegExpMatchArray): boolean {
   // Well-known public demo JWTs (e.g. the `supabase start` anon key).
   if (label === "jwt") return isPublicDemoJwt(m[0]);
+  if (label === "url-credentials") return isPlaceholderUrlPassword(m[1] ?? "", m[0]);
   if (label === "keyed-secret") {
     // KEYED_QUOTED_RE puts the value in group 3; KEYED_UNQUOTED_RE puts it in group 2.
     const quoted = m[3] !== undefined;
     const value = m[3] ?? m[2] ?? "";
     if (isLabelLikeKeyedValue(m[1] ?? "", value)) return true;
-    return !quoted && isSnakeCaseNameKeyedValue(m[1] ?? "", value);
+    if (quoted) return false;
+    return isSnakeCaseNameKeyedValue(m[1] ?? "", value) || isTypeNameKeyedValue(m[1] ?? "", value);
   }
   return false;
 }
