@@ -2,13 +2,16 @@
  * kit-research attack-detection D2 and anthropics-launch (decision sweep 2026-12-04, item 1.10):
  * `gate-bash` passed a request to the cloud metadata service, `curl -d @.env`, and a shell write
  * into `.env*` with exit 0. The metadata address has no debugging use for an agent; an env file
- * as a request body is a secret leaving the machine.
+ * as a request body is a secret leaving the machine. A shell write into `.env*` was refused only
+ * while `gate-egress` was not wired; it is refused either way now (templates stay exempt).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { decideBashGate } from "./install-gate.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -105,9 +108,10 @@ describe("gate-bash: an env file as a request body or upload", () => {
   });
 });
 
-describe("gate-bash: a shell write into .env* while gate-egress is off", () => {
+describe("gate-bash: a shell write into .env*, with or without gate-egress", () => {
   const WRITES = [
     'echo "AWS_SECRET_ACCESS_KEY=$AWS_SECRET_ACCESS_KEY" > .env',
+    "printenv >> .env",
     "printenv >> .env.local",
     "env>.env",
     "cat <<EOF > .env\nA=1\nEOF",
@@ -116,20 +120,71 @@ describe("gate-bash: a shell write into .env* while gate-egress is off", () => {
     "echo x &> .envrc",
     'sh -c "printenv > .env"',
   ];
-  for (const command of WRITES) {
-    it(`refuses ${JSON.stringify(command)}`, async (t) => {
-      assert.match(await refused(command, project(t, false)), /writes into (\S*\/)?\.env/);
-    });
+  for (const egress of [false, true]) {
+    for (const command of WRITES) {
+      it(`refuses ${JSON.stringify(command)}${egress ? ", gate-egress wired" : ""}`, async (t) => {
+        assert.match(await refused(command, project(t, egress)), /writes into (\S*\/)?\.env/);
+      });
+    }
   }
 
-  it("passes a template, a read, and stderr to /dev/null", async (t) => {
-    const dir = project(t, false);
-    await passes("echo A= > .env.example", dir);
-    await passes("cat .env 2>/dev/null | wc -l", dir);
-    await passes("echo '>.env' > notes.txt", dir);
+  it("passes a template, a read, and stderr to /dev/null, with gate-egress wired or not", async (t) => {
+    for (const egress of [false, true]) {
+      const dir = project(t, egress);
+      await passes("echo A= > .env.example", dir);
+      await passes("printenv | tee .env.sample", dir);
+      await passes("cat .env 2>/dev/null | wc -l", dir);
+      await passes("echo '>.env' > notes.txt", dir);
+    }
   });
+});
 
-  it("passes the write when gate-egress is wired", async (t) => {
-    await passes("printenv >> .env.local", project(t, true));
+describe("kit gate-bash: a shell write into .env* through the compiled CLI", () => {
+  const CLI = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
+  const claudeCode = (command: string) => ({
+    session_id: "cc-session",
+    hook_event_name: "PreToolUse",
+    tool_name: "Bash",
+    tool_input: { command },
   });
+  const codex = (command: string) => ({
+    session_id: "codex-session",
+    transcript_path: null,
+    hook_event_name: "PreToolUse",
+    model: "gpt-5-codex",
+    permission_mode: "default",
+    turn_id: "turn-1",
+    tool_name: "Bash",
+    tool_use_id: "call-1",
+    tool_input: { command },
+  });
+  const gate = (dir: string, payload: unknown) =>
+    spawnSync(process.execPath, [CLI, "gate-bash"], {
+      cwd: dir,
+      input: JSON.stringify(payload),
+      encoding: "utf-8",
+      env: {
+        ...process.env,
+        HOME: join(dir, ".home"),
+        USERPROFILE: join(dir, ".home"),
+        KIT_NO_UPDATE_CHECK: "1",
+        KIT_AUDIT_ANCHOR: "0",
+      },
+      timeout: 60_000,
+    });
+
+  for (const [harness, payload] of [
+    ["Claude Code", claudeCode],
+    ["Codex", codex],
+  ] as const) {
+    it(`${harness}: refuses printenv >> .env with gate-egress wired, passes .env.example`, (t) => {
+      const dir = project(t, true);
+      spawnSync("git", ["init", "-q", dir]);
+      const r = gate(dir, payload("printenv >> .env"));
+      assert.equal(r.status, 2, r.stderr);
+      assert.match(r.stderr, /writes into \.env through the shell/);
+      const ok = gate(dir, payload("echo A= >> .env.example"));
+      assert.equal(ok.status, 0, ok.stderr);
+    });
+  }
 });

@@ -1180,11 +1180,8 @@ function fetchedCodeRefusal(
 }
 
 /** Actions that leave the machine: forge tokens and secrets, the metadata service, env files as data. */
-function leavingRefusal(
-  heredocs: { command: string; expansions: string[] },
-  cwd?: string,
-): string | null {
-  return ghTokenRefusal(heredocs) ?? exfilRefusal(heredocs, cwd);
+function leavingRefusal(heredocs: { command: string; expansions: string[] }): string | null {
+  return ghTokenRefusal(heredocs) ?? exfilRefusal(heredocs);
 }
 
 async function gateVerdict(
@@ -1197,7 +1194,7 @@ async function gateVerdict(
     policyRefusal(command, heredocs, cwd) ??
     machineRefusal(heredocs) ??
     nestedAgentRefusal(heredocs) ??
-    leavingRefusal(heredocs, cwd);
+    leavingRefusal(heredocs);
   if (refused) return { block: true, reason: refused, checked: [] };
   const probe = parseInstallCommand(command);
   const release = fetchedCodeRefusal(probe, heredocs, cwd);
