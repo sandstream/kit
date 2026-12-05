@@ -234,10 +234,10 @@ Deterministic, fail-closed, zero-LLM:
 
   It refuses an env file sent as request data or an upload, with or without `gate-egress`: curl
   `-d`/`--data*`/`--json @.env`, `-F name=@.env` or `name=<.env`, `-T .env`; wget `--post-file`
-  and `--body-file`; httpie and xh `@.env`, `name@.env`, `name=@.env`, `name:=@.env`. While
-  `gate-egress` is not wired, it also refuses a shell redirect (`>`, `>>`, `>|`, `&>`, `2>`) or
-  `tee` that writes into an env file: `gate-env` reads only the Write and Edit tools, so the shell
-  was the way around its plaintext-secret check. "Env file" is gate-env's list (`.env`, `.env.*`,
+  and `--body-file`; httpie and xh `@.env`, `name@.env`, `name=@.env`, `name:=@.env`. It also
+  refuses a shell redirect (`>`, `>>`, `>|`, `&>`, `2>`) or `tee` that writes into an env file
+  (`printenv >> .env`), with or without `gate-egress`: `gate-env` reads only the Write and Edit
+  tools, so the shell was the way around its plaintext-secret check. "Env file" is gate-env's list (`.env`, `.env.*`,
   `.envrc`; templates such as `.env.example` are exempt). `cp` and `mv` into an env file are not
   refused.
 
