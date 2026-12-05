@@ -13,22 +13,41 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { commandIncludesSubcommand } from "./agent-config-hook-liveness.js";
-import { kitWrapperPath } from "./kit-wrapper.js";
+import { gateEntryBeside, kitWrapperPath } from "./kit-wrapper.js";
 import { portableGateCommand } from "./portable-gate.js";
+
+/** The PreToolUse gate verbs the slim entry (`dist/gate.js`) serves. */
+const GATE_SUBCOMMANDS = new Set([
+  "gate-bash",
+  "gate-env",
+  "gate-egress",
+  "gate-fs",
+  "gate-limits",
+]);
+
+/**
+ * The script a hook runs for `sub`: the slim `gate.js` next to `cli.js` for a gate verb, when
+ * this kit ships one, else the running entrypoint. `gate.js` decides exactly as `cli.js` does
+ * (gate-run.test.ts) and starts without loading the whole CLI (fast-gate-startup plan).
+ */
+function hookEntry(sub: string, entry: string): string {
+  const resolved = resolve(entry);
+  return (GATE_SUBCOMMANDS.has(sub) && gateEntryBeside(resolved)) || resolved;
+}
 
 /**
  * The stable gate command for a kit subcommand: the self-healing `~/.kit/bin/kit` wrapper when it
- * exists (it survives a node-version switch), else the absolute `<node> <cli.js>`, else a bare
- * `kit` on PATH. On Windows the POSIX wrapper cannot run in a native hook shell, so the
- * executable entrypoint is used directly.
+ * exists (it survives a node-version switch, and runs `gate.js` for a gate verb), else the
+ * absolute `<node> <gate.js | cli.js>`, else a bare `kit` on PATH. On Windows the POSIX wrapper
+ * cannot run in a native hook shell, so the executable entrypoint is used directly.
  */
 export function kitSubcommandInvocation(sub: string): string {
   const entry = process.argv[1];
   if (process.platform === "win32") {
-    return entry ? `"${process.execPath}" "${resolve(entry)}" ${sub}` : `kit.cmd ${sub}`;
+    return entry ? `"${process.execPath}" "${hookEntry(sub, entry)}" ${sub}` : `kit.cmd ${sub}`;
   }
   if (existsSync(kitWrapperPath())) return `"$HOME/.kit/bin/kit" ${sub}`;
-  if (entry) return `${process.execPath} ${resolve(entry)} ${sub}`;
+  if (entry) return `${process.execPath} ${hookEntry(sub, entry)} ${sub}`;
   return `kit ${sub}`; // last resort: relies on PATH
 }
 
@@ -42,8 +61,8 @@ const FORMATS = ["cursor", "antigravity", "cline", "gemini"];
 
 /**
  * Every exact command kit writes for `sub` on this machine: today's invocation, the `$HOME`
- * wrapper line, the wrapper path an older kit baked in, the absolute node + cli.js of this kit
- * (both quotings), and the portable line, each bare or with an allowed `--format`.
+ * wrapper line, the wrapper path an older kit baked in, the absolute node + cli.js and node +
+ * gate.js of this kit (both quotings), and the portable line, each bare or with an allowed `--format`.
  */
 export function kitGateCommandForms(sub: string): string[] {
   const bases = new Set([
@@ -54,8 +73,11 @@ export function kitGateCommandForms(sub: string): string[] {
   ]);
   const entry = process.argv[1];
   if (entry) {
-    bases.add(`${process.execPath} ${resolve(entry)} ${sub}`);
-    bases.add(`"${process.execPath}" "${resolve(entry)}" ${sub}`);
+    // Both the CLI and the slim gate entry: a hook written before gate.js existed is still kit's.
+    for (const script of new Set([resolve(entry), hookEntry(sub, entry)])) {
+      bases.add(`${process.execPath} ${script} ${sub}`);
+      bases.add(`"${process.execPath}" "${script}" ${sub}`);
+    }
   }
   return [...bases].flatMap((base) => [base, ...FORMATS.map((f) => `${base} --format ${f}`)]);
 }
