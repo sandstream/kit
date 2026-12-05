@@ -191,3 +191,4 @@ a row that names its PR by number.
 | A new suppression comment (`nosemgrep`, `eslint-disable`, `kit-allowlist`) is counted | `src/standards-suppressions.ts` (frozen in `.kit-baseline.json` `suppression_metrics`), `src/standards-suppressions.test.ts` | #1291 |
 | The owner merges protected and wide changes; an agent does not merge | `scripts/agent-review-gate.mjs` ("not approved" for `src/review-protected-paths.ts` and `src/review-protected-paths-wide.ts`), `src/gh-token-actions.ts` (gate-bash refuses `gh pr merge`), `src/gh-token-actions.test.ts`; the ruleset admin bypass is a setting for the owner | #1308 |
 | This table names only files that exist | `src/claude-md-rules-table.test.ts` | #1295 |
+| This table's PR column names a PR by number, never `this PR`; a merged PR is not "held by #n (open)" | `src/claude-md-rules-table.test.ts` | #1332 |
