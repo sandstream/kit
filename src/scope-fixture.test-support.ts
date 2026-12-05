@@ -1,0 +1,73 @@
+// A temp git repo with the shape of kit-research `review-loop-scope-creep-vs-kit`: 20 base files
+// on `main`, a 480-line feature commit (3 files, 80 test lines), then 19 review rounds that end at
+// 5,228 changed lines, 3,234 of them tests (a `.test.tsx` among them). Round 1 adds a logic file,
+// its test and 14 more test files, and each round touches three of the base files. Shape only.
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdirSync, mkdtempSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+const GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
+const IDENTITY = ["-c", "user.name=kit", "-c", "user.email=kit@example.invalid"];
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", [...IDENTITY, "-c", "commit.gpgsign=false", ...args], {
+    cwd,
+    env: GIT_ENV,
+    encoding: "utf-8",
+  });
+}
+
+/** Append `count` distinct lines to `path` (a pure addition in the diff). */
+export function grow(dir: string, path: string, count: number, tag: string): void {
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  const body = Array.from({ length: count }, (_, i) => `export const ${tag}_${i} = ${i};\n`);
+  appendFileSync(join(dir, path), body.join(""));
+}
+
+export function commit(dir: string, message: string): string {
+  git(dir, "add", "-A");
+  git(dir, "commit", "-q", "-m", message);
+  return git(dir, "rev-parse", "HEAD").trim();
+}
+
+/** A repo with one commit on `main`, checked out on a new `feature` branch. */
+export function initRepo(prefix: string, base: Record<string, number>): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  git(dir, "init", "-q", "-b", "main");
+  for (const [path, count] of Object.entries(base)) grow(dir, path, count, "base");
+  commit(dir, "base app");
+  git(dir, "checkout", "-q", "-b", "feature");
+  return dir;
+}
+
+const BASE = Array.from({ length: 20 }, (_, i) => `src/mod${String(i + 1).padStart(2, "0")}.ts`);
+const LOGIC = "src/KeybindingsSettings.logic.ts";
+const LOGIC_TEST = "src/KeybindingsSettings.logic.test.ts";
+const OTHER_TESTS = [
+  "src/Menu.test.tsx",
+  "src/Panel.spec.jsx",
+  "pkg/hotkey_test.go",
+  "tools/test_hotkeys.py",
+  "tools/keys_test.py",
+  ...Array.from({ length: 8 }, (_, i) => `tests/area${i + 1}.test.ts`),
+];
+
+/** commits[0] is the feature commit; commits[n] is review round n. */
+export function buildScopeFixture(): { dir: string; commits: string[] } {
+  const dir = initRepo("kit-scope-fixture-", Object.fromEntries(BASE.map((p) => [p, 10])));
+  grow(dir, "src/hotkeys.ts", 200, "keys");
+  grow(dir, "src/KeybindingsSettings.tsx", 200, "view");
+  grow(dir, "src/hotkeys.test.ts", 80, "spec");
+  const commits = [commit(dir, "feature: rebindable hotkeys")];
+  for (let round = 1; round <= 19; round++) {
+    const tag = `r${round}`;
+    grow(dir, LOGIC, 22, tag);
+    grow(dir, LOGIC_TEST, 13, tag);
+    for (const path of BASE.slice(round - 1, round + 2)) grow(dir, path, 21, tag);
+    grow(dir, "src/Sidebar.browser.test.tsx", 49, tag);
+    for (const path of OTHER_TESTS) grow(dir, path, 8, tag);
+    commits.push(commit(dir, `review round ${round}`));
+  }
+  return { dir, commits };
+}

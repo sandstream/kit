@@ -265,7 +265,9 @@ function sizeResult(
 }
 
 const SUPPRESSIONS = "suppressions (comment markers)";
-const TEST_FILE = /\.(?:test|spec)\.|(?:^|\/)(?:tests?|__tests__)\//;
+/** A test path: `.test.`/`.spec.` in the name (any extension, `.tsx`/`.jsx` included) or a
+ *  `test/`, `tests/` or `__tests__/` directory. `kit scope` widens it (src/scope.ts `TEST_PATH`). */
+export const TEST_FILE = /\.(?:test|spec)\.|(?:^|\/)(?:tests?|__tests__)\//;
 
 /**
  * Suppression ratchet: per file, the comments that switch a check off may fall but never rise.

@@ -201,6 +201,13 @@ export const CONFIG_SECTIONS: Record<string, ConfigSection> = {
     example: "[decisions]\nrequire = true",
     command: "kit decisions",
   },
+  review: {
+    purpose:
+      "Opt-in thresholds for `kit scope`: growth over the branch's first commit, files outside its file set, and the test share of lines added.",
+    buys: "A branch that grows past the numbers a person set fails `kit scope` and asks that person to look, instead of growing round after round unnoticed. Unset, `kit scope` only reports.",
+    example: "[review]\nmax_growth = 2.0\nmax_new_files = 10\nmax_test_share = 0.5",
+    command: "kit scope",
+  },
   upstream: {
     purpose:
       "Adds or overrides the release sources kit upstream watches: npm packages and GitHub repos per service, or disables a built-in one.",
