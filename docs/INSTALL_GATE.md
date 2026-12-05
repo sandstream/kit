@@ -43,6 +43,32 @@ every bare word after a list option as one more name; a later word that could be
 a shell expansion is still read as a source, so a parser that takes only one value cannot slip a
 source past the gate.
 
+## Cloning or copying into a skills folder
+
+An agent loads whatever sits in a skills folder at its next start, so `git clone <url> <dir>`,
+`cp`, `mv` and `rsync` whose destination is in one are installs, the same as `npx skills add`.
+Each needs a fresh `kit triage skill <source>` receipt (`.kit-triage.jsonl` in the gate's directory,
+within the 7-day window every receipt reader uses), or the gate refuses it:
+
+- the folders are the ones kit names elsewhere: `.claude/skills`, `.agents/skills`, `.codex/skills`
+  (agent-sbom), `.cursor/skills`, `.opencode/skills`, `.gemini/skills`, `.github/skills` and
+  `.grok/skills` (the skill posture), at any depth, so a project's own and the home directory's
+  both count, plus `$CODEX_HOME/skills`, `~/.config/opencode/skills` and `~/.copilot/skills`;
+- the destination is resolved with `node:path` against the gate's directory and each `cd` (and
+  `git -C`) in the command, with `~`, `$HOME` and set environment variables expanded, then compared
+  by realpath and without case, so a symlink into a skills folder or `~/.Claude/Skills` counts;
+- a GitHub source matches a receipt for `owner/repo` or its URL in any spelling; a local source must
+  still hold the files that were triaged (the receipt's content digest), so an edit after the
+  triage is refused;
+- a destination or source that cannot be resolved (an unset variable, `$(…)`, a glob) is refused
+  (fail-closed), and so is a relative destination after a `cd` that cannot be read;
+- moving a skill that is already in a skills folder passes, as does `rsync` to another machine
+  (`host:path`) and any destination outside the folders.
+
+The same reading applies through `sudo`, `env`, `sh -c` and `$(…)`. Not covered: other ways of
+writing files there (`ln -s`, `tar -x -C`, `unzip -d`, `curl -o`, an editor's `Write` tool, PowerShell
+`Copy-Item`, `robocopy`), and skills folders of harnesses kit does not name.
+
 ## Agent plugin marketplaces
 
 Adding a plugin marketplace is the trust decision for every plugin installed from it, so the gate

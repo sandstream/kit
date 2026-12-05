@@ -96,6 +96,20 @@ export function mcpServersFromConfig(json: unknown): AgentComponentInput[] {
  */
 export const PROJECT_SKILL_DIRS = [".claude/skills", ".agents/skills", ".codex/skills"] as const;
 
+/**
+ * Project skill folders other harnesses load, with their harness. The skill posture names them as
+ * unread; `gate-bash` treats a copy into any of them as a skill install (install-gate-skill-dirs).
+ */
+export const OTHER_HARNESS_SKILL_DIRS: readonly [rel: string, harness: string][] = [
+  [".cursor/skills", "Cursor"],
+  [".opencode/skills", "OpenCode"],
+  [".gemini/skills", "Gemini CLI"],
+  [".github/skills", "GitHub Copilot"],
+  // The path comes from a skill's install instructions (kit-research ub-mode-vs-kit), not from a
+  // vendor document; naming a folder that exists is safe either way.
+  [".grok/skills", "Grok"],
+];
+
 /** JSON MCP configs: Claude Code, Cursor and VS Code nest servers under `mcpServers`/`servers`. */
 const MCP_JSON_CONFIGS = [".mcp.json", ".claude.json", ".cursor/mcp.json", ".vscode/mcp.json"];
 
