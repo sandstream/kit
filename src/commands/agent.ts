@@ -111,6 +111,31 @@ async function installPermissionsAndStrict(): ReturnType<typeof installKitPermis
 }
 
 /**
+ * `--broker-gate`: the exec-broker gates for Claude Code (gate-egress + gate-fs) and Codex
+ * (gate-egress), then the fetch tools gate-egress cannot read. A function of its own, so
+ * cmdAgentConfig keeps its baseline-frozen size.
+ */
+async function installAndPrintBrokerGates(): Promise<void> {
+  console.log(
+    `\n  ${c.bold}exec-broker gates${c.reset} ${c.dim}(block network/writes outside the signed [scope]/RoE; fail-closed — declare + sign a scope first with ${c.reset}${c.bold}kit profile sign${c.reset}${c.dim}):${c.reset}`,
+  );
+  const r = await installBrokerGates();
+  if (r.action === "created" || r.action === "updated") {
+    console.log(
+      `    ${c.green}✓${c.reset} Claude Code ${c.dim}→ ${r.file} (gate-egress + gate-fs)${c.reset}`,
+    );
+  } else if (r.action === "unchanged") {
+    console.log(`    ${c.dim}= Claude Code already wired (${r.file})${c.reset}`);
+  } else {
+    console.log(`    ${c.dim}· Claude Code skipped: ${r.detail ?? r.action}${c.reset}`);
+  }
+  const { installBrokerGatesCodex } = await import("../agent-config-codex-egress.js");
+  printGateInstall({ agent: "Codex", result: await installBrokerGatesCodex() });
+  const { UNGATED_FETCH_TOOLS } = await import("../broker/fetch-tool.js");
+  console.log(`    ${c.yellow}!${c.reset} ${c.dim}${UNGATED_FETCH_TOOLS}.${c.reset}`);
+}
+
+/**
  * `kit agent-config --user`: the PreToolUse gates and the secret-read deny rules in
  * ~/.claude/settings.json, and kit's gate-bash in Codex's user config, so both run in every project
  * on this machine. No project file is touched. The wrapper is refreshed first, as for the project
@@ -131,7 +156,8 @@ async function cmdAgentConfigUser(): Promise<boolean> {
       );
   }
   const codex = await import("../agent-config-user-codex.js");
-  const gate = await codex.installUserCodexGate();
+  const egress = hasFlag(process.argv, "--broker-gate");
+  const gate = await codex.installUserCodexGate(homedir(), process.env, { egress });
   console.log(`\n  ${c.bold}Codex${c.reset}`);
   for (const line of codex.describeUserCodexGate(gate)) console.log(`  ${line}`);
   console.log(`\n  ${c.bold}User-level floor per harness${c.reset}`);
@@ -272,23 +298,7 @@ async function cmdAgentConfig(): Promise<boolean> {
   // Opt-in: the exec-broker gates (Pillar 3). NOT default — a wired egress-gate is fail-closed
   // (no verified [scope] ⇒ deny all network), so it's only wanted once the operator has declared
   // + signed a scope/RoE. `--broker-gate` is that deliberate opt-in.
-  if (hasFlag(process.argv, "--broker-gate")) {
-    console.log(
-      `\n  ${c.bold}exec-broker gates${c.reset} ${c.dim}(block network/writes outside the signed [scope]/RoE; fail-closed — declare + sign a scope first with ${c.reset}${c.bold}kit profile sign${c.reset}${c.dim}):${c.reset}`,
-    );
-    const r = await installBrokerGates();
-    if (r.action === "created" || r.action === "updated") {
-      console.log(
-        `    ${c.green}✓${c.reset} Claude Code ${c.dim}→ ${r.file} (gate-egress + gate-fs)${c.reset}`,
-      );
-    } else if (r.action === "unchanged") {
-      console.log(`    ${c.dim}= Claude Code already wired (${r.file})${c.reset}`);
-    } else {
-      console.log(`    ${c.dim}· Claude Code skipped: ${r.detail ?? r.action}${c.reset}`);
-    }
-    const { UNGATED_FETCH_TOOLS } = await import("../broker/fetch-tool.js");
-    console.log(`    ${c.yellow}!${c.reset} ${c.dim}${UNGATED_FETCH_TOOLS}.${c.reset}`);
-  }
+  if (hasFlag(process.argv, "--broker-gate")) await installAndPrintBrokerGates();
   console.log(
     `\n${c.dim}Blocks regenerate in place on re-run; edit outside the markers freely. ` +
       `Mutating kit commands (secrets/fix/hooks) still prompt by design.${c.reset}`,

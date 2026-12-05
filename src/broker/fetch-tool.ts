@@ -53,7 +53,9 @@ export function fetchEgressDenial(url: unknown, allow: string[] | null): string 
 
 /**
  * The fetch tools gate-egress does not read, printed by `kit agent-config --broker-gate` and kept
- * in docs/ENFORCEMENT_AND_AUDIT.md.
+ * in docs/ENFORCEMENT_AND_AUDIT.md. Codex's WebSearch is a hosted tool: its hooks page says hosted
+ * tools "don't use the local function-tool hook path" (learn.chatgpt.com/docs/hooks, read
+ * 2026-12-05), so no hook can see it.
  */
 export const UNGATED_FETCH_TOOLS =
-  "gate-egress reads Claude Code's Bash, PowerShell and WebFetch tools only. Not gated: Claude Code's WebSearch and MCP fetch tools, and every fetch or browser tool of Codex, Cursor, Cline, Gemini CLI, OpenCode, Kiro, Amazon Q, Factory Droid, Augment and Antigravity, where gate-egress is not wired";
+  "gate-egress reads Claude Code's Bash, PowerShell and WebFetch tools and Codex's Bash tool (shell and exec_command calls) only. Not gated: Claude Code's WebSearch and MCP fetch tools; Codex's MCP tools, and Codex's WebSearch is a hosted tool that runs no PreToolUse hook at all; and every fetch or browser tool of Cursor, Cline, Gemini CLI, OpenCode, Kiro, Amazon Q, Factory Droid, Augment and Antigravity, where gate-egress is not wired";

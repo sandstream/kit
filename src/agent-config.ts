@@ -832,7 +832,9 @@ export function replaceTomlGateCommand(content: string, sub: string, desired: st
   return content.replace(
     commandLine,
     (line, lead: string, _q: string, cmd: string, tail: string) =>
-      sub === "gate-bash" && !isKitGateCommand(cmd) ? line : `${lead}'${desired}'${tail}`,
+      (sub === "gate-bash" || sub === "gate-egress") && !isKitGateCommand(cmd, sub)
+        ? line
+        : `${lead}'${desired}'${tail}`,
   );
 }
 
@@ -1114,8 +1116,8 @@ export async function installLimitsGate(cwd: string = process.cwd()): Promise<Ho
  * target it can read in a command (src/broker/extract.ts lists which; a tool it cannot read
  * passes, so this is not a network boundary) — desirable only once the operator has declared +
  * signed a `[scope]`/RoE. Wiring it is that
- * deliberate opt-in. Claude Code only today (the settings schema we know); idempotent (keyed on
- * each gate command); preserves other hooks.
+ * deliberate opt-in. Claude Code here; Codex gets gate-egress from installBrokerGatesCodex
+ * (src/agent-config-codex-egress.ts). Idempotent (keyed on each gate command); preserves other hooks.
  */
 export async function installBrokerGates(cwd: string = process.cwd()): Promise<HookInstallResult> {
   const file = await gateSettingsFile(cwd);
