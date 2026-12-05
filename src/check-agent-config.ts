@@ -17,7 +17,8 @@
  * `instruction-file secrets` sits next to agent-audit: the files every harness loads as
  * instructions (AGENTS.md, CLAUDE.md, .cursorrules, GEMINI.md, Copilot's), read for keys. The
  * instruction-constraint rows read the same files for rule lines that name missing code or that
- * the working tree dropped since HEAD.
+ * the working tree dropped since HEAD. `agent block liveness` reads the files `kit agent-config`
+ * writes for kit's own block (src/check-agent-block.ts).
  *
  * T3 Code's rows (src/agent-audit-t3.ts) are here too: it starts agents in Full access by default,
  * and a repository's `t3.json` scripts run on worktree creation and settle (kit-research#241).
@@ -39,6 +40,7 @@ export async function checkAgentConfig(
   const { checkUnpublishedCommits } = await import("./check-unpublished-commits.js");
   const { checkInstructionSecrets } = await import("./check-instruction-secrets.js");
   const { checkInstructionConstraints } = await import("./check-instruction-constraints.js");
+  const { checkAgentBlock } = await import("./check-agent-block.js");
   const { checkPlaintextCredentials } = await import("./check-plaintext-credentials.js");
   const { checkSshKeySizes } = await import("./check-ssh-key-sizes.js");
   const { userSurfaceDriftRows } = await import("./user-surface-drift.js");
@@ -56,6 +58,8 @@ export async function checkAgentConfig(
     ...runAgentAudit(root),
     ...checkInstructionSecrets(root),
     ...checkInstructionConstraints(root),
+    // kit's own block, deleted or edited in a rules file it wrote: a warning, never a failure.
+    await checkAgentBlock(root),
     ...runUserAgentAudit(root, home, env),
     ...userSurfaceDriftRows(home, env, !isReadOnlyMode()),
     ...checkMcpLoopbackToken(root),
