@@ -1,10 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { grantsIdToken } from "./gha-id-token.js";
+import { gatesPullRequests, parseJobs } from "./gha-skip-gate.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -28,6 +30,54 @@ function section(text: string, start: string, end: string): string {
   assert.ok(from >= 0 && to > from, `missing ${start} workflow job`);
   return text.slice(from, to);
 }
+
+/** Events a job may be limited to when it holds the OIDC token: none of them runs PR code. */
+const NON_PR_EVENT = /^github\.event_name\s*==\s*'(push|release|schedule|workflow_dispatch)'$/;
+
+/**
+ * Where a workflow that runs for pull requests hands `id-token: write` to a job that can run for
+ * one: at workflow level, or on a job whose own `if:` is not a single non-PR event.
+ */
+function idTokenOnPullRequest(text: string): string[] {
+  if (!gatesPullRequests(text)) return [];
+  const out = grantsIdToken(text.split(/\r?\n/), 0) ? ["<workflow>"] : [];
+  for (const job of parseJobs(text)) {
+    if (grantsIdToken(job.body.split(/\r?\n/), 4) && !NON_PR_EVENT.test(job.cond.trim()))
+      out.push(job.id);
+  }
+  return out;
+}
+
+describe("id-token: write never reaches a job that runs for pull_request", () => {
+  const head = "on:\n  push:\n  pull_request:\npermissions: {}\njobs:\n";
+  const job = (cond: string) =>
+    `  sign:\n${cond}    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n    steps:\n      - run: cosign sign x\n`;
+
+  it("flags a job-level grant on a job that also runs for pull_request", () => {
+    assert.deepEqual(idTokenOnPullRequest(head + job("")), ["sign"]);
+    const either = "    if: github.event_name == 'push' || github.event_name == 'pull_request'\n";
+    assert.deepEqual(idTokenOnPullRequest(head + job(either)), ["sign"]);
+    const negated = "    if: github.event_name != 'pull_request'\n";
+    assert.deepEqual(idTokenOnPullRequest(head + job(negated)), ["sign"]);
+  });
+
+  it("flags a workflow-level grant and passes a push-only job", () => {
+    const wide = head.replace("permissions: {}", "permissions:\n  id-token: write");
+    assert.deepEqual(idTokenOnPullRequest(wide + "  a:\n    runs-on: x\n"), ["<workflow>"]);
+    assert.deepEqual(idTokenOnPullRequest(head + job("    if: github.event_name == 'push'\n")), []);
+  });
+
+  it("holds for every kit workflow", () => {
+    const dir = resolve(root, ".github/workflows");
+    for (const name of readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
+      assert.deepEqual(
+        idTokenOnPullRequest(workflow(name)),
+        [],
+        `${name} grants id-token to PR code`,
+      );
+    }
+  });
+});
 
 describe("GitHub workflow hardening", () => {
   it("removes implicit token grants before job-specific permissions", () => {

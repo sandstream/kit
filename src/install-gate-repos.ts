@@ -407,10 +407,16 @@ const AGENT_PACKAGES: Record<string, string> = {
   codex: "codex",
 };
 
+/** The agent CLI a command word names: its own name, or the npm package (with a version) that ships it. */
+export function agentCliName(word: string): string | undefined {
+  if (word === "gemini") return word;
+  const name = /^(@[^/@]+\/[^@]+|[^@]+)/.exec(word)?.[1] ?? "";
+  return Object.hasOwn(AGENT_PACKAGES, name) ? AGENT_PACKAGES[name] : undefined;
+}
+
 /** Read an npm runner's command (`npx -y @openai/codex@1 plugin …`) as the agent CLI it runs. */
 export function runnerPluginInstall(argv: readonly string[], probe: InstallProbe): void {
-  const name = /^(@[^/@]+\/[^@]+|[^@]+)/.exec(argv[0] ?? "")?.[1] ?? "";
-  const agent = AGENT_PACKAGES[name];
+  const agent = argv[0] === "gemini" ? undefined : agentCliName(argv[0] ?? ""); // npm's `gemini` is another package
   if (agent) agentPluginInstall([agent, ...argv.slice(1)], probe);
 }
 

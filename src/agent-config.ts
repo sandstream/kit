@@ -5,6 +5,7 @@ import { resolve, dirname, join, isAbsolute } from "node:path";
 import { gateSettingsFile, preToolUseGroups } from "./gate-settings.js";
 import {
   GATE_BASH_MATCHER,
+  GATE_EGRESS_MATCHER,
   addOrchestrationGateGroup,
   widenGateBashMatchers,
   widenGateEgressMatchers,
@@ -822,7 +823,7 @@ function refreshSettingsGateCommand(
   return { found, updated };
 }
 
-function replaceTomlGateCommand(content: string, sub: string, desired: string): string {
+export function replaceTomlGateCommand(content: string, sub: string, desired: string): string {
   const escapedSub = sub.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const commandLine = new RegExp(
     `^([ \\t]*command[ \\t]*=[ \\t]*)(["'])([^\\n]*\\b${escapedSub}\\b[^\\n]*)\\2([ \\t]*)$`,
@@ -1103,7 +1104,9 @@ export async function installLimitsGate(cwd: string = process.cwd()): Promise<Ho
 
 /**
  * Install the exec-broker PreToolUse gates (Pillar 3) into `.claude/settings.json`:
- * `kit gate-egress` (matcher `Bash|PowerShell`) blocks network targets outside the signed [scope].egress,
+ * `kit gate-egress` (matcher `Bash|PowerShell|WebFetch`) blocks network targets outside the signed
+ * [scope].egress, the host of a WebFetch `url` among them (src/broker/fetch-tool.ts names the
+ * fetch tools it does not read),
  * and `kit gate-fs` (matcher `Write|Edit|NotebookEdit`) blocks writes outside [scope].fs.
  *
  * Unlike the install/env gates this is OPT-IN (`kit agent-config --broker-gate`), NOT default:
@@ -1155,7 +1158,7 @@ export async function installBrokerGates(cwd: string = process.cwd()): Promise<H
     }
     return { file, action: "unchanged", detail: "broker gates already wired" };
   }
-  if (!egress.found) pre.push({ matcher: GATE_BASH_MATCHER, hooks: [gateHook(desiredEgress)] });
+  if (!egress.found) pre.push({ matcher: GATE_EGRESS_MATCHER, hooks: [gateHook(desiredEgress)] });
   if (!fs.found) {
     pre.push({
       matcher: "Write|Edit|NotebookEdit",
@@ -1229,9 +1232,17 @@ async function rewriteWiredCodexGate(w: {
   }
 }
 
+/**
+ * kit's gate-bash as one Codex PreToolUse block for `matcher`. Single-quoted TOML literals: the
+ * invocation has double quotes but no single quotes.
+ */
+export function codexGateTomlBlock(matcher: string, desired: string): string {
+  return `\n[[hooks.PreToolUse]]\nmatcher = '${matcher}'\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = '${desired}'\n`;
+}
+
 /** kit's gate-bash for the orchestration MCP tools, as a Codex PreToolUse block (TOML literals). */
 function codexOrchestrationBlock(desired: string): string {
-  return `\n[[hooks.PreToolUse]]\nmatcher = '${ORCHESTRATION_MCP_MATCHER}'\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = '${desired}'\n`;
+  return codexGateTomlBlock(ORCHESTRATION_MCP_MATCHER, desired);
 }
 
 async function writeInstallGateCodex(cwd: string): Promise<HookInstallResult> {

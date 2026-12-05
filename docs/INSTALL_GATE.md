@@ -102,6 +102,33 @@ slash command (`/plugin install`, `/extensions install`, `/skills link`), which 
 hook, the installers of harnesses whose hook kit does not wire, and Antigravity's store contents,
 which kit does not triage.
 
+## Adding an MCP server from the shell
+
+`claude mcp add <name> -- <command…>`, `codex mcp add <name> -- <command…>` and `gemini mcp add
+<name> <command> [args…]` store a launch command that the agent runs at every start, outside every
+hook. `claude mcp add x -- npx -y <pkg>` therefore runs `<pkg>` as surely as `npx -y <pkg>` does, so
+the gate reads the stored command as if it ran now:
+
+- everything after the first `--` is the command (Claude Code's `-e`/`--env` takes several values, so
+  the options before it never move it); without `--`, the command starts at the second operand, after
+  each CLI's value options (`--scope`, `--transport`, `--env`, `--header`, Codex's `--url` and OAuth
+  options, Gemini's `--timeout`, `--description` and tool filters);
+- `claude mcp add-json <name> '<json>'` is read the same way, from the JSON's `command` and `args`;
+- the command goes through the same runner triage as a typed one: `npx`, `bunx`, `pnpm dlx`, `uvx`,
+  `uv tool run`, `pipx run`, also inside `cmd /c` or `sh -c`, with the same refusals (an alternate
+  registry, an unreadable target);
+- a launch the gate does not triage passes, as it does when typed (`node ./server.js`, a local binary);
+  so does a remote server (`--transport http|sse`, Codex's `--url`, a URL operand, JSON with only a
+  `url`), which fetches no package when it is added;
+- an add with no command (`claude mcp add x --`, `codex mcp add x`) or with JSON that does not parse to
+  a string `command` and string `args` is refused (`UNVERIFIED MCP SERVER`, fail-closed).
+
+The same reading applies through the agent's npm package (`npx @openai/codex mcp add …`), a shell
+string, `cd … &&` or an absolute path. Not covered: a server added by editing `.mcp.json`,
+`~/.claude.json`, `~/.codex/config.toml` or another harness's MCP file directly, `claude mcp
+add-from-claude-desktop` (it imports servers from Claude Desktop's file), Amazon Q's `q mcp add --command`,
+and harnesses that add servers only from their UI (Cursor, OpenCode, Cline, Windsurf).
+
 ## Removing a worktree
 
 `gate-bash` refuses `git worktree remove --force` (also `-f`, `-f -f` and any prefix of `--force`) as a
@@ -111,6 +138,27 @@ worktree that still holds uncommitted changes or untracked files. The refusal as
 Plain `git worktree remove <path>` stays allowed, because git itself refuses a worktree with uncommitted
 or untracked work. `git worktree prune` stays allowed too: it only drops git's records of worktrees whose
 directories are already gone. A plain `rm -rf <worktree>` of a sibling directory is not covered.
+
+## Cloud deletions and skipped infrastructure approval
+
+`gate-bash` refuses these as commands that cannot be undone, like `git push --force`: the refusal names
+the command and asks the person to run it themselves (`src/install-gate-cloud.ts`).
+
+- **Cloud resource deletion**: `aws s3 rb`, `aws s3 rm --recursive`, `aws ec2 terminate-instances`,
+  `aws iam delete-user`, `aws cloudtrail stop-logging`, `aws kms schedule-key-deletion`,
+  `aws cloudformation delete-stack` and `sam delete`. These are the shapes of Elastic's *Destructive AWS
+  CLI* rule, each measured at exit 0 before. AWS global options before the service (`--profile`,
+  `--region`, …) are skipped.
+- **Infrastructure change with approval skipped**: `terraform apply` and `terraform destroy` with
+  `-auto-approve` (also `--auto-approve` and `-auto-approve=true`), after `-chdir=…` too.
+
+They are read through the same carriers as the rest of the class (`sudo`, `env`, `sh -c`, `$(…)`, …).
+Allowed: reads (`aws s3 ls`, `terraform plan`), a single-object `aws s3 rm`, dry runs (`--dryrun`,
+`--dry-run`), and `terraform apply` or `destroy` without `-auto-approve`, which stops at terraform's own
+"Enter a value: yes" question after the harness has asked about the command. Not covered: `gcloud` and
+`az` deletions (not measured yet), cloud IAM grants, OpenTofu (`tofu`), and approval skipped another way
+(`TF_CLI_ARGS`, `yes | terraform apply`, or applying a saved plan file, which terraform does not ask
+about).
 
 ## Stashing in a repository with more than one worktree
 
@@ -176,6 +224,30 @@ are held to the same rule, with the same message. `pip-sync` with no file reads 
 
 The gate does not triage transitive dependencies, and a receipt matches a package by name, not by version.
 Receipts are per directory, so triage from the directory you install in.
+
+## Refusing what the gate only names: `[policy].untriaged_scripts`
+
+The gate names, on stderr, what an allowed command runs without triage: a bare install that runs lifecycle scripts
+(the project's own `preinstall`, `install`, `postinstall` or `prepare`, and the install scripts of locked packages),
+and a remote script from a host it does not triage. A non-GitHub download piped to a shell is already refused.
+Naming is the default. To refuse instead, opt in in `.kit.toml`:
+
+```toml
+[policy]
+untriaged_scripts = "deny"   # default "notice"
+```
+
+With `"deny"`, `gate-bash` refuses each command it would have named, and says what it runs and the safe
+alternative: triage first (`kit triage npm <name>` for each package it names; download a remote script, read it, then
+run the file), or run the install with `--ignore-scripts`, which the gate allows. It also refuses, fail-closed, a
+command of that class it cannot read: a download piped into a command named by a variable or a substitution
+(`curl … | $SHELL`), and a command over 100,000 characters that mentions a download or an install. A value other than
+`"notice"` or `"deny"` fails to load; while the key is set in a `.kit.toml` that does not load, the gate treats it
+as `"deny"`.
+
+The key is unsigned config, like the rest of `[policy]`: an agent that can edit `.kit.toml` can set it back to
+`"notice"`. It narrows what the gate allows and never grants anything. It applies to every harness that routes its
+shell tool through `gate-bash`.
 
 ## Prebuilt binaries and release archives
 

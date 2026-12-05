@@ -281,3 +281,50 @@ describe("kit gate-egress: curl URL globbing (subprocess)", () => {
     }
   });
 });
+
+describe("kit gate-egress: Claude Code WebFetch (subprocess)", () => {
+  const fetch = (url: unknown) => ({ tool_name: "WebFetch", tool_input: { url, prompt: "x" } });
+
+  it("allows an in-scope host and denies an off-scope one", () => {
+    assert.equal(runGate("gate-egress", fetch("https://api.acme.com/v1/docs")).status, 0);
+    const r = runGate("gate-egress", fetch("https://evil.example.com/x"));
+    assert.equal(r.status, 2);
+    assert.ok(r.stderr.includes("outside the signed egress scope: evil.example.com"), r.stderr);
+  });
+
+  it("denies every fetch with no verified scope", () => {
+    rmSync(join(proj, ".kit-profile.sig"), { force: true });
+    const r = runGate("gate-egress", fetch("https://api.acme.com/v1"));
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /no verified scope/);
+  });
+
+  it("fails closed on a URL it cannot parse or a non-http(s) scheme", () => {
+    for (const url of [
+      "not a url",
+      "",
+      42,
+      "api.acme.com/v1",
+      "file:///etc/passwd",
+      "ftp://api.acme.com/",
+    ]) {
+      const r = runGate("gate-egress", fetch(url));
+      assert.equal(r.status, 2, `${JSON.stringify(url)}: ${r.stderr}`);
+      assert.match(r.stderr, /WebFetch URL/);
+    }
+    assert.equal(runGate("gate-egress", { tool_name: "WebFetch", tool_input: {} }).status, 2);
+  });
+
+  it("checks the parsed host, not the text: userinfo, fragment, backslash and IDN tricks", () => {
+    for (const url of [
+      "https://api.acme.com@evil.example.com/",
+      "https://evil.example.com#@api.acme.com",
+      "https://evil.example.com\\@api.acme.com",
+      "https://api.acme.com.evil.example.com/",
+      "https://api.acmе.com/", // Cyrillic "е": punycode, never the ASCII host
+    ]) {
+      assert.equal(runGate("gate-egress", fetch(url)).status, 2, url);
+    }
+    assert.equal(runGate("gate-egress", fetch("https://user:pw@API.ACME.COM:8443/x")).status, 0);
+  });
+});

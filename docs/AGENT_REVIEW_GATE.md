@@ -21,9 +21,14 @@ pull-request workflow finishes. Once every check on the head commit has finished
   permissions). The gate's code is `scripts/agent-review-gate.mjs`, the two scripts it imports and
   `src/review-protected-paths*`, so a change to what decides approval needs a person. So are the
   guardrails a pull request could otherwise loosen to pass: approval and elevation, the egress
-  broker and OpenCode gates, `docs/adr/` with the code that enforces it, `.kit-baseline.json`,
-  `scripts/prepush*`, `eslint.config.js`, `.semgrepignore` and `.kit-secretsignore`. The rules come
-  from the default branch, never from the pull request;
+  broker and OpenCode gates, what `gate-bash` refuses (`src/install-gate*`, the GitHub token actions
+  in `src/gh-token-actions*`, `src/gate-bash-*` and the gate self-edit rules in
+  `src/gate-self-edit*`), the other modules a gate reads a refusal from (`nested-agent-bypass`,
+  `ca-trust-store`, `orchestration-mcp-tools`, `triage-gate` with `triage-receipt` and
+  `release-url`, `kit-deny-rules`, `env-write-gate`, `trail-guard`, `stop-switch` and
+  `session-limits`, each as its exact `src/<name>.ts`), `docs/adr/` with the code that enforces
+  it, `.kit-baseline.json`, `scripts/prepush*`, `eslint.config.js`, `.semgrepignore` and
+  `.kit-secretsignore`. The rules come from the default branch, never from the pull request;
 - no changed module is _wide_: imported by 20 or more non-test modules
   (`src/review-protected-paths-wide.ts`, counted on the default branch so a pull request cannot
   shrink the count). A file many others depend on goes to a person as a protected path does.

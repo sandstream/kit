@@ -21,9 +21,14 @@ Shared memory is **treated like code**:
 - **Allow-listed schema** — only safe fields are persisted (`area`, `kind`,
   `title`, `body`, `refs`, `author`, `ts`, `source_ref`). Raw tool output and env
   dumps cannot sneak in.
-- **Fail-closed secret scan on write** — if any field contains a secret, entry is
-  refused and nothing is written. Prompt-injection text is **not** refused at share
-  time; whether it should be refused or stored badged is an open owner decision.
+- **Fail-closed secret and injection scan on write** — if any field contains a
+  secret, or the area, title, body or a ref matches a high-confidence
+  prompt-injection pattern (`findInjection`: an instruction override, a role
+  change, an exfiltration imperative, a pipe to a shell, hidden characters), the
+  entry is refused with exit 1, the rule named, and nothing is written. A quoted
+  attack is refused too, in a code fence or not: exempting quotes would exempt an
+  attacker who quotes the payload. A lower-confidence match (`prompt-role-ref`,
+  `markdown-image-exfil`) prints a warning and the entry is shared.
 - **Injection scan covers the shared tier** — `kit memory scan --injection` reads
   every text field of `.kit/shared/memory.jsonl` and the area names and globs of
   `.kit/shared/clusters.json` as well as the private store, and exits 1 on a
