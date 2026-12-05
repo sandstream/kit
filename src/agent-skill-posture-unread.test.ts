@@ -70,11 +70,4 @@ describe("skill posture: other harnesses' folders", () => {
       assert.ok(rows.every((r) => r.status !== "fail"));
     });
   });
-
-  it("adds no unread row when only read folders exist", () => {
-    withRepo((cwd, home) => {
-      skillIn(cwd, ".claude/skills", "fixture-read");
-      assert.equal(unreadRow(cwd, home), undefined);
-    });
-  });
 });

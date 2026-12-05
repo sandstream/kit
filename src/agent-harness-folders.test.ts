@@ -1,12 +1,8 @@
 /**
  * The folders the harness table adds to kit's readers (decision-sweep-2026-12-04 Wave 2, item 2.2),
- * checked through the readers themselves, so the test also runs against code that has no table.
- *
- * - Skills: `.cursor/skills`, `.opencode/skills`, `.gemini/skills`, `.github/skills`, `.grok/skills`
- *   (kit-research `unslop-anything-vs-kit`: agent-audit read 0 files there; `ub-mode-vs-kit` for Grok).
- * - Project `.claude/rules` in agent-audit's secret and malware pass (`pstack-vs-kit`).
- * - Nested `.claude/` directories (`anthropics-claude-quickstarts-vs-kit`).
- * - The six other-harness rule folders in `triage instructions` and agent-audit (`safe-anything-vs-kit`).
+ * checked through the readers themselves: other harnesses' skills (kit-research unslop-anything,
+ * ub-mode), project `.claude/rules` (pstack), nested `.claude/` (anthropics-claude-quickstarts) and
+ * the six other-harness rule folders (safe-anything).
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";

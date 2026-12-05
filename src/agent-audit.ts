@@ -41,7 +41,7 @@ import { findSecrets } from "./utils/redactSecrets.js";
 import { mcpLaunchRows } from "./agent-audit-mcp-launch.js";
 import { PS_DOWNLOAD_PIPE_IEX, PS_IEX_OF_DOWNLOAD } from "./utils/powershell-download-exec.js";
 import { pathsReadBy, projectRel } from "./utils/harness-paths.js";
-import { nestedClaudeProjects } from "./agent-nested-claude.js";
+import { nestedAgentDirs, nestedClaudeProjects, nestedConfigs } from "./agent-nested-claude.js";
 
 /** Plaintext secrets in an agent/MCP config file. */
 export function auditConfigSecrets(content: string): { label: string; preview: string }[] {
@@ -296,11 +296,8 @@ function cleartextMcpRows(rel: string, hits: string[]): SecurityCheckResult[] {
 
 /**
  * The agent configs read for secrets, MCP servers and hooks, from the harness table
- * (src/utils/harness-paths.ts): Claude Code's `.mcp.json` and settings, Codex's `.codex/config.toml`
- * (MCP servers and hooks) and `hooks.json`, Cursor's MCP and hooks, Gemini CLI's settings, OpenCode's
- * `mcp` block, VS Code's MCP file and Factory Droid's hooks. secrets-in-config is format-agnostic
- * (findSecrets reads raw text); the MCP checks read Codex's `[mcp_servers.<name>]` tables through
- * configView.
+ * (src/utils/harness-paths.ts). secrets-in-config reads raw text; the MCP checks read Codex's
+ * `[mcp_servers.<name>]` tables through configView.
  */
 const CONFIG_FILES = pathsReadBy("agent-audit", {
   surface: ["mcp", "hooks"],
@@ -328,22 +325,15 @@ function configView(rel: string, content: string): string {
 const HOOK_DIRS = [".git/hooks", ".githooks", ".husky"];
 
 /**
- * The harnesses' other code and instruction surfaces, from the harness table: Claude Code's slash
- * commands, subagents, skills and plugins, Codex's `.agents/skills` and `.codex/skills`, and
- * OpenCode's plugins, which are JS/TS that run on load and can hook tool execution. Each can carry a
- * script the agent runs, an MCP server it launches, or a plaintext secret. We scan their files for
- * the same malware shapes, secrets, and MCP declarations as the configs above.
+ * The harnesses' skill, command, subagent, rule and plugin folders, from the harness table. Each can
+ * carry a script the agent runs, an MCP server it launches, or a plaintext secret: their files get
+ * the same malware, secret and MCP checks as the configs above.
  */
 const AGENT_DIRS: { dir: string; label: string }[] = pathsReadBy("agent-audit", {
   surface: ["skills", "commands", "agents", "rules", "plugins"],
   base: "project",
   shape: "dir",
 }).map((h) => ({ dir: projectRel(h), label: h.label ?? h.surface }));
-
-/** A nested project's `.claude/` folders: skills, commands, subagents, rules and plugins. */
-const NESTED_AGENT_DIRS = AGENT_DIRS.filter((d) => d.dir.startsWith(".claude/"));
-/** A nested project's `.claude/settings.json` and `settings.local.json`. */
-const NESTED_CONFIG_FILES = CONFIG_FILES.filter((rel) => rel.startsWith(".claude/"));
 
 const SCAN_EXTS = new Set([
   ".md",
@@ -387,10 +377,7 @@ function scanAgentDirs(
 ): { results: SecurityCheckResult[]; scanned: number } {
   const out: SecurityCheckResult[] = [];
   let scanned = 0;
-  const dirs = [
-    ...AGENT_DIRS,
-    ...nested.flatMap((sub) => NESTED_AGENT_DIRS.map((d) => ({ ...d, dir: `${sub}/${d.dir}` }))),
-  ];
+  const dirs = [...AGENT_DIRS, ...nestedAgentDirs(nested)];
   for (const { dir, label } of dirs) {
     const dpath = resolve(cwd, dir);
     if (!existsSync(dpath)) continue;
@@ -565,14 +552,7 @@ function scanConfigs(
 ): { results: SecurityCheckResult[]; scanned: number } {
   const out: SecurityCheckResult[] = [];
   let scanned = 0;
-  const places = [
-    { root: cwd, prefix: "", files: CONFIG_FILES },
-    ...nested.map((sub) => ({
-      root: join(cwd, ...sub.split("/")),
-      prefix: `${sub}/`,
-      files: NESTED_CONFIG_FILES,
-    })),
-  ];
+  const places = [{ root: cwd, prefix: "", files: CONFIG_FILES }, ...nestedConfigs(cwd, nested)];
   for (const { root, prefix, files } of places) {
     for (const rel of files) {
       const path = resolve(root, rel);

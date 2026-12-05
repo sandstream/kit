@@ -12,6 +12,7 @@
  */
 import { opendirSync, statSync, type Dir } from "node:fs";
 import { join } from "node:path";
+import { pathsReadBy, projectRel, type HarnessPath } from "./utils/harness-paths.js";
 
 const SKIPPED = new Set(["node_modules", "dist", "build", "vendor", "target", "coverage"]);
 const MAX_DEPTH = 6;
@@ -60,4 +61,30 @@ export function nestedClaudeProjects(root: string): string[] {
   const state: Walk = { seen: 0, out: [] };
   walk(root, [], 1, state);
   return state.out.sort();
+}
+
+const inClaude = (h: HarnessPath) => h.parts[0] === ".claude";
+/** The `.claude/` folders and configs `agent-audit` reads at the root, read in each nested project too. */
+const CLAUDE_DIRS = pathsReadBy("agent-audit", { base: "project", shape: "dir" }).filter(inClaude);
+const CLAUDE_FILES = pathsReadBy("agent-audit", { base: "project", shape: "file" })
+  .filter(inClaude)
+  .map(projectRel);
+
+/** Each nested project's `.claude/` folders, as repo-relative POSIX paths with their labels. */
+export function nestedAgentDirs(nested: string[]): { dir: string; label: string }[] {
+  return nested.flatMap((sub) =>
+    CLAUDE_DIRS.map((h) => ({ dir: `${sub}/${projectRel(h)}`, label: h.label ?? h.surface })),
+  );
+}
+
+/** Each nested project's `.claude/settings*.json`: where its scripts resolve, and how it is shown. */
+export function nestedConfigs(
+  root: string,
+  nested: string[],
+): { root: string; prefix: string; files: string[] }[] {
+  return nested.map((sub) => ({
+    root: join(root, ...sub.split("/")),
+    prefix: `${sub}/`,
+    files: CLAUDE_FILES,
+  }));
 }

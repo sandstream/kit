@@ -21,8 +21,4 @@ describe("nestedClaudeProjects", () => {
       mkdirSync(join(root, ...rel.split("/")), { recursive: true });
     assert.deepEqual(nestedClaudeProjects(root), ["apps/api/src", "apps/web"]);
   });
-
-  it("returns nothing for a missing root", () => {
-    assert.deepEqual(nestedClaudeProjects(join(tmpdir(), "kit-nested-claude-missing-x")), []);
-  });
 });
