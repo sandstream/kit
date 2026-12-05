@@ -207,9 +207,9 @@ describe("redactSecrets", () => {
   });
 
   it("redacts Resend keys", () => {
-    // Real resend keys are re_ + ~24-char base62
-    const out = redactSecrets("RESEND_API_KEY=re_AbC123XyZ789DefGhIjKlMn");
-    assert.ok(out.includes("[REDACTED]"));
+    // re_ + 8 base58 + _ + 24 base58, joined so push protection does not read it as a token
+    const key = ["re", "FAKE1234", "NotReaLKeyForTests234567"].join("_");
+    assert.equal(redactSecrets(`sent with ${key} ok`), "sent with [REDACTED] ok");
   });
 
   it("preserves harmless text", () => {

@@ -390,6 +390,25 @@ async function detectFromDotnet(cwd: string): Promise<DetectedStack | null> {
   };
 }
 
+/**
+ * The JVM language, by the sources: the most `.java`, `.kt` or `.scala` files wins, Java on a tie.
+ * The build decides only when no JVM source is found (Android, a `.kts` build or the Kotlin plugin
+ * mean Kotlin). A Java repo whose Groovy build applies the Kotlin plugin for a few extension
+ * modules (spring-framework, retrofit) used to read as Kotlin, and a Maven-built Scala repo
+ * (spark) as Java; `.kts` build scripts are not counted.
+ */
+async function jvmLanguage(cwd: string, buildSaysKotlin: boolean): Promise<string> {
+  const exts = await sourceExtCounts(cwd);
+  const counts: [string, number][] = [
+    ["java", exts[".java"] ?? 0],
+    ["kotlin", exts[".kt"] ?? 0],
+    ["scala", exts[".scala"] ?? 0],
+  ];
+  const [top, topN] = counts.reduce((best, next) => (next[1] > best[1] ? next : best));
+  if (topN === 0) return buildSaysKotlin ? "kotlin" : "java";
+  return top;
+}
+
 async function detectFromJvm(cwd: string): Promise<DetectedStack | null> {
   const hasPom = await fileExists(join(cwd, "pom.xml"));
   const gradleKts = await readFile(join(cwd, "build.gradle.kts"), "utf-8").catch(() => null);
@@ -402,16 +421,12 @@ async function detectFromJvm(cwd: string): Promise<DetectedStack | null> {
 
   const gradleText = gradle ?? "";
   const androidPlugin = /com\.android\.(application|library)/.test(gradleText);
-  // Language: Android defaults to Kotlin; otherwise pick Kotlin only on a real Kotlin
-  // signal (a .kts build, the Kotlin Gradle plugin, or .kt sources) so a plain Java
-  // Maven/Gradle project (spring-boot, guava, RxJava) is correctly labelled Java —
-  // not Kotlin, the sibling it used to be conflated with.
-  const kotlinSignal =
+  const buildSaysKotlin =
+    androidPlugin ||
     gradleKts !== null ||
     /kotlin\("jvm"\)|org\.jetbrains\.kotlin|id\s+["']kotlin/.test(gradleText) ||
-    (await fileExists(join(cwd, "src/main/kotlin"))) ||
-    (await hasSourceExt(cwd, [".kt"]));
-  const language = androidPlugin || kotlinSignal ? "kotlin" : "java";
+    (await fileExists(join(cwd, "src/main/kotlin")));
+  const language = await jvmLanguage(cwd, buildSaysKotlin);
 
   let framework: string | undefined;
   if (androidPlugin) framework = "android";
@@ -590,15 +605,11 @@ const CENSUS_SKIP = new Set([
 ]);
 
 /**
- * Linguist-style source census: a BOUNDED walk of the tree counting source files per language,
- * so detection can weigh actual code volume — the way past the manifest-detection ceiling for
- * genuinely polyglot repos. File-count (not byte) for speed; vendored/generated dirs excluded;
- * capped at 6000 files / depth 10 so a giant monorepo stays fast. Returns the dominant language
- * + its share, or null if no source files were found.
+ * Source files per extension (only extensions in EXT_LANG), from a BOUNDED walk of the tree:
+ * vendored/generated dirs excluded, capped at 6000 files / depth 10 so a giant monorepo stays fast.
  */
-async function sourceCensus(cwd: string): Promise<{ top: string; share: number } | null> {
+async function sourceExtCounts(cwd: string): Promise<Record<string, number>> {
   const counts: Record<string, number> = {};
-  let total = 0;
   let scanned = 0;
   const stack: { dir: string; depth: number }[] = [{ dir: cwd, depth: 0 }];
   while (stack.length > 0 && scanned < 6000) {
@@ -610,29 +621,37 @@ async function sourceCensus(cwd: string): Promise<{ top: string; share: number }
       continue;
     }
     for (const e of entries) {
-      if (e.name.startsWith(".") && e.isDirectory()) continue;
       if (e.isDirectory()) {
-        if (!CENSUS_SKIP.has(e.name) && depth < 10)
+        if (!e.name.startsWith(".") && !CENSUS_SKIP.has(e.name) && depth < 10)
           stack.push({ dir: join(dir, e.name), depth: depth + 1 });
         continue;
       }
       if (!e.isFile()) continue;
       scanned++;
       const dot = e.name.lastIndexOf(".");
-      if (dot < 0) continue;
-      const lang = EXT_LANG[e.name.slice(dot).toLowerCase()];
-      if (!lang) continue;
-      counts[lang] = (counts[lang] ?? 0) + 1;
-      total++;
+      const ext = dot < 0 ? "" : e.name.slice(dot).toLowerCase();
+      if (EXT_LANG[ext]) counts[ext] = (counts[ext] ?? 0) + 1;
     }
   }
-  if (total === 0) return null;
+  return counts;
+}
+
+/**
+ * Linguist-style source census, so detection can weigh actual code volume — the way past the
+ * manifest-detection ceiling for genuinely polyglot repos. File-count (not byte) for speed.
+ * Returns the dominant language + its share, or null if no source files were found.
+ */
+async function sourceCensus(cwd: string): Promise<{ top: string; share: number } | null> {
   // Fold JS+TS so a TS app with a few .js configs isn't split under its own dominance.
   const folded: Record<string, number> = {};
-  for (const [lang, n] of Object.entries(counts)) {
+  let total = 0;
+  for (const [ext, n] of Object.entries(await sourceExtCounts(cwd))) {
+    const lang = EXT_LANG[ext];
     const key = JS_FAMILY.has(lang) ? "typescript" : lang;
     folded[key] = (folded[key] ?? 0) + n;
+    total += n;
   }
+  if (total === 0) return null;
   let top = "";
   let topN = 0;
   for (const [lang, n] of Object.entries(folded)) {
