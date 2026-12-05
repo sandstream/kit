@@ -4,7 +4,8 @@
  * `gate-bash` passed every one of these: a force push or a push to the default branch, `git reset
  * --hard`, `git clean -fdx`, dropping a stash, discarding the whole working tree, `git branch -D`,
  * `git worktree remove --force`, a recursive delete of `.git`, `/`, `~`, `.` or `..`, a
- * production deploy and a package publish.
+ * production deploy and a package publish. Cloud deletions (`aws s3 rb`, `sam delete`, …) and
+ * `terraform apply|destroy -auto-approve` are read in `install-gate-cloud`.
  * The owner chose the strict option: an agent does not run them. The gate names the command and
  * the class, and asks the agent to hand it to the person.
  *
@@ -41,6 +42,7 @@ import {
   type PushDirs,
   UNREADABLE,
 } from "./install-gate-push-target.js";
+import { CLOUD_CLIS, cloudIrreversible } from "./install-gate-cloud.js";
 import { installScriptBypass, installScriptBypassReason } from "./install-gate-scripts.js";
 import { sharedStash } from "./install-gate-stash.js";
 import { resolve } from "node:path";
@@ -339,6 +341,7 @@ function knownHead(head: string): boolean {
     WINDOWS_REMOVERS.has(head) ||
     DEPLOYS.has(head) ||
     PACKAGE_MANAGERS.has(head) ||
+    CLOUD_CLIS.has(head) ||
     SHELLS.has(head)
   );
 }
@@ -367,6 +370,7 @@ function wordsFound(words: string[], depth: number, dirs?: PushDirs): Irreversib
   const deploy = DEPLOYS.get(head);
   if (deploy) return deploy(args);
   if (PACKAGE_MANAGERS.has(head)) return packageManager(head, args, depth, dirs);
+  if (CLOUD_CLIS.has(head)) return cloudIrreversible(head, args);
   if (depth >= MAX_DEPTH) return null;
   if (WRAPPERS.has(head) || RUNNERS.has(head)) return wrapped(args, depth, dirs);
   return SHELLS.has(head) || head === "eval" ? shellString(args, depth, dirs) : null;

@@ -113,6 +113,27 @@ Plain `git worktree remove <path>` stays allowed, because git itself refuses a w
 or untracked work. `git worktree prune` stays allowed too: it only drops git's records of worktrees whose
 directories are already gone. A plain `rm -rf <worktree>` of a sibling directory is not covered.
 
+## Cloud deletions and skipped infrastructure approval
+
+`gate-bash` refuses these as commands that cannot be undone, like `git push --force`: the refusal names
+the command and asks the person to run it themselves (`src/install-gate-cloud.ts`).
+
+- **Cloud resource deletion**: `aws s3 rb`, `aws s3 rm --recursive`, `aws ec2 terminate-instances`,
+  `aws iam delete-user`, `aws cloudtrail stop-logging`, `aws kms schedule-key-deletion`,
+  `aws cloudformation delete-stack` and `sam delete`. These are the shapes of Elastic's *Destructive AWS
+  CLI* rule, each measured at exit 0 before. AWS global options before the service (`--profile`,
+  `--region`, …) are skipped.
+- **Infrastructure change with approval skipped**: `terraform apply` and `terraform destroy` with
+  `-auto-approve` (also `--auto-approve` and `-auto-approve=true`), after `-chdir=…` too.
+
+They are read through the same carriers as the rest of the class (`sudo`, `env`, `sh -c`, `$(…)`, …).
+Allowed: reads (`aws s3 ls`, `terraform plan`), a single-object `aws s3 rm`, dry runs (`--dryrun`,
+`--dry-run`), and `terraform apply` or `destroy` without `-auto-approve`, which stops at terraform's own
+"Enter a value: yes" question after the harness has asked about the command. Not covered: `gcloud` and
+`az` deletions (not measured yet), cloud IAM grants, OpenTofu (`tofu`), and approval skipped another way
+(`TF_CLI_ARGS`, `yes | terraform apply`, or applying a saved plan file, which terraform does not ask
+about).
+
 ## Stashing in a repository with more than one worktree
 
 `refs/stash` lives in the repository's common directory, so every worktree of a repository shares one
