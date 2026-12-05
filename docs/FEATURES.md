@@ -185,7 +185,7 @@ in to any vault is always your own account action; kit never does it for you.
 ### Security scanners
 
 - `kit security scan-staged`: Pre-commit: scan staged blobs for known credential patterns; only findings the commit introduces block it
-- `kit security scan-build`: Walk `.next/`, `dist/`, `build/` for credentials inlined into artifacts (`NEXT_PUBLIC_` typos), Electron `app.asar` archives included (read as bytes, up to 1 GiB). Files of other types are not read, and the output counts them by extension
+- `kit security scan-build`: Walk `.next/`, `dist/`, `build/` for credentials inlined into artifacts (`NEXT_PUBLIC_` typos), Electron `app.asar` archives included (read as bytes, up to 1 GiB). A base64 string literal passed to `atob(…)`, `b64decode(…)`, `urlsafe_b64decode(…)` or `Buffer.from(…, "base64")` is decoded and scanned too; base64 elsewhere and other encodings (hex, split or XOR-ed strings) are not. Files of other types are not read, and the output counts them by extension
 - `kit security scan-transcripts`: Scan supported text files in project agent directories and matching Claude, OpenCode, and Codex project caches.
   Kit reports unreadable files, size limits, and other gaps. The command succeeds only after a complete scan with no findings.
   The scan excludes the machine-wide Codex sessions store and agent worktree copies.
