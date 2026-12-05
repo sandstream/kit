@@ -12,6 +12,7 @@
  * always `/`-separated. Pure.
  */
 import { INSTRUCTION_NAMES } from "./instruction-scan-files.js";
+import { harnessPaths, projectRel, type HarnessSurface } from "./utils/harness-paths.js";
 
 /** Exact paths and what running them means. */
 const EXACT: Record<string, string> = {
@@ -40,6 +41,14 @@ const EXACT: Record<string, string> = {
   "t3.json": "T3 Code project scripts (run on worktree create and settle)",
 };
 
+const FOLDER_KIND: Partial<Record<HarnessSurface, string>> = {
+  skills: "agent skill",
+  rules: "agent rules",
+  commands: "agent command",
+  agents: "subagent",
+  plugins: "agent plugin",
+};
+
 /** Directory prefixes and what their files are. */
 const PREFIXES: [string, string][] = [
   [".claude/commands/", "agent command"],
@@ -58,6 +67,12 @@ const PREFIXES: [string, string][] = [
   [".github/workflows/", "CI workflow"],
   [".husky/", "git hook"],
   [".githooks/", "git hook"],
+  // Every other folder of the harness table (src/utils/harness-paths.ts): other harnesses' skills
+  // and rule folders, so a folder kit reads is never missing from a pulled range.
+  ...harnessPaths({ base: "project", shape: "dir" }).map((h): [string, string] => [
+    `${projectRel(h)}/`,
+    FOLDER_KIND[h.surface] ?? "agent file",
+  ]),
 ];
 
 /** What an agent or editor does with this path, or null when it is not such a file. */

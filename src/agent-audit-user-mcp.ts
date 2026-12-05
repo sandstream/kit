@@ -17,7 +17,7 @@
  */
 import { parse as parseToml } from "smol-toml";
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { relative, sep } from "node:path";
 import { auditMcpServers, auditMcpStdio, isLoopbackUrl } from "./agent-audit.js";
 import { mcpLaunchRows } from "./agent-audit-mcp-launch.js";
 import type { SecurityCheckResult } from "./check-security.js";
@@ -209,20 +209,18 @@ export function userMcpRows(opts: {
   root: string;
   home: string;
   claude: { file: string; shown: string };
-  codex: { dir: string; shown: string };
+  codex: { file: string; shown: string };
   atHomeClaude: boolean;
   skipCodex: boolean;
 }): SecurityCheckResult[] {
   const { root, home, claude, codex } = opts;
-  const codexShown = `${codex.shown}/config.toml`;
+  const codexShown = codex.shown;
   return [
     ...configRows(claude.file, claude.shown, (t) =>
       claudeServerBlocks(t, claude.shown, home, root, !opts.atHomeClaude),
     ),
     ...(opts.skipCodex
       ? []
-      : configRows(join(codex.dir, "config.toml"), codexShown, (t) =>
-          codexServerBlocks(t, codexShown, root),
-        )),
+      : configRows(codex.file, codexShown, (t) => codexServerBlocks(t, codexShown, root))),
   ];
 }

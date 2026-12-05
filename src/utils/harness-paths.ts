@@ -75,10 +75,8 @@ const COPILOT_SKILLS =
 const COPILOT_INSTRUCTIONS =
   "docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions (read 2026-12-05)";
 
-/** Readers that do not read other harnesses' skill folders yet (decision-sweep Wave 2, item 2.2). */
-const SKILLS_UNREAD: readonly HarnessReader[] = ["agent-audit", "skill-posture", "agent-sbom"];
-const USER_SKILLS_UNREAD: readonly HarnessReader[] = ["agent-audit-user", "skill-posture"];
-const RULES_UNREAD: readonly HarnessReader[] = ["agent-audit", "triage-instructions"];
+/** Gemini CLI's custom commands are TOML whose `!{…}` runs shell: reading them is its own decision. */
+const COMMANDS_UNREAD: readonly HarnessReader[] = ["agent-audit", "triage-instructions"];
 
 type Spec = Omit<HarnessPath, "harness" | "surface" | "base" | "parts">;
 
@@ -140,7 +138,6 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     source: CLAUDE_MEMORY,
     label: "rule",
     suffix: ".md",
-    unread: ["agent-audit"],
   }),
   p("Claude Code", "rules", "home", ".claude/rules", {
     shape: "dir",
@@ -242,20 +239,18 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
   p("Cursor", "rules", "project", ".cursor/rules", {
     shape: "dir",
     source: "unverified: cursor.com/docs/context/rules, not re-read",
+    label: "Cursor rule",
     suffix: ".mdc",
-    unread: ["agent-audit"],
   }),
   p("Cursor", "skills", "project", ".cursor/skills", {
     shape: "dir",
     source: GROK_SKILLS,
     label: "Cursor skill",
-    unread: SKILLS_UNREAD,
   }),
   p("Cursor", "skills", "home", ".cursor/skills", {
     shape: "dir",
     source: GROK_SKILLS,
     label: "Cursor user skill",
-    unread: USER_SKILLS_UNREAD,
   }),
   p("Cursor", "mcp", "project", ".cursor/mcp.json", {
     shape: "file",
@@ -272,13 +267,11 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     shape: "dir",
     source: GROK_SKILLS,
     label: "Grok skill",
-    unread: SKILLS_UNREAD,
   }),
   p("Grok", "skills", "home", ".grok/skills", {
     shape: "dir",
     source: GROK_SKILLS,
     label: "Grok user skill",
-    unread: USER_SKILLS_UNREAD,
   }),
 
   // Gemini CLI
@@ -290,13 +283,11 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     shape: "dir",
     source: "geminicli.com/docs/cli/skills (read 2026-12-05)",
     label: "Gemini skill",
-    unread: SKILLS_UNREAD,
   }),
   p("Gemini CLI", "skills", "home", ".gemini/skills", {
     shape: "dir",
     source: "geminicli.com/docs/cli/skills (read 2026-12-05)",
     label: "Gemini user skill",
-    unread: USER_SKILLS_UNREAD,
   }),
   p("Gemini CLI", "mcp", "project", ".gemini/settings.json", {
     shape: "file",
@@ -310,7 +301,7 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     source: "geminicli.com/docs/cli/custom-commands",
     suffix: ".toml",
     note: "custom commands; `!{…}` in one runs shell",
-    unread: RULES_UNREAD,
+    unread: COMMANDS_UNREAD,
   }),
   p("Gemini CLI", "commands", "home", ".gemini/commands", {
     shape: "dir",
@@ -325,13 +316,11 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     shape: "dir",
     source: "opencode.ai/docs/skills (read 2026-12-05)",
     label: "OpenCode skill",
-    unread: SKILLS_UNREAD,
   }),
   p("OpenCode", "skills", "home", ".config/opencode/skills", {
     shape: "dir",
     source: "opencode.ai/docs/skills (read 2026-12-05)",
     label: "OpenCode user skill",
-    unread: USER_SKILLS_UNREAD,
   }),
   p("OpenCode", "mcp", "project", "opencode.json", {
     shape: "file",
@@ -358,27 +347,25 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
   }),
   p("GitHub Copilot", "rules", "project", ".github/instructions", {
     shape: "dir",
+    label: "Copilot instruction",
     source: COPILOT_INSTRUCTIONS,
     suffix: ".instructions.md",
-    unread: RULES_UNREAD,
   }),
   p("GitHub Copilot", "rules", "project", ".github/prompts", {
     shape: "dir",
+    label: "Copilot prompt",
     source: "code.visualstudio.com/docs/copilot/customization/prompt-files (read 2026-12-05)",
     suffix: ".prompt.md",
-    unread: RULES_UNREAD,
   }),
   p("GitHub Copilot", "skills", "project", ".github/skills", {
     shape: "dir",
     source: COPILOT_SKILLS,
     label: "Copilot skill",
-    unread: SKILLS_UNREAD,
   }),
   p("GitHub Copilot", "skills", "home", ".copilot/skills", {
     shape: "dir",
     source: COPILOT_SKILLS,
     label: "Copilot user skill",
-    unread: USER_SKILLS_UNREAD,
   }),
   p("GitHub Copilot", "mcp", "project", ".vscode/mcp.json", {
     shape: "file",
@@ -394,9 +381,9 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
   }),
   p("Cline", "rules", "project", ".clinerules", {
     shape: "dir",
+    label: "Cline rule",
     source: "docs.cline.bot/features/cline-rules (read 2026-12-05)",
     suffix: ".md",
-    unread: RULES_UNREAD,
   }),
 
   // Windsurf (docs.windsurf.com now redirects to Devin's docs, which import these paths)
@@ -406,25 +393,25 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
   }),
   p("Windsurf", "rules", "project", ".windsurf/rules", {
     shape: "dir",
+    label: "Windsurf rule",
     source: "docs.devin.ai/desktop/cascade/memories (read 2026-12-05)",
     suffix: ".md",
-    unread: RULES_UNREAD,
   }),
 
   // Roo Code
   p("Roo Code", "rules", "project", ".roo/rules", {
     shape: "dir",
+    label: "Roo Code rule",
     source: "roocodeinc.github.io/Roo-Code/features/custom-instructions (read 2026-12-05)",
     suffix: ".md",
-    unread: RULES_UNREAD,
   }),
 
   // Kiro
   p("Kiro", "rules", "project", ".kiro/steering", {
     shape: "dir",
+    label: "Kiro steering file",
     source: "kiro.dev/docs/steering (read 2026-12-05)",
     suffix: ".md",
-    unread: RULES_UNREAD,
   }),
 
   // Augment

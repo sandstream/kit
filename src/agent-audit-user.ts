@@ -433,13 +433,24 @@ function userHookFileRows(root: string, file: string, shown: string): SecurityCh
   return [...rows, ...hookScriptRows(body, root, shown)];
 }
 
+/** The user-level MCP configs the user audit reads, from the harness table. */
+const USER_MCP = pathsReadBy("agent-audit-user", { surface: "mcp" });
+
 /** Where Claude Code's and Codex's user MCP configs are, and which the project audit already reads. */
 function userMcpPlaces(root: string, home: string, env: Record<string, unknown>) {
+  // The files come from the harness table: Claude Code's `~/.claude.json`, Codex's `config.toml`.
+  const [claudeRow] = USER_MCP.filter((h) => h.base === "home");
+  const [codexRow] = USER_MCP.filter((h) => h.base === "codex-home");
   const dir = typeof env.CLAUDE_CONFIG_DIR === "string" ? env.CLAUDE_CONFIG_DIR.trim() : "";
+  const claudeName = claudeRow!.parts.join("/");
   const claude = dir
-    ? { file: join(dir, ".claude.json"), shown: "$CLAUDE_CONFIG_DIR/.claude.json" }
-    : { file: join(home, ".claude.json"), shown: "~/.claude.json" };
-  const codex = codexHome(home, env);
+    ? { file: join(dir, ...claudeRow!.parts), shown: `$CLAUDE_CONFIG_DIR/${claudeName}` }
+    : { file: join(home, ...claudeRow!.parts), shown: shownPath(claudeRow!) };
+  const codexDir = codexHome(home, env);
+  const codex = {
+    file: join(codexDir.dir, ...codexRow!.parts),
+    shown: shownPath(codexRow!, codexDir.shown),
+  };
   const atHome = sameDir(root, home);
   return {
     root,
@@ -447,7 +458,7 @@ function userMcpPlaces(root: string, home: string, env: Record<string, unknown>)
     claude,
     codex,
     atHomeClaude: atHome && sameDir(dirname(claude.file), root),
-    skipCodex: atHome && sameDir(codex.dir, join(root, ".codex")),
+    skipCodex: atHome && sameDir(codexDir.dir, join(root, ".codex")),
   };
 }
 

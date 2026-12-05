@@ -79,7 +79,7 @@ import {
   trufflehogHistoryGap,
   type BasicSecretMatch,
 } from "./history-secret-evidence.js";
-import { scanTrackedProviderSecrets, type ProviderSecretHit } from "./tracked-secret-shapes.js";
+import { scanTrackedProviderSecrets, type TrackedSecretScan } from "./tracked-secret-shapes.js";
 
 export { parseSecretsIgnore, type SecretsIgnoreEntry } from "./history-secret-evidence.js";
 
@@ -1369,12 +1369,18 @@ async function checkBasicSecretScan(
   const { matches, gap: grepGap } = readBasicSecretGrep(process);
   const provider = await scanTrackedProviderSecrets(root);
   const gap = grepGap ?? provider.gap;
-  const files = [...new Set([...provider.hits.map((h) => h.file), ...basicSecretFiles(matches)])];
+  const files = [
+    ...new Set([
+      ...provider.hits.map((h) => h.file),
+      ...provider.upstream.map((h) => h.file),
+      ...basicSecretFiles(matches),
+    ]),
+  ];
   if (!gap && !scopeLimit && !hasHistory && files.length === 0) return NO_HISTORY_SECRET_SCOPE;
 
   const limitation =
     "the Git grep fallback covers tracked working-tree text only. Install TruffleHog to scan Git history";
-  const detail = basicScanDetail(files.length, matches.length, provider.hits);
+  const detail = basicScanDetail(files.length, matches.length, provider);
   return scannerEvidence(
     {
       ...HISTORY_SECRET_SCAN,
@@ -1396,12 +1402,26 @@ async function checkBasicSecretScan(
   );
 }
 
-function basicScanDetail(files: number, matches: number, provider: ProviderSecretHit[]): string {
-  if (provider.length) {
-    const list = provider.map((h) => `${h.file} (${h.labels.join(", ")})`).join("; ");
-    const others = files - provider.length;
+function basicScanDetail(files: number, matches: number, scan: TrackedSecretScan): string {
+  const list = (hits: TrackedSecretScan["hits"]) =>
+    hits.map((h) => `${h.file} (${h.labels.join(", ")})`).join("; ");
+  const parts: string[] = [];
+  if (scan.hits.length) {
+    parts.push(
+      `${scan.hits.length} tracked file(s) with provider-shaped keys that kit's secret patterns match: ${list(scan.hits)}`,
+    );
+  }
+  // gitleaks' rules are unverified shapes from pinned upstream data: reported, never a fail.
+  if (scan.upstream.length) {
+    parts.push(
+      `${scan.upstream.length} tracked file(s) matching gitleaks ${scan.upstreamVersion ?? ""} rules for vendors kit has no pattern for: ${list(scan.upstream)}`,
+    );
+  }
+  const named = new Set([...scan.hits, ...scan.upstream].map((h) => h.file)).size;
+  if (parts.length) {
+    const others = files - named;
     const rest = others > 0 ? `, and ${others} other file(s) with unverified matches` : "";
-    return `${provider.length} tracked file(s) with provider-shaped keys that kit's secret patterns match: ${list}${rest}`;
+    return `${parts.join("; ")}${rest}`;
   }
   if (files) return `${files} file(s) with unverified secret-shaped strings in the working tree`;
   return matches
