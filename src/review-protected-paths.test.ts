@@ -140,13 +140,7 @@ it("protects gate-bash's refusal rules that live outside install-gate*", () => {
       classifyProtectedPaths(refusalRules, rules),
       refusalRules.map((path) => ({ path, classes: ["permissions"] })),
     );
-    assert.deepEqual(
-      classifyProtectedPaths(
-        ["src/gate-identity.ts", "src/gate-settings.ts", "src/gh-pr.ts"],
-        rules,
-      ),
-      [],
-    );
+    assert.deepEqual(classifyProtectedPaths(["src/gate-identity.ts", "src/gh-pr.ts"], rules), []);
   }
 });
 
@@ -173,11 +167,79 @@ it("protects the modules the gates read a refusal from outside install-gate*", (
     // Exact files: their tests and same-named neighbours stay ordinary.
     assert.deepEqual(
       classifyProtectedPaths(
+        ["src/trail-guard-accept.test.ts", "src/triage-gate.test.ts", "src/release-urls.ts"],
+        rules,
+      ),
+      [],
+    );
+  }
+});
+
+it("protects the rest of what a gate's verdict is computed from, as exact files", () => {
+  // Re-traced from src/commands/gate.ts, src/gate.ts and src/gate-run.ts: the deny rules and the
+  // reading of a gate hook command, the settings files the matcher and the exfil refusal read,
+  // the triage run and cooling period behind the install refusal, the signed profile gate-egress
+  // and gate-fs load, and the entries that dispatch a gate verb.
+  const verdictModules = [
+    "src/agent-config-strict.ts",
+    "src/agent-config-hook-liveness.ts",
+    "src/portable-gate.ts",
+    "src/kit-wrapper.ts",
+    "src/gate-settings.ts",
+    "src/gate-liveness-user.ts",
+    "src/utils/shellSplit.ts",
+    "src/triage.ts",
+    "src/triage-npm-bins.ts",
+    "src/triage-warnings.ts",
+    "src/triage-cargo.ts",
+    "src/triage-gem.ts",
+    "src/triage-go.ts",
+    "src/triage-registry.ts",
+    "src/triage-cooling.ts",
+    "src/triage-cooling-npm-advisories.ts",
+    "src/triage-cooling-pypi.ts",
+    "src/triage-current-version.ts",
+    "src/triage-sandbox.ts",
+    "src/triage-sandbox-binary.ts",
+    "src/triage-sandbox-blob.ts",
+    "src/airgap/config.ts",
+    "src/agent-sbom.ts",
+    "src/skill-triage-binding.ts",
+    "src/utils/powershell-download-exec.ts",
+    "src/profile/schema.ts",
+    "src/profile/sign.ts",
+    "src/signed-file-pair.ts",
+    "src/identity.ts",
+    "src/cli.ts",
+    "src/gate.ts",
+    "src/gate-run.ts",
+    "src/cli-policy.ts",
+    "src/command-validation.ts",
+    // Already covered by the src/install-gate prefix (#1327 split it out of install-gate.ts).
+    "src/install-gate-heredoc.ts",
+  ];
+  for (const rules of [loadProtectedPathRules(process.cwd()), DEFAULT_PROTECTED_PATH_RULES]) {
+    assert.deepEqual(
+      classifyProtectedPaths(verdictModules, rules),
+      verdictModules.map((path) => ({ path, classes: ["permissions"] })),
+    );
+    // Exact files: their tests, the CLI's other modules and the triage command's prompts stay ordinary.
+    assert.deepEqual(
+      classifyProtectedPaths(
         [
-          "src/trail-guard-accept.test.ts",
-          "src/triage-gate.test.ts",
-          "src/triage.ts",
-          "src/release-urls.ts",
+          "src/triage.test.ts",
+          "src/triage-cooling.test.ts",
+          "src/agent-config-strict.test.ts",
+          "src/gate-run.test.ts",
+          "src/cli-error.ts",
+          "src/cli-shared.ts",
+          "src/triage-prompt.ts",
+          "src/triage-review.ts",
+          "src/profile/hooks.ts",
+          "src/airgap/provenance.ts",
+          "src/agent-config-user.ts",
+          "src/gate-identity.ts",
+          "src/utils/flags.ts",
         ],
         rules,
       ),
