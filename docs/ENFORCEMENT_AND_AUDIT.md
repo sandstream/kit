@@ -23,10 +23,29 @@ Deterministic, fail-closed, zero-LLM:
   It checks the URL's parsed host (userinfo, ports, case and IDN normalized by the URL parser)
   against the signed `[scope].egress`, and denies a URL that is not an absolute `http(s)` URL.
   Where it is wired, an entry that misses one of the three tools fails the same row, and
-  `kit agent-config --broker-gate` widens it. Not gated: Claude Code's `WebSearch` and MCP fetch
-  tools, and every fetch or browser tool of Codex, Cursor, Cline, Gemini CLI, OpenCode, Kiro,
-  Amazon Q, Factory Droid, Augment and Antigravity, where `gate-egress` is not wired;
-  `kit agent-config --broker-gate` prints that list.
+  `kit agent-config --broker-gate` widens it.
+
+  In Codex, `--broker-gate` appends a `[[hooks.PreToolUse]]` group of its own, matcher `^Bash$`,
+  running `gate-egress` to `.codex/config.toml`, and with `--user` to `$CODEX_HOME/config.toml`.
+  Codex sends every shell call, `exec_command` included, as the `Bash` tool with the command at
+  `tool_input.command`; the gate reads it as a string or as an argv list, and denies a command it
+  cannot read in full (a list with an item that is not text, a command that is not text, a `Bash`
+  call with no command). Per Codex's hooks page (learn.chatgpt.com/docs/hooks, read 2026-12-05,
+  no date on the page), matching hooks "start concurrently" and any one of them can block, so the
+  second group on `^Bash$` gates beside `gate-bash`; a group of its own leaves `gate-bash`'s groups
+  and their trust hashes as they were. Codex runs the new hook only after you trust it in `/hooks`;
+  kit never writes the trust record, and the output and the `codex install-gate trust` row name the
+  step (until then, network targets in Codex shell commands go unchecked). The
+  `codex trusted hooks not kit's` row counts kit's `gate-egress` hook as kit's. Where Claude Code's
+  `gate-egress` is wired and kit's Codex `gate-bash` is too but Codex's `gate-egress` is not (a
+  `--broker-gate` run before Codex was covered), `enforcement gate liveness` fails and names
+  `kit agent-config --broker-gate`, which adds the group in place.
+
+  Not gated: Claude Code's `WebSearch` and MCP fetch tools; Codex's MCP tools, and Codex's
+  `WebSearch`, a hosted tool that, per the same page, does not use "the local function-tool hook
+  path", so no hook sees it (Codex has no local fetch tool); and every fetch or browser tool of
+  Cursor, Cline, Gemini CLI, OpenCode, Kiro, Amazon Q, Factory Droid, Augment and Antigravity,
+  where `gate-egress` is not wired. `kit agent-config --broker-gate` prints that list.
 
   `gate-bash` is also wired on Claude Code's `PreSkillShellCommand` event (matcher `Bash|PowerShell`,
   `onFailure: "block"`). A skill's injected shell commands (`` !`cmd` `` lines and ` ```! ` blocks,
@@ -245,7 +264,7 @@ Most gates and limits exist but stay off until you turn them on. Measured on 7.6
 |---|---|---|---|
 | `gate-bash` (install gate, nested-agent and orchestration MCP tools) | **on** (`Bash\|PowerShell`) | **on** (`^Bash$`, once you trust the hook in Codex) | — |
 | `gate-env` (plaintext secrets into `.env*`) | **on** (`Write\|Edit\|NotebookEdit`) | not wired | Claude Code only |
-| `gate-egress` (network outside the signed `[scope].egress`, shell commands and `WebFetch`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
+| `gate-egress` (network outside the signed `[scope].egress`, shell commands and `WebFetch`) | off | off (`^Bash$` shell commands; `WebSearch` is hosted and cannot be hooked) | `kit agent-config --broker-gate` (Codex: once you trust the hook in `/hooks`) |
 | `gate-fs` (writes outside the signed `[scope].fs`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
 | `gate-limits` (`max_session_minutes`, `max_tool_calls_per_session`, `max_child_agents`) | off, and no limit set | not wired | `kit agent-config --limits-gate` plus the limits under `[governance.agent]`, Claude Code only |
 | Cooling for new releases (`[supply_chain] min_release_age_days`) | **14 days, enforced** | **14 days, enforced** | on; `min_release_age_enforce = false` makes it a warning |

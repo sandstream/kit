@@ -192,7 +192,7 @@ function floorLines(f: UserReadFloor): string[] {
 export function userFloorCoverage(): string[] {
   return [
     `Claude Code: gate-bash, gate-env, ${KIT_READ_DENY_RULES.length} Read deny rules, sandbox denyRead (~/.claude/settings.json)`,
-    "Codex: gate-bash only, once trusted in /hooks (no gate-env: apply_patch sends patch text, not a file write; no read deny rule)",
+    "Codex: gate-bash, and gate-egress with --broker-gate, once trusted in /hooks (no gate-env: apply_patch sends patch text, not a file write; no read deny rule)",
     "No user-level floor (run `kit agent-config` in each project): Amazon Q, Kiro, Factory Droid, Augment, Antigravity, Gemini CLI, Cursor, OpenCode, Cline, Aider (no pre-tool hook at all)",
   ];
 }

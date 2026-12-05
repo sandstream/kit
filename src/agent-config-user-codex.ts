@@ -14,9 +14,11 @@
  * project gate is TOML too. The same page says Codex warns at startup when one layer declares hooks
  * in both files; `kit memory install` writes `hooks.json`, so the output says so when it is there.
  *
- * Only gate-bash: Codex sends `apply_patch` with the patch text in `tool_input.command`, which is
- * not the file write `gate-env` reads. The matchers are the project's: `^Bash$` and the MCP tools
- * that start an agent.
+ * gate-bash, and gate-egress with `--broker-gate`: Codex sends `apply_patch` with the patch text in
+ * `tool_input.command`, which is not the file write `gate-env` reads. The matchers are the
+ * project's: `^Bash$` and the MCP tools that start an agent for gate-bash, `^Bash$` for gate-egress
+ * (src/agent-config-codex-egress.ts). A user-level gate-egress runs in every project, and denies
+ * every network target it reads where no signed `[scope].egress` is verified.
  *
  * The text is appended, as for the project file, so the user's comments and order stay. The result
  * is parsed before anything is written: a config whose `hooks` cannot take an appended table (an
@@ -28,7 +30,9 @@ import { join, posix } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { codexGateTomlBlock, kitGateInvocation, replaceTomlGateCommand } from "./agent-config.js";
 import { codexHome } from "./agent-audit-user.js";
-import { codexGateHooks, codexGateTrust } from "./codex-hook-trust.js";
+import { codexGateHooks, codexGateTrust, codexKitHooks } from "./codex-hook-trust.js";
+import { withCodexEgressGate } from "./agent-config-codex-egress.js";
+import { kitSubcommandInvocation } from "./kit-gate-command.js";
 import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
 import { isReadOnlyMode } from "./read-only-mode.js";
 
@@ -39,6 +43,14 @@ export interface UserCodexGateResult {
   detail?: string;
   /** Steps a person takes before Codex runs the hook; empty once both hooks are trusted. */
   next?: string[];
+  /** kit's gate-egress hook is in the file after the run. */
+  egress?: boolean;
+}
+
+/** What `installUserCodexGate` writes besides gate-bash. */
+export interface UserCodexGateOptions {
+  /** `--broker-gate`: also write kit's gate-egress hook. */
+  egress?: boolean;
 }
 
 function textOf(path: string): string | null {
@@ -50,6 +62,18 @@ function textOf(path: string): string | null {
 }
 
 const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+/**
+ * The config with kit's gates refreshed and any missing block appended; gate-egress is added only
+ * when `egress` is set, and refreshed where it is already kit's. Pure.
+ */
+function withKitGates(existing: string, desired: string, egress: boolean): string {
+  const withBash = withKitGate(existing, desired);
+  const egressCommand = kitSubcommandInvocation("gate-egress");
+  return egress
+    ? withCodexEgressGate(withBash, egressCommand)
+    : replaceTomlGateCommand(withBash, "gate-egress", egressCommand);
+}
 
 /** The config with kit's gate refreshed and any missing block appended. Pure. */
 function withKitGate(existing: string, desired: string): string {
@@ -84,6 +108,7 @@ function twoFormatNote(dir: string, shown: string): string | undefined {
 export async function installUserCodexGate(
   home: string = homedir(),
   env: Record<string, unknown> = process.env,
+  opts: UserCodexGateOptions = {},
 ): Promise<UserCodexGateResult> {
   const codex = codexHome(home, env);
   const path = join(codex.dir, "config.toml");
@@ -97,7 +122,7 @@ export async function installUserCodexGate(
     const detail = `${path} is not valid TOML (${why(err)}); refusing to change it. Fix it, then re-run`;
     return { file, action: "failed", detail };
   }
-  const next = withKitGate(existing, kitGateInvocation());
+  const next = withKitGates(existing, kitGateInvocation(), opts.egress === true);
   try {
     parseToml(next);
   } catch (err) {
@@ -105,7 +130,13 @@ export async function installUserCodexGate(
     return { file, action: "failed", detail };
   }
   const note = twoFormatNote(codex.dir, file);
-  const base = { file, next: trustSteps(path, file, next), ...(note ? { detail: note } : {}) };
+  const egress = codexKitHooks(next).some((h) => h.gate === "gate-egress");
+  const base = {
+    file,
+    next: trustSteps(path, file, next),
+    egress,
+    ...(note ? { detail: note } : {}),
+  };
   if (next === existing && before !== null) return { ...base, action: "unchanged" };
   try {
     mkdirSync(codex.dir, { recursive: true });
@@ -123,6 +154,11 @@ export function describeUserCodexGate(r: UserCodexGateResult): string[] {
   for (const step of r.next ?? []) lines.push(`  next: ${step}`);
   if (r.action !== "failed" && r.action !== "skipped") {
     lines.push("  gate-bash: Bash and the MCP tools that start an agent, in every project");
+    lines.push(
+      r.egress
+        ? "  gate-egress: Bash, in every project; it denies every network target it reads where no signed [scope].egress is verified (Codex's WebSearch is hosted and cannot be hooked)"
+        : "  gate-egress: not written (opt in with --broker-gate)",
+    );
     lines.push("  gate-env: not written (Codex sends apply_patch as patch text, not a file write)");
   }
   return lines;

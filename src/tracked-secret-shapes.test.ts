@@ -7,11 +7,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { crc32 } from "node:zlib";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { checkSecretsInCode } from "./check-security.js";
+import { redactSecrets } from "./utils/redactSecrets.js";
 import { providerSecretLabels, scanTrackedProviderSecrets } from "./tracked-secret-shapes.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -159,5 +161,62 @@ describe("scanTrackedProviderSecrets and the secrets scan row", () => {
     } finally {
       rmTemp(dir);
     }
+  });
+});
+
+/**
+ * GitHub's tokens end in a CRC32 of the token, base62-encoded into six characters with leading
+ * zeros (https://github.blog/engineering/platform-security/behind-githubs-new-authentication-token-formats/),
+ * and npm's follow the same format (https://github.blog/changelog/2021-09-23-npm-has-a-new-access-token-format/).
+ * A string of the shape whose checksum does not hold was not issued by either, so the fallback
+ * does not report it as that token. These helpers build the checksum with Node's own `zlib.crc32`,
+ * apart from the code under test, over the 30 characters after the prefix, in the 0-9A-Za-z order.
+ */
+describe("providerSecretLabels on GitHub and npm token checksums", () => {
+  const ORDER = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+  const base62 = (n: number) => {
+    let out = "";
+    for (let v = n; v > 0; v = Math.floor(v / 62)) out = ORDER[v % 62] + out;
+    return out.padStart(6, "0");
+  };
+  const BODY = "FakeKitTestKey0123456789FakeKi";
+  const token = (prefix: string, checksum = base62(crc32(BODY))) =>
+    [prefix, BODY + checksum].join("_");
+  const cases: Array<[string, string]> = [
+    ["ghp", "github-classic-pat"],
+    ["gho", "github-oauth"],
+    ["ghu", "github-server-token"],
+    ["ghs", "github-server-token"],
+    ["ghr", "github-server-token"],
+    ["npm", "npm-token"],
+  ];
+
+  it("reports a token whose last six characters are the CRC32 of its body", () => {
+    for (const [prefix, label] of cases) {
+      assert.deepEqual(providerSecretLabels(`TOKEN=${token(prefix)}`), [label], prefix);
+    }
+  });
+
+  it("does not report a token of the same shape whose checksum does not hold", () => {
+    const wrong = base62((crc32(BODY) + 1) >>> 0);
+    for (const [prefix] of cases) {
+      assert.deepEqual(providerSecretLabels(`TOKEN=${token(prefix, wrong)}`), [], prefix);
+      assert.deepEqual(providerSecretLabels(`TOKEN=${token(prefix, "000000")}`), [], prefix);
+    }
+  });
+
+  it("still redacts a token whose checksum does not hold: redaction goes by shape", () => {
+    for (const [prefix] of cases) {
+      const fake = token(prefix, "000000");
+      assert.equal(redactSecrets(`TOKEN=${fake}`).includes(fake), false, prefix);
+    }
+  });
+
+  it("checks no checksum where the format documents none: a longer GitHub token still counts", () => {
+    // `ghp_` with 40 characters is not the documented 40-character token, so nothing is checked.
+    const longer = ["ghp", `${BODY}0000000000`].join("_");
+    assert.deepEqual(providerSecretLabels(longer), ["github-classic-pat"]);
+    const fine = ["github", "pat", `${BODY.slice(0, 22)}_${BODY}${BODY}`].join("_");
+    assert.deepEqual(providerSecretLabels(fine), ["github-fine-pat"]);
   });
 });
