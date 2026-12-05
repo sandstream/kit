@@ -140,7 +140,7 @@ function coverage() {
   return { ok: false, detail };
 }
 
-// CI's test-growth cap (.github/workflows/pr-hygiene.yml): over 400 net new test lines needs a
+// CI's test-growth cap (.github/workflows/ci.yml): over 400 net new test lines needs a
 // `Test-Growth: <reason>` commit trailer.
 function testGrowth() {
   try {

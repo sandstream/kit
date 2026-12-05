@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -305,5 +306,28 @@ describe("session URLs in commit messages and the REST PR lookup", () => {
     assert.equal(prTextVerdict({ ok: true, stdout: dirty }).ok, false);
     const nullBody = JSON.stringify([{ title: `t ${SESSION}`, body: null }]);
     assert.equal(prTextVerdict({ ok: true, stdout: nullBody }).ok, false);
+  });
+});
+
+// scripts/prepush.mjs said the test-growth cap ran in pr-hygiene.yml after it moved to ci.yml
+// (kit-research review-loop-scope-creep-vs-kit, G5). A comment that names a workflow is a pointer
+// a reader follows, so it is held to the files.
+describe("the workflows prepush.mjs names", () => {
+  const prepush = readFileSync(join(root, "scripts", "prepush.mjs"), "utf8");
+  const workflows = join(root, ".github", "workflows");
+
+  it("exist", () => {
+    const named = [...prepush.matchAll(/\.github\/workflows\/([\w.-]+\.ya?ml)/g)].map((m) => m[1]!);
+    assert.ok(named.length > 0);
+    for (const file of named) assert.ok(existsSync(join(workflows, file)), file);
+  });
+
+  it("include the one that runs scripts/test-growth.mjs, beside the test-growth step", () => {
+    const runs = readdirSync(workflows).filter((f) =>
+      /run: node scripts\/test-growth\.mjs/.test(readFileSync(join(workflows, f), "utf8")),
+    );
+    assert.deepEqual(runs, ["ci.yml"]);
+    const comment = /\/\/ CI's test-growth cap \(\.github\/workflows\/([\w.-]+)\)/.exec(prepush);
+    assert.equal(comment?.[1], runs[0]);
   });
 });
