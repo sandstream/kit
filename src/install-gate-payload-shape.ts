@@ -4,9 +4,10 @@
  * harness that renamed its command field, or a payload kit has never seen, passed every command
  * (kit-research open-items-2026-11-25 #6). This module tells the two apart:
  *
- * - allowed: an empty body, an event that names no tool, and a tool that is not a shell tool (Gemini
- *   CLI and Cline run the gate for every tool; Claude Code's orchestration group for MCP tools);
- * - denied: a payload that is not a JSON object; a command field that is not text or a list; a
+ * - allowed: an event that names no tool, and a tool that is not a shell tool (Gemini CLI and Cline
+ *   run the gate for every tool; Claude Code's orchestration group for MCP tools);
+ * - denied: a payload that is not a JSON object; an empty body or `{}` (gate-bash only, through
+ *   emptyPayloadReason: no harness kit wires sends one, so it is a payload kit cannot read); a command field that is not text or a list; a
  *   shell tool, or Cursor's `beforeShellExecution`, with no command; an object that names neither a
  *   tool, an event nor a command.
  *
@@ -44,6 +45,19 @@ function isShellCall(tool: string | undefined, event: string | undefined): boole
 }
 
 const DENY = "so kit cannot tell what would run; it is blocked (fail-closed).";
+
+/**
+ * Why gate-bash refuses an empty payload: an empty body (which gate-bash reads as `{}`) or `{}`.
+ * Every harness kit wires names a tool, an event or a command (the fixtures in
+ * install-gate-payload-shape.test.ts), so an empty object is a payload kit cannot read, not "no
+ * shell command here". unrecognisedPayloadReason still allows `{}`: gate-egress shares it, and
+ * this change is gate-bash's.
+ */
+export function emptyPayloadReason(payload: unknown): string | undefined {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return undefined;
+  if (Object.keys(payload).length > 0) return undefined;
+  return `the hook payload is empty (no body, or {}), and no harness kit wires sends one, ${DENY}`;
+}
 
 /**
  * Why gate-bash refuses this payload's shape, or undefined when the shape is one it knows.
