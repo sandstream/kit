@@ -8,7 +8,11 @@ import { cmdTriageMcp } from "./triage-mcp.js";
 import { discoverPlugins } from "../agent-sbom.js";
 import { scanPluginManifest, manifestHasHighRisk } from "../plugin-triage.js";
 import { triageVaultConfig } from "../vault-triage.js";
-import { triageModelArtifact } from "../model-artifact-triage.js";
+import {
+  triageModelArtifact,
+  triageModelFolder,
+  walkModelFolder,
+} from "../model-artifact-triage.js";
 import { existsSync, statSync } from "node:fs";
 import { redactSecrets } from "../utils/redactSecrets.js";
 import { npmDepTarget } from "../npm-dep-spec.js";
@@ -615,13 +619,25 @@ async function cmdTriageCheckDeps(): Promise<boolean> {
   return false;
 }
 
+/** Size of a model file, or that the path is a folder. Best-effort: classification works from the name alone. */
+function statModelPath(path: string): { sizeBytes?: number; isFolder: boolean } {
+  try {
+    const st = statSync(path);
+    return st.isDirectory() ? { isFolder: true } : { sizeBytes: st.size, isFolder: false };
+  } catch {
+    return { isFolder: false };
+  }
+}
+
 /**
  * `kit triage model <path>` — deterministic, zero-LLM triage of an untrusted AI
  * artifact (model weights / dataset) BEFORE loading it into an inference runtime.
  * Classifies the format's load-time risk (code-exec pickle family = fail; gguf/onnx
  * loader-hardening + data-only = advisory) and flags unverified provenance. A
- * `<path>.sha256` or `<path>.sig` sidecar counts as verified provenance. Exits
- * non-zero on a high-confidence (code-exec) finding.
+ * `<path>.sha256` or `<path>.sig` sidecar counts as verified provenance. A folder is
+ * walked (bounded, no symlinks followed) and every file classified, so a pickle
+ * `pytorch_model.bin` fails a folder as it fails on its own. Exits non-zero on a
+ * high-confidence (code-exec) finding.
  */
 async function cmdTriageModel(args: string[]): Promise<boolean> {
   const json = hasFlag(args, "--json");
@@ -631,16 +647,11 @@ async function cmdTriageModel(args: string[]): Promise<boolean> {
     console.error("usage: kit triage model <path> [--scan-bytes] [--json]");
     return false;
   }
-  let sizeBytes: number | undefined;
-  if (existsSync(path)) {
-    try {
-      sizeBytes = statSync(path).size;
-    } catch {
-      /* stat is best-effort; classification works from the name alone */
-    }
-  }
+  const { sizeBytes, isFolder } = statModelPath(path);
   const provenanceVerified = existsSync(`${path}.sha256`) || existsSync(`${path}.sig`);
-  const r = triageModelArtifact(path, { sizeBytes, provenanceVerified });
+  const r = isFolder
+    ? triageModelFolder(path, walkModelFolder(path), { provenanceVerified })
+    : triageModelArtifact(path, { sizeBytes, provenanceVerified });
 
   // Optional byte-level layer: delegate to a locally-installed ClamAV. kit records the
   // verdict; it never becomes the AV. `malicious` forces an overall fail; a scanerror /
