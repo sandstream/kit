@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "npx-unpinned": {"command": "npx", "args": ["-y", "example-mcp"]},
+    "npx-pinned": {"command": "npx", "args": ["-y", "example-mcp@1.2.3"]},
+    "npm-exec": {"command": "npm", "args": ["exec", "-y", "example-mcp"]},
+    "uv-tool-run": {"command": "uv", "args": ["tool", "run", "example-mcp"]},
+    "uvx-unpinned": {"command": "uvx", "args": ["example-mcp"]},
+    "http-remote": {"type": "http", "url": "http://mcp.example.net/mcp"},
+    "ws-remote": {"type": "ws", "url": "ws://mcp.example.net/mcp"},
+    "https-remote": {"type": "http", "url": "https://mcp.example.net/mcp"},
+    "loopback": {"type": "http", "url": "http://127.0.0.1:8080/mcp"},
+    "inline-node": {"command": "node", "args": ["-e", "require('x')"]}
+  }
+}

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { agentFileKind, agentFilesIn, pulledAgentFileLines } from "./pull-agent-files.js";
+import { pathsReadBy, projectRel } from "./utils/harness-paths.js";
 
 describe("agentFileKind", () => {
   it("names each surface the strutil-core worm commits", () => {
@@ -66,9 +67,9 @@ describe("pulledAgentFileLines", () => {
 });
 
 /**
- * The paths are read out of the sources as text, not imported (as `docs-agent-audit-files.test.ts`
- * does): both sources are protected paths that export none of these lists, and a second hand-kept
- * list is how the two drifted. `.git/` is never in a pull, so it is left out.
+ * The agent audit's configs and folders come from the harness table; the hook dirs and gate files
+ * are read out of the sources as text, not imported: those sources are protected paths that export
+ * none of these lists, and a second hand-kept list is how the two drifted. `.git/` is never in a pull, so it is left out.
  */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -86,13 +87,17 @@ function block(text: string, name: string): string {
   return m[1];
 }
 
-/** Paths the agent audit reads: its config files, its agent dirs and its hook dirs. */
+/**
+ * Paths the agent audit reads: its config files and agent dirs, from the harness table it derives
+ * them from (src/utils/harness-paths.ts), and its git hook dirs, read out of its source.
+ */
 function agentAuditPaths(): { files: string[]; dirs: string[] } {
   const text = source("agent-audit.ts");
+  const read = pathsReadBy("agent-audit", { base: "project" });
   return {
-    files: quoted(block(text, "CONFIG_FILES"), /"([^"]+)"/g),
+    files: read.filter((h) => h.shape === "file").map(projectRel),
     dirs: [
-      ...quoted(block(text, "AGENT_DIRS"), /dir: "([^"]+)"/g),
+      ...read.filter((h) => h.shape === "dir").map(projectRel),
       ...quoted(block(text, "HOOK_DIRS"), /"([^"]+)"/g),
     ],
   };

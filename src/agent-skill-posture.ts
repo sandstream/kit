@@ -23,12 +23,12 @@
  */
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { OTHER_HARNESS_SKILL_DIRS, PROJECT_SKILL_DIRS } from "./agent-sbom.js";
 import { codexHome } from "./agent-audit-user.js";
 import type { SecurityCheckResult } from "./check-security.js";
 import { parseSkillManifest, skillInvocationPosture, type SkillManifest } from "./skill/test.js";
 import { shown } from "./agent-trifecta.js";
 import { executablesRow } from "./agent-executables.js";
+import { pathsReadBy, pathsUnreadBy, shownPath } from "./utils/harness-paths.js";
 
 type SkillScope = "project" | "user";
 
@@ -78,25 +78,24 @@ function readManifest(path: string): SkillManifest | null {
   }
 }
 
-/** [scope, absolute dir, shown] for every skills directory Claude Code or Codex loads. */
+/** Skill folders the posture reads, from the harness table (src/utils/harness-paths.ts). */
+const READ = pathsReadBy("skill-posture", { surface: "skills" });
+/** Project skill folders other harnesses load that the posture does not read yet: named, not silent. */
+const UNREAD = pathsUnreadBy("skill-posture", { surface: "skills", base: "project" });
+
+/** [scope, absolute dir, shown] for every skills directory the posture reads. */
 function skillBases(
   cwd: string,
   home: string,
   env: Record<string, unknown>,
 ): [SkillScope, string, string][] {
-  const bases: [SkillScope, string, string][] = PROJECT_SKILL_DIRS.map((rel) => [
-    "project",
-    join(cwd, ...rel.split("/")),
-    rel,
-  ]);
-  if (realOrSelf(cwd) === realOrSelf(home)) return bases;
+  const atHome = realOrSelf(cwd) === realOrSelf(home);
   const codex = codexHome(home, env);
-  bases.push(
-    ["user", join(home, ".claude", "skills"), "~/.claude/skills"],
-    ["user", join(home, ".agents", "skills"), "~/.agents/skills"],
-    ["user", join(codex.dir, "skills"), `${codex.shown}/skills`],
-  );
-  return bases;
+  return READ.filter((h) => h.base === "project" || !atHome).map((h) => {
+    if (h.base === "project") return ["project", join(cwd, ...h.parts), shownPath(h)];
+    const dir = h.base === "home" ? join(home, ...h.parts) : join(codex.dir, ...h.parts);
+    return ["user", dir, shownPath(h, codex.shown)];
+  });
 }
 
 /**
@@ -150,9 +149,8 @@ function isDir(path: string): boolean {
 
 /** The unread skill folders present in `cwd`, as shown: `.cursor/skills (Cursor, 2 skill(s))`. */
 function unreadSkillFolders(cwd: string): string[] {
-  return OTHER_HARNESS_SKILL_DIRS.filter(([rel]) => isDir(join(cwd, ...rel.split("/")))).map(
-    ([rel, harness]) =>
-      `${rel} (${harness}, ${skillDirs(join(cwd, ...rel.split("/"))).length} skill(s))`,
+  return UNREAD.filter((h) => isDir(join(cwd, ...h.parts))).map(
+    (h) => `${shownPath(h)} (${h.harness}, ${skillDirs(join(cwd, ...h.parts)).length} skill(s))`,
   );
 }
 
