@@ -96,7 +96,16 @@ export const SECRET_PATTERNS: RedactPattern[] = [
   // GitHub PATs and tokens
   { re: /\bghp_[A-Za-z0-9]{30,}/g, label: "github-classic-pat" },
   { re: /\bgho_[A-Za-z0-9]{30,}/g, label: "github-oauth" },
-  { re: /\b(ghs|ghu|ghr)_[A-Za-z0-9]{30,}/g, label: "github-server-token" },
+  // An installation token is also `ghs_<app id>_<JWT>`: GitHub's stateless format, about 520
+  // characters, on every new installation token since 2026-10-02
+  // (https://github.blog/changelog/2026-10-02-stateless-github-app-installation-tokens-rolled-out/).
+  // The `_` after the app id stopped the 40-character run, and the `jwt` pattern needs a word
+  // boundary before `eyJ`, so neither matched it. Each JWT run excludes the `.` that ends it and
+  // is capped, so a long run with no dot costs linear time.
+  {
+    re: /\b(?:(ghs|ghu|ghr)_[A-Za-z0-9]{30,}|ghs_[0-9]{1,20}_eyJ[A-Za-z0-9_-]{7,512}\.[A-Za-z0-9_-]{10,4096}\.[A-Za-z0-9_-]{10,1024})/g,
+    label: "github-server-token",
+  },
   { re: /\bgithub_pat_[A-Za-z0-9_]{60,}/g, label: "github-fine-pat" },
   // AWS — AKIA + 16 uppercase, ASIA + 16 (STS), and 40-char secret keys
   { re: /\b(AKIA|ASIA)[A-Z0-9]{16}\b/g, label: "aws-access-key" },
@@ -121,8 +130,9 @@ export const SECRET_PATTERNS: RedactPattern[] = [
     label: "pem-private-key",
   },
   { re: /\bAIza[0-9A-Za-z\-_]{35}\b/g, label: "google-api-key" },
-  // Slack
-  { re: /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, label: "slack-token" },
+  // Slack: bot, user and legacy tokens, and workflow tokens (`xwfp-`,
+  // https://docs.slack.dev/authentication/tokens).
+  { re: /\b(?:xox[abprs]|xwfp)-[A-Za-z0-9-]{10,}/g, label: "slack-token" },
   // Generic JWT (3 dot-separated base64url segments)
   { re: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, label: "jwt" },
   // Supabase service-role JWT pattern (anon/service keys are JWTs; caught above)
@@ -529,16 +539,45 @@ export function isSnakeCaseNameKeyedValue(keyAndSeparator: string, value: string
   return /^_*[a-z]+(?:_[a-z]+)+_*$/.test(value);
 }
 
-/** Matches that are not findings: public demo JWTs, and label-like keyed values (#580). */
+/**
+ * An unquoted `keyed-secret` value that is a PascalCase type name, such as the TypeScript
+ * annotation `key: DocumentRegistryBucketKey` or `credentials: CredentialsContainer` (both in
+ * TypeScript's own `.d.ts` files, found by `redactSecrets-corpus.test.ts`). The value must be two or
+ * more capitalised letter words and nothing else, under a lower-case key.
+ *
+ * Accepted miss: a password made of capitalised words only, unquoted, under a lower-case key.
+ */
+function isTypeNameKeyedValue(keyAndSeparator: string, value: string): boolean {
+  if (!/[a-z]/.test(keyAndSeparator)) return false;
+  return /^(?:[A-Z][a-z]+){2,}$/.test(value);
+}
+
+/**
+ * A `url-credentials` match whose password is a placeholder, not a value: a template expression
+ * (`${password.plain_text}`, `{{ db_password }}`), an angle-bracket placeholder (`<password>`) or an
+ * upper-case shell variable (`$DB_PASSWORD`). kit's own `src/adapters/planetscale-db.ts` builds a
+ * `mysql://${user}:${password}@${host}` URL, which was reported as a credential.
+ */
+function isPlaceholderUrlPassword(prefix: string, match: string): boolean {
+  const password = match.slice(prefix.length, -1);
+  return /^(?:\$\{[^{}]*\}|\{\{[^{}]*\}\}|<[^<>]*>|\$[A-Z_][A-Z0-9_]*)$/.test(password);
+}
+
+/**
+ * Matches that are not findings: public demo JWTs, label-like keyed values (#580), type names, and
+ * URL passwords that are placeholders.
+ */
 function isBenignMatch(label: string, m: RegExpMatchArray): boolean {
   // Well-known public demo JWTs (e.g. the `supabase start` anon key).
   if (label === "jwt") return isPublicDemoJwt(m[0]);
+  if (label === "url-credentials") return isPlaceholderUrlPassword(m[1] ?? "", m[0]);
   if (label === "keyed-secret") {
     // KEYED_QUOTED_RE puts the value in group 3; KEYED_UNQUOTED_RE puts it in group 2.
     const quoted = m[3] !== undefined;
     const value = m[3] ?? m[2] ?? "";
     if (isLabelLikeKeyedValue(m[1] ?? "", value)) return true;
-    return !quoted && isSnakeCaseNameKeyedValue(m[1] ?? "", value);
+    if (quoted) return false;
+    return isSnakeCaseNameKeyedValue(m[1] ?? "", value) || isTypeNameKeyedValue(m[1] ?? "", value);
   }
   return false;
 }
