@@ -28,6 +28,10 @@ import { rmTemp } from "./temp-cleanup.test-support.js";
 const CLI = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
 const call = (tool: string, input: unknown = {}) => ({ tool_name: tool, tool_input: input });
 
+/** The matcher kit wrote before pogon's schedule was added. */
+const PRIOR_MATCHER =
+  "^mcp__.+__(delegate_task|t3_thread_launch|t3_thread_send|t3_thread_send_attachments|create_threads|schedule_task|run_scheduled_task_now|t3_workflow)$";
+
 const LAUNCHES = [
   "mcp__t3__delegate_task",
   "mcp__t3__t3_thread_launch",
@@ -59,6 +63,34 @@ describe("orchestration MCP tools: the classifier", () => {
     }
   });
 
+  // pogonbuild/runner `apps/runner/src/schedule.ts`, read as data (kit-research pogon-vs-kit.md).
+  it("refuses pogon's schedule when it creates or resumes a run, and an unknown action", () => {
+    for (const action of ["create", "resume", "something-new", undefined]) {
+      const found = orchestrationLaunch(call("mcp__pogon__schedule", { action }));
+      assert.equal(found?.tool, "mcp__pogon__schedule", String(action));
+    }
+    for (const action of ["list", "pause", "remove"]) {
+      assert.equal(orchestrationLaunch(call("mcp__pogon__schedule", { action })), null, action);
+    }
+    assert.match(
+      orchestrationRefusal(call("mcp__pogon__schedule", { action: "create" })) ?? "",
+      /pogon starts after this session ends: a nested agent, started through an MCP tool, run by pogon/,
+    );
+  });
+
+  it("refuses schedule only on pogon's server: a calendar's schedule tool passes", () => {
+    for (const tool of [
+      "mcp__calendar__schedule",
+      "mcp__google-calendar__schedule",
+      "mcp__notpogon__schedule",
+      "mcp__pogon__schedule_meeting",
+      "schedule",
+      "mcp__x__constructor",
+    ]) {
+      assert.equal(orchestrationLaunch(call(tool, { action: "create" })), null, tool);
+    }
+  });
+
   it("leaves other tools alone", () => {
     for (const tool of [
       "mcp__t3__t3_thread_read",
@@ -73,10 +105,17 @@ describe("orchestration MCP tools: the classifier", () => {
   });
 
   it("has a matcher both harnesses read as a regular expression for exactly these tools", () => {
-    for (const tool of [...LAUNCHES, "mcp__t3__t3_workflow"]) {
+    for (const tool of [...LAUNCHES, "mcp__t3__t3_workflow", "mcp__pogon__schedule"]) {
       assert.ok(matcherSelects(ORCHESTRATION_MCP_MATCHER, tool), tool);
     }
-    for (const tool of ["Bash", "PowerShell", "mcp__t3__t3_thread_read", "Write"]) {
+    for (const tool of [
+      "Bash",
+      "PowerShell",
+      "mcp__t3__t3_thread_read",
+      "Write",
+      "mcp__calendar__schedule",
+      "mcp__x__pogon__schedule_x",
+    ]) {
       assert.equal(matcherSelects(ORCHESTRATION_MCP_MATCHER, tool), false, tool);
     }
   });
@@ -99,6 +138,38 @@ describe("orchestration MCP tools: kit gate-bash", () => {
 
   it("exits 0 for a call that only reads a thread", () => {
     assert.equal(gate(call("mcp__t3__t3_thread_read", { threadId: "t" })).status, 0);
+  });
+
+  // Payload shapes: Claude Code's PreToolUse, and Codex's (`turn_id`, `tool_use_id`; openai/codex
+  // `codex-rs/core/src/tools/handlers/mcp.rs`). Both exited 0 before.
+  const claude = (input: unknown) => ({
+    session_id: "s",
+    hook_event_name: "PreToolUse",
+    tool_name: "mcp__pogon__schedule",
+    tool_input: input,
+  });
+  const codex = (input: unknown) => ({
+    session_id: "s",
+    turn_id: "turn-1",
+    hook_event_name: "PreToolUse",
+    model: "gpt-5",
+    tool_name: "mcp__pogon__schedule",
+    tool_use_id: "call-1",
+    tool_input: input,
+  });
+
+  it("exits 2 for pogon's schedule create (Claude Code) and resume (Codex)", () => {
+    const create = { action: "create", every: "day", target: "new_task", prompt: "x" };
+    for (const payload of [claude(create), codex({ action: "resume", id: "s1" })]) {
+      const run = gate(payload);
+      assert.equal(run.status, 2, run.stderr);
+      assert.match(run.stderr, /mcp__pogon__schedule schedules an agent run/);
+    }
+  });
+
+  it("exits 0 for pogon's schedule list, in both payloads", () => {
+    assert.equal(gate(claude({ action: "list" })).status, 0);
+    assert.equal(gate(codex({ action: "list" })).status, 0);
   });
 });
 
@@ -130,6 +201,15 @@ describe("orchestration MCP tools: the installed matchers", () => {
       );
       assert.match(groups()[1]!.hooks[0]!.command, /gate-bash/);
       assert.equal((await installInstallGate(dir)).action, "unchanged");
+      // A group with the matcher kit wrote before pogon's schedule: rewritten in place, not doubled.
+      const prior = groups();
+      prior[1]!.matcher = PRIOR_MATCHER;
+      writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: prior } }));
+      assert.equal((await installInstallGate(dir)).action, "updated");
+      assert.deepEqual(
+        groups().map((g) => g.matcher),
+        ["Bash|PowerShell", ORCHESTRATION_MCP_MATCHER],
+      );
     } finally {
       rmTemp(dir);
     }
@@ -153,6 +233,11 @@ describe("orchestration MCP tools: the installed matchers", () => {
       await installInstallGateCodex(dir);
       assert.deepEqual(matchers(), ["^Bash$", ORCHESTRATION_MCP_MATCHER]);
       assert.equal(codexGateHooks(readFileSync(path, "utf8"))[0]!.hash, before);
+      // The block kit wrote before pogon's schedule stays (still trusted); the current one is added.
+      const prior = readFileSync(path, "utf8").split(ORCHESTRATION_MCP_MATCHER).join(PRIOR_MATCHER);
+      writeFileSync(path, prior);
+      await installInstallGateCodex(dir);
+      assert.deepEqual(matchers(), ["^Bash$", PRIOR_MATCHER, ORCHESTRATION_MCP_MATCHER]);
     } finally {
       rmTemp(dir);
     }

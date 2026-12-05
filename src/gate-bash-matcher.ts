@@ -23,7 +23,7 @@ import { resolve } from "node:path";
 import { commandIncludesSubcommand } from "./agent-config-hook-liveness.js";
 import { groupsIn, preToolUseGroups, type PreToolUseGroup } from "./gate-settings.js";
 import { userSettingsPath } from "./gate-liveness-user.js";
-import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
+import { isOrchestrationMatcher, ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
 
 /** The matcher kit writes for `gate-bash`: an exact-name list, not a regular expression. */
 export const GATE_BASH_MATCHER = "Bash|PowerShell";
@@ -65,7 +65,7 @@ const isGate =
   (hook: { command?: unknown }): boolean =>
     typeof hook.command === "string" && commandIncludesSubcommand(hook.command, sub);
 const holdsGate = (sub: ShellGate) => (g: PreToolUseGroup) =>
-  g.matcher !== ORCHESTRATION_MCP_MATCHER && (g.hooks ?? []).some(isGate(sub));
+  !isOrchestrationMatcher(g.matcher) && (g.hooks ?? []).some(isGate(sub));
 const covers =
   (sub: ShellGate) =>
   (g: PreToolUseGroup): boolean =>
@@ -179,16 +179,21 @@ export const widenGateEgressMatchers = (groups: PreToolUseGroup[]): boolean =>
 
 /**
  * Add `hook` (kit's gate-bash) in a group of its own for the orchestration MCP tools, unless such a
- * group already runs gate-bash. Returns whether it added one.
+ * group already runs gate-bash; a group with a matcher kit wrote before gets the current one.
+ * Returns whether it changed anything.
  */
 export function addOrchestrationGateGroup(
   groups: PreToolUseGroup[],
   hook: NonNullable<PreToolUseGroup["hooks"]>[number],
 ): boolean {
-  const has = groups.some(
-    (g) => g.matcher === ORCHESTRATION_MCP_MATCHER && (g.hooks ?? []).some(isGate("gate-bash")),
+  const ours = groups.filter(
+    (g) => isOrchestrationMatcher(g.matcher) && (g.hooks ?? []).some(isGate("gate-bash")),
   );
-  if (has) return false;
+  if (ours.length > 0) {
+    const stale = ours.filter((g) => g.matcher !== ORCHESTRATION_MCP_MATCHER);
+    for (const g of stale) g.matcher = ORCHESTRATION_MCP_MATCHER;
+    return stale.length > 0;
+  }
   groups.push({ matcher: ORCHESTRATION_MCP_MATCHER, hooks: [hook] });
   return true;
 }
