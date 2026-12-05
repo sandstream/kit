@@ -36,14 +36,19 @@ import { hookScriptRows } from "./agent-hook-scripts.js";
 import { bundledTriageDigests } from "./triage.js";
 import { readInstructionFile, scanInstructionText } from "./instruction-scan.js";
 import { pluginLabel, pluginRows, userPlugins, type UserPlugin } from "./agent-user-plugins.js";
+import { pathsReadBy, shownPath } from "./utils/harness-paths.js";
 
-const USER_AGENT_DIRS = [
-  { dir: join(".claude", "skills"), label: "user skill" },
-  { dir: join(".claude", "commands"), label: "user command" },
-  { dir: join(".claude", "agents"), label: "user subagent" },
-  // Loaded into every session in every project (code.claude.com/docs/en/memory, "User-level rules").
-  { dir: join(".claude", "rules"), label: "user rule" },
-];
+/**
+ * The user-level folders read, from the harness table (src/utils/harness-paths.ts): Claude Code's
+ * `~/.claude/skills`, `commands`, `agents` and `rules` (loaded into every session in every project,
+ * code.claude.com/docs/en/memory, "User-level rules"), Codex's `~/.agents/skills` and the Codex
+ * home's `skills`.
+ */
+const USER_DIRS = pathsReadBy("agent-audit-user", {
+  surface: ["skills", "commands", "agents", "rules"],
+  base: ["home", "codex-home"],
+  shape: "dir",
+});
 
 /** One user-level directory: where it is, what it holds, and how a path in it is shown. */
 export interface UserSurface {
@@ -69,26 +74,12 @@ export function codexHome(
 /** Every user-level agent directory kit reads, for Claude Code and Codex. Pure. */
 export function userSurfaces(home: string, env: Record<string, unknown>): UserSurface[] {
   const codex = codexHome(home, env);
-  return [
-    ...USER_AGENT_DIRS.map(({ dir, label }) => ({
-      dir: join(home, dir),
-      label,
-      shown: `~/${dir.split(sep).join("/")}`,
-      claude: true,
-    })),
-    {
-      dir: join(home, ".agents", "skills"),
-      label: "Codex user skill",
-      shown: "~/.agents/skills",
-      claude: false,
-    },
-    {
-      dir: join(codex.dir, "skills"),
-      label: "Codex user skill",
-      shown: `${codex.shown}/skills`,
-      claude: false,
-    },
-  ];
+  return USER_DIRS.map((h) => ({
+    dir: h.base === "home" ? join(home, ...h.parts) : join(codex.dir, ...h.parts),
+    label: h.label ?? h.surface,
+    shown: shownPath(h, codex.shown),
+    claude: h.harness === "Claude Code",
+  }));
 }
 
 /** The path `abs` inside `surface`, shown from its prefix with forward slashes. Pure. */
@@ -174,7 +165,10 @@ function filesUnder(
 const MD = new Set([".md"]);
 
 /** Codex's instruction files in its home; it reads the override in preference to `AGENTS.md`. */
-export const CODEX_HOME_INSTRUCTIONS = ["AGENTS.override.md", "AGENTS.md"] as const;
+export const CODEX_HOME_INSTRUCTIONS: readonly string[] = pathsReadBy("agent-audit-user", {
+  surface: "instructions",
+  base: "codex-home",
+}).map((h) => h.parts.join("/"));
 
 /**
  * The user-level instruction files, each with how it is shown: `~/.claude/CLAUDE.md`, Codex's
