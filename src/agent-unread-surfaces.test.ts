@@ -35,16 +35,9 @@ function tree(t: { after(fn: () => void): void }, files: string[]): string {
 }
 
 describe("agent files kit does not read", () => {
-  it("names each other-harness rule folder that is present", (t) => {
-    const root = tree(t, RULE_FILES);
-    assert.deepEqual(unreadRuleDirs(root), [
-      ".github/instructions (GitHub Copilot)",
-      ".github/prompts (GitHub Copilot)",
-      ".clinerules (Cline)",
-      ".windsurf/rules (Windsurf)",
-      ".roo/rules (Roo Code)",
-      ".kiro/steering (Kiro)",
-    ]);
+  // decision-sweep-2026-12-04 Wave 2, item 2.2: the harness table marks the six folders read.
+  it("does not name the other-harness rule folders, which kit reads now", (t) => {
+    assert.deepEqual(unreadRuleDirs(tree(t, RULE_FILES)), []);
   });
 
   // kit-research `agents-md-ignored-relevance-vs-kit` G3: `kit agent-config` writes a `.clinerules`
@@ -77,26 +70,26 @@ describe("agent files kit does not read", () => {
   it("gives no row when nothing is present, and a skip row (never a failure) when something is", (t) => {
     const empty = tree(t, []);
     assert.deepEqual(unreadSurfaceRows(empty, empty, {}), []);
-    const root = tree(t, [".clinerules/a.md"]);
+    const root = tree(t, [".gemini/commands/a.toml"]);
     const home = tree(t, [".codex/config.toml"]);
     const [row, ...rest] = unreadSurfaceRows(root, home, {});
     assert.equal(rest.length, 0);
     assert.equal(row?.status, "skip");
-    assert.match(row!.detail, /\.clinerules \(Cline\)/);
+    assert.match(row!.detail, /\.gemini\/commands \(Gemini CLI/);
     assert.match(row!.detail, /~\/\.codex\/config\.toml \(Codex/);
   });
 
   it("is part of kit check's agent-config view", async (t) => {
-    const root = tree(t, [".kiro/steering/a.md"]);
+    const root = tree(t, [".gemini/commands/a.toml"]);
     const home = tree(t, []);
     const rows = await checkAgentConfig(root, home, {});
     const row = rows.find((r) => r.name === "agent files kit does not read");
     assert.equal(row?.status, "skip");
-    assert.match(row!.detail, /\.kiro\/steering \(Kiro\)/);
+    assert.match(row!.detail, /\.gemini\/commands \(Gemini CLI/);
   });
 
   for (const format of ["text", "json"]) {
-    it(`kit triage instructions names them in ${format} output`, async (t) => {
+    it(`kit triage instructions reads them, and names none as unread, in ${format} output`, async (t) => {
       const root = tree(t, RULE_FILES);
       const output: string[] = [];
       t.mock.method(console, "log", (...args: unknown[]) => output.push(args.join(" ")));
@@ -104,14 +97,11 @@ describe("agent files kit does not read", () => {
       const text = output.join("\n");
       if (format === "json") {
         const parsed = JSON.parse(text) as { presentNotRead: string[] };
-        assert.equal(parsed.presentNotRead.length, RULE_FILES.length);
+        assert.deepEqual(parsed.presentNotRead, []);
       } else {
-        assert.match(
-          text,
-          /present here and not read: \.github\/instructions \(GitHub Copilot\), /,
-        );
-        assert.match(text, /\.clinerules \(Cline\), \.windsurf\/rules/);
+        assert.doesNotMatch(text, /present here and not read/);
       }
+      for (const rel of RULE_FILES) assert.ok(text.includes(rel), `${rel} in ${text}`);
     });
   }
 });

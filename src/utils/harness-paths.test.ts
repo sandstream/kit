@@ -24,10 +24,10 @@ describe("harness path table", () => {
   });
 
   it("separates what a reader reads from what it is meant to read and does not", () => {
-    const read = pathsReadBy("skill-posture", { surface: "skills", base: "project" });
-    const unread = pathsUnreadBy("skill-posture", { surface: "skills", base: "project" });
+    const read = pathsReadBy("agent-audit", { base: "project" });
+    const unread = pathsUnreadBy("agent-audit", { base: "project" });
     assert.ok(read.some((h) => h.parts.join("/") === ".claude/skills"));
-    assert.ok(unread.some((h) => h.parts.join("/") === ".cursor/skills"));
+    assert.ok(unread.some((h) => h.parts.join("/") === ".gemini/commands"));
     assert.equal(read.filter((h) => unread.includes(h)).length, 0);
   });
 

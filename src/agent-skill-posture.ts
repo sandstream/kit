@@ -15,11 +15,11 @@
  * run. Only a wildcard pre-approval warns; how to score other pre-approvals is an owner decision
  * (kit-research `redamon-vs-kit`, O1).
  *
- * Other harnesses keep project skills in folders this row does not read (`.cursor/skills`,
- * `.opencode/skills`, `.gemini/skills`, `.github/skills`, `.grok/skills`). A skill installed there
- * was absent with no word said (kit-research unslop-anything-vs-kit; `.grok/skills` from
- * ub-mode-vs-kit, whose subject installs there), so a folder that exists is named as unread.
- * Reading them is a separate decision: each vendor's layout has to be checked first.
+ * The folders come from the harness table (src/utils/harness-paths.ts): Claude Code's and Codex's,
+ * and since decision-sweep Wave 2 item 2.2 Cursor's, OpenCode's, Gemini CLI's, Copilot's and Grok's
+ * (`.cursor/skills`, `.opencode/skills`, `.gemini/skills`, `.github/skills`, `.grok/skills`, and
+ * their user-level folders), where a skill was absent with no word said (kit-research
+ * unslop-anything-vs-kit, ub-mode-vs-kit). A project folder the table marks unread is named.
  */
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -203,7 +203,7 @@ export function runAgentSkillPosture(
       row(
         "pass",
         "skill posture",
-        "no skills in .claude/skills, .agents/skills or .codex/skills here or at user level",
+        "no skills in any harness skill folder kit reads, here or at user level",
       ),
       ...unreadRows,
     ];

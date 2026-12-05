@@ -1,8 +1,8 @@
 /**
- * The skill posture names project skill folders it does not read (kit-research
+ * The skill posture reads other harnesses' project skill folders (kit-research
  * unslop-anything-vs-kit: a skill under `.cursor/skills`, `.opencode/skills`, `.gemini/skills` or
  * `.github/skills` was absent from `kit agent-audit` with no word said; ub-mode-vs-kit found the
- * same for `.grok/skills`).
+ * same for `.grok/skills`). A folder the harness table marks unread is still named by its row.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -31,8 +31,10 @@ function skillIn(cwd: string, rel: string, name: string): void {
 const unreadRow = (cwd: string, home: string) =>
   runAgentSkillPosture(cwd, home).find((r) => r.name === "skill posture: folders not read");
 
-describe("skill posture: folders it does not read", () => {
-  it("names each unread folder that exists, with its harness and skill count", () => {
+describe("skill posture: other harnesses' folders", () => {
+  // decision-sweep-2026-12-04 Wave 2, item 2.2: the harness table marks these folders read, so the
+  // posture lists their skills instead of naming the folders as unread.
+  it("lists the skills in each other-harness folder, with the folder", () => {
     withRepo((cwd, home) => {
       skillIn(cwd, ".cursor/skills", "fixture-a");
       skillIn(cwd, ".cursor/skills", "fixture-b");
@@ -40,33 +42,36 @@ describe("skill posture: folders it does not read", () => {
       skillIn(cwd, ".gemini/skills", "fixture-d");
       mkdirSync(join(cwd, ".github", "skills"), { recursive: true });
       skillIn(cwd, ".grok/skills", "fixture-e");
-      const row = unreadRow(cwd, home);
-      assert.equal(row?.status, "warn");
-      for (const part of [
-        ".cursor/skills (Cursor, 2 skill(s))",
-        ".opencode/skills (OpenCode, 1 skill(s))",
-        ".gemini/skills (Gemini CLI, 1 skill(s))",
-        ".github/skills (GitHub Copilot, 0 skill(s))",
-        ".grok/skills (Grok, 1 skill(s))",
+      const rows = runAgentSkillPosture(cwd, home);
+      assert.equal(unreadRow(cwd, home), undefined);
+      for (const [skill, base] of [
+        ["fixture-a", ".cursor/skills"],
+        ["fixture-b", ".cursor/skills"],
+        ["fixture-c", ".opencode/skills"],
+        ["fixture-d", ".gemini/skills"],
+        ["fixture-e", ".grok/skills"],
       ]) {
-        assert.ok(row?.detail.includes(part), `${part} in ${row?.detail}`);
+        const name = `skill ${skill} (project, ${base})`;
+        assert.ok(
+          rows.some((r) => r.name === name),
+          `${name} in ${rows.map((r) => r.name).join("; ")}`,
+        );
       }
     });
   });
 
-  it("names them next to read skills, and never fails the audit", () => {
+  it("lists them next to Claude Code's skills, and never fails the audit", () => {
     withRepo((cwd, home) => {
       skillIn(cwd, ".claude/skills", "fixture-read");
-      skillIn(cwd, ".github/skills", "fixture-unread");
+      skillIn(cwd, ".github/skills", "fixture-copilot");
       const rows = runAgentSkillPosture(cwd, home);
-      assert.match(unreadRow(cwd, home)?.detail ?? "", /^\.github\/skills \(GitHub Copilot/);
       assert.ok(rows.some((r) => r.name.startsWith("skill fixture-read")));
-      assert.ok(!rows.some((r) => r.name.includes("fixture-unread")));
+      assert.ok(rows.some((r) => r.name === "skill fixture-copilot (project, .github/skills)"));
       assert.ok(rows.every((r) => r.status !== "fail"));
     });
   });
 
-  it("adds no row when none of those folders exists", () => {
+  it("adds no unread row when only read folders exist", () => {
     withRepo((cwd, home) => {
       skillIn(cwd, ".claude/skills", "fixture-read");
       assert.equal(unreadRow(cwd, home), undefined);

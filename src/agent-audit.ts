@@ -41,6 +41,7 @@ import { findSecrets } from "./utils/redactSecrets.js";
 import { mcpLaunchRows } from "./agent-audit-mcp-launch.js";
 import { PS_DOWNLOAD_PIPE_IEX, PS_IEX_OF_DOWNLOAD } from "./utils/powershell-download-exec.js";
 import { pathsReadBy, projectRel } from "./utils/harness-paths.js";
+import { nestedClaudeProjects } from "./agent-nested-claude.js";
 
 /** Plaintext secrets in an agent/MCP config file. */
 export function auditConfigSecrets(content: string): { label: string; preview: string }[] {
@@ -339,8 +340,14 @@ const AGENT_DIRS: { dir: string; label: string }[] = pathsReadBy("agent-audit", 
   shape: "dir",
 }).map((h) => ({ dir: projectRel(h), label: h.label ?? h.surface }));
 
+/** A nested project's `.claude/` folders: skills, commands, subagents, rules and plugins. */
+const NESTED_AGENT_DIRS = AGENT_DIRS.filter((d) => d.dir.startsWith(".claude/"));
+/** A nested project's `.claude/settings.json` and `settings.local.json`. */
+const NESTED_CONFIG_FILES = CONFIG_FILES.filter((rel) => rel.startsWith(".claude/"));
+
 const SCAN_EXTS = new Set([
   ".md",
+  ".mdc", // Cursor rules
   ".json",
   ".jsonc",
   ".sh",
@@ -374,10 +381,17 @@ function collectFiles(dir: string, maxDepth: number, acc: string[]): void {
 }
 
 /** Scan Claude's command/agent/skill/plugin dirs for secrets, inline MCP, and malware shapes. */
-function scanAgentDirs(cwd: string): { results: SecurityCheckResult[]; scanned: number } {
+function scanAgentDirs(
+  cwd: string,
+  nested: string[],
+): { results: SecurityCheckResult[]; scanned: number } {
   const out: SecurityCheckResult[] = [];
   let scanned = 0;
-  for (const { dir, label } of AGENT_DIRS) {
+  const dirs = [
+    ...AGENT_DIRS,
+    ...nested.flatMap((sub) => NESTED_AGENT_DIRS.map((d) => ({ ...d, dir: `${sub}/${d.dir}` }))),
+  ];
+  for (const { dir, label } of dirs) {
     const dpath = resolve(cwd, dir);
     if (!existsSync(dpath)) continue;
     const files: string[] = [];
@@ -493,69 +507,99 @@ function scanHookDirs(cwd: string): { results: SecurityCheckResult[]; scanned: n
   return { results: out, scanned };
 }
 
-/** Audit agent/MCP configs + git hooks under `cwd`. Read-only; fail-open per file. */
-export function runAgentAudit(cwd: string): SecurityCheckResult[] {
+/** One agent config's rows. `root` is where its scripts resolve; `rel` is how it is shown. */
+function configRows(root: string, rel: string, content: string): SecurityCheckResult[] {
   const out: SecurityCheckResult[] = [];
-  let scannedConfigs = 0;
+  const secrets = auditConfigSecrets(content);
+  if (secrets.length > 0) {
+    const kinds = [...new Set(secrets.map((s) => s.label))].join(", ");
+    out.push(
+      result(
+        `secret in ${rel}`,
+        "fail",
+        `${secrets.length} plaintext secret(s) (${kinds}) in an agent config — e.g. ${secrets[0].preview}`,
+        "secrets",
+        "critical",
+        `move it to a vault/env and gitignore ${rel}`,
+      ),
+    );
+  }
+  const view = configView(rel, content);
+  out.push(...cleartextMcpRows(rel, auditMcpServers(view)));
+  for (const s of auditMcpStdio(view)) {
+    out.push(
+      result(
+        `risky MCP server "${s.server}" in ${rel}`,
+        "fail",
+        `stdio MCP server ${s.why} — it executes on every agent startup`,
+        "exposure",
+        s.severity,
+        "verify this MCP server's command; an inline/obfuscated command is a backdoor shape",
+      ),
+    );
+  }
+  out.push(...mcpLaunchRows(view, root, rel));
+  out.push(...hookScriptRows(view, root, rel));
+  for (const c of auditSettingsCommands(view)) {
+    out.push(
+      result(
+        `malware-shaped command in ${rel} (${c.where})`,
+        "fail",
+        `${c.where} ${c.why} — this command executes automatically`,
+        "exposure",
+        "high",
+        `review the ${c.where} command in ${rel}; it runs on every matching event, like a hook`,
+      ),
+    );
+  }
+  return out;
+}
 
-  for (const rel of CONFIG_FILES) {
-    const path = resolve(cwd, rel);
-    if (!existsSync(path)) continue;
-    let content: string;
-    try {
-      content = readFileSync(path, "utf8");
-    } catch {
-      continue;
-    }
-    scannedConfigs++;
-    const secrets = auditConfigSecrets(content);
-    if (secrets.length > 0) {
-      const kinds = [...new Set(secrets.map((s) => s.label))].join(", ");
-      out.push(
-        result(
-          `secret in ${rel}`,
-          "fail",
-          `${secrets.length} plaintext secret(s) (${kinds}) in an agent config — e.g. ${secrets[0].preview}`,
-          "secrets",
-          "critical",
-          `move it to a vault/env and gitignore ${rel}`,
-        ),
-      );
-    }
-    const view = configView(rel, content);
-    out.push(...cleartextMcpRows(rel, auditMcpServers(view)));
-    for (const s of auditMcpStdio(view)) {
-      out.push(
-        result(
-          `risky MCP server "${s.server}" in ${rel}`,
-          "fail",
-          `stdio MCP server ${s.why} — it executes on every agent startup`,
-          "exposure",
-          s.severity,
-          "verify this MCP server's command; an inline/obfuscated command is a backdoor shape",
-        ),
-      );
-    }
-    out.push(...mcpLaunchRows(view, cwd, rel));
-    out.push(...hookScriptRows(view, cwd, rel));
-    for (const c of auditSettingsCommands(view)) {
-      out.push(
-        result(
-          `malware-shaped command in ${rel} (${c.where})`,
-          "fail",
-          `${c.where} ${c.why} — this command executes automatically`,
-          "exposure",
-          "high",
-          `review the ${c.where} command in ${rel}; it runs on every matching event, like a hook`,
-        ),
-      );
+/**
+ * The configs under `cwd`, then the `.claude/` configs of each nested project (`apps/web/.claude/
+ * settings.json`), which apply to a session started there (decision-sweep Wave 2, item 2.2).
+ */
+function scanConfigs(
+  cwd: string,
+  nested: string[],
+): { results: SecurityCheckResult[]; scanned: number } {
+  const out: SecurityCheckResult[] = [];
+  let scanned = 0;
+  const places = [
+    { root: cwd, prefix: "", files: CONFIG_FILES },
+    ...nested.map((sub) => ({
+      root: join(cwd, ...sub.split("/")),
+      prefix: `${sub}/`,
+      files: NESTED_CONFIG_FILES,
+    })),
+  ];
+  for (const { root, prefix, files } of places) {
+    for (const rel of files) {
+      const path = resolve(root, rel);
+      if (!existsSync(path)) continue;
+      let content: string;
+      try {
+        content = readFileSync(path, "utf8");
+      } catch {
+        continue;
+      }
+      scanned++;
+      out.push(...configRows(root, `${prefix}${rel}`, content));
     }
   }
+  return { results: out, scanned };
+}
+
+/** Audit agent/MCP configs + git hooks under `cwd`. Read-only; fail-open per file. */
+export function runAgentAudit(cwd: string): SecurityCheckResult[] {
+  const nested = nestedClaudeProjects(cwd);
+  const configs = scanConfigs(cwd, nested);
+  const out: SecurityCheckResult[] = [...configs.results];
 
   const hooks = scanHookDirs(cwd);
   out.push(...hooks.results);
 
-  const agent = scanAgentDirs(cwd);
+  const agent = scanAgentDirs(cwd, nested);
   out.push(...agent.results);
 
   if (out.length === 0) {
@@ -563,7 +607,7 @@ export function runAgentAudit(cwd: string): SecurityCheckResult[] {
       result(
         "agent-audit",
         "pass",
-        `no issues in ${scannedConfigs} agent config(s) + ${hooks.scanned} git hook file(s) + ${agent.scanned} command/agent/skill/plugin file(s)`,
+        `no issues in ${configs.scanned} agent config(s) + ${hooks.scanned} git hook file(s) + ${agent.scanned} command/agent/skill/plugin file(s)`,
         "exposure",
       ),
     );
