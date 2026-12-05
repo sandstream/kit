@@ -214,7 +214,9 @@ describe("orchestration MCP tools: the installed matchers", () => {
       rmTemp(dir);
     }
   });
+});
 
+describe("orchestration MCP tools: the installed matchers, Codex", () => {
   it("Codex: a second block, leaving the trusted ^Bash$ hook's hash as it was", async () => {
     const dir = temp("kit-orch-codex-");
     try {

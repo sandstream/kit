@@ -111,26 +111,26 @@ function str(v: unknown): string | undefined {
   return typeof v === "string" ? v : undefined;
 }
 
+/** The `SERVER_LAUNCH_TOOLS` or `LAUNCH_TOOLS` key a tool name hits, or undefined. Pure. */
+function launchKey(tool: string): string | undefined {
+  const server = /^mcp__(.+)$/.exec(tool)?.[1];
+  if (server !== undefined && Object.hasOwn(SERVER_LAUNCH_TOOLS, server)) return server;
+  const name = /^mcp__.+__([A-Za-z0-9_-]+)$/.exec(tool)?.[1];
+  return name !== undefined && Object.hasOwn(LAUNCH_TOOLS, name) ? name : undefined;
+}
+
 /** The orchestration launch in a PreToolUse payload (`tool_name`, `tool_input`), or null. Pure. */
 export function orchestrationLaunch(payload: unknown): OrchestrationLaunch | null {
   const p = (payload ?? {}) as { tool_name?: unknown; tool_input?: unknown };
   const tool = str(p.tool_name) ?? "";
-  const server = /^mcp__(.+)$/.exec(tool)?.[1];
-  const name = /^mcp__.+__([A-Za-z0-9_-]+)$/.exec(tool)?.[1];
-  const key =
-    server !== undefined && Object.hasOwn(SERVER_LAUNCH_TOOLS, server)
-      ? server
-      : name !== undefined && Object.hasOwn(LAUNCH_TOOLS, name)
-        ? name
-        : undefined;
+  const key = launchKey(tool);
   if (key === undefined) return null;
   const passes = ACTION_PASSES[key];
-  if (passes) {
-    const action = str((p.tool_input as { action?: unknown } | undefined)?.action);
-    if (action !== undefined && passes.has(action)) return null;
-  }
-  const what = SERVER_LAUNCH_TOOLS[key] ?? LAUNCH_TOOLS[key]!;
-  return { tool, what, why: key === server ? POGON_WHY : T3_WHY };
+  const action = str((p.tool_input as { action?: unknown } | undefined)?.action);
+  if (passes && action !== undefined && passes.has(action)) return null;
+  const onServer = Object.hasOwn(SERVER_LAUNCH_TOOLS, key);
+  const what = onServer ? SERVER_LAUNCH_TOOLS[key]! : LAUNCH_TOOLS[key]!;
+  return { tool, what, why: onServer ? POGON_WHY : T3_WHY };
 }
 
 /** The refusal for `gate-bash`, or null. */
