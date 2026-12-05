@@ -49,6 +49,7 @@ import { cmdMap } from "./commands/repomap.js";
 import { cmdBrowser } from "./commands/browser.js";
 import { cmdUsage } from "./commands/usage.js";
 import { cmdAgentPlugins } from "./commands/agent-plugins.js";
+import { cmdAgentText } from "./commands/agent-text.js";
 import {
   cmdStatus,
   cmdHealth,
@@ -584,6 +585,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     handler: cmdAgentPlugins,
     stability: "experimental",
     help: "Claude Code plugins for this project: which to turn off (nothing here uses them) and which from the installed catalogs are worth a look, from files and dependencies; --apply turns the first off in .claude/settings.local.json; never turns one on (--json)",
+  },
+  "agent-text": {
+    handler: cmdAgentText,
+    stability: "experimental",
+    help: "Inventory of the agent-facing text in this repo: each instructions, rules, skill, command and prompt file per harness (Claude Code, Codex, Cursor, Copilot, Gemini CLI, Cline and more), with bytes and the bytes repeated across files; no model, no judgement (--json)",
   },
   sentinel: {
     handler: cmdSentinel,
