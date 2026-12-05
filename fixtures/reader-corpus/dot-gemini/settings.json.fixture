@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "npx-unpinned": {"command": "npx", "args": ["-y", "example-mcp"]},
+    "http-url": {"httpUrl": "http://mcp.example.net/mcp"},
+    "https-url": {"httpUrl": "https://mcp.example.net/mcp"}
+  }
+}

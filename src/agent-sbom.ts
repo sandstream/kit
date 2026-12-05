@@ -16,6 +16,7 @@ import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import type { Component } from "./sbom.js";
+import { pathsReadBy, pathsUnreadBy, projectRel, type HarnessPath } from "./utils/harness-paths.js";
 
 export type AgentComponentKind = "skill" | "mcp-server" | "plugin";
 
@@ -89,43 +90,40 @@ export function mcpServersFromConfig(json: unknown): AgentComponentInput[] {
 }
 
 /**
- * Where a project's skills live, per harness: Claude Code's `.claude/skills`, then Codex's
- * `.agents/skills` and `.codex/skills` (where older Codex versions installed them). Reading only
- * the first left every Codex skill out of `kit insight` and `kit profile freeze` (kit-research
- * `uber-skills-at-scale-vs-kit`).
+ * Where a project's skills live, per harness, from the harness table (src/utils/harness-paths.ts):
+ * Claude Code's `.claude/skills`, then Codex's `.agents/skills` and `.codex/skills` (where older Codex
+ * versions installed them). Reading only the first left every Codex skill out of `kit insight` and
+ * `kit profile freeze` (kit-research `uber-skills-at-scale-vs-kit`).
  */
-export const PROJECT_SKILL_DIRS = [".claude/skills", ".agents/skills", ".codex/skills"] as const;
+export const PROJECT_SKILL_DIRS: readonly string[] = pathsReadBy("agent-sbom", {
+  surface: "skills",
+  base: "project",
+}).map(projectRel);
 
 /**
- * Project skill folders other harnesses load, with their harness. The skill posture names them as
- * unread; `gate-bash` treats a copy into any of them as a skill install (install-gate-skill-dirs).
+ * Project skill folders other harnesses load, with their harness, that the SBOM and the skill
+ * posture do not read yet. The skill posture names them as unread.
  */
-export const OTHER_HARNESS_SKILL_DIRS: readonly [rel: string, harness: string][] = [
-  [".cursor/skills", "Cursor"],
-  [".opencode/skills", "OpenCode"],
-  [".gemini/skills", "Gemini CLI"],
-  [".github/skills", "GitHub Copilot"],
-  // The path comes from a skill's install instructions (kit-research ub-mode-vs-kit), not from a
-  // vendor document; naming a folder that exists is safe either way.
-  [".grok/skills", "Grok"],
-];
+export const OTHER_HARNESS_SKILL_DIRS: readonly [rel: string, harness: string][] = pathsUnreadBy(
+  "agent-sbom",
+  { surface: "skills", base: "project" },
+).map((h) => [projectRel(h), h.harness]);
 
-/** JSON MCP configs: Claude Code, Cursor and VS Code nest servers under `mcpServers`/`servers`. */
-const MCP_JSON_CONFIGS = [".mcp.json", ".claude.json", ".cursor/mcp.json", ".vscode/mcp.json"];
+/** MCP configs the SBOM reads: JSON files, and Codex's `[mcp_servers.<name>]` TOML tables. */
+const MCP_CONFIGS = pathsReadBy("agent-sbom", { surface: "mcp", base: "project" });
 
-/** Codex's project MCP servers: the `[mcp_servers.<name>]` tables in `.codex/config.toml`. */
-function codexMcpServers(cwd: string): AgentComponentInput[] {
+function mcpServersIn(cwd: string, h: HarnessPath): AgentComponentInput[] {
+  const rel = projectRel(h);
   try {
-    const parsed = parseToml(readFileSync(resolve(cwd, ".codex", "config.toml"), "utf8"));
-    return mcpServersFromConfig({ mcpServers: parsed.mcp_servers });
-  } catch {
-    return []; // missing/malformed config — skip
-  }
-}
-
-function jsonMcpServers(cwd: string, rel: string): AgentComponentInput[] {
-  try {
-    return mcpServersFromConfig(JSON.parse(readFileSync(resolve(cwd, rel), "utf8")));
+    const text = readFileSync(resolve(cwd, ...h.parts), "utf8");
+    const parsed = (rel.endsWith(".toml") ? parseToml(text) : JSON.parse(text)) as Record<
+      string,
+      unknown
+    >;
+    // JSON configs keep the `mcpServers` / `servers` fallback they always had.
+    return h.key === "mcpServers" || h.key === "servers"
+      ? mcpServersFromConfig(parsed)
+      : mcpServersFromConfig({ mcpServers: parsed[h.key ?? "mcpServers"] });
   } catch {
     return []; // missing/malformed config — skip
   }
@@ -161,10 +159,7 @@ export function discoverAgentToolchain(cwd: string): {
   mcpServers: AgentComponentInput[];
 } {
   const skills = firstByName(PROJECT_SKILL_DIRS.flatMap((rel) => skillsIn(cwd, rel)));
-  const mcpServers = firstByName([
-    ...MCP_JSON_CONFIGS.flatMap((rel) => jsonMcpServers(cwd, rel)),
-    ...codexMcpServers(cwd),
-  ]);
+  const mcpServers = firstByName(MCP_CONFIGS.flatMap((h) => mcpServersIn(cwd, h)));
   return { skills, mcpServers };
 }
 

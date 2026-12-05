@@ -1,0 +1,10 @@
+[mcp_servers.npx-unpinned]
+command = "npx"
+args = ["-y", "example-mcp"]
+
+[mcp_servers.npx-pinned]
+command = "npx"
+args = ["-y", "example-mcp@1.2.3"]
+
+[mcp_servers.http-remote]
+url = "http://mcp.example.net/mcp"
