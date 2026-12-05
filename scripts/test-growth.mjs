@@ -6,15 +6,15 @@
 //
 //   node scripts/test-growth.mjs [--base <ref>] [--limit <n>]
 //
-// Run by scripts/prepush.mjs and by CI (.github/workflows/ci.yml). Git runs through
-// execFile, with no shell.
-//
 // What counts as a test file is TEST_FILE below, anywhere in the tree: `.test.`, `.spec.` and
 // `.test-support.` files in any language (`.ts`, `.tsx`, `.mjs`, ...), files under `test/`, `tests/`
 // or `__tests__/`, Python's `test_*.py`, `test-*.py` and `*_test.py`, and Go's `*_test.go`. So
 // `packages/**` tests and `scripts/` Python tests count, not only `src/**/*.test.ts`.
 // src/test-growth-script.test.ts fails when a tracked file that uses a test framework is not
 // counted, so a new kind of test file cannot fall outside the cap unnoticed.
+//
+// Run by scripts/prepush.mjs and by CI (.github/workflows/ci.yml). Git runs through
+// execFile, with no shell.
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
