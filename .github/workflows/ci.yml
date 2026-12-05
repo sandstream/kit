@@ -196,7 +196,7 @@ jobs:
           test "$SHARDS" = "success"
           test "$NODE26" = "success"
 
-  # Over 400 net new lines in src/**/*.test.ts and *.test-support.ts fails, unless a commit on the
+  # Over 400 net new lines in any test file (the script's TEST_FILE) fails, unless a commit on the
   # branch carries a `Test-Growth: <reason>` trailer (scripts/test-growth.mjs, also a step of
   # scripts/prepush.mjs). Here, not in pr-hygiene.yml, which checks out no code by design.
   test-growth:

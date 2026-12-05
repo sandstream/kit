@@ -8,15 +8,29 @@
 //
 // Run by scripts/prepush.mjs and by CI (.github/workflows/ci.yml). Git runs through
 // execFile, with no shell.
+//
+// What counts as a test file is TEST_FILE below, anywhere in the tree: `.test.`, `.spec.` and
+// `.test-support.` files in any language (`.ts`, `.tsx`, `.mjs`, ...), files under `test/`, `tests/`
+// or `__tests__/`, Python's `test_*.py`, `test-*.py` and `*_test.py`, and Go's `*_test.go`. So
+// `packages/**` tests and `scripts/` Python tests count, not only `src/**/*.test.ts`.
+// src/test-growth-script.test.ts fails when a tracked file that uses a test framework is not
+// counted, so a new kind of test file cannot fall outside the cap unnoticed.
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const TEST_GROWTH_LIMIT = 400;
 
-/** A test file or test support file under src/. */
+/**
+ * A test file or test support file, anywhere in the tree. `kit scope` should share this pattern
+ * once both land; until then it is defined here, in the script, which ships nothing to users.
+ */
+export const TEST_FILE =
+  /\.(?:test|spec|test-support)\.|(?:^|\/)(?:tests?|__tests__)\/|(?:^|\/)test[_-][^/]*\.py$|_test\.(?:py|go)$/;
+
+/** Whether `path` (repository-relative, either separator) is a test file. */
 export function isTestFile(path) {
-  return /^src\/.+\.(test|test-support)\.ts$/.test(path.split("\\").join("/"));
+  return TEST_FILE.test(path.split("\\").join("/"));
 }
 
 /** Net added lines in test files, from `git diff --numstat` output. Binary rows ("-") count 0. */
