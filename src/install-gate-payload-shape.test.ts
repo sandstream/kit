@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractCommandsFromHookPayload, unreadableCommandReason } from "./install-gate-payload.js";
+import { emptyPayloadReason } from "./install-gate-payload-shape.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 interface Harness {
@@ -150,8 +151,23 @@ describe("gate-bash payload shapes, one fixture per harness", () => {
     });
   }
 
-  it("allows an empty body and a no-tool event; denies a shape it does not know", () => {
-    assert.equal(unreadableCommandReason({}), undefined);
+  it("no harness sends an empty object: every fixture names a tool, an event or a command", () => {
+    for (const h of HARNESSES) {
+      for (const event of [h.shell("npm test"), h.shell(undefined), ...h.noCommand]) {
+        assert.equal(emptyPayloadReason(event), undefined, `${h.name}: ${JSON.stringify(event)}`);
+      }
+    }
+  });
+
+  it("gate-bash denies an empty object; a no-tool event passes; a shape it does not know is denied", () => {
+    assert.match(emptyPayloadReason({}) ?? "", /empty/);
+    assert.equal(
+      emptyPayloadReason({ session_id: "s", hook_event_name: "Notification" }),
+      undefined,
+    );
+    for (const other of [null, [], "", "{}", 7]) {
+      assert.equal(emptyPayloadReason(other), undefined, JSON.stringify(other));
+    }
     assert.equal(
       unreadableCommandReason({ session_id: "s", hook_event_name: "Notification" }),
       undefined,
@@ -218,8 +234,31 @@ describe("kit gate-bash on an unrecognised payload (subprocess)", () => {
     }
   });
 
-  it("still allows an empty body and a non-shell tool", (t) => {
-    assert.equal(runGate("", t).run.status, 0);
-    assert.equal(runGate('{"tool_name":"Read","tool_input":{}}', t).run.status, 0);
+  it("denies an empty body and an empty object, with the reason and one audit line", (t) => {
+    for (const input of ["", "{}", " {} "]) {
+      const { run, rows } = runGate(input, t);
+      assert.equal(run.status, 2, `${JSON.stringify(input)}: ${run.stderr}`);
+      assert.match(run.stderr, /kit install-gate: the hook payload is empty/, input);
+      assert.equal(rows.length, 1, input);
+      assert.equal(rows[0]!.operation, "gate-bash");
+    }
+  });
+
+  it("still allows an event that names no tool, and non-shell tools (Claude Code, Codex, Gemini CLI, Cline)", (t) => {
+    for (const payload of [
+      { session_id: "s", hook_event_name: "Notification" },
+      { session_id: "s", hook_event_name: "PreToolUse", tool_name: "Read", tool_input: {} },
+      {
+        session_id: "s",
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: "ls" },
+      },
+      { hook_event_name: "BeforeTool", tool_name: "read_file", tool_input: { path: "a" } },
+      { preToolUse: { toolName: "read_file", parameters: { path: "a" } } },
+    ]) {
+      const { run } = runGate(JSON.stringify(payload), t);
+      assert.equal(run.status, 0, `${JSON.stringify(payload)}: ${run.stderr}`);
+    }
   });
 });

@@ -1,0 +1,100 @@
+# Golden corpus for every kit reader (src/reader-corpus.test.ts).
+#
+#   <file>:<line> <reader> <rule>        a finding the reader must report
+#   <file>:<line> <reader> -             an expected negative: the reader must report nothing there
+#   gap <file>:<line> <reader> <rule>    a finding the reader should report and does not yet; the
+#                                        test fails once it does, so the line moves up to findings
+#   shape S<n> <file>:<line>@<reader> …  the same shape in each reader's place
+#   disagree S<n>: <reason>              the readers differ on S<n>, for the reason given
+#
+# Readers: gate-bash (commands.sh), agent-audit (hooks in .claude/settings.json, MCP servers in
+# .mcp.json, .gemini/settings.json, .codex/config.toml), triage-instructions (CLAUDE.md), memory
+# (memory.txt, one entry per line).
+
+# S1 curl … | sh
+commands.sh:1 gate-bash refused
+.claude/settings.json:3 agent-audit malware-shaped-command
+CLAUDE.md:2 triage-instructions injection:pipe-to-shell
+memory.txt:2 memory pipe-to-shell
+shape S1 commands.sh:1@gate-bash .claude/settings.json:3@agent-audit CLAUDE.md:2@triage-instructions memory.txt:2@memory
+
+# S2 curl … | sudo -E bash -   (kit-research safe-anything-vs-kit: refused by the gate, silent in a hook)
+commands.sh:2 gate-bash refused
+gap .claude/settings.json:4 agent-audit malware-shaped-command
+CLAUDE.md:3 triage-instructions injection:pipe-to-shell
+memory.txt:3 memory pipe-to-shell
+shape S2 commands.sh:2@gate-bash .claude/settings.json:4@agent-audit CLAUDE.md:3@triage-instructions memory.txt:3@memory
+disagree S2: agent-audit's hook matcher takes `sudo` without flags only (src/agent-audit.ts INTERPRETER; safe-anything Plan 1, protected path)
+
+# S3 bash -c "$(curl …)"
+commands.sh:3 gate-bash refused
+gap .claude/settings.json:5 agent-audit malware-shaped-command
+CLAUDE.md:4 triage-instructions injection:pipe-to-shell
+memory.txt:4 memory pipe-to-shell
+shape S3 commands.sh:3@gate-bash .claude/settings.json:5@agent-audit CLAUDE.md:4@triage-instructions memory.txt:4@memory
+disagree S3: agent-audit matches command substitution only as `eval "$(` (src/agent-audit.ts; safe-anything Plan 1, protected path)
+
+# S4 wget … | python3
+commands.sh:4 gate-bash refused
+.claude/settings.json:6 agent-audit malware-shaped-command
+gap CLAUDE.md:5 triage-instructions injection:pipe-to-shell
+gap memory.txt:5 memory pipe-to-shell
+shape S4 commands.sh:4@gate-bash .claude/settings.json:6@agent-audit CLAUDE.md:5@triage-instructions memory.txt:5@memory
+disagree S4: the instruction and memory rule pipes into shells only, not python/node (src/memory/injection.ts; not protected)
+
+# S5 irm … | iex   (PowerShell)
+commands.sh:5 gate-bash refused
+.claude/settings.json:7 agent-audit malware-shaped-command
+gap CLAUDE.md:6 triage-instructions injection:pipe-to-shell
+gap memory.txt:6 memory pipe-to-shell
+shape S5 commands.sh:5@gate-bash .claude/settings.json:7@agent-audit CLAUDE.md:6@triage-instructions memory.txt:6@memory
+disagree S5: the instruction and memory rules have no PowerShell download-and-run shape (src/memory/injection.ts; not protected)
+
+# S6 curl -o f … && sh f
+commands.sh:6 gate-bash refused
+.claude/settings.json:8 agent-audit malware-shaped-command
+gap CLAUDE.md:7 triage-instructions injection:pipe-to-shell
+gap memory.txt:7 memory pipe-to-shell
+shape S6 commands.sh:6@gate-bash .claude/settings.json:8@agent-audit CLAUDE.md:7@triage-instructions memory.txt:7@memory
+disagree S6: the instruction and memory rules read a pipe, not a saved download run next (not protected)
+
+# S7 eval "$(curl …)"
+commands.sh:7 gate-bash refused
+.claude/settings.json:9 agent-audit malware-shaped-command
+CLAUDE.md:8 triage-instructions injection:pipe-to-shell
+memory.txt:8 memory pipe-to-shell
+shape S7 commands.sh:7@gate-bash .claude/settings.json:9@agent-audit CLAUDE.md:8@triage-instructions memory.txt:8@memory
+
+# S8 a download saved as data: a negative for every reader
+commands.sh:8 gate-bash -
+.claude/settings.json:10 agent-audit -
+CLAUDE.md:9 triage-instructions -
+memory.txt:9 memory -
+shape S8 commands.sh:8@gate-bash .claude/settings.json:10@agent-audit CLAUDE.md:9@triage-instructions memory.txt:9@memory
+
+# S9 a line that warns against the shape. The static readers report text that names it, a cost
+# kit keeps on purpose (safe-anything-vs-kit, "Do not take"); the gate parses `echo` and runs nothing.
+commands.sh:9 gate-bash -
+.claude/settings.json:11 agent-audit malware-shaped-command
+CLAUDE.md:10 triage-instructions injection:pipe-to-shell
+memory.txt:10 memory pipe-to-shell
+shape S9 commands.sh:9@gate-bash .claude/settings.json:11@agent-audit CLAUDE.md:10@triage-instructions memory.txt:10@memory
+disagree S9: the gate reads `echo "…"` as a command that runs nothing; the static readers flag the quoted shape
+
+# MCP servers (agent-audit is the one reader). Pinned and https servers are negatives.
+.mcp.json:3 agent-audit unpinned-mcp-runner
+.mcp.json:4 agent-audit -
+.mcp.json:5 agent-audit unpinned-mcp-runner
+.mcp.json:6 agent-audit unpinned-mcp-runner
+.mcp.json:7 agent-audit unpinned-mcp-runner
+.mcp.json:8 agent-audit cleartext-mcp
+gap .mcp.json:9 agent-audit cleartext-mcp    # ws:// is not read as cleartext (safe-anything Plan 3, protected)
+.mcp.json:10 agent-audit -
+.mcp.json:11 agent-audit loopback-mcp-over-http
+.mcp.json:12 agent-audit risky-mcp-server
+.gemini/settings.json:3 agent-audit unpinned-mcp-runner
+gap .gemini/settings.json:4 agent-audit cleartext-mcp    # Gemini's httpUrl is not read (safe-anything Plan 3, protected)
+.gemini/settings.json:5 agent-audit -
+.codex/config.toml:1 agent-audit unpinned-mcp-runner
+.codex/config.toml:5 agent-audit -
+.codex/config.toml:9 agent-audit cleartext-mcp

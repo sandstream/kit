@@ -35,6 +35,7 @@ export async function cmdGateBash(): Promise<boolean> {
     preToolUse?: { toolName?: string; parameters?: { command?: unknown } };
   };
   try {
+    // An empty body reads as `{}`, which emptyPayloadReason refuses below.
     payload = raw ? JSON.parse(raw) : {};
   } catch {
     // Not JSON: no harness kit wires sends that, so it is an unrecognised payload, refused and
@@ -68,7 +69,8 @@ export async function cmdGateBash(): Promise<boolean> {
   }
   const { extractCommandsFromHookPayload } = await import("../install-gate.js");
   const { unreadableCommandReason } = await import("../install-gate-payload.js");
-  const unreadable = unreadableCommandReason(payload);
+  const { emptyPayloadReason } = await import("../install-gate-payload-shape.js");
+  const unreadable = emptyPayloadReason(payload) ?? unreadableCommandReason(payload);
   if (unreadable) {
     const reason = `kit install-gate: ${unreadable}`;
     await auditGateDeny("gate-bash", reason, sessionIdOf(payload));
@@ -159,6 +161,7 @@ export async function cmdGateEnv(): Promise<boolean> {
   }
   let payload: unknown;
   try {
+    // An empty body reads as `{}`, which emptyPayloadReason refuses below.
     payload = raw ? JSON.parse(raw) : {};
   } catch {
     return true; // unparseable hook payload → do not block (avoid breaking the agent)
