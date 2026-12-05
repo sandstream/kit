@@ -65,7 +65,9 @@ describe("agent files kit does not read", () => {
     assert.match(row!.detail, /, ~\/\.gemini\/commands \(Gemini CLI user custom commands/);
     assert.match(row!.detail, /^present but not read: agent folders and files \.gemini\/commands /);
   });
+});
 
+describe("agent files kit does not read: rows and commands", () => {
   it("names the Claude Code and Codex user MCP configs, honouring CODEX_HOME", (t) => {
     const home = tree(t, [".claude.json", "codex-home/config.toml"]);
     const found = unreadUserMcpConfigs(home, { CODEX_HOME: join(home, "codex-home") });
