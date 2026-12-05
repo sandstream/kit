@@ -69,7 +69,7 @@ describe("user-level MCP configs", () => {
     assert.match(all, /cleartext MCP in ~\/\.claude\.json mcpServers/);
     assert.match(all, /secret in MCP server "leak" in ~\/\.claude\.json projects\["\/work\/app"\]/);
     assert.match(all, /risky MCP server "shell" in ~\/\.claude\.json projects/);
-    assert.ok(!/primaryApiKey|secret in ~\/\.claude\.json$/m.test(all), all);
+    assert.ok(!all.includes("primaryApiKey") && !/^secret in ~\/\.claude\.json$/m.test(all), all);
   });
 
   it("runs Codex's config.toml [mcp_servers] through the same rules, honouring CODEX_HOME", (t) => {
