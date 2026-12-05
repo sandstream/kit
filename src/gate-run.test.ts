@@ -65,7 +65,8 @@ const CASES: Record<string, Case[]> = {
   "gate-egress": [
     { name: "allow", payload: bash("ls -la"), status: 0 },
     { name: "deny", payload: bash("curl https://example.invalid/x"), status: 2 },
-    { name: "malformed", payload: MALFORMED, status: 0 },
+    { name: "malformed", payload: MALFORMED, status: 2 },
+    { name: "empty stdin", payload: "", status: 0 },
     { name: "panic --stop", payload: bash("ls"), status: 2, files: STOP },
   ],
   "gate-fs": [
