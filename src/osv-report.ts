@@ -6,7 +6,12 @@ import {
   type ScannerReport,
 } from "./check-scanner-evidence.js";
 
-export const OSV_EXITS = { findings: 1, noTarget: 128 };
+/**
+ * osv-scanner's return codes (docs/output.md, "Return Codes"). 127 is its general error: it exits
+ * 127 whenever it logged an error, even after printing a complete report, so it is not a shell's
+ * "command not found".
+ */
+export const OSV_EXITS = { findings: 1, noTarget: 128, generalError: 127 };
 
 interface OsvPackageIdentity {
   name: string;
