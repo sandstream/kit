@@ -41,6 +41,18 @@ function box(t: { after: (fn: () => void) => void }): Box {
   return { root, home, dir };
 }
 
+/**
+ * Read the rows as `kit check` does: from the CLI entry. kit knows its own hook line by the entry
+ * that wrote it, and on Windows that line names `dist/gate.js` beside `cli.js`, not this test file.
+ */
+function asKitCli(t: { after: (fn: () => void) => void }): void {
+  const previous = process.argv[1];
+  process.argv[1] = CLI;
+  t.after(() => {
+    process.argv[1] = previous;
+  });
+}
+
 function kit(b: Box, ...args: string[]) {
   const r = spawnSync(process.execPath, [CLI, "agent-config", "--non-interactive", ...args], {
     cwd: b.root,
@@ -121,6 +133,7 @@ describe("kit agent-config --user --broker-gate: Codex user config", () => {
 describe("kit check: Codex rows recognise kit's gate-egress hook", () => {
   it("a trust record for kit's gate-egress hook is not named as a foreign hook", (t) => {
     const b = box(t);
+    asKitCli(t);
     kit(b);
     // kit's own line, written here by hand so the row is read apart from the installer.
     const egress = `\n[[hooks.PreToolUse]]\nmatcher = '^Bash$'\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = '"$HOME/.kit/bin/kit" gate-egress'\n`;
@@ -130,9 +143,9 @@ describe("kit check: Codex rows recognise kit's gate-egress hook", () => {
       .map((g, i) => [g, i] as const)
       .map(
         ([g, i]) =>
-          `[hooks.state."${projectConfig(b)}:pre_tool_use:${i}:0"]\ntrusted_hash = "${hashOf(g)}"\n`,
+          `[hooks.state.'${projectConfig(b)}:pre_tool_use:${i}:0']\ntrusted_hash = "${hashOf(g)}"\n`,
       );
-    const trust = `[projects."${b.root}"]\ntrust_level = "trusted"\n\n${states.join("\n")}`;
+    const trust = `[projects.'${b.root}']\ntrust_level = "trusted"\n\n${states.join("\n")}`;
     mkdirSync(dirname(userConfig(b)), { recursive: true });
     writeFileSync(userConfig(b), trust);
     const rows = checkCodexHookTrust(b.root, b.home, {});
@@ -145,6 +158,7 @@ describe("kit check: Codex rows recognise kit's gate-egress hook", () => {
 
   it("names an untrusted gate-egress hook in the trust row", (t) => {
     const b = box(t);
+    asKitCli(t);
     kit(b, "--broker-gate");
     const rows = checkCodexHookTrust(b.root, b.home, {});
     const row = rows.find((r) => r.name === "codex install-gate trust");
@@ -158,6 +172,7 @@ describe("kit check: enforcement gate liveness names a Codex config without gate
   it("fails where Claude Code's egress gate is wired and Codex's is not; --broker-gate repairs it", async (t) => {
     const b = box(t);
     mkdirSync(join(b.root, ".claude"), { recursive: true });
+    asKitCli(t);
     const prevHome = process.env.HOME;
     process.env.HOME = b.home;
     t.after(() =>
