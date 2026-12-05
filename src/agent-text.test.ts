@@ -30,38 +30,40 @@ const BLOCK = [
   "",
 ].join("\n");
 
-describe("agentText", () => {
+/** One file per surface, and two that are not agent text (`node_modules`, `README.md`). */
+const EVERY_SURFACE: Record<string, string> = {
+  "CLAUDE.md": "# Project\n",
+  "AGENTS.md": "# Agents\n",
+  "AGENTS.override.md": "override\n",
+  "GEMINI.md": "gemini\n",
+  ".cursorrules": "cursor\n",
+  ".cursor/rules/style.mdc": "---\nalwaysApply: true\n---\nstyle\n",
+  ".github/copilot-instructions.md": "copilot\n",
+  ".github/instructions/ts.instructions.md": "ts\n",
+  ".github/prompts/release.prompt.md": "release\n",
+  ".claude/rules/testing.md": "testing\n",
+  ".claude/commands/ship.md": "ship\n",
+  ".claude/agents/reviewer.md": "reviewer\n",
+  ".claude/skills/triage/SKILL.md": "skill\n",
+  ".claude/skills/triage/reference.md": "loaded on demand, not counted\n",
+  ".agents/skills/lint/SKILL.md": "codex skill\n",
+  ".clinerules/style.md": "cline\n",
+  ".clinerules/hooks/PreToolUse": "#!/bin/sh\n",
+  ".windsurf/rules/a.md": "windsurf\n",
+  ".roo/rules/a.md": "roo\n",
+  ".kiro/steering/product.md": "kiro\n",
+  ".augment-guidelines": "augment\n",
+  ".gemini/commands/review.toml": 'prompt = "review"\n',
+  ".opencode/agent/docs.md": "opencode agent\n",
+  "packages/web/CLAUDE.md": "nested\n",
+  "node_modules/x/CLAUDE.md": "never read\n",
+  "README.md": "not agent text\n",
+};
+
+describe("agentText: files and harnesses", () => {
   it("lists each harness's files, with bytes and who reads them", (t) => {
     const root = project(t);
-    const files: Record<string, string> = {
-      "CLAUDE.md": "# Project\n",
-      "AGENTS.md": "# Agents\n",
-      "AGENTS.override.md": "override\n",
-      "GEMINI.md": "gemini\n",
-      ".cursorrules": "cursor\n",
-      ".cursor/rules/style.mdc": "---\nalwaysApply: true\n---\nstyle\n",
-      ".github/copilot-instructions.md": "copilot\n",
-      ".github/instructions/ts.instructions.md": "ts\n",
-      ".github/prompts/release.prompt.md": "release\n",
-      ".claude/rules/testing.md": "testing\n",
-      ".claude/commands/ship.md": "ship\n",
-      ".claude/agents/reviewer.md": "reviewer\n",
-      ".claude/skills/triage/SKILL.md": "skill\n",
-      ".claude/skills/triage/reference.md": "loaded on demand, not counted\n",
-      ".agents/skills/lint/SKILL.md": "codex skill\n",
-      ".clinerules/style.md": "cline\n",
-      ".clinerules/hooks/PreToolUse": "#!/bin/sh\n",
-      ".windsurf/rules/a.md": "windsurf\n",
-      ".roo/rules/a.md": "roo\n",
-      ".kiro/steering/product.md": "kiro\n",
-      ".augment-guidelines": "augment\n",
-      ".gemini/commands/review.toml": 'prompt = "review"\n',
-      ".opencode/agent/docs.md": "opencode agent\n",
-      "packages/web/CLAUDE.md": "nested\n",
-      "node_modules/x/CLAUDE.md": "never read\n",
-      "README.md": "not agent text\n",
-    };
-    for (const [rel, text] of Object.entries(files)) put(root, rel, text);
+    for (const [rel, text] of Object.entries(EVERY_SURFACE)) put(root, rel, text);
     const report = agentText(root);
     const byPath = new Map(report.files.map((f) => [f.path, f]));
     assert.deepEqual(
@@ -106,7 +108,9 @@ describe("agentText", () => {
     const claude = report.harnesses.find((h) => h.harness === "Claude Code");
     assert.equal(claude?.files, 6);
   });
+});
 
+describe("agentText: duplicated bytes", () => {
   it("counts kit's block copied into three files as repeated, per file and per harness", (t) => {
     const root = project(t);
     put(root, "CLAUDE.md", `# Claude\n\n${BLOCK}`);
@@ -148,7 +152,9 @@ describe("agentText", () => {
       assert.ok(group.includes("GEMINI.md"));
     }
   });
+});
 
+describe("agentText: Aider and coverage", () => {
   it("reads CONVENTIONS.md only when Aider's config names it", (t) => {
     const root = project(t);
     put(root, "CONVENTIONS.md", "Use tabs.\n");
