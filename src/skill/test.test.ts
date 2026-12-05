@@ -318,11 +318,22 @@ describe("agentskills.io invocation-control fields", () => {
     assert.equal(m2.disableModelInvocation, false);
   });
 
-  it("posture is null when neither field is present (no change to legacy skills)", () => {
+  it("posture prints the spec defaults, marked as defaults, when neither field is declared", () => {
     const m = parseSkillManifest("---\nname: x\ndescription: does a thing well enough\n---\nbody");
-    assert.equal(skillInvocationPosture(m), null);
     assert.equal(m.userInvokable, undefined);
     assert.equal(m.disableModelInvocation, undefined);
+    assert.equal(skillInvocationPosture(m), "model-invocable (default), user-invokable (default)");
+    assert.match(
+      checkScope(m).detail,
+      /\[model-invocable \(default\), user-invokable \(default\)\]$/,
+    );
+  });
+
+  it("posture marks only the undeclared field as the default when one is declared", () => {
+    const m = parseSkillManifest(
+      "---\nname: x\ndescription: does a thing well enough\ndisable-model-invocation: true\n---\nb",
+    );
+    assert.equal(skillInvocationPosture(m), "model-invocation disabled, user-invokable (default)");
   });
 
   it("posture reports model-invocation disabled + not user-invokable", () => {
@@ -339,7 +350,7 @@ describe("invocation control: Claude Code's user-invocable spelling", () => {
       "---\nname: x\ndescription: does a thing well enough\nuser-invocable: false\n---\nbody",
     );
     assert.equal(m.userInvokable, false);
-    assert.equal(skillInvocationPosture(m), "model-invocable, not user-invokable");
+    assert.equal(skillInvocationPosture(m), "model-invocable (default), not user-invokable");
   });
 
   it("still reads the user-invokable and user_invocable spellings", () => {
