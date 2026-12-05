@@ -100,3 +100,35 @@ it("requests the v1 package inventory when v1 rejects the stable flag", () =>
     assert.deepEqual(flags, ["--all-packages", "--experimental-all-packages"]);
     assert.equal(result.evidenceStatus, "complete-empty");
   }));
+
+/**
+ * kit-research `kit-compatibility-top-repos.md`, Re-run 2026-12-04: in 5 repos the row said only
+ * "scanner failed with exit code 127", read as a missing binary. 127 is osv-scanner's own
+ * general-error code: it exits 127 whenever it logged an error, even after printing its report.
+ */
+it("names osv-scanner's general error and its message, and keeps the printed report", () =>
+  fixture(async (root) => {
+    const logged = "failed to resolve a parent POM: connection refused";
+    const reports = [source("go.mod"), source(join("nested", "Cargo.lock"))];
+    const failed = (stdout: string): ExecResult => ({
+      ok: false,
+      exitCode: 127,
+      stdout,
+      stderr: `Scanning dir .\n${logged}\n`,
+    });
+    const resolve = async () => "osv-scanner";
+    const printed = await checkOsvScanner(root, {
+      resolve,
+      exec: async () => failed(JSON.stringify({ results: reports })),
+    });
+    assert.equal(printed.status, "warn");
+    assert.equal(printed.evidenceStatus, "partial");
+    assert.match(
+      printed.detail,
+      /osv-scanner logged an error \(exit 127, its general-error code\)/,
+    );
+    assert.ok(printed.detail.includes(logged), printed.detail);
+    const silent = await checkOsvScanner(root, { resolve, exec: async () => failed("") });
+    assert.equal(silent.evidenceStatus, "unavailable");
+    assert.ok(silent.detail.includes(logged), silent.detail);
+  }));

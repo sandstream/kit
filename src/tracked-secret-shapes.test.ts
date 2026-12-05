@@ -97,6 +97,29 @@ describe("providerSecretLabels on documented examples and placeholders", () => {
   });
 });
 
+/**
+ * kit-research `kit-compatibility-top-repos.md`, Re-run 2026-12-04: `resend-key` matched ordinary
+ * source code in 11 of 197 repos, such as the `re_` functions of a vendored GNU regex. A Resend key
+ * is `re_`, 8 base58 characters, `_` and 24 base58 characters (TruffleHog's Resend detector).
+ */
+describe("providerSecretLabels on the Resend key shape", () => {
+  const RESEND = ["re", "FAKE1234", "NotReaLKeyForTests234567"].join("_");
+
+  it("does not read snake_case identifiers that start with re_ as Resend keys", () => {
+    const code = [
+      "static reg_errcode_t re_compile_fastmap_iter (regex_t *bufp);",
+      "dfastate = re_acquire_state_context (&err, dfa, &nodes, context);",
+      "def re_compile_internal_free_return(pattern_buffer):",
+    ].join("\n");
+    assert.deepEqual(providerSecretLabels(code), []);
+  });
+
+  it("still finds a key of Resend's shape", () => {
+    assert.deepEqual(providerSecretLabels(`const key = "${RESEND}";`), ["resend-key"]);
+    assert.deepEqual(providerSecretLabels(`RESEND_API_KEY=${RESEND}`), ["resend-key"]);
+  });
+});
+
 describe("scanTrackedProviderSecrets and the secrets scan row", () => {
   it("lists tracked files with provider keys, and not test files or untracked ones", async () => {
     const dir = repo({
