@@ -69,6 +69,18 @@ Deterministic, fail-closed, zero-LLM:
   plugin a `bash`/`shell` call whose `command` is not a string. An empty OpenCode command runs
   nothing and is allowed.
 
+  A payload `gate-bash` does not recognise is an audited deny, on every harness kit wires: a body
+  that is not a JSON object (or not JSON), a command field that is not text or a list, a shell tool
+  call with no command (`Bash`, `PowerShell`, `execute_bash`, `execute_cmd`, `shell`, `Execute`,
+  `bash`, `launch-process`, `run_shell_command`, `run_command`, Cursor's `beforeShellExecution`,
+  Cline's `run_commands`), and an object that names no tool, event or command. Each writes a
+  `gate-bash` line to kit's audit log with the reason. Allowed, because a harness sends them: an
+  empty body, an event that names no tool, an empty command string, and a tool that is not a shell
+  tool (Gemini CLI and Cline run the gate for every tool, Claude Code's orchestration group for MCP
+  tools). `src/install-gate-payload-shape.test.ts` holds one fixture per harness. Cursor's entry
+  also sets `failClosed: true`, so a gate that crashes, times out or prints nothing blocks
+  (Cursor's hooks docs, `cursor.com/docs/agent/hooks`, checked 2026-12-04).
+
   The install, install-script, hook and cannot-be-undone checks read the same carriers: `sh -c`
   (including a body built with the POSIX single-quote escape `'\''`), wrappers such as `env`,
   `sudo` and `xargs`, `$(…)`, backticks (including escaped backticks nested inside backticks) and
