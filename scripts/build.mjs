@@ -19,7 +19,7 @@
 //     in `node_modules/.cache/kit-build/` (never published). A full build deletes that state, so
 //     the two modes cannot disagree about what is on disk. CI and release builds stay full.
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +28,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TSC = join(ROOT, "node_modules", "typescript", "bin", "tsc");
 const CACHE = join(ROOT, "node_modules", ".cache", "kit-build");
 const FIRST = ["adapter-sdk", "kit-plugin-supabase"];
+/** `src/` data files read at run time (src/gitleaks-rules.ts reads gitleaks-rules.json). */
+const DATA_FILES = ["gitleaks-rules.json"];
 
 const args = process.argv.slice(2);
 const prod = args.includes("--prod");
@@ -137,6 +139,8 @@ const rootJob = () => tsc("root", ROOT, prod ? ["-p", "tsconfig.prod.json"] : []
 const rest = packages.filter((name) => !FIRST.includes(name)).map(pkg);
 report(await all([rootJob, ...rest], Math.max(2, availableParallelism())));
 
+// Data files the compiled code reads next to itself; tsc copies only what it compiles.
+for (const file of DATA_FILES) copyFileSync(join(ROOT, "src", file), join(ROOT, "dist", file));
 runScript("chmod-cli.mjs");
 const mode = incremental ? (usable ? "incremental" : "incremental (first run: full)") : "full";
 const where = ROOT.split(sep).pop();

@@ -8,8 +8,9 @@
  * record has none (written by `scripts/upstream-watch.mjs --record-pins`), and this test holds two
  * things:
  *
- *   (a) every scanner pin in `.kit.toml`, `mise.toml` and the workflows equals its row's `pinned`,
- *       so the recorded time is the time of the version CI actually installs;
+ *   (a) every scanner pin in `.kit.toml`, `mise.toml`, the workflows and the vendored rule data
+ *       (`src/gitleaks-rules.json`'s header) equals its row's `pinned`, so the recorded time is the
+ *       time of the version CI actually installs, or kit actually ships;
  *   (b) the pinned version's recorded time is at least the cooling limit before now, by triage's own `ageDays` and
  *       `limitFrom` (14 days unless `[supply_chain] min_release_age_days` says otherwise).
  *
@@ -26,6 +27,8 @@ import type { WatchEntry } from "./upstream-watch.js";
 const ROOT = join(import.meta.dirname, "..");
 const WORKFLOWS = join(ROOT, ".github", "workflows");
 const FEEDS = new Set(["npm", "pypi", "github-release"]);
+/** Scanner rule data generated from a pinned release (scripts/gitleaks-rules.mjs). */
+const DATA_FILES = ["src/gitleaks-rules.json"];
 /** Pinned tools that are not scanners kit delegates to, and why each is not watched. */
 const NOT_SCANNERS = new Map([
   ["typescript", "the compiler kit builds with; package-lock.json pins it"],
@@ -55,6 +58,22 @@ function workflowPins(file: string, text: string): PinSite[] {
     pins.push({ file, tool: "trivy", version: version ?? "(unpinned)" });
   }
   return pins;
+}
+
+/**
+ * Rule data vendored from a scanner's release (`src/gitleaks-rules.json`): the header's
+ * `source.version` is the pin, and its tool is the file's name (`scanner/gitleaks-rules`).
+ */
+function dataFilePins(file: string, text: string): PinSite[] {
+  const tool = /([^/\\]+)\.json$/.exec(file)?.[1] ?? file;
+  let version = "(unreadable)";
+  try {
+    const source = (JSON.parse(text) as { source?: { version?: unknown } }).source;
+    if (typeof source?.version === "string") version = source.version;
+  } catch {
+    // An unreadable header is reported as a mismatch below, never skipped.
+  }
+  return [{ file, tool, version }];
 }
 
 /** Every disagreement between a pin site and the contract, as one line each. */
@@ -97,6 +116,7 @@ function repoPins(): PinSite[] {
     ...tomlPins(".kit.toml", read(".kit.toml")),
     ...tomlPins("mise.toml", read("mise.toml")),
     ...workflows.flatMap((f) => workflowPins(f, read(join(".github", "workflows", f)))),
+    ...DATA_FILES.flatMap((f) => dataFilePins(f, read(f))),
   ];
 }
 
@@ -132,6 +152,24 @@ describe("a pin inside its cooling period (fixtures)", () => {
     assert.equal(coolingProblems([trufflehog()], bad, 14, now).length, 1);
   });
 
+  it("reads the pin from a vendored rule file's header, and an unreadable header as a mismatch", () => {
+    const row: WatchEntry = {
+      id: "scanner/gitleaks-rules",
+      owner: "src/gitleaks-rules.json",
+      pinned: "8.30.1",
+      source: { kind: "github-release", repo: "gitleaks/gitleaks" },
+    };
+    const header = (version: string) => JSON.stringify({ source: { tag: `v${version}`, version } });
+    const file = join("src", "gitleaks-rules.json");
+    assert.deepEqual(pinMismatches(dataFilePins(file, header("8.30.1")), [row]), []);
+    assert.deepEqual(pinMismatches(dataFilePins(file, header("8.30.2")), [row]), [
+      `${file} pins gitleaks-rules 8.30.2, the contract pins 8.30.1`,
+    ]);
+    assert.deepEqual(pinMismatches(dataFilePins(file, "{"), [row]), [
+      `${file} pins gitleaks-rules (unreadable), the contract pins 8.30.1`,
+    ]);
+  });
+
   it("finds a pin site that disagrees with the contract", () => {
     const sites = [
       ...tomlPins("mise.toml", '"aqua:trufflesecurity/trufflehog" = "3.100.1"\nnode = "22"\n'),
@@ -157,7 +195,7 @@ describe("kit's own scanner pins", () => {
 
   it("are the versions contracts/upstream-watch.json pins", () => {
     const sites = repoPins();
-    for (const tool of ["trivy", "trufflehog", "semgrep", "lizard", "guarddog"]) {
+    for (const tool of ["trivy", "trufflehog", "semgrep", "lizard", "guarddog", "gitleaks-rules"]) {
       assert.ok(
         sites.some((s) => s.tool === tool),
         `no pin site found for ${tool}`,

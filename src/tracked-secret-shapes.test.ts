@@ -15,6 +15,7 @@ import { dirname, join } from "node:path";
 import { checkSecretsInCode } from "./check-security.js";
 import { redactSecrets } from "./utils/redactSecrets.js";
 import { providerSecretLabels, scanTrackedProviderSecrets } from "./tracked-secret-shapes.js";
+import { GITLEAKS_MAX_BYTES } from "./gitleaks-rules.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const OPENAI = "sk-proj-FAKE0not0a0real0key0000NOTREAL0000KEY00";
@@ -158,6 +159,68 @@ describe("scanTrackedProviderSecrets and the secrets scan row", () => {
       assert.deepEqual(r.files, ["AGENTS.md"]);
       assert.match(r.detail, /AGENTS\.md \(ai-api-key\)/);
       assert.match(r.detail, /Coverage unverified/);
+    } finally {
+      rmTemp(dir);
+    }
+  });
+});
+
+/**
+ * gitleaks' rules as pinned data add the vendors kit has no pattern for (kit-research
+ * `gitleaks-rules-as-pinned-data-vs-kit`). A Shopify admin token is one: `shpat_` and 32 hex.
+ */
+describe("gitleaks' rules in the fallback", () => {
+  const SHOPIFY = ["shpat", "_", "0123456789abcdef".repeat(2)].join("");
+
+  it("reports a vendor kit has no pattern for, by gitleaks rule id, and not in test files", async () => {
+    const dir = repo({
+      "config/store.yml": `store_access: ${SHOPIFY}\n`,
+      "config/store.test.yml": `store_access: ${SHOPIFY}\n`,
+    });
+    try {
+      const { hits, upstream, gap } = await scanTrackedProviderSecrets(dir);
+      assert.equal(gap, undefined);
+      assert.deepEqual(hits, []);
+      assert.deepEqual(upstream, [{ file: "config/store.yml", labels: ["shopify-access-token"] }]);
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("leaves a vendor kit covers to kit's patterns", async () => {
+    const dir = repo({ "dist/app.js": `const k="${STRIPE}";\n` });
+    try {
+      const { hits, upstream } = await scanTrackedProviderSecrets(dir);
+      assert.deepEqual(hits, [{ file: "dist/app.js", labels: ["stripe-key"] }]);
+      assert.deepEqual(upstream, []);
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("does not run them on a file over the cap, and says so", async () => {
+    const big = `store_access: ${SHOPIFY}\n${"x".repeat(GITLEAKS_MAX_BYTES)}\n`;
+    const dir = repo({ "config/big.yml": big });
+    try {
+      const { upstream, gap } = await scanTrackedProviderSecrets(dir);
+      assert.deepEqual(upstream, []);
+      assert.match(
+        gap?.reason ?? "",
+        /1 file\(s\) over 262144 bytes were not checked against gitleaks' rules/,
+      );
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("warns on the row without TruffleHog, naming the file, the rule and the gitleaks version", async () => {
+    const dir = repo({ "config/store.yml": `store_access: ${SHOPIFY}\n` });
+    try {
+      const r = await fallbackScan(dir);
+      assert.equal(r.status, "warn");
+      assert.deepEqual(r.files, ["config/store.yml"]);
+      assert.match(r.detail, /config\/store\.yml \(shopify-access-token\)/);
+      assert.match(r.detail, /gitleaks 8\.30\.1 rules/);
     } finally {
       rmTemp(dir);
     }

@@ -12,6 +12,10 @@
  * documented example keys and placeholders are skipped (see `isDocumentedExample`). A GitHub or
  * npm token whose CRC32 checksum does not hold is not one of their tokens, so it is skipped too
  * (see `secret-token-checksum.ts`).
+ *
+ * The same pass runs gitleaks' rules, read as pinned data (`gitleaks-rules.ts`), for the vendors
+ * kit has no pattern for. Their hits are `upstream`, by gitleaks rule id: unverified shapes from
+ * another project's data, reported apart from kit's own.
  */
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,6 +23,7 @@ import { join } from "node:path";
 import { skipsBasicScan } from "./basic-scan-skip.js";
 import type { ScannerGap } from "./check-scanner-evidence.js";
 import { tokenChecksum } from "./secret-token-checksum.js";
+import { fallbackGitleaksRules, GITLEAKS_MAX_BYTES, gitleaksRuleHits } from "./gitleaks-rules.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 import { SECRET_PATTERNS } from "./utils/redactSecrets.js";
 
@@ -140,31 +145,69 @@ async function readTracked(root: string, file: string): Promise<string | "oversi
   }
 }
 
-function limitGap(oversize: number, capped: boolean): ScannerGap | undefined {
+interface Limits {
+  oversize: number;
+  capped: boolean;
+  /** Files read for kit's patterns but over the cap for gitleaks' rules. */
+  overUpstreamCap: number;
+  /** The rule data could not be read. */
+  upstreamError?: string;
+}
+
+function limitGap(l: Limits): ScannerGap | undefined {
   const parts: string[] = [];
-  if (oversize) parts.push(`${oversize} file(s) over ${MAX_FILE_BYTES} bytes were not read`);
-  if (capped) parts.push(`only the first ${MAX_FILES} candidate files were read`);
+  if (l.oversize) parts.push(`${l.oversize} file(s) over ${MAX_FILE_BYTES} bytes were not read`);
+  if (l.capped) parts.push(`only the first ${MAX_FILES} candidate files were read`);
+  if (l.overUpstreamCap) {
+    parts.push(
+      `${l.overUpstreamCap} file(s) over ${GITLEAKS_MAX_BYTES} bytes were not checked against gitleaks' rules`,
+    );
+  }
+  if (l.upstreamError) parts.push(`gitleaks' rule data could not be read (${l.upstreamError})`);
   return parts.length ? { status: "partial", reason: parts.join("; ") } : undefined;
+}
+
+export interface TrackedSecretScan {
+  hits: ProviderSecretHit[];
+  /** Files gitleaks' rules report, with the rule ids (vendors kit has no pattern for). */
+  upstream: ProviderSecretHit[];
+  /** The gitleaks release the rules come from, when they were read. */
+  upstreamVersion?: string;
+  gap?: ScannerGap;
 }
 
 /**
  * Tracked working-tree files (test and fixture paths excluded, as in the grep fallback) that hold a
- * provider-shaped key, and a gap when part of the tree was not read.
+ * provider-shaped key, the files gitleaks' rules report, and a gap when part of the tree was not
+ * read.
  */
-export async function scanTrackedProviderSecrets(
-  root: string,
-): Promise<{ hits: ProviderSecretHit[]; gap?: ScannerGap }> {
+export async function scanTrackedProviderSecrets(root: string): Promise<TrackedSecretScan> {
   const listed = await candidateFiles(root);
   const files = listed.files.filter((f) => !skipsBasicScan(f, ""));
+  const rules = fallbackGitleaksRules();
   const hits: ProviderSecretHit[] = [];
-  let oversize = 0;
+  const upstream: ProviderSecretHit[] = [];
+  const limits: Limits = { oversize: 0, capped: files.length > MAX_FILES, overUpstreamCap: 0 };
+  if (rules instanceof Error) limits.upstreamError = rules.message;
   for (const file of files.slice(0, MAX_FILES)) {
     const text = await readTracked(root, file);
-    if (text === "oversize") oversize++;
-    const labels =
-      typeof text === "string" && text !== "oversize" ? providerSecretLabels(text) : [];
+    if (text === "oversize") limits.oversize++;
+    if (typeof text !== "string" || text === "oversize") continue;
+    const labels = providerSecretLabels(text);
     if (labels.length) hits.push({ file, labels });
+    if (rules instanceof Error) continue;
+    if (Buffer.byteLength(text) > GITLEAKS_MAX_BYTES) {
+      limits.overUpstreamCap++;
+      continue;
+    }
+    const ids = gitleaksRuleHits(rules, file, text);
+    if (ids.length) upstream.push({ file, labels: ids });
   }
-  const gap = listed.gap ?? limitGap(oversize, files.length > MAX_FILES);
-  return gap ? { hits, gap } : { hits };
+  const gap = listed.gap ?? limitGap(limits);
+  return {
+    hits,
+    upstream,
+    ...(rules instanceof Error ? {} : { upstreamVersion: rules.version }),
+    ...(gap ? { gap } : {}),
+  };
 }
