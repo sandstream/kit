@@ -18,7 +18,9 @@
  * Agent harnesses (Claude Code, Codex, Gemini CLI, …) are watched too: kit writes their hook and
  * config formats, which change with the harness's releases, so each has a release row and, where the
  * vendor publishes a hooks reference or schema in a public repository, a `github-file` row whose
- * version is that file's git blob id. A format change then shows as `changed`.
+ * version is that file's git blob id. A format change then shows as `changed`. A `github-file` row
+ * with a `pinned` blob is a file kit keeps a copy of (the Node end-of-life table in
+ * `node-eol-table.ts`); it stays `changed` until the copy and the pin are refreshed.
  *
  * Every row with a pin and a release feed (npm, PyPI, GitHub releases) also names the newest version
  * outside the cooling period, by the rule `kit triage` applies (`newestOlder`, `limitFrom`, 14 days by
@@ -391,6 +393,21 @@ export function evaluate(
   if (!entry.baseline) {
     const now = observed.version ? `now ${observed.version}` : "no baseline yet";
     return { ...base, state: "unobserved", detail: now + tail, observed };
+  }
+  // A pinned file is one kit keeps a copy of (the Node end-of-life table): the copy is stale until
+  // the pin moves, even after the new blob was accepted as the baseline.
+  if (
+    entry.source.kind === "github-file" &&
+    entry.pinned &&
+    observed.version &&
+    entry.pinned !== observed.version
+  ) {
+    return {
+      ...base,
+      state: "changed",
+      detail: `kit's copy is from ${entry.pinned}, upstream is now ${observed.version}: refresh ${entry.owner}${tail}`,
+      observed,
+    };
   }
   const was = entry.baseline.version;
   if (was && observed.version && versionsDiffer(was, observed.version, entry.track)) {

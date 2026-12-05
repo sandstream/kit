@@ -587,6 +587,21 @@
         "kind": "none",
         "reason": "Antigravity is closed source with no public release feed; the hooks page (antigravity.google/docs/hooks.md) is not on a watched host"
       }
+    },
+    {
+      "id": "runtime/node-release-schedule",
+      "owner": "src/node-eol-table.ts",
+      "pinned": "blob-63ec0e3eb989",
+      "note": "kit check's runtime: node row reads these end-of-life dates when the upstream cache has no fresh schedule; refresh NODE_EOL and NODE_EOL_SOURCE from the new file",
+      "source": {
+        "kind": "github-file",
+        "repo": "nodejs/Release",
+        "path": "schedule.json"
+      },
+      "baseline": {
+        "version": "blob-63ec0e3eb989",
+        "observedAt": "2026-12-05"
+      }
     }
   ]
 }
