@@ -24,6 +24,7 @@ import {
   needsAttention,
   observe,
   pinnedPublished,
+  renderContract,
   renderJson,
   renderReport,
 } from "../dist/upstream-watch.js";
@@ -86,7 +87,7 @@ function writeBaselines() {
     if (!result?.observed || result.state === "dead") continue;
     entry.baseline = { version: result.observed.version, observedAt: today };
   }
-  writeFileSync(CONTRACT, JSON.stringify(contract, null, 2) + "\n");
+  writeFileSync(CONTRACT, renderContract(contract));
   process.stderr.write(`baseline written to ${CONTRACT}\n`);
 }
 
