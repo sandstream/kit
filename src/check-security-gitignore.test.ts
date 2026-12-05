@@ -28,6 +28,8 @@ describe("effective Git ignore protection", () => {
 
   it("rejects a later negation of .env.keys", async (t) => {
     const dir = repo(t, ".env*\n!.env.keys\n");
+    // A real (ignored) .env makes the gap a failure; without one it would be a warning.
+    writeFileSync(join(dir, ".env"), "fixture only\n");
     assert.equal(spawnSync("git", ["check-ignore", "-q", ".env.keys"], { cwd: dir }).status, 1);
     const result = await checkEnvGitignored(dir);
     assert.equal(result.status, "fail");
@@ -46,6 +48,7 @@ describe("effective Git ignore protection", () => {
 
   it("commented and inline-commented patterns provide no protection", async (t) => {
     const dir = repo(t, "# .env .env.local .env.*.local .env.keys\n.env* # secrets\n");
+    writeFileSync(join(dir, ".env"), "fixture only\n");
     assert.equal((await checkEnvGitignored(dir)).status, "fail");
   });
 

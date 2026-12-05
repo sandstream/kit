@@ -180,8 +180,7 @@ describe("collectReview honours cwd in every stage", () => {
       assert.equal(
         stage(aboutB, "check")?.findings.find((finding) => finding.name === ".env gitignored")
           ?.status,
-        // B holds no dotenv file: the missing rules warn, and still differ from A's pass.
-        "warn",
+        "warn", // B holds no dotenv file: the missing rules warn, unlike A's pass
       );
       assert.notDeepEqual(
         stage(aboutB, "check")?.findings,
