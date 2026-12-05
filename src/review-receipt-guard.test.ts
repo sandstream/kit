@@ -25,6 +25,14 @@ import { persistHistory } from "./review-receipt-history-io.js";
 import { privateFileIsControlled } from "./utils/secure-perms.js";
 import { sameIdentity } from "./utils/same-file.js";
 
+/**
+ * Remove a test root whose refusals were audited without awaiting. The last append can still hold
+ * the coordination database for a moment, and Windows refuses to delete an open file (EBUSY).
+ */
+async function removeAfterAudit(root: string): Promise<void> {
+  await rm(root, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 });
+}
+
 it("does not claim a completed audit when a synchronous caller exits immediately", () => {
   const root = mkdtempSync(join(tmpdir(), "kit-refusal-exit-"));
   try {
@@ -136,9 +144,7 @@ it("refuses direct file operations and audits each refusal", async () => {
     else process.env.KIT_READ_ONLY = previous;
     if (previousAnchor === undefined) delete process.env.KIT_AUDIT_ANCHOR;
     else process.env.KIT_AUDIT_ANCHOR = previousAnchor;
-    // The refusals are audited without awaiting. The last append can still hold the
-    // coordination database for a moment, and Windows refuses to delete an open file.
-    await rm(root, { recursive: true, force: true, maxRetries: 40, retryDelay: 50 });
+    await removeAfterAudit(root);
   }
 });
 
@@ -167,7 +173,7 @@ it("does not create a signing key after read-only mode starts", async () => {
     else process.env.KIT_READ_ONLY = previous;
     if (previousAnchor === undefined) delete process.env.KIT_AUDIT_ANCHOR;
     else process.env.KIT_AUDIT_ANCHOR = previousAnchor;
-    rmSync(root, { recursive: true, force: true });
+    await removeAfterAudit(root);
   }
 });
 
@@ -204,7 +210,7 @@ it("preserves a secured temporary key if read-only mode starts after its write",
     else process.env.KIT_READ_ONLY = previous;
     if (previousAnchor === undefined) delete process.env.KIT_AUDIT_ANCHOR;
     else process.env.KIT_AUDIT_ANCHOR = previousAnchor;
-    rmSync(root, { recursive: true, force: true });
+    await removeAfterAudit(root);
   }
 });
 
@@ -234,7 +240,7 @@ it("preserves the receipt when read-only mode starts during publication", async 
     else process.env.KIT_READ_ONLY = previous;
     if (previousAnchor === undefined) delete process.env.KIT_AUDIT_ANCHOR;
     else process.env.KIT_AUDIT_ANCHOR = previousAnchor;
-    rmSync(root, { recursive: true, force: true });
+    await removeAfterAudit(root);
   }
 });
 
@@ -272,6 +278,6 @@ it("preserves both history links when read-only mode starts after publication", 
     else process.env.KIT_READ_ONLY = previous;
     if (previousAnchor === undefined) delete process.env.KIT_AUDIT_ANCHOR;
     else process.env.KIT_AUDIT_ANCHOR = previousAnchor;
-    rmSync(root, { recursive: true, force: true });
+    await removeAfterAudit(root);
   }
 });
