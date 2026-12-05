@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
-import { it } from "node:test";
-import { checkEnvGitignored, gateStatus } from "./check-security.js";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, it } from "node:test";
+import { checkEnvGitignored, gateStatus, type SecurityCheckResult } from "./check-security.js";
 import type { IgnoreCheckResult } from "./check-gitignore.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const protectedReport: IgnoreCheckResult = {
   exists: false,
@@ -46,4 +51,108 @@ it("refuses absent, incomplete or contradictory reports", async () => {
     assert.equal(result.didNotRun, true);
     assert.equal(gateStatus(result, { lenient: true }), "fail");
   }
+});
+
+const missingAll = [
+  { pattern: ".env", reason: "default dotenv file" },
+  { pattern: ".env.keys", reason: "dotenvx private keys (decrypt every encrypted .env)" },
+];
+
+it("warns, not fails, on missing ignore rules when no dotenv secret file exists", async () => {
+  const result = await checkEnvGitignored("governed", async () => ({
+    ...protectedReport,
+    presentPatterns: [],
+    missingPatterns: missingAll,
+    envFiles: [],
+  }));
+  assert.equal(result.status, "warn");
+  assert.equal(result.didNotRun, undefined);
+  assert.equal(gateStatus(result), "warn");
+  assert.match(result.detail, /no dotenv secret file/);
+  assert.match(result.detail, /default dotenv file/);
+});
+
+it("fails at high severity when a dotenv secret file exists and a rule is missing", async () => {
+  const result = await checkEnvGitignored("governed", async () => ({
+    ...protectedReport,
+    presentPatterns: [".env", ".env.local", ".env.*.local"],
+    missingPatterns: [missingAll[1]],
+    envFiles: [".env"],
+  }));
+  assert.equal(result.status, "fail");
+  assert.equal(result.severity, "high");
+  assert.match(result.detail, /dotenv secret file exists/);
+  assert.match(result.detail, /dotenvx private keys/);
+});
+
+it("fails when the inspector does not say whether a dotenv file exists", async () => {
+  const result = await checkEnvGitignored("governed", async () => ({
+    ...protectedReport,
+    presentPatterns: [],
+    missingPatterns: missingAll,
+  }));
+  assert.equal(result.status, "fail");
+  assert.equal(result.severity, "high");
+});
+
+describe("dotenv file presence decides fail or warn in a real Git repository", () => {
+  async function verdict(
+    files: Record<string, string>,
+    ignore: string,
+    track: string[] = [],
+  ): Promise<SecurityCheckResult> {
+    const dir = mkdtempSync(join(tmpdir(), "kit-env-presence-"));
+    try {
+      execFileSync("git", ["init", "-q", dir]);
+      writeFileSync(join(dir, ".gitignore"), ignore);
+      for (const [name, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, name)), { recursive: true });
+        writeFileSync(join(dir, name), text);
+      }
+      if (track.length > 0) execFileSync("git", ["add", "-f", "--", ...track], { cwd: dir });
+      return await checkEnvGitignored(dir);
+    } finally {
+      rmTemp(dir);
+    }
+  }
+
+  it("warns in a repository with no env file at all", async () => {
+    const result = await verdict({ "README.md": "x\n" }, "# none\n");
+    assert.equal(result.status, "warn");
+    assert.match(result.detail, /no dotenv secret file/);
+  });
+
+  it("warns when only templates exist (.env.example, .env.sample, .env.template)", async () => {
+    const result = await verdict(
+      { ".env.example": "A=\n", "app/.env.sample": "A=\n", ".env.template": "A=\n" },
+      "# none\n",
+      [".env.example"],
+    );
+    assert.equal(result.status, "warn");
+  });
+
+  it("fails when an untracked .env is not ignored", async () => {
+    const result = await verdict({ ".env": "A=1\n" }, "# none\n");
+    assert.equal(result.status, "fail");
+    assert.equal(result.severity, "high");
+    assert.match(result.detail, /dotenv secret file exists/);
+  });
+
+  it("fails when an ignored .env exists and another rule is missing", async () => {
+    const result = await verdict({ ".env": "A=1\n" }, ".env\n");
+    assert.equal(result.status, "fail");
+    assert.match(result.detail, /dotenv secret file exists/);
+  });
+
+  it("fails when a tracked nested .env.development exists", async () => {
+    const result = await verdict({ "apps/web/.env.development": "A=1\n" }, ".env*\n", [
+      "apps/web/.env.development",
+    ]);
+    assert.equal(result.status, "fail");
+  });
+
+  it("fails when a direnv .envrc exists", async () => {
+    const result = await verdict({ ".envrc": "export A=1\n" }, "# none\n");
+    assert.equal(result.status, "fail");
+  });
 });
