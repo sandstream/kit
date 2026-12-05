@@ -138,53 +138,53 @@ describe("checkGateLiveness with user-level gates", () => {
  * reads it there: a stale matcher is repaired at user level, a Codex project is satisfied by Codex's
  * own user-level egress gate, and `kit doctor` counts the egress as scope-bound.
  */
-describe("gate liveness with a user-level gate-egress", () => {
-  const EGRESS = "Bash|PowerShell|WebFetch";
-  const codexBlock = (matcher: string, sub: string) =>
-    `[[hooks.PreToolUse]]\nmatcher = '${matcher}'\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = '"$HOME/.kit/bin/kit" ${sub}'\n`;
+const EGRESS = "Bash|PowerShell|WebFetch";
+const codexBlock = (matcher: string, sub: string) =>
+  `[[hooks.PreToolUse]]\nmatcher = '${matcher}'\n[[hooks.PreToolUse.hooks]]\ntype = "command"\ncommand = '"$HOME/.kit/bin/kit" ${sub}'\n`;
 
-  /** A project and a fake HOME with the user-level Claude Code gates; the egress matcher is given. */
-  async function withUserEgress(
-    egressMatcher: string,
-    body: (dirs: { proj: string; home: string }) => Promise<void>,
-  ): Promise<void> {
-    const proj = mkdtempSync(join(tmpdir(), "kit-live-egress-proj-"));
-    const home = mkdtempSync(join(tmpdir(), "kit-live-egress-home-"));
-    const prev = {
-      HOME: process.env.HOME,
-      USERPROFILE: process.env.USERPROFILE,
-      CODEX_HOME: process.env.CODEX_HOME,
+/** A project and a fake HOME with the user-level Claude Code gates; the egress matcher is given. */
+async function withUserEgress(
+  egressMatcher: string,
+  body: (dirs: { proj: string; home: string }) => Promise<void>,
+): Promise<void> {
+  const proj = mkdtempSync(join(tmpdir(), "kit-live-egress-proj-"));
+  const home = mkdtempSync(join(tmpdir(), "kit-live-egress-home-"));
+  const prev = {
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+    CODEX_HOME: process.env.CODEX_HOME,
+  };
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  delete process.env.CODEX_HOME;
+  try {
+    const cli = join(home, "cli.js");
+    writeFileSync(cli, "");
+    const cmd = (sub: string) => `"${process.execPath}" "${cli}" ${sub}`;
+    mkdirSync(join(home, ".claude"));
+    const hooks = {
+      PreToolUse: [
+        { matcher: "Bash|PowerShell", hooks: [{ type: "command", command: cmd("gate-bash") }] },
+        { matcher: "Write|Edit", hooks: [{ type: "command", command: cmd("gate-env") }] },
+        { matcher: egressMatcher, hooks: [{ type: "command", command: cmd("gate-egress") }] },
+      ],
+      PreSkillShellCommand: [
+        { matcher: "Bash|PowerShell", hooks: [{ type: "command", command: cmd("gate-bash") }] },
+      ],
     };
-    process.env.HOME = home;
-    process.env.USERPROFILE = home;
-    delete process.env.CODEX_HOME;
-    try {
-      const cli = join(home, "cli.js");
-      writeFileSync(cli, "");
-      const cmd = (sub: string) => `"${process.execPath}" "${cli}" ${sub}`;
-      mkdirSync(join(home, ".claude"));
-      const hooks = {
-        PreToolUse: [
-          { matcher: "Bash|PowerShell", hooks: [{ type: "command", command: cmd("gate-bash") }] },
-          { matcher: "Write|Edit", hooks: [{ type: "command", command: cmd("gate-env") }] },
-          { matcher: egressMatcher, hooks: [{ type: "command", command: cmd("gate-egress") }] },
-        ],
-        PreSkillShellCommand: [
-          { matcher: "Bash|PowerShell", hooks: [{ type: "command", command: cmd("gate-bash") }] },
-        ],
-      };
-      writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ hooks }));
-      await body({ proj, home });
-    } finally {
-      for (const [k, v] of Object.entries(prev)) {
-        if (v === undefined) delete process.env[k];
-        else process.env[k] = v;
-      }
-      rmTemp(proj);
-      rmTemp(home);
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ hooks }));
+    await body({ proj, home });
+  } finally {
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
     }
+    rmTemp(proj);
+    rmTemp(home);
   }
+}
 
+describe("gate liveness with a user-level gate-egress", () => {
   it("passes with the user-level egress gate, and repairs a stale one at user level", async () => {
     await withUserEgress(EGRESS, async ({ proj }) => {
       const ok = await checkGateLiveness(proj, {});
@@ -214,7 +214,9 @@ describe("gate liveness with a user-level gate-egress", () => {
       assert.doesNotMatch(withUser.detail, /not in \.codex\/config\.toml/);
     });
   });
+});
 
+describe("kit doctor with a user-level gate-egress", () => {
   it("kit doctor counts a user-level egress gate as scope-bound", async () => {
     await withUserEgress(EGRESS, async ({ proj }) => {
       const { runDoctor } = await import("./doctor.js");

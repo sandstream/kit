@@ -1073,6 +1073,32 @@ export async function installEnvWriteGate(cwd: string = process.cwd()): Promise<
  * sets a limit. Idempotent; preserves other hooks. Claude Code only.
  */
 export async function installLimitsGate(cwd: string = process.cwd()): Promise<HookInstallResult> {
+  return installOneSettingsGate(cwd, "gate-limits", "*", "limits gate");
+}
+
+/**
+ * `kit gate-egress` alone, on `GATE_EGRESS_MATCHER`, failing closed: `kit agent-config --user
+ * --broker-gate` writes it into ~/.claude/settings.json (src/agent-config-user.ts), with no gate-fs.
+ * An existing entry is refreshed and a stale matcher widened, as `installBrokerGates` does.
+ */
+export async function installEgressGate(cwd: string = process.cwd()): Promise<HookInstallResult> {
+  return installOneSettingsGate(
+    cwd,
+    "gate-egress",
+    GATE_EGRESS_MATCHER,
+    "egress gate",
+    widenGateEgressMatchers,
+  );
+}
+
+/** One PreToolUse gate entry in the Claude settings file of `cwd`, added or refreshed. */
+async function installOneSettingsGate(
+  cwd: string,
+  sub: string,
+  matcher: string,
+  label: string,
+  widen?: (groups: SettingsHookGroup[]) => boolean,
+): Promise<HookInstallResult> {
   const file = await gateSettingsFile(cwd);
   const path = resolve(cwd, file);
   const { isReadOnlyMode } = await import("./read-only-mode.js");
@@ -1089,12 +1115,12 @@ export async function installLimitsGate(cwd: string = process.cwd()): Promise<Ho
     settings = {};
   }
   const pre = ((settings.hooks ??= {}).PreToolUse ??= []);
-  const desired = settingsGateInvocation("gate-limits", cwd);
-  const existing = refreshSettingsGateCommand(pre, "gate-limits", desired);
+  const desired = settingsGateInvocation(sub, cwd);
+  const existing = refreshSettingsGateCommand(pre, sub, desired, widen);
   if (existing.found && !existing.updated) {
-    return { file, action: "unchanged", detail: "limits gate already wired" };
+    return { file, action: "unchanged", detail: `${label} already wired` };
   }
-  if (!existing.found) pre.push({ matcher: "*", hooks: [gateHook(desired)] });
+  if (!existing.found) pre.push({ matcher, hooks: [gateHook(desired)] });
   try {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, JSON.stringify(settings, null, 2) + "\n", "utf-8");
@@ -1117,13 +1143,10 @@ export async function installLimitsGate(cwd: string = process.cwd()): Promise<Ho
  * passes, so this is not a network boundary) — desirable only once the operator has declared +
  * signed a `[scope]`/RoE. Wiring it is that
  * deliberate opt-in. Claude Code here; Codex gets gate-egress from installBrokerGatesCodex
- * (src/agent-config-codex-egress.ts). `fs: false` writes gate-egress alone, for the user-level file.
- * Idempotent (keyed on each gate command); preserves other hooks.
+ * (src/agent-config-codex-egress.ts); `installEgressGate` writes gate-egress alone, for the user-level
+ * file. Idempotent (keyed on each gate command); preserves other hooks.
  */
-export async function installBrokerGates(
-  cwd: string = process.cwd(),
-  opts: { fs?: boolean } = {},
-): Promise<HookInstallResult> {
+export async function installBrokerGates(cwd: string = process.cwd()): Promise<HookInstallResult> {
   const file = await gateSettingsFile(cwd);
   const path = resolve(cwd, file);
 
@@ -1152,11 +1175,7 @@ export async function installBrokerGates(
     desiredEgress,
     widenGateEgressMatchers,
   );
-  // `kit agent-config --user --broker-gate` writes gate-egress alone (src/agent-config-user.ts).
-  const fs =
-    opts.fs === false
-      ? { found: true, updated: false }
-      : refreshSettingsGateCommand(pre, "gate-fs", desiredFs);
+  const fs = refreshSettingsGateCommand(pre, "gate-fs", desiredFs);
   if (egress.found && fs.found) {
     if (egress.updated || fs.updated) {
       try {

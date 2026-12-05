@@ -31,7 +31,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import {
-  installBrokerGates,
+  installEgressGate,
   installEnvWriteGate,
   installInstallGate,
   type HookInstallResult,
@@ -178,8 +178,7 @@ export async function installUserGates(
     { gate: "gate-bash", result: await installInstallGate(home) },
     { gate: "gate-env", result: await installEnvWriteGate(home) },
   ];
-  if (egress)
-    gates.push({ gate: "gate-egress", result: await installBrokerGates(home, { fs: false }) });
+  if (egress) gates.push({ gate: "gate-egress", result: await installEgressGate(home) });
   let floor: UserReadFloor;
   try {
     floor = writeReadFloor(file, platform);
