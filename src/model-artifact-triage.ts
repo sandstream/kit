@@ -147,7 +147,7 @@ export interface ModelFolderListing {
   skippedLinks: string[];
 }
 
-export const MODEL_FOLDER_LIMITS = { maxFiles: 10_000, maxDepth: 8 } as const;
+const MODEL_FOLDER_LIMITS = { maxFiles: 10_000, maxDepth: 8 } as const;
 
 /**
  * List a model folder for triage. Bounded by file count and depth. Never descends through a
