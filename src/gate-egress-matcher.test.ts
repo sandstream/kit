@@ -1,7 +1,8 @@
 /**
  * The opt-in `kit gate-egress` reads shell commands, PowerShell's `Invoke-WebRequest` among them,
- * but `kit agent-config --broker-gate` installed it with the matcher `Bash`, so a command Claude
- * Code ran through its `PowerShell` tool never reached it. Same reading and repair as gate-bash.
+ * and the `url` of Claude Code's WebFetch tool. `kit agent-config --broker-gate` installed it with
+ * the matcher `Bash`, then `Bash|PowerShell`, so a PowerShell command or a WebFetch call never
+ * reached it. Same reading and repair as gate-bash.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -45,13 +46,13 @@ function downgradeEgress(dir: string): void {
 }
 
 describe("Claude Code gate-egress matcher", () => {
-  it("routes the PowerShell tool to gate-egress on a fresh --broker-gate install", async (t) => {
+  it("routes the PowerShell and WebFetch tools to gate-egress on a fresh --broker-gate install", async (t) => {
     const dir = project(t);
     await installBrokerGates(dir);
     const groups = preToolUse(dir).filter(holdsEgress);
     assert.deepEqual(
       groups.map((g) => g.matcher),
-      ["Bash|PowerShell"],
+      ["Bash|PowerShell|WebFetch"],
     );
   });
 
@@ -65,14 +66,14 @@ describe("Claude Code gate-egress matcher", () => {
     assert.equal(before.status, "fail", before.detail);
     assert.match(
       before.detail,
-      /^egress gate \(gate-egress\) matcher "Bash" does not select both .*PowerShell.*Run: kit agent-config --broker-gate$/,
+      /^egress gate \(gate-egress\) matcher "Bash" does not select .*PowerShell, WebFetch.*Run: kit agent-config --broker-gate$/,
     );
 
     assert.equal((await installBrokerGates(dir)).action, "updated");
     const groups = preToolUse(dir).filter(holdsEgress);
     assert.deepEqual(
       groups.map((g) => g.matcher),
-      ["Bash|PowerShell"],
+      ["Bash|PowerShell|WebFetch"],
     );
     assert.equal(groups[0].hooks?.length, 1, "no duplicate gate-egress hook");
     assert.equal((await installBrokerGates(dir)).action, "unchanged");
@@ -86,5 +87,15 @@ describe("Claude Code gate-egress matcher", () => {
     assert.ok(widenGateEgressMatchers(groups));
     assert.equal(groups[0].matcher, "Bash", "the gate-bash group keeps its own matcher");
     assert.deepEqual(staleShellGateMatchers(groups, "gate-egress"), []);
+  });
+
+  it("names a Bash|PowerShell egress matcher stale for missing WebFetch, and widens it", () => {
+    const groups = [{ matcher: "Bash|PowerShell", hooks: [{ command: "/x/kit gate-egress" }] }];
+    assert.deepEqual(staleShellGateMatchers(groups, "gate-egress"), ["Bash|PowerShell"]);
+    assert.ok(widenGateEgressMatchers(groups));
+    assert.equal(groups[0].matcher, "Bash|PowerShell|WebFetch");
+    // gate-bash reads shell commands only: a Bash|PowerShell gate-bash group is not stale.
+    const bash = [{ matcher: "Bash|PowerShell", hooks: [{ command: "/x/kit gate-bash" }] }];
+    assert.deepEqual(staleShellGateMatchers(bash, "gate-bash"), []);
   });
 });

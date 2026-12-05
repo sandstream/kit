@@ -5,6 +5,7 @@ import { resolve, dirname, join, isAbsolute } from "node:path";
 import { gateSettingsFile, preToolUseGroups } from "./gate-settings.js";
 import {
   GATE_BASH_MATCHER,
+  GATE_EGRESS_MATCHER,
   addOrchestrationGateGroup,
   widenGateBashMatchers,
   widenGateEgressMatchers,
@@ -1103,7 +1104,9 @@ export async function installLimitsGate(cwd: string = process.cwd()): Promise<Ho
 
 /**
  * Install the exec-broker PreToolUse gates (Pillar 3) into `.claude/settings.json`:
- * `kit gate-egress` (matcher `Bash|PowerShell`) blocks network targets outside the signed [scope].egress,
+ * `kit gate-egress` (matcher `Bash|PowerShell|WebFetch`) blocks network targets outside the signed
+ * [scope].egress, the host of a WebFetch `url` among them (src/broker/fetch-tool.ts names the
+ * fetch tools it does not read),
  * and `kit gate-fs` (matcher `Write|Edit|NotebookEdit`) blocks writes outside [scope].fs.
  *
  * Unlike the install/env gates this is OPT-IN (`kit agent-config --broker-gate`), NOT default:
@@ -1155,7 +1158,7 @@ export async function installBrokerGates(cwd: string = process.cwd()): Promise<H
     }
     return { file, action: "unchanged", detail: "broker gates already wired" };
   }
-  if (!egress.found) pre.push({ matcher: GATE_BASH_MATCHER, hooks: [gateHook(desiredEgress)] });
+  if (!egress.found) pre.push({ matcher: GATE_EGRESS_MATCHER, hooks: [gateHook(desiredEgress)] });
   if (!fs.found) {
     pre.push({
       matcher: "Write|Edit|NotebookEdit",

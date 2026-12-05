@@ -266,6 +266,8 @@ async function cmdAgentConfig(): Promise<boolean> {
     } else {
       console.log(`    ${c.dim}· Claude Code skipped: ${r.detail ?? r.action}${c.reset}`);
     }
+    const { UNGATED_FETCH_TOOLS } = await import("../broker/fetch-tool.js");
+    console.log(`    ${c.yellow}!${c.reset} ${c.dim}${UNGATED_FETCH_TOOLS}.${c.reset}`);
   }
   console.log(
     `\n${c.dim}Blocks regenerate in place on re-run; edit outside the markers freely. ` +

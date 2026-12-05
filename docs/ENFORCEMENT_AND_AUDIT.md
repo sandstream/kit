@@ -19,8 +19,14 @@ Deterministic, fail-closed, zero-LLM:
   on Windows without Git Bash only `PowerShell` exists. A `Bash`-only matcher, which kit wrote before
   2026-11-27, fails `enforcement gate liveness` in `kit check`; `kit agent-config` widens it in place.
   The opt-in `gate-egress` reads shell commands too (PowerShell's `Invoke-WebRequest` among them)
-  and gets the same matcher. Where it is wired, a `Bash`-only entry fails the same row, and
-  `kit agent-config --broker-gate` widens it.
+  and the `url` of Claude Code's `WebFetch` tool, so its matcher is `Bash|PowerShell|WebFetch`.
+  It checks the URL's parsed host (userinfo, ports, case and IDN normalized by the URL parser)
+  against the signed `[scope].egress`, and denies a URL that is not an absolute `http(s)` URL.
+  Where it is wired, an entry that misses one of the three tools fails the same row, and
+  `kit agent-config --broker-gate` widens it. Not gated: Claude Code's `WebSearch` and MCP fetch
+  tools, and every fetch or browser tool of Codex, Cursor, Cline, Gemini CLI, OpenCode, Kiro,
+  Amazon Q, Factory Droid, Augment and Antigravity, where `gate-egress` is not wired;
+  `kit agent-config --broker-gate` prints that list.
 
   `gate-bash` is also wired on Claude Code's `PreSkillShellCommand` event (matcher `Bash|PowerShell`,
   `onFailure: "block"`). A skill's injected shell commands (`` !`cmd` `` lines and ` ```! ` blocks,
@@ -184,7 +190,7 @@ Most gates and limits exist but stay off until you turn them on. Measured on 7.6
 |---|---|---|---|
 | `gate-bash` (install gate, nested-agent and orchestration MCP tools) | **on** (`Bash\|PowerShell`) | **on** (`^Bash$`, once you trust the hook in Codex) | — |
 | `gate-env` (plaintext secrets into `.env*`) | **on** (`Write\|Edit\|NotebookEdit`) | not wired | Claude Code only |
-| `gate-egress` (network outside the signed `[scope].egress`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
+| `gate-egress` (network outside the signed `[scope].egress`, shell commands and `WebFetch`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
 | `gate-fs` (writes outside the signed `[scope].fs`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
 | `gate-limits` (`max_session_minutes`, `max_tool_calls_per_session`, `max_child_agents`) | off, and no limit set | not wired | `kit agent-config --limits-gate` plus the limits under `[governance.agent]`, Claude Code only |
 | Cooling for new releases (`[supply_chain] min_release_age_days`) | **14 days, enforced** | **14 days, enforced** | on; `min_release_age_enforce = false` makes it a warning |
