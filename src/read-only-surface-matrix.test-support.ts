@@ -240,6 +240,7 @@ export const MUTATING_COMMANDS: readonly CommandCase[] = [
 /** Top-level verbs whose user-facing contract is read-only for every invocation. */
 export const PURE_READ_COMMANDS = [
   "agent-audit",
+  "agent-text",
   "airgap",
   "browser",
   "coverage",

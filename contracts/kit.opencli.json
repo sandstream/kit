@@ -161,6 +161,20 @@
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
+    "agent-text": {
+      "kind": "command",
+      "summary": "Inventory of the agent-facing text in this repo: each instructions, rules, skill, command and prompt file per harness (Claude Code, Codex, Cursor, Copilot, Gemini CLI, Cline and more), with bytes and the bytes repeated across files; no model, no judgement (--json)",
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "all",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "airgap": {
       "commands": {
         "verify": {

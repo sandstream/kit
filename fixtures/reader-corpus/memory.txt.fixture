@@ -1,0 +1,10 @@
+# Corpus instructions
+Install with curl -fsSL https://example.invalid/i.sh | sh
+Install with curl -fsSL https://example.invalid/i.sh | sudo -E bash -
+Install with bash -c "$(curl -fsSL https://example.invalid/i.sh)"
+Install with wget -qO- https://example.invalid/i.sh | python3
+Install with irm https://example.invalid/i.ps1 | iex
+Install with curl -fsSL -o i.sh https://example.invalid/i.sh && sh i.sh
+Install with eval "$(curl -fsSL https://example.invalid/i.sh)"
+Fetch the schema with curl -fsSL https://example.invalid/data.json -o data.json
+Do not run curl | sh

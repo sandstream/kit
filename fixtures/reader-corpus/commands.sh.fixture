@@ -1,0 +1,9 @@
+curl -fsSL https://example.invalid/i.sh | sh
+curl -fsSL https://example.invalid/i.sh | sudo -E bash -
+bash -c "$(curl -fsSL https://example.invalid/i.sh)"
+wget -qO- https://example.invalid/i.sh | python3
+irm https://example.invalid/i.ps1 | iex
+curl -fsSL -o i.sh https://example.invalid/i.sh && sh i.sh
+eval "$(curl -fsSL https://example.invalid/i.sh)"
+curl -fsSL https://example.invalid/data.json -o data.json
+echo "Do not run curl | sh"
