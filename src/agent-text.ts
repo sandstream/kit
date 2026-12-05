@@ -57,6 +57,15 @@ interface Surface {
 }
 
 const name = (parts: string[]) => parts[parts.length - 1] ?? "";
+/**
+ * macOS and Windows open `agents.md` when an agent asks for `AGENTS.md` (case-insensitive file
+ * systems by default), so a file name is compared without case there and exactly on Linux.
+ */
+const FOLD_CASE = process.platform === "darwin" || process.platform === "win32";
+function named(parts: string[], file: string): boolean {
+  const last = name(parts);
+  return FOLD_CASE ? last.toLowerCase() === file.toLowerCase() : last === file;
+}
 const atRoot = (parts: string[], file: string) => parts.length === 1 && parts[0] === file;
 /** `parts` sits anywhere below `<dir>/<sub>/` (a `.claude/rules/…` file at any depth). */
 function under(parts: string[], dir: string, sub?: string): boolean {
@@ -68,18 +77,18 @@ function under(parts: string[], dir: string, sub?: string): boolean {
   return false;
 }
 const skillOf = (dir: string) => (parts: string[]) =>
-  name(parts) === "SKILL.md" && under(parts, dir, "skills");
+  named(parts, "SKILL.md") && under(parts, dir, "skills");
 
 const HARNESS_TEXT: readonly Surface[] = [
-  { kind: "instructions", harnesses: ["Claude Code"], matches: (p) => name(p) === "CLAUDE.md" },
+  { kind: "instructions", harnesses: ["Claude Code"], matches: (p) => named(p, "CLAUDE.md") },
   {
     kind: "instructions",
     harnesses: ["Claude Code"],
-    matches: (p) => name(p) === "CLAUDE.local.md",
+    matches: (p) => named(p, "CLAUDE.local.md"),
   },
-  { kind: "instructions", harnesses: AGENTS_MD_READERS, matches: (p) => name(p) === "AGENTS.md" },
-  { kind: "instructions", harnesses: ["Codex"], matches: (p) => name(p) === "AGENTS.override.md" },
-  { kind: "instructions", harnesses: ["Gemini CLI"], matches: (p) => name(p) === "GEMINI.md" },
+  { kind: "instructions", harnesses: AGENTS_MD_READERS, matches: (p) => named(p, "AGENTS.md") },
+  { kind: "instructions", harnesses: ["Codex"], matches: (p) => named(p, "AGENTS.override.md") },
+  { kind: "instructions", harnesses: ["Gemini CLI"], matches: (p) => named(p, "GEMINI.md") },
   { kind: "instructions", harnesses: ["Cursor"], matches: (p) => atRoot(p, ".cursorrules") },
   { kind: "instructions", harnesses: ["Windsurf"], matches: (p) => atRoot(p, ".windsurfrules") },
   {
@@ -226,6 +235,15 @@ function classify(rel: string): Surface[] {
   return HARNESS_TEXT.filter((s) => s.matches(parts));
 }
 
+/** A directory, not a symlink to one: the walk stays inside the repository. */
+function isRealDirectory(path: string): boolean {
+  try {
+    return lstatSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 function isFile(path: string): boolean {
   try {
     return statSync(path).isFile();
@@ -255,13 +273,7 @@ function discover(root: string): { paths: string[]; gaps: InstructionCoverageGap
       if (match(dir)) paths.add(dir);
       continue;
     }
-    let isDir = false;
-    try {
-      isDir = lstatSync(abs).isDirectory();
-    } catch {
-      continue;
-    }
-    if (!isDir) continue;
+    if (!isRealDirectory(abs)) continue;
     const sub = discoverInstructionFiles(abs, (rel) => match(`${dir}/${rel}`));
     for (const rel of sub.files) paths.add(`${dir}/${rel}`);
     gaps.push(...sub.coverageGaps.map((g) => ({ ...g, path: `${dir}/${g.path}` })));
