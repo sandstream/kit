@@ -24,6 +24,10 @@
  * `.codex/config.toml`, `.codex/hooks.json` and the same two files in `$CODEX_HOME` or `~/.codex`
  * are guarded like the settings files whenever they hold kit's gate: a write that drops or changes
  * it, or cannot be computed, is refused, and so is a shell write onto any of them.
+ * MCP servers and hook scripts (`gate-self-edit-launch.ts`, kit-research `open-items-2026-11-25`
+ * #1): a write that adds or changes an MCP server in `.mcp.json`, a settings file's `mcpServers`,
+ * `~/.claude.json` or a Codex `config.toml` `[mcp_servers]`, or that writes a hook script, is refused
+ * wherever the gate runs, and so is a shell write onto those files.
  * Not refused: `kit agent-config`, which a person or the agent runs as a process, and anything
  * outside the gated tools (a script written earlier, another process). That is what the
  * `enforcement evidence` row checks afterwards.
@@ -38,6 +42,11 @@ import {
   codexHookWriteRefusal,
   holdsCodexGate,
 } from "./gate-self-edit-codex.js";
+import {
+  type LaunchWriteContext,
+  launchCommandRefusal,
+  launchWriteRefusal,
+} from "./gate-self-edit-launch.js";
 import {
   codexRulesWriteRefusal,
   denyRuleWriteRefusal,
@@ -223,8 +232,8 @@ export function gateSettingsWriteRefusal(
   const write = writeOf(payload, cwd);
   if (!write) return null;
   const { input, abs } = write;
-  const codex = codexFileRefusal(abs, input, { cwd, home, read, codexHome });
-  if (codex !== undefined) return codex;
+  const early = earlyRefusal(abs, input, { cwd, home, read, codexHome });
+  if (early !== undefined) return early;
   const targets = settingsTargets(cwd, home);
   const target = targets.find((t) => sameTarget(t, abs));
   if (!target) return null;
@@ -238,6 +247,19 @@ export function gateSettingsWriteRefusal(
   const gated = wired.length > 0 || targets.some((t) => wiresGate(read(t)));
   if (!gated || next === null) return null;
   return addedHookRefusal(current ?? "", next, basename(target));
+}
+
+/**
+ * An MCP server or hook script refusal (`gate-self-edit-launch.ts`), else a Codex rules or hook
+ * file's own verdict; undefined when the file is neither of those.
+ */
+function earlyRefusal(
+  abs: string,
+  input: Record<string, unknown>,
+  at: LaunchWriteContext,
+): string | null | undefined {
+  const compute = (current: string | null) => resultingText(current ?? "", input);
+  return launchWriteRefusal(abs, input, compute, at) || codexFileRefusal(abs, input, at);
 }
 
 /** The tool input and the absolute path it writes, or null when it names no file. */
@@ -366,6 +388,8 @@ export function gateSettingsCommandRefusal(
   read: (path: string) => string | null = readOrNull,
   codexHome: string | undefined = process.env.CODEX_HOME,
 ): string | null {
+  const launch = launchCommandRefusal(command, { cwd, home, read, codexHome }, segmentWritesInto);
+  if (launch) return launch;
   if (codexHookCommandWrites(command, cwd, home, read, codexHome)) {
     return "the command changes a Codex hook config file that holds kit's gate hook; run `kit agent-config` to change it";
   }
