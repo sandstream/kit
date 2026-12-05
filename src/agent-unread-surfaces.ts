@@ -9,27 +9,17 @@
  *
  * Only presence is checked: nothing in these files is opened or read.
  */
-import { lstatSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { codexHome } from "./agent-audit-user.js";
 import type { SecurityCheckResult } from "./check-security.js";
-
-/** Rule and command folders other harnesses load as instructions, which `kit triage instructions` does not walk. */
-const RULE_DIRS: { parts: string[]; harness: string }[] = [
-  { parts: [".clinerules"], harness: "Cline" },
-  { parts: [".windsurf", "rules"], harness: "Windsurf" },
-  { parts: [".roo", "rules"], harness: "Roo Code" },
-  { parts: [".kiro", "steering"], harness: "Kiro" },
-  { parts: [".github", "instructions"], harness: "GitHub Copilot" },
-  { parts: [".github", "prompts"], harness: "GitHub Copilot" },
-  // Custom commands (geminicli.com/docs/cli/custom-commands): a TOML `prompt` where `!{…}` runs a
-  // shell command while the prompt is built. kit-research `gemini-cli-actions-cve-2026-85259-vs-kit`.
-  {
-    parts: [".gemini", "commands"],
-    harness: "Gemini CLI custom commands; `!{…}` in one runs shell",
-  },
-];
+import {
+  unreadLabel,
+  unreadPaths,
+  type HarnessBase,
+  type HarnessPath,
+} from "./utils/harness-paths.js";
 
 function present(path: string): boolean {
   try {
@@ -40,11 +30,25 @@ function present(path: string): boolean {
   }
 }
 
-/** Each other-harness rule folder (or `.clinerules` file) under `root`, as `<path> (<harness>)`. */
+/** A table folder must be a folder: a `.clinerules` file is read as instructions, a folder is not. */
+function presentAs(path: string, h: HarnessPath): boolean {
+  if (h.shape === "file") return present(path);
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Each project folder or file from the harness table (src/utils/harness-paths.ts) that no kit reader
+ * opens and that is present under `root`, as `<path> (<harness>)`. Project skill folders are named by
+ * the skill posture instead.
+ */
 export function unreadRuleDirs(root: string): string[] {
-  return RULE_DIRS.filter(({ parts }) => present(join(root, ...parts))).map(
-    ({ parts, harness }) => `${parts.join("/")} (${harness})`,
-  );
+  return unreadPaths({ base: "project" })
+    .filter((h) => h.surface !== "skills" && presentAs(join(root, ...h.parts), h))
+    .map((h) => unreadLabel(h));
 }
 
 /** User-level MCP configs whose server entries no kit surface reads, as `<shown path> (<what>)`. */
@@ -55,22 +59,26 @@ export function unreadUserMcpConfigs(home: string, env: Record<string, unknown>)
     : { file: join(home, ".claude.json"), shown: "~/.claude.json" };
   const codex = codexHome(home, env);
   const out: string[] = [];
-  if (present(claude.file))
+  const unread = (base: HarnessBase, file: string) =>
+    unreadPaths({ surface: "mcp", base }).some((h) => h.parts.join("/") === file);
+  if (unread("home", ".claude.json") && present(claude.file))
     out.push(
       `${claude.shown} (Claude Code MCP servers: local scope, and user scope unless run from the home directory)`,
     );
-  if (present(join(codex.dir, "config.toml")))
+  if (unread("codex-home", "config.toml") && present(join(codex.dir, "config.toml")))
     out.push(
       `${codex.shown}/config.toml (Codex [mcp_servers], unless run from the home directory)`,
     );
   return out;
 }
 
-/** Gemini CLI also loads user commands from `~/.gemini/commands`, in every project. */
-function unreadUserCommandDirs(home: string): string[] {
-  return present(join(home, ".gemini", "commands"))
-    ? ["~/.gemini/commands (Gemini CLI user custom commands; `!{…}` in one runs shell)"]
-    : [];
+/** User-level folders from the table that no kit reader opens: Gemini CLI's commands, other harnesses' skills. */
+function unreadUserDirs(home: string, env: Record<string, unknown>): string[] {
+  const codex = codexHome(home, env);
+  return unreadPaths({ base: ["home", "codex-home"] })
+    .filter((h) => h.surface !== "mcp")
+    .filter((h) => presentAs(join(h.base === "home" ? home : codex.dir, ...h.parts), h))
+    .map((h) => unreadLabel(h, codex.shown));
 }
 
 /** One informational row naming what is present and not read; none when nothing is. */
@@ -79,11 +87,11 @@ export function unreadSurfaceRows(
   home: string,
   env: Record<string, unknown> = {},
 ): SecurityCheckResult[] {
-  const dirs = [...unreadRuleDirs(root), ...unreadUserCommandDirs(home)];
+  const dirs = [...unreadRuleDirs(root), ...unreadUserDirs(home, env)];
   const mcp = unreadUserMcpConfigs(home, env);
   if (dirs.length + mcp.length === 0) return [];
   const parts = [
-    dirs.length ? `rule and command folders ${dirs.join(", ")}` : "",
+    dirs.length ? `agent folders and files ${dirs.join(", ")}` : "",
     mcp.length ? `MCP server entries in ${mcp.join(", ")}` : "",
   ].filter(Boolean);
   return [

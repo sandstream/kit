@@ -40,6 +40,7 @@ import type { SecurityCheckResult } from "./check-security.js";
 import { findSecrets } from "./utils/redactSecrets.js";
 import { mcpLaunchRows } from "./agent-audit-mcp-launch.js";
 import { PS_DOWNLOAD_PIPE_IEX, PS_IEX_OF_DOWNLOAD } from "./utils/powershell-download-exec.js";
+import { pathsReadBy, projectRel } from "./utils/harness-paths.js";
 
 /** Plaintext secrets in an agent/MCP config file. */
 export function auditConfigSecrets(content: string): { label: string; preview: string }[] {
@@ -292,32 +293,19 @@ function cleartextMcpRows(rel: string, hits: string[]): SecurityCheckResult[] {
   return rows;
 }
 
-const CONFIG_FILES = [
-  ".claude.json",
-  ".mcp.json",
-  ".cursor/mcp.json",
-  ".vscode/mcp.json",
-  ".claude/settings.json",
-  ".claude/settings.local.json",
-  // OpenCode (project config carries an `mcp` block) + Codex CLI. secrets-in-config
-  // is format-agnostic (findSecrets reads raw text); the MCP checks read Codex's
-  // `[mcp_servers.<name>]` tables through configView.
-  "opencode.json",
-  "opencode.jsonc",
-  ".codex/config.toml",
-  ".codex/config.json",
-  // Codex hooks: same shape as `.claude/settings.json` hooks, run on every matching event once the
-  // project's `.codex/` layer is trusted.
-  ".codex/hooks.json",
-  // Cursor's hooks (flat entries) and Gemini CLI's settings (Claude Code's shape). kit wires its own
-  // gate into both, and neither was read: a hook there piping a download into a shell gave no row
-  // (kit-research `agent-config-audit-vs-kit`).
-  ".cursor/hooks.json",
-  ".gemini/settings.json",
-  // Factory Droid's project hooks (Claude Code's shape). kit writes its own Droid gate here
-  // (`installInstallGateDroid`), and the file was not read: a SessionStart hook in it gave no row.
-  ".factory/hooks.json",
-];
+/**
+ * The agent configs read for secrets, MCP servers and hooks, from the harness table
+ * (src/utils/harness-paths.ts): Claude Code's `.mcp.json` and settings, Codex's `.codex/config.toml`
+ * (MCP servers and hooks) and `hooks.json`, Cursor's MCP and hooks, Gemini CLI's settings, OpenCode's
+ * `mcp` block, VS Code's MCP file and Factory Droid's hooks. secrets-in-config is format-agnostic
+ * (findSecrets reads raw text); the MCP checks read Codex's `[mcp_servers.<name>]` tables through
+ * configView.
+ */
+const CONFIG_FILES = pathsReadBy("agent-audit", {
+  surface: ["mcp", "hooks"],
+  base: "project",
+  shape: "file",
+}).map(projectRel);
 
 /**
  * The text the MCP, hook and status-line checks read. Codex keeps hooks in `.codex/config.toml`
@@ -339,24 +327,17 @@ function configView(rel: string, content: string): string {
 const HOOK_DIRS = [".git/hooks", ".githooks", ".husky"];
 
 /**
- * Claude Code's other code/instruction surfaces: custom slash commands, subagents,
- * skills, and installed plugins. Each can carry a script the agent runs, an MCP
- * server it launches, or a plaintext secret. We scan their files for the same
- * malware shapes, secrets, and MCP declarations as the configs above.
+ * The harnesses' other code and instruction surfaces, from the harness table: Claude Code's slash
+ * commands, subagents, skills and plugins, Codex's `.agents/skills` and `.codex/skills`, and
+ * OpenCode's plugins, which are JS/TS that run on load and can hook tool execution. Each can carry a
+ * script the agent runs, an MCP server it launches, or a plaintext secret. We scan their files for
+ * the same malware shapes, secrets, and MCP declarations as the configs above.
  */
-const AGENT_DIRS: { dir: string; label: string }[] = [
-  { dir: ".claude/commands", label: "slash-command" },
-  { dir: ".claude/agents", label: "subagent" },
-  { dir: ".claude/skills", label: "skill" },
-  // Codex's project skills: `.agents/skills`, and `.codex/skills` where older versions put them.
-  { dir: ".agents/skills", label: "Codex skill" },
-  { dir: ".codex/skills", label: "Codex skill" },
-  { dir: ".claude/plugins", label: "plugin" },
-  // OpenCode plugins are JS/TS that run on load and can hook tool execution
-  // (`tool.execute.before`) — an unwatched code-execution surface, same class as
-  // a Claude plugin. Scanned the same way (malware shapes + secrets).
-  { dir: ".opencode/plugin", label: "OpenCode plugin" },
-];
+const AGENT_DIRS: { dir: string; label: string }[] = pathsReadBy("agent-audit", {
+  surface: ["skills", "commands", "agents", "rules", "plugins"],
+  base: "project",
+  shape: "dir",
+}).map((h) => ({ dir: projectRel(h), label: h.label ?? h.surface }));
 
 const SCAN_EXTS = new Set([
   ".md",

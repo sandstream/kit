@@ -10,31 +10,50 @@ import {
   type Dirent,
 } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { harnessPaths, pathsReadBy, readsPath } from "./utils/harness-paths.js";
+
+/** A skill's entry point, matched by name wherever it sits. */
+const SKILL_ENTRY = "SKILL.md";
 
 /**
- * Files an agent reads as instructions wherever they sit. `AGENTS.override.md` is Codex's: it takes
- * precedence over `AGENTS.md` in the same directory (developers.openai.com/codex/guides/agents-md).
+ * Files an agent reads as instructions wherever they sit: the root instruction files of every
+ * harness in the table (src/utils/harness-paths.ts), such as Codex's `AGENTS.override.md`, which
+ * takes precedence over `AGENTS.md` in the same directory, and Augment's `.augment-guidelines`,
+ * which `kit agent-config` writes. A skill's `SKILL.md` too.
  */
 export const INSTRUCTION_NAMES: ReadonlySet<string> = new Set([
-  "CLAUDE.md",
-  "CLAUDE.local.md",
-  "AGENTS.md",
-  "AGENTS.override.md",
-  "GEMINI.md",
-  "SKILL.md",
-  ".cursorrules",
-  ".windsurfrules",
-  "copilot-instructions.md",
+  ...pathsReadBy("triage-instructions", { surface: "instructions", base: "project" }).map((h) =>
+    h.parts.at(-1)!,
+  ),
+  SKILL_ENTRY,
 ]);
-/** `.agents` holds Codex repository skills (`.agents/skills/<name>/SKILL.md`). */
-const INSTRUCTION_DOT_DIRS = new Set([
-  ".claude",
-  ".cursor",
-  ".github",
-  ".codex",
-  ".gemini",
-  ".agents",
-]);
+
+/** Folders the scan reads `.md`-like files in, at any depth: rules, commands and subagents. */
+const INSTRUCTION_DIRS = pathsReadBy("triage-instructions", {
+  surface: ["rules", "commands", "agents"],
+  base: "project",
+}).map((h) => ({ parts: h.parts.map((s) => s.toLowerCase()), suffix: h.suffix ?? ".md" }));
+
+/**
+ * The dot directories the walk enters: the first segment of every project path the scan reads,
+ * and of every skills folder, since `SKILL.md` is matched by name wherever it sits.
+ */
+const INSTRUCTION_DOT_DIRS = new Set(
+  harnessPaths({ base: "project" })
+    .filter(
+      (h) =>
+        (h.shape === "dir" || h.parts.length > 1) &&
+        (h.surface === "skills" || readsPath("triage-instructions", h)),
+    )
+    .map((h) => h.parts[0]!)
+    .filter((first) => first.startsWith(".")),
+);
+/** Root names a harness reads as a file or as a folder (`.clinerules`); a folder by that name is walked. */
+const FOLDER_NAMES = new Set(
+  harnessPaths({ base: "project", shape: "dir" })
+    .filter((h) => h.parts.length === 1)
+    .map((h) => h.parts[0]!.toLowerCase()),
+);
 const SKIPPED_DIRS = new Set(["node_modules", "dist", "build", "vendor", "target", "coverage"]);
 const MAX_DEPTH = 8;
 const MAX_ENTRIES = 20_000;
@@ -59,20 +78,21 @@ interface DiscoveryState {
 /** INSTRUCTION_NAMES lower-cased: macOS and Windows open `agents.md` when an agent asks for `AGENTS.md`. */
 const INSTRUCTION_NAMES_LOWER = new Set([...INSTRUCTION_NAMES].map((n) => n.toLowerCase()));
 
-/**
- * Claude Code reads every `.md` under these `.claude/` dirs, recursively: rules
- * (code.claude.com/docs/en/memory), slash commands and subagents. The user audit reads the same three
- * under `~/.claude` (`agent-audit-user.ts`).
- */
-const CLAUDE_MD_DIRS = new Set(["rules", "commands", "agents"]);
+/** True when `parts` (lower-cased directories) hold `dir` as a contiguous run. */
+function holds(parts: string[], dir: string[]): boolean {
+  for (let i = 0; i + dir.length <= parts.length; i++) {
+    if (dir.every((seg, j) => parts[i + j] === seg)) return true;
+  }
+  return false;
+}
 
 export function isInstructionFile(relPath: string): boolean {
   const parts = relPath.split(/[\\/]+/);
   const name = parts.at(-1) ?? "";
   if (INSTRUCTION_NAMES_LOWER.has(name.toLowerCase())) return true;
-  if (name.endsWith(".mdc") && parts.includes(".cursor") && parts.includes("rules")) return true;
-  const claude = parts.indexOf(".claude");
-  return name.endsWith(".md") && claude !== -1 && CLAUDE_MD_DIRS.has(parts[claude + 1] ?? "");
+  const dirs = parts.slice(0, -1).map((s) => s.toLowerCase());
+  const lower = name.toLowerCase();
+  return INSTRUCTION_DIRS.some((d) => lower.endsWith(d.suffix) && holds(dirs, d.parts));
 }
 
 /**
@@ -122,7 +142,9 @@ function visit(
   if (entry.isDirectory() && PLUGIN_MD_DIRS.has(entry.name) && isPluginRoot(abs)) {
     state.pluginMdDirs.push(`${rel}/`);
   }
-  if (state.match(rel) || inPluginMdDir(state, rel, entry)) {
+  // `.clinerules` is a file for one Cline version and a rule folder for another: a folder is walked.
+  const ruleFolder = entry.isDirectory() && FOLDER_NAMES.has(entry.name.toLowerCase());
+  if ((!ruleFolder && state.match(rel)) || inPluginMdDir(state, rel, entry)) {
     if (state.files.length < MAX_FILES) state.files.push(rel);
     else {
       state.coverageGaps.push({ path: rel, reason: "file-limit" });
