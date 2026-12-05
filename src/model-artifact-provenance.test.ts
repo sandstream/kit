@@ -65,3 +65,13 @@ describe("modelProvenance", () => {
     assert.deepEqual(r, { verified: false, signaturePresent: true });
   });
 });
+
+describe("modelProvenance sidecar size", () => {
+  it("does not read a sidecar larger than a checksum file", async () => {
+    const r = await modelProvenance(
+      file("big.gguf", { ".sha256": `${SHA}\n${"#".repeat(70_000)}` }),
+    );
+    assert.equal(r.verified, false);
+    assert.match(r.checksumMismatch ?? "", /larger than a checksum file/);
+  });
+});
