@@ -24,7 +24,7 @@
  */
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { extname, join, relative, sep } from "node:path";
+import { dirname, extname, join, relative, sep } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 import {
   auditConfigSecrets,
@@ -37,6 +37,7 @@ import { bundledTriageDigests } from "./triage.js";
 import { readInstructionFile, scanInstructionText } from "./instruction-scan.js";
 import { pluginLabel, pluginRows, userPlugins, type UserPlugin } from "./agent-user-plugins.js";
 import { pathsReadBy, shownPath } from "./utils/harness-paths.js";
+import { userMcpRows } from "./agent-audit-user-mcp.js";
 
 /**
  * The user-level folders read, from the harness table (src/utils/harness-paths.ts): Claude Code's
@@ -432,6 +433,24 @@ function userHookFileRows(root: string, file: string, shown: string): SecurityCh
   return [...rows, ...hookScriptRows(body, root, shown)];
 }
 
+/** Where Claude Code's and Codex's user MCP configs are, and which the project audit already reads. */
+function userMcpPlaces(root: string, home: string, env: Record<string, unknown>) {
+  const dir = typeof env.CLAUDE_CONFIG_DIR === "string" ? env.CLAUDE_CONFIG_DIR.trim() : "";
+  const claude = dir
+    ? { file: join(dir, ".claude.json"), shown: "$CLAUDE_CONFIG_DIR/.claude.json" }
+    : { file: join(home, ".claude.json"), shown: "~/.claude.json" };
+  const codex = codexHome(home, env);
+  const atHome = sameDir(root, home);
+  return {
+    root,
+    home,
+    claude,
+    codex,
+    atHomeClaude: atHome && sameDir(dirname(claude.file), root),
+    skipCodex: atHome && sameDir(codex.dir, join(root, ".codex")),
+  };
+}
+
 /**
  * Audit the user-level agent surfaces under `home`. When `root` is `home`, the project audit has
  * already read the Claude dirs, so only the Codex ones are read rather than reporting twice.
@@ -447,6 +466,7 @@ export function runUserAgentAudit(
   const settings = claude ? userSettingsRows(root, home) : [];
   const codexHooks = codexHookRows(root, home, env);
   const plugins = userPluginRows(root, home, env, claude);
+  const mcp = userMcpRows(userMcpPlaces(root, home, env));
   const rows = [...s.rows, ...instructions.rows, ...settings, ...codexHooks];
   if (rows.length === 0 && (s.scanned > 0 || instructions.read > 0)) {
     rows.push({
@@ -457,5 +477,5 @@ export function runUserAgentAudit(
     });
   }
   // Every row here is about the user's home directory, not the repository being checked.
-  return [...rows, ...plugins].map((row) => ({ ...row, outsideRepository: true as const }));
+  return [...rows, ...plugins, ...mcp].map((row) => ({ ...row, outsideRepository: true as const }));
 }
