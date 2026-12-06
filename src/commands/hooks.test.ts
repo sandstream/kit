@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { mkdtemp, writeFile, rm, readdir, readFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,11 +25,16 @@ interface Run {
   stderr: string;
 }
 
+// `kit hooks install` / `kit hooks add` refresh the machine-wide ~/.kit/bin/kit: with the real HOME
+// they repointed the developer's wrapper at the checkout running the suite. Each run gets its own home.
+const home = mkdtempSync(join(tmpdir(), "kit-hooks-home-"));
+after(() => rmSync(home, { recursive: true, force: true }));
+
 async function kit(args: string[], cwd: string): Promise<Run> {
   try {
     const { stdout, stderr } = await exec(process.execPath, [CLI_PATH, ...args], {
       cwd,
-      env: { ...process.env, KIT_HIDE_HOOK_SKIP_BANNER: "1" },
+      env: { ...process.env, HOME: home, USERPROFILE: home, KIT_HIDE_HOOK_SKIP_BANNER: "1" },
       timeout: 30_000,
     });
     return { exitCode: 0, stdout: stdout ?? "", stderr: stderr ?? "" };
