@@ -42,19 +42,6 @@ export async function cmdGateBash(): Promise<boolean> {
     // audited below (unreadableCommandReason → install-gate-payload-shape.ts), not allowed.
     payload = raw as unknown as typeof payload;
   }
-  // "Triage it first" is the right next step for a blocked PACKAGE, and nonsense for a refusal
-  // about shell semantics — a double-quoted backtick is command substitution, not a package to
-  // triage. Appending it there is what made a correct block read as a mis-parse (#501), so the
-  // advice follows the reason instead of being stapled to every refusal. The exfil refusals
-  // (install-gate-exfil.ts: an env file as request data, the metadata service, an env file
-  // written through the shell) are about secrets leaving, not a package either.
-  const triageAdvice = (reason: string, lead = ". "): string =>
-    /COMMAND SUBSTITUTION|UNVERIFIED COMMAND|UNVERIFIED SOURCE|cannot be undone|trusted root|a security control|approvals off|the session's token|untriaged_scripts|secrets leaving the machine|cloud metadata service|where gate-env cannot read/.test(
-      reason,
-    )
-      ? ""
-      : `${lead}Triage it first: \`kit triage …\`, or install via \`kit pkg <eco>:<name>\`.`;
-
   // Agent-agnostic command extraction (Claude/Codex/Amazon Q/Gemini tool_input.command,
   // Cursor top-level command, Cline run_commands `commands`) — shared pure helper. Cline sends
   // several commands in one call, and each one must pass.
@@ -84,7 +71,7 @@ export async function cmdGateBash(): Promise<boolean> {
   if (commands.length === 0) {
     return stdoutAllow(); // no shell command in this tool call → allow
   }
-  const passed = await gateEachCommand(commands, payload, triageAdvice);
+  const passed = await gateEachCommand(commands, payload);
   if (passed === true) return true;
   const { checked, notes } = passed;
   const { writePassWarnings } = await import("../triage-warnings.js");
@@ -552,10 +539,22 @@ function gateFormat(): string {
  * Gate each command of a tool call, then the list as one script (see cmdGateBash). Returns true
  * when a refusal was written on stdout; exits 2 on any other refusal; else what passed.
  */
+/**
+ * "Triage it first" is the next step for a refused package and nonsense anywhere else: stapled to
+ * a refusal about shell quoting it made a correct block read as a mis-parse (#501), and on a hook
+ * bypass, a shared `git stash` or a secret leaving it pointed at a `kit triage` with nothing to
+ * triage. The refusal says whether it applies (`BashGateVerdict.triage`, set where the reason is
+ * made), so a new kind of refusal starts without it instead of matching or missing a pattern.
+ */
+function triageAdvice(verdict: BashGateVerdict, lead: string): string {
+  return verdict.triage
+    ? `${lead}Triage it first: \`kit triage …\`, or install via \`kit pkg <eco>:<name>\`.`
+    : "";
+}
+
 async function gateEachCommand(
   commands: string[],
   payload: unknown,
-  triageAdvice: (reason: string, lead?: string) => string,
 ): Promise<true | { checked: BashGateVerdict["checked"]; notes: string[] }> {
   const { decideBashGate } = await import("../install-gate.js");
   const { untriagedScriptsMode } = await import("../install-gate-untriaged.js");
@@ -579,13 +578,10 @@ async function gateEachCommand(
       await auditGateDeny("gate-bash", verdict.reason, sessionIdOf(payload));
       // Cline reads a stdout JSON verdict and exits 0. Antigravity and Gemini CLI get a stdout
       // decision too, and then the exit-2 PreToolUse deny that every other agent uses.
-      if (stdoutDeny(`kit install-gate: ${verdict.reason}${triageAdvice(verdict.reason)}`)) {
+      if (stdoutDeny(`kit install-gate: ${verdict.reason}${triageAdvice(verdict, ". ")}`)) {
         return true;
       }
-      writeSync(
-        2,
-        `kit install-gate: BLOCKED: ${verdict.reason}${triageAdvice(verdict.reason, "\n")}\n`,
-      );
+      writeSync(2, `kit install-gate: BLOCKED: ${verdict.reason}${triageAdvice(verdict, "\n")}\n`);
       process.exit(2); // PreToolUse deny
     }
     if (i >= commands.length) break; // the script repeats the notes of its commands
