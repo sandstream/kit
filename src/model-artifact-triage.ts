@@ -70,13 +70,53 @@ const DATA_ONLY_EXTS = new Set([
   ".tfrecord",
 ]);
 
+interface ModelArtifactOptions {
+  sizeBytes?: number;
+  provenanceVerified?: boolean;
+  /** A `.sha256` sidecar exists and does not match the file: why. A high-confidence failure. */
+  checksumMismatch?: string;
+  /** A `.sig` sidecar exists. kit does not verify it, so it never counts as provenance. */
+  signaturePresent?: boolean;
+}
+
+/** What the sidecars say: a checksum mismatch (fails), a signature kit did not verify, no provenance. */
+function provenanceFindings(opts: ModelArtifactOptions): ModelArtifactFinding[] {
+  const out: ModelArtifactFinding[] = [];
+  if (opts.checksumMismatch !== undefined) {
+    out.push({
+      label: "checksum mismatch",
+      rationale: `The .sha256 next to this artifact does not vouch for it (${opts.checksumMismatch}). The file is not the one the checksum describes: a corrupted or swapped download. Do not load it.`,
+      confidence: "high",
+    });
+  }
+
+  if (opts.signaturePresent === true) {
+    out.push({
+      label: "signature present, not verified",
+      rationale:
+        "A .sig file sits next to this artifact, but kit did not verify it: a signature nobody checked proves nothing. Verify it with the publisher's key (kit triage release <file> --minisign-key|--cosign-key, or the signer's own tool).",
+      confidence: "heuristic",
+    });
+  }
+
+  if (opts.provenanceVerified !== true) {
+    out.push({
+      label: "unverified provenance",
+      rationale:
+        "No verified known-good hash for this artifact. 'Expert-approved' or 'popular' is not 'verified on your machine' — pin and verify a hash before loading.",
+      confidence: "heuristic",
+    });
+  }
+  return out;
+}
+
 /**
  * Triage a single model/dataset artifact by name (and optional size / known-good hash
  * state). Pure — the caller supplies the facts; this never touches disk or network.
  */
 export function triageModelArtifact(
   fileName: string,
-  opts: { sizeBytes?: number; provenanceVerified?: boolean } = {},
+  opts: ModelArtifactOptions = {},
 ): ModelArtifactTriage {
   const artifact = basename(fileName);
   const ext = extname(artifact).toLowerCase();
@@ -117,14 +157,7 @@ export function triageModelArtifact(
     });
   }
 
-  if (opts.provenanceVerified !== true) {
-    findings.push({
-      label: "unverified provenance",
-      rationale:
-        "No verified source/signature/known-good hash for this artifact. 'Expert-approved' or 'popular' is not 'verified on your machine' — pin and verify a hash before loading.",
-      confidence: "heuristic",
-    });
-  }
+  findings.push(...provenanceFindings(opts));
 
   if (opts.sizeBytes === 0) {
     findings.push({
