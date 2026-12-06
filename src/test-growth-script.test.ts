@@ -109,3 +109,62 @@ describe("test-growth cap (fixture git repo)", () => {
     assert.match(ci, /node scripts\/test-growth\.mjs/);
   });
 });
+
+// The cap counted only src/**/*.test.ts and missed the packages/** tests and a Python test
+// (kit-research review-loop-scope-creep-vs-kit, G3). "A test file" is defined here without the
+// script's pattern: a tracked code file that imports a test framework. Every one must be counted.
+describe("test-growth cap scope (kit's own tree)", () => {
+  const FRAMEWORK =
+    /from ["'](?:node:test|vitest|@jest\/globals|bun:test)["']|require\(["']node:test["']\)|^\s*import (?:pytest|unittest)\b/m;
+  const CODE = /\.(?:[cm]?[jt]sx?|py|go)$/;
+  // Not tests: it writes a test file for a new plugin from a template string.
+  const NOT_TESTS = new Set(["src/create-plugin.ts"]);
+
+  it("counts every tracked file that uses a test framework", async () => {
+    const { isTestFile } = (await import(pathToFileURL(SCRIPT).href)) as {
+      isTestFile(path: string): boolean;
+    };
+    const tracked = git(root, "ls-files", "-z").split("\0").filter(Boolean);
+    const tests = tracked.filter(
+      (f) =>
+        CODE.test(f) && !NOT_TESTS.has(f) && FRAMEWORK.test(readFileSync(join(root, f), "utf8")),
+    );
+    assert.ok(
+      tests.some((f) => f.startsWith("packages/")),
+      "the packages/** tests are found",
+    );
+    assert.ok(
+      tests.some((f) => f.endsWith(".py")),
+      "the Python tests are found",
+    );
+    assert.deepEqual(
+      tests.filter((f) => !isTestFile(f)),
+      [],
+    );
+  });
+
+  it("counts .tsx, .spec, test directories, Go and Python tests; not test tooling", async () => {
+    const { isTestFile, TEST_FILE } = (await import(pathToFileURL(SCRIPT).href)) as {
+      isTestFile(path: string): boolean;
+      TEST_FILE: RegExp;
+    };
+    for (const p of [
+      "src/a.test.ts",
+      "src/d/e.test-support.ts",
+      "src/Sidebar.browser.test.tsx",
+      "packages/kit-plugin-fly/src/mgmt-api.test.ts",
+      "src\\win\\a.test.ts",
+      "web/a.spec.js",
+      "tests/a.ts",
+      "app/__tests__/b.jsx",
+      "app/x_test.go",
+      "tests/test_x.py",
+      "scripts/test-semgrep-gate.py",
+      "pkg/y_test.py",
+    ])
+      assert.equal(isTestFile(p), true, p);
+    for (const p of ["src/a.ts", "scripts/test-growth.mjs", "src/monkey-test.ts", "src/latest.py"])
+      assert.equal(isTestFile(p), false, p);
+    assert.ok(TEST_FILE instanceof RegExp);
+  });
+});
