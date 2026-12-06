@@ -209,7 +209,8 @@ a query parameter, so do not log full request URLs.
 non-interactive runs and every `kit memory` command suppress the two
 version notices. `KIT_BUMBLEBEE=0` disables the scanner download/scan and its
 release notice. `KIT_NO_DOWNLOAD=1` or a vetted `KIT_BUMBLEBEE_BIN` avoids
-scanner provisioning. See [`AIR_GAP.md`](./AIR_GAP.md) for offline scanner setup.
+scanner provisioning. Inside a Claude Code or Codex session the download is
+skipped unless `KIT_ALLOW_DOWNLOAD=1` is set, and the scanner row reports a gap. See [`AIR_GAP.md`](./AIR_GAP.md) for offline scanner setup.
 
 Kit does not send default analytics or call an LLM provider. The optional audit
 push goes only to the configured URL; adapters can provision analytics services

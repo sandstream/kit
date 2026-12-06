@@ -49,6 +49,11 @@ export const KNOBS: KnobGroup[] = [
         desc: "never download scanner binaries — use only what's already installed",
       },
       {
+        name: "KIT_ALLOW_DOWNLOAD",
+        kind: "env",
+        desc: "let an agent session (Claude Code, Codex) download a missing scanner binary; off there by default",
+      },
+      {
         name: "[scan].guarddog",
         kind: "config",
         desc: "enable GuardDog malware heuristics (needs semgrep); off by default",

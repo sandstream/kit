@@ -175,6 +175,11 @@ export interface ScannerInstall {
 export interface EnsureOptions {
   /** Allow downloading the binary if it is not already cached. Default true. */
   allowDownload?: boolean;
+  /**
+   * The agent session the download was skipped in (`check-security.ts` `scannerDownload`), so the
+   * reason names it instead of `KIT_NO_DOWNLOAD`. Only read when `allowDownload` is false.
+   */
+  skippedIn?: string;
   /** Network timeout for the download, ms. Default 120_000. */
   timeoutMs?: number;
   /** Stream to write a one-time "downloading" notice to. Default process.stderr. */
@@ -244,7 +249,9 @@ export async function ensureBumblebee(opts: EnsureOptions = {}): Promise<EnsureR
   if (opts.allowDownload === false) {
     return {
       kind: "network",
-      reason: "scanner not cached and downloads are disabled (KIT_NO_DOWNLOAD)",
+      reason: opts.skippedIn
+        ? `scanner not installed — download skipped in a ${opts.skippedIn} session`
+        : "scanner not cached and downloads are disabled (KIT_NO_DOWNLOAD)",
     };
   }
 
