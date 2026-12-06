@@ -83,6 +83,13 @@ function headerPath(line: string): string | null {
   return path.replace(/^[ab]\//, "");
 }
 
+/** A hunk body line: `-` removed, `+` added (git's `\ No newline` and blank lines are neither). */
+function addHunkLine(hunk: FileHunks["hunks"][number] | undefined, line: string): void {
+  if (!hunk) return;
+  if (line.startsWith("-")) hunk.removed.push(line.slice(1));
+  else if (line.startsWith("+")) hunk.added.push(line.slice(1));
+}
+
 /** Parse `git diff -U0` into per-file hunks. File headers are only read before a file's first `@@`. */
 export function parseDiff(text: string): FileHunks[] {
   const files: FileHunks[] = [];
@@ -91,21 +98,17 @@ export function parseDiff(text: string): FileHunks[] {
   let oldPath: string | null = null;
   for (const line of text.split("\n")) {
     if (line.startsWith("diff --git ")) {
-      inHeader = true;
-      file = null;
-      oldPath = null;
+      [inHeader, file, oldPath] = [true, null, null];
     } else if (inHeader && line.startsWith("--- ")) {
       oldPath = headerPath(line);
     } else if (inHeader && line.startsWith("+++ ")) {
       file = { path: headerPath(line) ?? oldPath ?? "", hunks: [] };
       files.push(file);
-    } else if (line.startsWith("@@") && file) {
+    } else if (file && line.startsWith("@@")) {
       inHeader = false;
       file.hunks.push({ removed: [], added: [] });
-    } else if (!inHeader && file && file.hunks.length > 0) {
-      const hunk = file.hunks[file.hunks.length - 1];
-      if (line.startsWith("-")) hunk.removed.push(line.slice(1));
-      else if (line.startsWith("+")) hunk.added.push(line.slice(1));
+    } else if (!inHeader && file) {
+      addHunkLine(file.hunks.at(-1), line);
     }
   }
   return files;
