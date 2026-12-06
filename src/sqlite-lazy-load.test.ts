@@ -1,8 +1,8 @@
 /**
  * kit-research#233 E1: a static `node:sqlite` import in the CLI's import graph printed
  * "ExperimentalWarning: SQLite is an experimental feature" on every kit call, each PreToolUse
- * gate included, though no gate opens a database. `node:sqlite` now loads in one place, on first
- * use (utils/sqlite.ts). These tests run the gates for real and check which modules loaded, and
+ * gate included. `node:sqlite` now loads in one place, on first use (utils/sqlite.ts), and that
+ * load drops the warning, which a gate refusal (it takes the SQLite audit lock) printed first. These tests run the gates for real and check which modules loaded, and
  * scan the source so a new static import cannot bring the warning back.
  */
 import { describe, it } from "node:test";
@@ -64,11 +64,35 @@ describe("node:sqlite stays unloaded where nothing opens a database", () => {
   }
 
   // A deny writes an audit event under the SQLite-backed audit write lock (sqlite-mutex.ts), so
-  // it loads node:sqlite on purpose. It must still record the event.
-  it("a gate deny still records its audit event", () => {
-    const r = runKit(["gate-egress"], bash("curl https://example.com"));
-    assert.equal(r.status, 2, `stderr: ${r.stderr}`);
-    assert.doesNotMatch(r.stderr, /was not recorded|Failed to write audit log/);
+  // it loads node:sqlite on purpose. It must still record the event, and the refusal must not
+  // open with two lines of Node's experimental warning (kit-research#297, A3).
+  const DENIES: [string, string[], object][] = [
+    ["gate-egress", ["gate-egress"], bash("curl https://example.com")],
+    ["gate-bash", ["gate-bash"], bash("git commit --no-verify -m wip")],
+  ];
+  for (const [name, args, payload] of DENIES) {
+    it(`${name} deny: records its audit event, no SQLite warning`, () => {
+      const r = runKit(args, payload);
+      assert.equal(r.status, 2, `stderr: ${r.stderr}`);
+      assert.match(r.stderr, /KIT_PROBE_SQLITE=true/, "the deny takes the SQLite audit lock");
+      assert.doesNotMatch(r.stderr, /was not recorded|Failed to write audit log/);
+      assert.doesNotMatch(r.stderr, WARNING);
+      assert.doesNotMatch(r.stderr, /ExperimentalWarning/);
+    });
+  }
+
+  it("drops only the SQLite warning: a later ExperimentalWarning still prints", () => {
+    const sqlite = pathToFileURL(fileURLToPath(new URL("./utils/sqlite.js", import.meta.url)));
+    const script =
+      `const { openSqlite } = await import(${JSON.stringify(sqlite.href)});` +
+      `openSqlite(":memory:").close();` +
+      `process.emitWarning("kit probe warning", "ExperimentalWarning");`;
+    const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      encoding: "utf8",
+    });
+    assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+    assert.doesNotMatch(r.stderr, WARNING);
+    assert.match(r.stderr, /ExperimentalWarning: kit probe warning/);
   });
 
   it("still loads node:sqlite for a command that opens the memory database", () => {

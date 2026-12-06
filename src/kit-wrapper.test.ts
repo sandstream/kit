@@ -175,6 +175,77 @@ describe("ensureKitWrapper", () => {
   });
 });
 
+describe("ensureKitWrapper run from a checkout", () => {
+  // A temp dir with a `.git`, standing for a development checkout or a temporary worktree.
+  const fixture = (t: { after: (fn: () => void) => void }) => {
+    const root = mkdtempSync(join(tmpdir(), "kit-wrap-takeover-"));
+    t.after(() => rmTemp(root));
+    const home = join(root, "home");
+    const checkout = join(root, "wt", "dist", "cli.js");
+    mkdirSync(join(root, "wt", ".git"), { recursive: true });
+    mkdirSync(dirname(checkout), { recursive: true });
+    writeFileSync(checkout, "");
+    const other = join(root, "main", "dist", "cli.js");
+    mkdirSync(dirname(other), { recursive: true });
+    writeFileSync(other, "");
+    return { home, checkout, other };
+  };
+  const asRunning = (t: { after: (fn: () => void) => void }, entry: string) => {
+    const prev = process.argv[1];
+    const prevDev = process.env.KIT_WRAPPER_ALLOW_DEV;
+    process.argv[1] = entry;
+    delete process.env.KIT_WRAPPER_ALLOW_DEV;
+    t.after(() => {
+      process.argv[1] = prev;
+      if (prevDev === undefined) delete process.env.KIT_WRAPPER_ALLOW_DEV;
+      else process.env.KIT_WRAPPER_ALLOW_DEV = prevDev;
+    });
+  };
+  // An installed kit in a global bin dir wins over both, by design (#509); this pins the checkout case.
+  const installedKit = ["/usr/local/bin/kit", "/opt/homebrew/bin/kit"].some((p) => existsSync(p));
+
+  it("does not repoint a working wrapper at the checkout running it", (t) => {
+    if (installedKit) return t.skip("an installed kit on this machine wins over both");
+    const { home, checkout, other } = fixture(t);
+    const before = generateKitWrapper({ nodePath: process.execPath, cliPath: other });
+    mkdirSync(dirname(kitWrapperPath(home)), { recursive: true });
+    writeFileSync(kitWrapperPath(home), before, { mode: 0o755 });
+    asRunning(t, checkout);
+
+    const r = ensureKitWrapper({ home });
+    assert.equal(r.action, "kept");
+    assert.match(r.detail, /KIT_WRAPPER_ALLOW_DEV=1/);
+    assert.equal(readFileSync(kitWrapperPath(home), "utf-8"), before, "the wrapper is untouched");
+    assert.equal(
+      existsSync(kitCmdWrapperPath(home)),
+      false,
+      "and no .cmd shim is written beside it",
+    );
+
+    process.env.KIT_WRAPPER_ALLOW_DEV = "1";
+    const pinned = ensureKitWrapper({ home });
+    assert.equal(pinned.action, "updated");
+    assert.ok(readFileSync(kitWrapperPath(home), "utf-8").includes(checkout));
+  });
+
+  it("repoints a wrapper whose kit is gone, so a deleted checkout heals", (t) => {
+    if (installedKit) return t.skip("an installed kit on this machine wins over both");
+    const { home, checkout } = fixture(t);
+    const gone = join(dirname(home), "deleted-worktree", "dist", "cli.js");
+    mkdirSync(dirname(kitWrapperPath(home)), { recursive: true });
+    writeFileSync(
+      kitWrapperPath(home),
+      generateKitWrapper({ nodePath: process.execPath, cliPath: gone }),
+      { mode: 0o755 },
+    );
+    asRunning(t, checkout);
+
+    const r = ensureKitWrapper({ home });
+    assert.equal(r.action, "updated");
+    assert.ok(readFileSync(kitWrapperPath(home), "utf-8").includes(checkout));
+  });
+});
+
 describe("the wrapper sends gate verbs to the slim gate.js", () => {
   const stub = (dir: string, name: string) => {
     const path = join(dir, name);

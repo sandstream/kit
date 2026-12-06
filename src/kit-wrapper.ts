@@ -48,7 +48,7 @@ export interface WrapperSpec {
   gatePath?: string;
 }
 
-export type WrapperAction = "written" | "updated" | "unchanged" | "unmanaged" | "skipped";
+export type WrapperAction = "written" | "updated" | "unchanged" | "kept" | "unmanaged" | "skipped";
 
 export interface EnsureWrapperResult {
   path: string;
@@ -218,11 +218,17 @@ export interface EntryCandidates {
   inWorkingTree: (p: string) => boolean;
   /** Opt-in to pinning the wrapper at a checkout anyway. */
   allowDev?: boolean;
+  /**
+   * The cli.js the existing managed wrapper runs, given only when that wrapper still works (its
+   * node and its cli.js are both there) and runs some other kit than `running`.
+   */
+  current?: string;
 }
 
 export interface EntryChoice {
   path: string;
-  source: "installed" | "running";
+  /** `kept`: the existing wrapper stays as it is; `path` is the kit it already runs. */
+  source: "installed" | "running" | "kept";
   /** Set when the chosen path is a working tree the wrapper should not normally pin. */
   warning?: string;
 }
@@ -254,6 +260,20 @@ export function chooseWrapperEntry(c: EntryCandidates): EntryChoice | null {
   }
   if (!runningIsCheckout) {
     return { path: running, source: "running" };
+  }
+  // A checkout does not take over a wrapper that already runs another kit. Measured: in a
+  // temporary worktree, `kit check --category security` (the floor proof's `kit hooks add`) and
+  // `npm test` (hooks-cli and recommended tests) ran with the real HOME and repointed ~/.kit/bin/kit
+  // at that worktree; deleting it broke every kit hook on the machine. A wrapper whose kit is gone
+  // is not passed here, so it is still repointed. Repointing a working one is KIT_WRAPPER_ALLOW_DEV.
+  if (c.current !== undefined) {
+    return {
+      path: c.current,
+      source: "kept",
+      warning:
+        `left ~/.kit/bin/kit running ${c.current}; this checkout (${running}) does not take it over. ` +
+        `To pin this build on purpose, re-run with KIT_WRAPPER_ALLOW_DEV=1.`,
+    };
   }
   // A checkout with no installed kit to fall back on: write it, but say what it means. Refusing
   // outright would leave the hooks with no wrapper at all, which is worse.
@@ -289,6 +309,44 @@ export function pathInWorkingTree(p: string, exists: (q: string) => boolean = ex
   return false;
 }
 
+/** The node and cli.js a managed wrapper body runs (POSIX `exec` line or `.cmd` line), or null. */
+function wrapperTarget(body: string): { node: string; cli: string } | null {
+  if (!body.includes(WRAPPER_MARKER)) return null;
+  // The unindented last exec runs the CLI; an indented gate line before it runs gate.js.
+  const m =
+    body.match(/^exec "([^"]+)" "([^"]+)" "\$@"$/m) ?? body.match(/^"([^"]+)" "([^"]+)" %\*\s*$/m);
+  return m ? { node: m[1], cli: m[2] } : null;
+}
+
+/** A file's text, or null when there is none (read directly, not checked first). */
+function readIfPresent(path: string): string | null {
+  try {
+    return readFileSync(path, "utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+function sameFile(a: string, b: string): boolean {
+  try {
+    return realpathSync.native(a) === realpathSync.native(b);
+  } catch {
+    return resolve(a) === resolve(b);
+  }
+}
+
+/**
+ * The cli.js an existing managed wrapper runs, when it still works and is not `running`: the
+ * wrapper a checkout must not take over (chooseWrapperEntry).
+ */
+function workingOtherTarget(body: string | null, running: string | undefined): string | undefined {
+  const t = body === null ? null : wrapperTarget(body);
+  if (!t || !existsSync(t.node) || !existsSync(t.cli)) return undefined;
+  if (running !== undefined && sameFile(t.cli, running)) return undefined;
+  return t.cli;
+}
+
 /** The wrapper's spec: the options given, else this process's node and the detected tool dirs. */
 function wrapperSpec(opts: EnsureWrapperOpts, home: string, cliEntry: string): WrapperSpec {
   return {
@@ -307,19 +365,22 @@ function wrapperSpec(opts: EnsureWrapperOpts, home: string, cliEntry: string): W
 export function ensureKitWrapper(opts: EnsureWrapperOpts = {}): EnsureWrapperResult {
   const home = opts.home ?? homedir();
   const path = kitWrapperPath(home);
+  const existing = readIfPresent(path);
 
   // An explicit cliPath (tests, callers that know better) wins. Otherwise prefer an INSTALLED
   // kit over the running entrypoint — see chooseWrapperEntry and #509.
-  const choice = opts.cliPath
-    ? { path: resolve(opts.cliPath), source: "running" as const, warning: undefined }
+  const running = process.argv[1] ? resolve(process.argv[1]) : undefined;
+  const choice: EntryChoice | null = opts.cliPath
+    ? { path: resolve(opts.cliPath), source: "running" }
     : chooseWrapperEntry({
-        running: process.argv[1] ? resolve(process.argv[1]) : undefined,
+        running,
         globalBins: defaultGlobalBins(home),
         exists: existsSync,
         inWorkingTree: (p) => pathInWorkingTree(p),
         allowDev: ["1", "true", "yes"].includes(
           (process.env.KIT_WRAPPER_ALLOW_DEV ?? "").trim().toLowerCase(),
         ),
+        current: workingOtherTarget(existing, running),
       });
   if (!choice) {
     return {
@@ -330,12 +391,14 @@ export function ensureKitWrapper(opts: EnsureWrapperOpts = {}): EnsureWrapperRes
   }
   const cliEntry = choice.path;
   if (choice.warning) console.error(`[kit] wrapper: ${choice.warning}`);
+  // Neither the POSIX wrapper nor the Windows `.cmd` shim is touched: both stay on the kit they run.
+  if (choice.source === "kept") return { path, action: "kept", detail: choice.warning ?? "" };
 
   const spec = wrapperSpec(opts, home, cliEntry);
   const desired = generateKitWrapper(spec);
 
-  if (existsSync(path)) {
-    const current = readFileSync(path, "utf-8");
+  if (existing !== null) {
+    const current = existing;
     if (!current.includes(WRAPPER_MARKER)) {
       return {
         path,

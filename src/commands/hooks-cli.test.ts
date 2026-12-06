@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,11 +21,17 @@ const CLI_PATH = existsSync(adjacentCli) ? adjacentCli : resolve(moduleRoot, "..
 // Colour codes are not the contract; the words and their order are.
 const plain = (text: string | undefined): string => (text ?? "").replace(/\x1b\[[0-9;]*m/g, "");
 
+// `kit hooks install` writes the machine-wide ~/.kit/bin/kit. With the real HOME it repointed the
+// developer's wrapper at whatever checkout ran the suite, and deleting that worktree broke every
+// kit hook on the machine. Each run gets its own home.
+const home = mkdtempSync(join(tmpdir(), "kit-hooks-cli-home-"));
+after(() => rmSync(home, { recursive: true, force: true }));
+
 async function kit(args: string[], cwd: string) {
   try {
     const { stdout, stderr } = await exec(process.execPath, [CLI_PATH, ...args], {
       cwd,
-      env: { ...process.env, KIT_HIDE_HOOK_SKIP_BANNER: "1" },
+      env: { ...process.env, HOME: home, USERPROFILE: home, KIT_HIDE_HOOK_SKIP_BANNER: "1" },
       timeout: 30_000,
     });
     return { exitCode: 0, stdout: plain(stdout), stderr: plain(stderr) };
@@ -59,6 +65,7 @@ describe("kit hooks install and check", () => {
     assert.equal(first.exitCode, 0, first.stderr);
     assert.match(first.stdout, /Installing git hooks/);
     assert.match(first.stdout, /✓ pre-commit\s+installed/);
+    assert.ok(existsSync(join(home, ".kit", "bin", "kit")), "the wrapper lands in the test's home");
     const second = await kit(["hooks", "install"], repo);
     assert.equal(second.exitCode, 0, second.stderr);
     assert.doesNotMatch(second.stdout, /pre-commit\s+installed/);
