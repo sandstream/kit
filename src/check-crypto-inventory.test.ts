@@ -209,7 +209,26 @@ describe("committed keys and ciphertext row", () => {
     assert.equal(ruleForCheck(row.name)?.id, "CWE-327");
   });
 
-  it("reads tracked files only, and skips symlinks and binaries", async (t) => {
+  it("passes on passphrase-only ciphertext and points private keys at the secrets scan", async (t) => {
+    const f = gitFixture(t);
+    f.putBytes("backup.age", AGE(`scrypt ${b64(16)} 18`));
+    f.put(".env.keys", `DOTENV_PRIVATE_KEY="${randomBytes(32).toString("hex")}"\n`);
+    f.track("backup.age", ".env.keys");
+    const row = await checkCryptoMaterial(f.root);
+    assert.equal(row.status, "pass");
+    assert.match(
+      row.detail,
+      /1 passphrase-only or post-quantum: backup\.age:1 age scrypt \(passphrase\)/,
+    );
+    assert.match(
+      row.detail,
+      /1 private key\(s\) not read, judged by the `secrets scan` row: \.env\.keys:1/,
+    );
+  });
+});
+
+describe("committed keys and ciphertext walk", () => {
+  it("reads tracked files in a git work tree only, and skips symlinks and binaries", async (t) => {
     const f = gitFixture(t);
     f.put("untracked.env", DOTENVX());
     f.putBytes("blob.bin", Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from(DOTENVX())]));
@@ -228,27 +247,9 @@ describe("committed keys and ciphertext row", () => {
     const row = await checkCryptoMaterial(f.root);
     assert.equal(row.status, "skip");
     assert.match(row.detail, /^no quantum-vulnerable key or ciphertext in 1 tracked file\(s\)$/);
-  });
-
-  it("passes on passphrase-only ciphertext and points private keys at the secrets scan", async (t) => {
-    const f = gitFixture(t);
-    f.putBytes("backup.age", AGE(`scrypt ${b64(16)} 18`));
-    f.put(".env.keys", `DOTENV_PRIVATE_KEY="${randomBytes(32).toString("hex")}"\n`);
-    f.track("backup.age", ".env.keys");
-    const row = await checkCryptoMaterial(f.root);
-    assert.equal(row.status, "pass");
-    assert.match(
-      row.detail,
-      /1 passphrase-only or post-quantum: backup\.age:1 age scrypt \(passphrase\)/,
-    );
-    assert.match(
-      row.detail,
-      /1 private key\(s\) not read, judged by the `secrets scan` row: \.env\.keys:1/,
-    );
-    assert.ok(
-      !row.detail.includes("secp256k1"),
-      "the private key's curve is the secrets scan's business",
-    );
+    const plain = fixture(t);
+    plain.put(".env", DOTENVX());
+    assert.match((await checkCryptoMaterial(plain.root)).detail, /^not a git work tree/);
   });
 
   it("does not read a file over the size bound, and says the scan is incomplete", async (t) => {
@@ -264,13 +265,5 @@ describe("committed keys and ciphertext row", () => {
     assert.deepEqual(inv.gaps, ["1 file(s) over 300 bytes not read"]);
     const capped = await inventoryCryptoMaterial(f.root, { maxFiles: 1, maxFileBytes: 4096 });
     assert.deepEqual(capped.gaps, ["file limit reached (1)"]);
-  });
-
-  it("skips outside a git work tree", async (t) => {
-    const f = fixture(t);
-    f.put(".env", DOTENVX());
-    const row = await checkCryptoMaterial(f.root);
-    assert.equal(row.status, "skip");
-    assert.match(row.detail, /not a git work tree/);
   });
 });

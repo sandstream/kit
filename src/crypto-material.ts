@@ -84,8 +84,25 @@ function lineAt(starts: number[], index: number): number {
 
 // ---------------------------------------------------------------- keys by algorithm
 
-const SIGNING = new Set(["rsa", "rsa-pss", "dsa", "ec", "ed25519", "ed448"]);
-const AGREEING = new Set(["x25519", "x448", "dh"]);
+/** An algorithm's display name, its risk and, for RSA/DSA/DH, a note under kit's floor. */
+interface Described {
+  algorithm: string;
+  risk: MaterialRisk;
+  note?: string;
+}
+
+const SIZED_KEYS: Record<string, MaterialRisk> = {
+  rsa: "authenticity",
+  "rsa-pss": "authenticity",
+  dsa: "authenticity",
+  dh: "confidentiality",
+};
+const NAMED_KEYS: Record<string, [string, MaterialRisk]> = {
+  ed25519: ["Ed25519", "authenticity"],
+  ed448: ["Ed448", "authenticity"],
+  x25519: ["X25519", "confidentiality"],
+  x448: ["X448", "confidentiality"],
+};
 const CURVES: Record<string, string> = {
   prime256v1: "P-256",
   secp384r1: "P-384",
@@ -93,33 +110,28 @@ const CURVES: Record<string, string> = {
   secp256k1: "secp256k1",
 };
 
-function floorNote(bits: number | undefined): string | undefined {
-  if (bits === undefined || bits >= KEY_FLOOR_BITS) return undefined;
-  return bits < 2048 ? "under 2048 bits" : `under kit's ${KEY_FLOOR_BITS}-bit floor`;
+/** `RSA-2048` with a note when it is under kit's 3072-bit floor. */
+function sized(name: string, bits: number | undefined, risk: MaterialRisk): Described {
+  const algorithm = `${name}${bits ? `-${bits}` : ""}`;
+  if (bits === undefined || bits >= KEY_FLOOR_BITS) return { algorithm, risk };
+  const note = bits < 2048 ? "under 2048 bits" : `under kit's ${KEY_FLOOR_BITS}-bit floor`;
+  return { algorithm, risk, note };
 }
 
 /** A parsed public key: its display name and risk. ML-KEM, ML-DSA and SLH-DSA are post-quantum. */
-function describeKey(key: KeyObject): { algorithm: string; risk: MaterialRisk; note?: string } {
+function describeKey(key: KeyObject): Described {
   const type: string = key.asymmetricKeyType ?? "unknown";
   const d = key.asymmetricKeyDetails ?? {};
   if (/^(?:ml-kem|ml-dsa|slh-dsa)/.test(type))
     return { algorithm: type.toUpperCase(), risk: "none" };
-  if (type === "rsa" || type === "rsa-pss" || type === "dsa" || type === "dh") {
-    const bits = d.modulusLength;
-    const note = floorNote(bits);
-    const name = `${type.toUpperCase()}${bits ? `-${bits}` : ""}`;
-    const risk = AGREEING.has(type) ? "confidentiality" : "authenticity";
-    return note ? { algorithm: name, risk, note } : { algorithm: name, risk };
+  const bySize = SIZED_KEYS[type];
+  if (bySize) return sized(type.toUpperCase(), d.modulusLength, bySize);
+  if (type === "ec") {
+    const curve = d.namedCurve ?? "?";
+    return { algorithm: `EC ${CURVES[curve] ?? curve}`, risk: "authenticity" };
   }
-  if (type === "ec")
-    return {
-      algorithm: `EC ${CURVES[d.namedCurve ?? ""] ?? d.namedCurve ?? "?"}`,
-      risk: "authenticity",
-    };
-  if (SIGNING.has(type))
-    return { algorithm: type === "ed25519" ? "Ed25519" : "Ed448", risk: "authenticity" };
-  if (AGREEING.has(type)) return { algorithm: type.toUpperCase(), risk: "confidentiality" };
-  return { algorithm: type, risk: "unknown" };
+  const named = NAMED_KEYS[type];
+  return named ? { algorithm: named[0], risk: named[1] } : { algorithm: type, risk: "unknown" };
 }
 
 // ---------------------------------------------------------------- PEM and OpenSSH
@@ -199,15 +211,13 @@ function sshLineFindings(file: string, text: string, starts: number[]): CryptoMa
     if (!wholeWire(blob)) continue; // cut short, as in `AAAAC3Nza…` in prose
     const info = describeSshPublicKey(blob);
     if (!info) continue;
-    const note = info.type === "RSA" || info.type === "DSA" ? floorNote(info.bits) : undefined;
+    const bits = info.type === "RSA" || info.type === "DSA" ? info.bits : undefined;
     out.push({
       file,
       line: lineAt(starts, m.index ?? 0),
       format: "OpenSSH",
       what: "public key",
-      algorithm: `${info.type}${info.bits && info.type !== "Ed25519" ? `-${info.bits}` : ""}`,
-      risk: "authenticity",
-      ...(note ? { note } : {}),
+      ...sized(info.type, bits, "authenticity"),
     });
   }
   return out;
@@ -218,8 +228,8 @@ function sshLineFindings(file: string, text: string, starts: number[]): CryptoMa
 /** Public-key algorithm ids, RFC 9580 9.1; 30-36 are draft-ietf-openpgp-pqc composites. */
 const PGP_ALGO: Record<number, [string, MaterialRisk]> = {
   1: ["RSA", "authenticity"],
-  2: ["RSA (encrypt-only)", "confidentiality"],
-  3: ["RSA (sign-only)", "authenticity"],
+  2: ["RSA", "confidentiality"], // encrypt-only
+  3: ["RSA", "authenticity"], // sign-only
   16: ["ElGamal", "confidentiality"],
   17: ["DSA", "authenticity"],
   18: ["ECDH", "confidentiality"],
@@ -291,30 +301,32 @@ function pgpPackets(buf: Buffer, max = 64): Packet[] {
   return out;
 }
 
-/** The algorithm of a public key or subkey packet (RFC 9580 5.5.2), with size or curve. */
-function pgpKeyAlgo(body: Buffer): { name: string; risk: MaterialRisk; note?: string } | null {
-  const version = body[0];
-  const at = version === 3 ? 7 : version === 4 || version === 5 || version === 6 ? 5 : -1;
-  if (at < 0 || at >= body.length) return null;
+/** Where the algorithm byte sits in a public key packet of each version (RFC 9580 5.5.2). */
+const PGP_ALGO_AT: Record<number, number> = { 3: 7, 4: 5, 5: 5, 6: 5 };
+const PGP_SIZED = new Set([1, 2, 3, 16, 17]);
+const PGP_CURVED = new Set([18, 19, 22]);
+
+/** The algorithm of a public key or subkey packet, with size or curve. */
+function pgpKeyAlgo(body: Buffer): Described | null {
+  const version = body[0] ?? 0;
+  const at = PGP_ALGO_AT[version];
+  if (at === undefined || at >= body.length) return null;
   const id = body[at] ?? 0;
   const known = PGP_ALGO[id];
-  if (!known) return { name: `algorithm ${id}`, risk: "unknown" };
-  const fields = at + 1 + (version === 5 || version === 6 ? 4 : 0);
-  if (id <= 3 || id === 16 || id === 17) {
-    const bits = fields + 2 <= body.length ? body.readUInt16BE(fields) : undefined;
-    const note = floorNote(bits);
-    return {
-      name: `${known[0]}${bits ? `-${bits}` : ""}`,
-      risk: known[1],
-      ...(note ? { note } : {}),
-    };
+  if (!known) return { algorithm: `algorithm ${id}`, risk: "unknown" };
+  // v5 and v6 put a four-octet length of the key material before it.
+  return pgpKeyFields(body, at + 1 + (version >= 5 ? 4 : 0), id, known);
+}
+
+function pgpKeyFields(body: Buffer, at: number, id: number, known: [string, MaterialRisk]) {
+  const [name, risk] = known;
+  if (PGP_SIZED.has(id)) {
+    // The first MPI (RSA n, ElGamal or DSA p) starts with its length in bits.
+    return sized(name, at + 2 <= body.length ? body.readUInt16BE(at) : undefined, risk);
   }
-  if (id === 18 || id === 19 || id === 22) {
-    const len = body[fields] ?? 0;
-    const oid = body.subarray(fields + 1, fields + 1 + len).toString("hex");
-    return { name: `${known[0]} ${PGP_CURVE[oid] ?? `curve ${oid}`}`, risk: known[1] };
-  }
-  return { name: known[0], risk: known[1] };
+  if (!PGP_CURVED.has(id)) return { algorithm: name, risk };
+  const oid = body.subarray(at + 1, at + 1 + (body[at] ?? 0)).toString("hex");
+  return { algorithm: `${name} ${PGP_CURVE[oid] ?? `curve ${oid}`}`, risk };
 }
 
 /** The algorithm of a public-key encrypted session key packet (RFC 9580 5.1). */
@@ -372,14 +384,14 @@ function pgpFindings(file: string, line: number, label: string, block: string): 
   if (label !== "PGP PUBLIC KEY BLOCK") return [];
   const keys = pgpPackets(armorBytes(block)).filter((p) => p.tag === 6 || p.tag === 14);
   return keys.map((p) => {
-    const a = pgpKeyAlgo(p.body) ?? { name: "not recognised", risk: "unknown" as const };
+    const a = pgpKeyAlgo(p.body) ?? { algorithm: "not recognised", risk: "unknown" as const };
     const sub = p.tag === 14 ? " subkey" : "";
     return {
       file,
       line,
       format: "OpenPGP",
       what: "public key",
-      algorithm: `${a.name}${sub}`,
+      algorithm: `${a.algorithm}${sub}`,
       risk: a.risk,
       ...(a.note ? { note: a.note } : {}),
     };

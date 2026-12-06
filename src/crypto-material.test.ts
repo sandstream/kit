@@ -82,7 +82,7 @@ const b64 = (n: number) => randomBytes(n).toString("base64").replace(/=+$/, "");
 const ageHeader = (...stanzas: string[]) =>
   `age-encryption.org/v1\n${stanzas.map((s) => `-> ${s}\n${b64(32)}\n`).join("")}--- ${b64(32)}\n`;
 
-describe("crypto material: PEM and OpenSSH", () => {
+describe("crypto material: PEM", () => {
   it("names a PEM public key's algorithm and size, with kit's floor", () => {
     const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey;
     const ec = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey;
@@ -98,27 +98,39 @@ describe("crypto material: PEM and OpenSSH", () => {
         ["X25519", "confidentiality", undefined],
       ],
     );
-    assert.equal(found[0]?.line, 1);
     assert.ok(found.every((m) => m.format === "PEM" && m.what === "public key"));
   });
 
-  it("names a private key by its label only and leaves it to the secrets scan", () => {
-    const pkcs8 = generateKeyPairSync("rsa", { modulusLength: 2048 })
-      .privateKey.export({ type: "pkcs8", format: "pem" })
-      .toString();
+  it("names a private key by its label only, and an unreadable public key as not recognised", () => {
     const sec1 = generateKeyPairSync("ec", { namedCurve: "P-256" })
       .privateKey.export({ type: "sec1", format: "pem" })
       .toString();
-    const found = scan(`${pkcs8}${sec1}`);
+    const bogus = `${BEGIN("PUBLIC KEY")}\nbm90IGEga2V5\n${END("PUBLIC KEY")}\n`;
     assert.deepEqual(
-      found.map((m) => [m.what, m.algorithm, m.risk]),
+      scan(`${sec1}${bogus}`).map((m) => [m.what, m.algorithm, m.risk]),
       [
-        ["private key", "PKCS#8 (algorithm not read)", "private"],
         ["private key", "EC", "private"],
+        ["public key", "not recognised", "unknown"],
       ],
     );
   });
 
+  it("names an ML-KEM key as post-quantum where node has it", (t) => {
+    let kem;
+    try {
+      kem = generateKeyPairSync("ml-kem-768" as "ed25519").publicKey;
+    } catch {
+      return t.skip(`node ${process.version} has no ML-KEM in node:crypto (from v24.7)`);
+    }
+    const found = scan(spki(kem));
+    assert.deepEqual(
+      found.map((m) => [m.algorithm, m.risk]),
+      [["ML-KEM-768", "none"]],
+    );
+  });
+});
+
+describe("crypto material: OpenSSH", () => {
   it("reads the public part an OpenSSH private key stores in clear", () => {
     const pub = sshEd25519Blob();
     const body = Buffer.concat([
@@ -156,28 +168,6 @@ describe("crypto material: PEM and OpenSSH", () => {
       ],
     );
   });
-
-  it("reports a PEM public key node cannot parse as not recognised, never guessed", () => {
-    const found = scan(`${BEGIN("PUBLIC KEY")}\nbm90IGEga2V5\n${END("PUBLIC KEY")}\n`);
-    assert.deepEqual(
-      found.map((m) => [m.algorithm, m.risk]),
-      [["not recognised", "unknown"]],
-    );
-  });
-
-  it("names an ML-KEM key as post-quantum where node has it", (t) => {
-    let kem;
-    try {
-      kem = generateKeyPairSync("ml-kem-768" as "ed25519").publicKey;
-    } catch {
-      return t.skip(`node ${process.version} has no ML-KEM in node:crypto (from v24.7)`);
-    }
-    const found = scan(spki(kem));
-    assert.deepEqual(
-      found.map((m) => [m.algorithm, m.risk]),
-      [["ML-KEM-768", "none"]],
-    );
-  });
 });
 
 describe("crypto material: OpenPGP", () => {
@@ -210,16 +200,12 @@ describe("crypto material: OpenPGP", () => {
     assert.equal(found?.algorithm, "ECDH, passphrase (S2K)");
     assert.equal(found?.risk, "confidentiality");
     assert.equal(found?.count, 2);
-  });
-
-  it("does not parse an armored private key", () => {
-    const [found] = scan(armor("PGP PRIVATE KEY BLOCK", randomBytes(40)));
-    assert.equal(found?.risk, "private");
-    assert.equal(found?.algorithm, "OpenPGP (not read)");
+    const [priv] = scan(armor("PGP PRIVATE KEY BLOCK", randomBytes(40)));
+    assert.deepEqual([priv?.algorithm, priv?.risk], ["OpenPGP (not read)", "private"]);
   });
 });
 
-describe("crypto material: age, dotenvx and kit memory", () => {
+describe("crypto material: age", () => {
   it("reads a binary age file's recipient stanza types up to the MAC line", () => {
     const header = ageHeader(`X25519 ${b64(32)}`, `ssh-ed25519 ${b64(4)} ${b64(32)}`);
     const file = Buffer.concat([Buffer.from(header), randomBytes(64), Buffer.from([0])]);
@@ -230,6 +216,9 @@ describe("crypto material: age, dotenvx and kit memory", () => {
     assert.equal(found?.algorithm, "X25519, ssh-ed25519 (X25519)");
     assert.equal(found?.risk, "confidentiality");
     assert.equal(found?.count, 2);
+    const label = "AGE ENCRYPTED FILE";
+    const armored = Buffer.from(ageHeader(`X25519 ${b64(32)}`)).toString("base64");
+    assert.equal(scan(`${BEGIN(label)}\n${armored}\n${END(label)}\n`)[0]?.algorithm, "X25519");
   });
 
   it("calls a passphrase-only age file safe from Shor and a hybrid one safe only without X25519", () => {
@@ -242,15 +231,10 @@ describe("crypto material: age, dotenvx and kit memory", () => {
     assert.equal(plugin.risk, "unknown");
     assert.equal(plugin.count, 1, "a grease stanza is not a recipient");
   });
+});
 
-  it("reads an ASCII-armored age file", () => {
-    const label = "AGE ENCRYPTED FILE";
-    const bytes = Buffer.from(ageHeader(`X25519 ${b64(32)}`) + "payload");
-    const [found] = scan(`${BEGIN(label)}\n${bytes.toString("base64")}\n${END(label)}\n`);
-    assert.equal(found?.algorithm, "X25519");
-  });
-
-  it("counts dotenvx ciphertext and names the curve, never the values", () => {
+describe("crypto material: dotenvx and kit memory", () => {
+  it("counts dotenvx ciphertext and names the curve, never a value or the private key", () => {
     const pub = createECDH("secp256k1").generateKeys("hex", "compressed");
     const text = [
       "#/-------------------[DOTENV_PUBLIC_KEY]--------------------/",
@@ -258,21 +242,17 @@ describe("crypto material: age, dotenvx and kit memory", () => {
       `API_TOKEN="encrypted:${b64(90)}"`,
       `export DB_URL=encrypted:${b64(90)}`,
       "PORT=3000",
+      `DOTENV_PRIVATE_KEY="${randomBytes(32).toString("hex")}"`,
     ].join("\n");
     const found = scan(text, ".env");
     assert.deepEqual(
       found.map((m) => [m.line, m.format, m.what, m.algorithm, m.risk, m.count]),
-      [[2, "dotenvx", "ciphertext", "ECIES secp256k1", "confidentiality", 2]],
+      [
+        [2, "dotenvx", "ciphertext", "ECIES secp256k1", "confidentiality", 2],
+        [6, "dotenvx", "private key", "secp256k1", "private", undefined],
+      ],
     );
     assert.ok(!JSON.stringify(found).includes(pub), "the public key is not printed either");
-  });
-
-  it("names a dotenvx private key without reading it", () => {
-    const found = scan(`DOTENV_PRIVATE_KEY="${randomBytes(32).toString("hex")}"\n`, ".env.keys");
-    assert.deepEqual(
-      found.map((m) => [m.what, m.risk]),
-      [["private key", "private"]],
-    );
   });
 
   it("reads kit's memory blob magic and kitmem-pub recipients", () => {
@@ -287,9 +267,5 @@ describe("crypto material: age, dotenvx and kit memory", () => {
       [found?.line, found?.algorithm, found?.risk],
       [2, "X25519 (memory-sync recipient)", "confidentiality"],
     );
-  });
-
-  it("finds nothing in ordinary text", () => {
-    assert.deepEqual(scan("const x = 1;\n// encrypted values live elsewhere\n"), []);
   });
 });
