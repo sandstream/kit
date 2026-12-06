@@ -16,7 +16,7 @@
  *   - **Offline.** Every control is refused before any registry lookup, so nothing here needs the
  *     network and nothing is charged to a rate limit.
  *   - **Throwaway.** All work happens in a temp dir that is removed afterwards; the operator's
- *     repo, git config and hooks are never touched.
+ *     repo, git config, hooks and `~/.kit/bin/kit` wrapper are never touched.
  *   - **Honest failure.** A control that cannot be set up (git missing, no wrapper) reports
  *     `inconclusive` with the reason. It never reports a pass it did not observe.
  */
@@ -46,13 +46,14 @@ function kitEntry(): string {
 
 function run(
   args: string[],
-  opts: { cwd?: string; input?: string } = {},
+  opts: { cwd?: string; input?: string; home?: string } = {},
 ): { code: number; out: string; stdout: string } {
+  const home = opts.home ? { HOME: opts.home, USERPROFILE: opts.home } : {};
   const r = spawnSync(process.execPath, [kitEntry(), ...args], {
     cwd: opts.cwd,
     input: opts.input,
     encoding: "utf-8",
-    env: { ...process.env, KIT_HIDE_HOOK_SKIP_BANNER: "1", KIT_AUDIT_ANCHOR: "0" },
+    env: { ...process.env, ...home, KIT_HIDE_HOOK_SKIP_BANNER: "1", KIT_AUDIT_ANCHOR: "0" },
     timeout: 60_000,
   });
   // stdout is kept separate: node prints an experimental-feature warning on stderr, and a
@@ -138,7 +139,17 @@ function controlSecretScanBlocksCommit(): Control[] {
     git(dir, "config", "user.name", "kit prove");
     writeFileSync(join(dir, ".kit.toml"), '[tools]\nnode = "22"\n');
 
-    const install = run(["hooks", "add", "secret-scan", "--non-interactive"], { cwd: dir });
+    // `kit hooks add` refreshes the machine-wide ~/.kit/bin/kit. With the operator's HOME, this
+    // control (run by `kit usage prove` and by every `kit check --category security` in a gated
+    // checkout) repointed their wrapper at whichever kit build ran it: a check that only reads took
+    // over every kit hook on the machine. A throwaway home keeps the wrapper, and the hook that
+    // embeds it, inside the throwaway repository, on this build.
+    const home = join(dir, ".prove-home");
+    mkdirSync(home);
+    const install = run(["hooks", "add", "secret-scan", "--non-interactive"], {
+      cwd: dir,
+      home,
+    });
     if (install.code !== 0) return inconclusive("could not install the hook");
 
     // A Stripe TEST key shape: recognised by the scanner, worthless if it ever leaked.
