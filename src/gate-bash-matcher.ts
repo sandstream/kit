@@ -111,17 +111,32 @@ export function staleShellGateDetail(
 ): string | null {
   const parts: string[] = [];
   const repair = new Set<string>();
-  const gates: [ShellGate, string, boolean, string][] = [
-    ["gate-bash", "install-gate (gate-bash)", wired.installGate, "kit agent-config"],
+  // The project command rewrites the project file only; a stale group in ~/.claude/settings.json is
+  // repaired by the `--user` form, which `kit agent-config --user --broker-gate` writes gate-egress with.
+  const gates: [ShellGate, string, boolean, string, string][] = [
+    [
+      "gate-bash",
+      "install-gate (gate-bash)",
+      wired.installGate,
+      "kit agent-config",
+      "kit agent-config --user",
+    ],
     [
       "gate-egress",
       "egress gate (gate-egress)",
       wired.egressGate,
       "kit agent-config --broker-gate",
+      "kit agent-config --user --broker-gate",
     ],
   ];
-  for (const [sub, label, isWired, fix] of gates) {
-    const stale = isWired ? staleGateBashMatchersFor(cwd, home, sub) : [];
+  for (const [sub, label, isWired, fix, userFix] of gates) {
+    if (!isWired) continue;
+    const project = staleShellGateMatchers(
+      preToolUseGroups(resolve(cwd, ".claude", "settings.json")),
+      sub,
+    );
+    const user = staleShellGateMatchers(groupsIn(userSettingsPath(home)), sub);
+    const stale = [...new Set([...project, ...user])];
     if (stale.length === 0) continue;
     const tools = GATE_TOOLS[sub].tools;
     const needs =
@@ -131,7 +146,8 @@ export function staleShellGateDetail(
     parts.push(
       `${label} matcher ${stale.map((m) => JSON.stringify(m)).join(", ")} does not select ${needs}`,
     );
-    repair.add(fix);
+    if (project.length > 0) repair.add(fix);
+    if (user.length > 0) repair.add(userFix);
   }
   if (parts.length === 0) return null;
   return `${parts.join("; ")}, so a call through a missing tool is not gated. Run: ${[...repair].join(" and ")}`;

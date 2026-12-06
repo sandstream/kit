@@ -110,6 +110,61 @@ const READ_FLOOR = [
 ];
 const DENY_READ = ["~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gcloud"];
 
+describe("installUserGates: gate-egress with --broker-gate", () => {
+  const egressGroups = (home: string) =>
+    (read(home).hooks?.PreToolUse ?? []).filter((g) =>
+      g.hooks.some((h) => h.command.endsWith(" gate-egress")),
+    );
+
+  it(
+    "writes gate-egress on the project's matcher, failing closed, only when asked",
+    withHome(async (home) => {
+      const plain = await installUserGates(home);
+      assert.equal(plain.action, "created", plain.detail);
+      assert.deepEqual(egressGroups(home), [], "--user alone writes no gate-egress");
+      const r = await installUserGates(home, process.platform, { egress: true });
+      assert.equal(r.action, "updated", r.detail);
+      assert.deepEqual(
+        r.gates.map((g) => g.gate),
+        ["gate-bash", "gate-env", "gate-egress"],
+      );
+      const groups = egressGroups(home);
+      assert.deepEqual(
+        groups.map((g) => g.matcher),
+        ["Bash|PowerShell|WebFetch"],
+      );
+      assert.equal(groups[0].hooks[0].onFailure, "block");
+      const commands = (read(home).hooks?.PreToolUse ?? []).flatMap((g) =>
+        g.hooks.map((h) => h.command),
+      );
+      assert.ok(!commands.some((c) => c.endsWith(" gate-fs")), "no user-level gate-fs");
+      const again = await installUserGates(home, process.platform, { egress: true });
+      assert.equal(again.action, "unchanged", again.detail);
+    }),
+  );
+
+  it(
+    "refreshes kit's gate-egress already in the file, and widens a stale matcher, without the flag",
+    withHome(async (home) => {
+      mkdirSync(join(home, ".claude"));
+      const stale = {
+        hooks: {
+          PreToolUse: [
+            { matcher: "Bash", hooks: [{ type: "command", command: "/old/kit gate-egress" }] },
+          ],
+        },
+      };
+      writeFileSync(userSettingsPath(home), JSON.stringify(stale));
+      const r = await installUserGates(home);
+      assert.equal(r.action, "updated", r.detail);
+      const groups = egressGroups(home);
+      assert.equal(groups.length, 1);
+      assert.equal(groups[0].matcher, "Bash|PowerShell|WebFetch");
+      assert.notEqual(groups[0].hooks[0].command, "/old/kit gate-egress");
+    }),
+  );
+});
+
 describe("installUserGates: the secret-read floor", () => {
   it(
     "writes the Read deny rules and the sandbox denyRead, without turning the sandbox on",
@@ -254,9 +309,19 @@ describe("describeUserGates", () => {
       "/h/.claude/settings.json: updated",
       "  gate-bash: updated",
       "  gate-env: unchanged",
+      "  gate-egress: not written (opt in with --broker-gate)",
       "the file as it was: /h/.claude/settings.json.bak",
       "Claude Code now runs these gates in every project on this machine.",
     ]);
+    assert.ok(
+      describeUserGates({
+        file: "/h/.claude/settings.json",
+        action: "updated",
+        gates: [
+          { gate: "gate-egress", result: { file: ".claude/settings.json", action: "updated" } },
+        ],
+      }).includes("  gate-egress: updated"),
+    );
     const failed = describeUserGates({ file: "/f", action: "failed", detail: "why", gates: [] });
     assert.deepEqual(failed, ["/f: failed (why)"]);
   });
@@ -269,6 +334,7 @@ describe("describeUserGates", () => {
       floor: { addedDeny: READ_FLOOR, addedDenyRead: [], denyRead: "skipped-win32" },
     });
     assert.deepEqual(lines.slice(1), [
+      "  gate-egress: not written (opt in with --broker-gate)",
       "  Read deny rules: 7 added (credential dirs, .env*, .env.example carved out)",
       "  sandbox.filesystem.denyRead: not written: Claude Code's sandbox does not run on native Windows",
       "Claude Code now runs these gates and deny rules in every project on this machine.",
@@ -280,6 +346,7 @@ describe("userFloorCoverage", () => {
   it("names what each harness gets at user level, and every harness that gets nothing", () => {
     const lines = userFloorCoverage();
     assert.match(lines[0], /Claude Code: gate-bash, gate-env, 7 Read deny rules, sandbox denyRead/);
+    assert.match(lines[0], /gate-egress with --broker-gate/);
     assert.match(lines[1], /Codex: gate-bash/);
     for (const name of ["Cursor", "Gemini CLI", "OpenCode", "Cline", "Amazon Q", "Kiro", "Aider"]) {
       assert.match(lines[2], new RegExp(name), name);

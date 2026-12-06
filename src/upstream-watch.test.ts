@@ -294,6 +294,26 @@ describe("github-file rows", () => {
     assert.strictEqual(evaluate(same, o).state, "unchanged");
   });
 
+  it("reports a pinned file as changed while kit's copy is older, whatever the baseline says", async () => {
+    const o = await observe(
+      { kind: "github-file", repo: "o/r", path: "docs/hooks.md" },
+      fake({ [url]: { type: "file", sha } }),
+    );
+    // kit keeps a copy of the file's data (the Node end-of-life table): accepting upstream's new
+    // blob as the baseline must not hide that the copy is stale.
+    const copy: WatchEntry = {
+      id: "runtime/x",
+      owner: "f.ts",
+      pinned: "blob-1234567890ff",
+      source: { kind: "github-file", repo: "o/r", path: "docs/hooks.md" },
+      baseline: { version: o.version, observedAt: "2026-12-05" },
+    };
+    const stale = evaluate(copy, o);
+    assert.strictEqual(stale.state, "changed");
+    assert.match(stale.detail, /kit's copy is from blob-1234567890ff/);
+    assert.strictEqual(evaluate({ ...copy, pinned: o.version }, o).state, "unchanged");
+  });
+
   it("fails the lookup for a directory or a moved file, and refuses a path that climbs", async () => {
     const dir = { kind: "github-file" as const, repo: "o/r", path: "docs/hooks.md" };
     await assert.rejects(observe(dir, fake({ [url]: [{ type: "file", sha }] })), /no file at/);

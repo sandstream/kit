@@ -138,12 +138,33 @@ export async function installBrokerGatesCodex(
 }
 
 /**
+ * Whether Codex's user config (`$CODEX_HOME/config.toml`, default `~/.codex/config.toml`) holds kit's
+ * gate-egress on `Bash`: `kit agent-config --user --broker-gate` writes it, and Codex runs user hooks
+ * in every project.
+ */
+function codexUserEgress(home: string, env: Record<string, unknown>): boolean {
+  const set = typeof env.CODEX_HOME === "string" && env.CODEX_HOME.trim() !== "";
+  const dir = set ? String(env.CODEX_HOME) : resolve(home, ".codex");
+  try {
+    return egressOnBash(readFileSync(resolve(dir, "config.toml"), "utf-8"));
+  } catch {
+    return false;
+  }
+}
+
+/**
  * The `enforcement gate liveness` failure for Codex's egress gate, or null. Two holes: kit's
  * gate-egress group in `.codex/config.toml` no longer selects `Bash`; or Claude Code's egress gate
- * is wired (the operator opted in) and kit's Codex install gate is there but its egress gate is not,
- * which is what a `--broker-gate` run before Codex was covered left behind.
+ * is wired (the operator opted in, in the project or at user level) and kit's Codex install gate is
+ * there but no Codex egress gate is, neither in the project nor in Codex's user config. The second
+ * is what a `--broker-gate` run before Codex was covered left behind.
  */
-export function codexEgressLivenessDetail(cwd: string, claudeEgress: boolean): string | null {
+export function codexEgressLivenessDetail(
+  cwd: string,
+  claudeEgress: boolean,
+  home: string = homedir(),
+  env: Record<string, unknown> = process.env,
+): string | null {
   let text: string;
   try {
     text = readFileSync(resolve(cwd, ".codex", "config.toml"), "utf-8");
@@ -158,7 +179,7 @@ export function codexEgressLivenessDetail(cwd: string, claudeEgress: boolean): s
     return `egress gate (gate-egress) matcher ${matchers} in .codex/config.toml does not select Codex's Bash tool, so Codex shell commands are not checked. ${fix}`;
   }
   const bashGate = hooks.some((h) => h.gate === "gate-bash" && !isOrchestrationMatcher(h.matcher));
-  if (claudeEgress && bashGate && egress.length === 0) {
+  if (claudeEgress && bashGate && egress.length === 0 && !codexUserEgress(home, env)) {
     return `egress gate (gate-egress) is wired for Claude Code but not in .codex/config.toml, so Codex shell commands reach hosts outside the signed [scope].egress. ${fix}`;
   }
   return null;
