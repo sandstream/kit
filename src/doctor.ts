@@ -597,13 +597,15 @@ export function agentEgressExposureStatus(g: { installGate: boolean; egressGate:
   return {
     status: "warn",
     detail:
-      "agent can install/run tools (install-gate wired) but egress is NOT scope-bound — a package/exec tool could reach the open internet (the OpenAI eval-escape class). Wire it: 'kit agent-config --broker-gate' + declare [scope].egress",
+      "agent can install/run tools (install-gate wired) but egress is NOT scope-bound — a package/exec tool could reach the open internet (the OpenAI eval-escape class). Wire it: 'kit agent-config --broker-gate' (add --user for every project) + declare [scope].egress",
   };
 }
 
 async function checkAgentEgressExposure(cwd: string): Promise<DoctorCheck> {
   const { gateLiveness } = await import("./agent-config.js");
-  const live = gateLiveness(cwd);
+  // The gates in ~/.claude/settings.json (`kit agent-config --user [--broker-gate]`) count here too.
+  const { withUserGates } = await import("./gate-liveness-user.js");
+  const live = withUserGates(gateLiveness(cwd));
   const { status, detail } = agentEgressExposureStatus(live);
   return { name: "agent egress exposure", status, detail, category: "security" };
 }
