@@ -123,6 +123,8 @@ describe("the shipped data file", () => {
 describe("the shipped rules on hostile inputs (ReDoS guard)", () => {
   // RE2 is linear and V8 backtracks, so every shipped rule is timed on inputs built to backtrack.
   // A linear regex takes about 4x as long on 4x the input; the generator drops one that does not.
+  // Timed in CPU time, not on the clock (but on Windows): a loaded CI runner's scheduler once hid
+  // curl-auth-user's 16x growth behind a wall-clock ratio under 10 and failed the second test.
   const file = readGitleaksRulesFile(join(ROOT, "src"));
   const small = 8 * 1024;
 
