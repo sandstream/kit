@@ -619,6 +619,36 @@ async function cmdTriageCheckDeps(): Promise<boolean> {
   return false;
 }
 
+/** The last line of `kit triage model`: pass, or the first reason it failed. */
+function modelVerdictLine(
+  pass: boolean,
+  findings: { label: string }[],
+  scanVerdict: string | undefined,
+): string {
+  if (pass) {
+    return `${c.green}pass${c.reset} — no code-execution-on-load format${scanVerdict === "clean" ? " + ClamAV clean" : ""} (still verify provenance + load in a sandbox)`;
+  }
+  if (scanVerdict === "malicious") {
+    return `${c.red}fail${c.reset} — ClamAV matched a known-malware signature; do not load`;
+  }
+  if (findings.some((f) => f.label === "checksum mismatch")) {
+    return `${c.red}fail${c.reset} — the .sha256 next to the file does not match it; do not load`;
+  }
+  return `${c.red}fail${c.reset} — code-execution-on-load risk; do not load an untrusted file`;
+}
+
+/** One model file, with its `.sha256` checked against the real hash and a `.sig` reported as unverified. */
+async function triageModelFile(path: string, sizeBytes: number | undefined) {
+  const { modelProvenance } = await import("../model-artifact-provenance.js");
+  const prov = await modelProvenance(path);
+  return triageModelArtifact(path, {
+    sizeBytes,
+    provenanceVerified: prov.verified,
+    checksumMismatch: prov.checksumMismatch,
+    signaturePresent: prov.signaturePresent,
+  });
+}
+
 /** Size of a model file, or that the path is a folder. Best-effort: classification works from the name alone. */
 function statModelPath(path: string): { sizeBytes?: number; isFolder: boolean } {
   try {
@@ -634,10 +664,12 @@ function statModelPath(path: string): { sizeBytes?: number; isFolder: boolean } 
  * artifact (model weights / dataset) BEFORE loading it into an inference runtime.
  * Classifies the format's load-time risk (code-exec pickle family = fail; gguf/onnx
  * loader-hardening + data-only = advisory) and flags unverified provenance. A
- * `<path>.sha256` or `<path>.sig` sidecar counts as verified provenance. A folder is
- * walked (bounded, no symlinks followed) and every file classified, so a pickle
- * `pytorch_model.bin` fails a folder as it fails on its own. Exits non-zero on a
- * high-confidence (code-exec) finding.
+ * `<path>.sha256` sidecar counts as provenance only when it names the file's real
+ * SHA-256 (a mismatch fails); a `<path>.sig` is reported as present, not verified.
+ * A folder is walked (bounded, no symlinks followed) and every file classified, so a
+ * pickle `pytorch_model.bin` fails a folder as it fails on its own; a folder has no
+ * sidecar check, so its provenance stays unverified. Exits non-zero on a
+ * high-confidence (code-exec or checksum mismatch) finding.
  */
 async function cmdTriageModel(args: string[]): Promise<boolean> {
   const json = hasFlag(args, "--json");
@@ -648,10 +680,9 @@ async function cmdTriageModel(args: string[]): Promise<boolean> {
     return false;
   }
   const { sizeBytes, isFolder } = statModelPath(path);
-  const provenanceVerified = existsSync(`${path}.sha256`) || existsSync(`${path}.sig`);
   const r = isFolder
-    ? triageModelFolder(path, walkModelFolder(path), { provenanceVerified })
-    : triageModelArtifact(path, { sizeBytes, provenanceVerified });
+    ? triageModelFolder(path, walkModelFolder(path), { provenanceVerified: false })
+    : await triageModelFile(path, sizeBytes);
 
   // Optional byte-level layer: delegate to a locally-installed ClamAV. kit records the
   // verdict; it never becomes the AV. `malicious` forces an overall fail; a scanerror /
@@ -701,12 +732,6 @@ async function cmdTriageModel(args: string[]): Promise<boolean> {
       `  ${c.dim}byte-scan: not run (pass --scan-bytes to delegate to a local ClamAV)${c.reset}`,
     );
   }
-  console.log(
-    overallPass
-      ? `${c.green}pass${c.reset} — no code-execution-on-load format${scan?.verdict === "clean" ? " + ClamAV clean" : ""} (still verify provenance + load in a sandbox)`
-      : scan?.verdict === "malicious"
-        ? `${c.red}fail${c.reset} — ClamAV matched a known-malware signature; do not load`
-        : `${c.red}fail${c.reset} — code-execution-on-load risk; do not load an untrusted file`,
-  );
+  console.log(modelVerdictLine(overallPass, r.findings, scan?.verdict));
   return overallPass;
 }
