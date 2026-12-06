@@ -1,6 +1,7 @@
 /**
  * Gates wired at user level. `kit agent-config --user` writes `gate-bash` and `gate-env` into
- * `~/.claude/settings.json`, which Claude Code applies in every project on the machine. The
+ * `~/.claude/settings.json`, which Claude Code applies in every project on the machine, and
+ * `gate-egress` with `--broker-gate`. The
  * liveness row reads only the project's `.claude/settings*.json`, so a checkout gated from the
  * user file looked ungated. This folds the user file's gates into the project view.
  *

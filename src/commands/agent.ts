@@ -138,14 +138,15 @@ async function installAndPrintBrokerGates(): Promise<void> {
 /**
  * `kit agent-config --user`: the PreToolUse gates and the secret-read deny rules in
  * ~/.claude/settings.json, and kit's gate-bash in Codex's user config, so both run in every project
- * on this machine. No project file is touched. The wrapper is refreshed first, as for the project
+ * on this machine. With `--broker-gate`, gate-egress in both files. No project file is touched. The wrapper is refreshed first, as for the project
  * gates, so the hook names `$HOME/.kit/bin/kit` and not a node path.
  */
 async function cmdAgentConfigUser(): Promise<boolean> {
   console.log(`${c.bold}${c.cyan}kit agent-config --user${c.reset}`);
   console.log(`${c.dim}${"─".repeat(50)}${c.reset}\n`);
   if (!isReadOnlyMode()) ensureKitWrapper();
-  const result = await installUserGates();
+  const egress = hasFlag(process.argv, "--broker-gate");
+  const result = await installUserGates(homedir(), process.platform, { egress });
   for (const line of describeUserGates(result)) console.log(`  ${line}`);
   if (result.floor && !isReadOnlyMode()) {
     const { acceptKitUserRules } = await import("../agent-rule-ledger.js");
@@ -156,7 +157,6 @@ async function cmdAgentConfigUser(): Promise<boolean> {
       );
   }
   const codex = await import("../agent-config-user-codex.js");
-  const egress = hasFlag(process.argv, "--broker-gate");
   const gate = await codex.installUserCodexGate(homedir(), process.env, { egress });
   console.log(`\n  ${c.bold}Codex${c.reset}`);
   for (const line of codex.describeUserCodexGate(gate)) console.log(`  ${line}`);

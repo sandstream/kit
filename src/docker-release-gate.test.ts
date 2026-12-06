@@ -128,8 +128,6 @@ describe("Docker image release gate (CI-08)", () => {
     const build = job("build");
     const publish = job("publish");
     assert.doesNotMatch(build, /\n {4,}id-token:/);
-    assert.match(build, /\n {6}tags: \$\{\{ steps\.meta-cli\.outputs\.tags \}\}\n/);
-    assert.match(build, /name: kit-scan-image\n {10}path: kit-scan\.tar/);
     assert.match(publish, /\n {4}needs: build\n {4}if: github\.event_name == 'push'\n/);
     assert.match(publish, /\n {6}id-token: write /);
     assert.match(
@@ -140,7 +138,7 @@ describe("Docker image release gate (CI-08)", () => {
     assert.doesNotMatch(publish, /build-push-action|pull_request/);
     for (const name of ["Push scanned CLI image", "Sign CLI image (keyless)"]) {
       assert.ok(publish.includes(`- name: ${name}`), `${name} must run in the publish job`);
-      assert.match(step(name).body, /TAGS: \$\{\{ needs\.build\.outputs\.tags \}\}/);
+      assert.match(step(name).body, /TAGS: \$\{\{ steps\.published-tags\.outputs\.tags \}\}/);
     }
     for (const name of ["Install cosign", "Generate SBOM for CLI image", "Attest CLI image SBOM"]) {
       assert.ok(publish.includes(`- name: ${name}`), `${name} must run in the publish job`);
@@ -177,6 +175,26 @@ describe("Docker image release gate (CI-08)", () => {
       }
     },
   );
+});
+
+describe("Docker image tags reach the publish job", () => {
+  it("passes the tags in the image artifact, never as a job output", () => {
+    const build = job("build");
+    // A job output that carries the tags is dropped by GitHub, because the tags hold the Docker
+    // Hub account name, which equals the DOCKER_USERNAME secret. publish then pushed nothing.
+    assert.doesNotMatch(build, /\n {4}outputs:\n/);
+    assert.doesNotMatch(workflow, /needs\.build\.outputs/);
+    assert.match(
+      step("Save scanned CLI image").body,
+      /TAGS: \$\{\{ steps\.meta-cli\.outputs\.tags \}\}/,
+    );
+    assert.match(step("Save scanned CLI image").run, /> kit-scan-tags\.txt/);
+    assert.match(
+      build,
+      /name: kit-scan-image\n {10}path: \|\n {12}kit-scan\.tar\n {12}kit-scan-tags\.txt\n/,
+    );
+    assert.match(step("Read scanned image tags").run, /cat kit-scan-tags\.txt/);
+  });
 });
 
 describe("Docker failed scan diagnostics", () => {
