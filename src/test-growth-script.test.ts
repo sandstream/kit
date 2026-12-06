@@ -82,15 +82,32 @@ describe("test-growth cap (fixture git repo)", () => {
     assert.equal(cli.status, 1);
   });
 
-  it("passes over the cap when a commit states the reason, and prints it", async () => {
+  // An agent wrote its own trailer and the cap passed (kit-research
+  // review-loop-scope-creep-vs-kit, G4). A reason now counts only when a listed key signed it, and
+  // this fixture has no .github/kit-human-signers: test-growth-signed.test.ts covers signed commits.
+  it("ignores an unsigned Test-Growth trailer, says so, and says how to sign one", async () => {
     const { checkTestGrowth } = await lib();
     branch("big-ok", "add tests\n\nTest-Growth: new parser needs a fixture per grammar rule", {
       "src/c.test.ts": lines(450),
     });
+    const sha = git(repo, "rev-parse", "HEAD").slice(0, 12);
     const r = checkTestGrowth({ cwd: repo, base: "main" });
-    assert.equal(r.ok, true);
-    assert.deepEqual(r.reasons, ["new parser needs a fixture per grammar rule"]);
-    assert.match(r.message, /new parser needs a fixture/);
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.reasons, []);
+    assert.match(
+      r.message,
+      new RegExp(
+        `found a Test-Growth reason in ${sha}, but it is not signed by a key in ` +
+          "\\.github/kit-human-signers, so it does not count",
+      ),
+    );
+    assert.match(r.message, /kit-human-signers on main lists no key, so no reason counts/);
+    assert.match(r.message, /commit -S --allow-empty -m "Test-Growth: <reason>"/);
+    const cli = spawnSync(process.execPath, [SCRIPT, "--base", "main"], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+    assert.equal(cli.status, 1);
   });
 
   it("counts deleted test lines against added ones", async () => {
