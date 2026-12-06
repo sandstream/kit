@@ -358,7 +358,7 @@ function printTestsTable(testResults: CheckRun["tests"]): void {
 
 /** The summary, the human-action blocks, what the verdict covers and the partial-run line. */
 function printVerdictNotes(config: kitConfig, run: CheckRun): void {
-  printSummary(run.tools, run.services, run.secrets.keys, run.security, run.deploy);
+  printSummary(checkRunToJsonChecks(run));
   printHitlBlocks(
     hitlBlocksFromCheckResults({
       config,
