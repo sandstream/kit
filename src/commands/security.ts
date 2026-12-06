@@ -27,7 +27,6 @@ import { clearBumblebeeCache } from "../bumblebee.js";
 import { cmdSecurityScanStaged } from "./security-scan-staged.js";
 import { existsSync } from "node:fs";
 import { cmdSecurityScanBuild } from "./security-scan-build.js";
-import { SECRET_SHAPE_COUNT } from "../utils/redactSecrets.js";
 import {
   scanTranscripts,
   transcriptCoverageDetail,
@@ -455,7 +454,7 @@ async function cmdSecurityScanArtifact(): Promise<boolean> {
     return false;
   }
 
-  const { scanFileForMalware } = await import("../malware-scan.js");
+  const { scanFileForMalware, cleanScanHeadline } = await import("../malware-scan.js");
   const r = await scanFileForMalware(target, undefined, { recursive });
 
   if (json) {
@@ -465,9 +464,7 @@ async function cmdSecurityScanArtifact(): Promise<boolean> {
 
   const engine = r.engine ? ` ${c.dim}(via ${r.engine})${c.reset}` : "";
   if (r.verdict === "clean") {
-    console.log(
-      `${c.green}✓ scan-artifact: ${target} — no matches for ${SECRET_SHAPE_COUNT} known credential shapes${c.reset}${engine}`,
-    );
+    console.log(`${c.green}✓ scan-artifact: ${target} — ${cleanScanHeadline(r)}${c.reset}`);
     console.log(`  ${c.dim}${r.detail}${c.reset}`);
     return true;
   }
