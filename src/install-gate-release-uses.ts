@@ -167,22 +167,94 @@ export const pathLike = (t: string): boolean => /[\\/]/.test(t) || /^\.{1,2}$/.t
 function scriptOperand(args: string[]): string | null {
   for (const t of args) {
     if (INLINE.test(t)) return null;
-    if (!t.startsWith("-") && !/^\/[iap]$/i.test(t)) return t;
+    if (!t.startsWith("-")) return t;
   }
   return null;
 }
 
+/** A msiexec switch, written with `/` or `-`: `/i`, `-package`, `/qn+`, `/l*v`. A path is not one. */
+const MSI_SWITCH = /^[/-]([A-Za-z][A-Za-z0-9*+!-]*)$/;
+/** Switches whose next word is the package or patch msiexec runs: install, admin, repair, advertise, patch, uninstall. */
+const MSI_PACKAGE = /^(?:i|package|a|j[um]?|f[pecdomusva]*|p|update|x|uninstall)$/i;
+/** Switches whose next word is a value, not the package: a log file, a transform or a language for `/j`. */
+const MSI_VALUED = /^(?:l[iwearucmopvx*+!]*|log|t|g)$/i;
+
+/**
+ * The package msiexec runs. Its switches come in any order and with `/` or `-` (`/qn /i f`,
+ * `/quiet /package f`, `-fa f`), and `NAME=value` properties are not operands. With no package
+ * switch, the first plain word is taken, as before.
+ */
+function msiexecPackage(args: string[]): string | null {
+  let bare: string | null = null;
+  for (let i = 0; i < args.length; i++) {
+    const name = MSI_SWITCH.exec(args[i]!)?.[1];
+    if (name === undefined) {
+      if (bare === null && !args[i]!.includes("=")) bare = args[i]!;
+    } else if (MSI_PACKAGE.test(name)) {
+      const next = args[i + 1];
+      return next === undefined || MSI_SWITCH.test(next) ? null : next;
+    } else if (MSI_VALUED.test(name)) i++;
+  }
+  return bare;
+}
+
 const STARTERS = new Set(["start-process", "saps", "start"]);
+
+/** True for `-ArgumentList`, an abbreviation of it, or its alias `-Args`. */
+function isArgumentList(t: string): boolean {
+  const p = /^-([A-Za-z]+):?$/.exec(t)?.[1]?.toLowerCase();
+  return p !== undefined && (p === "args" || "argumentlist".startsWith(p));
+}
+
+/** Words split into arguments: `'/i f /qn'` (one quoted word) and `'/i','f'` (an array) both. */
+const splitArguments = (words: string[]): string[] =>
+  words.flatMap((w) => w.split(/[\s,]+/)).filter((w) => w !== "");
+
+/** The words after `-ArgumentList`, including an array written across words (`/i, f`). */
+function argumentList(argv: string[]): string[] | undefined {
+  const at = argv.findIndex((t, i) => i > 0 && isArgumentList(t));
+  if (at < 0) return undefined;
+  const words: string[] = [];
+  for (let i = at + 1; i < argv.length; i++) {
+    words.push(argv[i]!);
+    if (!argv[i]!.endsWith(",")) break;
+  }
+  return splitArguments(words);
+}
+
+/** Where cmd's `start` options end: `/wait`, `/b`, `/min`, and `/d <dir>`, which takes a value. */
+function afterStartOptions(argv: string[]): number {
+  let i = 1;
+  while (i < argv.length && /^\/[A-Za-z]+$/.test(argv[i]!)) i += /^\/d$/i.test(argv[i]!) ? 2 : 1;
+  return i;
+}
+
+/**
+ * The program a starter launches, followed by its arguments: PowerShell's `Start-Process`
+ * (`-FilePath` and `-ArgumentList` in any order, or positional) and cmd's `start [/wait …] prog args`.
+ */
+function startedProgram(argv: string[]): string[] | null {
+  const named = psParam(argv, "filepath", 1);
+  if (named !== undefined) return [named, ...(argumentList(argv) ?? [])];
+  const from = afterStartOptions(argv);
+  const words = [argv[0]!, ...argv.slice(from)];
+  const file = psPositional(words, ["filepath", "argumentlist", "args", "workingdirectory"]);
+  if (file === undefined) return null;
+  const rest = argumentList(words) ?? splitArguments(words.slice(words.indexOf(file, 1) + 1));
+  return [file, ...rest];
+}
 
 /** The file a command runs: a path-like command head, an interpreter's script, `Start-Process f`, `& f`. */
 export function runOperand(argv: string[]): string | null {
   const first = argv[0] ?? "";
   const head = headName(first);
   if (STARTERS.has(head)) {
-    const named = psParam(argv, "filepath", 1);
-    return named ?? psPositional(argv, ["filepath", "argumentlist", "workingdirectory"]) ?? null;
+    const started = startedProgram(argv);
+    if (!started) return null;
+    return INTERPRETERS.has(headName(started[0]!)) ? runOperand(started) : started[0]!;
   }
   if (first === "&") return argv[1] ?? null;
+  if (head === "msiexec") return msiexecPackage(argv.slice(1));
   if (INTERPRETERS.has(head)) return scriptOperand(argv.slice(1));
   return pathLike(first) ? first : null;
 }
