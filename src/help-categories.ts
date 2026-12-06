@@ -28,6 +28,7 @@ export const HELP_CATEGORIES: [string, string[]][] = [
     "Review & quality",
     [
       "review",
+      "scope",
       "design",
       "standards",
       "coverage",

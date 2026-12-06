@@ -1,0 +1,14 @@
+# Public SSH keys whose signed `Test-Growth:` reason lifts the test-growth cap
+# (scripts/test-growth.mjs). A reason counts only in a commit whose signature verifies against a
+# key listed here, as this file stands on main, not on the branch under test. It is a protected
+# path: a change to it goes to the owner.
+#
+# Only a person's keys belong here, never a key an agent session can read. A hardware key
+# (`sk-ssh-ed25519@openssh.com`, which needs a touch to sign) is the strongest choice: a key in a
+# file can be used by any process running as the user who owns it (ADR-0013).
+#
+# Format: ssh-keygen allowed_signers (see ssh-keygen(1), ALLOWED SIGNERS), one key per line:
+#   <email> namespaces="git" <public key, as in ~/.ssh/<key>.pub>
+#
+# Then sign the reason on the branch:
+#   git -c gpg.format=ssh -c user.signingkey=~/.ssh/<key>.pub commit -S --allow-empty -m "Test-Growth: <reason>"

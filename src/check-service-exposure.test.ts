@@ -81,3 +81,41 @@ describe("service exposure rows", () => {
     assert.equal(remoteApiRow(parseListenerTable(LINUX_LAN)).status, "warn");
   });
 });
+
+// kit-research `local-slm-harness-privacy-vs-kit`: a LAN bind said "could not determine exposure",
+// and a 0.0.0.0 listener with no ollama on PATH (a container, a desktop app) said "not installed".
+describe("Ollama exposure comes from the listening socket", () => {
+  const LAN = parseListenerTable("LISTEN 0 4096 192.168.1.20:11434 0.0.0.0:*");
+  const ALL = parseListenerTable("LISTEN 0 4096 0.0.0.0:11434 0.0.0.0:*");
+  const LOOP = parseListenerTable("LISTEN 0 4096 127.0.0.1:11434 0.0.0.0:*");
+
+  it("warns on a LAN-address bind", () => {
+    for (const state of ["running", "stopped", "absent"] as const) {
+      const row = ollamaRow(state, LAN);
+      assert.equal(row.status, "warn", state);
+      assert.equal(row.severity, "medium", state);
+      assert.match(row.detail, /non-loopback address \(192\.168\.1\.20\)/, state);
+    }
+  });
+
+  it("warns on a wildcard bind when ollama is not on PATH, and says the CLI is missing", () => {
+    const row = ollamaRow("absent", ALL);
+    assert.equal(row.status, "warn");
+    assert.equal(row.severity, "medium");
+    assert.match(row.detail, /exposed on all interfaces/);
+    assert.match(row.detail, /ollama not on PATH/);
+  });
+
+  it("passes a loopback-only listener whatever the CLI says", () => {
+    for (const state of ["running", "stopped", "absent"] as const) {
+      assert.equal(ollamaRow(state, LOOP).status, "pass", state);
+    }
+  });
+
+  it("warns on a LAN bind beside a loopback one", () => {
+    const both = parseListenerTable(
+      "LISTEN 0 4096 127.0.0.1:11434 0.0.0.0:*\nLISTEN 0 4096 10.0.0.5:11434 0.0.0.0:*",
+    );
+    assert.equal(ollamaRow("running", both).status, "warn");
+  });
+});

@@ -45,9 +45,11 @@ export async function cmdGateBash(): Promise<boolean> {
   // "Triage it first" is the right next step for a blocked PACKAGE, and nonsense for a refusal
   // about shell semantics — a double-quoted backtick is command substitution, not a package to
   // triage. Appending it there is what made a correct block read as a mis-parse (#501), so the
-  // advice follows the reason instead of being stapled to every refusal.
+  // advice follows the reason instead of being stapled to every refusal. The exfil refusals
+  // (install-gate-exfil.ts: an env file as request data, the metadata service, an env file
+  // written through the shell) are about secrets leaving, not a package either.
   const triageAdvice = (reason: string, lead = ". "): string =>
-    /COMMAND SUBSTITUTION|UNVERIFIED COMMAND|UNVERIFIED SOURCE|cannot be undone|trusted root|a security control|approvals off|the session's token|untriaged_scripts/.test(
+    /COMMAND SUBSTITUTION|UNVERIFIED COMMAND|UNVERIFIED SOURCE|cannot be undone|trusted root|a security control|approvals off|the session's token|untriaged_scripts|secrets leaving the machine|cloud metadata service|where gate-env cannot read/.test(
       reason,
     )
       ? ""

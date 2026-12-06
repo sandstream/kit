@@ -14,6 +14,9 @@
 // after reading what changed; never from the scheduled workflow. --only limits it to the
 // entries whose id starts with one of the prefixes, so adding rows does not also accept
 // every other row's drift.
+// A `github-file` row with a `pinned` blob is a file kit keeps a copy of (the Node end-of-life
+// table, src/node-eol-table.ts): it is reported `changed` until the copy and the pin move together.
+// A blob has no publish time, so --record-pins skips those rows.
 // Exit code is 0 unless the contract itself is unreadable: drift is reported, not failed on
 // (see the module header for why it stays out of every verdict).
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -96,7 +99,7 @@ function recordPinTimes() {
   const file = JSON.parse(readFileSync(PIN_TIMES, "utf8"));
   const published = {};
   for (const entry of contract.entries) {
-    if (!entry.pinned || entry.pinned === "latest") continue;
+    if (!entry.pinned || entry.pinned === "latest" || entry.source.kind === "github-file") continue;
     const key = `${entry.id}@${entry.pinned}`;
     const observed = results.find((r) => r.id === entry.id)?.observed;
     // A failed lookup, or a feed that does not list the pinned version, keeps a recorded value.

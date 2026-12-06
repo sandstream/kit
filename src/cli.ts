@@ -50,6 +50,7 @@ import { cmdBrowser } from "./commands/browser.js";
 import { cmdUsage } from "./commands/usage.js";
 import { cmdAgentPlugins } from "./commands/agent-plugins.js";
 import { cmdAgentText } from "./commands/agent-text.js";
+import { cmdScope } from "./commands/scope.js";
 import {
   cmdStatus,
   cmdHealth,
@@ -844,6 +845,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     // MCP-exposed: THE one-shot audit for shell-less agents (kit_review),
     // superseding kit_standards on that surface (deprecated, leaves in 6.0).
     mcp: true,
+  },
+  scope: {
+    handler: cmdScope,
+    stability: "experimental",
+    help: "Branch scope from git alone: growth over the branch's first commit, files touched outside its file set (new and existing production files, tests) and the test : prod lines added; opt-in [review] thresholds route an over-budget branch to a person; no model (--base, --start, --json)",
   },
   decisions: {
     handler: cmdDecisions,

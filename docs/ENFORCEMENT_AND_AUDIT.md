@@ -23,7 +23,10 @@ Deterministic, fail-closed, zero-LLM:
   It checks the URL's parsed host (userinfo, ports, case and IDN normalized by the URL parser)
   against the signed `[scope].egress`, and denies a URL that is not an absolute `http(s)` URL.
   Where it is wired, an entry that misses one of the three tools fails the same row, and
-  `kit agent-config --broker-gate` widens it.
+  `kit agent-config --broker-gate` widens it. `kit agent-config --user --broker-gate` writes the
+  same entry into `~/.claude/settings.json`, so it runs in every project (opt-in: with no verified
+  `[scope].egress` it denies every network target it reads); a stale one there is widened by
+  `kit agent-config --user --broker-gate`, which the row names.
 
   In Codex, `--broker-gate` appends a `[[hooks.PreToolUse]]` group of its own, matcher `^Bash$`,
   running `gate-egress` to `.codex/config.toml`, and with `--user` to `$CODEX_HOME/config.toml`.
@@ -39,7 +42,8 @@ Deterministic, fail-closed, zero-LLM:
   `codex trusted hooks not kit's` row counts kit's `gate-egress` hook as kit's. Where Claude Code's
   `gate-egress` is wired and kit's Codex `gate-bash` is too but Codex's `gate-egress` is not (a
   `--broker-gate` run before Codex was covered), `enforcement gate liveness` fails and names
-  `kit agent-config --broker-gate`, which adds the group in place.
+  `kit agent-config --broker-gate`, which adds the group in place. Kit's `gate-egress` in Codex's
+  user config (`--user --broker-gate`) counts for that check as well.
 
   Not gated: Claude Code's `WebSearch` and MCP fetch tools; Codex's MCP tools, and Codex's
   `WebSearch`, a hosted tool that, per the same page, does not use "the local function-tool hook
@@ -264,7 +268,7 @@ Most gates and limits exist but stay off until you turn them on. Measured on 7.6
 |---|---|---|---|
 | `gate-bash` (install gate, nested-agent and orchestration MCP tools) | **on** (`Bash\|PowerShell`) | **on** (`^Bash$`, once you trust the hook in Codex) | — |
 | `gate-env` (plaintext secrets into `.env*`) | **on** (`Write\|Edit\|NotebookEdit`) | not wired | Claude Code only |
-| `gate-egress` (network outside the signed `[scope].egress`, shell commands and `WebFetch`) | off | off (`^Bash$` shell commands; `WebSearch` is hosted and cannot be hooked) | `kit agent-config --broker-gate` (Codex: once you trust the hook in `/hooks`) |
+| `gate-egress` (network outside the signed `[scope].egress`, shell commands and `WebFetch`) | off | off (`^Bash$` shell commands; `WebSearch` is hosted and cannot be hooked) | `kit agent-config --broker-gate`; for every project, `--user --broker-gate` (Codex: once you trust the hook in `/hooks`) |
 | `gate-fs` (writes outside the signed `[scope].fs`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
 | `gate-limits` (`max_session_minutes`, `max_tool_calls_per_session`, `max_child_agents`) | off, and no limit set | not wired | `kit agent-config --limits-gate` plus the limits under `[governance.agent]`, Claude Code only |
 | Cooling for new releases (`[supply_chain] min_release_age_days`) | **14 days, enforced** | **14 days, enforced** | on; `min_release_age_enforce = false` makes it a warning |

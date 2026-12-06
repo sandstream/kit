@@ -119,6 +119,30 @@ describe("aiDevServerRows", () => {
     assert.match(row.detail, /matched the port, not the process/);
   });
 
+  // kit-research `local-slm-harness-privacy-vs-kit`: of eight local-model runtime defaults bound to
+  // 0.0.0.0, only LM Studio and 8888 warned, and 8888 named Jupyter only.
+  it("warns on the local-model harness defaults: Jan, llama.cpp server, AnythingLLM, Unsloth", () => {
+    const want: [number, RegExp][] = [
+      [1337, /^Jan port 1337$/],
+      [9931, /^llama\.cpp server port 9931$/],
+      [3001, /^AnythingLLM port 3001$/],
+      [8888, /^Jupyter \/ Unsloth Studio port 8888$/],
+    ];
+    for (const [port, name] of want) {
+      const rows = aiDevServerRows([{ host: "0.0.0.0", port }]);
+      assert.equal(rows.length, 1, String(port));
+      assert.equal(rows[0].status, "warn", String(port));
+      assert.match(rows[0].name, name);
+    }
+  });
+
+  it("leaves 3000 and 8080 out: too generic to name a tool by port alone", () => {
+    for (const port of [3000, 8080]) {
+      assert.equal(AI_DEV_PORTS.has(port), false, String(port));
+      assert.equal(aiDevServerRows([{ host: "0.0.0.0", port }])[0].status, "pass", String(port));
+    }
+  });
+
   it("passes when the AI dev ports listen on loopback only, or not at all", () => {
     const rows = aiDevServerRows([
       { host: "127.0.0.1", port: 7860 },

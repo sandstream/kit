@@ -29,7 +29,15 @@ function hostsOn(listeners: Listener[], port: number): string[] {
   return listeners.filter((l) => l.port === port).map((l) => l.host);
 }
 
-/** The Ollama row for `ollama ps`'s outcome and this machine's listeners. Pure. */
+/**
+ * The Ollama row for `ollama ps`'s outcome and this machine's listeners. Pure.
+ *
+ * Exposure comes from the listening socket on 11434, never from whether the CLI is on PATH: Ollama
+ * in a container or a desktop app listens with no `ollama` binary in this shell's PATH, and it used
+ * to read "not installed" while bound to 0.0.0.0. A routable address (a LAN IP, a global IPv6)
+ * warns, as the Remote API row and the AI dev servers row do; it used to read "could not determine
+ * exposure". The CLI state only words the row when nothing listens.
+ */
 export function ollamaRow(state: OllamaState, listeners: Listener[] | null): SecurityCheckResult {
   const row = (status: SecurityCheckResult["status"], detail: string): SecurityCheckResult => ({
     category: "exposure",
@@ -37,13 +45,28 @@ export function ollamaRow(state: OllamaState, listeners: Listener[] | null): Sec
     status,
     detail,
   });
-  if (state === "absent") return row("skip", "not installed");
-  if (state === "stopped") return row("skip", "not running");
-  if (listeners === null) return row("skip", "could not check network exposure");
+  const noCli = state === "absent" ? "; ollama not on PATH, so a container or app owns it" : "";
+  if (listeners === null) {
+    if (state === "absent") return row("skip", "not installed");
+    if (state === "stopped") return row("skip", "not running");
+    return row("skip", "could not check network exposure");
+  }
   const hosts = hostsOn(listeners, OLLAMA_PORT);
   if (hosts.some(isAllInterfaces))
-    return { ...row("warn", "exposed on all interfaces (0.0.0.0)"), severity: "medium" };
-  if (hosts.some(isLoopbackHost)) return row("pass", "localhost only");
+    return { ...row("warn", `exposed on all interfaces (0.0.0.0)${noCli}`), severity: "medium" };
+  const routable = hosts.filter((h) => !isLoopbackHost(h));
+  if (routable.length > 0) {
+    return {
+      ...row(
+        "warn",
+        `listening on a non-loopback address (${routable.join(", ")}); verify firewall / bind to 127.0.0.1${noCli}`,
+      ),
+      severity: "medium",
+    };
+  }
+  if (hosts.length > 0) return row("pass", "localhost only");
+  if (state === "absent") return row("skip", "not installed");
+  if (state === "stopped") return row("skip", "not running");
   return row("skip", "could not determine exposure");
 }
 
