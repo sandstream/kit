@@ -79,7 +79,17 @@ export function identityId(publicKeyPem: string): string {
   return "kid_" + createHash("sha256").update(der).digest("hex").slice(0, 32);
 }
 
-/** Verify an Ed25519 signature over `data` with a public key (PEM). Pure, no I/O, never throws. */
+/**
+ * The key types `verifySignature` accepts. node's `verify(null, ...)` also verifies RSA, ECDSA and
+ * Ed448 signatures, so the key object alone does not hold the documented type: every key is checked
+ * against this list first. A post-quantum type (ML-DSA) is added here once node can parse it.
+ */
+const SIGNATURE_KEY_TYPES: ReadonlySet<string> = new Set(["ed25519"]);
+
+/**
+ * Verify an Ed25519 signature over `data` with a public key (PEM). A key of any other type (RSA,
+ * ECDSA, Ed448) is refused even when its signature is valid. Pure, no I/O, never throws.
+ */
 export function verifySignature(
   data: Buffer | string,
   signature: Buffer,
@@ -87,7 +97,9 @@ export function verifySignature(
 ): boolean {
   try {
     const msg = Buffer.isBuffer(data) ? data : Buffer.from(data);
-    return edVerify(null, msg, createPublicKey(publicKeyPem), signature);
+    const key = createPublicKey(publicKeyPem);
+    if (!SIGNATURE_KEY_TYPES.has(key.asymmetricKeyType ?? "")) return false; // not Ed25519
+    return edVerify(null, msg, key, signature);
   } catch {
     return false; // malformed key/sig → not verified (fail-closed)
   }
