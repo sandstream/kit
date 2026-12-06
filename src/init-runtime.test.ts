@@ -137,6 +137,13 @@ describe("kit init: stops only when the installed Node is a security problem", (
     assert.match(verdict.note?.detail ?? "", /unverified/);
   });
 
+  it("stops on an end-of-life major with nothing cached, from the pinned schedule", async () => {
+    const { verdict } = await verdictFor("20.19.0", NOTHING_CACHED);
+    assert.equal(verdict.stop?.name, "runtime: node");
+    assert.equal(verdict.stop?.status, "fail");
+    assert.match(verdict.stop?.detail ?? "", /end of life on 2026-04-30/);
+  });
+
   it("reads only the Node runtime", async () => {
     const { seen } = await verdictFor("22.23.5", NOTHING_CACHED);
     assert.deepEqual(seen, ["node"]);
