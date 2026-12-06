@@ -21,7 +21,7 @@
 export type CryptoStatus = "broken" | "under-floor" | "quantum-vulnerable" | "ok";
 
 /** kit's minimum RSA, DSA and finite-field DH size: the floor the owner set on 2026-12-02 for cosign keys and the SSH row too. */
-const KEY_FLOOR_BITS = 3072;
+export const KEY_FLOOR_BITS = 3072;
 /** The CycloneDX 1.6 `cryptoProperties.algorithmProperties.primitive` values kit can tell apart. */
 export type CryptoPrimitive =
   | "hash"

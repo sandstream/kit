@@ -56,7 +56,7 @@ const FIXED: Record<string, Omit<SshKeyInfo, "shown">> = {
 };
 
 /** Type and size from an SSH public key blob (RFC 4253 section 6.6). Pure. */
-function describeSshPublicKey(blob: Buffer): Omit<SshKeyInfo, "shown"> | null {
+export function describeSshPublicKey(blob: Buffer): Omit<SshKeyInfo, "shown"> | null {
   const name = wire(blob, 0);
   if (!name) return null;
   const type = name.value.toString("latin1");
@@ -78,7 +78,7 @@ const MARK = (edge: string, kind: string) => `-----${edge} ${kind}PRIVATE ${"KEY
 const OPENSSH = new RegExp(`${MARK("BEGIN", "OPENSSH ")}([\\s\\S]*?)${MARK("END", "OPENSSH ")}`);
 
 /** The public key an OpenSSH private key file stores in clear, passphrase or not. */
-function fromOpenSsh(text: string): Omit<SshKeyInfo, "shown"> | null {
+export function fromOpenSsh(text: string): Omit<SshKeyInfo, "shown"> | null {
   const m = text.match(OPENSSH);
   if (!m) return null;
   const raw = Buffer.from(m[1]!.replace(/\s+/g, ""), "base64");

@@ -13,10 +13,27 @@
  * `KIT_CRYPTO_BROKEN=fail`); quantum-vulnerable ones are listed with counts and never move
  * the verdict. `kit sbom --cbom` writes every use as a CycloneDX 1.6 cryptographic asset.
  */
-import { closeSync, fstatSync, openSync, readdirSync, readFileSync } from "node:fs";
+import {
+  closeSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
 import { isCryptoSource, scanCryptoText, type CryptoUse } from "./crypto-inventory.js";
+import {
+  HEADER_BYTES,
+  isBinaryMaterial,
+  scanCryptoMaterial,
+  type CryptoMaterial,
+  type MaterialRisk,
+} from "./crypto-material.js";
+import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
 const NAME = "crypto inventory";
 
@@ -216,4 +233,145 @@ export function judgeCryptoInventory(inv: CryptoInventory): SecurityCheckResult 
 
 export async function checkCryptoInventory(root: string): Promise<SecurityCheckResult> {
   return judgeCryptoInventory(inventoryCrypto(root));
+}
+
+// ---------------------------------------------------------------- committed keys and ciphertext
+
+const MATERIAL_NAME = "committed keys and ciphertext";
+
+/** Bounds for the tracked-file walk. Tests pass smaller ones. */
+export interface MaterialLimits {
+  maxFiles: number;
+  maxFileBytes: number;
+}
+const MATERIAL_LIMITS: MaterialLimits = { maxFiles: 20_000, maxFileBytes: 512 * 1024 };
+
+/** What the tracked-file walk saw. */
+export interface MaterialInventory {
+  materials: CryptoMaterial[];
+  filesScanned: number;
+  gaps: string[];
+  /** Set when `root` is not a git work tree: there is nothing tracked to read. */
+  notGit?: true;
+}
+
+/** Up to `max` bytes from the start of a regular, non-symlink file; null for anything else. */
+function readHead(path: string, max: number): Buffer | null {
+  if (!lstatSync(path).isFile()) return null; // a symlink can point out of the repository
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.alloc(Math.min(max, fstatSync(fd).size));
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    return buf.subarray(0, n);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The bytes the scanner reads from one tracked file, or why it reads none. */
+function materialBytes(path: string, max: number): Buffer | "binary" | "oversized" | null {
+  const head = readHead(path, HEADER_BYTES);
+  if (!head) return null;
+  if (isBinaryMaterial(head)) return head; // age and kit memory headers precede a binary body
+  if (head.subarray(0, 8192).includes(0)) return "binary";
+  if (statSync(path).size > max) return "oversized";
+  return readHead(path, max);
+}
+
+/** Scan every tracked file within the bounds: tracked only, binaries and oversized files skipped. */
+export async function inventoryCryptoMaterial(
+  root: string,
+  limits: MaterialLimits = MATERIAL_LIMITS,
+): Promise<MaterialInventory> {
+  const inv: MaterialInventory = { materials: [], filesScanned: 0, gaps: [] };
+  const listing = await execFileNoThrow("git", ["ls-files", "--cached", "-z"], { cwd: root });
+  if (!listing.ok) return { ...inv, notGit: true };
+  const tracked = listing.stdout.split("\0").filter(Boolean);
+  if (tracked.length > limits.maxFiles) inv.gaps.push(`file limit reached (${limits.maxFiles})`);
+  let oversized = 0;
+  for (const rel of tracked.slice(0, limits.maxFiles)) {
+    let bytes: ReturnType<typeof materialBytes>;
+    try {
+      bytes = materialBytes(join(root, ...rel.split("/")), limits.maxFileBytes);
+    } catch {
+      continue; // deleted in the work tree, or a submodule entry: nothing to read
+    }
+    if (bytes === "oversized") oversized++;
+    if (!Buffer.isBuffer(bytes)) continue;
+    inv.filesScanned++;
+    inv.materials.push(...scanCryptoMaterial(bytes, rel));
+  }
+  if (oversized) inv.gaps.push(`${oversized} file(s) over ${limits.maxFileBytes} bytes not read`);
+  return inv;
+}
+
+const at = (m: CryptoMaterial): string =>
+  `${m.file}:${m.line} ${m.format} ${m.algorithm}${m.count && m.format === "dotenvx" ? ` (${m.count} value(s))` : ""}${m.note ? ` (${m.note})` : ""}`;
+
+/** Judge committed material into one row: warn on any quantum-vulnerable key or ciphertext, never fail. */
+export function judgeCryptoMaterial(inv: MaterialInventory): SecurityCheckResult {
+  const base = { category: "exposure" as const, name: MATERIAL_NAME };
+  if (inv.notGit)
+    return { ...base, status: "skip", detail: "not a git work tree: nothing tracked" };
+  const of = (risk: MaterialRisk, what?: "ciphertext") =>
+    inv.materials.filter(
+      (m) => m.risk === risk && (what ? m.what === what : m.what !== "ciphertext"),
+    );
+  const harvest = of("confidentiality", "ciphertext");
+  const recipients = of("confidentiality");
+  const signing = of("authenticity");
+  const unknown = inv.materials.filter((m) => m.risk === "unknown");
+  const safe = inv.materials.filter((m) => m.risk === "none");
+  const priv = inv.materials.filter((m) => m.risk === "private");
+  const parts = [
+    ...(harvest.length
+      ? [
+          `${harvest.length} ciphertext(s) quantum-vulnerable for confidentiality (harvest now, decrypt later; git history keeps them after a key rotation): ${short(harvest.map(at))}`,
+        ]
+      : []),
+    ...(recipients.length
+      ? [
+          `${recipients.length} public key(s) ciphertext is made for, quantum-vulnerable for confidentiality: ${short(recipients.map(at))}`,
+        ]
+      : []),
+    ...(signing.length
+      ? [
+          `${signing.length} signing key(s) quantum-vulnerable for authenticity: ${short(signing.map(at))}`,
+        ]
+      : []),
+    ...(unknown.length ? [`${unknown.length} not recognised: ${short(unknown.map(at))}`] : []),
+    ...(safe.length
+      ? [`${safe.length} passphrase-only or post-quantum: ${short(safe.map(at), 3)}`]
+      : []),
+    ...(priv.length
+      ? [
+          `${priv.length} private key(s) not read, judged by the \`secrets scan\` row: ${short(
+            priv.map((m) => `${m.file}:${m.line}`),
+            3,
+          )}`,
+        ]
+      : []),
+    ...(inv.gaps.length ? [`incomplete: ${short(inv.gaps, 3)}`] : []),
+  ];
+  // A block kit cannot read (often a test's placeholder) is listed and does not move the verdict.
+  const flagged = [...harvest, ...recipients, ...signing];
+  const detail = parts.join("; ");
+  if (!flagged.length) {
+    const none = `no quantum-vulnerable key or ciphertext in ${inv.filesScanned} tracked file(s)`;
+    const status = safe.length ? "pass" : "skip";
+    return { ...base, status, detail: detail ? `${none}; ${detail}` : none };
+  }
+  return {
+    ...base,
+    status: "warn",
+    severity: "low",
+    detail,
+    files: [...new Set(flagged.map((m) => m.file))],
+    suggestion:
+      "A posture signal, not a vulnerability: plan to move long-lived ciphertext to a post-quantum or hybrid recipient (or a passphrase) when the tool allows, and rotate it out of git history if it must stay confidential for years. Signing keys move when the signer supports ML-DSA.",
+  };
+}
+
+export async function checkCryptoMaterial(root: string): Promise<SecurityCheckResult> {
+  return judgeCryptoMaterial(await inventoryCryptoMaterial(root));
 }
