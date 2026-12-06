@@ -10,7 +10,7 @@
  * every class here chooses one next step: `agent`, a concrete action the agent takes itself, which
  * `gate-bash` prints after the reason; or `person`, why no agent action is safe, in which case the
  * reason itself asks for the person. `NEXT_STEPS` is typed over every class, so a new kind of
- * refusal does not compile until it chooses, and `src/gate-bash-next-step.test.ts` drives one
+ * refusal does not compile until it chooses, and `src/install-gate-next-step.test.ts` drives one
  * command per class through the compiled CLI, so a class without a probe fails the suite.
  *
  * This chooses wording only. It adds no ADR-0010 `ask` decision: every refusal is still a deny.
