@@ -17,13 +17,29 @@ import type { SecurityCheckResult } from "./check-security.js";
 
 const exec = promisify(execFile);
 
-/** Default ports of AI dev servers. Ollama (11434) has its own row. */
+/**
+ * Default ports of AI dev servers. Ollama (11434) has its own row.
+ *
+ * The local-model harness ports cite the vendor's own page (kit-research
+ * `local-slm-harness-privacy-vs-kit`, read 2026-12-05):
+ *   - 1337 Jan: https://docs.jan.ai/desktop/api-server (`127.0.0.1:1337`, `0.0.0.0` allowed);
+ *   - 9931 llama.cpp server: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+ *     (`--port` default 9931, `--host` default 127.0.0.1);
+ *   - 3001 AnythingLLM: its Docker guide, https://docs.anythingllm.com (`-p 3001:3001`);
+ *   - 8888 is also Unsloth Studio's: https://github.com/unslothai/unsloth README (`127.0.0.1:8888`,
+ *     `-H 0.0.0.0` or LAN access exposes it).
+ * Open WebUI's 3000 and 8080 are left out on purpose: half the web's dev servers use them, so a
+ * port-only match would name the wrong tool. Adding them is the owner's call.
+ */
 export const AI_DEV_PORTS: ReadonlyMap<number, string> = new Map([
   [1234, "LM Studio"],
+  [1337, "Jan"],
+  [3001, "AnythingLLM"],
   [8000, "vLLM / OpenAI-compatible server"],
   [8188, "ComfyUI"],
   [7860, "Gradio"],
-  [8888, "Jupyter"],
+  [8888, "Jupyter / Unsloth Studio"],
+  [9931, "llama.cpp server"],
   [6274, "MCP Inspector UI"],
   [6277, "MCP Inspector proxy"],
 ]);
