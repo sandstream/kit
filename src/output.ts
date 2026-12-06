@@ -9,7 +9,7 @@ import type { WebSearchStatus } from "./check-web-search.js";
 import type { DeployCheckResult } from "./check-deploy.js";
 import { safeStatusLine } from "./utils/redactSecrets.js";
 import { c } from "./utils/colors.js";
-import { formatHitlBlocks, type HitlBlock } from "./hitl.js";
+import { formatHitlSections, type HitlBlock } from "./hitl.js";
 import type { JsonCheck } from "./cli-checks-shared.js";
 
 const CHECK = `${c.green}✓${c.reset}`;
@@ -477,7 +477,7 @@ function printProblems(n: SummaryCounts): void {
   }
 }
 
-function printVerdict(n: SummaryCounts): void {
+function printVerdict(n: SummaryCounts, rowsAbove: boolean): void {
   // Three states, not two: everything ran and passed; everything that ran passed but some could
   // not run; something is actually wrong. Collapsing the middle state into the first is what made
   // a directory with 15 non-runs read as "All 25 checks passed".
@@ -492,6 +492,9 @@ function printVerdict(n: SummaryCounts): void {
     console.log(
       `${c.bold}${c.green}${n.ok} passed${c.reset}${c.dim}  ·  ${c.reset}${c.dim}${n.skipped} could not run${c.reset}`,
     );
+    // The quiet default prints the summary before any row and a count line for the skips, which
+    // says where to find them; "each row above" would point at rows it no longer prints.
+    if (!rowsAbove) return;
     console.log();
     console.log(
       `${c.dim}${n.skipped} of ${n.total} check(s) did not run — this verdict covers the other ${n.ok}. Each row above carries its reason.${c.reset}`,
@@ -501,15 +504,19 @@ function printVerdict(n: SummaryCounts): void {
   }
 }
 
-/** The verdict line over every row `kit check --json` reports (`checkRunToJsonChecks`). */
-export function printSummary(rows: readonly JsonCheck[]): void {
+/**
+ * The verdict line over every row `kit check --json` reports (`checkRunToJsonChecks`).
+ * `rowsAbove` is false when the summary comes first (the default `kit check` report).
+ */
+export function printSummary(rows: readonly JsonCheck[], opts: { rowsAbove?: boolean } = {}): void {
   console.log();
-  printVerdict(countSummary(rows));
+  printVerdict(countSummary(rows), opts.rowsAbove !== false);
   console.log();
 }
 
+/** The human-action blocks, merged where they share a cause and split into decisions and setup. */
 export function printHitlBlocks(blocks: HitlBlock[]): void {
   if (blocks.length === 0) return;
-  console.log(formatHitlBlocks(blocks));
+  console.log(formatHitlSections(blocks));
   console.log();
 }
