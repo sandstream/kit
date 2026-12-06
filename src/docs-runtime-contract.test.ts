@@ -45,4 +45,31 @@ describe("runtime claims in documentation", () => {
     assert.match(readme, /\[docs\/MONKEY_TEST\.md\]\(docs\/MONKEY_TEST\.md\)/);
     assert.ok(manifest.files?.includes("docs/MONKEY_TEST.md"));
   });
+
+  // kit-research anthropic-openai-crypto-statement-vs-kit, plan item 2: a recipient-mode blob in a
+  // git remote is harvestable if X25519 falls; passphrase mode uses no public-key cryptography.
+  it("says which memory sync mode a break of X25519 exposes, matching the code", () => {
+    const doc = read("docs/MEMORY.md");
+    const modes = doc.slice(doc.indexOf("### Two encryption modes"));
+    const passphraseBullet = modes.slice(0, modes.indexOf("- **Public-key (recipient)**"));
+    const recipientBullet = modes.slice(modes.indexOf("- **Public-key (recipient)**"));
+    assert.match(passphraseBullet, /uses\s+no\s+public-key\s+cryptography/);
+    assert.match(recipientBullet, /depends\s+on\s+X25519\s+alone/);
+    assert.match(recipientBullet, /harvest\s+now,\s+decrypt\s+later/);
+
+    const backup = read("src/memory/backup.ts");
+    const fn = (name: string): string => {
+      const start = backup.indexOf(`export function ${name}(`);
+      assert.ok(start >= 0, `${name} is in src/memory/backup.ts`);
+      const next = backup.indexOf("\nexport ", start + 1);
+      return backup.slice(start, next < 0 ? undefined : next);
+    };
+    const recipient = fn("backupToRecipient");
+    assert.match(recipient, /generateKeyPairSync\("x25519"\)/);
+    assert.match(recipient, /diffieHellman\(/);
+    const passphrase = fn("backupEncrypted");
+    assert.match(passphrase, /deriveKey\(passphrase/);
+    assert.doesNotMatch(passphrase, /x25519|diffieHellman|generateKeyPair/);
+    assert.match(backup, /function deriveKey\([^)]*\)[^{]*\{\s*return scryptSync\(/);
+  });
 });

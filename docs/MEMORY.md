@@ -404,12 +404,11 @@ Config lives at `~/.kit/sync.toml` (LOCAL — never the repo tree, so a cloned r
 can't redirect your brain). The sync remote **must differ from the project's
 `origin`** (anti-exfil guard). Two transports:
 
-Git upload publishes one encrypted snapshot per commit. Concurrent pushes retain
-both accepted tips as reachable merge parents, and pull replays every distinct
-reachable snapshot before merging. History enumeration uses one streamed Git log,
-a disk-backed deduplication index, and one ciphertext file at a time, so JavaScript
-memory and process count stay bounded even for long histories. Publication is
-verified by fetching the branch and proving the accepted commit reachable.
+Git upload publishes one encrypted snapshot per commit. Concurrent pushes retain both accepted tips
+as reachable merge parents, and pull replays every distinct reachable snapshot before merging.
+History enumeration uses one streamed Git log, a disk-backed deduplication index, and one ciphertext
+file at a time, so JavaScript memory and process count stay bounded even for long histories.
+Publication is verified by fetching the branch and proving the accepted commit reachable.
 Kit stores ciphertext directly as Git objects and reads snapshots without checkout conversions.
 Git text conversions and clean or smudge filters, including Git LFS filters, do not process these snapshots.
 The upload checkout retains configured hooks. Kit refuses publication if a hook changes the committed snapshot bytes.
@@ -515,20 +514,22 @@ has been corrected.
 frontier checks coordinate observed task state, not distributed external work. Git
 snapshots do not guarantee that every offline writer has been observed.
 
-Pre-identity database snapshots are imported as immutable, content-addressed snapshots
-with a warning. Identical snapshots deduplicate, but edits cannot be recognized as
-updates to the same action and may produce another item. Run a write-capable memory
-command such as `kit memory index` with the current kit before exporting to establish
-portable identity ahead of subsequent edits. Backup deliberately does not migrate
-the source. No source store is rewritten by merge itself.
+Pre-identity database snapshots are imported as immutable, content-addressed snapshots with a
+warning. Identical snapshots deduplicate, but edits cannot be recognized as updates to the same
+action and may produce another item. Run a write-capable memory command such as `kit memory index`
+with the current kit before exporting to establish portable identity ahead of subsequent edits.
+Backup deliberately does not migrate the source. No source store is rewritten by merge itself.
 
 ### Two encryption modes
 
-- **Passphrase (default)** — AES-256-GCM + scrypt from `KIT_MEMORY_PASSPHRASE`.
-  Simple, but _every_ pushing machine needs the same secret.
-- **Public-key (recipient)** — for machines that can't safely hold a secret
-  (**ephemeral cloud sessions**: no secret-store, no SSH key). Encrypt to a
-  **public** key; only holders of the **private** key decrypt.
+- **Passphrase (default)** — AES-256-GCM + scrypt from `KIT_MEMORY_PASSPHRASE`. Simple, but
+  _every_ pushing machine needs the same secret. It uses no public-key cryptography, so a break of
+  X25519 does not touch it; its strength is the passphrase's (`backupEncrypted`, `deriveKey`).
+- **Public-key (recipient)** — for machines that can't safely hold a secret (**ephemeral cloud
+  sessions**: no secret-store, no SSH key). Encrypt to a **public** key; only holders of the
+  **private** key decrypt. It depends on X25519 alone: a blob pushed to a git remote stays in its
+  history, and a copy taken now can be decrypted later if X25519 falls, for example to a quantum
+  computer ("harvest now, decrypt later"). kit has no post-quantum recipient type yet.
 
 ```bash
 kit memory keygen        # X25519 keypair: private → ~/.kit/memory-key.json (0600),
@@ -543,24 +544,23 @@ pull_on_start = true
 push_on_end = true
 ```
 
-With a `recipient` set, push needs **no passphrase**. Copy `~/.kit/memory-key.json`
-only to the durable machines that must decrypt (laptop, server). Under the hood:
-a fresh ephemeral X25519 keypair per blob → ECDH → HKDF-SHA256 → AES-256-GCM
-(libsodium sealed-box shape, pure `node:crypto`, zero deps; current blob magic
-`KITMEM05`, with `KITMEM03` accepted for compatibility).
+With a `recipient` set, push needs **no passphrase**. Copy `~/.kit/memory-key.json` only to the
+durable machines that must decrypt (laptop, server). Under the hood (`backupToRecipient`): a fresh
+ephemeral X25519 keypair per blob → ECDH → HKDF-SHA256 → AES-256-GCM (libsodium sealed-box shape,
+pure `node:crypto`, zero deps; current blob magic `KITMEM05`, with `KITMEM03` accepted for
+compatibility). Both modes are in `src/memory/backup.ts`.
 
 ### Ephemeral capture prerequisites
 
-An ephemeral environment can contribute encrypted memory when it exposes a
-supported transcript format, can run Kit and its capture hooks, and has authorized
-access to the private hub. Recipient encryption needs no decryption secret in that
-environment; uploading still requires transport credentials. Provision the private
-sync configuration through that environment's setup script, then verify capture,
-upload and recall on a durable machine before relying on it. Local harness tests
-do not certify browser-hosted lifecycle capture. ChatGPT web can call kit's MCP
-tools through `kit mcp web`, but that outbound tunnel does not expose or transfer
-ChatGPT's native conversation transcript. `push_on_end` is best-effort:
-abrupt teardown can prevent capture or upload, so retain independent backups.
+An ephemeral environment can contribute encrypted memory when it exposes a supported transcript
+format, can run Kit and its capture hooks, and has authorized access to the private hub. Recipient
+encryption needs no decryption secret in that environment; uploading still requires transport
+credentials. Provision the private sync configuration through that environment's setup script, then
+verify capture, upload and recall on a durable machine before relying on it. Local harness tests do
+not certify browser-hosted lifecycle capture. ChatGPT web can call kit's MCP tools through `kit mcp
+web`, but that outbound tunnel does not expose or transfer ChatGPT's native conversation transcript.
+`push_on_end` is best-effort: abrupt teardown can prevent capture or upload, so retain independent
+backups.
 
 ## Shared memory
 
