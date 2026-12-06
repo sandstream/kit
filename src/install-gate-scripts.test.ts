@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { installScriptBypass } from "./install-gate-scripts.js";
 import { decideBashGate } from "./install-gate.js";
+import { withNextStep } from "./install-gate-next-step.js";
 
 // kit-research supply-chain-2026-fundamentals-vs-kit: each of these passed gate-bash silently.
 const GRANTS: Array<[string, string]> = [
@@ -53,8 +54,9 @@ describe("install gate: blanket install-script grants", () => {
   it("refuses in the gate before any registry request, and says how to grant one package", async () => {
     const verdict = await decideBashGate("npm install-scripts approve esbuild --all");
     assert.equal(verdict.block, true);
+    assert.ok(verdict.block);
     assert.match(verdict.reason, /turns on install scripts for packages nobody triaged/);
-    assert.match(verdict.reason, /npm approve-scripts <pkg>/);
+    assert.match(withNextStep(verdict.reason, verdict.refusal, ". "), /npm approve-scripts <pkg>/);
     assert.deepEqual(verdict.checked, []);
   });
 });

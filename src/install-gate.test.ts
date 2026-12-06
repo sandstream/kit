@@ -10,6 +10,7 @@ import {
   explainUnverifiable,
   ownerRepoArg,
 } from "./install-gate.js";
+import { withNextStep } from "./install-gate-next-step.js";
 import type { GateDeps } from "./triage-gate.js";
 import type { TriageType } from "./triage.js";
 
@@ -1037,8 +1038,9 @@ describe("decideBashGate — approval of install scripts", () => {
  */
 describe("install-gate — the refusal names the hazard (#501)", () => {
   it("explains a backtick substitution instead of naming a triage target", () => {
-    const msg = explainUnverifiable(["indirect-bin:`deployment:env:view`"]);
-    assert.ok(msg, "a substitution token must get its own explanation");
+    const found = explainUnverifiable(["indirect-bin:`deployment:env:view`"]);
+    assert.ok(found, "a substitution token must get its own explanation");
+    const msg = withNextStep(found.reason, found.refusal, ". ");
     assert.match(msg, /COMMAND SUBSTITUTION/);
     assert.match(msg, /single quotes are literal/);
     assert.match(msg, /git commit -F/);
@@ -1046,8 +1048,9 @@ describe("install-gate — the refusal names the hazard (#501)", () => {
   });
 
   it("explains $( ) substitution too", () => {
-    const msg = explainUnverifiable(["indirect-bin:$(which npm)"]);
-    assert.ok(msg);
+    const found = explainUnverifiable(["indirect-bin:$(which npm)"]);
+    assert.ok(found);
+    const msg = found.reason;
     assert.match(msg, /COMMAND SUBSTITUTION/);
     // No backtick-specific aside when the form is $( ).
     assert.doesNotMatch(msg, /backticks substitute inside double quotes/);

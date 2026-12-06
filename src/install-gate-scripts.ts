@@ -144,11 +144,13 @@ export function installScriptBypass(command: string): string | null {
   return commandBypass(command, 0);
 }
 
-/** The refusal: what was caught, and who decides. */
+/**
+ * The refusal: what was caught. The agent's own next step (approve one package at a time) is
+ * printed after it by `gate-bash` (`install-gate-next-step`).
+ */
 export function installScriptBypassReason(found: string): string {
   return (
-    `turns on install scripts for packages nobody triaged (${found}). Approve one package at a ` +
-    "time with `npm approve-scripts <pkg>`, which the gate triages; a blanket grant is a " +
-    "person's decision (fail-closed)"
+    `turns on install scripts for packages nobody triaged (${found}); a blanket grant is not the ` +
+    "agent's to make (fail-closed)"
   );
 }

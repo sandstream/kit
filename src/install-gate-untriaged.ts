@@ -80,16 +80,14 @@ function untriagedNotes(notes: readonly string[]): string[] {
 
 /**
  * The refusal for `command` under `"deny"`, or null. `notes` are the command's install notes.
- * The reason names the setting, what the command runs, and the safe alternative.
+ * The reason names the setting and what the command runs.
  */
 export function untriagedRefusal(command: string, notes: readonly string[]): string | null {
   const found = untriagedNotes(notes);
   const unreadable = found.length === 0 ? unreadableUntriaged(command) : null;
   if (found.length === 0 && !unreadable) return null;
   const what = unreadable ? `cannot read ${unreadable} (fail-closed)` : found.join("; ");
-  return (
-    `[policy].untriaged_scripts = "deny": ${what}. Triage it first (\`kit triage npm <name>\` for ` +
-    "each package it names; download a remote script, read it, then run the file), or run " +
-    "the install with `--ignore-scripts`"
-  );
+  // The safe alternative (triage it, or `--ignore-scripts`) is the class's next step
+  // (`install-gate-next-step`), which `gate-bash` prints after this reason.
+  return `[policy].untriaged_scripts = "deny": ${what}`;
 }

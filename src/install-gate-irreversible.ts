@@ -7,7 +7,9 @@
  * production deploy and a package publish. Cloud deletions (`aws s3 rb`, `sam delete`, …) and
  * `terraform apply|destroy -auto-approve` are read in `install-gate-cloud`.
  * The owner chose the strict option: an agent does not run them. The gate names the command and
- * the class, and asks the agent to hand it to the person.
+ * the class, and the agent's own safe next step where one exists (a push to the default branch:
+ * push a branch and open a pull request; `src/install-gate-next-step.ts`); only where none exists
+ * does it ask the agent to hand the command to the person.
  *
  * A push with no refspec (`git push`, `git push origin`) or with `HEAD`/`@` names no branch in the
  * text; given the command's directory, the branch is read from the repository there
@@ -46,6 +48,7 @@ import { CLOUD_CLIS, cloudIrreversible } from "./install-gate-cloud.js";
 import { installScriptBypass, installScriptBypassReason } from "./install-gate-scripts.js";
 import { sharedStash } from "./install-gate-stash.js";
 import { resolve } from "node:path";
+import { NEXT_STEPS, type Refusal, type RefusalClass } from "./install-gate-next-step.js";
 import {
   shellSegments,
   shellWords,
@@ -55,7 +58,7 @@ import {
 
 /** What was caught: the command class, the command as the refusal names it, and its own refusal. */
 export interface Irreversible {
-  kind: string;
+  kind: RefusalClass;
   named: string;
   reason?: string;
 }
@@ -81,7 +84,7 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "!", "{", "("]);
 const PUSH_VALUE_OPTIONS = new Set(["--repo", "--receive-pack", "--exec", "--push-option", "-o"]);
 
-const hit = (kind: string, named: string): Irreversible => ({ kind, named });
+const hit = (kind: RefusalClass, named: string): Irreversible => ({ kind, named });
 
 /** Arguments before `--`. */
 function options(args: string[]): string[] {
@@ -412,11 +415,19 @@ export function irreversibleCommand(command: string, cwd?: string): Irreversible
   return commandFound(command, 0, cwd === undefined ? undefined : [resolve(cwd)]);
 }
 
-/** The refusal: what was caught, its class, and who runs it. */
+/**
+ * The refusal: what was caught and its class. Where the agent has a safe action of its own
+ * (`NEXT_STEPS`), `gate-bash` prints it after this reason; only where it has none does the reason
+ * send the agent to the person.
+ */
 export function irreversibleReason(found: Irreversible): string {
   if (found.reason) return found.reason;
+  const caught = `cannot be undone: ${found.kind} (${found.named})`;
+  if ("agent" in NEXT_STEPS[found.kind]) {
+    return `${caught}; an agent does not run a command that cannot be undone (fail-closed)`;
+  }
   return (
-    `cannot be undone: ${found.kind} (${found.named}). Ask the person to run it themselves; ` +
+    `${caught}. Ask the person to run it themselves; ` +
     "an agent does not run a command that cannot be undone (fail-closed)"
   );
 }
@@ -430,14 +441,14 @@ export function policyRefusal(
   command: string,
   heredocs: { command: string; expansions: string[] },
   cwd?: string,
-): string | null {
+): Refusal | null {
   const texts = [command, ...heredocs.expansions];
   const grant = texts.map(installScriptBypass).find(Boolean);
-  if (grant) return installScriptBypassReason(grant);
+  if (grant) return { reason: installScriptBypassReason(grant), refusal: "install-script grant" };
   const bypass = texts.map(gitHookBypass).find(Boolean);
-  if (bypass) return hookBypassReason(bypass);
+  if (bypass) return { reason: hookBypassReason(bypass), refusal: "git hook bypass" };
   const found = [heredocs.command, ...heredocs.expansions]
     .map((text) => irreversibleCommand(text, cwd))
     .find(Boolean);
-  return found ? irreversibleReason(found) : null;
+  return found ? { reason: irreversibleReason(found), refusal: found.kind } : null;
 }

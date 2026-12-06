@@ -6,7 +6,8 @@
  * or variable, running or switching off a workflow, and printing or replacing the token itself
  * (kit-research `agent-vm-yolo-herdr-paseo-vs-kit`). A scoped token allows all of them; that the
  * token allows an action does not make it the agent's decision. The gate names the action and asks
- * the agent to hand it to the person.
+ * the agent to hand it to the person, except where the agent has a safe step of its own: a merge
+ * (leave the pull request open and report it ready) and the token (call `gh` directly).
  *
  * Refused: every `gh pr merge` (plain, `--auto` and `--admin`: each lands or queues a change on the
  * base branch), `gh secret set|delete`, `gh variable set|delete`, `gh workflow run|enable|disable`,
@@ -32,10 +33,11 @@
 import { readThroughCarriers } from "./gate-bash-carriers.js";
 import { bin } from "./install-gate-hooks.js";
 import { shellWords, shellWordValue } from "./install-gate-words.js";
+import { NEXT_STEPS, type Refusal, type RefusalClass } from "./install-gate-next-step.js";
 
 /** What was caught: the class of action, and the command as the refusal names it. */
 export interface GhTokenAction {
-  kind: string;
+  kind: RefusalClass;
   named: string;
 }
 
@@ -46,8 +48,8 @@ const WORKFLOW = "runs or switches a workflow";
 const TOKEN = "reads or replaces the GitHub token";
 const ACCESS = "changes who can access or change the repository";
 
-const SUBCOMMANDS = new Map<string, Map<string, string>>([
-  ["pr", new Map([["merge", MERGE]])],
+const SUBCOMMANDS = new Map<string, Map<string, RefusalClass>>([
+  ["pr", new Map<string, RefusalClass>([["merge", MERGE]])],
   [
     "secret",
     new Map([
@@ -115,7 +117,7 @@ const API_VALUE_OPTIONS = new Set([
 const API_BODY = /^(-[fF]|--field|--raw-field|--input)(=|$)|^-[fF]./;
 
 // REST paths that write a GitHub-layer setting when the method is not GET.
-const API_WRITES: Array<[RegExp, string]> = [
+const API_WRITES: Array<[RegExp, RefusalClass]> = [
   [/^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/merge$/, MERGE],
   [/^repos\/[^/]+\/[^/]+\/merges$/, MERGE],
   [/^repos\/[^/]+\/[^/]+\/pulls\/[^/]+\/ccr\/auto_merge$/, MERGE],
@@ -139,7 +141,7 @@ const REPO_EDIT_ACCESS =
   /^--(visibility|default-branch|enable-advanced-security|enable-secret-scanning|enable-secret-scanning-push-protection)(=|$)/;
 const GRAPHQL_MERGE = /\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch)\b/;
 
-const hit = (kind: string, named: string): GhTokenAction => ({ kind, named });
+const hit = (kind: RefusalClass, named: string): GhTokenAction => ({ kind, named });
 
 /** Command words, without options and the values of `GH_VALUE_OPTIONS`. */
 function commandWords(args: string[]): string[] {
@@ -248,19 +250,33 @@ export function ghTokenAction(command: string | readonly string[]): GhTokenActio
   });
 }
 
-/** The refusal: the action, its class, and who runs it. */
+/**
+ * The refusal: the action and its class. A merge and the token itself have an agent step of their
+ * own (leave the pull request open; call `gh` directly), which `gate-bash` prints after this
+ * reason; the other classes have none, so the reason hands them to the person.
+ */
 function ghTokenActionReason(found: GhTokenAction): string {
+  const caught = `acts on GitHub with the session's token: ${found.kind} (${found.named})`;
+  if ("agent" in NEXT_STEPS[found.kind]) {
+    return (
+      `${caught}; that the token allows it does not make it the agent's decision, as with a push ` +
+      "to the default branch (fail-closed)"
+    );
+  }
   return (
-    `acts on GitHub with the session's token: ${found.kind} (${found.named}). Hand it to the ` +
+    `${caught}. Hand it to the ` +
     "person and ask them to run it themselves; that the token allows it does not make it the " +
     "agent's decision, as with a push to the default branch (fail-closed)"
   );
 }
 
 /** The gate's refusal for `decideBashGate`, read from the command with data-only here-documents removed. */
-export function ghTokenRefusal(heredocs: { command: string; expansions: string[] }): string | null {
+export function ghTokenRefusal(heredocs: {
+  command: string;
+  expansions: string[];
+}): Refusal | null {
   const found = [heredocs.command, ...heredocs.expansions]
     .map((c) => ghTokenAction(c))
     .find(Boolean);
-  return found ? ghTokenActionReason(found) : null;
+  return found ? { reason: ghTokenActionReason(found), refusal: found.kind } : null;
 }
