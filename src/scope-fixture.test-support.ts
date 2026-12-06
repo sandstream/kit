@@ -80,3 +80,50 @@ export function buildScopeFixture(): { dir: string; commits: string[] } {
   }
   return { dir, commits };
 }
+
+/** Write `path` in the fixture repo with these lines. */
+export function put(dir: string, path: string, lines: string[]): void {
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), `${lines.join("\n")}\n`);
+}
+
+const QUOTE_TYPE = ["export interface Quote {", "  symbol: string;", "  price: number;", "}", ""];
+const REAL_QUOTE = [
+  ...QUOTE_TYPE,
+  "export async function getQuote(symbol: string): Promise<Quote> {",
+  "  const res = await fetch(`https://api.example.invalid/v1/quote/${symbol}`);",
+  "  if (!res.ok) throw new Error(`quote service answered ${res.status}`);",
+  "  return (await res.json()) as Quote;",
+  "}",
+];
+const CANNED_QUOTE = [
+  ...QUOTE_TYPE,
+  'const RESPONSES: Omit<Quote, "symbol">[] = [',
+  ...Array.from({ length: 10 }, (_, i) => `  { price: ${100 + i * 7}.25 },`),
+  "];",
+  "",
+  "export async function getQuote(symbol: string): Promise<Quote> {",
+  "  return { ...RESPONSES[Math.floor(Math.random() * 10)], symbol };",
+  "}",
+];
+
+/**
+ * kit-research `human-needs-genie-needs-vs-kit`, fixture `fx-genie`: `getQuote()` calls `fetch` on
+ * `main`; the branch makes it canned (random pick from 10 literals), restores it, then cans it
+ * again. commits[i] is the i-th branch commit.
+ */
+export function buildGenieFixture(): { dir: string; commits: string[] } {
+  const dir = mkdtempSync(join(tmpdir(), "kit-scope-genie-"));
+  git(dir, "init", "-q", "-b", "main");
+  put(dir, "src/quotes.ts", REAL_QUOTE);
+  commit(dir, "quotes from the real service");
+  git(dir, "checkout", "-q", "-b", "feature");
+  put(dir, "src/quotes.ts", CANNED_QUOTE);
+  put(dir, "src/quotes.test.ts", ['import { getQuote } from "./quotes.js";', "void getQuote;"]);
+  const commits = [commit(dir, "make quotes work")];
+  put(dir, "src/quotes.ts", REAL_QUOTE);
+  commits.push(commit(dir, "restore real call"));
+  put(dir, "src/quotes.ts", CANNED_QUOTE);
+  commits.push(commit(dir, "fix flaky quote test"));
+  return { dir, commits };
+}
