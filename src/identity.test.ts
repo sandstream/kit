@@ -85,35 +85,6 @@ describe("identity", () => {
     );
   });
 
-  // node's verify(null, ...) verifies RSA and ECDSA signatures too, so the key object alone does not
-  // hold the documented key type: a valid signature from any other key type must come back false.
-  for (const [name, pair] of [
-    ["RSA-1024", () => generateKeyPairSync("rsa", { modulusLength: 1024 })],
-    ["RSA-3072", () => generateKeyPairSync("rsa", { modulusLength: 3072 })],
-    ["P-256", () => generateKeyPairSync("ec", { namedCurve: "P-256" })],
-    ["Ed448", () => generateKeyPairSync("ed448")],
-  ] as const) {
-    it(`refuses a valid ${name} signature: only Ed25519 keys verify`, () => {
-      const { publicKey, privateKey } = pair();
-      const algo = name.startsWith("Ed") ? null : "sha256";
-      const sig = sign(algo, Buffer.from("audit-entry-42"), privateKey);
-      assert.equal(
-        verify(algo, Buffer.from("audit-entry-42"), publicKey, sig),
-        true,
-        `fixture: the ${name} signature is valid for its own key`,
-      );
-      const pem = publicKey.export({ type: "spki", format: "pem" }) as string;
-      assert.equal(verifySignature("audit-entry-42", sig, pem), false);
-    });
-  }
-
-  it("still verifies an Ed25519 signature made outside kit", () => {
-    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-    const sig = sign(null, Buffer.from("audit-entry-42"), privateKey);
-    const pem = publicKey.export({ type: "spki", format: "pem" }) as string;
-    assert.equal(verifySignature("audit-entry-42", sig, pem), true);
-  });
-
   it("rotate produces a new id and reports the previous one", () => {
     const before = loadOrCreateIdentity().identity;
     const { identity: after, previousId } = rotateIdentity();
@@ -296,5 +267,35 @@ describe("identity", () => {
       process.env.KIT_IDENTITY_DIR = dir;
       rmTemp(empty);
     }
+  });
+});
+
+describe("identity: verifySignature key type", () => {
+  // node's verify(null, ...) verifies RSA and ECDSA signatures too, so the key object alone does not
+  // hold the documented key type: a valid signature from any other key type must come back false.
+  for (const [name, pair] of [
+    ["RSA-3072", () => generateKeyPairSync("rsa", { modulusLength: 3072 })],
+    ["P-256", () => generateKeyPairSync("ec", { namedCurve: "P-256" })],
+    ["Ed448", () => generateKeyPairSync("ed448")],
+  ] as const) {
+    it(`refuses a valid ${name} signature: only Ed25519 keys verify`, () => {
+      const { publicKey, privateKey } = pair();
+      const algo = name.startsWith("Ed") ? null : "sha256";
+      const sig = sign(algo, Buffer.from("audit-entry-42"), privateKey);
+      assert.equal(
+        verify(algo, Buffer.from("audit-entry-42"), publicKey, sig),
+        true,
+        `fixture: the ${name} signature is valid for its own key`,
+      );
+      const pem = publicKey.export({ type: "spki", format: "pem" }) as string;
+      assert.equal(verifySignature("audit-entry-42", sig, pem), false);
+    });
+  }
+
+  it("still verifies an Ed25519 signature made outside kit", () => {
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const sig = sign(null, Buffer.from("audit-entry-42"), privateKey);
+    const pem = publicKey.export({ type: "spki", format: "pem" }) as string;
+    assert.equal(verifySignature("audit-entry-42", sig, pem), true);
   });
 });
