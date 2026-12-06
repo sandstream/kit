@@ -5,7 +5,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { buildScopeFixture } from "../scope-fixture.test-support.js";
+import { buildGenieFixture, buildScopeFixture } from "../scope-fixture.test-support.js";
 import { rmTemp } from "../temp-cleanup.test-support.js";
 
 const CLI_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "..", "cli.js");
@@ -69,5 +69,36 @@ describe("kit scope", () => {
     const { exitCode, out } = kit(dir, "--start", "main");
     assert.equal(exitCode, 1);
     assert.match(out, /--start main is not a commit between the base/);
+  });
+});
+
+describe("kit scope: a network call replaced by a random pick", () => {
+  let dir = "";
+  before(() => {
+    dir = buildGenieFixture().dir;
+  });
+  after(() => rmTemp(dir));
+
+  it("reports it with the round-trip mark and exits 0 with no threshold", () => {
+    const { exitCode, out } = kit(dir, "--base", "main");
+    assert.equal(exitCode, 0, out);
+    assert.match(out, /Growth: +1\.0×/);
+    assert.match(
+      out,
+      /network call replaced by a random pick in src\/quotes\.ts — a person should check this is not a stub \(re-added after removal: 2 blocks, 12 lines, in [0-9a-f]{7}\)/,
+    );
+    assert.match(out, /Round trips: 2 blocks \(12 lines\) in 1 file/);
+  });
+
+  it("exits non-zero with [review] flag_faked_calls = true; --json carries the notes", () => {
+    writeFileSync(join(dir, ".kit.toml"), "[review]\nflag_faked_calls = true\n");
+    const { exitCode, out } = kit(dir, "--json", "--base", "main");
+    assert.equal(exitCode, 1, out);
+    const report = JSON.parse(out);
+    assert.deepEqual(report.exceeded, [{ key: "flag_faked_calls", value: 1, max: 0 }]);
+    assert.equal(report.fakedCalls[0].path, "src/quotes.ts");
+    assert.ok(report.notes.some((note: string) => /mock servers/.test(note)));
+    writeFileSync(join(dir, ".kit.toml"), '[review]\nflag_faked_calls = "yes"\n');
+    assert.match(kit(dir).out, /Could not read or validate project configuration/);
   });
 });

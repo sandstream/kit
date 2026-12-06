@@ -4,8 +4,13 @@ import assert from "node:assert/strict";
 import { exceededThresholds, ReviewSchema } from "./config-review.js";
 import type { ScopeReport } from "./scope.js";
 
-const report = (growth: number | null, outside: number, testShare: number | null) =>
-  ({ growth, outOfSet: { count: outside }, testShare }) as ScopeReport;
+const report = (growth: number | null, outside: number, testShare: number | null, faked = 0) =>
+  ({
+    growth,
+    outOfSet: { count: outside },
+    testShare,
+    fakedCalls: Array.from({ length: faked }, () => ({ path: "src/q.ts" })),
+  }) as ScopeReport;
 
 describe("[review] thresholds", () => {
   it("reports only when no threshold is set", () => {
@@ -20,6 +25,16 @@ describe("[review] thresholds", () => {
       { key: "max_test_share", value: 0.62, max: 0.5 },
     ]);
     assert.deepEqual(exceededThresholds(report(null, 0, null), review), []);
+  });
+
+  it("flag_faked_calls fails only when set to true and a faked call was found", () => {
+    assert.deepEqual(exceededThresholds(report(1, 0, 0, 1), { flag_faked_calls: true }), [
+      { key: "flag_faked_calls", value: 1, max: 0 },
+    ]);
+    assert.deepEqual(exceededThresholds(report(1, 0, 0, 1), { flag_faked_calls: false }), []);
+    assert.deepEqual(exceededThresholds(report(1, 0, 0, 1)), []);
+    assert.deepEqual(exceededThresholds(report(1, 0, 0, 0), { flag_faked_calls: true }), []);
+    assert.equal(ReviewSchema.safeParse({ flag_faked_calls: "yes" }).success, false);
   });
 
   it("validates the values", () => {
