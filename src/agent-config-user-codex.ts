@@ -33,7 +33,7 @@ import { codexHome } from "./agent-audit-user.js";
 import { codexGateHooks, codexGateTrust, codexKitHooks } from "./codex-hook-trust.js";
 import { withCodexEgressGate } from "./agent-config-codex-egress.js";
 import { kitSubcommandInvocation } from "./kit-gate-command.js";
-import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
+import { isOrchestrationMatcher, ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
 import { isReadOnlyMode } from "./read-only-mode.js";
 
 export interface UserCodexGateResult {
@@ -79,12 +79,14 @@ function withKitGates(existing: string, desired: string, egress: boolean): strin
 function withKitGate(existing: string, desired: string): string {
   const refreshed = replaceTomlGateCommand(existing, "gate-bash", desired);
   const hooks = codexGateHooks(refreshed);
-  const has = (mcp: boolean) =>
-    hooks.some((h) => (h.matcher === ORCHESTRATION_MCP_MATCHER) === mcp);
+  // A block with an older orchestration matcher stays as it is (still trusted) and the current one
+  // is added beside it (src/orchestration-mcp-tools.ts, PRIOR_ORCHESTRATION_MCP_MATCHERS).
+  const shell = hooks.some((h) => !isOrchestrationMatcher(h.matcher));
+  const mcp = hooks.some((h) => h.matcher === ORCHESTRATION_MCP_MATCHER);
   return (
     refreshed +
-    (has(false) ? "" : codexGateTomlBlock("^Bash$", desired)) +
-    (has(true) ? "" : codexGateTomlBlock(ORCHESTRATION_MCP_MATCHER, desired))
+    (shell ? "" : codexGateTomlBlock("^Bash$", desired)) +
+    (mcp ? "" : codexGateTomlBlock(ORCHESTRATION_MCP_MATCHER, desired))
   );
 }
 

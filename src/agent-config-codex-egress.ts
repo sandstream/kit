@@ -38,7 +38,7 @@ import {
 } from "./agent-config.js";
 import { codexKitHooks } from "./codex-hook-trust.js";
 import { isGateLookalike, kitSubcommandInvocation } from "./kit-gate-command.js";
-import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
+import { isOrchestrationMatcher } from "./orchestration-mcp-tools.js";
 import { isReadOnlyMode } from "./read-only-mode.js";
 
 /** The matcher kit writes for Codex's gate-egress group: Codex's one shell tool name. */
@@ -178,9 +178,7 @@ export function codexEgressLivenessDetail(
     const matchers = egress.map((h) => JSON.stringify(h.matcher ?? "")).join(", ");
     return `egress gate (gate-egress) matcher ${matchers} in .codex/config.toml does not select Codex's Bash tool, so Codex shell commands are not checked. ${fix}`;
   }
-  const bashGate = hooks.some(
-    (h) => h.gate === "gate-bash" && h.matcher !== ORCHESTRATION_MCP_MATCHER,
-  );
+  const bashGate = hooks.some((h) => h.gate === "gate-bash" && !isOrchestrationMatcher(h.matcher));
   if (claudeEgress && bashGate && egress.length === 0 && !codexUserEgress(home, env)) {
     return `egress gate (gate-egress) is wired for Claude Code but not in .codex/config.toml, so Codex shell commands reach hosts outside the signed [scope].egress. ${fix}`;
   }
