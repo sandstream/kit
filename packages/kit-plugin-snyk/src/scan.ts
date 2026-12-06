@@ -15,7 +15,7 @@
  *      via SNYK_TOKEN env var.
  *
  * Both paths append findings to .kit-scan-results.jsonl in the project
- * root so `kit check --security` can gate on them.
+ * root so `kit check --category security` can gate on them.
  *
  * Mirrors the Wiz-tier "agentless, read-only, no data leaves" principle: the
  * plugin reads, kit consumes, nothing is sent to Snyk that wasn't already
@@ -167,7 +167,7 @@ function normalizeSnykResult(raw: unknown): SnykResult {
 
 /**
  * Append Snyk findings to .kit-scan-results.jsonl. One entry per
- * vulnerability so downstream tools (kit check --security) can filter
+ * vulnerability so downstream tools (kit check --category security) can filter
  * by severity / cvssScore.
  */
 export async function recordSnykFindings(
