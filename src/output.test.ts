@@ -293,6 +293,43 @@ describe("printSummary: tools, services, secrets and deploy", () => {
   });
 });
 
+/** A run with a row in every category the JSON reports: 13 rows. */
+function everyCategory(): ReturnType<typeof rowsOf> {
+  return rowsOf({
+    tools: [{ name: "node", ok: true, installed: "22.0.0" } as never],
+    services: [{ name: "gh", authenticated: false } as never],
+    secrets: { templateExists: true, keys: [{ name: "K", available: true } as never] },
+    skills: [{ name: "triage", installed: false, required: false } as never],
+    hooks: [
+      {
+        hookName: "pre-commit",
+        installed: true,
+        executable: true,
+        upToDate: true,
+        detail: "",
+      } as never,
+      {
+        hookName: "pre-push",
+        installed: false,
+        executable: false,
+        upToDate: false,
+        detail: "",
+      } as never,
+    ],
+    webSearch: { provider: "exa", healthy: false } as never,
+    deploy: [{ provider: "deploy", status: "skip", detail: "" } as never],
+    locks: [{ category: "cli-lock", inSync: false, exists: true, detail: "" } as never],
+    security: [
+      { category: "dependency", name: "audit", status: "fail", detail: "" },
+      { category: "dependency", name: "osv", status: "skip", detail: "" },
+    ],
+    tests: [
+      { name: "unit-test coverage", status: "fail", detail: "" } as never,
+      { name: "e2e", status: "pass", detail: "" } as never,
+    ],
+  });
+}
+
 /**
  * The verdict line counts the rows `kit check --json` reports, every category of them. It used to
  * skip hooks, lock files, tests, skills and the search provider: on kit's own repo it read 33/82
@@ -330,39 +367,7 @@ describe("printSummary counts every row --json reports", () => {
   });
 
   it("its totals equal the --json summary's on a run with a row in every category", () => {
-    const rows = rowsOf({
-      tools: [{ name: "node", ok: true, installed: "22.0.0" } as never],
-      services: [{ name: "gh", authenticated: false } as never],
-      secrets: { templateExists: true, keys: [{ name: "K", available: true } as never] },
-      skills: [{ name: "triage", installed: false, required: false } as never],
-      hooks: [
-        {
-          hookName: "pre-commit",
-          installed: true,
-          executable: true,
-          upToDate: true,
-          detail: "",
-        } as never,
-        {
-          hookName: "pre-push",
-          installed: false,
-          executable: false,
-          upToDate: false,
-          detail: "",
-        } as never,
-      ],
-      webSearch: { provider: "exa", healthy: false } as never,
-      deploy: [{ provider: "deploy", status: "skip", detail: "" } as never],
-      locks: [{ category: "cli-lock", inSync: false, exists: true, detail: "" } as never],
-      security: [
-        { category: "dependency", name: "audit", status: "fail", detail: "" },
-        { category: "dependency", name: "osv", status: "skip", detail: "" },
-      ],
-      tests: [
-        { name: "unit-test coverage", status: "fail", detail: "" } as never,
-        { name: "e2e", status: "pass", detail: "" } as never,
-      ],
-    });
+    const rows = everyCategory();
     const json = {
       passed: rows.filter((r) => r.status === "pass").length,
       skipped: rows.filter((r) => r.status === "skip").length,
