@@ -1,0 +1,186 @@
+/**
+ * `kit scope`: how far a branch has drifted from its first commit, measured from git alone.
+ *
+ * Three numbers, each against the merge-base with the default branch (or `--base`):
+ *   growth      lines changed now ÷ lines changed at the start commit;
+ *   spread      files touched outside the start commit's file set, split into new production
+ *               files, existing production files and tests;
+ *   test share  test lines added ÷ all lines added (with the test : prod counts).
+ * The start commit is the first commit on the branch after the base, or `--start`, because a
+ * rebase or a scaffold commit moves it. Its scope is the branch as it stood at that commit.
+ *
+ * Only git plumbing through execFile (no shell). No model, and no verdict: a number over a
+ * threshold a person set routes the branch to that person (ADR-0007).
+ */
+import { TEST_FILE } from "./check-standards.js";
+import { execFileNoThrow } from "./utils/execFileNoThrow.js";
+
+/**
+ * The one test-path pattern `kit scope` counts with: `TEST_FILE` from check-standards.ts
+ * (`.test.`/`.spec.` in any extension, so `.test.tsx`/`.spec.jsx` too, and test directories),
+ * plus Go `_test.go` and Python `test_*.py`/`*_test.py`. git prints `/` on every OS.
+ */
+export const TEST_PATH = new RegExp(
+  `${TEST_FILE.source}|_test\\.go$|(?:^|/)test_[^/]*\\.py$|_test\\.py$`,
+);
+
+export interface ScopeReport {
+  base: string;
+  start: string;
+  head: string;
+  /** Lines added + deleted, base..start. */
+  startLines: number;
+  /** Lines added + deleted, base..head. */
+  changedLines: number;
+  /** changedLines ÷ startLines; null when the start changed no line. */
+  growth: number | null;
+  startFiles: number;
+  changedFiles: number;
+  outOfSet: { count: number; newProd: string[]; existingProd: string[]; tests: string[] };
+  added: { test: number; prod: number };
+  /** Test lines added ÷ all lines added; null when nothing was added. */
+  testShare: number | null;
+}
+
+export interface ScopeOptions {
+  cwd: string;
+  /** A ref to take the merge-base with; default: the default branch. */
+  base?: string;
+  /** The start commit; default: the first commit on the branch after the base. */
+  start?: string;
+  /** The tip to measure; default HEAD. */
+  head?: string;
+}
+
+class ScopeError extends Error {}
+
+async function git(cwd: string, args: string[]): Promise<string> {
+  const r = await execFileNoThrow("git", args, { cwd, timeout: 30_000 });
+  if (!r.ok) throw new ScopeError(`git ${args[0]} failed: ${r.stderr.trim() || "no output"}`);
+  return r.stdout;
+}
+
+async function commitOf(cwd: string, ref: string): Promise<string | null> {
+  const r = await execFileNoThrow("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
+    cwd,
+    timeout: 10_000,
+  });
+  return r.ok ? r.stdout.trim() : null;
+}
+
+/** The default branch: origin/HEAD when set, else the first of origin/main, origin/master, main, master. */
+async function defaultBranch(cwd: string): Promise<string> {
+  const r = await execFileNoThrow(
+    "git",
+    ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
+    { cwd, timeout: 10_000 },
+  );
+  const candidates = [
+    r.ok ? r.stdout.trim() : "",
+    "origin/main",
+    "origin/master",
+    "main",
+    "master",
+  ];
+  for (const ref of candidates.filter(Boolean)) if (await commitOf(cwd, ref)) return ref;
+  throw new ScopeError("no default branch found (origin/HEAD, main or master); pass --base <ref>");
+}
+
+async function resolveStart(cwd: string, base: string, head: string, start?: string) {
+  if (start) {
+    const sha = await commitOf(cwd, start);
+    if (!sha) throw new ScopeError(`--start ${start} is not a commit`);
+    const inRange = await execFileNoThrow("git", ["merge-base", "--is-ancestor", base, sha], {
+      cwd,
+      timeout: 10_000,
+    });
+    const onBranch = await execFileNoThrow("git", ["merge-base", "--is-ancestor", sha, head], {
+      cwd,
+      timeout: 10_000,
+    });
+    if (!inRange.ok || !onBranch.ok || sha === base)
+      throw new ScopeError(`--start ${start} is not a commit between the base and ${head}`);
+    return sha;
+  }
+  const list = await git(cwd, ["rev-list", "--reverse", "--first-parent", `${base}..${head}`]);
+  const first = list.split("\n")[0]?.trim();
+  if (!first)
+    throw new ScopeError(`no commit on this branch after the base (${base.slice(0, 12)})`);
+  return first;
+}
+
+interface FileStat {
+  path: string;
+  added: number;
+  deleted: number;
+}
+
+/** `git diff --numstat -z`: `added\tdeleted\tpath\0` per file; binary files show `-`. */
+async function numstat(cwd: string, from: string, to: string): Promise<FileStat[]> {
+  const out = await git(cwd, ["diff", "--numstat", "-z", "--no-renames", from, to, "--"]);
+  return out
+    .split("\0")
+    .filter(Boolean)
+    .map((record) => {
+      const [added, deleted, ...rest] = record.split("\t");
+      const count = (value: string) => (value === "-" ? 0 : Number(value));
+      return { path: rest.join("\t"), added: count(added), deleted: count(deleted) };
+    });
+}
+
+async function addedPaths(cwd: string, from: string, to: string): Promise<Set<string>> {
+  const out = await git(cwd, [
+    "diff",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    "--diff-filter=A",
+    from,
+    to,
+    "--",
+  ]);
+  return new Set(out.split("\0").filter(Boolean));
+}
+
+const lines = (stats: FileStat[]) => stats.reduce((sum, f) => sum + f.added + f.deleted, 0);
+const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
+
+/** Measure the branch. Throws ScopeError when git cannot answer. */
+export async function measureScope(options: ScopeOptions): Promise<ScopeReport> {
+  const { cwd } = options;
+  const head = (await commitOf(cwd, options.head ?? "HEAD")) ?? "";
+  if (!head) throw new ScopeError(`${options.head ?? "HEAD"} is not a commit`);
+  const baseRef = options.base ?? (await defaultBranch(cwd));
+  if (!(await commitOf(cwd, baseRef))) throw new ScopeError(`--base ${baseRef} is not a commit`);
+  const base = (await git(cwd, ["merge-base", head, baseRef])).trim();
+  const start = await resolveStart(cwd, base, head, options.start);
+  const atStart = await numstat(cwd, base, start);
+  const now = await numstat(cwd, base, head);
+  const created = await addedPaths(cwd, base, head);
+  const scope = new Set(atStart.map((f) => f.path));
+  const outside = now.map((f) => f.path).filter((path) => !scope.has(path));
+  const tests = outside.filter((path) => TEST_PATH.test(path));
+  const prod = outside.filter((path) => !TEST_PATH.test(path));
+  const test = now.filter((f) => TEST_PATH.test(f.path)).reduce((sum, f) => sum + f.added, 0);
+  const all = now.reduce((sum, f) => sum + f.added, 0);
+  const startLines = lines(atStart);
+  const changedLines = lines(now);
+  return {
+    base,
+    start,
+    head,
+    startLines,
+    changedLines,
+    growth: ratio(changedLines, startLines),
+    startFiles: atStart.length,
+    changedFiles: now.length,
+    outOfSet: {
+      count: outside.length,
+      newProd: prod.filter((path) => created.has(path)),
+      existingProd: prod.filter((path) => !created.has(path)),
+      tests,
+    },
+    added: { test, prod: all - test },
+    testShare: ratio(test, all),
+  };
+}

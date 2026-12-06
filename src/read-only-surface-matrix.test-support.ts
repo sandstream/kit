@@ -260,6 +260,7 @@ export const PURE_READ_COMMANDS = [
   "map",
   "open",
   "sbom",
+  "scope",
   "self-audit",
   "skills",
   "slopsquat",

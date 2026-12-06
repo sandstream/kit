@@ -2642,6 +2642,30 @@
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
+    "scope": {
+      "kind": "command",
+      "summary": "Branch scope from git alone: growth over the branch's first commit, files touched outside its file set (new and existing production files, tests) and the test : prod lines added; opt-in [review] thresholds route an over-budget branch to a person; no model (--base, --start, --json)",
+      "x-kit-accepted-flags": [
+        "--base",
+        "--env",
+        "--help",
+        "--json",
+        "--non-interactive",
+        "--read-only",
+        "--readonly",
+        "--start",
+        "--version"
+      ],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "all",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "secrets": {
       "commands": {
         "incident": {

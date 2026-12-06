@@ -8,7 +8,7 @@ code in either direction.
 Everything below lives in `.kit.toml` at the project root. `kit config sections` prints the same
 list in the terminal, marking which ones this repo already declares.
 
-kit accepts **28 sections**.
+kit accepts **29 sections**.
 
 | Section | What it configures | Set up with |
 | --- | --- | --- |
@@ -28,6 +28,7 @@ kit accepts **28 sections**.
 | [`[memory]`](#memory) | Memory capture and PAL behaviour, including this project's sensitivity class. | `kit memory` |
 | [`[policy]`](#policy) | Which vendor writes an agent may perform, pre-approved by operation, and whether the install gate refuses the untriaged scripts it names. | `kit governance` |
 | [`[projects]`](#projects) | The project directories of a repository that holds several projects. | `kit check` |
+| [`[review]`](#review) | Opt-in thresholds for `kit scope`: growth over the branch's first commit, files outside its file set, and the test share of lines added. | `kit scope` |
 | [`[scan]`](#scan) | Scanner settings: which delegates run, the GuardDog toggle, a vault project for scanner tokens, container images to scan (images, images_from_dockerfiles), reviewed exceptions for the staged-secret scan ([[scan.allow]]), the client-exposed env allowlist, strict_pins, exploit_intel (CISA KEV and FIRST EPSS marks on kit scan findings), and advisories (opt in: `kit check` asks OSV for advisories per direct dependency and sends package names and versions to api.osv.dev). | `kit scan --list-delegates` |
 | [`[secrets]`](#secrets) | Which vault backs this project's secrets, and the key names it needs. | `kit secrets` |
 | [`[services]`](#services) | External CLIs this project authenticates against, with the login and check command for each. | `kit login` |
@@ -263,6 +264,21 @@ paths = ["backend", "frontend", "infra/prod", "docker"]
 ```
 
 Set up with `kit check`.
+
+## review
+
+Opt-in thresholds for `kit scope`: growth over the branch's first commit, files outside its file set, and the test share of lines added.
+
+**What it buys.** A branch that grows past the numbers a person set fails `kit scope` and asks that person to look, instead of growing round after round unnoticed. Unset, `kit scope` only reports.
+
+```toml
+[review]
+max_growth = 2.0
+max_new_files = 10
+max_test_share = 0.5
+```
+
+Set up with `kit scope`.
 
 ## scan
 

@@ -3,6 +3,7 @@ import { parse } from "smol-toml";
 import { z } from "zod";
 import { warnUnknownConfigKeys } from "./config-unknown-keys.js";
 import { ContextSchema } from "./config-context-schema.js";
+import { ReviewSchema, type ReviewConfig } from "./config-review.js";
 import { ProjectsSchema, type ProjectsConfig } from "./projects-config.js";
 import { resolveActiveEnvironment } from "./config-environment.js";
 import { isTokenLimit, isOperationLimit } from "./budget-limits.js";
@@ -559,6 +560,8 @@ export interface kitConfig {
    * writing them is model work, scoring them would re-create the incentive the ledger removes.
    */
   decisions?: { require?: boolean };
+  /** `kit scope` thresholds (src/config-review.ts); unset, `kit scope` only reports. */
+  review?: ReviewConfig;
   upstream?: Record<string, unknown>;
   /** Update behavior. `check` (default true): surface a newer published kit in
    *  `kit check` + the update banner. (Set false, or KIT_NO_UPDATE_CHECK=1.)
@@ -873,6 +876,7 @@ export const KNOWN_SECTIONS = new Set([
   "supply_chain", // [supply_chain] — install-time triage settings (kit supply-chain)
   "coverage", // [coverage] — control-coverage evidence (kit coverage)
   "decisions", // [decisions] — require a per-run decision ledger (kit decisions)
+  "review", // [review] — opt-in kit scope thresholds
   "upstream", // [upstream.<id>] — release sources for kit upstream
 ]);
 
@@ -1020,6 +1024,7 @@ export const kitConfigSchema = z
       .passthrough()
       .optional(),
     decisions: z.object({ require: z.boolean().optional() }).passthrough().optional(),
+    review: ReviewSchema,
     upstream: z.record(z.string(), z.unknown()).optional(),
     update: z
       .object({
