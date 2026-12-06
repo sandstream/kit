@@ -62,6 +62,7 @@ import { brewInstall } from "./install-gate-brew.js";
 import { githubRepoRef, notePipedPayloads } from "./install-gate-pipe-interp.js";
 import { releaseChains, releaseRefusal, type ReleaseChain } from "./install-gate-release.js";
 import { skillFolderRefusal } from "./install-gate-skill-dirs.js";
+import { refusalOf, type Refusal, type RefusalClass } from "./install-gate-next-step.js";
 import {
   shellWords,
   shellSegments,
@@ -1126,18 +1127,30 @@ function scanSegment(segment: string, probe: InstallProbe): void {
   }
 }
 
-export interface BashGateVerdict {
-  block: boolean;
+interface VerdictFields {
   reason: string;
   checked: GateVerdict[];
   notes?: string[]; // what an allowed command runs untriaged: install-gate-notes.ts
-  /**
-   * True only on a refusal of code nobody has triaged yet (a registry target, a release binary,
-   * a skills folder, an unresolvable install target), where `kit gate-bash` appends "Triage it
-   * first". Set where the refusal is made; absent means no triage advice, so a new kind of
-   * refusal (a hook bypass, a shared `git stash`, a secret leaving) cannot pick it up by mistake.
-   */
-  triage?: boolean;
+}
+
+/**
+ * A refusal carries its class (`install-gate-next-step`), set where the refusal is made, and
+ * `kit gate-bash` prints that class's next step: "Triage it first" only for code nobody has
+ * triaged ("untriaged code"), the agent's own action where one exists, and nothing extra where the
+ * reason asks for the person. The type requires a class on every refusal, so a new kind of refusal
+ * cannot reach the agent without choosing one, and cannot pick up advice meant for another.
+ */
+export type BashGateVerdict =
+  (VerdictFields & { block: false }) | (VerdictFields & { block: true; refusal: RefusalClass });
+
+/** A refusal verdict from a classed refusal. */
+function refused(found: Refusal, checked: GateVerdict[] = []): BashGateVerdict {
+  return { block: true, reason: found.reason, refusal: found.refusal, checked };
+}
+
+/** A refusal of code nobody has triaged, where the next step is "Triage it first". */
+function untriaged(reason: string, checked: GateVerdict[] = []): BashGateVerdict {
+  return refused({ reason, refusal: "untriaged code" }, checked);
 }
 
 /**
@@ -1156,8 +1169,10 @@ export async function decideBashGate(
 ): Promise<BashGateVerdict> {
   const verdict = await gateVerdict(command, deps, cwd);
   const notes = installNotes(command, cwd, parseInstallCommand(command).bareSegments);
-  const refused = untriagedScripts === "deny" && untriagedRefusal(command, notes);
-  if (!verdict.block && refused) return { block: true, reason: refused, checked: verdict.checked };
+  const scripts = untriagedScripts === "deny" && untriagedRefusal(command, notes);
+  if (!verdict.block && scripts) {
+    return refused({ reason: scripts, refusal: "untriaged install scripts" }, verdict.checked);
+  }
   return withNotes(verdict, notes);
 }
 
@@ -1173,8 +1188,11 @@ function bareRefusal(command: string, cwd: string, probe: InstallProbe): string 
 }
 
 /** Changes to the machine's own security an agent never makes: trusted roots, security controls. */
-function machineRefusal(heredocs: { command: string; expansions: string[] }): string | null {
-  return caTrustRefusal(heredocs) ?? tamperRefusal(heredocs);
+function machineRefusal(heredocs: { command: string; expansions: string[] }): Refusal | null {
+  return (
+    refusalOf(caTrustRefusal(heredocs), "changes trusted root certificates") ??
+    refusalOf(tamperRefusal(heredocs), "weakens a security control")
+  );
 }
 
 /** A release binary run, or a skills folder filled, without a fresh receipt in `cwd`. */
@@ -1187,7 +1205,7 @@ function fetchedCodeRefusal(
 }
 
 /** Actions that leave the machine: forge tokens and secrets, the metadata service, env files as data. */
-function leavingRefusal(heredocs: { command: string; expansions: string[] }): string | null {
+function leavingRefusal(heredocs: { command: string; expansions: string[] }): Refusal | null {
   return ghTokenRefusal(heredocs) ?? exfilRefusal(heredocs);
 }
 
@@ -1197,15 +1215,15 @@ async function gateVerdict(
   cwd?: string,
 ): Promise<BashGateVerdict> {
   const heredocs = splitHeredocs(command);
-  const refused =
+  const policy =
     policyRefusal(command, heredocs, cwd) ??
     machineRefusal(heredocs) ??
-    nestedAgentRefusal(heredocs) ??
+    refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
     leavingRefusal(heredocs);
-  if (refused) return { block: true, reason: refused, checked: [] };
+  if (policy) return refused(policy);
   const probe = parseInstallCommand(command);
   const release = fetchedCodeRefusal(probe, heredocs, cwd);
-  if (release) return { block: true, reason: release, checked: [], triage: true };
+  if (release) return untriaged(release);
   if (!probe.isInstall && !probe.bareInstall && probe.requirementSegments.length === 0) {
     return { block: false, reason: "no in-scope package install detected", checked: [] };
   }
@@ -1214,19 +1232,16 @@ async function gateVerdict(
     // the substitution case says what the shell would actually do (#501). Everything else
     // keeps the generic wording, which is correct for a genuinely unresolvable install target.
     const hazard = explainUnverifiable(probe.unverifiable);
-    if (hazard) return { block: true, reason: hazard, checked: [] }; // shell semantics, no package
-    return {
-      block: true,
-      reason: `cannot reduce to a triage target: ${probe.unverifiable.join(", ")} — run \`kit triage\` manually, or install via \`kit pkg\` (fail-closed)`,
-      checked: [],
-      triage: true,
-    };
+    if (hazard) return refused(hazard); // shell semantics, no package
+    return untriaged(
+      `cannot reduce to a triage target: ${probe.unverifiable.join(", ")} — run \`kit triage\` manually, or install via \`kit pkg\` (fail-closed)`,
+    );
   }
   const bare = cwd ? bareRefusal(command, cwd, probe) : undefined;
-  if (bare) return { block: true, reason: bare, checked: [], triage: true };
+  if (bare) return untriaged(bare);
   const shadowed = shadowedBins(command, probe.runnerBinCandidates, cwd);
   const binRefused = npxBinRefusal(probe, shadowed, cwd); // a bin named after another package
-  if (binRefused) return { block: true, reason: binRefused, checked: [], triage: true };
+  if (binRefused) return untriaged(binRefused);
   const refs = probe.refs.filter((ref) => !shadowed.some((name) => refIsBareName(ref, name)));
   return triageRefs(refs, deps);
 }
@@ -1240,9 +1255,7 @@ async function triageRefs(
   for (const ref of refs) {
     const v = deps ? await gateInstall(ref, deps) : await gateInstall(ref);
     checked.push(v);
-    if (v.decision === "blocked") {
-      return { block: true, reason: v.reason, checked, triage: true };
-    }
+    if (v.decision === "blocked") return untriaged(v.reason, checked);
   }
   return {
     block: false,

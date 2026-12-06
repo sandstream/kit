@@ -1,0 +1,249 @@
+/**
+ * What `gate-bash` tells the agent to do after a refusal.
+ *
+ * kit-research `human-needs-genie-needs-vs-kit` (A1, Plan 7) ran a 25-command session through the
+ * gate: 10 calls were refused and 5 of those sent the agent to the person, among them a push to
+ * `main`, where the agent could push a branch and open a pull request itself. Each refusal costs
+ * the person attention only when nothing the agent can do is safe.
+ *
+ * So every refusal names its class (`BashGateVerdict.refusal`, set where the refusal is made), and
+ * every class here chooses one next step: `agent`, a concrete action the agent takes itself, which
+ * `gate-bash` prints after the reason; or `person`, why no agent action is safe, in which case the
+ * reason itself asks for the person. `NEXT_STEPS` is typed over every class, so a new kind of
+ * refusal does not compile until it chooses, and `src/gate-bash-next-step.test.ts` drives one
+ * command per class through the compiled CLI, so a class without a probe fails the suite.
+ *
+ * This chooses wording only. It adds no ADR-0010 `ask` decision: every refusal is still a deny.
+ */
+
+/** The agent's own next step, or why the person is asked instead. */
+export type NextStep = { readonly agent: string } | { readonly person: string };
+
+/** `gate-bash`'s advice for a refusal of code nobody has triaged; kept word for word from before. */
+const TRIAGE = "Triage it first: `kit triage …`, or install via `kit pkg <eco>:<name>`.";
+
+export const NEXT_STEPS = {
+  // A registry target, a release binary, a skills folder, an unresolvable or package-less install.
+  "untriaged code": { agent: TRIAGE },
+  "untriaged install scripts": {
+    agent:
+      "Triage it first (`kit triage npm <name>` for each package it names; download a " +
+      "remote script, read it, then run the file), or run the install with `--ignore-scripts`.",
+  },
+  "install-script grant": {
+    agent:
+      "Approve one package at a time with `npm approve-scripts <pkg>`, which the gate triages.",
+  },
+  "git hook bypass": {
+    agent: "Drop the flag, run the command again and fix what the hook reports.",
+  },
+  "stash shared by worktrees": {
+    agent:
+      "Commit to a WIP branch instead (`git switch -c wip/<name>` and `git commit`), use " +
+      "a separate worktree, or copy the file aside and restore it with " +
+      "`git show origin/main:<path> > <path>`. `git stash list` and `git stash show` stay allowed.",
+  },
+
+  // Commands that cannot be undone (install-gate-irreversible, install-gate-cloud).
+  "force push": {
+    agent:
+      "Push the rewritten history to a new branch (`git push origin HEAD:<new-branch>`) " +
+      "and open a pull request from it (`gh pr create`).",
+  },
+  "push to the default branch": {
+    agent:
+      "Push a branch (`git push origin HEAD:<topic-branch>`), then open a pull request " +
+      "into the default branch (`gh pr create`, or " +
+      "`gh api repos/<owner>/<repo>/pulls -f head=<topic-branch> -f base=<default-branch>`).",
+  },
+  "push whose target branch cannot be read": {
+    agent:
+      "Name the branch in the push (`git push origin HEAD:<topic-branch>`) and open a " +
+      "pull request from it.",
+  },
+  "discards uncommitted work": {
+    agent:
+      "Keep the work first: commit it on a branch (`git switch -c wip/<name>`, then " +
+      "`git commit`) or copy the files aside. Then undo one file with `git restore <path>` or one " +
+      "commit with `git revert <commit>`; a clean worktree goes with `git worktree remove`.",
+  },
+  "deletes untracked files": {
+    agent:
+      "List them with `git clean -n`, then delete the build output you mean by its path " +
+      "(`rm -rf dist`).",
+  },
+  "deletes stashed work": {
+    agent:
+      "Leave the stash in place; `git stash list` and `git stash show` read it, and an " +
+      "entry costs nothing to keep.",
+  },
+  "deletes an unmerged branch": {
+    agent: "`git branch -d <branch>` deletes a branch once it is merged; leave an unmerged one.",
+  },
+  "recursive delete of what cannot be rebuilt": {
+    agent:
+      "Delete the specific paths you mean inside the repository (`rm -rf dist " +
+      "node_modules`), never `/`, `~`, `.`, `..` or a `.git` directory.",
+  },
+  "production deploy": {
+    // Nothing the agent can run reaches production more safely: a preview deploy also leaves the
+    // machine (ADR-0012), and kit cannot see whether a rollback exists.
+    person: "a production deploy reaches users at once, and kit cannot see a way back",
+  },
+  "package publish": {
+    // A dry run checks the package but publishes nothing, so it is not the step that was asked for.
+    person: "a published version is public at once, and a registry may refuse to take it back",
+  },
+  "cloud resource deletion": {
+    // There is no smaller form of a deletion; the resource and its data do not come back.
+    person:
+      "deleted cloud resources and their data do not come back, and the repository cannot recreate them",
+  },
+  "infrastructure change with approval skipped": {
+    agent:
+      "Run `terraform plan` and hand the plan to the person, who applies it; the change " +
+      "itself is theirs to approve.",
+  },
+
+  // GitHub actions the session's token reaches (gh-token-actions).
+  "merges into the base branch": {
+    agent:
+      "Leave the pull request open and report that it is ready (`gh pr checks <n>`, " +
+      "`gh api repos/<owner>/<repo>/pulls/<n>`); the person merges it.",
+  },
+  "reads or replaces the GitHub token": {
+    agent:
+      "Run the `gh` or `gh api` call you need directly; gh sends the session's token " +
+      "itself, so the agent never prints, refreshes or replaces it.",
+  },
+  "changes a secret": {
+    // An agent that writes a secret decides what every workflow run receives; reading it is refused too.
+    person: "a secret reaches every workflow that runs, and kit cannot see what it replaced",
+  },
+  "changes a configuration variable": {
+    // Variables steer workflows and deploys like secrets do, in plain text.
+    person:
+      "a configuration variable steers every workflow that reads it, and kit cannot see what it replaced",
+  },
+  "runs or switches a workflow": {
+    // A workflow runs with the repository's secrets and may deploy or publish; switching one off
+    // removes a check. Pushing a commit to a pull request reruns its checks without this.
+    person: "a workflow runs with the repository's secrets and may deploy, publish or stop a check",
+  },
+  "changes who can access or change the repository": {
+    // Access is the owner's decision; a change can lock people out or let others in.
+    person: "who can access or change the repository is the owner's decision",
+  },
+
+  // Changes to the machine's own security (ca-trust-store, install-gate-tamper).
+  "changes trusted root certificates": {
+    // A trusted root intercepts TLS for every program on the machine; no project needs it changed.
+    person: "a trusted root reaches every program on the machine, not only this project",
+  },
+  "weakens a security control": {
+    // Antivirus, firewall, OS security settings, services and boot files protect the whole machine.
+    person:
+      "the control protects the whole machine, and the agent's task does not need it weakened",
+  },
+
+  // Other agents (nested-agent-bypass, orchestration-mcp-tools).
+  "nested agent with approvals off": {
+    agent:
+      "Run it with its approvals on (the setting named above), or do the work in this session.",
+  },
+  "nested agent through an MCP tool": {
+    // The MCP tool takes no setting that keeps the nested agent's approvals on.
+    person: "the MCP tool starts the agent with no approvals kit can turn on",
+  },
+
+  // Secrets leaving the machine (install-gate-exfil).
+  "cloud metadata service": {
+    // The metadata service hands out the machine's cloud credentials; no task needs the agent to read them.
+    person: "the metadata service hands out this machine's cloud credentials",
+  },
+  "env file sent as data": {
+    // The env file's contents are the project's secrets; there is no safe subset to send.
+    person: "an env file holds the project's secrets",
+  },
+  "env file written through the shell": {
+    agent:
+      "Write env files with the Write/Edit tools, which gate-env checks for plaintext " +
+      "secrets, or use `kit secrets`.",
+  },
+
+  // Commands kit cannot read before they run (install-gate-refusals).
+  "unreadable MCP server": {
+    agent:
+      "Give the command after `--` (or valid JSON with a string `command` and " +
+      "`args`) so its package can be triaged.",
+  },
+  "piped payload": {
+    agent: "Write it to a file and read it first, or install from a source kit can triage.",
+  },
+  "wrapper option": {
+    agent: "Use explicit command arguments without this wrapper option.",
+  },
+  "source configuration": {
+    agent: "Remove the source configuration to use the default registry, which the gate triages.",
+  },
+  "foreign source": {
+    // Package triage reads only the default registry; nothing the agent runs makes this source read.
+    person: "package triage does not read this source, so kit has no reading of what installs",
+  },
+  "unsupported repository source": {
+    agent:
+      "Install the package from its registry, which the gate triages, or name the " +
+      "repository as an unambiguous GitHub source.",
+  },
+  "command substitution": {
+    agent:
+      "If you meant it literally, use single quotes, or pass the text via a file (e.g. " +
+      "`git commit -F <file>`). If you meant to run it, run it as its own command so kit can see " +
+      "what installs.",
+  },
+
+  // Refusals `kit gate-bash` makes before the install gate (commands/gate.ts).
+  "unreadable tool call": {
+    // kit cannot read what the call would run, so no rewrite by the agent is known to be safe;
+    // the payload shape is a harness or kit setup gap. (Two Cline-shaped forms also say which
+    // command shape kit reads: install-gate-payload.ts.)
+    person:
+      "kit cannot read what this call would run, so no rewrite by the agent is known to be safe",
+  },
+  "changes kit's trail": {
+    // The trail records what agents did; an agent changing it would edit its own record.
+    person: "kit's trail records what agents did, and an agent may not edit its own record",
+  },
+  "changes the gate's own wiring": {
+    // The settings and hook files decide what the gates let an agent do; an agent that changed
+    // them would grant itself what the gate refuses.
+    person: "the gate's own wiring decides what an agent may do, so the agent may not change it",
+  },
+} as const satisfies Record<string, NextStep>;
+
+/** Every kind of refusal `gate-bash` makes. */
+export type RefusalClass = keyof typeof NEXT_STEPS;
+
+/** A refusal's text and its class. */
+export interface Refusal {
+  reason: string;
+  refusal: RefusalClass;
+}
+
+/** `reason` as a refusal of `refusal`, or null when there is no reason. */
+export function refusalOf(
+  reason: string | null | undefined,
+  refusal: RefusalClass,
+): Refusal | null {
+  return reason ? { reason, refusal } : null;
+}
+
+/**
+ * `reason` followed by the agent's next step for `refusal`, joined by `lead` (". " on one line, a
+ * newline on stderr). A `person` class adds nothing: its reason already asks for the person.
+ */
+export function withNextStep(reason: string, refusal: RefusalClass, lead: string): string {
+  const step: NextStep = NEXT_STEPS[refusal];
+  if (!("agent" in step)) return reason;
+  return `${reason}${lead === ". " && /[.!?]$/.test(reason) ? " " : lead}${step.agent}`;
+}

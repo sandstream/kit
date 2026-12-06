@@ -44,7 +44,11 @@ function isShellCall(tool: string | undefined, event: string | undefined): boole
   return event !== undefined && SHELL_EVENTS.has(event);
 }
 
-const DENY = "so kit cannot tell what would run; it is blocked (fail-closed).";
+// No rewrite by the agent is known to be safe for a payload kit cannot read, so the refusal asks
+// for the person (install-gate-next-step, "unreadable tool call").
+const DENY =
+  "so kit cannot tell what would run; it is blocked (fail-closed). Ask the person to check which " +
+  "harness runs this hook.";
 
 /**
  * Why gate-bash refuses an empty payload: an empty body (which gate-bash reads as `{}`) or `{}`.

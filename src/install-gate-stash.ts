@@ -16,12 +16,13 @@
  * own entry. When the count cannot be read (git did not run, the directory is not a repository,
  * `--git-dir` or `--work-tree` points elsewhere) the writing forms are refused: fail-closed.
  */
+import type { RefusalClass } from "./install-gate-next-step.js";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 
 /** What the gate refuses, with the refusal it prints. */
 export interface SharedStash {
-  kind: string;
+  kind: RefusalClass;
   named: string;
   reason: string;
 }
@@ -29,11 +30,9 @@ export interface SharedStash {
 // Subcommands that neither write `refs/stash` nor apply an entry from it. `drop` and `clear`
 // are listed because the irreversible check has already refused them.
 const READS = new Set(["list", "show", "create", "drop", "clear"]);
+// What to do instead (a WIP branch, a worktree, a file copied aside) is the class's next step in
+// `install-gate-next-step`, which `gate-bash` prints after this reason.
 const KIND = "stash shared by worktrees";
-const ALTERNATIVES =
-  "Commit to a WIP branch instead (`git switch -c wip/<name>` and `git commit`), use a separate " +
-  "worktree, or restore a file with `git show origin/main:<path> > <path>`. `git stash list` and " +
-  "`git stash show` stay allowed (fail-closed)";
 
 /** Worktrees in `git worktree list --porcelain` output, minus a bare entry and `prunable` ones. */
 export function countWorktrees(porcelain: string): number {
@@ -103,5 +102,5 @@ export function sharedStash(
         "repository), and `refs/stash` is shared by every worktree"
       : `\`refs/stash\` is shared by the ${count} worktrees of this repository, so it can write ` +
         "another worktree's stash stack or apply another worktree's entry";
-  return { kind: KIND, named, reason: `refused: ${named}: ${why}. ${ALTERNATIVES}` };
+  return { kind: KIND, named, reason: `refused: ${named}: ${why} (fail-closed)` };
 }
