@@ -309,7 +309,7 @@ const at = (m: CryptoMaterial): string =>
   `${m.file}:${m.line} ${m.format} ${m.algorithm}${m.count && m.format === "dotenvx" ? ` (${m.count} value(s))` : ""}${m.note ? ` (${m.note})` : ""}`;
 
 /** Judge committed material into one row: warn on any quantum-vulnerable key or ciphertext, never fail. */
-export function judgeCryptoMaterial(inv: MaterialInventory): SecurityCheckResult {
+function judgeCryptoMaterial(inv: MaterialInventory): SecurityCheckResult {
   const base = { category: "exposure" as const, name: MATERIAL_NAME };
   if (inv.notGit)
     return { ...base, status: "skip", detail: "not a git work tree: nothing tracked" };
