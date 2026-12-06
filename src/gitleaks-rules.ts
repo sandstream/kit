@@ -266,17 +266,40 @@ function hostileInputs(keywords: readonly string[], bytes: number): string[] {
   return inputs;
 }
 
-/** Milliseconds a global regex takes on its slowest hostile input, the fastest of `runs` each. */
+/**
+ * Milliseconds a global regex takes on `text`, matched `times` times in a row. It is the CPU time
+ * this process spent, not the time on the clock: on a loaded machine the clock also counts the
+ * time the scheduler gave other processes, not in proportion to the work, which made a linear
+ * regex look superlinear and hid a quadratic one. Windows keeps the clock,
+ * because its process times advance in 15.6 ms ticks, coarser than one match on a small input.
+ */
+function matchAllMs(re: RegExp, text: string, times = 1): number {
+  const cpu0 = process.cpuUsage();
+  const t0 = process.hrtime.bigint();
+  for (let i = 0; i < times; i++) for (const m of text.matchAll(re)) void m;
+  if (process.platform === "win32") return Number(process.hrtime.bigint() - t0) / 1e6;
+  const cpu = process.cpuUsage(cpu0);
+  return (cpu.user + cpu.system) / 1000;
+}
+
+/**
+ * Milliseconds a global regex takes on its slowest hostile input of `bytes` and of 4x `bytes`, the
+ * fastest of `runs` each. Each sample holds the same work for a linear regex (the smaller input is
+ * matched four times in a row against the larger once) and the two sizes are timed alternately,
+ * so what load the CPU time still shows, such as a shared cache, lands on both sizes alike.
+ */
 function slowestHostileMs(re: RegExp, keywords: readonly string[], bytes: number, runs: number) {
-  let worst = 0;
-  for (const text of hostileInputs(keywords, bytes)) {
-    let best = Infinity;
+  const large = hostileInputs(keywords, 4 * bytes);
+  let worst = { small: 0, large: 0 };
+  for (const [i, text] of hostileInputs(keywords, bytes).entries()) {
+    let best = { small: Infinity, large: Infinity };
     for (let run = 0; run < runs; run++) {
-      const t0 = process.hrtime.bigint();
-      for (const m of text.matchAll(re)) void m;
-      best = Math.min(best, Number(process.hrtime.bigint() - t0) / 1e6);
+      best = {
+        small: Math.min(best.small, matchAllMs(re, text, 4) / 4),
+        large: Math.min(best.large, matchAllMs(re, large[i])),
+      };
     }
-    worst = Math.max(worst, best);
+    worst = { small: Math.max(worst.small, best.small), large: Math.max(worst.large, best.large) };
   }
   return worst;
 }
@@ -285,9 +308,13 @@ function slowestHostileMs(re: RegExp, keywords: readonly string[], bytes: number
  * Why a rule's regex is too slow to ship, or undefined. It is timed on hostile inputs of `bytes`
  * and of 4x `bytes`. A linear regex takes about four times as long on the larger; one that takes
  * over ten times as long (above a 50 ms floor, where timer noise dominates) grows faster than its
- * input, and one over `maxMs` on the larger is too slow outright. A first verdict against the rule
- * is checked again on the fastest of three runs per input, so a garbage-collection pause does not
- * drop a rule.
+ * input, and one over `maxMs` on the larger is too slow outright.
+ *
+ * Load on the machine only ever adds time, and it can add it to one size and not the other: on
+ * the clock, a stall during the smaller input once hid a quadratic regex's 16x behind a ratio
+ * under 10 on a CI runner. So the time is CPU time (see `matchAllMs`), one run settles only a
+ * regex under both limits, which added time cannot cause, and any other regex is judged on the
+ * fastest of five samples per input.
  */
 export function slowOnHostileInputs(
   re: RegExp,
@@ -295,19 +322,15 @@ export function slowOnHostileInputs(
   bytes: number,
   maxMs: number,
 ): { reason: string; measured: string } | undefined {
-  let verdict: { reason: string; measured: string } | undefined;
-  for (const runs of [1, 3]) {
-    const small = slowestHostileMs(re, keywords, bytes, runs);
-    const large = slowestHostileMs(re, keywords, 4 * bytes, runs);
-    const measured = `${Math.round(small)} ms on ${bytes} bytes, ${Math.round(large)} ms on ${4 * bytes}`;
-    const reason =
-      large > 50 && large > 10 * Math.max(small, 1)
-        ? "its time grows faster than its input on a hostile input (ReDoS)"
-        : large > maxMs
-          ? `slower than ${maxMs} ms on a hostile input of ${4 * bytes} bytes`
-          : undefined;
-    if (!reason) return undefined;
-    verdict = { reason, measured };
-  }
-  return verdict;
+  const quick = slowestHostileMs(re, keywords, bytes, 1);
+  if (quick.large <= 50 && quick.large <= maxMs) return undefined;
+  const { small, large } = slowestHostileMs(re, keywords, bytes, 5);
+  const measured = `${Math.round(small)} ms on ${bytes} bytes, ${Math.round(large)} ms on ${4 * bytes}`;
+  const reason =
+    large > 50 && large > 10 * Math.max(small, 1)
+      ? "its time grows faster than its input on a hostile input (ReDoS)"
+      : large > maxMs
+        ? `slower than ${maxMs} ms on a hostile input of ${4 * bytes} bytes`
+        : undefined;
+  return reason ? { reason, measured } : undefined;
 }
