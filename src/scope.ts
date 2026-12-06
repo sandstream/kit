@@ -9,10 +9,20 @@
  * The start commit is the first commit on the branch after the base, or `--start`, because a
  * rebase or a scaffold commit moves it. Its scope is the branch as it stood at that commit.
  *
+ * Two report-only signals ride along (src/scope-history.ts): a network call replaced by a random
+ * pick from a literal collection, and blocks of lines removed and later re-added.
+ *
  * Only git plumbing through execFile (no shell). No model, and no verdict: a number over a
  * threshold a person set routes the branch to that person (ADR-0007).
  */
 import { TEST_FILE } from "./check-standards.js";
+import {
+  fakedCalls,
+  roundTrips,
+  SIGNAL_NOTES,
+  type FakedCall,
+  type RoundTrips,
+} from "./scope-history.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
 /**
@@ -40,6 +50,12 @@ export interface ScopeReport {
   added: { test: number; prod: number };
   /** Test lines added ÷ all lines added; null when nothing was added. */
   testShare: number | null;
+  /** Non-test files where a network call was removed and a random pick added (base..head). */
+  fakedCalls: FakedCall[];
+  /** Blocks of added lines removed and re-added later, per file (first-parent). */
+  roundTrips: RoundTrips;
+  /** What the two signals above can and cannot see. */
+  notes: string[];
 }
 
 export interface ScopeOptions {
@@ -102,11 +118,19 @@ async function resolveStart(cwd: string, base: string, head: string, start?: str
       throw new ScopeError(`--start ${start} is not a commit between the base and ${head}`);
     return sha;
   }
-  const list = await git(cwd, ["rev-list", "--reverse", "--first-parent", `${base}..${head}`]);
-  const first = list.split("\n")[0]?.trim();
+  const first = (await branchCommits(cwd, base, head))[0];
   if (!first)
     throw new ScopeError(`no commit on this branch after the base (${base.slice(0, 12)})`);
   return first;
+}
+
+/** The branch's first-parent commits after the base, oldest first. */
+async function branchCommits(cwd: string, base: string, head: string): Promise<string[]> {
+  const list = await git(cwd, ["rev-list", "--reverse", "--first-parent", `${base}..${head}`]);
+  return list
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
 interface FileStat {
@@ -165,6 +189,8 @@ export async function measureScope(options: ScopeOptions): Promise<ScopeReport> 
   const all = now.reduce((sum, f) => sum + f.added, 0);
   const startLines = lines(atStart);
   const changedLines = lines(now);
+  const isTest = (path: string) => TEST_PATH.test(path);
+  const trips = await roundTrips(cwd, base, await branchCommits(cwd, base, head), isTest);
   return {
     base,
     start,
@@ -182,5 +208,8 @@ export async function measureScope(options: ScopeOptions): Promise<ScopeReport> 
     },
     added: { test, prod: all - test },
     testShare: ratio(test, all),
+    fakedCalls: await fakedCalls(cwd, base, head, isTest, trips),
+    roundTrips: trips,
+    notes: SIGNAL_NOTES,
   };
 }

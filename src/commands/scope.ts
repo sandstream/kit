@@ -18,11 +18,13 @@ const LABELS: Record<ScopeExceeded["key"], string> = {
   max_growth: "growth",
   max_new_files: "files outside the start commit's set",
   max_test_share: "test share of lines added",
+  flag_faked_calls: "network calls replaced by a random pick",
 };
 
 function formatValue(item: ScopeExceeded): string {
   if (item.key === "max_growth") return `${times(item.value)} > ${item.max}`;
   if (item.key === "max_test_share") return `${share(item.value)} > ${share(item.max)}`;
+  if (item.key === "flag_faked_calls") return `${item.value} file(s), flag_faked_calls = true`;
   return `${item.value} > ${item.max}`;
 }
 
@@ -50,12 +52,33 @@ function printReport(report: ScopeReport): void {
   printList("new production files", outOfSet.newProd);
   printList("existing production files", outOfSet.existingProd);
   printList("test files", outOfSet.tests);
+  printSignals(report);
+}
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** The two report-only signals: a faked call is a line each; round trips are only a count. */
+function printSignals(report: ScopeReport): void {
+  const { fakedCalls, roundTrips } = report;
+  for (const call of fakedCalls) {
+    const mark = call.returned
+      ? ` (re-added after removal: ${plural(call.returned.blocks, "block")}, ${plural(call.returned.lines, "line")}, in ${call.returned.commits.join(", ")})`
+      : "";
+    console.log(
+      `\n  ${c.yellow}Faked call?${c.reset}  network call replaced by a random pick in ${call.path} — a person should check this is not a stub${mark}`,
+    );
+  }
+  if (roundTrips.blocks > 0) {
+    console.log(
+      `${fakedCalls.length > 0 ? "" : "\n"}  ${c.dim}Round trips: ${plural(roundTrips.blocks, "block")} (${plural(roundTrips.lines, "line")}) in ${plural(roundTrips.files.length, "file")} removed and re-added later${c.reset}`,
+    );
+  }
 }
 
 function printVerdict(over: ScopeExceeded[], review: ReviewConfig | undefined): void {
   if (!review || Object.keys(review).length === 0) {
     console.log(
-      `\n  ${c.dim}No [review] thresholds set in .kit.toml (max_growth, max_new_files, max_test_share): report only.${c.reset}`,
+      `\n  ${c.dim}No [review] thresholds set in .kit.toml (max_growth, max_new_files, max_test_share, flag_faked_calls): report only.${c.reset}`,
     );
     return;
   }
