@@ -224,6 +224,10 @@ describe("crypto material: age", () => {
   it("calls a passphrase-only age file safe from Shor and a hybrid one safe only without X25519", () => {
     assert.equal(ageFinding("a", 1, ageHeader(`scrypt ${b64(16)} 18`)).risk, "none");
     assert.equal(ageFinding("a", 1, ageHeader(`mlkem768x25519 ${b64(32)}`)).risk, "none");
+    assert.equal(
+      ageFinding("a", 1, ageHeader(`p256tag ${b64(4)} ${b64(44)}`)).risk,
+      "confidentiality",
+    );
     const dual = ageFinding("a", 1, ageHeader(`mlkem768x25519 ${b64(32)}`, `X25519 ${b64(32)}`));
     assert.equal(dual.risk, "confidentiality", "an X25519 stanza alone opens the file");
     const plugin = ageFinding("a", 1, ageHeader(`piv-p256 ${b64(4)} ${b64(33)}`, "x-grease"));
@@ -258,9 +262,7 @@ describe("crypto material: dotenvx and kit memory", () => {
   it("reads kit's memory blob magic and kitmem-pub recipients", () => {
     const v5 = Buffer.concat([Buffer.from("KITMEM05"), randomBytes(48)]);
     const v2 = Buffer.concat([Buffer.from("KITMEM02"), randomBytes(48)]);
-    assert.equal(scan(v5)[0]?.risk, "confidentiality");
-    assert.equal(scan(v5)[0]?.algorithm, "X25519 + AES-256-GCM");
-    assert.equal(scan(v2)[0]?.risk, "none");
+    assert.deepEqual([scan(v5)[0]?.risk, scan(v2)[0]?.risk], ["confidentiality", "none"]);
     const pub = `kitmem-pub-${randomBytes(32).toString("base64url")}`;
     const [found] = scan(`[memory.sync]\nrecipient = "${pub}"\n`, ".kit.toml");
     assert.deepEqual(

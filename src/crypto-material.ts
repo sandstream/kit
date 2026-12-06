@@ -401,17 +401,28 @@ function pgpFindings(file: string, line: number, label: string, block: string): 
 // ---------------------------------------------------------------- age, kit memory, dotenvx
 
 /**
- * An age stanza type and what it means. X25519, ssh-ed25519 (X25519 under the SSH key) and
- * ssh-rsa (RSA-OAEP) are the spec's classical recipients; scrypt is a passphrase. A type that names
- * ML-KEM is a post-quantum hybrid; any other type (a plugin) is not recognised. `*-grease` stanzas
- * carry nothing and are skipped.
+ * Stanza types the age spec (C2SP `age.md`, read 2026-12-06) defines natively, plus the SSH types
+ * the reference `age` tool writes for `ssh-ed25519` (X25519 under the SSH key) and `ssh-rsa`
+ * (RSA-OAEP) recipients. `mlkem768x25519` (X-Wing) and `mlkem768p256tag` are the spec's hybrid
+ * post-quantum types.
+ */
+const AGE_STANZAS: Record<string, [string, MaterialRisk]> = {
+  X25519: ["X25519", "confidentiality"],
+  p256tag: ["p256tag (P-256)", "confidentiality"],
+  "ssh-ed25519": ["ssh-ed25519 (X25519)", "confidentiality"],
+  "ssh-rsa": ["ssh-rsa (RSA-OAEP)", "confidentiality"],
+  scrypt: ["scrypt (passphrase)", "none"],
+};
+
+/**
+ * What one stanza type means. Any other type that names ML-KEM is taken as a post-quantum hybrid;
+ * the rest (plugins) are not recognised. `*-grease` stanzas, which the reference tool adds, carry
+ * no recipient and are skipped.
  */
 function ageStanza(type: string): [string, MaterialRisk] | null {
   if (/-grease$/.test(type)) return null;
-  if (type === "X25519") return ["X25519", "confidentiality"];
-  if (type === "ssh-ed25519") return ["ssh-ed25519 (X25519)", "confidentiality"];
-  if (type === "ssh-rsa") return ["ssh-rsa (RSA-OAEP)", "confidentiality"];
-  if (type === "scrypt") return ["scrypt (passphrase)", "none"];
+  const known = AGE_STANZAS[type];
+  if (known) return known;
   if (/ml-?kem/i.test(type)) return [`${type} (post-quantum hybrid)`, "none"];
   return [`${type} (not recognised)`, "unknown"];
 }
