@@ -9,6 +9,10 @@ const CHECK_FILES = new Set([
   "Gemfile.lock",
   "pubspec.lock",
 ]);
+// JS lockfiles osv-scanner reads (its "Supported languages and lockfiles" page lists bun.lock,
+// package-lock.json, pnpm-lock.yaml and yarn.lock; not the binary bun.lockb). npm audit covers
+// package-lock.json, so only these count when osv-scanner is missing: nothing else checks them.
+const UNAUDITED_JS_LOCKFILES = new Set(["bun.lock", "pnpm-lock.yaml", "yarn.lock"]);
 // File names from the OSV source format list and its enabled extractors.
 const DELEGATE_FILES = new Set([
   ...CHECK_FILES,
@@ -55,7 +59,7 @@ function isDelegateFile(name: string, dir: string): boolean {
 
 export async function findOsvManifests(
   root: string,
-  { excludeProviders = false, delegate = false } = {},
+  { excludeProviders = false, delegate = false, jsLockfiles = false } = {},
 ): Promise<{
   files: string[];
   incomplete: boolean;
@@ -77,7 +81,9 @@ export async function findOsvManifests(
         return;
       }
       const path = join(dir, entry.name);
-      const expected = delegate ? isDelegateFile(entry.name, dir) : CHECK_FILES.has(entry.name);
+      const expected = delegate
+        ? isDelegateFile(entry.name, dir)
+        : CHECK_FILES.has(entry.name) || (jsLockfiles && UNAUDITED_JS_LOCKFILES.has(entry.name));
       if (expected && (entry.isFile() || (delegate && entry.isSymbolicLink())))
         files.push(relative(root, path));
       if (!entry.isDirectory() || SKIPPED_DIRS.has(entry.name)) continue;

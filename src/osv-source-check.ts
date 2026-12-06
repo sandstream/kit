@@ -72,6 +72,13 @@ function osvGeneralError(result: ExecResult, report: OsvReport): ScannerGap | un
   };
 }
 
+function notInstalledReason(files: string[]): string {
+  if (!files.length) return "osv-scanner is not installed";
+  const names = files.slice(0, 3).map(sanitizeDisplayText).join(", ");
+  const more = files.length > 3 ? ` (+${files.length - 3} more)` : "";
+  return `osv-scanner is not installed, so no dependency-vulnerability check ran for ${names}${more}`;
+}
+
 export async function runOsvSourceScan(
   args: string[],
   run: (args: string[]) => ReturnType<typeof execFileNoThrow>,
@@ -93,10 +100,14 @@ export async function checkOsvScanner(
   ]);
   const applicable = files.length > 0 || incomplete;
   if (!bin) {
-    if (!applicable) return { ...BASE, status: "skip", detail: "no applicable manifests for OSV" };
+    // A pnpm, yarn or bun lockfile has no other dependency-vulnerability check in kit, so a
+    // missing osv-scanner is a gap there too, not "not applicable".
+    const missing = await findOsvManifests(root, { jsLockfiles: true });
+    if (!missing.files.length && !missing.incomplete)
+      return { ...BASE, status: "skip", detail: "no applicable manifests for OSV" };
     return scannerEvidence({ ...BASE, status: "warn", detail: "" }, 0, {
       status: "unavailable",
-      reason: "osv-scanner is not installed",
+      reason: notInstalledReason(missing.files),
       didNotStart: true,
     });
   }

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
 
+import { checkNpmAudit } from "./check-security.js";
 import { checkOsvScanner } from "./osv-source-check.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
@@ -131,4 +132,47 @@ it("names osv-scanner's general error and its message, and keeps the printed rep
     const silent = await checkOsvScanner(root, { resolve, exec: async () => failed("") });
     assert.equal(silent.evidenceStatus, "unavailable");
     assert.ok(silent.detail.includes(logged), silent.detail);
+  }));
+
+/** osv-scanner absent: PATH holds only an empty directory, so neither mise nor which resolves. */
+async function withoutOsvScanner(lockfile: string, run: (root: string) => Promise<void>) {
+  const root = await mkdtemp(join(tmpdir(), "kit-osv-absent-"));
+  const emptyBin = await mkdtemp(join(tmpdir(), "kit-osv-path-"));
+  const saved = { PATH: process.env.PATH, Path: process.env.Path };
+  process.env.PATH = emptyBin;
+  delete process.env.Path;
+  try {
+    await writeFile(join(root, "package.json"), '{"name":"fixture","version":"1.0.0"}');
+    await writeFile(join(root, lockfile), "");
+    await run(root);
+  } finally {
+    if (saved.PATH === undefined) delete process.env.PATH;
+    else process.env.PATH = saved.PATH;
+    if (saved.Path !== undefined) process.env.Path = saved.Path;
+    rmTemp(root);
+    rmTemp(emptyBin);
+  }
+}
+
+for (const lockfile of ["pnpm-lock.yaml", "yarn.lock", "bun.lock"]) {
+  it(`names the gap when osv-scanner is missing on a repo whose lockfile is ${lockfile}`, () =>
+    withoutOsvScanner(lockfile, async (root) => {
+      const osv = await checkOsvScanner(root);
+      assert.equal(osv.status, "warn", osv.detail);
+      assert.equal(osv.didNotRun, true);
+      assert.equal(osv.evidenceStatus, "unavailable");
+      assert.match(osv.detail, /osv-scanner is not installed/);
+      assert.ok(osv.detail.includes(lockfile), osv.detail);
+      const npm = await checkNpmAudit(root);
+      assert.equal(npm.status, "skip");
+      assert.doesNotMatch(npm.detail, /covered by/);
+      assert.match(npm.detail, /see the osv-scanner \(deps\) row/);
+    }));
+}
+
+it("does not count bun.lockb, which osv-scanner does not read", () =>
+  withoutOsvScanner("bun.lockb", async (root) => {
+    const osv = await checkOsvScanner(root);
+    assert.equal(osv.status, "skip");
+    assert.equal(osv.detail, "no applicable manifests for OSV");
   }));
