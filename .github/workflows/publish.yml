@@ -44,7 +44,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: "26"
           registry-url: "https://registry.npmjs.org"
 
       - name: Install an npm that can do trusted publishing
@@ -52,9 +52,11 @@ jobs:
         # ~January 2027 such a token can only read private packages and STAGE a publish for
         # human 2FA approval. The migration target is trusted publishing — an OIDC exchange
         # with NO long-lived secret — and it exists only in npm >= 11.5.1 (node >= 22.14.0).
-        # setup-node ships npm 10.9.x for node 22, so the client in this job would have no
-        # OIDC exchange to make. Installed here so the prerequisite is already true when the
-        # registry-side switch lands (one per published package on npmjs.com — docs/RELEASING.md).
+        # setup-node shipped npm 10.9.x for node 22, so the client in this job had no OIDC
+        # exchange to make. The job now runs node 26 and still installs npm itself, so the
+        # publishing client is one exact, reviewed version rather than whichever npm the node
+        # release bundles. The prerequisite is already true when the registry-side switch lands
+        # (one per published package on npmjs.com — docs/RELEASING.md).
         #
         # Measured on npm 11.19.1 against this repo before wiring: `npm ci` and
         # `npm publish --dry-run` both behave identically. npm 11 still runs install scripts (npm 12

@@ -6,7 +6,8 @@ Thank you for contributing to kit! This document outlines the process for develo
 
 ### Prerequisites
 
-- Node.js 22.0.0 or higher
+- Node.js 22.0.0 or higher (the `engines` floor). kit itself is built, tested and shipped on
+  Node 26, which `mise.toml` pins; CI also runs the whole suite on Node 22 until its end of life.
 - npm workspaces enabled (built into npm 7+)
 
 ### Setup
