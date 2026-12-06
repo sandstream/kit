@@ -2,6 +2,28 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { runStep, fmtDuration, printSummary } from "./output.js";
 import type { SecurityCheckResult } from "./check-security.js";
+import { checkRunToJsonChecks, securityCheckToJson, type CheckRunResult } from "./check-run.js";
+
+/** The rows `kit check --json` reports for a run holding only `parts`. */
+function rowsOf(parts: Partial<CheckRunResult>): ReturnType<typeof checkRunToJsonChecks> {
+  return checkRunToJsonChecks({
+    ok: true,
+    verdict: undefined as never,
+    tools: [],
+    services: [],
+    secrets: { templateExists: null, keys: [] },
+    skills: [],
+    hooks: [],
+    webSearch: null,
+    deploy: [],
+    security: [],
+    tests: [],
+    locks: [],
+    upstream: [],
+    scope: null,
+    ...parts,
+  });
+}
 
 function stripAnsi(s: string): string {
   return s.replace(/\x1b\[[0-9;]*m/g, "");
@@ -96,7 +118,7 @@ describe("printSummary", () => {
   it("never claims everything passed when something could not run", () => {
     const cap = captureStdout();
     try {
-      printSummary([], [], [], [sec("a", "pass"), sec("b", "skip"), sec("c", "skip")]);
+      printSummary([sec("a", "pass"), sec("b", "skip"), sec("c", "skip")].map(securityCheckToJson));
     } finally {
       cap.restore();
     }
@@ -111,7 +133,7 @@ describe("printSummary", () => {
   it("still says all passed when everything actually ran", () => {
     const cap = captureStdout();
     try {
-      printSummary([], [], [], [sec("a", "pass"), sec("b", "pass")]);
+      printSummary([sec("a", "pass"), sec("b", "pass")].map(securityCheckToJson));
     } finally {
       cap.restore();
     }
@@ -122,10 +144,9 @@ describe("printSummary", () => {
     const cap = captureStdout();
     try {
       printSummary(
-        [],
-        [],
-        [],
-        [sec("a", "pass"), sec("b", "skip"), sec("c", "warn"), sec("d", "fail")],
+        [sec("a", "pass"), sec("b", "skip"), sec("c", "warn"), sec("d", "fail")].map(
+          securityCheckToJson,
+        ),
       );
     } finally {
       cap.restore();
@@ -142,7 +163,7 @@ describe("printSummary", () => {
   it("does not report an empty directory as a clean sweep", () => {
     const cap = captureStdout();
     try {
-      printSummary([], [], [], []);
+      printSummary([]);
     } finally {
       cap.restore();
     }
@@ -163,10 +184,11 @@ describe("printSummary incomplete findings", () => {
     const cap = captureStdout();
     try {
       printSummary(
-        [],
-        [],
-        [],
-        [{ ...sec("bundle", "fail"), didNotRun: true, scanIncomplete: true, hasFindings: true }],
+        (
+          [
+            { ...sec("bundle", "fail"), didNotRun: true, scanIncomplete: true, hasFindings: true },
+          ] as SecurityCheckResult[]
+        ).map(securityCheckToJson),
       );
     } finally {
       cap.restore();
@@ -180,10 +202,11 @@ describe("printSummary incomplete findings", () => {
     const cap = captureStdout();
     try {
       printSummary(
-        [],
-        [],
-        [],
-        [{ ...sec("bundle", "fail"), didNotRun: true, scanIncomplete: true }],
+        (
+          [
+            { ...sec("bundle", "fail"), didNotRun: true, scanIncomplete: true },
+          ] as SecurityCheckResult[]
+        ).map(securityCheckToJson),
       );
     } finally {
       cap.restore();
@@ -195,7 +218,11 @@ describe("printSummary incomplete findings", () => {
   it("keeps a scan with no known findings as a setup gap", () => {
     const cap = captureStdout();
     try {
-      printSummary([], [], [], [{ ...sec("scanner", "fail"), didNotRun: true }]);
+      printSummary(
+        ([{ ...sec("scanner", "fail"), didNotRun: true }] as SecurityCheckResult[]).map(
+          securityCheckToJson,
+        ),
+      );
     } finally {
       cap.restore();
     }
@@ -210,10 +237,18 @@ describe("printSummary: tools, services, secrets and deploy", () => {
   const secret = (available: boolean) => ({ name: "k", available }) as never;
   const deploy = (status: string, didNotRun = false) =>
     ({ name: "d", status, detail: "", didNotRun }) as never;
-  const summary = (...args: Parameters<typeof printSummary>): string => {
+  const summary = (
+    tools: CheckRunResult["tools"],
+    services: CheckRunResult["services"],
+    keys: CheckRunResult["secrets"]["keys"],
+    security: CheckRunResult["security"] = [],
+    deploy: CheckRunResult["deploy"] = [],
+  ): string => {
     const cap = captureStdout();
     try {
-      printSummary(...args);
+      printSummary(
+        rowsOf({ tools, services, secrets: { templateExists: null, keys }, security, deploy }),
+      );
     } finally {
       cap.restore();
     }
@@ -255,5 +290,95 @@ describe("printSummary: tools, services, secrets and deploy", () => {
       deploy("pass"),
     ]);
     assert.match(text, /All 4 checks passed ✓/);
+  });
+});
+
+/**
+ * The verdict line counts the rows `kit check --json` reports, every category of them. It used to
+ * skip hooks, lock files, tests, skills and the search provider: on kit's own repo it read 33/82
+ * where `--json` read 34/86, and a run whose only failure was a hook printed "no checks applied
+ * here" (kit-research#297, A4).
+ */
+describe("printSummary counts every row --json reports", () => {
+  const print = (rows: ReturnType<typeof rowsOf>): string => {
+    const cap = captureStdout();
+    try {
+      printSummary(rows);
+    } finally {
+      cap.restore();
+    }
+    return cap.text();
+  };
+
+  it("a failing hook row alone is one failure, not an empty run", () => {
+    const text = print(
+      rowsOf({
+        hooks: [
+          {
+            hookName: "pre-commit",
+            installed: false,
+            executable: false,
+            upToDate: false,
+            detail: "not installed",
+          } as never,
+        ],
+      }),
+    );
+    assert.doesNotMatch(text, /no checks applied|All \d+ checks passed/, text);
+    assert.match(text, /0\/1 passed/);
+    assert.match(text, /1 setup gap(?!s)/);
+  });
+
+  it("its totals equal the --json summary's on a run with a row in every category", () => {
+    const rows = rowsOf({
+      tools: [{ name: "node", ok: true, installed: "22.0.0" } as never],
+      services: [{ name: "gh", authenticated: false } as never],
+      secrets: { templateExists: true, keys: [{ name: "K", available: true } as never] },
+      skills: [{ name: "triage", installed: false, required: false } as never],
+      hooks: [
+        {
+          hookName: "pre-commit",
+          installed: true,
+          executable: true,
+          upToDate: true,
+          detail: "",
+        } as never,
+        {
+          hookName: "pre-push",
+          installed: false,
+          executable: false,
+          upToDate: false,
+          detail: "",
+        } as never,
+      ],
+      webSearch: { provider: "exa", healthy: false } as never,
+      deploy: [{ provider: "deploy", status: "skip", detail: "" } as never],
+      locks: [{ category: "cli-lock", inSync: false, exists: true, detail: "" } as never],
+      security: [
+        { category: "dependency", name: "audit", status: "fail", detail: "" },
+        { category: "dependency", name: "osv", status: "skip", detail: "" },
+      ],
+      tests: [
+        { name: "unit-test coverage", status: "fail", detail: "" } as never,
+        { name: "e2e", status: "pass", detail: "" } as never,
+      ],
+    });
+    const json = {
+      passed: rows.filter((r) => r.status === "pass").length,
+      skipped: rows.filter((r) => r.status === "skip").length,
+      problems: rows.filter((r) => r.status === "fail" || r.status === "warn").length,
+    };
+    assert.equal(rows.length, 13, "one fixture row per category the JSON reports");
+    const text = print(rows);
+    const m = /(\d+)\/(\d+) passed/.exec(text);
+    assert.ok(m, text);
+    assert.deepEqual([Number(m[1]), Number(m[2])], [json.passed, rows.length]);
+    assert.match(text, new RegExp(`${json.skipped} could not run`));
+    // Every failing or warning row is in a bucket: tools, services, secrets, skills, hooks, the
+    // lock and the search provider as setup; the security and test failures as real issues.
+    const n = (word: string): number => Number(new RegExp(`(\\d+) ${word}`).exec(text)?.[1] ?? 0);
+    assert.equal(n("setup gap"), 5, text);
+    assert.equal(n("real issue"), 2, text);
+    assert.equal(n("setup gap") + n("real issue") + n("incomplete check"), json.problems);
   });
 });
