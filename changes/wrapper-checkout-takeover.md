@@ -10,5 +10,5 @@
   run from a development checkout now leave a wrapper that still works (its node and `cli.js` are
   both there) on the kit it runs, the Windows `kit.cmd` too, and say so; `KIT_WRAPPER_ALLOW_DEV=1`
   pins the checkout on purpose. A wrapper whose kit is gone is still repointed, and an installed kit
-  still wins over a checkout. Two tests that wrote the developer's wrapper during `npm test` now
+  still wins over a checkout. Four test files that wrote the developer's wrapper during `npm test` now
   run with their own `HOME`.
