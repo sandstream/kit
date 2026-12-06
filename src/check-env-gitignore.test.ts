@@ -96,27 +96,28 @@ it("fails when the inspector does not say whether a dotenv file exists", async (
   assert.equal(result.severity, "high");
 });
 
-describe("dotenv file presence decides fail or warn in a real Git repository", () => {
-  async function verdict(
-    files: Record<string, string>,
-    ignore: string,
-    track: string[] = [],
-  ): Promise<SecurityCheckResult> {
-    const dir = mkdtempSync(join(tmpdir(), "kit-env-presence-"));
-    try {
-      execFileSync("git", ["init", "-q", dir]);
-      writeFileSync(join(dir, ".gitignore"), ignore);
-      for (const [name, text] of Object.entries(files)) {
-        mkdirSync(dirname(join(dir, name)), { recursive: true });
-        writeFileSync(join(dir, name), text);
-      }
-      if (track.length > 0) execFileSync("git", ["add", "-f", "--", ...track], { cwd: dir });
-      return await checkEnvGitignored(dir);
-    } finally {
-      rmTemp(dir);
+/** The `.env gitignored` verdict for a fresh repository with these files, ignore rules and tracked paths. */
+async function verdict(
+  files: Record<string, string>,
+  ignore: string,
+  track: string[] = [],
+): Promise<SecurityCheckResult> {
+  const dir = mkdtempSync(join(tmpdir(), "kit-env-presence-"));
+  try {
+    execFileSync("git", ["init", "-q", dir]);
+    writeFileSync(join(dir, ".gitignore"), ignore);
+    for (const [name, text] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, name)), { recursive: true });
+      writeFileSync(join(dir, name), text);
     }
+    if (track.length > 0) execFileSync("git", ["add", "-f", "--", ...track], { cwd: dir });
+    return await checkEnvGitignored(dir);
+  } finally {
+    rmTemp(dir);
   }
+}
 
+describe("dotenv file presence decides fail or warn in a real Git repository", () => {
   it("warns in a repository with no env file at all", async () => {
     const result = await verdict({ "README.md": "x\n" }, "# none\n");
     assert.equal(result.status, "warn");
@@ -156,7 +157,9 @@ describe("dotenv file presence decides fail or warn in a real Git repository", (
     const result = await verdict({ ".envrc": "export A=1\n" }, "# none\n");
     assert.equal(result.status, "fail");
   });
+});
 
+describe("a committed dotenvx .env is named, and warns only when every value is encrypted", () => {
   // A dotenvx-encrypted .env, hand-written from dotenvx's README (shape only, made at run time).
   const dotenvx = (...extra: string[]) =>
     [

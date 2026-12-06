@@ -293,7 +293,7 @@ async function readBounded(path: string): Promise<string | "oversized" | null> {
 }
 
 /** Count a dotenv file's encrypted and plaintext values; null unless it is in dotenvx's shape. */
-export function parseDotenvx(path: string, text: string): DotenvxFile | null {
+function parseDotenvx(path: string, text: string): DotenvxFile | null {
   let publicKey = false;
   let encrypted = 0;
   let plaintext = 0;
