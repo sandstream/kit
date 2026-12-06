@@ -46,10 +46,10 @@ import { codexHome } from "./agent-audit-user.js";
 import { codexTrusts, pathKey, rootKeys } from "./check-pretrusted.js";
 import { commandIncludesSubcommand } from "./agent-config-hook-liveness.js";
 import { isKitGateCommand } from "./kit-gate-command.js";
-import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
+import { isOrchestrationMatcher } from "./orchestration-mcp-tools.js";
 
 /** kit's gate for the MCP tools that start an agent, as opposed to its shell gate. Pure. */
-const isMcpGate = (h: { matcher?: string }): boolean => h.matcher === ORCHESTRATION_MCP_MATCHER;
+const isMcpGate = (h: { matcher?: string }): boolean => isOrchestrationMatcher(h.matcher);
 
 /** Codex's default command-hook timeout in seconds (`discovery.rs:1040`). */
 const DEFAULT_TIMEOUT_SEC = 600;
