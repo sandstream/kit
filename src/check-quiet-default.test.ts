@@ -13,15 +13,19 @@ import { join, resolve } from "node:path";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const CLI = resolve(import.meta.dirname, "cli.js");
-const CATEGORIES = ["--category", "hooks,tools,tests,secrets"];
+const CATEGORIES = ["--category", "hooks,tests,secrets"];
 
-/** A git repository with a hook that is not installed (fail), node (pass) and no sources (skip). */
+/**
+ * A git repository with a hook that is not installed (fail), a config-sourced secret (pass, on
+ * every platform: a tool row such as node reads "not installed" on the Windows runners) and no
+ * sources (skip).
+ */
 function fixture(root: string): string {
   const dir = join(root, "repo");
   mkdirSync(join(dir, ".git", "hooks"), { recursive: true });
   writeFileSync(
     join(dir, ".kit.toml"),
-    'version = 1\n\n[hooks]\npre-commit = ["npm run lint"]\n\n[tools]\nnode = "latest"\n',
+    'version = 1\n\n[hooks]\npre-commit = ["npm run lint"]\n\n[secrets]\nstore = "env"\n\n[secrets.keys]\nAPP_NAME = { source = "config", value = "my-app" }\n',
   );
   writeFileSync(join(dir, "package.json"), '{"name":"fx","version":"1.0.0","private":true}\n');
   return dir;
@@ -73,10 +77,9 @@ describe("kit check default report (compiled CLI)", { timeout: 300_000 }, () => 
   });
 
   it("hides passing rows by default and shows them with --verbose", () => {
-    // The passing row is `node`, a tool row (its icon is `−` while its currency is unchecked).
-    const nodeRow = /^ {2}\S+ node +\d/m;
-    assert.doesNotMatch(plain(quiet.stdout), nodeRow, quiet.stdout);
-    assert.match(plain(verbose.stdout), nodeRow, verbose.stdout);
+    const passRow = /✓ APP_NAME\b/;
+    assert.doesNotMatch(plain(quiet.stdout), /APP_NAME/, quiet.stdout);
+    assert.match(plain(verbose.stdout), passRow, verbose.stdout);
     // --verbose keeps the old layout: every table, then the summary.
     const text = plain(verbose.stdout);
     assert.ok(text.indexOf("Git Hooks") < text.search(/\d+\/\d+ passed/), text);
