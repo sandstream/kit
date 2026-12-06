@@ -147,8 +147,9 @@ for a short-lived credential. The workflow no longer consumes a long-lived npm s
 the unused `NPM_TOKEN` repository secret was deleted on 2026-10-07.
 
 **Prerequisite, already in place.** Trusted publishing exists only in **npm ≥ 11.5.1** on
-**node ≥ 22.14.0**. `actions/setup-node` ships npm 10.9.x for node 22, so the job installs
-`npm@^11.5.1` explicitly before doing anything else. `src/publish-workflow.test.ts` asserts
+**node ≥ 22.14.0**. `actions/setup-node` shipped npm 10.9.x for node 22, so the job installs
+`npm@^11.5.1` explicitly before doing anything else. The job now runs node 26 and keeps the
+explicit install, so the publishing client is one exact version. `src/publish-workflow.test.ts` asserts
 that step exists, pins a high-enough version, and runs before any publish — a comment cannot
 fail CI, and a publish job runs only on a tag push, the worst moment to discover a too-old
 client.

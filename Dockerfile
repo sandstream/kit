@@ -1,6 +1,7 @@
 # ─── kit CLI Container ────────────────────────────────────────────────
 # Multi-stage build for production-ready CLI executable
-# Final image: Node 22 Alpine, 394MB (arm64, `docker images`).
+# Final image: Node 26 Alpine, size unmeasured. The last measured image was Node 22 Alpine, 394MB
+# (arm64, `docker images`); the Node 26 base has not been built and measured locally.
 # An earlier image copied the builder's node_modules into runtime, including
 # TypeScript, ESLint, and esbuild. The prod-deps stage below uses the committed
 # lockfile and omits dev dependencies instead.
@@ -8,9 +9,12 @@
 # One external base lets Dependabot update the digest used by every stage.
 # The tag names the Alpine branch (3.24): `kit check` judges the apk floors below against that
 # branch's security database, and a tag without one made it assume the newest branch (3.25),
-# whose fixed versions do not exist on 3.24. node:22-alpine and node:22-alpine3.24 resolve to this
-# digest on 2026-12-04. Moving to a newer Alpine branch is a change to this tag.
-FROM node:22-alpine3.24@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS node-base
+# whose fixed versions do not exist on 3.24. Moving to a newer Alpine branch is a change to this tag.
+# The digest is the multi-arch index (linux/amd64, linux/arm64) that node:26-alpine3.24 and
+# node:26.13.1-alpine3.24 named when Docker Hub last pushed them together, 2026-11-11T20:41Z
+# (NODE_VERSION=26.13.1). It is the newest 26-alpine3.24 digest outside kit's 14-day cooling
+# period on 2026-12-06; the 26.14.0 index (2026-12-01) was still inside it.
+FROM node:26-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS node-base
 
 # Stage 1: Builder
 FROM node-base AS builder
@@ -54,8 +58,8 @@ FROM node-base AS runtime
 WORKDIR /app
 
 # Plugin installation needs npm; its mandatory triage gate needs Python and the
-# bundled triage skill copied below. Keep npm on the triaged, Node 22-compatible
-# release instead of inheriting whichever version ships in the base image.
+# bundled triage skill copied below. Keep npm on the triaged release (it supports Node 22
+# and 26) instead of inheriting whichever version ships in the base image.
 #
 # The apk packages use a FLOOR (>=), not an exact pin: Alpine replaces a package in its
 # index when a fix lands (libexpat 2.8.5 became 2.9.0), and an exact pin then fails the

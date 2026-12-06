@@ -1,7 +1,7 @@
 version = 1
 
 [tools]
-node = "22"
+node = "26"
 # Security scanners kit's own `kit check` resolves mise-first. Declaring them here
 # means `kit install` provisions them so the trivy/secrets scans actually run
 # (otherwise they warn "not installed"). Scheme-qualified `aqua:` refs (matching

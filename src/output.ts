@@ -10,6 +10,7 @@ import type { DeployCheckResult } from "./check-deploy.js";
 import { safeStatusLine } from "./utils/redactSecrets.js";
 import { c } from "./utils/colors.js";
 import { formatHitlBlocks, type HitlBlock } from "./hitl.js";
+import type { JsonCheck } from "./cli-checks-shared.js";
 
 const CHECK = `${c.green}✓${c.reset}`;
 const CROSS = `${c.red}✗${c.reset}`;
@@ -406,50 +407,49 @@ interface SummaryCounts {
 const notPassOrSkip = (r: { status: string }): boolean =>
   r.status !== "pass" && r.status !== "skip";
 
-function countSummary(
-  tools: ToolStatus[],
-  services: ServiceStatus[],
-  secrets: SecretStatus[],
-  security: SecurityCheckResult[],
-  deploy: DeployCheckResult[],
-): SummaryCounts {
+/**
+ * Rows whose failure is the machine's setup, not a finding: a tool not installed, a service not
+ * logged in, a secret not set, a skill, a hook or a lock file not in place, a search provider down.
+ */
+const SETUP_CATEGORIES = new Set([
+  "tools",
+  "services",
+  "secrets",
+  "skills",
+  "hooks",
+  "lock",
+  "web-search",
+]);
+
+/**
+ * The verdict line's counts, over the same rows `kit check --json` reports (`checkRunToJsonChecks`),
+ * so `n/total passed` and `could not run` are the JSON summary's `passed`, `passed + failed +
+ * warnings + skipped` and `skipped`, and every failing or warning row lands in a bucket below.
+ * It used to count tools, services, secrets, security and deploy only: on kit's own repo it read
+ * 33/82 where `--json` read 34/86, and a failing hook row was counted nowhere, so a run whose only
+ * failure was a hook printed "no checks applied here" (kit-research#297, A4).
+ */
+function countSummary(rows: readonly JsonCheck[]): SummaryCounts {
   // A skip is NOT a pass. Counting them together produced "All 25 checks passed ✓" on a tree where
   // 15 checks never ran and the code one directory down had 30 known vulnerabilities, the same
   // defect class as #517 (a skipped CI check rendering as success), one level up in the verdict
   // line itself. Skips still do not GATE: they are counted and named, not failed.
-  const passed = (r: { status: string }): boolean => r.status === "pass";
-  const skippedResult = (r: { status: string }): boolean => r.status === "skip";
-  const toolsOk = tools.filter((t) => t.ok).length;
-  const servicesOk = services.filter((s) => s.authenticated).length;
-  const secretsOk = secrets.filter((s) => s.available).length;
-  const ok =
-    toolsOk +
-    servicesOk +
-    secretsOk +
-    security.filter(passed).length +
-    deploy.filter(passed).length;
-  const skipped = security.filter(skippedResult).length + deploy.filter(skippedResult).length;
-
+  const problems = rows.filter(notPassOrSkip);
   // P5: separate SETUP GAPS (a tool not installed, a service not logged in, a scanner that
   // couldn't run) from REAL issues (an actual finding a check produced). On a fresh clone the
   // gap is almost all setup, so a flat "8 issues" reads as failure when it isn't. A security
   // result can contain a real finding even when its scan is incomplete. Count both facts for it.
-  const setupGaps =
-    tools.length -
-    toolsOk +
-    (services.length - servicesOk) +
-    (secrets.length - secretsOk) +
-    deploy.filter((d) => notPassOrSkip(d) && d.didNotRun).length +
-    security.filter((s) => notPassOrSkip(s) && s.didNotRun && !s.scanIncomplete).length;
+  const checked = problems.filter((r) => !SETUP_CATEGORIES.has(r.category));
   return {
-    total: tools.length + services.length + secrets.length + security.length + deploy.length,
-    ok,
-    skipped,
-    setupGaps,
-    incompleteScans: security.filter((s) => notPassOrSkip(s) && s.scanIncomplete).length,
-    realIssues:
-      deploy.filter((d) => notPassOrSkip(d) && !d.didNotRun).length +
-      security.filter((s) => notPassOrSkip(s) && (!s.didNotRun || s.hasFindings)).length,
+    total: rows.length,
+    ok: rows.filter((r) => r.status === "pass").length,
+    skipped: rows.filter((r) => r.status === "skip").length,
+    setupGaps:
+      problems.length -
+      checked.length +
+      checked.filter((r) => r.didNotRun && !r.scanIncomplete).length,
+    incompleteScans: checked.filter((r) => r.scanIncomplete).length,
+    realIssues: checked.filter((r) => !r.didNotRun || r.hasFindings).length,
   };
 }
 
@@ -501,15 +501,10 @@ function printVerdict(n: SummaryCounts): void {
   }
 }
 
-export function printSummary(
-  tools: ToolStatus[],
-  services: ServiceStatus[],
-  secrets: SecretStatus[],
-  security?: SecurityCheckResult[],
-  deploy?: DeployCheckResult[],
-): void {
+/** The verdict line over every row `kit check --json` reports (`checkRunToJsonChecks`). */
+export function printSummary(rows: readonly JsonCheck[]): void {
   console.log();
-  printVerdict(countSummary(tools, services, secrets, security ?? [], deploy ?? []));
+  printVerdict(countSummary(rows));
   console.log();
 }
 
