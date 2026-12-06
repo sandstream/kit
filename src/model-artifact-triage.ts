@@ -12,8 +12,13 @@
  * honest UNKNOWN when the format can't be classified. Confidence is "high" only for
  * the pickle/deserialization family (documented arbitrary-code-execution on load);
  * everything else is "heuristic" advisory. No network, no LLM.
+ *
+ * A model FOLDER (what `hf download --local-dir` or a hub clone leaves) is triaged file by
+ * file: `walkModelFolder` lists it (bounded, symlinks never followed) and the pure
+ * `triageModelFolder` classifies each name with the same extension sets as a single file.
  */
-import { basename, extname } from "node:path";
+import { readdirSync, statSync } from "node:fs";
+import { basename, extname, join } from "node:path";
 
 export type ArtifactFormatRisk = "code-exec" | "loader-hardening" | "data-only" | "unknown";
 
@@ -131,4 +136,156 @@ export function triageModelArtifact(
 
   const passed = !findings.some((f) => f.confidence === "high");
   return { artifact, ext, formatRisk, findings, passed };
+}
+
+/** What `walkModelFolder` saw: file paths relative to the folder, always with `/`. */
+export interface ModelFolderListing {
+  files: string[];
+  /** The walk stopped at a limit, so some files were never classified. */
+  truncated: boolean;
+  /** Symlinked directories, named but not descended (relative, with `/`). */
+  skippedLinks: string[];
+}
+
+const MODEL_FOLDER_LIMITS = { maxFiles: 10_000, maxDepth: 8 } as const;
+
+/**
+ * List a model folder for triage. Bounded by file count and depth. Never descends through a
+ * symlink: a symlinked file is listed under its own name (classification is by name, and a hub
+ * cache snapshot is symlinks to blobs), a symlinked directory is named in `skippedLinks`. `.git` is not
+ * descended: no runtime loads from it, and an LFS store would only eat the file budget.
+ */
+export function walkModelFolder(
+  dir: string,
+  limits: { maxFiles: number; maxDepth: number } = MODEL_FOLDER_LIMITS,
+): ModelFolderListing {
+  const files: string[] = [];
+  const skippedLinks: string[] = [];
+  let truncated = false;
+  const visit = (abs: string, rel: string[], depth: number): void => {
+    let entries;
+    try {
+      entries = readdirSync(abs, { withFileTypes: true });
+    } catch {
+      truncated = true; // an unreadable folder is files we did not classify
+      return;
+    }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      if (truncated && files.length >= limits.maxFiles) return;
+      const relPath = [...rel, e.name];
+      if (e.isDirectory()) {
+        if (e.name === ".git") continue;
+        if (depth + 1 > limits.maxDepth) {
+          truncated = true;
+          continue;
+        }
+        visit(join(abs, e.name), relPath, depth + 1);
+      } else if (e.isSymbolicLink() || e.isFile()) {
+        if (files.length >= limits.maxFiles) {
+          truncated = true;
+          return;
+        }
+        if (e.isSymbolicLink() && linksToFolder(join(abs, e.name))) {
+          skippedLinks.push(relPath.join("/"));
+          continue;
+        }
+        files.push(relPath.join("/"));
+      }
+    }
+  };
+  visit(dir, [], 0);
+  return { files, truncated, skippedLinks };
+}
+
+/** Whether a symlink points at a folder. Only stats the target; never descends into it. */
+function linksToFolder(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false; // a dangling link is listed, and classified, by its own name
+  }
+}
+
+const RISK_ORDER: ArtifactFormatRisk[] = ["code-exec", "loader-hardening", "data-only"];
+
+/**
+ * Triage a model folder from its listing. Pure. Every code-exec file is a high-confidence
+ * finding of its own, so `pytorch_model.bin` fails the folder as it fails on its own. The
+ * folder's format risk is the riskiest class found; non-model files (config, tokenizer, README)
+ * do not make it `unknown` unless no file has a model format. A truncated walk fails closed.
+ */
+export function triageModelFolder(
+  dir: string,
+  listing: ModelFolderListing,
+  opts: { provenanceVerified?: boolean } = {},
+): ModelArtifactTriage {
+  const artifact = `${basename(dir)}/`;
+  const byRisk = new Map<ArtifactFormatRisk, string[]>();
+  for (const f of listing.files) {
+    const r = triageModelArtifact(f, { provenanceVerified: true }).formatRisk;
+    byRisk.set(r, [...(byRisk.get(r) ?? []), f]);
+  }
+  const findings: ModelArtifactFinding[] = [];
+  for (const f of byRisk.get("code-exec") ?? []) {
+    findings.push({
+      label: `code-execution-on-load format (${extname(f).toLowerCase()}): ${f}`,
+      rationale:
+        "This file can execute arbitrary code when deserialized (Python pickle family). Do not load an untrusted folder that holds it; prefer a .safetensors build, or load in a sandbox with weights-only/trusted-source guarantees.",
+      confidence: "high",
+    });
+  }
+  const loader = byRisk.get("loader-hardening") ?? [];
+  if (loader.length > 0) {
+    findings.push({
+      label: `loader-hardening-sensitive format: ${loader.join(", ")}`,
+      rationale:
+        "No pickle code-exec, but the loaders for this format have shipped memory-safety CVEs (e.g. crafted .gguf → heap overflow in llama.cpp). Verify the source and integrity, and keep the runtime patched.",
+      confidence: "heuristic",
+    });
+  }
+  const data = byRisk.get("data-only") ?? [];
+  if (data.length > 0) {
+    findings.push({
+      label: `data-only format: ${data.join(", ")}`,
+      rationale:
+        "Designed to carry data without code execution — but still UNTRUSTED input. Verify integrity/provenance and process in a sandbox.",
+      confidence: "heuristic",
+    });
+  }
+  const formatRisk = RISK_ORDER.find((r) => byRisk.has(r)) ?? "unknown";
+  if (formatRisk === "unknown") {
+    findings.push({
+      label: `no model file found in ${listing.files.length} file(s)`,
+      rationale:
+        "No file in this folder has a recognised model or dataset extension, so its load-time behavior is unknown. Identify the format before loading it.",
+      confidence: "heuristic",
+    });
+  }
+  if (listing.truncated) {
+    findings.push({
+      label: `folder not fully read (limit ${MODEL_FOLDER_LIMITS.maxFiles} files, depth ${MODEL_FOLDER_LIMITS.maxDepth}, or an unreadable subfolder)`,
+      rationale:
+        "kit stopped before classifying every file, so a code-exec file could sit in the part it did not read. Triage the model files directly.",
+      confidence: "high",
+    });
+  }
+  if (listing.skippedLinks.length > 0) {
+    findings.push({
+      label: `symlink(s) not followed: ${listing.skippedLinks.join(", ")}`,
+      rationale:
+        "kit does not follow links out of the folder. Triage what they point at separately.",
+      confidence: "heuristic",
+    });
+  }
+  if (opts.provenanceVerified !== true) {
+    findings.push({
+      label: "unverified provenance",
+      rationale:
+        "No verified source/signature/known-good hash for this folder. Pin and verify the hashes of its files before loading.",
+      confidence: "heuristic",
+    });
+  }
+  const passed = !findings.some((f) => f.confidence === "high");
+  return { artifact, ext: "", formatRisk, findings, passed };
 }
