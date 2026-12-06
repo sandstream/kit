@@ -11,6 +11,19 @@
  */
 import type { JsonCheck } from "./cli-checks-shared.js";
 import { c } from "./utils/colors.js";
+import { hasFlag } from "./utils/flags.js";
+
+/**
+ * Prints every table, passes and skips included. Read here, not in commands/check.ts: the flag
+ * table generator scans the modules a command imports directly, and `kit setup` imports check.ts,
+ * so a literal there would make `--verbose` an accepted flag of every verb that runs the check.
+ */
+export const VERBOSE_FLAG = "--verbose";
+
+/** True when the argv asks for the full report. */
+export function verboseReport(argv: readonly string[]): boolean {
+  return hasFlag(argv, "--verbose");
+}
 
 const LABELS: Record<string, string> = {
   tools: "Tools",

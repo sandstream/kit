@@ -47,7 +47,7 @@ import {
 } from "../cli-checks-shared.js";
 import { selfUpgrade } from "./upgrade.js";
 import { hitlBlocksFromCheckResults } from "../hitl.js";
-import { printQuietRows } from "../check-quiet-report.js";
+import { printQuietRows, verboseReport, VERBOSE_FLAG } from "../check-quiet-report.js";
 
 /**
  * Flags each `kit check` form accepts. An unlisted `--flag` is rejected rather than
@@ -76,7 +76,7 @@ export const CHECK_FLAGS = [
   "--key",
   "--attest", // cli-checks-shared.ts:emitAttestation
   "--no-auto-install", // cli-checks-shared.ts:autoInstallScanners
-  "--verbose", // every row, passes and skips included; the default prints failures and warnings
+  VERBOSE_FLAG, // every row, passes and skips included; the default prints failures and warnings
   // Honored for every command by cli.ts / config.ts, not by the check path itself.
   // Omitting them made `kit check --read-only` and `kit check --non-interactive`
   // — both in the "Global flags" table of docs/COMMANDS.md — exit 1 without
@@ -236,7 +236,7 @@ async function runCheckAction(
 
   // Default: the summary first, then failures and warnings, and the skips as one count line.
   // `--verbose` prints every table, passes and skips included, with the summary after them.
-  if (hasFlag(process.argv, "--verbose")) {
+  if (verboseReport(process.argv)) {
     printTables(run);
     printVerdictNotes(config, run, true);
   } else {
