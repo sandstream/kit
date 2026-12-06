@@ -2219,6 +2219,7 @@ async function runPrimarySecurityChecks(
           checkGuardDog(root),
           checkAllowScripts(root),
           import("./check-crypto-inventory.js").then((m) => m.checkCryptoInventory(root)),
+          import("./check-crypto-inventory.js").then((m) => m.checkCryptoMaterial(root)),
         ];
   const lockfileResults = level === "repo" ? [] : await checkLockfilesCommitted(root);
   const codeResults = level === "repo" ? [] : await checkCodeGuardrails(root);
