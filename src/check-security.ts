@@ -19,6 +19,7 @@ import {
   withRepositoryScope,
 } from "./bumblebee-age.js";
 import { checkEnvGitignored } from "./check-env-gitignore.js";
+import { detectAgentSession, type AgentSession } from "./agent-session.js";
 export { checkEnvGitignored } from "./check-env-gitignore.js";
 import { resolveWorkspaceRoots } from "./workspaces.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
@@ -95,8 +96,39 @@ function envFlagEnabled(value: string | undefined): boolean {
   return ["1", "true", "on", "yes"].includes(value.toLowerCase());
 }
 
-export function bumblebeeDownloadAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
-  return !envFlagEnabled(env.KIT_NO_DOWNLOAD) && !isAirGap(env);
+/**
+ * Whether kit may download a missing scanner binary now, and if not, whether an agent session is
+ * the reason. bumblebee is the only scanner kit downloads on demand (`bumblebee.ts`: a pinned
+ * release, checksum-verified, then run); every other scanner is used only where it is installed.
+ *
+ * Inside an agent session (`agent-session.ts`: Claude Code by `CLAUDECODE=1`, Codex by
+ * `CODEX_THREAD_ID`) the download is opt-in: an agent does not fetch and run a binary nobody asked
+ * for (kit-research `human-needs-genie-needs-vs-kit`, A7). `KIT_ALLOW_DOWNLOAD=1` opts back in;
+ * `KIT_NO_DOWNLOAD=1` and air-gap mode refuse it everywhere, and win over `KIT_ALLOW_DOWNLOAD`.
+ * Sessions of other harnesses (Cursor, Gemini CLI, Cline, Copilot, Amazon Q, OpenCode, Aider, …)
+ * are not detected, so they keep the download as before.
+ */
+type ScannerDownload = { allowed: true } | { allowed: false; agentSession?: AgentSession };
+
+function scannerDownload(env: NodeJS.ProcessEnv): ScannerDownload {
+  if (envFlagEnabled(env.KIT_NO_DOWNLOAD) || isAirGap(env)) return { allowed: false };
+  const agentSession = detectAgentSession(env);
+  if (agentSession && !envFlagEnabled(env.KIT_ALLOW_DOWNLOAD)) {
+    return { allowed: false, agentSession };
+  }
+  return { allowed: true };
+}
+
+/** `ensureBumblebee`'s download options for `env` (see `scannerDownload`). */
+export function bumblebeeDownloadOptions(env: NodeJS.ProcessEnv = process.env): {
+  allowDownload: boolean;
+  skippedIn?: AgentSession;
+} {
+  const download = scannerDownload(env);
+  if (download.allowed) return { allowDownload: true };
+  return download.agentSession
+    ? { allowDownload: false, skippedIn: download.agentSession }
+    : { allowDownload: false };
 }
 
 /** Map a bumblebee severity label to the SecurityCheckResult severity scale. */
@@ -2026,6 +2058,7 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
  * Zero-config by default; tunable via environment:
  *   KIT_BUMBLEBEE        set to 0/false to skip the check entirely
  *   KIT_NO_DOWNLOAD      set to 1 to never fetch the scanner binary
+ *   KIT_ALLOW_DOWNLOAD   set to 1 to fetch it inside an agent session too (off there by default)
  *   KIT_BUMBLEBEE_PROFILE  baseline (default) | project | deep
  *   KIT_BUMBLEBEE_ROOTS    comma-separated roots (e.g. "." for the repo; required for deep)
  *   KIT_BUMBLEBEE_BIN      use a pre-installed bumblebee instead of downloading
@@ -2069,7 +2102,29 @@ function bumblebeeInstallFailure(
     detail: `scanner unavailable: ${reason}${context.required ? " (KIT_BUMBLEBEE_REQUIRED — cannot ship unscanned)" : ""}`,
     severity: context.required ? "high" : "low",
     suggestion:
-      "Provide a binary with KIT_BUMBLEBEE_BIN, or allow downloads (unset KIT_NO_DOWNLOAD). Manual install: go install github.com/perplexityai/bumblebee/cmd/bumblebee@latest",
+      "Provide a binary with KIT_BUMBLEBEE_BIN, or allow downloads (unset KIT_NO_DOWNLOAD; in an agent session, set KIT_ALLOW_DOWNLOAD=1). Manual install: go install github.com/perplexityai/bumblebee/cmd/bumblebee@latest",
+  };
+}
+
+/**
+ * The row for a scanner download skipped in an agent session: a gap that did not run, never a
+ * pass, and what a person can do about it. A cached binary or `KIT_BUMBLEBEE_BIN` never gets here.
+ */
+function bumblebeeSkippedInSession(
+  context: BumblebeeCheckContext,
+  reason: string | undefined,
+): SecurityCheckResult {
+  return {
+    category: "supply-chain",
+    name: BUMBLEBEE_NAME,
+    status: context.unscanned,
+    evidenceStatus: "unavailable",
+    didNotRun: true,
+    detail: `${reason ?? "scanner not installed"}${context.required ? " (KIT_BUMBLEBEE_REQUIRED — cannot ship unscanned)" : ""}`,
+    severity: context.required ? "high" : "low",
+    suggestion:
+      `A person can run \`kit check --category security\` in their own terminal, which downloads bumblebee v${BUMBLEBEE_VERSION} once and verifies its pinned checksum; ` +
+      "or point KIT_BUMBLEBEE_BIN at an installed binary; or set KIT_ALLOW_DOWNLOAD=1 to let agent sessions download it.",
   };
 }
 
@@ -2154,9 +2209,11 @@ async function checkBumblebee(root: string): Promise<SecurityCheckResult> {
       detail: "disabled via KIT_BUMBLEBEE",
     };
   }
-  const ensured = await ensureBumblebee({
-    allowDownload: bumblebeeDownloadAllowed(process.env),
-  });
+  const download = bumblebeeDownloadOptions(process.env);
+  const ensured = await ensureBumblebee(download);
+  if (!ensured.install && download.skippedIn) {
+    return bumblebeeSkippedInSession(context, ensured.reason);
+  }
   if (!ensured.install) return bumblebeeInstallFailure(context, ensured.reason, ensured.kind);
 
   const profile = process.env.KIT_BUMBLEBEE_PROFILE || "baseline";

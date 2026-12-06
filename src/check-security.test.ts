@@ -20,7 +20,7 @@ import {
   auditAllowScripts,
   checkAllowScripts,
   grantsTriageCoverage,
-  bumblebeeDownloadAllowed,
+  bumblebeeDownloadOptions,
   LOCKFILE_ECOSYSTEMS,
   type SecurityCheckResult,
 } from "./check-security.js";
@@ -39,14 +39,16 @@ import { join } from "node:path";
 import { insertMessage, openMemoryDb, upsertSession } from "./memory/db.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
-describe("bumblebeeDownloadAllowed", () => {
+describe("bumblebeeDownloadOptions", () => {
   it("blocks downloads in air-gap mode even when KIT_NO_DOWNLOAD is unset", () => {
-    assert.strictEqual(bumblebeeDownloadAllowed({ KIT_AIRGAP: "1" }), false);
+    assert.deepStrictEqual(bumblebeeDownloadOptions({ KIT_AIRGAP: "1" }), { allowDownload: false });
   });
 
   it("honors KIT_NO_DOWNLOAD outside air-gap mode", () => {
-    assert.strictEqual(bumblebeeDownloadAllowed({ KIT_NO_DOWNLOAD: "true" }), false);
-    assert.strictEqual(bumblebeeDownloadAllowed({}), true);
+    assert.deepStrictEqual(bumblebeeDownloadOptions({ KIT_NO_DOWNLOAD: "true" }), {
+      allowDownload: false,
+    });
+    assert.deepStrictEqual(bumblebeeDownloadOptions({}), { allowDownload: true });
   });
 });
 
