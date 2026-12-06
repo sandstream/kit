@@ -318,6 +318,16 @@ function wrapperTarget(body: string): { node: string; cli: string } | null {
   return m ? { node: m[1], cli: m[2] } : null;
 }
 
+/** A file's text, or null when there is none (read directly, not checked first). */
+function readIfPresent(path: string): string | null {
+  try {
+    return readFileSync(path, "utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+}
+
 function sameFile(a: string, b: string): boolean {
   try {
     return realpathSync.native(a) === realpathSync.native(b);
@@ -355,7 +365,7 @@ function wrapperSpec(opts: EnsureWrapperOpts, home: string, cliEntry: string): W
 export function ensureKitWrapper(opts: EnsureWrapperOpts = {}): EnsureWrapperResult {
   const home = opts.home ?? homedir();
   const path = kitWrapperPath(home);
-  const existing = existsSync(path) ? readFileSync(path, "utf-8") : null;
+  const existing = readIfPresent(path);
 
   // An explicit cliPath (tests, callers that know better) wins. Otherwise prefer an INSTALLED
   // kit over the running entrypoint — see chooseWrapperEntry and #509.
