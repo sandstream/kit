@@ -8,7 +8,7 @@
 
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -45,6 +45,37 @@ describe("the env-write gate controls in the floor proof", () => {
       names.some((n) => /env-write gate allows/.test(n)),
       names.join(" | "),
     );
+  });
+});
+
+describe("the floor proof and the operator's wrapper", () => {
+  // `kit check --category security` runs these controls in every gated checkout. They used to run
+  // `kit hooks add` with the operator's HOME, which repointed ~/.kit/bin/kit at the build running
+  // the check: a temporary worktree's check took over every kit hook on the machine.
+  it("leaves ~/.kit/bin/kit as it found it", (t) => {
+    const home = mkdtempSync(join(tmpdir(), "kit-prove-home-"));
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    t.after(() => {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      rmTemp(home);
+    });
+    const wrapper = join(home, ".kit", "bin", "kit");
+    mkdirSync(join(home, ".kit", "bin"), { recursive: true });
+    const before = [
+      "#!/bin/sh",
+      "# kit-managed wrapper (do not edit)",
+      `exec "${process.execPath}" "${join(home, "installed", "dist", "cli.js")}" "$@"`,
+      "",
+    ].join("\n");
+    writeFileSync(wrapper, before, { mode: 0o755 });
+
+    proveFloor();
+    assert.equal(readFileSync(wrapper, "utf-8"), before);
   });
 });
 

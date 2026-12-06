@@ -106,6 +106,34 @@ describe("chooseWrapperEntry", () => {
   });
 });
 
+describe("chooseWrapperEntry and an existing wrapper", () => {
+  it("leaves a working wrapper on another kit instead of handing it to this checkout", () => {
+    const other = join(FIXTURE_ROOT, "work", "kit-main", "dist", "cli.js");
+    const r = chooseWrapperEntry({
+      running: CHECKOUT,
+      globalBins: ["/nowhere/bin"],
+      exists: () => false,
+      inWorkingTree: inTree,
+      current: other,
+    });
+    assert.equal(r?.source, "kept");
+    assert.equal(r?.path, other);
+    assert.match(r?.warning ?? "", /does not take it over/);
+    assert.match(r?.warning ?? "", /KIT_WRAPPER_ALLOW_DEV=1/);
+    // Asking for the dev pin still repoints it.
+    const pinned = chooseWrapperEntry({
+      running: CHECKOUT,
+      globalBins: ["/nowhere/bin"],
+      exists: () => false,
+      inWorkingTree: inTree,
+      current: other,
+      allowDev: true,
+    });
+    assert.equal(pinned?.path, CHECKOUT);
+    assert.equal(pinned?.source, "running");
+  });
+});
+
 describe("pathInWorkingTree", () => {
   it("finds a .git above the path", () => {
     const exists = (p: string): boolean => p === join(FIXTURE_ROOT, "work", "kit-public", ".git");

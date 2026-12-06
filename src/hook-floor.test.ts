@@ -12,7 +12,7 @@
  * context-check` installed a pre-push gate that, with no `[context]` block, passes every push.
  */
 
-import { describe, it, beforeEach, afterEach } from "node:test";
+import { describe, it, after, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
   chmodSync,
@@ -182,6 +182,11 @@ describe("hook floor — judgeHookFloor policy", () => {
   });
 });
 
+// `kit hooks install` / `kit hooks add` refresh the machine-wide ~/.kit/bin/kit: with the real HOME
+// they repointed the developer's wrapper at the checkout running the suite. Each run gets its own home.
+const cliHome = mkdtempSync(join(tmpdir(), "kit-floor-home-"));
+after(() => rmTemp(cliHome));
+
 const runCli = async (
   args: string[],
   cwd: string,
@@ -189,7 +194,13 @@ const runCli = async (
   try {
     const { stdout, stderr } = await exec(process.execPath, [CLI_PATH, ...args], {
       cwd,
-      env: { ...process.env, KIT_HIDE_HOOK_SKIP_BANNER: "1", KIT_AUDIT_ANCHOR: "0" },
+      env: {
+        ...process.env,
+        HOME: cliHome,
+        USERPROFILE: cliHome,
+        KIT_HIDE_HOOK_SKIP_BANNER: "1",
+        KIT_AUDIT_ANCHOR: "0",
+      },
       timeout: 60_000,
     });
     return { exitCode: 0, stdout: stdout ?? "", stderr: stderr ?? "" };
