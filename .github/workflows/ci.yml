@@ -25,7 +25,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: "26"
           cache: "npm"
 
       - name: Report commits missing a local hook marker
@@ -114,7 +114,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: "26"
           cache: "npm"
 
       - name: Provision pinned standards tools
@@ -131,13 +131,16 @@ jobs:
           KIT_TEST_SHARD: ${{ matrix.shard }}/4
         run: npm test
 
-  # The same suite on the newest Node line. The shards above run Node 22, the floor that
-  # package.json's engines names, so code that needs a newer API fails there. This job covers the
-  # other end: users who run kit on Node 26. mise.toml pins node = "22" for local work, and
-  # mise-action puts that Node first on PATH, so MISE_NODE_VERSION overrides it here and a step
-  # fails the job if the tests would run on any other major.
-  linux-node-26:
-    name: node 26 shard ${{ matrix.shard }}/4
+  # The same suite on the lowest Node line kit still supports. The jobs above run Node 26, kit's
+  # primary line (mise.toml, the Dockerfile and every other workflow agree on it;
+  # src/node-major-agreement.test.ts holds them together). package.json's engines still admits
+  # Node 22, so this job keeps users on 22 covered: code that needs an API newer than 22 fails here.
+  # Node 22 reaches end of life on 2027-04-30 (src/node-eol-table.ts, NODE_EOL["22"]); drop this job
+  # and raise engines.node then, not before. mise.toml pins node = "26" and mise-action puts that
+  # Node first on PATH, so MISE_NODE_VERSION overrides it here and a step fails the job if the tests
+  # would run on any other major.
+  linux-node-22:
+    name: node 22 shard ${{ matrix.shard }}/4
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -145,7 +148,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     env:
-      MISE_NODE_VERSION: "26"
+      MISE_NODE_VERSION: "22"
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -153,16 +156,16 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "26"
+          node-version: "22"
           cache: "npm"
 
       - name: Provision pinned standards tools
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
 
-      - name: The tests run on Node 26
+      - name: The tests run on Node 22
         run: |
           node --version
-          case "$(node --version)" in v26.*) ;; *) echo "::error::expected Node 26, got $(node --version)"; exit 1 ;; esac
+          case "$(node --version)" in v22.*) ;; *) echo "::error::expected Node 22, got $(node --version)"; exit 1 ;; esac
 
       - name: Install dependencies
         run: npm ci
@@ -180,21 +183,21 @@ jobs:
   # and every shard on both Node lines passed; a failed, cancelled or skipped one fails it.
   build-and-test:
     name: build-and-test
-    needs: [checks, linux-shard, linux-node-26]
+    needs: [checks, linux-shard, linux-node-22]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: The checks job and every Linux shard, on Node 22 and 26, must have passed
+      - name: The checks job and every Linux shard, on Node 26 and 22, must have passed
         env:
           CHECKS: ${{ needs.checks.result }}
           SHARDS: ${{ needs.linux-shard.result }}
-          NODE26: ${{ needs.linux-node-26.result }}
+          NODE22: ${{ needs.linux-node-22.result }}
         run: |
-          echo "checks: $CHECKS, linux-shard: $SHARDS, node 26: $NODE26"
+          echo "checks: $CHECKS, linux-shard: $SHARDS, node 22: $NODE22"
           test "$CHECKS" = "success"
           test "$SHARDS" = "success"
-          test "$NODE26" = "success"
+          test "$NODE22" = "success"
 
   # Over 400 net new lines in any test file (the script's TEST_FILE) fails, unless a commit on the
   # branch carries a `Test-Growth: <reason>` trailer (scripts/test-growth.mjs, also a step of
