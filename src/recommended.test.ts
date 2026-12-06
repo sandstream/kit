@@ -12,9 +12,14 @@ describe("applyRecommendedHardening", () => {
   const prevCodex = process.env.KIT_CODEX_HOOKS;
   const prevClaudeMarker = process.env.KIT_MEMORY_HOOK_MARKER;
   const prevCodexMarker = process.env.KIT_CODEX_MEMORY_HOOK_MARKER;
+  // applyRecommendedHardening refreshes ~/.kit/bin/kit; with the real HOME it pointed the
+  // developer's wrapper at this test file. The suite gets its own home.
+  const prevHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 
   before(() => {
     tmp = mkdtempSync(join(tmpdir(), "kit-recommended-"));
+    process.env.HOME = join(tmp, "home");
+    process.env.USERPROFILE = join(tmp, "home");
   });
   beforeEach(() => {
     process.env.KIT_CLAUDE_SETTINGS = join(
@@ -34,6 +39,10 @@ describe("applyRecommendedHardening", () => {
     else process.env.KIT_MEMORY_HOOK_MARKER = prevClaudeMarker;
     if (prevCodexMarker === undefined) delete process.env.KIT_CODEX_MEMORY_HOOK_MARKER;
     else process.env.KIT_CODEX_MEMORY_HOOK_MARKER = prevCodexMarker;
+    for (const [k, v] of Object.entries(prevHome)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
     rmTemp(tmp);
   });
 
