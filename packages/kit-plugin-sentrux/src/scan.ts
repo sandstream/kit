@@ -198,7 +198,7 @@ export function parseSentruxJson(text: string): SentruxResult {
 
 /**
  * Append Sentrux findings to .kit-scan-results.jsonl — one entry per rule
- * violation so `kit check --security` can filter by severity. If the gate failed
+ * violation so `kit check --category security` can filter by severity. If the gate failed
  * but the tool reported no discrete violations, emit one synthetic finding so a
  * gate failure never passes silently.
  */
