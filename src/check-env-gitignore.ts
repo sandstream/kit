@@ -1,6 +1,7 @@
 import {
   checkEnvIgnoreProtection,
   confirmsEnvIgnoreProtection,
+  type DotenvxFacts,
   type IgnoreCheckResult,
 } from "./check-gitignore.js";
 import type { SecurityCheckResult } from "./check-security.js";
@@ -63,12 +64,59 @@ function ignoreVerdict(report: IgnoreCheckResult): SecurityCheckResult | null {
     envFiles === null
       ? "the inspector did not report whether a dotenv secret file exists"
       : `a dotenv secret file exists (${Math.max(envFiles.length, files.length)} found)`;
-  return {
+  const failed: SecurityCheckResult = {
     ...check,
     status: "fail",
     detail: `${present}, and Git ignore protection is incomplete: ${missing}`,
     files,
     severity: "high",
     suggestion,
+  };
+  return report.dotenvx ? dotenvxVerdict(report, report.dotenvx, failed) : failed;
+}
+
+const DOTENVX_SUGGESTION =
+  "Keep .env.keys out of Git (it is in the required ignore rules) and give DOTENV_PRIVATE_KEY to CI and production through kit secrets or the platform's secret store, never a committed file.";
+
+/**
+ * A committed dotenvx file is the tool's documented workflow (dotenvx README: "Commit your
+ * encrypted .env files with your code"), so it warns instead of failing, but only when nothing else
+ * is wrong: every value encrypted, no tracked file holds a `DOTENV_PRIVATE_KEY`, the search for one
+ * was complete, and every other missing rule or exposed file is one of these dotenvx files.
+ * Otherwise the fail stands, saying what the file is.
+ */
+function dotenvxVerdict(
+  report: IgnoreCheckResult,
+  facts: DotenvxFacts,
+  failed: SecurityCheckResult,
+): SecurityCheckResult {
+  const clean = new Set(facts.files.filter((f) => f.plaintext === 0).map((f) => f.path));
+  const names = facts.files.map((f) => f.path).join(", ");
+  const cleanDotEnv = [...clean].some((path) => path.split("/").pop() === ".env");
+  const what = `${names} ${facts.files.length > 1 ? "are" : "is"} encrypted with dotenvx (ECIES on secp256k1): committing it exposes the ciphertext to harvest-now-decrypt-later, and the private key must never be committed`;
+  const blockers = [
+    ...facts.files
+      .filter((f) => f.plaintext > 0)
+      .map((f) => `${f.path} has ${f.plaintext} value(s) not encrypted`),
+    ...facts.privateKeyFiles.map((path) => `${path} holds a DOTENV_PRIVATE_KEY`),
+    ...(facts.unread.length
+      ? [`${facts.unread.length} tracked file(s) were not searched for a private key`]
+      : []),
+    // A clean dotenvx file's own entry, and the `.env` rule that would ignore it, are absent on
+    // purpose; any other gap stands.
+    ...report.missingPatterns
+      .filter((entry) => !clean.has(entry.pattern) && !(entry.pattern === ".env" && cleanDotEnv))
+      .map((entry) => `${JSON.stringify(entry.pattern)}: ${entry.reason}`),
+  ];
+  if (blockers.length > 0) {
+    return { ...failed, detail: `${what}; still a failure: ${blockers.join("; ")}` };
+  }
+  return {
+    ...check,
+    status: "warn",
+    severity: "medium",
+    detail: `${what}. Every value is encrypted and no tracked file holds a DOTENV_PRIVATE_KEY, so this warns instead of failing`,
+    files: [...clean],
+    suggestion: DOTENVX_SUGGESTION,
   };
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createECDH, randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -154,5 +155,59 @@ describe("dotenv file presence decides fail or warn in a real Git repository", (
   it("fails when a direnv .envrc exists", async () => {
     const result = await verdict({ ".envrc": "export A=1\n" }, "# none\n");
     assert.equal(result.status, "fail");
+  });
+
+  // A dotenvx-encrypted .env, hand-written from dotenvx's README (shape only, made at run time).
+  const dotenvx = (...extra: string[]) =>
+    [
+      "#/-------------------[DOTENV_PUBLIC_KEY]--------------------/",
+      `DOTENV_PUBLIC_KEY="${createECDH("secp256k1").generateKeys("hex", "compressed")}"`,
+      `API_TOKEN="encrypted:${randomBytes(90).toString("base64")}"`,
+      `export DB_URL=encrypted:${randomBytes(90).toString("base64")}`,
+      ...extra,
+    ].join("\n");
+  const DOTENVX_IGNORE = ".env.local\n.env.*.local\n.env.keys\n";
+  const SAYS =
+    /\.env is encrypted with dotenvx \(ECIES on secp256k1\): committing it exposes the ciphertext to harvest-now-decrypt-later, and the private key must never be committed/;
+
+  it("warns, naming dotenvx and its curve, on a committed .env whose every value is encrypted", async () => {
+    const result = await verdict({ ".env": dotenvx("EMPTY=") }, DOTENVX_IGNORE, [".env"]);
+    assert.equal(result.status, "warn");
+    assert.equal(result.severity, "medium");
+    assert.match(result.detail, SAYS);
+    assert.match(result.detail, /so this warns instead of failing$/);
+    assert.deepEqual(result.files, [".env"]);
+    assert.match(result.suggestion ?? "", /DOTENV_PRIVATE_KEY/);
+  });
+
+  it("keeps the fail, saying why, on a plaintext value, a tracked private key or another gap", async () => {
+    const key = `DOTENV_PRIVATE_KEY="${randomBytes(32).toString("hex")}"\n`;
+    for (const [files, ignore, track, why] of [
+      [
+        { ".env": dotenvx("PORT=3000") },
+        DOTENVX_IGNORE,
+        [".env"],
+        /\.env has 1 value\(s\) not encrypted/,
+      ],
+      [
+        { ".env": dotenvx(), "ci/deploy.sh": key },
+        DOTENVX_IGNORE,
+        [".env", "ci/deploy.sh"],
+        /ci\/deploy\.sh holds a DOTENV_PRIVATE_KEY/,
+      ],
+      [
+        { ".env": dotenvx() },
+        ".env.local\n.env.*.local\n",
+        [".env"],
+        /"\.env\.keys": dotenvx private keys/,
+      ],
+    ] as const) {
+      const result = await verdict(files, ignore, [...track]);
+      assert.equal(result.status, "fail");
+      assert.equal(result.severity, "high");
+      assert.match(result.detail, SAYS);
+      assert.match(result.detail, /; still a failure: /);
+      assert.match(result.detail, why);
+    }
   });
 });
