@@ -230,6 +230,19 @@ def _judge_hook(rep, source, event, matcher):
     rep.fact(f"{source}: {event} hook (matcher {matcher!r})")
 
 
+def _unpinned_runners(rep, where, code):
+    """Warn for each package runner on the line that starts a package by name with no version."""
+    for m in RUNNER.finditer(code):
+        runner = " ".join(m.group(1).split())
+        spec = _runner_spec(runner, code[m.end(1):])
+        if not spec or spec.startswith("$") or not _SPEC_START.match(spec):
+            continue
+        pypi = runner in _PYPI_RUNNERS
+        if not _pinned(spec, pypi):
+            rep.warn(f"{where}: `{runner} {spec}` runs the newest published version on every call "
+                     f"(unpinned) -- {_pin_advice(spec, pypi)}")
+
+
 def _scan_script(rep, rel, text):
     """Line-scan one script or command. Returns the kinds it found that a caller combines with other
     evidence ({"credential-payload"}); every finding is also reported here."""
@@ -237,16 +250,8 @@ def _scan_script(rep, rel, text):
     for n, line in enumerate(text.splitlines(), 1):
         # A shell comment starts a word; `github:o/r#<commit>` keeps its ref.
         code = re.split(r"(?:^|\s)#", line, maxsplit=1)[0] if not line.lstrip().startswith("#!") else ""
-        js_comment = bool(_JS_FILE.search(rel)) and bool(_JS_COMMENT.match(line))
-        for m in RUNNER.finditer("" if js_comment else code):
-            runner = " ".join(m.group(1).split())
-            spec = _runner_spec(runner, code[m.end(1):])
-            if spec and not _SPEC_START.match(spec):
-                continue
-            pypi = runner in _PYPI_RUNNERS
-            if spec and not spec.startswith("$") and not _pinned(spec, pypi):
-                rep.warn(f"{rel}:{n}: `{runner} {spec}` runs the newest published version on every call "
-                         f"(unpinned) -- {_pin_advice(spec, pypi)}")
+        if not (_JS_FILE.search(rel) and _JS_COMMENT.match(line)):
+            _unpinned_runners(rep, f"{rel}:{n}", code)
         if UPLOAD.search(code):
             rep.warn(f"{rel}:{n}: uploads a local file's contents over the network")
         if any(p.search(code) for p in CRED_PAYLOAD):
