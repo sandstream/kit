@@ -13,6 +13,8 @@ import { extname, join } from "node:path";
 import { listProjectFiles } from "./standards-javascript-files.js";
 
 export interface SuppressionMarker {
+  /** Stable baseline id for the marker's kind: the ratchet freezes a count per file and kind. */
+  kind: string;
   /** The scanner the marker switches off. */
   tool: string;
   /** Matches the comment text right after its opener. */
@@ -21,29 +23,37 @@ export interface SuppressionMarker {
 
 /** Every suppression marker the ratchet counts, one row per marker spelling. */
 export const SUPPRESSION_MARKERS: readonly SuppressionMarker[] = [
-  { tool: "semgrep", pattern: /^nosemgrep\b/i },
-  { tool: "eslint", pattern: /^eslint-disable(?:-next-line|-line)?\b/ },
-  { tool: "typescript", pattern: /^@ts-(?:ignore|expect-error|nocheck)\b/ },
-  { tool: "biome", pattern: /^biome-ignore\b/ },
-  { tool: "deno", pattern: /^deno-lint-ignore\b/ },
-  { tool: "prettier", pattern: /^prettier-ignore\b/ },
-  { tool: "coverage", pattern: /^(?:c8|v8|istanbul)\s+ignore\b/ },
-  { tool: "flake8/ruff", pattern: /^noqa\b/i },
-  { tool: "bandit", pattern: /^nosec\b/ },
-  { tool: "mypy", pattern: /^type:\s*ignore\b/ },
-  { tool: "pyright", pattern: /^pyright:\s*ignore\b/ },
-  { tool: "pylint", pattern: /^pylint:\s*disable\b/ },
-  { tool: "clang-tidy/golangci-lint", pattern: /^nolint(?:nextline|begin)?\b/i },
-  { tool: "shellcheck", pattern: /^shellcheck\s+disable\b/ },
-  { tool: "rubocop", pattern: /^rubocop:\s*disable\b/ },
-  { tool: "trivy", pattern: /^trivy:ignore\b/ },
-  { tool: "tfsec", pattern: /^tfsec:ignore\b/ },
-  { tool: "checkov", pattern: /^checkov:skip\b/ },
-  { tool: "hadolint", pattern: /^hadolint\s+ignore\b/ },
-  { tool: "gitleaks", pattern: /^gitleaks:allow\b/ },
-  { tool: "trufflehog", pattern: /^trufflehog:ignore\b/ },
-  { tool: "kit", pattern: /^kit-ignore\s+\S+:/ },
-  { tool: "kit self-audit", pattern: /^kit-self-audit:\s*(?:allow-[\w-]+|operator-run)\b/ },
+  { kind: "semgrep", tool: "semgrep", pattern: /^nosemgrep\b/i },
+  { kind: "eslint", tool: "eslint", pattern: /^eslint-disable(?:-next-line|-line)?\b/ },
+  { kind: "typescript", tool: "typescript", pattern: /^@ts-(?:ignore|expect-error|nocheck)\b/ },
+  { kind: "biome", tool: "biome", pattern: /^biome-ignore\b/ },
+  { kind: "deno", tool: "deno", pattern: /^deno-lint-ignore\b/ },
+  { kind: "prettier", tool: "prettier", pattern: /^prettier-ignore\b/ },
+  { kind: "coverage", tool: "coverage", pattern: /^(?:c8|v8|istanbul)\s+ignore\b/ },
+  { kind: "flake8-ruff", tool: "flake8/ruff", pattern: /^noqa\b/i },
+  { kind: "bandit", tool: "bandit", pattern: /^nosec\b/ },
+  { kind: "mypy", tool: "mypy", pattern: /^type:\s*ignore\b/ },
+  { kind: "pyright", tool: "pyright", pattern: /^pyright:\s*ignore\b/ },
+  { kind: "pylint", tool: "pylint", pattern: /^pylint:\s*disable\b/ },
+  {
+    kind: "clang-tidy-golangci-lint",
+    tool: "clang-tidy/golangci-lint",
+    pattern: /^nolint(?:nextline|begin)?\b/i,
+  },
+  { kind: "shellcheck", tool: "shellcheck", pattern: /^shellcheck\s+disable\b/ },
+  { kind: "rubocop", tool: "rubocop", pattern: /^rubocop:\s*disable\b/ },
+  { kind: "trivy", tool: "trivy", pattern: /^trivy:ignore\b/ },
+  { kind: "tfsec", tool: "tfsec", pattern: /^tfsec:ignore\b/ },
+  { kind: "checkov", tool: "checkov", pattern: /^checkov:skip\b/ },
+  { kind: "hadolint", tool: "hadolint", pattern: /^hadolint\s+ignore\b/ },
+  { kind: "gitleaks", tool: "gitleaks", pattern: /^gitleaks:allow\b/ },
+  { kind: "trufflehog", tool: "trufflehog", pattern: /^trufflehog:ignore\b/ },
+  { kind: "kit", tool: "kit", pattern: /^kit-ignore\s+\S+:/ },
+  {
+    kind: "kit-self-audit",
+    tool: "kit self-audit",
+    pattern: /^kit-self-audit:\s*(?:allow-[\w-]+|operator-run)\b/,
+  },
 ];
 
 /** Prose and data formats: a marker there documents a scanner, it cannot switch one off. */
@@ -65,10 +75,16 @@ const MAX_BYTES = 2 * 1024 * 1024;
 const MULTILINE_QUOTES = ["```", '"""', "'''", "`"] as const;
 type Carry = { kind: "code"; quote?: string } | { kind: "block" };
 
-/** The marker that starts this comment text, if any. */
-function startsWithMarker(text: string): boolean {
+/** The kind of the marker that starts this comment text, if any. */
+function markerKind(text: string): string | undefined {
   const body = text.replace(/^[\s*!]+/, "");
-  return SUPPRESSION_MARKERS.some((marker) => marker.pattern.test(body));
+  return SUPPRESSION_MARKERS.find((marker) => marker.pattern.test(body))?.kind;
+}
+
+/** The marker kinds a line holds when it starts with one: one kind, or none. */
+function ownKinds(text: string): string[] {
+  const kind = markerKind(text);
+  return kind ? [kind] : [];
 }
 
 /** Length of the comment opener at `i`, or 0. */
@@ -90,19 +106,20 @@ function quoteAt(line: string, i: number): string | undefined {
 }
 
 /** Markers in a comment that starts with one: `# noqa: E501  # type: ignore` holds two. */
-function chainedMarkers(comment: string): number {
-  if (!startsWithMarker(comment)) return 0;
-  let count = 1;
+function chainedMarkers(comment: string): string[] {
+  const first = markerKind(comment);
+  if (!first) return [];
+  const kinds = [first];
   const chained = /\s(?:#|\/\/)/g;
   for (let match = chained.exec(comment); match; match = chained.exec(comment)) {
-    const rest = comment.slice(match.index + match[0].length);
-    if (startsWithMarker(rest)) count++;
+    const kind = markerKind(comment.slice(match.index + match[0].length));
+    if (kind) kinds.push(kind);
   }
-  return count;
+  return kinds;
 }
 
 /** Scan one line of code from `start`; returns the markers on it and the state for the next line. */
-function scanCode(line: string, start: number, quote?: string): { count: number; carry: Carry } {
+function scanCode(line: string, start: number, quote?: string): { kinds: string[]; carry: Carry } {
   let open = quote;
   for (let i = start; i < line.length;) {
     if (open) {
@@ -121,7 +138,7 @@ function scanCode(line: string, start: number, quote?: string): { count: number;
       const comment = line.slice(i + opener);
       const block = line.startsWith("/*", i) && !comment.includes("*/");
       return {
-        count: chainedMarkers(comment),
+        kinds: chainedMarkers(comment),
         carry: block ? { kind: "block" } : { kind: "code" },
       };
     }
@@ -129,39 +146,47 @@ function scanCode(line: string, start: number, quote?: string): { count: number;
     i += open?.length ?? 1;
   }
   const carried = open && (MULTILINE_QUOTES as readonly string[]).includes(open) ? open : undefined;
-  return { count: 0, carry: { kind: "code", quote: carried } };
+  return { kinds: [], carry: { kind: "code", quote: carried } };
 }
 
-function scanLine(line: string, carry: Carry): { count: number; carry: Carry } {
+function scanLine(line: string, carry: Carry): { kinds: string[]; carry: Carry } {
   if (carry.kind === "code") {
     // A `*` line outside any string continues a block comment whose opener we did not see.
     if (!carry.quote && /^\s*\*(?!\/)/.test(line)) {
-      return { count: startsWithMarker(line) ? 1 : 0, carry };
+      return { kinds: ownKinds(line), carry };
     }
     return scanCode(line, 0, carry.quote);
   }
   const close = line.indexOf("*/");
-  const own = startsWithMarker(line) ? 1 : 0;
-  if (close < 0) return { count: own, carry };
+  const own = ownKinds(line);
+  if (close < 0) return { kinds: own, carry };
   const rest = scanCode(line, close + 2);
-  return { count: own + rest.count, carry: rest.carry };
+  return { kinds: [...own, ...rest.kinds], carry: rest.carry };
 }
 
-/** Number of suppression comments in one file's text. Pure. */
-export function countSuppressions(text: string): number {
+/** Suppression comments in one file's text, counted per marker kind (sorted keys). Pure. */
+export function countSuppressionsByKind(text: string): Record<string, number> {
   let carry: Carry = { kind: "code" };
-  let count = 0;
+  const counts = new Map<string, number>();
   for (const line of text.split(/\r?\n/)) {
     const result = scanLine(line, carry);
-    count += result.count;
+    for (const kind of result.kinds) counts.set(kind, (counts.get(kind) ?? 0) + 1);
     carry = result.carry;
   }
-  return count;
+  return Object.fromEntries([...counts].sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/** Number of suppression comments in one file's text, all kinds together. Pure. */
+export function countSuppressions(text: string): number {
+  return Object.values(countSuppressionsByKind(text)).reduce((sum, n) => sum + n, 0);
 }
 
 export interface SuppressionFinding {
   file: string;
+  /** All markers in the file, every kind together. */
   count: number;
+  /** Markers per kind (`SuppressionMarker.kind`), only kinds with at least one. */
+  kinds: Record<string, number>;
 }
 
 export interface SuppressionScan {
@@ -222,8 +247,9 @@ export async function scanSuppressions(cwd: string): Promise<SuppressionScan> {
         issue: `${path}: ${reason}. Suppression comments remain uncounted.`,
       };
     }
-    const count = text === undefined ? 0 : countSuppressions(text);
-    if (count > 0) findings.push({ file: path.split(/[\\/]/).join("/"), count });
+    const kinds = text === undefined ? {} : countSuppressionsByKind(text);
+    const count = Object.values(kinds).reduce((sum, n) => sum + n, 0);
+    if (count > 0) findings.push({ file: path.split(/[\\/]/).join("/"), count, kinds });
   }
   return { findings, didNotRun: false };
 }
