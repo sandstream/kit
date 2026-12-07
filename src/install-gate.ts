@@ -56,6 +56,7 @@ import { installNotes, withNotes } from "./install-gate-notes.js";
 import { untriagedRefusal, type UntriagedScriptsMode } from "./install-gate-untriaged.js";
 import { gemInstall } from "./install-gate-gem.js";
 import { mcpAddLaunch } from "./install-gate-mcp-add.js";
+import { launchedCommand } from "./install-gate-launcher-argv.js";
 import { cargoInstall } from "./install-gate-cargo.js";
 import { goInstall } from "./install-gate-go.js";
 import { brewInstall } from "./install-gate-brew.js";
@@ -1080,51 +1081,65 @@ function noteRequirementFiles(pos: string[], tokens: string[], raw: string[], p:
   }
 }
 
-/** Match one shell segment against the package-manager matchers, mutating `probe`. */
+/**
+ * Match one shell segment against the package-manager matchers, mutating `probe`, then scan the
+ * argv its program launches after `--` or `--command` (install-gate-launcher-argv.ts).
+ */
 function scanSegment(segment: string, probe: InstallProbe): void {
+  const tokens = scanOwnSegment(segment, probe);
+  const launched = tokens && launchedCommand(tokens);
+  if (launched) scanSegment(launched, probe);
+}
+
+/**
+ * The segment's own matchers. Returns its argv after shell prefixes, or null when nothing more
+ * may be read from it: a prefix kit cannot resolve, or an `mcp add` whose launch is scanned.
+ */
+function scanOwnSegment(segment: string, probe: InstallProbe): string[] | null {
   const raw = stripRedirections(shellWords(stripInlineComment(segment))).map(dequote);
   const count = probe.unverifiable.length;
   const tokens = stripCommandPrefix(raw, probe.unverifiable);
   if (probe.unverifiable.length > count) {
     probe.isInstall = true;
-    return;
+    return null;
   }
-  if (tokens.length === 0) return;
+  if (tokens.length === 0) return null;
   tokens[0] = binBase(tokens[0]); // /usr/bin/npm, \npm, ./bin/pnpm → npm/pnpm
   // A flag before the command is a wrapper's (`env -i`, `sudo -i`), never a registry option:
   // drop those from the raw view the matchers read for redirects. Env assignments stay.
   const start = raw.length - tokens.length;
   const cmdRaw = raw.filter((t, i) => i >= start || !t.startsWith("-"));
 
-  if (indirectInstall(tokens, probe) || agentPluginInstall(tokens, probe)) return;
-  if (mcpAddLaunch(tokens, probe, (launch) => scanSegment(launch, probe))) return;
-  if (gemInstall(tokens, probe)) return;
+  if (indirectInstall(tokens, probe) || agentPluginInstall(tokens, probe)) return tokens;
+  if (mcpAddLaunch(tokens, probe, (launch) => scanSegment(launch, probe))) return null;
+  if (gemInstall(tokens, probe)) return tokens;
   const lead = raw.slice(0, start); // env assignments can move a registry: the parsers read them
-  if (REGISTRY_INSTALLS.some((record) => record(tokens, probe, lead))) return;
+  if (REGISTRY_INSTALLS.some((record) => record(tokens, probe, lead))) return tokens;
   const runner = npmRunnerInvocation(tokens);
   if (runner) {
     applyNpmRunner(runner, raw.slice(0, raw.length - tokens.length), probe);
-    return;
+    return tokens;
   }
 
   const hidden = hiddenVerb(tokens, compactPositionals, isValueFlag);
   if (hidden) {
     probe.isInstall = true;
     probe.unverifiable.push(hidden);
-    return;
+    return tokens;
   }
   const pos = compactPositionals(tokens);
-  if (pos.length === 0) return;
+  if (pos.length === 0) return tokens;
 
   // Reviewing, denying and pruning grants write no permission at all. Blocking the review
   // step would push an agent straight to `--all` — the opposite of what this gate wants — so
   // those faces are never an install.
-  if (isApprovalNoop(tokens, pos)) return;
+  if (isApprovalNoop(tokens, pos)) return tokens;
   noteRequirementFiles(pos, tokens, cmdRaw, probe);
 
   for (const m of MATCHERS) {
     if (applyMatcher(m, pos, tokens, cmdRaw, probe)) break; // one matcher per segment
   }
+  return tokens;
 }
 
 interface VerdictFields {
@@ -1252,7 +1267,7 @@ async function triageRefs(
   deps?: GateDeps,
 ): Promise<BashGateVerdict> {
   const checked: GateVerdict[] = [];
-  for (const ref of refs) {
+  for (const ref of new Set(refs)) {
     const v = deps ? await gateInstall(ref, deps) : await gateInstall(ref);
     checked.push(v);
     if (v.decision === "blocked") return untriaged(v.reason, checked);
