@@ -26,6 +26,12 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
       "eslint.config.js",
       ".semgrepignore",
       "src/dependency-floor.test.ts",
+      // The waivers the vulnerability, malware and IaC scans read: a new entry silences a finding,
+      // so it needs a person to merge (kit-research envy-ast-misra-deviation-records-vs-kit).
+      "audit-exceptions.json",
+      "guarddog-exceptions.json",
+      ".trivyignore.yaml",
+      ".checkov.yaml",
     ],
     prefix: [
       ".github/",
@@ -44,6 +50,9 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
       "src/agent-audit.ts",
       "src/utils/redactSecrets.ts",
       ".kit-secretsignore",
+      // The secret scanner's own waivers: fingerprints and the path allowlist.
+      ".gitleaksignore",
+      ".gitleaks.toml",
     ],
     prefix: [
       "src/secrets",
@@ -130,6 +139,9 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
       "src/gate-run.ts",
       "src/cli-policy.ts",
       "src/command-validation.ts",
+      // The dependency allowlist the install policy reads, and the signed approval tokens.
+      ".kit-allowlist.json",
+      ".kit-approvals.jsonl",
     ],
     prefix: [
       // Every module the install gate is built from, not only its entry file.

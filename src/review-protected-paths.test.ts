@@ -247,3 +247,35 @@ it("protects the rest of what a gate's verdict is computed from, as exact files"
     );
   }
 });
+
+it("protects the exception files the scanners and gates read their waivers from", () => {
+  // kit-research envy-ast-misra-deviation-records-vs-kit: 6 of 9 exception files were not protected,
+  // so a pull request could add a waiver and pass the scan that the waiver silenced.
+  const exceptionFiles = [
+    { path: "audit-exceptions.json", classes: ["github"] },
+    { path: "guarddog-exceptions.json", classes: ["github"] },
+    { path: ".trivyignore.yaml", classes: ["github"] },
+    { path: ".checkov.yaml", classes: ["github"] },
+    { path: ".gitleaksignore", classes: ["secrets"] },
+    { path: ".gitleaks.toml", classes: ["secrets"] },
+    { path: ".kit-allowlist.json", classes: ["permissions"] },
+    { path: ".kit-approvals.jsonl", classes: ["permissions"] },
+  ];
+  for (const rules of [loadProtectedPathRules(process.cwd()), DEFAULT_PROTECTED_PATH_RULES]) {
+    assert.deepEqual(
+      classifyProtectedPaths(
+        exceptionFiles.map((file) => file.path),
+        rules,
+      ),
+      exceptionFiles,
+    );
+    // Exact files: the code that reads them and same-named neighbours stay ordinary.
+    assert.deepEqual(
+      classifyProtectedPaths(
+        ["src/audit-exceptions.ts", "docs/guarddog-exceptions.md", ".kit-allowlist.json.bak"],
+        rules,
+      ),
+      [],
+    );
+  }
+});

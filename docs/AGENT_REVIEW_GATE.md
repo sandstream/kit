@@ -38,8 +38,10 @@ pull-request workflow finishes. Once every check on the head commit has finished
   `utils/powershell-download-exec`; the signed profile in `profile/schema`, `profile/sign`,
   `signed-file-pair` and `identity`; and the gate entries `cli`, `gate`, `gate-run`, `cli-policy`
   and `command-validation`, again each as its exact file), `docs/adr/` with the code that enforces
-  it, `.kit-baseline.json`, `scripts/prepush*`, `eslint.config.js`, `.semgrepignore` and
-  `.kit-secretsignore`. The rules come from the default branch, never from the pull request;
+  it, `.kit-baseline.json`, `scripts/prepush*`, `eslint.config.js`, `.semgrepignore`,
+  `.kit-secretsignore`, and the other exception files a scan or gate reads a waiver from
+  (`audit-exceptions.json`, `guarddog-exceptions.json`, `.trivyignore.yaml`, `.checkov.yaml`,
+  `.gitleaksignore`, `.gitleaks.toml`, `.kit-allowlist.json` and `.kit-approvals.jsonl`). The rules come from the default branch, never from the pull request;
 - no changed module is _wide_: imported by 20 or more non-test modules
   (`src/review-protected-paths-wide.ts`, counted on the default branch so a pull request cannot
   shrink the count). A file many others depend on goes to a person as a protected path does.
