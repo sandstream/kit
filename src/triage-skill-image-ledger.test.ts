@@ -136,7 +136,9 @@ describe("kit triage skill: image ledger", () => {
     if (out === null) return;
     assert.match(out, /2 image reference\(s\): 1 digest-pinned, 1 tag only, 0 latest or no tag/);
   });
+});
 
+describe("kit triage skill: image ledger, signed at publish", () => {
   it("says signed at publish, not verified at pull when the repo signs the namespace", async (t) => {
     const out = await triage(t, {
       ".github/workflows/images.yml":
@@ -145,7 +147,7 @@ describe("kit triage skill: image ledger", () => {
     });
     if (out === null) return;
     assert.match(out, /signed at publish, not verified at pull/);
-    assert.match(out, /ghcr\.io\/acme/);
+    assert.ok(out.includes("signs images in ghcr.io/acme with `cosign sign`"), out);
     // One line, scored as a fact: the tag-only warning already carries the score.
     assert.equal(imageWarnings(out).length, 1, out);
   });
@@ -174,7 +176,9 @@ describe("kit triage skill: image ledger", () => {
     if (out === null) return;
     assert.doesNotMatch(out, /image ledger/);
   });
+});
 
+describe("kit triage skill: image ledger, hostile input", () => {
   it("never prints control characters or fake report lines from a skill's files", async (t) => {
     const files: Record<string, string> = {
       "skills/probe/compose.yml":
