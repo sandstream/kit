@@ -57,6 +57,24 @@ function isDelegateFile(name: string, dir: string): boolean {
   );
 }
 
+interface ManifestOptions {
+  excludeProviders: boolean;
+  delegate: boolean;
+  jsLockfiles: boolean;
+}
+
+/** True when the walk lists `name` in `dir` as a dependency file. */
+function isManifest(name: string, dir: string, opts: ManifestOptions): boolean {
+  if (opts.delegate) return isDelegateFile(name, dir);
+  return CHECK_FILES.has(name) || (opts.jsLockfiles && UNAUDITED_JS_LOCKFILES.has(name));
+}
+
+/** True when the walk goes down into the directory `name` in `dir`. */
+function descendsInto(name: string, dir: string, opts: ManifestOptions): boolean {
+  if (SKIPPED_DIRS.has(name)) return false;
+  return !(opts.excludeProviders && name === "providers" && basename(dir) === ".terraform");
+}
+
 export async function findOsvManifests(
   root: string,
   { excludeProviders = false, delegate = false, jsLockfiles = false } = {},
@@ -64,6 +82,7 @@ export async function findOsvManifests(
   files: string[];
   incomplete: boolean;
 }> {
+  const opts = { excludeProviders, delegate, jsLockfiles };
   let remaining = MAX_ENTRIES;
   let incomplete = false;
   const files: string[] = [];
@@ -81,14 +100,9 @@ export async function findOsvManifests(
         return;
       }
       const path = join(dir, entry.name);
-      const expected = delegate
-        ? isDelegateFile(entry.name, dir)
-        : CHECK_FILES.has(entry.name) || (jsLockfiles && UNAUDITED_JS_LOCKFILES.has(entry.name));
-      if (expected && (entry.isFile() || (delegate && entry.isSymbolicLink())))
-        files.push(relative(root, path));
-      if (!entry.isDirectory() || SKIPPED_DIRS.has(entry.name)) continue;
-      if (excludeProviders && entry.name === "providers" && basename(dir) === ".terraform")
-        continue;
+      const listed = entry.isFile() || (delegate && entry.isSymbolicLink());
+      if (listed && isManifest(entry.name, dir, opts)) files.push(relative(root, path));
+      if (!entry.isDirectory() || !descendsInto(entry.name, dir, opts)) continue;
       if (depth >= MAX_DEPTH) incomplete = true;
       else await walk(path, depth + 1);
     }
