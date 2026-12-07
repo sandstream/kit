@@ -2122,6 +2122,20 @@
       "x-kit-mcp": true,
       "x-kit-stability": "stable"
     },
+    "mod": {
+      "kind": "command",
+      "summary": "kit's Claude Code mod, kit-health, shipped in this kit: what is installed (kit mod [--json]); install installs it from this kit's plugins/ folder, update brings an installed one to this kit's version (kit upgrade --self runs it); never installs it unasked",
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "human",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "monkey-test": {
       "commands": {
         "desktop": {

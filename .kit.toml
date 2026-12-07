@@ -97,3 +97,15 @@ path = "src/claude-sandbox-network.ts"
 match = "keyed-secret"
 reason = "Claude Code settings key names (sandbox.network.*), not secret values"
 reviewed = "2026-11-28"
+
+[[scan.allow]]
+path = "plugins/kit-health/hooks/register.tsx"
+match = "keyed-secret"
+reason = "atom key names of the mod state (statusError, isSecurityOpen and the rest), declared in plugins/kit-health/types/index.d.ts, not secret values"
+reviewed = "2026-12-07"
+
+[[scan.allow]]
+path = "plugins/kit-health/hooks/run.ts"
+match = "keyed-secret"
+reason = "atom key names of the mod state (statusError, isSecurityOpen and the rest), declared in plugins/kit-health/types/index.d.ts, not secret values"
+reviewed = "2026-12-07"
