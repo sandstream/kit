@@ -247,12 +247,7 @@ export async function ensureBumblebee(opts: EnsureOptions = {}): Promise<EnsureR
   // re-download to re-establish trust via the pinned tarball checksum.
 
   if (opts.allowDownload === false) {
-    return {
-      kind: "network",
-      reason: opts.skippedIn
-        ? `scanner not installed — download skipped in a ${opts.skippedIn} session`
-        : "scanner not cached and downloads are disabled (KIT_NO_DOWNLOAD)",
-    };
+    return { kind: "network", reason: noDownloadReason(opts.skippedIn) };
   }
 
   // Downloading requires a supported release target — bumblebee ships
@@ -280,6 +275,13 @@ export async function ensureBumblebee(opts: EnsureOptions = {}): Promise<EnsureR
       reason: `${isIntegrity ? "integrity check failed" : "download failed"}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
+}
+
+/** Why an uncached scanner was not fetched: the agent session it was skipped in, or KIT_NO_DOWNLOAD. */
+function noDownloadReason(skippedIn: string | undefined): string {
+  return skippedIn
+    ? `scanner not installed — download skipped in a ${skippedIn} session`
+    : "scanner not cached and downloads are disabled (KIT_NO_DOWNLOAD)";
 }
 
 async function downloadAndInstall(
