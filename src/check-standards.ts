@@ -1,6 +1,7 @@
 /** Evaluate standards measurements against thresholds and accepted baseline magnitudes. */
 import { BASELINE_FILE } from "./baseline.js";
 import { scanGeneral, type GeneralScan } from "./standards-general-scan.js";
+import type { SuppressionFinding } from "./standards-suppressions.js";
 export {
   scanGeneral,
   parseLizardCsv,
@@ -83,9 +84,19 @@ export const complexityMetricKey = (f: {
 }): string => `${complexityKey(f)}|ccn=${f.ccn}|length=${f.length}`;
 /** Stable baseline key for a size finding. */
 export const sizeKey = (f: { file: string }): string => f.file;
-/** Frozen suppression-comment count for one file (`standards.suppression_metrics`). */
-export const suppressionMetricKey = (f: { file: string; count: number }): string =>
-  `${f.file}|suppressions=${f.count}`;
+/**
+ * Frozen suppression-comment counts for one file (`standards.suppression_metrics`): one entry per
+ * marker kind, `<file>|suppressions:<kind>=<count>`. Baselines frozen before per-kind keys hold one
+ * total per file, `<file>|suppressions=<count>`, which the ratchet still reads (see below).
+ */
+export const suppressionMetricKeys = (f: {
+  file: string;
+  kinds: Record<string, number>;
+}): string[] =>
+  Object.entries(f.kinds)
+    .filter(([, count]) => count > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([kind, count]) => `${f.file}|suppressions:${kind}=${count}`);
 /** Frozen magnitude for a known oversized file; stored beside its identity key. */
 export const sizeMetricKey = (f: { file: string; lines: number }): string =>
   `${sizeKey(f)}|lines=${f.lines}`;
@@ -114,13 +125,41 @@ function sizeMetricMap(entries: string[]): Map<string, number> {
   return metrics;
 }
 
-function suppressionMetricMap(entries: string[]): Map<string, number> {
-  const metrics = new Map<string, number>();
+interface FrozenSuppressions {
+  /** Per file, per kind. A file listed here is read per kind. */
+  byKind: Map<string, Map<string, number>>;
+  /** Per file, one total: an entry frozen before per-kind keys, read as before. */
+  total: Map<string, number>;
+}
+
+function suppressionMetricMap(entries: string[]): FrozenSuppressions {
+  const frozen: FrozenSuppressions = { byKind: new Map(), total: new Map() };
   for (const entry of entries) {
-    const match = /^(.*)\|suppressions=(\d+)$/.exec(entry);
-    if (match) metrics.set(match[1]!, Number(match[2]));
+    const kinded = /^(.*)\|suppressions:([a-z0-9-]+)=(\d+)$/.exec(entry);
+    if (kinded) {
+      const kinds = frozen.byKind.get(kinded[1]!) ?? new Map<string, number>();
+      kinds.set(kinded[2]!, Number(kinded[3]));
+      frozen.byKind.set(kinded[1]!, kinds);
+      continue;
+    }
+    const legacy = /^(.*)\|suppressions=(\d+)$/.exec(entry);
+    if (legacy) frozen.total.set(legacy[1]!, Number(legacy[2]));
   }
-  return metrics;
+  return frozen;
+}
+
+/** How a file's markers exceed what was frozen for it: empty when nothing rose. */
+function suppressionGrowth(finding: SuppressionFinding, frozen: FrozenSuppressions): string[] {
+  const kinds = frozen.byKind.get(finding.file);
+  const total = frozen.total.get(finding.file);
+  if (!kinds && total !== undefined) {
+    // Old-format entry: one total per file, read as before until the baseline is frozen again.
+    return finding.count > total ? [`${finding.count} suppression(s), ${total} frozen`] : [];
+  }
+  return Object.entries(finding.kinds)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .filter(([kind, count]) => count > (kinds?.get(kind) ?? 0))
+    .map(([kind, count]) => `${kind}: ${count} suppression(s), ${kinds?.get(kind) ?? 0} frozen`);
 }
 
 function isGeneratedStandardsMetadata(file: string): boolean {
@@ -270,8 +309,9 @@ const SUPPRESSIONS = "suppressions (comment markers)";
 export const TEST_FILE = /\.(?:test|spec)\.|(?:^|\/)(?:tests?|__tests__)\//;
 
 /**
- * Suppression ratchet: per file, the comments that switch a check off may fall but never rise.
- * A file absent from `suppression_metrics` has a frozen count of zero.
+ * Suppression ratchet: per file and marker kind, the comments that switch a check off may fall but
+ * never rise, so swapping one kind for another at the same total fails. A file absent from
+ * `suppression_metrics` has a frozen count of zero for every kind.
  */
 function suppressionResult(
   scan: GeneralScan["suppressions"],
@@ -285,7 +325,9 @@ function suppressionResult(
   }
   const frozen = suppressionMetricMap(baseline?.suppressionMetrics ?? []);
   const present = scan.findings.filter((finding) => finding.count > 0);
-  const fresh = present.filter((finding) => finding.count > (frozen.get(finding.file) ?? 0));
+  const fresh = present
+    .map((finding) => ({ file: finding.file, growth: suppressionGrowth(finding, frozen) }))
+    .filter((finding) => finding.growth.length > 0);
   const inTests = fresh.filter((finding) => TEST_FILE.test(finding.file)).length;
   return buildResult({
     name: SUPPRESSIONS,
@@ -294,9 +336,7 @@ function suppressionResult(
     enforce,
     passDetail: "no comment switches a check off",
     freshDetail: `${fresh.length} file(s) gained a suppression comment (${inTests} test file(s)); fix the finding, or freeze the new count in the open`,
-    files: fresh
-      .slice(0, 10)
-      .map((f) => `${f.file} (${f.count} suppression(s), ${frozen.get(f.file) ?? 0} frozen)`),
+    files: fresh.slice(0, 10).map((f) => `${f.file} (${f.growth.join("; ")})`),
   });
 }
 
@@ -405,6 +445,6 @@ export async function collectStandardsKeys(
         .map(sizeMetricKey);
   const suppressionMetrics = (scan.suppressions?.findings ?? [])
     .filter((f) => f.count > 0)
-    .map(suppressionMetricKey);
+    .flatMap(suppressionMetricKeys);
   return { complexity, complexityMetrics, duplication, size, sizeMetrics, suppressionMetrics };
 }

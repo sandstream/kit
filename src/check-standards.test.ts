@@ -10,7 +10,7 @@ import {
   complexityMetricKey,
   sizeKey,
   sizeMetricKey,
-  suppressionMetricKey,
+  suppressionMetricKeys,
   DEFAULT_STANDARDS_THRESHOLDS,
   type GeneralScan,
 } from "./check-standards.js";
@@ -99,7 +99,10 @@ const DIRTY_SCAN: GeneralScan = {
     didNotRun: false,
   },
   size: { findings: [{ file: "src/huge.ts", lines: 1200 }], didNotRun: false },
-  suppressions: { findings: [{ file: "src/huge.ts", count: 1 }], didNotRun: false },
+  suppressions: {
+    findings: [{ file: "src/huge.ts", count: 1, kinds: { eslint: 1 } }],
+    didNotRun: false,
+  },
 };
 
 describe("check-standards — checkStandards gating", () => {
@@ -246,45 +249,73 @@ it("allows append-only changelog growth while retaining its frozen size identity
 });
 
 describe("check-standards — suppression ratchet", () => {
-  const withMarkers = (...findings: Array<{ file: string; count: number }>): GeneralScan => ({
+  type Kinds = Record<string, number>;
+  const total = (kinds: Kinds) => Object.values(kinds).reduce((sum, n) => sum + n, 0);
+  const withMarkers = (...findings: Array<{ file: string; kinds: Kinds }>): GeneralScan => ({
     ...CLEAN_SCAN,
-    suppressions: { findings, didNotRun: false },
+    suppressions: {
+      findings: findings.map((f) => ({ ...f, count: total(f.kinds) })),
+      didNotRun: false,
+    },
   });
-  const frozen = { suppressionMetrics: [suppressionMetricKey({ file: "src/a.ts", count: 2 })] };
-  const run = async (scan: GeneralScan, enforce = true) =>
-    (await checkStandards({ scan, enforce, baseline: frozen })).find((x) =>
+  // Frozen per kind: src/a.ts holds one eslint and one kit-ignore marker.
+  const frozen = {
+    suppressionMetrics: suppressionMetricKeys({ file: "src/a.ts", kinds: { eslint: 1, kit: 1 } }),
+  };
+  const run = async (scan: GeneralScan, enforce = true, baseline = frozen) =>
+    (await checkStandards({ scan, enforce, baseline })).find((x) =>
       x.name.startsWith("suppressions"),
     );
 
+  it("writes one baseline entry per marker kind", () => {
+    assert.deepEqual(frozen.suppressionMetrics, [
+      "src/a.ts|suppressions:eslint=1",
+      "src/a.ts|suppressions:kit=1",
+    ]);
+  });
+
   it("fails a new marker in a frozen file under --enforce, and warns without it", async () => {
-    const scan = withMarkers({ file: "src/a.ts", count: 3 });
+    const scan = withMarkers({ file: "src/a.ts", kinds: { eslint: 2, kit: 1 } });
     const fail = await run(scan);
     assert.equal(fail?.status, "fail");
-    assert.match(fail?.files?.[0] ?? "", /src\/a\.ts \(3 suppression\(s\), 2 frozen\)/);
+    assert.deepEqual(fail?.files, ["src/a.ts (eslint: 2 suppression(s), 1 frozen)"]);
     assert.equal((await run(scan, false))?.status, "warn");
     assert.equal((await run(scan, false))?.severity, "medium");
   });
 
-  it("passes a removed marker: the count may fall freely", async () => {
-    const lower = await run(withMarkers({ file: "src/a.ts", count: 1 }));
+  it("fails a swapped marker: a new kind in a file fails even when the total is unchanged", async () => {
+    // kit-research envy-ast-misra-deviation-records-vs-kit: eslint-disable became @ts-ignore and
+    // kit-ignore became nosemgrep, and a per-file count read it as baseline-frozen.
+    const r = await run(withMarkers({ file: "src/a.ts", kinds: { typescript: 1, semgrep: 1 } }));
+    assert.equal(r?.status, "fail");
+    assert.deepEqual(r?.files, [
+      "src/a.ts (semgrep: 1 suppression(s), 0 frozen; typescript: 1 suppression(s), 0 frozen)",
+    ]);
+  });
+
+  it("passes a removed marker: the count of each kind may fall freely", async () => {
+    const lower = await run(withMarkers({ file: "src/a.ts", kinds: { eslint: 1 } }));
     assert.equal(lower?.status, "warn");
     assert.equal(lower?.severity, "low");
     assert.equal((await run(withMarkers()))?.status, "pass");
   });
 
-  it("passes a moved marker: same file, same count", async () => {
-    const moved = await run(withMarkers({ file: "src/a.ts", count: 2 }));
+  it("passes a moved marker: same file, same kinds, same counts", async () => {
+    const moved = await run(withMarkers({ file: "src/a.ts", kinds: { kit: 1, eslint: 1 } }));
     assert.equal(moved?.status, "warn");
     assert.equal(moved?.severity, "low");
   });
 
   it("fails a new file with any marker, and names test files apart", async () => {
     const r = await run(
-      withMarkers({ file: "src/a.ts", count: 2 }, { file: "src/b.test.ts", count: 1 }),
+      withMarkers(
+        { file: "src/a.ts", kinds: { eslint: 1, kit: 1 } },
+        { file: "src/b.test.ts", kinds: { semgrep: 1 } },
+      ),
     );
     assert.equal(r?.status, "fail");
     assert.match(r?.detail ?? "", /1 file\(s\) gained a suppression comment \(1 test file\(s\)\)/);
-    assert.deepEqual(r?.files, ["src/b.test.ts (1 suppression(s), 0 frozen)"]);
+    assert.deepEqual(r?.files, ["src/b.test.ts (semgrep: 1 suppression(s), 0 frozen)"]);
   });
 
   it("treats a scan without a suppression count as unverified, failing under --enforce", async () => {
@@ -292,6 +323,45 @@ describe("check-standards — suppression ratchet", () => {
     const r = await run(rest);
     assert.equal(r?.status, "fail");
     assert.equal(r?.didNotRun, true);
+  });
+
+  describe("an old baseline that froze one total per file (`file|suppressions=N`)", () => {
+    const legacy = { suppressionMetrics: ["src/a.ts|suppressions=2"] };
+
+    it("reads the total as before, so a swap at the same count stays baseline-frozen", async () => {
+      const r = await run(
+        withMarkers({ file: "src/a.ts", kinds: { typescript: 1, semgrep: 1 } }),
+        true,
+        legacy,
+      );
+      assert.equal(r?.status, "warn");
+      assert.equal(r?.severity, "low");
+    });
+
+    it("still fails a file whose total rose", async () => {
+      const r = await run(withMarkers({ file: "src/a.ts", kinds: { eslint: 3 } }), true, legacy);
+      assert.equal(r?.status, "fail");
+      assert.deepEqual(r?.files, ["src/a.ts (3 suppression(s), 2 frozen)"]);
+    });
+
+    it("reads a file with per-kind entries per kind, even beside old entries for other files", async () => {
+      const mixed = {
+        suppressionMetrics: [
+          ...legacy.suppressionMetrics,
+          ...suppressionMetricKeys({ file: "src/c.ts", kinds: { eslint: 1 } }),
+        ],
+      };
+      const r = await run(
+        withMarkers(
+          { file: "src/a.ts", kinds: { semgrep: 2 } },
+          { file: "src/c.ts", kinds: { semgrep: 1 } },
+        ),
+        true,
+        mixed,
+      );
+      assert.equal(r?.status, "fail");
+      assert.deepEqual(r?.files, ["src/c.ts (semgrep: 1 suppression(s), 0 frozen)"]);
+    });
   });
 });
 

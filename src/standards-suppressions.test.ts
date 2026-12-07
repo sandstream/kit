@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   countSuppressions,
+  countSuppressionsByKind,
   scanSuppressions,
   SUPPRESSION_MARKERS,
 } from "./standards-suppressions.js";
@@ -45,8 +46,16 @@ describe("standards-suppressions — marker table", () => {
   for (const [tool, line] of Object.entries(SAMPLES)) {
     it(`recognises the ${tool} marker`, () => {
       assert.equal(countSuppressions(line), 1, line);
+      const kind = SUPPRESSION_MARKERS.find((marker) => marker.tool === tool)?.kind ?? "";
+      assert.deepEqual(countSuppressionsByKind(line), { [kind]: 1 }, line);
     });
   }
+
+  it("gives every marker row a distinct baseline kind of lowercase letters, digits and dashes", () => {
+    const kinds = SUPPRESSION_MARKERS.map((marker) => marker.kind);
+    assert.equal(new Set(kinds).size, kinds.length);
+    for (const kind of kinds) assert.match(kind, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+  });
 
   it("recognises every eslint and typescript spelling", () => {
     const lines = [
@@ -103,6 +112,18 @@ describe("standards-suppressions — what is not a suppression", () => {
 describe("standards-suppressions — counting", () => {
   it("counts each chained marker in one comment", () => {
     assert.equal(countSuppressions("import x  # noqa: F401  # type: ignore"), 2);
+    assert.deepEqual(countSuppressionsByKind("import x  # noqa: F401  # type: ignore"), {
+      "flake8-ruff": 1,
+      mypy: 1,
+    });
+  });
+
+  it("counts each kind apart, so a swapped marker shows as a different kind", () => {
+    // kit-research envy-ast-misra-deviation-records-vs-kit: the total stays 2 across the swap.
+    const before = ["// eslint-disable-next-line no-console", "// kit-ignore L3-image-tag: why"];
+    const after = ["// @ts-ignore", "// nosemgrep"];
+    assert.deepEqual(countSuppressionsByKind(before.join("\n")), { eslint: 1, kit: 1 });
+    assert.deepEqual(countSuppressionsByKind(after.join("\n")), { semgrep: 1, typescript: 1 });
   });
 
   it("counts a marker on the first line of a block comment and after its end", () => {
@@ -121,7 +142,9 @@ describe("standards-suppressions — counting", () => {
       writeFileSync(join(dir, "node_modules", "c.js"), "// eslint-disable\n");
       const scan = await scanSuppressions(dir);
       assert.equal(scan.didNotRun, false);
-      assert.deepEqual(scan.findings, [{ file: "src/a.ts", count: 2 }]);
+      assert.deepEqual(scan.findings, [
+        { file: "src/a.ts", count: 2, kinds: { semgrep: 1, typescript: 1 } },
+      ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
