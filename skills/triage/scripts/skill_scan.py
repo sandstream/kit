@@ -332,6 +332,7 @@ def _triage_skill_file(rep, path, scan_dir, label):
     _named_files(rep, os.path.dirname(path), text, scan_dir, label)
     if scan_dir:
         _scan_other_files(rep, os.path.dirname(path), path, label, signals)
+        _sibling("image_ledger.py").judge(rep, os.path.dirname(path), label)
     _concealed_credential_payload(rep, signals, label)
     rep.fact(f"validated local skill at {path} ({len(text)} bytes)")
 
