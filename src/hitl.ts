@@ -14,6 +14,12 @@ export interface HitlBlock {
   steps: string[];
   respondWith: string;
   agentContinuesWith: string;
+  /**
+   * `setup` when the block is a gap in this machine's setup (a tool not installed, a login, a
+   * secret, a scanner that could not finish), not a judgement for a person. Absent means a
+   * decision: a block nobody classified is shown as one rather than filed away as setup.
+   */
+  kind?: "setup";
 }
 
 function stripInfoCommand(command: string | undefined): string {
@@ -72,6 +78,7 @@ export function hitlBlockForService(service: ServiceStatus, config: kitConfig): 
     steps,
     respondWith: `${service.name} configured/authenticated; no secret values pasted`,
     agentContinuesWith: "kit check --category services,secrets",
+    kind: "setup",
   };
 }
 
@@ -136,6 +143,7 @@ export function hitlBlocksForSecrets(secrets: SecretStatus[]): HitlBlock[] {
       steps: [secretSetupStep(source, names), "Run `kit check --category secrets`."],
       respondWith: `${names.join(", ")} available; no secret values pasted`,
       agentContinuesWith: "kit check --category services,secrets",
+      kind: "setup",
     };
   });
 }
@@ -169,6 +177,9 @@ export function hitlBlocksForSecurity(results: SecurityCheckResult[]): HitlBlock
           ? `${r.name} scan complete; no secret values pasted`
           : `${r.name} runs or is intentionally unavailable; no secret values pasted`,
       agentContinuesWith: "kit check --category security",
+      // A scanner that could not run or finish is setup; one that also found something needs
+      // a person to look at the finding.
+      ...(r.hasFindings ? {} : { kind: "setup" as const }),
     }));
 }
 
@@ -184,6 +195,7 @@ function hitlBlocksForDeploy(results: DeployCheckResult[]): HitlBlock[] {
           steps: [`Fix provider CLI setup: ${r.detail}.`, "Run `kit check --category deploy`."],
           respondWith: `${r.provider} deploy env check runs; no secret values pasted`,
           agentContinuesWith: "kit check --category deploy",
+          kind: "setup" as const,
         };
       }
 
@@ -203,6 +215,7 @@ function hitlBlocksForDeploy(results: DeployCheckResult[]): HitlBlock[] {
         steps,
         respondWith: `${r.project}/${r.environment} deploy env names present; no secret values pasted`,
         agentContinuesWith: "kit check --category deploy",
+        kind: "setup" as const,
       };
     });
 }
@@ -240,4 +253,65 @@ export function formatHitlBlock(block: HitlBlock): string {
 
 export function formatHitlBlocks(blocks: HitlBlock[]): string {
   return blocks.map(formatHitlBlock).join("\n\n");
+}
+
+/**
+ * `a did not run` and `b did not run` → `a, b did not run`: the words the strings share at the end
+ * are written once. Identical strings stay one string; strings with no shared ending are joined.
+ */
+function joinShared(texts: readonly string[]): string {
+  const unique = [...new Set(texts)];
+  if (unique.length === 1) return unique[0];
+  const words = unique.map((t) => t.split(" "));
+  let shared = 0;
+  const shortest = Math.min(...words.map((w) => w.length));
+  while (
+    shared < shortest - 1 &&
+    words.every((w) => w[w.length - 1 - shared] === words[0][words[0].length - 1 - shared])
+  ) {
+    shared++;
+  }
+  if (shared === 0) return unique.join("; ");
+  const suffix = words[0].slice(-shared).join(" ");
+  return `${words.map((w) => w.slice(0, -shared).join(" ")).join(", ")} ${suffix}`;
+}
+
+/**
+ * Blocks that share a cause, merged into one: the same owner, reason, steps and re-check. Two rows
+ * that need the same missing tool printed two identical "Do this" blocks on kit's own repository
+ * (trivy, for its container and IaC scans); a person does the step once.
+ */
+export function mergeHitlBlocks(blocks: readonly HitlBlock[]): HitlBlock[] {
+  const groups = new Map<string, HitlBlock[]>();
+  for (const b of blocks) {
+    const key = JSON.stringify([b.kind ?? "", b.owner, b.reason, b.steps, b.agentContinuesWith]);
+    groups.set(key, [...(groups.get(key) ?? []), b]);
+  }
+  return [...groups.values()].map((group) =>
+    group.length === 1
+      ? group[0]
+      : {
+          ...group[0],
+          blocker: joinShared(group.map((b) => b.blocker)),
+          respondWith: joinShared(group.map((b) => b.respondWith)),
+        },
+  );
+}
+
+/** Decisions first, under their own heading, then setup gaps under one that says they are setup. */
+export function formatHitlSections(blocks: readonly HitlBlock[]): string {
+  const merged = mergeHitlBlocks(blocks);
+  const decisions = merged.filter((b) => b.kind !== "setup");
+  const setup = merged.filter((b) => b.kind === "setup");
+  const sections: string[] = [];
+  if (decisions.length > 0) {
+    sections.push(`Decisions for a person (${decisions.length})\n\n${formatHitlBlocks(decisions)}`);
+  }
+  if (setup.length > 0) {
+    sections.push(
+      `Setup gaps, not decisions (${setup.length}): a tool, login, secret or scan this ` +
+        `machine lacks\n\n${formatHitlBlocks(setup)}`,
+    );
+  }
+  return sections.join("\n\n");
 }

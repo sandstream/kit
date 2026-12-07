@@ -21,6 +21,16 @@ const keyring = {
   verification: { state: "verified" },
 };
 
+/** The fixture's pid once its file holds one, never 0 or this process (which `kill` would end). */
+function fixturePid(path: string): number | undefined {
+  if (!existsSync(path)) return undefined;
+  const text = readFileSync(path, "utf8").trim();
+  const pid = Number(text);
+  if (!/^[0-9]+$/.test(text) || !Number.isSafeInteger(pid) || pid <= 0) return undefined;
+  assert.notEqual(pid, process.pid, "status fixture reported the test runner's own pid");
+  return pid;
+}
+
 async function probe(options: {
   env?: NodeJS.ProcessEnv;
   args?: string[];
@@ -42,7 +52,11 @@ async function probe(options: {
   // Values enter the generated script as base64, never as source text.
   const b64 = (value: string) =>
     `Buffer.from(${JSON.stringify(Buffer.from(value).toString("base64"))}, "base64").toString()`;
-  const source = `process.stdout.write(${b64(stdout)}, () => { ${options.signal ? `require("node:fs").writeFileSync(${b64(pidPath)}, String(process.pid)); setInterval(() => {}, 1000);` : ""} });\n`;
+  // The pid file appears only once it is complete (write aside, then rename): a reader that
+  // saw it created but still empty read pid 0, and on Windows `process.kill(0)` terminates
+  // the calling process, so the test file itself exited 1 after its last passing subtest.
+  const signalBody = `const fs = require("node:fs"); fs.writeFileSync(${b64(`${pidPath}.tmp`)}, String(process.pid)); fs.renameSync(${b64(`${pidPath}.tmp`)}, ${b64(pidPath)}); setInterval(() => {}, 1000);`;
+  const source = `process.stdout.write(${b64(stdout)}, () => { ${options.signal ? signalBody : ""} });\n`;
   if (windows) {
     // Native Windows needs a PE executable. Node loads `login` from the test
     // cwd as its entry script; remaining status flags stay untouched.
@@ -55,24 +69,30 @@ async function probe(options: {
   } else {
     writeFileSync(command, `#!${process.execPath}\n${source}`, { mode: 0o755 });
   }
+  const pending = checkInfisicalStatus({
+    command,
+    cwd: nested,
+    env: options.env ?? {},
+    args: options.args,
+  });
+  // Handled from the start: a rejection while the loop below waits is not "unhandled".
+  const settled = pending.catch(() => undefined);
+  let childPid: number | undefined;
   try {
-    const pending = checkInfisicalStatus({
-      command,
-      cwd: nested,
-      env: options.env ?? {},
-      args: options.args,
-    });
     if (options.signal) {
       // Parent-initiated termination exposes execFile's signal verdict on
       // Windows; self-signalling inside the child can instead exit cleanly.
-      for (let i = 0; i < 300 && !existsSync(pidPath); i++) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
+      for (let i = 0; i < 300 && childPid === undefined; i++) {
+        childPid = fixturePid(pidPath);
+        if (childPid === undefined) await new Promise((resolve) => setTimeout(resolve, 10));
       }
-      assert.ok(existsSync(pidPath), "status fixture did not reach its running state");
-      process.kill(Number(readFileSync(pidPath, "utf8")), "SIGTERM");
+      assert.ok(childPid !== undefined, "status fixture did not reach its running state");
+      process.kill(childPid, "SIGTERM");
     }
     return await pending;
   } finally {
+    // Remove the folder only once the probe has settled, so its child no longer runs from it.
+    await settled;
     // Windows can hold the just-run infisical.exe for a moment (EBUSY); retry the cleanup.
     rmTemp(dir);
   }

@@ -67,11 +67,12 @@ describe("gate-bash refusal wording (compiled CLI)", () => {
     assert.match(r.stderr, /Triage it first/);
   });
 
-  it("refuses a command that cannot be undone with exit 2, asks for the person, no triage advice", () => {
+  it("refuses a command that cannot be undone with exit 2, names the agent's step, no triage advice", () => {
     const r = gateBash("git push --force origin feature");
     assert.equal(r.exitCode, 2);
     assert.match(r.stderr, /cannot be undone: force push/);
-    assert.match(r.stderr, /Ask the person to run it/);
+    assert.match(r.stderr, /Push the rewritten history to a new branch/);
+    assert.doesNotMatch(r.stderr, /Ask the person/);
     assert.doesNotMatch(r.stderr, /Triage it first/);
     assert.equal(gateBash("git push origin feature").exitCode, 0);
   });

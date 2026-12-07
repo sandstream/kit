@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { irreversibleCommand } from "./install-gate-irreversible.js";
 import { decideBashGate } from "./install-gate.js";
+import { NEXT_STEPS } from "./install-gate-next-step.js";
 
 // The owner chose the strict option: gate-bash passed every one of these with exit 0.
 const BLOCKED: Array<[string, string, string]> = [
@@ -181,12 +182,21 @@ describe("install gate: commands that cannot be undone", () => {
     });
   }
 
-  it("blocks in the gate itself, names the class and asks for the person", async () => {
+  it("blocks in the gate itself, names the class and the agent's own step", async () => {
     const verdict = await decideBashGate("git push --force origin feature");
-    assert.equal(verdict.block, true);
+    assert.ok(verdict.block);
     assert.match(verdict.reason, /cannot be undone: force push \(git push --force\)/);
-    assert.match(verdict.reason, /Ask the person to run it/);
+    assert.doesNotMatch(verdict.reason, /Ask the person/);
+    assert.equal(verdict.refusal, "force push");
     assert.deepEqual(verdict.checked, []);
+  });
+
+  it("asks for the person only where the class has no agent step: a publish", async () => {
+    const verdict = await decideBashGate("npm publish");
+    assert.ok(verdict.block);
+    assert.match(verdict.reason, /cannot be undone: package publish/);
+    assert.match(verdict.reason, /Ask the person to run it/);
+    assert.ok("person" in NEXT_STEPS[verdict.refusal]);
   });
 
   it("the gate passes a feature-branch push and a here-document body that is data", async () => {

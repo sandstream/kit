@@ -5,7 +5,10 @@ import {
   hitlBlockForService,
   hitlBlocksForSecrets,
   hitlBlocksForSecurity,
+  formatHitlSections,
+  mergeHitlBlocks,
 } from "./hitl.js";
+import type { SecurityCheckResult } from "./check-security.js";
 import type { kitConfig } from "./config.js";
 
 describe("HITL formatter", () => {
@@ -162,5 +165,72 @@ describe("HITL for incomplete scans with findings", () => {
     assert.match(block.blocker, /did not finish/);
     assert.match(block.steps.join("\n"), /Resolve the incomplete scan/);
     assert.doesNotMatch(block.steps.join("\n"), /Fix setup/);
+  });
+});
+
+/**
+ * kit's own repository printed two identical "Do this" blocks for one missing trivy, one for its
+ * container scan and one for its IaC scan, among blocks that were all setup and no decision
+ * (kit-research `human-needs-genie-needs-vs-kit`, A5).
+ */
+describe("HITL blocks that share a cause", () => {
+  const trivy = (name: string): SecurityCheckResult => ({
+    category: "supply-chain",
+    name,
+    status: "warn",
+    detail: "trivy not installed",
+    didNotRun: true,
+    suggestion: "mise use aqua:aquasecurity/trivy  (or: brew install trivy)",
+  });
+  const finding: SecurityCheckResult = {
+    category: "secrets",
+    name: "secrets scan",
+    status: "warn",
+    detail: "1 file with a secret-shaped string",
+    didNotRun: true,
+    scanIncomplete: true,
+    hasFindings: true,
+  };
+
+  it("merges two rows that need the same missing tool into one block", () => {
+    const blocks = hitlBlocksForSecurity([
+      trivy("trivy container scan"),
+      trivy("trivy config (IaC)"),
+    ]);
+    assert.equal(blocks.length, 2);
+    const merged = mergeHitlBlocks(blocks);
+    assert.equal(merged.length, 1);
+    assert.equal(merged[0].blocker, "trivy container scan, trivy config (IaC) did not run");
+    assert.deepEqual(merged[0].steps, blocks[0].steps);
+    assert.match(merged[0].respondWith, /^trivy container scan, trivy config \(IaC\) runs or/);
+  });
+
+  it("keeps blocks with different steps apart", () => {
+    const other = { ...trivy("license check"), suggestion: "Install license-checker." };
+    assert.equal(mergeHitlBlocks(hitlBlocksForSecurity([trivy("a"), other])).length, 2);
+  });
+
+  it("files a scanner that could not run as setup and a finding as a decision", () => {
+    const [setup] = hitlBlocksForSecurity([trivy("trivy container scan")]);
+    const [decision] = hitlBlocksForSecurity([finding]);
+    assert.equal(setup.kind, "setup");
+    assert.equal(decision.kind, undefined);
+  });
+
+  it("prints decisions first, then setup under a heading that says it is setup", () => {
+    const text = formatHitlSections(
+      hitlBlocksForSecurity([trivy("trivy container scan"), finding, trivy("trivy config (IaC)")]),
+    );
+    const decisions = text.indexOf("Decisions for a person (1)");
+    const setup = text.indexOf("Setup gaps, not decisions (1)");
+    assert.ok(decisions >= 0 && setup > decisions, text);
+    assert.equal(text.match(/^HITL required$/gm)?.length, 2, text);
+    assert.ok(text.indexOf("secrets scan found an issue") < setup, text);
+  });
+
+  it("prints no decisions heading when every block is setup", () => {
+    const text = formatHitlSections(hitlBlocksForSecurity([trivy("trivy container scan")]));
+    assert.doesNotMatch(text, /Decisions for a person/);
+    assert.match(text, /^Setup gaps, not decisions \(1\)/);
   });
 });

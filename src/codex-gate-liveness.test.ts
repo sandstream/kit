@@ -79,9 +79,12 @@ describe("codex install-gate liveness through the real CLI", () => {
       });
     kit("agent-config");
     assert.ok(existsSync(join(root, MARKER)), "kit agent-config wrote the Codex gate marker");
-    assert.match(kit("check", "--category", "security").stdout, /codex install-gate trust/);
+    assert.match(
+      kit("check", "--category", "security", "--verbose").stdout,
+      /codex install-gate trust/,
+    );
     writeFileSync(join(root, ".codex", "config.toml"), "# kit gate removed\n");
-    const after = kit("check", "--category", "security");
+    const after = kit("check", "--category", "security", "--verbose");
     assert.match(after.stdout, /codex install-gate liveness\s+fail/);
     assert.notEqual(after.status, 0);
   });

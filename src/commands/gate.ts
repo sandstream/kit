@@ -9,6 +9,7 @@
  */
 import { writeSync } from "node:fs";
 import type { BashGateVerdict } from "../install-gate.js";
+import { withNextStep, type RefusalClass } from "../install-gate-next-step.js";
 
 /**
  * `kit gate-bash` — PreToolUse install-gate handler. Reads a coding agent's
@@ -50,7 +51,8 @@ export async function cmdGateBash(): Promise<boolean> {
   const { orchestrationRefusal } = await import("../orchestration-mcp-tools.js");
   const orchestration = orchestrationRefusal(payload);
   if (orchestration) {
-    const reason = `kit install-gate: BLOCKED: ${orchestration}`;
+    const said = withNextStep(orchestration, "nested agent through an MCP tool", "\n");
+    const reason = `kit install-gate: BLOCKED: ${said}`;
     await auditGateDeny("gate-bash", orchestration, sessionIdOf(payload));
     if (stdoutDeny(reason)) return true;
     writeSync(2, `${reason}\n`);
@@ -61,7 +63,7 @@ export async function cmdGateBash(): Promise<boolean> {
   const { emptyPayloadReason } = await import("../install-gate-payload-shape.js");
   const unreadable = emptyPayloadReason(payload) ?? unreadableCommandReason(payload);
   if (unreadable) {
-    const reason = `kit install-gate: ${unreadable}`;
+    const reason = `kit install-gate: ${withNextStep(unreadable, "unreadable tool call", ". ")}`;
     await auditGateDeny("gate-bash", reason, sessionIdOf(payload));
     if (stdoutDeny(reason)) return true;
     writeSync(2, `${reason}\n`);
@@ -85,10 +87,14 @@ export async function cmdGateBash(): Promise<boolean> {
  */
 async function refuseTrail(
   gate: string,
-  reason: string | null,
+  found: string | null,
   payload: unknown,
+  refusal: RefusalClass = "changes kit's trail",
 ): Promise<boolean> {
-  if (!reason) return false;
+  if (!found) return false;
+  // Both classes ask for the person ("run it yourself"), so this adds nothing today; it keeps the
+  // choice in `install-gate-next-step` with every other refusal.
+  const reason = withNextStep(found, refusal, ". ");
   await auditGateDeny(gate, `trail-guard: ${reason}`, sessionIdOf(payload));
   const message = `kit trail-guard: ${reason}. If this is intended, run it yourself (in Claude Code, prefix it with !).`;
   if (stdoutDeny(message)) return true;
@@ -164,7 +170,8 @@ export async function cmdGateEnv(): Promise<boolean> {
   if (await refuseTrail("gate-env", trail, payload)) return true;
   const { gateSettingsWriteRefusal } = await import("../gate-self-edit.js");
   const selfEdit = gateSettingsWriteRefusal(payload, process.cwd(), homedir());
-  if (await refuseTrail("gate-env", selfEdit, payload)) return true;
+  if (await refuseTrail("gate-env", selfEdit, payload, "changes the gate's own wiring"))
+    return true;
   const verdict = decideEnvWriteGate(write.filePath, write.text);
   if (verdict.block) {
     await auditGateDeny("gate-env", verdict.reason ?? "secret write", sessionIdOf(payload));
@@ -539,19 +546,6 @@ function gateFormat(): string {
  * Gate each command of a tool call, then the list as one script (see cmdGateBash). Returns true
  * when a refusal was written on stdout; exits 2 on any other refusal; else what passed.
  */
-/**
- * "Triage it first" is the next step for a refused package and nonsense anywhere else: stapled to
- * a refusal about shell quoting it made a correct block read as a mis-parse (#501), and on a hook
- * bypass, a shared `git stash` or a secret leaving it pointed at a `kit triage` with nothing to
- * triage. The refusal says whether it applies (`BashGateVerdict.triage`, set where the reason is
- * made), so a new kind of refusal starts without it instead of matching or missing a pattern.
- */
-function triageAdvice(verdict: BashGateVerdict, lead: string): string {
-  return verdict.triage
-    ? `${lead}Triage it first: \`kit triage …\`, or install via \`kit pkg <eco>:<name>\`.`
-    : "";
-}
-
 async function gateEachCommand(
   commands: string[],
   payload: unknown,
@@ -572,16 +566,24 @@ async function gateEachCommand(
       return true;
     }
     const selfEdit = gateSettingsCommandRefusal(command, process.cwd(), homedir());
-    if (await refuseTrail("gate-bash", selfEdit, payload)) return true;
+    if (await refuseTrail("gate-bash", selfEdit, payload, "changes the gate's own wiring")) {
+      return true;
+    }
     const verdict = await decideBashGate(command, undefined, process.cwd(), untriaged);
     if (verdict.block) {
       await auditGateDeny("gate-bash", verdict.reason, sessionIdOf(payload));
       // Cline reads a stdout JSON verdict and exits 0. Antigravity and Gemini CLI get a stdout
       // decision too, and then the exit-2 PreToolUse deny that every other agent uses.
-      if (stdoutDeny(`kit install-gate: ${verdict.reason}${triageAdvice(verdict, ". ")}`)) {
-        return true;
-      }
-      writeSync(2, `kit install-gate: BLOCKED: ${verdict.reason}${triageAdvice(verdict, "\n")}\n`);
+      // The next step follows the refusal's class, set where the refusal is made: "Triage it
+      // first" only for untriaged code (stapled to a refusal about shell quoting it made a correct
+      // block read as a mis-parse, #501), the agent's own action where one exists, and nothing
+      // where the reason asks for the person (install-gate-next-step).
+      const line = withNextStep(verdict.reason, verdict.refusal, ". ");
+      if (stdoutDeny(`kit install-gate: ${line}`)) return true;
+      writeSync(
+        2,
+        `kit install-gate: BLOCKED: ${withNextStep(verdict.reason, verdict.refusal, "\n")}\n`,
+      );
       process.exit(2); // PreToolUse deny
     }
     if (i >= commands.length) break; // the script repeats the notes of its commands
