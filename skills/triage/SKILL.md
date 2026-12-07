@@ -22,7 +22,7 @@ python3 scripts/triage.py <type> <target>
 | `pip` | package name | existence, yanked, age, license |
 | `repo` | `owner/repo` or a GitHub URL | archived/disabled, maintenance, license, age |
 | `docker` | image on Docker Hub (`nginx:1.27`, `docker.io/library/nginx:1.27`, `index.docker.io/…`) | existence, freshness, publisher; an image on any other registry (`ghcr.io/…`, `quay.io/…`, `host:port/…`, `localhost/…`) is CRITICAL "not on Docker Hub; registry <host> is not checked", fail closed |
-| `skill` | path or name | validate a local `SKILL.md` (frontmatter, no secrets), else repo-check; a skill directory also gets an image ledger: each image its compose files, lock files and `docker run` lines pull, as digest-pinned, tag only, `latest` or variable |
+| `skill` | path or name | validate a local `SKILL.md` (frontmatter, no secrets), else repo-check |
 | `tools` | (none) | list available checks |
 
 ## Output contract

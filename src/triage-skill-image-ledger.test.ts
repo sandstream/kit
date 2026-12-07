@@ -195,7 +195,8 @@ describe("kit triage skill: image ledger, hostile input", () => {
     }
     const out = await triage(t, files);
     if (out === null) return;
-    assert.doesNotMatch(out, /\u001b|\r/);
+    // Windows ends lines with CRLF; a CR anywhere else came from the skill.
+    assert.doesNotMatch(out, /\u001b|\r(?!\n)/);
     assert.doesNotMatch(out, /fake-line/);
     // Only the two well-formed references are kept.
     assert.match(out, /image ledger: 2 image reference\(s\): 0 digest-pinned, 2 tag only/);
