@@ -1,0 +1,11 @@
+{
+  "name": "kit",
+  "owner": { "name": "sandstream" },
+  "plugins": [
+    {
+      "name": "kit-health",
+      "source": "./kit-health",
+      "description": "kit's status, open actions, security gate, upstream check and image scan above the prompt"
+    }
+  ]
+}

@@ -178,12 +178,43 @@ jobs:
           KIT_TEST_SHARD: ${{ matrix.shard }}/4
         run: npm test
 
+  # The Claude Code mod kit ships (plugins/kit-health): its manifests and its own tests, which run
+  # only under `claude plugin test`. Claude Code is pinned to the version agent-review-gate.yml
+  # already installs (kit triage npm, 2.1.316: passed); install.cjs copies the platform binary npm
+  # already fetched, no network. No login is needed for validate or test.
+  mod:
+    name: mod (kit-health)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: Install the Claude Code CLI
+        run: |
+          npm install -g --ignore-scripts @anthropic-ai/claude-code@2.1.316
+          node "$(npm root -g)/@anthropic-ai/claude-code/install.cjs"
+          claude --version
+
+      - name: Validate the marketplace and the mod
+        run: |
+          claude plugin validate plugins
+          claude plugin validate plugins/kit-health
+
+      - name: Run the mod's tests
+        working-directory: plugins/kit-health
+        run: claude plugin test .
+
   # The single result. Its name is the one branch rules and the review gate read
-  # (scripts/agent-review-gate.mjs MAIN_CHECKS), so it stays. It passes only when the checks job
-  # and every shard on both Node lines passed; a failed, cancelled or skipped one fails it.
+  # (scripts/agent-review-gate.mjs MAIN_CHECKS), so it stays. It passes only when the checks job,
+  # the mod job and every shard on both Node lines passed; a failed, cancelled or skipped one fails it.
   build-and-test:
     name: build-and-test
-    needs: [checks, linux-shard, linux-node-22]
+    needs: [checks, linux-shard, linux-node-22, mod]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -193,11 +224,13 @@ jobs:
           CHECKS: ${{ needs.checks.result }}
           SHARDS: ${{ needs.linux-shard.result }}
           NODE22: ${{ needs.linux-node-22.result }}
+          MOD: ${{ needs.mod.result }}
         run: |
-          echo "checks: $CHECKS, linux-shard: $SHARDS, node 22: $NODE22"
+          echo "checks: $CHECKS, linux-shard: $SHARDS, node 22: $NODE22, mod: $MOD"
           test "$CHECKS" = "success"
           test "$SHARDS" = "success"
           test "$NODE22" = "success"
+          test "$MOD" = "success"
 
   # Over 400 net new lines in any test file (the script's TEST_FILE) fails, unless a commit on the
   # branch carries a `Test-Growth: <reason>` trailer (scripts/test-growth.mjs, also a step of

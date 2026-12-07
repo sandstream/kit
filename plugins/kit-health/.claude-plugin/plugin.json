@@ -1,0 +1,10 @@
+{
+  "name": "kit-health",
+  "version": "7.9.0",
+  "description": "Shows kit's setup score, open actions and security gate above the prompt; runs the security check after a turn that edited files.",
+  "author": {
+    "name": "Peter Sandström"
+  },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

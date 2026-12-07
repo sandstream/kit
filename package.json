@@ -22,6 +22,9 @@
     ".github/kit-protected-paths.json",
     "README.md",
     "skills",
+    "plugins",
+    "!plugins/kit-health/tests",
+    "!plugins/kit-health/scripts",
     "docs/MONKEY_TEST.md",
     "scripts/chatgpt-web-wizard.sh",
     "scripts/windows-private-acl.ps1"

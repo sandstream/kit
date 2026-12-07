@@ -258,8 +258,7 @@ const GENERATED_HEADER = `/**
  * The fallback scan can include unrelated flags from sibling handlers or subprocesses.
  * A generated list does not prove that every accepted flag affects behavior.
  *
- * The dispatcher adds global flags to every command.
- * A command absent from the table is unvalidated.
+ * The dispatcher adds global flags to every command. A command absent from the table is unvalidated.
  * The self-audit reports unvalidated commands.
  */
 
