@@ -623,6 +623,7 @@
         "--readonly",
         "--self",
         "--strict",
+        "--verbose",
         "--version"
       ],
       "x-kit-args-modeled": true,

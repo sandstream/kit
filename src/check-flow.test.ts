@@ -88,8 +88,10 @@ describe("kit check: text output", () => {
   });
   after(() => dropRepo(r));
 
+  // The tables print under --verbose; the default report lists failures and warnings only
+  // (check-quiet-default.test.ts).
   it("prints the header, the hook table, the scope line and the partial-run line", async () => {
-    const res = await check(r, ["--category", "hooks"]);
+    const res = await check(r, ["--category", "hooks", "--verbose"]);
     const out = plain(res.stdout);
     assert.match(out, /Checks\n─+/);
     assert.match(out, /Git Hooks\n {2}✗ pre-commit {2}not installed/);
@@ -100,7 +102,7 @@ describe("kit check: text output", () => {
   });
 
   it("prints the test-coverage section with its detail line", async () => {
-    const res = await check(r, ["--category", "tests"]);
+    const res = await check(r, ["--category", "tests", "--verbose"]);
     const out = plain(res.stdout);
     assert.match(out, /Tests\n {2}- unit-test coverage {2}no source directories matched/);
     assert.match(out, /1 executes it/);

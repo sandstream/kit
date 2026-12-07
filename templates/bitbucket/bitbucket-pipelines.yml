@@ -55,7 +55,7 @@ pipelines:
               caches: [kit, node]
               script:
                 - npm install -g sandstream-kit
-                - KIT_BUMBLEBEE_PROFILE=project kit check --security
+                - KIT_BUMBLEBEE_PROFILE=project kit check --category security
       - step:
           name: Verify pull range
           caches: [kit, node]
@@ -96,7 +96,7 @@ pipelines:
               caches: [kit, node]
               script:
                 - npm install -g sandstream-kit
-                - KIT_BUMBLEBEE_PROFILE=deep kit check --security
+                - KIT_BUMBLEBEE_PROFILE=deep kit check --category security
           - step:
               name: Secret scan history (gitleaks)
               image: zricethezav/gitleaks:latest

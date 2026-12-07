@@ -8,7 +8,7 @@
  */
 
 import { execFile } from "node:child_process";
-import { readFile, writeFile, access } from "node:fs/promises";
+import { readFile, writeFile, access, open } from "node:fs/promises";
 import { resolve } from "node:path";
 import { isEnvFile } from "./env-write-gate.js";
 
@@ -25,6 +25,28 @@ export interface IgnoreCheckResult {
    * ignored directory are not listed: Git reports the directory, not its files.
    */
   envFiles?: string[];
+  /**
+   * Set by `checkEnvIgnoreProtection` when a tracked or unignored dotenv file has dotenvx's
+   * encrypted shape: what each such file holds, and which tracked files hold a private key.
+   */
+  dotenvx?: DotenvxFacts;
+}
+
+/** A dotenv file in dotenvx's encrypted shape: a `DOTENV_PUBLIC_KEY` line and `encrypted:` values. */
+export interface DotenvxFile {
+  path: string;
+  /** Values that start `encrypted:` (ECIES on secp256k1, dotenvx README). */
+  encrypted: number;
+  /** Non-empty values that do not: secrets in plain text. */
+  plaintext: number;
+}
+
+export interface DotenvxFacts {
+  files: DotenvxFile[];
+  /** Tracked files that assign a `DOTENV_PRIVATE_KEY*` a 64-hex value (a secp256k1 private key). */
+  privateKeyFiles: string[];
+  /** Tracked files the private-key search could not read within its bounds: it is incomplete. */
+  unread: string[];
 }
 
 interface RequiredEntry {
@@ -245,9 +267,73 @@ export async function checkGitignore(cwd: string = process.cwd()): Promise<Ignor
   return inspectPatterns(cwd, REQUIRED_PATTERNS, isSensitive);
 }
 
+/** Bounds for reading dotenv files and searching tracked files for a dotenvx private key. */
+const DOTENVX_MAX_BYTES = 256 * 1024;
+const DOTENVX_MAX_FILES = 20_000;
+const ENV_ASSIGNMENT = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][\w.]*)[ \t]*=[ \t]*(.*?)[ \t]*$/;
+const DOTENVX_PUBLIC = /^0[23][0-9a-f]{64}$/i;
+const DOTENVX_PRIVATE = /\bDOTENV_PRIVATE_KEY\w*["']?[ \t]*[=:][ \t]*["']?[0-9a-f]{64}\b/i;
+
+/** A file's text; `oversized` over the bound; null when binary, not a file or unreadable. */
+async function readBounded(path: string): Promise<string | "oversized" | null> {
+  try {
+    const handle = await open(path, "r");
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile()) return null;
+      if (stat.size > DOTENVX_MAX_BYTES) return "oversized";
+      const buf = await handle.readFile();
+      return buf.includes(0) ? null : buf.toString("utf8");
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** Count a dotenv file's encrypted and plaintext values; null unless it is in dotenvx's shape. */
+function parseDotenvx(path: string, text: string): DotenvxFile | null {
+  let publicKey = false;
+  let encrypted = 0;
+  let plaintext = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const m = ENV_ASSIGNMENT.exec(line);
+    if (!m) continue;
+    const key = m[1] ?? "";
+    const value = (m[2] ?? "").replace(/^(["'`])(.*)\1$/, "$2");
+    if (/^DOTENV_PUBLIC_KEY/.test(key)) publicKey ||= DOTENVX_PUBLIC.test(value);
+    else if (value.startsWith("encrypted:")) encrypted++;
+    else if (value) plaintext++;
+  }
+  return publicKey && encrypted > 0 ? { path, encrypted, plaintext } : null;
+}
+
+/** dotenvx facts for the given dotenv paths, or undefined when none is in dotenvx's shape. */
+async function inspectDotenvx(cwd: string, envPaths: string[]): Promise<DotenvxFacts | undefined> {
+  const files: DotenvxFile[] = [];
+  for (const path of [...new Set(envPaths)]) {
+    const text = await readBounded(resolve(cwd, path));
+    const parsed = text === null || text === "oversized" ? null : parseDotenvx(path, text);
+    if (parsed) files.push(parsed);
+  }
+  if (files.length === 0) return undefined;
+  const tracked = (await git(cwd, ["ls-files", "--cached", "-z"])).split("\0").filter(Boolean);
+  const privateKeyFiles: string[] = [];
+  const unread = tracked.slice(DOTENVX_MAX_FILES);
+  for (const path of tracked.slice(0, DOTENVX_MAX_FILES)) {
+    const text = await readBounded(resolve(cwd, path));
+    if (text === "oversized") unread.push(path);
+    else if (text !== null && DOTENVX_PRIVATE.test(text)) privateKeyFiles.push(path);
+  }
+  return { files, privateKeyFiles, unread };
+}
+
 export async function checkEnvIgnoreProtection(cwd: string): Promise<IgnoreCheckResult> {
   // Keep the security gate's established dotenv floor; broader backup protection is repaired by fix.
-  const report = await inspectPatterns(cwd, ENV_PATTERNS, isEnvSecret, isEnvFile);
+  const scanned = await inspectPatterns(cwd, ENV_PATTERNS, isEnvSecret, isEnvFile);
+  const dotenvx = await inspectDotenvx(cwd, [...scanned.trackedFiles, ...scanned.unignoredFiles]);
+  const report = dotenvx ? { ...scanned, dotenvx } : scanned;
   const found = report.envFiles ?? [];
   // Ignored files matter only when a rule is missing and nothing else was found: an ignored .env is
   // still a secret file on disk, so a missing rule next to it is a real gap. --directory reports an
