@@ -15,13 +15,13 @@
  */
 import {
   closeSync,
+  constants,
   fstatSync,
   lstatSync,
   openSync,
   readdirSync,
   readFileSync,
   readSync,
-  statSync,
 } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
@@ -255,27 +255,41 @@ export interface MaterialInventory {
   notGit?: true;
 }
 
-/** Up to `max` bytes from the start of a regular, non-symlink file; null for anything else. */
-function readHead(path: string, max: number): Buffer | null {
-  if (!lstatSync(path).isFile()) return null; // a symlink can point out of the repository
-  const fd = openSync(path, "r");
+// Opened without following a symlink (a symlink can point out of the repository) and without
+// blocking on a FIFO, then checked through the descriptor, so nothing can change between the
+// check and the read (CodeQL js/file-system-race). Windows has neither flag; there an lstat after
+// the open refuses a symlink, and the read still goes through the descriptor.
+const NO_FOLLOW = constants.O_NOFOLLOW;
+const OPEN_FLAGS = constants.O_RDONLY | (NO_FOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+/** Up to `max` bytes from the start of the open file `fd` of `size` bytes. */
+function readFd(fd: number, size: number, max: number): Buffer {
+  const buf = Buffer.alloc(Math.min(max, size));
+  return buf.subarray(0, readSync(fd, buf, 0, buf.length, 0));
+}
+
+/** The bytes the scanner reads from one tracked file, or why it reads none; null for a symlink or
+ * anything that is not a regular file. Throws when the file cannot be opened. */
+function materialBytes(path: string, max: number): Buffer | "binary" | "oversized" | null {
+  let fd: number;
   try {
-    const buf = Buffer.alloc(Math.min(max, fstatSync(fd).size));
-    const n = readSync(fd, buf, 0, buf.length, 0);
-    return buf.subarray(0, n);
+    fd = openSync(path, OPEN_FLAGS);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ELOOP") return null; // a symlink
+    throw err;
+  }
+  try {
+    const st = fstatSync(fd);
+    if (!st.isFile()) return null;
+    if (NO_FOLLOW === undefined && lstatSync(path).isSymbolicLink()) return null;
+    const head = readFd(fd, st.size, HEADER_BYTES);
+    if (isBinaryMaterial(head)) return head; // age and kit memory headers precede a binary body
+    if (head.subarray(0, 8192).includes(0)) return "binary";
+    if (st.size > max) return "oversized";
+    return readFd(fd, st.size, max);
   } finally {
     closeSync(fd);
   }
-}
-
-/** The bytes the scanner reads from one tracked file, or why it reads none. */
-function materialBytes(path: string, max: number): Buffer | "binary" | "oversized" | null {
-  const head = readHead(path, HEADER_BYTES);
-  if (!head) return null;
-  if (isBinaryMaterial(head)) return head; // age and kit memory headers precede a binary body
-  if (head.subarray(0, 8192).includes(0)) return "binary";
-  if (statSync(path).size > max) return "oversized";
-  return readHead(path, max);
 }
 
 /** Scan every tracked file within the bounds: tracked only, binaries and oversized files skipped. */
