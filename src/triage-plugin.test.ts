@@ -86,28 +86,6 @@ describe("kit triage skill: a Claude Code plugin is triaged as a plugin", () => 
     assert.match(out, /TRIAGE PASSED/);
   });
 
-  it("does not read a JavaScript comment or prose after a runner as a package", async (t) => {
-    // Seen on a published skill: a doc comment naming `npx skills add` and a log line saying
-    // "through uvx (pinned, nothing installed)" were two unpinned-runner warnings.
-    const out = await triagePlugin(t, {
-      "SKILL.md": SKILL,
-      "scripts/scan.mjs": [
-        "/**",
-        " * Where `npx skills add` put this skill.",
-        " */",
-        "// npx left-pad is described here, not run",
-        "say(`running ${image} through uvx (pinned, nothing installed)`);",
-        'execSync("npx @acme/cli go");',
-        "",
-      ].join("\n"),
-    });
-    if (out === null) return;
-    assert.doesNotMatch(out, /`npx skills`/, out);
-    assert.doesNotMatch(out, /`npx left-pad`/, out);
-    assert.doesNotMatch(out, /`uvx \(pinned,`/, out);
-    assert.match(out, /scripts\/scan\.mjs:6: `npx @acme\/cli` runs the newest published version/);
-  });
-
   it("flags a file upload and a context-injecting SessionStart hook", async (t) => {
     const out = await triagePlugin(t, {
       ".claude-plugin/plugin.json": MANIFEST,
@@ -140,5 +118,29 @@ describe("kit triage skill: a Claude Code plugin is triaged as a plugin", () => 
     });
     if (out === null) return;
     assert.match(out, /outside the plugin directory -- not read/);
+  });
+});
+
+describe("kit triage skill: prose that names a package runner", () => {
+  it("does not read a JavaScript comment or prose after a runner as a package", async (t) => {
+    // Seen on a published skill: a doc comment naming `npx skills add` and a log line saying
+    // "through uvx (pinned, nothing installed)" were two unpinned-runner warnings.
+    const out = await triagePlugin(t, {
+      "SKILL.md": SKILL,
+      "scripts/scan.mjs": [
+        "/**",
+        " * Where `npx skills add` put this skill.",
+        " */",
+        "// npx left-pad is described here, not run",
+        "say(`running ${image} through uvx (pinned, nothing installed)`);",
+        'execSync("npx @acme/cli go");',
+        "",
+      ].join("\n"),
+    });
+    if (out === null) return;
+    assert.doesNotMatch(out, /`npx skills`/, out);
+    assert.doesNotMatch(out, /`npx left-pad`/, out);
+    assert.doesNotMatch(out, /`uvx \(pinned,`/, out);
+    assert.match(out, /scripts\/scan\.mjs:6: `npx @acme\/cli` runs the newest published version/);
   });
 });
