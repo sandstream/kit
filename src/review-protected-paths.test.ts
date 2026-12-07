@@ -255,11 +255,19 @@ it("protects the exception files the scanners and gates read their waivers from"
     { path: "audit-exceptions.json", classes: ["github"] },
     { path: "guarddog-exceptions.json", classes: ["github"] },
     { path: ".trivyignore.yaml", classes: ["github"] },
+    // Trivy also reads these by default when a scan does not name its ignore or config file.
+    { path: ".trivyignore", classes: ["github"] },
+    { path: "trivy.yaml", classes: ["github"] },
+    { path: "trivy.yml", classes: ["github"] },
     { path: ".checkov.yaml", classes: ["github"] },
     { path: ".gitleaksignore", classes: ["secrets"] },
     { path: ".gitleaks.toml", classes: ["secrets"] },
     { path: ".kit-allowlist.json", classes: ["permissions"] },
     { path: ".kit-approvals.jsonl", classes: ["permissions"] },
+    // The org trust anchor and the signed policy it verifies.
+    { path: ".kit-policy.signers", classes: ["permissions"] },
+    { path: ".kit-policy.toml", classes: ["permissions"] },
+    { path: ".kit-policy.sig", classes: ["permissions"] },
   ];
   for (const rules of [loadProtectedPathRules(process.cwd()), DEFAULT_PROTECTED_PATH_RULES]) {
     assert.deepEqual(
@@ -269,10 +277,43 @@ it("protects the exception files the scanners and gates read their waivers from"
       ),
       exceptionFiles,
     );
-    // Exact files: the code that reads them and same-named neighbours stay ordinary.
+    // Exact files: same-named neighbours stay ordinary.
     assert.deepEqual(
       classifyProtectedPaths(
-        ["src/audit-exceptions.ts", "docs/guarddog-exceptions.md", ".kit-allowlist.json.bak"],
+        ["docs/guarddog-exceptions.md", ".kit-allowlist.json.bak", "trivy.yaml.example"],
+        rules,
+      ),
+      [],
+    );
+  }
+});
+
+it("protects the code that reads a waiver file and decides what it covers", () => {
+  // A pull request could leave the waiver file alone and widen what an entry covers instead.
+  const waiverReaders = [
+    { path: "src/audit-exceptions.ts", classes: ["github"] },
+    { path: "src/guarddog-exceptions.ts", classes: ["github"] },
+    { path: "scripts/npm-audit-gate.mjs", classes: ["github"] },
+    { path: "src/check-security.ts", classes: ["secrets"] },
+    { path: "src/security-policy.ts", classes: ["permissions"] },
+  ];
+  for (const rules of [loadProtectedPathRules(process.cwd()), DEFAULT_PROTECTED_PATH_RULES]) {
+    assert.deepEqual(
+      classifyProtectedPaths(
+        waiverReaders.map((file) => file.path),
+        rules,
+      ),
+      waiverReaders,
+    );
+    // Exact files: their tests and the GuardDog output parser, which reads no waiver, stay ordinary.
+    assert.deepEqual(
+      classifyProtectedPaths(
+        [
+          "src/audit-exceptions.test.ts",
+          "src/check-security.test.ts",
+          "src/check-security-guarddog.test.ts",
+          "src/guarddog.ts",
+        ],
         rules,
       ),
       [],

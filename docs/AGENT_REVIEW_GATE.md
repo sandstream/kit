@@ -40,8 +40,12 @@ pull-request workflow finishes. Once every check on the head commit has finished
   and `command-validation`, again each as its exact file), `docs/adr/` with the code that enforces
   it, `.kit-baseline.json`, `scripts/prepush*`, `eslint.config.js`, `.semgrepignore`,
   `.kit-secretsignore`, and the other exception files a scan or gate reads a waiver from
-  (`audit-exceptions.json`, `guarddog-exceptions.json`, `.trivyignore.yaml`, `.checkov.yaml`,
-  `.gitleaksignore`, `.gitleaks.toml`, `.kit-allowlist.json` and `.kit-approvals.jsonl`). The rules come from the default branch, never from the pull request;
+  (`audit-exceptions.json`, `guarddog-exceptions.json`, `.trivyignore.yaml`, `.trivyignore`,
+  `trivy.yaml`, `trivy.yml`, `.checkov.yaml`, `.gitleaksignore`, `.gitleaks.toml`,
+  `.kit-allowlist.json` and `.kit-approvals.jsonl`), with the code that reads them
+  (`audit-exceptions`, `guarddog-exceptions`, `check-security`, `security-policy` and
+  `scripts/npm-audit-gate.mjs`), and the org trust anchor `.kit-policy.signers` with the signed
+  policy `.kit-policy.toml` and `.kit-policy.sig`. The rules come from the default branch, never from the pull request;
 - no changed module is _wide_: imported by 20 or more non-test modules
   (`src/review-protected-paths-wide.ts`, counted on the default branch so a pull request cannot
   shrink the count). A file many others depend on goes to a person as a protected path does.
