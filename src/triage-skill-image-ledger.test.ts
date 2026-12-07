@@ -174,4 +174,38 @@ describe("kit triage skill: image ledger", () => {
     if (out === null) return;
     assert.doesNotMatch(out, /image ledger/);
   });
+
+  it("never prints control characters or fake report lines from a skill's files", async (t) => {
+    const files: Record<string, string> = {
+      "skills/probe/compose.yml":
+        "services:\n  a:\n    image: x\u001b[2K\r  ! WARNING: fake-line-one\n  b:\n    image: redis:7.4.12\n",
+      "skills/probe/scripts/a.sh": "docker run $IMG\u001b[1Afake-line-two\n",
+      ".github/workflows/images.yml": "steps:\n  - run: cosign sign ghcr.io/acme/x@${d}\n",
+      "skills/probe/images.lock": "x|ghcr.io/acme/x:1.0.0|x\n",
+    };
+    // A workflow file name carrying an escape sequence; Windows does not allow it in a name.
+    if (process.platform !== "win32") {
+      files[".github/workflows/z\u001b[31m.yml"] =
+        "steps:\n  - run: cosign sign ghcr.io/acme/y@${d}\n";
+      files[".github/workflows/images.yml"] = "steps:\n  - run: echo\n";
+    }
+    const out = await triage(t, files);
+    if (out === null) return;
+    assert.doesNotMatch(out, /\u001b|\r/);
+    assert.doesNotMatch(out, /fake-line/);
+    // Only the two well-formed references are kept.
+    assert.match(out, /image ledger: 2 image reference\(s\): 0 digest-pinned, 2 tag only/);
+    assert.match(out, /signed at publish, not verified at pull/);
+  });
+
+  it("a long hostile compose line finishes fast", async (t) => {
+    const hostile = "    image: a" + " ".repeat(100_000) + "b\n";
+    const started = Date.now();
+    const out = await triage(t, {
+      "skills/probe/compose.yml": `services:\n  a:\n${hostile}  b:\n    image: redis:7.4.12 # pinned by tag\n`,
+    });
+    if (out === null) return;
+    assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started} ms`);
+    assert.match(out, /image ledger: 1 image reference\(s\): 0 digest-pinned, 1 tag only/);
+  });
 });

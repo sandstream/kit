@@ -19,6 +19,8 @@ import os
 import re
 
 FILE_LIMIT = 1_000_000  # bytes; the same limit skill_scan.py reads files with
+LINE_CAP = 4096  # characters; a longer compose line is skipped before any pattern runs on it
+REF_CAP = 512  # characters; no real image reference is longer
 REPO_DEPTH = 6  # directory levels above the skill searched for the repository root (`.git`)
 
 _COMPOSE = re.compile(r"^(?:docker-)?compose[\w.-]*\.ya?ml$", re.I)
@@ -41,7 +43,9 @@ _LOCK_REF = re.compile(r"(?:[a-z0-9][a-z0-9.-]*(?::\d+)?/)+[a-z0-9][a-z0-9._-]*"
                        r"|@sha256:[0-9a-fA-F]{64})"
                        r"|[a-z0-9][a-z0-9._-]*(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-fA-F]{64}")
 _LOCK_SPLIT = re.compile(r"[\s|,;\"'`=()\[\]{}<>]+")
-_COMPOSE_IMAGE = re.compile(r"^\s*-?\s*image\s*:\s*(.+?)\s*$")
+# A `${NAME}`, `${NAME:-default}` or `$NAME` in a reference; replaced by a word before matching.
+_VAR = re.compile(r"\$\{[^{}\x00-\x1f\x7f-\x9f]{1,256}\}|\$[A-Za-z_][A-Za-z0-9_]{0,63}")
+_NAMESPACE = re.compile(r"[a-z0-9][a-z0-9.-]*(?::\d+)?(?:/[a-z0-9][a-z0-9._-]*)+")
 _DOCKER = re.compile(r"\bdocker\s+(?:container\s+|image\s+)?(run|pull|create)\b(.*)")
 # `docker run` options that take a value in the next word. A flag not listed takes none.
 _VALUE_OPTS = set("""-e --env --env-file -v --volume -p --publish --name --network --net -w --workdir
@@ -56,6 +60,31 @@ _COSIGN_VERIFY = re.compile(r"\bcosign\s+verify")
 
 KINDS = ("digest-pinned", "tag only", "latest or no tag", "variable")
 SHOWN = 5  # references named in one warning
+
+
+def _is_ref(word):
+    """True for an image reference, or one with `${...}` or `$NAME` parts. Anything else a skill
+    writes after `image:` or `docker run` is dropped, never printed: it reaches kit and the agent."""
+    if not word or len(word) > REF_CAP:
+        return False
+    return bool(_REF.fullmatch(word) or ("$" in word and _REF.fullmatch(_VAR.sub("x", word))))
+
+
+def _shown(value):
+    """A value from the skill's files as one printable line, capped: docker_label's cleaner after
+    every non-printable character (C1 controls, bidi marks) is made a space."""
+    text = "".join(c if c.isprintable() else " " for c in str(value))
+    return _sibling("docker_label.py")._clean(text)
+
+
+def _sibling(name):
+    """A script from this one's own directory, loaded by path (see triage.py's _sibling)."""
+    import importlib.util
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
+    spec = importlib.util.spec_from_file_location("kit_" + name[:-3], path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def classify(ref):
@@ -95,14 +124,27 @@ def _unquote(word):
     return word.strip().strip(",;").strip("\"'`").strip()
 
 
+def _compose_value(line):
+    """The value of an `image:` line, read with string methods only: a pattern with adjacent
+    whitespace quantifiers was quadratic on a long line of spaces."""
+    if len(line) > LINE_CAP:
+        return None
+    s = line.lstrip()
+    if s.startswith("-"):
+        s = s[1:].lstrip()
+    if not s.startswith("image"):
+        return None
+    rest = s[5:].lstrip()
+    if not rest.startswith(":"):
+        return None
+    value = rest[1:].replace("\t", " ").split(" #", 1)[0]
+    return _unquote(value)
+
+
 def _compose_refs(text):
     for n, line in enumerate(text.splitlines(), 1):
-        m = _COMPOSE_IMAGE.match(line)
-        if not m:
-            continue
-        value = re.sub(r"\s+#.*$", "", m.group(1))
-        ref = _unquote(value)
-        if ref:
+        ref = _compose_value(line)
+        if _is_ref(ref):
             yield n, ref
 
 
@@ -120,9 +162,7 @@ def _docker_image(rest):
         if word.startswith("-"):
             skip = "=" not in word and word in _VALUE_OPTS
             continue
-        if word.startswith("$"):
-            return word
-        return word if _REF.fullmatch(word) else None
+        return word if _is_ref(word) else None
     return None
 
 
@@ -139,7 +179,7 @@ def _lock_refs(text):
         if line.lstrip().startswith(("#", "//")):
             continue
         for word in _LOCK_SPLIT.split(line):
-            if "://" not in word and _LOCK_REF.fullmatch(word):
+            if len(word) <= REF_CAP and "://" not in word and _LOCK_REF.fullmatch(word):
                 yield n, word
 
 
@@ -219,7 +259,7 @@ def _sign_namespace(rest):
         if "/" not in prefix:
             return None
         ns = _normal(prefix.rsplit("/", 1)[0] + "/x").rsplit("/", 1)[0]
-        return ns if "/" in ns else None
+        return ns if _NAMESPACE.fullmatch(ns) else None
     return None
 
 
@@ -235,7 +275,7 @@ def judge(rep, skill_dir, label=""):
         unique.setdefault(ref, f"{rel}:{n}")
     groups = {k: [] for k in KINDS}
     for ref, at in unique.items():
-        groups[classify(ref)].append(f"{at}: {ref}")
+        groups[classify(ref)].append(f"{_shown(at)}: {_shown(ref)}")
     counts = ", ".join(f"{len(groups[k])} {k}" for k in KINDS)
     rep.fact(f"{label}image ledger: {len(unique)} image reference(s): {counts}")
     for kind, what in (("latest or no tag", "on `latest` or no tag: each pull takes whatever is newest"),
@@ -256,6 +296,6 @@ def _signed_not_verified(rep, skill_dir, unique, verified, label):
         loose = [r for r in unique if classify(r) != "digest-pinned" and "$" not in r.split("/", 1)[0]
                  and _normal(r).startswith(ns + "/")]
         if loose:
-            rep.fact(f"{label}signed at publish, not verified at pull: {workflow} signs images in {ns} "
+            rep.fact(f"{label}signed at publish, not verified at pull: {_shown(workflow)} signs images in {_shown(ns)} "
                      f"with `cosign sign`, and the skill pulls {len(loose)} of them by tag with no "
                      "`cosign verify` in its scripts")
