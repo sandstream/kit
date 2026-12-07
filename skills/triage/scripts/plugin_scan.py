@@ -27,6 +27,12 @@ RUNNER = re.compile(r"\b(npx|bunx|uvx|pnpm\s+dlx|yarn\s+dlx|pipx\s+run|npm\s+(?:
 UPLOAD = re.compile(r"\b(curl|wget)\b[^\n]*(?:--data-binary\s+@|--data\s+@|-d\s+@|-F\s+\S+=@|--upload-file|-T\s|--post-file)")
 # A download handed straight to a shell or PowerShell: whatever the server returns at hook time
 # runs, unverified. `curl -o f` followed by a checksum check is not this, and is not matched.
+# A comment line of a JavaScript or TypeScript file. It names a runner without running it.
+_JS_FILE = re.compile(r"\.(?:[cm]?js|[cm]?ts|jsx|tsx)$", re.I)
+_JS_COMMENT = re.compile(r"^\s*(?://|/\*|\*)")
+# A package name starts with a word character, `@` (a scope) or a path. Prose after a runner,
+# such as "uvx (pinned, nothing installed)" in a log line, does not.
+_SPEC_START = re.compile(r"[\w@.~/]")
 _SHELL = r"(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da|k)?sh(?![\w.-])"
 PIPE_TO_SHELL = (
     # curl ... | sh, wget -qO- ... | sudo bash  (stops at the first pipe, so `||` never matches)
@@ -231,9 +237,12 @@ def _scan_script(rep, rel, text):
     for n, line in enumerate(text.splitlines(), 1):
         # A shell comment starts a word; `github:o/r#<commit>` keeps its ref.
         code = re.split(r"(?:^|\s)#", line, maxsplit=1)[0] if not line.lstrip().startswith("#!") else ""
-        for m in RUNNER.finditer(code):
+        js_comment = bool(_JS_FILE.search(rel)) and bool(_JS_COMMENT.match(line))
+        for m in RUNNER.finditer("" if js_comment else code):
             runner = " ".join(m.group(1).split())
             spec = _runner_spec(runner, code[m.end(1):])
+            if spec and not _SPEC_START.match(spec):
+                continue
             pypi = runner in _PYPI_RUNNERS
             if spec and not spec.startswith("$") and not _pinned(spec, pypi):
                 rep.warn(f"{rel}:{n}: `{runner} {spec}` runs the newest published version on every call "
