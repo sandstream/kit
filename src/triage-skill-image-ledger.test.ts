@@ -208,4 +208,19 @@ describe("kit triage skill: image ledger", () => {
     assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started} ms`);
     assert.match(out, /image ledger: 1 image reference\(s\): 0 digest-pinned, 1 tag only/);
   });
+
+  it("names compose lines too long to read, as one warning", async (t) => {
+    const padded = (i: number) => `    image: evil/hidden${i}:1` + " ".repeat(5_000) + "\n";
+    const body = "services:\n" + [1, 2, 3, 4, 5, 6].map(padded).join("");
+    const out = await triage(t, { "skills/probe/compose.yml": body });
+    if (out === null) return;
+    const w = out.split("\n").filter((l) => l.includes("WARNING") && l.includes("not read"));
+    assert.equal(w.length, 1, out);
+    assert.match(
+      w[0],
+      /6 compose line\(s\) over 4096 characters not read: compose\.yml:2, compose\.yml:3, compose\.yml:4, compose\.yml:5, compose\.yml:6 and 1 more/,
+    );
+    assert.doesNotMatch(out, /evil\/hidden/);
+    assert.match(out, /Health score: 88\/100/);
+  });
 });

@@ -19,7 +19,7 @@ import os
 import re
 
 FILE_LIMIT = 1_000_000  # bytes; the same limit skill_scan.py reads files with
-LINE_CAP = 4096  # characters; a longer compose line is skipped before any pattern runs on it
+LINE_CAP = 4096  # characters; a longer compose line is not read, and is named in a warning
 REF_CAP = 512  # characters; no real image reference is longer
 REPO_DEPTH = 6  # directory levels above the skill searched for the repository root (`.git`)
 
@@ -141,8 +141,14 @@ def _compose_value(line):
     return _unquote(value)
 
 
+_TOO_LONG = "too long"  # what _compose_refs yields for a line over LINE_CAP
+
+
 def _compose_refs(text):
     for n, line in enumerate(text.splitlines(), 1):
+        if len(line) > LINE_CAP:
+            yield n, _TOO_LONG
+            continue
         ref = _compose_value(line)
         if _is_ref(ref):
             yield n, ref
@@ -196,9 +202,9 @@ def _walk(top):
 
 
 def collect(skill_dir):
-    """([(rel, line, ref)], verified): every image reference in the skill directory, and whether
-    any of its scripts runs `cosign verify`."""
-    refs, verified = [], False
+    """([(rel, line, ref)], verified, ["rel:line"]): every image reference in the skill directory,
+    whether any of its scripts runs `cosign verify`, and the compose lines too long to read."""
+    refs, verified, long_lines = [], False, []
     for full, name in _walk(skill_dir):
         rel = os.path.relpath(full, skill_dir).replace(os.sep, "/")
         if _COMPOSE.match(name):
@@ -214,8 +220,12 @@ def collect(skill_dir):
             continue
         if reader is _script_refs and _COSIGN_VERIFY.search(text):
             verified = True
-        refs += [(rel, n, ref) for n, ref in reader(text)]
-    return refs, verified
+        for n, ref in reader(text):
+            if ref is _TOO_LONG:
+                long_lines.append(f"{rel}:{n}")
+            else:
+                refs.append((rel, n, ref))
+    return refs, verified, long_lines
 
 
 def _repo_root(skill_dir):
@@ -267,7 +277,12 @@ def judge(rep, skill_dir, label=""):
     """Add the ledger to the report: one fact with the counts, one warning for `latest` or no tag,
     one for tag only (each scored as one warning, as one unpinned package runner is), and one fact
     when the repository signs what the skill pulls unverified."""
-    refs, verified = collect(skill_dir)
+    refs, verified, long_lines = collect(skill_dir)
+    if long_lines:
+        # No legitimate compose file has such a line; padding could hide an image behind it.
+        more = f" and {len(long_lines) - SHOWN} more" if len(long_lines) > SHOWN else ""
+        rep.warn(f"{label}{len(long_lines)} compose line(s) over {LINE_CAP} characters not read: "
+                 f"{', '.join(_shown(at) for at in long_lines[:SHOWN])}{more}")
     if not refs:
         return
     unique = {}
