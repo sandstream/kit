@@ -1,6 +1,7 @@
 import { basename, join } from "node:path";
 import {
   discoverInstructionFiles,
+  filesOutsideRoot,
   readInstructionFile,
   type InstructionCoverageGap,
 } from "./instruction-scan-files.js";
@@ -28,6 +29,8 @@ export interface InstructionScan {
   unread: string[];
   findings: InstructionFinding[];
   coverageGaps: InstructionCoverageGap[];
+  /** Read files whose real path is outside the scanned folder, reached through a symlink. */
+  outsideRoot: { file: string; target: string }[];
   complete: boolean;
 }
 
@@ -93,6 +96,12 @@ export function scanInstructions(target: string, isDir: boolean): InstructionSca
     unread,
     findings,
     coverageGaps,
+    outsideRoot: isDir
+      ? filesOutsideRoot(
+          target,
+          files.filter((f) => !unread.includes(f)),
+        )
+      : [],
     complete: unread.length === 0 && coverageGaps.length === 0,
   };
 }

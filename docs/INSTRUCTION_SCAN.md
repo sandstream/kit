@@ -24,10 +24,23 @@ resolved, and a symlinked companion is not read. At most 20 per skill; the rest 
 
 The scanner skips `node_modules`, `dist`, `build`, `vendor`, `target`, and `coverage` directories.
 It enters these dot-directories: `.claude`, `.cursor`, `.github`, `.codex`, `.gemini`, and `.agents`.
-Other dot-directories and directory symlinks are outside the discovery scope.
+Other dot-directories are outside the discovery scope.
 README files are not selected during directory discovery.
 
 File symlinks are followed. Their targets must be regular files.
+Directory symlinks are followed where the scan would enter a real directory, because the agent
+reads through them (Claude Code loads a symlinked `.claude/rules/` folder). This covers a linked
+rule folder, a linked skill folder and a linked `.claude` folder:
+
+- A file whose real path is outside the scanned folder is still read. `outsideRoot` lists it with
+  its real path, and the text output names it as read through a link to outside the scanned folder.
+- A link back to a directory already on the current path is a cycle. The scan does not enter it
+  and records a `link-cycle` coverage gap.
+- A link that resolves to nothing (dangling, or a link loop) records a `dangling-link` coverage
+  gap, so the scan is incomplete. A dangling link with an instruction file name is listed in
+  `unread`, as before. This holds for a dangling link anywhere the scan walks, since it may have
+  named a folder of instructions.
+
 Named pipes and other special files are refused. Actual reads have a byte limit, including files that grow during the read.
 
 ## Results
@@ -43,7 +56,8 @@ split a pair.
 
 `complete` describes coverage within the selected scope. It does not describe whether findings exist.
 `unread` lists selected files that were not read.
-`coverageGaps` identifies discovery failures, depth limits, entry limits, file limits, and the finding limit.
+`coverageGaps` identifies discovery failures, depth limits, entry limits, file limits, the finding limit, dangling links, and link cycles.
+`outsideRoot` lists read files whose real path is outside the scanned folder.
 The command fails if a finding, unread file, or coverage gap exists.
 A missing target emits a diagnostic and fails.
 
