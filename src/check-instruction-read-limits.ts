@@ -21,7 +21,7 @@ import type { SecurityCheckResult } from "./check-security.js";
 import { discoverInstructionFiles, readInstructionFile } from "./instruction-scan-files.js";
 
 /** One documented read limit. Add a row only from vendor docs actually read, with the source. */
-export interface ReadLimit {
+interface ReadLimit {
   harness: string;
   /** What the limit applies to, as the vendor docs describe it. */
   applies: string;
@@ -53,7 +53,7 @@ export interface ReadLimit {
  *   subdirectory's `.claude/rules/`, and path-scoped rules in the project's `.claude/rules/`.
  *   Also: "Claude Code skips a CLAUDE.md file over 4 MiB."
  */
-export const READ_LIMITS: readonly ReadLimit[] = [
+const READ_LIMITS: readonly ReadLimit[] = [
   {
     harness: "Codex",
     applies: "AGENTS.md chain, project root down to the working directory",
@@ -196,35 +196,43 @@ function pathScoped(text: string): boolean {
   return m !== null && /^paths\s*:/m.test(m[1]!);
 }
 
+const isMemory = (file: string): boolean => file === "CLAUDE.md" || file === "CLAUDE.local.md";
+
+/** A file the docs say loads on demand: a subdirectory memory file, or an on-demand rules file. */
+function loadsOnDemand(parts: string[], text: string | null): boolean {
+  const file = parts.at(-1)!;
+  if (isMemory(file)) return parts.length > 1 && !(parts.length === 2 && parts[0] === ".claude");
+  const ruleAt = parts.findIndex((p, i) => p === ".claude" && parts[i + 1] === "rules");
+  if (ruleAt > 0) return true;
+  return ruleAt === 0 && text !== null && pathScoped(text);
+}
+
+/** The on-demand finding for one file, or null when it fits. */
+function onDemandFinding(rel: string, text: string | null, bytes: number): string | null {
+  // Over the 1 MB read bound a file is over 40,000 characters in any encoding.
+  const chars = text === null ? null : [...text].length;
+  const over = chars === null ? bytes > CLAUDE_ON_DEMAND.max * 4 : chars > CLAUDE_ON_DEMAND.max;
+  if (!over) return null;
+  const size = chars === null ? `${n(bytes)} bytes` : `${n(chars)} characters`;
+  return `Claude Code: ${rel} is read only in part: it loads on demand and is ${size}, over the ${n(CLAUDE_ON_DEMAND.max)}-character limit (200K context window)`;
+}
+
 function claudeFindings(root: string, files: string[]): string[] {
   const findings: string[] = [];
   for (const rel of files) {
     const parts = rel.split("/");
-    const file = parts.at(-1)!;
-    const memory = file === "CLAUDE.md" || file === "CLAUDE.local.md";
-    const ruleAt = parts.findIndex((p, i) => p === ".claude" && parts[i + 1] === "rules");
     const abs = join(root, ...parts);
     const bytes = sizeOf(abs);
-    if (memory && bytes > CLAUDE_SKIP.max) {
+    if (isMemory(parts.at(-1)!) && bytes > CLAUDE_SKIP.max) {
       findings.push(
         `Claude Code: ${rel} is not read: it is ${n(bytes)} bytes, over the ${n(CLAUDE_SKIP.max)}-byte (4 MiB) limit`,
       );
       continue;
     }
     const text = readInstructionFile(abs);
-    const subdirMemory =
-      memory && parts.length > 1 && !(parts.length === 2 && parts[0] === ".claude");
-    const onDemandRule =
-      ruleAt > 0 || (ruleAt === 0 && file.endsWith(".md") && text !== null && pathScoped(text));
-    if (!subdirMemory && !onDemandRule) continue;
-    // Over the 1 MB read bound a file is over 40,000 characters in any encoding.
-    const chars = text === null ? null : [...text].length;
-    if (chars !== null && chars <= CLAUDE_ON_DEMAND.max) continue;
-    if (chars === null && bytes <= CLAUDE_ON_DEMAND.max * 4) continue;
-    const size = chars === null ? `${n(bytes)} bytes` : `${n(chars)} characters`;
-    findings.push(
-      `Claude Code: ${rel} is read only in part: it loads on demand and is ${size}, over the ${n(CLAUDE_ON_DEMAND.max)}-character limit (200K context window)`,
-    );
+    if (!loadsOnDemand(parts, text)) continue;
+    const finding = onDemandFinding(rel, text, bytes);
+    if (finding) findings.push(finding);
   }
   return findings;
 }

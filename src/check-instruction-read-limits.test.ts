@@ -26,7 +26,7 @@ function project(t: { after(fn: () => void): void }): string {
 const text = (n: number): string =>
   "- Rule: keep the module boundary.\n".repeat(n).slice(0, n - 1) + "\n";
 
-describe("kit check: instruction text past harness read limits", () => {
+describe("kit check: Codex AGENTS.md chain limit", () => {
   it("warns when the AGENTS.md chain is over 32 KiB and names the nested file Codex drops", (t) => {
     const root = project(t);
     writeFileSync(join(root, "AGENTS.md"), text(42_830));
@@ -81,7 +81,9 @@ describe("kit check: instruction text past harness read limits", () => {
     writeFileSync(join(root, "pkg", "AGENTS.md"), text(53));
     assert.equal(checkInstructionReadLimits(root).status, "pass");
   });
+});
 
+describe("kit check: Claude Code read limits and wiring", () => {
   it("warns on a subdirectory CLAUDE.md over 40,000 characters", (t) => {
     const root = project(t);
     writeFileSync(join(root, "CLAUDE.md"), text(50_000));
