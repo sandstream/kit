@@ -544,9 +544,9 @@ export async function checkNpmAudit(root: string): Promise<SecurityCheckResult> 
 
   // npm audit REQUIRES an npm lockfile. On a pnpm/yarn/bun repo it errors out,
   // which previously surfaced as a high-severity FAIL on a perfectly healthy repo
-  // (#353). Skip honestly instead — it is not-applicable, not a failure, and those
-  // repos' dependency vulnerabilities are still covered by osv-scanner. (No
-  // false-green risk: OSV runs regardless.)
+  // (#353). Skip honestly instead — it is not-applicable, not a failure. This row
+  // does not know whether osv-scanner ran, so it points at the osv-scanner (deps)
+  // row, which warns with didNotRun when osv-scanner is missing.
   const hasNpmLock = npmAuditLockfile(root) !== undefined;
   if (!hasNpmLock) {
     const other = (
@@ -563,8 +563,8 @@ export async function checkNpmAudit(root: string): Promise<SecurityCheckResult> 
       name: "npm audit",
       status: "skip",
       detail: other
-        ? `no package-lock.json — repo uses ${other}; npm audit not applicable (deps covered by osv-scanner)`
-        : "no package-lock.json — npm audit not applicable (deps covered by osv-scanner)",
+        ? `no package-lock.json — repo uses ${other}; npm audit not applicable (see the osv-scanner (deps) row)`
+        : "no package-lock.json — npm audit not applicable (see the osv-scanner (deps) row)",
     };
   }
 
