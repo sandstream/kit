@@ -14,7 +14,7 @@
 # node:26.13.1-alpine3.24 named when Docker Hub last pushed them together, 2026-11-11T20:41Z
 # (NODE_VERSION=26.13.1). It is the newest 26-alpine3.24 digest outside kit's 14-day cooling
 # period on 2026-12-06; the 26.14.0 index (2026-12-01) was still inside it.
-FROM node:26-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS node-base
+FROM node:26-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS node-base
 
 # Stage 1: Builder
 FROM node-base AS builder
