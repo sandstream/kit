@@ -24,6 +24,7 @@
  * "Env file" is gate-env's own list (`isEnvFile`: `.env`, `.env.*`, `.envrc`, templates such as
  * `.env.example` exempt). Read without execution. Pure.
  */
+import type { Refusal } from "./install-gate-next-step.js";
 import { extractHostsFromCommand } from "./broker/extract.js";
 import { isEnvFile } from "./env-write-gate.js";
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
@@ -205,20 +206,30 @@ function envWrite(text: string, depth: number): string | null {
 }
 
 /** The gate's refusal for a metadata request, an env-file data operand or an env-file write. */
-export function exfilRefusal(heredocs: { command: string; expansions: string[] }): string | null {
+export function exfilRefusal(heredocs: { command: string; expansions: string[] }): Refusal | null {
   const texts = [heredocs.command, ...heredocs.expansions].filter((t) => t && t.length <= 100_000);
   for (const text of texts) {
     const found = inText(text, 0);
     if (found?.metadata) {
-      return `reaches the cloud metadata service (${found.metadata}), which hands out this machine's cloud credentials; an agent has no use for it. Ask the person to run it themselves if they mean to (fail-closed)`;
+      return {
+        reason: `reaches the cloud metadata service (${found.metadata}), which hands out this machine's cloud credentials; an agent has no use for it. Ask the person to run it themselves if they mean to (fail-closed)`,
+        refusal: "cloud metadata service",
+      };
     }
     if (found?.envData) {
-      return `sends an env file as request data or an upload (${found.envData}); that is the project's secrets leaving the machine. Ask the person to run it themselves if they mean to (fail-closed)`;
+      return {
+        reason: `sends an env file as request data or an upload (${found.envData}); that is the project's secrets leaving the machine. Ask the person to run it themselves if they mean to (fail-closed)`,
+        refusal: "env file sent as data",
+      };
     }
   }
   const written = texts.map((t) => envWrite(t, 0)).find(Boolean);
   if (written) {
-    return `writes into ${written} through the shell, where gate-env cannot read what is written. Write env files with the Write/Edit tools, which gate-env checks for plaintext secrets, or use \`kit secrets\` (fail-closed)`;
+    return {
+      // The Write/Edit tools and `kit secrets` are the class's next step (install-gate-next-step).
+      reason: `writes into ${written} through the shell, where gate-env cannot read what is written (fail-closed)`,
+      refusal: "env file written through the shell",
+    };
   }
   return null;
 }

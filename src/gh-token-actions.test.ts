@@ -141,12 +141,19 @@ describe("GitHub token actions: the classifier", () => {
 });
 
 describe("GitHub token actions: gate-bash", () => {
-  it("refuses before any registry request and asks for the person", async () => {
+  it("refuses before any registry request; a merge names the agent's own step", async () => {
     const verdict = await decideBashGate("gh pr merge 12 --admin --squash");
     assert.equal(verdict.block, true);
     assert.match(verdict.reason, /merges into the base branch \(gh pr merge --admin\)/);
-    assert.match(verdict.reason, /Hand it to the person/);
+    assert.ok(verdict.block && verdict.refusal === "merges into the base branch");
+    assert.doesNotMatch(verdict.reason, /Hand it to the person/);
     assert.deepEqual(verdict.checked, []);
+  });
+  it("hands a secret change to the person", async () => {
+    const verdict = await decideBashGate("gh secret set TOKEN --body x");
+    assert.equal(verdict.block, true);
+    assert.match(verdict.reason, /changes a secret/);
+    assert.match(verdict.reason, /Hand it to the person/);
   });
   it("allows the reads and the hand-over", async () => {
     for (const command of ["gh pr view 12", "gh pr create --fill", "gh run view 1"])
@@ -186,7 +193,8 @@ describe("GitHub token actions: compiled gate-bash, per harness", () => {
       const refused = gateBash(payload("gh auth token"));
       assert.equal(refused.status, 2, refused.stderr);
       assert.match(refused.stderr, /reads or replaces the GitHub token \(gh auth token\)/);
-      assert.match(refused.stderr, /Hand it to the person/);
+      assert.match(refused.stderr, /gh sends the session's token itself/);
+      assert.doesNotMatch(refused.stderr, /Hand it to the person/);
       assert.doesNotMatch(refused.stderr, /Triage it first/);
       assert.equal(gateBash(payload("gh pr view 1")).status, 0);
     });

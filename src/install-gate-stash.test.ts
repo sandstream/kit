@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decideBashGate } from "./install-gate.js";
 import { countWorktrees } from "./install-gate-stash.js";
+import { withNextStep } from "./install-gate-next-step.js";
 
 let root = "";
 let single = "";
@@ -40,9 +41,10 @@ after(() => rmSync(root, { recursive: true, force: true }));
 /** A path as a command names it: the gate's tokenizer reads a backslash as an escape. */
 const q = (path: string) => `'${path.replace(/\\/g, "/")}'`;
 
+/** The refusal as gate-bash prints it: the reason, then its class's next step. */
 async function refused(command: string, cwd: string): Promise<string | null> {
   const verdict = await decideBashGate(command, undefined, cwd);
-  return verdict.block ? verdict.reason : null;
+  return verdict.block ? withNextStep(verdict.reason, verdict.refusal, ". ") : null;
 }
 
 const WRITES = [

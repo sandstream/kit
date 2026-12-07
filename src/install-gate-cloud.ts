@@ -16,6 +16,7 @@
  * a saved plan file).
  */
 import type { Irreversible } from "./install-gate-irreversible.js";
+import type { RefusalClass } from "./install-gate-next-step.js";
 
 const CLOUD_DELETE = "cloud resource deletion";
 const IAC_APPROVE = "infrastructure change with approval skipped";
@@ -50,7 +51,7 @@ const GO_TRUE = new Set(["1", "t", "T", "TRUE", "true", "True"]);
 /** The CLIs this module reads; `install-gate-irreversible` routes their words here. */
 export const CLOUD_CLIS = new Set(["aws", "sam", "terraform"]);
 
-const hit = (kind: string, named: string): Irreversible => ({ kind, named });
+const hit = (kind: RefusalClass, named: string): Irreversible => ({ kind, named });
 
 /** The first `n` words that are not options, skipping the values of `valueOptions`. */
 function leadingWords(args: string[], n: number, valueOptions = new Set<string>()): string[] {

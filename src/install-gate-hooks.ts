@@ -193,10 +193,13 @@ export function gitHookBypass(command: string): string | null {
   return commandBypass(command, 0);
 }
 
-/** The refusal for a hook bypass: what was caught, and who decides. */
+/**
+ * The refusal for a hook bypass: what was caught. The agent's own next step (drop the flag and fix
+ * what the hook reports) is printed after it by `gate-bash` (`install-gate-next-step`).
+ */
 export function hookBypassReason(found: string): string {
   return (
-    `skips the repository's git hooks (${found}). kit's commit checks run in those hooks; ` +
-    "a person decides to skip them, not the agent (fail-closed)"
+    `skips the repository's git hooks (${found}). kit's commit checks run in those hooks, ` +
+    "and the agent does not skip them (fail-closed)"
   );
 }

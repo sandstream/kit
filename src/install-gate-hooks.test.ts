@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { gitHookBypass } from "./install-gate-hooks.js";
 import { decideBashGate } from "./install-gate.js";
+import { withNextStep } from "./install-gate-next-step.js";
 
 // kit-research checks-in-harness-hooks-vs-kit: gate-bash passed all of these silently, and the
 // `-c core.hooksPath` form left no skip record either.
@@ -53,11 +54,12 @@ describe("install gate: commands that skip the git hooks", () => {
     });
   }
 
-  it("blocks in the gate itself, before any registry request, and says who decides", async () => {
+  it("blocks in the gate itself, before any registry request, and names the agent's step", async () => {
     const verdict = await decideBashGate("git commit --no-verify -m x");
-    assert.equal(verdict.block, true);
+    assert.ok(verdict.block);
     assert.match(verdict.reason, /skips the repository's git hooks \(git commit --no-verify\)/);
-    assert.match(verdict.reason, /a person decides/);
+    assert.equal(verdict.refusal, "git hook bypass");
+    assert.match(withNextStep(verdict.reason, verdict.refusal, ". "), /Drop the flag/);
     assert.deepEqual(verdict.checked, []);
   });
 

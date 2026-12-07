@@ -262,7 +262,10 @@ is an install, and the gate blocks it (exit 2) until `kit triage release <url>` 
 - **Extractions:** `tar`/`bsdtar` with `x`, `unzip`, `7z x`, `gunzip`/`xz -d`/`bunzip2`/`unzstd`, and `Expand-Archive`. Extraction alone
   is allowed, except into an install location (`-C /usr/local`, `/opt`, any `bin` directory, `~/.local`, `C:\Program Files`, `$env:ProgramFiles`).
 - **Steps that make it an install:** `chmod` with an execute bit or `Unblock-File` on a fetched or extracted file; running it (`./tool`,
-  `sh x.sh`, `python x.py`, `Start-Process`, `& .\x.exe`, `msiexec /i`); `mv`, `cp`, `ln`, `rsync`, `Move-Item` or `Copy-Item` onto PATH
+  `sh x.sh`, `python x.py`, `Start-Process`, `& .\x.exe`, `msiexec /i`). msiexec's switches are read in any order and with `/` or `-`
+  (`/qn /i f`, `/package f`, `/fa f`, `/p f`, `/x f`), and an interpreter or `msiexec` launched through `Start-Process` (`-FilePath`,
+  `-ArgumentList` as one string or an array) or cmd's `start [/wait] msiexec /i f` is read the same way. `msiexec /x {product-code}` and
+  `Start-Process notepad` name no fetched file and stay allowed. Then: `mv`, `cp`, `ln`, `rsync`, `Move-Item` or `Copy-Item` onto PATH
   (`/usr/local/bin` and other `bin` directories, `~`, `$HOME`, `/home/*`, `/Users/*`, `$env:LOCALAPPDATA`, `%LOCALAPPDATA%`, `C:\Program Files`);
   and `install` anywhere, since it sets the mode. A rename (`mv a.tgz b.tgz`) keeps the file's origin.
 - **Source tarballs count.** `./configure`, `make` and `cmake` run build files that came in the download. A build after `cd` into the extracted

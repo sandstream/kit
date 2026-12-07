@@ -1,24 +1,33 @@
+import type { Refusal } from "./install-gate-next-step.js";
+
+/*
+ * Each refusal here names what kit cannot read; what the agent does instead is its class's next
+ * step (`install-gate-next-step`), which `gate-bash` prints after the reason.
+ */
+
 /** A decoded or downloaded payload that an interpreter would run (install-gate-pipe-interp). */
-function explainPiped(tokens: readonly string[]): string | null {
+function explainPiped(tokens: readonly string[]): Refusal | null {
   const piped = tokens.filter((t) => t.startsWith("piped-payload:"));
   if (piped.length === 0) return null;
-  return (
-    `UNVERIFIED COMMAND: ${piped.map((t) => t.slice("piped-payload:".length)).join(", ")} runs ` +
-    "decoded or downloaded text as a program, and kit cannot read that text before it runs. " +
-    "Write it to a file and read it first, or install from a source kit can triage (fail-closed)."
-  );
+  return {
+    reason:
+      `UNVERIFIED COMMAND: ${piped.map((t) => t.slice("piped-payload:".length)).join(", ")} runs ` +
+      "decoded or downloaded text as a program, and kit cannot read that text before it runs " +
+      "(fail-closed).",
+    refusal: "piped payload",
+  };
 }
 
 /** Explain unresolved commands without suggesting a package triage that cannot resolve them. */
-function explainCarrier(tokens: readonly string[]): string | null {
+function explainCarrier(tokens: readonly string[]): Refusal | null {
   const wrapper = tokens.find(
     (token) => token.startsWith("wrapper-command:") || token.startsWith("wrapper-option:"),
   );
   if (wrapper) {
-    return (
-      `UNVERIFIED COMMAND: ${wrapper}. Use explicit command arguments without this wrapper option. ` +
-      `Kit cannot determine the command that this option runs.`
-    );
+    return {
+      reason: `UNVERIFIED COMMAND: ${wrapper}. Kit cannot determine the command that this option runs.`,
+      refusal: "wrapper option",
+    };
   }
   const config = tokens.find(
     (token) =>
@@ -26,26 +35,30 @@ function explainCarrier(tokens: readonly string[]): string | null {
       /^alt-registry:(--config-file|--config|-c|--pip-args)$/.test(token),
   );
   if (config) {
-    return (
-      `UNVERIFIED SOURCE: ${config}. Remove the source configuration to use the default registry. ` +
-      `Kit cannot verify installs with this option. Package triage does not verify the unread configuration.`
-    );
+    return {
+      reason:
+        `UNVERIFIED SOURCE: ${config}. Kit cannot verify installs with this option. ` +
+        `Package triage does not verify the unread configuration.`,
+      refusal: "source configuration",
+    };
   }
   return null;
 }
 
 /** A cargo, go or brew install from somewhere other than the registry its triage reads. */
-function explainForeignSource(tokens: readonly string[]): string | null {
+function explainForeignSource(tokens: readonly string[]): Refusal | null {
   const sources = tokens
     .filter((t) => /^(cargo|go|brew)-source:/.test(t))
     .map((t) => t.slice(t.indexOf(":") + 1));
   if (sources.length === 0) return null;
-  return (
-    `UNVERIFIED SOURCE: ${sources.join(", ")}. This install fetches from a source other than the ` +
-    "default registry (crates.io, proxy.golang.org, Homebrew), which package triage does not read. " +
-    "Triage the source repository with `kit triage repo <url>` and have a person run the install: " +
-    "kit refuses it here (fail-closed)."
-  );
+  return {
+    reason:
+      `UNVERIFIED SOURCE: ${sources.join(", ")}. This install fetches from a source other than the ` +
+      "default registry (crates.io, proxy.golang.org, Homebrew), which package triage does not read. " +
+      "Triage the source repository with `kit triage repo <url>` and have a person run the install: " +
+      "kit refuses it here (fail-closed).",
+    refusal: "foreign source",
+  };
 }
 
 /**
@@ -67,14 +80,15 @@ function explainForeignSource(tokens: readonly string[]): string | null {
  * advice for this command, and following the workaround (write the message to a file, use `-F`)
  * hides the defect rather than fixing it. So: name it, and give the fix.
  */
-export function explainUnverifiable(tokens: readonly string[]): string | null {
+export function explainUnverifiable(tokens: readonly string[]): Refusal | null {
   const mcp = tokens.find((t) => /^\w+-mcp-add(?:-json)?:/.test(t));
   if (mcp) {
-    return (
-      `UNVERIFIED MCP SERVER: ${mcp}. The agent would run this server's launch command at every ` +
-      "start, and kit cannot read it. Give the command after `--` (or valid JSON with a string " +
-      "`command` and `args`) so its package can be triaged (fail-closed)."
-    );
+    return {
+      reason:
+        `UNVERIFIED MCP SERVER: ${mcp}. The agent would run this server's launch command at every ` +
+        "start, and kit cannot read it (fail-closed).",
+      refusal: "unreadable MCP server",
+    };
   }
   const piped = explainPiped(tokens);
   if (piped) return piped;
@@ -82,10 +96,12 @@ export function explainUnverifiable(tokens: readonly string[]): string | null {
   if (carrier) return carrier;
   const sources = tokens.filter((t) => t.startsWith("repo-source:"));
   if (sources.length > 0) {
-    return (
-      `unsupported repository source: ${sources.map((t) => t.slice("repo-source:".length)).join(", ")}. ` +
-      "The gate can verify only unambiguous GitHub repository sources. Refusing this install (fail-closed)."
-    );
+    return {
+      reason:
+        `unsupported repository source: ${sources.map((t) => t.slice("repo-source:".length)).join(", ")}. ` +
+        "The gate can verify only unambiguous GitHub repository sources. Refusing this install (fail-closed).",
+      refusal: "unsupported repository source",
+    };
   }
   const substitution = tokens.find(
     (t) => t.startsWith("indirect-bin:`") || t.startsWith("indirect-bin:$("),
@@ -93,14 +109,13 @@ export function explainUnverifiable(tokens: readonly string[]): string | null {
   if (!substitution) return null;
   const tok = substitution.slice("indirect-bin:".length);
   const backtick = tok.startsWith("`");
-  return (
-    `${tok} is COMMAND SUBSTITUTION, not text: the shell runs it and splices its output into ` +
-    `the argument, so the characters you typed never reach the command` +
-    (backtick
-      ? ` (backticks substitute inside double quotes too — single quotes are literal).`
-      : `.`) +
-    ` If you meant it literally, use single quotes, or pass the text via a file ` +
-    `(e.g. \`git commit -F <file>\`). If you meant to run it, run it as its own command so ` +
-    `kit can see what installs.`
-  );
+  return {
+    reason:
+      `${tok} is COMMAND SUBSTITUTION, not text: the shell runs it and splices its output into ` +
+      `the argument, so the characters you typed never reach the command` +
+      (backtick
+        ? ` (backticks substitute inside double quotes too — single quotes are literal).`
+        : `.`),
+    refusal: "command substitution",
+  };
 }

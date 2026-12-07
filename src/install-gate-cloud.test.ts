@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { cloudIrreversible } from "./install-gate-cloud.js";
 import { irreversibleCommand } from "./install-gate-irreversible.js";
 import { decideBashGate } from "./install-gate.js";
+import { withNextStep } from "./install-gate-next-step.js";
 
 const DELETE = "cloud resource deletion";
 const APPROVE = "infrastructure change with approval skipped";
@@ -82,14 +83,17 @@ describe("install gate: cloud deletions and skipped infrastructure approval", ()
     assert.equal(cloudIrreversible("az", ["group", "delete", "-n", "g"]), null);
   });
 
-  it("refuses in the gate itself like git push --force, and hands it to the person", async () => {
-    for (const command of ["aws s3 rb s3://example-bucket", "terraform destroy -auto-approve"]) {
-      const verdict = await decideBashGate(command);
-      assert.equal(verdict.block, true, command);
-      assert.match(verdict.reason, /^cannot be undone: /);
-      assert.match(verdict.reason, /Ask the person to run it themselves/);
-      assert.deepEqual(verdict.checked, []);
-    }
+  it("refuses in the gate itself; a deletion goes to the person, a plan is the agent's", async () => {
+    const deletion = await decideBashGate("aws s3 rb s3://example-bucket");
+    assert.equal(deletion.block, true);
+    assert.match(deletion.reason, /^cannot be undone: /);
+    assert.match(deletion.reason, /Ask the person to run it themselves/);
+    assert.deepEqual(deletion.checked, []);
+    const approve = await decideBashGate("terraform destroy -auto-approve");
+    assert.ok(approve.block);
+    assert.match(approve.reason, /^cannot be undone: /);
+    assert.doesNotMatch(approve.reason, /Ask the person/);
+    assert.match(withNextStep(approve.reason, approve.refusal, ". "), /Run `terraform plan`/);
     assert.equal((await decideBashGate("terraform plan")).block, false);
     assert.equal((await decideBashGate("terraform apply")).block, false);
   });
