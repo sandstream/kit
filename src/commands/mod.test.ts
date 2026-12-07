@@ -71,7 +71,17 @@ it("kit mod --json reports the state, and refuses an unknown subcommand", posix,
   assert.equal(out.installed, "1.0.0");
   assert.equal(out.legacy, false);
   assert.match(out.bundled, /^\d+\.\d+\.\d+/);
-  const bad = await runCli(["mod", "bogus"], dir, env);
-  assert.notEqual(bad.exitCode, 0);
-  assert.match(bad.stderr, /Usage: kit mod/);
+  for (const args of [
+    ["mod", "bogus"],
+    ["mod", "--json", "install"],
+    ["mod", "install", "extra"],
+  ]) {
+    const bad = await runCli(args, dir, env);
+    assert.notEqual(bad.exitCode, 0, args.join(" "));
+    assert.match(bad.stderr, /Usage: kit mod/);
+  }
+  assert.ok(
+    !calls(dir).some((l) => /install|update|add/.test(l)),
+    "a refused call changes nothing",
+  );
 });

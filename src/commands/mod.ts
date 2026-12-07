@@ -86,7 +86,12 @@ async function change(mode: "install" | "update", dir: string): Promise<boolean>
 }
 
 export async function cmdMod(): Promise<boolean> {
-  const sub = process.argv.slice(3).find((a) => !a.startsWith("-"));
+  // The subcommand is argv[3], where the read-only guard (src/read-only-surface.ts) reads it. Any
+  // other word is refused, so `kit mod --json install` cannot pass the guard as a read.
+  const words = process.argv.slice(3).filter((a) => !a.startsWith("-"));
+  const sub = process.argv[3]?.startsWith("-") ? undefined : process.argv[3];
+  if (words.length > (sub === undefined ? 0 : 1))
+    throw Object.assign(new Error(USAGE), { code: "KIT_USAGE_ERROR" });
   const dir = bundledMarketplaceDir();
   if (!hasBundledMarketplace(dir)) {
     console.error(`${c.red}✗ this kit has no plugins/ folder (${dir}); reinstall kit${c.reset}`);
