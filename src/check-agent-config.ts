@@ -40,6 +40,7 @@ export async function checkAgentConfig(
   const { checkUnpublishedCommits } = await import("./check-unpublished-commits.js");
   const { checkInstructionSecrets } = await import("./check-instruction-secrets.js");
   const { checkInstructionConstraints } = await import("./check-instruction-constraints.js");
+  const { checkInstructionReadLimits } = await import("./check-instruction-read-limits.js");
   const { checkAgentBlock } = await import("./check-agent-block.js");
   const { checkPlaintextCredentials } = await import("./check-plaintext-credentials.js");
   const { checkSshKeySizes } = await import("./check-ssh-key-sizes.js");
@@ -58,6 +59,8 @@ export async function checkAgentConfig(
     ...runAgentAudit(root),
     ...checkInstructionSecrets(root),
     ...checkInstructionConstraints(root),
+    // Instruction text past a limit the harness documents (Codex AGENTS.md chain, Claude Code).
+    checkInstructionReadLimits(root),
     // kit's own block, deleted or edited in a rules file it wrote: a warning, never a failure.
     await checkAgentBlock(root),
     ...runUserAgentAudit(root, home, env),
