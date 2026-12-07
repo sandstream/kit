@@ -30,6 +30,10 @@ function render(scan: InstructionScan, present: string[]): void {
     );
   for (const gap of scan.coverageGaps)
     console.log(`  ${c.yellow}!${c.reset} ${gap.path}: incomplete (${gap.reason})`);
+  for (const o of scan.outsideRoot)
+    console.log(
+      `  ${c.dim}i ${o.file}: read through a link to outside the scanned folder (${o.target})${c.reset}`,
+    );
   const verdict = !scan.complete
     ? `${c.red}incomplete scan (${scan.findings.length} finding(s))${c.reset}`
     : scan.findings.length
@@ -56,6 +60,10 @@ function displayScan(scan: InstructionScan): InstructionScan {
     coverageGaps: scan.coverageGaps.map((gap) => ({
       ...gap,
       path: sanitizeInstructionDisplay(gap.path),
+    })),
+    outsideRoot: scan.outsideRoot.map((o) => ({
+      file: sanitizeInstructionDisplay(o.file),
+      target: sanitizeInstructionDisplay(o.target),
     })),
   };
 }
