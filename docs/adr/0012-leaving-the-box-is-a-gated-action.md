@@ -145,6 +145,14 @@ Each of these passed on `main` on 2026-12-04 (`gate-bash` exit 0, or `gate-egres
   `src/broker/extract.ts` names these limits. `gate-egress` reads command text. It is not a network
   boundary.
 
+- **Class 1, from a long-running local process:** a daemon, mount or server that acts for the
+  agent outside a tool call. The gates read one tool call at a time, so they see only the command
+  that starts it. Measured on 2026-12-06 with a Claude Code and a Codex payload: with the opt-in,
+  `gate-egress` refuses `<daemon> mount https://mcp.example.invalid/mcp /tmp/mcp` (exit 2), and
+  exits 0 on `/tmp/mcp/tools/do_stuff --query x` and `cat /tmp/mcp/resources/foo/a/b/c`, each of
+  which makes a running MCP-as-filesystem daemon send a request to that host. `gate-bash` exits 0
+  on all three. A daemon started by a person, by a service, or under a scope that allows its host
+  keeps sending requests that no gate sees.
 - **Content that leaves on a later push.** A workflow file or a lockfile written in the box leaves
   it when it is pushed. No gate reads what a push carries. A gate on the pushed diff is a separate
   change, which the owner decides before it is built.

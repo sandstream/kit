@@ -14,6 +14,7 @@ import { decideBashGate } from "./install-gate.js";
 import { untriagedScriptsMode, unreadableUntriaged } from "./install-gate-untriaged.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 import type { GateDeps } from "./triage-gate.js";
+import { withNextStep } from "./install-gate-next-step.js";
 
 const cli = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
 const passAll: GateDeps = {
@@ -45,10 +46,12 @@ describe("[policy].untriaged_scripts in the gate decision", () => {
     try {
       const verdict = await decideBashGate("npm ci", passAll, dir, "deny");
       assert.equal(verdict.block, true);
+      assert.ok(verdict.block);
       assert.match(verdict.reason, /untriaged_scripts = "deny": bare install \(npm ci\)/);
       assert.match(verdict.reason, /runs the project's postinstall/);
-      assert.match(verdict.reason, /Triage it first/);
-      assert.match(verdict.reason, /--ignore-scripts/);
+      const said = withNextStep(verdict.reason, verdict.refusal, ". ");
+      assert.match(said, /Triage it first/);
+      assert.match(said, /--ignore-scripts/);
       const off = await decideBashGate("npm ci --ignore-scripts", passAll, dir, "deny");
       assert.equal(off.block, false);
       const plain = await decideBashGate("git status", passAll, dir, "deny");

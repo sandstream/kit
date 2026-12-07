@@ -78,6 +78,17 @@ function containerExecGrant(arg: string | null): boolean {
   return word === "*" || word === "exec" || word === "run";
 }
 
+/**
+ * A grant whose program is a path with a wildcard in it (`Bash(/tmp/mcp/tools/*)`,
+ * `Bash(./bin/**)`) runs whatever file is placed under that path, so kit cannot say what it does.
+ * It was labelled narrow, like an exact executable. A tool that mounts each MCP tool as a script
+ * in one folder is granted this way (kit-research note on an MCP-as-filesystem tool, Plan item 3).
+ * An exact executable with any arguments (`Bash(/usr/bin/git:*)`) stays narrow. Pure.
+ */
+function executableDirGrant(program: string): boolean {
+  return /[\\/]/.test(program) && program.includes("*");
+}
+
 const WEB_FAMILY = ["slack", "teams", "mail", "outlook", "discord", "github", "gitlab", "jira"]
   .concat(["atlassian", "confluence", "notion", "intercom", "zendesk", "browser", "chrome"])
   .concat(["playwright", "puppeteer", "fetch", "web", "search"]);
@@ -158,6 +169,8 @@ function bashLegs(grant: string, arg: string | null, out: Legs): void {
     out.vector.push(grant);
     out.payload.push(grant);
     out.egress.push(grant);
+  } else if (executableDirGrant(first)) {
+    out.unknown.push(grant);
   } else if (NETWORK_COMMANDS.includes(first)) {
     out.vector.push(grant);
     out.egress.push(grant);

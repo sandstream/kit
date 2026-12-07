@@ -47,6 +47,7 @@ import {
 } from "../cli-checks-shared.js";
 import { selfUpgrade } from "./upgrade.js";
 import { hitlBlocksFromCheckResults } from "../hitl.js";
+import { printQuietRows, verboseReport, VERBOSE_FLAG } from "../check-quiet-report.js";
 
 /**
  * Flags each `kit check` form accepts. An unlisted `--flag` is rejected rather than
@@ -75,6 +76,7 @@ export const CHECK_FLAGS = [
   "--key",
   "--attest", // cli-checks-shared.ts:emitAttestation
   "--no-auto-install", // cli-checks-shared.ts:autoInstallScanners
+  VERBOSE_FLAG, // every row, passes and skips included; the default prints failures and warnings
   // Honored for every command by cli.ts / config.ts, not by the check path itself.
   // Omitting them made `kit check --read-only` and `kit check --non-interactive`
   // — both in the "Global flags" table of docs/COMMANDS.md — exit 1 without
@@ -232,8 +234,14 @@ async function runCheckAction(
   writeCheckDetail(process.cwd(), fullCheckPayload(run), Date.now());
   if (jsonMode) return printJsonRun(run);
 
-  printTables(run);
-  printVerdictNotes(config, run);
+  // Default: the summary first, then failures and warnings, and the skips as one count line.
+  // `--verbose` prints every table, passes and skips included, with the summary after them.
+  if (verboseReport(process.argv)) {
+    printTables(run);
+    printVerdictNotes(config, run, true);
+  } else {
+    printVerdictNotes(config, run, false);
+  }
   // Deterministic, marker-gated "smart" tip — surfaces a relevant opt-in
   // capability (unsigned policy, unanchored audit log, missing trivy, …) at
   // most once. Fail-soft; never affects the verdict. Silence with KIT_NO_HINTS.
@@ -356,9 +364,14 @@ function printTestsTable(testResults: CheckRun["tests"]): void {
   console.log();
 }
 
-/** The summary, the human-action blocks, what the verdict covers and the partial-run line. */
-function printVerdictNotes(config: kitConfig, run: CheckRun): void {
-  printSummary(checkRunToJsonChecks(run));
+/**
+ * The summary, the human-action blocks, what the verdict covers and the partial-run line. Without
+ * `rowsAbove` (the default report) the failing and warning rows follow the summary.
+ */
+function printVerdictNotes(config: kitConfig, run: CheckRun, rowsAbove: boolean): void {
+  const rows = checkRunToJsonChecks(run);
+  printSummary(rows, { rowsAbove });
+  if (!rowsAbove) printQuietRows(rows);
   printHitlBlocks(
     hitlBlocksFromCheckResults({
       config,
@@ -375,7 +388,7 @@ function printVerdictNotes(config: kitConfig, run: CheckRun): void {
   // which is the tier that provably cannot distinguish AI-written code from
   // human-written code (see EXECUTING_CATEGORIES) — so it says so rather than letting
   // a green stand in for more than it checked.
-  const notice = tierNotice(checkRunToJsonChecks(run));
+  const notice = tierNotice(rows);
   if (notice) console.log(`${c.dim}${notice}${c.reset}`);
 
   // A narrowed run must say so next to its verdict. Without this line a
