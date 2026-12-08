@@ -38,6 +38,20 @@ describe("sampleCosts", () => {
     assert.equal(samples[0].status, "no-api");
   });
 
+  it("says the OpenAI and Anthropic usage APIs exist but need an admin key", async () => {
+    const samples = await sampleCosts({
+      caps: {},
+      env: { OPENAI_API_KEY: "sk-test-anything", ANTHROPIC_API_KEY: "sk-ant-test-anything" },
+    });
+    assert.equal(samples.length, 2);
+    for (const s of samples) {
+      assert.equal(s.status, "no-api");
+      assert.match(s.detail, /admin (api )?key/i, `${s.provider}: ${s.detail}`);
+      assert.match(s.detail, /does not call it/, `${s.provider}: ${s.detail}`);
+      assert.doesNotMatch(s.detail, /dashboard/i, `${s.provider}: ${s.detail}`);
+    }
+  });
+
   it("emits a stripe sample (status varies on network) when STRIPE_SECRET_KEY is present", async () => {
     const samples = await sampleCosts({
       caps: { STRIPE_SECRET_KEY: 100 },
