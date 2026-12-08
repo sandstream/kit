@@ -120,3 +120,48 @@ describe("triage skill: a local pack is triaged skill by skill", () => {
     assert.doesNotMatch(r.out, /use `kit triage skill <dir>`/);
   });
 });
+
+// kit-research extract-taste-skill-vs-kit: `description: Use when: the user asks` is invalid YAML
+// (": " inside a plain scalar starts a mapping), and a harness may refuse to load the skill.
+describe("triage skill: an unquoted frontmatter value with ': ' is invalid YAML", () => {
+  const run = async (
+    t: { skip: (m: string) => void; after: (f: () => void) => void },
+    fm: string,
+  ) => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-skill-colon-"));
+    t.after(() => rmTemp(dir));
+    mkdirSync(join(dir, "s"));
+    writeFileSync(join(dir, "s", "SKILL.md"), `---\nname: s\n${fm}---\nbody\n`);
+    return triage(["skill", join(dir, "s")], t);
+  };
+  it("fails `description: Use when: the user asks` and says to quote it", async (t) => {
+    const r = await run(t, "description: Use when: the user asks\n");
+    if (r === null) return;
+    assert.match(r.out, /'description' is not valid YAML.*quote/, r.out);
+    assert.match(r.out, /TRIAGE FAILED/, r.out);
+  });
+  for (const [label, fm] of [
+    ["a quoted value", 'description: "Use when: the user asks"\n'],
+    ["a block scalar", "description: >\n  Use when: the user asks\n"],
+    ["a URL", "description: see https://x.dev/a\n"],
+  ] as const) {
+    it(`passes ${label}`, async (t) => {
+      const r = await run(t, fm);
+      if (r === null) return;
+      assert.doesNotMatch(r.out, /not valid YAML/, r.out);
+    });
+  }
+});
+
+describe("triage skill: the size it reports is in bytes", () => {
+  it("counts UTF-8 bytes, not characters", async (t) => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-skill-bytes-"));
+    t.after(() => rmTemp(dir));
+    mkdirSync(join(dir, "s"));
+    const text = "---\nname: s\ndescription: d\n---\nåäö 日本語\n";
+    writeFileSync(join(dir, "s", "SKILL.md"), text);
+    const r = await triage(["skill", join(dir, "s")], t);
+    if (r === null) return;
+    assert.match(r.out, new RegExp(`\\(${Buffer.byteLength(text, "utf8")} bytes\\)`), r.out);
+  });
+});
