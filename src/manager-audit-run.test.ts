@@ -35,12 +35,15 @@ it("accepts Yarn's silent JSON only with explicit successful clean confirmation"
   assert.equal(unconfirmed.evidenceStatus, "missing");
   assert.ok(unconfirmed.error);
   const runner = { ...yarn, proofCommand: output("➤ YN0001: No audit suggestions\n") };
-  const confirmed = runAudit(fixture.project, runner, 5000, fixture.env);
+  const { scopeIsCurrent, ...confirmed } = runAudit(fixture.project, runner, 5000, fixture.env);
   assert.deepEqual(confirmed, {
     manager: "yarn",
     advisories: [],
     evidenceStatus: "complete-empty",
+    lockfile: "yarn.lock",
   });
+  assert.ok(scopeIsCurrent);
+  assert.equal(scopeIsCurrent(), true);
   const legacy = runAudit(
     fixture.project,
     { ...runner, versionCommand: output("1.22.22") },
@@ -48,6 +51,9 @@ it("accepts Yarn's silent JSON only with explicit successful clean confirmation"
     fixture.env,
   );
   assert.equal(legacy.evidenceStatus, "unsupported");
+  assert.equal(legacy.scopeIsCurrent, undefined);
+  writeFileSync(join(fixture.project, "package.json"), '{"name":"fixture","version":"1.0.1"}');
+  assert.equal(scopeIsCurrent(), false);
 });
 
 it("preserves the acquisition error even if Bun supplied a shape that could be clean", (t) => {
@@ -75,6 +81,7 @@ it("audits the verified Bun lock copy without the project's environment file", (
     env,
   );
   assert.equal(result.evidenceStatus, "complete-empty");
+  assert.equal(result.lockfile, "bun.lock");
   assert.notEqual(readFileSync(cwdReceipt, "utf8"), project);
   assert.equal(existsSync(readFileSync(cwdReceipt, "utf8")), false);
 });
@@ -99,5 +106,7 @@ it("refuses a successful report if the manager's selected lockfile changed", (t)
     env,
   );
   assert.equal(result.evidenceStatus, "stale");
+  assert.equal(result.lockfile, undefined);
+  assert.equal(result.scopeIsCurrent, undefined);
   assert.match(result.error ?? "", /inputs changed/);
 });

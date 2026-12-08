@@ -11,6 +11,7 @@
  * helpers, no cross-cluster cmd* calls. Mirrors the scan.ts/triage.ts/audit.ts pattern.
  */
 import { resolve } from "node:path";
+import type { AuditOutcome, BaselineDiff } from "../advisory-baseline.js";
 import { c } from "../utils/colors.js";
 import { hasFlag, flagValue } from "../utils/flags.js";
 import { loadConfig } from "../config.js";
@@ -689,6 +690,7 @@ async function cmdSecurityClearCache(): Promise<boolean> {
 async function cmdSecurityAdvisories(): Promise<boolean> {
   const {
     ADVISORY_BASELINE_FILE,
+    baselineIsCurrent,
     detectAuditRunner,
     readBaseline,
     runAudit,
@@ -699,6 +701,11 @@ async function cmdSecurityAdvisories(): Promise<boolean> {
 
   const root = process.cwd();
   const accept = hasFlag(process.argv, "--accept");
+  const snapshot = readBaseline(root);
+  if (snapshot.status !== "complete" && snapshot.status !== "missing") {
+    console.error(`${c.red}${snapshot.reason}.${c.reset}`);
+    return false;
+  }
 
   const runner = await detectAuditRunner(root);
   if (!runner) {
@@ -710,19 +717,32 @@ async function cmdSecurityAdvisories(): Promise<boolean> {
 
   console.log(`${c.dim}Auditing with ${runner.command.join(" ")}${c.reset}\n`);
   const outcome = runAudit(root, runner);
-  if (outcome.error) {
-    console.error(`${c.red}Audit could not run: ${outcome.error}${c.reset}`);
+  const auditError = advisoryAuditError(outcome);
+  if (auditError) {
+    console.error(`${c.red}Audit could not run: ${auditError}${c.reset}`);
     for (const a of outcome.advisories.slice(0, 3)) {
       console.error(`  Confirmed finding: ${a.package} ${a.id} (${a.severity})`);
     }
     return false;
   }
 
-  const baseline = (await readBaseline(root)) ?? { advisories: {} };
+  if (!baselineIsCurrent(root, snapshot)) {
+    console.error(`${c.red}The advisory baseline changed during the audit.${c.reset}`);
+    return false;
+  }
+  const baseline = snapshot.status === "complete" ? snapshot.baseline : { advisories: {} };
   const { added, stale, remaining } = diffAgainstBaseline(outcome.advisories, baseline);
 
   if (accept) {
-    await writeBaseline(root, outcome.advisories);
+    if (
+      !outcome.scopeIsCurrent ||
+      !(await writeBaseline(root, outcome.advisories, snapshot, outcome.scopeIsCurrent))
+    ) {
+      console.error(
+        `${c.red}Kit could not verify the current baseline and audit inputs before writing.${c.reset}`,
+      );
+      return false;
+    }
     console.log(
       `${c.green}✓${c.reset} ${ADVISORY_BASELINE_FILE} now records ${outcome.advisories.length} known advisory(ies)`,
     );
@@ -735,8 +755,26 @@ async function cmdSecurityAdvisories(): Promise<boolean> {
     return true;
   }
 
-  console.log(`${c.bold}${outcome.advisories.length}${c.reset} advisory(ies) reported`);
-  console.log(`${c.dim}known debt:${c.reset} ${describeRemaining(remaining)}`);
+  printAdvisoryDebt(outcome.advisories.length, { added, stale }, describeRemaining(remaining));
+
+  // Reporting, not gating: `kit check --category security` is the gate.
+  return true;
+}
+
+function advisoryAuditError(outcome: AuditOutcome): string | undefined {
+  if (outcome.error) return outcome.error;
+  if (outcome.evidenceStatus === "complete" || outcome.evidenceStatus === "complete-empty")
+    return undefined;
+  return "the report did not verify audit coverage";
+}
+
+function printAdvisoryDebt(
+  count: number,
+  { added, stale }: Pick<BaselineDiff, "added" | "stale">,
+  remaining: string,
+): void {
+  console.log(`${c.bold}${count}${c.reset} advisory(ies) reported`);
+  console.log(`${c.dim}known debt:${c.reset} ${remaining}`);
 
   if (added.length > 0) {
     console.log(`\n${c.red}NEW since the baseline (${added.length}):${c.reset}`);
@@ -759,6 +797,4 @@ async function cmdSecurityAdvisories(): Promise<boolean> {
       `\n${c.dim}Record the current state deliberately: ${c.reset}${c.bold}kit security advisories --accept${c.reset}`,
     );
   }
-  // Reporting, not gating: `kit check --category security` is the gate.
-  return true;
 }
