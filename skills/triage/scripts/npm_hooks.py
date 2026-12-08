@@ -6,7 +6,8 @@ both cost score: a package that runs code on `npm install`, and a version taken 
 channel rather than `latest`, are each a reason to look harder before installing.
 
 The advisory check asks OSV about the exact version triage resolved (`rep.npm_ver`, `rep.pip_ver`),
-as the gem, cargo and go triages do. A MAL- record is a CRITICAL, any other record is one WARNING
+as the gem, cargo and go triages do. Under air-gap, or with a registry mirror named, only a
+KIT_OSV_API mirror is asked. A MAL- record is a CRITICAL, any other record is one WARNING
 that names each advisory and its first fixed version. OSV that cannot be asked is "unknown", never
 "none".
 """
@@ -18,8 +19,8 @@ import re
 # Registry-installed packages run these on `npm install` unless scripts are ignored.
 NPM_INSTALL_HOOKS = ("preinstall", "install", "postinstall")
 _PRERELEASE = re.compile(r"^v?\d+\.\d+\.\d+-")
-# The OSV API, or the operator's internal mirror of it (docs/AIR_GAP.md), trailing slash trimmed.
-OSV_API = os.environ.get("KIT_OSV_API", "https://api.osv.dev").rstrip("/")
+# Registry mirrors kit passes to triage.py from `[air_gap]` (airGapTriageEnv) or the operator's env.
+_MIRRORS = ("KIT_NPM_REGISTRY", "KIT_PYPI_INDEX", "KIT_GITHUB_API", "KIT_DOCKER_REGISTRY")
 _LISTED = 5  # advisories named on the warning line before "+N more"
 
 
@@ -89,26 +90,41 @@ def _describe(vuln, name, version):
     return f"{_plain(vuln['id'])}{alias} " + (f"fixed in {fixed}" if fixed else "no fixed version listed")
 
 
-def check_advisories(rep, tri, ecosystem):
-    """Known advisories (OSV) for the version triage resolved; `tri` is triage.py's own module."""
-    version = getattr(rep, "npm_ver" if ecosystem == "npm" else "pip_ver", None)
-    if not version:
-        return  # nothing resolved: triage already reported a CRITICAL for this target
-    split = tri._split_npm_spec if ecosystem == "npm" else tri._split_pip_spec
-    name = split(rep.target)[0]
+def _osv_base():
+    """(OSV base URL, None), or (None, why) when advisories must not be asked from the public host.
+
+    KIT_OSV_API names a mirror and is used whenever it is set. Without it, the public api.osv.dev
+    is asked only outside air-gap: KIT_AIRGAP is on, or a registry mirror is named (the signal kit
+    passes from `[air_gap]`), and the package name must not leave for a public host.
+    """
+    mirror = os.environ.get("KIT_OSV_API", "").strip().rstrip("/")
+    if mirror:
+        return mirror, None
+    if os.environ.get("KIT_AIRGAP", "").strip().lower() in ("1", "true", "yes"):
+        return None, "air-gap is on and no KIT_OSV_API mirror is named"
+    named = [n for n in _MIRRORS if os.environ.get(n, "").strip()]
+    if named:
+        return None, f"{named[0]} names a registry mirror and no KIT_OSV_API mirror is named"
+    return "https://api.osv.dev", None
+
+
+def _query_osv(tri, base, name, ecosystem, version):
+    """The advisory records OSV holds for name@version, or None when OSV gave no usable answer."""
     body = json.dumps({"package": {"name": name, "ecosystem": ecosystem}, "version": version})
     try:
         answer, _ = tri._get_json(
-            f"{OSV_API}/v1/query", {"Content-Type": "application/json"}, body.encode("utf-8")
+            f"{base}/v1/query", {"Content-Type": "application/json"}, body.encode("utf-8")
         )
     except (OSError, ValueError, http.client.HTTPException):  # unknown, never "none"
-        answer = None
+        return None
     vulns = answer.get("vulns", []) if isinstance(answer, dict) else None
     if not isinstance(vulns, list):
-        rep.notchecked("advisories", f"unknown: OSV could not be queried for {_plain(version)}",
-                       transient=True)
-        return
-    vulns = [v for v in vulns if isinstance(v, dict) and isinstance(v.get("id"), str)]
+        return None
+    return [v for v in vulns if isinstance(v, dict) and isinstance(v.get("id"), str)]
+
+
+def _report_advisories(rep, vulns, name, version):
+    """MAL- records are one CRITICAL, the rest one WARNING; an empty answer is a fact."""
     malicious = [_plain(v["id"]) for v in vulns if v["id"].startswith("MAL-")]
     known = [_describe(v, name, version) for v in vulns if not v["id"].startswith("MAL-")]
     if malicious:
@@ -119,3 +135,22 @@ def check_advisories(rep, tri, ecosystem):
                  f"{'; '.join(known[:_LISTED])}{more}")
     if not vulns:
         rep.fact(f"advisories: none known to OSV for {_plain(version)}")
+
+
+def check_advisories(rep, tri, ecosystem):
+    """Known advisories (OSV) for the version triage resolved; `tri` is triage.py's own module."""
+    version = getattr(rep, "npm_ver" if ecosystem == "npm" else "pip_ver", None)
+    if not version:
+        return  # nothing resolved: triage already reported a CRITICAL for this target
+    split = tri._split_npm_spec if ecosystem == "npm" else tri._split_pip_spec
+    name = split(rep.target)[0]
+    base, why = _osv_base()
+    if not base:
+        rep.notchecked("advisories", f"unknown: OSV not asked, {why}")
+        return
+    vulns = _query_osv(tri, base, name, ecosystem, version)
+    if vulns is None:
+        rep.notchecked("advisories", f"unknown: OSV could not be queried for {_plain(version)}",
+                       transient=True)
+        return
+    _report_advisories(rep, vulns, name, version)

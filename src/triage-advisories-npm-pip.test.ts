@@ -125,11 +125,18 @@ async function triage(
   t: { skip(m: string): void },
   type: "npm" | "pip",
   target: string,
-  osv = base,
+  osv: string | null = base,
+  extra: Record<string, string> = {},
 ): Promise<string | null> {
+  const env: NodeJS.ProcessEnv = { ...process.env, KIT_NPM_REGISTRY: base, KIT_PYPI_INDEX: base };
+  delete env.KIT_AIRGAP;
+  delete env.KIT_OSV_API;
+  delete env.KIT_GITHUB_API;
+  delete env.KIT_DOCKER_REGISTRY;
+  if (osv !== null) env.KIT_OSV_API = osv;
   try {
     const run = await exec("python3", ["-I", TRIAGE_PY, type, target], {
-      env: { ...process.env, KIT_NPM_REGISTRY: base, KIT_PYPI_INDEX: base, KIT_OSV_API: osv },
+      env: { ...env, ...extra },
       timeout: 30_000,
     });
     return run.stdout;
@@ -206,5 +213,48 @@ describe("kit triage npm|pip: known advisories for the triaged version (OSV)", (
       assert.doesNotMatch(out, /advisories: none/);
       assert.match(out, /Probes declared unavailable: 1/);
     }
+  });
+});
+
+describe("kit triage npm|pip: air-gap keeps the package name off the public OSV host", () => {
+  it("air-gap on and no KIT_OSV_API: no OSV request, advisories not checked", async (t) => {
+    const before = queries.length;
+    const out = await triage(t, "npm", "react-server-dom-webpack@19.0.0", null, {
+      KIT_AIRGAP: "1",
+    });
+    if (out === null) return;
+    assert.match(
+      out,
+      /~ NOT CHECKED: advisories -- unknown: OSV not asked, air-gap is on and no KIT_OSV_API mirror is named/,
+    );
+    assert.doesNotMatch(out, /advisories: none/);
+    assert.equal(queries.length, before, "no OSV query was made");
+  });
+
+  it("air-gap on with KIT_OSV_API: the mirror is asked", async (t) => {
+    const before = queries.length;
+    const out = await triage(t, "pip", "vuln-lib==2.0.0", base, { KIT_AIRGAP: "1" });
+    if (out === null) return;
+    assert.match(out, /known vulnerabilities in 2\.0\.0 \(OSV\): PYSEC-2099-1/);
+    assert.equal(queries.length, before + 1, "the KIT_OSV_API mirror answered");
+  });
+
+  it("a registry mirror without KIT_OSV_API: no OSV request, advisories not checked", async (t) => {
+    const before = queries.length;
+    for (const [type, target, mirror] of [
+      ["npm", "react-server-dom-webpack@19.0.0", "KIT_NPM_REGISTRY"],
+      ["pip", "vuln-lib==2.0.0", "KIT_NPM_REGISTRY"],
+    ] as const) {
+      const out = await triage(t, type, target, null);
+      if (out === null) return;
+      assert.match(
+        out,
+        new RegExp(
+          `NOT CHECKED: advisories -- unknown: OSV not asked, ${mirror} names a registry mirror`,
+        ),
+      );
+      assert.doesNotMatch(out, /advisories: none/);
+    }
+    assert.equal(queries.length, before, "no OSV query was made");
   });
 });
