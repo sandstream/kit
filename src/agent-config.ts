@@ -87,19 +87,24 @@ export const USER_RULES_DEFAULT_MAX_BYTES = 12_000;
 /** The canonical "use kit" instruction. Kept short on purpose — agents read it
  *  every turn, so it states the rules, not the rationale. Rules that have gained a
  *  DETERMINISTIC enforcement layer (hooks/gates) are stated as facts, not asks —
- *  prose only advises, so each rule migrates out of this block as its gate ships
- *  (statusline → session-start injection; triage → gate-bash; .env secrets →
- *  gate-env; elevation → enforced in the CLI itself). */
+ *  prose only advises, so each rule migrates out of this block once its gate ships
+ *  on every harness that reads the file (statusline → session-start injection;
+ *  triage → gate-bash; elevation → enforced in the CLI itself). The .env secrets
+ *  line stays: gate-env is wired for Claude Code only. */
 /**
  * The block kit writes into downstream projects' always-loaded instruction
  * files (CLAUDE.md / AGENTS.md / ...). Index, not encyclopedia: every request
  * pays for these tokens, so each line must survive the test "would removing it
  * cause mistakes?" — commands the agent cannot guess and would otherwise skip.
- * Everything a hook or the CLI itself enforces gets ZERO prose here (the gate
- * teaches the agent at exactly the moment it matters, deterministically) —
- * that's why the old hook-architecture paragraph and the `kit auth elevate`
- * line are gone. Discovery of the rest is `kit --help`, on demand, at zero
- * standing cost.
+ * A line gets ZERO prose here only when every harness that reads the file has
+ * that line's gate wired, or the CLI itself enforces it (the gate teaches the
+ * agent at exactly the moment it matters, deterministically). That's why the
+ * old hook-architecture paragraph and the `kit auth elevate` line are gone.
+ * The current example of a kept line is `.env*` under Secrets: gate-env enforces it
+ * on Claude Code (installEnvWriteGate), but Codex reads the same AGENTS.md and
+ * gets no gate-env (Codex sends apply_patch as patch text, not a file write),
+ * so the prose stays until a Codex file-write gate ships. Discovery of the rest
+ * is `kit --help`, on demand, at zero standing cost.
  */
 export const KIT_INSTRUCTION = `## kit
 
