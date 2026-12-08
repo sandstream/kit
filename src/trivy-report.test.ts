@@ -3,7 +3,12 @@ import { it } from "node:test";
 import { readTrivyReport } from "./trivy-report.js";
 
 const trivy = { SchemaVersion: 2, ArtifactType: "filesystem", ArtifactName: "." };
-const missingHigh = { severity: "high", evidence: { status: "missing" } };
+function reportedHigh(pattern: string, file?: string, status: "missing" | "invalid" = "missing") {
+  return {
+    severity: "high",
+    evidence: { status, reported: [{ ...(file === undefined ? {} : { file }), pattern }] },
+  };
+}
 
 it("counts high Trivy findings only for the intended scan and failure status", () => {
   const report = JSON.stringify({
@@ -56,7 +61,10 @@ it("counts readable vulnerabilities beside damaged Trivy records", () => {
   assert.deepEqual(readTrivyReport(report, "vulnerability"), {
     count: 2,
     gap: "partial",
-    findingSources: [missingHigh, { severity: "critical", evidence: { status: "missing" } }],
+    findingSources: [
+      reportedHigh("CVE-2026-12345", "pom.xml"),
+      { ...reportedHigh("CVE-2026-12346", "pom.xml"), severity: "critical" },
+    ],
   });
 });
 
@@ -88,7 +96,7 @@ it("refuses clean configuration coverage when Trivy omitted declared failures", 
   };
   assert.deepEqual(
     readTrivyReport(JSON.stringify({ ...trivy, Results: [withFinding] }), "configuration"),
-    { count: 1, gap: "partial", findingSources: [missingHigh] },
+    { count: 1, gap: "partial", findingSources: [reportedHigh("fixture", "Dockerfile")] },
   );
 });
 
@@ -97,22 +105,25 @@ it("preserves jar findings but requires the matching JVM manifest for coverage",
     Target: "artifact.jar",
     Class: "lang-pkgs",
     Type: "jar",
-    Vulnerabilities: [{ VulnerabilityID: "CVE-2026-12345", Severity: "HIGH" }],
+    Vulnerabilities: [
+      { VulnerabilityID: "CVE-2026-12345", Severity: "HIGH", PkgPath: "artifact.jar" },
+    ],
   };
+  const jarSource = reportedHigh("CVE-2026-12345", "artifact.jar");
   const pom = { Target: "pom.xml", Class: "lang-pkgs", Type: "pom" };
   assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results: [jar] }), "maven"), {
     count: 1,
     gap: "partial",
-    findingSources: [missingHigh],
+    findingSources: [jarSource],
   });
   assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results: [pom, jar] }), "maven"), {
     count: 1,
-    findingSources: [missingHigh],
+    findingSources: [jarSource],
   });
   assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results: [pom, jar] }), "gradle"), {
     count: 1,
     gap: "partial",
-    findingSources: [missingHigh],
+    findingSources: [jarSource],
   });
 });
 
@@ -131,8 +142,8 @@ it("does not attach a Terraform line to a directory or accept an invalid line", 
     ],
   });
   assert.deepEqual(readTrivyReport(input, "configuration").findingSources, [
-    missingHigh,
-    { severity: "high", evidence: { status: "invalid" } },
+    reportedHigh("rule"),
+    reportedHigh("rule", "infra/main.tf", "invalid"),
   ]);
 });
 
@@ -162,8 +173,8 @@ it("requires an actual Terraform file and nested line metadata for source eviden
   assert.deepEqual(readTrivyReport(raw, "configuration", ["infra.tf/main.tf"]), {
     count: 4,
     findingSources: [
-      missingHigh,
-      { severity: "high", evidence: { status: "invalid" } },
+      reportedHigh("rule"),
+      reportedHigh("rule", "infra.tf/main.tf", "invalid"),
       { severity: "high", evidence: { status: "located", locations: [location] } },
       { severity: "critical", evidence: { status: "located", locations: [location] } },
     ],
@@ -228,7 +239,10 @@ const gitRootReport = {
 it("reads a local git repository report like a filesystem report", () => {
   const expected = ["infra/main.tf"];
   const read = (doc: object) => readTrivyReport(JSON.stringify(doc), "configuration", expected);
-  assert.deepEqual(read(gitRootReport), { count: 1, findingSources: [missingHigh] });
+  assert.deepEqual(read(gitRootReport), {
+    count: 1,
+    findingSources: [reportedHigh("AWS-0107", "infra/main.tf")],
+  });
   assert.deepEqual(read(gitRootReport), read({ ...gitRootReport, ArtifactType: "filesystem" }));
 });
 
@@ -240,4 +254,226 @@ it("still refuses a report of anything but the local tree", () => {
     );
   const remote = { ...gitRootReport, ArtifactName: "https://example.invalid/acme/infra" };
   assert.equal(readTrivyReport(JSON.stringify(remote), "configuration").gap, "unsupported");
+});
+
+const gradleLock = "gradle.lockfile";
+const otherLock = "other/gradle.lockfile";
+const advisory = "CVE-2026-12345";
+const vulnerable = {
+  VulnerabilityID: advisory,
+  Severity: "HIGH",
+  PkgID: "fixture:lib:1.2.3",
+  PkgName: "fixture:lib",
+  InstalledVersion: "1.2.3",
+};
+const installed = {
+  ID: vulnerable.PkgID,
+  Name: vulnerable.PkgName,
+  Version: vulnerable.InstalledVersion,
+  Locations: [{ StartLine: 8 }],
+};
+const gradleResult = { Class: "lang-pkgs", Type: "gradle", Target: gradleLock };
+
+function readGradle(...results: object[]) {
+  return readTrivyReport(JSON.stringify({ ...trivy, Results: results }), "gradle");
+}
+
+it("binds a Gradle line to the unique matching package in the same result and file", () => {
+  const report = readGradle({
+    ...gradleResult,
+    Packages: [
+      { ...installed, Version: "2.0.0", Locations: [{ StartLine: 3 }] },
+      { ...installed, FilePath: "./gradle.lockfile" },
+    ],
+    Vulnerabilities: [{ ...vulnerable, PkgPath: gradleLock }],
+  });
+  assert.deepEqual(report, {
+    count: 1,
+    findingSources: [
+      {
+        severity: "high",
+        package: { ecosystem: "gradle", name: "fixture:lib", version: "1.2.3" },
+        evidence: {
+          status: "located",
+          locations: [{ file: gradleLock, line: 8, pattern: advisory }],
+        },
+      },
+    ],
+  });
+});
+
+const unboundGradleCases = [
+  {
+    name: "a supplied package ID is absent from the inventory",
+    record: { ...vulnerable, PkgID: "unknown" },
+  },
+  {
+    name: "the package version differs",
+    record: { ...vulnerable, InstalledVersion: "2.0.0" },
+  },
+  {
+    name: "the package name differs",
+    record: { ...vulnerable, PkgName: "fixture:other" },
+  },
+  {
+    name: "two inventory records share the package identity",
+    packages: [installed, { ...installed, Locations: [{ StartLine: 9 }] }],
+    status: "invalid",
+  },
+  {
+    name: "the inventory lists multiple physical start lines",
+    packages: [{ ...installed, Locations: [{ StartLine: 8 }, { StartLine: 9 }] }],
+    status: "invalid",
+  },
+  {
+    name: "the inventory start line is not positive",
+    packages: [{ ...installed, Locations: [{ StartLine: 0 }] }],
+    status: "invalid",
+  },
+  {
+    name: "the inventory span ends before it starts",
+    packages: [{ ...installed, Locations: [{ StartLine: 8, EndLine: 7 }] }],
+    status: "invalid",
+  },
+  {
+    name: "the inventory omits optional locations",
+    packages: [{ ID: installed.ID, Name: installed.Name, Version: installed.Version }],
+  },
+  {
+    name: "the vulnerability points to a different lockfile",
+    record: { ...vulnerable, PkgPath: otherLock },
+    file: otherLock,
+  },
+  {
+    name: "the vulnerability file path is malformed",
+    record: { ...vulnerable, PkgPath: null },
+    file: undefined,
+    status: "invalid",
+  },
+  {
+    name: "the package inventory points to a different lockfile",
+    packages: [{ ...installed, FilePath: otherLock }],
+  },
+] as const;
+
+for (const scenario of unboundGradleCases) {
+  const { name, record, packages, file, status } = {
+    record: vulnerable,
+    packages: [installed],
+    file: gradleLock,
+    status: "missing" as const,
+    ...scenario,
+  };
+  it(`keeps Gradle advisory labels without a line when ${name}`, () => {
+    const result = readGradle({ ...gradleResult, Packages: packages, Vulnerabilities: [record] });
+    assert.deepEqual(result, {
+      count: 1,
+      findingSources: [
+        {
+          ...reportedHigh(advisory, file, status),
+          package: { ecosystem: "gradle", name: record.PkgName, version: record.InstalledVersion },
+        },
+      ],
+    });
+  });
+}
+
+it("cannot borrow a Gradle position from a separate result for the same target", () => {
+  const result = readGradle(
+    { ...gradleResult, Vulnerabilities: [vulnerable] },
+    { ...gradleResult, Packages: [installed] },
+  );
+  assert.deepEqual(result.findingSources, [
+    {
+      ...reportedHigh(advisory, gradleLock),
+      package: { ecosystem: "gradle", name: "fixture:lib", version: "1.2.3" },
+    },
+  ]);
+});
+
+it("keeps labels without a line for a remote or untyped package target", () => {
+  const remote = "https://example.invalid/gradle.lockfile";
+  const records = { Packages: [installed], Vulnerabilities: [vulnerable] };
+  const results = [
+    { ...gradleResult, ...records, Target: remote },
+    { ...gradleResult, ...records, Type: undefined },
+  ];
+  const report = readTrivyReport(JSON.stringify({ ...trivy, Results: results }), "vulnerability");
+  assert.equal(report.count, 2);
+  assert.equal(report.gap, "partial");
+  assert.deepEqual(report.findingSources, [
+    {
+      ...reportedHigh(advisory, remote),
+      package: {
+        ecosystem: "gradle",
+        name: vulnerable.PkgName,
+        version: vulnerable.InstalledVersion,
+      },
+    },
+    reportedHigh(advisory, gradleLock),
+  ]);
+});
+
+it("keeps explicit OS and binary paths but never locates their package findings", () => {
+  const targets = [
+    { Class: "os-pkgs", Type: "alpine", Target: "Alpine Linux", file: "lib/apk/db/installed" },
+    { Class: "lang-pkgs", Type: "jar", Target: "app.jar", file: "app.jar" },
+    { Class: "lang-pkgs", Type: "gobinary", Target: "tools/app", file: "tools/app" },
+  ];
+  const Results = targets.map(({ Class, Type, Target, file }) => ({
+    Class,
+    Type,
+    Target,
+    Packages: [{ ...installed, FilePath: file }],
+    Vulnerabilities: [{ ...vulnerable, PkgPath: file }],
+  }));
+  assert.deepEqual(readTrivyReport(JSON.stringify({ ...trivy, Results }), "vulnerability"), {
+    count: 3,
+    findingSources: targets.map(({ Type, file }) => ({
+      ...reportedHigh(advisory, file),
+      package: { ecosystem: Type, name: "fixture:lib", version: "1.2.3" },
+    })),
+  });
+});
+
+it("keeps only authorized configuration files and ignores nested code coordinates", () => {
+  const file = "infra/nested/Dockerfile";
+  const finding = { ID: "rule", Severity: "HIGH", Status: "FAIL" };
+  const target = { Class: "config", Type: "dockerfile" };
+  const raw = JSON.stringify({
+    ...trivy,
+    Results: [
+      {
+        ...target,
+        Target: file,
+        Misconfigurations: [
+          { ...finding, ID: "direct", CauseMetadata: { StartLine: 2 } },
+          { ...finding, ID: "absent" },
+          {
+            ...finding,
+            ID: "nested",
+            StartLine: 7,
+            CauseMetadata: { Code: { Lines: [{ Number: 6 }] } },
+          },
+        ],
+      },
+      {
+        ...target,
+        Target: "infra/vendor/Dockerfile",
+        Misconfigurations: [{ ...finding, ID: "vendor", CauseMetadata: { StartLine: 2 } }],
+      },
+    ],
+  });
+  assert.deepEqual(readTrivyReport(raw, "configuration", [file]), {
+    count: 4,
+    findingSources: [
+      {
+        severity: "high",
+        evidence: { status: "located", locations: [{ file, line: 2, pattern: "direct" }] },
+      },
+      reportedHigh("absent", file),
+      reportedHigh("nested", file),
+      reportedHigh("vendor"),
+    ],
+  });
 });

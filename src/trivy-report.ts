@@ -7,7 +7,14 @@ import {
   scannerRecord,
   type ScannerReport,
 } from "./check-scanner-evidence.js";
-import { reportedSourcePosition, type FindingSource } from "./reported-source-evidence.js";
+import {
+  mergeSourceEvidence,
+  reportedFindingLabels,
+  reportedSourcePosition,
+  validatedFindingLabel,
+  type FindingSource,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
 
 type ResultKind = "vulnerability" | "configuration" | "maven" | "gradle";
 type TargetScope = "required" | "supplemental" | "other";
@@ -41,40 +48,160 @@ function targetScope(row: Record<string, unknown>, kind: ResultKind): TargetScop
   return JVM_TYPES.has(row.Type) ? "supplemental" : "other";
 }
 
+function relativeSourcePath(raw: unknown): string | undefined {
+  if (!reportText(raw)) return undefined;
+  const target = raw.replaceAll("\\", "/");
+  if (
+    posix.isAbsolute(target) ||
+    /^[a-z]:/i.test(target) ||
+    target.includes("://") ||
+    target.split("/").includes("..")
+  )
+    return undefined;
+  const file = posix.normalize(target);
+  return file === "." || file.endsWith("/") ? undefined : file;
+}
+
 function configSourceFile(
   result: Record<string, unknown>,
   expectedFiles: ReadonlySet<string>,
 ): string | undefined {
-  if (!reportText(result.Target) || !reportText(result.Type)) return undefined;
-  const target = result.Target.replaceAll("\\", "/");
-  if (posix.isAbsolute(target) || /^[a-z]:/i.test(target) || target.split("/").includes(".."))
-    return undefined;
-  const file = posix.normalize(target);
-  if (file === "." || file.endsWith("/")) return undefined;
-  if (result.Type === "terraform" && !file.endsWith(".tf")) return undefined;
+  if (!reportText(result.Type)) return undefined;
+  const file = relativeSourcePath(result.Target);
+  if (!file || (result.Type === "terraform" && !file.endsWith(".tf"))) return undefined;
   return expectedFiles.size === 0 || expectedFiles.has(file) ? file : undefined;
 }
 
-function trivySource(record: Record<string, unknown>, file: string | undefined): FindingSource {
-  const severity = record.Severity === "CRITICAL" ? "critical" : "high";
+function labeledPosition(file: unknown, line: unknown, id: unknown): SourceEvidence {
+  const position = reportedSourcePosition(file, line, id);
+  return position.status === "located"
+    ? position
+    : mergeSourceEvidence(position, reportedFindingLabels(file, id));
+}
+
+function configurationEvidence(
+  record: Record<string, unknown>,
+  file: string | undefined,
+): SourceEvidence {
+  if (file === undefined) return reportedFindingLabels(undefined, record.ID);
   const cause = record.CauseMetadata;
-  if (file === undefined || cause === undefined)
-    return { severity, evidence: { status: "missing" } };
-  if (!scannerRecord(cause)) return { severity, evidence: { status: "invalid" } };
-  return { severity, evidence: reportedSourcePosition(file, cause.StartLine, record.ID) };
+  const line = scannerRecord(cause) ? cause.StartLine : cause === undefined ? undefined : null;
+  return labeledPosition(file, line, record.ID);
+}
+
+// Null records invalid or conflicting positions. Undefined records an absent position.
+type PackageLine = number | null | undefined;
+
+function packageKey(name: unknown, version: unknown, id?: unknown): string | undefined {
+  if (!reportText(name) || !reportText(version) || (id !== undefined && !reportText(id)))
+    return undefined;
+  return JSON.stringify([name, version, id]);
+}
+
+function packageLocationStart(location: unknown): number | undefined {
+  if (!scannerRecord(location)) return undefined;
+  const { StartLine: start, EndLine: end } = location;
+  if (typeof start !== "number" || !Number.isSafeInteger(start) || start < 1) return undefined;
+  if (end !== undefined && (typeof end !== "number" || !Number.isSafeInteger(end) || end < start))
+    return undefined;
+  return start;
+}
+
+function packageLine(locations: unknown): PackageLine {
+  if (locations === undefined) return undefined;
+  if (!Array.isArray(locations)) return null;
+  let line: number | undefined;
+  for (const location of locations) {
+    const start = packageLocationStart(location);
+    if (start === undefined || (line !== undefined && start !== line)) return null;
+    line = start;
+  }
+  return line;
+}
+
+function optionalLabel(value: unknown): unknown {
+  return value === "" ? undefined : value;
+}
+
+function packagePositions(
+  result: Record<string, unknown>,
+  target: string | undefined,
+): Map<string, PackageLine> {
+  const positions = new Map<string, PackageLine>();
+  if (!target || result.Class !== "lang-pkgs" || !Array.isArray(result.Packages)) return positions;
+  if (result.Type === "jar" || result.Type === "gobinary") return positions;
+  for (const pkg of result.Packages) {
+    if (!scannerRecord(pkg)) continue;
+    const file = optionalLabel(pkg.FilePath);
+    const line =
+      file === undefined || relativeSourcePath(file) === target
+        ? packageLine(pkg.Locations)
+        : undefined;
+    const keys = [packageKey(pkg.Name, pkg.Version)];
+    if (reportText(pkg.ID)) keys.push(packageKey(pkg.Name, pkg.Version, pkg.ID));
+    for (const key of keys) {
+      if (key !== undefined) positions.set(key, positions.has(key) ? null : line);
+    }
+  }
+  return positions;
+}
+
+function vulnerabilitySource(
+  record: Record<string, unknown>,
+  result: Record<string, unknown>,
+  target: string | undefined,
+  positions: ReadonlyMap<string, PackageLine>,
+): FindingSource {
+  const ecosystem = validatedFindingLabel(result.Type);
+  const name = validatedFindingLabel(record.PkgName);
+  const version = validatedFindingLabel(record.InstalledVersion);
+  const packagePath = optionalLabel(record.PkgPath);
+  const file =
+    packagePath === undefined && result.Class === "lang-pkgs" ? result.Target : packagePath;
+  const key = packageKey(name, version, optionalLabel(record.PkgID));
+  const canLocate =
+    key !== undefined && target !== undefined && relativeSourcePath(file) === target;
+  const evidence = canLocate
+    ? labeledPosition(target, positions.get(key), record.VulnerabilityID)
+    : reportedFindingLabels(file, record.VulnerabilityID);
+  return {
+    severity: record.Severity === "CRITICAL" ? "critical" : "high",
+    ...(ecosystem && name && { package: { ecosystem, name, ...(version && { version }) } }),
+    evidence,
+  };
+}
+
+function sourceFromResult(
+  row: Record<string, unknown>,
+  kind: ResultKind,
+  expectedFiles: ReadonlySet<string>,
+): (record: Record<string, unknown>) => FindingSource {
+  if (kind === "configuration") {
+    const file = configSourceFile(row, expectedFiles);
+    return (record) => ({
+      severity: record.Severity === "CRITICAL" ? "critical" : "high",
+      evidence: configurationEvidence(record, file),
+    });
+  }
+  const target = reportText(row.Type)
+    ? relativeSourcePath(validatedFindingLabel(row.Target))
+    : undefined;
+  const positions = packagePositions(row, target);
+  return (record) => vulnerabilitySource(record, row, target, positions);
 }
 
 function readRecords(
   records: unknown,
   kind: ResultKind,
   report: ScannerReport,
-  sourceFile: string | undefined,
+  createSource: () => (record: Record<string, unknown>) => FindingSource,
 ): void {
   if (records === undefined) return;
   if (!Array.isArray(records)) {
     report.gap = "partial";
     return;
   }
+  let source: ReturnType<typeof createSource> | undefined;
   for (const record of records) {
     if (!scannerRecord(record)) {
       report.gap = "partial";
@@ -85,7 +212,8 @@ function readRecords(
       report.gap = "partial";
     } else if (count > 0) {
       report.count += count;
-      (report.findingSources ??= []).push(trivySource(record, sourceFile));
+      source ??= createSource();
+      (report.findingSources ??= []).push(source(record));
     }
   }
 }
@@ -119,9 +247,7 @@ function readResult(
   if (!valid) report.gap = "partial";
   if (scope !== undefined || !jvmMode(kind)) {
     const records = kind === "configuration" ? value.Misconfigurations : value.Vulnerabilities;
-    const sourceFile =
-      kind === "configuration" ? configSourceFile(value, expectedFiles) : undefined;
-    readRecords(records, kind, report, sourceFile);
+    readRecords(records, kind, report, () => sourceFromResult(value, kind, expectedFiles));
     if (kind === "configuration") checkConfigurationSummary(value, report);
   }
   return valid && scope === "required";
