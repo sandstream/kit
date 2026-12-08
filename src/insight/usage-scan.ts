@@ -115,7 +115,8 @@ export function scanToolCapture(db: DatabaseSync): ToolCaptureCoverage {
 
 /**
  * Count explicit Skill references from tool_input JSON containing {skill:<slug>}.
- * Direct file reads and opaque dispatch code do not provide a complete skill-use signal.
+ * Claude Code SKILL.md reads are counted separately (scanSkillFileReads).
+ * Opaque dispatch code and shell reads do not provide a complete skill-use signal.
  * Skip malformed or blank inputs. This tally cannot establish skill absence.
  */
 export function tallySkillUsage(toolInputs: (string | null | undefined)[]): Map<string, number> {
@@ -145,4 +146,56 @@ export function scanSkillUsage(db: DatabaseSync): Map<string, number> {
     tool_input: string | null;
   }[];
   return tallySkillUsage(rows.map((r) => r.tool_input));
+}
+
+/**
+ * The skill directory behind a Read of a skill's SKILL.md, keyed by directory name.
+ * `/p/.claude/skills/triage/SKILL.md` and `C:\p\skills\triage\SKILL.md` both give `triage`.
+ * Any other file, including other files in a skill directory, gives null.
+ */
+function skillDirOfSkillMd(filePath: string): string | null {
+  const parts = filePath.split(/[\\/]/);
+  if (parts.length < 2 || parts[parts.length - 1] !== "SKILL.md") return null;
+  const dir = parts[parts.length - 2].trim();
+  return dir.length > 0 ? dir : null;
+}
+
+/**
+ * Count Read tool_input JSON whose file_path ends in `<skill-dir>/SKILL.md`, by skill directory.
+ * Skip malformed inputs and every other file. This tally cannot establish skill absence.
+ */
+export function tallySkillFileReads(
+  toolInputs: (string | null | undefined)[],
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const raw of toolInputs) {
+    if (raw == null) continue;
+    let filePath: unknown;
+    try {
+      filePath = (JSON.parse(raw) as { file_path?: unknown }).file_path;
+    } catch {
+      continue; // malformed tool_input: skip
+    }
+    if (typeof filePath !== "string") continue;
+    const dir = skillDirOfSkillMd(filePath);
+    if (dir) counts.set(dir, (counts.get(dir) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Scan Claude Code Read calls of a SKILL.md and return counts by skill directory.
+ * Claude Code loads a skill by reading its SKILL.md, so such a read is evidence of use.
+ * Only sessions indexed as `claude-code` count. A Codex row, or a shell `cat` in any harness,
+ * stays unknown, because a command string is not a reliable skill load.
+ */
+export function scanSkillFileReads(db: DatabaseSync): Map<string, number> {
+  const rows = db
+    .prepare(
+      `SELECT calls.tool_input FROM tool_uses AS calls
+       JOIN sessions ON sessions.session_id = calls.session_id
+       WHERE calls.tool_name = 'Read' AND sessions.harness = 'claude-code'`,
+    )
+    .all() as { tool_input: string | null }[];
+  return tallySkillFileReads(rows.map((r) => r.tool_input));
 }
