@@ -103,7 +103,9 @@ describe("classifyClientName", () => {
       assert.equal(classifyClientName(name), "not-client-exposed", name);
     }
   });
+});
 
+describe("classifyClientName: KEY as a name segment", () => {
   it("finds KEY as a whole segment when a suffix follows it", () => {
     // An environment suffix after KEY is common (`_PROD`, `_LIVE`, `_V2`). The old `_KEY\b` needed a
     // word boundary after KEY, and `_` is a word character, so these names passed as harmless.
