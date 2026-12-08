@@ -69,3 +69,59 @@ describe("callRoutes: Fastify and Hono", () => {
     assert.deepEqual(pick("h.ts", text), ["GET /admin/users/:id 4 use(): bearerAuth"]);
   });
 });
+
+describe("callRoutes: QUERY and Hono on()", () => {
+  it("reads Express 5 app.query() and a chained .query()", () => {
+    const text = [
+      'import express from "express";',
+      "const app = express();",
+      'app.query("/search", requireAuth, h);',
+      'app.route("/items").get(list).query(find);',
+      'db.query("/not/a/route");',
+    ].join("\n");
+    assert.deepEqual(pick("q.js", text), ["QUERY /search 3 ", "GET /items 4 ", "QUERY /items 4 "]);
+  });
+
+  it("does not read .query() as a route outside Express", () => {
+    const text = ['import { Hono } from "hono";', 'pool.query("/x");'].join("\n");
+    assert.deepEqual(pick("h.ts", text), []);
+  });
+
+  it("reads Hono app.on() with one method, a method list and a path list", () => {
+    const text = [
+      'import { Hono } from "hono";',
+      "const app = new Hono();",
+      'app.use("/api/*", bearerAuth({ token }));',
+      "app.on('QUERY', '/search', (c) => c.json({}));",
+      "app.on(['GET', 'POST'], '/x', h);",
+      "app.on('PURGE', ['/a', '/b'], h);",
+    ].join("\n");
+    assert.deepEqual(pick("h.ts", text), [
+      "QUERY /search 4 use(): bearerAuth",
+      "GET /x 5 use(): bearerAuth",
+      "POST /x 5 use(): bearerAuth",
+      "PURGE /a 6 use(): bearerAuth",
+      "PURGE /b 6 use(): bearerAuth",
+    ]);
+    const search = callRoutes("h.ts", text).find((r) => r.path === "/search");
+    assert.equal(search?.handlerText, "('QUERY', '/search', (c) => c.json({}))");
+  });
+
+  it("does not read an event emitter's .on() as a route", () => {
+    const hono = [
+      'import { Hono } from "hono";',
+      "const app = new Hono();",
+      "stream.on('data', (chunk) => buf.push(chunk));",
+      "server.on('request', '/x');",
+      "req.on('GET', '/y', h);",
+    ].join("\n");
+    assert.deepEqual(pick("h.ts", hono), []);
+    const express = [
+      'const express = require("express");',
+      "process.on('SIGTERM', stop);",
+      "app.on('mount', (parent) => log(parent));",
+      "emitter.on('GET', '/z', h);",
+    ].join("\n");
+    assert.deepEqual(pick("e.js", express), []);
+  });
+});
