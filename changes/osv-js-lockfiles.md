@@ -1,3 +1,0 @@
-### Fixed
-
-- **A pnpm, yarn or bun repo without osv-scanner now reads `warn` (`didNotRun`) on the `osv-scanner (deps)` row, instead of `skip`.** The not-installed branch counted only Go, Cargo, Composer, Gemfile and pubspec lockfiles, so on a repo whose only lockfile was `pnpm-lock.yaml`, `yarn.lock` or `bun.lock` the row said *no applicable manifests* and the `npm audit` row said *deps covered by osv-scanner*: no dependency-vulnerability check ran and no row said so. The row now names the lockfiles nothing checked, and the `npm audit` skip points at the osv-scanner row instead of claiming coverage. `bun.lockb` is not counted, because osv-scanner does not read it.

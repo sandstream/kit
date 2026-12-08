@@ -85,14 +85,14 @@ export const OFFICIAL_PLUGINS: PluginMetadata[] = [
   {
     name: "sentrux",
     description: "Sentrux architecture-scan ingestion for kit (read-only).",
-    version: "0.1.5",
+    version: "0.1.6",
     author: "Sandstream",
     license: "MIT",
     repository: "https://github.com/sandstream/kit",
     package: "sandstream-kit-plugin-sentrux",
     kitVersion: ">=6.0.0",
     tags: ["ingestion", "kit-plugin", "official", "read-only", "scanning", "security", "sentrux"],
-    install: "npm install sandstream-kit-plugin-sentrux@0.1.5",
+    install: "npm install sandstream-kit-plugin-sentrux@0.1.6",
   },
   {
     name: "sentry",
@@ -110,14 +110,14 @@ export const OFFICIAL_PLUGINS: PluginMetadata[] = [
   {
     name: "snyk",
     description: "Snyk scan-result ingestion for kit (read-only).",
-    version: "0.1.5",
+    version: "0.1.6",
     author: "Sandstream",
     license: "MIT",
     repository: "https://github.com/sandstream/kit",
     package: "sandstream-kit-plugin-snyk",
     kitVersion: ">=6.0.0",
     tags: ["ingestion", "kit-plugin", "official", "read-only", "scanning", "security", "snyk"],
-    install: "npm install sandstream-kit-plugin-snyk@0.1.5",
+    install: "npm install sandstream-kit-plugin-snyk@0.1.6",
   },
   {
     name: "stripe",
