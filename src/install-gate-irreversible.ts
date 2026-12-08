@@ -139,17 +139,24 @@ const undoesDryRun = (token: string) =>
 /** Only the exact `--dry-run` or a short cluster holding `n` counts; an abbreviation does not. */
 const dryRunFlag = (token: string) => token === "--dry-run" || clusterHas(token, "n", "o");
 
+/** `--` or `--end-of-options` (or a prefix of it): no option follows. */
+const endsOptions = (token: string) =>
+  token === "--" || (token.length >= 5 && "--end-of-options".startsWith(token));
+
 /**
  * The push's own options make it a dry run, which sends nothing to the remote. Read as git reads
- * them: up to `--`, skipping option values. Fail-closed: any option that could undo the dry run
- * (`--no-dry-run` or a prefix of it) cancels the exemption, wherever it stands.
+ * them, up to the end of options and skipping option values. Fail-closed: a dry-run flag counts
+ * only before the first positional, and any option that could undo the dry run (`--no-dry-run` or
+ * a prefix of it) cancels the exemption wherever it stands.
  */
 function pushDryRun(args: string[]): boolean {
   let dry = false;
-  for (let i = 0; i < args.length && args[i] !== "--"; i++) {
+  let positional = false;
+  for (let i = 0; i < args.length && !endsOptions(args[i]!); i++) {
     const a = args[i]!;
     if (undoesDryRun(a)) return false;
-    dry ||= dryRunFlag(a);
+    positional ||= !a.startsWith("-");
+    dry ||= !positional && dryRunFlag(a);
     if (pushTakesValue(a)) i++;
   }
   return dry;
@@ -160,8 +167,13 @@ function pushDryRun(args: string[]): boolean {
 const NOT_PLAIN = /[$`'"\\{}*?[\]]/;
 const SHADOWS_GIT = /\bgit\s*\(|\bfunction\s+git\b|\balias\b|\bhash\b|\bPATH=|\bGIT_\w*=/;
 
-/** A dry-run exemption is read only from plain text where `git` is git. */
-const dryRunReadable = (texts: string[]) => !texts.some((t) => SHADOWS_GIT.test(t));
+// The whole command is one `git` command of plain words: no operator, separator, newline,
+// subshell, redirection, comment, quoting or expansion. Only such a command earns the exemption.
+const SINGLE_GIT = /^[ \t]*git([ \t]+[A-Za-z0-9_./:@+=,%^~-]+)+[ \t]*$/;
+
+/** A dry-run exemption is read only from a single plain `git` command where `git` is git. */
+const dryRunReadable = (texts: string[]) =>
+  SINGLE_GIT.test(texts[0] ?? "") && !texts.some((t) => SHADOWS_GIT.test(t));
 
 function pushOption(token: string): Irreversible | null {
   if (isLong(token, "--force-with-lease", 9)) return hit(FORCE_PUSH, "git push --force-with-lease");

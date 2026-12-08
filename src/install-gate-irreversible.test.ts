@@ -264,14 +264,12 @@ const DRY_RUN_ALLOWED = [
   "git push -n --force origin feature",
   "git push -nf origin feature",
   "git push -fn origin feature",
-  "git push --force origin feature --dry-run",
   "git push --dry-run --force-with-lease origin feature",
   "git push -n origin +feature",
   "git push --dry-run --mirror backup",
   "git push --dry-run origin main",
   "git push -o ci.skip -n -f origin feature",
   "git -C sub push --dry-run -f origin feature",
-  "(cd sub && git push -nf)",
 ];
 
 // `--dry-run` that git would not read as the push's own flag: the force push is real.
@@ -313,6 +311,15 @@ const DRY_RUN_REFUSED = [
   "alias git=echo; git push -n --force origin feature",
   "GIT_EXEC_PATH=/tmp/x git push -n --force origin feature",
   "PATH=/tmp/x git push -n --force origin feature",
+  // only a single plain `git push` earns it; a dry-run flag counts before the first positional
+  "git push --force origin feat > -n",
+  "git push --force origin feat 2> -n",
+  "git push --force --end-of-options -n origin feat",
+  "source ./x; git push -n -f origin feat",
+  "git push -n -f origin feat; echo ok",
+  "(cd sub && git push -nf)",
+  "git push --force origin feature --dry-run",
+  "git push -n -f origin feat # comment",
 ];
 
 describe("install gate: a push dry run changes nothing on the remote", () => {

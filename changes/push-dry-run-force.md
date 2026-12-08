@@ -2,9 +2,9 @@
 
 - **`gate-bash` allows a push dry run with `--force`.** `git push --dry-run --force` (or `-n`,
   `-nf`, `--force-with-lease`, `+refspec`) sends nothing to the remote, so it is no longer refused
-  as a force push. The exemption fails closed: only the exact `--dry-run` or a short cluster with
-  `n` counts, and the force push stays refused when `--dry-run` sits inside another argument, an
-  option value (`-o --dry-run`), after `--`, or in a later chained command; when any prefix of
-  `--no-dry-run` appears; under a wrapper (`xargs`, `sudo`, `env`, `sh -c`); when the segment holds
-  quoting, escapes, expansion, globs or braces; or when the command redefines `git` (a function,
-  `alias`, `hash`, `PATH=` or `GIT_*=`).
+  as a force push. The exemption fails closed: the whole command must be one plain `git push`
+  (no `;`, `&&`, `||`, pipe, `&`, newline, subshell, redirection, comment, quoting, escape,
+  expansion, glob or brace), the flag must be the exact `--dry-run` or a short cluster with `n`
+  before the first positional and before `--` or `--end-of-options`, no option may be a prefix of
+  `--no-dry-run`, and the command may not redefine `git` (a function, `alias`, `hash`, `PATH=` or
+  `GIT_*=`). Compound commands lose the exemption on purpose and are judged as before.
