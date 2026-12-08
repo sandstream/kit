@@ -37,16 +37,26 @@ export const KIT_VERSION = (
  * scope is assumed rather than stated is the failure mode this repo keeps finding. So the
  * scope gets printed next to the verdict, counted rather than claimed, so it cannot go
  * stale as categories are added.
+ *
+ * Empty today: no dimension runs the code under test. The `tests` dimension was listed here
+ * until it was measured: `checkTests` (check-tests.ts) looks for a sibling `.test` file and
+ * greps for an `@smoke` spec, and runs no test runner. Counting it made a tests-only run print
+ * "1 executes it", the wider-than-real scope this line exists to prevent. Add a category only
+ * when its check really runs code; `tier-notice.test.ts` pins the list and the reason.
  */
-export const EXECUTING_CATEGORIES: readonly string[] = ["tests"];
+export const EXECUTING_CATEGORIES: readonly string[] = [];
 
 /**
  * One line naming what a green verdict covers. Returns "" for an empty run — there is no
- * scope to state when nothing ran, and the caller already says so.
+ * scope to state when nothing ran, and the caller already says so. `executingCategories`
+ * defaults to EXECUTING_CATEGORIES; tests pass their own list to exercise the counting.
  */
-export function tierNotice(checks: readonly JsonCheck[]): string {
+export function tierNotice(
+  checks: readonly JsonCheck[],
+  executingCategories: readonly string[] = EXECUTING_CATEGORIES,
+): string {
   if (checks.length === 0) return "";
-  const executing = checks.filter((k) => EXECUTING_CATEGORIES.includes(k.category)).length;
+  const executing = checks.filter((k) => executingCategories.includes(k.category)).length;
   const stat = checks.length - executing;
   const runtime =
     executing === 0
