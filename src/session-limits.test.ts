@@ -85,6 +85,13 @@ describe("childAgentStarts", () => {
     assert.equal(bash("codex -c k=v login"), 1);
   });
 
+  it("skips a management word only for its own CLI, and only with no prompt after it", () => {
+    assert.equal(bash("claude login"), 1);
+    assert.equal(bash("gemini status"), 1);
+    assert.equal(bash("claude doctor fix the build"), 1);
+    assert.equal(bash("codex login now please"), 1);
+  });
+
   it("reads through carriers: sh -c, npx, a full path, a pipeline, ssh, docker exec", () => {
     assert.equal(bash("sh -c \"claude -p 'go'\""), 1);
     assert.equal(bash("npx -y @openai/codex exec 'go'"), 1);
@@ -99,10 +106,17 @@ describe("childAgentStarts", () => {
     assert.equal(bash(`echo ${"a".repeat(100_001)}`), 1);
   });
 
+  it("counts a carrier chain deeper than the walk reads", () => {
+    assert.equal(bash("env env env env claude -p x"), 1);
+    assert.equal(bash("ssh a ssh b ssh c ssh d claude -p x"), 1);
+    assert.equal(bash("env claude --version"), 0);
+  });
+
   it("does not count agent CLIs that start no agent run", () => {
-    for (const c of ["claude --version", "claude mcp list", "codex login", "gemini --help"]) {
+    for (const c of ["claude --version", "claude mcp", "codex login", "gemini --help"]) {
       assert.equal(bash(c), 0, c);
     }
+    assert.equal(bash("cursor-agent status --json"), 0);
   });
 
   it("does not count ordinary tool calls or text that only names an agent", () => {

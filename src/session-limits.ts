@@ -17,9 +17,10 @@
  *   before the script runs and cannot tell how many, so it counts the floor, never zero;
  * - a `Bash` call that starts any agent CLI `nested-agent-bypass` knows (`claude`, `codex`,
  *   `gemini`, `opencode`, `t3`, ...), read through the same carriers, container and remote ones
- *   included, as `gate-bash` (`sh -c`, `npx`, `$(...)`, `ssh host ...`, `docker exec ...`). Only a
- *   short list of management forms is left out (`nonRun`). One per call, even when the command
- *   line starts several. A command line kit cannot read (too long, an unclosed quote) counts.
+ *   included, as `gate-bash` (`sh -c`, `npx`, `$(...)`, `ssh host ...`, `docker exec ...`). Only
+ *   each CLI's own management forms are left out (`nonRun`). One per call, even when the command
+ *   line starts several. A command line kit cannot read counts: too long, an unclosed quote, or
+ *   carriers nested past the walk's depth limit.
  * Not counted: `SendMessage`, which resumes or steers an agent that already exists and was counted
  * when it started; any other tool call; `claude --version`, `codex login` or `gemini --help` in
  * Bash. Codex's own sub-agent tools are not seen: kit installs this gate for Claude Code only.
@@ -32,7 +33,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { readThroughCarriers, type CommandReader } from "./gate-bash-carriers.js";
+import { walkCarriers, type CommandReader } from "./gate-bash-carriers.js";
 import { nestedAgentCli } from "./nested-agent-bypass.js";
 
 export interface SessionLimits {
@@ -54,32 +55,38 @@ const AGENT_TOOLS = new Set(["Task", "Agent", "Workflow"]);
 const INFO_FLAGS = new Set(["--version", "-v", "-V", "--help", "-h"]);
 
 /**
- * First arguments that manage the CLI and start no model run, from the vendors' command lists:
- * `claude mcp|config|doctor|update|install|setup-token|plugin|auth|migrate-installer`, `codex
- * login|logout|mcp|completion|apply|features|help`, `gemini mcp|extensions`, `opencode
- * auth|models|upgrade|uninstall`, cursor `agent login|logout|status|update`. One set for every
- * agent: a word here that some CLI would treat as a prompt is still only skipped in first place.
+ * Per agent, the subcommands that manage the CLI and start no model run, from each vendor's
+ * command list. A word is skipped only for its own CLI: `codex login` passes, `claude login`
+ * counts. Agents not listed have none.
  */
-const NON_RUN_FIRST = new Set([
-  ...["mcp", "config", "doctor", "update", "upgrade", "install", "uninstall", "setup-token"],
-  ...["plugin", "auth", "migrate-installer", "login", "logout", "completion", "apply"],
-  ...["features", "help", "extensions", "models", "status"],
+const NON_RUN_SUBCOMMANDS = new Map<string, Set<string>>([
+  [
+    "claude",
+    new Set(["mcp", "config", "doctor", "update", "install", "setup-token", "migrate-installer"]),
+  ],
+  ["codex", new Set(["login", "logout", "mcp", "completion", "apply", "features", "help"])],
+  ["gemini", new Set(["mcp", "extensions"])],
+  ["opencode", new Set(["auth", "models", "upgrade", "uninstall"])],
+  ["cursor-agent", new Set(["login", "logout", "status", "update"])],
 ]);
 
 /**
- * A start of a recognised agent CLI that runs no agent. Only the first argument decides, so
- * `claude -p mcp` (a prompt "mcp") counts, and so does anything with an option before the
- * subcommand (`codex -c k=v login`): an unknown form counts, because this is a limit.
+ * A start of a recognised agent CLI that runs no agent: a lone info flag, or the CLI's own
+ * management subcommand in first place followed by options only. Each of these CLIs also takes a
+ * prompt as positional words, so `claude doctor fix the build` counts, as do `claude -p mcp` and
+ * `codex -c k=v login`: an unknown form counts, because this is a limit.
  */
-function nonRun(args: readonly string[]): boolean {
-  const first = args[0];
+function nonRun(agent: string, args: readonly string[]): boolean {
+  const [first, ...rest] = args;
   if (first === undefined) return false;
-  return (args.length === 1 && INFO_FLAGS.has(first)) || NON_RUN_FIRST.has(first);
+  if (args.length === 1 && INFO_FLAGS.has(first)) return true;
+  const own = NON_RUN_SUBCOMMANDS.get(agent);
+  return own !== undefined && own.has(first) && rest.every((a) => a.startsWith("-"));
 }
 
 const SPAWN_READER: CommandReader<true> = {
   isTarget: (word) => nestedAgentCli(word) !== null,
-  read: (_head, args) => (nonRun(args) ? null : true),
+  read: (head, args) => (nonRun(nestedAgentCli(head)!, args) ? null : true),
   // An agent started inside a container or on another host is still a child of this session.
   remote: true,
 };
@@ -107,7 +114,9 @@ export function childAgentStarts(tool: string, input?: unknown): number {
   if (tool !== "Bash") return 0;
   const command = (input as { command?: unknown } | null | undefined)?.command;
   if (typeof command !== "string") return 0;
-  return unreadable(command) || readThroughCarriers(command, SPAWN_READER) ? 1 : 0;
+  if (unreadable(command)) return 1;
+  const walk = walkCarriers(command, SPAWN_READER);
+  return walk.found || walk.exhausted ? 1 : 0;
 }
 
 export function hasLimits(limits: SessionLimits): boolean {
