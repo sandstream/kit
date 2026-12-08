@@ -2,5 +2,7 @@
   "claude_md_block_chars": 1068,
   "mcp_tools_list_chars": 7733,
   "mcp_tool_count": 10,
-  "session_start_line_max_chars": 284
+  "session_start_line_max_chars": 284,
+  "memory_session_start_chars": 1137,
+  "memory_user_prompt_chars": 266
 }
