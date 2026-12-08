@@ -130,6 +130,7 @@ describe("triage ecosystem parity (real triage.py against a local registry)", ()
     const addr = server.address();
     if (addr === null || typeof addr === "string") throw new Error("no fixture port");
     base = `http://127.0.0.1:${addr.port}`;
+    routes.set("/v1/query", {});
   });
 
   after(async () => {
@@ -152,6 +153,8 @@ describe("triage ecosystem parity (real triage.py against a local registry)", ()
           ...process.env,
           KIT_PYPI_INDEX: base,
           KIT_NPM_REGISTRY: base,
+          // OSV answers from the same fixture: no advisories, and no request leaves the machine.
+          KIT_OSV_API: base,
         },
         timeout: 30_000,
       });

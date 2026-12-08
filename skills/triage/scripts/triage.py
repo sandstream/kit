@@ -81,11 +81,11 @@ def _strip_userinfo(s):
     return _USERINFO_RE.sub("://", str(s))
 
 
-def _get_json(url, headers=None):
+def _get_json(url, headers=None, data=None):
     h = dict(UA)
     if headers:
         h.update(headers)
-    req = urllib.request.Request(url, headers=h)
+    req = urllib.request.Request(url, headers=h, data=data)
     # The URL is intentionally dynamic: a registry-triage tool MUST fetch the
     # target's page. SSRF is not reachable here -- the host comes from an
     # operator-set registry constant (public registry by default, or an internal
@@ -323,7 +323,7 @@ def triage_npm(rep):
     last_days = _days_since(times.get(latest)) if latest else None
     maint = data.get("maintainers") or meta.get("maintainers") or []
 
-    tag = f" (latest {latest})" if target_ver != latest else ""
+    rep.npm_ver, tag = target_ver, (f" (latest {latest})" if target_ver != latest else "")
     rep.fact(f"triaged {target_ver}{tag}, {len(versions)} versions, {len(maint)} maintainer(s)")
     if created_days is not None:
         rep.fact(f"first published {created_days} days ago")
@@ -340,13 +340,13 @@ def triage_npm(rep):
         rep.warn("no declared license -- review terms before use")
 
 
-
 def triage_npm_scripts(rep):
-    # Install hooks and prerelease channels are scored warnings (npm_hooks.py; this file is frozen).
+    # Install hooks, prerelease channels and OSV advisories live in npm_hooks.py (this file is frozen).
     triage_npm(rep)
     hooks = _sibling("npm_hooks.py")
     hooks.check_npm_install_hooks(rep)
     hooks.check_npm_channel(rep, _split_npm_spec(rep.target)[1])
+    hooks.check_advisories(rep, sys.modules[__name__], "npm")
 
 
 def _split_pip_spec(target):
@@ -486,7 +486,7 @@ def triage_pip(rep):
             )
             return
 
-    files = releases.get(ver) or []
+    rep.pip_ver, files = ver, (releases.get(ver) or [])
     if any(f.get("yanked") for f in files):
         rep.critical(f"version {ver} is YANKED")
     tag = f" (latest {latest})" if ver != latest else ""
@@ -803,7 +803,8 @@ def main(argv):
     rep = Report(ttype, target)
     dispatch = {
         "npm": triage_npm_scripts,
-        "pip": triage_pip,
+        # pip, then OSV advisories for the release it resolved (npm_hooks.py; this file is frozen).
+        "pip": lambda r: (triage_pip(r), _sibling("npm_hooks.py").check_advisories(r, sys.modules[__name__], "PyPI")),
         "repo": _scored_repo,
         "docker": triage_docker,
         "skill": triage_skill,
