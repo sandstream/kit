@@ -132,28 +132,36 @@ function pushTakesValue(token: string): boolean {
   return PUSH_LONG_VALUES.some(([name, min]) => isLong(token, name, min));
 }
 
-/** `true` for `--dry-run` or `-n`, `false` for `--no-dry-run`, `null` for anything else. */
-function dryRunFlag(token: string): boolean | null {
-  if (token.includes("=")) return null;
-  if (isLong(token, "--dry-run", 4) || clusterHas(token, "n", "o")) return true;
-  return isLong(token, "--no-dry-run", 8) ? false : null;
-}
+/** `--no-dry-run` or any prefix of it git might accept (`--no-dr`, `--no-`): it can undo a dry run. */
+const undoesDryRun = (token: string) =>
+  token.startsWith("--no-") && "--no-dry-run".startsWith(token.split("=")[0]!);
+
+/** Only the exact `--dry-run` or a short cluster holding `n` counts; an abbreviation does not. */
+const dryRunFlag = (token: string) => token === "--dry-run" || clusterHas(token, "n", "o");
 
 /**
  * The push's own options make it a dry run, which sends nothing to the remote. Read as git reads
- * them: up to `--`, skipping option values, and the last of `--dry-run`/`--no-dry-run` wins. A word
- * the shell expands (`$x`, `$(...)`, backticks) could hide or undo the flag, so then it is not one.
+ * them: up to `--`, skipping option values. Fail-closed: any option that could undo the dry run
+ * (`--no-dry-run` or a prefix of it) cancels the exemption, wherever it stands.
  */
 function pushDryRun(args: string[]): boolean {
-  if (args.some((a) => /[$`]/.test(a))) return false;
   let dry = false;
   for (let i = 0; i < args.length && args[i] !== "--"; i++) {
     const a = args[i]!;
-    dry = dryRunFlag(a) ?? dry;
+    if (undoesDryRun(a)) return false;
+    dry ||= dryRunFlag(a);
     if (pushTakesValue(a)) i++;
   }
   return dry;
 }
+
+// Shell text that could change what a word is or what `git` runs: quoting, escapes, expansion,
+// globs and braces, and redefining `git` (function, alias, `hash`, `PATH`, `GIT_*` environment).
+const NOT_PLAIN = /[$`'"\\{}*?[\]]/;
+const SHADOWS_GIT = /\bgit\s*\(|\bfunction\s+git\b|\balias\b|\bhash\b|\bPATH=|\bGIT_\w*=/;
+
+/** A dry-run exemption is read only from plain text where `git` is git. */
+const dryRunReadable = (texts: string[]) => !texts.some((t) => SHADOWS_GIT.test(t));
 
 function pushOption(token: string): Irreversible | null {
   if (isLong(token, "--force-with-lease", 9)) return hit(FORCE_PUSH, "git push --force-with-lease");
@@ -184,8 +192,8 @@ function implicitPush(specs: string[], args: string[], dirs?: PushDirs): Irrever
   return found ? hit(DEFAULT_PUSH, `${how} to ${found}`) : null;
 }
 
-function gitPush(args: string[], dirs?: PushDirs): Irreversible | null {
-  if (pushDryRun(args)) return null;
+function gitPush(args: string[], dirs?: PushDirs, dryOk = false): Irreversible | null {
+  if (dryOk && pushDryRun(args)) return null;
   const refs: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
@@ -283,10 +291,10 @@ const GIT_CHECKS = new Map<string, Check>([
   ["worktree", gitWorktree],
 ]);
 
-function gitIrreversible(args: string[], dirs?: PushDirs): Irreversible | null {
+function gitIrreversible(args: string[], dirs?: PushDirs, dryOk = false): Irreversible | null {
   let i = 0;
   for (; i < args.length && args[i]!.startsWith("-"); i++) if (GIT_VALUE_OPTIONS.has(args[i]!)) i++;
-  if (args[i] === "push") return gitPush(args.slice(i + 1), gitDirs(args.slice(0, i), dirs));
+  if (args[i] === "push") return gitPush(args.slice(i + 1), gitDirs(args.slice(0, i), dirs), dryOk);
   if (args[i] === "stash")
     return (
       gitStash(args.slice(i + 1)) ?? sharedStash(args.slice(i + 1), gitDirs(args.slice(0, i), dirs))
@@ -405,10 +413,16 @@ function shellString(args: string[], depth: number, dirs?: PushDirs): Irreversib
   return wrapped(args, depth, dirs);
 }
 
-function wordsFound(words: string[], depth: number, dirs?: PushDirs): Irreversible | null {
+/** `dryOk` only for a command read straight from plain text, never under a wrapper or shell string. */
+function wordsFound(
+  words: string[],
+  depth: number,
+  dirs?: PushDirs,
+  dryOk = false,
+): Irreversible | null {
   const head = headOf(words[0] ?? "");
   const args = words.slice(1);
-  if (head === "git") return gitIrreversible(args, dirs);
+  if (head === "git") return gitIrreversible(args, dirs, dryOk);
   if (head === "rm") return rmIrreversible(args);
   if (WINDOWS_REMOVERS.has(head)) return windowsRemove(args);
   const deploy = DEPLOYS.get(head);
@@ -430,12 +444,20 @@ export function segmentWords(segment: string): string[] {
   return words.slice(i);
 }
 
-/** `dirs` collects each `cd` as it is read: a later push may run in any of them. */
-function commandFound(command: string, depth: number, dirs?: PushDirs): Irreversible | null {
+/**
+ * `dirs` collects each `cd` as it is read: a later push may run in any of them. `dryOk` is set only
+ * at the top level; a segment with quoting or expansion in it never earns the dry-run exemption.
+ */
+function commandFound(
+  command: string,
+  depth: number,
+  dirs?: PushDirs,
+  dryOk = false,
+): Irreversible | null {
   for (const segment of shellSegments(command)) {
     const words = segmentWords(segment);
     followCd(dirs, words);
-    const found = wordsFound(words, depth, dirs);
+    const found = wordsFound(words, depth, dirs, dryOk && !NOT_PLAIN.test(segment));
     if (found) return found;
   }
   if (depth >= MAX_DEPTH) return null;
@@ -451,9 +473,13 @@ function commandFound(command: string, depth: number, dirs?: PushDirs): Irrevers
  * The command in `command` that cannot be undone, with its class, or null. Pure, except that with
  * `cwd` a push with no refspec (or with `HEAD`) reads the repository under `cwd` for its branch.
  */
-export function irreversibleCommand(command: string, cwd?: string): Irreversible | null {
+export function irreversibleCommand(
+  command: string,
+  cwd?: string,
+  dryOk = dryRunReadable([command]),
+): Irreversible | null {
   if (!command || command.length > 100_000) return null;
-  return commandFound(command, 0, cwd === undefined ? undefined : [resolve(cwd)]);
+  return commandFound(command, 0, cwd === undefined ? undefined : [resolve(cwd)], dryOk);
 }
 
 /**
@@ -489,7 +515,7 @@ export function policyRefusal(
   const bypass = texts.map(gitHookBypass).find(Boolean);
   if (bypass) return { reason: hookBypassReason(bypass), refusal: "git hook bypass" };
   const found = [heredocs.command, ...heredocs.expansions]
-    .map((text) => irreversibleCommand(text, cwd))
+    .map((text) => irreversibleCommand(text, cwd, dryRunReadable(texts)))
     .find(Boolean);
   return found ? { reason: irreversibleReason(found), refusal: found.kind } : null;
 }
