@@ -55,12 +55,16 @@ export function resolveAirGap(
 }
 
 /**
- * The `KIT_*` mirror env vars to inject into the triage subprocess so a
- * config-declared mirror is honored (triage.py reads these from its env).
- * Only includes keys that resolved to a value.
+ * The `KIT_*` env vars to inject into the triage subprocess: `KIT_AIRGAP=1`
+ * when air-gap is on, plus each config-declared mirror (triage.py reads these
+ * from its env). Only includes mirror keys that resolved to a value.
  */
 export function airGapTriageEnv(s: AirGapSettings): Record<string, string> {
   const e: Record<string, string> = {};
+  // Pass the posture itself, not only mirrors: with no mirror configured,
+  // triage.py would otherwise treat a config-enabled air gap as connected
+  // and query public services such as OSV.
+  if (s.enabled) e.KIT_AIRGAP = "1";
   if (s.npmRegistry) e.KIT_NPM_REGISTRY = s.npmRegistry;
   if (s.pypiIndex) e.KIT_PYPI_INDEX = s.pypiIndex;
   if (s.githubApi) e.KIT_GITHUB_API = s.githubApi;
