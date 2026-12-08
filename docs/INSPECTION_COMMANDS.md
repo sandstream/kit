@@ -303,6 +303,20 @@ The JSON check keeps advisory IDs and package references for each finding, inclu
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
 npm audit does not supply physical line numbers.
 
+## Local CI pipeline evidence
+
+`kit gha-audit --json` reports local GitLab and Bitbucket pipeline findings with their physical source lines.
+Repeated references to the same image keep one warning and list each line.
+An unreadable pipeline file leaves coverage incomplete and does not hide findings from a readable file.
+
+## CI gate and deployment evidence
+
+CI gate coverage lists the source lines where supported security commands appear.
+A missing command has no source line. Unreadable files leave coverage incomplete and retain readable observations.
+Mutable deployment image findings include each readable source line.
+A `kit-ignore L3-image-tag` exception requires a reason with at least eight characters after trimming.
+Kit accepts the exception in a comment on the same line or on the previous line.
+
 ## Advisory baseline evidence
 
 A missing `.kit/advisories.json` leaves the comparison disabled.
