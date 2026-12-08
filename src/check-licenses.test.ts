@@ -205,7 +205,9 @@ it("applies an exception only to its exact license in a native array", async () 
 it("keeps license file labels within the declared or physical project root", async () => {
   const scratch = mkdtempSync(join(tmpdir(), "kit-license-paths-"));
   try {
-    const physical = join(realpathSync(scratch), "project");
+    // The check resolves its root with fs.promises.realpath, which on Windows expands 8.3 short
+    // names (RUNNER~1); realpathSync does not, so build the physical path the same way.
+    const physical = join(realpathSync.native(scratch), "project");
     mkdirSync(physical);
     const alias = join(scratch, "alias");
     symlinkSync(physical, alias, process.platform === "win32" ? "junction" : "dir");
