@@ -106,3 +106,70 @@ describe("runAgentPreload", () => {
     }
   });
 });
+
+describe("runAgentPreload with $CLAUDE_CONFIG_DIR", () => {
+  it("reads the user settings from $CLAUDE_CONFIG_DIR when it is set", () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-preload-root-"));
+    const home = mkdtempSync(join(tmpdir(), "kit-preload-home-"));
+    const custom = mkdtempSync(join(tmpdir(), "kit-preload-cfg-"));
+    try {
+      mkdirSync(join(home, ".claude"));
+      writeFileSync(
+        join(home, ".claude", "settings.json"),
+        JSON.stringify({ env: { NODE_OPTIONS: "--require=/abs/home.cjs" } }),
+      );
+      writeFileSync(
+        join(custom, "settings.json"),
+        JSON.stringify({ env: { BUN_OPTIONS: "--preload=/abs/custom.js" } }),
+      );
+      const rows = runAgentPreload(root, home, { CLAUDE_CONFIG_DIR: custom });
+      assert.deepEqual(
+        rows.map((r) => r.name),
+        ["BUN_OPTIONS loads code ($CLAUDE_CONFIG_DIR/settings.json)"],
+      );
+      assert.match(rows[0].detail, /\/abs\/custom\.js/);
+    } finally {
+      rmTemp(root);
+      rmTemp(home);
+      rmTemp(custom);
+    }
+  });
+
+  it("falls back to ~/.claude when $CLAUDE_CONFIG_DIR is unset or blank", () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-preload-root-"));
+    const home = mkdtempSync(join(tmpdir(), "kit-preload-home-"));
+    try {
+      mkdirSync(join(home, ".claude"));
+      writeFileSync(
+        join(home, ".claude", "settings.json"),
+        JSON.stringify({ env: { NODE_OPTIONS: "--require=/abs/home.cjs" } }),
+      );
+      for (const env of [{}, { CLAUDE_CONFIG_DIR: "  " }]) {
+        assert.deepEqual(
+          runAgentPreload(root, home, env).map((r) => r.name),
+          ["NODE_OPTIONS loads code (~/.claude/settings.json)"],
+        );
+      }
+    } finally {
+      rmTemp(root);
+      rmTemp(home);
+    }
+  });
+
+  it("reports a settings file once when $CLAUDE_CONFIG_DIR is the project's .claude", () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-preload-root-"));
+    const home = mkdtempSync(join(tmpdir(), "kit-preload-home-"));
+    try {
+      mkdirSync(join(root, ".claude"));
+      writeFileSync(
+        join(root, ".claude", "settings.json"),
+        JSON.stringify({ env: { BUN_OPTIONS: "--preload=/abs/hook.js" } }),
+      );
+      const env = { CLAUDE_CONFIG_DIR: join(root, ".claude") };
+      assert.equal(runAgentPreload(root, home, env).length, 1);
+    } finally {
+      rmTemp(root);
+      rmTemp(home);
+    }
+  });
+});
