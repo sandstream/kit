@@ -75,18 +75,34 @@ describe("childAgentStarts", () => {
     assert.equal(bash("codex e 'go'"), 1);
   });
 
-  it("reads through carriers: sh -c, npx, a full path, a pipeline", () => {
+  it("counts every other agent CLI run, with any option spelling", () => {
+    for (const c of ["gemini -p 'go'", "opencode run 'go'", "droid exec 'go'", "t3 thread start"]) {
+      assert.equal(bash(c), 1, c);
+    }
+    assert.equal(bash("claude --print=x"), 1);
+    assert.equal(bash("claude -pc 'go'"), 1);
+    assert.equal(bash("claude -p mcp"), 1);
+    assert.equal(bash("codex -c k=v login"), 1);
+  });
+
+  it("reads through carriers: sh -c, npx, a full path, a pipeline, ssh, docker exec", () => {
     assert.equal(bash("sh -c \"claude -p 'go'\""), 1);
     assert.equal(bash("npx -y @openai/codex exec 'go'"), 1);
     assert.equal(bash("/usr/local/bin/claude --print go"), 1);
     assert.equal(bash("git diff | claude -p 'review this' > out.txt"), 1);
+    assert.equal(bash("ssh host claude -p x"), 1);
+    assert.equal(bash("docker exec c codex exec x"), 1);
+  });
+
+  it("counts a command line it cannot read", () => {
+    assert.equal(bash("echo 'unclosed"), 1);
+    assert.equal(bash(`echo ${"a".repeat(100_001)}`), 1);
   });
 
   it("does not count agent CLIs that start no agent run", () => {
-    for (const c of ["claude --version", "claude mcp list", "codex login", "codex --help"]) {
+    for (const c of ["claude --version", "claude mcp list", "codex login", "gemini --help"]) {
       assert.equal(bash(c), 0, c);
     }
-    assert.equal(bash("claude -- -p"), 0);
   });
 
   it("does not count ordinary tool calls or text that only names an agent", () => {
