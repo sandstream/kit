@@ -113,7 +113,8 @@ function npmPackument(opts: {
 describe("triage ecosystem parity (real triage.py against a local registry)", () => {
   let server: Server;
   let base = "";
-  const routes = new Map<string, unknown>();
+  // OSV answers from the same fixture with no advisories, so no request leaves the machine.
+  const routes = new Map<string, unknown>([["/v1/query", {}]]);
 
   before(async () => {
     server = createServer((req, res) => {
@@ -148,11 +149,7 @@ describe("triage ecosystem parity (real triage.py against a local registry)", ()
   ): Promise<string | null> => {
     try {
       const { stdout } = await exec("python3", [TRIAGE_PY, type, target], {
-        env: {
-          ...process.env,
-          KIT_PYPI_INDEX: base,
-          KIT_NPM_REGISTRY: base,
-        },
+        env: { ...process.env, KIT_PYPI_INDEX: base, KIT_NPM_REGISTRY: base, KIT_OSV_API: base },
         timeout: 30_000,
       });
       return stdout;
