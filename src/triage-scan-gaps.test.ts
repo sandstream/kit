@@ -119,4 +119,15 @@ describe("triage skill: what a skill or plugin runs, read everywhere it can be d
     assert.match(out, /plugin registers 1 LSP server\(s\)/, out);
     assert.match(out, /LSP server 'go' runs `gopls` from PATH when a matching file is opened/);
   });
+
+  it("names the script a language server's interpreter runs", async (t) => {
+    const manifest = JSON.stringify({
+      name: "probe",
+      version: "0.1.0",
+      lspServers: { ts: { command: "node", args: ["--no-warnings", "lsp/server.js", "--stdio"] } },
+    });
+    const out = await triagePlugin(t, { ".claude-plugin/plugin.json": manifest });
+    if (out === null) return;
+    assert.match(out, /LSP server 'ts' runs `node lsp\/server\.js` from PATH/, out);
+  });
 });
