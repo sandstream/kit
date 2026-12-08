@@ -303,6 +303,32 @@ The JSON check keeps advisory IDs and package references for each finding, inclu
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
 npm audit does not supply physical line numbers.
 
+## Unpinned action evidence
+
+The GitHub Actions audit reports one warning for each unpinned action and reference in a workflow.
+The JSON output includes every physical line that uses that reference. Text inside a YAML block scalar does not count as a workflow step.
+
+## Workflow job evidence
+
+The GitHub Actions audit points to the job-level `if:` key when its condition can skip a check.
+For an npm install in a job with credentials, the audit points to the command in that job's `run` step.
+A command continuation and its options stay within that step.
+
+## Workflow permission evidence
+
+The GitHub Actions audit points to the grant for workflow-level ID tokens and unused job ID tokens.
+For model permissions, it reports the source line of each matching grant.
+
+## Workflow secrets context evidence
+
+The GitHub Actions audit gives one warning per workflow when a step requests the complete secrets context.
+The warning includes the source line for each occurrence.
+
+## Workflow trigger evidence
+
+The GitHub Actions audit reports the physical lines for privileged workflow events and the code they run.
+The merge check uses the events declared in `on:`. Comments and branch filters do not declare events.
+
 ## Advisory baseline evidence
 
 A missing `.kit/advisories.json` leaves the comparison disabled.
