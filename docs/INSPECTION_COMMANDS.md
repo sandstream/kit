@@ -282,9 +282,14 @@ image ID to a temporary archive. Kit compares OSV's reported layer digests with 
 image in order. If Kit cannot bind the scan to the image, it keeps the findings and reports
 unverified coverage.
 Trivy requires a reported target for the scan type.
+The JSON security check keeps the advisory ID, package, version, and reported file when available.
+A language dependency gets a line when one package inventory entry in the same local target supplies one position.
+Kit matches the package name and version and also requires the same package ID when Trivy reports one.
+Ambiguous or unavailable positions keep the reported labels. The lines come from Trivy's report.
 A Trivy scan of the project must report the local tree: `filesystem` for a plain directory, or `repository` for a git root, which Trivy 0.76 reports for an ordinary clone. Kit reads both the same way.
 An image, VM, SBOM, cloud-account or remote-repository report is unsupported for these checks.
 Its configuration check compares the report with discovered Dockerfile, Compose, and Terraform targets.
+A configuration finding keeps its rule ID. It gets a line when the discovered file has a valid start line in Trivy's cause metadata.
 Terraform targets match by directory. If a scanner omits a Compose file, its coverage remains unverified.
 The filesystem check covers files and does not inspect a built image.
 
