@@ -382,12 +382,14 @@ function startPostCommandNotices(): void {
   // Pinned-scanner release notice. Same posture as the self-update check (shared
   // suppression, 3s timeout, cached, never throws) and deliberately NOT a verdict:
   // it only refreshes the cache the security check reads, and prints when a bump
-  // exists. Never auto-installs: the binary pin is a supply-chain control.
+  // exists. Never auto-installs: the binary pin is a supply-chain control. The text tells a
+  // maintainer to edit src/bumblebee.ts, so it prints only inside a kit source checkout.
   import("./bumblebee-update.js")
-    .then(async ({ checkForBumblebeeUpdate, formatBumblebeeNotice }) => {
+    .then(async ({ checkForBumblebeeUpdate, formatBumblebeeNotice, bumblebeeNoticeApplies }) => {
       const { BUMBLEBEE_VERSION } = await import("./bumblebee.js");
       const info = await checkForBumblebeeUpdate(BUMBLEBEE_VERSION);
-      if (info) console.error(`  ${c.dim}╰─${c.reset} ${formatBumblebeeNotice(info)}`);
+      if (info && bumblebeeNoticeApplies(process.cwd()))
+        console.error(`  ${c.dim}╰─${c.reset} ${formatBumblebeeNotice(info)}`);
     })
     .catch(() => {}); // never fail
 }

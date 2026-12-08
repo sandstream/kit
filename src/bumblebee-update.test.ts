@@ -1,11 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import {
   parseReleaseTag,
   pickLatestStableRelease,
   bumblebeeUpdateFrom,
   formatBumblebeeNotice,
   checkForBumblebeeUpdate,
+  bumblebeeNoticeApplies,
 } from "./bumblebee-update.js";
 import { advisoryFindings } from "./findings-track.js";
 import { bumblebeeStaleCatalogVerdict, type SecurityCheckResult } from "./check-security.js";
@@ -189,5 +193,46 @@ describe("bumblebeeStaleCatalogVerdict", () => {
     const result = bumblebeeStaleCatalogVerdict(outcome, 111, { latest: "0.2.0", pinned: "0.1.2" });
     assert.equal(result.status, "pass");
     assert.equal(result.advisory?.key, "bumblebee-catalogs-stale:0.2.0");
+  });
+});
+
+describe("bumblebeeNoticeApplies", () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = fs;
+
+  function tempDir(): string {
+    return mkdtempSync(path.join(os.tmpdir(), "kit-bb-notice-"));
+  }
+
+  it("is true in a kit source checkout, also from a subdirectory", () => {
+    const root = tempDir();
+    try {
+      writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "sandstream-kit" }));
+      mkdirSync(path.join(root, "src", "nested"), { recursive: true });
+      writeFileSync(path.join(root, "src", "bumblebee.ts"), "export {};\n");
+      assert.equal(bumblebeeNoticeApplies(root), true);
+      assert.equal(bumblebeeNoticeApplies(path.join(root, "src", "nested")), true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("is false in an ordinary project", () => {
+    const root = tempDir();
+    try {
+      writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "my-app" }));
+      assert.equal(bumblebeeNoticeApplies(root), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("is false in an installed sandstream-kit package, which ships no src/bumblebee.ts", () => {
+    const root = tempDir();
+    try {
+      writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "sandstream-kit" }));
+      assert.equal(bumblebeeNoticeApplies(root), false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
