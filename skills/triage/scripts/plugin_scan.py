@@ -424,7 +424,8 @@ def _report_lsp_servers(rep, plugin_dir, manifest):
         if command.startswith(("./", "${CLAUDE_PLUGIN_ROOT}", "$CLAUDE_PLUGIN_ROOT")) or RUNNER.search(line):
             rep.fact(f"LSP server {name!r} runs `{line[:120]}`")
         else:
-            rep.warn(f"LSP server {name!r} runs `{command}` from PATH when a matching file is opened -- the plugin does not ship it; triage how that program is installed")
+            label = _sibling("plugin_hooks.py").command_label(command, args)[:120]
+            rep.warn(f"LSP server {name!r} runs `{label}` from PATH when a matching file is opened -- the plugin does not ship it; triage how that program is installed")
 
 
 def _report_mcp_servers(rep, plugin_dir, manifest):
@@ -452,7 +453,8 @@ def judge_mcp_server(rep, source, name, server, owner):
     if RUNNER.search(line) or local:
         rep.fact(f"{source}: MCP server {name!r} runs `{line[:120]}`")
     else:
-        rep.warn(f"{source}: MCP server {name!r} runs `{command}` from PATH on every session -- the {owner} does not ship it; triage how that program is installed")
+        label = _sibling("plugin_hooks.py").command_label(command, args)[:120]
+        rep.warn(f"{source}: MCP server {name!r} runs `{label}` from PATH on every session -- the {owner} does not ship it; triage how that program is installed")
 
 
 def _plugin_manifest(rep, plugin_dir, manifest):
