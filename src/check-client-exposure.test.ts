@@ -103,6 +103,42 @@ describe("classifyClientName", () => {
       assert.equal(classifyClientName(name), "not-client-exposed", name);
     }
   });
+
+  it("finds KEY as a whole segment when a suffix follows it", () => {
+    // An environment suffix after KEY is common (`_PROD`, `_LIVE`, `_V2`). The old `_KEY\b` needed a
+    // word boundary after KEY, and `_` is a word character, so these names passed as harmless.
+    for (const name of [
+      "NEXT_PUBLIC_OPENAI_KEY_PROD",
+      "VITE_STRIPE_SECRET_KEY_LIVE",
+      "VITE_ANTHROPIC_KEY_DEV",
+      "REACT_APP_MAPS_KEY_V2",
+      "NEXT_PUBLIC_ADMIN_TOKEN_PROD",
+      "VITE_KEY",
+    ]) {
+      assert.equal(classifyClientName(name), "leak", name);
+    }
+  });
+
+  it("does not read KEY inside a longer word as a key", () => {
+    for (const name of [
+      "NEXT_PUBLIC_KEYBOARD_LAYOUT",
+      "VITE_KEYCLOAK_URL",
+      "VITE_HOTKEY_MAP",
+      "PUBLIC_MONKEY_NAME",
+    ]) {
+      assert.equal(classifyClientName(name), "not-client-exposed", name);
+    }
+  });
+
+  it("still excuses public-by-design keys that carry a suffix", () => {
+    for (const name of [
+      "NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY_LIVE",
+      "NEXT_PUBLIC_SUPABASE_ANON_KEY_PROD",
+      "VITE_RECAPTCHA_SITE_KEY_V3",
+    ]) {
+      assert.equal(classifyClientName(name), "public-by-convention", name);
+    }
+  });
 });
 
 describe("collectEnvNames", () => {
