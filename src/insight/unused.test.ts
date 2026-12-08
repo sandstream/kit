@@ -59,6 +59,40 @@ describe("computeUnused", () => {
   });
 });
 
+describe("computeUnused skill evidence kinds", () => {
+  it("counts a Skill call and a SKILL.md read as use and names each evidence kind", () => {
+    const report = computeUnused(
+      {
+        skills: [{ name: "called" }, { name: "read" }, { name: "both" }, { name: "none" }],
+        mcpServers: [],
+      },
+      [],
+      new Map([
+        ["called", 2],
+        ["both", 1],
+      ]),
+      { complete: true, observedMessages: 1, incompleteMessages: 0, orphanToolCalls: 0 },
+      new Map([
+        ["read", 3],
+        ["both", 1],
+        ["not-loaded", 5],
+      ]),
+    );
+    const byName = new Map(report.findings.map((f) => [f.name, f]));
+    assert.equal(byName.get("called")?.verdict, "used");
+    assert.deepEqual(byName.get("called")?.evidence, { skillCalls: 2, skillMdReads: 0 });
+    assert.equal(byName.get("read")?.verdict, "used");
+    assert.equal(byName.get("read")?.refs, 3);
+    assert.deepEqual(byName.get("read")?.evidence, { skillCalls: 0, skillMdReads: 3 });
+    assert.equal(byName.get("both")?.refs, 2);
+    assert.deepEqual(byName.get("both")?.evidence, { skillCalls: 1, skillMdReads: 1 });
+    // No evidence never becomes "unused" for a skill, even with complete capture.
+    assert.equal(byName.get("none")?.verdict, "unknown");
+    assert.deepEqual(byName.get("none")?.evidence, { skillCalls: 0, skillMdReads: 0 });
+    assert.equal(byName.has("not-loaded"), false);
+  });
+});
+
 describe("computeUnused ordering and coverage", () => {
   it("orders findings skills-first then mcp-servers, each by name asc (deterministic)", () => {
     const report = computeUnused(

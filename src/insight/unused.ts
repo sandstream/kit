@@ -5,7 +5,8 @@
  *
  * A positive reference proves use, regardless of the call outcome.
  * Absence supports an unused verdict only with complete message capture.
- * Tool capture does not certify skill use. Missing explicit Skill references always remain unknown.
+ * Skill use is evidenced by a Skill call or a Claude Code Read of the skill's SKILL.md.
+ * Tool capture does not certify skill use. Missing skill references always remain unknown.
  * An unused verdict is a suggestion. Kit never removes components automatically.
  */
 import type { AgentComponentInput } from "../agent-sbom.js";
@@ -20,12 +21,21 @@ export interface UnusedFinding {
   /** Recorded invocations attributable to this component (0 for unused/unknown). */
   refs: number;
   verdict: UsageVerdict;
+  /** For a skill with supplied evidence: refs split by kind (Skill call vs SKILL.md read). */
+  evidence?: SkillEvidence;
+}
+
+export interface SkillEvidence {
+  /** Explicit `Skill` tool calls naming this skill. */
+  skillCalls: number;
+  /** Claude Code `Read` calls of `<this skill's directory>/SKILL.md`. */
+  skillMdReads: number;
 }
 
 export interface UnusedReport {
   /** Capture describes retained indexed messages, not all history or uncaptured subagents. */
   scope: "retained-indexed-messages";
-  /** Skill files can be read without a Skill call. Native tool coverage cannot prove semantic skill absence. */
+  /** Explicit references: Skill calls and Claude Code SKILL.md reads. Coverage cannot prove skill absence. */
   skillCoverage: "explicit-references-only";
   findings: UnusedFinding[];
   /** MCP servers with no recorded reference within the covered history. */
@@ -50,6 +60,7 @@ function collectServerReferences(usage: ToolUsageEntry[]): Map<string, number> {
 function findSkillUsage(
   skills: AgentComponentInput[],
   skillUsage?: Map<string, number>,
+  skillReads?: Map<string, number>,
 ): UnusedFinding[] {
   const findings: UnusedFinding[] = [];
   for (const s of [...skills].sort(byName)) {
@@ -58,9 +69,13 @@ function findSkillUsage(
       findings.push({ kind: "skill", name: s.name, source: s.source, refs: 0, verdict: "unknown" });
       continue;
     }
-    const refs = skillUsage.get(s.name) ?? 0;
+    const evidence: SkillEvidence = {
+      skillCalls: skillUsage.get(s.name) ?? 0,
+      skillMdReads: skillReads?.get(s.name) ?? 0,
+    };
+    const refs = evidence.skillCalls + evidence.skillMdReads;
     const verdict: UsageVerdict = refs > 0 ? "used" : "unknown";
-    findings.push({ kind: "skill", name: s.name, source: s.source, refs, verdict });
+    findings.push({ kind: "skill", name: s.name, source: s.source, refs, verdict, evidence });
   }
   return findings;
 }
@@ -74,6 +89,7 @@ export function computeUnused(
   usage: ToolUsageEntry[],
   skillUsage?: Map<string, number>,
   capture?: ToolCaptureCoverage,
+  skillReads?: Map<string, number>,
 ): UnusedReport {
   const canJudgeAbsence =
     capture?.complete === true &&
@@ -81,7 +97,7 @@ export function computeUnused(
     capture.incompleteMessages === 0 &&
     capture.orphanToolCalls === 0;
   const serverRefs = collectServerReferences(usage);
-  const findings = findSkillUsage(loaded.skills, skillUsage);
+  const findings = findSkillUsage(loaded.skills, skillUsage, skillReads);
   const pruneCandidates: string[] = [];
 
   for (const m of [...loaded.mcpServers].sort(byName)) {
