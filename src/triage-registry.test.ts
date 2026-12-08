@@ -68,7 +68,7 @@ describe("osvLookup and advisoryLines", () => {
     );
     assert.deepEqual(await advisoryLines(osv, "m", "1.0.0"), [
       "  x CRITICAL: malicious package: MAL-1 (OSV)",
-      "  ! WARNING: known vulnerabilities in 1.0.0: GHSA-x",
+      "  ! WARNING: known vulnerabilities in 1.0.0 (OSV): GHSA-x no fixed version listed",
     ]);
   });
 
@@ -82,6 +82,40 @@ describe("osvLookup and advisoryLines", () => {
       "  ~ NOT CHECKED: advisories -- air-gap is on and no KIT_OSV_API mirror is named",
     ]);
     assert.deepEqual(closed.asked, []);
+  });
+});
+
+/** An OSV record for `pkg` with one SEMVER range: introduced at 0, then each fixed version given. */
+function fixture(id: string, pkg: string, fixed: string[]) {
+  const events = [{ introduced: "0" }, ...fixed.map((f) => ({ fixed: f }))];
+  return { id, affected: [{ package: { name: pkg }, ranges: [{ type: "SEMVER", events }] }] };
+}
+
+describe("advisoryLines names the first fixed version per ecosystem", () => {
+  it("gem: names the smallest fixed version above the triaged one", async () => {
+    const vulns = [fixture("GHSA-g1", "rack", ["2.0.0", "3.1.2", "3.0.9"])];
+    const osv = osvLookup(deps({ vulns }), false, "RubyGems");
+    assert.deepEqual(await advisoryLines(osv, "rack", "3.0.1"), [
+      "  ! WARNING: known vulnerabilities in 3.0.1 (OSV): GHSA-g1 fixed in 3.0.9",
+    ]);
+  });
+
+  it("cargo: joins entries with and without a fixed version on one line", async () => {
+    const vulns = [fixture("RUSTSEC-1", "hyper", ["0.14.10"]), fixture("RUSTSEC-2", "hyper", [])];
+    const osv = osvLookup(deps({ vulns }), false, "crates.io");
+    assert.deepEqual(await advisoryLines(osv, "hyper", "0.14.2"), [
+      "  ! WARNING: known vulnerabilities in 0.14.2 (OSV): " +
+        "RUSTSEC-1 fixed in 0.14.10; RUSTSEC-2 no fixed version listed",
+    ]);
+  });
+
+  it("go: ignores ranges of another package and keeps a MAL- record critical", async () => {
+    const vulns = [{ id: "MAL-7" }, fixture("GO-1", "example.com/other", ["1.2.0"])];
+    const osv = osvLookup(deps({ vulns }), false, "Go");
+    assert.deepEqual(await advisoryLines(osv, "example.com/m", "1.1.0"), [
+      "  x CRITICAL: malicious package: MAL-7 (OSV)",
+      "  ! WARNING: known vulnerabilities in 1.1.0 (OSV): GO-1 no fixed version listed",
+    ]);
   });
 });
 

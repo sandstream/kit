@@ -110,7 +110,7 @@ export function lockedVersion(cwd: string, target: string): string | undefined {
 
 type Triple = [number, number, number];
 
-function triple(version: string): Triple | null {
+export function triple(version: string): Triple | null {
   const m = STABLE.exec(version);
   return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
 }
@@ -146,7 +146,7 @@ function earlier(a: Triple | null, b: Triple | null): Triple | null {
 }
 
 /** The smallest fixed version above `current` in any SEMVER range of the advisory for this package. */
-function firstFixed(vuln: OsvVuln, pkg: string, current: Triple): Triple | null {
+export function firstFixed(vuln: OsvVuln, pkg: string, current: Triple): Triple | null {
   let best: Triple | null = null;
   for (const affected of vuln.affected ?? []) {
     if (affected.package?.name !== pkg) continue;

@@ -154,7 +154,10 @@ describe("triageCargo: what fails, and what is said when a probe cannot run", ()
       const r = await triageCargo("/nonexistent", "ripgrep@14.1.1", deps());
       assert.equal(r.passed, false);
       assert.match(r.output, /x CRITICAL: malicious package: MAL-2026-0001 \(OSV\)/);
-      assert.match(r.output, /! WARNING: known vulnerabilities in 14\.1\.1: RUSTSEC-2026-0002/);
+      assert.match(
+        r.output,
+        /! WARNING: known vulnerabilities in 14\.1\.1 \(OSV\): RUSTSEC-2026-0002 no fixed version listed/,
+      );
       assert.match(r.output, /TRIAGE FAILED$/);
     } finally {
       stub.vulns = [];
