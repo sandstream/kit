@@ -298,6 +298,16 @@ The JSON check keeps advisory IDs and package references for each finding, inclu
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
 npm audit does not supply physical line numbers.
 
+## Advisory baseline evidence
+
+A missing `.kit/advisories.json` leaves the comparison disabled.
+An unreadable or malformed baseline fails the check. Restore or correct the file before accepting debt.
+If the baseline changes during the audit, Kit marks the comparison stale and preserves the current file.
+`kit security advisories --accept` creates a missing baseline or updates a valid one after a complete audit.
+Before writing, Kit checks that the baseline and audited inputs are still current. Kit serializes its own writers.
+The JSON check retains each new advisory ID and package. A verified audit scope supplies the lockfile.
+A partial audit retains readable new advisories. Only a complete audit can show that an old entry no longer applies.
+
 ## pip-audit finding evidence
 
 The JSON security check keeps each advisory ID with the audited Python package and version.

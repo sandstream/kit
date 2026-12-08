@@ -20,8 +20,25 @@
  * outcomes before deciding whether it is safe to compare with or update a baseline.
  */
 
-import { readFile, writeFile, mkdir, access } from "node:fs/promises";
-import { join } from "node:path";
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+  type BigIntStats,
+} from "node:fs";
+import { access } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { npmAuditArgs, npmAuditGap, readNpmAuditReport } from "./npm-audit-report.js";
 import {
@@ -30,10 +47,14 @@ import {
   readNpmAuditScope,
   type NpmAuditScope,
 } from "./npm-audit-scope.js";
-import type { ScannerEvidenceStatus } from "./check-scanner-evidence.js";
+import { scannerRecord, type ScannerEvidenceStatus } from "./check-scanner-evidence.js";
 import { managerAuditRunner, runManagerAudit } from "./manager-audit-run.js";
 import { isAdditionalManager } from "./manager-audit-scope.js";
+import { validatedFindingLabel } from "./reported-source-evidence.js";
+import { withSqliteMutex } from "./sqlite-mutex.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
+import { parseJsonObject } from "./utils/json-object.js";
+import { sameIdentity } from "./utils/same-file.js";
 
 export const ADVISORY_BASELINE_FILE = ".kit/advisories.json";
 
@@ -231,15 +252,145 @@ export function describeRemaining(remaining: Record<Severity, number>): string {
   return parts.length > 0 ? parts.join(", ") : "none";
 }
 
-export async function readBaseline(root: string): Promise<Baseline | null> {
+const MAX_BASELINE_BYTES = 8 * 1024 * 1024;
+const BASELINE_LOCK = ".advisories.lock.sqlite";
+
+type BaselineLocation = {
+  path: string;
+  root: BigIntStats;
+  directory: BigIntStats | undefined;
+};
+
+type ReadableBaseline = { location: BaselineLocation } & (
+  | { status: "missing" }
+  | { status: "complete"; baseline: Baseline; bytes: Buffer; file: BigIntStats }
+);
+
+type BaselineRead = ReadableBaseline | { status: "malformed" | "unavailable"; reason: string };
+
+function parseBaseline(bytes: Buffer): Baseline | undefined {
+  const parsed = parseJsonObject(bytes, MAX_BASELINE_BYTES);
+  if ("issues" in parsed || !scannerRecord(parsed.value.advisories)) return undefined;
+  const advisories: Baseline["advisories"] = Object.create(null);
+  for (const [id, entry] of Object.entries(parsed.value.advisories)) {
+    const key = id.toUpperCase();
+    if (GHSA.exec(id)?.[0] !== id || Object.hasOwn(advisories, key) || !scannerRecord(entry))
+      return undefined;
+    const pkg = validatedFindingLabel(entry.package);
+    const severity = typeof entry.severity === "string" ? normaliseSeverity(entry.severity) : null;
+    if (!pkg || !severity || typeof entry.title !== "string") return undefined;
+    advisories[key] = { package: pkg, severity, title: entry.title };
+  }
+  return { advisories };
+}
+
+function observedBaselineLocation(root: string): BaselineLocation {
+  const canonical = realpathSync(root);
+  const project = lstatSync(canonical, { bigint: true });
+  const path = join(canonical, ADVISORY_BASELINE_FILE);
+  const directory = lstatSync(dirname(path), { bigint: true, throwIfNoEntry: false });
+  if (
+    !project.isDirectory() ||
+    !sameIdentity(project, project) ||
+    (directory && (!directory.isDirectory() || !sameIdentity(directory, directory)))
+  ) {
+    throw new Error("Could not verify the advisory baseline directory.");
+  }
+  return { path, root: project, directory };
+}
+
+function sameBaselineProject(a: BaselineLocation, b: BaselineLocation): boolean {
+  return relative(a.path, b.path) === "" && sameIdentity(a.root, b.root);
+}
+
+function sameBaselineLocation(a: BaselineLocation, b: BaselineLocation): boolean {
+  return (
+    sameBaselineProject(a, b) &&
+    (a.directory === undefined ? b.directory === undefined : sameIdentity(a.directory, b.directory))
+  );
+}
+
+function sameBaselineFile(a: BigIntStats, b: BigIntStats): boolean {
+  return (
+    sameIdentity(a, b) &&
+    b.isFile() &&
+    b.nlink === 1n &&
+    a.mode === b.mode &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
+  );
+}
+
+function readBaselineBytes(path: string, expected: BigIntStats): Buffer {
+  const flags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+  const fd = openSync(path, flags);
   try {
-    const parsed = JSON.parse(
-      await readFile(join(root, ADVISORY_BASELINE_FILE), "utf-8"),
-    ) as Baseline | null;
-    if (!parsed || typeof parsed !== "object" || typeof parsed.advisories !== "object") return null;
-    return parsed;
+    const opened = fstatSync(fd, { bigint: true });
+    if (!sameBaselineFile(expected, opened) || opened.size > BigInt(MAX_BASELINE_BYTES))
+      throw new Error("Could not verify the advisory baseline file.");
+    const bytes = Buffer.alloc(Number(opened.size) + 1);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const count = readSync(fd, bytes, offset, bytes.length - offset, null);
+      if (count === 0) break;
+      offset += count;
+    }
+    if (
+      offset !== Number(opened.size) ||
+      !sameBaselineFile(opened, fstatSync(fd, { bigint: true })) ||
+      !sameBaselineFile(opened, lstatSync(path, { bigint: true }))
+    ) {
+      throw new Error("The advisory baseline changed during the read.");
+    }
+    return bytes.subarray(0, offset);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+type BaselineObservation = { location: BaselineLocation } & (
+  { file: undefined; bytes: undefined } | { file: BigIntStats; bytes: Buffer }
+);
+
+function observeBaseline(root: string): BaselineObservation {
+  const location = observedBaselineLocation(root);
+  const file = lstatSync(location.path, { bigint: true, throwIfNoEntry: false });
+  if (file && !file.isFile()) throw new Error("The advisory baseline is not a regular file.");
+  const bytes = file ? readBaselineBytes(location.path, file) : undefined;
+  if (!sameBaselineLocation(location, observedBaselineLocation(root)))
+    throw new Error("The advisory baseline directory changed during the read.");
+  return file && bytes
+    ? { location, file, bytes }
+    : { location, file: undefined, bytes: undefined };
+}
+
+export function readBaseline(root: string): BaselineRead {
+  try {
+    const { location, file, bytes } = observeBaseline(root);
+    if (!file) return { status: "missing", location };
+    const baseline = parseBaseline(bytes);
+    return baseline
+      ? { status: "complete", baseline, bytes, file, location }
+      : { status: "malformed", reason: `${ADVISORY_BASELINE_FILE} is malformed` };
   } catch {
-    return null;
+    return {
+      status: "unavailable",
+      reason: `${ADVISORY_BASELINE_FILE} could not be read as a bounded regular file`,
+    };
+  }
+}
+
+export function baselineIsCurrent(root: string, expected: ReadableBaseline): boolean {
+  try {
+    const { location, file, bytes } = observeBaseline(root);
+    if (!sameBaselineLocation(expected.location, location)) return false;
+    if (expected.status === "missing") return file === undefined;
+    return (
+      file !== undefined && sameBaselineFile(expected.file, file) && expected.bytes.equals(bytes)
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -256,9 +407,100 @@ export function renderBaseline(advisories: Advisory[]): string {
   return `${JSON.stringify({ advisories: body }, null, 2)}\n`;
 }
 
-export async function writeBaseline(root: string, advisories: Advisory[]): Promise<void> {
-  await mkdir(join(root, ".kit"), { recursive: true });
-  await writeFile(join(root, ADVISORY_BASELINE_FILE), renderBaseline(advisories), "utf-8");
+function publicationSnapshot(
+  root: string,
+  expected: ReadableBaseline,
+): ReadableBaseline | undefined {
+  if (!baselineIsCurrent(root, expected)) return undefined;
+  if (expected.location.directory) return expected;
+  try {
+    mkdirSync(dirname(expected.location.path), { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return undefined;
+    throw error;
+  }
+  const created = readBaseline(root);
+  return created.status === "missing" &&
+    created.location.directory &&
+    sameBaselineProject(expected.location, created.location)
+    ? created
+    : undefined;
+}
+
+function installBaseline(temporary: string, snapshot: ReadableBaseline): boolean {
+  const { path } = snapshot.location;
+  if (snapshot.status === "complete") {
+    renameSync(temporary, path);
+    return true;
+  }
+  try {
+    // Hard-link the completed file only if the destination name is still unoccupied.
+    linkSync(temporary, path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    throw error;
+  }
+}
+
+function stagedBaselineMatches(path: string, expected: BigIntStats, content: Buffer): boolean {
+  try {
+    return readBaselineBytes(path, expected).equals(content);
+  } catch {
+    return false;
+  }
+}
+
+function publishBaseline(
+  root: string,
+  content: Buffer,
+  snapshot: ReadableBaseline,
+  scopeIsCurrent: (() => boolean) | undefined,
+): boolean {
+  if (!baselineIsCurrent(root, snapshot)) return false;
+  const staging = mkdtempSync(join(dirname(snapshot.location.path), ".advisories-"));
+  const stage = lstatSync(staging, { bigint: true });
+  try {
+    const temporary = join(staging, "content");
+    writeFileSync(temporary, content, { flag: "wx", mode: 0o600 });
+    if (snapshot.status === "complete" && process.platform !== "win32") {
+      chmodSync(temporary, Number(snapshot.file.mode & 0o777n));
+    }
+    const stagedFile = lstatSync(temporary, { bigint: true });
+    if (scopeIsCurrent && !scopeIsCurrent()) return false;
+    if (
+      !sameIdentity(stage, lstatSync(staging, { bigint: true, throwIfNoEntry: false })) ||
+      !stagedBaselineMatches(temporary, stagedFile, content) ||
+      !baselineIsCurrent(root, snapshot)
+    ) {
+      return false;
+    }
+    // The lock serializes Kit updates. A direct filesystem writer does not honor it.
+    return installBaseline(temporary, snapshot);
+  } finally {
+    if (sameIdentity(stage, lstatSync(staging, { bigint: true, throwIfNoEntry: false }))) {
+      rmSync(staging, { recursive: true, force: true, maxRetries: 3 });
+    }
+  }
+}
+
+export async function writeBaseline(
+  root: string,
+  advisories: Advisory[],
+  expected: ReadableBaseline,
+  scopeIsCurrent?: () => boolean,
+): Promise<boolean> {
+  const content = Buffer.from(renderBaseline(advisories));
+  const rendered = parseBaseline(content);
+  if (!rendered || Object.keys(rendered.advisories).length !== advisories.length) return false;
+  const snapshot = publicationSnapshot(root, expected);
+  if (!snapshot) return false;
+  if (snapshot.status === "missing")
+    return publishBaseline(root, content, snapshot, scopeIsCurrent);
+  const lock = join(dirname(snapshot.location.path), BASELINE_LOCK);
+  return withSqliteMutex(lock, async () =>
+    publishBaseline(root, content, snapshot, scopeIsCurrent),
+  );
 }
 
 export interface AuditOutcome {
@@ -266,6 +508,8 @@ export interface AuditOutcome {
   /** Set when the audit could not produce a readable result — never treated as "clean". */
   error?: string;
   evidenceStatus?: ScannerEvidenceStatus;
+  lockfile?: string;
+  scopeIsCurrent?: () => boolean;
   manager: string;
 }
 
@@ -291,7 +535,8 @@ function npmOutcome(
 ): AuditOutcome {
   const execution = npmExecution(result);
   const report = readNpmAuditReport(execution.stdout);
-  const gap = npmAuditGap(report, execution, "info") ?? npmScopeGap(root, scope, report.inventory);
+  const scopeGap = npmScopeGap(root, scope, report.inventory);
+  const gap = npmAuditGap(report, execution, "info") ?? scopeGap;
   const advisories = parseAuditJson(JSON.stringify({ vulnerabilities: report.vulnerabilities }));
   const missingId = Object.values(report.vulnerabilities).some(({ via }) =>
     via.some((entry) => typeof entry !== "string" && !GHSA.test(entry.url)),
@@ -305,6 +550,10 @@ function npmOutcome(
     evidenceStatus:
       gap?.status ?? (missingId ? "partial" : report.count ? "complete" : "complete-empty"),
     manager: "npm",
+    ...(scopeGap ? {} : { lockfile: scope.file }),
+    ...(reason
+      ? {}
+      : { scopeIsCurrent: () => npmScopeGap(root, scope, scope.inventory) === undefined }),
   };
 }
 
