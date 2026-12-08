@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  childAgentStarts,
   decideSessionLimits,
   hasLimits,
   readSessionState,
@@ -46,6 +47,92 @@ describe("decideSessionLimits", () => {
     assert.equal(hasLimits({}), false);
     assert.equal(hasLimits({ maxChildAgents: 0 }), true);
   });
+
+  it("refuses a headless claude run in Bash at the child-agent limit", () => {
+    const state = { ...fresh, agents: 1 };
+    const input = { command: "claude -p 'fix the tests'" };
+    assert.ok("refuse" in decideSessionLimits({ maxChildAgents: 1 }, state, "Bash", T0, input));
+    const ok = decideSessionLimits({ maxChildAgents: 2 }, state, "Bash", T0, input);
+    assert.ok("next" in ok && ok.next.agents === 2);
+  });
+});
+
+const bash = (command: string) => childAgentStarts("Bash", { command });
+
+describe("childAgentStarts", () => {
+  it("counts Task, Agent and Workflow as one agent each", () => {
+    for (const tool of ["Task", "Agent", "Workflow"]) assert.equal(childAgentStarts(tool), 1);
+  });
+
+  it("counts claude -p and claude --print in Bash", () => {
+    assert.equal(bash("claude -p 'summarise the diff'"), 1);
+    assert.equal(bash("claude --print --model x 'go'"), 1);
+  });
+
+  it("counts codex exec and its alias e in Bash", () => {
+    assert.equal(bash("codex exec 'add a test'"), 1);
+    assert.equal(bash("codex -m o4 exec --json 'go'"), 1);
+    assert.equal(bash("codex e 'go'"), 1);
+  });
+
+  it("counts every other agent CLI run, with any option spelling", () => {
+    for (const c of ["gemini -p 'go'", "opencode run 'go'", "droid exec 'go'", "t3 thread start"]) {
+      assert.equal(bash(c), 1, c);
+    }
+    assert.equal(bash("claude --print=x"), 1);
+    assert.equal(bash("claude -pc 'go'"), 1);
+    assert.equal(bash("claude -p mcp"), 1);
+    assert.equal(bash("codex -c k=v login"), 1);
+  });
+
+  it("skips a management word only for its own CLI, and only with no prompt after it", () => {
+    assert.equal(bash("claude login"), 1);
+    assert.equal(bash("gemini status"), 1);
+    assert.equal(bash("claude doctor fix the build"), 1);
+    assert.equal(bash("codex login now please"), 1);
+  });
+
+  it("reads through carriers: sh -c, npx, a full path, a pipeline, ssh, docker exec", () => {
+    assert.equal(bash("sh -c \"claude -p 'go'\""), 1);
+    assert.equal(bash("npx -y @openai/codex exec 'go'"), 1);
+    assert.equal(bash("/usr/local/bin/claude --print go"), 1);
+    assert.equal(bash("git diff | claude -p 'review this' > out.txt"), 1);
+    assert.equal(bash("ssh host claude -p x"), 1);
+    assert.equal(bash("docker exec c codex exec x"), 1);
+  });
+
+  it("counts a command line it cannot read", () => {
+    assert.equal(bash("echo 'unclosed"), 1);
+    assert.equal(bash(`echo ${"a".repeat(100_001)}`), 1);
+  });
+
+  it("counts a carrier chain deeper than the walk reads", () => {
+    assert.equal(bash("env env env env claude -p x"), 1);
+    assert.equal(bash("ssh a ssh b ssh c ssh d claude -p x"), 1);
+    assert.equal(bash("env claude --version"), 0);
+  });
+
+  it("does not count agent CLIs that start no agent run", () => {
+    for (const c of ["claude --version", "claude mcp", "codex login", "gemini --help"]) {
+      assert.equal(bash(c), 0, c);
+    }
+    assert.equal(bash("cursor-agent status --json"), 0);
+  });
+
+  it("does not count ordinary tool calls or text that only names an agent", () => {
+    assert.equal(bash("echo 'claude -p go'"), 0);
+    assert.equal(bash("grep -r 'codex exec' docs"), 0);
+    assert.equal(bash("npm test"), 0);
+    for (const tool of ["Read", "Edit", "SendMessage", "WebFetch"]) {
+      assert.equal(childAgentStarts(tool, { command: "claude -p go" }), 0, tool);
+    }
+  });
+
+  it("does not count a Bash payload without a command string", () => {
+    assert.equal(childAgentStarts("Bash"), 0);
+    assert.equal(childAgentStarts("Bash", { command: 3 }), 0);
+    assert.equal(childAgentStarts("Bash", null), 0);
+  });
 });
 
 describe("session state file", () => {
@@ -64,15 +151,16 @@ describe("session state file", () => {
 describe("kit gate-limits (compiled)", () => {
   const CLI = resolve(dirname(fileURLToPath(import.meta.url)), "cli.js");
 
-  it("allows up to the limit, then refuses with exit 2", (t) => {
+  /** A repo with `toml` in `.kit.toml`, and a function that sends one PreToolUse call to the gate. */
+  const gateRepo = (t: { after: (fn: () => void) => void }, toml: string) => {
     const dir = mkdtempSync(join(tmpdir(), "kit-limits-gate-"));
     t.after(() => rmTemp(dir));
     spawnSync("git", ["init", "-q", dir]);
-    writeFileSync(join(dir, ".kit.toml"), "[governance.agent]\nmax_tool_calls_per_session = 2\n");
-    const call = () =>
+    writeFileSync(join(dir, ".kit.toml"), `[governance.agent]\n${toml}\n`);
+    return (tool = "Read", toolInput: unknown = {}) =>
       spawnSync(process.execPath, [CLI, "gate-limits"], {
         cwd: dir,
-        input: JSON.stringify({ session_id: "s-1", tool_name: "Read", tool_input: {} }),
+        input: JSON.stringify({ session_id: "s-1", tool_name: tool, tool_input: toolInput }),
         encoding: "utf-8",
         env: {
           ...process.env,
@@ -84,6 +172,19 @@ describe("kit gate-limits (compiled)", () => {
         },
         timeout: 60_000,
       });
+  };
+
+  it("counts a headless agent started from Bash against max_child_agents", (t) => {
+    const call = gateRepo(t, "max_child_agents = 1");
+    assert.equal(call("Bash", { command: "claude --version" }).status, 0);
+    assert.equal(call("Bash", { command: "codex exec 'go'" }).status, 0);
+    const second = call("Bash", { command: "claude -p 'go'" });
+    assert.equal(second.status, 2, second.stderr);
+    assert.match(second.stderr, /started 1 agents \(limit 1\)/);
+  });
+
+  it("allows up to the limit, then refuses with exit 2", (t) => {
+    const call = gateRepo(t, "max_tool_calls_per_session = 2");
     assert.equal(call().status, 0);
     assert.equal(call().status, 0);
     const third = call();

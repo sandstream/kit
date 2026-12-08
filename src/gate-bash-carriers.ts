@@ -49,6 +49,9 @@ function launchedCommand(args: readonly string[]): string[] | null {
 }
 
 class Walk<T> {
+  /** Set when a carrier or an inner command was left unread at `MAX_DEPTH`. */
+  exhausted = false;
+
   constructor(private readonly reader: CommandReader<T>) {}
 
   private knownHead(word: string): boolean {
@@ -92,7 +95,10 @@ class Walk<T> {
 
   /** A wrapper, runner, package-manager runner or shell around another command. */
   private viaCarrier(head: string, args: string[], depth: number): T | null {
-    if (depth >= MAX_DEPTH) return null;
+    if (depth >= MAX_DEPTH) {
+      if (this.knownHead(head)) this.exhausted = true;
+      return null;
+    }
     if (this.reader.remote === true && REMOTE_CARRIERS.has(head))
       return this.remote(head, args, depth);
     if (WRAPPERS.has(head) || RUNNERS.has(head)) return this.wrapped(args, depth);
@@ -121,7 +127,10 @@ class Walk<T> {
       const found = this.words(segmentWords(segment), depth);
       if (found) return found;
     }
-    if (depth >= MAX_DEPTH) return null;
+    if (depth >= MAX_DEPTH) {
+      if (innerCommands(command).length > 0) this.exhausted = true;
+      return null;
+    }
     for (const inner of innerCommands(command)) {
       const found = this.command(inner, depth + 1);
       if (found) return found;
@@ -153,8 +162,21 @@ export function readThroughCarriers<T>(
   command: string | readonly string[],
   reader: CommandReader<T>,
 ): T | null {
+  return walkCarriers(command, reader).found;
+}
+
+/**
+ * `readThroughCarriers`, and whether the walk stopped at its depth limit with a carrier or an inner
+ * command left unread (`exhausted`). A caller that must fail closed, such as the child-agent count
+ * in `session-limits`, treats an exhausted walk as unread. Pure.
+ */
+export function walkCarriers<T>(
+  command: string | readonly string[],
+  reader: CommandReader<T>,
+): { found: T | null; exhausted: boolean } {
   const walk = new Walk(reader);
-  if (typeof command !== "string") return walk.words(command, 0);
-  if (!command || command.length > 100_000) return null;
-  return walk.command(command, 0);
+  let found: T | null = null;
+  if (typeof command !== "string") found = walk.words(command, 0);
+  else if (command && command.length <= 100_000) found = walk.command(command, 0);
+  return { found, exhausted: walk.exhausted };
 }

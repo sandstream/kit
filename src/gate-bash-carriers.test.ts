@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readThroughCarriers, type CommandReader } from "./gate-bash-carriers.js";
+import { readThroughCarriers, walkCarriers, type CommandReader } from "./gate-bash-carriers.js";
 
 // A reader for a made-up `probe` command: it reports the arguments and assignments it saw.
 const PROBE: CommandReader<string> = {
@@ -31,5 +31,20 @@ describe("gate-bash carriers", () => {
 
   it("takes one argv", () => {
     assert.equal(read(["probe", "--hit"]), "--hit");
+  });
+});
+
+describe("walkCarriers", () => {
+  it("says when the depth limit left a carrier unread", () => {
+    assert.deepEqual(walkCarriers("env env env env probe --hit", PROBE), {
+      found: null,
+      exhausted: true,
+    });
+    assert.equal(read("env env env env probe --hit"), null);
+  });
+
+  it("is not exhausted by a shallow command or plain data", () => {
+    assert.deepEqual(walkCarriers("env probe --hit", PROBE), { found: "--hit", exhausted: false });
+    assert.deepEqual(walkCarriers("echo a b c d e", PROBE), { found: null, exhausted: false });
   });
 });
