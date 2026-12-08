@@ -21,7 +21,8 @@
  *
  * Allowed on purpose: `git push origin <feature-branch>` (how agents deliver work), a bare
  * `git push` on a feature branch, deleting build output (`rm -rf dist node_modules`),
- * `git restore --staged .`, dry runs.
+ * `git restore --staged .`, dry runs, among them `git push --dry-run` (or `-n`) with `--force`, a
+ * `+refspec` or the default branch, since a dry run sends nothing to the remote.
  *
  * Read without execution, like `install-gate-hooks`. Quoted text is data unless a shell runs it
  * (`sh -c '…'`, `$(…)`), which is read again, to a bounded depth.
@@ -115,6 +116,45 @@ function clusterHas(token: string, letters: string, valueLetters = ""): boolean 
   return false;
 }
 
+// Push options whose value may be the next word, with the shortest prefix git accepts for each.
+const PUSH_LONG_VALUES: Array<[string, number]> = [
+  ["--repo", 5],
+  ["--receive-pack", 6],
+  ["--exec", 4],
+  ["--push-option", 4],
+  ["--recurse-submodules", 6],
+];
+
+/** The next word is this option's value: `--repo x`, `--push-opt x`, `-o x`, `-fo x`. */
+function pushTakesValue(token: string): boolean {
+  if (/^-[A-Za-z0-9]+$/.test(token)) return token.indexOf("o") === token.length - 1;
+  if (!token.startsWith("--") || token.includes("=")) return false;
+  return PUSH_LONG_VALUES.some(([name, min]) => isLong(token, name, min));
+}
+
+/** `true` for `--dry-run` or `-n`, `false` for `--no-dry-run`, `null` for anything else. */
+function dryRunFlag(token: string): boolean | null {
+  if (token.includes("=")) return null;
+  if (isLong(token, "--dry-run", 4) || clusterHas(token, "n", "o")) return true;
+  return isLong(token, "--no-dry-run", 8) ? false : null;
+}
+
+/**
+ * The push's own options make it a dry run, which sends nothing to the remote. Read as git reads
+ * them: up to `--`, skipping option values, and the last of `--dry-run`/`--no-dry-run` wins. A word
+ * the shell expands (`$x`, `$(...)`, backticks) could hide or undo the flag, so then it is not one.
+ */
+function pushDryRun(args: string[]): boolean {
+  if (args.some((a) => /[$`]/.test(a))) return false;
+  let dry = false;
+  for (let i = 0; i < args.length && args[i] !== "--"; i++) {
+    const a = args[i]!;
+    dry = dryRunFlag(a) ?? dry;
+    if (pushTakesValue(a)) i++;
+  }
+  return dry;
+}
+
 function pushOption(token: string): Irreversible | null {
   if (isLong(token, "--force-with-lease", 9)) return hit(FORCE_PUSH, "git push --force-with-lease");
   if (token === "--force" || isLong(token, "--force", 5) || clusterHas(token, "f", "o"))
@@ -145,6 +185,7 @@ function implicitPush(specs: string[], args: string[], dirs?: PushDirs): Irrever
 }
 
 function gitPush(args: string[], dirs?: PushDirs): Irreversible | null {
+  if (pushDryRun(args)) return null;
   const refs: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;

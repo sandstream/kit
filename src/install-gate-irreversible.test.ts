@@ -257,3 +257,63 @@ describe("install gate: a push with no refspec on the default branch (ub-mode-vs
     }
   });
 });
+
+// A dry run sends nothing to the remote, so a force push with `--dry-run` or `-n` is allowed.
+const DRY_RUN_ALLOWED = [
+  "git push --dry-run --force",
+  "git push -n --force origin feature",
+  "git push -nf origin feature",
+  "git push -fn origin feature",
+  "git push --force origin feature --dry-run",
+  "git push --dry --force-with-lease origin feature",
+  "git push -n origin +feature",
+  "git push --dry-run --mirror backup",
+  "git push --dry-run origin main",
+  "git push --no-dry-run --dry-run -f origin feature",
+  "git push -o ci.skip -n -f origin feature",
+  "git -C sub push --dry-run -f origin feature",
+  "(cd sub && git push -nf)",
+];
+
+// `--dry-run` that git would not read as the push's own flag: the force push is real.
+const DRY_RUN_REFUSED = [
+  "git push --force; echo --dry-run",
+  "git push --force origin x && git log --dry-run",
+  "git push --force origin x || git log -n 1",
+  'git push --force origin "x --dry-run"',
+  "git push --force origin x\\ --dry-run",
+  "git push --force -- origin --dry-run",
+  "git push --force -o --dry-run origin feature",
+  "git push --force --push-option --dry-run origin feature",
+  "git push --force --push-opt --dry-run origin feature",
+  "git push --force --repo --dry-run",
+  "git push -fo --dry-run origin feature",
+  "git push -f -on origin feature",
+  "git push --dry-run --no-dry-run -f origin feature",
+  "git push -n --no-dry -f origin feature",
+  "git push --force $(true --dry-run) origin feature",
+  'git push --force "$(echo --dry-run)" origin feature',
+  "git push --force `true --dry-run` origin feature",
+  "git push --force $DRY --dry-run origin feature",
+  'git commit -m "--dry-run" && git push -f',
+  "git log --dry-run | git push -f",
+];
+
+describe("install gate: a push dry run changes nothing on the remote", () => {
+  for (const command of DRY_RUN_ALLOWED) {
+    it(`allows: ${JSON.stringify(command)}`, () => {
+      assert.equal(irreversibleCommand(command), null);
+    });
+  }
+
+  for (const command of DRY_RUN_REFUSED) {
+    it(`refuses: ${JSON.stringify(command)}`, () => {
+      assert.equal(irreversibleCommand(command)?.kind, "force push");
+    });
+  }
+
+  it("the gate passes a dry-run force push and refuses the same push without it", async () => {
+    assert.equal((await decideBashGate("git push --dry-run --force origin feature")).block, false);
+    assert.equal((await decideBashGate("git push --force origin feature")).block, true);
+  });
+});
