@@ -158,7 +158,7 @@ describe("triage skill: the size it reports is in bytes", () => {
     const dir = mkdtempSync(join(tmpdir(), "kit-skill-bytes-"));
     t.after(() => rmTemp(dir));
     mkdirSync(join(dir, "s"));
-    const text = "---\nname: s\ndescription: d\n---\nåäö 日本語\n";
+    const text = "---\nname: s\ndescription: d\n---\n\u00e9\u00fc\u00df \u65e5\u672c\u8a9e\n";
     writeFileSync(join(dir, "s", "SKILL.md"), text);
     const r = await triage(["skill", join(dir, "s")], t);
     if (r === null) return;
