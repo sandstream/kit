@@ -1,3 +1,0 @@
-### Security
-
-- **`kit memory share` refuses injection-shaped text, as it refuses a secret.** The shared tier (`.kit/shared/memory.jsonl`) is git-tracked and replayed into every teammate's agent, but share ran only the secret scan. A high-confidence `findInjection` hit in the area, title, body or a ref (an instruction override, a role change, an exfiltration imperative, a pipe to a shell, hidden characters) now refuses the entry with exit 1, the same message shape and the rule named, and nothing is written. A quoted attack is refused too, in a code fence or not, because exempting quotes would exempt an attacker who quotes the payload. A lower-confidence hit prints a warning and the entry is shared. Found by kit-research `mnem-vs-kit` (E2).
