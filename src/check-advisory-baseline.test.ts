@@ -19,7 +19,6 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
-  existsSync,
   mkdtempSync,
   writeFileSync,
   mkdirSync,
@@ -141,7 +140,7 @@ describe("advisory baseline creation and updates", () => {
     const missing = readBaseline(dir);
     assert.equal(missing.status, "missing");
     assert.equal(await writeBaseline(dir, [adv(newId, "high")], missing, () => false), false);
-    assert.equal(existsSync(file), false);
+    assert.equal(readBaseline(dir).status, "missing");
 
     const existing = renderBaseline([adv(oldId, "high")]);
     mkdirSync(join(dir, ".kit"), { recursive: true });
