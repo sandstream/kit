@@ -105,7 +105,8 @@ describe("kit check: text output", () => {
     const res = await check(r, ["--category", "tests", "--verbose"]);
     const out = plain(res.stdout);
     assert.match(out, /Tests\n {2}- unit-test coverage {2}no source directories matched/);
-    assert.match(out, /1 executes it/);
+    // checkTests only looks for sibling .test files; it runs nothing (tier-notice.test.ts).
+    assert.match(out, /1 inspect the code, none execute the code/);
     assert.match(out, /partial run — only tests ran/);
   });
 
