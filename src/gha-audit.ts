@@ -33,6 +33,7 @@
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { resolve, join } from "node:path";
 import type { SecurityCheckResult } from "./check-security.js";
+import { workflowFindingSource } from "./gha-finding-evidence.js";
 import { auditSkippableGates } from "./gha-skip-gate.js";
 import { auditIdToken } from "./gha-id-token.js";
 import { auditInstallScripts } from "./gha-install-scripts.js";
@@ -44,8 +45,9 @@ import { auditSecretEgress } from "./gha-secret-egress.js";
 import { auditUntrustedText } from "./gha-untrusted-text.js";
 import { auditAgentPosture } from "./gha-agent-posture.js";
 import { auditUnpinnedInstalls } from "./gha-unpinned-install.js";
-import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, stripComments, workflowTriggers } from "./gha-pwn.js";
-import { at, lineAt, lineOf } from "./gha-lines.js";
+import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, stripComments } from "./gha-pwn.js";
+import { at, lineOf } from "./gha-lines.js";
+import { workflowTriggerLocations } from "./gha-workflow-triggers.js";
 
 const UNPINNED_RULE = {
   id: "CWE-1357",
@@ -92,31 +94,40 @@ function withoutBlockScalars(content: string): string {
 const USES_RE =
   /(?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)uses:\s*['"]?([A-Za-z0-9._\/-]+)@([^\s'"#,}]+)/gm;
 
-/** Lint one workflow file's text. Pure. */
-export function auditWorkflow(content: string, file: string): SecurityCheckResult[] {
-  const out: SecurityCheckResult[] = [];
-
-  const seen = new Set<string>();
-  const steps = withoutBlockScalars(content);
-  for (const m of steps.matchAll(USES_RE)) {
+function unpinnedActions(content: string, file: string): SecurityCheckResult[] {
+  const workflow = withoutBlockScalars(content);
+  const references = new Map<string, { ref: string; lines: number[] }>();
+  let line = 1;
+  let lineEnd = workflow.indexOf("\n");
+  for (const m of workflow.matchAll(USES_RE)) {
+    while (lineEnd !== -1 && lineEnd < m.index) {
+      line++;
+      lineEnd = workflow.indexOf("\n", lineEnd + 1);
+    }
     const action = m[1];
     const ref = m[2];
     if (action.startsWith("./") || action.startsWith("docker://")) continue; // local / docker exempt
     if (isPinnedSha(ref)) continue; // pinned to a full SHA = good
     const key = `${action}@${ref}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({
-      category: "supply-chain",
-      name: `unpinned action ${key} (${file})`,
-      status: "warn",
-      detail: `${at(file, lineAt(steps, m.index))}: pin to a full commit SHA, not @${ref} — a moved tag can ship malicious code (CVE-2025-30066 class)`,
-      severity: "medium",
-      suggestion: `replace @${ref} with the action's full 40-char commit SHA`,
-      rule: UNPINNED_RULE,
-    });
+    const existing = references.get(key);
+    if (existing) existing.lines.push(line);
+    else references.set(key, { ref, lines: [line] });
   }
+  return Array.from(references, ([key, { ref, lines }]) => ({
+    category: "supply-chain",
+    name: `unpinned action ${key} (${file})`,
+    status: "warn",
+    detail: `${at(file, lines[0])}: pin to a full commit SHA, not @${ref} — a moved tag can ship malicious code (CVE-2025-30066 class)`,
+    severity: "medium",
+    suggestion: `replace @${ref} with the action's full 40-char commit SHA`,
+    rule: UNPINNED_RULE,
+    findingSources: [workflowFindingSource(file, "gha-unpinned-action", "medium", lines)],
+  }));
+}
 
+/** Lint one workflow file's text. Pure. */
+export function auditWorkflow(content: string, file: string): SecurityCheckResult[] {
+  const out = unpinnedActions(content, file);
   out.push(...auditUnpinnedInstalls(content, file));
   out.push(...pwnRows(content, file));
 
@@ -147,9 +158,16 @@ function pwnRows(content: string, file: string): SecurityCheckResult[] {
       suggestion:
         "use pull_request for anything that runs PR code, or keep the PR code as data that no step executes; gate the privileged job on a label or maintainer approval",
       rule: PWN_RULE,
+      findingSources: [
+        workflowFindingSource(file, "gha-privileged-trigger", "high", pwn.triggerLines),
+        workflowFindingSource(file, "gha-pr-code", "high", pwn.codeLines),
+      ],
     });
   }
-  if (workflowTriggers(content).includes("pull_request_target")) {
+  const targetLines = workflowTriggerLocations(content)
+    .filter(({ event }) => event === "pull_request_target")
+    .map(({ line }) => line);
+  if (targetLines.length) {
     rows.push({
       category: "supply-chain",
       name: `pull_request_target default block (${file})`,
@@ -158,6 +176,7 @@ function pwnRows(content: string, file: string): SecurityCheckResult[] {
       detail: `${at(file, prtLine(content))}: GitHub blocks pull_request_target in public repositories from ${PRT_DEFAULT_BLOCK_DATE} unless an Actions event policy allows it for this workflow; kit has not read this repository's visibility or policies`,
       suggestion:
         "switch to pull_request if the workflow needs no secrets; otherwise allow this file in an Actions event policy (Settings → Actions → Policies) after checking it never runs PR code",
+      findingSources: [workflowFindingSource(file, "gha-pull-request-target", "low", targetLines)],
     });
   }
   return rows;

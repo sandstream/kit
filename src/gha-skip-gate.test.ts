@@ -53,6 +53,8 @@ describe("parseJobs", () => {
     );
     const test = jobs.find((j) => j.id === "test");
     assert.equal(test?.cond, "needs.changes.outputs.server == 'true'");
+    assert.equal(test?.bodyStartLine, 14);
+    assert.equal(test?.conditionLine, 15);
     assert.deepEqual(test?.needs, ["changes"]);
     assert.deepEqual(jobs.find((j) => j.id === "gate")?.needs, ["changes", "test"]);
     assert.equal(jobs.find((j) => j.id === "lint")?.cond, "");
@@ -83,6 +85,8 @@ describe("gatesPullRequests / computedSkip", () => {
     assert.equal(gatesPullRequests("on: pull_request\njobs: {}\n"), true);
     assert.equal(gatesPullRequests("on: [push, merge_group]\n"), true);
     assert.equal(gatesPullRequests("on:\n  push:\n    branches: [main]\njobs:\n"), false);
+    assert.equal(gatesPullRequests("on:\n  push:\n    branches: [pull_request]\njobs:\n"), false);
+    assert.equal(gatesPullRequests("on: push # merge_group\njobs:\n"), false);
     assert.equal(gatesPullRequests("name: x\n"), false);
   });
 
@@ -117,7 +121,12 @@ describe("auditSkippableGates", () => {
   });
 
   it("reads CRLF workflows the same", () => {
-    assert.equal(auditSkippableGates(AFFECTED.replace(/\n/g, "\r\n"), "ci.yml").length, 1);
+    const rows = auditSkippableGates(AFFECTED.replace(/\n/g, "\r\n"), "ci.yml");
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0].findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [{ file: ".github/workflows/ci.yml", line: 15, pattern: "gha-skippable-gate" }],
+    });
   });
 
   it("finds nothing in kit's own workflows", () => {

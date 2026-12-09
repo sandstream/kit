@@ -26,6 +26,10 @@ describe("auditInstallScripts: flags secrets", () => {
     assert.equal(rows[0].severity, "high");
     assert.equal(rows[0].status, "warn");
     assert.equal(rows[0].rule?.id, "CWE-829");
+    assert.deepEqual(rows[0].findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [{ file: ".github/workflows/ci.yml", line: 9, pattern: "gha-install-scripts" }],
+    });
     assert.match(rows[0].detail, /secrets NPM_TOKEN/);
     assert.match(rows[0].suggestion ?? "", /--ignore-scripts/);
     assert.match(rows[0].suggestion ?? "", /job that holds no secrets/);
@@ -60,22 +64,57 @@ describe("auditInstallScripts: flags secrets", () => {
     );
     assert.equal(names(content).length, 1);
   });
+});
 
-  it("finds the right line for a job id that holds a dash, after a job whose id it extends", () => {
-    const content = wf(
-      "jobs:",
-      "  dogfood:",
-      "    steps:",
-      "      - run: echo hi",
-      "  dogfood-scan:",
-      "    env:",
-      "      T: ${{ secrets.T }}",
-      "    steps:",
-      "      - run: npm ci",
-    );
-    assert.deepEqual(names(content), [
-      "install scripts run with credentials: job dogfood-scan (ci.yml:9)",
-    ]);
+describe("auditInstallScripts: step boundaries", () => {
+  it("anchors an install to its own step after an unfinished continuation", () => {
+    const before = ["permissions: write-all", "jobs:", "  build:", "    steps:"];
+    const priorSteps = [
+      ["      - run: echo fixture \\"],
+      ["      - run: |", "          echo fixture \\"],
+    ];
+    const installSteps = [["      - run: npm ci"], ["      - run: |", "          npm ci"]];
+    for (const prior of priorSteps) {
+      for (const install of installSteps) {
+        const [row] = auditInstallScripts(wf(...before, ...prior, ...install), "ci.yml");
+        const line = before.length + prior.length + install.length;
+        assert.equal(row?.status, "warn");
+        assert.deepEqual(row?.findingSources?.[0]?.evidence, {
+          status: "located",
+          locations: [{ file: ".github/workflows/ci.yml", line, pattern: "gha-install-scripts" }],
+        });
+      }
+    }
+  });
+
+  it("does not use an option in another step to suppress an install", () => {
+    const body = ["    steps:", "      - run: npm ci \\", "      - run: echo --ignore-scripts"];
+    assert.equal(scriptedInstalls(body).length, 1);
+  });
+});
+
+it("anchors the install to the parsed job when an earlier script repeats its job name", () => {
+  const content = wf(
+    "jobs:",
+    "  dogfood:",
+    "    steps:",
+    "      - run: |",
+    "          dogfood-scan:",
+    "          echo hi",
+    "  dogfood-scan:",
+    "    env:",
+    "      T: ${{ secrets.T }}",
+    "    steps:",
+    "      - run: npm ci",
+  );
+  const rows = auditInstallScripts(content, "ci.yml");
+  assert.deepEqual(
+    rows.map((row) => row.name),
+    ["install scripts run with credentials: job dogfood-scan (ci.yml:11)"],
+  );
+  assert.deepEqual(rows[0].findingSources?.[0]?.evidence, {
+    status: "located",
+    locations: [{ file: ".github/workflows/ci.yml", line: 11, pattern: "gha-install-scripts" }],
   });
 });
 
