@@ -1,5 +1,7 @@
 # kit health (v1a) Implementation Plan
 
+Status: DONE (shipped in `src/health.ts`, `src/health-sensors/`, `src/health-track.ts`, and `src/commands/info.ts`).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Ship `kit health` — a deterministic, read-only command that probes the project's connected external systems and mirrors red findings into PAL — with one real sensor (GitHub Actions) proving the full spine end to end.

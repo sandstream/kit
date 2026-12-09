@@ -18,7 +18,7 @@ command has a tier _and_ a help entry, so the surface can never silently drift.
 
 | Tier           | Promise                                                                                                                                                 | Breaking change allowed in |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
-| `stable`       | Covered by the current major's compatibility promise (6.x). The command keeps working with the same name and core behavior across the whole major line. | MAJOR only (7.0)           |
+| `stable`       | Covered by the current major's compatibility promise (7.x). The command keeps working with the same name and core behavior across the whole major line. | MAJOR only (8.0)           |
 | `experimental` | Shipped, but the shape (flags, output, subcommands) may change across MINOR versions. Use with that caveat.                                             | MINOR                      |
 | `deprecated`   | Slated for removal in a future MAJOR. Still runs, but prints a deprecation warning to stderr on every invocation.                                       | removed in next MAJOR      |
 

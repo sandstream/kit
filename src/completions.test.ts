@@ -16,11 +16,21 @@ describe("generateBashCompletion", () => {
 
   it("includes key commands", () => {
     const script = generateBashCompletion();
-    assert(script.includes("check"));
-    assert(script.includes("add"));
-    assert(script.includes("ci"));
-    assert(script.includes("mcp"));
-    assert(script.includes("secrets"));
+    for (const cmd of [
+      "check",
+      "add",
+      "ci",
+      "mcp",
+      "secrets",
+      "memory",
+      "review",
+      "triage",
+      "adr",
+      "config",
+    ]) {
+      assert(script.includes(cmd), `missing command ${cmd}`);
+    }
+    assert(script.includes("search"), "missing derived memory subcommand");
   });
 
   it("includes adapter names", () => {
