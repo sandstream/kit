@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import { it } from "node:test";
+
+import { checkFindingEvidence } from "./check-finding-evidence.js";
+import { securityCheckToJson } from "./check-run.js";
+import { gateStatus, type SecurityCheckResult } from "./check-security.js";
+import type { FindingSource } from "./reported-source-evidence.js";
+
+const ruleSource: FindingSource = {
+  severity: "high",
+  evidence: {
+    status: "located",
+    locations: [{ file: "firestore.rules", line: 7, pattern: "firebase-public-allow" }],
+  },
+};
+const finding = {
+  name: "firebase security rules",
+  category: "exposure",
+  status: "fail",
+  detail: "Found an open rule",
+  hasFindings: true,
+} satisfies SecurityCheckResult;
+
+it("flags a finding whose required locations are missing from check JSON", () => {
+  const result = securityCheckToJson({ ...finding, expectedLocatedFindingCount: 1 });
+  assert.equal(result.status, "fail");
+  assert.equal(result.hasFindings, true);
+  assert.equal(result.scanIncomplete, true);
+  assert.equal(result.didNotRun, true);
+  assert.equal(result.findingSources, undefined);
+});
+
+it("keeps the available finding when another expected location is missing", () => {
+  const result = securityCheckToJson({
+    ...finding,
+    expectedLocatedFindingCount: 2,
+    findingSources: [ruleSource],
+  });
+  assert.equal(result.scanIncomplete, true);
+  assert.deepEqual(result.findingSources, [ruleSource]);
+});
+
+it("makes a missing location an incomplete check before the verdict is computed", () => {
+  const checked = checkFindingEvidence({
+    ...finding,
+    status: "warn",
+    expectedLocatedFindingCount: 1,
+    findingSources: [],
+  });
+  assert.equal(gateStatus(checked), "fail");
+  assert.equal(gateStatus(checked, { lenient: true }), "warn");
+  assert.equal(checked.hasFindings, true);
+  assert.deepEqual(checkFindingEvidence(checked), checked);
+});
+
+it("rejects malformed locations and preserves a valid sibling in the same finding", () => {
+  const result = securityCheckToJson({
+    ...finding,
+    findingSources: [
+      {
+        ...ruleSource,
+        evidence: {
+          status: "located",
+          locations: [
+            { file: "firestore.rules", line: 0, pattern: "firebase-public-allow" },
+            { file: "firestore.rules", line: 7, pattern: "firebase-public-allow" },
+          ],
+        },
+      },
+    ],
+  });
+  assert.equal(result.scanIncomplete, true);
+  assert.deepEqual(result.findingSources, [ruleSource]);
+});
+
+it("preserves report-only findings and their labels", () => {
+  const reported: FindingSource = {
+    evidence: { status: "missing", reported: [{ file: "package-lock.json", pattern: "GHSA-id" }] },
+  };
+  const result = securityCheckToJson({ ...finding, name: "npm audit", findingSources: [reported] });
+  assert.equal(result.scanIncomplete, undefined);
+  assert.deepEqual(result.findingSources, [reported]);
+});
+
+it("preserves a ruleless location on a check without required patterns", () => {
+  const evidence: FindingSource["evidence"] = {
+    status: "located",
+    locations: [{ file: "rules/example  file.rules", line: 7 }],
+  };
+  const result = securityCheckToJson({ ...finding, sourceEvidence: evidence });
+  assert.equal(result.scanIncomplete, undefined);
+  assert.deepEqual(result.sourceEvidence, evidence);
+});
+
+it("marks a required pattern as incomplete and keeps its file and line", () => {
+  const location: FindingSource = {
+    evidence: { status: "located", locations: [{ file: "firestore.rules", line: 7 }] },
+  };
+  const result = securityCheckToJson({
+    ...finding,
+    expectedLocatedFindingCount: 1,
+    findingSources: [location],
+  });
+  assert.equal(result.scanIncomplete, true);
+  assert.deepEqual(result.findingSources, [location]);
+});

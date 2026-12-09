@@ -123,7 +123,7 @@ describe("checkFirebaseRules: signed-in access", () => {
 });
 
 it("retains each located rule in check JSON despite an unread named file", async () => {
-  const file = "rules/fixture file.rules";
+  const file = "rules/fixture  file.rules";
   const result = await withTree(
     {
       "firebase.json": JSON.stringify({
@@ -147,6 +147,7 @@ it("retains each located rule in check JSON despite an unread named file", async
   assert.equal(row.severity, "high");
   assert.equal(row.scanIncomplete, true);
   assert.match(row.detail, /absent\.rules/);
+  assert.doesNotMatch(row.detail, /finding source evidence could not be verified/);
   assert.deepEqual(row.findingSources, [
     {
       severity: "high",

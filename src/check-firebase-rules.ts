@@ -188,6 +188,7 @@ function verdict(found: RulesFindings, count: string): SecurityCheckResult {
         ? "critical"
         : "high",
       hasFindings: true,
+      expectedLocatedFindingCount: found.open.length + found.signedIn.length,
       findingSources: [...found.open, ...found.signedIn].map(({ source }) => source),
       detail: `${found.open.length} rule(s) open to everyone in ${count}: ${findingsDetail(found.open)}${also}`,
       suggestion: OPEN_FIX,
@@ -199,6 +200,7 @@ function verdict(found: RulesFindings, count: string): SecurityCheckResult {
       status: "warn",
       severity: "medium",
       hasFindings: true,
+      expectedLocatedFindingCount: found.signedIn.length,
       findingSources: found.signedIn.map(({ source }) => source),
       detail: `${found.signedIn.length} wildcard rule(s) need only a signed-in user in ${count}: ${findingsDetail(found.signedIn)}`,
       suggestion: SIGNED_IN_FIX,

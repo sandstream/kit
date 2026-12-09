@@ -22,8 +22,13 @@ export type FindingSource = {
 };
 
 const safeText = z.string().refine((text) => text.length > 0 && sanitizeDisplayText(text) === text);
+const safeFile = z.string().refine((file) => {
+  // Preserve literal spaces in file identities while rejecting unsafe display content.
+  const spaced = file.replace(/ +/g, " ").replace(/^ | $/g, "");
+  return spaced.length > 0 && sanitizeDisplayText(file) === spaced;
+});
 const reportedLocationSchema = findingEvidenceSchema.extend({
-  file: safeText,
+  file: safeFile,
   pattern: safeText,
 });
 
