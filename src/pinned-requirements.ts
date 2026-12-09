@@ -13,17 +13,22 @@
  */
 const PINNED = /^[A-Za-z0-9][A-Za-z0-9._-]*(\[[^\]]*\])?\s*===?\s*[^\s,;*<>=!~]+\s*(;.*)?$/;
 
-/** The requirement lines of a requirements file: comments, continuations and option lines dropped. */
-export function requirementLines(content: string): string[] {
-  const lines: string[] = [];
-  for (const raw of content.split("\n")) {
-    const line = raw
+function requirementEntries(content: string): { text: string; line: number }[] {
+  const entries: { text: string; line: number }[] = [];
+  for (const [index, raw] of content.split(/\r?\n/).entries()) {
+    const text = raw
       .replace(/\s+#.*$/, "")
       .replace(/\\$/, "")
       .trim();
-    if (line && !line.startsWith("#") && !line.startsWith("-")) lines.push(line);
+    if (text && !text.startsWith("#") && !text.startsWith("-"))
+      entries.push({ text, line: index + 1 });
   }
-  return lines;
+  return entries;
+}
+
+/** The requirement lines of a requirements file: comments, continuations and option lines dropped. */
+export function requirementLines(content: string): string[] {
+  return requirementEntries(content).map(({ text }) => text);
 }
 
 export function isPinnedRequirement(line: string): boolean {
@@ -47,8 +52,8 @@ export function parseRequirement(line: string): RequirementSpec {
   return { name, spec: spec.replace(/\s+/g, ""), url: !m || spec.startsWith("@") };
 }
 
-export function unpinnedRequirements(content: string): string[] {
-  return requirementLines(content)
-    .filter((line) => !PINNED.test(line))
-    .map((line) => line.split(/[\s<>=!~;@[]/)[0]);
+export function unpinnedRequirements(content: string): { name: string; line: number }[] {
+  return requirementEntries(content)
+    .filter(({ text }) => !isPinnedRequirement(text))
+    .map(({ text, line }) => ({ name: text.split(/[\s<>=!~;@[]/)[0], line }));
 }

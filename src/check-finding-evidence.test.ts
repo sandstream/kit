@@ -104,3 +104,32 @@ it("marks a required pattern as incomplete and keeps its file and line", () => {
   assert.equal(result.scanIncomplete, true);
   assert.deepEqual(result.findingSources, [location]);
 });
+
+it("does not let an archive position stand in for an expected source line", () => {
+  const archive: FindingSource = {
+    evidence: { status: "missing", reported: [{ file: "dist/app.asar", pattern: "stripe-key" }] },
+    archiveEvidence: { file: "dist/app.asar", byteOffset: 55, pattern: "stripe-key" },
+  };
+  const result = securityCheckToJson({
+    ...finding,
+    expectedLocatedFindingCount: 1,
+    expectedArchiveFindingCount: 1,
+    findingSources: [archive, archive],
+  });
+  assert.equal(result.scanIncomplete, true);
+  assert.equal(result.findingSources?.[0].archiveEvidence?.byteOffset, 55);
+});
+
+it("drops an invalid archive offset without losing the same finding's valid line", () => {
+  const result = securityCheckToJson({
+    ...finding,
+    findingSources: [
+      {
+        ...ruleSource,
+        archiveEvidence: { file: "dist/app.asar", byteOffset: -1, pattern: "stripe-key" },
+      },
+    ],
+  });
+  assert.equal(result.scanIncomplete, true);
+  assert.deepEqual(result.findingSources, [ruleSource]);
+});
