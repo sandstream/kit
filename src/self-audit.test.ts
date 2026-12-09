@@ -472,10 +472,13 @@ describe("R10-toolchain-pin", () => {
     assert.equal(w[0].severity, "low");
   });
 
-  it("does not flag trusted builtins", () => {
-    const ok = `function build() {
+  it("does not flag trusted builtins or SQLite transaction db.exec calls", () => {
+    const ok = `function build(db: { exec(sql: string): void }) {
   execFileSync("npm", ["run", "build"]);
   execFileSync("git", ["status"]);
+  db.exec("BEGIN");
+  db.exec("COMMIT");
+  db.exec("ROLLBACK");
 }`;
     const res = ruleById("R10-toolchain-pin").run(ctxFromText(ok));
     assert.equal(countStatus(res, "warn"), 0);
@@ -483,15 +486,19 @@ describe("R10-toolchain-pin", () => {
 });
 
 describe("R5-env-trust", () => {
-  it("flags a KIT_* env that relaxes a check to skip (info -> warn/low)", () => {
+  it("flags a KIT_* or CI env that relaxes a check to skip and bypass vars", () => {
     const pre = `function check() {
   if (envFlagDisabled(process.env.KIT_BUMBLEBEE)) {
     return { status: "skip", detail: "disabled" };
   }
+  if (process.env.CI) {
+    return { status: "skip", detail: "ci" };
+  }
+  if (process.env.KIT_AUDIT_ANCHOR === "0") return null;
 }`;
     const res = ruleById("R5-env-trust").run(ctxFromText(pre));
     const w = res.filter((r) => r.status === "warn");
-    assert.equal(w.length, 1);
+    assert.equal(w.length, 3);
     assert.equal(w[0].severity, "low");
   });
 

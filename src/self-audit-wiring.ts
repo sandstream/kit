@@ -158,7 +158,7 @@ export function readSources(repoRoot: string): SourceSet {
       } catch {
         continue;
       }
-      if (e.name.endsWith(".test.ts")) testChunks.push(text);
+      if (e.name.endsWith(".test.ts") || e.name.endsWith(".test-support.ts")) testChunks.push(text);
       else production.push({ file: `src/${childRel}`, text });
     }
   }

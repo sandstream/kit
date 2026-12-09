@@ -131,10 +131,11 @@ describe("self-audit-wiring — readSources", () => {
     }
   });
 
-  it("splits production from tests and skips node_modules", () => {
+  it("splits production from tests and test-support and skips node_modules", () => {
     const root = makeRepo({
       "src/a.ts": "export function a() {}",
       "src/a.test.ts": "a();",
+      "src/helper.test-support.ts": "export function testFixture() {}",
       "src/node_modules/dep/b.ts": "export function b() {}",
     });
     try {
@@ -144,6 +145,11 @@ describe("self-audit-wiring — readSources", () => {
         ["src/a.ts"],
       );
       assert.match(testText, /a\(\)/);
+      assert.match(testText, /testFixture/);
+      assert.deepEqual(
+        analyzeWiring(root).map((f) => f.name),
+        ["a"],
+      );
     } finally {
       rmTemp(root);
     }
