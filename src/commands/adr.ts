@@ -181,7 +181,7 @@ export function createNodeModulesResolver(cwd: string): PackageResolver {
   };
 }
 
-function loadAdrs(cwd: string): { adr: Adr; file: string }[] {
+export function loadAdrs(cwd: string): { adr: Adr; file: string }[] {
   const out: { adr: Adr; file: string }[] = [];
   for (const dir of ADR_DIRS) {
     const abs = pathJoin(cwd, dir);
