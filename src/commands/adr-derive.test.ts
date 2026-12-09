@@ -6,24 +6,41 @@ import { join } from "node:path";
 import { deriveAdrs } from "./adr-derive.js";
 import { rmTemp } from "../temp-cleanup.test-support.js";
 
+/** Write a repo where `commands` imports `utils` 5× and `utils` never reciprocates. */
+const seed = (extra: Record<string, string> = {}): string => {
+  const root = mkdtempSync(join(tmpdir(), "kit-derive-"));
+  mkdirSync(join(root, "src", "commands"), { recursive: true });
+  mkdirSync(join(root, "src", "utils"), { recursive: true });
+  for (let i = 0; i < 5; i++) {
+    writeFileSync(join(root, "src", "utils", `u${i}.ts`), "export const x = 1;\n");
+    writeFileSync(join(root, "src", "commands", `c${i}.ts`), `import "../utils/u${i}.js";\n`);
+  }
+  for (const [relPath, body] of Object.entries(extra)) {
+    mkdirSync(join(root, relPath, ".."), { recursive: true });
+    writeFileSync(join(root, relPath), body);
+  }
+  return root;
+};
+
+/** An ADR whose rule forbids every `../` import from `paths`. */
+const leafAdr = (status: string, paths: string): string =>
+  [
+    "---",
+    "id: ADR-0001",
+    "title: a leaf folder",
+    `status: ${status}`,
+    "---",
+    "",
+    "```toml kit-enforce",
+    "[[forbid_import]]",
+    'import = "^\\\\.\\\\./"',
+    `paths = "${paths}"`,
+    "```",
+    "",
+  ].join("\n");
+
 describe("deriveAdrs — a proposal is not shown until the repo disproves nothing", () => {
   let dir = "";
-
-  /** Write a repo where `commands` imports `utils` 5× and `utils` never reciprocates. */
-  const seed = (extra: Record<string, string> = {}): string => {
-    const root = mkdtempSync(join(tmpdir(), "kit-derive-"));
-    mkdirSync(join(root, "src", "commands"), { recursive: true });
-    mkdirSync(join(root, "src", "utils"), { recursive: true });
-    for (let i = 0; i < 5; i++) {
-      writeFileSync(join(root, "src", "utils", `u${i}.ts`), "export const x = 1;\n");
-      writeFileSync(join(root, "src", "commands", `c${i}.ts`), `import "../utils/u${i}.js";\n`);
-    }
-    for (const [relPath, body] of Object.entries(extra)) {
-      mkdirSync(join(root, relPath, ".."), { recursive: true });
-      writeFileSync(join(root, relPath), body);
-    }
-    return root;
-  };
 
   after(() => rmTemp(dir));
 
@@ -62,5 +79,43 @@ describe("deriveAdrs — a proposal is not shown until the repo disproves nothin
     writeFileSync(join(dir, "pkg", "a", "x.ts"), "export const x = 1;\n");
     const { buildRepoGraph } = await import("./repomap.js");
     assert.equal(deriveAdrs(dir, buildRepoGraph(dir), {}), null);
+  });
+});
+
+describe("deriveAdrs: a rule an accepted ADR already enforces is skipped, not proposed", () => {
+  it("SKIPS a candidate whose edge an accepted ADR already forbids, and says which ADR", async () => {
+    // kit's own ADR-0006 shape: every `../` import out of src/utils is already forbidden,
+    // so proposing "utils never imports commands" would duplicate an accepted rule.
+    const dir = seed({ "docs/adr/0001-utils-leaf.md": leafAdr("accepted", "src/utils/**") });
+    const { buildRepoGraph } = await import("./repomap.js");
+    const out = deriveAdrs(dir, buildRepoGraph(dir), { minSupport: 5 });
+    rmTemp(dir);
+    assert.ok(out);
+    assert.equal(
+      out.proposed.find((p) => p.candidate.from === "utils"),
+      undefined,
+      "a rule an accepted ADR already enforces must not be proposed again",
+    );
+    assert.equal(out.skipped.length, 1);
+    assert.equal(out.skipped[0].candidate.from, "utils");
+    assert.equal(out.skipped[0].adrId, "ADR-0001");
+  });
+
+  it("still proposes when the ADR covers another folder or is not accepted", async () => {
+    for (const [status, paths] of [
+      ["accepted", "src/commands/**"],
+      ["proposed", "src/utils/**"],
+    ]) {
+      const dir = seed({ "docs/adr/0001-utils-leaf.md": leafAdr(status, paths) });
+      const { buildRepoGraph } = await import("./repomap.js");
+      const out = deriveAdrs(dir, buildRepoGraph(dir), { minSupport: 5 });
+      assert.ok(out);
+      assert.equal(out.skipped.length, 0, `${status} ${paths}`);
+      assert.ok(
+        out.proposed.find((p) => p.candidate.from === "utils"),
+        `${status} ${paths}`,
+      );
+      rmTemp(dir);
+    }
   });
 });

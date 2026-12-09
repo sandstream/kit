@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   bucketOf,
+  coveringAdr,
   detectRoot,
   deriveLayerCandidates,
   importRegexFor,
@@ -260,5 +261,35 @@ describe("ruleWouldFire", () => {
       }),
       false,
     );
+  });
+});
+
+describe("coveringAdr", () => {
+  const cand: LayerCandidate = {
+    from: "utils",
+    to: "commands",
+    support: 5,
+    filesInScope: 2,
+    importRegex: importRegexFor("commands"),
+    pathsGlob: "src/utils/**",
+    message: "src/utils must not import src/commands",
+  };
+  const scope = ["src/utils/a.ts", "src/utils/deep/b.ts"];
+  const leaf = { adrId: "ADR-0006", import: "^\\.\\./", paths: "src/utils/**" };
+
+  it("names the accepted ADR whose rule forbids the edge over the whole scope", () => {
+    assert.equal(coveringAdr(cand, [leaf], scope), "ADR-0006");
+    const exact = { adrId: "ADR-0007", import: importRegexFor("commands"), paths: "src/**" };
+    assert.equal(coveringAdr(cand, [exact], scope), "ADR-0007");
+  });
+
+  it("does not cover when the glob misses a file in scope, the regex misses, or scope is empty", () => {
+    const partial = { ...leaf, paths: "src/utils/*.ts" };
+    assert.equal(coveringAdr(cand, [partial], scope), null);
+    const otherTarget = { ...leaf, import: importRegexFor("agents") };
+    assert.equal(coveringAdr(cand, [otherTarget], scope), null);
+    assert.equal(coveringAdr(cand, [leaf], []), null);
+    const broken = { ...leaf, import: "(" };
+    assert.equal(coveringAdr(cand, [broken], scope), null);
   });
 });
