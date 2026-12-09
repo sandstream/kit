@@ -1,6 +1,16 @@
 # Kit modules and agent adapters
 
-Status: open
+Status: open. Phases 0, 1a and 1b are merged. Phase 2 is next.
+
+| Phase | Pull request | What holds it                                                                                                                                         |
+| ----- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | #1012        | `docs/MODULES_BASELINE.md`, `src/cli-module-baseline.test.ts`, `src/run-stdio-mcp.test.ts`                                                            |
+| 1a    | #1013        | `src/required-security-inspection.test.ts` (dotenv ignore check)                                                                                      |
+| 1b    | #1014        | `src/incoming-trust/required-dockerfile-launch.test.ts`, `src/incoming-trust/required-dockerfile-report.test.ts`, `src/review-receipt-verify.test.ts` |
+
+The phase 1b launch tests run only on macOS arm64 with the native image tool, and no CI job
+runs macOS. They passed on a Mac on 2026-12-09: 24 tests in the 1a and 1b files above and
+`src/incoming-trust/launch-policy.test.ts`. Run them on a Mac before a change to these paths.
 
 > Work on one phase or named subphase at a time. Each gets a separate pull request.
 > Start the next only after the previous one is merged and its checks pass.
