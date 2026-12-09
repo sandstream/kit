@@ -220,6 +220,8 @@ jobs:
           ignore-unfixed: true
           scanners: vuln
           limit-severities-for-sarif: true
+          # Keep waiver policy aligned with docker-build.yml.
+          trivyignores: .trivyignore.yaml
           version: v0.76.2
       - name: Upload SARIF
         # SARIF upload requires Code Scanning enabled in repo settings.
