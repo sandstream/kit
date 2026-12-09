@@ -230,28 +230,17 @@ function teardownClient(client: AclWorkerClient, detail: string): void {
   for (const resolve of callbacks) resolve({ status: "err", detail });
 }
 
-function filterWorkerExecArgv(argv: readonly string[]): string[] {
+function workerExecArgv(scriptPath: string, argv: readonly string[]): string[] {
+  if (!scriptPath.endsWith(".ts")) return [];
   const out: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (
-      arg === "--input-type" ||
-      arg === "-e" ||
-      arg === "--eval" ||
-      arg === "-p" ||
-      arg === "--print"
-    ) {
+    if ((arg === "--import" || arg === "--loader") && argv[i + 1]) {
+      out.push(arg, argv[i + 1]!);
       i++;
-      continue;
+    } else if (arg.startsWith("--import=") || arg.startsWith("--loader=")) {
+      out.push(arg);
     }
-    if (
-      arg.startsWith("--input-type=") ||
-      arg.startsWith("--eval=") ||
-      arg.startsWith("--print=")
-    ) {
-      continue;
-    }
-    out.push(arg);
   }
   return out;
 }
@@ -267,7 +256,7 @@ function ensureAclWorkerClient(): AclWorkerClient {
     asyncPort: asyncChannel.port2,
   };
   const worker = new Worker(WORKER_SCRIPT_PATH, {
-    execArgv: filterWorkerExecArgv(process.execArgv),
+    execArgv: workerExecArgv(WORKER_SCRIPT_PATH, process.execArgv),
     workerData: initData,
     transferList: [syncChannel.port2, asyncChannel.port2],
   });

@@ -136,11 +136,15 @@ describe("secure-perms persistent Windows ACL worker protocol", { skip: !posix }
       root,
     );
 
-    const run = spawnSync(process.execPath, ["--input-type=module", "-e", driver], {
-      env: { ...process.env, SystemRoot: join(root, "Windows"), KIT_WINDOWS_ACL_WORKER: "1" },
-      encoding: "utf8",
-      timeout: 15_000,
-    });
+    const run = spawnSync(
+      process.execPath,
+      ["--v8-pool-size=4", "--stack-trace-limit=10", "--input-type=module", "-e", driver],
+      {
+        env: { ...process.env, SystemRoot: join(root, "Windows"), KIT_WINDOWS_ACL_WORKER: "1" },
+        encoding: "utf8",
+        timeout: 15_000,
+      },
+    );
     assert.equal(run.status, 0, run.stderr || run.error?.message || run.stdout);
 
     const rows = readFileSync(logFile, "utf8")
