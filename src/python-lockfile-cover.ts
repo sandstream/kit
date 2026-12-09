@@ -143,7 +143,7 @@ async function coverFor(
 }
 
 export interface RequirementsPins {
-  unpinned: string[];
+  unpinned: ReturnType<typeof unpinnedRequirements>;
   /** What the row says it read. */
   checked: string;
   reason?: string;
