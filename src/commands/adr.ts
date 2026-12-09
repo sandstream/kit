@@ -442,19 +442,29 @@ export async function adrCheck(cwd = process.cwd()): Promise<boolean> {
  * The `kit adr list` label. An accepted ADR with no `kit-enforce` rules but an `enforced_by`
  * list is held by those files (`adr check` fails if one is missing), so it is not labelled
  * "documented, not enforced": ADR-0009 printed that label above the two tests enforcing it.
+ *
+ * `gaps` is the number of gap findings `collectAdrFindings` (the gate's own function)
+ * reports for this ADR: rules it cannot prove, such as a rule whose glob matches no file.
+ * An ADR with a gap is not labelled "enforced": the list printed "enforced (1 rule)" for a
+ * rule that `adr check` reported as checking nothing.
  */
-export function adrListState(adr: Adr): { label: string; tone: "green" | "yellow" | "dim" } {
+export function adrListState(
+  adr: Adr,
+  gaps = 0,
+): { label: string; tone: "green" | "yellow" | "dim" } {
   const n = adr.rules.length;
+  const rules = `${n} rule${n === 1 ? "" : "s"}`;
   const problems = adr.enforceErrors.length;
   if (problems > 0) {
     const counted = `${problems} problem${problems === 1 ? "" : "s"}`;
     if (adr.status !== "accepted")
       return { label: `${adr.status}, enforce block invalid (${counted})`, tone: "yellow" };
-    const partial = n > 0 ? `, ${n} rule${n === 1 ? "" : "s"} enforced` : "";
+    const partial = n > 0 ? `, ${rules} enforced` : "";
     return { label: `enforce block invalid (${counted}${partial})`, tone: "yellow" };
   }
-  if (adrIsEnforced(adr))
-    return { label: `enforced (${n} rule${n === 1 ? "" : "s"})`, tone: "green" };
+  if (adrIsEnforced(adr) && gaps > 0)
+    return { label: `${rules}, ${gaps} gap${gaps === 1 ? "" : "s"}`, tone: "yellow" };
+  if (adrIsEnforced(adr)) return { label: `enforced (${rules})`, tone: "green" };
   if (adr.status !== "accepted") return { label: adr.status, tone: "dim" };
   if (adr.enforcedBy.length > 0) {
     const m = adr.enforcedBy.length;
@@ -466,21 +476,27 @@ export function adrListState(adr: Adr): { label: string; tone: "green" | "yellow
   return { label: "documented, not enforced", tone: "yellow" };
 }
 
-/** `kit adr list`: each ADR, its label, where it is held, and what is wrong with its block. */
+/** `kit adr list`: each ADR, its label, where it is held, and what is wrong with it. */
 function adrList(cwd: string): boolean {
   const adrs = loadAdrs(cwd);
   if (adrs.length === 0) {
     console.log(`${c.dim}No ADRs found in ${ADR_DIRS.join(" or ")}.${c.reset}`);
     return true;
   }
+  // The gate's own findings, so the list and `adr check` cannot disagree about a rule.
+  const { gaps } = collectAdrFindings(cwd);
   console.log(`${c.bold}ADRs${c.reset}`);
   for (const { adr, file } of adrs) {
-    const { label, tone } = adrListState(adr);
+    const own = gaps.filter((gap) => gap.adrId === adr.id);
+    const { label, tone } = adrListState(adr, own.length);
     console.log(
       `  ${adr.id}  ${adr.title}  [${c[tone]}${label}${c.reset}]  ${c.dim}${file}${c.reset}`,
     );
     for (const error of adr.enforceErrors) {
       console.log(`      ${c.yellow}└ ${file}:${error.line} ${error.message}${c.reset}`);
+    }
+    for (const gap of own) {
+      console.log(`      ${c.yellow}└ ${gap.file}:${gap.line} ${gap.message}${c.reset}`);
     }
     // Where the claim is held when the grammar cannot hold it.
     const lead = adrIsEnforced(adr) ? "also enforced by" : "enforced by";

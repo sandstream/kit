@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   adrFindingKey,
   adrListState,
+  cmdAdr,
   collectAdrFindings,
   freezeAdrBaseline,
   runAdrGate,
@@ -162,5 +163,59 @@ describe("kit adr list: the label matches what holds the ADR", () => {
       label: "proposed",
       tone: "dim",
     });
+  });
+});
+
+describe("kit adr list: a rule adr check reports as a gap is not listed as enforced", () => {
+  /** Run `kit adr list` in `dir` and return what it printed, without colour codes. */
+  const listOutput = async (dir: string): Promise<string> => {
+    const lines: string[] = [];
+    const [argv, cwd, log] = [process.argv, process.cwd(), console.log];
+    process.argv = ["node", "kit", "adr", "list"];
+    process.chdir(dir);
+    console.log = (...parts: unknown[]) => lines.push(parts.join(" "));
+    try {
+      await cmdAdr();
+    } finally {
+      [process.argv, console.log] = [argv, log];
+      process.chdir(cwd);
+    }
+    const ansi = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+    return lines.join("\n").replace(ansi, "");
+  };
+
+  it("shows the gap count that adr check gates on, for the same rule", async () => {
+    // Was: `adr list` printed "enforced (1 rule)" while `adr check` reported that the
+    // rule matches no file and so checks nothing.
+    const dir = mkdtempSync(join(tmpdir(), "kit-adr-list-gap-"));
+    mkdirSync(join(dir, "docs", "adr"), { recursive: true });
+    mkdirSync(join(dir, "src", "a"), { recursive: true });
+    writeFileSync(join(dir, "src", "a", "x.ts"), "export const x = 1;\n");
+    const rule = '[[forbid_import]]\nimport = "^lodash$"\npaths = "nowhere/**"';
+    writeFileSync(
+      join(dir, "docs", "adr", "0001-gap.md"),
+      `---\nid: ADR-0001\ntitle: t\nstatus: accepted\n---\n\n\`\`\`toml kit-enforce\n${rule}\n\`\`\`\n`,
+    );
+    try {
+      assert.equal(collectAdrFindings(dir).gaps.length, 1, "adr check sees one gap");
+      const out = await listOutput(dir);
+      assert.doesNotMatch(out, /enforced \(1 rule\)/);
+      assert.match(out, /ADR-0001 {2}t {2}\[1 rule, 1 gap\]/);
+      assert.match(out, /matches no file that adr check reads/);
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("an accepted ADR whose rules all check something keeps the enforced label", () => {
+    assert.deepEqual(
+      adrListState(
+        parseAdr(
+          '---\nid: A\ntitle: t\nstatus: accepted\n---\n```toml kit-enforce\n[[forbid_import]]\nimport = "x"\npaths = "src/**"\n```\n',
+        )!,
+        0,
+      ),
+      { label: "enforced (1 rule)", tone: "green" },
+    );
   });
 });
