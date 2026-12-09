@@ -121,8 +121,10 @@ describe("keystore/active — hardware enforcement + signing facade", () => {
     assert.equal(cmdSt.hardwareRooted, true);
     assert.match(cmdSt.kid!, /^kid_[0-9a-f]{32}$/);
   });
+});
 
-  it("policyRequiresHardware fails closed on malformed or non-boolean .kit-policy.toml", () => {
+describe("policyRequiresHardware", () => {
+  it("fails closed on malformed or non-boolean .kit-policy.toml", () => {
     const p = mkdtempSync(join(tmpdir(), "kit-pol-hw-"));
     try {
       assert.equal(policyRequiresHardware(p), false);

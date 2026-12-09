@@ -176,7 +176,9 @@ describe("openService", () => {
     const url = getServiceUrl("supabase", env);
     assert.equal(url, "https://supabase.com/dashboard/project/abc123");
   });
+});
 
+describe("browserOpenSpec", () => {
   it("builds safe platform browser launch specs (including cmd.exe start on win32)", () => {
     assert.deepEqual(browserOpenSpec("https://example.com", "darwin"), {
       cmd: "open",
