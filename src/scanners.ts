@@ -13,7 +13,7 @@
 import type { SecurityCheckResult } from "./check-security.js";
 import type { IngestFormat, IngestGap } from "./adapters/ingest.js";
 import { settleScanner, type ScannerProcess } from "./scan-result.js";
-import { mergeSourceEvidence } from "./reported-source-evidence.js";
+import { mergeFindingSources, mergeSourceEvidence } from "./reported-source-evidence.js";
 
 /**
  * Downloaded terraform provider binaries. They are vendored Go programs: scanning them produced 54
@@ -401,6 +401,9 @@ export interface MergedFinding extends SecurityCheckResult {
 function mergeFindingEvidence(existing: MergedFinding, finding: SecurityCheckResult): void {
   if (finding.sourceEvidence) {
     existing.sourceEvidence = mergeSourceEvidence(existing.sourceEvidence, finding.sourceEvidence);
+  }
+  if (finding.findingSources) {
+    existing.findingSources = mergeFindingSources(existing.findingSources, finding.findingSources);
   }
   if (finding.affected?.length) {
     const packages = [...(existing.affected ?? []), ...finding.affected];

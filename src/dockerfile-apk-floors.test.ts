@@ -47,11 +47,17 @@ describe("dockerfile apk floors: parsing", () => {
   });
 
   it("reads lower-bound floors per stage and skips non-Alpine stages and option values", () => {
-    const floors = parseApkFloors(DOCKERFILE).map((f) => [f.name, f.op, f.version, f.branch.kind]);
+    const floors = parseApkFloors(DOCKERFILE).map((f) => [
+      f.name,
+      f.op,
+      f.version,
+      f.branch.kind,
+      f.source?.line,
+    ]);
     assert.deepEqual(floors, [
-      ["bash", ">=", "5.3.9-r1", "latest"],
-      ["libexpat", ">=", "2.8.5-r0", "latest"],
-      ["zlib", "=", "1.3.1-r0", "branch"],
+      ["bash", ">=", "5.3.9-r1", "latest", 5],
+      ["libexpat", ">=", "2.8.5-r0", "latest", 6],
+      ["zlib", "=", "1.3.1-r0", "branch", 12],
     ]);
   });
 
