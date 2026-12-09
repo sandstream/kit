@@ -16,7 +16,7 @@
  * extensions (`.mcpb`) keep their own settings and are not read. Read-only; fail-open.
  */
 import { dirname, isAbsolute, join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { surfaceRows } from "./agent-audit-user.js";
 import { mcpLaunchRows } from "./agent-audit-mcp-launch.js";
 import { readInstructionFile } from "./instruction-scan.js";

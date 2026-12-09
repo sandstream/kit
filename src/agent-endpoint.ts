@@ -13,7 +13,7 @@
  * Like `agent-preload`, this cannot tell a chosen gateway from a planted one: it reports the host,
  * never the full URL (a URL can carry a key), and never a token variable's value.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { claudeEnvSources } from "./agent-preload.js";
 import { codexEndpoints } from "./agent-endpoint-codex.js";
 

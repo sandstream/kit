@@ -36,7 +36,7 @@ import {
   statSync,
 } from "node:fs";
 import { resolve, join, relative, extname } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { findSecrets } from "./utils/redactSecrets.js";
 import { mcpLaunchRows } from "./agent-audit-mcp-launch.js";
 import { PS_DOWNLOAD_PIPE_IEX, PS_IEX_OF_DOWNLOAD } from "./utils/powershell-download-exec.js";

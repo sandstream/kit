@@ -10,7 +10,7 @@
  */
 import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { fileExecutableFormat } from "./utils/native-executable.js";
 
 const MAX_DEPTH = 8;

@@ -10,7 +10,7 @@
  */
 import { access, readFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   analyseGraph,
   graphFromNpmLock,

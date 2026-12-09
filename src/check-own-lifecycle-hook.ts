@@ -17,7 +17,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const LIFECYCLE = ["preinstall", "install", "postinstall", "prepare"];
 const SCRIPT_FILE = /\.(m?js|cjs|ts|mts|sh|bash|zsh|py|rb|ps1|cmd|bat)$/i;

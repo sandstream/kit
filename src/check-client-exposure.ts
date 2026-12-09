@@ -29,7 +29,7 @@ import { readFile, readdir, access } from "node:fs/promises";
 import { join } from "node:path";
 import { undeclaredBuildDirs } from "./client-build-discovery.js";
 import { collectEnvDeclarations, type EnvDeclaration } from "./client-env-declarations.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { scannerRecord } from "./check-scanner-evidence.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import { falsePositiveMarkSchema } from "./finding-evidence.js";

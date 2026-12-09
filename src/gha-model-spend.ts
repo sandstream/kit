@@ -11,7 +11,7 @@
  * gha-write-all.ts, which reports it as write to every scope. A grant on one job is the intended shape and is
  * not reported. Deterministic line scan, no YAML dependency.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { at, lineOf, topKeyLine } from "./gha-lines.js";
 
 const MODEL_SPEND_RULE = {

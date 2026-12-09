@@ -26,7 +26,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const CATEGORY: SecurityCheckResult["category"] = "self-audit/count-claims";
 const ALLOW_MARKER = "kit-self-audit: allow-count";

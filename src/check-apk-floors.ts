@@ -7,7 +7,7 @@
  */
 import { isUtf8 } from "node:buffer";
 import { join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   judgeFloors,
   parseApkFloors,

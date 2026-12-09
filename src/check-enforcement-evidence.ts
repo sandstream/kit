@@ -23,7 +23,7 @@ import { resolve } from "node:path";
 
 import type { GateLiveness } from "./agent-config.js";
 import type { GateIdentityFacts } from "./gate-identity.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const EVIDENCE_CHECK = "enforcement evidence";
 

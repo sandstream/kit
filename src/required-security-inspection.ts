@@ -1,4 +1,4 @@
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 type InspectionFailure =
   { kind: "unavailable" | "incomplete" } | { kind: "failed"; error: unknown };

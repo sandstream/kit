@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { agentApprovers, type AgentApprover } from "./agent-approval-policy.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { loadConfig } from "./config.js";
 import { resolveAirGap } from "./airgap/config.js";
 import { readBy, resolveRecorded } from "./secrets-read-record.js";

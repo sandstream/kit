@@ -9,7 +9,7 @@ import {
   type IngestOutcome,
 } from "../adapters/ingest.js";
 import { withImportFacts, type AdvisoryPackage } from "../advisory-import-fact.js";
-import type { SecurityCheckResult } from "../check-security.js";
+import type { SecurityCheckResult } from "../security-types.js";
 import { sanitizeDisplayText } from "../display-text.js";
 import { c } from "../utils/colors.js";
 import { GLOBAL_FLAGS, hasFlag } from "../utils/flags.js";

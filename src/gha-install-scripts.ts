@@ -15,7 +15,7 @@
  * npm only: the rest of gha-audit models no other package manager. Deterministic line scan, no
  * YAML dependency, like the rest of gha-audit.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { parseJobs, type WorkflowJob } from "./gha-skip-gate.js";
 import { jobHeaders } from "./gha-lines.js";
 

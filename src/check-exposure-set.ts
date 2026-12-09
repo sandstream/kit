@@ -4,7 +4,7 @@
  */
 
 import type { kitConfig } from "./config.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 export async function checkExposureSet(
   root: string,

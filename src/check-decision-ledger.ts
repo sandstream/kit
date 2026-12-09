@@ -22,7 +22,7 @@
  * shape, never the content — the same line `kit standards` and the advisory baseline already hold.
  */
 
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { DECISION_LEDGER_FILE, readLedger, summarise } from "./decision-ledger.js";
 
 const NAME = "decision ledger";

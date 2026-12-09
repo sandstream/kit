@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { runUserAgentAudit, surfaceRows } from "./agent-audit-user.js";
 import { installedHome } from "./agent-user-plugins.test-support.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const secretRow = (rows: SecurityCheckResult[]): SecurityCheckResult => {
   const row = rows.find((r) => r.name.startsWith("secret in "));

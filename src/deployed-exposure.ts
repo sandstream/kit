@@ -10,7 +10,7 @@
  * Scope: npm `package-lock.json` (lockfileVersion 2 or 3) only. Other lockfiles are unverified.
  */
 import { deployedCommit } from "./check-deploy.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import type { kitConfig } from "./config.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 

@@ -23,7 +23,7 @@ import {
   type ScannerDef,
   type ScannerRun,
 } from "./scanners.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const f = (
   name: string,

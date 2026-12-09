@@ -12,7 +12,7 @@ import {
   securityCheckToJson,
   type CheckRunResult,
 } from "./check-run.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 // runCheckGate is the collection core `kit check`, the MCP `kit_check` tool, and
 // `kit review`'s check stage all share; checkRunToJsonChecks is the one flattening

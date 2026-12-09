@@ -20,7 +20,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs
 import { relative, sep } from "node:path";
 import { auditMcpServers, auditMcpStdio, isLoopbackUrl } from "./agent-audit.js";
 import { mcpLaunchRows } from "./agent-audit-mcp-launch.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { findSecrets } from "./utils/redactSecrets.js";
 
 /** `~/.claude.json` keeps project history too, so it can be far larger than an instruction file. */

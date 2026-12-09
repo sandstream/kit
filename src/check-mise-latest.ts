@@ -19,7 +19,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSy
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { parse } from "smol-toml";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import type { HitlBlock } from "./hitl.js";
 import { c } from "./utils/colors.js";
 import { identityOf, sameIdentity } from "./utils/same-file.js";

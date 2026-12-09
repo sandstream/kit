@@ -27,7 +27,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { KIT_DENY_RULES, denyRulesMarkerPath } from "./agent-config-strict.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   allowsOverridingKitDeny,
   heldKitDenyRules,

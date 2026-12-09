@@ -8,7 +8,7 @@ import {
   formatHitlSections,
   mergeHitlBlocks,
 } from "./hitl.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import type { kitConfig } from "./config.js";
 
 describe("HITL formatter", () => {

@@ -24,7 +24,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { sameIdentity } from "./utils/same-file.js";
 
 const NAME = "plaintext credentials in the home directory";

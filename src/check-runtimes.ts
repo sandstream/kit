@@ -10,7 +10,7 @@
  * pinned table in `node-eol-table.ts`: a past date still fails, and an unlisted major stays
  * unverified.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { NODE_EOL_SOURCE, pinnedNodeLineEnd } from "./node-eol-table.js";
 import { assessFromLookup, serviceFor } from "./upstream-runtime-report.js";
 import {

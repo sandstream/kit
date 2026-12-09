@@ -23,7 +23,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 /** What turns Cline's command approval off, as the file spells it, or null. Pure. */
 export function clineAutoApprovesCommands(globalState: unknown): string | null {

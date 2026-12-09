@@ -14,7 +14,7 @@
  * Pure: the caller fetches `GET /repos/{o}/{r}/rules/branches/{b}` (read access) and, when
  * readable, classic protection's `required_status_checks` (admin only).
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const NAME = "default branch required check sources";
 

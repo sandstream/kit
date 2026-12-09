@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, mkdirSync, realpathSync, rmdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { SecurityCheckResult } from "../check-security.js";
+import type { SecurityCheckResult } from "../security-types.js";
 import { sameIdentity } from "../utils/same-file.js";
 import { privateDirIsControlled } from "../utils/secure-perms.js";
 import { runtimeProfile, RUN_ENV, SEATBELT } from "./launch-profile.js";

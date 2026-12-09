@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { ingestStrict } from "./adapters/ingest.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { toSarif } from "./sbom.js";
 import { mergeFindings } from "./scanners.js";
 import { sarifSourceEvidence } from "./sarif-source-evidence.js";

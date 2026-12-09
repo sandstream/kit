@@ -4,7 +4,7 @@ import {
   type DotenvxFacts,
   type IgnoreCheckResult,
 } from "./check-gitignore.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { runRequiredInspection } from "./required-security-inspection.js";
 
 type EnvIgnoreInspector = (root: string) => Promise<IgnoreCheckResult | null>;

@@ -14,7 +14,7 @@
  * the token then follows the repository or organisation default, which this file does not show.
  * Deterministic line scan, no YAML dependency, like the rest of gha-audit.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { parseJobs } from "./gha-skip-gate.js";
 import { at, jobLine, topKeyLine } from "./gha-lines.js";
 

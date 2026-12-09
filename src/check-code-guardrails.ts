@@ -1,7 +1,7 @@
 /** Static code checks for access grants, Dockerfile secrets and disabled guards. */
 import { closeSync, constants, fstatSync, openSync, readSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { runRequiredInspection } from "./required-security-inspection.js";
 
 const SKIP_DIRS = new Set([

@@ -1,7 +1,7 @@
 import type { kitConfig } from "./config.js";
 import type { ServiceStatus } from "./check-services.js";
 import type { SecretStatus } from "./check-secrets.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import type { DeployCheckResult } from "./check-deploy.js";
 import { SERVICE_BY_ID } from "./service-registry.js";
 

@@ -1,5 +1,5 @@
 import { dockerfileVerdict, isInspectedDockerfile } from "../check-code-guardrails.js";
-import type { SecurityCheckResult } from "../check-security.js";
+import type { SecurityCheckResult } from "../security-types.js";
 import { parseJsonObject } from "../utils/json-object.js";
 import type { IncomingRun } from "./launch-node-macos.js";
 import { relativePath } from "./npm-lock-workspaces.js";

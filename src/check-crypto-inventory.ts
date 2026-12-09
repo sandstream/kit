@@ -15,7 +15,7 @@
  */
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { isCryptoSource, scanCryptoText, type CryptoUse } from "./crypto-inventory.js";
 
 const NAME = "crypto inventory";

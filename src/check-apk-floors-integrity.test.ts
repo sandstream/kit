@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { gateStatus } from "./check-security.js";
+import { gateStatus } from "./security-types.js";
 import {
   alpineFixtureFetcher,
   apkIndexFixture,

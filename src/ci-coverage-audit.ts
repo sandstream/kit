@@ -10,7 +10,7 @@ import {
   readdirSync,
 } from "node:fs";
 import { join, relative } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 interface SourceFile {
   name: string;

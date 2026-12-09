@@ -16,7 +16,7 @@
  * Deterministic line scan, no YAML dependency, like the rest of gha-audit. It does not know which
  * checks branch protection requires (that needs the API), so it warns rather than fails.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { at, jobLine } from "./gha-lines.js";
 
 const SKIP_RULE = {

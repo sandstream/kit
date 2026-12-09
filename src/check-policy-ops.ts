@@ -24,7 +24,7 @@
  * `runCheckGate` instead would have left `kit ci` — the gate that runs unattended — silent.
  */
 
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 /**
  * Report on the project's `[policy.agent_writes]` block.

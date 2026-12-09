@@ -12,7 +12,7 @@ import {
 } from "./apk-index.test-support.js";
 import { type ApkFetcher } from "./check-apk-floors.js";
 import { securityCheckToJson } from "./check-run.js";
-import { gateStatus } from "./check-security.js";
+import { gateStatus } from "./security-types.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const branch = "v3.24";

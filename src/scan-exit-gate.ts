@@ -1,7 +1,7 @@
 /**
  * Read the policy verdict and distinguish it from a failed Socket invocation.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { reportText, scannerObject, scannerRecord } from "./check-scanner-evidence.js";
 
 const AUTH_CODES = new Set([401, 403]);

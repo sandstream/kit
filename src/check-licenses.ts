@@ -1,6 +1,6 @@
 import { access } from "node:fs/promises";
 import { resolve } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { execFileNoThrow, failedDetail, type ExecResult } from "./utils/execFileNoThrow.js";
 import { redactSecrets } from "./utils/redactSecrets.js";
 import { resolveToolBin } from "./utils/resolveTool.js";

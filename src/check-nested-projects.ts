@@ -20,7 +20,7 @@ import { readdir, readFile, access } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 /** Manifests that mean "there is a project here worth scanning". */
 const MANIFESTS = [

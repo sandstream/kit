@@ -14,7 +14,7 @@
  * This function is that rule, once. Pure, deterministic, zero-LLM. Both surfaces
  * call it; a test pins that they agree for a shared fixture.
  */
-import { gateStatus, type SecurityCheckResult, type GateOpts } from "./check-security.js";
+import { gateStatus, type SecurityCheckResult, type GateOpts } from "./security-types.js";
 
 /** Minimal structural shapes — decoupled from the full check-result types so any
  *  caller can pass its results without importing every module's interface. */

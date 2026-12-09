@@ -1,4 +1,4 @@
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import { scanTranscripts, transcriptCoverageDetail } from "./scan-transcripts.js";
 

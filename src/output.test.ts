@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { runStep, fmtDuration, printSummary } from "./output.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { checkRunToJsonChecks, securityCheckToJson, type CheckRunResult } from "./check-run.js";
 
 /** The rows `kit check --json` reports for a run holding only `parts`. */

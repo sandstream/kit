@@ -17,7 +17,7 @@
  * patterns are kit's shared `findSecrets`. The row names the file and the pattern, never the value.
  */
 import { join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { discoverInstructionFiles, readInstructionFile } from "./instruction-scan-files.js";
 import { findSecrets } from "./utils/redactSecrets.js";
 

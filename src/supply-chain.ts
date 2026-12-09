@@ -18,7 +18,7 @@
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { TOP_NPM_SET } from "./data/top-npm.js";
 
 export interface LockPkg {

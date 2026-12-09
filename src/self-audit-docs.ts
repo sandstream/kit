@@ -45,7 +45,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { envReadPatterns } from "./env-read-patterns.js";
 import { join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { KNOWN_SECTIONS } from "./config.js";
 
 /** Category used for every result this analyzer emits. */

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ingestStrict } from "./adapters/ingest.js";
 import { findIacFiles } from "./check-iac-detect.js";
 import { scannerObject, scannerRecord } from "./check-scanner-evidence.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
 import { readTrivyReport, type TrivyFinding, type TrivyMode } from "./scan-trivy-report.js";
 

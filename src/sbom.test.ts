@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { CBOM_FORMAT_NOTE, lockComponents, toCycloneDX, toSpdx, toSarif } from "./sbom.js";
 import { scanCryptoText } from "./crypto-inventory.js";
 import type { LockPkg } from "./supply-chain.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const lockPkgs: LockPkg[] = [
   { path: "node_modules/lodash", name: "lodash", version: "4.17.21" },

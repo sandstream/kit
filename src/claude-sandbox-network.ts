@@ -27,7 +27,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { claudeManagedDir } from "./agent-rule-sources.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const NAME = "Claude Code sandbox network";
 type Table = Record<string, unknown>;

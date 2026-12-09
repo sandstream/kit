@@ -17,7 +17,7 @@
  * OIDC guide is in `CLOUDS` below. Deterministic line scan, no YAML dependency, like the rest of
  * gha-audit.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { parseJobs } from "./gha-skip-gate.js";
 import { at, jobLine, lineOf, topKeyLine } from "./gha-lines.js";
 

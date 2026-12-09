@@ -7,7 +7,7 @@
  * `.github/workflows/*` and makes no network call. The branch-protection half of `kit gha-audit`
  * needs the GitHub API and stays out of `kit check`.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 export async function checkGhaWorkflows(root: string): Promise<SecurityCheckResult[]> {
   const { runGhaAudit } = await import("./gha-audit.js");

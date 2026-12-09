@@ -29,7 +29,7 @@ import {
   type Kind,
   type Scope,
 } from "./agent-rule-sources.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 export interface LedgerRow {
   harness: Harness;

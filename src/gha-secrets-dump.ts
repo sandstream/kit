@@ -14,7 +14,7 @@
  * YAML dependency. It cannot tell a planted step from one the maintainers wrote; either way the
  * step holds every secret, so kit names it.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { at } from "./gha-lines.js";
 
 const SECRETS_DUMP_RULE = {
