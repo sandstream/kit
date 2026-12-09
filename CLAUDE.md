@@ -138,8 +138,9 @@ an unanswerable ask is a deny; accepted, no gate asks yet). ADR-0011 (files and 
 in the repo as ciphertext per recipient, and no one may be locked out), ADR-0012 (an action
 that leaves the machine or the repository, such as egress, a push to the default branch, a forge
 merge, a publish, or a change to forge secrets, is a gated action; it says which classes kit
-enforces today) and ADR-0013 (an answer that arrives through a terminal or the agent's stream is
-not a person's answer; it extends ADR-0010 to kit's own prompts) are proposed and gate nothing
+enforces today), ADR-0013 (an answer that arrives through a terminal or the agent's stream is
+not a person's answer; it extends ADR-0010 to kit's own prompts) and ADR-0014 (each area of kit has a
+decision owner, and a person owns what cannot be delegated) are proposed and gate nothing
 until the owner accepts them.
 
 `node dist/cli.js adr check` runs them and **fails CI hard** on a violation. `kit check`
