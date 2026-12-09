@@ -75,6 +75,7 @@ function resultFor(
       status: "fail",
       severity: "critical",
       hasFindings: true,
+      expectedLocatedFindingCount: hits.reduce((count, hit) => count + hit.positions.length, 0),
       findingSources: hits.flatMap(({ positions }) =>
         positions.map((position) => ({
           severity: "critical" as const,
