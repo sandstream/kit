@@ -97,3 +97,27 @@ path = "src/claude-sandbox-network.ts"
 match = "keyed-secret"
 reason = "Claude Code settings key names (sandbox.network.*), not secret values"
 reviewed = "2026-11-28"
+
+[[scan.allow]]
+path = "CHANGELOG.md"
+match = "resend-key"
+reason = "the 7.10.0 entries name the GNU regex identifier the resend-key pattern used to match (the false positive 7.10.0 fixes); kit 7.9.0 in the commit hook still flags it. Remove once the hook runs kit 7.10.0 or later"
+reviewed = "2026-12-08"
+
+[[scan.allow]]
+path = "CHANGELOG.md"
+match = "keyed-secret"
+reason = "the 7.10.0 entry quotes a TypeScript type annotation that keyed-secret used to match (the false positive 7.10.0 fixes); kit 7.9.0 in the commit hook still flags it. Remove once the hook runs kit 7.10.0 or later"
+reviewed = "2026-12-08"
+
+[[scan.allow]]
+path = "plugins/kit-health/hooks/register.tsx"
+match = "keyed-secret"
+reason = "atom key names of the mod state (statusError, isSecurityOpen and the rest), declared in plugins/kit-health/types/index.d.ts, not secret values"
+reviewed = "2026-12-07"
+
+[[scan.allow]]
+path = "plugins/kit-health/hooks/run.ts"
+match = "keyed-secret"
+reason = "atom key names of the mod state (statusError, isSecurityOpen and the rest), declared in plugins/kit-health/types/index.d.ts, not secret values"
+reviewed = "2026-12-07"

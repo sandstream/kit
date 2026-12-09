@@ -19,6 +19,8 @@ import {
   withRepositoryScope,
 } from "./bumblebee-age.js";
 import { checkEnvGitignored } from "./check-env-gitignore.js";
+import { detectAgentSession, type AgentSession } from "./agent-session.js";
+import { checkFindingEvidence } from "./check-finding-evidence.js";
 export { checkEnvGitignored } from "./check-env-gitignore.js";
 import { resolveWorkspaceRoots } from "./workspaces.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
@@ -33,7 +35,11 @@ import {
 } from "./scanners.js";
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
-import type { FindingSeverity, FindingSource } from "./reported-source-evidence.js";
+import {
+  reportedSourcePosition,
+  type FindingSeverity,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import { checkMavenSbomCoverage } from "./maven-sbom.js";
 import type { SecurityLevel } from "./check-projects.js";
 import { ruleForCheck } from "./rules/catalog.js";
@@ -77,7 +83,11 @@ import {
   trufflehogHistoryGap,
   type BasicSecretMatch,
 } from "./history-secret-evidence.js";
-import { scanTrackedProviderSecrets, type TrackedSecretScan } from "./tracked-secret-shapes.js";
+import {
+  scanTrackedProviderSecrets,
+  type ProviderSecretHit,
+  type TrackedSecretScan,
+} from "./tracked-secret-shapes.js";
 
 export { parseSecretsIgnore, type SecretsIgnoreEntry } from "./history-secret-evidence.js";
 
@@ -93,8 +103,39 @@ function envFlagEnabled(value: string | undefined): boolean {
   return ["1", "true", "on", "yes"].includes(value.toLowerCase());
 }
 
-export function bumblebeeDownloadAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
-  return !envFlagEnabled(env.KIT_NO_DOWNLOAD) && !isAirGap(env);
+/**
+ * Whether kit may download a missing scanner binary now, and if not, whether an agent session is
+ * the reason. bumblebee is the only scanner kit downloads on demand (`bumblebee.ts`: a pinned
+ * release, checksum-verified, then run); every other scanner is used only where it is installed.
+ *
+ * Inside an agent session (`agent-session.ts`: Claude Code by `CLAUDECODE=1`, Codex by
+ * `CODEX_THREAD_ID`) the download is opt-in: an agent does not fetch and run a binary nobody asked
+ * for (kit-research `human-needs-genie-needs-vs-kit`, A7). `KIT_ALLOW_DOWNLOAD=1` opts back in;
+ * `KIT_NO_DOWNLOAD=1` and air-gap mode refuse it everywhere, and win over `KIT_ALLOW_DOWNLOAD`.
+ * Sessions of other harnesses (Cursor, Gemini CLI, Cline, Copilot, Amazon Q, OpenCode, Aider, …)
+ * are not detected, so they keep the download as before.
+ */
+type ScannerDownload = { allowed: true } | { allowed: false; agentSession?: AgentSession };
+
+function scannerDownload(env: NodeJS.ProcessEnv): ScannerDownload {
+  if (envFlagEnabled(env.KIT_NO_DOWNLOAD) || isAirGap(env)) return { allowed: false };
+  const agentSession = detectAgentSession(env);
+  if (agentSession && !envFlagEnabled(env.KIT_ALLOW_DOWNLOAD)) {
+    return { allowed: false, agentSession };
+  }
+  return { allowed: true };
+}
+
+/** `ensureBumblebee`'s download options for `env` (see `scannerDownload`). */
+export function bumblebeeDownloadOptions(env: NodeJS.ProcessEnv = process.env): {
+  allowDownload: boolean;
+  skippedIn?: AgentSession;
+} {
+  const download = scannerDownload(env);
+  if (download.allowed) return { allowDownload: true };
+  return download.agentSession
+    ? { allowDownload: false, skippedIn: download.agentSession }
+    : { allowDownload: false };
 }
 
 /** Map a bumblebee severity label to the SecurityCheckResult severity scale. */
@@ -460,9 +501,9 @@ export async function checkNpmAudit(root: string): Promise<SecurityCheckResult> 
 
   // npm audit REQUIRES an npm lockfile. On a pnpm/yarn/bun repo it errors out,
   // which previously surfaced as a high-severity FAIL on a perfectly healthy repo
-  // (#353). Skip honestly instead — it is not-applicable, not a failure, and those
-  // repos' dependency vulnerabilities are still covered by osv-scanner. (No
-  // false-green risk: OSV runs regardless.)
+  // (#353). Skip honestly instead — it is not-applicable, not a failure. This row
+  // does not know whether osv-scanner ran, so it points at the osv-scanner (deps)
+  // row, which warns with didNotRun when osv-scanner is missing.
   const hasNpmLock = npmAuditLockfile(root) !== undefined;
   if (!hasNpmLock) {
     const other = (
@@ -479,8 +520,8 @@ export async function checkNpmAudit(root: string): Promise<SecurityCheckResult> 
       name: "npm audit",
       status: "skip",
       detail: other
-        ? `no package-lock.json — repo uses ${other}; npm audit not applicable (deps covered by osv-scanner)`
-        : "no package-lock.json — npm audit not applicable (deps covered by osv-scanner)",
+        ? `no package-lock.json — repo uses ${other}; npm audit not applicable (see the osv-scanner (deps) row)`
+        : "no package-lock.json — npm audit not applicable (see the osv-scanner (deps) row)",
     };
   }
 
@@ -1219,19 +1260,20 @@ function classifyTrufflehogFinding(
  */
 export function basicSecretScanFiles(lines: string[]): string[] {
   const matches = lines.flatMap((line) => {
-    const match = line.match(/^([^:]+):\d+:(.*)$/);
-    return match ? [{ file: match[1], content: match[2] }] : [];
+    const match = line.match(/^([^:]+):(\d+):(.*)$/);
+    return match ? [{ file: match[1], line: Number(match[2]), content: match[3] }] : [];
   });
-  return basicSecretFiles(matches);
+  return [...new Set(actionableBasicMatches(matches).map(({ file }) => file))];
 }
 
-function basicSecretFiles(matches: BasicSecretMatch[]): string[] {
+function actionableBasicMatches(matches: BasicSecretMatch[]): BasicSecretMatch[] {
   const VALUE_RE =
     /(?:api[_-]?key|secret[_-]?key|password|token|credential)["']?\s*[:=]\s*["']([^"']{20,})/i;
   const TEMPLATE_VALUE =
     /^\s*(\$\{\{[^}]*\}\}|\$\{[A-Za-z_][A-Za-z0-9_:.-]*\}|\{\{[^}]*\}\}|\$\([^)]*\))\s*$/;
-  const files = new Set<string>();
-  for (const { file, content } of matches) {
+  const findings: BasicSecretMatch[] = [];
+  for (const match of matches) {
+    const { file, content } = match;
     if (skipsBasicScan(file, content)) continue;
     const value = content.match(VALUE_RE)?.[1] ?? "";
     if (/^[A-Z][A-Z0-9_]+$/.test(value)) continue; // env-var name, not a secret
@@ -1244,9 +1286,9 @@ function basicSecretFiles(matches: BasicSecretMatch[]): string[] {
     if (DOC_SAMPLE_SECRET_DIGESTS.has(createHash("sha256").update(value.trim()).digest("hex"))) {
       continue;
     }
-    files.add(file);
+    findings.push(match);
   }
-  return [...files];
+  return findings;
 }
 
 const HISTORY_SECRET_SCAN = { category: "secrets", name: "secrets scan" } as const;
@@ -1285,12 +1327,9 @@ async function checkBasicSecretScan(
   const { matches, gap: grepGap } = readBasicSecretGrep(process);
   const provider = await scanTrackedProviderSecrets(root);
   const gap = grepGap ?? provider.gap;
+  const basic = actionableBasicMatches(matches);
   const files = [
-    ...new Set([
-      ...provider.hits.map((h) => h.file),
-      ...provider.upstream.map((h) => h.file),
-      ...basicSecretFiles(matches),
-    ]),
+    ...new Set([...provider.hits, ...provider.upstream, ...basic].map(({ file }) => file)),
   ];
   if (!gap && !scopeLimit && !hasHistory && files.length === 0) return NO_HISTORY_SECRET_SCOPE;
 
@@ -1304,7 +1343,9 @@ async function checkBasicSecretScan(
       status: provider.hits.length ? "fail" : "warn",
       severity: provider.hits.length ? "high" : "medium",
       detail,
-      ...(files.length ? { files } : {}),
+      ...(files.length
+        ? { files, findingSources: fallbackFindingSources(provider.hits, basic) }
+        : {}),
     },
     files.length,
     mergeHistoryLimits(
@@ -1316,6 +1357,23 @@ async function checkBasicSecretScan(
       scopeLimit,
     ),
   );
+}
+
+function fallbackFindingSources(
+  provider: ProviderSecretHit[],
+  basic: BasicSecretMatch[],
+): FindingSource[] {
+  const locations = provider.flatMap(({ locations }) => locations);
+  return [
+    ...locations.map(({ file, line, pattern }): FindingSource => ({
+      severity: "high",
+      evidence: reportedSourcePosition(file, line, pattern),
+    })),
+    ...basic.map(({ file, line }): FindingSource => ({
+      severity: "medium",
+      evidence: reportedSourcePosition(file, line, "git-grep-secret-assignment"),
+    })),
+  ];
 }
 
 function basicScanDetail(files: number, matches: number, scan: TrackedSecretScan): string {
@@ -1942,6 +2000,7 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
  * Zero-config by default; tunable via environment:
  *   KIT_BUMBLEBEE        set to 0/false to skip the check entirely
  *   KIT_NO_DOWNLOAD      set to 1 to never fetch the scanner binary
+ *   KIT_ALLOW_DOWNLOAD   set to 1 to fetch it inside an agent session too (off there by default)
  *   KIT_BUMBLEBEE_PROFILE  baseline (default) | project | deep
  *   KIT_BUMBLEBEE_ROOTS    comma-separated roots (e.g. "." for the repo; required for deep)
  *   KIT_BUMBLEBEE_BIN      use a pre-installed bumblebee instead of downloading
@@ -1985,7 +2044,29 @@ function bumblebeeInstallFailure(
     detail: `scanner unavailable: ${reason}${context.required ? " (KIT_BUMBLEBEE_REQUIRED — cannot ship unscanned)" : ""}`,
     severity: context.required ? "high" : "low",
     suggestion:
-      "Provide a binary with KIT_BUMBLEBEE_BIN, or allow downloads (unset KIT_NO_DOWNLOAD). Manual install: go install github.com/perplexityai/bumblebee/cmd/bumblebee@latest",
+      "Provide a binary with KIT_BUMBLEBEE_BIN, or allow downloads (unset KIT_NO_DOWNLOAD; in an agent session, set KIT_ALLOW_DOWNLOAD=1). Manual install: go install github.com/perplexityai/bumblebee/cmd/bumblebee@latest",
+  };
+}
+
+/**
+ * The row for a scanner download skipped in an agent session: a gap that did not run, never a
+ * pass, and what a person can do about it. A cached binary or `KIT_BUMBLEBEE_BIN` never gets here.
+ */
+function bumblebeeSkippedInSession(
+  context: BumblebeeCheckContext,
+  reason: string | undefined,
+): SecurityCheckResult {
+  return {
+    category: "supply-chain",
+    name: BUMBLEBEE_NAME,
+    status: context.unscanned,
+    evidenceStatus: "unavailable",
+    didNotRun: true,
+    detail: `${reason ?? "scanner not installed"}${context.required ? " (KIT_BUMBLEBEE_REQUIRED — cannot ship unscanned)" : ""}`,
+    severity: context.required ? "high" : "low",
+    suggestion:
+      `A person can run \`kit check --category security\` in their own terminal, which downloads bumblebee v${BUMBLEBEE_VERSION} once and verifies its pinned checksum; ` +
+      "or point KIT_BUMBLEBEE_BIN at an installed binary; or set KIT_ALLOW_DOWNLOAD=1 to let agent sessions download it.",
   };
 }
 
@@ -2070,9 +2151,11 @@ async function checkBumblebee(root: string): Promise<SecurityCheckResult> {
       detail: "disabled via KIT_BUMBLEBEE",
     };
   }
-  const ensured = await ensureBumblebee({
-    allowDownload: bumblebeeDownloadAllowed(process.env),
-  });
+  const download = bumblebeeDownloadOptions(process.env);
+  const ensured = await ensureBumblebee(download);
+  if (!ensured.install && download.skippedIn) {
+    return bumblebeeSkippedInSession(context, ensured.reason);
+  }
   if (!ensured.install) return bumblebeeInstallFailure(context, ensured.reason, ensured.kind);
 
   const profile = process.env.KIT_BUMBLEBEE_PROFILE || "baseline";
@@ -2135,6 +2218,7 @@ async function runPrimarySecurityChecks(
           checkGuardDog(root),
           checkAllowScripts(root),
           import("./check-crypto-inventory.js").then((m) => m.checkCryptoInventory(root)),
+          import("./check-crypto-inventory.js").then((m) => m.checkCryptoMaterial(root)),
         ];
   const lockfileResults = level === "repo" ? [] : await checkLockfilesCommitted(root);
   const codeResults = level === "repo" ? [] : await checkCodeGuardrails(root);
@@ -2203,8 +2287,9 @@ async function appendProjectSecurityChecks(
   return escalateManifestSkips(results, scope);
 }
 
-function attachRuleCitations(results: SecurityCheckResult[]): SecurityCheckResult[] {
-  return results.map((r) => {
+function finalizeSecurityChecks(results: SecurityCheckResult[]): SecurityCheckResult[] {
+  return results.map((row) => {
+    const r = checkFindingEvidence(row);
     const rule = ruleForCheck(r.name);
     return rule ? { ...r, rule } : r;
   });
@@ -2220,9 +2305,9 @@ export async function checkSecurity(
 ): Promise<SecurityCheckResult[]> {
   const root = cwd ?? process.cwd();
   const results = await runPrimarySecurityChecks(root, level);
-  if (level === "project") return attachRuleCitations(results);
+  if (level === "project") return finalizeSecurityChecks(results);
   await appendHostSecurityChecks(results, root);
-  return attachRuleCitations(await appendProjectSecurityChecks(results, root));
+  return finalizeSecurityChecks(await appendProjectSecurityChecks(results, root));
 }
 
 /** Separate findings sink — deliberately NOT the chained audit log. */

@@ -25,6 +25,11 @@ import {
   type AlpineSourceEvidence,
 } from "./check-apk-sources.js";
 import { sanitizeDisplayText } from "./display-text.js";
+import {
+  reportedFindingLabels,
+  reportedSourcePosition,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import type { ApkIndexKeys } from "./alpine-index-signature.js";
 export { defaultApkFetcher, type ApkFetcher } from "./check-apk-fetch.js";
@@ -63,7 +68,7 @@ function readFloors(root: string): FloorInventory {
         result.unread.push(rel);
         continue;
       }
-      const floors = parseApkFloors(bytes.toString("utf8"));
+      const floors = parseApkFloors(bytes.toString("utf8"), rel);
       if (floors.length) result.files.push(rel);
       for (const floor of floors) result.floors.push(floor);
     } catch {
@@ -184,6 +189,17 @@ function inventoryNotes(inventory: FloorInventory): string[] {
   return notes;
 }
 
+function apkFindingSources(findings: FloorFinding[]): FindingSource[] {
+  return findings.flatMap(({ name, floor, source, cves }) =>
+    cves.map((id) => ({
+      package: { ecosystem: "apk", name, version: floor },
+      evidence: source?.file
+        ? reportedSourcePosition(source.file, source.line, id)
+        : reportedFindingLabels(undefined, id),
+    })),
+  );
+}
+
 function verdict(
   inventory: FloorInventory,
   judged: FloorComparison,
@@ -222,6 +238,7 @@ function verdict(
       ? { didNotRun: true, hasFindings: true as const, scanIncomplete: true as const }
       : {}),
     files,
+    findingSources: apkFindingSources(findings),
     detail: `${findings.length} apk floor(s) below an Alpine security fix: ${describe(findings)}. A floor that still matches a cached build layer keeps the vulnerable version.${tail}`,
     suggestion: `raise each floor to the fixed version, e.g. '${findings[0].name}>=${findings[0].fixedIn}'`,
   });

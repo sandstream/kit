@@ -53,13 +53,20 @@ describe("airGapTriageEnv", () => {
       githubApi: "https://ghe.corp/api/v3",
     });
     assert.deepEqual(env, {
+      KIT_AIRGAP: "1",
       KIT_NPM_REGISTRY: "https://npm.corp",
       KIT_GITHUB_API: "https://ghe.corp/api/v3",
     });
   });
 
-  it("is empty when no mirrors are configured", () => {
-    assert.deepEqual(airGapTriageEnv({ enabled: true }), {});
+  it("passes the air-gap posture itself when no mirrors are configured", () => {
+    // triage.py must know air-gap is on even without mirrors, so it can skip
+    // public lookups (OSV) instead of treating "no mirror" as "connected".
+    assert.deepEqual(airGapTriageEnv({ enabled: true }), { KIT_AIRGAP: "1" });
+  });
+
+  it("is empty when air-gap is off and no mirrors are configured", () => {
+    assert.deepEqual(airGapTriageEnv({ enabled: false }), {});
   });
 });
 

@@ -66,6 +66,11 @@ export interface SkillManifest {
   body: string;
   /** True when a `---` frontmatter block was found at all. */
   hasFrontmatter: boolean;
+  /**
+   * Top-level keys whose unquoted value holds `": "` (or ends in `:`), which YAML reads as a
+   * mapping inside a plain scalar: invalid YAML a harness may refuse to load. Absent when none.
+   */
+  invalidPlainScalars?: string[];
 }
 
 /** Parse a frontmatter boolean scalar (`true`/`false`, case-insensitive); undefined otherwise. */
@@ -129,6 +134,20 @@ function readTextValue(lines: string[], i: number, value: string): string {
   return isBlockScalar(value) ? readBlockScalar(lines, i) : unquote(value);
 }
 
+/**
+ * True when `value` is an unquoted plain scalar that YAML cannot read: a `:` followed by a space
+ * or the end of the line starts a mapping inside it (`description: Use when: the user asks`).
+ * Quoted values, block scalars and flow collections are other YAML forms and are not judged here.
+ * A ` #` starts a comment, so a colon after it does not count. A colon inside a URL
+ * (`https://x`) is followed by a slash and is valid.
+ */
+function isInvalidPlainScalar(value: string): boolean {
+  const v = value.trim();
+  if (v === "" || /^["'[{>|&*!]/.test(v)) return false;
+  const comment = v.search(/\s#/);
+  return /:(\s|$)/.test(comment === -1 ? v : v.slice(0, comment));
+}
+
 /** The `  - item` block-list lines following the key at line `i`, unquoted. */
 function blockListAfter(lines: string[], i: number): string[] {
   const items: string[] = [];
@@ -181,7 +200,16 @@ export function parseSkillManifest(raw: string): SkillManifest {
       manifest.disallowedTools = parseList(value, blockListAfter(lines, i));
   }
 
-  return manifest;
+  return Object.assign(manifest, invalidPlainScalarField(lines));
+}
+
+/** `invalidPlainScalars`: the top-level keys `isInvalidPlainScalar` rejects; `{}` when none. */
+function invalidPlainScalarField(lines: string[]): Pick<SkillManifest, "invalidPlainScalars"> {
+  const keys = lines.flatMap((line) => {
+    const kv = line.match(/^([A-Za-z0-9_-]+):(.*)$/);
+    return kv && isInvalidPlainScalar(kv[2]) ? [kv[1]] : [];
+  });
+  return keys.length > 0 ? { invalidPlainScalars: keys } : {};
 }
 
 export type CheckId = "contract" | "trigger" | "scope" | "regression";
@@ -282,6 +310,13 @@ export function checkContract(m: SkillManifest, opts: { dirName?: string } = {})
   });
   if (!m.hasFrontmatter)
     return c("fail", "no --- frontmatter block (a module must declare its contract)");
+  if (m.invalidPlainScalars)
+    return c(
+      "fail",
+      m.invalidPlainScalars
+        .map((k) => `'${k}' is not valid YAML: its unquoted value holds ": "; quote the value`)
+        .join("; "),
+    );
   if (!m.name) return c("fail", "frontmatter has no name");
   const spec = specViolations(m, opts.dirName);
   if (spec.length > 0) return c("fail", `${spec.join("; ")} (${AGENT_SKILLS_SPEC})`);

@@ -63,6 +63,34 @@ def _frontmatter_keys(text):
     return None
 
 
+def _invalid_plain_scalars(text):
+    """Top-level frontmatter keys whose unquoted value holds ": " or ends in ":".
+
+    YAML reads that colon as a mapping inside a plain scalar, so `description: Use when: the
+    user asks` is invalid YAML and a harness may refuse to load the skill (kit-research
+    `extract-taste-skill-vs-kit`). Quoted values, block scalars (`|`, `>`) and flow collections
+    are not judged; a colon after ` #` is in a comment, and one in a URL is not followed by a space.
+    Kept in step with isInvalidPlainScalar in src/skill/test.ts.
+    """
+    lines = text.lstrip("\ufeff").splitlines()
+    if not lines or lines[0].strip() != "---":
+        return []
+    bad = []
+    for line in lines[1:]:
+        if line.strip() == "---":
+            return bad
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:(.*)$", line)
+        if not m:
+            continue
+        value = m.group(2).strip()
+        if not value or value[0] in "\"'[{>|&*!":
+            continue
+        value = re.split(r"\s#", value, maxsplit=1)[0]
+        if re.search(r":(\s|$)", value):
+            bad.append(m.group(1))
+    return []
+
+
 SKILL_PACK_DEPTH = 4  # skills/<name>/SKILL.md, automations/<a>/skills/<name>/SKILL.md
 SKILL_PACK_LIMIT = 200
 
@@ -318,6 +346,9 @@ def _triage_skill_file(rep, path, scan_dir, label):
     if keys is None:
         rep.critical(f"{label}SKILL.md has no YAML frontmatter (--- ... ---)")
         keys = set()
+    for key in _invalid_plain_scalars(text):
+        rep.critical(f"{label}frontmatter '{key}' is not valid YAML: its unquoted value holds "
+                     "': '; quote the value")
     if "name" not in keys:
         rep.warn(f"{label}frontmatter missing 'name:'")
     else:
@@ -332,8 +363,9 @@ def _triage_skill_file(rep, path, scan_dir, label):
     _named_files(rep, os.path.dirname(path), text, scan_dir, label)
     if scan_dir:
         _scan_other_files(rep, os.path.dirname(path), path, label, signals)
+        _sibling("image_ledger.py").judge(rep, os.path.dirname(path), label)
     _concealed_credential_payload(rep, signals, label)
-    rep.fact(f"validated local skill at {path} ({len(text)} bytes)")
+    rep.fact(f"validated local skill at {path} ({len(text.encode('utf-8'))} bytes)")
 
 
 # Claude Code runs `!`<command>`` in a SKILL.md (and in a custom slash command) through the shell

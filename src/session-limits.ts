@@ -11,6 +11,20 @@
  *   max_tool_calls_per_session = 500
  *   max_child_agents = 4
  *
+ * What counts as starting a child agent (`childAgentStarts`), from the PreToolUse payload:
+ * - the `Task` and `Agent` tools: one agent each;
+ * - the `Workflow` tool: one. A workflow script can start many agents, but the hook sees the call
+ *   before the script runs and cannot tell how many, so it counts the floor, never zero;
+ * - a `Bash` call that starts any agent CLI `nested-agent-bypass` knows (`claude`, `codex`,
+ *   `gemini`, `opencode`, `t3`, ...), read through the same carriers, container and remote ones
+ *   included, as `gate-bash` (`sh -c`, `npx`, `$(...)`, `ssh host ...`, `docker exec ...`). Only
+ *   each CLI's own management forms are left out (`nonRun`). One per call, even when the command
+ *   line starts several. A command line kit cannot read counts: too long, an unclosed quote, or
+ *   carriers nested past the walk's depth limit.
+ * Not counted: `SendMessage`, which resumes or steers an agent that already exists and was counted
+ * when it started; any other tool call; `claude --version`, `codex login` or `gemini --help` in
+ * Bash. Codex's own sub-agent tools are not seen: kit installs this gate for Claude Code only.
+ *
  * The decision is pure (`decideSessionLimits`); the state file is best-effort. Two tool calls of
  * one session running at the same moment can both be counted from the same state, so a limit can
  * be passed by the number of parallel calls. A payload without a session id is not counted.
@@ -18,6 +32,9 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+import { walkCarriers, type CommandReader } from "./gate-bash-carriers.js";
+import { nestedAgentCli } from "./nested-agent-bypass.js";
 
 export interface SessionLimits {
   maxSessionMinutes?: number;
@@ -31,8 +48,76 @@ export interface SessionState {
   agents: number;
 }
 
-/** Tools that start another agent. */
-const AGENT_TOOLS = new Set(["Task", "Agent"]);
+/** Tools that start another agent; `Workflow` starts at least one (see the header). */
+const AGENT_TOOLS = new Set(["Task", "Agent", "Workflow"]);
+
+/** A whole argument list that only prints something: `claude --version`, `gemini -h`. */
+const INFO_FLAGS = new Set(["--version", "-v", "-V", "--help", "-h"]);
+
+/**
+ * Per agent, the subcommands that manage the CLI and start no model run, from each vendor's
+ * command list. A word is skipped only for its own CLI: `codex login` passes, `claude login`
+ * counts. Agents not listed have none.
+ */
+const NON_RUN_SUBCOMMANDS = new Map<string, Set<string>>([
+  [
+    "claude",
+    new Set(["mcp", "config", "doctor", "update", "install", "setup-token", "migrate-installer"]),
+  ],
+  ["codex", new Set(["login", "logout", "mcp", "completion", "apply", "features", "help"])],
+  ["gemini", new Set(["mcp", "extensions"])],
+  ["opencode", new Set(["auth", "models", "upgrade", "uninstall"])],
+  ["cursor-agent", new Set(["login", "logout", "status", "update"])],
+]);
+
+/**
+ * A start of a recognised agent CLI that runs no agent: a lone info flag, or the CLI's own
+ * management subcommand in first place followed by options only. Each of these CLIs also takes a
+ * prompt as positional words, so `claude doctor fix the build` counts, as do `claude -p mcp` and
+ * `codex -c k=v login`: an unknown form counts, because this is a limit.
+ */
+function nonRun(agent: string, args: readonly string[]): boolean {
+  const [first, ...rest] = args;
+  if (first === undefined) return false;
+  if (args.length === 1 && INFO_FLAGS.has(first)) return true;
+  const own = NON_RUN_SUBCOMMANDS.get(agent);
+  return own !== undefined && own.has(first) && rest.every((a) => a.startsWith("-"));
+}
+
+const SPAWN_READER: CommandReader<true> = {
+  isTarget: (word) => nestedAgentCli(word) !== null,
+  read: (head, args) => (nonRun(nestedAgentCli(head)!, args) ? null : true),
+  // An agent started inside a container or on another host is still a child of this session.
+  remote: true,
+};
+
+/** An unclosed quote: the carrier walk cannot read the command as a shell would. */
+function unclosedQuote(command: string): boolean {
+  let quote = "";
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (c === "\\" && quote !== "'") i++;
+    else if (quote === "" && (c === "'" || c === '"')) quote = c;
+    else if (c === quote) quote = "";
+  }
+  return quote !== "";
+}
+
+/** A Bash command line kit cannot read through, which a limit counts as a start. */
+function unreadable(command: string): boolean {
+  return command.length > 100_000 || unclosedQuote(command);
+}
+
+/** How many child agents this tool call starts, as far as the hook input shows: 0 or 1. Pure. */
+export function childAgentStarts(tool: string, input?: unknown): number {
+  if (AGENT_TOOLS.has(tool)) return 1;
+  if (tool !== "Bash") return 0;
+  const command = (input as { command?: unknown } | null | undefined)?.command;
+  if (typeof command !== "string") return 0;
+  if (unreadable(command)) return 1;
+  const walk = walkCarriers(command, SPAWN_READER);
+  return walk.found || walk.exhausted ? 1 : 0;
+}
 
 export function hasLimits(limits: SessionLimits): boolean {
   return (
@@ -48,6 +133,7 @@ export function decideSessionLimits(
   state: SessionState | null,
   tool: string,
   now: Date,
+  input?: unknown,
 ): { refuse: string } | { next: SessionState } {
   const current = state ?? { start: now.toISOString(), calls: 0, agents: 0 };
   const minutes = (now.getTime() - Date.parse(current.start)) / 60_000;
@@ -61,14 +147,18 @@ export function decideSessionLimits(
       refuse: `the session has made ${current.calls} tool calls (limit ${limits.maxToolCalls})`,
     };
   }
-  const spawns = AGENT_TOOLS.has(tool);
-  if (spawns && limits.maxChildAgents !== undefined && current.agents >= limits.maxChildAgents) {
+  const spawns = childAgentStarts(tool, input);
+  if (
+    spawns > 0 &&
+    limits.maxChildAgents !== undefined &&
+    current.agents >= limits.maxChildAgents
+  ) {
     return {
       refuse: `the session has started ${current.agents} agents (limit ${limits.maxChildAgents})`,
     };
   }
   return {
-    next: { ...current, calls: current.calls + 1, agents: current.agents + (spawns ? 1 : 0) },
+    next: { ...current, calls: current.calls + 1, agents: current.agents + spawns },
   };
 }
 

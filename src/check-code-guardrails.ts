@@ -2,6 +2,8 @@
 import { closeSync, constants, fstatSync, openSync, readSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
+import { falsePositiveMarkSchema } from "./finding-evidence.js";
+import { reportedSourcePosition } from "./reported-source-evidence.js";
 import { runRequiredInspection } from "./required-security-inspection.js";
 
 const SKIP_DIRS = new Set([
@@ -49,8 +51,11 @@ interface DockerfileReport {
 type DockerfileInspector = (root: string) => Promise<DockerfileReport | null>;
 
 function suppressed(lines: string[], line: number, rule: RuleId): boolean {
-  const marker = new RegExp(`\\bkit-ignore\\s+${rule}:\\s*\\S`, "i");
-  return marker.test(lines[line] ?? "") || marker.test(lines[line - 1] ?? "");
+  const marker = new RegExp("\\bkit-ignore\\s+" + rule + ":\\s*(.*)", "i");
+  return [lines[line], lines[line - 1]].some((text) => {
+    const reason = text?.match(marker)?.[1];
+    return reason !== undefined && falsePositiveMarkSchema.safeParse({ reason }).success;
+  });
 }
 
 function candidates(root: string): { files: string[]; errors: string[] } {
@@ -170,6 +175,7 @@ function result(
   category: "exposure" | "secrets",
   hits: Hit[],
   severity: "high" | "medium",
+  pattern: RuleId,
 ): SecurityCheckResult {
   return hits.length
     ? {
@@ -182,8 +188,14 @@ function result(
           .map((h) => `${h.file}:${h.line} (${h.indicator})`)
           .join(", ")}${hits.length > 5 ? `, +${hits.length - 5} more` : ""}`,
         files: [...new Set(hits.map((h) => h.file))],
+        hasFindings: true,
+        expectedLocatedFindingCount: hits.length,
+        findingSources: hits.map(({ file, line }) => ({
+          severity,
+          evidence: reportedSourcePosition(file, line, pattern),
+        })),
         suggestion:
-          "Remove the unsafe setting or add a rule-specific kit-ignore comment with a reason.",
+          "Remove the unsafe setting or add a rule-specific kit-ignore comment with a reason of at least eight characters.",
       }
     : { category, name, status: "pass", detail: "no matching unsafe code pattern" };
 }
@@ -242,7 +254,13 @@ function unscannedDetail(errors: string[]): string {
 
 export function dockerfileVerdict(report: DockerfileReport): SecurityCheckResult | null {
   if (!Array.isArray(report.hits) || !Array.isArray(report.errors)) return null;
-  const row = result(dockerfileCheck.name, dockerfileCheck.category, report.hits, "high");
+  const row = result(
+    dockerfileCheck.name,
+    dockerfileCheck.category,
+    report.hits,
+    "high",
+    "L2-docker-env-secret",
+  );
   if (row.status === "pass" && report.errors.length) {
     return { ...row, status: "warn", didNotRun: true, detail: unscannedDetail(report.errors) };
   }
@@ -311,8 +329,14 @@ export async function checkCodeGuardrails(
     detail: `Dockerfile inspection is ${failure.kind}`,
   }));
   return [
-    markUnscanned(result("public cloud command", "exposure", hits.cloud, "high"), errors.cloud),
+    markUnscanned(
+      result("public cloud command", "exposure", hits.cloud, "high", "L2-cloud-public"),
+      errors.cloud,
+    ),
     markUnscanned(dockerVerdict, errors.docker),
-    markUnscanned(result("commented-out guard", "exposure", hits.guards, "medium"), errors.guards),
+    markUnscanned(
+      result("commented-out guard", "exposure", hits.guards, "medium", "L2-commented-guard"),
+      errors.guards,
+    ),
   ];
 }

@@ -175,6 +175,11 @@ export interface ScannerInstall {
 export interface EnsureOptions {
   /** Allow downloading the binary if it is not already cached. Default true. */
   allowDownload?: boolean;
+  /**
+   * The agent session the download was skipped in (`check-security.ts` `scannerDownload`), so the
+   * reason names it instead of `KIT_NO_DOWNLOAD`. Only read when `allowDownload` is false.
+   */
+  skippedIn?: string;
   /** Network timeout for the download, ms. Default 120_000. */
   timeoutMs?: number;
   /** Stream to write a one-time "downloading" notice to. Default process.stderr. */
@@ -242,10 +247,7 @@ export async function ensureBumblebee(opts: EnsureOptions = {}): Promise<EnsureR
   // re-download to re-establish trust via the pinned tarball checksum.
 
   if (opts.allowDownload === false) {
-    return {
-      kind: "network",
-      reason: "scanner not cached and downloads are disabled (KIT_NO_DOWNLOAD)",
-    };
+    return { kind: "network", reason: noDownloadReason(opts.skippedIn) };
   }
 
   // Downloading requires a supported release target — bumblebee ships
@@ -273,6 +275,13 @@ export async function ensureBumblebee(opts: EnsureOptions = {}): Promise<EnsureR
       reason: `${isIntegrity ? "integrity check failed" : "download failed"}: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
+}
+
+/** Why an uncached scanner was not fetched: the agent session it was skipped in, or KIT_NO_DOWNLOAD. */
+function noDownloadReason(skippedIn: string | undefined): string {
+  return skippedIn
+    ? `scanner not installed — download skipped in a ${skippedIn} session`
+    : "scanner not cached and downloads are disabled (KIT_NO_DOWNLOAD)";
 }
 
 async function downloadAndInstall(

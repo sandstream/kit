@@ -510,7 +510,8 @@ export async function cmdGateLimits(): Promise<boolean> {
   if (!hasLimits(limits)) return true;
   const { homedir } = await import("node:os");
   const path = sessionStatePath(homedir(), sessionId);
-  const verdict = decideSessionLimits(limits, readSessionState(path), tool, new Date());
+  const input = (payload as { tool_input?: unknown }).tool_input;
+  const verdict = decideSessionLimits(limits, readSessionState(path), tool, new Date(), input);
   if ("next" in verdict) {
     writeSessionState(path, verdict.next);
     return true;

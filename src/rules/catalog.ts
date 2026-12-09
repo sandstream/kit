@@ -42,7 +42,7 @@ const owasp = (num: string, slug: string, title: string): RuleRef => ({
 const kit = (id: string, title: string): RuleRef => ({
   id: `kit:${id}`,
   source: "kit",
-  ref: `https://github.com/sandstream/kit/blob/master/docs/self-audit.md#${id.toLowerCase()}`,
+  ref: `https://github.com/sandstream/kit/blob/main/docs/self-audit.md#${id.toLowerCase()}`,
   title,
 });
 
@@ -98,6 +98,7 @@ export const SECURITY_RULES: Record<string, RuleRef> = {
     "A08:2021 Software and Data Integrity Failures",
   ),
   "crypto inventory": cwe(327, "Use of a Broken or Risky Cryptographic Algorithm"),
+  "committed keys and ciphertext": cwe(327, "Use of a Broken or Risky Cryptographic Algorithm"),
   Ollama: cwe(668, "Exposure of Resource to Wrong Sphere"),
   "Remote API": cwe(668, "Exposure of Resource to Wrong Sphere"),
 };

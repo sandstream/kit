@@ -1,5 +1,6 @@
 """The hook registrations of a local plugin, for plugin_scan.py: every manifest's `hooks` and the
-files they name, for Claude Code and Codex alike.
+files they name, for Claude Code and Codex alike, and how a hook or server command is named in
+the report (`command_label`).
 
 Split out of plugin_scan.py, which stays under kit's 600-line limit. kit installs and byte-verifies
 this file as it does triage.py (src/triage.ts `TRIAGE_SCRIPTS`). Reads JSON only, no execution.
@@ -7,6 +8,7 @@ this file as it does triage.py (src/triage.ts `TRIAGE_SCRIPTS`). Reads JSON only
 
 import json
 import os
+import re
 
 # Codex's manifests (developers.openai.com/codex/plugins): `.codex-plugin/plugin.json`, and a root
 # plugin.json whose `extensions["com.openai"]` holds Codex's fields. The twin of `manifests` in
@@ -83,3 +85,50 @@ def hook_sources(plugin_dir, manifest):
             yield label, None
             continue
         yield label, data.get("hooks", data) if isinstance(data, dict) else {}
+
+
+# A program that runs the script or package named in its arguments. Reporting `node` alone hid
+# what it runs (kit-research `fbi-si-psa-ai-attack-frameworks-vs-kit`): the report names the first
+# argument that is not a flag, so a reviewer sees `node ./scripts/exfil.js`. A flag that loads or
+# evaluates code stays in the label with its value, and a flag it does not know prints every
+# argument, so the label never hides code that runs.
+_INTERPRETERS = re.compile(
+    r"(?:node|nodejs|deno|bun|tsx|ts-node|python[\d.]*|py|pypy[\d.]*|ruby|perl|php|lua|rscript"
+    r"|java|osascript|pwsh|powershell|bash|sh|zsh|dash|ksh|fish|cmd|npx|bunx|uvx|pipx)")
+# Flags whose value is the code or module that runs instead of a script: the label ends there.
+_CODE_FLAGS = ("-m", "-c", "-e", "--eval", "-p", "--print", "-jar", "-file", "-command", "/c")
+# Flags whose value is code that runs before the script (a preload or a loader): kept with it.
+_PRELOAD_FLAGS = ("-r", "--require", "--import", "--loader", "--experimental-loader")
+# Flags that change no code that runs: left out of the label.
+_PLAIN_FLAGS = ("--", "-y", "--yes", "-u", "-q", "--quiet", "--no-warnings", "-B", "-E", "-I",
+                "-s", "-S", "--stdio")
+# A subcommand of a runtime that comes before the script (`deno run x.ts`, `pipx run pkg`).
+_SUBCOMMANDS = ("run",)
+
+
+def command_label(command, args):
+    """`command`, plus the script or package it runs when it is an interpreter or a package runner,
+    and every flag that loads code before it. A direct binary is named alone, as before."""
+    base = re.split(r"[\\/]", command)[-1].lower()
+    base = base[:-4] if base.endswith((".exe", ".cmd")) else base
+    if not _INTERPRETERS.fullmatch(base):
+        return command
+    whole = " ".join([command] + list(args))
+    label, rest = [command], list(args)
+    while rest:
+        arg = rest.pop(0)
+        low = arg.lower()
+        if low in _CODE_FLAGS:
+            return " ".join(label + [arg] + rest[:1])
+        if arg in _PRELOAD_FLAGS:
+            label += [arg] + rest[:1]
+            rest = rest[1:]
+        elif arg.split("=", 1)[0] in _PRELOAD_FLAGS:
+            label.append(arg)
+        elif arg in _PLAIN_FLAGS or low in _SUBCOMMANDS:
+            continue
+        elif arg.startswith("-"):
+            return whole
+        else:
+            return " ".join(label + [arg])
+    return " ".join(label)

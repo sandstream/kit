@@ -10,8 +10,12 @@
  * Concretely supported today:
  *   - Stripe: `GET /v1/balance` (live + pending balance, all currencies)
  *
- * Stubbed (returns "not implemented" until a public API exists):
- *   - OpenAI / Anthropic — usage endpoints require dashboard scraping
+ * Stubbed (returns "no-api"; kit does not call these providers today):
+ *   - OpenAI / Anthropic: both have an organization usage and cost API, but it
+ *     needs an organization admin key, not the project API key in the env.
+ *     Anthropic: `/v1/organizations/usage_report/messages` and
+ *     `/v1/organizations/cost_report` (Admin API key). OpenAI:
+ *     `/v1/organization/usage/*` and `/v1/organization/costs` (admin key).
  *   - Resend — no usage API
  *   - Vercel — usage endpoint exists but rate-limited per-account
  */
@@ -97,11 +101,13 @@ async function stripeAdapter(key: string, opts: { capUsd?: number }): Promise<Co
 const STUB_PROVIDERS: Record<string, { envKey: string; reason: string }> = {
   OPENAI_API_KEY: {
     envKey: "OPENAI_API_KEY",
-    reason: "OpenAI usage endpoint requires dashboard auth; no key-bearable API yet",
+    reason:
+      "OpenAI has a usage and cost API (/v1/organization/usage, /v1/organization/costs), but it needs an organization admin key; kit does not call it yet",
   },
   ANTHROPIC_API_KEY: {
     envKey: "ANTHROPIC_API_KEY",
-    reason: "Anthropic billing API is dashboard-only",
+    reason:
+      "Anthropic has a usage and cost API (/v1/organizations/usage_report/messages, /v1/organizations/cost_report), but it needs an Admin API key; kit does not call it yet",
   },
   RESEND_API_KEY: {
     envKey: "RESEND_API_KEY",

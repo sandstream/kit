@@ -1,6 +1,6 @@
 # kit Roadmap
 
-State at **kit 7.9.x** (2026-12-09): what has shipped and what is planned. Items in
+State at **kit 7.10.x** (2026-12-09): what has shipped and what is planned. Items in
 **Planned** land as incremental releases.
 
 Contributions on any planned item are welcome — open an issue first to coordinate.

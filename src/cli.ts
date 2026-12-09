@@ -50,6 +50,7 @@ import { cmdMap } from "./commands/repomap.js";
 import { cmdBrowser } from "./commands/browser.js";
 import { cmdUsage } from "./commands/usage.js";
 import { cmdAgentPlugins } from "./commands/agent-plugins.js";
+import { cmdMod } from "./commands/mod.js";
 import { cmdAgentText } from "./commands/agent-text.js";
 import { cmdScope } from "./commands/scope.js";
 import {
@@ -384,12 +385,14 @@ function startPostCommandNotices(): void {
   // Pinned-scanner release notice. Same posture as the self-update check (shared
   // suppression, 3s timeout, cached, never throws) and deliberately NOT a verdict:
   // it only refreshes the cache the security check reads, and prints when a bump
-  // exists. Never auto-installs: the binary pin is a supply-chain control.
+  // exists. Never auto-installs: the binary pin is a supply-chain control. The text tells a
+  // maintainer to edit src/bumblebee.ts, so it prints only inside a kit source checkout.
   import("./bumblebee-update.js")
-    .then(async ({ checkForBumblebeeUpdate, formatBumblebeeNotice }) => {
+    .then(async ({ checkForBumblebeeUpdate, formatBumblebeeNotice, bumblebeeNoticeApplies }) => {
       const { BUMBLEBEE_VERSION } = await import("./bumblebee.js");
       const info = await checkForBumblebeeUpdate(BUMBLEBEE_VERSION);
-      if (info) console.error(`  ${c.dim}╰─${c.reset} ${formatBumblebeeNotice(info)}`);
+      if (info && bumblebeeNoticeApplies(process.cwd()))
+        console.error(`  ${c.dim}╰─${c.reset} ${formatBumblebeeNotice(info)}`);
     })
     .catch(() => {}); // never fail
 }
@@ -899,6 +902,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     stability: "experimental",
     help: "Manage team members, roles, and permissions (RBAC, invitations, audit logs)",
   },
+  mod: {
+    handler: cmdMod,
+    stability: "experimental",
+    help: "kit's Claude Code mod, kit-health, shipped in this kit: what is installed (kit mod [--json]); install installs it from this kit's plugins/ folder, update brings an installed one to this kit's version (kit upgrade --self runs it); never installs it unasked",
+  },
   memory: {
     handler: cmdMemory,
     stability: "stable",
@@ -1006,6 +1014,7 @@ const AUDIENCE_OVERRIDES: Record<string, CommandAudience> = {
   insight: "human",
   install: "human",
   login: "human",
+  mod: "human",
   mcp: "human", // configured into the harness by a human; agents never *run* it
   open: "human",
   panic: "human",

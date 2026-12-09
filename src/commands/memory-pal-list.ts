@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { c } from "../utils/colors.js";
-import { hasFlag } from "../utils/flags.js";
+import { flagValue, hasFlag } from "../utils/flags.js";
 import { isReadOnlyMode } from "../read-only-mode.js";
 import { getMemoryDbPath, openMemoryDb, openMemoryDbReadOnly } from "../memory/db.js";
 import { getCurrentProjectRoot } from "../memory/project.js";
@@ -8,6 +8,7 @@ import { getCanonicalProjectRoot } from "../memory/canonical-root.js";
 import { scanPlanFiles, syncPlanFiles } from "../memory/plan-track.js";
 import { palList, pendingActionOrigin, type PendingAction } from "../memory/pal.js";
 import { sanitizeForPrompt } from "../memory/injection.js";
+import { palByPriority } from "../memory/pal-priority.js";
 
 function openListDb(): { db: ReturnType<typeof openMemoryDb>; readOnly: boolean } | null {
   if (!existsSync(getMemoryDbPath())) {
@@ -26,7 +27,12 @@ function openListDb(): { db: ReturnType<typeof openMemoryDb>; readOnly: boolean 
   }
 }
 
-function renderItems(items: PendingAction[], status: string, jsonMode: boolean): boolean {
+function renderItems(
+  items: PendingAction[],
+  status: string,
+  jsonMode: boolean,
+  total = items.length,
+): boolean {
   if (jsonMode) {
     console.log(JSON.stringify(items));
     return true;
@@ -35,7 +41,8 @@ function renderItems(items: PendingAction[], status: string, jsonMode: boolean):
     console.log(`${c.dim}no ${status} action items${c.reset}`);
     return true;
   }
-  console.log(`${c.bold}${items.length}${c.reset} ${status} action item(s):`);
+  const shown = total > items.length ? `, the first ${items.length} by priority` : "";
+  console.log(`${c.bold}${total}${c.reset} ${status} action item(s)${shown}:`);
   for (const p of items) {
     const tag = p.kind === "auto" ? ` ${c.dim}· auto${c.reset}` : "";
     const scopeText = p.scope ? ` ${c.dim}[${p.scope}]${c.reset}` : "";
@@ -55,7 +62,24 @@ function renderItems(items: PendingAction[], status: string, jsonMode: boolean):
   return true;
 }
 
+/** `--limit <n>`: a whole number of at least 1, or undefined when absent. A usage error otherwise. */
+function listLimit(): number | undefined {
+  const raw = flagValue(process.argv, "--limit");
+  if (raw === undefined && !hasFlag(process.argv, "--limit")) return undefined;
+  if (raw === undefined || !/^[1-9][0-9]{0,6}$/.test(raw))
+    throw Object.assign(new Error("Invalid --limit; expected a whole number of at least 1."), {
+      code: "KIT_USAGE_ERROR",
+    });
+  return Number(raw);
+}
+
+/**
+ * List PAL items. With `--limit`, only the first `limit` items in priority order are printed
+ * (memory/pal-priority.ts), so a reader gets the items that matter most and a bounded output; the
+ * text form still states the total, and `kit statusline --json` reports it as `pal`.
+ */
 export function memPalList(status: string, jsonMode: boolean): boolean {
+  const limit = listLimit();
   const opened = openListDb();
   if (!opened) return renderItems([], status, jsonMode);
   const { db, readOnly } = opened;
@@ -75,7 +99,9 @@ export function memPalList(status: string, jsonMode: boolean): boolean {
       conflictsOnly: hasFlag(process.argv, "--conflicts"),
       readOnly,
     });
-    return renderItems(items, status, jsonMode);
+    if (limit === undefined) return renderItems(items, status, jsonMode);
+    const first = palByPriority(items, scope).slice(0, limit);
+    return renderItems(first, status, jsonMode, items.length);
   } finally {
     db.close();
   }

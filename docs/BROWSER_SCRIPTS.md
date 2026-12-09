@@ -34,6 +34,10 @@ Relative and absolute-path scripts are same-origin and are never a finding.
 The scripts of hosted-payment providers (Stripe.js, Braintree, PayPal, Adyen, Square and others)
 are not counted beside a card form, because loading them is the fix.
 
+The JSON report includes the script file, the first line of its tag, and a rule ID.
+When a layout supplies the script, Kit also names the payment page.
+A missing Content-Security-Policy has no source line. Kit names the affected script files.
+
 With no finding, the row passes with a count, for example `3 external script(s), all pinned with
 integrity`. With no external script, it is skipped.
 

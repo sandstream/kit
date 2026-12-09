@@ -328,6 +328,15 @@ describe("Restricted Git history coverage", shellFixtures, () => {
       assert.equal(matches.status, "warn");
       assert.equal(matches.evidenceStatus, "partial");
       assert.deepEqual(matches.files, ["sample.txt"]);
+      assert.deepEqual(matches.findingSources, [
+        {
+          severity: "medium",
+          evidence: {
+            status: "located",
+            locations: [{ file: "sample.txt", line: 1, pattern: "git-grep-secret-assignment" }],
+          },
+        },
+      ]);
 
       // Keep native Git for the scope probe and fail only the fallback.
       tool("git", `if [ "$1" = grep ]; then exit 128; fi\nexec '${git}' "$@"`);

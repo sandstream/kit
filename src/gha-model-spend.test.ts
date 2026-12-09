@@ -24,12 +24,29 @@ describe("auditModelSpend", () => {
       /workflow-level copilot-requests: write \(reachability\.yml\)/,
     );
     assert.match(rows[0]?.detail ?? "", /Copilot spend/);
+    assert.deepEqual(rows[0]?.findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [
+        {
+          file: ".github/workflows/reachability.yml",
+          line: 5,
+          pattern: "gha-workflow-model-spend",
+        },
+      ],
+    });
   });
 
   it("flags models: read, and the inline form", () => {
     assert.equal(auditModelSpend(`permissions:\n  models: read\n${job()}`, "w.yml").length, 1);
     const inline = `permissions: { contents: read, copilot-requests: write }\n${job()}`;
-    assert.equal(auditModelSpend(inline, "w.yml").length, 1);
+    const rows = auditModelSpend(inline, "w.yml");
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0]?.findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [
+        { file: ".github/workflows/w.yml", line: 1, pattern: "gha-workflow-model-spend" },
+      ],
+    });
   });
 
   it("does not flag the grant on one job, a comment, or a workflow without it", () => {
@@ -39,6 +56,17 @@ describe("auditModelSpend", () => {
     assert.deepEqual(auditModelSpend(comment, "w.yml"), []);
     assert.deepEqual(auditModelSpend(`permissions:\n  contents: read\n${job()}`, "w.yml"), []);
     assert.deepEqual(auditModelSpend(job(), "w.yml"), []);
+  });
+
+  it("preserves the grant key line across comments and blank lines", () => {
+    const wf = "permissions: {\r\n  # before grant\r\n\r\n  models:\r\n    read }";
+    const [row] = auditModelSpend(wf, "w.yml");
+    assert.deepEqual(row?.findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [
+        { file: ".github/workflows/w.yml", line: 4, pattern: "gha-workflow-model-spend" },
+      ],
+    });
   });
 
   it("topLevelPermissions stops at the next top-level key", () => {

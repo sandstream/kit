@@ -12,3 +12,4 @@
 #
 # Then sign the reason on the branch:
 #   git -c gpg.format=ssh -c user.signingkey=~/.ssh/<key>.pub commit -S --allow-empty -m "Test-Growth: <reason>"
+peter@sandstre.am namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMl/r7C9Z1FIuD19zy5vpFasjISxC9bDytZIWSz8myC6 peter@sandstre.am kit signing

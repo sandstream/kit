@@ -60,8 +60,14 @@ const CLIENT_PREFIXES = [
   "STORYBOOK_",
 ] as const;
 
-/** Words that make a name secret-shaped. `_KEY` is included; see CONVENTIONALLY_PUBLIC for why that alone is not enough. */
-const SENSITIVE_WORD = /(SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|_KEY\b|APIKEY|API_KEY)/;
+/**
+ * Words that make a name secret-shaped. `KEY` counts only as a whole underscore-delimited segment,
+ * at the end or followed by a suffix (`_KEY`, `_KEY_PROD`), so `KEYBOARD` and `HOTKEY` do not match.
+ * The other words match anywhere in the name, which already covers them as a segment with a suffix.
+ * See CONVENTIONALLY_PUBLIC for why `KEY` alone is not enough.
+ */
+const SENSITIVE_WORD =
+  /(SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL|PRIVATE|_KEY(?:_|\b)|APIKEY|API_KEY)/;
 
 /**
  * Names that are secret-shaped and genuinely public by design.

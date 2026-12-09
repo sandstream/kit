@@ -6,7 +6,14 @@ import type { SecurityCheckResult } from "../security-types.js";
 import { falsePositiveMarkSchema } from "../finding-evidence.js";
 import type { RuleRef } from "../rules/catalog.js";
 import type { SourceEvidence } from "../reported-source-evidence.js";
-import { indexedSarifEntry, sarifSourceEvidence } from "../sarif-source-evidence.js";
+import {
+  firstReportedSarifFile,
+  indexedSarifEntry,
+  readSarifFindingSources,
+  SARIF_FINDING_SOURCES_PROPERTY,
+  SARIF_REPORTED_SOURCES_PROPERTY,
+  sarifSourceEvidence,
+} from "../sarif-source-evidence.js";
 import { sanitizeDisplayText } from "../display-text.js";
 
 import {
@@ -82,7 +89,8 @@ function sarifLocation(res: SarifResult, evidence: SourceEvidence): string {
     const { file, line } = evidence.locations[0];
     return ` (${file}:${line})`;
   }
-  const uri = res.locations?.[0]?.physicalLocation?.artifactLocation?.uri;
+  const uri =
+    firstReportedSarifFile(evidence) ?? res.locations?.[0]?.physicalLocation?.artifactLocation?.uri;
   return typeof uri === "string" && uri && sanitizeDisplayText(uri) === uri ? ` (${uri})` : "";
 }
 
@@ -94,15 +102,11 @@ function sarifSeverity(res: SarifResult, rule: SarifRule | undefined): Severity 
 function sarifFinding(
   tool: string,
   res: SarifResult,
-  rules: SarifRule[],
-  rulesById: Map<string, SarifRule>,
-  artifacts: unknown,
+  ruleId: string | undefined,
+  rule: SarifRule | undefined,
+  sourceEvidence: SourceEvidence,
 ): SarifFinding {
-  const indexed = indexedSarifEntry(rules, res.ruleIndex) as SarifRule | undefined;
-  const ruleId = res.ruleId ?? indexed?.id;
   const ruleName = ruleId ?? "(rule)";
-  const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
-  const sourceEvidence = sarifSourceEvidence(res.locations, artifacts, ruleId);
   return {
     category: "exposure",
     name: `${tool}: ${ruleName}`,
@@ -162,6 +166,8 @@ export interface SuppressionTally {
   unjustifiedSuppressions: number;
 }
 
+type SarifReadTally = SuppressionTally & { malformedEvidence: boolean };
+
 function sarifRules(entries: SarifRule[]): Map<string, SarifRule> {
   const rules = new Map<string, SarifRule>();
   for (const rule of entries) if (rule.id) rules.set(rule.id, rule);
@@ -177,19 +183,46 @@ function leftOutBySuppression(list: unknown, tally: SuppressionTally): boolean {
   return state === "accepted" || state === "inSource";
 }
 
+function readSarifFinding(
+  run: SarifRun,
+  res: SarifResult,
+  rulesById: ReadonlyMap<string, SarifRule>,
+  tally: SarifReadTally,
+): SarifFinding | undefined {
+  const driver = run.tool?.driver;
+  const indexed = indexedSarifEntry(driver?.rules, res.ruleIndex) as SarifRule | undefined;
+  const ruleId = res.ruleId ?? indexed?.id;
+  const { evidence, malformed } = sarifSourceEvidence(
+    res.locations,
+    run.artifacts,
+    ruleId,
+    res.properties?.[SARIF_REPORTED_SOURCES_PROPERTY],
+  );
+  const sourceDetails = readSarifFindingSources(res.properties?.[SARIF_FINDING_SOURCES_PROPERTY]);
+  tally.malformedEvidence ||= malformed || sourceDetails.malformed;
+  if (SARIF_NOT_FAILED.has(String(res.kind)) || leftOutBySuppression(res.suppressions, tally))
+    return undefined;
+  const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
+  const finding = sarifFinding(driver?.name ?? "sarif", res, ruleId, rule, evidence);
+  if (sourceDetails.sources.length) finding.findingSources = sourceDetails.sources;
+  return finding;
+}
+
 export function sarifFindings(
   log: SarifLog,
-  tally: SuppressionTally = { suppressed: 0, inSourceSuppressions: 0, unjustifiedSuppressions: 0 },
+  tally: SarifReadTally = {
+    suppressed: 0,
+    inSourceSuppressions: 0,
+    unjustifiedSuppressions: 0,
+    malformedEvidence: false,
+  },
 ): SarifFinding[] {
   const out: SarifFinding[] = [];
   for (const run of log.runs ?? []) {
-    const tool = run.tool?.driver?.name ?? "sarif";
-    const rules = run.tool?.driver?.rules ?? [];
-    const rulesById = sarifRules(rules);
+    const rulesById = sarifRules(run.tool?.driver?.rules ?? []);
     for (const res of run.results ?? []) {
-      if (SARIF_NOT_FAILED.has(String(res.kind))) continue;
-      if (leftOutBySuppression(res.suppressions, tally)) continue;
-      out.push(sarifFinding(tool, res, rules, rulesById, run.artifacts));
+      const finding = readSarifFinding(run, res, rulesById, tally);
+      if (finding) out.push(finding);
     }
   }
   return collapseDuplicates(out);

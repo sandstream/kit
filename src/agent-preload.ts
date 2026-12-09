@@ -93,14 +93,19 @@ function sameDir(a: string, b: string): boolean {
 
 /**
  * The environments an agent started from `root` sees: the process environment and the `env`
- * block of each Claude Code settings file. Run from the home directory, the user file is the
- * project file, and it is listed once.
+ * block of each Claude Code settings file. The user file is `$CLAUDE_CONFIG_DIR/settings.json`
+ * when that variable is set (Claude Code moves its folder there), else `~/.claude/settings.json`.
+ * When the user folder is the project's `.claude`, the user file is the project file, and it is
+ * listed once.
  */
 export function claudeEnvSources(
   root: string,
   home: string,
   env: Record<string, unknown>,
 ): { where: string; env: Record<string, unknown> | null }[] {
+  const custom = typeof env.CLAUDE_CONFIG_DIR === "string" ? env.CLAUDE_CONFIG_DIR.trim() : "";
+  const userDir = custom || join(home, ".claude");
+  const userWhere = custom ? "$CLAUDE_CONFIG_DIR/settings.json" : "~/.claude/settings.json";
   return [
     { where: "process environment", env },
     { where: ".claude/settings.json", env: settingsEnv(join(root, ".claude", "settings.json")) },
@@ -109,8 +114,10 @@ export function claudeEnvSources(
       env: settingsEnv(join(root, ".claude", "settings.local.json")),
     },
     {
-      where: "~/.claude/settings.json",
-      env: sameDir(root, home) ? null : settingsEnv(join(home, ".claude", "settings.json")),
+      where: userWhere,
+      env: sameDir(join(root, ".claude"), userDir)
+        ? null
+        : settingsEnv(join(userDir, "settings.json")),
     },
   ];
 }

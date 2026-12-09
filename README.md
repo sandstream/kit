@@ -78,6 +78,18 @@ recall — with zero manual steps. See [docs/ENV_FUELING.md](docs/ENV_FUELING.md
 
 The 7.x line starts with one breaking change to the skill fingerprint.
 
+- **7.10.0: the gates refuse more ways around them, and kit ships its Claude Code mod.**
+  `kit mod install` installs kit-health, the band above the Claude Code prompt, from the installed
+  kit at kit's own version, and `kit upgrade --self` brings the mod along. `gate-bash` now refuses
+  cloud deletions, Linux host tampering, an agent's write that adds an MCP server or a hook script,
+  GitHub access changes made with the session's token and a hook payload it cannot read.
+  `kit check` names the keys and ciphertext a repository commits, warns when a harness does not read
+  instruction text past its size limit, and reads the MCP servers in `~/.claude.json`.
+  `kit agent-text` and `kit scope` are new, and `kit memory pal list --limit` prints the first items
+  by priority. Things to know before you update: inside a Claude Code or Codex session kit no longer
+  downloads a scanner binary; `kit check` prints the summary first and lists only what needs
+  attention; kit builds and ships on Node 26; and only a commit a person signs can lift the
+  test-growth cap. macOS is unverified in CI. Full list in the [CHANGELOG](CHANGELOG.md).
 - **7.9.0: kit says which agent plugins a project needs, and its own gates got stricter.**
   `kit agent-plugins` names the Claude Code plugins that are on in a project but have nothing to
   work on there, and the ones in an installed catalog that the project could use. `--apply` turns

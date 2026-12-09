@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto";
 import type { SecurityCheckResult } from "../security-types.js";
-import { mergeSourceEvidence, type SourceEvidence } from "../reported-source-evidence.js";
+import {
+  mergeFindingSources,
+  mergeSourceEvidence,
+  type SourceEvidence,
+} from "../reported-source-evidence.js";
+import { firstReportedSarifFile } from "../sarif-source-evidence.js";
 
 type Severity = NonNullable<SecurityCheckResult["severity"]>;
 
@@ -22,7 +27,7 @@ export interface SarifResult {
   level?: string;
   message?: { text?: string };
   locations?: SarifLocation[];
-  properties?: { "security-severity"?: string };
+  properties?: { "security-severity"?: string } & Record<string, unknown>;
   fingerprints?: unknown;
   partialFingerprints?: unknown;
 }
@@ -73,6 +78,8 @@ function fingerprintLocation(res: SarifResult, evidence: SourceEvidence): string
     const { file, line } = evidence.locations[0];
     return `${file}:${line}`;
   }
+  const file = firstReportedSarifFile(evidence);
+  if (file !== undefined) return `${file}:`;
   const { artifactLocation, region } = res.locations?.[0]?.physicalLocation ?? {};
   return `${artifactLocation?.uri ?? ""}:${region?.startLine ?? ""}`;
 }
@@ -96,6 +103,8 @@ export function collapseDuplicates(findings: SarifFinding[]): SarifFinding[] {
     if (finding.status === "fail") seen.status = "fail";
     if (finding.sourceEvidence)
       seen.sourceEvidence = mergeSourceEvidence(seen.sourceEvidence, finding.sourceEvidence);
+    if (finding.findingSources)
+      seen.findingSources = mergeFindingSources(seen.findingSources, finding.findingSources);
     const worse = SEVERITY_RANK[finding.severity ?? "low"] > SEVERITY_RANK[seen.severity ?? "low"];
     if (worse) seen.severity = finding.severity;
   }

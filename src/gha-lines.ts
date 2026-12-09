@@ -33,7 +33,7 @@ export function topKeyLine(lines: string[], key: string): number {
 }
 
 /** Line index (0-based) of each job's header in the workflow, in job order; -1 when not found. */
-export function jobHeaders(lines: string[], jobs: WorkflowJob[]): number[] {
+function jobHeaders(lines: string[], jobs: WorkflowJob[]): number[] {
   let from = lines.findIndex((l) => /^jobs\s*:/.test(l));
   return jobs.map((j) => {
     const re = new RegExp(`^\\s+${escapeRegExp(j.id)}\\s*:\\s*(#.*)?$`);

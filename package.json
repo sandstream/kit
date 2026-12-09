@@ -1,6 +1,6 @@
 {
   "name": "sandstream-kit",
-  "version": "7.9.0",
+  "version": "7.10.0",
   "description": "developer kit. zero LLM, local-first, multi-vault. one command from git clone to working dev environment.",
   "license": "MIT",
   "funding": "https://buymeacoffee.com/sandstream",
@@ -22,6 +22,9 @@
     ".github/kit-protected-paths.json",
     "README.md",
     "skills",
+    "plugins",
+    "!plugins/kit-health/tests",
+    "!plugins/kit-health/scripts",
     "docs/MONKEY_TEST.md",
     "scripts/chatgpt-web-wizard.sh",
     "scripts/windows-private-acl.ps1"
@@ -60,7 +63,7 @@
     "prettier": "3.10.1",
     "tsx": "4.23.15",
     "typescript": "5.9.3",
-    "typescript-eslint": "8.72.2"
+    "typescript-eslint": "8.73.0"
   },
   "repository": {
     "type": "git",

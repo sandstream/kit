@@ -157,3 +157,60 @@ it("insight keeps missing references unknown after call rows are omitted from ca
   assert.match(output, /used.*referenced/);
   assert.doesNotMatch(output, /UNUSED|prune candidates/);
 });
+
+it("insight counts a Claude Code SKILL.md read as use and labels each evidence kind", async (t) => {
+  const { db, project } = await captureFixture(t);
+  loadedFixture(project);
+  const session = db.prepare("INSERT INTO sessions (session_id, harness) VALUES (?, ?)");
+  session.run("cc", "claude-code");
+  session.run("cx", "codex");
+  const call = db.prepare(
+    "INSERT INTO tool_uses (message_uuid, session_id, tool_name, tool_input, call_id, outcome) VALUES (?, ?, ?, ?, ?, 'returned')",
+  );
+  addMessage(db, "cc-1", 1, "cc", 3);
+  call.run("cc-1", "cc", "Skill", '{"skill":"referenced-skill"}', "c1");
+  call.run(
+    "cc-1",
+    "cc",
+    "Read",
+    JSON.stringify({
+      file_path: join(project, ".claude", "skills", "referenced-skill", "SKILL.md"),
+    }),
+    "c2",
+  );
+  call.run(
+    "cc-1",
+    "cc",
+    "Read",
+    '{"file_path":"/elsewhere/.claude/skills/other-skill/SKILL.md"}',
+    "c3",
+  );
+  addMessage(db, "cx-1", 1, "cx", 1);
+  call.run("cx-1", "cx", "Read", '{"file_path":".claude/skills/missing-skill/SKILL.md"}', "c4");
+
+  process.argv = ["node", "kit", "insight", "unused", "--json"];
+  const jsonLines: string[] = [];
+  const log = t.mock.method(console, "log", (...values: unknown[]) =>
+    jsonLines.push(values.join(" ")),
+  );
+  assert.equal(await cmdInsight(), true);
+  const report = JSON.parse(jsonLines.join("\n"));
+  const referenced = report.findings.find((f: { name: string }) => f.name === "referenced-skill");
+  assert.equal(referenced.verdict, "used");
+  assert.equal(referenced.refs, 2);
+  assert.deepEqual(referenced.evidence, { skillCalls: 1, skillMdReads: 1 });
+  const missing = report.findings.find((f: { name: string }) => f.name === "missing-skill");
+  assert.equal(missing.verdict, "unknown");
+  assert.deepEqual(missing.evidence, { skillCalls: 0, skillMdReads: 0 });
+  log.mock.restore();
+
+  process.argv = ["node", "kit", "insight", "unused"];
+  const lines: string[] = [];
+  t.mock.method(console, "log", (...values: unknown[]) => lines.push(values.join(" ")));
+  assert.equal(await cmdInsight(), true);
+  const output = lines.join("\n");
+  assert.match(output, /used.*referenced-skill.*1 Skill call, 1 SKILL\.md read/);
+  assert.match(output, /unknown.*missing-skill.*0 explicit ref\(s\)$/m);
+  assert.match(output, /Skill coverage: explicit references only/);
+  assert.match(output, /SKILL\.md reads/);
+});

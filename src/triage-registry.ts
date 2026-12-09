@@ -8,8 +8,10 @@
 import {
   coolingCheck,
   enforceFrom,
+  firstFixed,
   limitFrom,
   supplyChainConfig,
+  triple,
   type AirGapView,
   type CoolingDeps,
   type CoolingResult,
@@ -65,18 +67,34 @@ export function osvLookup(deps: CoolingDeps, airGap: boolean, ecosystem: string)
   };
 }
 
-/** Advisory lines: a MAL- record is a malicious package; any other record is a known vulnerability. */
+/**
+ * One known vulnerability with the first version that fixes it, by the rule the cooling waiver
+ * uses (`firstFixed`), or the note that none is listed (also when `version` is not a stable triple).
+ */
+function vulnEntry(vuln: OsvVuln, name: string, version: string): string {
+  const current = triple(version);
+  const fixed = current ? firstFixed(vuln, name, current) : null;
+  return `${plain(vuln.id)} ${fixed ? `fixed in ${fixed.join(".")}` : "no fixed version listed"}`;
+}
+
+/**
+ * Advisory lines for gem, cargo and go: a MAL- record is a malicious package; any other record is
+ * a known vulnerability, named with its first fixed version. npm and pip do not call this: their
+ * triage reports advisories itself, so a call here would print each one twice.
+ */
 export async function advisoryLines(osv: Osv, name: string, version: string): Promise<string[]> {
   if (typeof osv !== "function") return [`  ~ NOT CHECKED: advisories -- ${osv.skipped}`];
   const vulns = await osv(name, version);
   if (vulns === null) return ["  ~ NOT CHECKED: advisories -- OSV could not be queried"];
   const malicious = vulns.filter((v) => v.id.startsWith("MAL-")).map((v) => plain(v.id));
-  const other = vulns.filter((v) => !v.id.startsWith("MAL-")).map((v) => plain(v.id));
+  const other = vulns.filter((v) => !v.id.startsWith("MAL-"));
   const lines: string[] = [];
   if (malicious.length)
     lines.push(`  x CRITICAL: malicious package: ${malicious.join(", ")} (OSV)`);
-  if (other.length)
-    lines.push(`  ! WARNING: known vulnerabilities in ${plain(version)}: ${other.join(", ")}`);
+  if (other.length) {
+    const entries = other.map((v) => vulnEntry(v, name, version)).join("; ");
+    lines.push(`  ! WARNING: known vulnerabilities in ${plain(version)} (OSV): ${entries}`);
+  }
   return lines;
 }
 

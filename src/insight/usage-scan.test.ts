@@ -8,6 +8,8 @@ import {
   hasIndexedToolUsage,
   tallySkillUsage,
   scanSkillUsage,
+  tallySkillFileReads,
+  scanSkillFileReads,
 } from "./usage-scan.js";
 
 describe("mcpServerOf", () => {
@@ -133,6 +135,53 @@ describe("scanSkillUsage", () => {
     assert.equal(counts.get("triage"), 2);
     assert.equal(counts.get("doc-review"), 1);
     assert.equal(counts.size, 2);
+    db.close();
+  });
+});
+
+describe("tallySkillFileReads", () => {
+  it("keys a SKILL.md read by its skill directory, on POSIX and Windows paths", () => {
+    const counts = tallySkillFileReads([
+      '{"file_path":"/home/u/project/.claude/skills/triage/SKILL.md"}',
+      '{"file_path":"C:\\\\Users\\\\u\\\\.claude\\\\skills\\\\triage\\\\SKILL.md"}',
+      '{"file_path":".claude/skills/doc-review/SKILL.md","offset":1}',
+      '{"file_path":"/p/.claude/skills/triage/reference.md"}',
+      '{"file_path":"/p/.claude/skills/triage/skill.md"}',
+      '{"file_path":"SKILL.md"}',
+      '{"path":"/p/.claude/skills/triage/SKILL.md"}',
+      "{not json",
+      null,
+    ]);
+    assert.equal(counts.get("triage"), 2);
+    assert.equal(counts.get("doc-review"), 1);
+    assert.equal(counts.size, 2);
+  });
+});
+
+describe("scanSkillFileReads", () => {
+  it("counts only Claude Code Read calls of SKILL.md, never Codex rows or shell reads", () => {
+    const db = openMemoryDb(":memory:");
+    const session = db.prepare("INSERT INTO sessions (session_id, harness) VALUES (?, ?)");
+    session.run("cc", "claude-code");
+    session.run("cx", "codex");
+    const insert = db.prepare(
+      "INSERT INTO tool_uses (message_uuid, session_id, tool_name, tool_input, timestamp) VALUES (?, ?, ?, ?, ?)",
+    );
+    let i = 0;
+    const add = (sessionId: string, tool: string, input: string) =>
+      insert.run(`m${i++}`, sessionId, tool, input, "2026-01-01T00:00:00Z");
+    add("cc", "Read", '{"file_path":"/p/.claude/skills/triage/SKILL.md"}');
+    add("cc", "Read", '{"file_path":"/p/.claude/skills/other/SKILL.md"}');
+    add("cc", "Bash", '{"command":"cat /p/.claude/skills/shell/SKILL.md"}');
+    add("cx", "Read", '{"file_path":"/p/.claude/skills/codex-read/SKILL.md"}');
+    add("cx", "exec_command", '{"cmd":"cat /p/.claude/skills/codex-exec/SKILL.md"}');
+    add("no-session-row", "Read", '{"file_path":"/p/.claude/skills/orphan/SKILL.md"}');
+
+    const counts = scanSkillFileReads(db);
+    assert.deepEqual([...counts.entries()].sort(), [
+      ["other", 1],
+      ["triage", 1],
+    ]);
     db.close();
   });
 });

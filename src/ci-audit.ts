@@ -14,11 +14,12 @@
  *
  * Pure analyzers (text → findings); `runCiAudit` reads the two CI files.
  */
-import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 import { runGhaAudit } from "./gha-audit.js";
 import { auditCiCoverage, auditDeploymentImageTags } from "./ci-coverage-audit.js";
+import { collectSourceEvidence, reportedSourcePosition } from "./reported-source-evidence.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 const IMAGE_RULE = {
   id: "CWE-1104",
@@ -51,11 +52,31 @@ function isDigestPinned(ref: string): boolean {
   return /@sha256:[0-9a-f]{64}/i.test(ref);
 }
 
-/** Lint one CI YAML file's text. Pure. */
-export function auditCiYaml(content: string, file: string): SecurityCheckResult[] {
-  const out: SecurityCheckResult[] = [];
-  const seenImages = new Set<string>();
+type LineAt = (offset: number) => number;
 
+function lineReader(text: string): LineAt {
+  const starts = [0, ...Array.from(text.matchAll(/\n/g), ({ index }) => index + 1)];
+  return (offset) => {
+    let low = 0;
+    let high = starts.length;
+    while (low + 1 < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (starts[mid] <= offset) low = mid;
+      else high = mid;
+    }
+    return low + 1;
+  };
+}
+
+function ciSources(file: string, pattern: string, lines: number[]) {
+  const evidence = collectSourceEvidence(
+    lines.map((line) => reportedSourcePosition(file, line, pattern)),
+  );
+  return [{ severity: "medium" as const, evidence }];
+}
+
+function auditCiImages(content: string, file: string, lineAt: LineAt): SecurityCheckResult[] {
+  const images = new Map<string, number[]>();
   // image: <ref>  and  name: <ref>  (services / Bitbucket image.name). Capture the
   // key so a bare `name:` label (a Bitbucket step name, a job/stage name) isn't
   // mistaken for an image — only treat a `name:` value as an image when it is
@@ -69,19 +90,28 @@ export function auditCiYaml(content: string, file: string): SecurityCheckResult[
     if (isDigestPinned(ref)) continue;
     const tag = imageTag(ref);
     if (tag && tag !== "latest") continue; // a concrete version tag is acceptable
-    if (seenImages.has(ref)) continue;
-    seenImages.add(ref);
-    out.push({
-      category: "supply-chain",
-      name: `unpinned image ${ref} (${file})`,
-      status: "warn",
-      detail: `'${ref}' uses ${tag === "latest" ? "the mutable :latest tag" : "no tag"} — pin a concrete version or @sha256 digest for reproducible, tamper-evident builds`,
-      severity: "medium",
-      suggestion: `pin ${ref} to a version tag or a @sha256:… digest`,
-      rule: IMAGE_RULE,
-    });
+    const keyOffset = m.index + m[0].length - m[0].trimStart().length;
+    const line = lineAt(keyOffset);
+    const existing = images.get(ref);
+    if (existing) existing.push(line);
+    else images.set(ref, [line]);
   }
+  return Array.from(images, ([ref, lines]) => ({
+    category: "supply-chain",
+    name: `unpinned image ${ref} (${file})`,
+    status: "warn",
+    detail: `'${ref}' uses ${imageTag(ref) === "latest" ? "the mutable :latest tag" : "no tag"} — pin a concrete version or @sha256 digest for reproducible, tamper-evident builds`,
+    severity: "medium",
+    suggestion: `pin ${ref} to a version tag or a @sha256:… digest`,
+    rule: IMAGE_RULE,
+    findingSources: ciSources(file, "ci-unpinned-image", lines),
+  }));
+}
 
+/** Lint one CI YAML file's text. Pure. */
+export function auditCiYaml(content: string, file: string): SecurityCheckResult[] {
+  const lineAt = lineReader(content);
+  const out = auditCiImages(content, file, lineAt);
   // GitLab: include a remote CI config from an external URL.
   const remoteIncludeRe = /remote:\s*['"]?(https?:\/\/[^\s'"]+)/gi;
   for (const m of content.matchAll(remoteIncludeRe)) {
@@ -93,11 +123,16 @@ export function auditCiYaml(content: string, file: string): SecurityCheckResult[
       severity: "medium",
       suggestion: "vendor the included config, or pin the remote to an immutable ref",
       rule: REMOTE_INCLUDE_RULE,
+      findingSources: ciSources(file, "ci-remote-include", [lineAt(m.index)]),
     });
   }
 
   // Pipe-to-shell in a script step.
-  if (/(curl|wget)\b[^\n|]*\|\s*(sh|bash|zsh)\b/i.test(content)) {
+  const pipeToShell = Array.from(
+    content.matchAll(/(curl|wget)\b[^\n|]*\|\s*(sh|bash|zsh)\b/gi),
+    (match) => lineAt(match.index),
+  );
+  if (pipeToShell.length) {
     out.push({
       category: "supply-chain",
       name: `pipe-to-shell in ${file}`,
@@ -106,6 +141,7 @@ export function auditCiYaml(content: string, file: string): SecurityCheckResult[
       severity: "medium",
       suggestion: "download to a file, verify a checksum/signature, then execute",
       rule: PIPE_TO_SHELL_RULE,
+      findingSources: ciSources(file, "ci-pipe-to-shell", pipeToShell),
     });
   }
 
@@ -116,17 +152,34 @@ export function auditCiYaml(content: string, file: string): SecurityCheckResult[
 export function runCiAudit(cwd: string): SecurityCheckResult[] {
   const files = [".gitlab-ci.yml", "bitbucket-pipelines.yml"];
   const out: SecurityCheckResult[] = [];
+  const unreadable: string[] = [];
   let scanned = 0;
   for (const f of files) {
-    const path = resolve(cwd, f);
-    if (!existsSync(path)) continue;
-    scanned++;
     try {
-      out.push(...auditCiYaml(readFileSync(path, "utf8"), f));
+      const bytes = readRegularFileBytesIfPresent(resolve(cwd, f), 256 * 1024);
+      if (!bytes) continue;
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      out.push(...auditCiYaml(content, f));
+      scanned++;
     } catch {
-      // unreadable → skip (fail-open per file)
+      unreadable.push(f);
     }
   }
+  if (unreadable.length)
+    return [
+      ...out,
+      {
+        category: "supply-chain",
+        name: "ci-audit",
+        status: "warn",
+        severity: "medium",
+        detail: `${unreadable.length} CI file(s) could not be scanned`,
+        files: unreadable,
+        evidenceStatus: scanned ? "partial" : "unavailable",
+        didNotRun: true,
+        scanIncomplete: true,
+      },
+    ];
   if (scanned === 0) {
     return [
       {

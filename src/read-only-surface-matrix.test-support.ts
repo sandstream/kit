@@ -234,6 +234,8 @@ export const MUTATING_COMMANDS: readonly CommandCase[] = [
   mutation("triage skill", "triage-record", "triage", "skill", "example"),
   mutation("triage mcp --pin", "triage-mcp-pin", "triage", "mcp", "server", "--pin"),
   mutation("agent-plugins --apply", "agent-plugins-apply", "agent-plugins", "--apply"),
+  mutation("mod install", "mod-write", "mod", "install"),
+  mutation("mod update", "mod-write", "mod", "update"),
   mutation("upgrade", "upgrade", "upgrade"),
 ];
 

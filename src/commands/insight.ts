@@ -1,7 +1,8 @@
 /**
  * Compare loaded components with references in retained indexed messages.
  * Missing MCP references support a removal suggestion only when native capture is complete for those messages.
- * Missing explicit Skill references remain unknown because files can be read without a Skill call.
+ * A skill counts as used on a Skill call or a Claude Code Read of its SKILL.md.
+ * Missing skill references remain unknown, because a shell can read a file without either record.
  * Unindexed history and uncaptured subagents remain outside this evidence.
  */
 import { statSync } from "node:fs";
@@ -12,17 +13,27 @@ import { discoverAgentToolchain } from "../agent-sbom.js";
 import {
   scanToolUsage,
   scanSkillUsage,
+  scanSkillFileReads,
   scanToolCapture,
   type ToolCaptureCoverage,
   type ToolUsageEntry,
 } from "../insight/usage-scan.js";
 import { computeUnused, type UnusedFinding, type UnusedReport } from "../insight/unused.js";
 
+/** "1 Skill call, 2 SKILL.md read(s)" for a skill with evidence; else "<n> <label>". */
+function referenceText(f: UnusedFinding, referenceLabel: string): string {
+  if (!f.evidence || f.refs === 0) return `${f.refs} ${referenceLabel}`;
+  const calls = f.evidence.skillCalls;
+  const reads = f.evidence.skillMdReads;
+  return `${f.refs} ${referenceLabel}: ${calls} Skill call${calls === 1 ? "" : "s"}, ${reads} SKILL.md read${reads === 1 ? "" : "s"}`;
+}
+
 function readUsageSnapshot(db: DatabaseSync | undefined) {
   // Use one read snapshot for both references and the capture that qualifies their absence.
   db?.exec("BEGIN");
   const usage = db ? scanToolUsage(db) : [];
   const skillUsage = db ? scanSkillUsage(db) : undefined;
+  const skillReads = db ? scanSkillFileReads(db) : undefined;
   const capture = db
     ? scanToolCapture(db)
     : {
@@ -32,7 +43,7 @@ function readUsageSnapshot(db: DatabaseSync | undefined) {
         orphanToolCalls: 0,
       };
   db?.exec("COMMIT");
-  return { usage, skillUsage, capture };
+  return { usage, skillUsage, skillReads, capture };
 }
 
 function printFindingGroup(title: string, findings: UnusedFinding[], referenceLabel: string): void {
@@ -51,7 +62,7 @@ function printFindingGroup(title: string, findings: UnusedFinding[], referenceLa
         ? `  ${c.dim}no recorded reference within covered history${c.reset}`
         : "";
     console.log(
-      `    ${mark} ${tag} ${f.name}  ${c.dim}${f.refs} ${referenceLabel}${c.reset}${note}`,
+      `    ${mark} ${tag} ${f.name}  ${c.dim}${referenceText(f, referenceLabel)}${c.reset}${note}`,
     );
   }
 }
@@ -73,7 +84,9 @@ function printUnusedReport(
   console.log(
     "  Scope: retained indexed messages. Unindexed history and uncaptured subagents remain unknown.",
   );
-  console.log("  Skill coverage: explicit references only. Missing skill references are unknown.");
+  console.log(
+    "  Skill coverage: explicit references only (Skill calls and Claude Code SKILL.md reads). Missing skill references are unknown.",
+  );
 
   printFindingGroup(
     "mcp servers",
@@ -107,8 +120,8 @@ async function insightUnused(): Promise<boolean> {
     ? openMemoryDbReadOnly()
     : undefined;
   try {
-    const { usage, skillUsage, capture } = readUsageSnapshot(db);
-    const report = computeUnused(loaded, usage, skillUsage, capture);
+    const { usage, skillUsage, skillReads, capture } = readUsageSnapshot(db);
+    const report = computeUnused(loaded, usage, skillUsage, capture, skillReads);
     const skipped = usage.length === 0 && !capture.complete;
 
     if (jsonMode) {

@@ -14,7 +14,7 @@
 # node:26.13.1-alpine3.24 named when Docker Hub last pushed them together, 2026-11-11T20:41Z
 # (NODE_VERSION=26.13.1). It is the newest 26-alpine3.24 digest outside kit's 14-day cooling
 # period on 2026-12-06; the 26.14.0 index (2026-12-01) was still inside it.
-FROM node:26-alpine3.24@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS node-base
+FROM node:26-alpine3.24@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS node-base
 
 # Stage 1: Builder
 FROM node-base AS builder
@@ -68,6 +68,7 @@ WORKDIR /app
 # to invalidate cached vulnerable layers. OpenSSL 3.5.10-r0 fixes CVE-2026-107494.
 # BusyBox 1.37.0-r32 fixes CVE-2026-140044 in BusyBox, its shell, and ssl_client.
 # Expat 2.11.0-r0 fixes CVE-2026-124317, CVE-2026-128241 and CVE-2026-134703 on Alpine 3.24.
+# SQLite 3.54.1-r0 fixes CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379 in sqlite-libs.
 RUN apk add --no-cache --upgrade \
         'bash>=5.3.9-r1' \
         'busybox>=1.37.0-r32' \
@@ -77,6 +78,7 @@ RUN apk add --no-cache --upgrade \
         'libexpat>=2.11.0-r0' \
         'libssl3>=3.5.10-r0' \
         'python3>=3.14.10-r1' \
+        'sqlite-libs>=3.54.1-r0' \
         'ssl_client>=1.37.0-r32' \
     && npm install -g npm@11.21.1 --ignore-scripts \
     && npm cache clean --force

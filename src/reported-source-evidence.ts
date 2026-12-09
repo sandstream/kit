@@ -22,8 +22,13 @@ export type FindingSource = {
 };
 
 const safeText = z.string().refine((text) => text.length > 0 && sanitizeDisplayText(text) === text);
+const safeFile = z.string().refine((file) => {
+  // Preserve literal spaces in file identities while rejecting unsafe display content.
+  const spaced = file.replace(/ +/g, " ").replace(/^ | $/g, "");
+  return spaced.length > 0 && sanitizeDisplayText(file) === spaced;
+});
 const reportedLocationSchema = findingEvidenceSchema.extend({
-  file: safeText,
+  file: safeFile,
   pattern: safeText,
 });
 
@@ -107,4 +112,13 @@ export function mergeSourceEvidence(
   // One finding merged from several reports keeps one position per file and line. Each scanner can
   // name the line by its own rule or advisory id, and the SARIF export has no field for that id.
   return collectSourceEvidence([before, after], ({ file, line }) => [file, line]);
+}
+
+export function mergeFindingSources(
+  before: FindingSource[] | undefined,
+  after: FindingSource[],
+): FindingSource[] {
+  if (!before) return after;
+  const unique = new Map(before.concat(after).map((source) => [JSON.stringify(source), source]));
+  return [...unique.values()];
 }

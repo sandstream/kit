@@ -1,7 +1,8 @@
 /**
  * Routes registered by a call, the Express / Fastify / Hono style:
  * `app.get("/invoice/:id", requireAuth, handler)`, `router.route("/x").get(…).post(…)`,
- * `fastify.route({ method: "GET", url: "/x", preHandler: … })`.
+ * `fastify.route({ method: "GET", url: "/x", preHandler: … })`, Express 5's `app.query("/x", h)`
+ * (the HTTP QUERY method) and Hono's `app.on("QUERY", "/x", h)` / `app.on(["GET", "POST"], …)`.
  *
  * A file is read only when it imports `express`, `fastify` or `hono`. The path is the string
  * literal as written: a router's mount prefix (`app.use("/api", router)` in another file) is not
@@ -97,7 +98,7 @@ function callFramework(text: string): string | null {
   return null;
 }
 
-/** Receivers that are HTTP clients or maps, not routers. */
+/** Receivers that are HTTP clients, database handles or maps, not routers. */
 const NOT_ROUTERS = new Set([
   "axios",
   "http",
@@ -117,12 +118,26 @@ const NOT_ROUTERS = new Set([
   "headers",
   "map",
   "cache",
+  "db",
+  "pool",
+  "conn",
+  "connection",
+  "sql",
+  "knex",
 ]);
 
 const VERB_CALL =
-  /\b([A-Za-z_$][\w$]*)\.(get|post|put|patch|delete|del|all|options|head)\s*\(\s*(['"`])(\/[^'"`\n]*)\3/g;
+  /\b([A-Za-z_$][\w$]*)\.(get|post|put|patch|delete|del|all|options|head|query)\s*\(\s*(['"`])(\/[^'"`\n]*)\3/g;
 const ROUTE_CHAIN = /\.route\s*\(\s*(['"`])(\/[^'"`\n]*)\1\s*\)/g;
-const CHAINED_VERB = /^\s*\.(get|post|put|patch|delete|all|options|head)\s*\(/;
+const CHAINED_VERB = /^\s*\.(get|post|put|patch|delete|all|options|head|query)\s*\(/;
+/**
+ * Hono's `app.on(method | methods[], path | paths[], …handlers)`. The method must be an
+ * upper-case token, so an event emitter's `stream.on("data", cb)` or `server.on("request", …)`
+ * is not read as a route even in a file that imports Hono.
+ */
+const ON_CALL =
+  /\b([A-Za-z_$][\w$]*)\.on\s*\(\s*((['"`])[A-Z]+\3|\[\s*(?:(['"`])[A-Z]+\4\s*,?\s*)+\])\s*,\s*((['"`])\/[^'"`\n]*\6|\[\s*(?:(['"`])\/[^'"`\n]*\7\s*,?\s*)+\])/g;
+const QUOTED = /(['"`])([^'"`\n]*)\1/g;
 const ROUTE_OBJECT = /\.route\s*\(\s*\{/g;
 const CONTEXT_CALL = /\b[A-Za-z_$][\w$]*\.(use|register|addHook)\s*\(/g;
 
@@ -153,6 +168,8 @@ function verbRoutes(ctx: Ctx): RawRoute[] {
   const out: RawRoute[] = [];
   for (const m of ctx.text.matchAll(VERB_CALL)) {
     if (NOT_ROUTERS.has(m[1])) continue;
+    // Only Express has a `query()` route method; elsewhere it is a database or client call.
+    if (m[2] === "query" && ctx.framework !== "express") continue;
     const open = ctx.text.indexOf("(", m.index + m[1].length);
     const args = ctx.text.slice(open, closeOf(ctx.text, open));
     const method = m[2] === "del" ? "DELETE" : m[2].toUpperCase();
@@ -167,11 +184,27 @@ function chainRoutes(ctx: Ctx): RawRoute[] {
     let i = m.index + m[0].length;
     let verb: RegExpExecArray | null;
     while ((verb = CHAINED_VERB.exec(ctx.text.slice(i))) !== null) {
+      if (verb[1] === "query" && ctx.framework !== "express") break;
       const open = i + verb[0].length - 1;
       const end = closeOf(ctx.text, open);
       out.push(route(ctx, verb[1].toUpperCase(), m[2], m.index, ctx.text.slice(open, end)));
       i = end;
     }
+  }
+  return out;
+}
+
+function onRoutes(ctx: Ctx): RawRoute[] {
+  if (ctx.framework !== "hono") return [];
+  const out: RawRoute[] = [];
+  for (const m of ctx.text.matchAll(ON_CALL)) {
+    if (NOT_ROUTERS.has(m[1])) continue;
+    const open = ctx.text.indexOf("(", m.index + m[1].length);
+    const args = ctx.text.slice(open, closeOf(ctx.text, open));
+    const methods = [...m[2].matchAll(QUOTED)].map((q) => q[2]);
+    const paths = [...m[5].matchAll(QUOTED)].map((q) => q[2]);
+    for (const method of methods)
+      for (const path of paths) out.push(route(ctx, method, path, m.index, args));
   }
   return out;
 }
@@ -200,5 +233,5 @@ export function callRoutes(file: string, source: string): RawRoute[] {
     return { at: m.index, text: text.slice(open, closeOf(text, open)) };
   });
   const ctx: Ctx = { file, framework, text, context };
-  return [...verbRoutes(ctx), ...chainRoutes(ctx), ...objectRoutes(ctx)];
+  return [...verbRoutes(ctx), ...chainRoutes(ctx), ...onRoutes(ctx), ...objectRoutes(ctx)];
 }

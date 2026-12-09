@@ -96,6 +96,23 @@ async function signedReleaseVersion(
   return version;
 }
 
+/**
+ * The new kit brings its Claude Code mod (`kit mod update`, src/bundled-mod.ts). It runs the NEW
+ * binary: this process is still the old kit. A mod that is not installed stays so; a failure here
+ * leaves the upgrade itself standing.
+ */
+async function updateMod(exec: typeof import("../utils/exec.js").exec): Promise<void> {
+  try {
+    // npm replaced the files under this script's path, so they are the new kit's; Node runs them
+    // directly, which also works on Windows, where `kit` is a .cmd shim execFile cannot start.
+    const cli = process.argv[1] ?? "";
+    const { stdout } = await exec(process.execPath, [cli, "mod", "update"], { timeout: 180_000 });
+    if (stdout.trim()) console.log(stdout.trimEnd());
+  } catch {
+    console.log(`${c.dim}The mod was not updated; run kit mod update.${c.reset}`);
+  }
+}
+
 async function installKit(spec: string): Promise<boolean> {
   try {
     const { exec } = await import("../utils/exec.js");
@@ -111,6 +128,7 @@ async function installKit(spec: string): Promise<boolean> {
     // successful upgrade, reading as "the upgrade didn't take".
     const { suppressUpdateNotice } = await import("../update-check.js");
     suppressUpdateNotice();
+    await updateMod(exec);
     return true;
   } catch (err: unknown) {
     const { redactSecrets } = await import("../utils/redactSecrets.js");

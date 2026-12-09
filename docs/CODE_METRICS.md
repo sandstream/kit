@@ -81,9 +81,16 @@ The worker and the reader are parts of the same program. Calibration and the par
 ## Suppression comments
 
 A suppression comment switches a check off for a line or a file: `// nosemgrep`, `// eslint-disable-next-line`, `// @ts-expect-error`, `# noqa`.
-The gate counts these comments per file and freezes each count in `.kit-baseline.json` under `standards.suppression_metrics`, as entries such as `src/x.ts|suppressions=3`.
-A count may fall. A higher count, or any marker in a file without a frozen count, is a new finding: a warning by default and a failure with `--enforce`.
-Moving a marker inside a file, with the same count, is not a finding.
+The gate counts these comments per file and per marker kind, and freezes each count in `.kit-baseline.json` under `standards.suppression_metrics`, as entries such as `src/x.ts|suppressions:eslint=2` and `src/x.ts|suppressions:semgrep=1`.
+The kind is the `kind` field of each row in `SUPPRESSION_MARKERS`: one kind per scanner, so `eslint` covers every `eslint-disable` spelling.
+A count may fall. A higher count of a kind, or a kind the file had no frozen count for, is a new finding: a warning by default and a failure with `--enforce`.
+Swapping one kind for another at the same total is therefore a finding: a file that drops an `eslint-disable` and gains a `nosemgrep` fails.
+Moving a marker inside a file, with the same kinds and counts, is not a finding.
+
+A baseline frozen before per-kind keys holds one total per file, `src/x.ts|suppressions=3`.
+The gate still reads such an entry as one total, as before, so an existing baseline does not start to fail.
+A file that has any per-kind entry is read per kind.
+Run `kit standards freeze` (or `kit baseline freeze`) once to rewrite the entries per kind. It freezes the current counts, so check the diff. Freezing needs the general tools (Lizard, jscpd, scc) and refuses without them.
 There is no threshold. The only way to raise a count is a visible `kit standards freeze`, which changes the baseline in the same diff.
 
 `SUPPRESSION_MARKERS` in `src/standards-suppressions.ts` is the one list of markers:

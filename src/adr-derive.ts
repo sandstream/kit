@@ -28,6 +28,7 @@
  * the codebase currently behaves as if it were made.
  */
 import type { RepoGraph } from "./repomap/graph.js";
+import { globToRegExp } from "./adr.js";
 
 export interface LayerCandidate {
   /** Subdirectory that never imports `to` (bucket name, not a path). */
@@ -212,5 +213,49 @@ ${renderCandidateToml(cand)}
  */
 export function ruleWouldFire(cand: LayerCandidate): boolean {
   const re = new RegExp(cand.importRegex);
-  return re.test(`../${cand.to}/x.js`) && re.test(`../../${cand.to}/deep/y.js`);
+  return violatingSpecifiers(cand).every((s) => re.test(s));
+}
+
+/** The specifier shapes a file in `from` would use to import `to`: sibling and nested. */
+function violatingSpecifiers(cand: LayerCandidate): string[] {
+  return [`../${cand.to}/x.js`, `../../${cand.to}/deep/y.js`];
+}
+
+/** A `forbid_import` rule of an accepted ADR, as derive needs it. */
+export interface AcceptedImportRule {
+  adrId: string;
+  /** Source of the rule's import regex. */
+  import: string;
+  /** The rule's `paths` glob. */
+  paths: string;
+}
+
+/**
+ * The id of an accepted ADR whose rule already forbids the candidate's edge, or null.
+ *
+ * A rule covers the edge when its regex matches the specifiers a violation would use,
+ * and its glob selects every file in the candidate's scope. `scope` is the repo files
+ * the candidate's `paths` glob matches. An empty scope is never covered, because a
+ * rule over no files proves nothing. Measured case: kit's ADR-0006 forbids every `../`
+ * import from `src/utils/**`, and derive still proposed "utils never imports commands".
+ */
+export function coveringAdr(
+  cand: LayerCandidate,
+  rules: readonly AcceptedImportRule[],
+  scope: readonly string[],
+): string | null {
+  if (scope.length === 0) return null;
+  for (const rule of rules) {
+    let re: RegExp;
+    let glob: RegExp;
+    try {
+      re = new RegExp(rule.import);
+      glob = globToRegExp(rule.paths);
+    } catch {
+      continue; // an invalid rule enforces nothing, and adr check reports it as a gap
+    }
+    const forbidsEdge = violatingSpecifiers(cand).every((s) => re.test(s));
+    if (forbidsEdge && scope.every((path) => glob.test(path))) return rule.adrId;
+  }
+  return null;
 }

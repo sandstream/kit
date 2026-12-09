@@ -116,8 +116,8 @@ export async function prepareBumblebee(
   let reason = "scanner installation failed";
   try {
     const { ensureBumblebee } = await import("./bumblebee.js");
-    const { bumblebeeDownloadAllowed } = await import("./check-security.js");
-    const ensured = await ensureBumblebee({ allowDownload: bumblebeeDownloadAllowed() });
+    const { bumblebeeDownloadOptions } = await import("./check-security.js");
+    const ensured = await ensureBumblebee(bumblebeeDownloadOptions());
     if (ensured.install) return ensured.install;
     reason = ensured.reason ?? reason;
   } catch {

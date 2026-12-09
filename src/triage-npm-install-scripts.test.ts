@@ -65,7 +65,8 @@ after(() => server.close());
 async function triage(t: { skip(m: string): void }, pkg: string): Promise<string | null> {
   try {
     const run = await exec("python3", ["-I", TRIAGE_PY, "npm", pkg], {
-      env: { ...process.env, KIT_NPM_REGISTRY: base },
+      // KIT_OSV_API keeps the advisory lookup on the fixture (a 404 there reads as unknown).
+      env: { ...process.env, KIT_NPM_REGISTRY: base, KIT_OSV_API: base },
       timeout: 30_000,
     });
     return run.stdout;

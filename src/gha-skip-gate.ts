@@ -18,6 +18,8 @@
  */
 import type { SecurityCheckResult } from "./security-types.js";
 import { at, jobLine } from "./gha-lines.js";
+import { workflowFindingSource } from "./gha-finding-evidence.js";
+import { workflowTriggers } from "./gha-workflow-triggers.js";
 
 const SKIP_RULE = {
   id: "CWE-754",
@@ -30,9 +32,13 @@ export interface WorkflowJob {
   id: string;
   /** Job-level `if:` expression, or "" when the job has none. */
   cond: string;
+  /** One-based line of the job-level `if:` key. */
+  conditionLine?: number;
   needs: string[];
   /** The job's whole text, for the aggregator's `.result` check. */
   body: string;
+  /** One-based line of the first line after the job header. */
+  bodyStartLine: number;
 }
 
 const indentOf = (line: string): number => line.length - line.trimStart().length;
@@ -45,7 +51,7 @@ function unquote(value: string): string {
 }
 
 /** The value of `key:` at `indent` in `lines`, joining a `|`/`>` block scalar or a block list. */
-function keyValue(lines: string[], indent: number, key: string): string[] | null {
+function keyValue(lines: string[], indent: number, key: string) {
   const at = lines.findIndex((l) => indentOf(l) === indent && l.trimStart().startsWith(`${key}:`));
   if (at < 0) return null;
   const inline = lines[at]
@@ -57,8 +63,8 @@ function keyValue(lines: string[], indent: number, key: string): string[] | null
     if (isContent(line) && indentOf(line) <= indent) break;
     if (isContent(line)) more.push(line.trim());
   }
-  if (inline === "" || /^[|>][-+]?$/.test(inline)) return more;
-  return [inline];
+  const values = inline === "" || /^[|>][-+]?$/.test(inline) ? more : [inline];
+  return { index: at, values };
 }
 
 function parseNeeds(value: string[] | null): string[] {
@@ -71,49 +77,50 @@ function parseNeeds(value: string[] | null): string[] {
     .filter((v) => v !== "");
 }
 
-function toJob(id: string, lines: string[]): WorkflowJob {
+function toJob(id: string, lines: string[], bodyStartLine: number): WorkflowJob {
   const keyIndent = indentOf(lines.find(isContent) ?? "");
+  const condition = keyValue(lines, keyIndent, "if");
   return {
     id,
-    cond: unquote((keyValue(lines, keyIndent, "if") ?? []).join(" ")),
-    needs: parseNeeds(keyValue(lines, keyIndent, "needs")),
+    cond: unquote((condition?.values ?? []).join(" ")),
+    ...(condition && { conditionLine: bodyStartLine + condition.index }),
+    needs: parseNeeds(keyValue(lines, keyIndent, "needs")?.values ?? null),
     body: lines.join("\n"),
+    bodyStartLine,
   };
 }
 
-/** The lines under the top-level `jobs:` key, or [] when there is none. */
-function jobsSection(lines: string[]): string[] {
+/** The lines under the top-level `jobs:` key, with their first line number. */
+function jobsSection(lines: string[]) {
   const start = lines.findIndex((l) => l.trimEnd() === "jobs:" || l.startsWith("jobs: #"));
-  if (start < 0) return [];
+  if (start < 0) return undefined;
   const rest = lines.slice(start + 1);
   const end = rest.findIndex((l) => isContent(l) && indentOf(l) === 0);
-  return end < 0 ? rest : rest.slice(0, end);
+  return { lines: end < 0 ? rest : rest.slice(0, end), firstLine: start + 2 };
 }
 
 /** The jobs of one workflow, with their job-level `if:` and `needs:`. Pure. */
 export function parseJobs(content: string): WorkflowJob[] {
   const section = jobsSection(content.split(/\r?\n/));
-  const first = section.find(isContent);
-  if (!first) return [];
+  const first = section?.lines.find(isContent);
+  if (!section || !first) return [];
   const jobIndent = indentOf(first);
-  const blocks: { id: string; lines: string[] }[] = [];
-  for (const line of section) {
+  const blocks: { id: string; lines: string[]; bodyStartLine: number }[] = [];
+  for (const [index, line] of section.lines.entries()) {
     const id = /^\s*([A-Za-z0-9_-]+):\s*$/.exec(line.replace(/\s+#.*$/, ""));
-    if (id && indentOf(line) === jobIndent) blocks.push({ id: id[1], lines: [] });
-    else blocks.at(-1)?.lines.push(line);
+    if (id && indentOf(line) === jobIndent) {
+      blocks.push({ id: id[1], lines: [], bodyStartLine: section.firstLine + index + 1 });
+    } else blocks.at(-1)?.lines.push(line);
   }
-  return blocks.map((b) => toJob(b.id, b.lines));
+  return blocks.map((b) => toJob(b.id, b.lines, b.bodyStartLine));
 }
 
 /** Whether the workflow runs on pull requests (or the merge queue), where checks gate a merge. */
 export function gatesPullRequests(content: string): boolean {
-  const lines = content.split(/\r?\n/);
-  const keys = new Set(["on", JSON.stringify("on"), "'on'"]);
-  const at = lines.findIndex((l) => indentOf(l) === 0 && keys.has(l.split(":")[0].trim()));
-  if (at < 0) return false;
-  const end = lines.findIndex((l, n) => n > at && isContent(l) && indentOf(l) === 0);
-  const block = lines.slice(at, end < 0 ? undefined : end).join("\n");
-  return /\b(pull_request(_target)?|merge_group)\b/.test(block);
+  return workflowTriggers(content).some(
+    (event) =>
+      event === "pull_request" || event === "pull_request_target" || event === "merge_group",
+  );
 }
 
 /** A job-level condition computed by another job: the skip is decided at run time. */
@@ -150,5 +157,13 @@ export function auditSkippableGates(content: string, file: string): SecurityChec
         `\`needs.${j.id}.result\` is "success" (or "skipped" only where that is intended), and ` +
         `require the aggregator instead`,
       rule: SKIP_RULE,
+      findingSources: [
+        workflowFindingSource(
+          file,
+          "gha-skippable-gate",
+          "medium",
+          j.conditionLine === undefined ? [] : [j.conditionLine],
+        ),
+      ],
     }));
 }

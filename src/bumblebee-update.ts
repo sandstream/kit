@@ -42,10 +42,11 @@
  * and skips drafts/prereleases, so a tagged-but-unreleased version produces silence.
  */
 import { readFile, writeFile, mkdir } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { isNewer, isValidVersion, isAirGapPosture } from "./update-check.js";
+import { resolveKitRoot } from "./self-audit-root.js";
 
 /** GitHub releases API for the upstream repo the pinned tarballs come from. */
 const RELEASES_URL = "https://api.github.com/repos/perplexityai/bumblebee/releases";
@@ -191,6 +192,17 @@ export function readCachedBumblebeeUpdateSync(pinnedVersion: string): BumblebeeU
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether the notice is for this reader. It tells a maintainer to edit src/bumblebee.ts, so
+ * it only applies inside a kit source checkout: the nearest `sandstream-kit` package above
+ * `cwd` that holds `src/bumblebee.ts`. The published package ships `dist` only, so a user's
+ * project, and kit installed in `node_modules`, never match.
+ */
+export function bumblebeeNoticeApplies(cwd: string): boolean {
+  const root = resolveKitRoot(cwd);
+  return root !== null && existsSync(join(root, "src", "bumblebee.ts"));
 }
 
 /** One-line notice text. Kept pure so the wording is testable without any I/O. */

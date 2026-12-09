@@ -5,11 +5,12 @@ import {
   openSync,
   opendirSync,
   readSync,
+  realpathSync,
   statSync,
   type Dir,
   type Dirent,
 } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import { harnessPaths, pathsReadBy, readsPath } from "./utils/harness-paths.js";
 
 /** A skill's entry point, matched by name wherever it sits. */
@@ -62,7 +63,14 @@ const MAX_BYTES = 1_000_000;
 
 export interface InstructionCoverageGap {
   path: string;
-  reason: "directory-read" | "depth-limit" | "entry-limit" | "file-limit" | "finding-limit";
+  reason:
+    | "directory-read"
+    | "depth-limit"
+    | "entry-limit"
+    | "file-limit"
+    | "finding-limit"
+    | "dangling-link"
+    | "link-cycle";
 }
 
 interface DiscoveryState {
@@ -73,6 +81,8 @@ interface DiscoveryState {
   match: (relPath: string) => boolean;
   /** Repo-relative `commands/` and `agents/` dirs of plugin roots, each ending in `/`. */
   pluginMdDirs: string[];
+  /** Real paths of the directories on the current walk path: a link back to one is a cycle. */
+  ancestors: Set<string>;
 }
 
 /** INSTRUCTION_NAMES lower-cased: macOS and Windows open `agents.md` when an agent asks for `AGENTS.md`. */
@@ -117,8 +127,8 @@ function isPluginRoot(abs: string): boolean {
 }
 
 /** A `.md` file under a plugin root's `commands/` or `agents/`, at any depth. */
-function inPluginMdDir(state: DiscoveryState, rel: string, entry: Dirent): boolean {
-  if (entry.isDirectory() || !rel.toLowerCase().endsWith(".md")) return false;
+function inPluginMdDir(state: DiscoveryState, rel: string, isDir: boolean): boolean {
+  if (isDir || !rel.toLowerCase().endsWith(".md")) return false;
   return state.pluginMdDirs.some((dir) => rel.startsWith(dir));
 }
 
@@ -130,35 +140,75 @@ function omittedDirectory(name: string): boolean {
   return SKIPPED_DIRS.has(name) || (name.startsWith(".") && !INSTRUCTION_DOT_DIRS.has(name));
 }
 
+/**
+ * What a directory entry is once a symlink is resolved, as an agent opening the path sees it.
+ * `real` is the directory's real path; `dangling` is a link that resolves to nothing.
+ */
+function resolveEntry(
+  path: string,
+  realParent: string,
+  entry: Dirent,
+): { isDir: boolean; real: string; dangling: boolean } {
+  const real = join(realParent, entry.name);
+  if (!entry.isSymbolicLink()) return { isDir: entry.isDirectory(), real, dangling: false };
+  try {
+    if (!statSync(path).isDirectory()) return { isDir: false, real, dangling: false };
+    return { isDir: true, real: realpathSync(path), dangling: false };
+  } catch {
+    return { isDir: false, real, dangling: true };
+  }
+}
+
+/** A directory being walked: its path as reached, and its real path with links resolved. */
+interface WalkDir {
+  abs: string;
+  real: string;
+}
+
 function visit(
   root: string,
-  abs: string,
+  { abs, real: realAbs }: WalkDir,
   depth: number,
   entry: Dirent,
   state: DiscoveryState,
 ): void {
   const path = join(abs, entry.name);
   const rel = relativePath(root, path);
-  if (entry.isDirectory() && PLUGIN_MD_DIRS.has(entry.name) && isPluginRoot(abs)) {
+  // A folder link is entered where a folder would be: Claude Code loads a symlinked `.claude/rules/`.
+  const { isDir, real, dangling } = resolveEntry(path, realAbs, entry);
+  if (isDir && PLUGIN_MD_DIRS.has(entry.name) && isPluginRoot(abs)) {
     state.pluginMdDirs.push(`${rel}/`);
   }
   // `.clinerules` is a file for one Cline version and a rule folder for another: a folder is walked.
-  const ruleFolder = entry.isDirectory() && FOLDER_NAMES.has(entry.name.toLowerCase());
-  if ((!ruleFolder && state.match(rel)) || inPluginMdDir(state, rel, entry)) {
+  const ruleFolder = isDir && FOLDER_NAMES.has(entry.name.toLowerCase());
+  if ((!ruleFolder && state.match(rel)) || inPluginMdDir(state, rel, isDir)) {
     if (state.files.length < MAX_FILES) state.files.push(rel);
     else {
       state.coverageGaps.push({ path: rel, reason: "file-limit" });
       state.stopped = true;
     }
-  } else if (entry.isDirectory() && !omittedDirectory(entry.name)) {
-    if (depth < MAX_DEPTH) walk(root, path, depth + 1, state);
+  } else if (omittedDirectory(entry.name)) {
+    return;
+  } else if (dangling) {
+    // The link may have named a folder of instructions: fail closed, as for a dangling file link.
+    state.coverageGaps.push({ path: rel, reason: "dangling-link" });
+  } else if (isDir) {
+    if (state.ancestors.has(real)) state.coverageGaps.push({ path: rel, reason: "link-cycle" });
+    else if (depth < MAX_DEPTH) walk(root, path, real, depth + 1, state);
     else state.coverageGaps.push({ path: rel, reason: "depth-limit" });
   }
 }
 
-function walk(root: string, abs: string, depth: number, state: DiscoveryState): void {
+function walk(
+  root: string,
+  abs: string,
+  realAbs: string,
+  depth: number,
+  state: DiscoveryState,
+): void {
   let directory: Dir | undefined;
   const path = relativePath(root, abs);
+  state.ancestors.add(realAbs);
   try {
     directory = opendirSync(abs);
     while (!state.stopped) {
@@ -167,11 +217,12 @@ function walk(root: string, abs: string, depth: number, state: DiscoveryState): 
       if (++state.seen > MAX_ENTRIES) {
         state.coverageGaps.push({ path, reason: "entry-limit" });
         state.stopped = true;
-      } else visit(root, abs, depth, entry, state);
+      } else visit(root, { abs, real: realAbs }, depth, entry, state);
     }
   } catch {
     state.coverageGaps.push({ path, reason: "directory-read" });
   } finally {
+    state.ancestors.delete(realAbs);
     try {
       directory?.closeSync();
     } catch {
@@ -198,9 +249,42 @@ export function discoverInstructionFiles(
     stopped: false,
     match,
     pluginMdDirs: [],
+    ancestors: new Set(),
   };
-  walk(root, root, 0, state);
+  walk(root, root, realOrSelf(root), 0, state);
   return { files: state.files.sort(), coverageGaps: state.coverageGaps };
+}
+
+function realOrSelf(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * Selected files whose real path lies outside `root`, reached through a file or folder link.
+ * They are read, because the agent reads them, and named so a reader knows they are not in the repo.
+ */
+export function filesOutsideRoot(
+  root: string,
+  files: readonly string[],
+): { file: string; target: string }[] {
+  const realRoot = realOrSelf(root);
+  const outside: { file: string; target: string }[] = [];
+  for (const file of files) {
+    let target: string;
+    try {
+      target = realpathSync(join(root, file));
+    } catch {
+      continue;
+    }
+    const rel = relative(realRoot, target);
+    if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+      outside.push({ file, target });
+  }
+  return outside;
 }
 
 /** File-list convenience API. Use discoverInstructionFiles to assess coverage. */

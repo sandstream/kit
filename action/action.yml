@@ -14,7 +14,7 @@ inputs:
   version:
     description: "Pinned sandstream-kit npm version to run"
     required: false
-    default: "7.9.0"
+    default: "7.10.0"
   kit-toml:
     description: "Path to .kit.toml (relative to repo root)"
     required: false

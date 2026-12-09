@@ -55,7 +55,7 @@ Where `npm audit` / Snyk flag *known CVEs*, bumblebee flags *known compromises*:
 
 **How kit ships it (no Go toolchain required):**
 - The pinned release binary is downloaded from GitHub Releases, verified against a SHA-256 embedded in kit (`src/bumblebee.ts` → `TARBALL_CHECKSUMS`), and cached under `~/.kit/tools/bumblebee/<version>/`.
-- The release bundles the official `threat_intel/` exposure catalogs; kit points `--exposure-catalog` at them.
+- The release bundles the official `threat_intel/` exposure catalogs; kit points `--exposure-catalog` at them. Inside an agent session kit detects (Claude Code by `CLAUDECODE=1`, Codex by `CODEX_THREAD_ID`), it does not download: an uncached scanner is reported as a gap (*not installed — download skipped in a … session*) until a person runs `kit check` in their own terminal, sets `KIT_BUMBLEBEE_BIN`, or sets `KIT_ALLOW_DOWNLOAD=1`. Other harnesses are not detected and keep the download.
 - The check runs as part of `kit check` and `kit ci` (category `supply-chain`). It **never fails CI on infrastructure problems** — an unreachable download or unsupported platform downgrades to a `warn`. A `fail` means an actual catalog match.
 
 **Default scope:**
@@ -67,7 +67,7 @@ Where `npm audit` / Snyk flag *known CVEs*, bumblebee flags *known compromises*:
 | Variable | Effect |
 |----------|--------|
 | `KIT_BUMBLEBEE=0` | Skip the check entirely |
-| `KIT_NO_DOWNLOAD=1` | Never fetch the binary (warn if not already cached) |
+| `KIT_NO_DOWNLOAD=1` / `KIT_ALLOW_DOWNLOAD=1` | Never fetch the binary (warn if not already cached) / fetch it inside an agent session too (off there by default; `KIT_NO_DOWNLOAD=1` wins) |
 | `KIT_BUMBLEBEE_PROFILE` | `baseline` (default) \| `project` \| `deep` |
 | `KIT_BUMBLEBEE_ROOTS` | Comma-separated roots, e.g. `.` for the repo (required for `deep`) |
 | `KIT_BUMBLEBEE_BIN` | Use a pre-installed bumblebee instead of downloading |

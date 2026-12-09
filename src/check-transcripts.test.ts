@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { checkTranscriptSecrets } from "./check-transcripts.js";
 import { evidenceFor, indexResults } from "./coverage/coverage.js";
 import { gateStatus } from "./security-types.js";
+import { securityCheckToJson } from "./check-run.js";
 import type { TranscriptScan } from "./scan-transcripts.js";
 import { actionableFindings, securityFindingToSync } from "./findings-track.js";
 
@@ -12,7 +13,7 @@ const HIT = {
     {
       label: "aws-access-key",
       preview: "AKIA…ZZ",
-      evidence: { file: "transcript.jsonl", line: 1, pattern: "aws-access-key" },
+      evidence: { file: "/home/u/.claude/projects/p/a.jsonl", line: 3, pattern: "aws-access-key" },
     },
   ],
 };
@@ -42,6 +43,17 @@ describe("checkTranscriptSecrets", () => {
     assert.deepEqual(r.files, [HIT.file]);
     assert.match(r.suggestion ?? "", /rotate/i);
     assert.ok(!r.detail.includes("AKIA"));
+    const json = securityCheckToJson(r);
+    assert.deepEqual(json.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [{ file: HIT.file, line: 3, pattern: "aws-access-key" }],
+        },
+      },
+    ]);
+    assert.doesNotMatch(JSON.stringify(json), /AKIA/);
   });
 
   it("opens a rotation item: the warning is tracked, with a stable key", async () => {
@@ -77,8 +89,13 @@ describe("transcript coverage at the gate", () => {
   });
 
   it("blocks strict checks on partial scope and keeps the findings", async () => {
+    const next = {
+      label: "stripe-key",
+      preview: "fixture-only-preview",
+      evidence: { file: HIT.file, line: 8, pattern: "stripe-key" },
+    };
     const row = await checkTranscriptSecrets(async () => ({
-      ...scanned([HIT]),
+      ...scanned([{ ...HIT, findings: [...HIT.findings, next] }]),
       gaps: { unreadable: 1 },
       evidenceStatus: "partial",
     }));
@@ -89,6 +106,16 @@ describe("transcript coverage at the gate", () => {
     assert.deepEqual(row.files, [HIT.file]);
     assert.match(row.detail, /Coverage unverified.*unreadable/);
     assert.equal(evidenceFor(["scan-transcripts"], indexResults([row])), "unrun");
+    const json = securityCheckToJson(row);
+    assert.equal(json.scanIncomplete, true);
+    assert.deepEqual(
+      json.findingSources?.map(({ evidence }) => evidence),
+      [
+        { status: "located", locations: [{ file: HIT.file, line: 3, pattern: "aws-access-key" }] },
+        { status: "located", locations: [{ file: HIT.file, line: 8, pattern: "stripe-key" }] },
+      ],
+    );
+    assert.doesNotMatch(JSON.stringify(json), /AKIA|fixture-only-preview/);
   });
 
   it("allows coverage after a complete empty scan", async () => {

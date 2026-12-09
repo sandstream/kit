@@ -285,6 +285,49 @@ it("rejects package names that lose their identity during an APKINDEX join", asy
   assert.match(row.detail, /invalid package name/);
 });
 
+it("exposes each advisory at the physical package line in the signed comparison", async (t) => {
+  const root = repo(t);
+  const otherFile = "Dockerfile.second copy";
+  const otherAdvisory = "CVE-2026-12346";
+  writeFileSync(
+    join(root, "Dockerfile"),
+    [
+      "FROM alpine:3.24",
+      "# The package floor starts on the next continued line.",
+      "RUN apk add " + String.fromCharCode(92),
+      "  'example-lib>=1-r0' " + String.fromCharCode(92),
+      "  'example-lib>=2-r0'",
+    ].join("\r\n"),
+  );
+  writeFileSync(join(root, otherFile), "FROM alpine:3.24\nRUN apk add 'example-lib>=1-r0'\n");
+  const comparison = {
+    ...main,
+    packages: [
+      { pkg: { name: "example-source", secfixes: { "2-r0": [advisory, otherAdvisory] } } },
+    ],
+  };
+  const result = securityCheckToJson(
+    await checkApkFloorsFixture(
+      root,
+      sources({ "main.json": Buffer.from(JSON.stringify(comparison)) }),
+      {},
+    ),
+  );
+  assert.equal(result.status, "warn");
+  assert.equal(result.severity, "high");
+  assert.equal(result.evidenceStatus, "complete");
+  assert.deepEqual(result.findingSources, [
+    ...[advisory, otherAdvisory].map((pattern) => ({
+      package: { ecosystem: "apk", name: "example-lib", version: "1-r0" },
+      evidence: { status: "located", locations: [{ file: "Dockerfile", line: 4, pattern }] },
+    })),
+    ...[advisory, otherAdvisory].map((pattern) => ({
+      package: { ecosystem: "apk", name: "example-lib", version: "1-r0" },
+      evidence: { status: "located", locations: [{ file: otherFile, line: 2, pattern }] },
+    })),
+  ]);
+});
+
 it("labels a finding preliminary when a missing index can change the package origin", async (t) => {
   const root = repo(t, "1-r0");
   const localMain = Buffer.from(JSON.stringify({ ...main, packages: fixes }));
@@ -298,6 +341,7 @@ it("labels a finding preliminary when a missing index can change the package ori
   );
   assert.equal(partial.didNotRun, true);
   assert.equal(partial.hasFindings, undefined);
+  assert.equal(partial.findingSources, undefined);
   assert.equal(partial.severity, "medium");
   assert.match(partial.detail, /preliminary findings with incomplete origin data/);
   assert.match(partial.detail, new RegExp(advisory));

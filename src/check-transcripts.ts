@@ -1,5 +1,6 @@
 import type { SecurityCheckResult } from "./security-types.js";
 import { sanitizeDisplayText } from "./display-text.js";
+import { reportedSourceEvidence } from "./reported-source-evidence.js";
 import { scanTranscripts, transcriptCoverageDetail } from "./scan-transcripts.js";
 
 type Scan = typeof scanTranscripts;
@@ -46,6 +47,13 @@ function transcriptCheck(scan: Awaited<ReturnType<Scan>>): SecurityCheckResult {
     status: "warn",
     severity: "high",
     hasFindings: true,
+    expectedLocatedFindingCount: total,
+    findingSources: hits.flatMap(({ findings }) =>
+      findings.map(({ evidence }) => ({
+        severity: "high" as const,
+        evidence: reportedSourceEvidence(evidence),
+      })),
+    ),
     detail: `${total} potential secret(s) in ${hits.length} transcript/cache file(s). ${coverage}`,
     files: hits.map((hit) => sanitizeDisplayText(hit.file)),
     suggestion:

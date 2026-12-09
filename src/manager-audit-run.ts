@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { AuditOutcome, AuditRunner } from "./advisory-baseline.js";
 import { readBunAuditEvidence } from "./bun-audit-evidence.js";
@@ -173,12 +173,21 @@ export function runManagerAudit(
       evidenceStatus: "missing",
     };
   }
-  if (managerScopeChanged(scope))
+  const scopeIsCurrent = () => !managerScopeChanged(scope);
+  if (!scopeIsCurrent())
     return {
       ...outcome,
       manager,
       error: "audit inputs changed during the scan",
       evidenceStatus: "stale",
     };
-  return { ...outcome, manager };
+  return {
+    ...outcome,
+    manager,
+    ...(scope.gap ? {} : { lockfile: basename(scope.inputs[0].path) }),
+    ...(!outcome.error &&
+      (outcome.evidenceStatus === "complete" || outcome.evidenceStatus === "complete-empty") && {
+        scopeIsCurrent,
+      }),
+  };
 }

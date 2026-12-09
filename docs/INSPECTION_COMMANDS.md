@@ -136,9 +136,12 @@ Missing results, a stopped run, or a reported execution error indicate a coverag
 A partial report with readable findings prints them and adds `"coverage": "partial"` to JSON output.
 A partial report without findings exits 1. Kit reads SARIF 2.1.0.
 SARIF findings include `sourceEvidence` in JSON. A located finding gives the report's file URI,
-physical line, and rule ID when the result names one. Kit accepts direct and indexed artifact locations. A finding with
-missing or invalid source coordinates remains visible and states that evidence status.
-`kit scan --sarif` exports the validated locations.
+physical line, and source pattern when the report names one. Kit accepts direct and indexed artifact locations.
+A finding with missing or invalid source coordinates remains visible and states that evidence status.
+Invalid artifact references leave coverage incomplete and retain any readable locations.
+`kit scan --sarif` exports the validated locations and preserves their source patterns on reimport.
+When a location has no line, Kit keeps its validated file and pattern labels. The export keeps these labels without adding a physical position.
+During a scan, Kit keeps SARIF findings with different fingerprints separate unless they share an advisory ID.
 Kit applies a SARIF suppression only when each mark is accepted and has a `justification` of at least
 eight characters after trimming. A mark with no status counts as accepted.
 Kit keeps results with an unreasoned mark and reports their count.
@@ -149,7 +152,10 @@ reports it as `inSourceSuppressions` in JSON.
 An OSV package without advisories must include a name, version, and ecosystem, or a full Git commit hash.
 Kit accepts the package inventory from OSV-Scanner's `--all-packages` output.
 An advisory group that refers to a missing advisory makes the report incomplete.
-Kit retains the advisories it can read.
+Kit retains the advisories it can read. An invalid source record makes the import incomplete.
+A missing source record leaves the advisory visible with the available labels.
+OSV findings retain the reported file with its package version or Git revision.
+The SARIF result property `sandstreamKit/findingSources` keeps this association through export and import.
 
 `kit scan` reports incomplete delegates separately from their findings.
 Kit merges findings from several delegates by advisory id (CVE or GHSA), or by finding name when there is none.
@@ -226,6 +232,10 @@ together with `ok: false`, `error` (the gap), `coverage: "partial"` and `reportG
 `findings.json` itself cannot be parsed, the error is the gap alone. An empty `findings.json` from
 an unfinished run is not evidence of a clean target. A ledger unit cannot be tied to one finding,
 so an unfinished unit fails the whole run.
+
+The JSON report includes each distinct trace location in order, with its file and line.
+A simple step kind becomes part of the pattern identifier. Other steps use a generic trace pattern.
+Kit omits trace descriptions and scope text.
 A damaged Cloudflare report retains readable findings with unique fingerprints.
 A report without readable findings exits 1 if its coverage is incomplete.
 JSON errors include `ok: false`, `error` and an evidence status in `reportGap`.
@@ -282,9 +292,14 @@ image ID to a temporary archive. Kit compares OSV's reported layer digests with 
 image in order. If Kit cannot bind the scan to the image, it keeps the findings and reports
 unverified coverage.
 Trivy requires a reported target for the scan type.
+The JSON security check keeps the advisory ID, package, version, and reported file when available.
+A language dependency gets a line when one package inventory entry in the same local target supplies one position.
+Kit matches the package name and version and also requires the same package ID when Trivy reports one.
+Ambiguous or unavailable positions keep the reported labels. The lines come from Trivy's report.
 A Trivy scan of the project must report the local tree: `filesystem` for a plain directory, or `repository` for a git root, which Trivy 0.76 reports for an ordinary clone. Kit reads both the same way.
 An image, VM, SBOM, cloud-account or remote-repository report is unsupported for these checks.
 Its configuration check compares the report with discovered Dockerfile, Compose, and Terraform targets.
+A configuration finding keeps its rule ID. It gets a line when the discovered file has a valid start line in Trivy's cause metadata.
 Terraform targets match by directory. If a scanner omits a Compose file, its coverage remains unverified.
 The filesystem check covers files and does not inspect a built image.
 
@@ -298,12 +313,89 @@ The JSON check keeps advisory IDs and package references for each finding, inclu
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
 npm audit does not supply physical line numbers.
 
+## Code guardrail finding evidence
+
+JSON output includes the file, line and rule ID when a code guardrail finding has a valid position.
+A continued command uses its first line. A finding with an invalid position still fails the check. The report omits secret values.
+A rule-specific `kit-ignore` comment requires a reason of at least eight characters after trimming spaces.
+
+## Git fallback secret evidence
+
+When TruffleHog is unavailable, Kit scans tracked working-tree text.
+The JSON check reports the file, line and pattern for provider-shaped keys and generic Git grep matches.
+Generic matches remain unverified. The report omits matched values.
+If a candidate file cannot be read, the check reports partial coverage and keeps the findings it has.
+
+## Unpinned action evidence
+
+The GitHub Actions audit reports one warning for each unpinned action and reference in a workflow.
+The JSON output includes every physical line that uses that reference. Text inside a YAML block scalar does not count as a workflow step.
+
+## Workflow job evidence
+
+The GitHub Actions audit points to the job-level `if:` key when its condition can skip a check.
+For an npm install in a job with credentials, the audit points to the command in that job's `run` step.
+A command continuation and its options stay within that step.
+
+## Workflow permission evidence
+
+The GitHub Actions audit points to the grant for workflow-level ID tokens and unused job ID tokens.
+For model permissions, it reports the source line of each matching grant.
+
+## Workflow secrets context evidence
+
+The GitHub Actions audit gives one warning per workflow when a step requests the complete secrets context.
+The warning includes the source line for each occurrence.
+
+## Workflow trigger evidence
+
+The GitHub Actions audit reports the physical lines for privileged workflow events and the code they run.
+The merge check uses the events declared in `on:`. Comments and branch filters do not declare events.
+
+## Local CI pipeline evidence
+
+`kit gha-audit --json` reports local GitLab and Bitbucket pipeline findings with their physical source lines.
+Repeated references to the same image keep one warning and list each line.
+An unreadable pipeline file leaves coverage incomplete and does not hide findings from a readable file.
+
+## CI gate and deployment evidence
+
+CI gate coverage lists the source lines where supported security commands appear.
+A missing command has no source line. Unreadable files leave coverage incomplete and retain readable observations.
+Mutable deployment image findings include each readable source line.
+A `kit-ignore L3-image-tag` exception requires a reason with at least eight characters after trimming.
+Kit accepts the exception in a comment on the same line or on the previous line.
+
+## Optional dependency advisory evidence
+
+The optional OSV summary links each known advisory to its package version and the selected lockfile.
+The report uses these as labels because the response supplies no line number.
+When a cache lookup is incomplete, the row keeps known advisories and reports partial evidence.
+The optional summary keeps the existing dependency check verdict.
+
+## Advisory baseline evidence
+
+A missing `.kit/advisories.json` leaves the comparison disabled.
+An unreadable or malformed baseline fails the check. Restore or correct the file before accepting debt.
+If the baseline changes during the audit, Kit marks the comparison stale and preserves the current file.
+`kit security advisories --accept` creates a missing baseline or updates a valid one after a complete audit.
+Before writing, Kit checks that the baseline and audited inputs are still current. Kit serializes its own writers.
+The JSON check retains each new advisory ID and package. A verified audit scope supplies the lockfile.
+A partial audit retains readable new advisories. Only a complete audit can show that an old entry no longer applies.
+
 ## pip-audit finding evidence
 
 The JSON security check keeps each advisory ID with the audited Python package and version.
 Kit uses the first matching pin in `requirements.txt` when the file still matches the bytes it read.
 If the file changes, Kit keeps the finding from the audit snapshot and omits the file and line.
 The result leaves the severity field unset because pip-audit supplies advisory IDs without severity.
+
+## License check evidence
+
+The JSON security check keeps each copyleft finding with its package, version, and license.
+Kit keeps the reported file as a relative path when it is inside the project. The position stays missing.
+Coverage describes the scan report. An incomplete report retains readable findings and leaves coverage unverified.
+An accepted license requires an exact match and a reason in `[licenses.allow]`.
 
 ## Bumblebee finding evidence
 

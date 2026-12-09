@@ -11,7 +11,11 @@
 import type { AdvisoryPackage } from "../advisory-import-fact.js";
 import type { SecurityCheckResult } from "../security-types.js";
 import { readOsvSource } from "../osv-report.js";
-import { reportedFindingLabels, validatedFindingLabel } from "../reported-source-evidence.js";
+import {
+  reportedFindingLabels,
+  validatedFindingLabel,
+  type FindingSource,
+} from "../reported-source-evidence.js";
 import type { RuleRef } from "../rules/catalog.js";
 import { ingestCloudflareAudit } from "./ingest-cloudflare-audit.js";
 import { parseSarif, sarifFindings, type SarifRun, type SuppressionTally } from "./ingest-sarif.js";
@@ -78,8 +82,9 @@ export function parseOsv(json: string): SecurityCheckResult[] {
 function osvFindings(log: OsvLog): SecurityCheckResult[] {
   const out: SecurityCheckResult[] = [];
   for (const r of log.results ?? []) {
-    const file = readOsvSource(r.source)?.path;
-    for (const p of r.packages ?? []) out.push(...osvPackageFindings(p, file));
+    const file = osvSourceFile(r.source);
+    const invalidSource = r.source !== undefined && file === undefined;
+    for (const p of r.packages ?? []) out.push(...osvPackageFindings(p, file, invalidSource));
   }
   return out;
 }
@@ -94,25 +99,51 @@ function osvPackageRef(p: OsvPackage): { package?: AdvisoryPackage } {
   return { package: typeof ecosystem === "string" ? { name, ecosystem } : { name } };
 }
 
-function osvPackageFindings(p: OsvPackage, file?: string): DependencyFinding[] {
+function osvSourceFile(value: unknown): string | undefined {
+  const source = readOsvSource(value);
+  return source && validatedFindingLabel(source.type)
+    ? validatedFindingLabel(source.path)
+    : undefined;
+}
+
+function osvFindingAssociation(pkg: OsvPackage["package"]) {
+  const name = validatedFindingLabel(pkg?.name);
+  const version = validatedFindingLabel(pkg?.version);
+  const ecosystem = validatedFindingLabel(pkg?.ecosystem);
+  const revision = pkg?.commit;
+  const target: Pick<FindingSource, "package" | "revision"> = {
+    ...(name && ecosystem && { package: { ecosystem, name, ...(version && { version }) } }),
+    ...(isGitCommitHash(revision) && { revision }),
+  };
+  return { affected: name && version ? [{ name, version }] : undefined, target };
+}
+
+function osvPackageFindings(
+  p: OsvPackage,
+  file: string | undefined,
+  invalidSource: boolean,
+): DependencyFinding[] {
   const name = p.package?.name ?? "(package)";
   const ver = p.package?.version ? `@${p.package.version}` : "";
-  const affectedName = validatedFindingLabel(p.package?.name);
-  const affectedVersion = validatedFindingLabel(p.package?.version);
-  return (p.vulnerabilities ?? []).map((v) => ({
-    category: "dependency",
-    name: `${name}${ver}: ${v.id ?? "vuln"}`,
-    status: "fail",
-    detail: v.summary ?? v.id ?? "known vulnerability",
-    severity: osvSeverity(v),
-    rule: OSV_RULE,
-    sourceEvidence: reportedFindingLabels(file, v.id),
-    ...(affectedName && affectedVersion
-      ? { affected: [{ name: affectedName, version: affectedVersion }] }
-      : {}),
-    ...osvAliases(v),
-    ...osvPackageRef(p),
-  }));
+  const { affected, target } = osvFindingAssociation(p.package);
+  return (p.vulnerabilities ?? []).map((v) => {
+    const severity = osvSeverity(v);
+    const labels = reportedFindingLabels(file, v.id);
+    const evidence = invalidSource ? { ...labels, status: "invalid" as const } : labels;
+    return {
+      category: "dependency",
+      name: `${name}${ver}: ${v.id ?? "vuln"}`,
+      status: "fail",
+      detail: v.summary ?? v.id ?? "known vulnerability",
+      severity,
+      rule: OSV_RULE,
+      sourceEvidence: evidence,
+      findingSources: [{ severity, evidence, ...target }],
+      ...(affected && { affected }),
+      ...osvAliases(v),
+      ...osvPackageRef(p),
+    };
+  });
 }
 
 const ADVISORY_ALIAS = /^(CVE-\d{4}-\d{4,7}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})$/i;
@@ -321,7 +352,12 @@ function osvPackage(value: unknown): value is OsvPackage {
 }
 
 function osvResult(value: unknown): value is OsvResult {
-  return isRecord(value) && Array.isArray(value.packages) && value.packages.every(osvPackage);
+  return (
+    isRecord(value) &&
+    (value.source === undefined || osvSourceFile(value.source) !== undefined) &&
+    Array.isArray(value.packages) &&
+    value.packages.every(osvPackage)
+  );
 }
 
 function readableOsvIdentity(value: unknown): OsvPackage["package"] {
@@ -478,11 +514,16 @@ export function ingestSarifReport(parsed: unknown): IngestOutcome {
   if (runs.length === 0) return reportFailure("missing", "SARIF log contains no runs");
   const readable = runs.map(readableSarifRun).filter(isRecord);
   const normalized = readable as SarifRun[];
-  const tally = { suppressed: 0, inSourceSuppressions: 0, unjustifiedSuppressions: 0 };
+  const tally = {
+    suppressed: 0,
+    inSourceSuppressions: 0,
+    unjustifiedSuppressions: 0,
+    malformedEvidence: false,
+  };
   const findings = sarifFindings({ runs: normalized }, tally);
   const declared = kitScanCoverage(normalized);
   const counted = sarifCoverage(readable, findings, {
-    malformed: !runs.every(sarifRun) || declared.malformed,
+    malformed: !runs.every(sarifRun) || declared.malformed || tally.malformedEvidence,
     declaredPartial: declared.partial,
   });
   const outcome = withSarifSuppressions(counted, tally);

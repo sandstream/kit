@@ -17,19 +17,22 @@
  * kit has no pattern for. Their hits are `upstream`, by gitleaks rule id: unverified shapes from
  * another project's data, reported apart from kit's own.
  */
-import { lstat, readFile } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { skipsBasicScan } from "./basic-scan-skip.js";
 import type { ScannerGap } from "./check-scanner-evidence.js";
 import { tokenChecksum } from "./secret-token-checksum.js";
 import { fallbackGitleaksRules, GITLEAKS_MAX_BYTES, gitleaksRuleHits } from "./gitleaks-rules.js";
+import { locateSecretMatches, type FindingEvidence } from "./finding-evidence.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
-import { SECRET_PATTERNS } from "./utils/redactSecrets.js";
+import { SECRET_PATTERNS, type SecretMatch } from "./utils/redactSecrets.js";
 
 export interface ProviderSecretHit {
   file: string;
   labels: string[];
+  locations: FindingEvidence[];
 }
 
 const NOT_PROVIDER_SHAPED = new Set([
@@ -109,15 +112,33 @@ function counts(label: string, raw: string): boolean {
   return !isRepeatPlaceholder(raw) && !isDocumentedExample(label, raw);
 }
 
-/** Pure: the provider-shaped labels the shared patterns find in one file's text. */
-export function providerSecretLabels(text: string): string[] {
-  const labels = new Set<string>();
+function providerSecretMatches(text: string): SecretMatch[] {
+  const matches: SecretMatch[] = [];
   for (const { re, label } of PROVIDER_PATTERNS) {
     for (const m of text.matchAll(new RegExp(re.source, re.flags))) {
-      if (counts(label, m[0])) labels.add(label);
+      if (counts(label, m[0])) matches.push({ label, offset: m.index, preview: "[REDACTED]" });
     }
   }
-  return [...labels].sort();
+  return matches;
+}
+
+function providerLabels(matches: SecretMatch[]): string[] {
+  return [...new Set(matches.map(({ label }) => label))].sort();
+}
+
+/** Pure: the provider-shaped labels the shared patterns find in one file's text. */
+export function providerSecretLabels(text: string): string[] {
+  return providerLabels(providerSecretMatches(text));
+}
+
+function providerHit(file: string, text: string): ProviderSecretHit | undefined {
+  const matches = providerSecretMatches(text);
+  if (!matches.length) return undefined;
+  const lines = new Map<string, FindingEvidence>();
+  for (const { evidence } of locateSecretMatches(file, text, matches)) {
+    lines.set(`${evidence.line}:${evidence.pattern}`, evidence);
+  }
+  return { file, labels: providerLabels(matches), locations: [...lines.values()] };
 }
 
 async function candidateFiles(root: string): Promise<{ files: string[]; gap?: ScannerGap }> {
@@ -126,27 +147,35 @@ async function candidateFiles(root: string): Promise<{ files: string[]; gap?: Sc
     timeout: 20_000,
     cwd: root,
   });
-  const files = run.stdout.split("\0").filter(Boolean);
-  if (run.ok || (run.exitCode === 1 && !run.stderr)) return { files };
+  const paths = run.stdout.split("\0");
+  const tail = paths.pop();
+  const files = paths.filter(Boolean);
+  const noMatches = run.exitCode === 1 && !run.noNumericExitStatus && !run.stdout;
+  if (!tail && !run.stderr && (run.ok || noMatches)) return { files };
   return {
     files,
     gap: { status: "partial", reason: "Git grep could not list every tracked file for key shapes" },
   };
 }
 
-async function readTracked(root: string, file: string): Promise<string | "oversize" | null> {
+type TrackedContents = { text: string } | { status: "oversize" | "unreadable" };
+
+async function readTracked(root: string, file: string): Promise<TrackedContents> {
   try {
-    const info = await lstat(join(root, file));
-    if (!info.isFile()) return null;
-    if (info.size > MAX_FILE_BYTES) return "oversize";
-    return await readFile(join(root, file), "utf8");
+    const path = join(root, file);
+    const info = await lstat(path);
+    if (!info.isFile()) return { status: "unreadable" };
+    if (info.size > MAX_FILE_BYTES) return { status: "oversize" };
+    const bytes = readRegularFileBytesIfPresent(path, MAX_FILE_BYTES);
+    return bytes ? { text: bytes.toString("utf8") } : { status: "unreadable" };
   } catch {
-    return null;
+    return { status: "unreadable" };
   }
 }
 
 interface Limits {
   oversize: number;
+  unreadable: number;
   capped: boolean;
   /** Files read for kit's patterns but over the cap for gitleaks' rules. */
   overUpstreamCap: number;
@@ -157,6 +186,7 @@ interface Limits {
 function limitGap(l: Limits): ScannerGap | undefined {
   const parts: string[] = [];
   if (l.oversize) parts.push(`${l.oversize} file(s) over ${MAX_FILE_BYTES} bytes were not read`);
+  if (l.unreadable) parts.push(`${l.unreadable} candidate file(s) could not be read`);
   if (l.capped) parts.push(`only the first ${MAX_FILES} candidate files were read`);
   if (l.overUpstreamCap) {
     parts.push(
@@ -187,21 +217,29 @@ export async function scanTrackedProviderSecrets(root: string): Promise<TrackedS
   const rules = fallbackGitleaksRules();
   const hits: ProviderSecretHit[] = [];
   const upstream: ProviderSecretHit[] = [];
-  const limits: Limits = { oversize: 0, capped: files.length > MAX_FILES, overUpstreamCap: 0 };
+  const limits: Limits = {
+    oversize: 0,
+    unreadable: 0,
+    capped: files.length > MAX_FILES,
+    overUpstreamCap: 0,
+  };
   if (rules instanceof Error) limits.upstreamError = rules.message;
   for (const file of files.slice(0, MAX_FILES)) {
-    const text = await readTracked(root, file);
-    if (text === "oversize") limits.oversize++;
-    if (typeof text !== "string" || text === "oversize") continue;
-    const labels = providerSecretLabels(text);
-    if (labels.length) hits.push({ file, labels });
+    const contents = await readTracked(root, file);
+    if ("status" in contents) {
+      if (contents.status === "oversize") limits.oversize++;
+      else limits.unreadable++;
+      continue;
+    }
+    const hit = providerHit(file, contents.text);
+    if (hit) hits.push(hit);
     if (rules instanceof Error) continue;
-    if (Buffer.byteLength(text) > GITLEAKS_MAX_BYTES) {
+    if (Buffer.byteLength(contents.text) > GITLEAKS_MAX_BYTES) {
       limits.overUpstreamCap++;
       continue;
     }
-    const ids = gitleaksRuleHits(rules, file, text);
-    if (ids.length) upstream.push({ file, labels: ids });
+    const ids = gitleaksRuleHits(rules, file, contents.text);
+    if (ids.length) upstream.push({ file, labels: ids, locations: [] });
   }
   const gap = listed.gap ?? limitGap(limits);
   return {
