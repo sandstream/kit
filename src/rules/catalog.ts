@@ -42,7 +42,7 @@ const owasp = (num: string, slug: string, title: string): RuleRef => ({
 const kit = (id: string, title: string): RuleRef => ({
   id: `kit:${id}`,
   source: "kit",
-  ref: `https://github.com/sandstream/kit/blob/master/docs/self-audit.md#${id.toLowerCase()}`,
+  ref: `https://github.com/sandstream/kit/blob/main/docs/self-audit.md#${id.toLowerCase()}`,
   title,
 });
 

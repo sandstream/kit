@@ -230,7 +230,7 @@ in to any vault is always your own account action; kit never does it for you.
 - `kit self-audit --only <rule-id,...>`: Run a subset of rules
 - `kit self-audit --fail-on-warning`: Treat warnings as failures (errors fail by default; warnings do not)
 
-Error-severity findings (missing CI script, reintroduced `|| true`, unguarded import) exit non-zero. It runs in kit's own CI (the `self-audit` job feeds the security gate), warn-only for the first rollout so only error-severity findings block.
+Error-severity findings (missing CI script, reintroduced `|| true`, unguarded import) exit non-zero. [docs/self-audit.md](self-audit.md) tells what each rule catches and how to fix a finding. It runs in kit's own CI (the `self-audit` job feeds the security gate), warn-only for the first rollout so only error-severity findings block.
 
 ### Built-in git hooks
 
