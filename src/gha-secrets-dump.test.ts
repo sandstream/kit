@@ -24,10 +24,22 @@ describe("auditSecretsDump", () => {
     assert.match(rows[0]?.detail ?? "", /toJSON\(secrets\) on line 11/);
   });
 
-  it("matches other spellings and lists every line", () => {
+  it("matches other spellings and locates every occurrence with CRLF", () => {
     const step =
       "      - run: echo\n        env:\n          A: ${{ tojson( secrets ) }}\n          B: ${{toJson(secrets)}}\n";
-    assert.match(auditSecretsDump(wf(step), "w.yml")[0]?.detail ?? "", /on lines 11, 12/);
+    const rows = auditSecretsDump(wf(step).replaceAll("\n", "\r\n"), "w.yml");
+    assert.equal(rows.length, 1);
+    const [row] = rows;
+    assert.equal(row?.severity, "high");
+    assert.match(row?.detail ?? "", /on lines 11, 12/);
+    assert.deepEqual(row?.findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [11, 12].map((line) => ({
+        file: ".github/workflows/w.yml",
+        line,
+        pattern: "gha-secrets-dump",
+      })),
+    });
   });
 
   it("leaves a named secret, toJSON(vars) and a comment alone", () => {
@@ -40,6 +52,10 @@ describe("auditSecretsDump", () => {
 describe("kit's workflow audit includes it", () => {
   it("reports the row from auditWorkflow", () => {
     const rows = auditWorkflow(wf(DUMP_STEP), "ci.yml");
-    assert.ok(rows.some((r) => r.name === "workflow step takes every secret (ci.yml)"));
+    const row = rows.find((r) => r.name === "workflow step takes every secret (ci.yml)");
+    assert.deepEqual(row?.findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [{ file: ".github/workflows/ci.yml", line: 11, pattern: "gha-secrets-dump" }],
+    });
   });
 });

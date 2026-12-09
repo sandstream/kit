@@ -13,8 +13,9 @@
  * token. Deterministic line scan, no YAML dependency, like the rest of gha-audit.
  */
 import type { SecurityCheckResult } from "./check-security.js";
+import { workflowFindingSource } from "./gha-finding-evidence.js";
 import { parseJobs } from "./gha-skip-gate.js";
-import { at, jobLine, lineOf, topKeyLine } from "./gha-lines.js";
+import { at, jobLine } from "./gha-lines.js";
 
 const ID_TOKEN_RULE = {
   id: "CWE-250",
@@ -50,24 +51,33 @@ const indentOf = (line: string): number => line.length - line.trimStart().length
 const isContent = (line: string): boolean => line.trim() !== "" && !line.trim().startsWith("#");
 const stripComment = (line: string): string => line.replace(/(^|\s)#.*$/, "");
 
-/** Whether the `permissions:` key at `indent` in `lines` grants `id-token: write`. */
-export function grantsIdToken(lines: string[], indent: number): boolean {
+/** The zero-based source line of the grant in the supplied lines. */
+function idTokenGrantOffset(lines: string[], indent: number): number | undefined {
   const at = lines.findIndex(
     (l) => indentOf(l) === indent && /^permissions\s*:/.test(l.trimStart()),
   );
-  if (at < 0) return false;
+  if (at < 0) return undefined;
   const inline = stripComment(lines[at])
     .trim()
     .replace(/^permissions\s*:/, "")
     .trim();
-  if (/^['"]?write-all['"]?$/.test(inline)) return true;
-  if (inline !== "") return /\bid-token\s*:\s*['"]?write\b/.test(inline);
-  for (const line of lines.slice(at + 1)) {
+  if (inline !== "") {
+    const grants =
+      /^['"]?write-all['"]?$/.test(inline) || /\bid-token\s*:\s*['"]?write\b/.test(inline);
+    return grants ? at : undefined;
+  }
+  for (let i = at + 1; i < lines.length; i++) {
+    const line = lines[i];
     if (!isContent(line)) continue;
     if (indentOf(line) <= indent) break;
-    if (/^id-token\s*:\s*['"]?write['"]?$/.test(stripComment(line).trim())) return true;
+    if (/^id-token\s*:\s*['"]?write['"]?$/.test(stripComment(line).trim())) return i;
   }
-  return false;
+  return undefined;
+}
+
+/** Whether the `permissions:` key at `indent` in `lines` grants `id-token: write`. */
+export function grantsIdToken(lines: string[], indent: number): boolean {
+  return idTokenGrantOffset(lines, indent) !== undefined;
 }
 
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -115,8 +125,9 @@ export function auditIdToken(content: string, file: string): SecurityCheckResult
   const lines = content.split(/\r?\n/);
   const out: SecurityCheckResult[] = [];
   const jobs = parseJobs(content);
-  if (grantsIdToken(lines, 0)) {
-    const where = at(file, lineOf(lines, GRANT_LINE, topKeyLine(lines, "permissions") - 1));
+  const topGrant = idTokenGrantOffset(lines, 0);
+  if (topGrant !== undefined) {
+    const where = at(file, topGrant + 1);
     out.push({
       category: "supply-chain",
       name: `workflow-level id-token: write (${file})`,
@@ -128,12 +139,16 @@ export function auditIdToken(content: string, file: string): SecurityCheckResult
       suggestion:
         "set the top-level permissions to read (or {}) and grant id-token: write only on the job that signs, publishes or logs in",
       rule: ID_TOKEN_RULE,
+      findingSources: [
+        workflowFindingSource(file, "gha-workflow-id-token", "medium", [topGrant + 1]),
+      ],
     });
   }
   for (const job of jobs) {
     const body = job.body.split("\n");
     const keyIndent = indentOf(body.find(isContent) ?? "");
-    if (!grantsIdToken(body, keyIndent)) continue;
+    const grant = idTokenGrantOffset(body, keyIndent);
+    if (grant === undefined) continue;
     const users = oidcUsers(body);
     if (users === "unknown" || users.length > 0) continue;
     out.push({
@@ -145,6 +160,9 @@ export function auditIdToken(content: string, file: string): SecurityCheckResult
       suggestion:
         "remove id-token: write from this job; if a step does need it, check that the step is one kit knows (src/gha-id-token.ts)",
       rule: ID_TOKEN_RULE,
+      findingSources: [
+        workflowFindingSource(file, "gha-unused-job-id-token", "low", [job.bodyStartLine + grant]),
+      ],
     });
   }
   return out;

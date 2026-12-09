@@ -26,6 +26,10 @@ describe("auditIdToken: workflow level", () => {
     );
     assert.equal(rows[0].severity, "medium");
     assert.equal(rows[0].rule?.id, "CWE-250");
+    assert.deepEqual(rows[0].findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [{ file: ".github/workflows/w.yml", line: 4, pattern: "gha-workflow-id-token" }],
+    });
   });
 
   it("flags write-all and the flow-map form at top level", () => {
@@ -69,6 +73,10 @@ describe("auditIdToken: job level", () => {
       ["unused id-token: write on job build (w.yml)"],
     );
     assert.equal(rows[0].severity, "low");
+    assert.deepEqual(rows[0].findingSources?.[0]?.evidence, {
+      status: "located",
+      locations: [{ file: ".github/workflows/w.yml", line: 8, pattern: "gha-unused-job-id-token" }],
+    });
   });
 
   it("passes each known OIDC user", () => {
@@ -119,6 +127,38 @@ describe("auditIdToken: job level", () => {
     const rows = auditWorkflow(job("id-token: write", ["- run: npm test"]), "w.yml");
     assert.ok(rows.some((r) => r.name.startsWith("unused id-token: write")));
   });
+});
+
+it("locates both quoted write-all grants and keeps the full-scope findings", () => {
+  const content = [
+    "on: push",
+    'permissions: "write-all"',
+    "jobs:",
+    "  build:",
+    "    permissions: 'write-all' # explicit grant",
+    "    steps:",
+    "      - run: make",
+  ].join("\r\n");
+  const rows = auditWorkflow(content, "w.yml");
+  const fullScope = rows.filter((row) => row.name.includes("permissions: write-all"));
+  const token = rows.filter((row) => row.name.includes("id-token: write"));
+  assert.equal(fullScope.length, 2);
+  assert.ok(!rows.some((row) => /workflow-level (models|copilot-requests):/.test(row.name)));
+  assert.deepEqual(
+    token.map((row) => row.findingSources?.[0]?.evidence),
+    [
+      {
+        status: "located",
+        locations: [{ file: ".github/workflows/w.yml", line: 2, pattern: "gha-workflow-id-token" }],
+      },
+      {
+        status: "located",
+        locations: [
+          { file: ".github/workflows/w.yml", line: 5, pattern: "gha-unused-job-id-token" },
+        ],
+      },
+    ],
+  );
 });
 
 describe("helpers", () => {
