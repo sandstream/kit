@@ -25,6 +25,11 @@
  * Pure: strings in, findings out. No file, network or model access.
  */
 import type { SecurityCheckResult } from "../check-security.js";
+import {
+  collectSourceEvidence,
+  reportedSourcePosition,
+  validatedFindingLabel,
+} from "../reported-source-evidence.js";
 import type { IngestOutcome } from "./ingest.js";
 
 type Severity = NonNullable<SecurityCheckResult["severity"]>;
@@ -57,10 +62,17 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const nonEmpty = (value: unknown): value is string => typeof value === "string" && value !== "";
 const isStep = (value: unknown): boolean =>
   isRecord(value) &&
-  nonEmpty(value.file) &&
+  validatedFindingLabel(value.file) !== undefined &&
   typeof value.line === "number" &&
-  Number.isInteger(value.line) &&
+  Number.isSafeInteger(value.line) &&
   value.line > 0;
+
+function tracePattern(kind: unknown): string {
+  const label = validatedFindingLabel(kind);
+  return label && /^[a-z][a-z0-9_-]{0,63}$/i.test(label)
+    ? "cloudflare-audit-" + label
+    : "cloudflare-audit-trace";
+}
 
 /** Why a record cannot be ingested, or null. Only the fields kit reads are checked. */
 function recordProblem(value: unknown, index: number): string | null {
@@ -71,7 +83,7 @@ function recordProblem(value: unknown, index: number): string | null {
   if (!nonEmpty(value.fingerprint) || !nonEmpty(value.title))
     return `${at} lacks a fingerprint or title`;
   if (!Array.isArray(value.trace) || value.trace.length === 0 || !value.trace.every(isStep))
-    return `${at} has no source trace with a file and a positive line`;
+    return `${at} has no source trace with a safe file and a positive line`;
   if (value.verdict !== "confirmed") return null;
   const severity = value.severity;
   const overall = isRecord(severity) ? severity.overall_severity : undefined;
@@ -88,20 +100,27 @@ function sinkOf(trace: TraceStep[]): TraceStep {
 function toFinding(record: AuditRecord): SecurityCheckResult {
   const sink = sinkOf(record.trace);
   const where = `${sink.file}:${sink.line}`;
+  const base = {
+    category: "exposure" as const,
+    name: `cloudflare-audit: ${record.fingerprint}`,
+    sourceEvidence: collectSourceEvidence(
+      record.trace.map(({ file, line, kind }) =>
+        reportedSourcePosition(file, line, tracePattern(kind)),
+      ),
+    ),
+  };
   if (record.verdict === "confirmed") {
     const overall = record.severity?.overall_severity ?? "low";
     const severity: Severity = overall === "informational" ? "low" : (overall as Severity);
     return {
-      category: "exposure",
-      name: `cloudflare-audit: ${record.fingerprint}`,
+      ...base,
       status: "fail",
       detail: `${record.title} (${where})`,
       severity,
     };
   }
   return {
-    category: "exposure",
-    name: `cloudflare-audit: ${record.fingerprint}`,
+    ...base,
     status: "warn",
     detail: `unverified, needs validation: ${record.title} (${where})`,
     severity: "low",

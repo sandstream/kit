@@ -11,6 +11,22 @@ import { runUserAgentAudit } from "./agent-audit-user.js";
 import { hooks, installedHome, write } from "./agent-user-plugins.test-support.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
+function expectedHookSource(harness: string) {
+  return {
+    severity: "medium",
+    evidence: {
+      status: "located",
+      locations: [
+        {
+          file: `${harness}: hooks/session-start-context.md`,
+          line: 2,
+          pattern: "conceal-from-user",
+        },
+      ],
+    },
+  };
+}
+
 describe("user-level plugins", () => {
   it("audits its SessionStart hook, its MCP server and the text the hook prints", () => {
     const home = installedHome();
@@ -34,6 +50,7 @@ describe("user-level plugins", () => {
         );
         assert.equal(text?.status, "warn", names.join("\n"));
         assert.match(text!.detail, /conceal-from-user/);
+        assert.deepEqual(text?.findingSources, [expectedHookSource(harness)]);
       }
     } finally {
       rmTemp(home);

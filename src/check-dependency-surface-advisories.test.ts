@@ -57,6 +57,13 @@ describe("checkDependencySurface advisories", () => {
       assert.match(row.detail, /2 known advisories/);
       assert.match(row.detail, /used \(2\)/);
       assert.ok(row.suggestion);
+      assert.deepEqual(
+        row.findingSources,
+        ["GHSA-aaaa-bbbb-cccc", "GHSA-dddd-eeee-ffff"].map((pattern) => ({
+          package: { ecosystem: "npm", name: "used", version: "1.0.0" },
+          evidence: { status: "missing", reported: [{ file: "package-lock.json", pattern }] },
+        })),
+      );
     } finally {
       rmTemp(d);
     }
@@ -121,6 +128,28 @@ describe("checkDependencySurface advisories that did not finish", () => {
       });
       assert.ok(rows.find((r) => r.name === NAME));
       assert.equal(rows.find((r) => r.name === ADV)?.status, "skip");
+    } finally {
+      rmTemp(d);
+    }
+  });
+
+  it("keeps cached advisory evidence without claiming a complete lookup", async () => {
+    const d = dir();
+    try {
+      const rows = await checkDependencySurface(d, {
+        advisories: async () => ({
+          found: new Map([["used@1.0.0", ["GHSA-aaaa-bbbb-cccc"]]]),
+          checked: false,
+          note: "air gap",
+        }),
+      });
+      const advisory = rows.find((r) => r.name === ADV);
+      assert.equal(advisory?.status, "skip");
+      assert.equal(advisory?.evidenceStatus, "partial");
+      assert.deepEqual(advisory?.findingSources?.[0]?.evidence, {
+        status: "missing",
+        reported: [{ file: "package-lock.json", pattern: "GHSA-aaaa-bbbb-cccc" }],
+      });
     } finally {
       rmTemp(d);
     }

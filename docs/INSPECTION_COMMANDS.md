@@ -141,6 +141,7 @@ A finding with missing or invalid source coordinates remains visible and states 
 Invalid artifact references leave coverage incomplete and retain any readable locations.
 `kit scan --sarif` exports the validated locations and preserves their source patterns on reimport.
 When a location has no line, Kit keeps its validated file and pattern labels. The export keeps these labels without adding a physical position.
+During a scan, Kit keeps SARIF findings with different fingerprints separate unless they share an advisory ID.
 Kit applies a SARIF suppression only when each mark is accepted and has a `justification` of at least
 eight characters after trimming. A mark with no status counts as accepted.
 Kit keeps results with an unreasoned mark and reports their count.
@@ -228,6 +229,10 @@ together with `ok: false`, `error` (the gap), `coverage: "partial"` and `reportG
 `findings.json` itself cannot be parsed, the error is the gap alone. An empty `findings.json` from
 an unfinished run is not evidence of a clean target. A ledger unit cannot be tied to one finding,
 so an unfinished unit fails the whole run.
+
+The JSON report includes each distinct trace location in order, with its file and line.
+A simple step kind becomes part of the pattern identifier. Other steps use a generic trace pattern.
+Kit omits trace descriptions and scope text.
 A damaged Cloudflare report retains readable findings with unique fingerprints.
 A report without readable findings exits 1 if its coverage is incomplete.
 JSON errors include `ok: false`, `error` and an evidence status in `reportGap`.
@@ -357,6 +362,13 @@ A missing command has no source line. Unreadable files leave coverage incomplete
 Mutable deployment image findings include each readable source line.
 A `kit-ignore L3-image-tag` exception requires a reason with at least eight characters after trimming.
 Kit accepts the exception in a comment on the same line or on the previous line.
+
+## Optional dependency advisory evidence
+
+The optional OSV summary links each known advisory to its package version and the selected lockfile.
+The report uses these as labels because the response supplies no line number.
+When a cache lookup is incomplete, the row keeps known advisories and reports partial evidence.
+The optional summary keeps the existing dependency check verdict.
 
 ## Advisory baseline evidence
 

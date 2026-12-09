@@ -215,13 +215,14 @@ it("accepts a direct URI with either an omitted index or the unset index sentine
   });
 });
 
-it("carries distinct locations through scanner merging and SARIF export", () => {
-  const first = importResults([{ ruleId: "js/rule" }]).findings;
+it("carries distinct locations of the same fingerprint through scanner merging and SARIF export", () => {
+  const fingerprints = { primary: "same-finding" };
+  const first = importResults([{ ruleId: "js/rule", fingerprints }]).findings;
   const indexed = importResults([
-    { ruleIndex: 0, locations: [location({ index: 0 }, 2)] },
+    { ruleIndex: 0, fingerprints, locations: [location({ index: 0 }, 2)] },
   ]).findings;
   const direct = importResults([
-    { ruleId: "js/rule", locations: [location({ uri: "src/direct.ts" }, 5)] },
+    { ruleId: "js/rule", fingerprints, locations: [location({ uri: "src/direct.ts" }, 5)] },
   ]).findings;
   const merged = mergeFindings([
     { id: "first", findings: first },
