@@ -115,7 +115,7 @@ describe("main: configuration errors", { skip }, () => {
     assert.match(r.stderr, /Error: \.kit\.toml not found in /);
     assert.match(
       r.stderr,
-      /Create a \.kit\.toml to define your project's tools, services, and secrets\./,
+      /Run 'kit init' to generate a \.kit\.toml for your project's tools, services, and secrets\./,
     );
   });
 

@@ -26,7 +26,7 @@ describe("openSqlite", () => {
     } as unknown as ReturnType<typeof openSqlite>;
     assert.throws(
       () => execFts5Sql(fakeDb, "CREATE VIRTUAL TABLE x USING fts5(y)"),
-      new RegExp(`Node >=${FTS5_MIN_NODE.replace(/\./g, "\\.")}`),
+      (err: unknown) => err instanceof Error && err.message.includes(`Node >=${FTS5_MIN_NODE}`),
     );
   });
 });
