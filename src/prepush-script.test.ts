@@ -79,7 +79,23 @@ describe("versionMismatches", () => {
 });
 
 describe("testsForChanged", () => {
-  const exists = (p: string) => ["dist/a.test.js", "dist/utils/b.test.js"].includes(p);
+  const exists = (p: string) =>
+    [
+      "dist/a.test.js",
+      "dist/utils/b.test.js",
+      "packages/kit-plugin-fly/dist/index.test.js",
+    ].includes(p);
+
+  it("maps workspace package sources and tests to their compiled test files", async () => {
+    const { testsForChanged } = await lib();
+    assert.deepEqual(
+      testsForChanged(
+        ["packages/kit-plugin-fly/src/index.ts", "packages/kit-plugin-fly/src/index.test.ts"],
+        exists,
+      ),
+      ["packages/kit-plugin-fly/dist/index.test.js"],
+    );
+  });
 
   it("maps a changed source file to its compiled test, when there is one", async () => {
     const { testsForChanged } = await lib();

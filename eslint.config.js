@@ -36,8 +36,8 @@ export const PORTABILITY_RULES = {
       // existsSync(`${dir}/${name}`), readFileSync(dir + "/" + name)
       `${FS_CALLS} > TemplateLiteral.arguments > TemplateElement[value.raw=/\\//]`,
       `${FS_CALLS} > BinaryExpression.arguments[operator="+"] Literal[value=/\\//]`,
-      // const hookPath = `${hooksDir}/${name}`; const dir = root + "/x"
-      `VariableDeclarator[id.name=${PATH_NAME}] > TemplateLiteral.init > TemplateElement[value.raw=/^\\//]`,
+      // const hookPath = `${hooksDir}/${name}`; const dir = root + "/x" (skip URL paths with encodeURIComponent)
+      `VariableDeclarator[id.name=${PATH_NAME}] > TemplateLiteral.init:not(:has(CallExpression[callee.name="encodeURIComponent"])) > TemplateElement[value.raw=/^\\//]`,
       `VariableDeclarator[id.name=${PATH_NAME}] > BinaryExpression.init[operator="+"] Literal[value=/^\\/|\\/$/]`,
     ],
   },
@@ -212,7 +212,7 @@ export default tseslint.config(
     // known SDKs in src/ so the most important invariant is enforced like the command
     // contract (public-surface.test.ts), not left to code review. @modelcontextprotocol
     // (MCP transport) is intentionally NOT banned — it is a protocol, not a model client.
-    files: ["src/**/*.ts"],
+    files: ["src/**/*.ts", "packages/*/src/**/*.ts"],
     rules: {
       "no-restricted-imports": [
         "error",
@@ -250,7 +250,7 @@ export default tseslint.config(
     // Portability rules above, for code that runs on users' machines: src/ without tests.
     // scripts/ is out of scope: CI and contributors run it, and no .mjs script ships
     // (package.json `files` ships only a .sh and a .ps1 from scripts/).
-    files: ["src/**/*.ts"],
+    files: ["src/**/*.ts", "packages/*/src/**/*.ts"],
     ignores: ["**/*.test.ts", "**/*.test-support.ts"],
     plugins: { "kit-portability": portabilityPlugin },
     rules: {

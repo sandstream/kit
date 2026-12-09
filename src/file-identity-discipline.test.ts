@@ -204,10 +204,17 @@ describe("bigintNames and offendersIn", () => {
 describe("file identity discipline", () => {
   it("compares dev/ino only in src/utils/same-file.ts or over bigint stats in tests", () => {
     const offenders: string[] = [];
-    for (const file of sources(SRC)) {
-      const rel = relative(process.cwd(), file);
-      if (rel === HOME || rel === SELF) continue;
-      offenders.push(...offendersIn(rel, readFileSync(file, "utf8")));
+    const roots = [SRC];
+    const pkgsDir = join(process.cwd(), "packages");
+    for (const entry of readdirSync(pkgsDir, { withFileTypes: true })) {
+      if (entry.isDirectory()) roots.push(join(pkgsDir, entry.name, "src"));
+    }
+    for (const rootDir of roots) {
+      for (const file of sources(rootDir)) {
+        const rel = relative(process.cwd(), file);
+        if (rel === HOME || rel === SELF) continue;
+        offenders.push(...offendersIn(rel, readFileSync(file, "utf8")));
+      }
     }
     assert.deepEqual(
       offenders,
