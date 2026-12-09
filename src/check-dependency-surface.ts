@@ -24,10 +24,15 @@ import { graphFromPnpmLock, pnpmLockfileVersion } from "./dependency-surface-pnp
 import { graphFromYarnLock } from "./dependency-surface-yarn.js";
 import { scanSurfaceUsage } from "./dependency-surface-imports.js";
 import {
-  advisoriesPerDirect,
+  advisoryInventory,
   type AdvisoryResult,
   type PackageRef,
 } from "./dependency-surface-advisories.js";
+import {
+  reportedFindingLabels,
+  validatedFindingLabel,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 
 /** Looks up known advisories for packages. Absent means the check does not ask. */
 export type AdvisoryLookup = (packages: PackageRef[]) => Promise<AdvisoryResult>;
@@ -173,6 +178,22 @@ export async function advisoryOptionsFor(root: string): Promise<SurfaceOptions> 
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
+function advisorySources(
+  packages: ReturnType<typeof advisoryInventory>["packages"],
+  source: string,
+): FindingSource[] {
+  return packages.flatMap(({ name, version, ids }) => {
+    const safeName = validatedFindingLabel(name);
+    const safeVersion = validatedFindingLabel(version);
+    return [...new Set(ids)].map((id) => ({
+      ...(safeName && {
+        package: { ecosystem: "npm", name: safeName, ...(safeVersion && { version: safeVersion }) },
+      }),
+      evidence: reportedFindingLabels(source, id),
+    }));
+  });
+}
+
 /**
  * One row for the advisories OSV holds for the lockfile's packages, counted per direct dependency
  * so the heavy source of them is visible. Advisory only: it never moves the verdict. A lookup that
@@ -180,6 +201,7 @@ const plural = (n: number, one: string, many: string): string => `${n} ${n === 1
  */
 async function advisoryRow(
   graph: DepGraph,
+  source: string,
   lookup: AdvisoryLookup,
 ): Promise<SecurityCheckResult | null> {
   let result: AdvisoryResult;
@@ -190,7 +212,8 @@ async function advisoryRow(
     const why = (e instanceof Error ? e.message : String(e)).replace(/[\x00-\x1f\x7f]/g, " ");
     result = { found: new Map(), checked: false, note: `lookup failed: ${why.slice(0, 160)}` };
   }
-  const rows = advisoriesPerDirect(graph, result.found);
+  const { direct: rows, packages } = advisoryInventory(graph, result.found);
+  const findingSources = advisorySources(packages, source);
   const total = new Set(rows.flatMap((r) => r.ids)).size;
   if (!result.checked) {
     const partial =
@@ -200,6 +223,7 @@ async function advisoryRow(
       name: `${NAME}: advisories`,
       status: "skip",
       detail: `Advisories not checked: ${result.note ?? "the lookup did not finish"}.${partial}`,
+      ...(findingSources.length && { findingSources, evidenceStatus: "partial" as const }),
     };
   }
   if (total === 0) return null;
@@ -209,6 +233,7 @@ async function advisoryRow(
     name: `${NAME}: advisories`,
     status: "pass",
     severity: "low",
+    findingSources,
     detail: `${plural(total, "known advisory", "known advisories")} in ${plural(rows.length, "direct dependency", "direct dependencies")}; most through ${listedNames(listed, ", ")}`,
     suggestion:
       "Run `kit check --category security` for severity and fixes. Removing or replacing the dependency that brings the most clears the most.",
@@ -342,9 +367,10 @@ export async function checkDependencySurface(
           manifest.workspaces !== undefined || (await exists(join(root, "lerna.json"))),
       }),
       ...findingRows(report.findings),
-      ...(options.advisories ? [await advisoryRow(loaded.graph, options.advisories)] : []).filter(
-        (r): r is SecurityCheckResult => r !== null,
-      ),
+      ...(options.advisories
+        ? [await advisoryRow(loaded.graph, source, options.advisories)]
+        : []
+      ).filter((r): r is SecurityCheckResult => r !== null),
     ];
   }
   return failure ? [failure] : [];

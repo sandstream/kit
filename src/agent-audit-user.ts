@@ -38,6 +38,7 @@ import { readInstructionFile, scanInstructionText } from "./instruction-scan.js"
 import { pluginLabel, pluginRows, userPlugins, type UserPlugin } from "./agent-user-plugins.js";
 import { pathsReadBy, shownPath } from "./utils/harness-paths.js";
 import { userMcpRows } from "./agent-audit-user-mcp.js";
+import { reportedSourcePosition } from "./reported-source-evidence.js";
 
 /**
  * The user-level folders read, from the harness table (src/utils/harness-paths.ts): Claude Code's
@@ -335,6 +336,9 @@ function instructionFindingRows(
     // to warn against it from the attack (Anthropic's own import-memory skill trips one).
     status: "warn" as const,
     severity: "medium" as const,
+    findingSources: [
+      { severity: "medium", evidence: reportedSourcePosition(f.file, f.line, f.rule) },
+    ],
     detail: `[${f.rule}] ${f.excerpt} (${reach})`,
     suggestion: `read ${shown}; if you did not write this line, find what synced or edited the file`,
   }));
