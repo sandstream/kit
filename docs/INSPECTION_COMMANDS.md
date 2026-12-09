@@ -305,6 +305,19 @@ The JSON check keeps advisory IDs and package references for each finding, inclu
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
 npm audit does not supply physical line numbers.
 
+## Code guardrail finding evidence
+
+JSON output includes the file, line and rule ID when a code guardrail finding has a valid position.
+A continued command uses its first line. A finding with an invalid position still fails the check. The report omits secret values.
+A rule-specific `kit-ignore` comment requires a reason of at least eight characters after trimming spaces.
+
+## Git fallback secret evidence
+
+When TruffleHog is unavailable, Kit scans tracked working-tree text.
+The JSON check reports the file, line and pattern for provider-shaped keys and generic Git grep matches.
+Generic matches remain unverified. The report omits matched values.
+If a candidate file cannot be read, the check reports partial coverage and keeps the findings it has.
+
 ## Unpinned action evidence
 
 The GitHub Actions audit reports one warning for each unpinned action and reference in a workflow.
