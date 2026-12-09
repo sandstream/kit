@@ -30,7 +30,8 @@ Windows ACLs and run as a required Windows CI gate. See
 
 ```bash
 # zero install (also sidesteps npm -g permission issues):
-npx sandstream-kit setup
+npx sandstream-kit init
+# (or `npx sandstream-kit setup` in a repo that already has `.kit.toml`)
 
 # or install globally:
 npm i -g sandstream-kit

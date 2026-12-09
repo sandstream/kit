@@ -1,6 +1,13 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { listServices, findService, getServiceUrl, openService, openInBrowser } from "./open.js";
+import {
+  browserOpenSpec,
+  listServices,
+  findService,
+  getServiceUrl,
+  openService,
+  openInBrowser,
+} from "./open.js";
 
 describe("openService", () => {
   // Force non-interactive so openInBrowser never spawns a real browser window
@@ -168,5 +175,22 @@ describe("openService", () => {
     };
     const url = getServiceUrl("supabase", env);
     assert.equal(url, "https://supabase.com/dashboard/project/abc123");
+  });
+
+  it("builds safe platform browser launch specs (including cmd.exe start on win32)", () => {
+    assert.deepEqual(browserOpenSpec("https://example.com", "darwin"), {
+      cmd: "open",
+      args: ["https://example.com"],
+    });
+    assert.deepEqual(browserOpenSpec("https://example.com", "linux"), {
+      cmd: "xdg-open",
+      args: ["https://example.com"],
+    });
+    assert.deepEqual(browserOpenSpec("https://example.com", "win32"), {
+      cmd: "cmd.exe",
+      args: ["/d", "/s", "/c", "start", "", "https://example.com"],
+    });
+    assert.throws(() => browserOpenSpec("https://example.com&calc.exe", "win32"), /unsafe URL/i);
+    assert.throws(() => browserOpenSpec("file:///etc/passwd", "win32"), /unsafe URL/i);
   });
 });

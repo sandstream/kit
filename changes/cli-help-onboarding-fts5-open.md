@@ -1,0 +1,3 @@
+### Fixed
+
+- **Improved CLI help, onboarding diagnostics, SQLite FTS5 reporting, and Windows browser launch.** `kit <command> --help` now prints accepted flags from `COMMAND_FLAGS`, `kit help` no longer lists `--dry-run` as a global flag (77 commands reject it), `ENOENT` on missing `.kit.toml` and `README.md` Quick start now guide users to `kit init`, `kit doctor` / `kit memory` / `kit status` now detect and surface missing SQLite FTS5 or unreadable memory stores instead of failing silently or reporting `0 messages`, and `openInBrowser` on Windows now invokes `cmd.exe /d /s /c start "" <url>` with URL validation instead of spawning nonexistent `start`.

@@ -260,4 +260,15 @@ describe("kit status: row order and the config-derived rows", () => {
     assert.equal(find(items, "tools"), undefined);
     assert.ok(find(items, "dep-policy"));
   });
+
+  it("surfaces an unreadable memory store as unavailable instead of 0 messages", async () => {
+    const proj = join(tmp, "bad-memory");
+    mkdirSync(proj, { recursive: true });
+    isolate(proj);
+    process.env.KIT_MEMORY_DB = proj; // directory path cannot be opened as a SQLite file
+    const items = await gatherStatus(proj);
+    const mem = find(items, "memory");
+    assert.equal(mem?.ok, false);
+    assert.match(mem?.detail ?? "", /^unavailable \(/);
+  });
 });

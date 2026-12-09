@@ -108,6 +108,32 @@ export function getServiceUrl(name: string, env: Record<string, string>): string
   return service.dashboardUrl(env);
 }
 
+/** Resolve the platform command and argv for opening an http(s) URL in the default browser. */
+export function browserOpenSpec(
+  url: string,
+  plat: NodeJS.Platform = platform(),
+): { cmd: string; args: string[] } {
+  if (plat === "darwin") return { cmd: "open", args: [url] };
+  if (plat === "win32") {
+    // `start` is a cmd.exe builtin, not a standalone binary; validate http(s) and reject
+    // cmd.exe metacharacters before invoking cmd.exe /d /s /c start "" <url>.
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error(`Invalid browser URL: ${url}`);
+    }
+    if (
+      (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+      /[\r\n&|<>^"`%]/.test(url)
+    ) {
+      throw new Error(`Refusing unsafe URL for Windows browser launch: ${url}`);
+    }
+    return { cmd: "cmd.exe", args: ["/d", "/s", "/c", "start", "", url] };
+  }
+  return { cmd: "xdg-open", args: [url] };
+}
+
 /**
  * Open a URL in the default browser.
  * Falls back to printing the URL if opening fails.
@@ -120,11 +146,15 @@ export async function openInBrowser(url: string): Promise<{ success: boolean; me
     return { success: true, message: `Non-interactive — visit: ${url}` };
   }
 
-  // Determine the open command based on platform
-  const cmd = platform() === "darwin" ? "open" : platform() === "win32" ? "start" : "xdg-open";
+  let spec: { cmd: string; args: string[] };
+  try {
+    spec = browserOpenSpec(url);
+  } catch (err) {
+    return { success: false, message: `${(err as Error).message} — visit: ${url}` };
+  }
 
   return new Promise((resolve) => {
-    const child = spawn(cmd, [url], { stdio: "pipe" });
+    const child = spawn(spec.cmd, spec.args, { stdio: "pipe" });
 
     // Set a timeout to consider it successful if no error within 100ms
     const timeout = setTimeout(() => {

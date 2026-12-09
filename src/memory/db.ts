@@ -23,6 +23,7 @@ export type { DisclosedHit, Disclosure, DiscloseOptions } from "./types.js";
 import { summarizeTokens } from "./stats.js";
 import { redactSecrets } from "../utils/redactSecrets.js";
 import { secureFile, secureDir } from "../utils/secure-perms.js";
+import { execFts5Sql } from "../utils/sqlite.js";
 import { findInjection } from "./injection.js";
 import { evaluateWriteGate, writeGateEnforcing, type WriteGateVerdict } from "./write-gate.js";
 import { DEFAULT_MEMORY_CLASS, disclosableClasses, type MemoryClass } from "./class.js";
@@ -244,7 +245,7 @@ END;`);
 }
 
 function migrate(db: DatabaseSync, defaultClass: MemoryClass): void {
-  db.exec(SCHEMA_SQL);
+  execFts5Sql(db, SCHEMA_SQL);
   // v2: pending_actions.verify_passes (N=2 auto-verify confirmation). Add to
   // tables created before this column existed.
   ensureColumn(db, "pending_actions", "verify_passes", "INTEGER NOT NULL DEFAULT 0");

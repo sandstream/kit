@@ -42,6 +42,39 @@ function loadSqlite(): typeof import("node:sqlite") {
   }
 }
 
+/** Lowest Node 22 build verified to ship SQLite with FTS5 enabled (docs/MODULES_BASELINE.md). */
+export const FTS5_MIN_NODE = "22.16.0";
+
+/** Probe whether the current Node runtime's `node:sqlite` includes the FTS5 virtual-table module. */
+export function hasSqliteFts5(): boolean {
+  let db: DatabaseSync | undefined;
+  try {
+    db = openSqlite(":memory:");
+    db.exec("CREATE VIRTUAL TABLE _kit_fts5_probe USING fts5(x)");
+    return true;
+  } catch {
+    return false;
+  } finally {
+    db?.close();
+  }
+}
+
+/** Execute schema SQL that uses FTS5, rewriting a missing-FTS5 error into an actionable message. */
+export function execFts5Sql(db: DatabaseSync, sql: string): void {
+  try {
+    db.exec(sql);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/no such module:\s*fts5/i.test(msg)) {
+      throw new Error(
+        `SQLite FTS5 is unavailable in Node ${process.version}. kit memory requires a Node build with FTS5 enabled (verified from Node >=${FTS5_MIN_NODE}).`,
+        { cause: err },
+      );
+    }
+    throw err;
+  }
+}
+
 /** `new DatabaseSync(path, options)`, loading `node:sqlite` the first time it is called. */
 export function openSqlite(
   path: ConstructorParameters<typeof DatabaseSync>[0],

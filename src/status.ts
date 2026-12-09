@@ -160,13 +160,20 @@ function agentConfigItem(cwd: string): StatusItem {
 }
 
 function memoryItem(): StatusItem {
-  let messages = 0;
+  let messages: number;
   try {
     const db = openMemoryDb();
     messages = getStats(db).messages;
     db.close();
-  } catch {
-    // memory store unavailable: reported as 0
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    return {
+      key: "memory",
+      label: "memory indexed",
+      ok: false,
+      detail: `unavailable (${reason})`,
+      hint: "check memory store permissions or Node >=22.16.0 (SQLite FTS5)",
+    };
   }
   return {
     key: "memory",
