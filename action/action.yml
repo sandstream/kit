@@ -8,15 +8,19 @@ branding:
 
 inputs:
   command:
-    description: "kit command to run: ci, check, install, setup"
+    description: "kit command to run: ci, check, init, install, setup, run, clone, open, context, triage, pkg"
     required: false
     default: "ci"
+  version:
+    description: "Pinned sandstream-kit npm version to run"
+    required: false
+    default: "7.9.0"
   kit-toml:
     description: "Path to .kit.toml (relative to repo root)"
     required: false
     default: ".kit.toml"
   fail-on-warning:
-    description: "Exit with code 1 if warnings are present"
+    description: "Exit with code 1 if warnings are present (applies to ci, check, setup, init)"
     required: false
     default: "false"
   non-interactive:
@@ -48,9 +52,9 @@ runs:
   using: "composite"
   steps:
     - name: Set up Node.js
-      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
-        node-version: "22"
+        node-version: "26"
 
     - name: Run kit
       id: run-kit
@@ -62,12 +66,15 @@ runs:
         KIT_BUMBLEBEE_PROFILE: ${{ inputs.bumblebee-profile }}
         KIT_BUMBLEBEE_ROOTS: ${{ inputs.bumblebee-roots }}
         INPUT_COMMAND: ${{ inputs.command }}
+        INPUT_VERSION: ${{ inputs.version }}
         INPUT_NON_INTERACTIVE: ${{ inputs.non-interactive }}
         INPUT_FAIL_ON_WARNING: ${{ inputs.fail-on-warning }}
       run: |
+        set -euo pipefail
+
         # Validate command is a known kit subcommand to prevent injection.
         case "$INPUT_COMMAND" in
-          check|ci|init|run|clone|open|context|triage|pkg|team)
+          check|ci|init|install|setup|run|clone|open|context|triage|pkg)
             ;;
           *)
             echo "Invalid command: $INPUT_COMMAND"
@@ -75,21 +82,52 @@ runs:
             ;;
         esac
 
-        ARGS="$INPUT_COMMAND"
+        # Validate version pin (no whitespace, shell metacharacters, or floating tags like latest).
+        if ! printf '%s' "$INPUT_VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$'; then
+          echo "Invalid sandstream-kit version pin: $INPUT_VERSION (expected semver like 7.9.0)"
+          exit 1
+        fi
+        KIT_PKG="sandstream-kit@${INPUT_VERSION}"
+
+        ARGS=("$INPUT_COMMAND")
         if [ "$INPUT_NON_INTERACTIVE" = "true" ]; then
-          ARGS="$ARGS --non-interactive"
+          ARGS+=("--non-interactive")
         fi
         if [ "$INPUT_FAIL_ON_WARNING" = "true" ]; then
-          ARGS="$ARGS --fail-on-warning"
+          case "$INPUT_COMMAND" in
+            ci|check|setup|init)
+              ARGS+=("--fail-on-warning")
+              ;;
+          esac
         fi
 
-        # Capture JSON output for the outputs
+        # Run kit ci once, emit compact JSON outputs, and mirror fail/warn checks as PR annotations.
         if [ "$INPUT_COMMAND" = "ci" ]; then
-          JSON_OUT=$(npx --yes sandstream-kit@latest ci --json 2>/dev/null || echo '{"ok":false,"checks":[],"summary":{"passed":0,"failed":1,"warnings":0,"skipped":0}}')
-          PASSED=$(echo "$JSON_OUT" | node -e "process.stdin.resume();let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>console.log(JSON.parse(d).ok))")
-          echo "result=$JSON_OUT" >> "$GITHUB_OUTPUT"
-          echo "passed=$PASSED" >> "$GITHUB_OUTPUT"
+          RC=0
+          JSON_OUT=$(npx --yes "$KIT_PKG" "${ARGS[@]}" --json) || RC=$?
+          COMPACT_JSON=$(printf '%s' "$JSON_OUT" | node -e '
+            let d = "";
+            process.stdin.on("data", c => d += c);
+            process.stdin.on("end", () => {
+              let parsed;
+              try { parsed = JSON.parse(d); }
+              catch { parsed = { ok: false, checks: [], summary: { passed: 0, failed: 1, warnings: 0, skipped: 0 } }; }
+              const esc = (s) => String(s ?? "").replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+              for (const chk of parsed.checks ?? []) {
+                if (chk.status === "fail") process.stderr.write(`::error::${esc(chk.name)}: ${esc(chk.detail)}\n`);
+                else if (chk.status === "warn") process.stderr.write(`::warning::${esc(chk.name)}: ${esc(chk.detail)}\n`);
+              }
+              process.stdout.write(JSON.stringify(parsed));
+            });
+          ')
+          PASSED=$(printf '%s' "$COMPACT_JSON" | node -e 'let d="";process.stdin.on("data",c=>d+=c);process.stdin.on("end",()=>process.stdout.write(String(Boolean(JSON.parse(d).ok))));')
+          {
+            echo "result<<KIT_JSON_EOF"
+            echo "$COMPACT_JSON"
+            echo "KIT_JSON_EOF"
+            echo "passed=$PASSED"
+          } >> "$GITHUB_OUTPUT"
+          exit "$RC"
         fi
 
-        # Run with annotations format
-        npx --yes sandstream-kit@latest $ARGS
+        npx --yes "$KIT_PKG" "${ARGS[@]}"

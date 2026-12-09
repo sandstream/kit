@@ -34,11 +34,14 @@ jobs:
 
 | Input | Description | Default |
 |-------|-------------|---------|
-| `command` | kit command: `ci`, `check`, `install`, `setup` | `ci` |
+| `command` | kit command: `ci`, `check`, `init`, `install`, `setup`, `run`, `clone`, `open`, `context`, `triage`, `pkg` | `ci` |
+| `version` | Pinned `sandstream-kit` npm version to run | `7.9.0` |
 | `kit-toml` | Path to `.kit.toml` | `.kit.toml` |
-| `fail-on-warning` | Exit 1 on warnings | `false` |
+| `fail-on-warning` | Exit 1 on warnings (applies to `ci`, `check`, `setup`, `init`) | `false` |
 | `non-interactive` | No prompts | `true` |
 | `working-directory` | Working directory | `.` |
+| `bumblebee-profile` | Supply-chain scan profile (`baseline`, `project`, `deep`) | `deep` |
+| `bumblebee-roots` | Comma-separated roots for `deep` supply-chain scan | `.` |
 
 ## Outputs
 
