@@ -1,13 +1,61 @@
+import { z } from "zod";
 import {
   collectSourceEvidence,
   reportedFindingLabels,
   reportedPositionSchema,
+  validatedFindingLabel,
+  type FindingSource,
   type ReportedLocation,
   type SourceEvidence,
 } from "./reported-source-evidence.js";
 
 export const SARIF_SOURCE_PATTERN_PROPERTY = "sandstreamKit/sourcePattern";
 export const SARIF_REPORTED_SOURCES_PROPERTY = "sandstreamKit/reportedSources";
+export const SARIF_FINDING_SOURCES_PROPERTY = "sandstreamKit/findingSources";
+
+const reportLabel = z.string().refine((label) => validatedFindingLabel(label) !== undefined);
+const reportedLabels = z
+  .array(
+    z
+      .strictObject({ file: reportLabel.optional(), pattern: reportLabel.optional() })
+      .refine(({ file, pattern }) => file !== undefined || pattern !== undefined),
+  )
+  .optional();
+
+const sarifFindingSource = z.strictObject({
+  severity: z.enum(["critical", "high", "medium", "low"]).optional(),
+  evidence: z.union([
+    z.strictObject({
+      status: z.literal("located"),
+      locations: z.tuple([reportedPositionSchema]).rest(reportedPositionSchema),
+      reported: reportedLabels,
+    }),
+    z.strictObject({ status: z.enum(["missing", "invalid"]), reported: reportedLabels }),
+  ]),
+  package: z
+    .strictObject({
+      ecosystem: reportLabel,
+      name: reportLabel,
+      version: reportLabel.optional(),
+    })
+    .optional(),
+  revision: reportLabel.optional(),
+  via: z.array(reportLabel).optional(),
+});
+
+export function readSarifFindingSources(value: unknown): {
+  sources: FindingSource[];
+  malformed: boolean;
+} {
+  if (value === undefined) return { sources: [], malformed: false };
+  if (!Array.isArray(value)) return { sources: [], malformed: true };
+  const sources: FindingSource[] = [];
+  for (const entry of value) {
+    const parsed = sarifFindingSource.safeParse(entry);
+    if (parsed.success) sources.push(parsed.data);
+  }
+  return { sources, malformed: sources.length !== value.length };
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

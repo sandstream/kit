@@ -108,3 +108,12 @@ export function mergeSourceEvidence(
   // name the line by its own rule or advisory id, and the SARIF export has no field for that id.
   return collectSourceEvidence([before, after], ({ file, line }) => [file, line]);
 }
+
+export function mergeFindingSources(
+  before: FindingSource[] | undefined,
+  after: FindingSource[],
+): FindingSource[] {
+  if (!before) return after;
+  const unique = new Map(before.concat(after).map((source) => [JSON.stringify(source), source]));
+  return [...unique.values()];
+}

@@ -14,6 +14,7 @@ import type { LockPkg } from "./supply-chain.js";
 import type { ScanScopeGap } from "./scan-plan.js";
 import { isQuantumVulnerable, type CryptoUse } from "./crypto-inventory.js";
 import {
+  SARIF_FINDING_SOURCES_PROPERTY,
   SARIF_REPORTED_SOURCES_PROPERTY,
   SARIF_SOURCE_PATTERN_PROPERTY,
 } from "./sarif-source-evidence.js";
@@ -141,6 +142,15 @@ function sarifLevel(sev: SecurityCheckResult["severity"]): "error" | "warning" |
   return sev === "critical" || sev === "high" ? "error" : sev === "medium" ? "warning" : "note";
 }
 
+function sarifResultProperties({ sourceEvidence, findingSources }: SecurityCheckResult) {
+  const reported = sourceEvidence?.reported;
+  const properties = {
+    ...(reported?.length ? { [SARIF_REPORTED_SOURCES_PROPERTY]: reported } : {}),
+    ...(findingSources?.length ? { [SARIF_FINDING_SOURCES_PROPERTY]: findingSources } : {}),
+  };
+  return Object.keys(properties).length ? { properties } : {};
+}
+
 /** kit findings → SARIF 2.1.0 (one run, kit as the tool, rules carry the citation). */
 export function toSarif(
   findings: SecurityCheckResult[],
@@ -180,9 +190,7 @@ export function toSarif(
           ruleId: f.name,
           level: sarifLevel(f.severity),
           message: { text: f.detail ?? f.name },
-          ...(f.sourceEvidence?.reported?.length
-            ? { properties: { [SARIF_REPORTED_SOURCES_PROPERTY]: f.sourceEvidence.reported } }
-            : {}),
+          ...sarifResultProperties(f),
           ...(f.sourceEvidence?.status === "located"
             ? {
                 locations: f.sourceEvidence.locations.map(({ file, line, pattern }) => ({
