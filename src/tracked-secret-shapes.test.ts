@@ -135,8 +135,16 @@ describe("scanTrackedProviderSecrets and the secrets scan row", () => {
       const { hits, gap } = await scanTrackedProviderSecrets(dir);
       assert.equal(gap, undefined);
       assert.deepEqual(hits, [
-        { file: "AGENTS.md", labels: ["ai-api-key"] },
-        { file: "dist/assets/index-a1b2c3.js", labels: ["stripe-key"] },
+        {
+          file: "AGENTS.md",
+          labels: ["ai-api-key"],
+          locations: [{ file: "AGENTS.md", line: 3, pattern: "ai-api-key" }],
+        },
+        {
+          file: "dist/assets/index-a1b2c3.js",
+          labels: ["stripe-key"],
+          locations: [{ file: "dist/assets/index-a1b2c3.js", line: 1, pattern: "stripe-key" }],
+        },
       ]);
     } finally {
       rmTemp(dir);
@@ -165,6 +173,85 @@ describe("scanTrackedProviderSecrets and the secrets scan row", () => {
   });
 });
 
+describe("fallback finding sources", () => {
+  it("keeps each provider location and the unverified Git grep location without exposing values", async () => {
+    const generic = "fixture-only-Z9y7-NoCredential";
+    const dir = repo({
+      "settings.txt": [
+        "# Synthetic fixtures",
+        `STRIPE_KEY=${STRIPE}; another=${STRIPE}`,
+        `OPENAI_API_KEY=${OPENAI}`,
+        `STRIPE_KEY=${STRIPE}`,
+        `token = "${generic}"`,
+      ].join("\r\n"),
+    });
+    try {
+      const r = await fallbackScan(dir);
+      assert.equal(r.status, "fail");
+      assert.deepEqual(r.files, ["settings.txt"]);
+      assert.deepEqual(
+        r.findingSources?.map(({ severity, evidence }) => [severity, evidence]),
+        [
+          [
+            "high",
+            {
+              status: "located",
+              locations: [{ file: "settings.txt", line: 2, pattern: "stripe-key" }],
+            },
+          ],
+          [
+            "high",
+            {
+              status: "located",
+              locations: [{ file: "settings.txt", line: 3, pattern: "ai-api-key" }],
+            },
+          ],
+          [
+            "high",
+            {
+              status: "located",
+              locations: [{ file: "settings.txt", line: 4, pattern: "stripe-key" }],
+            },
+          ],
+          [
+            "medium",
+            {
+              status: "located",
+              locations: [{ file: "settings.txt", line: 5, pattern: "git-grep-secret-assignment" }],
+            },
+          ],
+        ],
+      );
+      assert.equal(
+        [STRIPE, OPENAI, generic].some((value) => JSON.stringify(r).includes(value)),
+        false,
+      );
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  it("preserves readable fallback locations when a tracked candidate is too large", async () => {
+    const dir = repo({
+      "large.txt": "x".repeat(2 * 1024 * 1024) + "\n",
+      "settings.txt": `STRIPE_KEY=${STRIPE}\n`,
+    });
+    try {
+      const r = await fallbackScan(dir);
+      assert.equal(r.status, "fail");
+      assert.equal(r.evidenceStatus, "partial");
+      assert.equal(r.scanIncomplete, true);
+      assert.match(r.detail, /file\(s\) over 2097152 bytes/);
+      assert.deepEqual(r.findingSources?.[0]?.evidence, {
+        status: "located",
+        locations: [{ file: "settings.txt", line: 1, pattern: "stripe-key" }],
+      });
+    } finally {
+      rmTemp(dir);
+    }
+  });
+});
+
 /**
  * gitleaks' rules as pinned data add the vendors kit has no pattern for (kit-research
  * `gitleaks-rules-as-pinned-data-vs-kit`). A Shopify admin token is one: `shpat_` and 32 hex.
@@ -181,8 +268,16 @@ describe("gitleaks' rules in the fallback", () => {
     try {
       const { hits, upstream, gap } = await scanTrackedProviderSecrets(dir);
       assert.equal(gap, undefined);
-      assert.deepEqual(hits, [{ file: "dist/app.js", labels: ["stripe-key"] }]);
-      assert.deepEqual(upstream, [{ file: "config/store.yml", labels: ["shopify-access-token"] }]);
+      assert.deepEqual(hits, [
+        {
+          file: "dist/app.js",
+          labels: ["stripe-key"],
+          locations: [{ file: "dist/app.js", line: 1, pattern: "stripe-key" }],
+        },
+      ]);
+      assert.deepEqual(upstream, [
+        { file: "config/store.yml", labels: ["shopify-access-token"], locations: [] },
+      ]);
     } finally {
       rmTemp(dir);
     }
