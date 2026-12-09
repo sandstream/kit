@@ -13,6 +13,10 @@ import type { SecurityCheckResult } from "./check-security.js";
 import type { LockPkg } from "./supply-chain.js";
 import type { ScanScopeGap } from "./scan-plan.js";
 import { isQuantumVulnerable, type CryptoUse } from "./crypto-inventory.js";
+import {
+  SARIF_REPORTED_SOURCES_PROPERTY,
+  SARIF_SOURCE_PATTERN_PROPERTY,
+} from "./sarif-source-evidence.js";
 
 export interface Component {
   name: string;
@@ -176,13 +180,19 @@ export function toSarif(
           ruleId: f.name,
           level: sarifLevel(f.severity),
           message: { text: f.detail ?? f.name },
+          ...(f.sourceEvidence?.reported?.length
+            ? { properties: { [SARIF_REPORTED_SOURCES_PROPERTY]: f.sourceEvidence.reported } }
+            : {}),
           ...(f.sourceEvidence?.status === "located"
             ? {
-                locations: f.sourceEvidence.locations.map(({ file, line }) => ({
+                locations: f.sourceEvidence.locations.map(({ file, line, pattern }) => ({
                   physicalLocation: {
                     artifactLocation: { uri: file },
                     region: { startLine: line },
                   },
+                  ...(pattern === undefined
+                    ? {}
+                    : { properties: { [SARIF_SOURCE_PATTERN_PROPERTY]: pattern } }),
                 })),
               }
             : {}),

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SecurityCheckResult } from "../check-security.js";
 import { mergeSourceEvidence, type SourceEvidence } from "../reported-source-evidence.js";
+import { firstReportedSarifFile } from "../sarif-source-evidence.js";
 
 type Severity = NonNullable<SecurityCheckResult["severity"]>;
 
@@ -22,7 +23,7 @@ export interface SarifResult {
   level?: string;
   message?: { text?: string };
   locations?: SarifLocation[];
-  properties?: { "security-severity"?: string };
+  properties?: { "security-severity"?: string } & Record<string, unknown>;
   fingerprints?: unknown;
   partialFingerprints?: unknown;
 }
@@ -73,6 +74,8 @@ function fingerprintLocation(res: SarifResult, evidence: SourceEvidence): string
     const { file, line } = evidence.locations[0];
     return `${file}:${line}`;
   }
+  const file = firstReportedSarifFile(evidence);
+  if (file !== undefined) return `${file}:`;
   const { artifactLocation, region } = res.locations?.[0]?.physicalLocation ?? {};
   return `${artifactLocation?.uri ?? ""}:${region?.startLine ?? ""}`;
 }
