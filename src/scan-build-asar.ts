@@ -48,12 +48,13 @@ export async function findAsarSecrets(
       if (bytesRead === 0) break;
       const text = buffer.subarray(0, bytesRead).toString("latin1");
       for (const { label, preview, offset } of findBuildMatches(text)) {
-        const id = `${label}\0${preview}`;
+        const byteOffset = pos + offset;
+        const id = `${label}\0${byteOffset}`;
         if (seen.has(id)) continue;
         seen.add(id);
         const evidence = archiveEvidenceSchema.parse({
           file: rel,
-          byteOffset: pos + offset,
+          byteOffset,
           pattern: label,
         });
         findings.push({ label, preview, evidence });

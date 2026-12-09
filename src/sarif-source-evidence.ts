@@ -1,8 +1,10 @@
 import { z } from "zod";
 import {
   collectSourceEvidence,
+  reportedArchiveEvidenceSchema,
   reportedFindingLabels,
   reportedPositionSchema,
+  validatedFindingFile,
   validatedFindingLabel,
   type FindingSource,
   type ReportedLocation,
@@ -14,24 +16,28 @@ export const SARIF_REPORTED_SOURCES_PROPERTY = "sandstreamKit/reportedSources";
 export const SARIF_FINDING_SOURCES_PROPERTY = "sandstreamKit/findingSources";
 
 const reportLabel = z.string().refine((label) => validatedFindingLabel(label) !== undefined);
+const reportFile = z.string().refine((file) => validatedFindingFile(file) !== undefined);
 const reportedLabels = z
   .array(
     z
-      .strictObject({ file: reportLabel.optional(), pattern: reportLabel.optional() })
+      .strictObject({ file: reportFile.optional(), pattern: reportLabel.optional() })
       .refine(({ file, pattern }) => file !== undefined || pattern !== undefined),
   )
   .optional();
 
+const sarifEvidence = z.union([
+  z.strictObject({
+    status: z.literal("located"),
+    locations: z.tuple([reportedPositionSchema]).rest(reportedPositionSchema),
+    reported: reportedLabels,
+  }),
+  z.strictObject({ status: z.enum(["missing", "invalid"]), reported: reportedLabels }),
+]);
+
 const sarifFindingSource = z.strictObject({
   severity: z.enum(["critical", "high", "medium", "low"]).optional(),
-  evidence: z.union([
-    z.strictObject({
-      status: z.literal("located"),
-      locations: z.tuple([reportedPositionSchema]).rest(reportedPositionSchema),
-      reported: reportedLabels,
-    }),
-    z.strictObject({ status: z.enum(["missing", "invalid"]), reported: reportedLabels }),
-  ]),
+  evidence: sarifEvidence,
+  archiveEvidence: reportedArchiveEvidenceSchema.optional(),
   package: z
     .strictObject({
       ecosystem: reportLabel,
@@ -43,12 +49,24 @@ const sarifFindingSource = z.strictObject({
   via: z.array(reportLabel).optional(),
 });
 
-const sarifFindingSourceWithRawEvidence = sarifFindingSource.extend({ evidence: z.unknown() });
+const sarifFindingSourceWithRawEvidence = sarifFindingSource.extend({
+  evidence: z.unknown().optional(),
+  archiveEvidence: z.unknown().optional(),
+});
 
 function recoverSarifFindingSource(value: unknown): FindingSource | undefined {
   const raw = sarifFindingSourceWithRawEvidence.safeParse(value);
-  if (!raw.success || !isRecord(raw.data.evidence)) return undefined;
-  const { evidence, ...metadata } = raw.data;
+  if (!raw.success) return undefined;
+  const { evidence, archiveEvidence, ...metadata } = raw.data;
+  const archive = reportedArchiveEvidenceSchema.safeParse(archiveEvidence);
+  const parsed = sarifEvidence.safeParse(evidence);
+  const source = { ...metadata, ...(archive.success ? { archiveEvidence: archive.data } : {}) };
+  if (parsed.success) return { ...source, evidence: parsed.data };
+  if (!isRecord(evidence)) {
+    if (!archive.success) return undefined;
+    const labels = reportedFindingLabels(archive.data.file, archive.data.pattern);
+    return { ...source, evidence: { ...labels, status: "invalid" } };
+  }
   const parts = readReportedSources(evidence.reported);
   parts.push({ status: "invalid" });
   if (evidence.status === "located" && Array.isArray(evidence.locations)) {
@@ -57,7 +75,7 @@ function recoverSarifFindingSource(value: unknown): FindingSource | undefined {
       if (parsed.success) parts.push({ status: "located", locations: [parsed.data] });
     }
   }
-  return { ...metadata, evidence: collectSourceEvidence(parts) };
+  return { ...source, evidence: collectSourceEvidence(parts) };
 }
 
 export function readSarifFindingSources(value: unknown): {

@@ -29,11 +29,13 @@ import { readFile, readdir, access } from "node:fs/promises";
 import { join } from "node:path";
 import { undeclaredBuildDirs } from "./client-build-discovery.js";
 import { collectEnvDeclarations, type EnvDeclaration } from "./client-env-declarations.js";
+import { bundleFindingEvidence } from "./check-finding-evidence.js";
 import type { SecurityCheckResult } from "./security-types.js";
 import { scannerRecord } from "./check-scanner-evidence.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import { falsePositiveMarkSchema } from "./finding-evidence.js";
 import { collectSourceEvidence, type SourceEvidence } from "./reported-source-evidence.js";
+import type { BuildHit } from "./scan-build.js";
 
 export {
   collectEnvDeclarations,
@@ -381,7 +383,7 @@ async function presentBuildDirs(root: string, builds: ClientBuild[]): Promise<st
 function incompleteBundleResult(
   base: Omit<SecurityCheckResult, "status" | "detail">,
   reason: string,
-  known: Array<{ file: string }>,
+  known: BuildHit[],
 ): SecurityCheckResult {
   return {
     ...base,
@@ -389,7 +391,7 @@ function incompleteBundleResult(
     severity: known.length ? "critical" : "medium",
     didNotRun: true,
     scanIncomplete: true,
-    ...(known.length ? { hasFindings: true } : {}),
+    ...bundleFindingEvidence(known),
     detail: `bundle scan could not finish: ${reason.slice(0, 80)}${known.length ? `; credentials also found in ${known.map((h) => h.file).join(", ")}` : ""}`,
     ...(known.length ? { files: known.map((h) => h.file) } : {}),
   };
@@ -489,6 +491,7 @@ async function scanPresentBuilds(
     ...base,
     status: "fail",
     severity: "critical",
+    ...bundleFindingEvidence(hits),
     detail: `${total} credential shape(s) in built output [${framework}]${aside}: ${hits
       .slice(0, 3)
       .map((h) => h.file)

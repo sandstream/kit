@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { checkBuiltBundleSecrets } from "./check-client-exposure.js";
+import { securityCheckToJson } from "./check-run.js";
 import { findAsarSecrets } from "./scan-build-asar.js";
 import { scanBuildArtifacts, type BuildScanReport } from "./scan-build.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -19,6 +21,40 @@ function asar(body: string): Buffer {
     Buffer.from(body),
   ]);
 }
+
+it("distinguishes archive byte positions from physical lines in mixed build findings", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "kit-asar-check-"));
+  t.after(() => rmTemp(dir));
+  const archiveFile = "dist/app.asar";
+  const textFile = "dist/assets/main.js";
+  const archive = asar(`const k="${KEY}";`);
+  mkdirSync(join(dir, "dist", "assets"), { recursive: true });
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ devDependencies: { vite: "^5" } }));
+  writeFileSync(join(dir, archiveFile), archive);
+  writeFileSync(join(dir, textFile), `// Intro.\nconst k="${KEY}";\n`);
+
+  const json = securityCheckToJson(await checkBuiltBundleSecrets(dir));
+  assert.equal(json.status, "fail");
+  assert.equal(json.scanIncomplete, undefined);
+  assert.equal(json.findingSources?.length, 2);
+  const [byte, line] = [
+    json.findingSources?.find(({ evidence }) => evidence.status === "missing"),
+    json.findingSources?.find(({ evidence }) => evidence.status === "located"),
+  ];
+  assert.deepEqual(byte, {
+    severity: "critical",
+    evidence: { status: "missing", reported: [{ file: archiveFile, pattern: "stripe-key" }] },
+    archiveEvidence: { file: archiveFile, byteOffset: archive.indexOf(KEY), pattern: "stripe-key" },
+  });
+  assert.deepEqual(line, {
+    severity: "critical",
+    evidence: {
+      status: "located",
+      locations: [{ file: textFile, line: 2, pattern: "stripe-key" }],
+    },
+  });
+  assert.doesNotMatch(JSON.stringify(json), /sk_live|WxYz123|preview/);
+});
 
 describe("findAsarSecrets", () => {
   it("finds a key packed inside an asar", async (t) => {
@@ -46,6 +82,24 @@ describe("findAsarSecrets", () => {
       [{ file: "app.asar", byteOffset: 55, pattern: "stripe-key" }],
     );
   });
+});
+
+it("keeps distinct archive byte offsets even when both matches are redacted identically", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "kit-asar-offsets-"));
+  t.after(() => rmTemp(dir));
+  const file = join(dir, "app.asar");
+  const first = ["A0b1C2d3", "E4f5G6h7", "I8j9K0l1", "M2n3O4p5"].join("");
+  const second = [...first].reverse().join("");
+  const archive = asar(`const a={api_key:"${first}"};const b={api_key:"${second}"};`);
+  writeFileSync(file, archive);
+  const offsets = [archive.indexOf("api_key"), archive.lastIndexOf("api_key")];
+
+  const findings = await findAsarSecrets(file, "app.asar");
+  assert.ok(Array.isArray(findings));
+  assert.deepEqual(
+    findings.filter(({ label }) => label === "keyed-secret").map(({ evidence }) => evidence),
+    offsets.map((byteOffset) => ({ file: "app.asar", byteOffset, pattern: "keyed-secret" })),
+  );
 });
 
 describe("scanBuildArtifacts and Electron output", () => {

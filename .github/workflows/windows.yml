@@ -2,10 +2,11 @@
 # required gate because an ACL failure must never produce a false approval. The
 # complete unit suite is also required; platform failures must fail this workflow.
 #
-# The suite is split into four shards that run in parallel (scripts/test-shard.mjs splits the
-# compiled test files by size, so every file runs exactly once). One shard took the whole suite and
-# about 45 minutes on this runner; a shard takes about a quarter of that. The job named
-# `windows-native` stays as the single result: it passes only when every shard passed.
+# The suite is split into eight shards that run in parallel (scripts/test-shard.mjs splits the
+# compiled test files by measured Windows wall time, so every file runs exactly once). One shard
+# took the whole suite and about 45 minutes on this runner; eight shards cut the wall time to a
+# fraction of that. The job named `windows-native` stays as the single result: it passes only when
+# every required shard passed (or when `scope` verified a prose-only pull request).
 name: Windows (native, probe)
 
 on:
@@ -31,15 +32,41 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  scope:
+    name: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.detect.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          persist-credentials: false
+      - name: Decide whether native Windows shards must run
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          FOCUSED: ${{ inputs.test_file != '' || inputs.time_files == 'true' }}
+        run: node scripts/ci-scope.mjs --event "$EVENT_NAME" --base "$PR_BASE" --head "$PR_HEAD" --focused "$FOCUSED"
+
   windows-shard:
-    name: windows shard ${{ matrix.shard }}/4
+    name: windows shard ${{ matrix.shard }}/8
+    needs: scope
+    if: needs.scope.outputs.matrix == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -69,17 +96,17 @@ jobs:
           if ($env:KIT_TEST_PATTERN) { $testArgs += "--test-name-pattern=$env:KIT_TEST_PATTERN" }
           $testArgs += $env:KIT_TEST_FILE
           & node @testArgs
-      - name: Per-file timing (shard ${{ matrix.shard }}/4, dispatch only)
+      - name: Per-file timing (shard ${{ matrix.shard }}/8, dispatch only)
         if: inputs.time_files == 'true'
         shell: bash
         env:
-          KIT_TEST_SHARD: ${{ matrix.shard }}/4
+          KIT_TEST_SHARD: ${{ matrix.shard }}/8
         run: node scripts/time-test-files.mjs
-      - name: Unit tests (shard ${{ matrix.shard }}/4)
+      - name: Unit tests (shard ${{ matrix.shard }}/8)
         if: inputs.test_file == '' && inputs.time_files != 'true'
         shell: bash
         env:
-          KIT_TEST_SHARD: ${{ matrix.shard }}/4
+          KIT_TEST_SHARD: ${{ matrix.shard }}/8
           # Test files also start Node, PowerShell and scanner subprocesses. Leave
           # capacity for those processes on the four-core runner.
           KIT_TEST_CONCURRENCY: "2"
@@ -105,14 +132,21 @@ jobs:
   # names it keeps working. It fails when any shard failed, was cancelled or did not run.
   windows-native:
     name: windows-native
-    needs: windows-shard
+    needs: [scope, windows-shard]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every Windows shard must have passed
+      - name: Every required Windows shard must have passed
         env:
+          SCOPE: ${{ needs.scope.result }}
+          MATRIX: ${{ needs.scope.outputs.matrix }}
           SHARDS: ${{ needs.windows-shard.result }}
         run: |
-          echo "windows-shard result: $SHARDS"
-          test "$SHARDS" = "success"
+          echo "scope: $SCOPE (matrix=$MATRIX), windows-shard: $SHARDS"
+          test "$SCOPE" = "success"
+          if [ "$MATRIX" = "false" ]; then
+            test "$SHARDS" = "skipped"
+          else
+            test "$SHARDS" = "success"
+          fi

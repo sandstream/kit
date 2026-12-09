@@ -53,8 +53,9 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
   evidenceSources?: AlpineSourceEvidence[];
   sourceEvidence?: SourceEvidence;
   findingSources?: FindingSource[];
-  /** Count detected by a local check before it attaches one source record per finding. */
+  /** Counts of physical lines or archive byte positions detected before source projection. */
   expectedLocatedFindingCount?: number;
+  expectedArchiveFindingCount?: number;
   /**
    * An out-of-verdict advisory riding on this result. Some signals must NOT move
    * pass/fail — catalog age is a function of the wall clock, an upstream release is a

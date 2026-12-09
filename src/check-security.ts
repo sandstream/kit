@@ -36,6 +36,7 @@ import {
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
 import {
+  reportedFindingLabels,
   reportedSourcePosition,
   type FindingSeverity,
   type FindingSource,
@@ -957,12 +958,25 @@ function workspaceMemberNames(cwd: string): Set<string> {
   return names;
 }
 
+function unpinnedDependencySources(nodeCount: number, python: readonly { line: number }[]) {
+  const findingSources: FindingSource[] = python.map(({ line }) => ({
+    evidence: reportedSourcePosition("requirements.txt", line, "unpinned-python-requirement"),
+  }));
+  if (nodeCount > 0) {
+    findingSources.unshift({
+      evidence: reportedFindingLabels("package.json", "unpinned-node-range"),
+    });
+    return { findingSources };
+  }
+  return { findingSources, expectedLocatedFindingCount: python.length };
+}
+
 /**
  * Check if dependencies use pinned versions. Says which manifests it read: with none, or
  * an unparseable package.json, there is nothing to vouch for, so it never claims "pinned".
  */
 export async function checkPinnedVersions(root: string): Promise<SecurityCheckResult> {
-  const unpinned: string[] = [];
+  let unpinnedNode = 0;
   const checked: string[] = [];
   const notes: string[] = [];
   const result = (status: "pass" | "warn" | "skip", detail: string): SecurityCheckResult => ({
@@ -1001,7 +1015,7 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
         `package.json: ${ranges.length} range${s} resolved by the committed ${cover.covered}`,
       );
     } else {
-      unpinned.push(...ranges);
+      unpinnedNode = ranges.length;
       checked.push("package.json");
       if (cover.reason) notes.push(cover.reason);
     }
@@ -1010,14 +1024,18 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
   // A committed Python lock that pins every range counts too (python-lockfile-cover.ts).
   const python = await requirementsPins(root);
   if (python) {
-    unpinned.push(...python.unpinned);
     checked.push(python.checked);
     if (python.reason) notes.push(python.reason);
   }
 
-  if (unpinned.length > 0) {
+  const unpinnedPython = python?.unpinned ?? [];
+  const count = unpinnedNode + unpinnedPython.length;
+  if (count > 0) {
     const note = notes.length ? ` (${notes.join("; ")})` : "";
-    return result("warn", `${unpinned.length} unpinned dependencies${note}`);
+    return {
+      ...result("warn", `${count} unpinned dependencies${note}`),
+      ...unpinnedDependencySources(unpinnedNode, unpinnedPython),
+    };
   }
   if (checked.length === 0) return result("skip", "no package.json or requirements.txt to check");
   return result("pass", `all dependencies pinned (${checked.join(", ")})`);

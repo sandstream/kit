@@ -9,7 +9,30 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  scope:
+    name: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.detect.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          persist-credentials: false
+      - name: Decide whether secondary runtime matrices must run
+        id: detect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-scope.mjs --event "$EVENT_NAME" --base "$PR_BASE" --head "$PR_HEAD"
+
   # Everything the old single job ran except the tests: format, lint, build, the standards gate,
   # the test-coverage gate, the ADR gate and the skill gate.
   checks:
@@ -141,6 +164,8 @@ jobs:
   # would run on any other major.
   linux-node-22:
     name: node 22 shard ${{ matrix.shard }}/4
+    needs: scope
+    if: needs.scope.outputs.matrix == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -214,22 +239,29 @@ jobs:
   # the mod job and every shard on both Node lines passed; a failed, cancelled or skipped one fails it.
   build-and-test:
     name: build-and-test
-    needs: [checks, linux-shard, linux-node-22, mod]
+    needs: [scope, checks, linux-shard, linux-node-22, mod]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: The checks job and every Linux shard, on Node 26 and 22, must have passed
+      - name: The checks job and every required Linux shard must have passed
         env:
+          SCOPE: ${{ needs.scope.result }}
+          MATRIX: ${{ needs.scope.outputs.matrix }}
           CHECKS: ${{ needs.checks.result }}
           SHARDS: ${{ needs.linux-shard.result }}
           NODE22: ${{ needs.linux-node-22.result }}
           MOD: ${{ needs.mod.result }}
         run: |
-          echo "checks: $CHECKS, linux-shard: $SHARDS, node 22: $NODE22, mod: $MOD"
+          echo "scope: $SCOPE (matrix=$MATRIX), checks: $CHECKS, linux-shard: $SHARDS, node 22: $NODE22, mod: $MOD"
+          test "$SCOPE" = "success"
           test "$CHECKS" = "success"
           test "$SHARDS" = "success"
-          test "$NODE22" = "success"
+          if [ "$MATRIX" = "false" ]; then
+            test "$NODE22" = "skipped"
+          else
+            test "$NODE22" = "success"
+          fi
           test "$MOD" = "success"
 
   # Over 400 net new lines in any test file (the script's TEST_FILE) fails, unless a commit on the

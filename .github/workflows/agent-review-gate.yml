@@ -46,6 +46,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26"
+          cache: "npm"
       - name: Are all checks on the commit finished?
         id: ready
         run: node scripts/agent-review-gate.mjs ready "$HEAD_SHA"
@@ -54,7 +55,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Build the protected-path classifier from the default branch
         if: steps.ready.outputs.ready == 'true'
-        run: npm ci --ignore-scripts && npm run build
+        run: npm ci --ignore-scripts && npm run build:prod
       # Step B (optional): with the owner's subscription token set, a model reads the diff and may
       # veto an approval. It can never approve on its own. Pinned and triaged (kit triage npm,
       # 2.1.316: passed); install.cjs only copies the platform binary already installed, no network.

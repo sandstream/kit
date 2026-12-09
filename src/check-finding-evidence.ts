@@ -1,5 +1,40 @@
-import type { SecurityCheckResult } from "./check-security.js";
-import { reportedPositionSchema, type SourceEvidence } from "./reported-source-evidence.js";
+import type { SecurityCheckResult } from "./security-types.js";
+import type { BuildHit } from "./scan-build.js";
+import {
+  reportedArchiveEvidenceSchema,
+  reportedFindingLabels,
+  reportedPositionSchema,
+  reportedSourceEvidence,
+  type FindingSource,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
+
+export function bundleFindingEvidence(hits: BuildHit[]): Partial<SecurityCheckResult> {
+  if (!hits.length) return {};
+  let lines = 0;
+  let archives = 0;
+  const findingSources = hits.flatMap(({ findings }) =>
+    findings.map(({ evidence }) => {
+      const severity = "critical" as const;
+      if ("byteOffset" in evidence) {
+        archives++;
+        return {
+          severity,
+          evidence: reportedFindingLabels(evidence.file, evidence.pattern),
+          archiveEvidence: evidence,
+        };
+      }
+      lines++;
+      return { severity, evidence: reportedSourceEvidence(evidence) };
+    }),
+  );
+  return {
+    hasFindings: true,
+    expectedLocatedFindingCount: lines,
+    expectedArchiveFindingCount: archives,
+    findingSources,
+  };
+}
 
 function checkedSource(source?: SourceEvidence): SourceEvidence | undefined {
   if (source?.status !== "located") return source;
@@ -16,30 +51,58 @@ function checkedSource(source?: SourceEvidence): SourceEvidence | undefined {
     : { status: "invalid", ...(source.reported ? { reported: source.reported } : {}) };
 }
 
+function checkedFinding(finding: FindingSource): FindingSource {
+  const evidence = checkedSource(finding.evidence) ?? { status: "invalid" as const };
+  const { archiveEvidence, ...rest } = finding;
+  if (
+    archiveEvidence !== undefined &&
+    !reportedArchiveEvidenceSchema.safeParse(archiveEvidence).success
+  ) {
+    return { ...rest, evidence };
+  }
+  return evidence === finding.evidence ? finding : { ...finding, evidence };
+}
+
+function matchesExpectedFindings(
+  sources: FindingSource[] | undefined,
+  lines: number,
+  archives: number,
+): boolean {
+  if (!Number.isSafeInteger(lines) || lines < 0 || !Number.isSafeInteger(archives) || archives < 0)
+    return false;
+  const total = lines + archives;
+  if (total === 0 || sources?.length !== total) return false;
+  const located = sources.filter(
+    ({ evidence }) =>
+      evidence.status === "located" &&
+      evidence.locations.every(({ pattern }) => pattern !== undefined),
+  );
+  const archived = sources.filter(
+    ({ evidence, archiveEvidence }) => evidence.status !== "located" && archiveEvidence,
+  );
+  return located.length === lines && archived.length === archives;
+}
+
 /** Reject unverified coordinates without losing the verdict, available sources or reported labels. */
 export function checkFindingEvidence(row: SecurityCheckResult): SecurityCheckResult {
-  const { expectedLocatedFindingCount, ...result } = row;
+  const { expectedLocatedFindingCount, expectedArchiveFindingCount, ...result } = row;
   const sourceEvidence = checkedSource(row.sourceEvidence);
   let rejected = sourceEvidence !== row.sourceEvidence;
   const findingSources = row.findingSources?.map((finding) => {
-    const evidence = checkedSource(finding.evidence) ?? { status: "invalid" as const };
-    if (evidence === finding.evidence) return finding;
-    rejected = true;
-    return { ...finding, evidence };
+    const checked = checkedFinding(finding);
+    rejected ||= checked !== finding;
+    return checked;
   });
-  if (expectedLocatedFindingCount !== undefined) {
-    rejected ||= !(
-      Number.isSafeInteger(expectedLocatedFindingCount) &&
-      expectedLocatedFindingCount > 0 &&
-      findingSources?.length === expectedLocatedFindingCount &&
-      findingSources.every(
-        ({ evidence }) =>
-          evidence.status === "located" &&
-          evidence.locations.every(({ pattern }) => pattern !== undefined),
-      )
+  const declared =
+    expectedLocatedFindingCount !== undefined || expectedArchiveFindingCount !== undefined;
+  if (declared) {
+    rejected ||= !matchesExpectedFindings(
+      findingSources,
+      expectedLocatedFindingCount ?? 0,
+      expectedArchiveFindingCount ?? 0,
     );
   }
-  if (!rejected) return expectedLocatedFindingCount === undefined ? row : result;
+  if (!rejected) return declared ? result : row;
 
   return {
     ...result,
