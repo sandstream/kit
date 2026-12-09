@@ -45,6 +45,7 @@ function InvokeKitPrivateAcl([string]$targetPath, [string]$targetKind, [bool]$sh
 # A .NET call needs no command lookup. A cmdlet here makes PowerShell search every
 # installed module when its module cache is unavailable, which can exceed the caller's timeout.
 if ($env:KIT_PRIVATE_ACL_SERVER -eq '1') {
+  if ($env:SystemRoot) { [System.IO.Directory]::SetCurrentDirectory($env:SystemRoot) }
   while ($null -ne ($line = [Console]::In.ReadLine())) {
     if ($line.Length -eq 0) { continue }
     $parts = $line.Split("`t")

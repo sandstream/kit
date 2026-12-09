@@ -52,6 +52,7 @@ interface WorkerInitData {
 
 const ACL_TIMEOUT_MS = 10_000;
 const INITIAL_EXEC_FILE_SYNC = cp.execFileSync;
+const INITIAL_PROCESS_ENV: NodeJS.ProcessEnv = { ...process.env };
 const IS_NATIVE_WINDOWS = osType() === "Windows_NT";
 const WORKER_SCRIPT_PATH = fileURLToPath(import.meta.url);
 
@@ -230,15 +231,18 @@ function teardownClient(client: AclWorkerClient, detail: string): void {
   for (const resolve of callbacks) resolve({ status: "err", detail });
 }
 
+const LOADER_HOOK_RE = /^--(?:import|loader)$/;
+const LOADER_INLINE_RE = /^--(?:import|loader)=/;
+
 function workerExecArgv(scriptPath: string, argv: readonly string[]): string[] {
   if (!scriptPath.endsWith(".ts")) return [];
   const out: string[] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if ((arg === "--import" || arg === "--loader") && argv[i + 1]) {
+    if (LOADER_HOOK_RE.test(arg) && argv[i + 1]) {
       out.push(arg, argv[i + 1]!);
       i++;
-    } else if (arg.startsWith("--import=") || arg.startsWith("--loader=")) {
+    } else if (LOADER_INLINE_RE.test(arg)) {
       out.push(arg);
     }
   }
@@ -256,6 +260,7 @@ function ensureAclWorkerClient(): AclWorkerClient {
     asyncPort: asyncChannel.port2,
   };
   const worker = new Worker(WORKER_SCRIPT_PATH, {
+    env: INITIAL_PROCESS_ENV,
     execArgv: workerExecArgv(WORKER_SCRIPT_PATH, process.execArgv),
     workerData: initData,
     transferList: [syncChannel.port2, asyncChannel.port2],
@@ -433,11 +438,18 @@ function spawnPowerShellServer(
   encodedScript: string,
   onClearCurrent: (srv: PowerShellServer) => void,
 ): PowerShellServer {
+  // Anchor cwd to systemRoot so the long-lived helper never holds a Win32 handle on a caller's temp directory.
   const child = cp.spawn(
     windowsPowerShellPath(systemRoot),
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encodedScript],
     {
-      env: { ...process.env, KIT_PRIVATE_ACL_SERVER: "1" },
+      cwd: systemRoot,
+      env: {
+        ...process.env,
+        SystemRoot: systemRoot,
+        WINDIR: systemRoot,
+        KIT_PRIVATE_ACL_SERVER: "1",
+      },
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     },

@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -43,7 +44,7 @@ function writePowerShellServerStub(root: string, logFile: string): void {
     `  if (!line) return;`,
     `  const [id, kind, rep, b64] = line.split("\\t");`,
     `  const target = Buffer.from(b64, "base64").toString("utf8");`,
-    `  fs.appendFileSync(logFile, JSON.stringify({ pid: process.pid, kind, repair: rep === "1", target }) + "\\n");`,
+    `  fs.appendFileSync(logFile, JSON.stringify({ pid: process.pid, cwd: process.cwd(), kind, repair: rep === "1", target }) + "\\n");`,
     `  if (target.endsWith("crash.key")) process.exit(1);`,
     `  if (target.endsWith("denied.key")) {`,
     `    const msg = Buffer.from("Access is denied", "utf8").toString("base64");`,
@@ -61,14 +62,20 @@ function writePowerShellServerStub(root: string, logFile: string): void {
 function buildWorkerDriverScript(moduleUrl: string, root: string): string {
   return [
     `import assert from "node:assert/strict";`,
+    `import { mkdirSync, rmSync } from "node:fs";`,
     `import { join } from "node:path";`,
     `const perms = await import(${JSON.stringify(moduleUrl)});`,
     `const root = ${JSON.stringify(root)};`,
+    `const transientCwd = join(root, "transient-cwd");`,
+    `mkdirSync(transientCwd);`,
+    `process.chdir(transientCwd);`,
     `const platform = Object.getOwnPropertyDescriptor(process, "platform");`,
     `Object.defineProperty(process, "platform", { ...platform, value: "win32" });`,
     `const unicodeFile = join(root, "Sandström-nyckel.db");`,
     `const dirPath = join(root, "vault-dir");`,
     `assert.equal(perms.privateFileIsControlled(unicodeFile), false);`,
+    `process.chdir(root);`,
+    `rmSync(transientCwd, { recursive: true });`,
     `perms.secureFileStrict(unicodeFile);`,
     `assert.equal(perms.privateFileIsControlled(unicodeFile), true);`,
     `assert.equal(perms.privateDirIsControlled(dirPath), false);`,
@@ -147,10 +154,12 @@ describe("secure-perms persistent Windows ACL worker protocol", { skip: !posix }
     );
     assert.equal(run.status, 0, run.stderr || run.error?.message || run.stdout);
 
+    const expectedCwd = realpathSync(join(root, "Windows"));
     const rows = readFileSync(logFile, "utf8")
       .trim()
       .split("\n")
-      .map((line) => JSON.parse(line) as { pid: number; target: string });
+      .map((line) => JSON.parse(line) as { pid: number; cwd: string; target: string });
+    for (const row of rows) assert.equal(realpathSync(row.cwd), expectedCwd);
     const crashIdx = rows.findIndex((r) => r.target.endsWith("crash.key"));
     assert.ok(crashIdx > 0, "expected calls before crash.key");
     const preCrashPids = new Set(rows.slice(0, crashIdx + 1).map((r) => r.pid));
