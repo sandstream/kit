@@ -52,14 +52,21 @@ function findPolicyDir(start: string): string | null {
  *  the mandate, so we treat it as ON rather than silently OFF (kit policy validate still
  *  flags it). Only a strict `false`/absent value means "not mandated". */
 export function policyRequiresHardware(root: string): boolean {
+  let dir: string | null;
   try {
-    const dir = findPolicyDir(root);
-    if (dir === null) return false;
-    const v = loadPolicy(dir)?.require_hardware_identity;
+    dir = findPolicyDir(root);
+  } catch {
+    return true;
+  }
+  if (dir === null) return false;
+  try {
+    const policy = loadPolicy(dir);
+    if (!policy) return true; // policy file exists in `dir` but failed to parse/load: fail-closed ON
+    const v = policy.require_hardware_identity;
     if (v === undefined || v === false) return false;
     return true; // true, or present-but-non-boolean → fail-closed ON
   } catch {
-    return false;
+    return true;
   }
 }
 

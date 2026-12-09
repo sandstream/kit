@@ -7,6 +7,7 @@ import { generateKeyPairSync } from "node:crypto";
 import {
   isHardwareRooted,
   hardwareRequiredByEnv,
+  policyRequiresHardware,
   assertHardwareIdentity,
   keystoreSign,
   activeKeyStoreStatus,
@@ -119,5 +120,22 @@ describe("keystore/active — hardware enforcement + signing facade", () => {
     assert.equal(cmdSt.kind, "command");
     assert.equal(cmdSt.hardwareRooted, true);
     assert.match(cmdSt.kid!, /^kid_[0-9a-f]{32}$/);
+  });
+
+  it("policyRequiresHardware fails closed on malformed or non-boolean .kit-policy.toml", () => {
+    const p = mkdtempSync(join(tmpdir(), "kit-pol-hw-"));
+    try {
+      assert.equal(policyRequiresHardware(p), false);
+      writeFileSync(join(p, ".kit-policy.toml"), "require_hardware_identity = false\n");
+      assert.equal(policyRequiresHardware(p), false);
+      writeFileSync(join(p, ".kit-policy.toml"), "require_hardware_identity = true\n");
+      assert.equal(policyRequiresHardware(p), true);
+      writeFileSync(join(p, ".kit-policy.toml"), 'require_hardware_identity = "yes"\n');
+      assert.equal(policyRequiresHardware(p), true);
+      writeFileSync(join(p, ".kit-policy.toml"), "[[[ malformed toml\n");
+      assert.equal(policyRequiresHardware(p), true);
+    } finally {
+      rmTemp(p);
+    }
   });
 });

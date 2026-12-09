@@ -122,9 +122,11 @@ describe("kit gate-egress: git remotes (subprocess)", () => {
     assert.match(r.stderr, /unknown host .*nosuch/);
   });
 
-  it("leaves git remotes alone with no verified scope", () => {
+  it("denies git remotes too when no verified scope exists (fail-closed)", () => {
     rmSync(join(proj, ".kit-profile.sig"), { force: true });
-    assert.equal(runGate("gate-egress", bash("git push evil main")).status, 0);
+    const r = runGate("gate-egress", bash("git push evil main"));
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /no verified scope/);
   });
 });
 

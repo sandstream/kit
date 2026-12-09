@@ -1,6 +1,6 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadOrCreateIdentity } from "../identity.js";
@@ -108,6 +108,20 @@ describe("checkScopeNeeds", () => {
     assert.match(
       (await checkScopeNeeds({ egress: ["evil.com"] }, proj)) ?? "",
       /scope enforcement/,
+    );
+  });
+
+  it("denies a write through a symlink escaping the signed fs root (realpath parity)", async () => {
+    await signScoped();
+    mkdirSync(join(proj, "src"), { recursive: true });
+    symlinkSync(
+      tmpdir(),
+      join(proj, "src", "out"),
+      process.platform === "win32" ? "junction" : undefined,
+    );
+    assert.match(
+      (await checkScopeNeeds({ fsWrites: ["src/out/evil.ts"] }, proj)) ?? "",
+      /write to src\/out\/evil\.ts/,
     );
   });
 });

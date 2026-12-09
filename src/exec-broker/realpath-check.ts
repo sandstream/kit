@@ -12,24 +12,42 @@
  * or strictly under it. The not-yet-existing tail cannot contain symlinks (nothing is there to
  * be one). Any fs/realpath error → fail-closed deny.
  */
-import { existsSync, realpathSync } from "node:fs";
-import { dirname, resolve, sep } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
+
+/**
+ * Resolve `abs` by realpathing its deepest existing (or dangling-symlink) prefix and
+ * re-attaching the not-yet-existing tail. Using `lstatSync` ensures a dangling symlink
+ * is NOT stepped past: `realpathSync` on a dangling symlink throws ENOENT (fail-closed).
+ */
+function realpathWithTail(abs: string): string {
+  const tail: string[] = [];
+  let cur = abs;
+  for (;;) {
+    try {
+      lstatSync(cur);
+      break;
+    } catch {
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      tail.push(basename(cur));
+      cur = parent;
+    }
+  }
+  const realBase = realpathSync(cur);
+  return tail.length === 0 ? realBase : join(realBase, ...tail.reverse());
+}
 
 export function checkFsWriteRealpath(
   path: string,
   projectRoot: string,
 ): { ok: boolean; reason?: string } {
   try {
-    const root = realpathSync(resolve(projectRoot));
-    let cur = resolve(root, path);
-    while (!existsSync(cur)) {
-      const parent = dirname(cur);
-      if (parent === cur) break; // reached the filesystem root
-      cur = parent;
-    }
-    const real = realpathSync(cur);
-    if (real === root || real.startsWith(root + sep)) return { ok: true };
-    return { ok: false, reason: `fs-write: real path ${real} escapes root ${root}` };
+    const absRoot = resolve(projectRoot);
+    const root = realpathWithTail(absRoot);
+    const target = realpathWithTail(resolve(absRoot, path));
+    if (target === root || target.startsWith(root + sep)) return { ok: true };
+    return { ok: false, reason: `fs-write: real path ${target} escapes root ${root}` };
   } catch {
     return { ok: false, reason: "fs-write: realpath check failed (fail-closed)" };
   }

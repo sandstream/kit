@@ -146,21 +146,9 @@ function stdoutAllow(notes: readonly string[] = []): boolean {
  * fail-open on unparseable payloads (never break the agent), exit-2 deny on block.
  */
 export async function cmdGateEnv(): Promise<boolean> {
-  let raw: string;
-  try {
-    const chunks: Buffer[] = [];
-    for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-    raw = Buffer.concat(chunks).toString("utf8");
-  } catch {
-    return true; // no stdin / read error → do not block
-  }
-  let payload: unknown;
-  try {
-    // An empty body reads as `{}`, which emptyPayloadReason refuses below.
-    payload = raw ? JSON.parse(raw) : {};
-  } catch {
-    return true; // unparseable hook payload → do not block (avoid breaking the agent)
-  }
+  const payload = await readHookPayload(true);
+  if (payload === null) return true; // no stdin or empty body → allow
+  if (typeof payload === "string") return await denyMalformed("gate-env", "env-gate");
   const { extractWriteFromHookPayload, decideEnvWriteGate } = await import("../env-write-gate.js");
   const write = extractWriteFromHookPayload(payload);
   if (!write) return true; // not a file write → allow
@@ -223,6 +211,12 @@ async function gateDeny(label: string, message: string): Promise<boolean> {
   if (stdoutDeny(`kit ${label}: ${message}`)) return true;
   writeSync(2, `kit ${label}: BLOCKED — ${message}\n`);
   process.exit(2); // PreToolUse deny
+}
+
+async function denyMalformed(gate: string, label: string): Promise<boolean> {
+  const why = "malformed hook payload (not valid JSON) — denied (fail-closed)";
+  await auditGateDeny(gate, why);
+  return await gateDeny(label, why);
 }
 
 /**
@@ -427,9 +421,13 @@ export async function cmdGateEgress(): Promise<boolean> {
   let denied: string[];
   let why: string;
   if (!policy) {
-    if (hosts.length === 0) return true; // no verified scope: git remotes pass, as before
-    denied = hosts;
-    why = `network egress to ${hosts.join(", ")} denied — no verified scope/RoE (unsigned, tampered, or missing); a wired egress-gate grants nothing`;
+    if (hosts.length === 0) {
+      const unknown = await gitEgressTargets(command, hosts);
+      denied = hosts.length > 0 ? hosts : unknown.length > 0 ? unknown : ["git remote"];
+    } else {
+      denied = hosts;
+    }
+    why = `network egress to ${denied.join(", ")} denied — no verified scope/RoE (unsigned, tampered, or missing); a wired egress-gate grants nothing`;
   } else {
     const unknown = hasGit ? await gitEgressTargets(command, hosts) : [];
     denied = [
@@ -454,8 +452,9 @@ export async function cmdGateEgress(): Promise<boolean> {
  * nothing. Off-scope → exit 2 + audit. Non-write tool calls pass through.
  */
 export async function cmdGateFs(): Promise<boolean> {
-  const payload = await readHookPayload();
-  if (payload === null) return true; // unreadable envelope → never break the agent
+  const payload = await readHookPayload(true);
+  if (payload === null) return true;
+  if (typeof payload === "string") return await denyMalformed("gate-fs", "fs-gate");
   const { extractWriteFromHookPayload } = await import("../env-write-gate.js");
   const write = extractWriteFromHookPayload(payload);
   if (!write) return true; // not a file write → allow
@@ -486,7 +485,7 @@ export async function cmdGateFs(): Promise<boolean> {
   )
     return true;
   const why = `write outside the signed fs scope: ${write.filePath}`;
-  await auditGateDeny("gate-fs", why);
+  await auditGateDeny("gate-fs", why, sessionIdOf(payload));
   return await gateDeny(
     "fs-gate",
     `${why}\nDeclare the path in .kit-profile.toml [scope].fs and re-sign: \`kit profile sign\`.`,
@@ -499,8 +498,9 @@ export async function cmdGateFs(): Promise<boolean> {
  * limit set, or no session id in the payload → allow without counting.
  */
 export async function cmdGateLimits(): Promise<boolean> {
-  const payload = await readHookPayload();
-  if (payload === null) return true; // unreadable envelope → never break the agent
+  const payload = await readHookPayload(true);
+  if (payload === null) return true;
+  if (typeof payload === "string") return await denyMalformed("gate-limits", "limits-gate");
   const sessionId = sessionIdOf(payload);
   const tool = (payload as { tool_name?: unknown }).tool_name;
   if (!sessionId || typeof tool !== "string") return true;
