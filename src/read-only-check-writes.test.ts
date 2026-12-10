@@ -40,8 +40,8 @@ describe("kit check --read-only", () => {
     const base = mkdtempSync(join(tmpdir(), "kit-ro-writes-"));
     const home = join(base, "home");
     const project = join(base, "project");
-    // Third-party CLIs that a check row asks (gcloud for the context row) keep their own logs
-    // under HOME. They are not kit's writes, so their state goes to a directory not scanned here.
+    // Third-party CLIs that a check row asks (gcloud for the context row, mise for the tools row)
+    // keep their own logs and state under HOME. They are not kit's writes, so their state goes to a directory not scanned here.
     const vendorState = join(base, "vendor-state");
     try {
       for (const dir of [home, project, vendorState]) mkdirSync(dir);
@@ -63,6 +63,8 @@ describe("kit check --read-only", () => {
         CLOUDSDK_CONFIG: join(vendorState, "gcloud"),
         AZURE_CONFIG_DIR: join(vendorState, "azure"),
         DOCKER_CONFIG: join(vendorState, "docker"),
+        MISE_STATE_DIR: join(vendorState, "mise-state"),
+        MISE_CACHE_DIR: join(vendorState, "mise-cache"),
       };
       // CI=true and KIT_TOOL_CURRENCY=off (scripts/test.mjs) skip the tool-currency refresh, and
       // KIT_AUDIT_ANCHOR=0 skips the anchor: this test must see each of them as a user would.
