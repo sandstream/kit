@@ -52,11 +52,28 @@ pull-request workflow finishes. Once every check on the head commit has finished
   Measured before building (kit-research `loops-and-graphs-vs-kit`): 15 modules are wide, and over
   the 300 most recent commits on main 2 touched one that was not already protected;
 - the file list is complete, and the change is under 1,500 lines;
-- the default branch is not red: the newest `build-and-test` result on its head commit did not
-  fail. A merge onto a broken main stacks on the breakage, so while main is red a person approves.
-  A main CI that is still running does not hold. Measured before building (kit-research
-  `theo-t3-ten-videos-vs-kit`): over 90 days this would have sent about 4 of 187 merges to a person,
-  two of them merged onto a broken main.
+- the default branch is not red: no check its branch rules require (read from
+  `GET /repos/{repo}/rules/branches/{branch}`, with `build-and-test` and `Security gate` as the
+  floor) failed in its newest result on main's head commit. A merge onto a broken main stacks on
+  the breakage, so while main is red a person approves. Until 2026-12 only `build-and-test` held;
+  `security.yml` had 6 push failures on main in 90 days that held nothing;
+- with `[review] max_behind = N` in the default branch's `.kit.toml` (opt-in, unset by default):
+  - the head is at most N commits behind main's head (`compare/{main}...{head}` → `behind_by`);
+  - and, when it is behind at all, no required check is still running on main's head (_in flight_):
+    such a pull request was not tested with the commits being tested now.
+
+  Unset, both are only reported by `kit review gate` (`behind:` and `main: … in flight`), and the
+  App does not read them.
+
+Why behind and in flight (kit-research `prs-doubled-every-45-days-vs-kit`, 90 days to 2026-12-05):
+main went red in 19 incidents; 30 of 31 red merges had green checks on the pull request's own head;
+the red merges were a median 7 commits behind main (2 for the others); and on 2026-12-05, 17 pull
+requests merged in 7 minutes, six of them while main's run for the first red one was still going.
+`main` requires neither up-to-date branches nor a merge queue, so nothing tested what the merges
+produced together. `max_behind = 5` would have held 20 of the 31 red merges and 228 of 676 green
+ones: that is the price, which is why the number is the owner's. `src/review-gate-burst.test.ts`
+replays the 12-05 burst. The earlier measurement (`theo-t3-ten-videos-vs-kit`, about 4 of 187
+merges onto a red `build-and-test`) counted only the red-main hold.
 
 Otherwise it comments once with the reason and approves nothing.
 

@@ -8,9 +8,11 @@
  *     imported by WIDE_IMPORTERS or more modules (src/review-protected-paths-wide.ts), and the
  *     change is under MAX_CHANGED_LINES;
  *   - otherwise comments once on that commit with the reason, and approves nothing.
- *   It also approves nothing while the default branch's own CI has failed: a change merged onto a
- *   broken main stacks on the breakage (kit-research theo-t3-ten-videos-vs-kit, replay of 90 days:
- *   about 4 of 187 merges would have needed a person, two of them landed on a broken main).
+ *   It also approves nothing while a check the default branch requires (its branch rules, with
+ *   MAIN_CHECKS as the floor) has failed on its head: a change merged onto a broken main stacks on
+ *   the breakage (kit-research prs-doubled-every-45-days-vs-kit: 30 of 31 red merges in 90 days had
+ *   green PR checks, a median 7 commits behind main). With `[review] max_behind = N` in the default
+ *   branch's .kit.toml, it approves nothing whose head is more than N commits behind main.
  * The approval says what it is: the gates passed. It is not a review of the code's intent.
  *
  *   node scripts/agent-review-gate.mjs ready <sha>   → prints ready=true|false (no App token)
@@ -20,7 +22,8 @@
  * Every failure to read or decide throws, and a throw approves nothing (fail-closed).
  */
 import { createHash } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { installationToken } from "./github-app-token.mjs";
 import { runModelReview, withModelVerdict } from "./agent-model-review.mjs";
@@ -54,8 +57,37 @@ export function checksState(runs) {
   return { state: failed.length ? "failed" : "green", failed, total: latest.length };
 }
 
-/** The checks on the default branch's head that the hold reads: the CI workflow's job. */
-export const MAIN_CHECKS = ["build-and-test"];
+/**
+ * The checks on the default branch's head that the hold always reads: CI's and the security
+ * workflow's aggregate jobs. The checks the branch's rules require are added to these.
+ */
+export const MAIN_CHECKS = ["build-and-test", "Security gate"];
+
+/** MAIN_CHECKS plus the checks the default branch's rules require, sorted and distinct. Pure. */
+export function mainCheckNames(required = []) {
+  return [...new Set([...MAIN_CHECKS, ...required.filter((n) => n.length > 0)])].sort();
+}
+
+/** The status-check contexts a rules/branches answer requires; other rule types are ignored. Pure. */
+export function requiredContexts(rules) {
+  const out = [];
+  for (const rule of rules) {
+    if (rule?.type !== "required_status_checks") continue;
+    const checks = rule.parameters?.required_status_checks;
+    if (!Array.isArray(checks)) continue;
+    for (const c of checks) if (typeof c?.context === "string") out.push(c.context);
+  }
+  return out;
+}
+
+/** The named checks still running on the default branch's head. Report only. Pure. */
+export function mainInFlight(runs, names = MAIN_CHECKS) {
+  const latest = latestChecks(runs.filter((r) => names.includes(r.name)));
+  return latest
+    .filter((r) => r.status !== "completed")
+    .map((r) => r.name)
+    .sort();
+}
 
 /**
  * Whether the default branch is red: the newest result of each named check on its head commit.
@@ -80,6 +112,8 @@ export function decide({
   fileCount,
   truncated,
   main = null,
+  behind = null,
+  maxBehind,
 }) {
   const head = `${MARK}\nkit review gate at \`${sha.slice(0, 12)}\``;
   const reasons = [];
@@ -105,6 +139,23 @@ export function decide({
     reasons.push(
       `the default branch is red at \`${main.sha.slice(0, 12)}\` (${main.red.join(", ")} failed): ` +
         "a merge now would stack on the breakage, so a person approves until main is green again",
+    );
+  if (typeof maxBehind === "number" && typeof behind === "number" && behind > maxBehind)
+    reasons.push(
+      `the head is ${behind} commits behind the default branch, over [review] max_behind = ${maxBehind}: ` +
+        "update the branch so CI runs on what the merge would produce",
+    );
+  const running = main?.inFlight ?? [];
+  if (
+    typeof maxBehind === "number" &&
+    main &&
+    running.length &&
+    typeof behind === "number" &&
+    behind > 0
+  )
+    reasons.push(
+      `the default branch's CI is still running at \`${main.sha.slice(0, 12)}\` (${running.join(", ")}) ` +
+        `and the head is ${behind} commits behind it: re-run after main's CI settles`,
     );
   if (changedLines > MAX_CHANGED_LINES)
     reasons.push(
@@ -248,14 +299,43 @@ async function post(repo, pr, sha, decision, appToken) {
   if (!response.ok) throw new Error(`POST review on #${pr}: HTTP ${response.status}`);
 }
 
-/** The default branch's head and its red checks. A read failure throws, so nothing is approved. */
+/**
+ * The default branch's head, the checks its rules require that are red there, and those still
+ * running. A read failure throws, so nothing is approved.
+ */
 async function defaultBranchState(repo, token) {
   const { default_branch: branch } = await get(`/repos/${repo}`, token);
   const head = await get(`/repos/${repo}/commits/${encodeURIComponent(branch)}`, token);
+  const rules = await paged(`/repos/${repo}/rules/branches/${encodeURIComponent(branch)}`, token);
+  if (rules.truncated) throw new Error(`more rules on ${branch} than one read holds`);
+  const names = mainCheckNames(requiredContexts(rules.items));
   const runs = (
     await paged(`/repos/${repo}/commits/${sha40(head.sha)}/check-runs`, token, "check_runs")
   ).items;
-  return { sha: head.sha, red: mainRed(runs) };
+  return { sha: head.sha, red: mainRed(runs, names), inFlight: mainInFlight(runs, names) };
+}
+
+/** `[review] max_behind` of this checkout (the default branch), or undefined when unset. */
+async function maxBehindHere() {
+  let text;
+  try {
+    text = readFileSync(join(process.cwd(), ".kit.toml"), "utf8");
+  } catch (err) {
+    if (err.code === "ENOENT") return undefined;
+    throw err;
+  }
+  const { maxBehindFromToml } = await import(
+    pathToFileURL(`${process.cwd()}/dist/config-review.js`).href
+  );
+  return maxBehindFromToml(text);
+}
+
+/** Commits the default branch's head has that `sha` does not. A read failure throws. */
+async function behindBy(repo, mainSha, sha, token) {
+  const cmp = await get(`/repos/${repo}/compare/${sha40(mainSha)}...${sha40(sha)}`, token);
+  if (!Number.isInteger(cmp.behind_by))
+    throw new Error(`compare ${sha.slice(0, 12)}: no behind_by`);
+  return cmp.behind_by;
 }
 
 async function decideAll(sha) {
@@ -274,6 +354,9 @@ async function decideAll(sha) {
   const checks = checksState(runs);
   if (checks.state === "pending") return console.log("checks still running; nothing to decide");
   const main = await defaultBranchState(repo, token);
+  const maxBehind = await maxBehindHere();
+  // Read only when set: without the option the App's decision does not depend on it.
+  const behind = maxBehind === undefined ? null : await behindBy(repo, main.sha, sha, token);
   let appToken = null;
   for (const pull of await openPullsAt(repo, sha, token)) {
     const files = await paged(`/repos/${repo}/pulls/${pull.number}/files`, token);
@@ -293,6 +376,8 @@ async function decideAll(sha) {
       fileCount: files.items.length,
       truncated: files.truncated,
       main,
+      behind,
+      maxBehind,
     });
     const key = decisionKey(decision);
     if (await alreadyPosted(repo, pull.number, sha, key, token)) {

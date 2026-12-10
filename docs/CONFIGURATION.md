@@ -276,7 +276,10 @@ Opt-in thresholds for `kit scope`: growth over the branch's first commit, files 
 max_growth = 2.0
 max_new_files = 10
 max_test_share = 0.5
+max_behind = 5
 ```
+
+`max_behind` is read by `kit review gate` and kit's reviewer App from the default branch's `.kit.toml`: a pull request more than that many commits behind main holds, and one that is behind at all holds while main's required CI is still running. Unset, both are reported only. A value that is not a whole number of 0 or more makes the gate `incomplete`, never unset.
 
 Set up with `kit scope`.
 

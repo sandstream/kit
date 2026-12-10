@@ -21,6 +21,9 @@ interface Script {
   latestChecks(runs: CheckRun[]): CheckRun[];
   checksState(runs: CheckRun[]): shared.ChecksState;
   mainRed(runs: CheckRun[], names?: string[]): string[];
+  mainInFlight(runs: CheckRun[], names?: string[]): string[];
+  mainCheckNames(required?: string[]): string[];
+  requiredContexts(rules: unknown[]): string[];
   decide(input: GateInput & { sha: string; fileCount: number }): { event: string; body: string };
 }
 
@@ -45,6 +48,23 @@ const RUNS: CheckRun[][] = [
     r("build-and-test", "success", "completed", "3"),
     r("build-and-test", "failure", "completed", "4"),
   ],
+  [r("Security gate", "failure"), r("build-and-test", null, "in_progress"), r("Lint", "failure")],
+  [r("Security gate", null, "queued"), r("windows-native", "failure")],
+];
+
+const BRANCH_RULES: unknown[][] = [
+  [],
+  [{ type: "deletion" }],
+  [
+    {
+      type: "required_status_checks",
+      parameters: {
+        required_status_checks: [{ context: "build-and-test" }, { context: "windows-native" }],
+      },
+    },
+    { type: "required_status_checks", parameters: { required_status_checks: "bad" } },
+    { type: "pull_request", parameters: { required_status_checks: [{ context: "nope" }] } },
+  ],
 ];
 
 const PROTECTED = [
@@ -66,6 +86,8 @@ const MAIN = [
   null,
   { sha: "c".repeat(40), red: [] },
   { sha: "c".repeat(40), red: ["build-and-test"] },
+  { sha: "c".repeat(40), red: ["Security gate"], inFlight: ["build-and-test"] },
+  { sha: "c".repeat(40), red: [], inFlight: ["Security gate"] },
 ];
 const LINES = [0, 1500, 1501];
 
@@ -91,6 +113,8 @@ function fixtures(): GateInput[] {
     main: MAIN,
     changedLines: LINES,
     truncated: [false, true],
+    behind: [null, 0, 3, 7],
+    maxBehind: [undefined, 5],
   });
 }
 
@@ -114,13 +138,22 @@ describe("review gate parity: the command and the App's script", () => {
       assert.deepEqual(shared.checksState(runs), script.checksState(runs));
       assert.deepEqual(shared.mainRed(runs), script.mainRed(runs));
       assert.deepEqual(shared.latestChecks(runs), script.latestChecks(runs));
+      assert.deepEqual(shared.mainInFlight(runs), script.mainInFlight(runs));
+      const names = ["build-and-test", "Security gate", "windows-native"];
+      assert.deepEqual(shared.mainRed(runs, names), script.mainRed(runs, names));
+      assert.deepEqual(shared.mainInFlight(runs, names), script.mainInFlight(runs, names));
+    }
+    for (const rules of BRANCH_RULES) {
+      assert.deepEqual(shared.requiredContexts(rules), script.requiredContexts(rules));
+      const required = shared.requiredContexts(rules);
+      assert.deepEqual(shared.mainCheckNames(required), script.mainCheckNames(required));
     }
   });
 
   it("approve exactly when the App approves, with the App's reasons otherwise", async () => {
     const script = await load();
     const all = fixtures();
-    assert.equal(all.length, 216, "the fixture grid covers every combination");
+    assert.equal(all.length, 2880, "the fixture grid covers every combination");
     for (const input of all) {
       const app = script.decide({ ...input, sha: "a".repeat(40), fileCount: 3 });
       const cmd = shared.decideGate(input);
