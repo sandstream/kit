@@ -179,6 +179,8 @@ async function securityRows(cwd: string, online: boolean | undefined, config: ki
   const installs = await checkRuntimeInstalls(cwd, { online });
   const { checkWatchFreshness } = await import("./check-watch-freshness.js");
   const { checkVendorCliPins } = await import("./check-vendor-cli-pin.js");
+  const { checkToolCurrencyHere } = await import("./tool-currency-report.js");
+  const declaredTools = Object.keys(config.tools ?? {});
   return [
     ...tagged,
     ...(await checkVendorCliPins(cwd, config.secrets)),
@@ -187,6 +189,7 @@ async function securityRows(cwd: string, online: boolean | undefined, config: ki
     ...(await checkGlobalPackages(cwd)),
     ...checkMiseLatest(cwd),
     ...checkWatchFreshness(cwd),
+    ...(await checkToolCurrencyHere(declaredTools, resolveAirGap(config.air_gap).enabled)),
   ];
 }
 

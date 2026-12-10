@@ -26,6 +26,8 @@ const env = {
   // shim, which recursed until the machine ran out of processes during `npm test`. No such file
   // exists at this path, so mise reads no global config, as on CI.
   MISE_GLOBAL_CONFIG_FILE: join(tmpdir(), "kit-test-no-global-mise-config.toml"),
+  // No tool-currency rows from this machine, and no background `kit tools list --latest`.
+  KIT_TOOL_CURRENCY: "off",
 };
 
 // KIT_TEST_SHARD=2/4 runs the second of four shards. A malformed value stops here, before anything runs.
