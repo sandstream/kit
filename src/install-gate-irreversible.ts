@@ -449,6 +449,17 @@ function wordsFound(
   if (deploy) return deploy(args);
   if (PACKAGE_MANAGERS.has(head)) return packageManager(head, args, depth, dirs);
   if (CLOUD_CLIS.has(head)) return cloudIrreversible(head, args);
+  return nestedFound(head, args, depth, dirs, fromStdin);
+}
+
+/** A wrapper, runner or shell (`xargs` feeds stdin targets): read the command it runs, up to MAX_DEPTH. */
+function nestedFound(
+  head: string,
+  args: string[],
+  depth: number,
+  dirs: PushDirs | undefined,
+  fromStdin: boolean,
+): Irreversible | null {
   if (depth >= MAX_DEPTH) return null;
   if (WRAPPERS.has(head) || RUNNERS.has(head))
     return wrapped(args, depth, dirs, fromStdin || head === "xargs");
