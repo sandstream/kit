@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import { Readable } from "node:stream";
-import { checkSignatures, type SignedFile } from "./release-signature.js";
+import { checkSignatures, sigFormat, type SignedFile } from "./release-signature.js";
 
 const DATA = Buffer.from("release bytes");
 
@@ -113,5 +113,33 @@ describe("cosign key type and size", () => {
     });
     assert.equal(r.status, "fail", r.detail);
     assert.match(r.detail, /key type ed448; cosign keys are/);
+  });
+});
+
+describe("sigFormat: a .sig is read by its content", () => {
+  it("tells OpenPGP (armored or a packet tag) from cosign base64 and from other binary", () => {
+    assert.equal(
+      sigFormat("-----BEGIN PGP SIGNATURE-----\n\nabc\n-----END PGP SIGNATURE-----\n"),
+      "openpgp",
+    );
+    assert.equal(sigFormat("\x89\x02\x33"), "openpgp");
+    assert.equal(sigFormat("\xc2\x75\x04"), "openpgp");
+    assert.equal(sigFormat("MEUCIQD1fixture+/=\n"), "cosign");
+    assert.equal(sigFormat("�\u0002binary"), "binary");
+  });
+
+  it("an armored .sig is unsupported OpenPGP, not a cosign check, with or without a key", async () => {
+    const pgp = file({
+      ".sig": "-----BEGIN PGP SIGNATURE-----\n\nabc\n-----END PGP SIGNATURE-----\n",
+    });
+    const none = await checkSignatures([pgp], {});
+    assert.equal(none.status, "unverified");
+    assert.match(none.detail, /signature present, not verified \(OpenPGP is not supported\)/);
+    const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const keyed = await checkSignatures([pgp], {
+      cosignKey: publicKey.export({ type: "spki", format: "pem" }).toString(),
+    });
+    assert.doesNotMatch(keyed.detail, /does not verify/);
+    assert.match(keyed.detail, /OpenPGP, not supported/);
   });
 });
