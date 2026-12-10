@@ -258,6 +258,42 @@ function mergeRuleFromRules(rules: unknown): { queue: boolean; strict: boolean }
   return out;
 }
 
+/** The row for a read rule list and classic protection (null when not readable). Pure. */
+function mergeRuleRow(
+  name: string,
+  rules: unknown,
+  classic: Record<string, unknown> | null,
+): SecurityCheckResult {
+  const { queue, strict } = mergeRuleFromRules(rules);
+  const held = [
+    queue && "a merge queue (ruleset)",
+    strict && "up-to-date branches (ruleset)",
+    classic?.strict === true && "up-to-date branches (classic protection)",
+  ].filter((x): x is string => typeof x === "string");
+  if (held.length)
+    return {
+      category: "exposure",
+      name: MERGE_RULE_ROW,
+      status: "pass",
+      detail: `github.com ${name}: requires ${held.join(", ")}`,
+    };
+  const classicNote =
+    classic === null
+      ? "; classic protection not readable with this token (admin only) or absent"
+      : "";
+  return {
+    category: "exposure",
+    name: MERGE_RULE_ROW,
+    status: "warn",
+    severity: "low",
+    detail: `github.com ${name}: requires neither a merge queue nor up-to-date branches${classicNote}`,
+    suggestion:
+      "pull requests merge green on their own head and can break main together: turn on " +
+      "Settings → Rules → the default branch's ruleset → Require merge queue, or " +
+      '"Require branches to be up to date before merging"',
+  };
+}
+
 /**
  * GitHub only, read-only (ADR-0009): whether the default branch makes a pull request be tested
  * with main's newest commit before it merges, through a merge queue or "require branches to be up
@@ -297,34 +333,7 @@ export async function auditRemoteMergeRule(
     } catch {
       classic = null;
     }
-    const { queue, strict } = mergeRuleFromRules(rules);
-    const held = [
-      queue && "a merge queue (ruleset)",
-      strict && "up-to-date branches (ruleset)",
-      classic?.strict === true && "up-to-date branches (classic protection)",
-    ].filter((x): x is string => typeof x === "string");
-    if (held.length)
-      return {
-        category: "exposure",
-        name: MERGE_RULE_ROW,
-        status: "pass",
-        detail: `github.com ${name}: requires ${held.join(", ")}`,
-      };
-    const classicNote =
-      classic === null
-        ? "; classic protection not readable with this token (admin only) or absent"
-        : "";
-    return {
-      category: "exposure",
-      name: MERGE_RULE_ROW,
-      status: "warn",
-      severity: "low",
-      detail: `github.com ${name}: requires neither a merge queue nor up-to-date branches${classicNote}`,
-      suggestion:
-        "pull requests merge green on their own head and can break main together: turn on " +
-        "Settings → Rules → the default branch's ruleset → Require merge queue, or " +
-        '"Require branches to be up to date before merging"',
-    };
+    return mergeRuleRow(name, rules, classic);
   } catch {
     return mergeUnverified("API request failed");
   }
