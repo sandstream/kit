@@ -251,6 +251,13 @@ describe("contracts/upstream-watch.json", () => {
       assert.ok(source(e.owner).includes(`"${e.source.pinned}"`), `${e.id} ↔ ${e.owner}`);
     }
   });
+});
+
+describe("contracts/upstream-watch.json openapi-paths rows", () => {
+  const contract = JSON.parse(
+    readFileSync(join(ROOT, "contracts", "upstream-watch.json"), "utf8"),
+  ) as { entries: WatchEntry[] };
+  const source = (file: string) => readFileSync(join(ROOT, file), "utf8");
 
   it("watches the Sentry plugin's REST paths, not a CLI it never runs", () => {
     const sentry = contract.entries.filter((x) => x.owner.includes("kit-plugin-sentry"));
