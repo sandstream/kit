@@ -110,7 +110,12 @@ describe("[scope] host lists accept only entries the egress matcher can match", 
     for (const [name, payload] of payloads(p.dir)) {
       const r = p.run(["gate-egress"], JSON.stringify(payload));
       assert.equal(r.status, 2, `${name}: ${r.out}`);
-      assert.ok(r.out.includes("registry.terraform.io"), `${name}: ${r.out}`);
+      // The deny names the host as a whole token (a list of hosts separated by spaces or commas).
+      const tokens = r.out.split(/[\s,]+/);
+      assert.ok(
+        tokens.some((w) => w === "registry.terraform.io"),
+        `${name}: ${r.out}`,
+      );
     }
   });
 
