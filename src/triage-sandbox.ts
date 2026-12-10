@@ -191,9 +191,9 @@ export async function triageNpmSandbox(
   }
   const pkgRoot = join(work, "package");
 
-  // 4. Parse package.json for install scripts.
+  // 4. Parse package.json for install scripts and unsafe version strings.
   let hasInstallScripts = false;
-  let pkgJson: { scripts?: Record<string, string>; bin?: unknown } = {};
+  let pkgJson: { version?: unknown; scripts?: Record<string, string>; bin?: unknown } = {};
   try {
     pkgJson = JSON.parse(await readFile(join(pkgRoot, "package.json"), "utf-8"));
   } catch {
@@ -201,6 +201,14 @@ export async function triageNpmSandbox(
       severity: "warn",
       signal: "package.json unreadable",
       detail: "couldn't parse extracted package.json",
+    });
+  }
+
+  if (typeof pkgJson.version === "string" && isUnsafeManifestVersion(pkgJson.version)) {
+    findings.push({
+      severity: "critical",
+      signal: "manifest version path traversal",
+      detail: `package.json version contains path traversal or separators: ${pkgJson.version.slice(0, 120)}`,
     });
   }
 
@@ -237,6 +245,15 @@ export async function triageNpmSandbox(
     hasInstallScripts,
     tarballSize,
   };
+}
+
+/**
+ * True when a `package.json` `"version"` field contains path separators, `..` traversal
+ * segments, or NUL bytes (GHSA-jg5c-8mvg-5wph: pnpm v12 global-virtual-store escape via raw
+ * dependency manifest `version`). Valid semver strings never contain `/`, `\`, `..`, or `\0`.
+ */
+export function isUnsafeManifestVersion(version: string): boolean {
+  return /[\\/\0]/.test(version) || version.includes("..");
 }
 
 /**
