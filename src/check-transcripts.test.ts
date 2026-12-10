@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { checkTranscriptSecrets } from "./check-transcripts.js";
 import { evidenceFor, indexResults } from "./coverage/coverage.js";
-import { gateStatus } from "./check-security.js";
+import { gateStatus } from "./security-types.js";
 import { securityCheckToJson } from "./check-run.js";
 import type { TranscriptScan } from "./scan-transcripts.js";
 import { actionableFindings, securityFindingToSync } from "./findings-track.js";

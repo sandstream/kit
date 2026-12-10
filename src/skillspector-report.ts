@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { ingestSarifReport } from "./adapters/ingest.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import type { SkillScanEvidence } from "./triage-receipt.js";
 
 export const SKILLSPECTOR_SOURCE = "SkillSpector (NVIDIA) Stage 1";

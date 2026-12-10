@@ -20,7 +20,7 @@ import {
 } from "./lock.js";
 import { runStep } from "./output.js";
 import { c } from "./utils/colors.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { isLockMismatchError, resolveLockEntries } from "./tool-inventory.js";
 
 export type LockEntries = Awaited<ReturnType<typeof resolveLockEntries>>;

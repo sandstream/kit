@@ -24,7 +24,7 @@
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { codexHome } from "./agent-audit-user.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { parseSkillManifest, skillInvocationPosture, type SkillManifest } from "./skill/test.js";
 import { shown } from "./agent-trifecta.js";
 import { executablesRow } from "./agent-executables.js";

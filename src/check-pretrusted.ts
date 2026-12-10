@@ -19,7 +19,7 @@
  */
 import { closeSync, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { codexHome } from "./agent-audit-user.js";
 
 /** `~/.claude.json` grows with history; anything larger than this is not read. */

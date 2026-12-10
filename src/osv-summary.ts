@@ -1,4 +1,4 @@
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import type { OsvPackage, OsvReport } from "./osv-report.js";
 import {
   reportedFindingLabels,

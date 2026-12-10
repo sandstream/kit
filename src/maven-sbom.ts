@@ -11,7 +11,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { scannerObject, type ScannerReportGap } from "./check-scanner-evidence.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import { getCurrentProjectRoot, resolveLocalProjectPath } from "./memory/project.js";

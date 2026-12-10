@@ -1,17 +1,51 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { ejectReadOnlyImage } from "./sealed-image-macos.js";
 import { imageOwnerPaths, readImageMessage } from "./sealed-image-owner.js";
 
-/** A supported OS can still have an older diskutil, or no image tool in the test environment. */
-export const hasNativeImageTool =
-  process.platform === "darwin" &&
-  spawnSync("/usr/sbin/diskutil", ["image", "create", "from", "--help"], {
+function probeNativeImageTool(): boolean {
+  if (process.platform !== "darwin") return false;
+  const help = spawnSync("/usr/sbin/diskutil", ["image", "create", "from", "--help"], {
     encoding: "utf8",
     timeout: 2000,
-  }).stdout?.includes("diskutil image create from") === true;
+  });
+  if (help.stdout?.includes("diskutil image create from") !== true) return false;
+  // Hosted macOS VMs (e.g. GitHub Actions macos-15 under Virtualization.framework) ship the
+  // diskutil CLI subcommand but fail UDRO creation with "The disk image format is not supported
+  // by this OS". Probe an actual empty UDRO image once so unsupported VM guests skip honestly.
+  const dir = mkdtempSync(join(tmpdir(), "kit-dmg-probe-"));
+  try {
+    const src = join(dir, "src");
+    const dmg = join(dir, "probe.dmg");
+    mkdirSync(src, { mode: 0o700 });
+    const wait = new Int32Array(new SharedArrayBuffer(4));
+    for (const delay of [100, 300, 0]) {
+      const created = spawnSync(
+        "/usr/sbin/diskutil",
+        ["image", "create", "from", "--format", "UDRO", src, dmg],
+        { encoding: "utf8", timeout: 15_000 },
+      );
+      if (created.status === 0) return true;
+      const out = `${created.stderr ?? ""}\n${created.stdout ?? ""}`;
+      const dissent =
+        /com\.apple\.DiskImages2\.ErrorDomain (?:error |Code=)156\b|Dissented with status 0xC010\b/i.test(
+          out,
+        );
+      if (!dissent || delay === 0) return false;
+      rmSync(dmg, { force: true });
+      Atomics.wait(wait, 0, 0, delay);
+    }
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** A supported OS can still have an older diskutil, or run in a VM guest that forbids UDRO images. */
+export const hasNativeImageTool = probeNativeImageTool();
 
 export function fixtureImageOwnerPid(work: string): number | undefined {
   const pid = readImageMessage(imageOwnerPaths(work).ownerPid);

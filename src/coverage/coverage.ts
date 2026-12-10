@@ -27,7 +27,7 @@
 import { ASVS_L2_SUBSET, ASVS_VERSION, ASVS_SOURCE, ASVS_SOURCE_URL } from "./asvs-l2.js";
 import type { AsvsRequirement } from "./asvs-l2.js";
 import { ruleForCheck, ruleForSelfAudit, type RuleRef } from "../rules/catalog.js";
-import type { SecurityCheckResult } from "../check-security.js";
+import type { SecurityCheckResult } from "../security-types.js";
 
 export type Bucket = "auto" | "gap" | "manual" | "na";
 

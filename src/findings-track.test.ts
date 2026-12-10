@@ -7,7 +7,7 @@ import {
   advisoryFindings,
   machineFindingsToSync,
 } from "./findings-track.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 // The bridge from a security finding to a PAL ledger row. The pure half had no tests,
 // and two properties here are load-bearing: WHICH findings reach the ledger (too many and

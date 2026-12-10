@@ -10,7 +10,7 @@ import {
   readdirSync,
 } from "node:fs";
 import { join, relative } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { falsePositiveMarkSchema } from "./finding-evidence.js";
 import { collectSourceEvidence, reportedSourcePosition } from "./reported-source-evidence.js";
 

@@ -13,7 +13,7 @@ import {
 } from "./coverage.js";
 import { buildStandardReport } from "./standard.js";
 import { NIST_800_53 } from "./nist-800-53.js";
-import type { SecurityCheckResult } from "../check-security.js";
+import type { SecurityCheckResult } from "../security-types.js";
 
 const VALID_BUCKETS: Bucket[] = ["auto", "gap", "manual", "na"];
 

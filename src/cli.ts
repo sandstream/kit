@@ -17,6 +17,7 @@ import { isAgentHookEntry } from "./hook-entry.js";
 import { cmdFix } from "./fix.js";
 import { c } from "./utils/colors.js";
 import { SUBCOMMAND_HELP } from "./subcommand-help.js";
+import { COMMAND_FLAGS } from "./flag-surface.js";
 import { normalizeCommandArgs } from "./command-validation.js";
 import { didYouMean } from "./utils/didYouMean.js";
 import { KIT_FILE } from "./cli-shared.js";
@@ -132,6 +133,11 @@ function printCommandHelp(args: readonly string[]): boolean {
       console.log(`  kit ${name} — ${description}`);
     }
   }
+  const verb = command.split(" ")[0];
+  const flags = COMMAND_FLAGS[verb];
+  if (flags && flags.length > 0) {
+    console.log(`\nFlags:\n  ${[...flags].sort().join("  ")}`);
+  }
   return true;
 }
 
@@ -220,9 +226,6 @@ function cmdHelp(args: readonly string[] = []): boolean {
   console.log(`  ${green}--json${reset}             ${dim}Machine-readable output${reset}`);
   console.log(
     `  ${green}--env=<name>${reset}       ${dim}Environment override (dev/staging/production)${reset}`,
-  );
-  console.log(
-    `  ${green}--dry-run${reset}          ${dim}Preview without writing (where supported)${reset}`,
   );
   console.log(`  ${green}--help, -h${reset}         ${dim}Show this help${reset}`);
   console.log(`  ${green}--version, -v${reset}      ${dim}Print version${reset}`);
@@ -407,7 +410,7 @@ function reportMainError(err: unknown, ownArgs: string[]): void {
     if (jsonMode) console.log(JSON.stringify({ ok: false, error: `${KIT_FILE} not found` }));
     console.error(`${c.red}Error: ${KIT_FILE} not found in ${process.cwd()}${c.reset}`);
     console.error(
-      `${c.dim}Create a .kit.toml to define your project's tools, services, and secrets.${c.reset}`,
+      `${c.dim}Run 'kit init' to generate a ${KIT_FILE} for your project's tools, services, and secrets.${c.reset}`,
     );
     process.exitCode = 1;
   } else if (code === "KIT_INVALID_CONFIG" || code === "KIT_INVALID_PROFILE") {
@@ -845,8 +848,7 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     handler: cmdReview,
     stability: "stable",
     help: "Full repo audit: check + design + standards + adr + skill. --receipt writes signed PR evidence; verify-receipt checks it. recover-receipt restores a stopped transaction. resolve-interruption records a review of an unknown result. gate --pr <n> gives a read-only approve/owner/hold/pending/incomplete verdict on a pull request. --json emits a report; --stages and --category scope runs.",
-    // MCP-exposed: THE one-shot audit for shell-less agents (kit_review),
-    // superseding kit_standards on that surface (deprecated, leaves in 6.0).
+    // MCP-exposed: THE one-shot audit for shell-less agents (kit_review).
     mcp: true,
   },
   scope: {

@@ -6,7 +6,7 @@
  * running a package manager, and so the verdict logic is readable on its own.
  */
 
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   ADVISORY_BASELINE_FILE,
   baselineIsCurrent,

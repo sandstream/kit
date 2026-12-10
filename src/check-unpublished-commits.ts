@@ -17,7 +17,7 @@
  *
  * A repository with no remote is skipped: there is nowhere to publish to.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
 const NAME = "unpublished commits";

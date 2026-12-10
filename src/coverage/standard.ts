@@ -20,7 +20,7 @@ import {
   type EvidenceStatus,
 } from "./coverage.js";
 import type { RuleRef } from "../rules/catalog.js";
-import type { SecurityCheckResult } from "../check-security.js";
+import type { SecurityCheckResult } from "../security-types.js";
 
 export interface StandardRequirement {
   /** Control id, e.g. "LLM01:2025" or "PW.4". */

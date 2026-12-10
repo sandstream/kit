@@ -1,5 +1,5 @@
 import { ingestStrict, type IngestGap, type IngestOutcome } from "./adapters/ingest.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { abortedRun } from "./scan-abort.js";
 import { exitGateFinding, readSocketPolicy } from "./scan-exit-gate.js";
 import type { ScannerDef, ScannerRun } from "./scanners.js";

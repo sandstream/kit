@@ -9,7 +9,7 @@
  * Reads the effective value (`git config --get user.email` in the project: repo-local over
  * global). No network. The row never prints the address in full, only a masked form.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
 /** Neutral on purpose: the row prints as `<name>: <status>`, so a claim here reads as the finding. */

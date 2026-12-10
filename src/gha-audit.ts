@@ -32,7 +32,7 @@
  */
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { resolve, join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { workflowFindingSource } from "./gha-finding-evidence.js";
 import { auditSkippableGates } from "./gha-skip-gate.js";
 import { auditIdToken } from "./gha-id-token.js";

@@ -8,7 +8,7 @@ import {
   TriageBlocked,
   type HealDeps,
 } from "./heal.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const r = (over: Partial<SecurityCheckResult>): SecurityCheckResult => ({
   category: "supply-chain",

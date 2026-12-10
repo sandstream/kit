@@ -37,7 +37,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { loadSdkExports } from "./self-audit-wiring.js";
 import {
   classifyProtectedPaths,

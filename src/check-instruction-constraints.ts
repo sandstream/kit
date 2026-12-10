@@ -10,7 +10,7 @@
  * Copilot and Windsurf alike. Both are warnings: a text diff and a lookup, not a judgement of
  * whether the change was right (kit-research shrink-anything-vs-kit). No model (ADR-0001).
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   compareWithHead,
   scanConstraints,

@@ -29,7 +29,7 @@
  * as written; PowerShell backtick continuations. GitHub Actions only: GitLab CI and Bitbucket
  * Pipelines files are not read by this rule. Deterministic, no YAML dependency, no network.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { parseSteps, runCommands } from "./gha-agent-steps.js";
 import { at } from "./gha-lines.js";
 

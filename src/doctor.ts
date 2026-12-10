@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { kitConfig } from "./config.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
+import { FTS5_MIN_NODE, hasSqliteFts5 } from "./utils/sqlite.js";
 import { probeName } from "./tool-inventory.js";
 import { activeKeyStoreStatus, hardwareRequired } from "./keystore/active.js";
 import { existsSync } from "node:fs";
@@ -56,6 +57,14 @@ async function checkNodeVersion(cwd: string): Promise<DoctorCheck> {
     }
 
     if (currentMajor >= requiredMajor) {
+      if (!hasSqliteFts5()) {
+        return {
+          name,
+          status: "warn",
+          detail: `${current} satisfies ${required} but lacks SQLite FTS5 (kit memory needs Node >=${FTS5_MIN_NODE})`,
+          category,
+        };
+      }
       return { name, status: "pass", detail: `${current} (requires ${required})`, category };
     } else {
       return { name, status: "fail", detail: `${current} does not satisfy ${required}`, category };

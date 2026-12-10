@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { scannerEvidence, scannerGap, type ScannerGap } from "./check-scanner-evidence.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import { findOsvManifests } from "./osv-manifests.js";
 import { OSV_EXITS, readOsvReport, type OsvReport } from "./osv-report.js";

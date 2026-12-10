@@ -26,7 +26,7 @@ import {
   lookedInTheWrongPlace,
   type ScanScope,
 } from "./check-nested-projects.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 function tree(spec: Record<string, string>): string {

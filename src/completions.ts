@@ -1,34 +1,32 @@
 /**
  * Shell completion scripts for kit.
  * Usage: kit completions <bash|zsh|fish>
+ *
+ * Top-level commands and subcommands are derived from `HELP_CATEGORIES` and
+ * `SUBCOMMAND_HELP` so completions stay in sync with the CLI surface.
  */
+import { HELP_CATEGORIES } from "./help-categories.js";
+import { SUBCOMMAND_HELP } from "./subcommand-help.js";
 
-const COMMANDS = [
-  "check",
-  "init",
-  "upgrade",
-  "install",
-  "login",
-  "secrets",
-  "setup",
-  "fix",
-  "escalate",
-  "governance",
-  "skills",
-  "hooks",
-  "add",
-  "audit",
-  "doctor",
-  "env",
-  "ci",
-  "browser",
-  "mcp",
-  "whoami",
-  "version",
-  "create-plugin",
-  "completions",
-  "help",
-];
+const COMMANDS: string[] = [...new Set(HELP_CATEGORIES.flatMap(([, cmds]) => cmds))];
+
+/** First-level subcommands per top-level verb, derived from SUBCOMMAND_HELP. */
+function subcommandsByParent(): Map<string, string[]> {
+  const byParent = new Map<string, Set<string>>();
+  for (const key of Object.keys(SUBCOMMAND_HELP)) {
+    const parts = key.split(" ");
+    if (parts.length < 2) continue;
+    const [parent, sub] = parts;
+    if (sub.startsWith("-") || sub.startsWith("<")) continue;
+    let set = byParent.get(parent);
+    if (!set) {
+      set = new Set<string>();
+      byParent.set(parent, set);
+    }
+    set.add(sub);
+  }
+  return new Map([...byParent.entries()].map(([k, v]) => [k, [...v].sort()]));
+}
 
 const ADAPTERS = [
   "stripe/payments",
@@ -56,7 +54,7 @@ const CI_FORMATS = ["github", "gitlab", "json", "text"];
 const SYNC_TARGETS = ["github", "dotenv-ci", "stdout"];
 const SHELLS = ["bash", "zsh", "fish"];
 const ENVS = ["dev", "staging", "production", "test"];
-const COMMON_FLAGS = "--non-interactive --json --env= --dry-run --help";
+const COMMON_FLAGS = "--non-interactive --json --env= --help";
 
 export function generateBashCompletion(): string {
   const cmds = COMMANDS.join(" ");
@@ -64,6 +62,14 @@ export function generateBashCompletion(): string {
   const ciFormats = CI_FORMATS.join(" ");
   const syncTargets = SYNC_TARGETS.join(" ");
   const shells = SHELLS.join(" ");
+  const subCases = [...subcommandsByParent().entries()]
+    .filter(([p]) => !["add", "ci", "completions", "help"].includes(p))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(
+      ([parent, subs]) =>
+        `        ${parent})\n          COMPREPLY=( \$(compgen -W "${subs.join(" ")}" -- "\$cur") )\n          return 0\n          ;;`,
+    )
+    .join("\n");
 
   return `# kit bash completion
 # Add to ~/.bashrc or ~/.bash_profile:
@@ -91,20 +97,8 @@ _kit_completions() {
           COMPREPLY=( \$(compgen -W "${adapters} --list" -- "\$cur") )
           return 0
           ;;
-        secrets)
-          COMPREPLY=( \$(compgen -W "sync" -- "\$cur") )
-          return 0
-          ;;
-        env)
-          COMPREPLY=( \$(compgen -W "list" -- "\$cur") )
-          return 0
-          ;;
         ci)
           COMPREPLY=( \$(compgen -W "--format= --fail-on-warning --json --non-interactive" -- "\$cur") )
-          return 0
-          ;;
-        browser)
-          COMPREPLY=( \$(compgen -W "doctor status cdp-url playwright-env --json" -- "\$cur") )
           return 0
           ;;
         completions)
@@ -115,6 +109,7 @@ _kit_completions() {
           COMPREPLY=( \$(compgen -W "${cmds}" -- "\$cur") )
           return 0
           ;;
+${subCases}
       esac
       ;;
   esac
@@ -147,6 +142,14 @@ complete -F _kit_completions kit
 export function generateZshCompletion(): string {
   const cmds = COMMANDS.map((c) => `    '${c}:${getCommandDesc(c)}'`).join("\n");
   const adapters = ADAPTERS.map((a) => `      '${a}'`).join("\n");
+  const subCases = [...subcommandsByParent().entries()]
+    .filter(([p]) => !["add", "ci", "completions", "help"].includes(p))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(
+      ([parent, subs]) =>
+        `        ${parent})\n          _arguments '2: :(${subs.join(" ")})'\n          ;;`,
+    )
+    .join("\n");
 
   return `#compdef kit
 # kit zsh completion
@@ -163,7 +166,6 @@ _kit() {
     '--non-interactive[No prompts]' \\
     '--json[Machine-readable output]' \\
     '--env=[Environment]:env:(dev staging production test)' \\
-    '--dry-run[Preview without writing]' \\
     '--help[Show help]' \\
     '--version[Show version]'
 
@@ -184,19 +186,10 @@ ${adapters}
           )
           _describe 'adapter' adapters
           ;;
-        secrets)
-          _arguments '2: :(sync)'
-          ;;
-        env)
-          _arguments '2: :(list)'
-          ;;
         ci)
           _arguments \\
             '--format=[Output format]:format:(github gitlab json text)' \\
             '--fail-on-warning[Treat warnings as failures]'
-          ;;
-        browser)
-          _arguments '2: :(doctor status cdp-url playwright-env)' '--json[Machine-readable output]'
           ;;
         completions)
           _arguments '2: :(bash zsh fish)'
@@ -207,6 +200,7 @@ ${adapters}
         "secrets sync")
           _arguments '--target=[Sync target]:target:(github dotenv-ci stdout)' '--dry-run'
           ;;
+${subCases}
       esac
       ;;
   esac
@@ -225,6 +219,15 @@ export function generateFishCompletion(): string {
     (a) => `complete -c kit -n "__fish_seen_subcommand_from add" -a "${a}"`,
   ).join("\n");
 
+  const subCompletions = [...subcommandsByParent().entries()]
+    .filter(([p]) => !["add", "ci", "completions", "help"].includes(p))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(
+      ([parent, subs]) =>
+        `complete -c kit -n "__fish_seen_subcommand_from ${parent}" -a "${subs.join(" ")}"`,
+    )
+    .join("\n");
+
   return `# kit fish completion
 # Place in ~/.config/fish/completions/kit.fish
 # Or run: kit completions fish > ~/.config/fish/completions/kit.fish
@@ -240,14 +243,8 @@ ${cmdCompletions}
 # kit add <adapter>
 ${adapterCompletions}
 
-# kit secrets <subcommand>
-complete -c kit -n "__fish_seen_subcommand_from secrets" -a "sync" -d "Push secrets to target"
-
-# kit env <subcommand>
-complete -c kit -n "__fish_seen_subcommand_from env" -a "list" -d "List configured environments"
-
-# kit browser <subcommand>
-complete -c kit -n "__fish_seen_subcommand_from browser" -a "doctor status cdp-url playwright-env" -d "Browser verification diagnostics"
+# Subcommands (derived from SUBCOMMAND_HELP)
+${subCompletions}
 
 # kit ci flags
 complete -c kit -n "__fish_seen_subcommand_from ci" -l format -a "github gitlab json text" -d "Output format"
@@ -264,7 +261,6 @@ complete -c kit -n "__fish_seen_subcommand_from completions" -a "bash zsh fish"
 complete -c kit -l non-interactive -d "No prompts (CI / agent mode)"
 complete -c kit -l json -d "Machine-readable output"
 complete -c kit -l env -d "Environment (dev/staging/production)"
-complete -c kit -l dry-run -d "Preview without writing"
 complete -c kit -l help -s h -d "Show help"
 complete -c kit -l version -s v -d "Show version"
 `;

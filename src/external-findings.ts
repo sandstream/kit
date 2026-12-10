@@ -24,7 +24,7 @@ import {
   scannerObject,
   type ScannerReportGap,
 } from "./check-scanner-evidence.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   collectSourceEvidence,
   reportedSourceEvidence,

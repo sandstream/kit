@@ -10,7 +10,7 @@
  * Pure: the caller fetches the active rules and, when readable, classic protection.
  */
 import { describeApprovers, type AgentApprover } from "./agent-approval-policy.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const NAME = "default branch required reviews";
 

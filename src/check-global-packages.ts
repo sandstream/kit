@@ -17,7 +17,7 @@ import { lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSyn
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, normalize, resolve } from "node:path";
 
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { inventoryNodeInstalls } from "./check-installs.js";
 import type { InstallEntry, InstallRoots } from "./check-installs.js";
 import { npmGlobalPrefixes } from "./npm-global-prefix.js";

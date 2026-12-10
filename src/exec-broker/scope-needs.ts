@@ -21,7 +21,12 @@
 import { resolve } from "node:path";
 import { profileBrokerPolicy } from "./profile-policy.js";
 import { checkEgress, checkFsWrite } from "./decisions.js";
+import { checkFsWriteRealpath } from "./realpath-check.js";
 import { policyFsRoots } from "./policy.js";
+
+function fsWriteInRoot(abs: string, root: string): boolean {
+  return checkFsWrite(abs, root).ok && checkFsWriteRealpath(abs, root).ok;
+}
 
 /** What a governed operation declares it is about to touch. All fields optional/additive. */
 export interface ScopeNeeds {
@@ -63,7 +68,7 @@ export async function checkScopeNeeds(
   }
   const roots = policyFsRoots(policy);
   const deniedPaths = (needs.fsWrites ?? []).filter(
-    (p) => !roots.some((root) => checkFsWrite(resolve(cwd, p), root).ok),
+    (p) => !roots.some((root) => fsWriteInRoot(resolve(cwd, p), root)),
   );
   if (deniedPaths.length > 0) {
     return `scope enforcement: write to ${deniedPaths.join(", ")} is outside the signed [scope].fs`;

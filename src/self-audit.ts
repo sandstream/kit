@@ -17,7 +17,7 @@
 
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { walkSourceFiles } from "./source-walk.js";
 import { runCiScriptAudit } from "./self-audit-ci.js";
 import { runDocsClaimsAudit } from "./self-audit-docs.js";
@@ -882,8 +882,9 @@ const R9: SelfAuditRule = {
 // ---------------------------------------------------------------------------
 
 const TRUSTED_BUILTINS = new Set(["git", "node", "npm", "pnpm", "npx"]);
+const SQL_TX_VERBS = new Set(["BEGIN", "COMMIT", "ROLLBACK", "VACUUM"]);
 const BARE_CMD_RE =
-  /\b(?:execFileSync|execFile|execSync|spawnSync|spawn|exec)\s*\(\s*["']([\w.-]+)["']/;
+  /(\.)?\b(execFileSync|execFile|execSync|spawnSync|spawn|exec)\s*\(\s*["']([\w.-]+)["']/;
 
 const R10: SelfAuditRule = {
   id: "R10-toolchain-pin",
@@ -897,8 +898,9 @@ const R10: SelfAuditRule = {
       for (let i = 0; i < file.lines.length; i++) {
         const m = BARE_CMD_RE.exec(file.lines[i]);
         if (!m) continue;
-        const cmd = m[1];
-        if (TRUSTED_BUILTINS.has(cmd)) continue;
+        const cmd = m[3];
+        if (TRUSTED_BUILTINS.has(cmd) || (m[1] === "." && m[2] === "exec" && SQL_TX_VERBS.has(cmd)))
+          continue;
         findings.push({
           file,
           line: i + 1,
@@ -910,10 +912,8 @@ const R10: SelfAuditRule = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// R5 — env-trust: KIT_* env feeding a relaxation (status -> 'skip')
-// ---------------------------------------------------------------------------
-
+// R5 — env-trust: KIT_* / CI env feeding a relaxation or security bypass
+const BYPASS_ENV_RE = /process\.env\.(?:KIT_ELEVATED|KIT_AUDIT_ANCHOR|KIT_MEMORY_ALLOW_UNSAFE)\b/;
 const R5: SelfAuditRule = {
   id: "R5-env-trust",
   name: "env-gated check relaxation",
@@ -926,21 +926,18 @@ const R5: SelfAuditRule = {
       for (const w of functionWindows(file.lines)) {
         for (let i = w.start; i <= w.end; i++) {
           const line = file.lines[i];
-          // A conditional that reads a KIT_* env var.
-          if (!/process\.env\.KIT_[A-Z0-9_]+/.test(line)) continue;
-          if (!/\bif\s*\(|envFlagDisabled\s*\(|envFlagEnabled\s*\(/.test(line)) continue;
-
-          // Does the body of that conditional set a status to 'skip' (relaxation)?
-          // Scan the small window after the conditional line. Tightening
-          // (env -> 'fail') is GOOD and must NOT be flagged.
+          const isBypass = BYPASS_ENV_RE.test(line);
+          if (!isBypass && !/process\.env\.(?:KIT_[A-Z0-9_]+|CI\b)/.test(line)) continue;
+          if (!/\bif\s*\(|envFlagDisabled\s*\(|envFlagEnabled\s*\(|===\s*["'][01]["']/.test(line))
+            continue;
           const lookahead = file.lines.slice(i, Math.min(w.end + 1, i + 6)).join("\n");
-          const relaxes = /status\s*:\s*["']skip["']/.test(lookahead);
-          if (relaxes) {
+          if (isBypass || /status\s*:\s*["']skip["']/.test(lookahead)) {
             findings.push({
               file,
               line: i + 1,
-              detail:
-                "KIT_* env var gates a check into status:'skip' (relaxation) — inventory only; verify the relaxation is intended",
+              detail: isBypass
+                ? "security-relaxation env var read in conditional — inventory only; verify bypass is intended"
+                : "env var gates a check into status:'skip' (relaxation) — inventory only; verify the relaxation is intended",
             });
           }
         }

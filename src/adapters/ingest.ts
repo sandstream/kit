@@ -9,7 +9,7 @@
  * Pure (string in → findings out); no I/O, so it's fully fixture-tested.
  */
 import type { AdvisoryPackage } from "../advisory-import-fact.js";
-import type { SecurityCheckResult } from "../check-security.js";
+import type { SecurityCheckResult } from "../security-types.js";
 import { readOsvSource } from "../osv-report.js";
 import {
   reportedFindingLabels,

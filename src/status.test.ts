@@ -261,3 +261,19 @@ describe("kit status: row order and the config-derived rows", () => {
     assert.ok(find(items, "dep-policy"));
   });
 });
+
+describe("kit status memory errors", () => {
+  it("surfaces an unreadable memory store as unavailable instead of 0 messages", async () => {
+    const proj = join(tmp, "bad-memory");
+    mkdirSync(proj, { recursive: true });
+    process.env.KIT_MEMORY_DB = proj; // directory path cannot be opened as a SQLite file
+    process.env.KIT_CLAUDE_SETTINGS = join(proj, "absent.json");
+    process.env.KIT_MEMORY_HOOK_MARKER = join(proj, "absent-claude-marker");
+    process.env.KIT_CODEX_HOOKS = join(proj, "absent-codex-hooks.json");
+    process.env.KIT_CODEX_MEMORY_HOOK_MARKER = join(proj, "absent-codex-marker");
+    const items = await gatherStatus(proj);
+    const mem = find(items, "memory");
+    assert.equal(mem?.ok, false);
+    assert.match(mem?.detail ?? "", /^unavailable \(/);
+  });
+});

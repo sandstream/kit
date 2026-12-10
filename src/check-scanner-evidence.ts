@@ -1,4 +1,4 @@
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import type { FindingSource } from "./reported-source-evidence.js";
 import { failedDetail, type ExecResult } from "./utils/execFileNoThrow.js";
 

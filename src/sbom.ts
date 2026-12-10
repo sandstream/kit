@@ -9,7 +9,7 @@
  * Pure (data → document); fixture-tested. Reuses supply-chain's lockfile parser.
  */
 import type { DeclaredScannerCoverage } from "./adapters/ingest.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import type { LockPkg } from "./supply-chain.js";
 import type { ScanScopeGap } from "./scan-plan.js";
 import { isQuantumVulnerable, type CryptoUse } from "./crypto-inventory.js";

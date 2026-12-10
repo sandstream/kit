@@ -15,7 +15,7 @@
  * Pure analyzers (text → findings); `runCiAudit` reads the two CI files.
  */
 import { resolve } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { runGhaAudit } from "./gha-audit.js";
 import { auditCiCoverage, auditDeploymentImageTags } from "./ci-coverage-audit.js";
 import { collectSourceEvidence, reportedSourcePosition } from "./reported-source-evidence.js";

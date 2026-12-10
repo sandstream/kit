@@ -6,7 +6,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { relative } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import type { SyncFinding } from "./memory/pal.js";
 import { resolveLocalProjectPath } from "./memory/project.js";
 

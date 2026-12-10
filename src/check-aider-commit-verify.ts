@@ -14,7 +14,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 /** Files that mark a repository Aider works in (same markers `installAiderRules` uses). */
 const AIDER_MARKERS = [".aider.conf.yml", ".aider.chat.history.md", ".aider.input.history"];

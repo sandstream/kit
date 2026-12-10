@@ -16,7 +16,7 @@
 import { createPublicKey } from "node:crypto";
 import { join } from "node:path";
 
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { readSmall, sshKeyFileNames } from "./check-plaintext-credentials.js";
 
 const NAME = "SSH key types and sizes in the home directory";

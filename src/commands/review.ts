@@ -24,7 +24,7 @@ import { runDesignGate } from "./design.js";
 import { runAdrGate } from "./adr.js";
 import { runSkillGate } from "../skill-run.js";
 import type { JsonCheck } from "../cli-checks-shared.js";
-import type { GateOpts } from "../check-security.js";
+import type { GateOpts } from "../security-types.js";
 import {
   captureReviewSnapshot,
   defaultReadCommand,

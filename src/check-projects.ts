@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { findNestedProjects, scanScopeFacts } from "./check-nested-projects.js";
 import { findIac } from "./check-iac-detect.js";
 import type { kitConfig } from "./config.js";

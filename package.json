@@ -39,7 +39,7 @@
     "prepublishOnly": "npm run build:prod",
     "dev": "tsx src/cli.ts",
     "test": "node scripts/test.mjs",
-    "lint": "eslint src",
+    "lint": "eslint src packages/*/src",
     "format": "prettier --write \"**/*.ts\"",
     "format:check": "prettier --check \"**/*.ts\""
   },

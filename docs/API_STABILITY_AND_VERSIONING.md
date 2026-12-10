@@ -113,7 +113,7 @@ kit versions are compatible with:
 ```
 kit Version  | Compatible Plugin API                  | Status
 ─────────────────────────────────────────────────────────────────
-6.x          | ServiceAdapter via @sandstream/adapter-sdk 1.x | Current
+7.x          | ServiceAdapter via @sandstream/adapter-sdk 1.x | Current
 ```
 
 First-party plugins in `packages/` declare `kitVersion: ">=6.0.0"` (see `src/plugin-registry.generated.ts`). Plugins specify minimum kit version:
@@ -315,7 +315,7 @@ Major versions are designated as LTS (Long-Term Support):
 
 | Version | Type | End of Support |
 |---------|------|---|
-| 6.x | Current | Only the latest 6.x minor receives fixes |
+| 7.x | Current | Only the latest 7.x minor receives fixes |
 
 There is no separate LTS line today. The policy below describes how an LTS line would be handled if one is designated.
 
@@ -461,6 +461,6 @@ Both work in the same kit 2.x project if compatible.
 
 ---
 
-**Last Updated:** 2026-04-15  
+**Last Updated:** 2026-12-09  
 **Status:** Stable  
-**Applies to:** kit 6.x
+**Applies to:** kit 7.x

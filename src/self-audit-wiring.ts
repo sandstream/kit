@@ -31,7 +31,7 @@
 
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const WIRING_CATEGORY: SecurityCheckResult["category"] = "self-audit/unwired-code";
 
@@ -158,7 +158,7 @@ export function readSources(repoRoot: string): SourceSet {
       } catch {
         continue;
       }
-      if (e.name.endsWith(".test.ts")) testChunks.push(text);
+      if (e.name.endsWith(".test.ts") || e.name.endsWith(".test-support.ts")) testChunks.push(text);
       else production.push({ file: `src/${childRel}`, text });
     }
   }

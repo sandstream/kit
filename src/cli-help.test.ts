@@ -226,3 +226,10 @@ it("help bypasses configured read-only activation and malformed configuration", 
     assert.match(run(["help", "memory"]), /^kit memory /);
   }
 });
+
+it("command --help lists accepted flags from COMMAND_FLAGS", () => {
+  const out = run(["check", "--help"]);
+  assert.match(out, /Flags:/);
+  assert.match(out, /--fail-on-warning/);
+  assert.match(out, /--json/);
+});

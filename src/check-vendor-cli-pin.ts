@@ -19,7 +19,7 @@
  *
  * Only a changed hash costs a `--version` run; an unchanged binary is hashed and never executed.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   defaultPinDeps,
   expandPath,

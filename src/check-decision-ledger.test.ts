@@ -21,7 +21,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkDecisionLedger } from "./check-decision-ledger.js";
-import { gateStatus, type SecurityCheckResult } from "./check-security.js";
+import { gateStatus, type SecurityCheckResult } from "./security-types.js";
 import { DECISION_LEDGER_FILE } from "./decision-ledger.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 

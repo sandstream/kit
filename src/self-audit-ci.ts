@@ -13,7 +13,7 @@
 
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 /** Category used for every result this analyzer emits. */
 const CI_CATEGORY: SecurityCheckResult["category"] = "self-audit/ci-script-paths";

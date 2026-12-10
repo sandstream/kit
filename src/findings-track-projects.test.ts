@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "node:test";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { securitySourceTag, syncSecurityFindings } from "./findings-track.js";
 import { openMemoryDb } from "./memory/db.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";

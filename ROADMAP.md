@@ -1,6 +1,6 @@
 # kit Roadmap
 
-State at **kit 6.12.x** (2026-09-30): what has shipped and what is planned. Items in
+State at **kit 7.10.x** (2026-12-09): what has shipped and what is planned. Items in
 **Planned** land as incremental releases.
 
 Contributions on any planned item are welcome — open an issue first to coordinate.
@@ -360,7 +360,9 @@ transport dependencies,
 [`modelcontextprotocol/typescript-sdk#1924`](https://github.com/modelcontextprotocol/typescript-sdk/issues/1924),
 is still open, and kit's evidence comment on it stands.
 
-### Read the anchor record — N working trees currently give N green verdicts ([#470](https://github.com/sandstream/kit/issues/470))
+### Read the anchor record — DONE (`audit verify --all` + `elevation.ts` `cwd`) ([#470](https://github.com/sandstream/kit/issues/470))
+**Done.** `kit audit verify --all` (`src/audit-anchor-all.ts`, `src/commands/audit.ts`) iterates every anchored log in `~/.kit/audit-anchor.json` and classifies `verified`, `stalled`, `missing`, and `failed` outcomes distinctly; `src/elevation.ts` (`auditElevationDecision`) threads `cwd` into `appendAuditEventDirect`. Original problem statement kept below for context:
+
 `kit audit verify` answers for ONE working tree. Two real worktrees of this repo on the same commit
 each report `✓ audit chain intact  1 entries`, exit 0 — two greens, neither of which is the whole
 story, and no way to ask what the agents did to this repo today. That is not a defect in the `cwd`

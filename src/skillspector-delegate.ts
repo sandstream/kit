@@ -3,7 +3,7 @@ import { resolveToolBin } from "./utils/resolveTool.js";
 import { execFileNoThrow, failedDetail } from "./utils/execFileNoThrow.js";
 import { readSkillspectorReport, type SkillspectorReport } from "./skillspector-report.js";
 import { sanitizeDisplayText } from "./display-text.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 /** The delegate binary name (resolved mise-first, then PATH). */
 export const SKILLSPECTOR_BIN = "skillspector";

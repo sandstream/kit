@@ -10,7 +10,7 @@ import {
   type ScannerGap,
   type ScannerReport,
 } from "./check-scanner-evidence.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   reportedFindingLabels,
   validatedFindingLabel,

@@ -13,7 +13,7 @@ import { OWASP_AGENTIC_TOP10 } from "./owasp-agentic-top10.js";
 import { OWASP_MCP_TOP10 } from "./owasp-mcp-top10.js";
 import { AIUC_1 } from "./aiuc-1.js";
 import { GCP_WAF_SECURITY } from "./gcp-waf-security.js";
-import type { SecurityCheckResult } from "../check-security.js";
+import type { SecurityCheckResult } from "../security-types.js";
 
 const VALID_BUCKETS = ["auto", "gap", "manual", "na"];
 const DESCRIPTORS: StandardDescriptor[] = [

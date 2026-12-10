@@ -24,7 +24,7 @@
  *
  * Pure: strings in, findings out. No file, network or model access.
  */
-import type { SecurityCheckResult } from "../check-security.js";
+import type { SecurityCheckResult } from "../security-types.js";
 import {
   collectSourceEvidence,
   reportedSourcePosition,

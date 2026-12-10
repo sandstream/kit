@@ -7,7 +7,7 @@
  * worktree (kit-research `orca-ade-vs-kit`). Read-only: names the entries, never opens the files.
  */
 import { join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { readInstructionFile } from "./instruction-scan-files.js";
 import { reportedSourcePosition } from "./reported-source-evidence.js";
 

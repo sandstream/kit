@@ -17,7 +17,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { assessFromLookup, serviceFor } from "./upstream-runtime-report.js";
 import {
   detectRuntimes,

@@ -18,7 +18,7 @@
  * in the core or allowed tools of run-gemini-cli's `settings` (the action always runs `gemini --yolo`,
  * so every allowed tool runs unasked). Pure.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   OUTSIDER_TRIGGERS,
   agentAction,

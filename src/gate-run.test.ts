@@ -64,7 +64,7 @@ const CASES: Record<string, Case[]> = {
   "gate-env": [
     { name: "allow", payload: write("src/a.ts", "export const a = 1;\n"), status: 0 },
     { name: "deny", payload: SECRET, status: 2 },
-    { name: "malformed", payload: MALFORMED, status: 0 },
+    { name: "malformed", payload: MALFORMED, status: 2 },
     { name: "deny, cline", payload: SECRET, status: 0, args: ["--format", "cline"] },
     { name: "read-only env", payload: SECRET, status: 2, env: { KIT_READ_ONLY: "1" } },
   ],
@@ -78,7 +78,7 @@ const CASES: Record<string, Case[]> = {
   "gate-fs": [
     { name: "allow", payload: { tool_name: "Read", tool_input: { file_path: "a" } }, status: 0 },
     { name: "deny", payload: write("src/a.ts", "x\n"), status: 2 },
-    { name: "malformed", payload: MALFORMED, status: 0 },
+    { name: "malformed", payload: MALFORMED, status: 2 },
   ],
   "gate-limits": [
     { name: "allow", payload: { tool_name: "Read", tool_input: {}, session_id: "p" }, status: 0 },
@@ -88,7 +88,7 @@ const CASES: Record<string, Case[]> = {
       status: 2,
       files: { ".kit.toml": "[governance.agent]\nmax_tool_calls_per_session = 0\n" },
     },
-    { name: "malformed", payload: MALFORMED, status: 0 },
+    { name: "malformed", payload: MALFORMED, status: 2 },
   ],
 };
 

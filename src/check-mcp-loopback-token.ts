@@ -11,7 +11,7 @@
  * Reads the JSON MCP configs the project agent audit reads. Read-only; never prints a header value.
  */
 import { join } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { isLoopbackUrl } from "./agent-audit.js";
 import { readInstructionFile } from "./instruction-scan-files.js";
 

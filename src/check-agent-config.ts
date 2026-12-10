@@ -24,7 +24,7 @@
  * and a repository's `t3.json` scripts run on worktree creation and settle (kit-research#241).
  */
 import { homedir } from "node:os";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 export async function checkAgentConfig(
   root: string,

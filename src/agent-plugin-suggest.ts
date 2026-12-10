@@ -14,7 +14,7 @@ import { entryExists, readRegularFileIfPresent } from "./upstream-safe-read.js";
 import { stripControl } from "./upstream-sources.js";
 import { writeFileExclusiveSync } from "./utils/exclusive-file.js";
 import { claudePluginsRoot, userPlugins } from "./agent-user-plugins.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   PLUGIN_SIGNALS,
   projectFacts,

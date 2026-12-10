@@ -20,10 +20,24 @@ export function versionMismatches(pkg, lock, installed) {
 export function testsForChanged(changed, exists) {
   const out = [];
   for (const file of changed) {
-    const m = /^src\/(.+)\.ts$/.exec(file.split("\\").join("/"));
-    if (!m || m[1].endsWith(".test-support") || m[1].endsWith(".d")) continue;
-    const base = m[1].endsWith(".test") ? m[1].slice(0, -".test".length) : m[1];
-    const test = `dist/${base}.test.js`;
+    const norm = file.split("\\").join("/");
+    let test;
+    const rootMatch = /^src\/(.+)\.ts$/.exec(norm);
+    const pkgMatch = /^packages\/([^/]+)\/src\/(.+)\.ts$/.exec(norm);
+    if (rootMatch) {
+      if (rootMatch[1].endsWith(".test-support") || rootMatch[1].endsWith(".d")) continue;
+      const base = rootMatch[1].endsWith(".test")
+        ? rootMatch[1].slice(0, -".test".length)
+        : rootMatch[1];
+      test = `dist/${base}.test.js`;
+    } else if (pkgMatch) {
+      const [, pkg, rel] = pkgMatch;
+      if (rel.endsWith(".test-support") || rel.endsWith(".d")) continue;
+      const base = rel.endsWith(".test") ? rel.slice(0, -".test".length) : rel;
+      test = `packages/${pkg}/dist/${base}.test.js`;
+    } else {
+      continue;
+    }
     if (exists(test) && !out.includes(test)) out.push(test);
   }
   return out;

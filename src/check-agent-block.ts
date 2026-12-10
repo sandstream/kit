@@ -28,7 +28,7 @@ import {
   upsertKitBlock,
   type UserRulesProfile,
 } from "./agent-config.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const NAME = "agent block liveness";
 const REPAIR = "Run: kit agent-config (it rewrites the kit block and keeps the rest of each file)";

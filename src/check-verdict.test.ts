@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { computeCheckVerdict, type VerdictInputs } from "./check-verdict.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 // A fully-green fixture; each test overrides one dimension to isolate its effect.
 function green(): VerdictInputs {

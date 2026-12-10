@@ -19,7 +19,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { readWatchCache, WATCH_STALE_MS, watchLaunchdLabel } from "./watch.js";
 
 const NAME = "security watch freshness";

@@ -1,6 +1,6 @@
 import type { PublicTables } from "./anon-public-tables.js";
 import type { ReadableTable } from "./check-anon-access.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 export const SIGNED_IN_ACCESS_CHECK = "signed-in database access";
 

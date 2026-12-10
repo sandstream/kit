@@ -24,7 +24,7 @@ import {
   readSync,
 } from "node:fs";
 import { join, relative, sep } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { isCryptoSource, scanCryptoText, type CryptoUse } from "./crypto-inventory.js";
 import {
   HEADER_BYTES,

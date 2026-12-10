@@ -10,7 +10,7 @@
  * Pure parts (registry, dedup, merge) are fixture-tested; `runScanners` takes
  * injectable deps so the orchestration is testable without real scanners.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import type { IngestFormat, IngestGap } from "./adapters/ingest.js";
 import { settleScanner, type ScannerProcess } from "./scan-result.js";
 import { mergeFindingSources, mergeSourceEvidence } from "./reported-source-evidence.js";

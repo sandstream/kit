@@ -28,7 +28,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { auditHookBody } from "./agent-audit.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 
 const FULL = "full-access";
 const MODES = ["approval-required", "auto-accept-edits", "auto", FULL];

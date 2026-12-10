@@ -2,7 +2,7 @@
  * SARIF 2.1.0 reader for `kit ingest`: one SARIF result becomes one `SecurityCheckResult`.
  * Pure (string in → findings out); split from `ingest.ts`, which keeps the strict reader.
  */
-import type { SecurityCheckResult } from "../check-security.js";
+import type { SecurityCheckResult } from "../security-types.js";
 import { falsePositiveMarkSchema } from "../finding-evidence.js";
 import type { RuleRef } from "../rules/catalog.js";
 import type { SourceEvidence } from "../reported-source-evidence.js";

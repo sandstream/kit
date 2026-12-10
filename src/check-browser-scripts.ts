@@ -8,7 +8,7 @@
  */
 import { closeSync, openSync, readSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   collectSourceEvidence,
   reportedFindingLabels,

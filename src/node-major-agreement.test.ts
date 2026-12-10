@@ -71,6 +71,14 @@ describe("kit's Node major", () => {
     }
   });
 
+  it("action/action.yml uses that same Node major", () => {
+    assert.deepEqual(
+      nodeVersions(read("action", "action.yml")),
+      [primary],
+      "action/action.yml node-version vs mise.toml",
+    );
+  });
+
   it("the extra matrix runs the engines floor, a lower major than the primary one", () => {
     assert.ok(floor, "package.json engines.node names a major");
     assert.ok(Number(floor) < Number(primary), `engines floor ${floor} is below ${primary}`);

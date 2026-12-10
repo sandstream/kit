@@ -15,7 +15,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { userSurfaceFiles } from "./agent-audit-user.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { readInstructionFile } from "./instruction-scan.js";
 
 const NAME = "user-level agent files since last accepted";

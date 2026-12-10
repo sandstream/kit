@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { syncSecurityFindings } from "./findings-track.js";
 import { openMemoryDb } from "./memory/db.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 // PAL-WT-2: the same scanner finding raised in two live worktrees of one repo used to be

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { SecurityCheckResult } from "../check-security.js";
+import type { SecurityCheckResult } from "../security-types.js";
 import {
   mergeFindingSources,
   mergeSourceEvidence,

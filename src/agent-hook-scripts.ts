@@ -15,7 +15,7 @@
  * a `PreToolUse` hook runs more often than a `SessionStart` one. One row per event and file.
  */
 import { isAbsolute, resolve } from "node:path";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import { auditHookBody } from "./agent-audit.js";
 import { readInstructionFile } from "./instruction-scan.js";
 

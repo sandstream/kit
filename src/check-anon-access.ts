@@ -43,7 +43,7 @@ import {
 } from "./anon-sql-privileges.js";
 import { columnsOf, normTable, splitStatements } from "./anon-sql-statements.js";
 import { loadPublicTables, type PublicTables } from "./anon-public-tables.js";
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   describeReadableTable,
   SIGNED_IN_ACCESS_CHECK,

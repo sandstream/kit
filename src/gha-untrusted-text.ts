@@ -17,7 +17,7 @@
  * `actions/github-script`'s `script`), job- or workflow-level `env:`, and bracket syntax
  * (`github.event['issue']`). Pure.
  */
-import type { SecurityCheckResult } from "./check-security.js";
+import type { SecurityCheckResult } from "./security-types.js";
 import {
   agentAction,
   parseSteps,
