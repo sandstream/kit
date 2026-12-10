@@ -318,6 +318,17 @@ async function wiredGateHoleDetail(
   );
 }
 
+async function allowUninstalledCiWrapper(
+  cwd: string | undefined,
+  env: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  const { envTruthy } = await import("./utils/flags.js");
+  if (!envTruthy(env.CI)) return false;
+  const { gateMarkerPath } = await import("./agent-config.js");
+  const { detectAgentSession } = await import("./agent-session.js");
+  return !existsSync(gateMarkerPath(cwd)) && !detectAgentSession(env);
+}
+
 export async function checkGateLiveness(
   cwd?: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -325,10 +336,7 @@ export async function checkGateLiveness(
   const name = "enforcement gate liveness";
   const category = "exposure" as const;
   const { gateLiveness, gateMarkerPath } = await import("./agent-config.js");
-  const { detectAgentSession } = await import("./agent-session.js");
-  const { envTruthy } = await import("./utils/flags.js");
-  const allowMissingHomeWrapper =
-    envTruthy(env.CI) && !existsSync(gateMarkerPath(cwd)) && !detectAgentSession(env);
+  const allowMissingHomeWrapper = await allowUninstalledCiWrapper(cwd, env);
   const live = (await import("./gate-liveness-user.js")).withUserGates(
     gateLiveness(cwd, undefined, { allowMissingHomeWrapper }),
   );

@@ -110,6 +110,16 @@ export function isHomeKitWrapper(exe: string): boolean {
   );
 }
 
+function missingTargetProblems(
+  exe: string,
+  expanded: string,
+  opts?: { allowMissingHomeWrapper?: boolean },
+): string[] | null {
+  if (isExecutable(expanded)) return null;
+  if (opts?.allowMissingHomeWrapper && isHomeKitWrapper(exe)) return [];
+  return [`hook command target missing or not executable: ${expanded}. Run: kit agent-config`];
+}
+
 export function hookCommandProblems(
   command: string,
   opts?: { allowMissingHomeWrapper?: boolean },
@@ -149,10 +159,8 @@ export function hookCommandProblems(
       `hook command points at ${expanded}, which looks like a root/container path on this machine. Run: kit agent-config in this repo to rewrite hooks for ${homedir()}`,
     ];
   }
-  if (!isExecutable(expanded)) {
-    if (opts?.allowMissingHomeWrapper && isHomeKitWrapper(exe)) return [];
-    return [`hook command target missing or not executable: ${expanded}. Run: kit agent-config`];
-  }
+  const missing = missingTargetProblems(exe, expanded, opts);
+  if (missing !== null) return missing;
   if (/^node(?:\.exe)?$/i.test(basename(expanded)) && argv[1] && !argv[1].startsWith("-")) {
     const entry = expandHomePath(argv[1]);
     if (!isAbsolute(entry) || !existsSync(entry)) {
