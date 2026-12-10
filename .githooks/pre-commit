@@ -12,7 +12,7 @@ fi
 "$(git rev-parse --show-toplevel)/.githooks/no-internal-leaks.sh" --staged || exit 1
 
 kit security scan-staged || exit 1
-npm run build || exit 1
+npm run build:dev || exit 1
 
 # Receipt for kit's post-commit skip-detector (.kit-hook-ran): prove that
 # pre-commit actually ran, so honest commits stop logging as "bypassed".

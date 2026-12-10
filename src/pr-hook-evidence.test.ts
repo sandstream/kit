@@ -39,7 +39,7 @@ it(
     writeFileSync(join(bin, "kit"), '#!/bin/sh\n[ "$*" = "security scan-staged" ]\n', {
       mode: 0o755,
     });
-    writeFileSync(join(bin, "npm"), '#!/bin/sh\n[ "$*" = "run build" ]\n', { mode: 0o755 });
+    writeFileSync(join(bin, "npm"), '#!/bin/sh\n[ "$*" = "run build:dev" ]\n', { mode: 0o755 });
     const env = {
       ...process.env,
       INTERNAL_TERMS_FILE: terms,
