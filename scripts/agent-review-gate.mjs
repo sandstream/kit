@@ -102,6 +102,27 @@ export function mainRed(runs, names = MAIN_CHECKS) {
     .sort();
 }
 
+/**
+ * With `[review] max_behind` set: over it, or behind at all while main's required CI is still
+ * running on its head. Unset, nothing. Pure.
+ */
+function stalenessReasons(main, behind, maxBehind) {
+  if (typeof maxBehind !== "number" || typeof behind !== "number") return [];
+  const out = [];
+  if (behind > maxBehind)
+    out.push(
+      `the head is ${behind} commits behind the default branch, over [review] max_behind = ${maxBehind}: ` +
+        "update the branch so CI runs on what the merge would produce",
+    );
+  const running = main?.inFlight ?? [];
+  if (main && running.length && behind > 0)
+    out.push(
+      `the default branch's CI is still running at \`${main.sha.slice(0, 12)}\` (${running.join(", ")}) ` +
+        `and the head is ${behind} commits behind it: re-run after main's CI settles`,
+    );
+  return out;
+}
+
 /** What the App does for one pull request at one commit. Pure. */
 export function decide({
   sha,
@@ -140,23 +161,7 @@ export function decide({
       `the default branch is red at \`${main.sha.slice(0, 12)}\` (${main.red.join(", ")} failed): ` +
         "a merge now would stack on the breakage, so a person approves until main is green again",
     );
-  if (typeof maxBehind === "number" && typeof behind === "number" && behind > maxBehind)
-    reasons.push(
-      `the head is ${behind} commits behind the default branch, over [review] max_behind = ${maxBehind}: ` +
-        "update the branch so CI runs on what the merge would produce",
-    );
-  const running = main?.inFlight ?? [];
-  if (
-    typeof maxBehind === "number" &&
-    main &&
-    running.length &&
-    typeof behind === "number" &&
-    behind > 0
-  )
-    reasons.push(
-      `the default branch's CI is still running at \`${main.sha.slice(0, 12)}\` (${running.join(", ")}) ` +
-        `and the head is ${behind} commits behind it: re-run after main's CI settles`,
-    );
+  reasons.push(...stalenessReasons(main, behind, maxBehind));
   if (changedLines > MAX_CHANGED_LINES)
     reasons.push(
       `${changedLines} changed lines, over the ${MAX_CHANGED_LINES}-line limit for a gate-only approval`,
