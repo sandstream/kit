@@ -120,31 +120,31 @@ function rows(tools: ToolStatus[]) {
   return checkRunToJsonChecks(run).filter((r) => r.category === "tools");
 }
 
+let base: string;
+let project: string;
+let stubDir: string;
+const noResolver = async () => null;
+
+before(async () => {
+  base = await mkdtemp(join(tmpdir(), "kit-tools-row-"));
+  project = join(base, "project");
+  stubDir = join(base, "bin");
+  await mkdir(project, { recursive: true });
+  await writeNodeStub(stubDir);
+});
+
+after(async () => {
+  await rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+/** No mise at all, and a PATH holding only `dirs` (no `which`, no `where`). */
+const noMise = (...dirs: string[]): CheckToolsOptions => ({
+  cwd: project,
+  env: { PATH: dirs.join(process.platform === "win32" ? ";" : ":") },
+  miseCurrent: async () => null,
+});
+
 describe("checkTools without mise: the PATH answers (Windows runner, no `which`/`where`)", () => {
-  let base: string;
-  let project: string;
-  let stubDir: string;
-  const noResolver = async () => null;
-
-  before(async () => {
-    base = await mkdtemp(join(tmpdir(), "kit-tools-row-"));
-    project = join(base, "project");
-    stubDir = join(base, "bin");
-    await mkdir(project, { recursive: true });
-    await writeNodeStub(stubDir);
-  });
-
-  after(async () => {
-    await rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  });
-
-  /** No mise at all, and a PATH holding only `dirs` (no `which`, no `where`). */
-  const noMise = (...dirs: string[]): CheckToolsOptions => ({
-    cwd: project,
-    env: { PATH: dirs.join(process.platform === "win32" ? ";" : ":") },
-    miseCurrent: async () => null,
-  });
-
   it("a node stub on PATH and no mise: present with its version, and a warning", async () => {
     const [t] = await checkTools({ node: "latest" }, noResolver, undefined, noMise(stubDir));
     assert.equal(t.installed, "22.23.5");
@@ -180,7 +180,9 @@ describe("checkTools without mise: the PATH answers (Windows runner, no `which`/
     assert.equal(row.status, "fail");
     assert.equal(row.detail, "not installed");
   });
+});
 
+describe("checkTools: what the PATH fallback never does, and what mise keeps", () => {
   it("a binary inside the project is never run, from PATH or from the resolver", async () => {
     const planted = join(project, "node_modules", ".bin");
     await writeNodeStub(planted);
