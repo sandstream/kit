@@ -1,5 +1,13 @@
 import { readFile, writeFile, mkdir, readdir, stat } from "node:fs/promises";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { resolve, dirname, join, isAbsolute, sep } from "node:path";
 import { gateSettingsFile, preToolUseGroups } from "./gate-settings.js";
@@ -373,12 +381,18 @@ export function rulesFileIn(cwd: string, file: string): string {
   return file;
 }
 
-/** A rules file of at most 1 MB as text; null when larger or unreadable. */
+/** A regular rules file of at most 1 MB as text; null when larger or unreadable. Sized and read
+ *  through one descriptor, so the file checked is the file read. */
 function readRulesText(abs: string): string | null {
+  let fd: number | undefined;
   try {
-    return statSync(abs).size > 1024 * 1024 ? null : readFileSync(abs, "utf-8");
+    fd = openSync(abs, "r");
+    const st = fstatSync(fd);
+    return !st.isFile() || st.size > 1024 * 1024 ? null : readFileSync(fd, "utf-8");
   } catch {
     return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
