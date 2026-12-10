@@ -169,6 +169,11 @@ export async function cmdTools(): Promise<boolean> {
   const { declared, services } = await declaredAndServices();
   const { inventoryTools } = await import("../tool-inventory.js");
   const facts = await inventoryTools(declared, { withCurrency });
+  if (withCurrency) {
+    // `kit check` reads this, so it warns about tools that are behind without a lookup of its own.
+    const { reportFromFacts, writeCurrencyReport } = await import("../tool-currency-report.js");
+    writeCurrencyReport(reportFromFacts(facts, Date.now()));
+  }
   const auth = withAuth ? await authFor(facts, services) : new Map<string, AuthResult | null>();
 
   if (jsonMode) printJson(facts, auth, withCurrency, withAuth);
