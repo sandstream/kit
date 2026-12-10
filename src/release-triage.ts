@@ -162,9 +162,7 @@ async function localSignatures(path: string): Promise<Record<string, string>> {
 }
 
 async function checksumSources(
-  url: string | null,
-  file: string,
-  asset: string,
+  { url, file, asset }: { url: string | null; file: string; asset: string },
   release: GithubRelease | null,
   opts: ReleaseOptions,
   deps: ReleaseDeps,
@@ -331,7 +329,7 @@ export async function triageRelease(
   const asset = gh?.asset ?? (url ? decodeSafe(urlFileName(url)) : basename(file));
   const release = gh && deps.githubApi ? await githubRelease(gh, deps.githubApi, deps) : null;
   const sha256 = await sha256File(file);
-  const lists = await checksumSources(url, file, asset, release, opts, deps);
+  const lists = await checksumSources({ url, file, asset }, release, opts, deps);
   const archive = await inspectArchive(file);
   const checks: ReleaseCheck[] = [
     checksumCheck(sha256, lists),
