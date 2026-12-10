@@ -3,6 +3,7 @@ import type { SecurityCheckResult } from "./security-types.js";
 import { findNestedProjects, scanScopeFacts } from "./check-nested-projects.js";
 import { findIac } from "./check-iac-detect.js";
 import type { kitConfig } from "./config.js";
+import { declaredSecretSources } from "./config-secret-sources.js";
 import { resolveProjectPaths } from "./projects-config.js";
 
 /**
@@ -15,16 +16,18 @@ export type SecurityLevel = "all" | "repo" | "project";
 export type SecurityRunner = (dir: string, level: SecurityLevel) => Promise<SecurityCheckResult[]>;
 
 /** Project-level checks that need the governed config, not only a directory (browser bundles). */
-export type ProjectExtras = (dir: string) => Promise<SecurityCheckResult[]>;
+export type ProjectExtras = (dir: string, repoRoot?: string) => Promise<SecurityCheckResult[]>;
 
 /** The client-exposure checks, run per project with the root's allow list and declared key names. */
 export function clientExposureExtras(config: kitConfig): ProjectExtras {
-  return async (dir) => {
+  return async (dir, repoRoot = dir) => {
     const { checkClientExposedNames, checkBuiltBundleSecrets } =
       await import("./check-client-exposure.js");
     const allow: Record<string, string> = config.scan?.client_exposed_allow ?? {};
-    const names = Object.keys(config.secrets?.keys ?? {});
-    return [await checkClientExposedNames(dir, allow, names), await checkBuiltBundleSecrets(dir)];
+    return [
+      await checkClientExposedNames(dir, allow, declaredSecretSources(config, repoRoot)),
+      await checkBuiltBundleSecrets(dir),
+    ];
   };
 }
 
@@ -102,7 +105,7 @@ export async function checkSecurityWithProjects(
   const incomplete: string[] = [];
   for (const p of projects) {
     const dir = join(root, p);
-    const found = await projectRows(dir, p, run, extras);
+    const found = await projectRows(dir, p, run, (project) => extras(project, root));
     const hasManifest = (await scanScopeFacts(dir)).rootManifest;
     const hasIac = (await findIac(dir)).length > 0;
     if (found.length === 0 || (!hasManifest && !hasIac)) incomplete.push(p);

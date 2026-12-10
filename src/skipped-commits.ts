@@ -35,6 +35,10 @@ export interface SkippedCommitEntry {
   user?: string;
 }
 
+interface LocatedSkippedCommitEntry extends SkippedCommitEntry {
+  sourceLine: number;
+}
+
 /**
  * Reachability questions asked of the repository, injected so the classification rule
  * can be tested without building a git fixture for every case.
@@ -70,20 +74,30 @@ export interface ReachabilityProbe {
  */
 const REPLAY_REASONS = new Set(["replayed"]);
 
-export function parseSkippedCommits(content: string): SkippedCommitEntry[] {
-  const entries: SkippedCommitEntry[] = [];
-  for (const line of content.split("\n")) {
-    const trimmed = line.trim();
+export function parseSkippedCommits(content: string): SkippedCommitEntry[];
+export function parseSkippedCommits(
+  content: string,
+  options: { sourceLines: true },
+): LocatedSkippedCommitEntry[];
+export function parseSkippedCommits(
+  content: string,
+  options?: { sourceLines: true },
+): SkippedCommitEntry[] {
+  const entries: (SkippedCommitEntry | LocatedSkippedCommitEntry)[] = [];
+  const lines = content.split("\n");
+  for (let index = 0; index < lines.length; index++) {
+    const trimmed = lines[index].trim();
     if (!trimmed) continue;
     try {
       const parsed = JSON.parse(trimmed) as Partial<SkippedCommitEntry>;
       if (typeof parsed.sha !== "string" || !parsed.sha) continue;
-      entries.push({
+      const entry: SkippedCommitEntry = {
         timestamp: typeof parsed.timestamp === "string" ? parsed.timestamp : "",
         sha: parsed.sha,
         reason: typeof parsed.reason === "string" ? parsed.reason : "unknown",
         user: typeof parsed.user === "string" ? parsed.user : undefined,
-      });
+      };
+      entries.push(options?.sourceLines ? { ...entry, sourceLine: index + 1 } : entry);
     } catch {
       /* malformed line — best-effort log, keep reading */
     }
@@ -96,17 +110,17 @@ export function parseSkippedCommits(content: string): SkippedCommitEntry[] {
  * repository can prove landed nowhere (`orphaned`). Unverifiable entries land in
  * `live` — see the file header for why that direction is the safe one.
  */
-export function partitionSkippedCommits(
-  entries: SkippedCommitEntry[],
+export function partitionSkippedCommits<Entry extends SkippedCommitEntry>(
+  entries: Entry[],
   probe: ReachabilityProbe,
 ): {
-  live: SkippedCommitEntry[];
-  orphaned: SkippedCommitEntry[];
-  replayed: SkippedCommitEntry[];
+  live: Entry[];
+  orphaned: Entry[];
+  replayed: Entry[];
 } {
-  const live: SkippedCommitEntry[] = [];
-  const orphaned: SkippedCommitEntry[] = [];
-  const replayed: SkippedCommitEntry[] = [];
+  const live: Entry[] = [];
+  const orphaned: Entry[] = [];
+  const replayed: Entry[] = [];
   for (const entry of entries) {
     // A replay is not a bypass, whether the hook already knew that when it wrote the line (newer
     // installs) or the reflog can still prove it (entries written before the hook was fixed).

@@ -32,9 +32,15 @@ import { collectEnvDeclarations, type EnvDeclaration } from "./client-env-declar
 import { bundleFindingEvidence } from "./check-finding-evidence.js";
 import type { SecurityCheckResult } from "./security-types.js";
 import { scannerRecord } from "./check-scanner-evidence.js";
+import type { DeclaredSecretSource } from "./config-secret-sources.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import { falsePositiveMarkSchema } from "./finding-evidence.js";
-import { collectSourceEvidence, type SourceEvidence } from "./reported-source-evidence.js";
+import {
+  collectSourceEvidence,
+  reportedFindingLabels,
+  reportedSourcePosition,
+  type SourceEvidence,
+} from "./reported-source-evidence.js";
 import type { BuildHit } from "./scan-build.js";
 
 export {
@@ -109,6 +115,25 @@ export function classifyClientName(name: string, declaredSensitive?: boolean): N
 }
 
 const NAME_CHECK = { category: "exposure", name: "client-exposed env names" } as const;
+const CLIENT_SECRET_NAME = "client-exposed-secret-name";
+
+function includeConfigDeclaration(
+  declared: Map<string, EnvDeclaration>,
+  { name, file, line }: DeclaredSecretSource,
+): void {
+  const previous = declared.get(name);
+  if (previous && !file) return;
+  const label = file ? "[secrets] in " + file : "supplied .kit.toml [secrets] configuration";
+  const position =
+    line === undefined
+      ? reportedFindingLabels(file, CLIENT_SECRET_NAME)
+      : reportedSourcePosition(file, line, CLIENT_SECRET_NAME);
+  declared.set(name, {
+    ...previous,
+    sources: [...(previous?.sources ?? []), label],
+    positions: [...(previous?.positions ?? []), position],
+  });
+}
 
 interface ClientNameFinding {
   name: string;
@@ -172,11 +197,11 @@ function clientNameFailure(findings: ClientNameFinding[]): SecurityCheckResult {
 export async function checkClientExposedNames(
   root: string,
   allow: unknown = {},
-  extraNames: string[] = [],
+  extraNames: readonly (string | DeclaredSecretSource)[] = [],
 ): Promise<SecurityCheckResult> {
   const declared = await collectEnvDeclarations(root);
   for (const name of extraNames)
-    if (!declared.has(name)) declared.set(name, { sources: ["[secrets] in .kit.toml"] });
+    includeConfigDeclaration(declared, typeof name === "string" ? { name } : name);
 
   if (declared.size === 0) {
     return {
