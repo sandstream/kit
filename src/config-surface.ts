@@ -203,9 +203,9 @@ export const CONFIG_SECTIONS: Record<string, ConfigSection> = {
   },
   review: {
     purpose:
-      "Opt-in thresholds for `kit scope`: growth over the branch's first commit, files outside its file set, and the test share of lines added.",
-    buys: "A branch that grows past the numbers a person set fails `kit scope` and asks that person to look, instead of growing round after round unnoticed. Unset, `kit scope` only reports.",
-    example: "[review]\nmax_growth = 2.0\nmax_new_files = 10\nmax_test_share = 0.5",
+      "Opt-in thresholds for `kit scope` (growth over the branch's first commit, files outside its file set, the test share of lines added) and for `kit review gate` (`max_behind`: how many commits a pull request may be behind the default branch).",
+    buys: "A branch that grows past the numbers a person set fails `kit scope` and asks that person to look, instead of growing round after round unnoticed. With `max_behind`, `kit review gate` and kit's reviewer App, reading it from the default branch's .kit.toml, hold a pull request more than that many commits behind main, and one behind at all while main's required CI is still running; a value that is not a whole number of 0 or more makes the gate incomplete. Unset, both only report.",
+    example: "[review]\nmax_growth = 2.0\nmax_new_files = 10\nmax_test_share = 0.5\nmax_behind = 5",
     command: "kit scope",
   },
   upstream: {
