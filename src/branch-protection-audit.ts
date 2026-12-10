@@ -231,6 +231,105 @@ export async function auditRemoteRequiredChecks(
   }
 }
 
+export const MERGE_RULE_ROW = "default branch merge queue or up-to-date rule";
+
+function mergeUnverified(detail: string, skip = false): SecurityCheckResult {
+  return {
+    category: "exposure",
+    name: MERGE_RULE_ROW,
+    status: skip ? "skip" : "warn",
+    detail: `could not read: ${detail}`,
+    didNotRun: true,
+  };
+}
+
+/** Whether a rules/branches answer requires a merge queue, or up-to-date branches. Pure. */
+function mergeRuleFromRules(rules: unknown): { queue: boolean; strict: boolean } {
+  const out = { queue: false, strict: false };
+  if (!Array.isArray(rules)) return out;
+  for (const rule of rules as { type?: unknown; parameters?: Record<string, unknown> }[]) {
+    if (rule?.type === "merge_queue") out.queue = true;
+    if (
+      rule?.type === "required_status_checks" &&
+      rule.parameters?.strict_required_status_checks_policy === true
+    )
+      out.strict = true;
+  }
+  return out;
+}
+
+/**
+ * GitHub only, read-only (ADR-0009): whether the default branch makes a pull request be tested
+ * with main's newest commit before it merges, through a merge queue or "require branches to be up
+ * to date" (a ruleset's `strict_required_status_checks_policy`, or classic protection's `strict`).
+ * Without either, pull requests merge green on their own head and red together on main
+ * (kit-research prs-doubled-every-45-days-vs-kit: 30 of 31 red merges had green checks). Report
+ * only: it never fails. Missing data never passes: no token, an unreadable rule list or a failed
+ * request is "could not read" (didNotRun).
+ */
+export async function auditRemoteMergeRule(
+  remoteUrl: string,
+  token: string | null,
+  fetcher: Fetcher = fetch,
+): Promise<SecurityCheckResult> {
+  const remote = parseGitRemote(remoteUrl);
+  if (!remote) return mergeUnverified("origin is not a supported GitHub or GitLab remote");
+  if (remote.host !== "github.com")
+    return mergeUnverified("the merge rule is read for GitHub only", true);
+  if (!token) return mergeUnverified(`no ${TOKEN_KEYS[remote.host]} in kit secrets`);
+  const base = `https://api.github.com/repos/${remote.path.split("/").map(encodeURIComponent).join("/")}`;
+  try {
+    const project = await jsonGet(base, token, remote.host, fetcher);
+    if (!project || typeof project.default_branch !== "string" || !project.default_branch)
+      return mergeUnverified("repository metadata unavailable or incomplete");
+    const name = project.default_branch;
+    const branch = encodeURIComponent(name);
+    const rules = await jsonValue(`${base}/rules/branches/${branch}`, token, remote.host, fetcher);
+    if (!Array.isArray(rules)) return mergeUnverified("branch rules unavailable");
+    let classic: Record<string, unknown> | null = null;
+    try {
+      classic = await jsonGet(
+        `${base}/branches/${branch}/protection/required_status_checks`,
+        token,
+        remote.host,
+        fetcher,
+      );
+    } catch {
+      classic = null;
+    }
+    const { queue, strict } = mergeRuleFromRules(rules);
+    const held = [
+      queue && "a merge queue (ruleset)",
+      strict && "up-to-date branches (ruleset)",
+      classic?.strict === true && "up-to-date branches (classic protection)",
+    ].filter((x): x is string => typeof x === "string");
+    if (held.length)
+      return {
+        category: "exposure",
+        name: MERGE_RULE_ROW,
+        status: "pass",
+        detail: `github.com ${name}: requires ${held.join(", ")}`,
+      };
+    const classicNote =
+      classic === null
+        ? "; classic protection not readable with this token (admin only) or absent"
+        : "";
+    return {
+      category: "exposure",
+      name: MERGE_RULE_ROW,
+      status: "warn",
+      severity: "low",
+      detail: `github.com ${name}: requires neither a merge queue nor up-to-date branches${classicNote}`,
+      suggestion:
+        "pull requests merge green on their own head and can break main together: turn on " +
+        "Settings → Rules → the default branch's ruleset → Require merge queue, or " +
+        '"Require branches to be up to date before merging"',
+    };
+  } catch {
+    return mergeUnverified("API request failed");
+  }
+}
+
 /** Query only fixed API hosts. No token or incomplete API response stays unverified. */
 export async function auditRemoteBranchProtection(
   remoteUrl: string,
@@ -271,45 +370,82 @@ export async function auditRemoteBranchProtection(
   }
 }
 
-/** Read origin and a declared kit secret, then check the remote read-only. */
-export async function runBranchProtectionAudit(root: string): Promise<SecurityCheckResult[]> {
-  let origin: string;
+function originOf(root: string): string | null {
   try {
-    origin = execFileSync("git", ["-C", root, "remote", "get-url", "origin"], {
+    return execFileSync("git", ["-C", root, "remote", "get-url", "origin"], {
       encoding: "utf8",
       timeout: 5_000,
       stdio: ["ignore", "pipe", "ignore"],
     }).trim();
   } catch {
-    return [unverified("origin remote unavailable")];
+    return null;
   }
-  const remote = parseGitRemote(origin);
-  if (!remote) return [unverified("origin is not a supported GitHub or GitLab remote")];
+}
+
+type OriginToken = { ok: true; token: string } | { ok: false; detail: string; skip?: boolean };
+
+/** The declared kit secret for origin's host, read and recorded; never an inline value. */
+async function originToken(root: string, remote: GitRemote): Promise<OriginToken> {
   const configPath = join(root, ".kit.toml");
-  if (!existsSync(configPath)) return [unverified("kit config unavailable")];
+  if (!existsSync(configPath)) return { ok: false, detail: "kit config unavailable" };
   let config;
   try {
     config = await loadConfig(configPath);
   } catch {
-    return [unverified("kit config invalid or unreadable")];
+    return { ok: false, detail: "kit config invalid or unreadable" };
   }
   if (resolveAirGap(config.air_gap, process.env).enabled)
-    return [unverified("skipped (air gap)", true)];
+    return { ok: false, detail: "skipped (air gap)", skip: true };
   const name = TOKEN_KEYS[remote.host];
   const key = config.secrets?.keys?.[name];
-  if (!key) return [unverified(`no ${name} in kit secrets`)];
+  if (!key) return { ok: false, detail: `no ${name} in kit secrets` };
   if (key.source === "config")
-    return [unverified(`${name} must not be stored inline in .kit.toml`)];
+    return { ok: false, detail: `${name} must not be stored inline in .kit.toml` };
   try {
     const resolved = await resolveRecorded(name, key, readBy("branch-protection", config, root));
     if (!resolved.resolved || !resolved.value || resolved.managed)
-      return [unverified(`configured ${name} unavailable`)];
+      return { ok: false, detail: `configured ${name} unavailable` };
+    return { ok: true, token: resolved.value };
+  } catch {
+    return { ok: false, detail: `configured ${name} unavailable` };
+  }
+}
+
+/** Read origin and a declared kit secret, then check the remote read-only. */
+export async function runBranchProtectionAudit(root: string): Promise<SecurityCheckResult[]> {
+  const origin = originOf(root);
+  if (origin === null) return [unverified("origin remote unavailable")];
+  const remote = parseGitRemote(origin);
+  if (!remote) return [unverified("origin is not a supported GitHub or GitLab remote")];
+  const token = await originToken(root, remote);
+  if (!token.ok) return [unverified(token.detail, token.skip)];
+  try {
     return [
-      await auditRemoteBranchProtection(origin, resolved.value),
-      await auditRemoteRequiredReviews(origin, resolved.value, fetch, agentApprovers(root)),
-      await auditRemoteRequiredChecks(origin, resolved.value),
+      await auditRemoteBranchProtection(origin, token.token),
+      await auditRemoteRequiredReviews(origin, token.token, fetch, agentApprovers(root)),
+      await auditRemoteRequiredChecks(origin, token.token),
+      await auditRemoteMergeRule(origin, token.token),
     ];
   } catch {
-    return [unverified(`configured ${name} unavailable`)];
+    return [unverified(`configured ${TOKEN_KEYS[remote.host]} unavailable`)];
   }
+}
+
+/**
+ * `kit check`'s one network row: the merge rule of a GitHub origin. No origin, or one that is not
+ * GitHub or GitLab, gives no row (there is no forge rule to read); otherwise the row is read with
+ * the declared kit secret, or says it could not read. `fetcher` is for tests.
+ */
+export async function checkMergeRule(
+  root: string,
+  fetcher: Fetcher = fetch,
+): Promise<SecurityCheckResult[]> {
+  const origin = originOf(root);
+  const remote = origin === null ? null : parseGitRemote(origin);
+  if (origin === null || !remote) return [];
+  if (remote.host !== "github.com")
+    return [mergeUnverified("the merge rule is read for GitHub only", true)];
+  const token = await originToken(root, remote);
+  if (!token.ok) return [mergeUnverified(token.detail, token.skip)];
+  return [await auditRemoteMergeRule(origin, token.token, fetcher)];
 }
