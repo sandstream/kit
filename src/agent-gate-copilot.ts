@@ -29,7 +29,7 @@ import type { HookInstallResult } from "./agent-gate-installers.js";
 export const COPILOT_HOOK_FILE = join(".github", "hooks", "kit-install-gate.json");
 
 /** Copilot CLI's shell tools; the matcher is compiled as `^(?:…)$`, so nothing else fires it. */
-export const COPILOT_SHELL_MATCHER = "bash|powershell";
+const COPILOT_SHELL_MATCHER = "bash|powershell";
 
 /**
  * Seconds Copilot waits for the gate. Its default is 30, and a timeout fails open, so kit allows
@@ -38,7 +38,7 @@ export const COPILOT_SHELL_MATCHER = "bash|powershell";
 export const COPILOT_GATE_TIMEOUT_SEC = 120;
 
 /** The limit, in the words `kit agent-config` and `kit check` print. */
-export const COPILOT_FAIL_OPEN_NOTE =
+const COPILOT_FAIL_OPEN_NOTE =
   `Copilot CLI lets a tool call through when a hook times out (timeouts are fail-open, even for ` +
   `preToolUse); kit's gate waits up to ${COPILOT_GATE_TIMEOUT_SEC}s there, and a slower gate run is not a deny`;
 
@@ -64,7 +64,7 @@ function desiredHook(): CopilotHook {
 }
 
 /** A Copilot project: a `.github/hooks` folder, or Copilot's repository instructions. */
-export function copilotProjectDetected(cwd: string): boolean {
+function copilotProjectDetected(cwd: string): boolean {
   return (
     existsSync(resolve(cwd, ".github", "hooks")) ||
     existsSync(resolve(cwd, ".github", "copilot-instructions.md"))

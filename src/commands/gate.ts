@@ -110,9 +110,9 @@ async function refuseTrail(
  * (HookOutputSchema), and the gate then exits 0; returns true. Antigravity: a required `decision`
  * (its docs give no exit-code meaning). Gemini CLI: when stdout parses as JSON, the JSON decides
  * and the exit code is ignored (google-gemini/gemini-cli `packages/core/src/hooks/hookRunner.ts:451-489`,
- * commit 60f8082b). Copilot CLI: `permissionDecision: "deny"` with its reason. For those three the
- * decision is written and false is returned, so the caller
- * still writes stderr and exits 2. Written synchronously: the caller exits right after.
+ * commit 60f8082b). Copilot CLI: `permissionDecision: "deny"`. For those three the decision is
+ * written and false is returned, so the caller still writes stderr and exits 2. Written
+ * synchronously: the caller exits right after.
  */
 function stdoutDeny(message: string): boolean {
   const format = gateFormat();
@@ -123,12 +123,9 @@ function stdoutDeny(message: string): boolean {
   if (format === "antigravity" || format === "gemini") {
     writeSync(1, `${JSON.stringify({ decision: "deny", reason: message })}\n`);
   }
-  // Copilot CLI: exit 2 denies and "any stdout JSON is merged with the deny decision"; the
-  // reason is what the agent is shown (docs.github.com/en/copilot/reference/hooks-configuration).
-  if (format === "copilot") {
-    const verdict = { permissionDecision: "deny", permissionDecisionReason: message };
-    writeSync(1, `${JSON.stringify(verdict)}\n`);
-  }
+  // Copilot CLI merges stdout JSON into the exit-2 deny; the reason is what the agent sees.
+  const copilot = { permissionDecision: "deny", permissionDecisionReason: message };
+  if (format === "copilot") writeSync(1, `${JSON.stringify(copilot)}\n`);
   return false;
 }
 
