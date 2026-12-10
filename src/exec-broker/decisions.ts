@@ -85,7 +85,7 @@ const HOST_LABEL = /^(?!-)[a-z0-9_-]{1,63}(?<!-)$/;
 export function egressEntryProblem(entry: string): string | null {
   const lower = entry.toLowerCase();
   const host = lower.startsWith(".") ? lower.slice(1) : lower;
-  let parsed: string | null = null;
+  let parsed: string | null;
   try {
     parsed = new URL(`https://${host}`).hostname;
   } catch {
