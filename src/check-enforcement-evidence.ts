@@ -22,8 +22,8 @@
 import { resolve } from "node:path";
 
 import type { GateLiveness } from "./agent-config.js";
-import type { GateIdentityFacts } from "./gate-identity.js";
 import type { SecurityCheckResult } from "./security-types.js";
+import type { GateCommandSource, GateIdentityFacts } from "./gate-identity.js";
 import { SKIPPED_COMMITS_LOG } from "./hooks.js";
 import { reportedFindingLabels, reportedSourcePosition } from "./reported-source-evidence.js";
 import type { ReachabilityProbe } from "./skipped-commits.js";
@@ -129,6 +129,31 @@ function notRunText(proof: GateProof): string {
   return `Not run here: ${proof.notRun.map((n) => plain(n)).join("; ")}. `;
 }
 
+function gateFindings(
+  severity: "medium" | "high",
+  pattern: string,
+  sources: (GateCommandSource | undefined)[],
+) {
+  let located = 0;
+  const findingSources = sources.map((source) => {
+    const line = source?.line;
+    if (line !== undefined) located++;
+    return {
+      severity,
+      evidence:
+        line === undefined
+          ? reportedFindingLabels(source?.file, pattern)
+          : reportedSourcePosition(source?.file, line, pattern),
+    };
+  });
+  return {
+    hasFindings: true as const,
+    expectedLocatedFindingCount: located,
+    expectedReportedFindingCount: sources.length - located,
+    findingSources,
+  };
+}
+
 /** A wired gate that is not kit fails the row, whatever the controls showed. */
 function notKitVerdict(f: EvidenceFacts): SecurityCheckResult | null {
   const notKit = f.identity?.notKit ?? [];
@@ -138,7 +163,11 @@ function notKitVerdict(f: EvidenceFacts): SecurityCheckResult | null {
       ...base,
       status: "fail",
       severity: "high",
-      hasFindings: true,
+      ...gateFindings(
+        "high",
+        "enforcement-gate-not-kit",
+        notKit.map((gate) => gate.source),
+      ),
       detail: `${notKit.length} wired gate command(s) do not run kit: ${plain(first.target, 160)} (${plain(first.why, 120)}). The negative controls prove kit's gate code, not this command`,
       suggestion: "Run `kit agent-config` to rewire the gates to this kit.",
     };
@@ -150,11 +179,14 @@ function notKitVerdict(f: EvidenceFacts): SecurityCheckResult | null {
 function otherVersionVerdict(f: EvidenceFacts, total: number): SecurityCheckResult | null {
   const others = f.identity?.otherVersions ?? [];
   if (others.length > 0) {
+    const sources = others.flatMap<GateCommandSource | undefined>(
+      (version) => f.identity?.otherVersionSources?.get(version) ?? [undefined],
+    );
     return {
       ...base,
       status: "warn",
       severity: "medium",
-      hasFindings: true,
+      ...gateFindings("medium", "enforcement-gate-other-version", sources),
       detail: `the wired gates run kit ${others.map((v) => plain(v, 32)).join(", ")}, not the kit that ran the controls; the controls held (${total} of ${total}) for this kit only`,
       suggestion: "Run `kit agent-config` so the gates and the CLI are the same kit.",
     };
@@ -181,7 +213,11 @@ export function judgeEvidence(f: EvidenceFacts): SecurityCheckResult {
       ...base,
       status: "fail",
       severity: "high",
-      hasFindings: true,
+      ...gateFindings(
+        "high",
+        "enforcement-control-failed",
+        f.proof.failed.map(() => undefined),
+      ),
       detail: `${f.proof.failed.length} of ${f.proof.total} negative controls did not hold: ${names}`,
       suggestion:
         "Run `kit usage prove` to see what each control did, and fix the gate before relying on it.",
