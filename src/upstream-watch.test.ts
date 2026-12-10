@@ -274,7 +274,7 @@ describe("contracts/upstream-watch.json openapi-paths rows", () => {
       const code = source(e.owner);
       const base = e.source.base;
       const literal = base
-        ? new RegExp(`${base.replace(/[/.]/g, "\\$&")}(/[^\`"'?\\s]+)`, "g")
+        ? new RegExp(`${base.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}(/[^\`"'?\\s]+)`, "g")
         : /(\/v\d+\/[^`"'?\s]+)/g;
       const called = new Set(
         [...code.matchAll(literal)].map((m) =>
