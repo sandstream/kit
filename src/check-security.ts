@@ -380,7 +380,10 @@ export async function checkGateLiveness(
   const stale = await wiredGateHoleDetail(cwd ?? process.cwd(), live);
   if (stale) return { category, name, status: "fail", severity: "high", detail: stale };
   if (missing.length === 0) {
-    return { category, name, status: "pass", detail: "PreToolUse enforcement gates wired" };
+    const { copilotGateLivenessNote } = await import("./agent-gate-copilot.js");
+    const copilot = copilotGateLivenessNote(cwd ?? process.cwd());
+    const detail = "PreToolUse enforcement gates wired" + (copilot ? `; ${copilot}` : "");
+    return { category, name, status: "pass", detail };
   }
   return {
     category,

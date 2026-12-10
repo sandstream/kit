@@ -60,6 +60,7 @@ import {
   installInstallGateOpenCode,
 } from "./agent-gate-contracts.js";
 export { renderOpenCodeInstallGate } from "./opencode-gate.js";
+import { installInstallGateCopilot } from "./agent-gate-copilot.js";
 import type { kitConfig } from "./config.js";
 
 /**
@@ -1401,6 +1402,7 @@ export interface GateInstallEntry {
     | "Cursor"
     | "OpenCode"
     | "Cline"
+    | "Copilot CLI"
     | "Git post-checkout (new worktrees)";
   result: HookInstallResult;
 }
@@ -1444,6 +1446,7 @@ export async function installAllInstallGates(
     { agent: "Cursor", result: await installInstallGateCursor(cwd) },
     { agent: "OpenCode", result: await installInstallGateOpenCode(cwd) },
     { agent: "Cline", result: await installInstallGateCline(cwd) },
+    { agent: "Copilot CLI", result: await installInstallGateCopilot(cwd) },
     // Env-write-gate (block plaintext secrets aimed at .env* BEFORE they land) —
     // Claude Code only today; other agents keep the after-the-fact plaintext scan.
     { agent: "Claude Code (env-write)", result: await installEnvWriteGate(cwd) },

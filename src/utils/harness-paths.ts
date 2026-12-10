@@ -72,6 +72,7 @@ const CODEX_HOOKS = "unverified: Codex hooks docs not re-read; same shape as Cla
 const GROK_SKILLS = "docs.grok.com/build/agents-window/skills (read 2026-12-05)";
 const COPILOT_SKILLS =
   "docs.github.com/en/copilot/concepts/agents/about-agent-skills (read 2026-12-05)";
+const COPILOT_HOOKS = "docs.github.com/en/copilot/reference/hooks-configuration (read 2026-12-10)";
 const COPILOT_INSTRUCTIONS =
   "docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions (read 2026-12-05)";
 
@@ -376,6 +377,22 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     shape: "dir",
     source: COPILOT_SKILLS,
     label: "Copilot user skill",
+  }),
+  // Copilot CLI hooks. kit writes its gate to .github/hooks/kit-install-gate.json
+  // (src/agent-gate-copilot.ts); a hook timeout fails open, even for preToolUse.
+  p("GitHub Copilot", "hooks", "project", ".github/hooks", {
+    shape: "dir",
+    source: COPILOT_HOOKS,
+    label: "Copilot hook",
+    suffix: ".json",
+    unread: ["agent-audit"],
+  }),
+  p("GitHub Copilot", "hooks", "home", ".copilot/hooks", {
+    shape: "dir",
+    source: COPILOT_HOOKS,
+    label: "Copilot user hook",
+    suffix: ".json",
+    unread: ["agent-audit-user"],
   }),
   p("GitHub Copilot", "mcp", "project", ".vscode/mcp.json", {
     shape: "file",
