@@ -107,8 +107,48 @@ export function bundleFindingEvidence(hits: BuildHit[]): Partial<SecurityCheckRe
   };
 }
 
+function checkedLabels(value: unknown): {
+  labels: NonNullable<SourceEvidence["reported"]>;
+  rejected: boolean;
+} {
+  const labels: NonNullable<SourceEvidence["reported"]> = [];
+  if (value === undefined) return { labels, rejected: false };
+  if (!Array.isArray(value) || value.length === 0) return { labels, rejected: true };
+
+  let rejected = false;
+  const candidates: unknown[] = value;
+  for (const label of candidates) {
+    if (!label || typeof label !== "object" || Array.isArray(label)) {
+      rejected = true;
+      continue;
+    }
+    const file = "file" in label ? label.file : undefined;
+    const pattern = "pattern" in label ? label.pattern : undefined;
+    const checked = reportedFindingLabels(file, pattern);
+    if (checked.reported) labels.push(...checked.reported);
+    rejected ||=
+      checked.status === "invalid" ||
+      !checked.reported ||
+      Object.keys(label).some((key) => key !== "file" && key !== "pattern");
+  }
+  return { labels, rejected };
+}
+
 function checkedSource(source?: SourceEvidence): SourceEvidence | undefined {
-  if (source?.status !== "located") return source;
+  if (source === undefined) return undefined;
+  if (!source || typeof source !== "object") return { status: "invalid" };
+
+  const { labels, rejected } = checkedLabels(source.reported);
+  const reported = labels.length ? { reported: labels } : {};
+  const allowed =
+    source.status === "located" ? ["status", "reported", "locations"] : ["status", "reported"];
+  const clean = !rejected && Object.keys(source).every((key) => allowed.includes(key));
+  const invalid = { status: "invalid" as const, ...reported };
+  if (source.status !== "located") {
+    const unlocated = source.status === "missing" || source.status === "invalid";
+    return unlocated && clean ? source : invalid;
+  }
+
   const locations = (Array.isArray(source.locations) ? source.locations : []).flatMap(
     (location) => {
       const parsed = reportedPositionSchema.safeParse(location);
@@ -116,10 +156,10 @@ function checkedSource(source?: SourceEvidence): SourceEvidence | undefined {
     },
   );
   const [first, ...rest] = locations;
-  if (first && locations.length === source.locations.length) return source;
-  return first
-    ? { ...source, locations: [first, ...rest] }
-    : { status: "invalid", ...(source.reported ? { reported: source.reported } : {}) };
+  if (!first) return invalid;
+  return clean && locations.length === source.locations.length
+    ? source
+    : { status: "located", locations: [first, ...rest], ...reported };
 }
 
 function checkedFinding(finding: FindingSource): FindingSource {
@@ -160,15 +200,7 @@ function matchesExpectedFindings(
 }
 
 function hasOnlyReportedLabels({ evidence, archiveEvidence }: FindingSource): boolean {
-  if (evidence.status !== "missing" || archiveEvidence) return false;
-  const labels = evidence.reported;
-  if (!Array.isArray(labels) || labels.length === 0) return false;
-  for (const label of labels) {
-    const { file, pattern } = label ?? {};
-    if (file === undefined && pattern === undefined) return false;
-    if (reportedFindingLabels(file, pattern).status !== "missing") return false;
-  }
-  return true;
+  return evidence.status === "missing" && !archiveEvidence && Boolean(evidence.reported?.length);
 }
 
 /** Reject unverified evidence without losing the verdict, available sources or reported labels. */
