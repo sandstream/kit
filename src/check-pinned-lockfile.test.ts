@@ -41,6 +41,7 @@ describe("checkPinnedVersions with a committed npm lockfile", () => {
     );
     assert.strictEqual(r.status, "pass");
     assert.match(r.detail, /2 ranges? resolved by the committed package-lock\.json/);
+    assert.strictEqual(r.findingSources, undefined);
   });
 
   it("warns when the lockfile is not tracked by git", async () => {

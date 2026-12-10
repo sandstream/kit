@@ -1,13 +1,37 @@
 import type { SecurityCheckResult } from "./security-types.js";
+import { locateJsonPropertyLines } from "./json-property-lines.js";
 import type { BuildHit } from "./scan-build.js";
 import {
   reportedArchiveEvidenceSchema,
   reportedFindingLabels,
   reportedPositionSchema,
   reportedSourceEvidence,
+  reportedSourcePosition,
   type FindingSource,
   type SourceEvidence,
 } from "./reported-source-evidence.js";
+
+export function manifestFindingSources(
+  text: string,
+  groups: readonly { section: string; keys: readonly string[]; pattern: string }[],
+): FindingSource[] {
+  const lines = locateJsonPropertyLines(
+    text,
+    groups.map(({ section }) => section),
+  );
+  return groups.flatMap(({ section, keys, pattern }) => {
+    const positions = lines?.get(section);
+    return keys.map((key) => {
+      const line = positions?.get(key);
+      return {
+        evidence:
+          line === undefined
+            ? reportedFindingLabels("package.json", pattern)
+            : reportedSourcePosition("package.json", line, pattern),
+      };
+    });
+  });
+}
 
 export function bundleFindingEvidence(hits: BuildHit[]): Partial<SecurityCheckResult> {
   if (!hits.length) return {};

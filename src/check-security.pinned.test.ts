@@ -1,8 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { checkPinnedVersions } from "./check-security.js";
 import { securityCheckToJson } from "./check-run.js";
 
@@ -13,7 +13,11 @@ import { securityCheckToJson } from "./check-run.js";
 async function inRepo(files: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), "kit-pinned-"));
   try {
-    for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body);
+    for (const [name, body] of Object.entries(files)) {
+      const file = join(dir, name);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, body);
+    }
     return await checkPinnedVersions(dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -70,7 +74,7 @@ it("retains physical Python requirement lines through JSON", async () => {
   );
 });
 
-it("keeps Python locations and npm's reported manifest distinct in a mixed check", async () => {
+it("keeps Python and npm source lines distinct in a mixed check", async () => {
   const row = securityCheckToJson(
     await inRepo({
       "package.json": JSON.stringify({ dependencies: { a: "^1.2.3" } }),
@@ -82,11 +86,51 @@ it("keeps Python locations and npm's reported manifest distinct in a mixed check
   assert.deepStrictEqual(
     row.findingSources?.map(({ evidence }) => evidence),
     [
-      { status: "missing", reported: [{ file: "package.json", pattern: "unpinned-node-range" }] },
+      {
+        status: "located",
+        locations: [{ file: "package.json", line: 1, pattern: "unpinned-node-range" }],
+      },
       {
         status: "located",
         locations: [{ file: "requirements.txt", line: 2, pattern: "unpinned-python-requirement" }],
       },
     ],
+  );
+});
+
+it("locates only effective npm ranges, including duplicates in different dependency maps", async () => {
+  const manifest = [
+    "{",
+    '  "dependencies": {"discarded": "*"},',
+    '  "example": {"dependencies": {"b": "*"}},',
+    '  "\\u0064ependencies": {',
+    '    "a": "^1",',
+    '    "\\u0061": "1.2.3",',
+    '    "b": "~1.0",',
+    '    "\\u0063": "*",',
+    '    "local": "file:../lib",',
+    '    "@repo/local": "*"',
+    "  },",
+    '  "devDependencies": {',
+    '    "a": "2.x"',
+    "  },",
+    '  "workspaces": ["packages/*"]',
+    "}",
+  ].join("\r\n");
+  const row = securityCheckToJson(
+    await inRepo({
+      "package.json": manifest,
+      "packages/local/package.json": '{"name":"@repo/local"}',
+    }),
+  );
+  assert.strictEqual(row.status, "warn");
+  assert.strictEqual(row.detail, "3 unpinned dependencies");
+  assert.strictEqual(row.scanIncomplete, undefined);
+  assert.deepStrictEqual(
+    row.findingSources?.map(({ evidence }) => evidence),
+    [7, 8, 13].map((line) => ({
+      status: "located",
+      locations: [{ file: "package.json", line, pattern: "unpinned-node-range" }],
+    })),
   );
 });
