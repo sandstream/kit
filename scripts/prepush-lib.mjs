@@ -182,3 +182,25 @@ export function selfAuditErrors(output) {
     .filter((line) => line.startsWith("::error::"))
     .map((line) => line.slice("::error::".length).trim());
 }
+
+/**
+ * Run async task thunks with at most `limit` in flight, returning results in input order.
+ * @template T
+ * @param {readonly (() => Promise<T>)[]} tasks
+ * @param {number} limit
+ * @returns {Promise<T[]>}
+ */
+export async function runBounded(tasks, limit) {
+  if (tasks.length === 0) return [];
+  const cap = Math.max(1, Math.min(limit, tasks.length));
+  const out = new Array(tasks.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const i = next++;
+      out[i] = await tasks[i]();
+    }
+  };
+  await Promise.all(Array.from({ length: cap }, worker));
+  return out;
+}

@@ -7,7 +7,8 @@ export function stripComments(text: string): string {
       for (let i = 0; i < line.length; i++) {
         const ch = line[i];
         if (quote) {
-          if (ch === quote) quote = "";
+          if (ch === "\\" && quote === '"') i++;
+          else if (ch === quote) quote = "";
         } else if (ch === "'" || ch === '"') quote = ch;
         else if (ch === "#" && (i === 0 || /\s/.test(line[i - 1])))
           return line.slice(0, i).trimEnd();

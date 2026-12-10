@@ -8,6 +8,7 @@ import { mkdtemp, rm, writeFile, access } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { runCli } from "./cli-run.test-support.js";
+import type { JsonCheckOutput } from "./cli-checks-shared.js";
 
 // Regressions from running kit on third-party / vendor repos: `kit scan` must not
 // require (or create) a .kit.toml, and `kit init --no-setup` must actually stop
@@ -70,28 +71,24 @@ describe("kit self-audit (clean tree, machine output)", () => {
     await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
-  it("--json: ok=true, failed=0, advisories separate from warnings, files carried", async () => {
+  it("--json carries the sources in its advisory group without changing the verdict", async () => {
     const result = await runCli(["self-audit", "--json"], dir, {}, SELF_AUDIT_TIMEOUT_MS);
     assert.equal(result.exitCode, 0, `expected exit 0; stderr: ${result.stderr}`);
-    const out = JSON.parse(result.stdout) as {
-      ok: boolean;
-      checks: { status: string; category: string; files?: string[]; severity?: string }[];
-      summary: { failed: number; warnings: number; advisories?: number };
-    };
+    const out = JSON.parse(result.stdout) as JsonCheckOutput;
     assert.equal(out.ok, true);
     assert.equal(out.summary.failed, 0);
-    // Advisories (R5/R10 info) are tallied apart from warnings.
-    assert.ok((out.summary.advisories ?? 0) > 0, "expected aggregated advisories on kit's tree");
-    // Every non-pass check carries a files path:line (advisory rows are aggregated
-    // and carry only a category, so restrict to gating fail/warn rows).
-    const gating = out.checks.filter(
-      (ch) => (ch.status === "fail" || ch.status === "warn") && ch.severity !== "low",
-    );
-    for (const ch of gating) {
-      assert.ok(
-        ch.files && ch.files.length > 0 && /:\d+$/.test(ch.files[0]),
-        `non-pass check ${ch.category} must carry a file:line; got ${JSON.stringify(ch.files)}`,
-      );
+    const toolchain = out.checks.filter((ch) => ch.category === "self-audit/toolchain-pin");
+    assert.equal(toolchain.length, 1);
+    const [row] = toolchain;
+    assert.ok(row);
+    assert.equal(row.severity, "low");
+    const expected = Number(/^\d+/.exec(row.detail)?.[0]);
+    assert.ok(expected > 0 && expected <= (out.summary.advisories ?? 0));
+    assert.equal(row.findingSources?.length, expected);
+    assert.equal(row.rule?.id, "CWE-426");
+    for (const { evidence } of row.findingSources ?? []) {
+      assert.equal(evidence.status, "located");
+      assert.equal(evidence.locations[0].pattern, "R10-toolchain-pin");
     }
   });
 

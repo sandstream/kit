@@ -457,7 +457,7 @@ jobs:
         id: attest
         timeout-minutes: 5
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        continue-on-error: true # kit-self-audit: allow-continue-on-error
+        continue-on-error: true # kit-self-audit: allow-continue-on-error: npm publish has finished. The next step reports missing attestation.
         with:
           subject-path: ${{ steps.pack.outputs.tarball }}
 

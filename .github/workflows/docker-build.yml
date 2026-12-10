@@ -133,7 +133,7 @@ jobs:
         # Preserve findings when the scan rejects the image. SARIF availability
         # must not turn a failed vulnerability gate into a successful publish.
         if: ${{ !cancelled() && github.event_name != 'pull_request' }}
-        continue-on-error: true # kit-self-audit: allow-continue-on-error
+        continue-on-error: true # kit-self-audit: allow-continue-on-error: The Trivy scan gates image publication.
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-results.sarif
@@ -170,12 +170,30 @@ jobs:
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            github.rest.issues.createComment({
+            const marker = '<!-- kit-docker-ci -->';
+            const body = `${marker}\nDocker image built, scanned, and smoke-tested in CI. The PR image is local to this run and is not published.`;
+            const comments = await github.paginate(github.rest.issues.listComments, {
               issue_number: context.issue.number,
               owner: context.repo.owner,
               repo: context.repo.repo,
-              body: 'Docker image built, scanned, and smoke-tested in CI. The PR image is local to this run and is not published.'
-            })
+              per_page: 100,
+            });
+            const existing = comments.find((c) => typeof c.body === 'string' && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                comment_id: existing.id,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                issue_number: context.issue.number,
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                body,
+              });
+            }
 
   # Push only (main and v* tags), never pull_request: the one job with id-token: write. It
   # publishes, signs and attests the image the build job scanned, not a rebuild.
