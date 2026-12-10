@@ -145,6 +145,30 @@ function unmanagedNote(name: string, installed: string): string {
   return `${name} ${installed} found on PATH, not managed by mise; the pin is not enforced`;
 }
 
+/** Where a tool was found and what it reported, before the pin is applied. */
+interface Located {
+  pinned: string | null;
+  path?: string;
+  installed: string | null;
+}
+
+async function locateAndRead(
+  name: string,
+  resolve: ToolResolver,
+  options: CheckToolsOptions,
+): Promise<Located> {
+  const pinned = await (options.miseCurrent ?? defaultMiseCurrent)(name);
+  // The executable, not the declaration: `aqua:aquasecurity/trivy` resolves as `trivy`. The
+  // version read used the raw declaration, so a backend-prefixed tool on PATH read
+  // "not installed" while its path (and source) were printed beside it.
+  const cwd = options.cwd ?? process.cwd();
+  const path =
+    (await locateTool(probeName(name), resolve, cwd, options.env ?? process.env)) ?? undefined;
+  const platform = options.platform ?? process.platform;
+  const installed = pinned ?? (path ? await readVersion(path, platform) : null);
+  return { pinned, path, installed };
+}
+
 export async function checkTools(
   tools: ToolConfig,
   resolve: ToolResolver = resolveToolBin,
@@ -152,18 +176,9 @@ export async function checkTools(
   options: CheckToolsOptions = {},
 ): Promise<ToolStatus[]> {
   const results: ToolStatus[] = [];
-  const cwd = options.cwd ?? process.cwd();
-  const env = options.env ?? process.env;
-  const platform = options.platform ?? process.platform;
-  const miseCurrent = options.miseCurrent ?? defaultMiseCurrent;
 
   for (const [name, required] of Object.entries(tools)) {
-    const pinned = await miseCurrent(name);
-    // The executable, not the declaration: `aqua:aquasecurity/trivy` resolves as `trivy`. The
-    // version read used the raw declaration, so a backend-prefixed tool on PATH read
-    // "not installed" while its path (and source) were printed beside it.
-    const path = (await locateTool(probeName(name), resolve, cwd, env)) ?? undefined;
-    const installed = pinned ?? (path ? await readVersion(path, platform) : null);
+    const { pinned, path, installed } = await locateAndRead(name, resolve, options);
     const ok = installed !== null && versionSatisfies(installed, required);
     const source = path ? classifyToolPath(path, { home: homedir() }).source : undefined;
     // mise manages the tool when it pins it, or when the binary is mise's own. A version that
