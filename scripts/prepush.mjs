@@ -5,6 +5,7 @@
 // post-build checks then run concurrently and report in deterministic step order.
 //
 //   node scripts/prepush.mjs [--allow "<check name>"]... [--skip <step>]... [--strict]
+//                            [--semgrep-all]
 //
 // --allow  a `kit review` check that fails for a reason outside the change (an expired login, a
 //          worktree without gates). Exact name only. Printed, so it stays visible.
@@ -12,11 +13,13 @@
 //          semgrep, self-audit, commit-text, pr-text.
 // --strict a branch that is behind origin/main, or a Semgrep that is not the CI version, fails
 //          instead of warning.
+// --semgrep-all  Semgrep over the whole repository, one pack at a time, as CI runs it. Without it
+//          Semgrep reads only the changed files.
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { availableParallelism, tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   COMMIT_LOG_FORMAT,
   commitsWithSessionUrl,
@@ -193,6 +196,53 @@ async function testGrowth() {
 // CI's Semgrep scan, with the version and the rule packs the workflow names. Another Semgrep version
 // parses source differently (a variable named `using` parsed locally and failed in CI), so a
 // different version is not a substitute: it skips with a warning, and --strict makes it a failure.
+// No token reaches the scan, as in scripts/run-semgrep.py.
+const NO_TOKENS = { SEMGREP_APP_TOKEN: "", GH_TOKEN: "", GITHUB_TOKEN: "" };
+
+// Files Semgrep reads; a change to anything else needs no local Semgrep run.
+const SEMGREP_TARGET = /\.(?:[cm]?[jt]sx?|py|ya?ml|sh|json)$|(?:^|\/)Dockerfile[^/]*$/;
+
+// Run a heavy scanner under kit's machine-wide lock (src/heavy-scan-lock.ts), when it is built.
+async function heavy(label, fn) {
+  const lock = join(root, "dist", "heavy-scan-lock.js");
+  if (!existsSync(lock)) return fn();
+  const { withHeavyScanLock } = await import(pathToFileURL(lock).href);
+  return withHeavyScanLock(label, fn);
+}
+
+// Semgrep over the changed files only, with every CI pack in one run and two worker processes.
+// The parallel run of every pack over the whole repository, in several sessions at once, held
+// semgrep-core at 700 % CPU. CI still scans the whole repository on every pull request, and
+// --semgrep-all scans it here, one pack at a time.
+async function semgrepChanged(packs, have) {
+  const targets = (await changedFiles()).filter(
+    (f) => SEMGREP_TARGET.test(f) && existsSync(join(root, f)),
+  );
+  if (targets.length === 0) {
+    return { ok: true, warn: "  no changed file Semgrep reads; CI scans the whole repository" };
+  }
+  const configs = packs.flatMap((pack) => ["--config", pack]);
+  const args = ["scan", "--json", "--metrics=off", "--jobs", "2", ...configs, "--", ...targets];
+  const r = await heavy("semgrep (prepush)", () => runAsync("semgrep", args, NO_TOKENS));
+  let out;
+  try {
+    out = JSON.parse(r.stdout);
+  } catch {
+    return { ok: false, detail: `  Semgrep output is not JSON\n${tail(r.out, 12)}` };
+  }
+  const results = Array.isArray(out.results) ? out.results : [];
+  const errors = Array.isArray(out.errors) ? out.errors : [];
+  if (results.length || errors.length) {
+    const lines = [
+      ...results.map((x) => `  ${x.path}:${x.start?.line} ${x.check_id}`),
+      ...errors.map((e) => `  error: ${String(e.message ?? e.type).slice(0, 160)}`),
+    ];
+    return { ok: false, detail: lines.slice(0, 20).join("\n") };
+  }
+  const scope = `${targets.length} changed file(s); CI scans the whole repository, --semgrep-all here`;
+  return { ok: true, warn: `  semgrep ${have}, ${packs.length} packs, ${scope}` };
+}
+
 async function semgrep() {
   const workflow = readFileSync(join(root, ".github", "workflows", "security.yml"), "utf8");
   const pinned = pinnedSemgrepVersion(workflow);
@@ -208,15 +258,15 @@ async function semgrep() {
     const detail = `  semgrep ${have ?? "not found"}, CI uses ${pinned}: not run. Install ${pinned} in a virtual environment and put it on PATH`;
     return opts.strict ? { ok: false, detail } : { ok: true, notRun: true, warn: detail };
   }
+  if (!opts.semgrepAll) return semgrepChanged(packs, have);
   const python = process.platform === "win32" ? "python" : "python3";
-  const runs = await runBounded(
-    packs.map((pack) => () => runAsync(python, ["scripts/run-semgrep.py", "--config", pack, "."])),
-    Math.min(concurrency, packs.length),
-  );
-  for (let i = 0; i < packs.length; i++) {
-    if (!runs[i].ok) return { ok: false, detail: `  pack ${packs[i]}\n${tail(runs[i].out, 12)}` };
+  for (const pack of packs) {
+    const r = await heavy(`semgrep ${pack} (prepush)`, () =>
+      runAsync(python, ["scripts/run-semgrep.py", "--config", pack, "."]),
+    );
+    if (!r.ok) return { ok: false, detail: `  pack ${pack}\n${tail(r.out, 12)}` };
   }
-  return { ok: true, warn: `  semgrep ${have}, ${packs.length} packs` };
+  return { ok: true, warn: `  semgrep ${have}, ${packs.length} packs, whole repository` };
 }
 
 // CI's "kit self-audit" job. It fails on rules `kit review` does not run, such as an export that no

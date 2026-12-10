@@ -28,6 +28,9 @@ const env = {
   MISE_GLOBAL_CONFIG_FILE: join(tmpdir(), "kit-test-no-global-mise-config.toml"),
   // No tool-currency rows from this machine, and no background `kit tools list --latest`.
   KIT_TOOL_CURRENCY: "off",
+  // No machine-wide scan lock and no stored history scans from this machine.
+  KIT_HEAVY_SCAN_LOCK: "off",
+  KIT_HISTORY_SCAN: "off",
 };
 
 // KIT_TEST_SHARD=2/4 runs the second of four shards. A malformed value stops here, before anything runs.

@@ -58,9 +58,10 @@ export function failedChecks(report, allow) {
 }
 
 export function parseArgs(argv) {
-  const out = { allow: [], strict: false, skip: [] };
+  const out = { allow: [], strict: false, skip: [], semgrepAll: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--strict") out.strict = true;
+    else if (argv[i] === "--semgrep-all") out.semgrepAll = true;
     else if (argv[i] === "--allow" && argv[i + 1] !== undefined) out.allow.push(argv[++i]);
     else if (argv[i] === "--skip" && argv[i + 1] !== undefined) out.skip.push(argv[++i]);
   }

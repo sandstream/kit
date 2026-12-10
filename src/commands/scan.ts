@@ -1,10 +1,11 @@
 // `kit scan` command — extracted from cli.ts (incremental split).
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { loadConfig, type kitConfig } from "../config.js";
 import { c } from "../utils/colors.js";
 import { hasFlag, envTruthy } from "../utils/flags.js";
 import { resolveConfigPath } from "../cli-shared.js";
+import { heavyExec } from "../heavy-scan-lock.js";
 import { hasMarker, scanProvidersTracked } from "../scan-detect.js";
 import { DEFAULT_SCAN_TIMEOUT_MS, isFailedRun } from "../scan-abort.js";
 import { sanitizeDisplayText } from "../display-text.js";
@@ -266,8 +267,9 @@ async function executeScanners(
       resolve: (bin) => resolveToolBin(bin),
       run: async (bin, args, timeoutMs, projectDir, evidence) => {
         const scannerCwd = projectDir ? resolve(cwd, projectDir) : cwd;
+        // One heavy scan at a time on this machine (heavy-scan-lock.ts).
         const run = (argv: string[], directory: string, limitMs?: number) =>
-          execFileNoThrow(bin, argv, {
+          heavyExec(basename(bin), bin, argv, {
             timeout: limitMs ?? timeoutMs ?? DEFAULT_SCAN_TIMEOUT_MS,
             cwd: directory,
             // A scanner's report grows with what it finds (Semgrep SARIF was 2 MiB on one repo).
