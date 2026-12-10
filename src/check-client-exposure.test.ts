@@ -342,13 +342,18 @@ describe("checkClientExposedNames", () => {
     }
   });
 
-  it("also judges names declared only in .kit.toml", async () => {
+  it("judges supplied config names without asserting a physical location", async () => {
     const dir = tree({ "package.json": "{}" });
     try {
       const r = await checkClientExposedNames(dir, {}, ["NEXT_PUBLIC_ADMIN_TOKEN"]);
       assert.equal(r.status, "fail");
       assert.match(r.detail, /\.kit\.toml/);
-      assert.deepEqual(r.findingSources, [{ severity: "high", evidence: { status: "missing" } }]);
+      assert.deepEqual(r.findingSources, [
+        {
+          severity: "high",
+          evidence: { status: "missing", reported: [{ pattern: "client-exposed-secret-name" }] },
+        },
+      ]);
     } finally {
       rmTemp(dir);
     }

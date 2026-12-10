@@ -61,6 +61,35 @@ describe("locateJsonPropertyLines", () => {
   });
 });
 
+it("locates active array objects only when requested", () => {
+  const source = String.raw`{
+  "servers": { "replaced": true },
+  "serv\u0065rs": [
+    "comma, brace {", ["ignored, comma", {}],
+    { "url": "first" },
+    null,
+    { "url": "second" }
+  ],
+  "deps": { "active": true }
+}`;
+  const sections = ["servers", "deps"];
+  const object = new Map([["active", 9]]);
+  assert.deepEqual(locateJsonPropertyLines(source, sections), new Map([["deps", object]]));
+  assert.deepEqual(
+    locateJsonPropertyLines(source, sections, { includeArrayObjects: true }),
+    new Map([
+      [
+        "servers",
+        new Map([
+          ["2", 5],
+          ["4", 7],
+        ]),
+      ],
+      ["deps", object],
+    ]),
+  );
+});
+
 describe("locateJsonPropertyLines input handling", () => {
   it("counts CRLF and bare CR as one physical line break each", () => {
     const source = '\r{\r\n"deps"\r:\n{\r\n"first"\r: 1,\n"second": 2\r}\r}';

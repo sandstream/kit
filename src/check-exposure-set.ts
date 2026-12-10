@@ -5,6 +5,7 @@
 
 import type { kitConfig } from "./config.js";
 import type { SecurityCheckResult } from "./security-types.js";
+import { declaredSecretSources } from "./config-secret-sources.js";
 
 export async function checkExposureSet(
   root: string,
@@ -15,9 +16,8 @@ export async function checkExposureSet(
   const { checkDatabaseAccess } = await import("./check-anon-access.js");
   const { checkFirebaseRules } = await import("./check-firebase-rules.js");
   const clientAllow: Record<string, string> = governed?.scan?.client_exposed_allow ?? {};
-  const declaredKeyNames: string[] = Object.keys(governed?.secrets?.keys ?? {});
   return [
-    await checkClientExposedNames(root, clientAllow, declaredKeyNames),
+    await checkClientExposedNames(root, clientAllow, declaredSecretSources(governed, root)),
     await checkBuiltBundleSecrets(root),
     ...(await checkDatabaseAccess(root)),
     await checkFirebaseRules(root),
