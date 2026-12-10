@@ -14,6 +14,7 @@ import {
 const SAMPLES: Record<string, string> = {
   semgrep: "run(cmd) // nosemgrep: javascript.audit.rule -- reason",
   eslint: "// eslint-disable-next-line no-console",
+  oxlint: "// oxlint-disable-next-line no-unused-vars",
   typescript: "  // @ts-expect-error wrong shape on purpose",
   biome: "// biome-ignore lint/style: reason",
   deno: "// deno-lint-ignore no-explicit-any",
@@ -62,6 +63,9 @@ describe("standards-suppressions — marker table", () => {
       "/* eslint-disable */",
       "foo(); // eslint-disable-line no-undef",
       "// eslint-disable-next-line",
+      "/* oxlint-disable */",
+      "foo(); // oxlint-disable-line no-undef",
+      "// oxlint-disable-next-line",
       "// @ts-ignore",
       "// @ts-nocheck",
       "//nolint:errcheck",
