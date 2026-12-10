@@ -66,3 +66,46 @@ describe("runUserAgentAudit with a skill that carries node_modules", () => {
     }
   });
 });
+
+it("keeps each user secret position and the displayed home aliases", (t) => {
+  const fakeKey = ["sk", "live", "A".repeat(40)].join("_");
+  const claudeFile = ".claude/skills/proof/scripts/own.js";
+  const codexFile = "skills/proof/data.json";
+  const home = homeWith({
+    [claudeFile]: [
+      "// Fixture\r\n",
+      'const first = "' + fakeKey + '"; const second = "' + fakeKey + '";\n',
+      "// Another line\r\n",
+      'const third = "' + fakeKey + '";\n',
+    ].join(""),
+    ".claude/skills/proof/scripts/node_modules/lib/data.json": JSON.stringify({ value: fakeKey }),
+  });
+  const codex = homeWith({
+    [codexFile]: '{\r\n  "example": "' + fakeKey + '"\n}\r\n',
+  });
+  const root = mkdtempSync(join(tmpdir(), "kit-user-vendored-root-"));
+  for (const dir of [home, codex, root]) t.after(() => rmTemp(dir));
+
+  const rows = runUserAgentAudit(root, home, { CODEX_HOME: codex });
+  const findings = rows.filter(({ category }) => category === "secrets");
+  const files = [
+    { file: "~/" + claudeFile, label: "user skill", lines: [2, 2, 4] },
+    { file: "$CODEX_HOME/" + codexFile, label: "Codex user skill", lines: [2] },
+  ];
+  assert.deepEqual(
+    findings.map(({ name, status, findingSources }) => ({ name, status, findingSources })),
+    files.map(({ file, label, lines }) => ({
+      name: "secret in " + label + " " + file,
+      status: "fail",
+      findingSources: lines.map((line) => ({
+        severity: "critical",
+        evidence: { status: "located", locations: [{ file, line, pattern: "stripe-key" }] },
+      })),
+    })),
+  );
+  const output = JSON.stringify(rows);
+  for (const hidden of [fakeKey, home, codex]) {
+    assert.ok(!output.includes(JSON.stringify(hidden).slice(1, -1)));
+    assert.ok(!output.includes(hidden.replaceAll("\\", "/")));
+  }
+});

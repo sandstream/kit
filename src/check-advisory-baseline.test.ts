@@ -32,6 +32,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { checkAdvisoryBaseline } from "./check-advisory-baseline.js";
+import { securityCheckToJson } from "./check-run.js";
 import {
   ADVISORY_BASELINE_FILE,
   readBaseline,
@@ -316,22 +317,28 @@ describe("checkAdvisoryBaseline input states", () => {
   });
 
   it("fails on a malformed existing baseline and preserves its bytes", async (t) => {
-    const dir = repo({ baseline: [] });
+    const dir = repo({ baseline: [], lockfile: "package-lock.json" });
     t.after(() => rmTemp(dir));
     const file = join(dir, ADVISORY_BASELINE_FILE);
+    const entry = { package: "p", severity: "low", title: "t" };
     for (const contents of [
       '{"advisories":',
       '{"advisories":null}',
       '{"advisories":[]}',
       '{"advisories":{},"advisories":{}}',
+      '{"advisories":{},"\\u0061dvisories":{}}',
       '{"advisories":{"GHSA-2222-3333-4444":{"package":"p","severity":"typo","title":""}}}',
+      JSON.stringify({ advisories: { [oldId]: entry, [oldId.toLowerCase()]: entry } }),
     ]) {
       writeFileSync(file, contents);
       assert.equal(readBaseline(dir).status, "malformed");
-      const result = await checkAdvisoryBaseline(dir);
+      const result = await checkAdvisoryBaseline(dir, () => {
+        assert.fail("an audit must not start for a malformed baseline");
+      });
       assert.equal(result.status, "fail");
       assert.equal(result.evidenceStatus, "malformed");
       assert.equal(result.didNotRun, true);
+      assert.equal(result.findingSources, undefined);
       assert.match(result.detail, /\.kit\/advisories\.json/);
       assert.equal(readFileSync(file, "utf8"), contents);
     }
@@ -349,12 +356,23 @@ describe("checkAdvisoryBaseline input states", () => {
 });
 
 describe("checkAdvisoryBaseline finding sources", () => {
-  it("retains the new advisory and stale baseline entry when npm verifies its scope", async (t) => {
-    const dir = repo({ baseline: [adv(oldId, "moderate")] });
+  it("locates the stale baseline key and keeps the new advisory report-only", async (t) => {
+    const dir = repo({ baseline: [] });
     t.after(() => rmTemp(dir));
-    const result = await checkAdvisoryBaseline(dir, auditFixture(dir, 1));
+    const body = [
+      "\uFEFF{",
+      '  "example": {"advisories": {"GHSA-2222-3333-4444": {}}},',
+      '  "\\u0061dvisories": {',
+      '    "ghsa-\\u0032222-3333-4444": {"package":"p","severity":"moderate","title":"t"}',
+      "  }",
+      "}",
+    ].join("\r\n");
+    writeFileSync(join(dir, ADVISORY_BASELINE_FILE), body);
+    const result = securityCheckToJson(await checkAdvisoryBaseline(dir, auditFixture(dir, 1)));
+    assert.equal(result.status, "fail");
     assert.equal(result.evidenceStatus, "complete");
     assert.equal(result.hasFindings, true);
+    assert.equal(result.scanIncomplete, undefined);
     assert.deepEqual(result.findingSources, [
       {
         severity: "high",
@@ -368,13 +386,15 @@ describe("checkAdvisoryBaseline finding sources", () => {
         severity: "low",
         package: { ecosystem: "npm", name: "p" },
         evidence: {
-          status: "missing",
-          reported: [{ file: ADVISORY_BASELINE_FILE, pattern: oldId }],
+          status: "located",
+          locations: [{ file: ADVISORY_BASELINE_FILE, line: 4, pattern: oldId }],
         },
       },
     ]);
   });
+});
 
+describe("checkAdvisoryBaseline finding sources with incomplete inputs", () => {
   it("retains the readable advisory and withholds stale debt and lockfile attribution on a scope mismatch", async (t) => {
     const dir = repo({ baseline: [adv(oldId, "moderate")] });
     t.after(() => rmTemp(dir));
@@ -392,7 +412,7 @@ describe("checkAdvisoryBaseline finding sources", () => {
   });
 
   it("reports an unverified audit when the baseline changes during the audit", async (t) => {
-    const dir = repo({ baseline: [] });
+    const dir = repo({ baseline: [adv(oldId, "moderate")] });
     t.after(() => rmTemp(dir));
     const audit = auditFixture(dir, 1);
     const result = await checkAdvisoryBaseline(dir, (root, runner) => {
@@ -419,23 +439,50 @@ describe("checkAdvisoryBaseline finding sources", () => {
   });
 });
 
+it("withholds a stale baseline line after same-byte replacement during the audit", async (t) => {
+  const dir = repo({ baseline: [adv(oldId, "moderate")] });
+  t.after(() => rmTemp(dir));
+  const file = join(dir, ADVISORY_BASELINE_FILE);
+  const bytes = readFileSync(file);
+  const audit = auditFixture(dir, 1);
+  const result = await checkAdvisoryBaseline(dir, (root, runner) => {
+    const outcome = audit(root, runner);
+    renameSync(file, join(dir, "previous-advisories.json"));
+    writeFileSync(file, bytes, { flag: "wx" });
+    return outcome;
+  });
+  assert.equal(result.evidenceStatus, "stale");
+  assert.equal(result.scanIncomplete, true);
+  assert.deepEqual(
+    result.findingSources?.map(({ evidence }) => evidence),
+    [{ status: "missing", reported: [{ file: "npm-shrinkwrap.json", pattern: newId }] }],
+  );
+  assert.deepEqual(readFileSync(file), bytes);
+});
+
 it("reports actionable retired debt when a complete audit finds no current advisories", async (t) => {
   const dir = repo({ baseline: [adv(oldId, "high")], lockfile: "package-lock.json" });
   t.after(() => rmTemp(dir));
-  const result = await checkAdvisoryBaseline(dir, () => ({
-    advisories: [],
-    evidenceStatus: "complete-empty",
-    lockfile: "package-lock.json",
-    manager: "npm",
-  }));
+  const result = securityCheckToJson(
+    await checkAdvisoryBaseline(dir, () => ({
+      advisories: [],
+      evidenceStatus: "complete-empty",
+      lockfile: "package-lock.json",
+      manager: "npm",
+    })),
+  );
   assert.equal(result.status, "fail");
   assert.equal(result.evidenceStatus, "complete");
   assert.equal(result.hasFindings, true);
+  assert.equal(result.scanIncomplete, undefined);
   assert.deepEqual(result.findingSources, [
     {
       severity: "low",
       package: { ecosystem: "npm", name: "p" },
-      evidence: { status: "missing", reported: [{ file: ADVISORY_BASELINE_FILE, pattern: oldId }] },
+      evidence: {
+        status: "located",
+        locations: [{ file: ADVISORY_BASELINE_FILE, line: 3, pattern: oldId }],
+      },
     },
   ]);
 });

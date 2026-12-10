@@ -82,6 +82,39 @@ it("preserves report-only findings and their labels", () => {
   assert.deepEqual(result.findingSources, [reported]);
 });
 
+it("requires the declared source line when other findings come from a report", () => {
+  const reported: FindingSource = {
+    evidence: { status: "missing", reported: [{ pattern: "GHSA-id" }] },
+  };
+  const row: SecurityCheckResult = {
+    ...finding,
+    expectedLocatedFindingCount: 1,
+    expectedReportedFindingCount: 1,
+    findingSources: [ruleSource, reported],
+  };
+  const complete = securityCheckToJson(row);
+  assert.equal(complete.scanIncomplete, undefined);
+  assert.deepEqual(complete.findingSources, [ruleSource, reported]);
+
+  const incomplete = securityCheckToJson({ ...row, findingSources: [reported, reported] });
+  assert.equal(incomplete.scanIncomplete, true);
+  assert.equal(incomplete.didNotRun, true);
+  assert.deepEqual(incomplete.findingSources, [reported, reported]);
+
+  const unlabeled: FindingSource = { evidence: { status: "missing" } };
+  const unusable: FindingSource = {
+    evidence: { status: "missing", reported: [{ pattern: " " }] },
+  };
+  const archived: FindingSource = {
+    ...reported,
+    archiveEvidence: { file: "dist/app.asar", byteOffset: 55, pattern: "stripe-key" },
+  };
+  for (const source of [unlabeled, unusable, archived]) {
+    const result = securityCheckToJson({ ...row, findingSources: [ruleSource, source] });
+    assert.equal(result.scanIncomplete, true);
+  }
+});
+
 it("preserves a ruleless location on a check without required patterns", () => {
   const evidence: FindingSource["evidence"] = {
     status: "located",
