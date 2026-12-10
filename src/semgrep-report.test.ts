@@ -136,6 +136,8 @@ async function checkWithSemgrep(
     fixture.dir,
     {
       PATH: fixture.bin,
+      HOME: fixture.dir,
+      USERPROFILE: fixture.dir,
       KIT_ADVISORIES: "0",
       KIT_AIRGAP: "1",
       KIT_AUDIT_ANCHOR: "0",
