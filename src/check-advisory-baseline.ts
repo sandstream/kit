@@ -21,8 +21,10 @@ import {
   type AuditOutcome,
   type Baseline,
 } from "./advisory-baseline.js";
+import { locateJsonPropertyLines } from "./json-property-lines.js";
 import {
   reportedFindingLabels,
+  reportedSourcePosition,
   validatedFindingLabel,
   type FindingSeverity,
   type FindingSource,
@@ -38,15 +40,29 @@ function toKitSeverity(s: Severity | null): FindingSeverity {
   return "low";
 }
 
-function advisorySources(advisories: Advisory[], file?: string): FindingSource[] {
+function advisorySources(
+  advisories: Advisory[],
+  file?: string,
+  lines?: ReadonlyMap<string, number>,
+): FindingSource[] {
   return advisories.map((advisory) => {
     const name = validatedFindingLabel(advisory.package);
+    const line = lines?.get(advisory.id);
     return {
       severity: toKitSeverity(advisory.severity),
       ...(name && { package: { ecosystem: "npm", name } }),
-      evidence: reportedFindingLabels(file, advisory.id),
+      evidence:
+        line === undefined
+          ? reportedFindingLabels(file, advisory.id)
+          : reportedSourcePosition(file, line, advisory.id),
     };
   });
+}
+
+function baselineEntryLines(bytes: Buffer): Map<string, number> {
+  const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  const positions = locateJsonPropertyLines(text, ["advisories"])?.get("advisories");
+  return new Map(Array.from(positions ?? [], ([id, line]) => [id.toUpperCase(), line]));
 }
 
 function incompleteAudit(
@@ -136,20 +152,21 @@ export async function checkAdvisoryBaseline(
   )
     return incompleteAudit(base, baseline, outcome);
 
-  return completeAudit(base, baseline, outcome);
+  return completeAudit(base, snapshot, outcome);
 }
 
 function completeAudit(
   base: Omit<SecurityCheckResult, "status" | "detail">,
-  baseline: Baseline,
+  snapshot: { baseline: Baseline; bytes: Buffer },
   outcome: AuditOutcome,
 ): SecurityCheckResult {
-  const { added, stale, remaining } = diffAgainstBaseline(outcome.advisories, baseline);
+  const { added, stale, remaining } = diffAgainstBaseline(outcome.advisories, snapshot.baseline);
   const newSources = advisorySources(added, outcome.lockfile);
-  const staleSources = advisorySources(stale, ADVISORY_BASELINE_FILE).map((finding) => ({
-    ...finding,
-    severity: "low" as const,
-  }));
+  const staleSources = stale.length
+    ? advisorySources(stale, ADVISORY_BASELINE_FILE, baselineEntryLines(snapshot.bytes)).map(
+        (finding) => ({ ...finding, severity: "low" as const }),
+      )
+    : [];
 
   if (added.length > 0) {
     const worst = worstSeverity(added);
@@ -163,6 +180,10 @@ function completeAudit(
       severity: toKitSeverity(worst),
       hasFindings: true,
       findingSources: [...newSources, ...staleSources],
+      ...(stale.length > 0 && {
+        expectedLocatedFindingCount: stale.length,
+        expectedReportedFindingCount: added.length,
+      }),
       detail: `${added.length} NEW advisory(ies) since the baseline: ${list}${added.length > 3 ? `; +${added.length - 3}` : ""} — known debt: ${describeRemaining(remaining)}`,
       suggestion:
         "Fix or upgrade the dependency. If it must ship as known debt, record it deliberately: `kit security advisories --accept`.",
@@ -179,6 +200,7 @@ function completeAudit(
       evidenceStatus: base.evidenceStatus === "complete-empty" ? "complete" : base.evidenceStatus,
       hasFindings: true,
       findingSources: staleSources,
+      expectedLocatedFindingCount: stale.length,
       detail: `${stale.length} baseline entr${stale.length === 1 ? "y no longer applies" : "ies no longer apply"} (${stale
         .slice(0, 3)
         .map((s) => s.id)

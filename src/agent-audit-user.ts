@@ -25,13 +25,9 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, sep } from "node:path";
+import { agentConfigSecretRow } from "./check-finding-evidence.js";
 import type { SecurityCheckResult } from "./security-types.js";
-import {
-  auditConfigSecrets,
-  auditHookBody,
-  auditMcpStdio,
-  auditSettingsCommands,
-} from "./agent-audit.js";
+import { auditHookBody, auditMcpStdio, auditSettingsCommands } from "./agent-audit.js";
 import { hookScriptRows } from "./agent-hook-scripts.js";
 import { bundledTriageDigests } from "./triage.js";
 import { readInstructionFile, scanInstructionText } from "./instruction-scan.js";
@@ -243,35 +239,25 @@ const GENERIC_SECRET_LABELS = new Set(["keyed-secret", "kv-secret", "url-query-t
 export function surfaceRows(shown: string, label: string, body: string): SecurityCheckResult[] {
   const rows: SecurityCheckResult[] = [];
   if (isKitTriageCopy(body)) return rows;
-  const secrets = isVendored(shown) ? [] : auditConfigSecrets(body);
-  if (secrets.length > 0) {
-    const kinds = [...new Set(secrets.map((x) => x.label))].join(", ");
-    // In someone else's plugin, a match that only says "a name, then a value" is most often a
-    // documentation or test example; a known token shape (sk_live_, ghp_, AKIA...) is not.
-    const likelyExample =
-      label === "plugin file" && secrets.every((x) => GENERIC_SECRET_LABELS.has(x.label));
-    rows.push(
-      likelyExample
+  if (!isVendored(shown)) {
+    const plugin = label === "plugin file";
+    const secret = agentConfigSecretRow(shown, body, {
+      name: `secret in ${label} ${shown}`,
+      surface: `a ${label}`,
+      suggestion: plugin
+        ? "the plugin ships a credential: tell its publisher, and turn the plugin off until it is removed"
+        : `move it to a vault or env; a ${label} is loaded into every session`,
+      // In someone else's plugin, a match that only says "a name, then a value" is most often a
+      // documentation or test example; a known token shape (sk_live_, ghp_, AKIA...) is not.
+      ...(plugin
         ? {
-            category: "secrets",
-            name: `secret in ${label} ${shown}`,
-            status: "warn",
-            severity: "medium",
-            detail: `${secrets.length} secret-shaped value(s) (${kinds}) in a ${label}, often a documentation or test example, e.g. ${secrets[0].preview}`,
-            suggestion: `read the line; if it is a real credential, tell the plugin's publisher and rotate it`,
+            exampleLabels: GENERIC_SECRET_LABELS,
+            exampleSuggestion:
+              "read the line; if it is a real credential, tell the plugin's publisher and rotate it",
           }
-        : {
-            category: "secrets",
-            name: `secret in ${label} ${shown}`,
-            status: "fail",
-            severity: "critical",
-            detail: `${secrets.length} plaintext secret(s) (${kinds}) in a ${label}, e.g. ${secrets[0].preview}`,
-            suggestion:
-              label === "plugin file"
-                ? "the plugin ships a credential: tell its publisher, and turn the plugin off until it is removed"
-                : `move it to a vault or env; a ${label} is loaded into every session`,
-          },
-    );
+        : {}),
+    });
+    if (secret) rows.push(secret);
   }
   if (/\.jsonc?$/i.test(shown))
     for (const m of auditMcpStdio(body))

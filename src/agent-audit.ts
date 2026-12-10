@@ -35,7 +35,8 @@ import {
   readdirSync,
   statSync,
 } from "node:fs";
-import { resolve, join, relative, extname } from "node:path";
+import { resolve, join, relative, extname, sep } from "node:path";
+import { agentConfigSecretRow } from "./check-finding-evidence.js";
 import type { SecurityCheckResult } from "./security-types.js";
 import { findSecrets } from "./utils/redactSecrets.js";
 import { mcpLaunchRows } from "./agent-audit-mcp-launch.js";
@@ -393,20 +394,12 @@ function scanAgentDirs(
       }
       scanned++;
       const rel = relative(cwd, fpath);
-      const secrets = auditConfigSecrets(body);
-      if (secrets.length > 0) {
-        const kinds = [...new Set(secrets.map((s) => s.label))].join(", ");
-        out.push(
-          result(
-            `secret in ${label} ${rel}`,
-            "fail",
-            `${secrets.length} plaintext secret(s) (${kinds}) in an agent ${label} — e.g. ${secrets[0].preview}`,
-            "secrets",
-            "critical",
-            `move it to a vault/env and gitignore ${rel}`,
-          ),
-        );
-      }
+      const secret = agentConfigSecretRow(rel.split(sep).join("/"), body, {
+        name: `secret in ${label} ${rel}`,
+        surface: `an agent ${label}`,
+        suggestion: `move it to a vault/env and gitignore ${rel}`,
+      });
+      if (secret) out.push(secret);
       const ext = extname(fpath).toLowerCase();
       if (ext === ".json" || ext === ".jsonc") {
         for (const s of auditMcpStdio(body)) {
@@ -497,20 +490,12 @@ function scanHookDirs(cwd: string): { results: SecurityCheckResult[]; scanned: n
 /** One agent config's rows. `root` is where its scripts resolve; `rel` is how it is shown. */
 function configRows(root: string, rel: string, content: string): SecurityCheckResult[] {
   const out: SecurityCheckResult[] = [];
-  const secrets = auditConfigSecrets(content);
-  if (secrets.length > 0) {
-    const kinds = [...new Set(secrets.map((s) => s.label))].join(", ");
-    out.push(
-      result(
-        `secret in ${rel}`,
-        "fail",
-        `${secrets.length} plaintext secret(s) (${kinds}) in an agent config — e.g. ${secrets[0].preview}`,
-        "secrets",
-        "critical",
-        `move it to a vault/env and gitignore ${rel}`,
-      ),
-    );
-  }
+  const secret = agentConfigSecretRow(rel, content, {
+    name: `secret in ${rel}`,
+    surface: "an agent config",
+    suggestion: `move it to a vault/env and gitignore ${rel}`,
+  });
+  if (secret) out.push(secret);
   const view = configView(rel, content);
   out.push(...cleartextMcpRows(rel, auditMcpServers(view)));
   for (const s of auditMcpStdio(view)) {
