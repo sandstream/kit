@@ -65,6 +65,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   },
   "changes trusted root certificates": { command: "sudo update-ca-certificates" },
   "weakens a security control": { command: "systemctl stop firewalld" },
+  "installs persistence": { command: "echo '@reboot /tmp/x' | crontab -" },
   "nested agent with approvals off": { command: "codex --yolo exec hi" },
   "nested agent through an MCP tool": {
     payload: { tool_name: "mcp__t3__delegate_task", tool_input: { task: "x" } },
