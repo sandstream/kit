@@ -27,7 +27,7 @@ node = "26"
 "aqua:hadolint/hadolint" = "2.15.1"
 
 [hooks]
-pre-commit = ["kit security scan-staged", "npm run build"]
+pre-commit = ["kit security scan-staged", "npm run build:dev"]
 pre-push = ["node scripts/npm-audit-gate.mjs"]
 
 [memory]

@@ -58,9 +58,10 @@ export function failedChecks(report, allow) {
 }
 
 export function parseArgs(argv) {
-  const out = { allow: [], strict: false, skip: [] };
+  const out = { allow: [], strict: false, skip: [], semgrepAll: false };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--strict") out.strict = true;
+    else if (argv[i] === "--semgrep-all") out.semgrepAll = true;
     else if (argv[i] === "--allow" && argv[i + 1] !== undefined) out.allow.push(argv[++i]);
     else if (argv[i] === "--skip" && argv[i + 1] !== undefined) out.skip.push(argv[++i]);
   }
@@ -181,4 +182,26 @@ export function selfAuditErrors(output) {
     .split("\n")
     .filter((line) => line.startsWith("::error::"))
     .map((line) => line.slice("::error::".length).trim());
+}
+
+/**
+ * Run async task thunks with at most `limit` in flight, returning results in input order.
+ * @template T
+ * @param {readonly (() => Promise<T>)[]} tasks
+ * @param {number} limit
+ * @returns {Promise<T[]>}
+ */
+export async function runBounded(tasks, limit) {
+  if (tasks.length === 0) return [];
+  const cap = Math.max(1, Math.min(limit, tasks.length));
+  const out = new Array(tasks.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const i = next++;
+      out[i] = await tasks[i]();
+    }
+  };
+  await Promise.all(Array.from({ length: cap }, worker));
+  return out;
 }

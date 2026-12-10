@@ -11,6 +11,8 @@ import { resolve } from "node:path";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
+import { heavyExec, withHeavyScanLock } from "./heavy-scan-lock.js";
+import { scanHistoryReusing } from "./history-scan-plan.js";
 import {
   LOCAL_COVER,
   scannedHead,
@@ -1475,9 +1477,18 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
   if (!scope.hasContent)
     return scope.limit ? historyScopeWarning(scope.limit) : NO_HISTORY_SECRET_SCOPE;
 
-  const scan = await execFileNoThrow(
-    trufflehogBin,
-    [
+  const readWorktreeFile = (path: string): string | null => {
+    try {
+      return readFileSync(resolve(root, path), "utf8");
+    } catch {
+      return null;
+    }
+  };
+  const ignoreText = readWorktreeFile(".kit-secretsignore");
+  const { entries: ignores, invalidLines } = readSecretsIgnore(ignoreText ?? "");
+  // One trufflehog run: the whole history, or with `extra` only the commits after a full scan.
+  const scanOnce = async (extra: string[]) => {
+    const args = [
       "git",
       pathToFileURL(root).href,
       "--json",
@@ -1486,37 +1497,28 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
       "--no-ignore-tag",
       "--fail",
       "--fail-on-scan-errors",
-    ],
-    { timeout: 90_000, cwd: root },
-  );
-
-  const readWorktreeFile = (path: string): string | null => {
-    try {
-      return readFileSync(resolve(root, path), "utf8");
-    } catch {
-      return null;
-    }
+      ...extra,
+    ];
+    const scan = await withHeavyScanLock("trufflehog history", () =>
+      execFileNoThrow(trufflehogBin, args, { timeout: 90_000, cwd: root }),
+    );
+    const { counts, malformed, findingSources } = classifyTrufflehogReport(
+      scan.stdout,
+      readWorktreeFile,
+      ignores,
+    );
+    const { verified, unverified, publicByDesign, example, ignored } = counts;
+    const found = verified + unverified + publicByDesign + example + ignored;
+    const gap = mergeHistoryLimits(
+      trufflehogHistoryGap(scan, { verified, unverified: found - verified, malformed }),
+      scope.limit,
+    );
+    const row = describeTrufflehogResult(counts, gap);
+    const described = findingSources.length ? { ...row, findingSources } : row;
+    const clean = found === 0 && gap === undefined && !malformed;
+    return { row: describeHistoryIgnoreProblems(described, invalidLines), clean };
   };
-  const { entries: ignores, invalidLines } = readSecretsIgnore(
-    readWorktreeFile(".kit-secretsignore") ?? "",
-  );
-  const { counts, malformed, findingSources } = classifyTrufflehogReport(
-    scan.stdout,
-    readWorktreeFile,
-    ignores,
-  );
-  const { verified, unverified, publicByDesign, example, ignored } = counts;
-  const gap = mergeHistoryLimits(
-    trufflehogHistoryGap(scan, {
-      verified,
-      unverified: unverified + publicByDesign + example + ignored,
-      malformed,
-    }),
-    scope.limit,
-  );
-  const row = describeTrufflehogResult(counts, gap);
-  const described = findingSources.length ? { ...row, findingSources } : row;
-  return describeHistoryIgnoreProblems(described, invalidLines);
+  return scanHistoryReusing(root, ignoreText, scanOnce);
 }
 
 function describeHistoryIgnoreProblems(
@@ -1711,7 +1713,8 @@ async function checkTrivy(root: string): Promise<SecurityCheckResult> {
     };
   }
 
-  const result = await execFileNoThrow(
+  const result = await heavyExec(
+    "trivy",
     trivyBin,
     ["fs", ".", "--format", "json", "--severity", "HIGH,CRITICAL", "--quiet"],
     { timeout: 120_000, cwd: root },
@@ -1762,7 +1765,8 @@ async function checkTrivyConfig(root: string): Promise<SecurityCheckResult> {
     };
   }
 
-  const result = await execFileNoThrow(
+  const result = await heavyExec(
+    "trivy",
     trivyBin,
     [
       "config",
@@ -1926,7 +1930,8 @@ async function checkMavenAudit(root: string): Promise<SecurityCheckResult> {
     }
   }
 
-  const result = await execFileNoThrow(
+  const result = await heavyExec(
+    "trivy",
     trivyBin,
     [
       "fs",
@@ -2011,10 +2016,15 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
   if (isAirGap(process.env) && !isLocalSemgrepConfig(config)) {
     return semgrepAirGapRefusal(config);
   }
-  const result = await execFileNoThrow(semgrepBin, buildSemgrepArgs({ mode: "json", config }), {
-    timeout: 120_000,
-    cwd: root,
-  });
+  const result = await heavyExec(
+    "semgrep",
+    semgrepBin,
+    buildSemgrepArgs({ mode: "json", config }),
+    {
+      timeout: 120_000,
+      cwd: root,
+    },
+  );
   const report = readSemgrepReport(result.stdout);
   const { count, blocking, scanned } = report;
   const row: SecurityCheckResult =

@@ -40,7 +40,7 @@ jobs:
   scope:
     name: scope
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       matrix: ${{ steps.detect.outputs.matrix }}
     steps:
@@ -56,6 +56,28 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           FOCUSED: ${{ inputs.test_file != '' || inputs.time_files == 'true' }}
         run: node scripts/ci-scope.mjs --event "$EVENT_NAME" --base "$PR_BASE" --head "$PR_HEAD" --focused "$FOCUSED"
+      - name: Set up Node.js
+        if: steps.detect.outputs.matrix == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: "npm"
+      - name: Install dependencies
+        if: steps.detect.outputs.matrix == 'true'
+        run: npm ci --ignore-scripts
+      - name: Build once for all Windows shards
+        if: steps.detect.outputs.matrix == 'true'
+        run: npm run build
+      - name: Upload compiled dist for Windows shards
+        if: steps.detect.outputs.matrix == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-compiled-dist
+          path: |
+            dist
+            packages/*/dist
+          if-no-files-found: error
+          retention-days: 1
 
   windows-shard:
     name: windows shard ${{ matrix.shard }}/8
@@ -74,9 +96,13 @@ jobs:
           node-version: 26
           cache: "npm"
       - name: Install
-        run: npm ci
-      - name: Build (cross-platform — no POSIX rm/chmod)
-        run: npm run build
+        run: npm ci --ignore-scripts
+      - name: Download compiled dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-compiled-dist
+      - name: Verify compiled CLI present
+        run: node -e "if (!require('node:fs').existsSync('dist/cli.js')) process.exit(1)"
       - name: Memory verifier authority (required)
         run: node --test dist/memory/pal-authority-windows.test.js
       - name: Focused Windows test
@@ -107,9 +133,10 @@ jobs:
         shell: bash
         env:
           KIT_TEST_SHARD: ${{ matrix.shard }}/8
-          # Test files also start Node, PowerShell and scanner subprocesses. Leave
-          # capacity for those processes on the four-core runner.
-          KIT_TEST_CONCURRENCY: "2"
+          # With the persistent PowerShell ACL worker (#1437), each test process reuses at most
+          # one background helper instead of spawning per-call CLR instances, so 3 concurrent
+          # test files utilize the 4-core runner while leaving headroom for subprocesses.
+          KIT_TEST_CONCURRENCY: "3"
           KIT_TEST_TIMEOUT_MS: "600000"
         run: |
           set -o pipefail

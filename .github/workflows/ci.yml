@@ -17,7 +17,7 @@ jobs:
   scope:
     name: scope
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       matrix: ${{ steps.detect.outputs.matrix }}
     steps:
@@ -32,6 +32,24 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: node scripts/ci-scope.mjs --event "$EVENT_NAME" --base "$PR_BASE" --head "$PR_HEAD"
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: "npm"
+      - name: Install dependencies
+        run: npm ci --ignore-scripts
+      - name: Build once for all Linux test shards
+        run: npm run build
+      - name: Upload compiled dist for test shards
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-compiled-dist
+          path: |
+            dist
+            packages/*/dist
+          if-no-files-found: error
+          retention-days: 1
 
   # Everything the old single job ran except the tests: format, lint, build, the standards gate,
   # the test-coverage gate, the ADR gate and the skill gate.
@@ -62,7 +80,7 @@ jobs:
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Format check
         run: npm run format:check
@@ -118,18 +136,19 @@ jobs:
       - name: Skill gate (module discipline for every shipped SKILL.md)
         run: node dist/cli.js review --stages skill
 
-  # The whole suite, split into four shards that run in parallel. scripts/test-shard.mjs gives every
+  # The whole suite, split into six shards that run in parallel. scripts/test-shard.mjs gives every
   # compiled test file to exactly one shard, as the Windows workflow has done since #675, so every
-  # test still runs on every pull request and every push to main. One job took about 14 minutes,
-  # nearly all of it tests; a shard runs about a quarter of them.
+  # test still runs on every pull request and every push to main. `scope` compiles `dist/` once and
+  # shares the artifact across all shards on both Node lines.
   linux-shard:
-    name: linux shard ${{ matrix.shard }}/4
+    name: linux shard ${{ matrix.shard }}/6
+    needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -144,14 +163,19 @@ jobs:
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
-      - name: Build
-        run: npm run build
+      - name: Download compiled dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-compiled-dist
 
-      - name: Test (shard ${{ matrix.shard }}/4)
+      - name: Verify compiled CLI present
+        run: test -f dist/cli.js
+
+      - name: Test (shard ${{ matrix.shard }}/6)
         env:
-          KIT_TEST_SHARD: ${{ matrix.shard }}/4
+          KIT_TEST_SHARD: ${{ matrix.shard }}/6
         run: npm test
 
   # The same suite on the lowest Node line kit still supports. The jobs above run Node 26, kit's
@@ -163,7 +187,7 @@ jobs:
   # Node first on PATH, so MISE_NODE_VERSION overrides it here and a step fails the job if the tests
   # would run on any other major.
   linux-node-22:
-    name: node 22 shard ${{ matrix.shard }}/4
+    name: node 22 shard ${{ matrix.shard }}/6
     needs: scope
     if: needs.scope.outputs.matrix == 'true'
     runs-on: ubuntu-latest
@@ -171,7 +195,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       MISE_NODE_VERSION: "22"
 
@@ -193,14 +217,19 @@ jobs:
           case "$(node --version)" in v22.*) ;; *) echo "::error::expected Node 22, got $(node --version)"; exit 1 ;; esac
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
-      - name: Build
-        run: npm run build
+      - name: Download compiled dist
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-compiled-dist
 
-      - name: Test (shard ${{ matrix.shard }}/4)
+      - name: Verify compiled CLI present
+        run: test -f dist/cli.js
+
+      - name: Test (shard ${{ matrix.shard }}/6)
         env:
-          KIT_TEST_SHARD: ${{ matrix.shard }}/4
+          KIT_TEST_SHARD: ${{ matrix.shard }}/6
         run: npm test
 
   # The Claude Code mod kit ships (plugins/kit-health): its manifests and its own tests, which run

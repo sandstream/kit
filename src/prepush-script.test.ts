@@ -19,7 +19,12 @@ interface Lib {
     },
     allow: string[],
   ): { stage: string; name: string; detail: string }[];
-  parseArgs(argv: string[]): { allow: string[]; strict: boolean; skip: string[] };
+  parseArgs(argv: string[]): {
+    allow: string[];
+    strict: boolean;
+    skip: string[];
+    semgrepAll: boolean;
+  };
   sessionUrlIn(text: string): boolean;
   COMMIT_LOG_FORMAT: string;
   commitsWithSessionUrl(log: string): string[];
@@ -37,6 +42,7 @@ interface Lib {
   semgrepVersionFrom(output: string): string | undefined;
   untestedFiles(output: string): string[];
   selfAuditErrors(output: string): string[];
+  runBounded<T>(tasks: readonly (() => Promise<T>)[], limit: number): Promise<T[]>;
 }
 
 async function lib(): Promise<Lib> {
@@ -173,7 +179,14 @@ describe("parseArgs and sessionUrlIn", () => {
       "--skip",
       "tests",
     ]);
-    assert.deepEqual(got, { allow: ["infisical", "x y"], strict: true, skip: ["tests"] });
+    assert.deepEqual(got, {
+      allow: ["infisical", "x y"],
+      strict: true,
+      skip: ["tests"],
+      semgrepAll: false,
+    });
+    // Semgrep reads the changed files unless the whole repository is asked for.
+    assert.equal(parseArgs(["--semgrep-all"]).semgrepAll, true);
   });
 
   it("finds a session URL in PR text", async () => {
@@ -345,5 +358,25 @@ describe("the workflows prepush.mjs names", () => {
     assert.deepEqual(runs, ["ci.yml"]);
     const comment = /\/\/ CI's test-growth cap \(\.github\/workflows\/([\w.-]+)\)/.exec(prepush);
     assert.equal(comment?.[1], runs[0]);
+  });
+});
+
+describe("runBounded", () => {
+  it("caps in-flight concurrency and preserves input order when tasks finish out of order", async () => {
+    const { runBounded } = await lib();
+    let inflight = 0;
+    let peak = 0;
+    const delays = [30, 5, 20, 1, 10];
+    const tasks = delays.map((ms, idx) => async () => {
+      inflight++;
+      peak = Math.max(peak, inflight);
+      await new Promise((r) => setTimeout(r, ms));
+      inflight--;
+      return `step-${idx}`;
+    });
+    const results = await runBounded(tasks, 2);
+    assert.deepEqual(results, ["step-0", "step-1", "step-2", "step-3", "step-4"]);
+    assert.equal(peak, 2);
+    assert.deepEqual(await runBounded([], 4), []);
   });
 });
