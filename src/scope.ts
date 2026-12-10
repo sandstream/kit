@@ -10,7 +10,7 @@
  * rebase or a scaffold commit moves it. Its scope is the branch as it stood at that commit.
  *
  * One more number is report-only: `behind`, the commits the base ref (the default branch, or
- * `--base`) has that the head does not (`git rev-list --count head..base`, GitHub's `behind_by`).
+ * `--base`) has that the head does not (the commits `git rev-list head..base` lists, GitHub's `behind_by`).
  * Growth is measured from the merge-base, so it cannot see them; a branch can be 1.0× and still
  * untested with ten merges that landed on main since (kit-research prs-doubled-every-45-days-vs-kit).
  *
@@ -197,8 +197,10 @@ export async function measureScope(options: ScopeOptions): Promise<ScopeReport> 
   const startLines = lines(atStart);
   const changedLines = lines(now);
   const isTest = (path: string) => TEST_PATH.test(path);
-  const behind = Number((await git(cwd, ["rev-list", "--count", `${head}..${baseRef}`])).trim());
-  if (!Number.isInteger(behind)) throw new ScopeError(`could not count ${baseRef} past the head`);
+  // One sha per line; counted here rather than with rev-list's own count option.
+  const behind = (await git(cwd, ["rev-list", `${head}..${baseRef}`]))
+    .split("\n")
+    .filter((line) => line.trim().length > 0).length;
   const trips = await roundTrips(cwd, base, await branchCommits(cwd, base, head), isTest);
   return {
     base,
