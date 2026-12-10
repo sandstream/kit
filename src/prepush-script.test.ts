@@ -19,7 +19,12 @@ interface Lib {
     },
     allow: string[],
   ): { stage: string; name: string; detail: string }[];
-  parseArgs(argv: string[]): { allow: string[]; strict: boolean; skip: string[] };
+  parseArgs(argv: string[]): {
+    allow: string[];
+    strict: boolean;
+    skip: string[];
+    semgrepAll: boolean;
+  };
   sessionUrlIn(text: string): boolean;
   COMMIT_LOG_FORMAT: string;
   commitsWithSessionUrl(log: string): string[];
@@ -174,7 +179,14 @@ describe("parseArgs and sessionUrlIn", () => {
       "--skip",
       "tests",
     ]);
-    assert.deepEqual(got, { allow: ["infisical", "x y"], strict: true, skip: ["tests"] });
+    assert.deepEqual(got, {
+      allow: ["infisical", "x y"],
+      strict: true,
+      skip: ["tests"],
+      semgrepAll: false,
+    });
+    // Semgrep reads the changed files unless the whole repository is asked for.
+    assert.equal(parseArgs(["--semgrep-all"]).semgrepAll, true);
   });
 
   it("finds a session URL in PR text", async () => {
