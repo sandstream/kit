@@ -15,9 +15,16 @@
  * PHP and Python keep their own row. Windows keeps its managers elsewhere and is not read.
  */
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 
 import type { SecurityCheckResult } from "./security-types.js";
+import {
+  collectSourceEvidence,
+  reportedFindingLabels,
+  reportedSourcePosition,
+  validatedFindingFile,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import { assessFromLookup, serviceFor } from "./upstream-runtime-report.js";
 import {
   detectRuntimes,
@@ -28,6 +35,7 @@ import {
 import type { RuntimeAssessment, RuntimeSpec } from "./upstream-runtimes.js";
 import { lookupUpstream } from "./upstream-sources.js";
 import type { UpstreamLookup, UpstreamService } from "./upstream-sources.js";
+import { portablePath } from "./vendor-cli-pin.js";
 
 export type Manager = "mise" | "homebrew" | "nvm" | "fnm" | "volta" | "system";
 
@@ -51,6 +59,8 @@ export interface Winner {
   manager: Manager | "other";
   version: string | null;
   shim: boolean;
+  binary?: string;
+  resolvedBinary?: string;
 }
 
 const GATE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -229,28 +239,37 @@ export interface InstallFacts {
   /** The release line this project declares, when it declares one. */
   projectMajor: number | null;
   /** Absolute paths of the Node binaries that the project's git hooks run. */
-  hookNodes?: string[];
+  hookNodes?: HookNode[];
+  home?: string;
 }
 
 const HOOK_NODE = /^\s*"?(\/[^\s"]*\/node)"?\s+"?\//;
 
-/** The Node binaries a generated git hook calls: a line that starts with an absolute `.../node`. */
-export function hookNodePaths(text: string): string[] {
-  const found: string[] = [];
-  for (const line of text.split("\n")) {
-    const path = HOOK_NODE.exec(line)?.[1];
-    if (path && !found.includes(path)) found.push(path);
+type HookReference = { binary: string; line: number };
+type HookNode = string | (HookReference & { file: string });
+
+function hookReferences(text: string): HookReference[] {
+  const found: HookReference[] = [];
+  for (const [index, line] of text.split("\n").entries()) {
+    const binary = HOOK_NODE.exec(line)?.[1];
+    if (binary) found.push({ binary, line: index + 1 });
   }
   return found;
 }
 
-/** Whether a hook runs this install: its binary sits in the install's folder. */
-function runByHook(e: InstallEntry, hookNodes: string[]): boolean {
+/** The distinct Node binaries a generated git hook calls. */
+export function hookNodePaths(text: string): string[] {
+  return [...new Set(hookReferences(text).map(({ binary }) => binary))];
+}
+
+function hookBinary(hook: HookNode): string {
+  return typeof hook === "string" ? hook : hook.binary;
+}
+
+function hookRuns(e: InstallEntry, hook: HookNode): boolean {
   const dir = posix(e.dir);
-  return hookNodes.some((raw) => {
-    const path = posix(raw);
-    return e.manager === "system" ? path === `${dir}/bin/node` : inside(path, dir);
-  });
+  const path = posix(hookBinary(hook));
+  return e.manager === "system" ? path === `${dir}/bin/node` : inside(path, dir);
 }
 
 const BAD = new Set<RuntimeAssessment["verdict"]>(["end of life", "security release available"]);
@@ -293,7 +312,7 @@ function unusedBad(f: InstallFacts): InstallEntry[] {
   const winnerVersion = f.winner?.version ?? null;
   return f.installs.filter((e) => {
     if (e.version === winnerVersion) return false;
-    if (runByHook(e, f.hookNodes ?? [])) return false;
+    if (f.hookNodes?.some((hook) => hookRuns(e, hook))) return false;
     if (f.projectMajor !== null && triple(e.version)?.[0] === f.projectMajor) return false;
     return BAD.has(f.assess(e.version).verdict);
   });
@@ -303,6 +322,49 @@ function listing(entries: InstallEntry[]): string {
   const shown = entries.slice(0, MAX_LISTED).map((e) => `${plain(e.version, 20)} (${e.manager})`);
   const more = entries.length > MAX_LISTED ? `, and ${entries.length - MAX_LISTED} more` : "";
   return `${shown.join(", ")}${more}`;
+}
+
+function observedFile(path: string | undefined, home: string | undefined): string | undefined {
+  if (!path) return undefined;
+  return validatedFindingFile(home ? portablePath(path, home) : path);
+}
+
+function installSources(findingSources: FindingSource[]) {
+  const located = findingSources.filter(({ evidence }) => evidence.status === "located").length;
+  return {
+    findingSources,
+    expectedLocatedFindingCount: located,
+    expectedReportedFindingCount: findingSources.length - located,
+  };
+}
+
+function winnerSource(winner: Winner, home?: string): FindingSource {
+  const pattern = "node-path-winner";
+  const reports = [reportedFindingLabels(observedFile(winner.binary, home), pattern)];
+  if (winner.resolvedBinary && winner.resolvedBinary !== winner.binary) {
+    reports.push(reportedFindingLabels(observedFile(winner.resolvedBinary, home), pattern));
+  }
+  return { severity: "high", evidence: collectSourceEvidence(reports) };
+}
+
+function hookSource(install: InstallEntry, hooks: HookNode[], home?: string): FindingSource {
+  const pattern = "node-hook-used-install";
+  const reports = hooks
+    .filter((hook) => hookRuns(install, hook))
+    .flatMap((hook) => {
+      const label = reportedFindingLabels(observedFile(hookBinary(hook), home), pattern);
+      return typeof hook === "string"
+        ? [label]
+        : [reportedSourcePosition(hook.file, hook.line, pattern), label];
+    });
+  return { severity: "low", evidence: collectSourceEvidence(reports) };
+}
+
+function unusedSources(installs: InstallEntry[], home?: string): FindingSource[] {
+  return installs.map(({ dir }) => ({
+    severity: "medium",
+    evidence: reportedFindingLabels(observedFile(dir, home), "node-unused-install"),
+  }));
 }
 
 function winnerFailure(f: InstallFacts, winner: Winner, verdict: RuntimeAssessment["verdict"]) {
@@ -322,6 +384,7 @@ function winnerFailure(f: InstallFacts, winner: Winner, verdict: RuntimeAssessme
     status: "fail" as const,
     severity: "high" as const,
     hasFindings: true as const,
+    ...installSources([winnerSource(winner, f.home)]),
     detail: `PATH runs Node ${v} (${winner.manager}): ${describeBad(verdict)}${hint}`,
     suggestion: [own ? removal(own) : undefined, "or put a supported install first in PATH"]
       .filter(Boolean)
@@ -335,18 +398,26 @@ function hookRunBad(f: InstallFacts): InstallEntry[] {
   return f.installs.filter(
     (e) =>
       e.version !== winnerVersion &&
-      runByHook(e, f.hookNodes ?? []) &&
+      f.hookNodes?.some((hook) => hookRuns(e, hook)) &&
       BAD.has(f.assess(e.version).verdict),
   );
 }
 
-function hookFailure(hooked: InstallEntry[], unused: InstallEntry[]): SecurityCheckResult {
+function hookFailure(
+  f: InstallFacts,
+  hooked: InstallEntry[],
+  unused: InstallEntry[],
+): SecurityCheckResult {
   const rest = unused.length > 0 ? `; ${unused.length} more unused: ${listing(unused)}` : "";
   return {
     ...base,
     status: "warn",
     severity: "low",
     hasFindings: true,
+    ...installSources([
+      ...hooked.map((entry) => hookSource(entry, f.hookNodes ?? [], f.home)),
+      ...unusedSources(unused, f.home),
+    ]),
     detail: `git hooks run ${listing(hooked)}, which is end of life or lacks a security release${rest}`,
     suggestion:
       "rewrite the git hooks to use a supported Node before removing it, or commits stop working",
@@ -382,7 +453,7 @@ export function judgeInstalls(f: InstallFacts): SecurityCheckResult {
   if (BAD.has(verdict)) return winnerFailure(f, winner, verdict);
   if (verdict === "unknown") return unverified("no release data for the Node on PATH");
   const hooked = hookRunBad(f);
-  if (hooked.length > 0) return hookFailure(hooked, unusedBad(f));
+  if (hooked.length > 0) return hookFailure(f, hooked, unusedBad(f));
   const unused = unusedBad(f);
   if (unused.length > 0) {
     const n = unused.length;
@@ -391,6 +462,7 @@ export function judgeInstalls(f: InstallFacts): SecurityCheckResult {
       status: "warn",
       severity: "medium",
       hasFindings: true,
+      ...installSources(unusedSources(unused, f.home)),
       detail: `${n} unused install${n === 1 ? " is" : "s are"} end of life or lack a security release: ${listing(unused)}`,
       suggestion: unused.slice(0, MAX_LISTED).map(removal).join("; "),
     };
@@ -412,7 +484,7 @@ export interface InstallDeps {
   detectNode: (root: string) => { declared: string | null } | null;
   readInstalled: (spec: RuntimeSpec, root: string) => Promise<string | null>;
   /** The Node binaries the project's git hooks run. */
-  hookNodes: (root: string) => string[];
+  hookNodes: (root: string) => HookNode[];
   lookup: (
     service: UpstreamService,
     opts: { cacheOnly: boolean; ttlMs: number },
@@ -423,12 +495,17 @@ export interface InstallDeps {
 }
 
 /** Reads the hook files of the repo. A missing or unreadable file is no evidence, so it gives nothing. */
-function readHookNodes(root: string): string[] {
+function readHookNodes(root: string): HookNode[] {
   const dir = join(root, ".git", "hooks");
   try {
     return readdirSync(dir)
       .filter((name) => !name.endsWith(".sample"))
-      .flatMap((name) => hookNodePaths(readFileSync(join(dir, name), "utf8")));
+      .flatMap((name) =>
+        hookReferences(readFileSync(join(dir, name), "utf8")).map((ref) => ({
+          ...ref,
+          file: join(".git", "hooks", name).split(sep).join("/"),
+        })),
+      );
   } catch {
     return [];
   }
@@ -470,10 +547,11 @@ async function winnerOf(root: string, d: InstallDeps, spec: RuntimeSpec): Promis
   const path = d.winnerPath(root);
   if (path === null) return null;
   const named = classifyBinary(path, d.roots);
-  const resolved = named.shim ? named : classifyBinary(d.realpath(path), d.roots);
-  if (resolved.version !== null) return resolved;
+  const resolvedBinary = named.shim ? path : d.realpath(path);
+  const resolved = named.shim ? named : classifyBinary(resolvedBinary, d.roots);
   // A shim, or a binary outside every manager: ask it, in a neutral folder.
-  return { ...resolved, version: await d.readInstalled(spec, root) };
+  const version = resolved.version ?? (await d.readInstalled(spec, root));
+  return { ...resolved, version, binary: path, resolvedBinary };
 }
 
 /** The installs row for a project that uses Node. Nothing for one that does not. */
@@ -507,6 +585,7 @@ export async function checkRuntimeInstalls(
       assess,
       projectMajor: majorOf(detected.declared),
       hookNodes: d.hookNodes(root),
+      home: d.roots.home,
     }),
   ];
 }

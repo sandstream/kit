@@ -16,6 +16,7 @@ import {
   isUnencryptedPrivateKey,
   judgePlaintextCredentials,
 } from "./check-plaintext-credentials.js";
+import { securityCheckToJson } from "./check-run.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const NOW = Date.parse("2026-11-22T00:00:00Z");
@@ -164,6 +165,31 @@ describe("judgePlaintextCredentials", () => {
     const [open] = judgePlaintextCredentials([cred({ othersCanRead: true })]);
     assert.equal(open?.status, "warn");
     assert.match(open?.suggestion ?? "", /chmod 600/);
+  });
+
+  it("labels each file that triggers the warning without claiming a line", () => {
+    const [r] = judgePlaintextCredentials([
+      cred(),
+      cred({ shown: "~/.netrc", othersCanRead: true }),
+      cred({ shown: "~/.pypirc", ageDays: 90, othersCanRead: true }),
+      cred({ shown: "~/.pgpass", ageDays: 91 }),
+    ]);
+    assert.equal(r.status, "warn");
+    assert.equal(r.expectedReportedFindingCount, 3);
+    const json = securityCheckToJson(r);
+    assert.equal(json.scanIncomplete, undefined);
+    assert.equal(Object.hasOwn(json, "expectedReportedFindingCount"), false);
+    assert.deepEqual(
+      json.findingSources,
+      [
+        [{ file: "~/.netrc", pattern: "plaintext-credential-permissions" }],
+        [
+          { file: "~/.pypirc", pattern: "plaintext-credential-permissions" },
+          { file: "~/.pypirc", pattern: "plaintext-credential-age" },
+        ],
+        [{ file: "~/.pgpass", pattern: "plaintext-credential-age" }],
+      ].map((reported) => ({ severity: "medium", evidence: { status: "missing", reported } })),
+    );
   });
 });
 

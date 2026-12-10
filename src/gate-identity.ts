@@ -22,7 +22,7 @@ import {
   kitVersionAt,
   parseHookCommand,
 } from "./agent-config-hook-liveness.js";
-import { groupsIn } from "./gate-settings.js";
+import { gateCommandsIn } from "./gate-settings.js";
 import { WRAPPER_MARKER } from "./kit-wrapper.js";
 
 export type GateIdentity =
@@ -120,26 +120,31 @@ export function identifyGate(command: string): GateIdentity {
 }
 
 /** The gate-bash and gate-env commands Claude Code would run here: project, local and user settings. */
-function wiredGateCommands(root: string, home: string = homedir()): string[] {
+function wiredGateCommands(root: string, home: string) {
   const files = [
-    join(root, ".claude", "settings.json"),
-    join(root, ".claude", "settings.local.json"),
-    join(home, ".claude", "settings.json"),
-  ];
+    [root, ".claude/settings.json", ".claude/settings.json"],
+    [root, ".claude/settings.local.json", ".claude/settings.local.json"],
+    [home, ".claude/settings.json", "~/.claude/settings.json"],
+  ] as const;
   const wanted = GATE_SUBCOMMANDS.filter((s) => s === "gate-bash" || s === "gate-env");
   return files
-    .flatMap((f) => groupsIn(f))
-    .flatMap((g) => g.hooks ?? [])
-    .map((h) => h.command)
-    .filter((cmd): cmd is string => typeof cmd === "string")
-    .filter((cmd) => wanted.some((sub) => commandIncludesSubcommand(cmd, sub)));
+    .flatMap(([dir, path, file]) =>
+      gateCommandsIn(join(dir, path)).map((hook) => ({ ...hook, file })),
+    )
+    .filter(({ command }) => wanted.some((sub) => commandIncludesSubcommand(command, sub)));
+}
+
+export interface GateCommandSource {
+  file: string;
+  line?: number;
 }
 
 export interface GateIdentityFacts {
   /** Gate commands that do not resolve to kit, with the reason. */
-  notKit: { target: string; why: string }[];
+  notKit: { target: string; why: string; source?: GateCommandSource }[];
   /** Kit versions other than the running one that a gate runs. */
   otherVersions: string[];
+  otherVersionSources?: Map<string, GateCommandSource[]>;
 }
 
 /** Every wired gate checked against the kit that is running. */
@@ -148,14 +153,21 @@ export function gateIdentityFacts(
   runningVersion: string,
   home: string = homedir(),
 ): GateIdentityFacts {
-  const ids = wiredGateCommands(root, home).map(identifyGate);
-  const notKit = ids.flatMap((id) => (id.kit ? [] : [{ target: id.target, why: id.why }]));
-  const otherVersions = [
-    ...new Set(
-      ids.flatMap((id) =>
-        id.kit && runningVersion !== "unknown" && id.version !== runningVersion ? [id.version] : [],
-      ),
-    ),
-  ];
-  return { notKit, otherVersions };
+  const notKit: GateIdentityFacts["notKit"] = [];
+  const otherVersionSources = new Map<string, GateCommandSource[]>();
+  for (const { command, ...source } of wiredGateCommands(root, home)) {
+    const identity = identifyGate(command);
+    if (!identity.kit) {
+      notKit.push({ target: identity.target, why: identity.why, source });
+    } else if (runningVersion !== "unknown" && identity.version !== runningVersion) {
+      const sources = otherVersionSources.get(identity.version);
+      if (sources) sources.push(source);
+      else otherVersionSources.set(identity.version, [source]);
+    }
+  }
+  return {
+    notKit,
+    otherVersions: [...otherVersionSources.keys()],
+    ...(otherVersionSources.size ? { otherVersionSources } : {}),
+  };
 }

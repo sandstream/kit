@@ -908,6 +908,7 @@ export function markGatesInstalled(cwd: string = process.cwd()): void {
 export function gateLiveness(
   cwd: string = process.cwd(),
   settingsPath: string = resolve(cwd, ".claude/settings.json"),
+  opts?: { allowMissingHomeWrapper?: boolean },
 ): GateLiveness {
   const everInstalled = existsSync(gateMarkerPath(cwd));
   const pre = preToolUseGroups(settingsPath); // settings.json and settings.local.json, merged
@@ -924,7 +925,7 @@ export function gateLiveness(
     installGate: has("gate-bash"),
     envGate: has("gate-env"),
     egressGate: has("gate-egress"),
-    problems: allGateCommands.flatMap((cmd) => hookCommandProblems(cmd)),
+    problems: allGateCommands.flatMap((cmd) => hookCommandProblems(cmd, opts)),
   };
 }
 

@@ -90,6 +90,12 @@ describe("judgeEvidence", () => {
     assert.equal(r.severity, "high");
     assert.match(r.detail, /1 of 6 negative controls did not hold/);
     assert.match(r.detail, /install gate refuses an unverifiable install/);
+    assert.deepEqual(checkFindingEvidence(r).findingSources, [
+      {
+        severity: "high",
+        evidence: { status: "missing", reported: [{ pattern: "enforcement-control-failed" }] },
+      },
+    ]);
   });
 });
 

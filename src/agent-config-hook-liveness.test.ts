@@ -9,6 +9,7 @@ import {
   commandIncludesSubcommand,
   expandHomePath,
   hookCommandProblems,
+  isHomeKitWrapper,
 } from "./agent-config-hook-liveness.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -64,6 +65,15 @@ describe("hookCommandProblems", () => {
     } finally {
       rmTemp(dir);
     }
+  });
+
+  it("recognises home-relative kit wrappers and ignores hardcoded user paths", () => {
+    assert.equal(isHomeKitWrapper("$HOME/.kit/bin/kit"), true);
+    assert.equal(isHomeKitWrapper("~/.kit/bin/kit"), true);
+    assert.equal(isHomeKitWrapper("${HOME}/.kit/bin/kit"), true);
+    assert.equal(isHomeKitWrapper("%USERPROFILE%\\.kit\\bin\\kit.cmd"), true);
+    assert.equal(isHomeKitWrapper("/root/.kit/bin/kit"), false);
+    assert.equal(isHomeKitWrapper("/Users/someone/.kit/bin/kit"), false);
   });
 
   it("flags a /root path only when /root is not this machine's home", () => {
