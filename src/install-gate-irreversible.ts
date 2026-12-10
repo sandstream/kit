@@ -328,15 +328,17 @@ function removal(named: string, recursive: boolean, targets: string[]): Irrevers
   return target ? hit(DELETE, `${named} ${target}`) : null;
 }
 
-function rmIrreversible(args: string[]): Irreversible | null {
+function rmIrreversible(args: string[], fromStdin = false): Irreversible | null {
   const recursive = options(args).some((a) => a === "--recursive" || clusterHas(a, "rR"));
+  if (recursive && fromStdin) return hit(DELETE, "xargs rm -r (stdin targets)");
   return removal("rm -r", recursive, positionals(args));
 }
 
 /** PowerShell `Remove-Item -Recurse` (any prefix) and cmd `rmdir /s`. */
-function windowsRemove(args: string[]): Irreversible | null {
+function windowsRemove(args: string[], fromStdin = false): Irreversible | null {
   const lower = args.map((a) => a.toLowerCase());
   const recursive = lower.some((a) => a === "/s" || (a.length >= 2 && "-recurse".startsWith(a)));
+  if (recursive && fromStdin) return hit(DELETE, "xargs Remove-Item -Recurse (stdin targets)");
   const targets = args.filter((a) => !a.startsWith("-") && !/^\/[A-Za-z]$/.test(a));
   return removal("Remove-Item -Recurse", recursive, targets);
 }
@@ -411,9 +413,14 @@ function knownHead(head: string): boolean {
 }
 
 /** `sudo -u x git …`, `npx -y vercel --prod`, `cmd /c rmdir /s .git`: read from the command on. */
-function wrapped(args: string[], depth: number, dirs?: PushDirs): Irreversible | null {
+function wrapped(
+  args: string[],
+  depth: number,
+  dirs?: PushDirs,
+  fromStdin = false,
+): Irreversible | null {
   const k = args.findIndex((a) => knownHead(headOf(a)));
-  return k < 0 ? null : wordsFound(args.slice(k), depth + 1, dirs);
+  return k < 0 ? null : wordsFound(args.slice(k), depth + 1, dirs, false, fromStdin);
 }
 
 /** A shell's command string is run: read each multi-word argument as a command. */
@@ -431,18 +438,20 @@ function wordsFound(
   depth: number,
   dirs?: PushDirs,
   dryOk = false,
+  fromStdin = false,
 ): Irreversible | null {
   const head = headOf(words[0] ?? "");
   const args = words.slice(1);
   if (head === "git") return gitIrreversible(args, dirs, dryOk);
-  if (head === "rm") return rmIrreversible(args);
-  if (WINDOWS_REMOVERS.has(head)) return windowsRemove(args);
+  if (head === "rm") return rmIrreversible(args, fromStdin);
+  if (WINDOWS_REMOVERS.has(head)) return windowsRemove(args, fromStdin);
   const deploy = DEPLOYS.get(head);
   if (deploy) return deploy(args);
   if (PACKAGE_MANAGERS.has(head)) return packageManager(head, args, depth, dirs);
   if (CLOUD_CLIS.has(head)) return cloudIrreversible(head, args);
   if (depth >= MAX_DEPTH) return null;
-  if (WRAPPERS.has(head) || RUNNERS.has(head)) return wrapped(args, depth, dirs);
+  if (WRAPPERS.has(head) || RUNNERS.has(head))
+    return wrapped(args, depth, dirs, fromStdin || head === "xargs");
   return SHELLS.has(head) || head === "eval" ? shellString(args, depth, dirs) : null;
 }
 
