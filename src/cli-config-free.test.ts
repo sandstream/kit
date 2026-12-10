@@ -57,6 +57,10 @@ describe("vendor-repo safety: config-free scan + honored --no-setup", () => {
   }
 });
 
+// self-audit reads kit's whole tree. On a loaded CI runner it has come within 2 s of
+// runCli's 30 s default, and timed out on main twice (2026-12-07, 2026-12-08).
+const SELF_AUDIT_TIMEOUT_MS = 90_000;
+
 describe("kit self-audit (clean tree, machine output)", () => {
   let dir: string;
   beforeEach(async () => {
@@ -67,7 +71,7 @@ describe("kit self-audit (clean tree, machine output)", () => {
   });
 
   it("--json: ok=true, failed=0, advisories separate from warnings, files carried", async () => {
-    const result = await runCli(["self-audit", "--json"], dir);
+    const result = await runCli(["self-audit", "--json"], dir, {}, SELF_AUDIT_TIMEOUT_MS);
     assert.equal(result.exitCode, 0, `expected exit 0; stderr: ${result.stderr}`);
     const out = JSON.parse(result.stdout) as {
       ok: boolean;
@@ -92,7 +96,12 @@ describe("kit self-audit (clean tree, machine output)", () => {
   });
 
   it("--fail-on-warning exits 0 on the clean tree (advisories never gate)", async () => {
-    const result = await runCli(["self-audit", "--fail-on-warning"], dir);
+    const result = await runCli(
+      ["self-audit", "--fail-on-warning"],
+      dir,
+      {},
+      SELF_AUDIT_TIMEOUT_MS,
+    );
     assert.equal(
       result.exitCode,
       0,
