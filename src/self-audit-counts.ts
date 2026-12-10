@@ -141,9 +141,18 @@ export function extractCountClaims(text: string, file: string): CountClaim[] {
     );
 }
 
+/**
+ * True when an HTML comment on this line gives a reason for the count. One line at a time, as
+ * the claims are read; a comment inside a code span is text, not an annotation.
+ */
 function countHasReason(line: string): boolean {
-  for (const match of line.matchAll(/(`+).*?\1|\x3c!--(.*?)-->/g)) {
-    if (match[2] !== undefined && hasSelfAuditReason(match[2], "allow-count")) return true;
+  const text = line.replace(/(`+).*?\1/g, "");
+  const OPEN = "\x3c!--";
+  for (let at = text.indexOf(OPEN); at >= 0; at = text.indexOf(OPEN, at)) {
+    const close = text.indexOf("-->", at + OPEN.length);
+    if (close < 0) return false;
+    if (hasSelfAuditReason(text.slice(at + OPEN.length, close), "allow-count")) return true;
+    at = close + 3;
   }
   return false;
 }
