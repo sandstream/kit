@@ -115,8 +115,11 @@ function installedPaths(file: Obj | null): Map<string, string[]> {
   if (!isObj(plugins)) return out;
   for (const [id, value] of Object.entries(plugins)) {
     const records = (Array.isArray(value) ? value : [value]).filter(isObj);
-    const paths = records
-      .filter((r) => r.scope === undefined || r.scope === "user")
+    const user = records.filter((r) => r.scope === undefined || r.scope === "user");
+    // Installed only for some project (scope local or project): not a user plugin. Recording the
+    // id with no paths sent claudePlugins to scan the cache, so it was read in every project.
+    if (user.length === 0) continue;
+    const paths = user
       .map((r) => r.installPath)
       .filter((p): p is string => typeof p === "string" && isAbsolute(p));
     out.set(id, paths);

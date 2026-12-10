@@ -1,11 +1,11 @@
 /** Which user-level plugins count as enabled, read from each agent's own records. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { userPlugins } from "./agent-user-plugins.js";
-import { installedHome } from "./agent-user-plugins.test-support.js";
+import { hooks, installedHome, write } from "./agent-user-plugins.test-support.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 describe("userPlugins", () => {
@@ -57,6 +57,33 @@ describe("userPlugins", () => {
     } finally {
       rmTemp(home);
       rmTemp(project);
+    }
+  });
+  it("leaves out a plugin installed only for another project", () => {
+    // kit review flagged data-engineering and product-tracking-skills on a Mac where both were
+    // installed with scope "local" for an old path of the project. Claude Code did not load them
+    // there ("already disabled"), but the empty user-scope list sent kit to the cache instead.
+    const home = installedHome();
+    const other = join(home, ".claude", "plugins", "cache", "official", "localonly", "0.1.0");
+    write(other, { "hooks/hooks.json": hooks("echo local") });
+    const file = join(home, ".claude", "plugins", "installed_plugins.json");
+    const records = JSON.parse(readFileSync(file, "utf8"));
+    records.plugins["localonly@official"] = [
+      {
+        scope: "local",
+        projectPath: join(home, "elsewhere"),
+        installPath: other,
+        version: "0.1.0",
+      },
+    ];
+    writeFileSync(file, JSON.stringify(records));
+    try {
+      assert.deepEqual(
+        userPlugins(home, {}, join(home, ".codex"), join(home, "here")).plugins.map((p) => p.id),
+        ["vendorx@official", "vendorx@vendorx"],
+      );
+    } finally {
+      rmTemp(home);
     }
   });
 });
