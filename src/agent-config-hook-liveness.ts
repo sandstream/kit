@@ -120,6 +120,17 @@ function missingTargetProblems(
   return [`hook command target missing or not executable: ${expanded}. Run: kit agent-config`];
 }
 
+function nodeEntryProblems(expanded: string, argv: string[]): string[] | null {
+  if (!/^node(?:\.exe)?$/i.test(basename(expanded)) || !argv[1] || argv[1].startsWith("-")) {
+    return null;
+  }
+  const entry = expandHomePath(argv[1]);
+  if (!isAbsolute(entry) || !existsSync(entry)) {
+    return [`hook command kit CLI missing: ${entry}. Run: kit agent-config`];
+  }
+  return null;
+}
+
 export function hookCommandProblems(
   command: string,
   opts?: { allowMissingHomeWrapper?: boolean },
@@ -161,11 +172,7 @@ export function hookCommandProblems(
   }
   const missing = missingTargetProblems(exe, expanded, opts);
   if (missing !== null) return missing;
-  if (/^node(?:\.exe)?$/i.test(basename(expanded)) && argv[1] && !argv[1].startsWith("-")) {
-    const entry = expandHomePath(argv[1]);
-    if (!isAbsolute(entry) || !existsSync(entry)) {
-      return [`hook command kit CLI missing: ${entry}. Run: kit agent-config`];
-    }
-  }
+  const nodeProblems = nodeEntryProblems(expanded, argv);
+  if (nodeProblems !== null) return nodeProblems;
   return managedWrapperProblems(expanded);
 }
