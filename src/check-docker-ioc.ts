@@ -6,6 +6,11 @@ import {
   type ScannerGap,
 } from "./check-scanner-evidence.js";
 import { DOCKER_IOCS, type DockerIoc } from "./docker-ioc-data.js";
+import {
+  reportedFindingLabels,
+  validatedFindingLabel,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
 
 /** Read-only comparison of known indicators with the selected Docker context. */
@@ -122,6 +127,22 @@ function imageLabel(image: LocalImage): string {
   return `${image.repository || "unknown repository"}${tag}`;
 }
 
+function listedImageLabel(value: string): string | undefined {
+  return value === NO_VALUE ? undefined : validatedFindingLabel(value);
+}
+
+function imageFindingSource({ image, ioc }: IocMatch): FindingSource {
+  const name = listedImageLabel(image.repository);
+  const version = listedImageLabel(image.tag);
+  const revision = listedImageLabel(image.digest.toLowerCase());
+  return {
+    severity: "critical",
+    evidence: reportedFindingLabels(undefined, `docker-image-ioc-${ioc.kind}`),
+    ...(name && { package: { ecosystem: "docker", name, ...(version && { version }) } }),
+    ...(revision && { revision }),
+  };
+}
+
 function failed(matches: IocMatch[]): SecurityCheckResult {
   const lines = matches.map(
     ({ image, ioc }) =>
@@ -132,7 +153,10 @@ function failed(matches: IocMatch[]): SecurityCheckResult {
     ...base,
     status: "fail",
     severity: "critical",
+    hasFindings: true,
     detail: `${matches.length} image row(s) match published indicators. ${lines.join(". ")}`,
+    findingSources: matches.map(imageFindingSource),
+    expectedReportedFindingCount: matches.length,
     suggestion: ids.length
       ? `Remove the listed images with docker image rm ${ids.join(" ")}. Treat containers and hosts that ran them as compromised.`
       : "Confirm the affected image IDs before removal. Treat containers and hosts that ran them as compromised.",

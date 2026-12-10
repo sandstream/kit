@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { checkDockerIocs, parseImageList, matchIocs } from "./check-docker-ioc.js";
+import { securityCheckToJson } from "./check-run.js";
 import { ruleForCheck } from "./rules/catalog.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
 
@@ -53,12 +54,41 @@ describe("check Docker image indicators against the selected inventory", () => {
     assert.match(r.detail, /tomicdd\/artex:latest matches repository tomicdd\/artex/);
     assert.match(r.detail, /Source darkfibr\/artex-forensics evidence\/iocs\.csv at ec0389cf/);
     assert.match(r.suggestion ?? "", /docker image rm sha256:9{64}/);
+    assert.deepEqual(securityCheckToJson(r).findingSources, [
+      {
+        severity: "critical",
+        evidence: { status: "missing", reported: [{ pattern: "docker-image-ioc-repository" }] },
+        package: { ecosystem: "docker", name: "tomicdd/artex", version: "latest" },
+      },
+    ]);
   });
 
   it("fails on a flagged index digest under a different name", async () => {
     const r = await checkDockerIocs(lister(success(makeRow("example/image", "v1", INDEX))));
     assert.equal(r.status, "fail");
     assert.match(r.detail, /example\/image:v1 matches digest sha256:ce85/);
+  });
+
+  it("keeps one report-only source for each matching indicator on the same image", async () => {
+    const repository = "docker.io/TomicDD/Artex";
+    const result = securityCheckToJson(
+      await checkDockerIocs(
+        lister(success(makeRow(repository, "fixture-tag", AMD64.toUpperCase()))),
+      ),
+    );
+    assert.equal(result.status, "fail");
+    assert.equal(result.evidenceStatus, "complete");
+    assert.equal(result.hasFindings, true);
+    assert.equal(result.scanIncomplete, undefined);
+    assert.deepEqual(
+      result.findingSources,
+      ["docker-image-ioc-repository", "docker-image-ioc-digest"].map((pattern) => ({
+        severity: "critical",
+        evidence: { status: "missing", reported: [{ pattern }] },
+        package: { ecosystem: "docker", name: repository, version: "fixture-tag" },
+        revision: AMD64,
+      })),
+    );
   });
 
   it("matches an uppercase digest and Docker Hub repository alias", () => {
@@ -95,10 +125,19 @@ describe("Docker row validation keeps findings with partial coverage", () => {
 
   it("retains a digest finding without printing invalid labels or IDs", async () => {
     const row = makeRow("invalid\nPASS\u001b[2J", "t", INDEX, "invalid ID");
-    const r = await checkDockerIocs(lister(success(row)));
+    const r = securityCheckToJson(await checkDockerIocs(lister(success(row))));
     assert.equal(r.status, "fail");
     assert.equal(r.evidenceStatus, "partial");
     assert.equal(r.hasFindings, true);
+    assert.equal(r.scanIncomplete, true);
+    assert.equal(r.didNotRun, true);
+    assert.deepEqual(r.findingSources, [
+      {
+        severity: "critical",
+        evidence: { status: "missing", reported: [{ pattern: "docker-image-ioc-digest" }] },
+        revision: INDEX,
+      },
+    ]);
     assert.doesNotMatch(r.detail, /invalid ID|PASS|[\n\u001b]/);
     assert.doesNotMatch(r.suggestion ?? "", /invalid ID/);
   });
