@@ -1,6 +1,6 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -13,6 +13,7 @@ import {
   type CheckRunResult,
 } from "./check-run.js";
 import type { SecurityCheckResult } from "./security-types.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 // runCheckGate is the collection core `kit check`, the MCP `kit_check` tool, and
 // `kit review`'s check stage all share; checkRunToJsonChecks is the one flattening
@@ -42,9 +43,9 @@ describe("runCheckGate", () => {
     result = await runCheckGate({ cwd: tempDir });
   });
 
-  after(async () => {
+  after(() => {
     process.chdir(originalCwd);
-    await rm(tempDir, { recursive: true, force: true });
+    rmTemp(tempDir);
   });
 
   it("returns the verdict and every dimension's raw results", () => {
@@ -164,9 +165,9 @@ describe("runCheckGate — category narrowing", () => {
     process.chdir(tempDir);
   });
 
-  after(async () => {
+  after(() => {
     process.chdir(originalCwd);
-    await rm(tempDir, { recursive: true, force: true });
+    rmTemp(tempDir);
   });
 
   it("a full run has scope null — the default cannot be narrowed by accident", async () => {
