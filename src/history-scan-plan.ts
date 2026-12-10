@@ -48,7 +48,7 @@ export interface PlanFacts {
   forceFull: boolean;
 }
 
-export async function planHistoryScan(
+async function planHistoryScan(
   state: HistoryScanState | null,
   facts: PlanFacts,
 ): Promise<HistoryPlan> {
@@ -65,12 +65,12 @@ export async function planHistoryScan(
 }
 
 /** trufflehog arguments that limit a scan to the commits after `since` on `head`. */
-export function incrementalArgs(since: string, head: string): string[] {
+function incrementalArgs(since: string, head: string): string[] {
   return ["--since-commit", since, "--branch", head];
 }
 
 /** The stored row, told that only the new commits were read this time. */
-export function rowFromIncremental(state: HistoryScanState, head: string): SecurityCheckResult {
+function rowFromIncremental(state: HistoryScanState, head: string): SecurityCheckResult {
   const short = (sha: string) => sha.slice(0, 12);
   const when = new Date(state.fullAt).toISOString().slice(0, 10);
   const scope =

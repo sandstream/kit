@@ -157,9 +157,13 @@ async function tests() {
   const files = testsForChanged(await changedFiles(), (p) => existsSync(join(root, p)));
   if (files.length === 0) return { ok: true, warn: "  no changed source file has a compiled test" };
   // As scripts/test.mjs does: no real `mise` a test reaches may read this machine's global mise
-  // config, where an npm: tool at "latest" made mise recurse through its own npm shim.
+  // config, where an npm: tool at "latest" made mise recurse through its own npm shim. And no
+  // machine state: a `kit scan` under test waited 30 s for this gate's own Semgrep lock.
   const r = await runAsync(process.execPath, ["--test", ...files], {
     MISE_GLOBAL_CONFIG_FILE: join(tmpdir(), "kit-test-no-global-mise-config.toml"),
+    KIT_TOOL_CURRENCY: "off",
+    KIT_HEAVY_SCAN_LOCK: "off",
+    KIT_HISTORY_SCAN: "off",
   });
   return r.ok
     ? { ok: true, warn: `  ${files.length} test file(s)` }

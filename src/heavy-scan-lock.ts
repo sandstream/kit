@@ -136,7 +136,7 @@ export async function withHeavyScanLock<T>(
       ),
     ...deps,
   };
-  let held: Holder | null = null;
+  let held: Holder | null;
   try {
     held = await acquire(label, d);
   } catch {

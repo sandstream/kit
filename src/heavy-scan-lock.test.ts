@@ -75,7 +75,9 @@ describe("withHeavyScanLock", () => {
       rmTemp(dir);
     }
   });
+});
 
+describe("withHeavyScanLock and a lock it finds", () => {
   it("takes over a lock whose process is gone, or that is older than 30 minutes", async () => {
     const { dir, deps, path, waits } = setup();
     try {
