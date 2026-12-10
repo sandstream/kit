@@ -22,7 +22,16 @@
  * fixes a known vulnerability.
  */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  fstatSync,
+  ftruncateSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -196,9 +205,17 @@ function startBackgroundRefresh(path: string = reportPath()): void {
   if (process.env.CI) return;
   const guard = `${path}.refresh`;
   try {
-    if (existsSync(guard) && Date.now() - statSync(guard).mtimeMs < REFRESH_GUARD_MS) return;
     mkdirSync(dirname(guard), { recursive: true });
-    writeFileSync(guard, String(Date.now()));
+    // One handle for the check and the write, so the guard read is the guard written.
+    const fd = openSync(guard, "a+", 0o600);
+    try {
+      const st = fstatSync(fd);
+      if (st.size > 0 && Date.now() - st.mtimeMs < REFRESH_GUARD_MS) return;
+      ftruncateSync(fd, 0);
+      writeSync(fd, String(Date.now()));
+    } finally {
+      closeSync(fd);
+    }
     const cli = fileURLToPath(new URL("./cli.js", import.meta.url));
     const child = spawn(process.execPath, [cli, "tools", "list", "--latest", "--json"], {
       detached: process.platform !== "win32",
