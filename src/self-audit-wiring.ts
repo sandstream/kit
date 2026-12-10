@@ -32,6 +32,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
+import { reportedSourcePosition } from "./reported-source-evidence.js";
 
 const WIRING_CATEGORY: SecurityCheckResult["category"] = "self-audit/unwired-code";
 
@@ -223,6 +224,10 @@ export function runWiringAudit(repoRoot: string): SecurityCheckResult[] {
       ? `${f.name} is exported and TESTED but has no production call site — a passing test is not proof a feature is reachable`
       : `${f.name} is exported and referenced nowhere in production`,
     files: [`${f.file}:${f.line}`],
+    expectedLocatedFindingCount: 1,
+    findingSources: [
+      { severity: "low", evidence: reportedSourcePosition(f.file, f.line, "R15-unwired-code") },
+    ],
     suggestion: `wire it, or delete it — the classified-memory control was built, tested and unreachable for exactly this reason`,
   }));
 }

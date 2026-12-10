@@ -268,6 +268,18 @@ describe("self-audit-wiring — runWiringAudit", () => {
         assert.equal(r.category, "self-audit/unwired-code");
         assert.match(r.files![0], /^src\/a\.ts:\d+$/);
       }
+      assert.deepEqual(
+        res.map((row) => row.findingSources),
+        [1, 2].map((line) => [
+          {
+            severity: "low",
+            evidence: {
+              status: "located",
+              locations: [{ file: "src/a.ts", line, pattern: "R15-unwired-code" }],
+            },
+          },
+        ]),
+      );
       assert.match(res[0].detail, /referenced nowhere in production/);
     } finally {
       rmTemp(root);

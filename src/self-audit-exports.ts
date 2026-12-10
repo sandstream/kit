@@ -38,6 +38,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
+import { reportedSourcePosition } from "./reported-source-evidence.js";
 import { loadSdkExports } from "./self-audit-wiring.js";
 import {
   classifyProtectedPaths,
@@ -264,13 +265,20 @@ export function runExportsAudit(repoRoot: string): SecurityCheckResult[] {
       },
     ];
   }
-  return findings.map((f) => ({
-    category: f.protectedPath ? PROTECTED_CATEGORY : CATEGORY,
-    name: "unreferenced exports",
-    status: f.protectedPath ? ("warn" as const) : ("fail" as const),
-    severity: f.protectedPath ? ("low" as const) : ("high" as const),
-    detail: `${f.name} is exported and no other file names it${f.protectedPath ? " (protected path: the owner decides)" : ""}`,
-    files: [`${f.file}:${f.line}`],
-    suggestion: "delete it, or drop `export` if the module uses it itself",
-  }));
+  return findings.map((f): SecurityCheckResult => {
+    const severity = f.protectedPath ? "low" : "high";
+    return {
+      category: f.protectedPath ? PROTECTED_CATEGORY : CATEGORY,
+      name: "unreferenced exports",
+      status: f.protectedPath ? "warn" : "fail",
+      severity,
+      detail: `${f.name} is exported and no other file names it${f.protectedPath ? " (protected path: the owner decides)" : ""}`,
+      files: [`${f.file}:${f.line}`],
+      expectedLocatedFindingCount: 1,
+      findingSources: [
+        { severity, evidence: reportedSourcePosition(f.file, f.line, "R16-unreferenced-exports") },
+      ],
+      suggestion: "delete it, or drop `export` if the module uses it itself",
+    };
+  });
 }
