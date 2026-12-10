@@ -183,20 +183,41 @@ export function analyzeWiring(repoRoot: string): WiringFinding[] {
   const { production, testText, scriptText } = readSources(repoRoot);
   const sdkExports = loadSdkExports(repoRoot);
   const findings: WiringFinding[] = [];
+  // Count every word once, instead of one regex pass over all production text per
+  // exported function. That pass was quadratic and took most of `kit self-audit`'s
+  // run time (about 8 of 11 s on kit's own tree).
+  const productionUses = countWords(production.map((p) => p.text));
+  const scriptWords = new Set(words(scriptText));
+  const testWords = new Set(words(testText));
 
   for (const { file, text } of production) {
     for (const fn of collectExportedFunctions(text, file)) {
       if (isIntentionallyUncalled(fn.name, sdkExports)) continue;
-      const re = new RegExp(`\\b${fn.name}\\b`, "g");
-      let uses = 0;
-      for (const other of production) uses += (other.text.match(re) ?? []).length;
+      const uses = productionUses.get(fn.name) ?? 0;
       if (uses - 1 > 0) continue; // called somewhere in production
       // Repo tooling counts as production: the build depends on it.
-      if (new RegExp(`\\b${fn.name}\\b`).test(scriptText)) continue;
-      findings.push({ ...fn, testedOnly: new RegExp(`\\b${fn.name}\\b`).test(testText) });
+      if (scriptWords.has(fn.name)) continue;
+      findings.push({ ...fn, testedOnly: testWords.has(fn.name) });
     }
   }
   return findings;
+}
+
+/**
+ * Maximal runs of regex word characters. For a name that is itself an identifier
+ * (`[A-Za-z_][A-Za-z0-9_]*`), "the name occurs as a token here" is exactly
+ * "`\bname\b` matches here", so counts and membership are unchanged.
+ */
+function words(text: string): string[] {
+  return text.match(/\w+/g) ?? [];
+}
+
+function countWords(texts: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const text of texts) {
+    for (const w of words(text)) counts.set(w, (counts.get(w) ?? 0) + 1);
+  }
+  return counts;
 }
 
 /**
