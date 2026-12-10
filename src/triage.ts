@@ -5,7 +5,7 @@
 
 import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +22,21 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 /** Where kit looks for the triage skill at runtime. */
 const TRIAGE_SKILL_DIR = resolve(homedir(), ".claude/skills/triage");
 const TRIAGE_SCRIPT = resolve(TRIAGE_SKILL_DIR, "scripts/triage.py");
+/**
+ * The reason triage gives when it will not write its skill: kit installs the triage skill into
+ * Claude Code's skills directory only when Claude Code already made `~/.claude`. On any other
+ * machine, script-based triage does not run, and it reports this instead of passing.
+ */
+export const CLAUDE_CODE_NOT_DETECTED = "skipped: Claude Code not detected";
+
+/**
+ * Whether the harness home that holds `targetDir` (`<home>/skills/triage`) exists. kit never
+ * creates `~/.claude` on a machine without Claude Code.
+ */
+export function harnessHomeExists(targetDir: string): boolean {
+  return existsSync(dirname(dirname(targetDir)));
+}
+
 /** The copy kit ships in its own package (published via package.json "files"). */
 const BUNDLED_TRIAGE_SKILL = resolve(__dirname, "..", "skills", "triage");
 /** Every file the triage script executes. Each is installed and byte-verified against the
@@ -207,6 +222,8 @@ export interface TriageResult {
  * manual "copy the triage skill" step.
  */
 export async function ensureTriageScript(targetDir: string = TRIAGE_SKILL_DIR): Promise<boolean> {
+  // Without Claude Code's home there is nowhere kit may put the skill: no write, no pass.
+  if (!harnessHomeExists(targetDir)) return false;
   const script = resolve(targetDir, "scripts/triage.py");
   try {
     await access(script);
@@ -458,6 +475,14 @@ export async function runTriage(
   const cwd = resolve(opts.cwd ?? process.cwd());
   const native = NATIVE_TRIAGE[type];
   if (native) return native(target, cwd);
+  if (!harnessHomeExists(TRIAGE_SKILL_DIR)) {
+    return {
+      target,
+      type,
+      passed: false,
+      output: `${CLAUDE_CODE_NOT_DETECTED}: kit installs its triage skill into ${TRIAGE_SKILL_DIR} only when Claude Code made ${dirname(dirname(TRIAGE_SKILL_DIR))}, so ${type} triage did not run and did not pass`,
+    };
+  }
   const scriptExists = await ensureTriageScript();
   if (!scriptExists) {
     return {
