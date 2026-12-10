@@ -82,7 +82,9 @@ describe("hookScriptRows", () => {
       [],
     );
   });
+});
 
+describe("hookScriptRows: extensionless executables and traversal", () => {
   // kit-research keeping-score-code-health-vs-kit (F1): extensionless project-relative
   // executables (e.g. a Python venv console script) and `VAR="..."` assignments used to be skipped.
   it("audits extensionless project executables and env-var path assignments", (t) => {
