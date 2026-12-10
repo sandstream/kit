@@ -314,6 +314,49 @@ describe("checkGateLiveness", () => {
       rmTemp(dir);
     }
   });
+
+  it("skips a missing $HOME/.kit/bin/kit wrapper on a non-agent CI runner, but fails for an agent session or outside CI", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-live-ci-home-"));
+    const fakeHome = mkdtempSync(join(tmpdir(), "kit-live-ci-fakehome-"));
+    const prevHome = process.env.HOME;
+    const prevUserProfile = process.env.USERPROFILE;
+    process.env.HOME = fakeHome;
+    process.env.USERPROFILE = fakeHome;
+    try {
+      mkdirSync(join(dir, ".claude"), { recursive: true });
+      writeFileSync(
+        join(dir, ".claude", "settings.json"),
+        JSON.stringify({
+          hooks: {
+            PreToolUse: [
+              {
+                matcher: "Bash",
+                hooks: [{ type: "command", command: '"$HOME/.kit/bin/kit" gate-bash' }],
+              },
+            ],
+          },
+        }),
+      );
+
+      const inCi = await checkGateLiveness(dir, { CI: "true" });
+      assert.equal(inCi.status, "skip");
+
+      const agentInCi = await checkGateLiveness(dir, { CI: "true", CLAUDECODE: "1" });
+      assert.equal(agentInCi.status, "fail");
+      assert.match(agentInCi.detail, /missing or not executable/);
+
+      const localClone = await checkGateLiveness(dir, {});
+      assert.equal(localClone.status, "fail");
+      assert.match(localClone.detail, /missing or not executable/);
+    } finally {
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+      else process.env.USERPROFILE = prevUserProfile;
+      rmTemp(dir);
+      rmTemp(fakeHome);
+    }
+  });
 });
 
 describe("jvmProjectKind (#110)", () => {

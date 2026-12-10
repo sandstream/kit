@@ -98,7 +98,22 @@ function managedWrapperProblems(path: string): string[] {
   return problems.map((p) => `${p}. Run: kit agent-config`);
 }
 
-export function hookCommandProblems(command: string): string[] {
+export function isHomeKitWrapper(exe: string): boolean {
+  if (exe === "%USERPROFILE%\\.kit\\bin\\kit.cmd") return true;
+  if (!exe.startsWith("~/") && !exe.startsWith("$HOME/") && !exe.startsWith("${HOME}/")) {
+    return false;
+  }
+  const expanded = expandHomePath(exe);
+  return (
+    expanded === join(homedir(), ".kit", "bin", "kit") ||
+    expanded === join(homedir(), ".kit", "bin", "kit.cmd")
+  );
+}
+
+export function hookCommandProblems(
+  command: string,
+  opts?: { allowMissingHomeWrapper?: boolean },
+): string[] {
   let argv: string[];
   try {
     argv = parseHookCommand(command);
@@ -135,6 +150,7 @@ export function hookCommandProblems(command: string): string[] {
     ];
   }
   if (!isExecutable(expanded)) {
+    if (opts?.allowMissingHomeWrapper && isHomeKitWrapper(exe)) return [];
     return [`hook command target missing or not executable: ${expanded}. Run: kit agent-config`];
   }
   if (/^node(?:\.exe)?$/i.test(basename(expanded)) && argv[1] && !argv[1].startsWith("-")) {

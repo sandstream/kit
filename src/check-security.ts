@@ -324,8 +324,14 @@ export async function checkGateLiveness(
 ): Promise<SecurityCheckResult> {
   const name = "enforcement gate liveness";
   const category = "exposure" as const;
-  const { gateLiveness } = await import("./agent-config.js");
-  const live = (await import("./gate-liveness-user.js")).withUserGates(gateLiveness(cwd));
+  const { gateLiveness, gateMarkerPath } = await import("./agent-config.js");
+  const { detectAgentSession } = await import("./agent-session.js");
+  const { envTruthy } = await import("./utils/flags.js");
+  const allowMissingHomeWrapper =
+    envTruthy(env.CI) && !existsSync(gateMarkerPath(cwd)) && !detectAgentSession(env);
+  const live = (await import("./gate-liveness-user.js")).withUserGates(
+    gateLiveness(cwd, undefined, { allowMissingHomeWrapper }),
+  );
   const missing: string[] = [];
   if (!live.installGate) missing.push("install-gate (gate-bash)");
   if (!live.envGate) missing.push("env-write-gate (gate-env)");
@@ -341,7 +347,6 @@ export async function checkGateLiveness(
   if (!live.everInstalled) {
     const { getCanonicalProjectRoot } = await import("./memory/canonical-root.js");
     const { getCurrentProjectRoot } = await import("./memory/project.js");
-    const { gateMarkerPath } = await import("./agent-config.js");
     // Both come from git (forward slashes on Windows too); resolve() puts them in one form.
     const here = resolve(getCurrentProjectRoot(cwd));
     const main = resolve(getCanonicalProjectRoot(cwd));
