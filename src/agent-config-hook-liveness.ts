@@ -98,7 +98,43 @@ function managedWrapperProblems(path: string): string[] {
   return problems.map((p) => `${p}. Run: kit agent-config`);
 }
 
-export function hookCommandProblems(command: string): string[] {
+export function isHomeKitWrapper(exe: string): boolean {
+  if (exe === "%USERPROFILE%\\.kit\\bin\\kit.cmd") return true;
+  if (!exe.startsWith("~/") && !exe.startsWith("$HOME/") && !exe.startsWith("${HOME}/")) {
+    return false;
+  }
+  const expanded = expandHomePath(exe);
+  return (
+    expanded === join(homedir(), ".kit", "bin", "kit") ||
+    expanded === join(homedir(), ".kit", "bin", "kit.cmd")
+  );
+}
+
+function missingTargetProblems(
+  exe: string,
+  expanded: string,
+  opts?: { allowMissingHomeWrapper?: boolean },
+): string[] | null {
+  if (isExecutable(expanded)) return null;
+  if (opts?.allowMissingHomeWrapper && isHomeKitWrapper(exe)) return [];
+  return [`hook command target missing or not executable: ${expanded}. Run: kit agent-config`];
+}
+
+function nodeEntryProblems(expanded: string, argv: string[]): string[] | null {
+  if (!/^node(?:\.exe)?$/i.test(basename(expanded)) || !argv[1] || argv[1].startsWith("-")) {
+    return null;
+  }
+  const entry = expandHomePath(argv[1]);
+  if (!isAbsolute(entry) || !existsSync(entry)) {
+    return [`hook command kit CLI missing: ${entry}. Run: kit agent-config`];
+  }
+  return null;
+}
+
+export function hookCommandProblems(
+  command: string,
+  opts?: { allowMissingHomeWrapper?: boolean },
+): string[] {
   let argv: string[];
   try {
     argv = parseHookCommand(command);
@@ -134,14 +170,9 @@ export function hookCommandProblems(command: string): string[] {
       `hook command points at ${expanded}, which looks like a root/container path on this machine. Run: kit agent-config in this repo to rewrite hooks for ${homedir()}`,
     ];
   }
-  if (!isExecutable(expanded)) {
-    return [`hook command target missing or not executable: ${expanded}. Run: kit agent-config`];
-  }
-  if (/^node(?:\.exe)?$/i.test(basename(expanded)) && argv[1] && !argv[1].startsWith("-")) {
-    const entry = expandHomePath(argv[1]);
-    if (!isAbsolute(entry) || !existsSync(entry)) {
-      return [`hook command kit CLI missing: ${entry}. Run: kit agent-config`];
-    }
-  }
+  const missing = missingTargetProblems(exe, expanded, opts);
+  if (missing !== null) return missing;
+  const nodeProblems = nodeEntryProblems(expanded, argv);
+  if (nodeProblems !== null) return nodeProblems;
   return managedWrapperProblems(expanded);
 }
