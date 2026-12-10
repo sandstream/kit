@@ -65,6 +65,26 @@ function decodeEncoded(token: string | undefined): string[] {
   return text.trim() ? [text, ...invokeScriptBodies(text)] : [];
 }
 
+/** A command body read as written, unquoted, and through any literal `.InvokeScript(...)` in it. */
+function bodyReadings(body: string): string[] {
+  const trimmed = body.trim();
+  if (!trimmed) return [];
+  const unquoted = unquote(trimmed);
+  return [trimmed, unquoted, ...invokeScriptBodies(unquoted)];
+}
+
+/** Whether `tokens[i]` follows a parameter with no inline value, and so may be that value. */
+function isParamValue(tokens: string[], i: number): boolean {
+  const prev = i > 0 ? param(tokens[i - 1]!) : null;
+  return prev !== null && prev.inline === undefined;
+}
+
+/** `-Command` text: its inline `:value`, if any, joined to the tokens after it. */
+function commandText(inline: string | undefined, restTail: string): string {
+  if (inline === undefined) return restTail;
+  return restTail ? `${inline} ${restTail}` : inline;
+}
+
 /**
  * The script text `powershell` / `pwsh` runs. `-Command` and `-EncodedCommand` (any prefix, `-` or
  * `/`, space-separated or `:value` inline) for both. A bare first argument is a command for Windows
@@ -74,28 +94,18 @@ function decodeEncoded(token: string | undefined): string[] {
 function powershellBodies(rest: string, windowsPowerShell: boolean): string[] {
   const tokens = rest.trim().split(/\s+/).filter(Boolean);
   const out: string[] = [];
-  const pushBody = (body: string) => {
-    const trimmed = body.trim();
-    if (!trimmed) return;
-    const unquoted = unquote(trimmed);
-    out.push(trimmed, unquoted, ...invokeScriptBodies(unquoted));
-  };
   const tail = (from: number) => tokens.slice(from).join(" ");
   for (let i = 0; i < tokens.length; i++) {
     const p = param(tokens[i]!);
     if (p === null) {
       // After a parameter without an inline value this may be its value (`-w hidden`): already read both ways, go on.
-      const prev = i > 0 ? param(tokens[i - 1]!) : null;
-      if (prev !== null && prev.inline === undefined) continue;
-      if (windowsPowerShell) pushBody(tail(i));
+      if (isParamValue(tokens, i)) continue;
+      if (windowsPowerShell) out.push(...bodyReadings(tail(i)));
       break;
     }
     if (p.name === "file" || p.name === "f") break; // a script file: not command text
     if (isCommand(p.name)) {
-      const restTail = tail(i + 1);
-      const body =
-        p.inline !== undefined ? (restTail ? `${p.inline} ${restTail}` : p.inline) : restTail;
-      pushBody(body);
+      out.push(...bodyReadings(commandText(p.inline, tail(i + 1))));
       break;
     }
     if (isEncoded(p.name)) {
@@ -105,7 +115,8 @@ function powershellBodies(rest: string, windowsPowerShell: boolean): string[] {
     // Any other parameter without an inline value may take a value. If it does not, the next token is the command.
     if (p.inline === undefined) {
       const next = tokens[i + 1];
-      if (windowsPowerShell && next !== undefined && param(next) === null) pushBody(tail(i + 1));
+      if (windowsPowerShell && next !== undefined && param(next) === null)
+        out.push(...bodyReadings(tail(i + 1)));
     }
   }
   return out;
