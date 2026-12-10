@@ -72,7 +72,9 @@ describe("runtime claims in documentation", () => {
     assert.doesNotMatch(passphrase, /x25519|diffieHellman|generateKeyPair/);
     assert.match(backup, /function deriveKey\([^)]*\)[^{]*\{\s*return scryptSync\(/);
   });
+});
 
+describe("runtime claims in documentation: HOME writes and orchestrators", () => {
   // kit-research tails-amnesia-and-naming-limits-vs-kit (#3) and
   // hersir-omarchy-moshi-remote-agents-vs-kit (#3): HOME writes, --no-auto-install, and
   // external orchestrators that disable hooks (with CI as the non-bypassable floor).
