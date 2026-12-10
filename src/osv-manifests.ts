@@ -8,6 +8,8 @@ const CHECK_FILES = new Set([
   "composer.lock",
   "Gemfile.lock",
   "pubspec.lock",
+  "packages.config",
+  "packages.lock.json",
 ]);
 // JS lockfiles osv-scanner reads (its "Supported languages and lockfiles" page lists bun.lock,
 // package-lock.json, pnpm-lock.yaml and yarn.lock; not the binary bun.lockb). npm audit covers
