@@ -212,6 +212,16 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     source: "unverified: where older Codex versions installed user skills",
     label: "Codex user skill",
   }),
+  p("Codex", "agents", "project", ".codex/agents", {
+    shape: "dir",
+    source: "developers.openai.com/codex/subagents",
+    label: "Codex subagent",
+  }),
+  p("Codex", "agents", "codex-home", "agents", {
+    shape: "dir",
+    source: "developers.openai.com/codex/subagents",
+    label: "Codex user subagent",
+  }),
   p("Codex", "mcp", "project", ".codex/config.toml", {
     shape: "file",
     source: `${CODEX_MCP}; hooks too`,
