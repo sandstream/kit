@@ -138,11 +138,16 @@ describe("ci-scope: git diff and workflow wiring", () => {
     assert.deepEqual(diffChangedFiles(base, head, repo), ["README.md"]);
   });
 
-  it("wires 8 Windows shards and PR-only concurrency cancellation in workflows", () => {
+  it("wires 8 Windows shards, 6 Linux shards, shared dist artifacts and PR-only concurrency", () => {
     const win = readFileSync(join(ROOT, ".github", "workflows", "windows.yml"), "utf8");
     const ci = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
     assert.match(win, /shard:\s*\[1, 2, 3, 4, 5, 6, 7, 8\]/);
     assert.match(win, /KIT_TEST_SHARD:\s*\$\{\{\s*matrix\.shard\s*\}\}\/8/);
+    assert.match(win, /name:\s*windows-compiled-dist/);
+    assert.match(win, /KIT_TEST_CONCURRENCY:\s*"3"/);
+    assert.match(ci, /shard:\s*\[1, 2, 3, 4, 5, 6\]/);
+    assert.match(ci, /KIT_TEST_SHARD:\s*\$\{\{\s*matrix\.shard\s*\}\}\/6/);
+    assert.match(ci, /name:\s*linux-compiled-dist/);
     assert.match(win, /cancel-in-progress:\s*\$\{\{\s*github\.event_name == 'pull_request'\s*\}\}/);
     assert.match(ci, /cancel-in-progress:\s*\$\{\{\s*github\.event_name == 'pull_request'\s*\}\}/);
   });
