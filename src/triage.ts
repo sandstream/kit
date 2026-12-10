@@ -467,6 +467,18 @@ async function afterScript(
   return { ...checked, ...(npxBins.length ? { npxBins } : {}) };
 }
 
+/**
+ * Script-based triage could not get its script. Without `~/.claude` that is the reported skip
+ * (kit wrote nothing there); otherwise the script is missing. Either way it does not pass.
+ */
+function scriptMissingResult(type: TriageType, target: string): TriageResult {
+  const home = dirname(dirname(TRIAGE_SKILL_DIR));
+  const output = harnessHomeExists(TRIAGE_SKILL_DIR)
+    ? `Triage script not found at ${TRIAGE_SCRIPT}\nInstall: copy triage skill to ~/.claude/skills/triage/`
+    : `${CLAUDE_CODE_NOT_DETECTED}: kit installs its triage skill into ${TRIAGE_SKILL_DIR} only when Claude Code made ${home}, so ${type} triage did not run and did not pass`;
+  return { target, type, passed: false, output };
+}
+
 export async function runTriage(
   type: TriageType,
   target: string,
@@ -475,23 +487,8 @@ export async function runTriage(
   const cwd = resolve(opts.cwd ?? process.cwd());
   const native = NATIVE_TRIAGE[type];
   if (native) return native(target, cwd);
-  if (!harnessHomeExists(TRIAGE_SKILL_DIR)) {
-    return {
-      target,
-      type,
-      passed: false,
-      output: `${CLAUDE_CODE_NOT_DETECTED}: kit installs its triage skill into ${TRIAGE_SKILL_DIR} only when Claude Code made ${dirname(dirname(TRIAGE_SKILL_DIR))}, so ${type} triage did not run and did not pass`,
-    };
-  }
   const scriptExists = await ensureTriageScript();
-  if (!scriptExists) {
-    return {
-      target,
-      type,
-      passed: false,
-      output: `Triage script not found at ${TRIAGE_SCRIPT}\nInstall: copy triage skill to ~/.claude/skills/triage/`,
-    };
-  }
+  if (!scriptExists) return scriptMissingResult(type, target);
 
   // npm's `name@1.2.3` means pip's `name==1.2.3`; triage.py would read `@1.2.3` as an unresolvable spec.
   const pipSpec = type === "pip" ? pipSpecFromAt(target) : null;
