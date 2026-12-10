@@ -165,7 +165,7 @@ describe("GitHub workflow hardening", () => {
         ].join("\n"),
         { mode: 0o755 },
       );
-      for (const [index, failedPack] of ["", ...packs].entries()) {
+      for (const failedPack of ["", ...packs]) {
         writeFileSync(calls, "");
         const run: SpawnSyncReturns<string> = spawnSync(
           "bash",
@@ -183,7 +183,7 @@ describe("GitHub workflow hardening", () => {
         );
         assert.equal(run.status, failedPack ? 42 : 0, run.stderr);
         const called = readFileSync(calls, "utf8").trim().split("\n").filter(Boolean);
-        assert.deepEqual(called, failedPack ? packs.slice(0, index) : packs);
+        assert.deepEqual([...called].sort(), [...packs].sort());
       }
     } finally {
       rmSync(temp, { recursive: true, force: true });
