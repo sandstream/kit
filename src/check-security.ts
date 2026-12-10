@@ -20,7 +20,7 @@ import {
 } from "./bumblebee-age.js";
 import { checkEnvGitignored } from "./check-env-gitignore.js";
 import { detectAgentSession, type AgentSession } from "./agent-session.js";
-import { checkFindingEvidence } from "./check-finding-evidence.js";
+import { checkFindingEvidence, manifestFindingSources } from "./check-finding-evidence.js";
 export { checkEnvGitignored } from "./check-env-gitignore.js";
 import { resolveWorkspaceRoots } from "./workspaces.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
@@ -36,7 +36,6 @@ import {
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
 import {
-  reportedFindingLabels,
   reportedSourcePosition,
   type FindingSeverity,
   type FindingSource,
@@ -668,14 +667,23 @@ export function unpinnedNodeDeps(
   deps: Record<string, string> | undefined,
   isWorkspaceMember: (name: string) => boolean,
 ): string[] {
+  return unpinnedNodeEntries(deps, isWorkspaceMember).map(
+    ([name, version]) => `${name}@${version}`,
+  );
+}
+
+function unpinnedNodeEntries(
+  deps: Record<string, string> | undefined,
+  isWorkspaceMember: (name: string) => boolean,
+): [string, string][] {
   if (!deps) return [];
-  const unpinned: string[] = [];
+  const unpinned: [string, string][] = [];
   for (const [name, version] of Object.entries(deps)) {
     if (LOCAL_PROTOCOL_REF.test(version)) continue;
     if (isWorkspaceMember(name)) continue;
     // Range specifiers: ^, ~, >, <, >=, <=, *, x
     if (/^[~^><=*x]|[*x]$/.test(version)) {
-      unpinned.push(`${name}@${version}`);
+      unpinned.push([name, version]);
     }
   }
   return unpinned;
@@ -833,12 +841,44 @@ async function readTriageLedger(root: string): Promise<TriageLogRow[] | null> {
   return rows;
 }
 
+function scriptGrantProblems(audit: AllowScriptsAudit, coverage: TriageCoverage) {
+  const problems = [
+    {
+      keys: coverage.untriaged,
+      pattern: "npm-script-grant-untriaged",
+      detail: `${coverage.untriaged.length} grant(s) never triaged: ${coverage.untriaged.join(", ")} — install-script execution granted to a package nothing evaluated`,
+    },
+    {
+      keys: coverage.stale,
+      pattern: "npm-script-grant-stale-triage",
+      detail: `${coverage.stale.length} grant(s) whose triage is older than ${TRIAGE_MAX_AGE_DAYS} days: ${coverage.stale.join(", ")}`,
+    },
+    {
+      keys: audit.unpinned,
+      pattern: "npm-script-grant-unpinned",
+      detail: `${audit.unpinned.length} unpinned grant(s): ${audit.unpinned.join(", ")} — covers releases nobody reviewed`,
+    },
+    {
+      keys: audit.stale,
+      pattern: "npm-script-grant-stale",
+      detail: `${audit.stale.length} stale grant(s): ${audit.stale.join(", ")} — no longer a declared dependency`,
+    },
+  ];
+  return problems
+    .filter(({ keys }) => keys.length)
+    .map((problem) => ({
+      ...problem,
+      section: "allowScripts",
+    }));
+}
+
 /** The check around `auditAllowScripts`. Root package.json only — that is the manifest npm
  *  consults for the project's grants. */
 export async function checkAllowScripts(root: string): Promise<SecurityCheckResult> {
   const name = "install-script grants";
   const rule = ruleForCheck(name);
   const base = { category: "supply-chain", name, rule } as const;
+  let text: string;
   let pkg: {
     allowScripts?: unknown;
     dependencies?: Record<string, string>;
@@ -846,7 +886,8 @@ export async function checkAllowScripts(root: string): Promise<SecurityCheckResu
     optionalDependencies?: Record<string, string>;
   };
   try {
-    pkg = JSON.parse(await readFile(resolve(root, "package.json"), "utf-8"));
+    text = await readFile(resolve(root, "package.json"), "utf-8");
+    pkg = JSON.parse(text);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       return { ...base, status: "skip", detail: "no package.json" };
@@ -890,27 +931,7 @@ export async function checkAllowScripts(root: string): Promise<SecurityCheckResu
   const grants = [...audit.pinned, ...audit.unpinned];
   const coverage = grantsTriageCoverage(grants, await readTriageLedger(root), Date.now());
 
-  const problems: string[] = [];
-  if (coverage.untriaged.length > 0) {
-    problems.push(
-      `${coverage.untriaged.length} grant(s) never triaged: ${coverage.untriaged.join(", ")} — install-script execution granted to a package nothing evaluated`,
-    );
-  }
-  if (coverage.stale.length > 0) {
-    problems.push(
-      `${coverage.stale.length} grant(s) whose triage is older than ${TRIAGE_MAX_AGE_DAYS} days: ${coverage.stale.join(", ")}`,
-    );
-  }
-  if (audit.unpinned.length > 0) {
-    problems.push(
-      `${audit.unpinned.length} unpinned grant(s): ${audit.unpinned.join(", ")} — covers releases nobody reviewed`,
-    );
-  }
-  if (audit.stale.length > 0) {
-    problems.push(
-      `${audit.stale.length} stale grant(s): ${audit.stale.join(", ")} — no longer a declared dependency`,
-    );
-  }
+  const problems = scriptGrantProblems(audit, coverage);
   // Reported when the log is absent so a green row cannot be mistaken for "every grant is
   // triaged" — the check ran, one of its questions could not be asked.
   const crossCheck = coverage.ledgerMissing
@@ -923,7 +944,9 @@ export async function checkAllowScripts(root: string): Promise<SecurityCheckResu
       // An untriaged grant is a different class from a too-broad one: nothing has evaluated
       // the code that will run.
       severity: coverage.untriaged.length > 0 ? "high" : "medium",
-      detail: problems.join("; ") + crossCheck,
+      detail: problems.map(({ detail }) => detail).join("; ") + crossCheck,
+      expectedLocatedFindingCount: problems.reduce((count, { keys }) => count + keys.length, 0),
+      findingSources: manifestFindingSources(text, problems),
       suggestion:
         coverage.untriaged.length > 0
           ? "triage before granting: `kit triage npm <pkg>`, then re-approve pinned (`npm install-scripts approve <pkg>`); clear outlived grants with `npm install-scripts prune`"
@@ -958,17 +981,16 @@ function workspaceMemberNames(cwd: string): Set<string> {
   return names;
 }
 
-function unpinnedDependencySources(nodeCount: number, python: readonly { line: number }[]) {
-  const findingSources: FindingSource[] = python.map(({ line }) => ({
-    evidence: reportedSourcePosition("requirements.txt", line, "unpinned-python-requirement"),
-  }));
-  if (nodeCount > 0) {
-    findingSources.unshift({
-      evidence: reportedFindingLabels("package.json", "unpinned-node-range"),
-    });
-    return { findingSources };
-  }
-  return { findingSources, expectedLocatedFindingCount: python.length };
+function unpinnedDependencySources(
+  nodeSources: FindingSource[],
+  python: readonly { line: number }[],
+): FindingSource[] {
+  return [
+    ...nodeSources,
+    ...python.map(({ line }) => ({
+      evidence: reportedSourcePosition("requirements.txt", line, "unpinned-python-requirement"),
+    })),
+  ];
 }
 
 /**
@@ -977,6 +999,7 @@ function unpinnedDependencySources(nodeCount: number, python: readonly { line: n
  */
 export async function checkPinnedVersions(root: string): Promise<SecurityCheckResult> {
   let unpinnedNode = 0;
+  let nodeSources: FindingSource[] = [];
   const checked: string[] = [];
   const notes: string[] = [];
   const result = (status: "pass" | "warn" | "skip", detail: string): SecurityCheckResult => ({
@@ -1002,20 +1025,23 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
     }
     const members = workspaceMemberNames(root);
     const isMember = (name: string) => members.has(name);
-    const ranges = [
-      ...unpinnedNodeDeps(packageJson.dependencies, isMember),
-      ...unpinnedNodeDeps(packageJson.devDependencies, isMember),
-    ];
+    const ranges = (["dependencies", "devDependencies"] as const).map((section) => ({
+      section,
+      keys: unpinnedNodeEntries(packageJson[section], isMember).map(([name]) => name),
+      pattern: "unpinned-node-range",
+    }));
+    const rangeCount = ranges.reduce((count, { keys }) => count + keys.length, 0);
     // A committed lockfile that matches package.json makes `npm ci` install exact versions,
     // so its ranges are pinned in effect. `[scan] strict_pins = true` turns this off.
-    const cover = ranges.length ? await npmLockfileCover(root, packageJson) : {};
+    const cover = rangeCount ? await npmLockfileCover(root, packageJson) : {};
     if (cover.covered) {
-      const s = ranges.length === 1 ? "" : "s";
+      const s = rangeCount === 1 ? "" : "s";
       checked.push(
-        `package.json: ${ranges.length} range${s} resolved by the committed ${cover.covered}`,
+        `package.json: ${rangeCount} range${s} resolved by the committed ${cover.covered}`,
       );
     } else {
-      unpinnedNode = ranges.length;
+      unpinnedNode = rangeCount;
+      if (rangeCount) nodeSources = manifestFindingSources(packageJsonContent, ranges);
       checked.push("package.json");
       if (cover.reason) notes.push(cover.reason);
     }
@@ -1034,7 +1060,8 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
     const note = notes.length ? ` (${notes.join("; ")})` : "";
     return {
       ...result("warn", `${count} unpinned dependencies${note}`),
-      ...unpinnedDependencySources(unpinnedNode, unpinnedPython),
+      expectedLocatedFindingCount: count,
+      findingSources: unpinnedDependencySources(nodeSources, unpinnedPython),
     };
   }
   if (checked.length === 0) return result("skip", "no package.json or requirements.txt to check");

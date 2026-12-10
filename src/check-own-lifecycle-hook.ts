@@ -17,6 +17,7 @@
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { manifestFindingSources } from "./check-finding-evidence.js";
 import type { SecurityCheckResult } from "./security-types.js";
 
 const LIFECYCLE = ["preinstall", "install", "postinstall", "prepare"];
@@ -59,11 +60,22 @@ export function checkOwnLifecycleHook(root: string): SecurityCheckResult[] {
   } catch {
     return [];
   }
-  return ownLifecycleHiddenFiles(text).map(([key, file]) => ({
+  const findings = ownLifecycleHiddenFiles(text);
+  if (findings.length === 0) return [];
+  const sources = manifestFindingSources(text, [
+    {
+      section: "scripts",
+      keys: findings.map(([key]) => key),
+      pattern: "npm-lifecycle-hidden-file",
+    },
+  ]);
+  return findings.map(([key, file], index) => ({
     category: "supply-chain" as const,
     name: `package.json ${key} runs a hidden file (${file})`,
     status: "warn" as const,
     severity: "high" as const,
+    expectedLocatedFindingCount: 1,
+    findingSources: sources.slice(index, index + 1),
     detail: `the repository's own ${key} script runs ${file} on every npm install, on developers' machines and in CI`,
     suggestion: `check who added the ${key} entry and ${file} (git log -- package.json ${file}); if nobody on the team did, treat the machines that ran npm install as compromised`,
   }));
