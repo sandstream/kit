@@ -52,7 +52,13 @@ function denyLoadFault(err: unknown): never {
     const fmt = format(process.argv);
     if (fmt === "cline") {
       writeSync(1, `${JSON.stringify({ cancel: true, errorMessage: reason })}\n`);
-    } else if (fmt === "antigravity" || fmt === "gemini") {
+      process.exit(0);
+    }
+    if (fmt === "antigravity") {
+      writeSync(1, `${JSON.stringify({ decision: "deny", reason })}\n`);
+      process.exit(0);
+    }
+    if (fmt === "gemini") {
       writeSync(1, `${JSON.stringify({ decision: "deny", reason })}\n`);
     }
     writeSync(2, `kit ${gate}: BLOCKED — gate error (fail-closed): ${detail}\n`);
