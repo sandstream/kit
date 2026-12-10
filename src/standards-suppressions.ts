@@ -25,6 +25,7 @@ export interface SuppressionMarker {
 export const SUPPRESSION_MARKERS: readonly SuppressionMarker[] = [
   { kind: "semgrep", tool: "semgrep", pattern: /^nosemgrep\b/i },
   { kind: "eslint", tool: "eslint", pattern: /^eslint-disable(?:-next-line|-line)?\b/ },
+  { kind: "oxlint", tool: "oxlint", pattern: /^oxlint-disable(?:-next-line|-line)?\b/ },
   { kind: "typescript", tool: "typescript", pattern: /^@ts-(?:ignore|expect-error|nocheck)\b/ },
   { kind: "biome", tool: "biome", pattern: /^biome-ignore\b/ },
   { kind: "deno", tool: "deno", pattern: /^deno-lint-ignore\b/ },

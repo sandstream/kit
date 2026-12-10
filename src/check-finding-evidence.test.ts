@@ -82,6 +82,111 @@ it("preserves report-only findings and their labels", () => {
   assert.deepEqual(result.findingSources, [reported]);
 });
 
+it("rejects unsafe reported labels without losing a validated line or safe labels", () => {
+  assert.equal(ruleSource.evidence.status, "located");
+  const result = securityCheckToJson({
+    ...finding,
+    expectedLocatedFindingCount: 1,
+    findingSources: [
+      {
+        ...ruleSource,
+        evidence: {
+          ...ruleSource.evidence,
+          reported: [
+            { file: "unsafe\tpath", pattern: "GHSA-first" },
+            { file: "valid  path.json", pattern: "invalid\nlabel" },
+            {},
+          ],
+        },
+      },
+    ],
+  });
+  assert.equal(result.status, "fail");
+  assert.equal(result.scanIncomplete, true);
+  assert.equal(result.didNotRun, true);
+  assert.deepEqual(result.findingSources, [
+    {
+      ...ruleSource,
+      evidence: {
+        ...ruleSource.evidence,
+        reported: [{ pattern: "GHSA-first" }, { file: "valid  path.json" }],
+      },
+    },
+  ]);
+});
+
+it("rejects unsupported report-only shapes and preserves valid archive evidence", () => {
+  const archiveEvidence = { file: "dist/app.asar", byteOffset: 55, pattern: "stripe-key" };
+  const result = securityCheckToJson({
+    ...finding,
+    sourceEvidence: JSON.parse('{"status":"missing","reported":{"pattern":"GHSA-id"}}'),
+    findingSources: [
+      {
+        archiveEvidence,
+        evidence: JSON.parse('{"status":"missing","reported":[null,{"pattern":"valid","line":3}]}'),
+      },
+    ],
+  });
+  assert.equal(result.scanIncomplete, true);
+  assert.equal(result.didNotRun, true);
+  assert.deepEqual(result.sourceEvidence, { status: "invalid" });
+  assert.deepEqual(result.findingSources, [
+    {
+      archiveEvidence,
+      evidence: { status: "invalid", reported: [{ pattern: "valid" }] },
+    },
+  ]);
+});
+
+it("rejects text coordinates under an unlocated source and keeps safe labels", () => {
+  const reported = [{ file: "report.json" }];
+  const contradictory: FindingSource["evidence"] = {
+    status: "missing",
+    reported,
+    ...{ locations: [{ file: "unexpected.rules", line: 42 }] },
+  };
+  const row: SecurityCheckResult = { ...finding, sourceEvidence: contradictory };
+  const result = securityCheckToJson(row);
+
+  assert.equal(result.scanIncomplete, true);
+  assert.deepEqual(result.sourceEvidence, { status: "invalid", reported });
+  const checked = checkFindingEvidence(row);
+  assert.deepEqual(checkFindingEvidence(checked), checked);
+});
+
+it("requires the declared source line when other findings come from a report", () => {
+  const reported: FindingSource = {
+    evidence: { status: "missing", reported: [{ pattern: "GHSA-id" }] },
+  };
+  const row: SecurityCheckResult = {
+    ...finding,
+    expectedLocatedFindingCount: 1,
+    expectedReportedFindingCount: 1,
+    findingSources: [ruleSource, reported],
+  };
+  const complete = securityCheckToJson(row);
+  assert.equal(complete.scanIncomplete, undefined);
+  assert.deepEqual(complete.findingSources, [ruleSource, reported]);
+
+  const incomplete = securityCheckToJson({ ...row, findingSources: [reported, reported] });
+  assert.equal(incomplete.scanIncomplete, true);
+  assert.equal(incomplete.didNotRun, true);
+  assert.deepEqual(incomplete.findingSources, [reported, reported]);
+
+  const unlabeled: FindingSource = { evidence: { status: "missing" } };
+  const unusable: FindingSource = {
+    evidence: { status: "missing", reported: [{ pattern: " " }] },
+  };
+  const archived: FindingSource = {
+    ...reported,
+    archiveEvidence: { file: "dist/app.asar", byteOffset: 55, pattern: "stripe-key" },
+  };
+  for (const source of [unlabeled, unusable, archived]) {
+    const result = securityCheckToJson({ ...row, findingSources: [ruleSource, source] });
+    assert.equal(result.scanIncomplete, true);
+  }
+});
+
 it("preserves a ruleless location on a check without required patterns", () => {
   const evidence: FindingSource["evidence"] = {
     status: "located",

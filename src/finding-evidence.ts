@@ -39,12 +39,13 @@ export function locateSecretMatches(
   matches: readonly SecretMatch[] = findSecretMatches(text),
 ): EvidencedSecret[] {
   const ordered = [...matches].sort((a, b) => a.offset - b.offset);
+  const breaks = text.matchAll(/\r\n?|\n/g);
   let line = 1;
-  let next = text.indexOf("\n");
+  let next = breaks.next().value;
   return ordered.map(({ label, preview, offset }) => {
-    while (next !== -1 && next < offset) {
+    while (next && next.index + next[0].length <= offset) {
       line++;
-      next = text.indexOf("\n", next + 1);
+      next = breaks.next().value;
     }
     return {
       label,

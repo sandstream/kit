@@ -176,3 +176,15 @@ it("does not count bun.lockb, which osv-scanner does not read", () =>
     assert.equal(osv.status, "skip");
     assert.equal(osv.detail, "no applicable manifests for OSV");
   }));
+
+for (const lockfile of ["packages.config", "packages.lock.json"]) {
+  it(`names the gap when osv-scanner is missing on a NuGet repo with ${lockfile}`, () =>
+    withoutOsvScanner(lockfile, async (root) => {
+      const osv = await checkOsvScanner(root);
+      assert.equal(osv.status, "warn", osv.detail);
+      assert.equal(osv.didNotRun, true);
+      assert.equal(osv.evidenceStatus, "unavailable");
+      assert.match(osv.detail, /osv-scanner is not installed/);
+      assert.ok(osv.detail.includes(lockfile), osv.detail);
+    }));
+}

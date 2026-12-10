@@ -56,6 +56,8 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
   /** Counts of physical lines or archive byte positions detected before source projection. */
   expectedLocatedFindingCount?: number;
   expectedArchiveFindingCount?: number;
+  /** Findings from a report that supplies labels without physical coordinates. */
+  expectedReportedFindingCount?: number;
   /**
    * An out-of-verdict advisory riding on this result. Some signals must NOT move
    * pass/fail — catalog age is a function of the wall clock, an upstream release is a

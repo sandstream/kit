@@ -60,7 +60,25 @@ describe("self-audit-counts — extractCountClaims", () => {
     assert.deepEqual(claims("the CLI covers all ~80 top-level commands"), []);
     assert.deepEqual(claims("about 80 top-level commands"), []);
     assert.deepEqual(claims("these two experimental commands"), []);
-    assert.deepEqual(claims("it once said seven ADRs <!-- kit-self-audit: allow-count -->"), []);
+    assert.deepEqual(
+      claims(
+        "it once said seven ADRs <!-- kit-self-audit: allow-count: Historical receipt from the prior release. -->",
+      ),
+      [],
+    );
+  });
+
+  it("needs a reason in a complete HTML comment outside an inline code span", () => {
+    for (const marker of [
+      "<!-- kit-self-audit: allow-count -->",
+      "<!-- kit-self-audit: allow-count: -->",
+      "<!-- kit-self-audit: allow-count: short -->",
+      "<!-- kit-self-audit: allow-count: Missing its closing delimiter.",
+      "`<!-- kit-self-audit: allow-count: Example inside code. -->`",
+      "kit-self-audit: allow-count: Plain text is not a marker.",
+    ]) {
+      assert.deepEqual(claims(`Existing seven ADRs. ${marker}`), ["adrs=7"], marker);
+    }
   });
 });
 
@@ -115,6 +133,18 @@ describe("self-audit-counts — fixture repository", () => {
     const rows = runCountClaimsAudit(root, 16);
     assert.equal(rows.length, 2);
     assert.ok(rows.every((r) => r.status === "fail"));
+    assert.deepEqual(
+      rows.map((r) => r.findingSources),
+      ["CLAUDE.md", "docs/SELF.md"].map((file) => [
+        {
+          severity: "high",
+          evidence: {
+            status: "located",
+            locations: [{ file, line: 1, pattern: "R17-count-claims" }],
+          },
+        },
+      ]),
+    );
     assert.match(rows[1].detail, /12 self-hardening rules.*the self-audit rule table has 16/);
     const ok = runCountClaimsAudit(root, 12).filter((r) => r.files?.[0] === "docs/SELF.md:1");
     assert.deepEqual(ok, []);
@@ -129,7 +159,7 @@ describe("self-audit-counts — ADR files and kit's own docs", () => {
       write(
         root,
         "docs/adr/0002-floor.md",
-        "title: Floor — four runtime deps\n## Amended: three runtime deps <!-- kit-self-audit: allow-count -->\n",
+        "title: Floor — four runtime deps\n## Amended 2026-11-18: three runtime deps <!-- kit-self-audit: allow-count: This floor predates the next amendment. -->\n",
       );
       const got = analyzeCountClaims(root, 0).map((m) => `${m.file}:${m.line} ${m.stated}`);
       assert.deepEqual(got, ["docs/adr/0002-floor.md:1 4"]);

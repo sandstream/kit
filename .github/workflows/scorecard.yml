@@ -29,7 +29,7 @@ jobs:
       - name: Run analysis
         # Informational metric; Code Scanning is not enabled on this repo, so
         # SARIF upload errors should not fail master CI.
-        continue-on-error: true # kit-self-audit: allow-continue-on-error
+        continue-on-error: true # kit-self-audit: allow-continue-on-error: Scorecard provides an informational metric.
         uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
         with:
           results_file: scorecard-results.sarif
@@ -47,7 +47,7 @@ jobs:
       - name: Upload SARIF
         # Lands in repo's Security → Code scanning tab.
         if: always()
-        continue-on-error: true # kit-self-audit: allow-continue-on-error
+        continue-on-error: true # kit-self-audit: allow-continue-on-error: The separate artifact upload retains the results.
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: scorecard-results.sarif

@@ -148,6 +148,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
     return true;
   }
   const { isReadOnlyMode } = await import("../read-only-mode.js");
+  const { checkFindingEvidence } = await import("../check-finding-evidence.js");
   const { runAgentAudit } = await import("../agent-audit.js");
   const { runAgentTrifecta } = await import("../agent-trifecta.js");
   const { runAgentPreload } = await import("../agent-preload.js");
@@ -160,7 +161,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
   const { runClaudeDesktopAudit } = await import("../agent-audit-claude-desktop.js");
   const { checkClineAutoApprove } = await import("../check-cline-auto-approve.js");
   const { unreadSurfaceRows } = await import("../agent-unread-surfaces.js");
-  const results = [
+  const rows = [
     ...runAgentAudit(process.cwd()),
     ...runUserAgentAudit(process.cwd(), homedir(), process.env),
     ...runClaudeDesktopAudit(homedir(), process.env),
@@ -178,7 +179,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
   const ledger = ledgerMod.runRuleLedger(process.cwd(), homedir(), process.env, {
     record: !isReadOnlyMode(),
   });
-  results.push(...ledger.results);
+  const results = [...rows, ...ledger.results].map(checkFindingEvidence);
   const fails = results.filter((r) => r.status === "fail").length;
 
   if (jsonMode) {
