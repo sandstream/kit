@@ -93,7 +93,7 @@ export function printToolsTable(tools: ToolStatus[]): void {
     const drift = tool.currency;
     const icon = !tool.ok
       ? CROSS
-      : drift?.drift === "behind"
+      : tool.unmanaged || drift?.drift === "behind"
         ? `${c.yellow}!${c.reset}`
         : drift?.drift === "unknown"
           ? `${c.dim}−${c.reset}`
@@ -101,9 +101,11 @@ export function printToolsTable(tools: ToolStatus[]): void {
     const name = pad(tool.name, nameWidth);
     const version = tool.installed
       ? `${c.dim}${tool.installed}${c.reset}`
-      : tool.blockedByTriage
-        ? `${c.red}blocked by triage${c.reset}  ${c.dim}${tool.blockedByTriage}${c.reset}`
-        : `${c.red}not installed${c.reset}`;
+      : tool.path
+        ? `${c.red}version unreadable${c.reset}  ${c.dim}found at ${tool.path}${c.reset}`
+        : tool.blockedByTriage
+          ? `${c.red}blocked by triage${c.reset}  ${c.dim}${tool.blockedByTriage}${c.reset}`
+          : `${c.red}not installed${c.reset}`;
     const required = `${c.gray}(need ${tool.required})${c.reset}`;
     const note =
       drift?.drift === "behind"
@@ -114,7 +116,8 @@ export function printToolsTable(tools: ToolStatus[]): void {
             ? `  ${c.dim}currency unchecked: ${drift.reason}${c.reset}`
             : "";
     const from = tool.source ? `  ${c.gray}[${tool.source}]${c.reset}` : "";
-    console.log(`  ${icon} ${name} ${version}  ${required}${from}${note}`);
+    const managed = tool.unmanaged ? `  ${c.yellow}${tool.unmanaged}${c.reset}` : "";
+    console.log(`  ${icon} ${name} ${version}  ${required}${from}${managed}${note}`);
   }
 }
 
