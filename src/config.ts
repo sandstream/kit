@@ -471,6 +471,8 @@ export interface kitConfig {
   browser?: BrowserConfig;
   /** Rules-file generation options for `kit agent-config`. */
   agent_config?: AgentConfigConfig;
+  /** `[agent]`: who owns this repo's agent workflow (`kit check` row `agent workflow owner`). */
+  agent?: { owner?: string };
   /** Per-project CLI context lock (account+project per tool). */
   context?: ContextConfig;
   projects?: ProjectsConfig;
@@ -839,6 +841,20 @@ const AgentConfigSchema = z
   .passthrough()
   .optional();
 
+/** `[agent]`: the person or team who answers for this repo's agent workflow. */
+const AgentSectionSchema = z
+  .object({
+    owner: z
+      .string()
+      .refine(
+        (v) => v.trim().length > 0,
+        "Expected the name of a person or team, not a blank string",
+      )
+      .optional(),
+  })
+  .passthrough()
+  .optional();
+
 // Known top-level section names — used to detect typos
 // Exported as part of kit's frozen config surface (contracts/public-surface.json).
 // The breaking-change detector snapshots these section names; adding/removing one
@@ -854,6 +870,7 @@ export const KNOWN_SECTIONS = new Set([
   "deploy",
   "browser", // [browser] — browser-verification app/server/browser declaration
   "agent_config",
+  "agent", // [agent] — owner = the person or team who answers for the agent workflow
   "web",
   "setup",
   "licenses", // [licenses.allow] — accepted copyleft packages, each with a reason
@@ -911,6 +928,7 @@ export const kitConfigSchema = z
       .passthrough()
       .optional(),
     agent_config: AgentConfigSchema,
+    agent: AgentSectionSchema,
     context: ContextSchema,
     projects: ProjectsSchema.optional(),
     licenses: z
