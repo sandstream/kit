@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { resolve, sep } from "node:path";
-import { checkEgress, checkFsWrite, scopeEnv } from "./decisions.js";
+import { checkEgress, checkFsWrite, egressEntryProblem, scopeEnv } from "./decisions.js";
 
 describe("checkEgress", () => {
   it("permits an exact host from a full URL", () => {
@@ -118,5 +118,45 @@ describe("scopeEnv", () => {
     const full = { A: "1" };
     const out = scopeEnv(["A"], full);
     assert.notEqual(out, full);
+  });
+});
+
+describe("egressEntryProblem: only entries checkEgress can match", () => {
+  it("accepts exact hosts, .suffix entries, IPs and mixed case", () => {
+    for (const ok of [
+      "github.com",
+      ".terraform.io",
+      "API.Acme.com",
+      "10.0.0.1",
+      "localhost",
+      "[::1]",
+      "_dmarc.example.com",
+    ]) {
+      assert.equal(egressEntryProblem(ok), null, ok);
+    }
+  });
+
+  it("rejects deny-looking and other unmatchable entries, naming the entry", () => {
+    for (const bad of [
+      "!registry.terraform.io",
+      "-releases.hashicorp.com",
+      "*.hashicorp.cloud",
+      "host:443",
+      "https://github.com",
+      "github.com/x",
+      "",
+      ".",
+      "a..b",
+      "bücher.de",
+    ]) {
+      assert.match(egressEntryProblem(bad) ?? "", /is not a host or a \.suffix/, bad);
+    }
+  });
+
+  it("every accepted entry is one checkEgress matches", () => {
+    for (const entry of ["github.com", ".terraform.io", "API.Acme.com", "10.0.0.1"]) {
+      const host = entry.replace(/^\./, "");
+      assert.equal(checkEgress(`https://${host}/x`, { allow: [entry] }).ok, true, entry);
+    }
   });
 });
