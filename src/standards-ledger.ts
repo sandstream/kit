@@ -75,7 +75,7 @@ interface CommitDiff {
 }
 
 /** Split `git log -p --format=%x00kit-ledger%x00%H%x09%cs%x09%s` output into commits. */
-export function splitLog(text: string): CommitDiff[] {
+function splitLog(text: string): CommitDiff[] {
   return text
     .split(SEPARATOR)
     .slice(1)
