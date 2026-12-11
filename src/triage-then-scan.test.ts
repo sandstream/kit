@@ -103,7 +103,9 @@ describe("kit triage repo --then-scan", () => {
     assert.equal(file, null);
     assert.deepEqual(cloneDirs(), before);
   });
+});
 
+describe("kit triage repo --then-scan: clone and scan", () => {
   it("clones without hooks, neutralizes control files, scans, deletes and writes a receipt", async (t) => {
     const r = remote(t);
     writeFileSync(join(r.caller, ".kit.toml"), '[scan]\ndelegates = ["semgrep"]\n');
@@ -158,7 +160,9 @@ describe("kit triage repo --then-scan", () => {
     assert.ok(file && file.startsWith(join(r.caller, ".kit", "triage-scans")));
     assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), receipt);
   });
+});
 
+describe("kit triage repo --then-scan: failures", () => {
   it("fails, keeps no clone and says why when the scan fails or the clone cannot be made", async (t) => {
     const r = remote(t);
     const failed = await triageRepoThenScan("acme/tool", {
@@ -182,7 +186,9 @@ describe("kit triage repo --then-scan", () => {
     assert.equal(missing.receipt.scan, null);
     assert.equal(missing.receipt.clone_deleted, true);
   });
+});
 
+describe("kit triage repo --then-scan: the real scan", () => {
   it(
     "runs the real kit scan --strict in the clone",
     { skip: process.platform === "win32" ? "the fake scanner is a POSIX shell script" : false },
