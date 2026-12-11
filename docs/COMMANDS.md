@@ -308,6 +308,7 @@ Add `--include-tests` to scan them. Directories named `test` or `tests` are stil
 
 `kit check --category security` scans shell scripts, GitHub workflow commands, Dockerfiles, and source files.
 It reports public cloud commands, literal Dockerfile secrets, and guards that contain only a commented `throw` or `return`. It reports the file and line. It does not print secret values.
+The `default branch merge queue or up-to-date rule` row is the security check's one GitHub API read. With a GitHub origin and a `GITHUB_TOKEN` declared in kit secrets, it reads the default branch's rules (`GET /repos/{repo}/rules/branches/{branch}`, a `merge_queue` rule or `strict_required_status_checks_policy`) and classic protection's `required_status_checks.strict` (admin only), GET only. It passes when either requires a merge queue or up-to-date branches, and warns when neither does: pull requests then merge green on their own head and can break main together. Without a token, with rules it cannot read or a failed request, it says `could not read` and never passes; with no GitHub or GitLab origin it adds no row. `kit gha-audit` prints the same row.
 The `browser scripts` row lists the third-party scripts the project ships to browsers: see [BROWSER_SCRIPTS.md](BROWSER_SCRIPTS.md).
 The scan skips generated directories and source files larger than 256 KB. It reports skipped source paths as an incomplete scan.
 
