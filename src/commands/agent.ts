@@ -242,7 +242,10 @@ async function cmdAgentConfig(): Promise<boolean> {
       console.log(`  ${c.red}✗${c.reset} ${r.agent} (${r.file}): ${r.detail}`);
     } else {
       const mark = r.action === "unchanged" ? `${c.dim}=` : `${c.green}✓`;
-      console.log(`  ${mark}${c.reset} ${r.agent} ${c.dim}→ ${r.file} (${r.action})${c.reset}`);
+      const why = r.action === "unchanged" && r.detail.includes(" imports ") ? `: ${r.detail}` : "";
+      console.log(
+        `  ${mark}${c.reset} ${r.agent} ${c.dim}→ ${r.file} (${r.action}${why})${c.reset}`,
+      );
     }
   }
   // Let the agent actually RUN kit: grant read-only kit commands in
@@ -309,7 +312,7 @@ async function cmdAgentConfig(): Promise<boolean> {
       `  ${c.dim}· "use kit" rules block: Claude Code, Codex (+ OpenCode, Kiro, Factory Droid via AGENTS.md), Cursor, Cline, Copilot, Gemini CLI, Augment${c.reset}\n` +
       `  ${c.dim}· Config/secret audit (kit agent-audit): Claude Code, Codex, Cursor, OpenCode (+ generic .mcp.json)${c.reset}\n` +
       `  ${c.dim}· Permission allowlist: Claude Code · personal profile: Codex · auto-capture hooks: Claude Code, Codex${c.reset}\n` +
-      `  ${c.dim}· Blocking install-gate: Claude Code, Codex, Amazon Q, Kiro, Factory Droid, Augment, Antigravity, Gemini CLI, Cursor (hooks), OpenCode (plugin), Cline (PreToolUse shim); Continue has no gate surface (#146)${c.reset}\n` +
+      `  ${c.dim}· Blocking install-gate: Claude Code, Codex, Amazon Q, Kiro, Factory Droid, Augment, Antigravity, Gemini CLI, Cursor (hooks), OpenCode (plugin), Cline (PreToolUse shim), Copilot CLI (preToolUse; a hook timeout fails open); Continue has no gate surface (#146)${c.reset}\n` +
       // pogon (kit-research pogon-vs-kit) and Aider commit outside the agent with --no-verify, and
       // pogon pushes with HUSKY=0: no hook fires, so CI is the floor that still holds.
       `  ${c.dim}Git hooks (${c.reset}${c.bold}kit hooks${c.reset}${c.dim}) are the agent-agnostic floor only for commits that run them: a tool that commits or pushes outside the agent with --no-verify or HUSKY=0 skips them, and then CI's ${c.reset}${c.bold}kit check --category security${c.reset}${c.dim} is the floor. The rules block only advises.${c.reset}`,

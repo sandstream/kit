@@ -1,7 +1,7 @@
 ---
 id: ADR-0014
 title: Each area of kit has a decision owner, and a person owns what cannot be delegated
-status: proposed
+status: accepted
 ---
 
 # ADR-0014: each area of kit has a decision owner
@@ -127,7 +127,9 @@ These rules apply to every level:
 
 ## What this changes today
 
-Nothing. This ADR is proposed and gates nothing. While it is proposed, the person merges every
+Nothing is delegated yet. Accepting this ADR (owner decision, 2026-12-11) adopts the model
+(areas, three decision levels and the rules above), while level B still begins only after every
+item in "What must exist before level B starts" is in place. Until then, the person merges every
 pull request as before.
 
 ## What must exist before level B starts
@@ -155,17 +157,15 @@ Each step is one pull request:
    person must take it out of the parked list first.
 7. Area 6 at level B.
 
-## Open questions for the person
+## Decisions settled on acceptance (2026-12-11)
 
-- **Advise or gate?** With advice, anyone may decide but must ask the owner first. That removes the
-  bottleneck but needs trust. With a gate, the owner can stop a change. This draft lets owners gate
-  level B and only advise in level A areas.
-- **Owner of an area or of a decision?** This draft gives owners to areas. A decision (an ADR) can
-  cross areas. Then the owners of all the areas it touches decide together. The `owner:` field in
+- **Advise or gate?** Owners gate level B changes and only advise in level A areas.
+- **Owner of an area or of a decision?** Owners are assigned per area. A decision (an ADR) that
+  crosses areas is decided together by the owners of the areas it touches; the `owner:` field in
   step 2 can therefore name a list of areas, or `person` for a decision that crosses all of kit,
   such as ADR-0001.
-- **Are eight areas right?** The file sort was by name, not by content. Some files can be in the
-  wrong area. The file list in step 1 will show this.
+- **Are eight areas right?** Start with the eight areas above and verify or adjust them when the
+  explicit file list in step 1 is built.
 
 ## Alternatives considered
 

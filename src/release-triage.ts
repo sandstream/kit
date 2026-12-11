@@ -17,7 +17,8 @@
  */
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { basename } from "node:path";
+import { open } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { inspectArchive } from "./release-archive.js";
 import {
@@ -30,6 +31,7 @@ import {
   checksumUrls,
   githubRelease,
   hashesFor,
+  listGuesses,
   publishedChecksums,
   type ChecksumSource,
   type GithubRelease,
@@ -60,6 +62,8 @@ export interface ReleaseReport {
 export interface ReleaseOptions extends SignatureKeys {
   sha256?: string;
   shasumsText?: string;
+  /** The --checksum list's path, when it was given as a file: signatures next to it are read. */
+  shasumsPath?: string;
   repo?: string;
   accept: ReleaseCheckName[];
 }
@@ -108,20 +112,69 @@ function checksumCheck(actual: string, sources: ChecksumSource[]): ReleaseCheck 
   return { name, status: "fail", detail: `the file is ${actual}; ${why.join("; ")}` };
 }
 
+const MAX_LOCAL = 2 * 1024 * 1024;
+
+/**
+ * A small regular file as text, or null when it is missing, not a regular file or over 2 MB.
+ * Bytes that are not UTF-8 (a binary OpenPGP signature) are kept one char per byte (latin1).
+ */
+async function localText(path: string): Promise<string | null> {
+  let fh;
+  try {
+    fh = await open(path, "r");
+  } catch {
+    return null;
+  }
+  try {
+    const st = await fh.stat();
+    if (!st.isFile() || st.size > MAX_LOCAL) return null;
+    const buf = await fh.readFile();
+    const utf8 = buf.toString("utf8");
+    return Buffer.from(utf8, "utf8").equals(buf) ? utf8 : buf.toString("latin1");
+  } catch {
+    return null;
+  } finally {
+    await fh.close();
+  }
+}
+
+/** Checksum lists next to a local file, guessed by the same names as next to a URL off GitHub. */
+async function localChecksums(file: string, asset: string): Promise<ChecksumSource[]> {
+  const out: ChecksumSource[] = [];
+  const candidates = [`${file}.sha256`, ...listGuesses(asset).map((n) => join(dirname(file), n))];
+  for (const [i, path] of candidates.entries()) {
+    const text = await localText(path);
+    if (text === null) continue;
+    const hashes = hashesFor(text, asset, i === 0);
+    if (hashes.length) out.push({ source: path, hashes, text, path });
+  }
+  return out;
+}
+
+/** Signature files next to a local path, every suffix tried. */
+async function localSignatures(path: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const suffix of SIGNATURE_SUFFIXES) {
+    const text = await localText(`${path}${suffix}`);
+    if (text !== null) out[suffix] = text;
+  }
+  return out;
+}
+
 async function checksumSources(
-  url: string | null,
-  asset: string,
+  { url, file, asset }: { url: string | null; file: string; asset: string },
   release: GithubRelease | null,
   opts: ReleaseOptions,
   deps: ReleaseDeps,
 ): Promise<ChecksumSource[]> {
   if (opts.sha256) return [{ source: "--checksum", hashes: [opts.sha256.toLowerCase()] }];
   if (opts.shasumsText !== undefined) {
-    return [{ source: "--checksum", hashes: hashesFor(opts.shasumsText, asset) }];
+    const text = opts.shasumsText;
+    return [{ source: "--checksum", hashes: hashesFor(text, asset), text, path: opts.shasumsPath }];
   }
   const sources = url
     ? await publishedChecksums(checksumUrls(url, asset, release), asset, deps)
-    : [];
+    : await localChecksums(file, asset);
   const digest = release?.assets.find((a) => a.name === asset)?.digest;
   if (digest) sources.push({ source: "the GitHub asset digest", hashes: [digest] });
   return sources;
@@ -176,6 +229,18 @@ async function signatureCheck(
         signatures: listSigs,
       });
     }
+  } else {
+    // A local file: read the signatures next to it, as the URL path reads them next to the URL.
+    const signatures = await localSignatures(ctx.file);
+    files.push({ label: ctx.asset, bytes: () => createReadStream(ctx.file), signatures });
+  }
+  for (const list of ctx.lists.filter((l) => l.path && l.text !== undefined)) {
+    const text = Buffer.from(list.text!);
+    files.push({
+      label: basename(list.path!),
+      bytes: () => Readable.from([text]),
+      signatures: await localSignatures(list.path!),
+    });
   }
   const result = await checkSignatures(files, opts);
   return { name: "signature", ...result };
@@ -264,7 +329,7 @@ export async function triageRelease(
   const asset = gh?.asset ?? (url ? decodeSafe(urlFileName(url)) : basename(file));
   const release = gh && deps.githubApi ? await githubRelease(gh, deps.githubApi, deps) : null;
   const sha256 = await sha256File(file);
-  const lists = await checksumSources(url, asset, release, opts, deps);
+  const lists = await checksumSources({ url, file, asset }, release, opts, deps);
   const archive = await inspectArchive(file);
   const checks: ReleaseCheck[] = [
     checksumCheck(sha256, lists),

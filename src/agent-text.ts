@@ -12,6 +12,10 @@
  * copy after the first, in path order, so it is the text a reader could drop and keep one copy of.
  * Per harness, the same count over only the files that harness reads: what it loads twice.
  *
+ * A harness that expands `@path` imports (Claude Code in `CLAUDE.md`, Gemini CLI in `GEMINI.md`)
+ * reads the imported files too, so each one is credited to that harness, once
+ * (`src/utils/instruction-imports.ts`: bounded depth, inside the project only).
+ *
  * Read-only and deterministic: it reads files, bounded (`readInstructionFile`: 1 MB a file, symlinks
  * followed, special files refused), and runs nothing they name.
  */
@@ -24,6 +28,7 @@ import {
   readInstructionFile,
   type InstructionCoverageGap,
 } from "./instruction-scan-files.js";
+import { IMPORT_DEPTH, resolveImports } from "./utils/instruction-imports.js";
 
 /** A line shorter than this (headings like `## Tests`, fences, list markers) is not counted as shared. */
 const MIN_SHARED_LINE_BYTES = 20;
@@ -393,10 +398,54 @@ function byHarness(reads: Read[]): AgentTextHarness[] {
   });
 }
 
+/**
+ * Credit each file an instruction file imports to the harnesses that expand its imports: a file
+ * already listed gains the harness, any other file is listed for that harness alone.
+ */
+function withImports(root: string, reads: Read[]): Read[] {
+  const byPath = new Map(reads.map((r) => [r.path, r]));
+  const credit = new Map<string, Set<string>>();
+  for (const r of reads) {
+    if (r.kind !== "instructions") continue;
+    for (const harness of r.harnesses) {
+      const depth = IMPORT_DEPTH[harness];
+      if (depth === undefined) continue;
+      for (const rel of resolveImports(root, r.path, depth, readInstructionFile)) {
+        const set = credit.get(rel) ?? new Set<string>();
+        set.add(harness);
+        credit.set(rel, set);
+      }
+    }
+  }
+  for (const [rel, harnesses] of credit) {
+    const known = byPath.get(rel);
+    if (known) {
+      known.harnesses = [...new Set([...known.harnesses, ...harnesses])];
+      continue;
+    }
+    const abs = join(root, ...rel.split("/"));
+    const text = readInstructionFile(abs);
+    const bytes = text === null ? sizeOf(abs) : Buffer.byteLength(text, "utf8");
+    const read: Read = {
+      path: rel,
+      kind: "instructions",
+      harnesses: [...harnesses],
+      text,
+      bytes,
+      symlink: isSymlink(abs),
+    };
+    byPath.set(rel, read);
+  }
+  return [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
 /** The inventory of `root`. */
 export function agentText(root: string): AgentTextReport {
   const { paths, gaps } = discover(root);
-  const reads = paths.map((rel) => readOne(root, rel)).filter((r): r is Read => r !== null);
+  const reads = withImports(
+    root,
+    paths.map((rel) => readOne(root, rel)).filter((r): r is Read => r !== null),
+  );
   const sharing = shared(reads);
   const files: AgentTextFile[] = reads.map((r, i) => ({
     path: r.path,
