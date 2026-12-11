@@ -32,6 +32,9 @@ export interface ComplexityFinding {
   fn: string;
   ccn: number;
   length: number;
+  /** TypeScript engine only: deepest control-structure nesting and cognitive complexity. */
+  nesting?: number;
+  cognitive?: number;
   kind?: "function" | "module" | "initializer" | "static-block";
   metricVersion?: string;
   identity?: string;
