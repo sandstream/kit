@@ -51,7 +51,7 @@ import {
   hasLockableContext,
   gcpProjectMismatch,
 } from "../context-lock.js";
-import { resolveInitServices, userDefaultsPath } from "../user-defaults.js";
+import { resolveInitSecretStore, resolveInitServices, userDefaultsPath } from "../user-defaults.js";
 import { cmdInstall } from "./install.js";
 import { cmdLogin } from "./login.js";
 import { cmdSecrets } from "./secrets.js";
@@ -549,22 +549,34 @@ async function warnPlaintextSecrets(): Promise<void> {
 
 /**
  * Order of authority: an explicit --store flag, then a binding the repo already carries
- * (.infisical.json / doppler.yaml), then a human at a real terminal. If none answered, the
- * store stays UNDEFINED and `[secrets]` is not written: kit does not pick a vault for the
- * user. It used to default to 1Password, and because `promptSelect` returns its `recommended`
- * option without a TTY, agents and CI got op:// refs into a vault they never used.
+ * (.infisical.json / doppler.yaml), then the user's standing preference in
+ * `~/.kit/defaults.toml` (`[init] secrets_store`), then a human at a real terminal. If none
+ * answered, the store stays UNDEFINED and `[secrets]` is not written: kit does not pick a
+ * vault for the user. It used to default to 1Password, and because `promptSelect` returns
+ * its `recommended` option without a TTY, agents and CI got op:// refs into a vault they
+ * never used.
  */
 async function chooseSecretStore(nonInteractive: boolean): Promise<SecretsStore | undefined> {
   const flagStore = flagValue(process.argv, "--store") as SecretsStore | undefined;
   const detectedStore = await detectSecretStore(async (p) => existsSync(resolve(process.cwd(), p)));
-  let chosenStore: SecretsStore | undefined = flagStore ?? detectedStore ?? undefined;
-  if (!flagStore && detectedStore) {
+  const resolved = resolveInitSecretStore(flagStore, detectedStore);
+  if (resolved.unknown) {
     console.log(
-      `  ${c.green}✓${c.reset} Detected ${c.bold}${detectedStore}${c.reset} config in repo — using it as the secret backend.\n`,
+      `  ${c.yellow}!${c.reset} ${userDefaultsPath()}: unknown [init] secrets_store "${resolved.unknown}" (ignored).\n`,
     );
   }
+  if (resolved.source === "detected" && resolved.store) {
+    console.log(
+      `  ${c.green}✓${c.reset} Detected ${c.bold}${resolved.store}${c.reset} config in repo — using it as the secret backend.\n`,
+    );
+  } else if (resolved.source === "defaults" && resolved.store) {
+    console.log(
+      `  ${c.green}✓${c.reset} Using ${c.bold}${resolved.store}${c.reset} from ${userDefaultsPath()} as the default secret backend.\n`,
+    );
+  }
+  let chosenStore: SecretsStore | undefined = resolved.store;
   if (nonInteractive || flagStore) return chosenStore;
-  const opts = [
+  const baseOpts = [
     { value: "1password", label: "1Password", hint: "interactive signin via op CLI" },
     { value: "infisical", label: "Infisical", hint: "self-hosted or cloud, token-based" },
     { value: "vault", label: "HashiCorp Vault", hint: "KV v2 paths" },
@@ -574,7 +586,10 @@ async function chooseSecretStore(nonInteractive: boolean): Promise<SecretsStore 
     { value: "doppler", label: "Doppler", hint: "doppler login required" },
     { value: "bitwarden", label: "Bitwarden", hint: "bw login + unlock required" },
     { value: "env", label: "env (no vault)", hint: "not recommended — use only for local dev" },
-  ].map((o) => ({ ...o, recommended: o.value === chosenStore }));
+  ];
+  const opts = baseOpts
+    .map((o) => ({ ...o, recommended: o.value === chosenStore }))
+    .sort((a, b) => Number(b.recommended) - Number(a.recommended));
   chosenStore = (await promptSelect("Secret backend?", opts)) as SecretsStore;
   console.log();
   return chosenStore;
