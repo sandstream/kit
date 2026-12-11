@@ -8,7 +8,7 @@ import { chmod, lstat, mkdir, open, readFile, rename, rm, writeFile } from "node
 import { constants, existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
-import { isKitGateCommand, kitGateInvocation } from "./kit-gate-command.js";
+import { antigravityGateLine, isKitGateCommand, kitGateInvocation } from "./kit-gate-command.js";
 import {
   detectOpenCodeVersion,
   isV1OnlyPlugin,
@@ -353,7 +353,9 @@ export async function installInstallGateAntigravity(
   if ("action" in read) return read;
   const { config, existed } = read;
   const migrated = migrateLegacyAntigravity(config);
-  const desired = `${kitGateInvocation()} --format antigravity`;
+  // Fail closed when kit cannot answer; Antigravity itself fails open (antigravityGateLine).
+  const plain = `${kitGateInvocation()} --format antigravity`;
+  const desired = process.platform === "win32" ? plain : antigravityGateLine(plain);
   const current = config[ANTIGRAVITY_HOOK_NAME] as AntigravityHook | undefined;
   const groups = Array.isArray(current?.PreToolUse)
     ? (current.PreToolUse as SettingsHookGroup[])

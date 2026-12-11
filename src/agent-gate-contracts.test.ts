@@ -37,6 +37,16 @@ import {
 import { generateKitCmdWrapper } from "./kit-wrapper.js";
 import { detectOpenCodeVersion } from "./opencode-gate.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
+import {
+  ANTIGRAVITY_UNAVAILABLE_DENY,
+  antigravityGateLine,
+  kitGateInvocation,
+} from "./kit-gate-command.js";
+
+// The line kit writes for Antigravity on this platform.
+const PLAIN_LINE = `${kitGateInvocation()} --format antigravity`;
+const ANTIGRAVITY_LINE =
+  process.platform === "win32" ? PLAIN_LINE : antigravityGateLine(PLAIN_LINE);
 
 const cli = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
 const POSIX = process.platform !== "win32";
@@ -313,7 +323,7 @@ describe("Antigravity: hooks.json is keyed by hook name", () => {
       const kit = cfg[ANTIGRAVITY_HOOK_NAME];
       assert.equal(kit.enabled, true);
       assert.equal(kit.PreToolUse.length, 1);
-      assert.ok(kit.PreToolUse[0].hooks[0].command.endsWith("gate-bash --format antigravity"));
+      assert.equal(kit.PreToolUse[0].hooks[0].command, ANTIGRAVITY_LINE);
       assert.equal((await installInstallGateAntigravity(dir)).action, "unchanged");
     });
   }
@@ -326,6 +336,47 @@ describe("Antigravity: hooks.json is keyed by hook name", () => {
     assert.deepEqual(Object.keys(parsed).sort(), ["decision", "reason"]);
     assert.equal(parsed.decision, "deny");
     assert.match(String(parsed.reason), /some-untriaged-pkg/);
+  });
+
+  // agy, measured 2026-12-11: a hook that exits non-zero lets the call through. A missing kit binary
+  // (127) and kit 7.10.0's deny (printed, then exit 2) both did; the wrapped line refused them.
+  const sh = (gate: string) =>
+    spawnSync("sh", ["-c", antigravityGateLine(gate)], { encoding: "utf8" });
+  it("answers for kit when kit cannot, keeps kit's answer, and always exits 0", (t) => {
+    if (process.platform === "win32")
+      return t.skip("the wrapper is POSIX sh; Windows keeps the plain line");
+    const cases: [string, string][] = [
+      ["/nonexistent/kit gate-bash --format antigravity", ANTIGRAVITY_UNAVAILABLE_DENY],
+      ["echo crashed >&2; exit 1", ANTIGRAVITY_UNAVAILABLE_DENY],
+      [
+        `printf '%s' '{"decision":"deny","reason":"r"}'; exit 2`,
+        '{"decision":"deny","reason":"r"}',
+      ],
+      [`printf '%s' '{"decision":"allow"}'`, '{"decision":"allow"}'],
+    ];
+    for (const [gate, answer] of cases) {
+      const r = sh(gate);
+      assert.equal(r.status, 0, gate);
+      assert.equal(r.stdout, `${answer}\n`, gate);
+      JSON.parse(r.stdout);
+    }
+  });
+
+  it("upgrades the plain line an older kit wrote", async (t) => {
+    if (process.platform === "win32") return t.skip("Windows keeps the plain line");
+    const dir = project(t, ".agents");
+    const path = join(dir, ".agents", "hooks.json");
+    const group = { matcher: "run_command", hooks: [{ type: "command", command: PLAIN_LINE }] };
+    writeFileSync(
+      path,
+      JSON.stringify({ [ANTIGRAVITY_HOOK_NAME]: { enabled: true, PreToolUse: [group] } }),
+    );
+    assert.equal((await installInstallGateAntigravity(dir)).action, "updated");
+    const hooks = json(path)[ANTIGRAVITY_HOOK_NAME].PreToolUse[0].hooks;
+    assert.deepEqual(
+      hooks.map((h: { command: string }) => h.command),
+      [ANTIGRAVITY_LINE],
+    );
   });
 
   it("refuses to overwrite a hooks.json it cannot parse", async (t) => {
