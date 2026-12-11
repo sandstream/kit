@@ -34,6 +34,22 @@ describe("install gate: Windows shells carry an install", () => {
     ["PowerShell.exe -ExecutionPolicy Bypass npm i gate-fixture", "npm:gate-fixture"],
     ["cmd /q/c npm i gate-fixture", "npm:gate-fixture"],
     ["cmd /e:on/c npm i gate-fixture", "npm:gate-fixture"],
+    // kit-research ecc-vs-kit (2026-12-10 follow-up, ECC #2961): PowerShell colon syntax
+    // (`-Command:<payload>`, `-c:<payload>`, `-EncodedCommand:<b64>`, `-ec:<b64>`) and
+    // braced `${ExecutionContext}.InvokeCommand.InvokeScript(...)` bypassed the gate.
+    [`pwsh -EncodedCommand:${encoded("npm install gate-fixture")}`, "npm:gate-fixture"],
+    [`pwsh -ec:${encoded("npm install gate-fixture")}`, "npm:gate-fixture"],
+    [`powershell -EncodedCommand:${encoded("npm install gate-fixture")}`, "npm:gate-fixture"],
+    [`powershell /ec:${encoded("pip install gate-fixture")}`, "pip:gate-fixture"],
+    ['pwsh -Command:"npm install gate-fixture"', "npm:gate-fixture"],
+    ['pwsh -c:"npm install gate-fixture"', "npm:gate-fixture"],
+    ['powershell -Command:"npm install gate-fixture"', "npm:gate-fixture"],
+    ['powershell /Command:"pip install gate-fixture"', "pip:gate-fixture"],
+    ["pwsh -c:npm install gate-fixture", "npm:gate-fixture"],
+    [
+      "pwsh -Command \"${ExecutionContext}.InvokeCommand.InvokeScript('npm install gate-fixture')\"",
+      "npm:gate-fixture",
+    ],
   ];
   for (const [command, ref] of carriers) {
     it(`gates the install inside: ${command}`, () => {

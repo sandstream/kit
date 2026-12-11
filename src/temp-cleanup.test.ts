@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { rmTemp } from "./temp-cleanup.test-support.js";
+import { retriesRmError, rmTemp } from "./temp-cleanup.test-support.js";
 
 const srcDir = dirname(fileURLToPath(import.meta.url));
 
@@ -47,6 +47,19 @@ describe("rmTemp", () => {
     rmTemp(dir);
     rmTemp(dir);
     assert.throws(() => readdirSync(dir), { code: "ENOENT" });
+  });
+
+  it("retries the codes Windows reports while a file is briefly held, and nothing else", () => {
+    // EPERM failed a cleanup hook on a Windows shard (kit-own-hook temp dir) while only EBUSY
+    // was retried; EBUSY on rmdir failed another after Node's own retries.
+    for (const code of ["EBUSY", "EPERM", "EACCES", "ENOTEMPTY"]) {
+      assert.equal(retriesRmError("win32", code), true, code);
+      assert.equal(retriesRmError("linux", code), false, code);
+      assert.equal(retriesRmError("darwin", code), false, code);
+    }
+    for (const code of ["ENOENT", "EINVAL", undefined]) {
+      assert.equal(retriesRmError("win32", code), false, String(code));
+    }
   });
 
   it(

@@ -172,7 +172,7 @@ const HOOKS = [
         payload,
       ),
     payload: antigravity,
-    blocks: (r: Result) => lastJson(r.stdout).decision === "deny" && r.status === 2,
+    blocks: (r: Result) => lastJson(r.stdout).decision === "deny" && r.status === 0,
   },
 ];
 
@@ -317,6 +317,16 @@ describe("Antigravity: hooks.json is keyed by hook name", () => {
       assert.equal((await installInstallGateAntigravity(dir)).action, "unchanged");
     });
   }
+
+  it("exits 0 with a strict protojson deny on stdout so workspace hooks do not fail open", (t) => {
+    const dir = project(t, ".agents");
+    const r = gate(dir, antigravity(INSTALL), "antigravity");
+    assert.equal(r.status, 0, r.stderr);
+    const parsed = JSON.parse(r.stdout.trim()) as Record<string, unknown>;
+    assert.deepEqual(Object.keys(parsed).sort(), ["decision", "reason"]);
+    assert.equal(parsed.decision, "deny");
+    assert.match(String(parsed.reason), /some-untriaged-pkg/);
+  });
 
   it("refuses to overwrite a hooks.json it cannot parse", async (t) => {
     const dir = project(t, ".agents");

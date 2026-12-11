@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
 import { createCliContractFixture } from "./cli-contract.test-support.js";
@@ -118,6 +118,8 @@ for (const { verb, args, own, wrong } of cases) {
 it("the installation recorder catches the CLI's default triage attempt without executing it", (t) => {
   const fixture = createCliContractFixture();
   t.after(() => fixture.cleanup());
+  // kit writes its triage skill only into an existing ~/.claude (Claude Code detected).
+  mkdirSync(join(fixture.env.HOME!, ".claude"), { recursive: true });
   const marker = installAttemptRecorder(fixture);
   const result = fixture.run(["create-plugin", "contract-probe"]);
   assert.equal(result.status, 0, result.stderr);

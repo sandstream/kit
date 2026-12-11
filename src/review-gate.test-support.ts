@@ -37,6 +37,12 @@ export interface FakeGitHub {
   rules?: string | null;
   /** A path fragment that answers with this status. */
   fail?: { match: string; status: number };
+  /** The default branch's rules/branches answer; default none. */
+  branchRules?: unknown[];
+  /** behind_by of the compare from the default branch's head to HEAD; default 0. */
+  behind?: number;
+  /** The default branch's .kit.toml text; null or unset for absent (404). */
+  kitToml?: string | null;
   /** The head the second read of the pull request returns. */
   headAfter?: string;
 }
@@ -73,6 +79,9 @@ function routes(fake: FakeGitHub, url: URL, pullReads: number): Record<string, (
       200,
       { check_runs: page(fake.mainRuns ?? [], url) },
     ],
+    "/repos/o/r/rules/branches/main": () => [200, page(fake.branchRules ?? [], url)],
+    [`/repos/o/r/compare/${MAIN}...${HEAD}`]: () => [200, { behind_by: fake.behind ?? 0 }],
+    "/repos/o/r/contents/.kit.toml": () => (fake.kitToml == null ? [404, {}] : [200, fake.kitToml]),
     "/repos/o/r/contents/.github/kit-protected-paths.json": () =>
       fake.rules == null ? [404, {}] : [200, fake.rules],
   };

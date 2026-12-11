@@ -44,8 +44,18 @@ export type Source =
   | { kind: "github-file"; repo: string; path: string }
   /** A vendor's public list of supported API versions; `pinned` is the one kit sends. */
   | { kind: "api-versions"; url: string; pinned: string }
-  /** A vendor's public OpenAPI spec; `paths` are the ones kit's plugin calls. */
-  | { kind: "openapi-paths"; url: string; paths: string[]; acknowledged?: Record<string, string> }
+  /**
+   * A vendor's public OpenAPI spec; `paths` are the ones kit's plugin calls, written as the spec
+   * writes them. `base` is the prefix kit's calls carry that the spec keeps in its server URL
+   * (Sentry's `/api/0`); the observer ignores it, and the contract test strips it from the calls.
+   */
+  | {
+      kind: "openapi-paths";
+      url: string;
+      paths: string[];
+      base?: string;
+      acknowledged?: Record<string, string>;
+    }
   | { kind: "none"; reason: string };
 
 export interface WatchEntry {
@@ -130,6 +140,9 @@ export const WATCH_HOSTS = new Set([
   "api.snyk.io",
   "api.supabase.com",
   "openapi.vercel.sh",
+  // Sentry publishes its OpenAPI spec only as a file in getsentry/sentry-api-schema (16 MB, over
+  // the contents API's 1 MB limit), so it is read raw.
+  "raw.githubusercontent.com",
 ]);
 
 /** Names and versions from the contract and from registries, before they reach a URL or a report. */

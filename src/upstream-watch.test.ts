@@ -251,15 +251,42 @@ describe("contracts/upstream-watch.json", () => {
       assert.ok(source(e.owner).includes(`"${e.source.pinned}"`), `${e.id} ↔ ${e.owner}`);
     }
   });
+});
+
+describe("contracts/upstream-watch.json openapi-paths rows", () => {
+  const contract = JSON.parse(
+    readFileSync(join(ROOT, "contracts", "upstream-watch.json"), "utf8"),
+  ) as { entries: WatchEntry[] };
+  const source = (file: string) => readFileSync(join(ROOT, file), "utf8");
+
+  it("watches the Sentry plugin's REST paths, not a CLI it never runs", () => {
+    const sentry = contract.entries.filter((x) => x.owner.includes("kit-plugin-sentry"));
+    assert.deepStrictEqual(
+      sentry.map((x) => [x.id, x.source.kind]),
+      [["plugin-sentry/paths", "openapi-paths"]],
+    );
+    assert.doesNotMatch(source("packages/kit-plugin-sentry/src/mgmt-api.ts"), /sentry-cli/);
+  });
 
   it("declares exactly the versioned paths the plugin calls", () => {
     for (const e of contract.entries) {
       if (e.source.kind !== "openapi-paths") continue;
+      const code = source(e.owner);
+      const base = e.source.base;
+      const literal = base
+        ? new RegExp(`${base.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}(/[^\`"'?\\s]+)`, "g")
+        : /(\/v\d+\/[^`"'?\s]+)/g;
       const called = new Set(
-        [...source(e.owner).matchAll(/\/v\d+\/[^`"'?\s]+/g)].map((m) =>
-          normalizePath(m[0].replace(/\$\{client\.\w+\}.*$|\$\{sep\}.*$/, "")),
+        [...code.matchAll(literal)].map((m) =>
+          normalizePath(m[1].replace(/\$\{client\.\w+\}.*$|\$\{sep\}.*$/, "")),
         ),
       );
+      // A call built as `${issuePath(...)}events/` appends a segment to every path such a helper
+      // returns, which all end in a parameter (Sentry's org-scoped and short issue forms).
+      for (const [, segment] of code.matchAll(/\$\{\w+Path\([^)]*\)\}([a-z][a-z-]*)\//g)) {
+        for (const p of [...called].filter((c) => c.endsWith("/{}"))) called.add(`${p}/${segment}`);
+      }
+      assert.ok(called.size > 0, `${e.id}: no calls found in ${e.owner}`);
       const declared = new Set(e.source.paths.map(normalizePath));
       assert.deepStrictEqual([...declared].sort(), [...called].sort(), e.id);
       for (const path of Object.keys(e.source.acknowledged ?? {})) {
