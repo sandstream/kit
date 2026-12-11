@@ -4,6 +4,7 @@
  * routes the branch to a person. `flag_faked_calls` is a switch, not a number: set, any network
  * call replaced by a random pick fails the run. kit measures; whether the growth is wanted is theirs to judge.
  */
+import { parse } from "smol-toml";
 import { z } from "zod";
 
 import type { ScopeReport } from "./scope.js";
@@ -16,11 +17,28 @@ export const ReviewSchema = z
     max_new_files: z.number().int().nonnegative().optional(),
     /** Test lines added ÷ all lines added, from 0 to 1. */
     max_test_share: z.number().min(0).max(1).optional(),
+    /**
+     * `kit review gate`: a pull request whose head is more than this many commits behind the
+     * default branch holds until it is updated. Read from the default branch's .kit.toml.
+     */
+    max_behind: z.number().int().nonnegative().optional(),
     /** true: a network call replaced by a random pick (a possible stub) fails the run. */
     flag_faked_calls: z.boolean().optional(),
   })
   .passthrough()
   .optional();
+
+/**
+ * `[review] max_behind` from the text of a .kit.toml, or undefined when it is unset. A file that
+ * does not parse, or a value that is not a whole number of 0 or more, throws: the gate reads that
+ * as unread, never as unset.
+ */
+export function maxBehindFromToml(text: string): number | undefined {
+  const review = (parse(text) as { review?: unknown }).review;
+  if (review === undefined) return undefined;
+  const parsed = ReviewSchema.parse(review);
+  return parsed?.max_behind;
+}
 
 export type ReviewConfig = NonNullable<z.infer<typeof ReviewSchema>>;
 

@@ -136,6 +136,10 @@ export const NEXT_STEPS = {
   },
 
   // Changes to the machine's own security (ca-trust-store, install-gate-tamper, install-gate-persistence).
+  "installs a remote-access agent": {
+    // Remote access hands control of the machine to someone outside the session (install-gate-remote-access).
+    person: "a remote-access agent gives someone outside the session control of the machine",
+  },
   "changes trusted root certificates": {
     // A trusted root intercepts TLS for every program on the machine; no project needs it changed.
     person: "a trusted root reaches every program on the machine, not only this project",

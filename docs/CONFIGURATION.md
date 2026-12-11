@@ -28,7 +28,7 @@ kit accepts **29 sections**.
 | [`[memory]`](#memory) | Memory capture and PAL behaviour, including this project's sensitivity class. | `kit memory` |
 | [`[policy]`](#policy) | Which vendor writes an agent may perform, pre-approved by operation, and whether the install gate refuses the untriaged scripts it names. | `kit governance` |
 | [`[projects]`](#projects) | The project directories of a repository that holds several projects. | `kit check` |
-| [`[review]`](#review) | Opt-in thresholds for `kit scope`: growth over the branch's first commit, files outside its file set, and the test share of lines added. | `kit scope` |
+| [`[review]`](#review) | Opt-in thresholds for `kit scope` (growth over the branch's first commit, files outside its file set, the test share of lines added) and for `kit review gate` (`max_behind`: how many commits a pull request may be behind the default branch). | `kit scope` |
 | [`[scan]`](#scan) | Scanner settings: which delegates run, the GuardDog toggle, a vault project for scanner tokens, container images to scan (images, images_from_dockerfiles), reviewed exceptions for the staged-secret scan ([[scan.allow]]), the client-exposed env allowlist, strict_pins, exploit_intel (CISA KEV and FIRST EPSS marks on kit scan findings), and advisories (opt in: `kit check` asks OSV for advisories per direct dependency and sends package names and versions to api.osv.dev). | `kit scan --list-delegates` |
 | [`[secrets]`](#secrets) | Which vault backs this project's secrets, and the key names it needs. | `kit secrets` |
 | [`[services]`](#services) | External CLIs this project authenticates against, with the login and check command for each. | `kit login` |
@@ -267,15 +267,16 @@ Set up with `kit check`.
 
 ## review
 
-Opt-in thresholds for `kit scope`: growth over the branch's first commit, files outside its file set, and the test share of lines added.
+Opt-in thresholds for `kit scope` (growth over the branch's first commit, files outside its file set, the test share of lines added) and for `kit review gate` (`max_behind`: how many commits a pull request may be behind the default branch).
 
-**What it buys.** A branch that grows past the numbers a person set fails `kit scope` and asks that person to look, instead of growing round after round unnoticed. Unset, `kit scope` only reports.
+**What it buys.** A branch that grows past the numbers a person set fails `kit scope` and asks that person to look, instead of growing round after round unnoticed. With `max_behind`, `kit review gate` and kit's reviewer App, reading it from the default branch's .kit.toml, hold a pull request more than that many commits behind main, and one behind at all while main's required CI is still running; a value that is not a whole number of 0 or more makes the gate incomplete. Unset, both only report.
 
 ```toml
 [review]
 max_growth = 2.0
 max_new_files = 10
 max_test_share = 0.5
+max_behind = 5
 ```
 
 Set up with `kit scope`.

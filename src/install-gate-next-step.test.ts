@@ -63,6 +63,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "changes who can access or change the repository": {
     command: "gh repo edit --visibility public",
   },
+  "installs a remote-access agent": { command: "winget install AnyDeskSoftwareGmbH.AnyDesk" },
   "changes trusted root certificates": { command: "sudo update-ca-certificates" },
   "weakens a security control": { command: "systemctl stop firewalld" },
   "installs persistence": { command: "echo '@reboot /tmp/x' | crontab -" },

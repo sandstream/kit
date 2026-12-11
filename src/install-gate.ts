@@ -48,6 +48,7 @@ import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
 import { tamperRefusal } from "./install-gate-tamper.js";
 import { persistenceRefusal } from "./install-gate-persistence.js";
+import { remoteAccessRefusal } from "./install-gate-remote-access.js";
 import { exfilRefusal } from "./install-gate-exfil.js";
 import { nestedAgentRefusal } from "./nested-agent-bypass.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
@@ -1206,6 +1207,7 @@ function bareRefusal(command: string, cwd: string, probe: InstallProbe): string 
 /** Changes to the machine an agent never makes: trusted roots, security controls, persistence. */
 function machineRefusal(heredocs: { command: string; expansions: string[] }): Refusal | null {
   return (
+    refusalOf(remoteAccessRefusal(heredocs), "installs a remote-access agent") ??
     refusalOf(caTrustRefusal(heredocs), "changes trusted root certificates") ??
     refusalOf(tamperRefusal(heredocs), "weakens a security control") ??
     refusalOf(persistenceRefusal(heredocs), "installs persistence")

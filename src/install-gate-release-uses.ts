@@ -259,6 +259,22 @@ export function runOperand(argv: string[]): string | null {
   return pathLike(first) ? first : null;
 }
 
+/**
+ * The URL msiexec downloads and runs itself: `msiexec /i https://…` in any switch order, directly
+ * or through `Start-Process` or `start`. That is a fetch and a run in one word, like `curl | sh`.
+ * A local package, or an uninstall by product code (`/x {GUID}`), is null.
+ */
+export function selfFetchedPackage(argv: string[]): string | null {
+  const head = headName(argv[0] ?? "");
+  if (STARTERS.has(head)) {
+    const started = startedProgram(argv);
+    return started ? selfFetchedPackage(started) : null;
+  }
+  if (head !== "msiexec") return null;
+  const pkg = msiexecPackage(argv.slice(1));
+  return pkg !== null && /^https?:\/\//i.test(pkg) ? pkg : null;
+}
+
 const BUILDERS = new Set(["make", "gmake", "cmake", "ninja", "meson", "scons"]);
 
 /** True for a build tool, which runs build files from the directory it is in (or `-C dir`). */
