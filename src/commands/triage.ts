@@ -178,6 +178,9 @@ async function evaluate(
     const { skillInstructionLines } = await import("../triage-skill-instructions.js");
     const lines = skillInstructionLines(target);
     if (lines) console.log(`${lines.join("\n")}\n`);
+    const { paddedLineTriageLines } = await import("../padded-lines.js");
+    const padded = paddedLineTriageLines(target);
+    if (padded) console.log(`${padded.join("\n")}\n`);
   }
 
   const sandboxClean = await requestedSandbox(type, target, sandbox);
