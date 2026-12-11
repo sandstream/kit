@@ -1,0 +1,3 @@
+### Fixed
+
+- **`kit agent-config` writes its block once when `CLAUDE.md` imports `AGENTS.md`.** A `CLAUDE.md` of `@AGENTS.md` got the managed block as well as `AGENTS.md` (11 → 1,180 B and 28 → 1,197 B), so Claude Code, which expands the import, loaded it twice. When a rules file of a harness that expands `@path` imports (Claude Code, Gemini CLI) imports another target's rules file inside the project, the block now goes into the imported file only, and the importing file is left as is. `agent block liveness` judges that harness by the imported file (`AGENTS.md (Claude Code, through CLAUDE.md)`). `AGENTS.md` importing `CLAUDE.md` still gets its own block, because Codex expands no imports.
