@@ -20,7 +20,12 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { resolveToolBin } from "./utils/resolveTool.js";
-import { classifyToolPath, type ToolProvenance, type ToolSource } from "./tool-provenance.js";
+import {
+  classifyToolPath,
+  provenanceMismatch,
+  type ToolProvenance,
+  type ToolSource,
+} from "./tool-provenance.js";
 import {
   latestVersion,
   judgeDrift,
@@ -258,6 +263,25 @@ export async function resolveLockEntries(
   // A lock that contradicts its own declaration reads as in sync while it is not.
   if (mismatches.length > 0) throw lockMismatchError(mismatches);
   return out;
+}
+
+/**
+ * True when an existing `cli-lock.json` is missing a declared tool or records a provenance
+ * (such as `"manual"` written before `mise` was installed) that contradicts what is installed now.
+ */
+export async function cliLockNeedsRefresh(
+  declared: Record<string, string> | undefined,
+  locked: Record<string, { source?: string }>,
+  describe: (name: string) => Promise<Pick<ToolFacts, "provenance">> = (n) => describeTool(n),
+): Promise<boolean> {
+  if (!declared) return false;
+  for (const name of Object.keys(declared)) {
+    const entry = locked[name];
+    if (!entry) return true;
+    const { provenance } = await describe(name);
+    if (provenance && provenanceMismatch(entry.source, provenance).mismatch) return true;
+  }
+  return false;
 }
 
 /**
