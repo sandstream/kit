@@ -185,7 +185,7 @@ it("requires a reason for each inline suppression", async (t) => {
   const results = await checkCodeGuardrails(f.root);
   assert.deepEqual(
     results.map((row) => row.status),
-    ["pass", "pass", "pass"],
+    ["pass", "pass", "pass", "pass"],
   );
   for (const reason of ["", "x", " short   "]) {
     f.put(
@@ -334,7 +334,7 @@ it("skips generated test-report trees instead of warning that they were not scan
   const results = await checkCodeGuardrails(f.root);
   assert.deepEqual(
     results.map((row) => row.status),
-    ["pass", "pass", "pass"],
+    ["pass", "pass", "pass", "pass"],
   );
   assert.ok(results.every((row) => row.didNotRun !== true));
 });
