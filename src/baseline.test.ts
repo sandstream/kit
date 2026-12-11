@@ -9,6 +9,7 @@ import {
   saveBaseline,
   baselineGet,
   baselineSet,
+  droppedEntries,
   BASELINE_FILE,
   type Baseline,
 } from "./baseline.js";
@@ -227,5 +228,42 @@ describe("saveBaseline", () => {
     } finally {
       rmTemp(dir);
     }
+  });
+});
+
+describe("droppedEntries (a re-freeze prunes stale keys)", () => {
+  it("names each frozen entry that matches no current finding, not a changed value", () => {
+    const before: Baseline = {
+      version: 1,
+      generated: "x",
+      categories: {
+        standards: {
+          complexity: ["v1:src/a.ts:function:gone#0", "v1:src/a.ts:function:kept#0"],
+          complexity_metrics: [
+            "v1:src/a.ts:function:gone#0|ccn=20|length=90",
+            "v1:src/a.ts:function:kept#0|ccn=30|length=95",
+          ],
+          size_metrics: ["src/big.ts|lines=700"],
+          duplication: ["src/a.ts|src/b.ts", "src/c.ts|src/d.ts"],
+        },
+      },
+    };
+    const after = structuredClone(before);
+    // What `kit standards freeze` does: replace every key with the current findings.
+    baselineSet(after, "standards", "complexity", ["v1:src/a.ts:function:kept#0"]);
+    baselineSet(after, "standards", "complexity_metrics", [
+      "v1:src/a.ts:function:kept#0|ccn=28|length=95",
+    ]);
+    baselineSet(after, "standards", "size_metrics", ["src/big.ts|lines=650"]);
+    baselineSet(after, "standards", "duplication", ["src/c.ts|src/d.ts"]);
+    assert.deepEqual(droppedEntries(before, after), [
+      { category: "standards", key: "complexity", entry: "v1:src/a.ts:function:gone#0" },
+      {
+        category: "standards",
+        key: "complexity_metrics",
+        entry: "v1:src/a.ts:function:gone#0|ccn=20|length=90",
+      },
+      { category: "standards", key: "duplication", entry: "src/a.ts|src/b.ts" },
+    ]);
   });
 });

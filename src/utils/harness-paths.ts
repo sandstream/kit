@@ -84,9 +84,7 @@ const COPILOT_HOOKS = "docs.github.com/en/copilot/reference/hooks-configuration 
 const COPILOT_INSTRUCTIONS =
   "docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions (read 2026-12-05)";
 
-const AGY_MCP = "antigravity.google/docs/mcp (read 2026-12-11)";
 const AGY_SKILLS = "antigravity.google/docs/skills (read 2026-12-11)";
-const AGY_SETTINGS = "antigravity.google/docs/settings (read 2026-12-11)";
 
 /** Gemini CLI's custom commands are TOML whose `!{…}` runs shell: reading them is its own decision. */
 const COMMANDS_UNREAD: readonly HarnessReader[] = ["agent-audit", "triage-instructions"];
@@ -473,12 +471,10 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     source:
       "github.com/alibaba/open-code-review (.antigravity-plugin/plugin.json, install-local.sh; read 2026-12-10)",
   }),
-  // Antigravity at user level (App, IDE and CLI share `~/.gemini/config`). Mitos's paths
-  // (kit-research `mitos-vs-kit`) were checked against Antigravity's own docs; its
-  // `~/.gemini/config/config.json` `globalPermissionGrants` is not in them and has no row.
+  // Antigravity, user level; its docs do not name Mitos's `config.json` `globalPermissionGrants`.
   p("Antigravity", "mcp", "home", ".gemini/config/mcp_config.json", {
     shape: "file",
-    source: `${AGY_MCP}; JSON, servers under mcpServers`,
+    source: "antigravity.google/docs/mcp (read 2026-12-11)",
     key: "mcpServers",
   }),
   p("Antigravity", "skills", "home", ".gemini/config/skills", {
@@ -493,7 +489,7 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
   }),
   p("Antigravity", "hooks", "home", ".gemini/config/hooks.json", {
     shape: "file",
-    source: AGY_SETTINGS,
+    source: "antigravity.google/docs/settings (read 2026-12-11)",
     note: "global hooks",
     unread: ["agent-audit-user"],
   }),
@@ -513,91 +509,46 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
   }),
 ];
 
-/** The readers each surface is meant for, per base. */
-const READERS: Record<HarnessSurface, { project: HarnessReader[]; user: HarnessReader[] }> = {
-  instructions: { project: ["triage-instructions"], user: ["agent-audit-user"] },
-  skills: {
-    project: ["agent-audit", "triage-instructions", "skill-posture", "agent-sbom", "install-gate"],
-    user: ["agent-audit-user", "skill-posture", "install-gate"],
-  },
-  rules: { project: ["agent-audit", "triage-instructions"], user: ["agent-audit-user"] },
-  commands: { project: ["agent-audit", "triage-instructions"], user: ["agent-audit-user"] },
-  agents: { project: ["agent-audit", "triage-instructions"], user: ["agent-audit-user"] },
-  plugins: { project: ["agent-audit"], user: [] },
-  mcp: { project: ["agent-audit", "agent-sbom"], user: ["agent-audit-user"] },
-  hooks: { project: ["agent-audit"], user: ["agent-audit-user"] },
-  permissions: { project: [], user: ["agent-audit-user"] },
+import {
+  filterHarnessPaths,
+  filterPathsReadBy,
+  filterPathsUnreadBy,
+  filterUnreadPaths,
+  projectRel,
+  readersOf,
+  readsPath,
+  shownPath,
+  unreadByAll,
+  unreadLabel,
+  type HarnessFilter,
+} from "./harness-paths-queries.js";
+
+export {
+  projectRel,
+  readersOf,
+  readsPath,
+  shownPath,
+  unreadByAll,
+  unreadLabel,
+  type HarnessFilter,
 };
-
-/** The readers meant to read `path`. Pure. */
-export function readersOf(path: HarnessPath): readonly HarnessReader[] {
-  const r = READERS[path.surface];
-  return path.base === "project" ? r.project : r.user;
-}
-
-/** True when `reader` is meant to read `path` and does. Pure. */
-export function readsPath(reader: HarnessReader, path: HarnessPath): boolean {
-  return readersOf(path).includes(reader) && !(path.unread ?? []).includes(reader);
-}
-
-export interface HarnessFilter {
-  surface?: HarnessSurface | readonly HarnessSurface[];
-  base?: HarnessBase | readonly HarnessBase[];
-  shape?: "dir" | "file";
-}
-
-function matches(path: HarnessPath, filter: HarnessFilter): boolean {
-  const has = <T>(want: T | readonly T[] | undefined, v: T) =>
-    want === undefined || (Array.isArray(want) ? want.includes(v) : want === v);
-  return (
-    has(filter.surface, path.surface) &&
-    has(filter.base, path.base) &&
-    (filter.shape === undefined || filter.shape === path.shape)
-  );
-}
 
 /** Every table path that matches `filter`. Pure. */
 export function harnessPaths(filter: HarnessFilter = {}): HarnessPath[] {
-  return HARNESS_PATHS.filter((h) => matches(h, filter));
+  return filterHarnessPaths(HARNESS_PATHS, filter);
 }
 
 /** The paths `reader` reads, in table order. Pure. */
 export function pathsReadBy(reader: HarnessReader, filter: HarnessFilter = {}): HarnessPath[] {
-  return harnessPaths(filter).filter((h) => readsPath(reader, h));
+  return filterPathsReadBy(HARNESS_PATHS, reader, filter);
 }
 
 /** The paths `reader` is meant to read and does not yet. Pure. */
 export function pathsUnreadBy(reader: HarnessReader, filter: HarnessFilter = {}): HarnessPath[] {
-  return harnessPaths(filter).filter((h) => readersOf(h).includes(reader) && !readsPath(reader, h));
-}
-
-/**
- * True when no reader opens what `path` holds: the install gate only gates copies into a folder.
- * Such a path is named as present-but-unread wherever it exists. Pure.
- */
-export function unreadByAll(path: HarnessPath): boolean {
-  const readers = readersOf(path).filter((r) => r !== "install-gate");
-  return readers.length > 0 && !readers.some((r) => readsPath(r, path));
+  return filterPathsUnreadBy(HARNESS_PATHS, reader, filter);
 }
 
 /** The table paths matching `filter` that no reader opens. Pure. */
 export function unreadPaths(filter: HarnessFilter = {}): HarnessPath[] {
-  return harnessPaths(filter).filter(unreadByAll);
-}
-
-/** `<shown> (<harness>[ <note>])`, how an unread path is named. Pure. */
-export function unreadLabel(path: HarnessPath, codexShown?: string): string {
-  return `${shownPath(path, codexShown)} (${path.harness}${path.note ? ` ${path.note}` : ""})`;
-}
-
-/** A path as shown: `.claude/skills`, `~/.claude/skills` or `$CODEX_HOME/skills`. Pure. */
-export function shownPath(path: HarnessPath, codexShown = "~/.codex"): string {
-  const rel = path.parts.join("/");
-  if (path.base === "project") return rel;
-  return path.base === "home" ? `~/${rel}` : `${codexShown}/${rel}`;
-}
-
-/** The repo-relative POSIX path of a project entry. Pure. */
-export function projectRel(path: HarnessPath): string {
-  return path.parts.join("/");
+  return filterUnreadPaths(HARNESS_PATHS, filter);
 }

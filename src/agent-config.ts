@@ -1,7 +1,15 @@
 import { readFile, writeFile, mkdir, readdir, stat } from "node:fs/promises";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
-import { resolve, dirname, join, isAbsolute } from "node:path";
+import { resolve, dirname, join, isAbsolute, sep } from "node:path";
 import { gateSettingsFile, preToolUseGroups } from "./gate-settings.js";
 import {
   GATE_BASH_MATCHER,
@@ -19,6 +27,7 @@ import {
   type SkillShellWiring,
 } from "./skill-shell-gate.js";
 import { portableGateCommand, portableGatesMode } from "./portable-gate.js";
+import { IMPORT_DEPTH, resolveImports } from "./utils/instruction-imports.js";
 import {
   GATE_SUBCOMMANDS,
   commandIncludesSubcommand,
@@ -373,6 +382,60 @@ export function rulesFileIn(cwd: string, file: string): string {
   return file;
 }
 
+/** A regular rules file of at most 1 MB as text; null when larger or unreadable. Sized and read
+ *  through one descriptor, so the file checked is the file read. */
+function readRulesText(abs: string): string | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(abs, "r");
+    const st = fstatSync(fd);
+    return !st.isFile() || st.size > 1024 * 1024 ? null : readFileSync(fd, "utf-8");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** Where a target's block lives: its own rules file, or `via`, a target file it imports. */
+export interface BlockCarrier {
+  agent: string;
+  /** The target's rules file (`rulesFileIn`). */
+  file: string;
+  /** The other target's rules file, `/`-separated, that this one imports and that holds the block. */
+  via?: string;
+}
+
+/**
+ * Which file carries kit's block for each target (kit-research `mitos-vs-kit`). A harness that
+ * expands `@path` imports (Claude Code, Gemini CLI: `src/utils/instruction-imports.ts`) loads what
+ * its rules file imports, so when `CLAUDE.md` is `@AGENTS.md` and `AGENTS.md` gets the block, the
+ * block reaches Claude Code through the import: writing it into `CLAUDE.md` too loaded it twice.
+ *
+ * `via` is set only to a target file that imports no other target file itself, so two rules files
+ * that import each other both keep the block. The reverse case, `AGENTS.md` importing `CLAUDE.md`,
+ * keeps both: Codex and the other `AGENTS.md` readers expand no imports. Imports outside the
+ * project are not followed.
+ */
+export function blockCarriers(cwd: string, targets: AgentTarget[]): BlockCarrier[] {
+  const files = targets.map((t) => {
+    const file = rulesFileIn(cwd, t.file);
+    return { agent: t.agent, file, rel: file.split(sep).join("/") };
+  });
+  const rels = new Set(files.map((f) => f.rel));
+  const reach = new Map(
+    files.map((f) => {
+      const depth = IMPORT_DEPTH[f.agent];
+      const found = depth === undefined ? [] : resolveImports(cwd, f.rel, depth, readRulesText);
+      return [f.rel, found.filter((r) => rels.has(r) && r !== f.rel)] as const;
+    }),
+  );
+  return files.map(({ agent, file, rel }) => {
+    const via = reach.get(rel)?.find((r) => (reach.get(r) ?? []).length === 0);
+    return via === undefined ? { agent, file } : { agent, file, via };
+  });
+}
+
 /** What happened to a rules file, said the way `kit agent-config` prints it. */
 const BLOCK_DETAIL: Record<"created" | "appended" | "updated", (file: string) => string> = {
   created: (file) => `wrote kit block to ${file}`,
@@ -398,8 +461,17 @@ export async function writeAgentConfig(
   const chosen = targets ?? detectAgentTargets(cwd);
   const results: AgentConfigResult[] = [];
 
-  for (const target of chosen) {
-    const t = { ...target, file: rulesFileIn(cwd, target.file) };
+  for (const carrier of blockCarriers(cwd, chosen)) {
+    const t = { agent: carrier.agent, file: carrier.file };
+    if (carrier.via !== undefined) {
+      results.push({
+        agent: t.agent,
+        file: t.file,
+        action: "unchanged",
+        detail: `${t.file} imports ${carrier.via}, which carries the kit block; ${t.file} left as is`,
+      });
+      continue;
+    }
     const path = resolve(cwd, t.file);
     let existing: string;
     try {
