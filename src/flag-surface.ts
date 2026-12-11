@@ -689,28 +689,10 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
   "worktree-gates": [],
 };
 
-/** Declared flags that accept no value. Missing commands have no value contract. */
-export const COMMAND_BARE_FLAGS: Record<string, readonly string[]> = {
-  "agent-audit": ["--accept-rules", "--accept-user-surfaces", "--json"],
-  "create-plugin": ["--skip-install"],
-  governance: [],
-  guard: [],
-  "guard-observe": [],
-  ingest: ["--json"],
-  open: [],
-  run: ["--inject"],
-  whoami: ["--json"],
-};
-
 /**
  * Return accepted flags, or null when the command has no table entry.
  * The dispatcher skips absent entries. The self-audit reports that gap.
  */
 export function flagsForCommand(verb: string): readonly string[] | null {
   return Object.hasOwn(COMMAND_FLAGS, verb) ? COMMAND_FLAGS[verb] : null;
-}
-
-/** Return known flags without values, or null when this command has no declaration. */
-export function flagsWithoutValuesForCommand(verb: string): readonly string[] | null {
-  return Object.hasOwn(COMMAND_BARE_FLAGS, verb) ? COMMAND_BARE_FLAGS[verb] : null;
 }
