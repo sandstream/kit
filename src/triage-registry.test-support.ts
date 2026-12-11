@@ -23,14 +23,18 @@ export async function startStubRegistry(
     const path = (req.url ?? "").split("?")[0]!;
     stub.asked.push(`${req.method} ${path}`);
     stub.agents.push(String(req.headers["user-agent"] ?? ""));
+    // Answer only once the request body is in: a reply closed before an OSV POST's body arrived
+    // can make Windows reset the connection, and the script then reads OSV as unreachable.
     req.resume();
-    if (path === "/v1/query") return void res.end(JSON.stringify({ vulns: stub.vulns }));
-    if (!Object.hasOwn(stub.routes, path)) {
-      res.statusCode = 404;
-      return void res.end("not found");
-    }
-    const body = stub.routes[path];
-    res.end(typeof body === "string" ? body : JSON.stringify(body));
+    req.on("end", () => {
+      if (path === "/v1/query") return void res.end(JSON.stringify({ vulns: stub.vulns }));
+      if (!Object.hasOwn(stub.routes, path)) {
+        res.statusCode = 404;
+        return void res.end("not found");
+      }
+      const body = stub.routes[path];
+      res.end(typeof body === "string" ? body : JSON.stringify(body));
+    });
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   stub.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
