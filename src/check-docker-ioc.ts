@@ -224,9 +224,30 @@ async function compareInventoryCount(
   return undefined;
 }
 
+/** `KIT_DOCKER_IOC=0` (or false, off, no) turns the check off: kit then starts no Docker process. */
+function turnedOff(env: NodeJS.ProcessEnv): boolean {
+  return ["0", "false", "off", "no"].includes((env.KIT_DOCKER_IOC ?? "").trim().toLowerCase());
+}
+
+/**
+ * Compare the selected Docker context's images with the published indicators.
+ *
+ * The comparison runs `docker image ls` and `docker info` with a 15 s budget between them. On a
+ * busy Windows machine the Docker CLI alone can use all of it, even when the daemon pipe does not
+ * exist, so whether the row passes or reports an incomplete scan depends on the machine's load.
+ * `KIT_DOCKER_IOC=0` skips the check without starting Docker; kit's own test runner sets it.
+ */
 export async function checkDockerIocs(
   list: DockerLister = defaultLister,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<SecurityCheckResult> {
+  if (turnedOff(env))
+    return {
+      ...base,
+      status: "skip",
+      evidenceStatus: "missing",
+      detail: "turned off by KIT_DOCKER_IOC. Kit did not compare images.",
+    };
   const started = performance.now();
   const listing = await list(LIST_ARGS, TIMEOUT);
   const absent = optionalDockerScope(listing);

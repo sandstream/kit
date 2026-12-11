@@ -31,6 +31,11 @@ const env = {
   // No machine-wide scan lock and no stored history scans from this machine.
   KIT_HEAVY_SCAN_LOCK: "off",
   KIT_HISTORY_SCAN: "off",
+  // No `docker` process from a test that runs the whole check. On the Windows runner the Docker CLI
+  // used its whole 15 s budget under load, even against a pipe that does not exist, so the row
+  // flipped between pass and an incomplete scan, `kit ci` outran its test's timeout, and the
+  // killed CLI held the fixture directory (EBUSY). check-docker-ioc.test.ts tests the comparison.
+  KIT_DOCKER_IOC: "0",
 };
 
 // KIT_TEST_SHARD=2/4 runs the second of four shards. A malformed value stops here, before anything runs.
