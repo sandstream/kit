@@ -2,6 +2,7 @@ import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { reportText, scannerObject, scannerRecord } from "./check-scanner-evidence.js";
+import { validatedFindingFile } from "./reported-source-evidence.js";
 import type { InventoryFinding, ScannerEvidence, ScannerProcess } from "./scan-result.js";
 import {
   matchesReportedSbom,
@@ -25,11 +26,11 @@ function scopedFile(root: string, path: string): boolean {
   }
 }
 
-function scopedLocation(root: string, path: unknown): boolean {
-  if (typeof path !== "string" || !path.startsWith("/") || path.includes("\\")) return false;
+function scopedLocation(root: string, path: unknown): string | undefined {
+  if (typeof path !== "string" || !path.startsWith("/") || path.includes("\\")) return undefined;
   const parts = path.slice(1).split("/");
-  if (parts.some((part) => !part || part === "." || part === "..")) return false;
-  return scopedFile(root, join(root, ...parts));
+  if (parts.some((part) => !part || part === "." || part === "..")) return undefined;
+  return scopedFile(root, join(root, ...parts)) ? parts.join("/") : undefined;
 }
 
 function isLocation(property: unknown): property is Record<string, unknown> {
@@ -56,7 +57,7 @@ function matchesPackageUrl(url: unknown, name: string, version: string): boolean
   }
 }
 
-type PackageIdentity = { name: string; version: string };
+type PackageIdentity = { name: string; version: string; sourceFiles: string[] };
 type ScopedPackages = ReadonlyMap<string, PackageIdentity>;
 
 function readPackage(
@@ -75,10 +76,12 @@ function readPackage(
     !Array.isArray(properties)
   )
     return undefined;
-  const locations = properties.filter(isLocation);
-  if (!locations.length || !locations.every((entry) => scopedLocation(root, entry.value)))
-    return undefined;
-  return [reference, { name, version }];
+  const locations = properties.filter(isLocation).map(({ value }) => scopedLocation(root, value));
+  if (!locations.length || locations.some((file) => file === undefined)) return undefined;
+  const sourceFiles = [
+    ...new Set(locations.map(validatedFindingFile).filter((file) => file !== undefined)),
+  ];
+  return [reference, { name, version, sourceFiles }];
 }
 
 function readScopedPackages(components: unknown, root: string): ScopedPackages | undefined {
@@ -131,7 +134,9 @@ function reportedFindings(
       if (!pkg) return undefined;
       findings.set(JSON.stringify([entry.id, affected.ref]), {
         name: `grype: ${entry.id}-${pkg.name}`,
+        packageName: pkg.name,
         version: pkg.version,
+        sourceFiles: pkg.sourceFiles,
       });
     }
   }
@@ -298,7 +303,8 @@ function nativeMatch(value: unknown): InventoryFinding | undefined {
   const { name, version } = value.artifact;
   const { id } = value.vulnerability;
   if (!reportText(name) || !reportText(version) || !reportText(id)) return undefined;
-  return { name: `grype: ${id}-${name}`, version };
+  // The native report verifies the SBOM as the scan input. It binds no file to this package.
+  return { name: `grype: ${id}-${name}`, packageName: name, version, sourceFiles: [] };
 }
 
 async function readGrypeSbomCoverage(

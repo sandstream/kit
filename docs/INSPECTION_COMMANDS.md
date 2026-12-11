@@ -172,6 +172,9 @@ Kit records Socket coverage as partial and retains reported policy violations.
 A Socket result cannot satisfy a required delegate, strict mode or a baseline update.
 An error without a policy verdict indicates that the scan did not complete.
 For a directory scan, Grype reports the scoped package inventory alongside its findings.
+Kit accepts a file label only when the inventory ties the file to the reported advisory and package.
+Kit discards Grype's placeholder line numbers.
+An unmatched file claim keeps the finding and makes coverage partial.
 If Grype reports no packages, a required Grype delegate cannot pass.
 An unreadable inventory or one that does not match the project makes coverage incomplete.
 Trivy checks the native package or configuration inventory before accepting its SARIF findings.

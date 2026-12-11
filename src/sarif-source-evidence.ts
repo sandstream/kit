@@ -165,10 +165,17 @@ function coordinateEvidence(file: unknown, line: unknown, pattern: unknown): Sou
   return malformed ? { ...labels, status: "invalid" } : labels;
 }
 
+function sarifCoordinate(file: unknown, region: unknown, pattern: unknown, includeLines: boolean) {
+  return includeLines
+    ? coordinateEvidence(file, field(region, "startLine"), pattern)
+    : reportedFindingLabels(file === "" ? undefined : file, pattern);
+}
+
 function readSarifPosition(
   position: unknown,
   artifacts: unknown,
   fallbackPattern: unknown,
+  includeLines: boolean,
 ): { evidence: SourceEvidence; invalidArtifact?: boolean } {
   if (!isRecord(position)) return { evidence: { status: "invalid" } };
   const explicitPattern = field(field(position, "properties"), SARIF_SOURCE_PATTERN_PROPERTY);
@@ -184,7 +191,7 @@ function readSarifPosition(
     return { evidence: { ...labels, status: "invalid" } };
   }
   return {
-    evidence: coordinateEvidence(source.file, field(region, "startLine"), pattern),
+    evidence: sarifCoordinate(source.file, region, pattern, includeLines),
     invalidArtifact: source.malformed,
   };
 }
@@ -195,13 +202,14 @@ export function sarifSourceEvidence(
   artifacts: unknown,
   fallbackPattern: unknown,
   reportedSources?: unknown,
+  includeLines = true,
 ): { evidence: SourceEvidence; malformed: boolean } {
   const unlocated: SourceEvidence[] = [];
   const locations: ReportedLocation[] = [];
   let invalidArtifact = false;
   if (positions !== undefined && !Array.isArray(positions)) unlocated.push({ status: "invalid" });
   for (const position of Array.isArray(positions) ? positions : []) {
-    const source = readSarifPosition(position, artifacts, fallbackPattern);
+    const source = readSarifPosition(position, artifacts, fallbackPattern, includeLines);
     invalidArtifact ||= source.invalidArtifact === true;
     if (source.evidence.status === "located") locations.push(...source.evidence.locations);
     else unlocated.push(source.evidence);
