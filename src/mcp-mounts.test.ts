@@ -14,6 +14,7 @@ import {
   mcpLayoutTools,
   mcpMountRows,
   parseMountinfo,
+  sbomMountInputs,
 } from "./mcp-mounts.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -122,6 +123,28 @@ describe("liveMcpMounts and the agent-audit rows", () => {
 });
 
 describe("kit sbom --agent: mounts are components", () => {
+  it("gives one input per mount and sends the warning and the gap to the note", () => {
+    const notes: [string, boolean][] = [];
+    const note = (line: string, warn: boolean) => notes.push([line, warn]);
+    const linux = liveMcpMounts(
+      "linux",
+      () => MOUNTINFO,
+      () => null,
+    );
+    assert.deepEqual(
+      sbomMountInputs(note, linux).map((m) => m.name),
+      ["/tmp/mcp"],
+    );
+    assert.equal(sbomMountInputs(note, liveMcpMounts("darwin")).length, 0);
+    assert.deepEqual(
+      notes.map(([l, w]) => [l.slice(0, 22), w]),
+      [
+        ["MCP mount at /tmp/mcp:", true],
+        ["live MCP filesystem mo", false],
+      ],
+    );
+  });
+
   it("maps a mount to an mcp-mount component", () => {
     const [c] = agentToolchainComponents({
       mcpMounts: [{ name: "/tmp/mcp", source: "mcpfs mount (fuse.mcpfs from mcpfs)" }],

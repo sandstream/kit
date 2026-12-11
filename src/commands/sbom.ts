@@ -67,16 +67,12 @@ export async function cmdSbom(): Promise<boolean> {
   // same loaded set.
   if (hasFlag(process.argv, "--agent")) {
     const { agentToolchainComponents, discoverAgentToolchain } = await import("../agent-sbom.js");
-    const { liveMcpMounts, mountDetail, MOUNT_WARNING } = await import("../mcp-mounts.js");
-    // Live MCP filesystem mounts (Linux only): each is a component, and its warning goes to stderr.
-    const live = liveMcpMounts();
-    const mcpMounts = live.mounts.map((m) => ({ name: m.mountPoint, source: mountDetail(m) }));
+    const { sbomMountInputs } = await import("../mcp-mounts.js");
+    // Live MCP filesystem mounts (Linux only) are components; their warnings go to stderr.
+    const mcpMounts = sbomMountInputs((line, warn) =>
+      console.error(`${warn ? c.yellow : c.dim}sbom --agent: ${line}${c.reset}`),
+    );
     components.push(...agentToolchainComponents({ ...discoverAgentToolchain(cwd), mcpMounts }));
-    for (const m of live.mounts)
-      console.error(
-        `${c.yellow}sbom --agent: MCP mount at ${m.mountPoint}: ${MOUNT_WARNING}${c.reset}`,
-      );
-    if (live.gap) console.error(`${c.dim}sbom --agent: ${live.gap}${c.reset}`);
   }
 
   const crypto = cbom ? await cryptoUses(cwd) : undefined;

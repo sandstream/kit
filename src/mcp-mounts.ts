@@ -24,7 +24,7 @@ import { join } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 
 /** Programs that mount MCP servers as a filesystem, matched in a mount's source or type. */
-export const MCP_MOUNT_TOOLS: readonly string[] = ["mcpfs"];
+const MCP_MOUNT_TOOLS: readonly string[] = ["mcpfs"];
 
 /** How many entries of a `tools/` directory are looked at. */
 const MAX_TOOL_ENTRIES = 256;
@@ -100,7 +100,7 @@ export interface McpMount extends MountEntry {
 }
 
 /** The known MCP mount tool a mount's source or type names, if any. */
-export function namedTool(m: MountEntry): string | undefined {
+function namedTool(m: MountEntry): string | undefined {
   const hay = `${m.source} ${m.fsType}`.toLowerCase();
   return MCP_MOUNT_TOOLS.find((t) => hay.includes(t));
 }
@@ -159,7 +159,7 @@ export interface LiveMcpMounts {
 }
 
 /** The gap named on a platform without `/proc/self/mountinfo`. */
-export function platformGap(platform: string): string {
+function platformGap(platform: string): string {
   return `live MCP filesystem mounts are read on Linux only (/proc/self/mountinfo); ${platform} mounts are not covered`;
 }
 
@@ -209,4 +209,17 @@ export function mcpMountRows(live: LiveMcpMounts = liveMcpMounts()): SecurityChe
       detail: live.gap,
     });
   return rows;
+}
+
+/**
+ * `kit sbom --agent` inputs: one component per live mount, named by its mount point. Each mount's
+ * warning and any gap go to `note` (stderr), so the BOM on stdout stays machine-readable.
+ */
+export function sbomMountInputs(
+  note: (line: string, warn: boolean) => void,
+  live: LiveMcpMounts = liveMcpMounts(),
+): { name: string; source: string }[] {
+  for (const m of live.mounts) note(`MCP mount at ${m.mountPoint}: ${MOUNT_WARNING}`, true);
+  if (live.gap) note(live.gap, false);
+  return live.mounts.map((m) => ({ name: m.mountPoint, source: mountDetail(m) }));
 }
