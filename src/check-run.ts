@@ -181,9 +181,11 @@ async function securityRows(cwd: string, online: boolean | undefined, config: ki
   const { checkTrackedNodeModules } = await import("./check-tracked-node-modules.js");
   const { checkVendorCliPins } = await import("./check-vendor-cli-pin.js");
   const { checkToolCurrencyHere } = await import("./tool-currency-report.js");
+  const { checkTerraformLock } = await import("./check-terraform-lock.js");
   const declaredTools = Object.keys(config.tools ?? {});
   return [
     ...tagged,
+    ...(await checkTerraformLock(cwd)),
     ...(await checkVendorCliPins(cwd, config.secrets)),
     ...runtimes,
     ...installs,

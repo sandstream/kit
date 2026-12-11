@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { it, type TestContext } from "node:test";
 import { rmTemp } from "../temp-cleanup.test-support.js";
-import { makeFixture, scan, toml, tool } from "./scan.test-support.js";
+import { grypeFindingTool, makeFixture, scan, toml } from "./scan.test-support.js";
 
 const posix = {
   skip: process.platform === "win32" ? "fake scanner is a POSIX shell script" : false,
@@ -63,16 +63,7 @@ function scenario(
     ].join("\n"),
   );
   toml(f, '[scan]\ndelegates = ["grype"]\n');
-  const report = {
-    version: "2.1.0",
-    runs: [
-      {
-        tool: { driver: { name: "fixture" } },
-        results: [{ ruleId: cve, level: "warning", message: { text: "Local synthetic finding" } }],
-      },
-    ],
-  };
-  tool(f, "grype", "printf '%s\\n' '" + JSON.stringify(report) + "'");
+  grypeFindingTool(f, cve, "warning");
   const run = (extra: Record<string, string> = {}) =>
     scan(f, ["--strict", "--json"], {
       NODE_OPTIONS: "--import=" + pathToFileURL(preload).href,

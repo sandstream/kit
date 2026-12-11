@@ -16,6 +16,7 @@
  *   # ~/.kit/defaults.toml
  *   [init]
  *   known_services = ["sentry", "posthog"]   # offered, not applied
+ *   secrets_store = "infisical"              # default vault when repo has none
  */
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -23,6 +24,23 @@ import { join } from "node:path";
 import { parse } from "smol-toml";
 import { SERVICE_BY_ID } from "./service-registry.js";
 import type { DetectedStack } from "./stack-detector.js";
+import type { SecretsStore } from "./toml-generator.js";
+
+const VALID_SECRETS_STORES: ReadonlySet<string> = new Set<SecretsStore>([
+  "1password",
+  "infisical",
+  "doppler",
+  "vault",
+  "aws-sm",
+  "gcp-sm",
+  "azure-kv",
+  "bitwarden",
+  "env",
+]);
+
+function isSecretsStore(value: string): value is SecretsStore {
+  return VALID_SECRETS_STORES.has(value);
+}
 
 export function userDefaultsPath(): string {
   return process.env.KIT_DEFAULTS_FILE ?? join(homedir(), ".kit", "defaults.toml");
@@ -35,9 +53,22 @@ export interface UserInitDefaults {
   unknown: string[];
   /** True when the file still uses the old `services` key rather than `known_services`. */
   legacyKey: boolean;
+  /** Standing preferred secret backend (`[init] secrets_store`), when valid. */
+  secretsStore?: SecretsStore;
+  /** Declared `secrets_store` value kit does not recognize — reported, never applied. */
+  unknownSecretsStore?: string;
 }
 
 const EMPTY: UserInitDefaults = { services: [], unknown: [], legacyKey: false };
+
+function parseSecretsStoreField(raw: unknown): {
+  secretsStore?: SecretsStore;
+  unknownSecretsStore?: string;
+} {
+  if (typeof raw !== "string" || !raw.trim()) return {};
+  const trimmed = raw.trim();
+  return isSecretsStore(trimmed) ? { secretsStore: trimmed } : { unknownSecretsStore: trimmed };
+}
 
 export function loadUserInitDefaults(): UserInitDefaults {
   let raw: string;
@@ -50,7 +81,9 @@ export function loadUserInitDefaults(): UserInitDefaults {
     // `known_services` is the current key; `services` is the same list under its old
     // name and is still read, so an existing defaults file keeps working. What changed
     // is not the list but what kit does with it — offer, no longer append.
-    const doc = parse(raw) as { init?: { known_services?: unknown; services?: unknown } };
+    const doc = parse(raw) as {
+      init?: { known_services?: unknown; services?: unknown; secrets_store?: unknown };
+    };
     const declaredRaw = doc.init?.known_services ?? doc.init?.services;
     const legacyKey = doc.init?.known_services === undefined && doc.init?.services !== undefined;
     const declared = Array.isArray(declaredRaw)
@@ -59,10 +92,36 @@ export function loadUserInitDefaults(): UserInitDefaults {
     const services: string[] = [];
     const unknown: string[] = [];
     for (const id of declared) (id in SERVICE_BY_ID ? services : unknown).push(id);
-    return { services, unknown, legacyKey };
+    const storeFields = parseSecretsStoreField(doc.init?.secrets_store);
+    return { services, unknown, legacyKey, ...storeFields };
   } catch {
     return EMPTY; // malformed toml — degrade to no defaults, never break init
   }
+}
+
+export interface SecretStoreResolution {
+  store?: SecretsStore;
+  source?: "flag" | "detected" | "defaults";
+  unknown?: string;
+}
+
+/**
+ * Pick the default secret backend for `kit init` / `kit setup`:
+ * explicit `--store` flag > repo marker (`.infisical.json` / `doppler.yaml`) >
+ * user preference (`~/.kit/defaults.toml` `[init] secrets_store`).
+ */
+export function resolveInitSecretStore(
+  flagStore: SecretsStore | undefined,
+  detectedStore: SecretsStore | null,
+  defaults: UserInitDefaults = loadUserInitDefaults(),
+): SecretStoreResolution {
+  const unknown = defaults.unknownSecretsStore;
+  if (flagStore) return { store: flagStore, source: "flag", ...(unknown ? { unknown } : {}) };
+  if (detectedStore)
+    return { store: detectedStore, source: "detected", ...(unknown ? { unknown } : {}) };
+  if (defaults.secretsStore)
+    return { store: defaults.secretsStore, source: "defaults", ...(unknown ? { unknown } : {}) };
+  return unknown ? { unknown } : {};
 }
 
 export interface ServiceSelection {

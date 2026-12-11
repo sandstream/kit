@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadUserInitDefaults, resolveInitServices } from "./user-defaults.js";
+import {
+  loadUserInitDefaults,
+  resolveInitSecretStore,
+  resolveInitServices,
+} from "./user-defaults.js";
 import type { DetectedStack } from "./stack-detector.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -105,5 +109,38 @@ describe("user init defaults", () => {
   it("non-string entries are ignored, not crashed on", () =>
     withDefaultsFile(`[init]\nknown_services = ["sentry", 42, true]\n`, () => {
       assert.deepEqual(loadUserInitDefaults().services, ["sentry"]);
+    }));
+});
+
+describe("user init defaults: secrets_store", () => {
+  it("reads a valid secrets_store preference from ~/.kit/defaults.toml", () =>
+    withDefaultsFile(`[init]\nsecrets_store = "infisical"\n`, () => {
+      const d = loadUserInitDefaults();
+      assert.equal(d.secretsStore, "infisical");
+      assert.equal(d.unknownSecretsStore, undefined);
+    }));
+
+  it("reports an unrecognized secrets_store without applying it", () =>
+    withDefaultsFile(`[init]\nsecrets_store = "not-a-vault"\n`, () => {
+      const d = loadUserInitDefaults();
+      assert.equal(d.secretsStore, undefined);
+      assert.equal(d.unknownSecretsStore, "not-a-vault");
+      assert.deepEqual(resolveInitSecretStore(undefined, null, d), { unknown: "not-a-vault" });
+    }));
+
+  it("follows authority order: --store flag > repo marker > user defaults > undefined", () =>
+    withDefaultsFile(`[init]\nsecrets_store = "infisical"\n`, () => {
+      assert.deepEqual(resolveInitSecretStore("doppler", "bitwarden"), {
+        store: "doppler",
+        source: "flag",
+      });
+      assert.deepEqual(resolveInitSecretStore(undefined, "doppler"), {
+        store: "doppler",
+        source: "detected",
+      });
+      assert.deepEqual(resolveInitSecretStore(undefined, null), {
+        store: "infisical",
+        source: "defaults",
+      });
     }));
 });
