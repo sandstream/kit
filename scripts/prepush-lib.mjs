@@ -151,6 +151,44 @@ export function semgrepPacks(workflow) {
   return m ? m[1].trim().split(/\s+/) : [];
 }
 
+/** A `.semgrepignore` glob as a regex over one path segment or, with an inner `/`, a whole path. */
+function ignoreGlob(glob) {
+  const body = glob
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, "[^/]*")
+    .replace(/\?/g, "[^/]");
+  return new RegExp(`^${body}$`);
+}
+
+/**
+ * Whether `.semgrepignore` (gitignore syntax) excludes a repository-relative `/` path. CI scans the
+ * repository, so Semgrep applies the file; prepush passes changed files as explicit targets, which
+ * Semgrep scans even when ignored. A `.github/` workflow then reached rules CI never runs on it.
+ * Covers the forms the file uses: `dir/`, `name`, `*.ext` and anchored `a/b` paths; `!` re-includes
+ * are not supported and are skipped, which can only scan more.
+ */
+export function semgrepIgnored(path, ignoreText) {
+  const segments = path.split("/");
+  for (const raw of ignoreText.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#") || line.startsWith("!")) continue;
+    const dirOnly = line.endsWith("/");
+    const pattern = line.replace(/^\//, "").replace(/\/$/, "");
+    if (pattern.includes("/") || line.startsWith("/")) {
+      const re = ignoreGlob(pattern);
+      for (let i = 1; i <= segments.length; i++) {
+        if (dirOnly && i === segments.length) break;
+        if (re.test(segments.slice(0, i).join("/"))) return true;
+      }
+      continue;
+    }
+    const re = ignoreGlob(pattern);
+    const candidates = dirOnly ? segments.slice(0, -1) : segments;
+    if (candidates.some((segment) => re.test(segment))) return true;
+  }
+  return false;
+}
+
 /** The version in `semgrep --version` output, which may carry an update banner before it. */
 export function semgrepVersionFrom(output) {
   const lines = output.split("\n").map((l) => l.trim());
