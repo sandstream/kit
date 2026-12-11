@@ -568,11 +568,14 @@ export function runAgentAudit(cwd: string): SecurityCheckResult[] {
   out.push(...agent.results);
 
   if (out.length === 0) {
+    const total = configs.scanned + hooks.scanned + agent.scanned;
     out.push(
       result(
         "agent-audit",
-        "pass",
-        `no issues in ${configs.scanned} agent config(s) + ${hooks.scanned} git hook file(s) + ${agent.scanned} command/agent/skill/plugin file(s)`,
+        total === 0 ? "skip" : "pass",
+        total === 0
+          ? "no agent configs, git hooks, or command/agent/skill/plugin files found"
+          : `no issues in ${configs.scanned} agent config(s) + ${hooks.scanned} git hook file(s) + ${agent.scanned} command/agent/skill/plugin file(s)`,
         "exposure",
       ),
     );

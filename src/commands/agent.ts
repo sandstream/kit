@@ -242,7 +242,10 @@ async function cmdAgentConfig(): Promise<boolean> {
       console.log(`  ${c.red}✗${c.reset} ${r.agent} (${r.file}): ${r.detail}`);
     } else {
       const mark = r.action === "unchanged" ? `${c.dim}=` : `${c.green}✓`;
-      console.log(`  ${mark}${c.reset} ${r.agent} ${c.dim}→ ${r.file} (${r.action})${c.reset}`);
+      const why = r.action === "unchanged" && r.detail.includes(" imports ") ? `: ${r.detail}` : "";
+      console.log(
+        `  ${mark}${c.reset} ${r.agent} ${c.dim}→ ${r.file} (${r.action}${why})${c.reset}`,
+      );
     }
   }
   // Let the agent actually RUN kit: grant read-only kit commands in
