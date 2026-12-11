@@ -2,7 +2,7 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import { measureScope, TEST_PATH, type ScopeReport } from "./scope.js";
-import { buildScopeFixture, commit, grow, initRepo } from "./scope-fixture.test-support.js";
+import { buildScopeFixture, commit, git, grow, initRepo } from "./scope-fixture.test-support.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 /** The three numbers as the research note's table prints them. */
@@ -124,5 +124,25 @@ describe("measureScope portability", () => {
       tests: ["src/new dir/Solver Core.test.ts"],
     });
     assert.equal(r.growth, 2.3);
+  });
+});
+
+describe("measureScope: behind the default branch", () => {
+  it("counts the commits main gained since the branch left it, which growth cannot see", async (t) => {
+    const dir = initRepo("kit-scope-behind-", { "src/a.ts": 5 });
+    t.after(() => rmTemp(dir));
+    grow(dir, "src/feature.ts", 10, "f");
+    commit(dir, "feature");
+    const before = await measureScope({ cwd: dir, base: "main" });
+    assert.deepEqual(before.behind, { ref: "main", commits: 0 });
+    git(dir, "checkout", "-q", "main");
+    for (const tag of ["m1", "m2", "m3"]) {
+      grow(dir, `src/${tag}.ts`, 2, tag);
+      commit(dir, `main ${tag}`);
+    }
+    git(dir, "checkout", "-q", "feature");
+    const after = await measureScope({ cwd: dir, base: "main" });
+    assert.deepEqual(after.behind, { ref: "main", commits: 3 });
+    assert.equal(after.growth, before.growth, "growth is from the merge-base, so it did not move");
   });
 });

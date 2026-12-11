@@ -36,6 +36,7 @@ describe("kit scope", () => {
     assert.match(out, /Spread: +36 file\(s\) outside the start commit's 3/);
     assert.match(out, /Test : prod: 3,234 : 1,994 lines added \(tests 62%\)/);
     assert.match(out, /existing production files \(20\)/);
+    assert.match(out, /Behind main: 0 commits +\(on main, not in this branch/);
     assert.match(out, /report only/);
   });
 
@@ -56,6 +57,7 @@ describe("kit scope", () => {
     assert.equal(exitCode, 1, out);
     const report = JSON.parse(out);
     assert.equal(report.changedLines, 5228);
+    assert.deepEqual(report.behind, { ref: "main", commits: 0 });
     assert.deepEqual(report.thresholds, { max_new_files: 10 });
     assert.deepEqual(report.exceeded, [{ key: "max_new_files", value: 36, max: 10 }]);
   });
