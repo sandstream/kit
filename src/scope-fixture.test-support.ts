@@ -19,7 +19,7 @@ const GIT_ENV = {
 };
 const IDENTITY = ["-c", "user.name=kit", "-c", "user.email=kit@example.invalid"];
 
-function git(cwd: string, ...args: string[]): string {
+export function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", [...IDENTITY, "-c", "commit.gpgsign=false", ...args], {
     cwd,
     env: GIT_ENV,
