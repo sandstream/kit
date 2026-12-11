@@ -21,6 +21,10 @@ export interface BodyMetric {
   /** Inclusive physical lines from start through the last occupied character. */
   length: number;
   decisions: number[];
+  /** Deepest nesting level of a control structure (src/standards-javascript-worker-cognitive.ts). */
+  nesting: number;
+  /** SonarSource cognitive complexity of this body alone. */
+  cognitive: number;
 }
 export interface WorkerFile {
   path: string;

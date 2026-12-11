@@ -39,6 +39,8 @@ async function freezeStandardsBaseline(baseline: Baseline, cwd: string): Promise
   baselineSet(baseline, "standards", "size", general.size);
   baselineSet(baseline, "standards", "size_metrics", general.sizeMetrics);
   baselineSet(baseline, "standards", "suppression_metrics", general.suppressionMetrics);
+  baselineSet(baseline, "standards", "nesting_metrics", general.nestingMetrics);
+  baselineSet(baseline, "standards", "cognitive_metrics", general.cognitiveMetrics);
 
   const lang = (await detectStack(cwd)).language;
   let specificCount = 0;
@@ -66,6 +68,8 @@ async function freezeStandardsBaseline(baseline: Baseline, cwd: string): Promise
     general.duplication.length +
     general.size.length +
     general.suppressionMetrics.length +
+    general.nestingMetrics.length +
+    general.cognitiveMetrics.length +
     specificCount +
     pluginKeys.length +
     platformKeys.length
