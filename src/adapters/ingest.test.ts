@@ -163,7 +163,11 @@ describe("ingest dispatch", () => {
       assert.equal(result[0].detail, raw);
       const strict = ingestStrict(format, data);
       assert.ok(strict.ok);
-      assert.deepEqual(strict.findings, result);
+      assert.equal(strict.coverage, "partial");
+      assert.equal(strict.reportGap, format === "sarif" ? "malformed" : "partial");
+      assert.deepEqual(strict.findings, [
+        { ...result[0], hasFindings: true, didNotRun: true, scanIncomplete: true },
+      ]);
     }
   });
 

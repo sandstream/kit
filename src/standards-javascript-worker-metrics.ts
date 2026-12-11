@@ -12,6 +12,7 @@ import {
   isErased,
   sourceKind,
 } from "./standards-javascript-worker-syntax.js";
+import { measureStructure } from "./standards-javascript-worker-cognitive.js";
 
 /** Version-pinned parser evidence; TypeScript does not declare this field publicly. */
 type ParsedSource = TypeScript.SourceFile & {
@@ -40,6 +41,7 @@ class BodyCollector {
       ccn: 1,
       length: last - first + 1,
       decisions: [],
+      ...measureStructure(this.api, node, kind === "function" ? name : undefined),
     };
     this.bodies.push(body);
     return body;

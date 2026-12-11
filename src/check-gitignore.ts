@@ -119,6 +119,8 @@ const REQUIRED_PATTERNS: RequiredEntry[] = [
   { pattern: ".kit-audit.jsonl.lock.sqlite*", reason: "local audit write coordination" },
   { pattern: ".kit-audit.pending", reason: "pending audit records" },
   { pattern: ".kit-skipped-commits.jsonl", reason: "local bypass records" },
+  { pattern: ".kit-triage.jsonl", reason: "local package and skill triage receipts" },
+  { pattern: "mise.local.toml", reason: "local mise tool pins written by kit fix" },
   { pattern: "*.pem", reason: "PEM keys / certs", paths: ["server.pem"] },
   { pattern: "*.key", reason: "private keys", paths: ["server.key"] },
   { pattern: "id_rsa", reason: "SSH private key" },

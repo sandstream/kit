@@ -106,13 +106,7 @@ export function resolveImports(
     for (const file of frontier) {
       const text = read(file);
       if (text === null) continue;
-      for (const path of importPaths(text)) {
-        if (path.startsWith("~")) continue;
-        const target = realOrNull(resolve(dirname(file), path));
-        if (target === null || seen.has(target) || !isFile(target)) continue;
-        const rel = insideRel(realRoot, target);
-        if (rel === null) continue;
-        seen.add(target);
+      for (const [target, rel] of newImports(realRoot, file, text, seen)) {
         out.push(rel);
         next.push(target);
       }
@@ -120,4 +114,27 @@ export function resolveImports(
     frontier = next;
   }
   return out;
+}
+
+/**
+ * The imports in `text` (read from `file`) not in `seen` that stay inside `realRoot`, as
+ * `[real path, project-relative path]` pairs; each one is added to `seen`.
+ */
+function newImports(
+  realRoot: string,
+  file: string,
+  text: string,
+  seen: Set<string>,
+): Array<[string, string]> {
+  const found: Array<[string, string]> = [];
+  for (const path of importPaths(text)) {
+    if (path.startsWith("~")) continue;
+    const target = realOrNull(resolve(dirname(file), path));
+    if (target === null || seen.has(target) || !isFile(target)) continue;
+    const rel = insideRel(realRoot, target);
+    if (rel === null) continue;
+    seen.add(target);
+    found.push([target, rel]);
+  }
+  return found;
 }

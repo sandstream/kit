@@ -109,6 +109,8 @@ function runGeneral(ctx: GateContext): Promise<StandardsCheckResult[]> {
       size: baselineGet(baseline, "standards", "size"),
       sizeMetrics: baselineGet(baseline, "standards", "size_metrics"),
       suppressionMetrics: baselineGet(baseline, "standards", "suppression_metrics"),
+      nestingMetrics: baselineGet(baseline, "standards", "nesting_metrics"),
+      cognitiveMetrics: baselineGet(baseline, "standards", "cognitive_metrics"),
     },
   });
 }

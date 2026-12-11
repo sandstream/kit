@@ -88,6 +88,33 @@ describe("Claude Code gate-bash matcher", () => {
     const after = await checkGateLiveness(dir, {});
     assert.equal(after.status, "pass", after.detail);
   });
+
+  it("passes gate liveness when settings.local.json widens a tracked settings.json Bash matcher", async (t) => {
+    const dir = project(t);
+    await installInstallGate(dir);
+    await installEnvWriteGate(dir);
+    downgradeToBashOnly(dir);
+
+    const before = await checkGateLiveness(dir, {});
+    assert.equal(before.status, "fail", before.detail);
+
+    // Simulate a repo where .claude/settings.json is git-tracked with old "Bash" and
+    // `kit agent-config` wrote the widened "Bash|PowerShell" hook into .claude/settings.local.json.
+    const base = JSON.parse(readFileSync(join(dir, ".claude", "settings.json"), "utf-8"));
+    const bashHook = (base.hooks.PreToolUse as Group[]).find(holdsGateBash)?.hooks?.[0];
+    assert.ok(bashHook);
+    writeFileSync(
+      join(dir, ".claude", "settings.local.json"),
+      JSON.stringify(
+        { hooks: { PreToolUse: [{ matcher: "Bash|PowerShell", hooks: [bashHook] }] } },
+        null,
+        2,
+      ),
+    );
+
+    const after = await checkGateLiveness(dir, {});
+    assert.equal(after.status, "pass", after.detail);
+  });
 });
 
 describe("matcherSelects (Claude Code matcher rules)", () => {
@@ -133,5 +160,22 @@ describe("widenGateBashMatchers", () => {
     const copy = structuredClone(groups);
     assert.ok(!widenGateBashMatchers(groups));
     assert.deepEqual(groups, copy);
+  });
+
+  it("reports no stale matcher once the merged groups cover every required shell tool", () => {
+    assert.deepEqual(
+      staleGateBashMatchers([
+        { matcher: "Bash", hooks: [gate()] },
+        { matcher: "Bash|PowerShell", hooks: [gate()] },
+      ]),
+      [],
+    );
+    assert.deepEqual(
+      staleGateBashMatchers([
+        { matcher: "Bash", hooks: [gate()] },
+        { matcher: "^Bash$", hooks: [gate()] },
+      ]),
+      ["Bash", "^Bash$"],
+    );
   });
 });

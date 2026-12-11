@@ -8,6 +8,7 @@ import {
   mcpServersFromConfig,
   discoverAgentToolchain,
   discoverPlugins,
+  discoverUserMcpServers,
 } from "./agent-sbom.js";
 import { toCycloneDX, toSpdx, type Component } from "./sbom.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -194,5 +195,84 @@ describe("discoverAgentToolchain: Codex skills and MCP servers", () => {
     } finally {
       rmTemp(dir);
     }
+  });
+});
+
+describe("discoverUserMcpServers: the user-level servers agent-audit reads", () => {
+  function scratch(t: { after(fn: () => void): void }) {
+    const root = mkdtempSync(join(tmpdir(), "kit-sbom-user-root-"));
+    const home = mkdtempSync(join(tmpdir(), "kit-sbom-user-home-"));
+    t.after(() => {
+      rmTemp(root);
+      rmTemp(home);
+    });
+    return { root, home };
+  }
+
+  it("lists ~/.claude.json user and local servers, Codex's [mcp_servers] and Antigravity's", (t) => {
+    const { root, home } = scratch(t);
+    writeFileSync(
+      join(home, ".claude.json"),
+      JSON.stringify({
+        mcpServers: { lookup: { command: "lookup-server" } },
+        projects: {
+          [root]: { mcpServers: { here: { url: "https://mcp.example.test" } } },
+          [join(home, "elsewhere")]: { mcpServers: { other: { command: "x" } } },
+        },
+      }),
+    );
+    mkdirSync(join(home, ".codex"));
+    writeFileSync(
+      join(home, ".codex", "config.toml"),
+      '[mcp_servers.notes]\ncommand = "notes-server"\n',
+    );
+    mkdirSync(join(home, ".gemini", "config"), { recursive: true });
+    writeFileSync(
+      join(home, ".gemini", "config", "mcp_config.json"),
+      JSON.stringify({ mcpServers: { docs: { command: "docs-server" } } }),
+    );
+    const found = discoverUserMcpServers(root, home, {});
+    assert.deepEqual(
+      found.map((s) => [s.name, s.scope, s.source]),
+      [
+        ["lookup", "user", "~/.claude.json mcpServers: lookup-server"],
+        [
+          "here",
+          "local",
+          `~/.claude.json projects["${root}"].mcpServers: https://mcp.example.test`,
+        ],
+        ["notes", "user", "~/.codex/config.toml [mcp_servers]: notes-server"],
+        ["docs", "user", "~/.gemini/config/mcp_config.json mcpServers: docs-server"],
+      ],
+    );
+    const comps = agentToolchainComponents({ mcpServers: found });
+    const cdx = toCycloneDX(comps) as {
+      components: { name: string; properties?: { name: string; value: string }[] }[];
+    };
+    const lookup = cdx.components.find((c) => c.name === "lookup")!;
+    assert.ok(lookup.properties!.some((p) => p.name === "kit:scope" && p.value === "user"));
+  });
+
+  it("follows $CODEX_HOME and gives nothing for a missing or broken config", (t) => {
+    const { root, home } = scratch(t);
+    writeFileSync(join(home, ".claude.json"), "{ broken");
+    const codex = join(home, "codex-elsewhere");
+    mkdirSync(codex);
+    writeFileSync(join(codex, "config.toml"), '[mcp_servers.a]\ncommand = "a"\n');
+    const found = discoverUserMcpServers(root, home, { CODEX_HOME: codex });
+    assert.deepEqual(
+      found.map((s) => [s.name, s.source]),
+      [["a", "$CODEX_HOME/config.toml [mcp_servers]: a"]],
+    );
+  });
+
+  it("keeps a user server apart from a project server of the same name", () => {
+    const comps = agentToolchainComponents({
+      mcpServers: [{ name: "github" }, { name: "github", scope: "user" }],
+    });
+    assert.deepEqual(
+      comps.map((c) => c.scope),
+      [undefined, "user"],
+    );
   });
 });

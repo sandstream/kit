@@ -1,5 +1,6 @@
 // `kit sbom` command — extracted from cli.ts (incremental split).
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { c } from "../utils/colors.js";
 import { flagValue, hasFlag } from "../utils/flags.js";
@@ -66,8 +67,24 @@ export async function cmdSbom(): Promise<boolean> {
   // shared with `kit insight` (agent-sbom.discoverAgentToolchain) so both see the
   // same loaded set.
   if (hasFlag(process.argv, "--agent")) {
-    const { agentToolchainComponents, discoverAgentToolchain } = await import("../agent-sbom.js");
-    components.push(...agentToolchainComponents(discoverAgentToolchain(cwd)));
+    const { agentToolchainComponents, discoverAgentToolchain, discoverUserMcpServers } =
+      await import("../agent-sbom.js");
+    const { sbomMountInputs } = await import("../mcp-mounts.js");
+    const project = discoverAgentToolchain(cwd);
+    // User-level MCP servers (`~/.claude.json`, `$CODEX_HOME/config.toml`) run in this project
+    // too; they are listed with `kit:scope` `user` or `local`, read as `kit agent-audit` reads them.
+    const user = discoverUserMcpServers(cwd, homedir(), process.env);
+    // Live MCP filesystem mounts (Linux only) are components; their warnings go to stderr.
+    const mcpMounts = sbomMountInputs((line, warn) =>
+      console.error(`${warn ? c.yellow : c.dim}sbom --agent: ${line}${c.reset}`),
+    );
+    components.push(
+      ...agentToolchainComponents({
+        ...project,
+        mcpServers: [...project.mcpServers, ...user],
+        mcpMounts,
+      }),
+    );
   }
 
   const crypto = cbom ? await cryptoUses(cwd) : undefined;

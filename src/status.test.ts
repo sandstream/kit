@@ -88,6 +88,8 @@ const HARDENED_GITIGNORE = [
   ".kit-audit.jsonl.lock.sqlite*",
   ".kit-audit.pending",
   ".kit-skipped-commits.jsonl",
+  ".kit-triage.jsonl",
+  "mise.local.toml",
   "*.prod-backup",
   "*.pem",
   "*.key",

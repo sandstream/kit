@@ -65,9 +65,8 @@ export function statusRank(status: string): number {
 export async function cmdCi(): Promise<boolean> {
   const args = process.argv.slice(2);
 
-  // `kit ci --init <gitlab|bitbucket>` — emit the pipeline snippet that runs
-  // `kit ci` on a non-GitHub host. Prints to stdout (copy-paste); `--write`
-  // writes the file only when absent (never clobbers an existing pipeline).
+  // `kit ci --init <gitlab|bitbucket|cloud>` — emit the pipeline or cloud-session setup snippet.
+  // Prints to stdout (copy-paste); `--write` writes the file only when absent (never clobbers).
   // Presence is checked separately from the value: `hasFlag` compares whole tokens, so
   // `--init=gitlab` would not register at all and the branch would be skipped silently.
   const initPresent = args.some((a) => a === "--init" || a.startsWith("--init="));
