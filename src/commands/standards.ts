@@ -76,15 +76,26 @@ async function freezeStandardsBaseline(baseline: Baseline, cwd: string): Promise
   );
 }
 
+/** Print the frozen entries a freeze dropped because they match no current finding. */
+async function printDropped(before: Baseline, after: Baseline): Promise<void> {
+  const { droppedEntries } = await import("../baseline.js");
+  const dropped = droppedEntries(before, after);
+  if (dropped.length === 0) return;
+  console.log(`  Dropped ${dropped.length} frozen entr(ies) that match no current finding:`);
+  for (const d of dropped) console.log(`    - ${d.category}.${d.key}: ${d.entry}`);
+}
+
 /** `kit standards freeze` — snapshot ONLY the standards dimensions into the baseline. */
 async function cmdStandardsFreeze(): Promise<boolean> {
   const { loadBaseline, saveBaseline, BASELINE_FILE } = await import("../baseline.js");
   const baseline = await loadBaseline();
+  const before = structuredClone(baseline);
   const total = await freezeStandardsBaseline(baseline, process.cwd());
   await saveBaseline(baseline);
   console.log(
     `${c.green}✓${c.reset} Wrote ${BASELINE_FILE} — ${total} standards finding(s) frozen (general + specific + plugins + platform).`,
   );
+  await printDropped(before, baseline);
   console.log(`  Future \`kit standards\` runs gate only on NEW findings.`);
   return true;
 }
@@ -218,6 +229,7 @@ export async function cmdBaseline(): Promise<boolean> {
     return false;
   }
 
+  const before = structuredClone(baseline);
   const { findUntestedSources } = await import("../check-tests.js");
   const { collectDesignKeys } = await import("../check-design.js");
   const untested = await findUntestedSources();
@@ -234,6 +246,7 @@ export async function cmdBaseline(): Promise<boolean> {
   console.log(
     `${c.green}✓${c.reset} Wrote ${BASELINE_FILE} — ${untested.length} untested file(s), ${design.a11y.length} a11y, ${design.tokens.length} design-token, ${standardsTotal} standards finding(s), ${adrTotal} ADR finding(s) frozen.`,
   );
+  await printDropped(before, baseline);
   console.log(`  Future runs will gate only on NEW findings.`);
   return true;
 }
