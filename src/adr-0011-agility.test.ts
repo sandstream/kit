@@ -35,13 +35,14 @@ describe("ADR-0011: changing a recipient type without lockout", () => {
   it("has ML-KEM in node:crypto exactly from the Node version the ADR cites (24.7)", () => {
     const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
     const expected = major > 24 || (major === 24 && minor >= 7);
-    let has = false;
-    try {
-      generateKeyPairSync("ml-kem-768" as "ed25519");
-      has = typeof (nodeCrypto as { encapsulate?: unknown }).encapsulate === "function";
-    } catch {
-      has = false;
-    }
+    const has = (() => {
+      try {
+        generateKeyPairSync("ml-kem-768" as "ed25519");
+        return typeof (nodeCrypto as { encapsulate?: unknown }).encapsulate === "function";
+      } catch {
+        return false;
+      }
+    })();
     assert.equal(has, expected, `node ${process.version}: update the ADR's Node 24.7 claim`);
     assert.match(agility(), /ML-KEM from Node 24\.7/);
   });
