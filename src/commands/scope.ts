@@ -1,4 +1,4 @@
-// `kit scope [--base <ref>] [--start <commit>] [--json]`: how far this branch has grown past its
+// `kit scope [--base <ref>] [--start <commit>] [--ai-share] [--json]`: how far this branch has grown past its
 // first commit (src/scope.ts), with the opt-in `[review]` thresholds (src/config-review.ts).
 // A pure read of git; no model. Over a threshold, the run fails and asks for a person.
 import { existsSync } from "node:fs";
@@ -7,6 +7,7 @@ import { resolveConfigPath } from "../cli-shared.js";
 import { loadConfig } from "../config.js";
 import { exceededThresholds, type ReviewConfig, type ScopeExceeded } from "../config-review.js";
 import { measureScope, type ScopeReport } from "../scope.js";
+import { measureAiShare, type AiShare } from "../scope-ai-share.js";
 import { c } from "../utils/colors.js";
 import { flagValue, hasFlag } from "../utils/flags.js";
 
@@ -75,6 +76,17 @@ function printSignals(report: ScopeReport): void {
   }
 }
 
+function printAiShare(ai: AiShare): void {
+  const tools = Object.entries(ai.byTool)
+    .sort(([, a], [, b]) => b - a)
+    .map(([name, lines]) => `${name} ${n(lines)}`)
+    .join(", ");
+  console.log(
+    `\n  AI share:    ${share(ai.share)} of ${n(ai.linesAdded)} lines added (${n(ai.aiLinesAdded)} in ${ai.aiCommits} of ${ai.commits} commit(s)${tools ? `: ${tools}` : ""})`,
+  );
+  console.log(`  ${c.dim}${ai.label}${c.reset}`);
+}
+
 function printVerdict(over: ScopeExceeded[], review: ReviewConfig | undefined): void {
   if (!review || Object.keys(review).length === 0) {
     console.log(
@@ -115,11 +127,26 @@ export async function cmdScope(): Promise<boolean> {
     console.error(`${c.red}kit scope: ${message}${c.reset}`);
     return false;
   }
+  let aiShare: AiShare | undefined;
+  if (hasFlag(argv, "--ai-share")) {
+    try {
+      aiShare = await measureAiShare(process.cwd(), report.base, report.head);
+    } catch (err) {
+      console.error(
+        `${c.red}kit scope: ${err instanceof Error ? err.message : String(err)}${c.reset}`,
+      );
+      return false;
+    }
+  }
   const over = exceededThresholds(report, review);
   if (json) {
-    console.log(JSON.stringify({ ...report, thresholds: review ?? null, exceeded: over }, null, 2));
+    const extra = aiShare ? { aiShare } : {};
+    console.log(
+      JSON.stringify({ ...report, ...extra, thresholds: review ?? null, exceeded: over }, null, 2),
+    );
   } else {
     printReport(report);
+    if (aiShare) printAiShare(aiShare);
     printVerdict(over, review);
   }
   return over.length === 0;
