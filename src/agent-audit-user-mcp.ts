@@ -45,7 +45,7 @@ function readConfig(path: string): string | null | "unreadable" {
 }
 
 /** One block of servers: where it sits, how it is shown, and where its relative paths resolve. */
-interface ServerBlock {
+export interface ServerBlock {
   shown: string;
   servers: Record<string, unknown>;
   root: string;
@@ -189,14 +189,22 @@ function unreadRow(shown: string): SecurityCheckResult {
   );
 }
 
+/** The server blocks of one config: [] when it is absent, null when it cannot be read or parsed. */
+export function configBlocks(
+  file: string,
+  blocks: (text: string) => ServerBlock[] | null,
+): ServerBlock[] | null {
+  const text = readConfig(file);
+  if (text === null) return [];
+  return text === "unreadable" ? null : blocks(text);
+}
+
 function configRows(
   file: string,
   shown: string,
   blocks: (text: string) => ServerBlock[] | null,
 ): SecurityCheckResult[] {
-  const text = readConfig(file);
-  if (text === null) return [];
-  const found = text === "unreadable" ? null : blocks(text);
+  const found = configBlocks(file, blocks);
   return found === null ? [unreadRow(shown)] : found.flatMap(serverBlockRows);
 }
 
