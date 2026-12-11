@@ -56,6 +56,35 @@ it("accepts a documented finding exit when a completed report carries findings",
   assert.equal(scanHealthGate(runs, { requiredScanners: ["snyk"] }).ok, true);
 });
 
+it("keeps identified and unidentified findings while refusing required coverage", async () => {
+  const { merged, runs } = await repoScan("snyk", {
+    ok: true,
+    stdout: reportWith([
+      { ruleId: "sample", level: "warning", message: { text: "Identified" } },
+      { level: "error", message: { text: "Unidentified" } },
+    ]),
+    exitCode: 0,
+    evidence: { status: "complete", packageCount: 2 },
+  });
+  assert.equal(runs[0].status, "partial");
+  assert.equal(runs[0].reportGap, "partial");
+  assert.match(runs[0].reason ?? "", /source evidence could not be verified/);
+  assert.equal(scanHealthGate(runs, { requiredScanners: ["snyk"] }).ok, false);
+  assert.equal(merged.length, 2);
+  const identified = merged.find((finding) => finding.name === "fixture: sample");
+  assert.deepEqual(identified?.sourceEvidence, {
+    status: "missing",
+    reported: [{ pattern: "sample" }],
+  });
+  assert.equal(identified?.hasFindings, true);
+  assert.equal(identified?.scanIncomplete, undefined);
+  const unidentified = merged.find((finding) => finding !== identified);
+  assert.equal(unidentified?.status, "fail");
+  assert.equal(unidentified?.hasFindings, true);
+  assert.equal(unidentified?.scanIncomplete, true);
+  assert.equal(unidentified?.didNotRun, true);
+});
+
 it("rejects a finding exit without findings", async () => {
   const stdout = reportWith([]);
   const { runs } = await repoScan("snyk", { ok: false, stdout, exitCode: 1 });

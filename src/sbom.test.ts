@@ -1,5 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { ingestStrict } from "./adapters/ingest.js";
+import { runScanners } from "./scanners.js";
 import { CBOM_FORMAT_NOTE, lockComponents, toCycloneDX, toSpdx, toSarif } from "./sbom.js";
 import { scanCryptoText } from "./crypto-inventory.js";
 import type { LockPkg } from "./supply-chain.js";
@@ -178,4 +180,52 @@ describe("kit sbom --cbom status against kit's 3072-bit floor", () => {
       ],
     );
   });
+});
+
+it("preserves distinct scanner identities at the same location without exporting private fingerprints", async () => {
+  const privateFingerprints = [
+    "fixture-private-fingerprint-0c07177",
+    "fixture-private-fingerprint-f1129d8",
+  ];
+  const report = JSON.stringify({
+    runs: [
+      {
+        tool: { driver: { name: "fixture" } },
+        results: privateFingerprints.map((primary) => ({
+          ruleId: "fixture-rule",
+          kind: "review",
+          message: { text: "Synthetic review" },
+          fingerprints: { primary },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: "src/fixture.ts" },
+                region: { startLine: 8 },
+              },
+            },
+          ],
+        })),
+      },
+    ],
+  });
+  const { merged, runs } = await runScanners(
+    {
+      resolve: async (bin) => bin,
+      run: async () => ({ ok: true, stdout: report }),
+      hasEnv: () => true,
+      detect: () => true,
+    },
+    [{ id: "fixture", bin: "fixture", args: [], format: "sarif" }],
+  );
+  assert.equal(merged.length, 2);
+  const exported = JSON.stringify(toSarif(merged, true, runs));
+  assert.doesNotMatch(exported, /fixture-private-fingerprint/);
+  const replay = ingestStrict("sarif", exported);
+  assert.ok(replay.ok);
+  assert.equal(replay.coverage, undefined);
+  assert.equal(replay.findings.length, 2);
+  assert.deepEqual(
+    replay.findings.map(({ status, sourceEvidence }) => ({ status, sourceEvidence })),
+    merged.map(({ status, sourceEvidence }) => ({ status, sourceEvidence })),
+  );
 });

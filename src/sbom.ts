@@ -8,6 +8,7 @@
  *
  * Pure (data → document); fixture-tested. Reuses supply-chain's lockfile parser.
  */
+import { createHash } from "node:crypto";
 import type { DeclaredScannerCoverage } from "./adapters/ingest.js";
 import type { SecurityCheckResult } from "./security-types.js";
 import type { LockPkg } from "./supply-chain.js";
@@ -143,12 +144,24 @@ function sarifLevel(sev: SecurityCheckResult["severity"]): "error" | "warning" |
 }
 
 function sarifResultProperties({ sourceEvidence, findingSources }: SecurityCheckResult) {
-  const reported = sourceEvidence?.reported;
+  const reported =
+    sourceEvidence?.reported ?? (sourceEvidence?.status === "located" ? undefined : []);
   const properties = {
-    ...(reported?.length ? { [SARIF_REPORTED_SOURCES_PROPERTY]: reported } : {}),
+    ...(reported === undefined ? {} : { [SARIF_REPORTED_SOURCES_PROPERTY]: reported }),
     ...(findingSources?.length ? { [SARIF_FINDING_SOURCES_PROPERTY]: findingSources } : {}),
   };
   return Object.keys(properties).length ? { properties } : {};
+}
+
+function sarifResultFingerprint(finding: SecurityCheckResult) {
+  if (
+    !("fingerprint" in finding) ||
+    typeof finding.fingerprint !== "string" ||
+    !finding.fingerprint
+  )
+    return {};
+  const digest = createHash("sha256").update(finding.fingerprint).digest("hex");
+  return { fingerprints: { "sandstreamKit/finding/v1": digest } };
 }
 
 /** kit findings → SARIF 2.1.0 (one run, kit as the tool, rules carry the citation). */
@@ -188,8 +201,10 @@ export function toSarif(
         ...(executionSuccessful === undefined ? {} : { invocations: [{ executionSuccessful }] }),
         results: findings.map((f) => ({
           ruleId: f.name,
+          ...(f.status === "warn" ? { kind: "review" } : {}),
           level: sarifLevel(f.severity),
           message: { text: f.detail ?? f.name },
+          ...sarifResultFingerprint(f),
           ...sarifResultProperties(f),
           ...(f.sourceEvidence?.status === "located"
             ? {
