@@ -669,7 +669,6 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--init",
     "--json",
     "--minisign-key",
-    "--no-checkout",
     "--pin",
     "--repo",
     "--sandbox",

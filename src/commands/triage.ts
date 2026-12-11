@@ -268,8 +268,15 @@ export async function cmdTriage(): Promise<boolean> {
     console.error(`${c.red}Target required for triage ${type}${c.reset}`);
     return false;
   }
-  if (thenScan && type === "repo") return evaluateRepoThenScan(target);
-  if (thenScan) console.log(`${c.dim}(--then-scan only applies to repo; ignored)${c.reset}`);
+  return thenScan
+    ? evaluateThenScan(type, target, sandbox, deep)
+    : evaluate(type, target, sandbox, deep);
+}
+
+/** `--then-scan` applies to `repo`; for any other type it is ignored, with a note. */
+function evaluateThenScan(type: TriageType, target: string, sandbox: boolean, deep: boolean) {
+  if (type === "repo") return evaluateRepoThenScan(target);
+  console.log(`${c.dim}(--then-scan only applies to repo; ignored)${c.reset}`);
   return evaluate(type, target, sandbox, deep);
 }
 

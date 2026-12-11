@@ -38,7 +38,7 @@ python3 scripts/triage.py <type> <target>
 
 The metadata triage never fetches the repo. `kit triage repo <target> --then-scan` is the one
 explicit exception: after the metadata triage passes (and only then), kit shallow-clones the repo
-into a fresh temp dir with hooks off (`-c core.hooksPath=/dev/null`, `--no-checkout` then a
+into a fresh temp dir with hooks off (`-c core.hooksPath=/dev/null`, a clone without a checkout, then a
 checkout, `GIT_TERMINAL_PROMPT=0`), renames the repo's own kit and scanner control files with an
 `.untrusted` suffix, runs `kit scan --strict` on the files, deletes the clone, and writes a receipt
 to `.kit/triage-scans/`. It never installs, builds or runs anything from the repo. This skill's

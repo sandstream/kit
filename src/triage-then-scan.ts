@@ -42,7 +42,7 @@ const NAME = /^[A-Za-z0-9._-]+$/;
  * Files in the scanned tree that steer kit or a scanner: config, baselines, ignore lists and
  * exception files. A repo under triage could otherwise silence the scan of itself.
  */
-export const UNTRUSTED_CONTROL_FILES = [
+const UNTRUSTED_CONTROL_FILES = [
   ".kit.toml",
   ".kit-baseline.json",
   ".kit",
