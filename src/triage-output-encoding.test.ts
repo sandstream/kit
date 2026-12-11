@@ -77,6 +77,8 @@ describe("runTriage output encoding", () => {
     // runTriage resolves ~/.claude/skills/triage at import, so it runs in a child with its own home.
     const home = join(root, "home");
     mkdirSync(home);
+    // kit writes its triage skill only into an existing ~/.claude (Claude Code detected).
+    mkdirSync(join(home, ".claude"));
     const triageJs = new URL("./triage.js", import.meta.url).href;
     const script = `const m = await import(${JSON.stringify(triageJs)});
 const r = await m.runTriage("skill", process.argv[1]);

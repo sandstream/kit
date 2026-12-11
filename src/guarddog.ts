@@ -6,8 +6,10 @@ import {
   scannerRecord,
   type ScannerReport,
 } from "./check-scanner-evidence.js";
+import { findingEvidenceSchema } from "./finding-evidence.js";
 import {
-  reportedSourceEvidence,
+  reportedPositionOrLabels,
+  validatedFindingLabel,
   type FindingSource,
   type SourceEvidence,
 } from "./reported-source-evidence.js";
@@ -167,10 +169,10 @@ function coversSelectors(
   return true;
 }
 
-function sourceFinding(value: unknown): value is { location: string } {
+function sourceFinding(value: unknown): value is { location?: string } {
   return (
     scannerRecord(value) &&
-    reportText(value.location) &&
+    (value.location === undefined || reportText(value.location)) &&
     typeof value.code === "string" &&
     typeof value.message === "string"
   );
@@ -190,35 +192,36 @@ function parseVerifyEntries(stdout: string): unknown[] | undefined {
   return Array.isArray(parsed.value.entries) ? parsed.value.entries : undefined;
 }
 
-function validRuleResults(ruleResults: unknown[] | undefined, reportedIssues: boolean): boolean {
-  if (!ruleResults || ruleResults.some(hasRuleFinding) !== reportedIssues) return false;
-  return ruleResults.every(
-    (value) =>
-      value === null ||
-      reportText(value) ||
-      (Array.isArray(value) && value.every(sourceFinding)) ||
-      (scannerRecord(value) && Object.keys(value).length === 0),
-  );
+function guardDogRule(rule: string): string | undefined {
+  if (!findingEvidenceSchema.shape.pattern.safeParse(rule).success) return undefined;
+  return validatedFindingLabel(rule);
+}
+
+function validRuleResult([rule, value]: [string, unknown]): boolean {
+  if (reportText(value)) return guardDogRule(rule) !== undefined;
+  if (Array.isArray(value)) {
+    return (value.length === 0 || guardDogRule(rule) !== undefined) && value.every(sourceFinding);
+  }
+  return value === null || (scannerRecord(value) && Object.keys(value).length === 0);
 }
 
 function hasRuleFinding(value: unknown): boolean {
   return reportText(value) || (Array.isArray(value) && value.some(sourceFinding));
 }
 
-function guardDogPosition(location: string, pattern: string): SourceEvidence {
-  if (location.length > 1024) return { status: "invalid" };
+function guardDogPosition(location: string | undefined, rule: string): SourceEvidence {
+  if (location === undefined) return reportedPositionOrLabels(undefined, undefined, rule);
+  const invalid = () => reportedPositionOrLabels(undefined, null, rule);
+  if (location.length > 1024) return invalid();
   const separator = location.lastIndexOf(":");
-  if (separator <= 0) return { status: "invalid" };
-  const file = location.slice(0, separator);
+  const file = separator < 0 ? location : location.slice(0, separator);
+  if (!file || file.includes(":") || /^[\\/]/.test(file) || file.split(/[\\/]/).includes(".."))
+    return invalid();
+  if (separator < 0) return reportedPositionOrLabels(file, undefined, rule);
   const lineText = location.slice(separator + 1);
   const line = Number(lineText);
-  if (
-    String(line) !== lineText ||
-    /^(?:[\\/]|[a-z]:)/i.test(file) ||
-    file.split(/[\\/]/).includes("..")
-  )
-    return { status: "invalid" };
-  return reportedSourceEvidence({ file, line, pattern });
+  if (!/^\d+$/.test(lineText) || String(line) !== lineText) return invalid();
+  return reportedPositionOrLabels(file, line, rule);
 }
 
 type IndicatorSource = { rule: string; evidence: SourceEvidence };
@@ -238,15 +241,17 @@ function recordGuardDogSources(
 // A reviewed exception can cover a source hit. Metadata findings name no file.
 function indicatorSources(results: Record<string, unknown>, waiver?: RowWaiver): IndicatorSource[] {
   const sources: IndicatorSource[] = [];
-  for (const [rule, value] of Object.entries(results)) {
-    if (rule.startsWith("capability-")) continue;
+  for (const [pattern, value] of Object.entries(results)) {
+    if (pattern.startsWith("capability-")) continue;
+    const rule = guardDogRule(pattern);
+    if (!rule) continue;
     if (reportText(value)) {
-      sources.push({ rule, evidence: { status: "missing" } });
+      sources.push({ rule, evidence: guardDogPosition(undefined, rule) });
     } else if (Array.isArray(value)) {
       for (const hit of value) {
-        if (sourceFinding(hit) && !waiver?.(rule, hit.location)) {
-          sources.push({ rule, evidence: guardDogPosition(hit.location, rule) });
-        }
+        if (!sourceFinding(hit)) continue;
+        if (hit.location !== undefined && waiver?.(rule, hit.location)) continue;
+        sources.push({ rule, evidence: guardDogPosition(hit.location, rule) });
       }
     }
   }
@@ -262,14 +267,18 @@ function issueTotal(issues: unknown): number | undefined {
 /** Count the active indicators, or keep GuardDog's count when its rule results are unreadable. */
 function ruleCount(issueCount: number | undefined, results: unknown, waiver?: RowWaiver) {
   const byRule = scannerRecord(results) ? results : undefined;
-  const ruleResults = byRule && Object.values(byRule);
-  if (byRule && issueCount !== undefined && validRuleResults(ruleResults, issueCount > 0)) {
+  const rules = byRule && Object.entries(byRule);
+  const hasFinding = rules?.some(([, value]) => hasRuleFinding(value)) ?? false;
+  const readable =
+    issueCount !== undefined && hasFinding === issueCount > 0 && rules?.every(validRuleResult);
+  if (byRule && readable) {
     const sources = indicatorSources(byRule, waiver);
     return { count: sources.length, sources, readable: true };
   }
-  const hasFinding = ruleResults?.some(hasRuleFinding) ?? false;
+
   const count = Math.max(issueCount ?? 0, hasFinding ? 1 : 0);
-  const sources: IndicatorSource[] = count ? [{ rule: "", evidence: { status: "missing" } }] : [];
+  const sources = byRule ? indicatorSources(byRule) : [];
+  if (count && !sources.length) sources.push({ rule: "", evidence: { status: "missing" } });
   return { count, sources, readable: false };
 }
 

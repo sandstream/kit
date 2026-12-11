@@ -5,7 +5,9 @@
  * The same gates `scripts/agent-review-gate.mjs` applies before kit's reviewer App approves a
  * commit: every check passed, no file is in a protected class, no changed module is imported by
  * WIDE_IMPORTERS or more modules, the change is under MAX_CHANGED_LINES, and the default branch's
- * own CI is not red. The reason texts are the script's, word for word, and
+ * own CI is not red (every check its branch rules require, with MAIN_CHECKS as the floor), and,
+ * when `[review] max_behind` is set, the head is not more than that many commits behind it. The
+ * reason texts are the script's, word for word, and
  * src/review-gate-parity.test.ts feeds both the same fixtures so the two cannot drift.
  *
  * Unlike the App, this returns five verdicts instead of approve/comment, so a person or another
@@ -20,8 +22,12 @@
 
 export const MAX_CHANGED_LINES = 1500;
 
-/** The checks on the default branch's head that the hold reads: the CI workflow's job. */
-export const MAIN_CHECKS: readonly string[] = ["build-and-test"];
+/**
+ * The checks on the default branch's head that the hold always reads: CI's and the security
+ * workflow's aggregate jobs. The checks the branch's rules require are added to these
+ * (`mainCheckNames`), so a red required check holds however it is named.
+ */
+export const MAIN_CHECKS: readonly string[] = ["build-and-test", "Security gate"];
 
 const OK = new Set(["success", "skipped", "neutral"]);
 
@@ -78,6 +84,46 @@ export function mainRed(
     .sort();
 }
 
+/** MAIN_CHECKS plus the checks the default branch's rules require, sorted and distinct. Pure. */
+export function mainCheckNames(required: readonly string[] = []): string[] {
+  return [...new Set([...MAIN_CHECKS, ...required.filter((n) => n.length > 0)])].sort();
+}
+
+/**
+ * The status-check contexts a `GET /repos/{repo}/rules/branches/{branch}` answer requires. Any
+ * other rule type is ignored. Pure.
+ */
+export function requiredContexts(rules: readonly unknown[]): string[] {
+  const out: string[] = [];
+  for (const rule of rules as {
+    type?: unknown;
+    parameters?: { required_status_checks?: unknown };
+  }[]) {
+    if (rule?.type !== "required_status_checks") continue;
+    const checks = rule.parameters?.required_status_checks;
+    if (!Array.isArray(checks)) continue;
+    for (const c of checks as { context?: unknown }[])
+      if (typeof c?.context === "string") out.push(c.context);
+  }
+  return out;
+}
+
+/**
+ * The named checks still running on the default branch's head: its CI is in flight, so a merge
+ * now lands on a commit no check has finished with. It holds only with `[review] max_behind` set
+ * and the head behind main (`inFlightReason`); otherwise it is reported. Pure.
+ */
+export function mainInFlight(
+  runs: readonly CheckRun[],
+  names: readonly string[] = MAIN_CHECKS,
+): string[] {
+  const latest = latestChecks(runs.filter((r) => names.includes(r.name)));
+  return latest
+    .filter((r) => r.status !== "completed")
+    .map((r) => r.name)
+    .sort();
+}
+
 export type GateVerdict = "approve" | "owner" | "hold" | "pending" | "incomplete";
 
 /** Most severe first. */
@@ -99,7 +145,11 @@ export interface GateInput {
   changedLines: number;
   /** The API cut the file list short, so not every path was classified. */
   truncated: boolean;
-  main?: { sha: string; red: readonly string[] } | null;
+  main?: { sha: string; red: readonly string[]; inFlight?: readonly string[] } | null;
+  /** Commits the default branch's head has that the pull request's head does not; null unread. */
+  behind?: number | null;
+  /** `[review] max_behind` from the default branch's .kit.toml; unset, `behind` only reports. */
+  maxBehind?: number;
   /** What could not be read. Any entry makes the verdict incomplete. */
   unread?: readonly string[];
 }
@@ -154,7 +204,34 @@ function mainReason(main: GateInput["main"]): GateReason | null {
   };
 }
 
-/** Every reason, in the script's order (checks, protected, wide, truncated, main, size), then reads. */
+function behindReason(behind: GateInput["behind"], max: GateInput["maxBehind"]): GateReason | null {
+  if (typeof max !== "number" || typeof behind !== "number" || behind <= max) return null;
+  return {
+    verdict: "hold",
+    text:
+      `the head is ${behind} commits behind the default branch, over [review] max_behind = ${max}: ` +
+      "update the branch so CI runs on what the merge would produce",
+  };
+}
+
+/**
+ * With max_behind set: main's required CI is still running on its head and this head is behind it,
+ * so this pull request was not tested with the commits that are being tested now (2026-12-05: six
+ * merges landed while main's run for #1317 was still going, and all ran red). Unset, reported only.
+ */
+function inFlightReason(input: GateInput): GateReason | null {
+  const running = input.main?.inFlight ?? [];
+  if (typeof input.maxBehind !== "number" || !input.main || !running.length) return null;
+  if (typeof input.behind !== "number" || input.behind === 0) return null;
+  return {
+    verdict: "hold",
+    text:
+      `the default branch's CI is still running at \`${input.main.sha.slice(0, 12)}\` (${running.join(", ")}) ` +
+      `and the head is ${input.behind} commits behind it: re-run after main's CI settles`,
+  };
+}
+
+/** Every reason, in the script's order (checks, protected, wide, truncated, main, behind, in flight, size), then reads. */
 function gateReasons(input: GateInput): GateReason[] {
   const reasons: (GateReason | null)[] = [checksReason(input.checks)];
   if (input.protectedPaths.length)
@@ -167,6 +244,8 @@ function gateReasons(input: GateInput): GateReason[] {
       text: "the file list was truncated by the API, so not every path was classified",
     });
   reasons.push(mainReason(input.main));
+  reasons.push(behindReason(input.behind, input.maxBehind));
+  reasons.push(inFlightReason(input));
   if (input.changedLines > MAX_CHANGED_LINES)
     reasons.push({
       verdict: "owner",

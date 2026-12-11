@@ -2,7 +2,6 @@ import { access, realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep, win32 } from "node:path";
 import {
   isOtherScannerFormat,
-  reportText,
   scannerEvidence,
   scannerGap,
   scannerObject,
@@ -13,6 +12,7 @@ import {
 import type { SecurityCheckResult } from "./security-types.js";
 import {
   reportedFindingLabels,
+  validatedFindingFile,
   validatedFindingLabel,
   type FindingSource,
 } from "./reported-source-evidence.js";
@@ -135,8 +135,8 @@ function projectRelativePath(root: string, file: string): string | undefined {
     : undefined;
 }
 
-function licenseFile([declared, physical]: ProjectRoots, file: unknown): unknown {
-  if (!reportText(file)) return file;
+function licenseFile([declared, physical]: ProjectRoots, file: string | undefined) {
+  if (file === undefined) return undefined;
   if (isAbsolute(file)) {
     return projectRelativePath(declared, file) ?? projectRelativePath(physical, file);
   }
@@ -148,16 +148,13 @@ function licenseFile([declared, physical]: ProjectRoots, file: unknown): unknown
 
 type ReportedLicense = { pkg: string; license: string; file: unknown };
 
-function licenseFinding(
-  roots: ProjectRoots,
-  { pkg, license, file }: ReportedLicense,
-): FindingSource {
+function licenseFinding(pkg: string, license: string, file: string | undefined): FindingSource {
   const name = packageName(pkg);
   const version = pkg.slice(name.length + 1);
   return {
     severity: "medium",
     package: { ecosystem: "npm", name, ...(version && { version }) },
-    evidence: reportedFindingLabels(licenseFile(roots, file), license),
+    evidence: reportedFindingLabels(file, license),
   };
 }
 
@@ -176,7 +173,9 @@ function recordLicense(
   }
   report.count++;
   report.violations.push(`${pkg} (${license})`);
-  report.findingSources.push(licenseFinding(roots, finding));
+  const file = validatedFindingFile(finding.file);
+  if (finding.file !== undefined && file === undefined) report.gap = "partial";
+  report.findingSources.push(licenseFinding(pkg, license, licenseFile(roots, file)));
 }
 
 function readReport(roots: ProjectRoots, stdout: string, rules: AllowRule[]): LicenseReport {

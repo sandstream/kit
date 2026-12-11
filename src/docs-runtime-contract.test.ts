@@ -73,3 +73,20 @@ describe("runtime claims in documentation", () => {
     assert.match(backup, /function deriveKey\([^)]*\)[^{]*\{\s*return scryptSync\(/);
   });
 });
+
+describe("runtime claims in documentation: HOME writes and orchestrators", () => {
+  // kit-research tails-amnesia-and-naming-limits-vs-kit (#3) and
+  // hersir-omarchy-moshi-remote-agents-vs-kit (#3): HOME writes, --no-auto-install, and
+  // external orchestrators that disable hooks (with CI as the non-bypassable floor).
+  it("documents HOME writes, --no-auto-install, and external orchestrators with disableAllHooks", () => {
+    for (const path of ["docs/DATA_FLOW.md", "docs/THREAT_MODEL.md"]) {
+      const doc = read(path);
+      assert.match(doc, /~\/\.claude\/skills\/triage/, path);
+      assert.match(doc, /~\/\.kit\/memory\.db/, path);
+      assert.match(doc, /--no-auto-install/, path);
+    }
+    const tm = read("docs/THREAT_MODEL.md");
+    assert.match(tm, /disableAllHooks/);
+    assert.match(tm, /kit check[\s\S]{0,120}kit review/);
+  });
+});
