@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # The merge queue (Settings → Rules → main → Require merge queue) runs the required checks on
+  # the queued merge commit before main moves. A required workflow without this trigger never
+  # reports there and the queue waits on it. src/merge-group-workflows.test.ts pins it.
+  merge_group:
+    types: [checks_requested]
   schedule:
     - cron: "0 2 * * *"
   workflow_dispatch:
