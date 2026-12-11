@@ -2635,6 +2635,7 @@
       "kind": "command",
       "summary": "Run external scanners (snyk/trivy/grype/semgrep/osv) and merge them into one local verdict; --list-delegates shows the toggleable scanner library, [scan].delegates picks which run (--strict / [governance.scan] required_scanners gate non-running scanners)",
       "x-kit-accepted-flags": [
+        "--allow-no-scanners",
         "--env",
         "--help",
         "--json",
@@ -3356,6 +3357,15 @@
         "freeze": {
           "kind": "command",
           "summary": "Snapshot only the standards dimensions into .kit-baseline.json",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "all",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "stable"
+        },
+        "ledger": {
+          "kind": "command",
+          "summary": "Each raise and lowering of a frozen value in .kit-baseline.json, per key, with commit, date and PR, read from git log (read-only; --json)",
           "x-kit-args-modeled": true,
           "x-kit-audience": "all",
           "x-kit-flags-inherited": true,

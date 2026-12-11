@@ -89,6 +89,40 @@ async function cmdStandardsFreeze(): Promise<boolean> {
   return true;
 }
 
+/** `kit standards ledger`: each raise and lowering of a frozen value, from git history. */
+async function cmdStandardsLedger(): Promise<boolean> {
+  const { readLedger, byKey } = await import("../standards-ledger.js");
+  let ledger;
+  try {
+    ledger = await readLedger(process.cwd());
+  } catch (err) {
+    console.error(`${c.red}✗${c.reset} ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+  if (hasFlag(process.argv, "--json")) {
+    console.log(JSON.stringify(ledger, null, 2));
+    return true;
+  }
+  console.log(
+    `${c.bold}Baseline ledger${c.reset} ${c.dim}(${ledger.file}, from git log)${c.reset}`,
+  );
+  console.log(
+    `  ${ledger.raises} raise(s), ${ledger.lowerings} lowering(s) over ${ledger.commits} commit(s); ` +
+      `${ledger.added} value(s) added, ${ledger.removed} removed`,
+  );
+  for (const [key, changes] of byKey(ledger.changes)) {
+    console.log(`  ${key}`);
+    for (const ch of changes) {
+      const arrow = ch.direction === "raise" ? `${c.yellow}↑${c.reset}` : `${c.green}↓${c.reset}`;
+      const pr = ch.pr === undefined ? "" : ` #${ch.pr}`;
+      console.log(
+        `    ${arrow} ${ch.from} → ${ch.to}  ${ch.sha.slice(0, 8)} ${ch.date}${pr}  ${c.dim}${ch.subject}${c.reset}`,
+      );
+    }
+  }
+  return true;
+}
+
 /** Print the score over gates that ran. Findings and incomplete gates are counted separately. */
 function printScore(
   summary: { failed: number; findings: number; score: string },
@@ -106,6 +140,7 @@ function printScore(
 export async function cmdStandards(): Promise<boolean> {
   const sub = process.argv[3];
   if (sub === "freeze") return cmdStandardsFreeze();
+  if (sub === "ledger") return cmdStandardsLedger();
   const enforce = hasFlag(process.argv, "--enforce");
   const jsonMode = hasFlag(process.argv, "--json");
   const category = flagValue(process.argv, "--category"); // general | specific | plugins | platform | <lang>
