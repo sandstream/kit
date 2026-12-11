@@ -390,6 +390,6 @@ Still open:
 - Confirm what agentskills.io exposes for programmatic resolve/fetch.
 - Confirm `openclaw`'s install/publish contract and where clawhub is actually hosted
   (the registry name is referenced by kit; the hosting lives in openclaw, not in kit's
-  source). This is also the current bootstrap blocker: the triage skill kit shells to
-  (`~/.claude/skills/triage/scripts/triage.py`) is an external skill kit does not ship,
-  so the gate cannot run until it is installed.
+  source). The triage scripts kit shells to ship in kit's package and run from kit's own
+  copy (`~/.kit/triage/scripts/triage.py`) on every harness; the Claude Code skill copy
+  (`~/.claude/skills/triage`) is written only when `~/.claude` exists.
