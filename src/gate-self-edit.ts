@@ -350,7 +350,7 @@ function commandWord(segment: string): string {
 const SED_ADDR = String.raw`(?:\d+|\$|\/(?:\\.|[^/\\])*\/[Iim]?)`;
 const SED_RANGE = String.raw`(?:${SED_ADDR}(?:\s*,\s*(?:[+~]\d+|${SED_ADDR}))?\s*!?)`;
 const SED_READONLY_CMD = new RegExp(`^\\s*${SED_RANGE}?\\s*[pPdDqQ=nNl]\\s*$`);
-const SED_SAFE_LONG = new Set(["--quiet", "--silent", "--regexp-extended", "--posix"]);
+const SED_SAFE_LONG = new Set(["quiet", "silent", "regexp-extended", "posix"]);
 const SED_SAFE_SHORT = new Set(["n", "E", "r", "u"]);
 
 function sedExprReadOnly(expr: string): boolean {
@@ -362,14 +362,14 @@ function sedExprReadOnly(expr: string): boolean {
 }
 
 function parseLongSedOpt(args: readonly string[], i: number, exprs: string[]): number | null {
-  const a = args[i];
-  if (SED_SAFE_LONG.has(a)) return i;
-  if (a === "--expression" && i + 1 < args.length) {
+  const opt = args[i].slice(2);
+  if (SED_SAFE_LONG.has(opt)) return i;
+  if (opt === "expression" && i + 1 < args.length) {
     exprs.push(args[i + 1]);
     return i + 1;
   }
-  if (a.startsWith("--expression=")) {
-    exprs.push(a.slice("--expression=".length));
+  if (opt.startsWith("expression=")) {
+    exprs.push(opt.slice("expression=".length));
     return i;
   }
   return null;
