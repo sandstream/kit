@@ -11,7 +11,7 @@
  * `cloud` block. A folder under a `modules/` path segment is a child module and has no lock file of
  * its own, so it is not counted. Files are read bounded and nothing is run except `git ls-files`.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
@@ -51,12 +51,21 @@ function isChildOrCache(folder: string): boolean {
   return folder.split("/").some((seg) => seg === "modules" || seg === ".terraform");
 }
 
+/** Read through one descriptor: the size checked is the size of the file read. */
 function configuresProvider(path: string): boolean {
+  let fd: number;
   try {
-    if (statSync(path).size > MAX_BYTES) return false;
-    return ROOT_BLOCK.test(readFileSync(path, "utf8"));
+    fd = openSync(path, "r");
   } catch {
     return false;
+  }
+  try {
+    if (fstatSync(fd).size > MAX_BYTES) return false;
+    return ROOT_BLOCK.test(readFileSync(fd, "utf8"));
+  } catch {
+    return false;
+  } finally {
+    closeSync(fd);
   }
 }
 
