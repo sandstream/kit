@@ -123,6 +123,16 @@ function optionalLabel(value: unknown): unknown {
   return value === "" ? undefined : value;
 }
 
+function mergePackagePosition(
+  positions: ReadonlyMap<string, PackageLine>,
+  key: string,
+  incoming: PackageLine,
+): PackageLine {
+  // Duplicates cannot identify one row. Malformed coordinates stay invalid.
+  if (positions.get(key) === null || incoming === null) return null;
+  return positions.has(key) ? undefined : incoming;
+}
+
 function packagePositions(
   result: Record<string, unknown>,
   target: string | undefined,
@@ -140,7 +150,7 @@ function packagePositions(
     const keys = [packageKey(pkg.Name, pkg.Version)];
     if (reportText(pkg.ID)) keys.push(packageKey(pkg.Name, pkg.Version, pkg.ID));
     for (const key of keys) {
-      if (key !== undefined) positions.set(key, positions.has(key) ? null : line);
+      if (key !== undefined) positions.set(key, mergePackagePosition(positions, key, line));
     }
   }
   return positions;
