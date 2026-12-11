@@ -143,12 +143,25 @@ describe("gateSettingsCommandRefusal", () => {
 
   it("refuses sed, redirects and moves onto the settings file", () => {
     assert.ok(run("sed -i s/gate-bash/x/ .claude/settings.json"));
+    assert.ok(run("sed -ni '1,20p' .claude/settings.json"));
+    assert.ok(run("sed --in-place '1,20p' .claude/settings.json"));
+    assert.ok(run("sed -n '1,20w .claude/settings.json' README.md"));
+    assert.ok(run("sed -n 's/a/b/w .claude/settings.json' README.md"));
+    assert.ok(run("sed -f script.sed .claude/settings.json"));
+    assert.ok(run("sed -n '1,20p' README.md > .claude/settings.json"));
+    assert.ok(run("sed -i 's/a/b/;s/c/d/' .claude/settings.json"));
     assert.ok(run("echo {} > .claude/settings.json"));
     assert.ok(run("mv /tmp/x .claude/settings.local.json"));
   });
 
   it("allows reading it and running kit agent-config", () => {
     assert.equal(run("cat .claude/settings.json"), null);
+    assert.equal(run("grep gate-bash .claude/settings.json"), null);
+    assert.equal(run("head -n 20 .claude/settings.json"), null);
+    assert.equal(run("sed -n '1,40p' .claude/settings.json"), null);
+    assert.equal(run("sed -n '1,20p' .claude/settings.json; cat .codex/config.toml"), null);
+    assert.equal(run("sed -n '/gate-bash/,+5p' .claude/settings.json"), null);
+    assert.equal(run("sed -n '1,5p;10,15p' .claude/settings.json"), null);
     assert.equal(run("jq . .claude/settings.json"), null);
     assert.equal(run("kit agent-config"), null);
   });
