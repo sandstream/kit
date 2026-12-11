@@ -11,7 +11,9 @@
  *     least 3072 bits: a signature from a smaller key fails even when it verifies.
  *
  * Anything else (OpenPGP `.asc`, keyless cosign bundles that need Fulcio and Rekor, a signature
- * with no key given) is `unverified` and says why. Nothing is ever a silent pass.
+ * with no key given) is `unverified` and says why. Nothing is ever a silent pass. A `.sig` is read
+ * as cosign only when its content is base64 text: an OpenPGP signature (ASCII-armored, or binary
+ * with a signature packet tag, as HashiCorp publishes) is reported as present and not verified.
  */
 import { createHash, createPublicKey, createVerify, verify, type KeyObject } from "node:crypto";
 
@@ -238,16 +240,52 @@ function safeVerify(run: () => boolean): boolean {
   }
 }
 
+/**
+ * What a `.sig` holds, read from its content rather than its name. OpenPGP: an ASCII armor header,
+ * or a first byte that is a signature packet tag (old format 0x88-0x8B, new format 0xC2). Cosign:
+ * base64 text. Anything else, such as binary bytes a text download replaced with U+FFFD, is binary.
+ */
+export function sigFormat(text: string): "openpgp" | "cosign" | "binary" {
+  if (/-----BEGIN PGP SIGNATURE-----/.test(text)) return "openpgp";
+  const first = text.charCodeAt(0);
+  if ((first >= 0x88 && first <= 0x8b) || first === 0xc2) return "openpgp";
+  return /^[A-Za-z0-9+/=\s]+$/.test(text) && text.trim().length > 0 ? "cosign" : "binary";
+}
+
+/** A found signature file and, for a `.sig`, what it holds. */
+interface Found {
+  name: string;
+  kind: "minisign" | "cosign" | "openpgp" | "binary" | "other";
+}
+
+function kindOf(suffix: string, text: string): Found["kind"] {
+  if (suffix === ".minisig") return "minisign";
+  if (suffix === ".sig") return sigFormat(text);
+  if (suffix === ".asc") return "openpgp";
+  return "other";
+}
+
 /** Why a signature kit found was not checked. */
-function unverifiedReason(found: string[], keys: SignatureKeys): string {
-  const names = found.join(", ");
-  if (found.some((f) => f.endsWith(".minisig")) && !keys.minisignKey) {
-    return `${names} published, but no --minisign-key was given (kit takes no key from the release itself)`;
+function unverifiedReason(found: Found[], keys: SignatureKeys): string {
+  const names = (kind?: Found["kind"]) =>
+    found
+      .filter((f) => kind === undefined || f.kind === kind)
+      .map((f) => f.name)
+      .join(", ");
+  const has = (kind: Found["kind"]) => found.some((f) => f.kind === kind);
+  if (has("minisign") && !keys.minisignKey) {
+    return `${names("minisign")} present, but no --minisign-key was given (kit takes no key from the release itself)`;
   }
-  if (found.some((f) => f.endsWith(".sig")) && !keys.cosignKey) {
-    return `${names} published, but no --cosign-key was given (kit takes no key from the release itself)`;
+  if (has("cosign") && !keys.cosignKey) {
+    return `${names("cosign")} present, but no --cosign-key was given (kit takes no key from the release itself)`;
   }
-  return `${names} published; OpenPGP and keyless Sigstore signatures have no dependency-free check in kit`;
+  if (has("openpgp")) {
+    return `signature present, not verified (OpenPGP is not supported): ${names("openpgp")}`;
+  }
+  if (has("binary")) {
+    return `signature present, not verified (binary, not a cosign signature; OpenPGP is not supported): ${names("binary")}`;
+  }
+  return `${names()} present; keyless Sigstore signatures have no dependency-free check in kit`;
 }
 
 /** Check the first file that carries a signature kit can verify with the keys given. */
@@ -255,29 +293,33 @@ export async function checkSignatures(
   files: SignedFile[],
   keys: SignatureKeys,
 ): Promise<SignatureCheck> {
-  const found: string[] = [];
+  const found: Found[] = [];
   for (const file of files) {
     const s = file.signatures;
-    for (const suffix of Object.keys(s)) found.push(`${file.label}${suffix}`);
+    for (const [suffix, text] of Object.entries(s)) {
+      found.push({ name: `${file.label}${suffix}`, kind: kindOf(suffix, text) });
+    }
     if (s[".minisig"] !== undefined && keys.minisignKey) {
       return verifyMinisign(file, s[".minisig"], keys.minisignKey);
     }
-    if (s[".sig"] !== undefined && keys.cosignKey)
+    if (s[".sig"] !== undefined && keys.cosignKey && sigFormat(s[".sig"]) === "cosign")
       return verifyCosign(file, s[".sig"], keys.cosignKey);
   }
   if (keys.minisignKey || keys.cosignKey) {
     // A key says a signature is expected. A release without the matching file is not a pass.
-    const which = keys.minisignKey ? ".minisig" : ".sig";
-    const seen = found.length ? ` (found: ${found.join(", ")})` : "";
+    const which = keys.minisignKey ? ".minisig" : "cosign .sig";
+    const seen = found.length
+      ? ` (found: ${found.map((f) => (f.kind === "openpgp" ? `${f.name}, OpenPGP, not supported` : f.name)).join("; ")})`
+      : "";
     return {
       status: "fail",
-      detail: `a key was given, but no ${which} is published next to the asset or its checksum file${seen}`,
+      detail: `a key was given, but no ${which} is next to the asset or its checksum file${seen}`,
     };
   }
   if (found.length === 0) {
     return {
       status: "unverified",
-      detail: "no signature is published next to the asset or its checksum file",
+      detail: "no signature found next to the asset or its checksum file",
     };
   }
   return { status: "unverified", detail: unverifiedReason(found, keys) };
