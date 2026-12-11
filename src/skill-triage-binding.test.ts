@@ -99,6 +99,8 @@ const posix = {
 };
 
 function kit(cwd: string, home: string, path: string, ...args: string[]) {
+  // kit writes its triage skill only into an existing ~/.claude (Claude Code detected).
+  mkdirSync(join(home, ".claude"), { recursive: true });
   return spawnSync(process.execPath, [CLI, ...args], {
     cwd,
     encoding: "utf8",
