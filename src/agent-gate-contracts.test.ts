@@ -338,6 +338,15 @@ describe("Antigravity: hooks.json is keyed by hook name", () => {
     assert.match(String(parsed.reason), /some-untriaged-pkg/);
   });
 
+  it("refuses to overwrite a hooks.json it cannot parse", async (t) => {
+    const dir = project(t, ".agents");
+    writeFileSync(join(dir, ".agents", "hooks.json"), "{ not json");
+    assert.equal((await installInstallGateAntigravity(dir)).action, "failed");
+    assert.equal(readFileSync(join(dir, ".agents", "hooks.json"), "utf8"), "{ not json");
+  });
+});
+
+describe("installInstallGateAntigravity when kit gives no answer", () => {
   // agy, measured 2026-12-11: a hook that exits non-zero lets the call through. A missing kit binary
   // (127) and kit 7.10.0's deny (printed, then exit 2) both did; the wrapped line refused them.
   const sh = (gate: string) =>
@@ -377,13 +386,6 @@ describe("Antigravity: hooks.json is keyed by hook name", () => {
       hooks.map((h: { command: string }) => h.command),
       [ANTIGRAVITY_LINE],
     );
-  });
-
-  it("refuses to overwrite a hooks.json it cannot parse", async (t) => {
-    const dir = project(t, ".agents");
-    writeFileSync(join(dir, ".agents", "hooks.json"), "{ not json");
-    assert.equal((await installInstallGateAntigravity(dir)).action, "failed");
-    assert.equal(readFileSync(join(dir, ".agents", "hooks.json"), "utf8"), "{ not json");
   });
 });
 

@@ -327,6 +327,12 @@ function withKitAntigravityGate(
   };
 }
 
+/** kit's gate line for Antigravity, failing closed when kit cannot answer (antigravityGateLine). */
+function antigravityDesiredLine(): string {
+  const plain = `${kitGateInvocation()} --format antigravity`;
+  return process.platform === "win32" ? plain : antigravityGateLine(plain);
+}
+
 /**
  * Google Antigravity install-gate: a `PreToolUse` hook in the workspace-scoped
  * `.agents/hooks.json` (preferred over the global ~/.gemini/config/hooks.json to
@@ -353,9 +359,7 @@ export async function installInstallGateAntigravity(
   if ("action" in read) return read;
   const { config, existed } = read;
   const migrated = migrateLegacyAntigravity(config);
-  // Fail closed when kit cannot answer; Antigravity itself fails open (antigravityGateLine).
-  const plain = `${kitGateInvocation()} --format antigravity`;
-  const desired = process.platform === "win32" ? plain : antigravityGateLine(plain);
+  const desired = antigravityDesiredLine();
   const current = config[ANTIGRAVITY_HOOK_NAME] as AntigravityHook | undefined;
   const groups = Array.isArray(current?.PreToolUse)
     ? (current.PreToolUse as SettingsHookGroup[])

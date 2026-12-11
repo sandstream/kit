@@ -1022,10 +1022,7 @@ describe("installInstallGateAntigravity", () => {
       assert.equal(s["kit-install-gate"].enabled, true);
       assert.ok(Array.isArray(groups) && groups.length === 1);
       assert.equal(groups[0].matcher, "run_command");
-      assert.match(
-        groups[0].hooks[0].command,
-        /gate-bash --format antigravity(\); case .*esac)?$/,
-      );
+      assert.match(groups[0].hooks[0].command, /gate-bash --format antigravity(\); case .*esac)?$/);
 
       const r2 = await installInstallGateAntigravity(dir);
       assert.equal(r2.action, "unchanged");
