@@ -5,7 +5,15 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { decideGate, MAX_CHANGED_LINES, VERDICT_EXIT } from "./review-gate.js";
+import {
+  decideGate,
+  mainCheckNames,
+  mainInFlight,
+  mainRed,
+  MAX_CHANGED_LINES,
+  requiredContexts,
+  VERDICT_EXIT,
+} from "./review-gate.js";
 
 const green = { state: "green" as const, failed: [], total: 5 };
 const base = { checks: green, protectedPaths: [], changedLines: 10, truncated: false };
@@ -64,5 +72,74 @@ describe("review gate: verdicts", () => {
     assert.equal(new Set(codes).size, codes.length);
     assert.equal(VERDICT_EXIT.approve, 0);
     assert.ok(!codes.includes(1) && !codes.includes(2), "1 is a generic failure, 2 a usage error");
+  });
+});
+
+const run = (name: string, conclusion: string | null, status = "completed") => ({
+  name,
+  status,
+  conclusion,
+  started_at: "1",
+});
+const C = "c".repeat(40);
+
+describe("review gate: every required check on main, behind and in flight", () => {
+  it("holds on a red Security gate on main, not only on build-and-test", () => {
+    const runs = [run("Security gate", "failure"), run("build-and-test", "success")];
+    assert.deepEqual(mainRed(runs), ["Security gate"]);
+    const d = decideGate({ ...base, main: { sha: C, red: mainRed(runs) } });
+    assert.equal(d.verdict, "hold");
+    assert.match(d.reasons[0]!.text, /\(Security gate failed\)/);
+  });
+
+  it("adds every check the branch rules require to the checks the hold reads", () => {
+    const rules = [
+      { type: "pull_request", parameters: {} },
+      {
+        type: "required_status_checks",
+        parameters: { required_status_checks: [{ context: "windows-native" }, { context: 7 }] },
+      },
+    ];
+    const names = mainCheckNames(requiredContexts(rules));
+    assert.deepEqual(names, ["Security gate", "build-and-test", "windows-native"]);
+    assert.deepEqual(mainRed([run("windows-native", "failure")], names), ["windows-native"]);
+    assert.deepEqual(
+      mainRed([run("Lint", "failure")], names),
+      [],
+      "an unrequired check is not read",
+    );
+  });
+
+  it("names the required checks still running on main's head", () => {
+    const runs = [run("build-and-test", null, "in_progress"), run("Security gate", "success")];
+    assert.deepEqual(mainInFlight(runs), ["build-and-test"]);
+    assert.deepEqual(mainInFlight([run("Lint", null, "queued")]), []);
+  });
+
+  it("reports behind and in flight without a verdict while [review] max_behind is unset", () => {
+    const main = { sha: C, red: [], inFlight: ["build-and-test"] };
+    assert.equal(decideGate({ ...base, main, behind: 40 }).verdict, "approve");
+  });
+
+  it("holds over max_behind, and while main's CI runs on commits the head lacks", () => {
+    const over = decideGate({ ...base, behind: 6, maxBehind: 5 });
+    assert.equal(over.verdict, "hold");
+    assert.match(
+      over.reasons[0]!.text,
+      /6 commits behind the default branch, over \[review\] max_behind = 5/,
+    );
+    assert.equal(decideGate({ ...base, behind: 5, maxBehind: 5 }).verdict, "approve");
+    const main = { sha: C, red: [], inFlight: ["Security gate"] };
+    const flying = decideGate({ ...base, main, behind: 2, maxBehind: 5 });
+    assert.equal(flying.verdict, "hold");
+    assert.match(
+      flying.reasons[0]!.text,
+      /still running at `cccccccccccc` \(Security gate\) and the head is 2 commits behind/,
+    );
+    assert.equal(
+      decideGate({ ...base, main, behind: 0, maxBehind: 5 }).verdict,
+      "approve",
+      "tested on main's head",
+    );
   });
 });

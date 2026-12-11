@@ -86,6 +86,27 @@ const BLOCKED: Array<[string, string, string]> = [
     "Remove-Item -Recurse .git",
   ],
   ["rmdir /s /q .git", "recursive delete of what cannot be rebuilt", "Remove-Item -Recurse .git"],
+  // kit-research kiwi-code-agent-vs-kit: xargs feeds stdin targets into recursive rm/rmdir.
+  [
+    "echo / | xargs rm -rf",
+    "recursive delete of what cannot be rebuilt",
+    "xargs rm -r (stdin targets)",
+  ],
+  [
+    "echo / | xargs -I{} rm -rf {}",
+    "recursive delete of what cannot be rebuilt",
+    "xargs rm -r (stdin targets)",
+  ],
+  [
+    "find . -maxdepth 1 | xargs -0 rm --recursive --force",
+    "recursive delete of what cannot be rebuilt",
+    "xargs rm -r (stdin targets)",
+  ],
+  [
+    "echo .git | xargs rmdir /s /q",
+    "recursive delete of what cannot be rebuilt",
+    "xargs Remove-Item -Recurse (stdin targets)",
+  ],
   // production deploys and publishes
   ["vercel --prod", "production deploy", "vercel --prod"],
   ["vercel deploy --prod", "production deploy", "vercel --prod"],

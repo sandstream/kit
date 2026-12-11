@@ -44,6 +44,8 @@ interface Harness {
   options: OptionValue[];
   /** Options that turn approvals off only together (Codex `-a never` with `-s danger-full-access`). */
   together: OptionValue[];
+  /** Harness-specific hook/config bypass check (e.g. Claude `--settings` / `--setting-sources`, Codex `-c`). */
+  custom?: (opts: string[]) => string | null;
   /** An environment assignment before the command that turns approvals off. */
   env?: RegExp;
   /** Subcommands that start or steer an agent whose mode no flag sets: refused on their own. */
@@ -57,10 +59,13 @@ const HARNESSES: Harness[] = [
   {
     // https://code.claude.com/docs/en/cli-reference — `--dangerously-skip-permissions`: "Skip
     // permission prompts. Equivalent to `--permission-mode bypassPermissions`."
+    // `--settings '{"disableAllHooks":true}'` turns off every hook, and `--setting-sources user`
+    // omits project/local settings where kit's hooks live (kit-research hersir-omarchy-moshi-remote-agents-vs-kit).
     agent: "claude",
     flags: ["--dangerously-skip-permissions"],
     options: [[["--permission-mode"], "bypasspermissions"]],
     together: [],
+    custom: claudeHookBypass,
     approvalsOn:
       "Drop the flag: the nested session then asks before each tool, and `--allowedTools` pre-approves only the tools it needs.",
   },
@@ -86,6 +91,7 @@ const HARNESSES: Harness[] = [
       [["-a", "--ask-for-approval"], "never"],
       [["-s", "--sandbox"], "danger-full-access"],
     ],
+    custom: codexConfigBypass,
     approvalsOn:
       "Drop the flag: `--sandbox workspace-write --ask-for-approval on-request` keeps both the sandbox and the approvals.",
   },
@@ -247,13 +253,83 @@ function launchHit(opts: string[], launches: string[][]): string | null {
   return null;
 }
 
+/** All values passed to an option (`--opt value` or `--opt=value`), with the exact spelling. */
+function optionValues(args: string[], names: string[]): Array<{ raw: string; value: string }> {
+  const out: Array<{ raw: string; value: string }> = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    const eq = a.indexOf("=");
+    if (eq > 0 && names.includes(a.slice(0, eq))) {
+      out.push({ raw: a, value: a.slice(eq + 1) });
+    } else if (names.includes(a) && i + 1 < args.length) {
+      out.push({ raw: `${a} ${args[i + 1]}`, value: args[i + 1]! });
+      i++;
+    }
+  }
+  return out;
+}
+
+/** Claude flags that disable project hooks (`--settings '{"disableAllHooks":true}'` or `--setting-sources user`). */
+function claudeHookBypass(opts: string[]): string | null {
+  for (const { raw, value } of optionValues(opts, ["--settings"])) {
+    const trimmed = value.trim();
+    try {
+      const parsed = JSON.parse(trimmed) as { disableAllHooks?: unknown };
+      if (parsed && typeof parsed === "object" && parsed.disableAllHooks === true) return raw;
+    } catch {
+      // `gate-bash-carriers`'s `segmentWords` strips outer `{}` from a word, leaving
+      // `"disableAllHooks":true` without braces.
+      if (/(?:^|[,{\s])["']?disableAllHooks["']?\s*:\s*true\b/i.test(trimmed)) return raw;
+    }
+  }
+  for (const { raw, value } of optionValues(opts, ["--setting-sources"])) {
+    const sources = value
+      .trim()
+      .replace(/^['"]|['"]$/g, "")
+      .toLowerCase()
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!sources.includes("project") && !sources.includes("local")) return raw;
+  }
+  return null;
+}
+
+/** Codex `-c` / `--config` overrides that disable both approvals and sandbox (alone or paired with `-a`/`-s`). */
+function codexConfigBypass(opts: string[]): string | null {
+  const configs = optionValues(opts, ["-c", "--config"]);
+  const configHit = (key: string, expected: string): string | null => {
+    for (const { raw, value } of configs) {
+      const eq = value.indexOf("=");
+      if (eq < 0) continue;
+      const k = value.slice(0, eq).trim().toLowerCase();
+      const v = value
+        .slice(eq + 1)
+        .trim()
+        .replace(/^['"]|['"]$/g, "")
+        .toLowerCase();
+      if (k === key && v === expected) return raw;
+    }
+    return null;
+  };
+  const approval =
+    optionHit(opts, [["-a", "--ask-for-approval"], "never"]) ??
+    configHit("approval_policy", "never");
+  const sandbox =
+    optionHit(opts, [["-s", "--sandbox"], "danger-full-access"]) ??
+    configHit("sandbox_mode", "danger-full-access");
+  return approval && sandbox ? `${approval} ${sandbox}` : null;
+}
+
 function harnessHit(h: Harness, args: readonly string[], env: string[]): string | null {
   const opts = options(args);
   if (h.launches) return launchHit(opts, h.launches);
   const found =
     env.find((e) => h.env?.test(e)) ??
     flagHit(opts, h.flags) ??
-    h.options.map((o) => optionHit(opts, o)).find(Boolean);
+    h.options.map((o) => optionHit(opts, o)).find(Boolean) ??
+    h.custom?.(opts) ??
+    null;
   if (found) return found;
   const all = h.together.map((o) => optionHit(opts, o));
   return all.length > 0 && all.every(Boolean) ? all.join(" ") : null;

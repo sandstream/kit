@@ -1,0 +1,3 @@
+### Changed
+
+- **kit's required workflows now run on the merge queue.** `ci.yml` and `security.yml`, whose `build-and-test` and `Security gate` are the checks the `main` ruleset requires, list `merge_group: types: [checks_requested]`, so both report on a queued merge commit. CI's `scope` already runs the full matrix on any event but `pull_request`, its PR-only step and `test-growth` job skip there, and `cancel-in-progress` stays limited to pull requests. Nothing changes until the `main` ruleset requires a merge queue or up-to-date branches. `src/merge-group-workflows.test.ts` pins the triggers and the PR-only paths.

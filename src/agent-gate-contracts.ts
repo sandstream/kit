@@ -334,8 +334,9 @@ function withKitAntigravityGate(
  * `{"kit-install-gate": {"enabled": true, "PreToolUse": [{"matcher": "run_command", "hooks": [...]}]}}`
  * (https://antigravity.google/docs/hooks.md, fetched 2026-11-26; Antigravity is closed source).
  * Antigravity carries the command at `toolCall.args.CommandLine` and reads a required stdout
- * `decision`; its exit-code meaning is not documented, so `--format antigravity` writes the
- * decision and also exits 2 on a deny. Migrates kit's older `{"hooks": {...}}` entry without
+ * `decision`; non-zero exit codes from workspace `hooks.json` hooks are treated as execution
+ * failures and fail open (Antigravity `hooks.md`, Error Handling), so `--format antigravity`
+ * writes `{"decision":"deny","reason":"..."}` on stdout and exits 0. Migrates kit's older `{"hooks": {...}}` entry without
  * dropping the user's hooks. Idempotent. Detected via a repo `.agents/` dir.
  */
 export async function installInstallGateAntigravity(

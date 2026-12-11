@@ -79,11 +79,30 @@
       "baseline": { "version": "5.71.0", "observedAt": "2026-10-24" }
     },
     {
-      "id": "plugin-sentry/cli",
+      "id": "plugin-sentry/paths",
       "owner": "packages/kit-plugin-sentry/src/mgmt-api.ts",
-      "track": "major",
-      "source": { "kind": "npm", "package": "@sentry/cli" },
-      "baseline": { "version": "3.8.2", "observedAt": "2026-10-24" }
+      "note": "REST only, under https://{region}.sentry.io/api/0; the plugin never runs sentry-cli, so @sentry/cli is not watched",
+      "source": {
+        "kind": "openapi-paths",
+        "url": "https://raw.githubusercontent.com/getsentry/sentry-api-schema/main/openapi-derefed.json",
+        "base": "/api/0",
+        "paths": [
+          "/organizations/",
+          "/organizations/{organization_id_or_slug}/projects/",
+          "/organizations/{organization_id_or_slug}/issues/",
+          "/organizations/{organization_id_or_slug}/issues/{issue_id}/",
+          "/organizations/{organization_id_or_slug}/issues/{issue_id}/events/",
+          "/organizations/{organization_id_or_slug}/releases/",
+          "/issues/{issue_id}/",
+          "/issues/{issue_id}/events/",
+          "/issues/{issue_id}/comments/"
+        ],
+        "acknowledged": {
+          "/issues/{issue_id}/": "short form, no longer documented; used only when no organization is configured (issuePath)",
+          "/issues/{issue_id}/events/": "short form, no longer documented; used only when no organization is configured (issuePath)",
+          "/issues/{issue_id}/comments/": "comments are absent from Sentry's public API docs in both forms; a 404 is a soft fail (postIssueComment)"
+        }
+      }
     },
     {
       "id": "plugin-fly/flyctl",

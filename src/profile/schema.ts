@@ -23,6 +23,7 @@ import { readFile, writeFile, access } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { parse, stringify } from "smol-toml";
+import { egressEntryProblem } from "../exec-broker/decisions.js";
 import { z } from "zod";
 
 export const PROFILE_FILE = ".kit-profile.toml";
@@ -136,6 +137,24 @@ const componentSchema = z
   })
   .strict();
 
+/**
+ * A `[scope]` host list: every entry must be one `checkEgress` can match (exact host or `.suffix`).
+ * The scope is an allowlist with no deny syntax, so `!host` or `-host` used to be signed and then
+ * ignored: the host stayed reachable through the suffix entry that covered it, and nothing said so.
+ */
+const scopeHostList = (field: "egress" | "sign") =>
+  z.array(
+    z.string().superRefine((entry, ctx) => {
+      const problem = egressEntryProblem(entry);
+      if (problem) {
+        ctx.addIssue({
+          code: "custom",
+          message: `${problem}. [scope].${field} is an allowlist with no deny entries: to block a host, remove it (and any .suffix that covers it) from the list, then re-sign`,
+        });
+      }
+    }),
+  );
+
 const kitProfileSchema = z
   .object({
     version: z.number().int(),
@@ -165,10 +184,10 @@ const kitProfileSchema = z
       .optional(),
     scope: z
       .object({
-        egress: z.array(z.string()).optional(),
+        egress: scopeHostList("egress").optional(),
         fs: z.array(z.string()).optional(),
         secrets: z.array(z.string()).optional(),
-        sign: z.array(z.string()).optional(),
+        sign: scopeHostList("sign").optional(),
         enforce_runtime: z.union([z.boolean(), z.literal("observe")]).optional(),
       })
       .strict()

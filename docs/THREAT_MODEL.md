@@ -56,6 +56,10 @@ config knob says otherwise.
 | Vault backend                                                          | `secrets migrate`, `rotate`, `vault-migrate`, `set-value` | Mediated by `writeSecretToBackend()` (`src/secrets-migrate.ts`). Read-only mode refuses here. |
 | Vendor API (Stripe, Supabase, Vercel, GitHub, Fly, Cloudflare, Sentry) | Plugin write surfaces                                     | Each plugin's write function calls `assertNotReadOnly()` and `appendAuditEventDirect()`.      |
 | `git` hooks under `.git/hooks/`                                        | `hooks install`                                           | Includes a sentinel writer + bypass detector.                                                 |
+| `.kit/runs/check-*.json`                                               | `kit check`                                               | Last 10 run detail snapshots (gitignored once kit ignore rules are installed).                |
+| `~/.kit/memory.db`, `device-id`, `agent-rules.json`, `user-surfaces.json`, `audit-anchor.{json,key}` | `kit check`, `kit memory`, `kit agent-audit`, audit anchoring | Per-user state in `HOME`; `audit-anchor.*`, `device-id`, and `memory.db` may still be created in `--read-only` mode for audit logging. |
+| `~/.claude/skills/triage/`                                             | Default `kit check` auto-install (when missing scanners trigger triage) | Local copy of the triage skill; suppress scanner auto-install (and this copy) with `--no-auto-install` or `KIT_NO_DOWNLOAD=1`. |
+| `~/.claude/settings.json`, `~/.codex/hooks.json`                       | `kit agent-config --user`                                 | User-level agent gate hooks (explicit user invocation only).                                  |
 
 ## What kit does NOT do
 
@@ -423,6 +427,15 @@ absolute one: the same work found bugs in QEMU, Kata, Docker and gVisor. `kit do
 kind it found (`kernel: shared-kernel | separate-kernel`), and a VM guest seen only through the x86
 `hypervisor` CPU flag is reported but not counted as containment, because a dedicated sandbox VM and
 a developer's workstation VM look the same from inside.
+
+### External orchestrators that disable local hooks
+
+Local `PreToolUse` hooks (`gate-bash`, `gate-env`, `gate-egress`) only run when the agent host
+loads project/user hooks. An external orchestrator or runner that invokes a coding agent with
+`disableAllHooks` (or `--setting-sources user` without project/local settings, or commits outside
+the agent with `--no-verify`) bypasses local hooks by construction. In those setups, **CI
+(`kit check` and `kit review`) is the non-bypassable enforcement floor**: it runs outside the
+agent's process and blocks merge regardless of how the local session was launched.
 
 ## The lethal trifecta in the agent setup
 
