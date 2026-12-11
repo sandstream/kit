@@ -10,7 +10,7 @@ import { unreadRuleDirs } from "../agent-unread-surfaces.js";
 const NOT_READ =
   "README files are not read: install lines written for people (`curl … | sh`) would be false positives.";
 
-/** Other harnesses' rule folders present here and not read: named, never a finding. */
+/** Other harnesses' rule folders present here and not read: named, not a finding, and the scan is incomplete. */
 function notReadHere(scan: InstructionScan, isDir: boolean): string[] {
   return isDir ? unreadRuleDirs(scan.root) : [];
 }
@@ -42,7 +42,7 @@ function render(scan: InstructionScan, present: string[]): void {
   console.log(`\n  ${filesReadPhrase(scan, "instruction file(s)")}: ${verdict}.`);
   console.log(`  ${c.dim}${INSTRUCTION_SCAN_FLOOR} ${NOT_READ}${c.reset}`);
   if (present.length > 0)
-    console.log(`  ${c.dim}i present here and not read: ${present.join(", ")}${c.reset}`);
+    console.log(`  ${c.yellow}!${c.reset} present here and not read: ${present.join(", ")}`);
 }
 
 function displayScan(scan: InstructionScan): InstructionScan {
@@ -79,9 +79,12 @@ export async function cmdTriageInstructions(args: string[]): Promise<boolean> {
     console.error(`kit triage instructions: ${sanitizeInstructionDisplay(target)} cannot be read`);
     return false;
   }
-  const scan = scanInstructions(target, isDir);
+  const scanned = scanInstructions(target, isDir);
+  const present = notReadHere(scanned, isDir);
+  // `complete` means every instruction file kit recognises here was read: a harness rule folder
+  // that is present and not read leaves the scan incomplete (kit-research `open-factory-spec-vs-kit`).
+  const scan = { ...scanned, complete: scanned.complete && present.length === 0 };
   const display = displayScan(scan);
-  const present = notReadHere(scan, isDir);
   if (json)
     console.log(
       JSON.stringify({ ...display, notRead: NOT_READ, presentNotRead: present }, null, 2),

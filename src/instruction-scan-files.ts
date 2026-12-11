@@ -81,6 +81,8 @@ interface DiscoveryState {
   match: (relPath: string) => boolean;
   /** Repo-relative `commands/` and `agents/` dirs of plugin roots, each ending in `/`. */
   pluginMdDirs: string[];
+  /** Repo-relative Open Factory Spec roots (a folder holding `factory.yaml`), each ending in `/`. */
+  factoryRoots: string[];
   /** Real paths of the directories on the current walk path: a link back to one is a cycle. */
   ancestors: Set<string>;
 }
@@ -132,6 +134,38 @@ function inPluginMdDir(state: DiscoveryState, rel: string, isDir: boolean): bool
   return state.pluginMdDirs.some((dir) => rel.startsWith(dir));
 }
 
+/**
+ * Open Factory Spec prompt files (github.com/warpdotdev/open-factory-spec `SPEC.md`): a folder that
+ * holds `factory.yaml` declares workers, automations, blueprint stages and scorers whose Markdown
+ * bodies an agent reads as instructions. kit-research `open-factory-spec-vs-kit` measured the scan
+ * reading 1 of a fixture factory's 6 prompt files and still saying `complete: true`.
+ */
+const FACTORY_MANIFEST = "factory.yaml";
+const FACTORY_PROMPT_NAMES: ReadonlySet<string> = new Set([
+  "worker.md",
+  "automation.md",
+  "scorer.md",
+]);
+const FACTORY_STAGE_DIR = "stages";
+
+function isFactoryRoot(abs: string): boolean {
+  try {
+    return statSync(join(abs, FACTORY_MANIFEST)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** True when `rel` is a factory prompt file under one of the walk's factory roots. Pure. */
+function isFactoryPromptFile(factoryRoots: readonly string[], rel: string): boolean {
+  const root = factoryRoots.find((r) => r === "" || rel.startsWith(r));
+  if (root === undefined) return false;
+  const parts = rel.slice(root.length).split("/");
+  const name = parts.at(-1)!.toLowerCase();
+  if (FACTORY_PROMPT_NAMES.has(name)) return true;
+  return name.endsWith(".md") && parts.at(-2)?.toLowerCase() === FACTORY_STAGE_DIR;
+}
+
 function relativePath(root: string, path: string): string {
   return relative(root, path).split(sep).join("/") || ".";
 }
@@ -181,7 +215,8 @@ function visit(
   }
   // `.clinerules` is a file for one Cline version and a rule folder for another: a folder is walked.
   const ruleFolder = isDir && FOLDER_NAMES.has(entry.name.toLowerCase());
-  if ((!ruleFolder && state.match(rel)) || inPluginMdDir(state, rel, isDir)) {
+  const factoryPrompt = !isDir && isFactoryPromptFile(state.factoryRoots, rel);
+  if ((!ruleFolder && state.match(rel)) || inPluginMdDir(state, rel, isDir) || factoryPrompt) {
     if (state.files.length < MAX_FILES) state.files.push(rel);
     else {
       state.coverageGaps.push({ path: rel, reason: "file-limit" });
@@ -209,6 +244,7 @@ function walk(
   let directory: Dir | undefined;
   const path = relativePath(root, abs);
   state.ancestors.add(realAbs);
+  if (isFactoryRoot(abs)) state.factoryRoots.push(path === "." ? "" : `${path}/`);
   try {
     directory = opendirSync(abs);
     while (!state.stopped) {
@@ -249,6 +285,7 @@ export function discoverInstructionFiles(
     stopped: false,
     match,
     pluginMdDirs: [],
+    factoryRoots: [],
     ancestors: new Set(),
   };
   walk(root, root, realOrSelf(root), 0, state);
