@@ -435,6 +435,22 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     shape: "file",
     source: "unverified: docs.factory.ai hooks reference, not re-read",
   }),
+
+  // Antigravity: kit installs `--format antigravity` hooks and gates `agy plugin install`;
+  // project plugins live under `.antigravity-plugin/` (observed in alibaba/open-code-review).
+  p("Antigravity", "plugins", "project", ".antigravity-plugin", {
+    shape: "dir",
+    label: "Antigravity plugin",
+    source:
+      "github.com/alibaba/open-code-review (.antigravity-plugin/plugin.json, install-local.sh; read 2026-12-10)",
+  }),
+
+  // Kimi Code: project plugins live under `.kimi-plugin/` (observed in alibaba/open-code-review).
+  p("Kimi", "plugins", "project", ".kimi-plugin", {
+    shape: "dir",
+    label: "Kimi plugin",
+    source: "github.com/alibaba/open-code-review (.kimi-plugin/plugin.json; read 2026-12-10)",
+  }),
 ];
 
 /** The readers each surface is meant for, per base. */
