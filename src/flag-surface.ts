@@ -453,6 +453,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--strict",
     "--ttl",
   ],
+  posture: ["--json"],
   profile: ["--gate", "--json", "--key", "--out"],
   review: [
     "--acknowledge-unknown",

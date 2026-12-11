@@ -53,6 +53,7 @@ import { cmdAgentPlugins } from "./commands/agent-plugins.js";
 import { cmdMod } from "./commands/mod.js";
 import { cmdAgentText } from "./commands/agent-text.js";
 import { cmdScope } from "./commands/scope.js";
+import { cmdPosture } from "./commands/posture.js";
 import {
   cmdStatus,
   cmdHealth,
@@ -850,6 +851,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     help: "Full repo audit: check + design + standards + adr + skill. --receipt writes signed PR evidence; verify-receipt checks it. recover-receipt restores a stopped transaction. resolve-interruption records a review of an unknown result. gate --pr <n> gives a read-only approve/owner/hold/pending/incomplete verdict on a pull request. --json emits a report; --stages and --category scope runs.",
     // MCP-exposed: THE one-shot audit for shell-less agents (kit_review).
     mcp: true,
+  },
+  posture: {
+    handler: cmdPosture,
+    stability: "experimental",
+    help: "What this repository forbids today, for a person signing off risk: .kit.toml policy, the signed profile scope (egress, secrets), the gates each harness runs (Claude Code, Codex, Copilot) and protected paths, each with its source, file and whether it is in force. Read-only, deterministic, no model (--json)",
   },
   scope: {
     handler: cmdScope,
