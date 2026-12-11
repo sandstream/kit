@@ -12,6 +12,7 @@
  * copy after the first, in path order, so it is the text a reader could drop and keep one copy of.
  * Per harness, the same count over only the files that harness reads: what it loads twice.
  *
+ * Claude Code reads `AGENTS.md` itself where no `CLAUDE.md` is in effect (`withDirectAgentsMd`).
  * A harness that expands `@path` imports (Claude Code in `CLAUDE.md`, Gemini CLI in `GEMINI.md`)
  * reads the imported files too, so each one is credited to that harness, once
  * (`src/utils/instruction-imports.ts`: bounded depth, inside the project only).
@@ -399,6 +400,34 @@ function byHarness(reads: Read[]): AgentTextHarness[] {
 }
 
 /**
+ * Claude Code (v2.1.277+) reads an `AGENTS.md` or `.claude/AGENTS.md` directly when no `CLAUDE.md`,
+ * `.claude/CLAUDE.md` or `CLAUDE.local.md` sits in that directory or one above it, up to the project
+ * root, and expands its `@path` imports (code.claude.com/docs/en/memory, "When Claude Code reads
+ * AGENTS.md"; the default `claude-md-or-agents-md`). User and managed `CLAUDE.md` files do not count,
+ * and a session can turn the built-in reader off; kit sees neither, so it credits the default.
+ */
+const CLAUDE_MD_FILES = [["CLAUDE.md"], [".claude", "CLAUDE.md"], ["CLAUDE.local.md"]];
+
+function claudeReadsAgentsMd(root: string, rel: string): boolean {
+  const parts = rel.split("/");
+  if (!named(parts, "AGENTS.md")) return false;
+  const dir = parts.slice(0, parts.at(-2) === ".claude" ? -2 : -1);
+  for (let i = dir.length; i >= 0; i--) {
+    const at = dir.slice(0, i);
+    if (CLAUDE_MD_FILES.some((file) => isFile(join(root, ...at, ...file)))) return false;
+  }
+  return true;
+}
+
+function withDirectAgentsMd(root: string, reads: Read[]): Read[] {
+  for (const r of reads) {
+    if (!r.harnesses.includes("Claude Code") && claudeReadsAgentsMd(root, r.path))
+      r.harnesses = [...r.harnesses, "Claude Code"];
+  }
+  return reads;
+}
+
+/**
  * Credit each file an instruction file imports to the harnesses that expand its imports: a file
  * already listed gains the harness, any other file is listed for that harness alone.
  */
@@ -444,7 +473,10 @@ export function agentText(root: string): AgentTextReport {
   const { paths, gaps } = discover(root);
   const reads = withImports(
     root,
-    paths.map((rel) => readOne(root, rel)).filter((r): r is Read => r !== null),
+    withDirectAgentsMd(
+      root,
+      paths.map((rel) => readOne(root, rel)).filter((r): r is Read => r !== null),
+    ),
   );
   const sharing = shared(reads);
   const files: AgentTextFile[] = reads.map((r, i) => ({
