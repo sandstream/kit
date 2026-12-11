@@ -638,7 +638,7 @@
     },
     "ci": {
       "kind": "command",
-      "summary": "CI-native check: GitHub Actions annotations, GitLab JUnit, JSON (--init gitlab|bitbucket scaffolds a pipeline)",
+      "summary": "CI-native check: GitHub Actions annotations, GitLab JUnit, JSON (--init gitlab|bitbucket|cloud scaffolds setup)",
       "x-kit-accepted-flags": [
         "--attest",
         "--env",
