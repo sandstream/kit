@@ -166,6 +166,13 @@ function isFactoryPromptFile(factoryRoots: readonly string[], rel: string): bool
   return name.endsWith(".md") && parts.at(-2)?.toLowerCase() === FACTORY_STAGE_DIR;
 }
 
+/** A plugin root's command or agent, or a factory prompt: loaded by where it sits, not its name. */
+function inLoadedMdDir(state: DiscoveryState, rel: string, isDir: boolean): boolean {
+  return (
+    inPluginMdDir(state, rel, isDir) || (!isDir && isFactoryPromptFile(state.factoryRoots, rel))
+  );
+}
+
 function relativePath(root: string, path: string): string {
   return relative(root, path).split(sep).join("/") || ".";
 }
@@ -215,8 +222,7 @@ function visit(
   }
   // `.clinerules` is a file for one Cline version and a rule folder for another: a folder is walked.
   const ruleFolder = isDir && FOLDER_NAMES.has(entry.name.toLowerCase());
-  const factoryPrompt = !isDir && isFactoryPromptFile(state.factoryRoots, rel);
-  if ((!ruleFolder && state.match(rel)) || inPluginMdDir(state, rel, isDir) || factoryPrompt) {
+  if ((!ruleFolder && state.match(rel)) || inLoadedMdDir(state, rel, isDir)) {
     if (state.files.length < MAX_FILES) state.files.push(rel);
     else {
       state.coverageGaps.push({ path: rel, reason: "file-limit" });
