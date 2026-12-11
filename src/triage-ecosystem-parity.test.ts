@@ -118,14 +118,20 @@ describe("triage ecosystem parity (real triage.py against a local registry)", ()
 
   before(async () => {
     server = createServer((req, res) => {
-      const body = routes.get(req.url ?? "");
-      if (body === undefined) {
-        res.writeHead(404, { "content-type": "application/json" });
-        res.end(JSON.stringify({ message: "Not Found" }));
-        return;
-      }
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(body));
+      // Answer only once the request body is in. triage.py sends the OSV POST's headers and body
+      // in two writes; a reply sent and closed before the body arrived made Windows reset the
+      // connection, so the advisory probe read "OSV could not be queried" on a busy runner.
+      req.resume();
+      req.on("end", () => {
+        const body = routes.get(req.url ?? "");
+        if (body === undefined) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ message: "Not Found" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      });
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     const addr = server.address();
