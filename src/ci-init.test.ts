@@ -4,12 +4,13 @@ import { pipelineSnippet, isCiHost, CI_HOSTS } from "./ci-init.js";
 import { auditCiYaml } from "./ci-audit.js";
 
 describe("ci-init pipeline snippets", () => {
-  it("isCiHost accepts gitlab/bitbucket, rejects others", () => {
+  it("isCiHost accepts gitlab/bitbucket/cloud, rejects others", () => {
     assert.ok(isCiHost("gitlab"));
     assert.ok(isCiHost("bitbucket"));
+    assert.ok(isCiHost("cloud"));
     assert.ok(!isCiHost("github"));
     assert.ok(!isCiHost("jenkins"));
-    assert.deepEqual([...CI_HOSTS], ["gitlab", "bitbucket"]);
+    assert.deepEqual([...CI_HOSTS], ["gitlab", "bitbucket", "cloud"]);
   });
 
   it("gitlab snippet targets .gitlab-ci.yml and runs kit ci with a JUnit artifact", () => {
@@ -23,6 +24,16 @@ describe("ci-init pipeline snippets", () => {
     const s = pipelineSnippet("bitbucket");
     assert.equal(s.file, "bitbucket-pipelines.yml");
     assert.match(s.content, /sandstream-kit ci/);
+  });
+
+  it("cloud snippet targets scripts/kit-cloud-setup.sh and bootstraps mise, bumblebee and kit fix", () => {
+    const s = pipelineSnippet("cloud");
+    assert.equal(s.file, "scripts/kit-cloud-setup.sh");
+    assert.match(s.content, /MISE_INSTALL_PATH=\/usr\/local\/bin\/mise/);
+    assert.match(s.content, /KIT_ALLOW_DOWNLOAD=1/);
+    assert.match(s.content, /\bkit fix\b/);
+    assert.match(s.content, /\bkit agent-config\b/);
+    assert.doesNotMatch(s.content, /curl[^\n]*\|\s*(ba)?sh/);
   });
 
   // Dogfood: the snippets kit emits must pass kit's own ci-audit (pinned image,
