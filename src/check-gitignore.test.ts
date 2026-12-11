@@ -284,6 +284,8 @@ describe("patchGitignore: Kit state", () => {
         lines.indexOf("!.kit/shared/") > lines.indexOf(".kit/*"),
         "negation must follow .kit/*",
       );
+      assert.ok(lines.includes(".kit-triage.jsonl"), "expected .kit-triage.jsonl ignored");
+      assert.ok(lines.includes("mise.local.toml"), "expected mise.local.toml ignored");
     } finally {
       rmTemp(dir);
     }

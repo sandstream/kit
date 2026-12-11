@@ -18,7 +18,12 @@ import { spawnSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { probeName, toLockSource, AGENT_RELEVANT_TOOLS } from "./tool-inventory.js";
+import {
+  cliLockNeedsRefresh,
+  probeName,
+  toLockSource,
+  AGENT_RELEVANT_TOOLS,
+} from "./tool-inventory.js";
 
 const CLI_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "cli.js");
 
@@ -137,5 +142,35 @@ describe("kit tools list --json (compiled CLI)", () => {
     const out = run();
     assert.equal(out.checkedCurrency, false);
     for (const t of out.tools) assert.equal(t.currency, null, `${t.name} was checked unasked`);
+  });
+});
+
+describe("cliLockNeedsRefresh", () => {
+  it("flags stale manual lock entries once tools are installed by mise", async () => {
+    const miseDesc = async () => ({
+      provenance: {
+        path: "/root/.local/share/mise/shims/semgrep",
+        source: "mise" as const,
+        shimmed: true,
+      },
+    });
+    assert.equal(
+      await cliLockNeedsRefresh(
+        { "pipx:semgrep": "1.187.0" },
+        { "pipx:semgrep": { source: "manual" } },
+        miseDesc,
+      ),
+      true,
+    );
+    assert.equal(
+      await cliLockNeedsRefresh(
+        { "pipx:semgrep": "1.187.0" },
+        { "pipx:semgrep": { source: "mise" } },
+        miseDesc,
+      ),
+      false,
+    );
+    assert.equal(await cliLockNeedsRefresh({ "pipx:semgrep": "1.187.0" }, {}, miseDesc), true);
+    assert.equal(await cliLockNeedsRefresh(undefined, {}, miseDesc), false);
   });
 });

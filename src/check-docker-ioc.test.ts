@@ -1,6 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { checkDockerIocs, parseImageList, matchIocs } from "./check-docker-ioc.js";
+import {
+  checkDockerIocs as checkDockerIocsIn,
+  parseImageList,
+  matchIocs,
+} from "./check-docker-ioc.js";
 import { securityCheckToJson } from "./check-run.js";
 import { ruleForCheck } from "./rules/catalog.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
@@ -15,6 +19,9 @@ const makeRow = (
   ID = "sha256:" + "9".repeat(64),
 ) => JSON.stringify({ Containers: "N/A", Repository, Tag, Digest, ID, Size: "1GB" }) + "\n";
 const success = (stdout: string): ExecResult => ({ stdout, stderr: "", exitCode: 0, ok: true });
+// The comparison itself, whatever KIT_DOCKER_IOC the test runner set (it turns the check off).
+const checkDockerIocs = (list: Parameters<typeof checkDockerIocsIn>[0]) =>
+  checkDockerIocsIn(list, {});
 
 function lister(listing: ExecResult, count = success("1\n")) {
   return async (args: string[], timeout: number) => {
@@ -159,6 +166,33 @@ describe("Docker row validation keeps findings with partial coverage", () => {
 });
 
 describe("Docker inventory scope and process status", () => {
+  it("starts no Docker process when KIT_DOCKER_IOC turns the check off", async () => {
+    for (const value of ["0", "false", "off", "no", " OFF "]) {
+      let calls = 0;
+      const r = await checkDockerIocsIn(
+        async () => {
+          calls++;
+          return success("");
+        },
+        { KIT_DOCKER_IOC: value },
+      );
+      assert.equal(calls, 0, value);
+      assert.equal(r.status, "skip", value);
+      assert.equal(r.evidenceStatus, "missing", value);
+      assert.equal(r.didNotRun, undefined, value);
+      assert.match(r.detail, /KIT_DOCKER_IOC/);
+    }
+    // Any other value, and no value, keeps the comparison on.
+    for (const env of [{ KIT_DOCKER_IOC: "1" }, {}]) {
+      let calls = 0;
+      await checkDockerIocsIn(async (args, timeout) => {
+        calls++;
+        return lister(success(""), success("0\n"))(args, timeout);
+      }, env);
+      assert.equal(calls, 2, JSON.stringify(env));
+    }
+  });
+
   it("reports an optional skip when the Docker CLI is absent", async () => {
     const r = await checkDockerIocs(
       lister({

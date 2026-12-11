@@ -426,10 +426,14 @@ function userHookFileRows(root: string, file: string, shown: string): SecurityCh
 /** The user-level MCP configs the user audit reads, from the harness table. */
 const USER_MCP = pathsReadBy("agent-audit-user", { surface: "mcp" });
 
-/** Where Claude Code's and Codex's user MCP configs are, and which the project audit already reads. */
-function userMcpPlaces(root: string, home: string, env: Record<string, unknown>) {
-  // The files come from the harness table: Claude Code's `~/.claude.json`, Codex's `config.toml`.
-  const [claudeRow] = USER_MCP.filter((h) => h.base === "home");
+/**
+ * Where the user MCP configs are (Claude Code, Codex, Antigravity), and which the project audit
+ * already reads. `kit sbom --agent` lists the servers from the same places (`discoverUserMcpServers`).
+ */
+export function userMcpPlaces(root: string, home: string, env: Record<string, unknown>) {
+  // The files come from the harness table: Claude Code's `~/.claude.json`, Codex's `config.toml`,
+  // Antigravity's `~/.gemini/config/mcp_config.json`.
+  const [claudeRow] = USER_MCP.filter((h) => h.harness === "Claude Code" && h.base === "home");
   const [codexRow] = USER_MCP.filter((h) => h.base === "codex-home");
   const dir = typeof env.CLAUDE_CONFIG_DIR === "string" ? env.CLAUDE_CONFIG_DIR.trim() : "";
   const claudeName = claudeRow!.parts.join("/");
@@ -441,12 +445,17 @@ function userMcpPlaces(root: string, home: string, env: Record<string, unknown>)
     file: join(codexDir.dir, ...codexRow!.parts),
     shown: shownPath(codexRow!, codexDir.shown),
   };
+  // Other harnesses' user MCP configs at a fixed place under home: Antigravity's mcp_config.json.
+  const others = USER_MCP.filter((h) => h.base === "home" && h.harness !== "Claude Code").map(
+    (h) => ({ file: join(home, ...h.parts), shown: shownPath(h), key: h.key ?? "mcpServers" }),
+  );
   const atHome = sameDir(root, home);
   return {
     root,
     home,
     claude,
     codex,
+    others,
     atHomeClaude: atHome && sameDir(dirname(claude.file), root),
     skipCodex: atHome && sameDir(codexDir.dir, join(root, ".codex")),
   };
