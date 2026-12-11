@@ -53,6 +53,7 @@ import {
   isCodexRulesPath,
 } from "./gate-self-edit-rules.js";
 import { heldKitDenyRules, permissionListsOf } from "./kit-deny-rules.js";
+import { shellSplit } from "./utils/shellSplit.js";
 
 const KIT_GATES = GATE_SUBCOMMANDS;
 
@@ -65,7 +66,6 @@ const MUTATING = new Set([
   "shred",
   "dd",
   "tee",
-  "sed",
   "perl",
   "install",
   "rsync",
@@ -320,17 +320,161 @@ function addedHookRefusal(current: string, next: string, name: string): string |
   return `the write would add a hook to ${name} (${shown}); a hook runs outside kit's gates, so a person adds it, not the agent`;
 }
 
+const WRAPPER_WORDS = new Set([
+  "sudo",
+  "doas",
+  "command",
+  "builtin",
+  "exec",
+  "nohup",
+  "env",
+  "time",
+]);
+
+function cmdBase(word: string): string {
+  return basename(word.replace(/^["']|["']$/g, ""))
+    .toLowerCase()
+    .replace(/\.exe$/, "");
+}
+
 function commandWord(segment: string): string {
   for (const word of segment.trim().split(/\s+/)) {
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
-    const name = basename(word.replace(/^["']|["']$/g, ""))
-      .toLowerCase()
-      .replace(/\.exe$/, "");
-    if (["sudo", "doas", "command", "builtin", "exec", "nohup", "env", "time"].includes(name))
-      continue;
+    const name = cmdBase(word);
+    if (WRAPPER_WORDS.has(name)) continue;
     return name;
   }
   return "";
+}
+
+const SED_ADDR = String.raw`(?:\d+|\$|\/(?:\\.|[^/\\])*\/[Iim]?)`;
+const SED_RANGE = String.raw`(?:${SED_ADDR}(?:\s*,\s*(?:[+~]\d+|${SED_ADDR}))?\s*!?)`;
+const SED_READONLY_CMD = new RegExp(`^\\s*${SED_RANGE}?\\s*[pPdDqQ=nNl]\\s*$`);
+const SED_SAFE_LONG = new Set(["quiet", "silent", "regexp-extended", "posix"]);
+const SED_SAFE_SHORT = new Set(["n", "E", "r", "u"]);
+
+function sedExprReadOnly(expr: string): boolean {
+  const parts = expr
+    .split(/[;\n]/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  return parts.length > 0 && parts.every((p) => SED_READONLY_CMD.test(p));
+}
+
+function parseLongSedOpt(args: readonly string[], i: number, exprs: string[]): number | null {
+  const opt = args[i].slice(2);
+  if (SED_SAFE_LONG.has(opt)) return i;
+  if (opt === "expression" && i + 1 < args.length) {
+    exprs.push(args[i + 1]);
+    return i + 1;
+  }
+  if (opt.startsWith("expression=")) {
+    exprs.push(opt.slice("expression=".length));
+    return i;
+  }
+  return null;
+}
+
+function parseShortSedOpt(args: readonly string[], i: number, exprs: string[]): number | null {
+  const a = args[i];
+  for (let j = 1; j < a.length; j++) {
+    const ch = a[j];
+    if (SED_SAFE_SHORT.has(ch)) continue;
+    if (ch !== "e") return null;
+    const rest = a.slice(j + 1);
+    if (rest) {
+      exprs.push(rest);
+      return i;
+    }
+    if (i + 1 >= args.length) return null;
+    exprs.push(args[i + 1]);
+    return i + 1;
+  }
+  return i;
+}
+
+/** Collect `-e` / positional sed scripts if every flag is read-only; null fails closed. */
+function collectReadOnlySedExprs(args: readonly string[]): string[] | null {
+  const exprs: string[] = [];
+  let endOpts = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (endOpts || a === "-" || !a.startsWith("-")) {
+      if (exprs.length === 0) exprs.push(a);
+      continue;
+    }
+    if (a === "--") {
+      endOpts = true;
+      continue;
+    }
+    const next = a.startsWith("--")
+      ? parseLongSedOpt(args, i, exprs)
+      : parseShortSedOpt(args, i, exprs);
+    if (next === null) return null;
+    i = next;
+  }
+  return exprs.length > 0 ? exprs : null;
+}
+
+/**
+ * True when a `sed` segment may mutate a file or execute commands. Fail-closed: only allow known
+ * read-only flags and print/quit/delete-from-stdout commands; anything else (`-i`, `-f`, `w`, `e`,
+ * `s`, unparseable quoting) is treated as mutating.
+ */
+function sedMayWrite(segment: string): boolean {
+  let tokens: string[];
+  try {
+    tokens = shellSplit(segment);
+  } catch {
+    return true;
+  }
+  const idx = tokens.findIndex(
+    (t) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) && !WRAPPER_WORDS.has(cmdBase(t)),
+  );
+  if (idx < 0 || cmdBase(tokens[idx]) !== "sed") return true;
+  const exprs = collectReadOnlySedExprs(tokens.slice(idx + 1));
+  return exprs === null || !exprs.every(sedExprReadOnly);
+}
+
+function sepLengthAt(command: string, i: number): number {
+  const ch = command[i];
+  const next = command[i + 1];
+  if ((ch === "&" && next === "&") || (ch === "|" && next === "|")) return 2;
+  return ch === ";" || ch === "|" || ch === "\n" ? 1 : 0;
+}
+
+/** Split a shell command on `;`, `|`, `&&`, `||`, `\n` outside quotes. */
+function splitShellSegments(command: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote !== "'" && ch === "\\" && i + 1 < command.length) {
+      cur += ch + command[++i];
+      continue;
+    }
+    if (quote) {
+      cur += ch;
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    const sep = sepLengthAt(command, i);
+    if (sep > 0) {
+      out.push(cur);
+      cur = "";
+      i += sep - 1;
+      continue;
+    }
+    cur += ch;
+  }
+  out.push(cur);
+  return out;
 }
 
 const SETTINGS_NAME = /\.claude[\\/]settings(?:\.local)?\.json/i;
@@ -343,11 +487,12 @@ const CODEX_RULES_NAME = /\.codex[\\/]rules\b|(?:^|[\s"'=\\/])rules[\\/][^\s"'\\
 
 /** Whether a segment of a shell command changes a file whose name matches `name`. */
 function segmentWritesInto(command: string, name: RegExp): boolean {
-  for (const segment of command.split(/&&|\|\||[;|\n]/)) {
+  for (const segment of splitShellSegments(command)) {
     if (!name.test(segment)) continue;
     const redirect = /\d?>{1,2}\|?\s*("[^"]*"|'[^']*'|\S+)/g;
     const into = [...segment.matchAll(redirect)].some((m) => name.test(m[1] ?? ""));
-    if (MUTATING.has(commandWord(segment)) || into) return true;
+    const word = commandWord(segment);
+    if (into || (word === "sed" ? sedMayWrite(segment) : MUTATING.has(word))) return true;
   }
   return false;
 }

@@ -57,6 +57,8 @@ for (const [name, fault] of [
   ["a decision at the exclusive function end", "fn.decisions = [fn.end]; fn.ccn = 2;"],
   ["a decision at the exclusive module end", "module.decisions = [module.end]; module.ccn = 2;"],
   ["an empty executable body", "fn.end = fn.start; fn.length = 1; fn.decisions = []; fn.ccn = 1;"],
+  ["a missing nesting depth", "delete fn.nesting;"],
+  ["a negative cognitive complexity", "fn.cognitive = -1;"],
 ]) {
   test(`rejects ${name} without returning partial findings`, () => {
     rejectsReport(`const file = report.files[0];

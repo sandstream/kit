@@ -15,6 +15,9 @@ export type EvalResult =
   | { ok: true; value: unknown }
   | { ok: false; reason: "timeout" | "exited" | "error"; message: string };
 
+/** How long an unparsable answer must stay unchanged before it is reported as unreadable. */
+const UNREADABLE_SETTLE_MS = 500;
+
 const sleep = (ms: number) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
 
 /**
@@ -29,6 +32,8 @@ export class DesktopApp {
   private child: ChildProcess | undefined;
   private log = "";
   private scanned = 0;
+  /** The last answer under the current nonce that did not parse, and since when (`readAnswer`). */
+  private unparsed: { text: string; since: number } | undefined;
 
   constructor(
     private readonly opts: {
@@ -111,12 +116,13 @@ export class DesktopApp {
       "}",
     ].join("\n");
     const out = join(this.opts.hookDir, "out.txt");
+    this.unparsed = undefined;
     rmSync(out, { force: true });
     writeFileSync(join(this.opts.hookDir, "cmd.tmp"), wrapped);
     renameSync(join(this.opts.hookDir, "cmd.tmp"), join(this.opts.hookDir, "cmd.js"));
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      const answer = this.readAnswer(out, nonce);
+      const answer = this.readAnswer(out, nonce, deadline - 25);
       if (answer) return answer;
       if (!this.running()) return { ok: false, reason: "exited", message: "the app exited" };
       await sleep(25);
@@ -125,7 +131,16 @@ export class DesktopApp {
     return { ok: false, reason: "timeout", message: `no answer within ${timeoutMs} ms` };
   }
 
-  private readAnswer(out: string, nonce: string): EvalResult | null {
+  /**
+   * The answer in `out`, or null while there is none yet. The app may write `out.txt` in place
+   * (the documented hook uses `std::fs::write`: create or truncate, then write), so a read can
+   * land between the two and see an empty or partial file. Text that could still grow into this
+   * command's answer or an `ERR` line is waited for, never deleted as stale: deleting it lost the
+   * answer the app was about to write, and the command then timed out. An answer under this
+   * nonce that does not parse is reported once it has not changed for UNREADABLE_SETTLE_MS, or
+   * at the deadline.
+   */
+  private readAnswer(out: string, nonce: string, deadline: number): EvalResult | null {
     if (!existsSync(out)) return null;
     let text: string;
     try {
@@ -135,7 +150,7 @@ export class DesktopApp {
     }
     if (text.startsWith("ERR")) return { ok: false, reason: "error", message: text };
     if (!text.startsWith(nonce)) {
-      rmSync(out, { force: true });
+      if (!nonce.startsWith(text) && !"ERR".startsWith(text)) rmSync(out, { force: true });
       return null;
     }
     try {
@@ -143,6 +158,9 @@ export class DesktopApp {
       if (parsed.error !== undefined) return { ok: false, reason: "error", message: parsed.error };
       return { ok: true, value: parsed.value };
     } catch (error) {
+      const now = Date.now();
+      if (this.unparsed?.text !== text) this.unparsed = { text, since: now };
+      if (now - this.unparsed.since < UNREADABLE_SETTLE_MS && now < deadline) return null;
       return { ok: false, reason: "error", message: `unreadable answer: ${String(error)}` };
     }
   }

@@ -106,35 +106,47 @@ export function hookScriptRows(json: string, root: string, shown: string): Secur
   const seen = new Set<string>();
   for (const [event, command] of hookCommands(json)) {
     for (const rel of scriptPaths(command, root)) {
-      const full = resolve(root, rel);
-      const relFromRoot = relative(root, full);
-      if (!relFromRoot || relFromRoot.startsWith("..") || isAbsolute(relFromRoot)) continue;
-      // One descriptor for the size check and the read, so the file cannot be swapped between them.
-      const body = readInstructionFile(full);
-      if (body === null) continue;
-      const why = auditHookBody(body);
-      if (why.length > 0) {
-        rows.push({
-          category: "exposure",
-          name: `malware-shaped hook script ${rel} (${shown} hooks.${event})`,
-          status: "fail",
-          severity: "high",
-          detail: `${rel}, run by a ${event} hook in ${shown}, ${why.join("; ")}`,
-          suggestion: `remove the hook from ${shown} and inspect ${rel}; it runs automatically`,
-        });
-      } else if (!seen.has(`${event}\n${rel}`)) {
-        seen.add(`${event}\n${rel}`);
-        const when = event === "SessionStart" ? "on every agent start" : `on every ${event} event`;
-        rows.push({
-          category: "exposure",
-          name: `${event} hook runs a project file (${rel})`,
-          status: "warn",
-          severity: "low",
-          detail: `${shown} runs ${rel} ${when}; no known malware shape in it, but any install script or agent edit can rewrite it`,
-          suggestion: `confirm ${rel} is yours and reviewed, or run a command instead of a repo file`,
-        });
-      }
+      const row = hookScriptRow(event, rel, root, shown, seen);
+      if (row) rows.push(row);
     }
   }
   return rows;
+}
+
+/** The row for one script a hook runs, or null when it is outside `root`, unreadable or already shown. */
+function hookScriptRow(
+  event: string,
+  rel: string,
+  root: string,
+  shown: string,
+  seen: Set<string>,
+): SecurityCheckResult | null {
+  const full = resolve(root, rel);
+  const relFromRoot = relative(root, full);
+  if (!relFromRoot || relFromRoot.startsWith("..") || isAbsolute(relFromRoot)) return null;
+  // One descriptor for the size check and the read, so the file cannot be swapped between them.
+  const body = readInstructionFile(full);
+  if (body === null) return null;
+  const why = auditHookBody(body);
+  if (why.length > 0) {
+    return {
+      category: "exposure",
+      name: `malware-shaped hook script ${rel} (${shown} hooks.${event})`,
+      status: "fail",
+      severity: "high",
+      detail: `${rel}, run by a ${event} hook in ${shown}, ${why.join("; ")}`,
+      suggestion: `remove the hook from ${shown} and inspect ${rel}; it runs automatically`,
+    };
+  }
+  if (seen.has(`${event}\n${rel}`)) return null;
+  seen.add(`${event}\n${rel}`);
+  const when = event === "SessionStart" ? "on every agent start" : `on every ${event} event`;
+  return {
+    category: "exposure",
+    name: `${event} hook runs a project file (${rel})`,
+    status: "warn",
+    severity: "low",
+    detail: `${shown} runs ${rel} ${when}; no known malware shape in it, but any install script or agent edit can rewrite it`,
+    suggestion: `confirm ${rel} is yours and reviewed, or run a command instead of a repo file`,
+  };
 }
