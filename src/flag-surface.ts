@@ -485,7 +485,14 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
   ],
   run: ["--inject"],
   sbom: ["--agent", "--cbom", "--format"],
-  scan: ["--json", "--list-delegates", "--sarif", "--strict", "--update-baseline"],
+  scan: [
+    "--allow-no-scanners",
+    "--json",
+    "--list-delegates",
+    "--sarif",
+    "--strict",
+    "--update-baseline",
+  ],
   scope: ["--base", "--json", "--start"],
   secrets: [
     "--auto",
