@@ -1,0 +1,3 @@
+### Fixed
+
+- **`kit triage repo` warns on a custom or unrecognised license.** GitHub reports a license it cannot match to an SPDX id as `spdx_id: "NOASSERTION"`, and triage read that as a detected license, so a repository under a custom non-commercial license got no finding, the same as MIT. `NOASSERTION`, `OTHER` or a named license with no SPDX id now warns "custom or unrecognised license (<name>): read its terms before use"; a missing license keeps its "no detected license" warning. The check lives in `skills/triage/scripts/license_signal.py`, installed and byte-verified with the other triage scripts.
