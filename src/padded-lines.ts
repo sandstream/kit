@@ -139,13 +139,11 @@ export function checkPaddedLines(root: string): SecurityCheckResult {
 
 /** The lines `kit triage skill` prints for a local skill directory, or null when none apply. */
 export function paddedLineTriageLines(target: string): string[] | null {
-  let isDir = false;
   try {
-    isDir = statSync(target).isDirectory();
+    if (!statSync(target).isDirectory()) return null;
   } catch {
     return null;
   }
-  if (!isDir) return null;
   const scan = scanPaddedLines(target);
   if (scan.hits.length === 0) return null;
   return [
