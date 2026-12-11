@@ -163,6 +163,8 @@ A merged row lists every delegate that reported it, for example `[osv-scanner, t
 Those delegates read one advisory record, often from a shared feed, so the list is not corroboration.
 In `--json`, the finding's `scanners` array holds the same list.
 `kit scan --strict` rejects incomplete coverage.
+`kit scan` exits 1 when no delegate completed a scan, because an exit 0 there is a verdict with no evidence.
+`kit scan --allow-no-scanners` accepts that as a warning. `--strict` still rejects it.
 A required delegate must complete its scan before the scanner gate can pass.
 A baseline update also needs a completed scan and an approved scanner gate.
 The SARIF export records each delegate's status and keeps coverage gaps visible on import.

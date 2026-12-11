@@ -76,16 +76,61 @@ async function freezeStandardsBaseline(baseline: Baseline, cwd: string): Promise
   );
 }
 
+/** Print the frozen entries a freeze dropped because they match no current finding. */
+async function printDropped(before: Baseline, after: Baseline): Promise<void> {
+  const { droppedEntries } = await import("../baseline.js");
+  const dropped = droppedEntries(before, after);
+  if (dropped.length === 0) return;
+  console.log(`  Dropped ${dropped.length} frozen entr(ies) that match no current finding:`);
+  for (const d of dropped) console.log(`    - ${d.category}.${d.key}: ${d.entry}`);
+}
+
 /** `kit standards freeze` — snapshot ONLY the standards dimensions into the baseline. */
 async function cmdStandardsFreeze(): Promise<boolean> {
   const { loadBaseline, saveBaseline, BASELINE_FILE } = await import("../baseline.js");
   const baseline = await loadBaseline();
+  const before = structuredClone(baseline);
   const total = await freezeStandardsBaseline(baseline, process.cwd());
   await saveBaseline(baseline);
   console.log(
     `${c.green}✓${c.reset} Wrote ${BASELINE_FILE} — ${total} standards finding(s) frozen (general + specific + plugins + platform).`,
   );
+  await printDropped(before, baseline);
   console.log(`  Future \`kit standards\` runs gate only on NEW findings.`);
+  return true;
+}
+
+/** `kit standards ledger`: each raise and lowering of a frozen value, from git history. */
+async function cmdStandardsLedger(): Promise<boolean> {
+  const { readLedger, byKey } = await import("../standards-ledger.js");
+  let ledger;
+  try {
+    ledger = await readLedger(process.cwd());
+  } catch (err) {
+    console.error(`${c.red}✗${c.reset} ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+  if (hasFlag(process.argv, "--json")) {
+    console.log(JSON.stringify(ledger, null, 2));
+    return true;
+  }
+  console.log(
+    `${c.bold}Baseline ledger${c.reset} ${c.dim}(${ledger.file}, from git log)${c.reset}`,
+  );
+  console.log(
+    `  ${ledger.raises} raise(s), ${ledger.lowerings} lowering(s) over ${ledger.commits} commit(s); ` +
+      `${ledger.added} value(s) added, ${ledger.removed} removed`,
+  );
+  for (const [key, changes] of byKey(ledger.changes)) {
+    console.log(`  ${key}`);
+    for (const ch of changes) {
+      const arrow = ch.direction === "raise" ? `${c.yellow}↑${c.reset}` : `${c.green}↓${c.reset}`;
+      const pr = ch.pr === undefined ? "" : ` #${ch.pr}`;
+      console.log(
+        `    ${arrow} ${ch.from} → ${ch.to}  ${ch.sha.slice(0, 8)} ${ch.date}${pr}  ${c.dim}${ch.subject}${c.reset}`,
+      );
+    }
+  }
   return true;
 }
 
@@ -103,9 +148,28 @@ function printScore(
   );
 }
 
+/** One line per standards gate, with the files it names. */
+function printStandardsRows(
+  results: Array<{ status: string; name: string; detail: string; files?: string[] }>,
+): void {
+  for (const r of results) {
+    const icon =
+      r.status === "pass"
+        ? `${c.green}✓${c.reset}`
+        : r.status === "fail"
+          ? `${c.red}✗${c.reset}`
+          : r.status === "warn"
+            ? `${c.yellow}!${c.reset}`
+            : `${c.dim}-${c.reset}`;
+    console.log(`  ${icon} ${r.name}  ${c.dim}${r.detail}${c.reset}`);
+    if (r.files) for (const f of r.files) console.log(`      ${c.dim}- ${f}${c.reset}`);
+  }
+}
+
 export async function cmdStandards(): Promise<boolean> {
   const sub = process.argv[3];
   if (sub === "freeze") return cmdStandardsFreeze();
+  if (sub === "ledger") return cmdStandardsLedger();
   const enforce = hasFlag(process.argv, "--enforce");
   const jsonMode = hasFlag(process.argv, "--json");
   const category = flagValue(process.argv, "--category"); // general | specific | plugins | platform | <lang>
@@ -134,18 +198,7 @@ export async function cmdStandards(): Promise<boolean> {
   console.log(
     `${c.bold}Standards${c.reset} ${c.dim}(general + per-language + plugins + platform — deterministic, zero-LLM)${c.reset}`,
   );
-  for (const r of results) {
-    const icon =
-      r.status === "pass"
-        ? `${c.green}✓${c.reset}`
-        : r.status === "fail"
-          ? `${c.red}✗${c.reset}`
-          : r.status === "warn"
-            ? `${c.yellow}!${c.reset}`
-            : `${c.dim}-${c.reset}`;
-    console.log(`  ${icon} ${r.name}  ${c.dim}${r.detail}${c.reset}`);
-    if (r.files) for (const f of r.files) console.log(`      ${c.dim}- ${f}${c.reset}`);
-  }
+  printStandardsRows(results);
   printScore(summary, gaps.length);
   if (gaps.length > 0 && !enforce) {
     console.log(
@@ -183,6 +236,7 @@ export async function cmdBaseline(): Promise<boolean> {
     return false;
   }
 
+  const before = structuredClone(baseline);
   const { findUntestedSources } = await import("../check-tests.js");
   const { collectDesignKeys } = await import("../check-design.js");
   const untested = await findUntestedSources();
@@ -199,6 +253,7 @@ export async function cmdBaseline(): Promise<boolean> {
   console.log(
     `${c.green}✓${c.reset} Wrote ${BASELINE_FILE} — ${untested.length} untested file(s), ${design.a11y.length} a11y, ${design.tokens.length} design-token, ${standardsTotal} standards finding(s), ${adrTotal} ADR finding(s) frozen.`,
   );
+  await printDropped(before, baseline);
   console.log(`  Future runs will gate only on NEW findings.`);
   return true;
 }

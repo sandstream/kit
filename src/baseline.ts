@@ -4,9 +4,10 @@
  * Pattern (copied from `.checkov.yaml`): freeze the set of currently
  * acceptable warnings so future runs only fail on NET-NEW findings.
  *
- * One file (`.kit-baseline.json`) keyed by check category. Stale
- * entries auto-prune on `kit baseline freeze` so the file shrinks
- * as the codebase improves.
+ * One file (`.kit-baseline.json`) keyed by check category. A freeze
+ * (`kit baseline freeze`, `kit standards freeze`) replaces each key with
+ * the current findings, so an entry that matches no finding is dropped,
+ * and the freeze prints every dropped entry (`droppedEntries`).
  *
  *   {
  *     "version": 1,
@@ -131,6 +132,37 @@ export function baselineSet(
   }
   baseline.categories[category] ??= {};
   baseline.categories[category][key] = [...entries].sort();
+}
+
+/** An entry's identity: the part before `|name=value` suffixes, or the whole entry without them. */
+function entryIdentity(entry: string): string {
+  const [identity = "", ...rest] = entry.split("|");
+  return rest.length > 0 && rest.every((part) => /^[^=]+=\d+$/.test(part)) ? identity : entry;
+}
+
+/** One frozen entry a re-freeze removed because no current finding has its identity. */
+export interface DroppedEntry {
+  category: string;
+  key: string;
+  entry: string;
+}
+
+/**
+ * The entries of `before` whose identity no entry of `after` holds under the same category and
+ * key: what a freeze pruned because it matches no current finding. A value that only changed
+ * (`x|lines=713` to `x|lines=700`) is not dropped.
+ */
+export function droppedEntries(before: Baseline, after: Baseline): DroppedEntry[] {
+  const dropped: DroppedEntry[] = [];
+  for (const [category, keys] of Object.entries(before.categories ?? {})) {
+    for (const [key, entries] of Object.entries(keys)) {
+      const kept = new Set(baselineGet(after, category, key).map(entryIdentity));
+      for (const entry of entries) {
+        if (!kept.has(entryIdentity(entry))) dropped.push({ category, key, entry });
+      }
+    }
+  }
+  return dropped;
 }
 
 export async function saveBaseline(baseline: Baseline, cwd = process.cwd()): Promise<void> {
