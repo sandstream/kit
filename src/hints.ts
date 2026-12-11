@@ -22,6 +22,7 @@ import { loadPolicy, verifyPolicy } from "./policy-doc.js";
 import { tryLoadIdentity } from "./identity.js";
 import { readAnchorRecord } from "./audit-anchor.js";
 import { loadConfig } from "./config.js";
+import { isReadOnlyMode } from "./read-only-mode.js";
 
 export interface Hint {
   id: string;
@@ -53,6 +54,8 @@ function alreadyShown(id: string): boolean {
 }
 
 function markShown(id: string): void {
+  // Read-only mode writes only the audit log, so the hint may show again next time.
+  if (isReadOnlyMode()) return;
   try {
     mkdirSync(getMemoryDir(), { recursive: true, mode: 0o700 });
     writeFileSync(markerPath(id), "", { mode: 0o600 });

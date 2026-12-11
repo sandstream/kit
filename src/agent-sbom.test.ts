@@ -209,7 +209,7 @@ describe("discoverUserMcpServers: the user-level servers agent-audit reads", () 
     return { root, home };
   }
 
-  it("lists ~/.claude.json user and this project's local servers, and Codex's [mcp_servers]", (t) => {
+  it("lists ~/.claude.json user and local servers, Codex's [mcp_servers] and Antigravity's", (t) => {
     const { root, home } = scratch(t);
     writeFileSync(
       join(home, ".claude.json"),
@@ -226,6 +226,11 @@ describe("discoverUserMcpServers: the user-level servers agent-audit reads", () 
       join(home, ".codex", "config.toml"),
       '[mcp_servers.notes]\ncommand = "notes-server"\n',
     );
+    mkdirSync(join(home, ".gemini", "config"), { recursive: true });
+    writeFileSync(
+      join(home, ".gemini", "config", "mcp_config.json"),
+      JSON.stringify({ mcpServers: { docs: { command: "docs-server" } } }),
+    );
     const found = discoverUserMcpServers(root, home, {});
     assert.deepEqual(
       found.map((s) => [s.name, s.scope, s.source]),
@@ -237,6 +242,7 @@ describe("discoverUserMcpServers: the user-level servers agent-audit reads", () 
           `~/.claude.json projects["${root}"].mcpServers: https://mcp.example.test`,
         ],
         ["notes", "user", "~/.codex/config.toml [mcp_servers]: notes-server"],
+        ["docs", "user", "~/.gemini/config/mcp_config.json mcpServers: docs-server"],
       ],
     );
     const comps = agentToolchainComponents({ mcpServers: found });

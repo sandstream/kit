@@ -94,7 +94,17 @@ export function checksumUrls(
       .map((a) => a.url);
   }
   const dir = assetUrl.slice(0, assetUrl.lastIndexOf("/") + 1);
-  return [`${assetUrl}.sha256`, `${dir}SHA256SUMS`, `${dir}checksums.txt`];
+  return [`${assetUrl}.sha256`, ...listGuesses(asset).map((n) => `${dir}${encodeURIComponent(n)}`)];
+}
+
+/**
+ * Checksum list names to try next to an asset with no release asset list: `SHA256SUMS`,
+ * `checksums.txt`, and `<name>_<version>_SHA256SUMS` when the asset is named `<name>_<version>_…`
+ * (HashiCorp's `terraform_1.9.0_SHA256SUMS` for `terraform_1.9.0_linux_amd64.zip`).
+ */
+export function listGuesses(asset: string): string[] {
+  const named = /^([A-Za-z0-9][A-Za-z0-9.-]*)_(v?\d+(?:\.\d+)*(?:[-+][A-Za-z0-9.]+)?)_/.exec(asset);
+  return ["SHA256SUMS", "checksums.txt", ...(named ? [`${named[1]}_${named[2]}_SHA256SUMS`] : [])];
 }
 
 const HEX = /^[0-9a-fA-F]{64}$/;
@@ -131,6 +141,8 @@ export interface ChecksumSource {
   /** The text, when the source is a file a signature may cover. */
   text?: string;
   url?: string;
+  /** The local path, when the list was read from a file next to the asset or given with --checksum. */
+  path?: string;
 }
 
 /** Read every candidate checksum file. Ones that cannot be read or do not name the asset are left out. */

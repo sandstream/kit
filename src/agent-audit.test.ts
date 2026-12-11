@@ -486,3 +486,23 @@ describe("runAgentAudit: Codex subagents", () => {
     }
   });
 });
+
+// kit-research tails-amnesia-and-naming-limits-vs-kit (#4): an empty repo with 0 configs,
+// 0 git hooks, and 0 agent/skill/plugin files must report `skip`, not a false-green `pass`.
+describe("runAgentAudit: empty repository", () => {
+  it("reports skip when 0 configs, 0 hooks, and 0 command/agent/skill/plugin files exist", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-agent-audit-empty-"));
+    try {
+      const results = runAgentAudit(dir);
+      const row = results.find((r) => r.name === "agent-audit");
+      assert.ok(row);
+      assert.equal(row.status, "skip");
+      assert.match(
+        row.detail,
+        /no agent configs, git hooks, or command\/agent\/skill\/plugin files found/,
+      );
+    } finally {
+      rmTemp(dir);
+    }
+  });
+});

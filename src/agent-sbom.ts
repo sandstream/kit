@@ -17,7 +17,12 @@ import { resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import type { Component } from "./sbom.js";
 import { userMcpPlaces } from "./agent-audit-user.js";
-import { claudeServerBlocks, codexServerBlocks, configBlocks } from "./agent-audit-user-mcp.js";
+import {
+  claudeServerBlocks,
+  codexServerBlocks,
+  configBlocks,
+  jsonServerBlocks,
+} from "./agent-audit-user-mcp.js";
 import { pathsReadBy, pathsUnreadBy, projectRel, type HarnessPath } from "./utils/harness-paths.js";
 
 export type AgentComponentKind = "skill" | "mcp-server" | "plugin";
@@ -221,7 +226,8 @@ function samePath(a: string, b: string): boolean {
  * parsers as `kit agent-audit`'s user audit (`userMcpPlaces`, `claudeServerBlocks`,
  * `codexServerBlocks`): Claude Code's `~/.claude.json` top-level `mcpServers` (scope `user`) and
  * its `projects["<cwd>"].mcpServers` entry for this project (scope `local`; other projects' entries
- * are left out), and the Codex home's `config.toml` `[mcp_servers]` (scope `user`). A missing or
+ * are left out), the Codex home's `config.toml` `[mcp_servers]` and Antigravity's
+ * `~/.gemini/config/mcp_config.json` `mcpServers` (scope `user`). A missing or
  * unparseable config gives no servers, as for the project configs. The source is shown as `~/…` or
  * `$CODEX_HOME/…`, never the home path.
  */
@@ -230,10 +236,13 @@ export function discoverUserMcpServers(
   home: string,
   env: Record<string, unknown> = {},
 ): AgentComponentInput[] {
-  const { claude, codex } = userMcpPlaces(cwd, home, env);
+  const { claude, codex, others } = userMcpPlaces(cwd, home, env);
   const blocks = [
     ...(configBlocks(claude.file, (t) => claudeServerBlocks(t, claude.shown, home, cwd)) ?? []),
     ...(configBlocks(codex.file, (t) => codexServerBlocks(t, codex.shown, cwd)) ?? []),
+    ...others.flatMap(
+      (o) => configBlocks(o.file, (t) => jsonServerBlocks(t, o.shown, cwd, o.key)) ?? [],
+    ),
   ];
   const out: AgentComponentInput[] = [];
   for (const b of blocks) {

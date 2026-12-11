@@ -748,8 +748,7 @@ def triage_repo(rep):
         rep.warn(f"repo is very new ({created_days} days)")
     if pushed_days is not None and pushed_days > ABANDONED_DAYS:
         rep.warn(f"no push in {pushed_days} days -- possibly unmaintained")
-    if not (data.get("license") or {}).get("spdx_id"):
-        rep.warn("no detected license -- review terms before use")
+    _sibling("license_signal.py").judge(rep, data)  # none, or custom/unrecognised
     _sibling("copy_signals.py").judge_repo(rep, data, _days_since)  # fork, copied name
 
 

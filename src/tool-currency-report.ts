@@ -37,6 +37,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SecurityCheckResult } from "./security-types.js";
 import { compareVersions } from "./tool-latest.js";
+import { isReadOnlyMode } from "./read-only-mode.js";
 
 /** One tool that was behind when the lookup ran. */
 export interface CurrencyEntry {
@@ -202,7 +203,8 @@ export async function checkToolCurrency(
 
 /** The real lookup: `kit tools list --latest --json`, detached, at most once per guard window. */
 function startBackgroundRefresh(path: string = reportPath()): void {
-  if (process.env.CI) return;
+  // The guard file and the report the lookup writes are writes; read-only mode makes neither.
+  if (process.env.CI || isReadOnlyMode()) return;
   const guard = `${path}.refresh`;
   try {
     mkdirSync(dirname(guard), { recursive: true });

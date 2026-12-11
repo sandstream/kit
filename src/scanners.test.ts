@@ -198,6 +198,103 @@ it("keeps different SARIF artifacts through scanner merging and export", async (
   );
 });
 
+function matchedScannerReport(kind: "review" | "fail", line: number): string {
+  return JSON.stringify({
+    version: "2.1.0",
+    runs: [
+      {
+        tool: { driver: { name: "fixture" } },
+        results: [
+          {
+            ruleId: "fixture-rule",
+            kind,
+            level: kind === "review" ? "warning" : "error",
+            fingerprints: { primary: "same-finding" },
+            locations: [
+              {
+                physicalLocation: {
+                  artifactLocation: { uri: "src/fixture.ts" },
+                  region: { startLine: line },
+                },
+              },
+            ],
+            ...(kind === "fail" && {
+              properties: {
+                "sandstreamKit/reportedSources": [
+                  { file: "src/other-fixture.ts", pattern: "fixture-rule" },
+                ],
+              },
+            }),
+          },
+        ],
+      },
+    ],
+  });
+}
+
+it("keeps an incomplete matching scanner result and the verified position in either merge order", async () => {
+  const healthy: ScannerDef = { id: "healthy", bin: "healthy", args: [], format: "sarif" };
+  const incomplete: ScannerDef = { id: "incomplete", bin: "incomplete", args: [], format: "sarif" };
+  const deps: ScanDeps = {
+    resolve: async (bin) => bin,
+    run: async (bin) => ({
+      ok: true,
+      stdout:
+        bin === "healthy" ? matchedScannerReport("review", 10) : matchedScannerReport("fail", 0),
+    }),
+    hasEnv: () => true,
+    detect: () => true,
+  };
+  for (const defs of [
+    [healthy, incomplete],
+    [incomplete, healthy],
+  ]) {
+    const { merged, runs } = await runScanners(deps, defs);
+    assert.deepEqual(Object.fromEntries(runs.map(({ id, status }) => [id, status])), {
+      healthy: "ran",
+      incomplete: "partial",
+    });
+    assert.equal(merged.length, 1);
+    const [finding] = merged;
+    assert.equal(finding.status, "fail");
+    assert.equal(finding.severity, "high");
+    assert.deepEqual(finding.sourceEvidence, {
+      status: "located",
+      locations: [{ file: "src/fixture.ts", line: 10, pattern: "fixture-rule" }],
+      reported: [{ file: "src/other-fixture.ts", pattern: "fixture-rule" }],
+    });
+    const replay = ingestStrict("sarif", JSON.stringify(toSarif(merged, false, runs)));
+    assert.ok(replay.ok);
+    assert.equal(replay.coverage, "partial");
+    assert.equal(replay.scannerCoverage?.find(({ id }) => id === "incomplete")?.status, "partial");
+    assert.equal(replay.findings[0].status, "fail");
+    assert.deepEqual(replay.findings[0].sourceEvidence, finding.sourceEvidence);
+  }
+});
+
+it("retains incomplete evidence flags after merging a complete duplicate", () => {
+  const base = f("matched fixture", "medium");
+  const complete: SecurityCheckResult = { ...base, status: "warn", evidenceStatus: "complete" };
+  const incomplete = {
+    ...base,
+    hasFindings: true as const,
+    didNotRun: true,
+    scanIncomplete: true as const,
+    evidenceStatus: "malformed" as const,
+  };
+  for (const findings of [
+    [complete, incomplete],
+    [incomplete, complete],
+  ]) {
+    const [row] = mergeFindings([{ id: "fixture", findings }]);
+    assert.equal(row.status, "fail");
+    assert.equal(row.hasFindings, true);
+    assert.equal(row.didNotRun, true);
+    assert.equal(row.scanIncomplete, true);
+    assert.equal(row.evidenceStatus, "malformed");
+  }
+});
+
 describe("runScanners with an exit-code delegate", () => {
   it("keeps policy coverage partial when Socket reports a clean verdict", async () => {
     const only: ScannerDef[] = [
