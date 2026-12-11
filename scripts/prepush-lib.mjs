@@ -169,24 +169,22 @@ function ignoreGlob(glob) {
  */
 export function semgrepIgnored(path, ignoreText) {
   const segments = path.split("/");
-  for (const raw of ignoreText.split("\n")) {
-    const line = raw.trim();
-    if (!line || line.startsWith("#") || line.startsWith("!")) continue;
-    const dirOnly = line.endsWith("/");
-    const pattern = line.replace(/^\//, "").replace(/\/$/, "");
-    if (pattern.includes("/") || line.startsWith("/")) {
-      const re = ignoreGlob(pattern);
-      for (let i = 1; i <= segments.length; i++) {
-        if (dirOnly && i === segments.length) break;
-        if (re.test(segments.slice(0, i).join("/"))) return true;
-      }
-      continue;
-    }
-    const re = ignoreGlob(pattern);
-    const candidates = dirOnly ? segments.slice(0, -1) : segments;
-    if (candidates.some((segment) => re.test(segment))) return true;
+  return ignoreText.split("\n").some((raw) => ignoreLineMatches(raw.trim(), segments));
+}
+
+/** Whether one `.semgrepignore` line excludes the path given as its `/` segments. */
+function ignoreLineMatches(line, segments) {
+  if (!line || line.startsWith("#") || line.startsWith("!")) return false;
+  const dirOnly = line.endsWith("/");
+  const pattern = line.replace(/^\//, "").replace(/\/$/, "");
+  const re = ignoreGlob(pattern);
+  // A dir-only pattern names a directory, so it never matches the path's own last segment.
+  const last = dirOnly ? segments.length - 1 : segments.length;
+  if (pattern.includes("/") || line.startsWith("/")) {
+    // Anchored: the pattern matches a leading run of segments.
+    return segments.slice(0, last).some((_, i) => re.test(segments.slice(0, i + 1).join("/")));
   }
-  return false;
+  return segments.slice(0, last).some((segment) => re.test(segment));
 }
 
 /** The version in `semgrep --version` output, which may carry an update banner before it. */
