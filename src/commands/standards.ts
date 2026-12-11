@@ -148,6 +148,24 @@ function printScore(
   );
 }
 
+/** One line per standards gate, with the files it names. */
+function printStandardsRows(
+  results: Array<{ status: string; name: string; detail: string; files?: string[] }>,
+): void {
+  for (const r of results) {
+    const icon =
+      r.status === "pass"
+        ? `${c.green}✓${c.reset}`
+        : r.status === "fail"
+          ? `${c.red}✗${c.reset}`
+          : r.status === "warn"
+            ? `${c.yellow}!${c.reset}`
+            : `${c.dim}-${c.reset}`;
+    console.log(`  ${icon} ${r.name}  ${c.dim}${r.detail}${c.reset}`);
+    if (r.files) for (const f of r.files) console.log(`      ${c.dim}- ${f}${c.reset}`);
+  }
+}
+
 export async function cmdStandards(): Promise<boolean> {
   const sub = process.argv[3];
   if (sub === "freeze") return cmdStandardsFreeze();
@@ -180,18 +198,7 @@ export async function cmdStandards(): Promise<boolean> {
   console.log(
     `${c.bold}Standards${c.reset} ${c.dim}(general + per-language + plugins + platform — deterministic, zero-LLM)${c.reset}`,
   );
-  for (const r of results) {
-    const icon =
-      r.status === "pass"
-        ? `${c.green}✓${c.reset}`
-        : r.status === "fail"
-          ? `${c.red}✗${c.reset}`
-          : r.status === "warn"
-            ? `${c.yellow}!${c.reset}`
-            : `${c.dim}-${c.reset}`;
-    console.log(`  ${icon} ${r.name}  ${c.dim}${r.detail}${c.reset}`);
-    if (r.files) for (const f of r.files) console.log(`      ${c.dim}- ${f}${c.reset}`);
-  }
+  printStandardsRows(results);
   printScore(summary, gaps.length);
   if (gaps.length > 0 && !enforce) {
     console.log(
