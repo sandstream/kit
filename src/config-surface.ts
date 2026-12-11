@@ -103,6 +103,13 @@ export const CONFIG_SECTIONS: Record<string, ConfigSection> = {
     example: "[browser]\nenabled = true",
     command: "kit browser",
   },
+  agent: {
+    purpose:
+      "Who owns this repo's agent workflow: the person or team who answers for what its agents do.",
+    buys: "`kit check` names the owner (row `agent workflow owner`) instead of warning that no one answers for `.claude/`, `.codex/`, `AGENTS.md` or `.github/hooks/`. CODEOWNERS covering those files satisfies the row too.",
+    example: '[agent]\nowner = "@acme/platform"',
+    command: "kit check",
+  },
   agent_config: {
     purpose:
       "How `kit agent-config` generates the rules files agents read (CLAUDE.md, AGENTS.md, …).",

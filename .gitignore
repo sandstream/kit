@@ -17,6 +17,7 @@ sandstream-kit-*.tgz
 .kit-audit.jsonl
 .kit-audit.jsonl.lock.sqlite*
 .kit-triage.jsonl
+mise.local.toml
 .kit-check-attestation.json
 .kit-review-receipt.json
 .kit-review-receipt-history.jsonl

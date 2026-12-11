@@ -101,6 +101,7 @@
   },
   "config": {
     "knownSections": [
+      "agent",
       "agent_config",
       "air_gap",
       "anon_access",
@@ -357,6 +358,7 @@
     "slopsquat",
     "standards",
     "standards freeze",
+    "standards ledger",
     "status",
     "statusline",
     "supply-chain",

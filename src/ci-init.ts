@@ -13,9 +13,9 @@
  * Actions and the gha-audit would (correctly) flag a hand-written unpinned one;
  * see docs/CI_AND_GIT_HOSTS.md for the GitHub path.
  */
-export type CiHost = "gitlab" | "bitbucket";
+export type CiHost = "gitlab" | "bitbucket" | "cloud";
 
-export const CI_HOSTS: readonly CiHost[] = ["gitlab", "bitbucket"];
+export const CI_HOSTS: readonly CiHost[] = ["gitlab", "bitbucket", "cloud"];
 
 export function isCiHost(value: string): value is CiHost {
   return (CI_HOSTS as readonly string[]).includes(value);
@@ -56,11 +56,40 @@ pipelines:
           - npx --yes sandstream-kit ci
 `;
 
+const CLOUD = `#!/usr/bin/env sh
+# kit cloud-session bootstrap — paste into your cloud agent's setup script
+# (for example Claude Code web/cloud environment setup), or save with:
+#   kit ci --init cloud --write
+set -eu
+
+# 1. Install mise when missing (as root, place on /usr/local/bin so every subshell finds it).
+if ! command -v mise >/dev/null 2>&1; then
+  curl -fsSL https://mise.run -o /tmp/mise-install.sh
+  if [ "$(id -u)" -eq 0 ]; then
+    MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh
+  else
+    sh /tmp/mise-install.sh
+  fi
+  rm -f /tmp/mise-install.sh
+fi
+export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:/usr/local/bin:$PATH"
+
+# 2. Allow pinned bumblebee scanner download inside agent sessions (remove for air-gap).
+export KIT_ALLOW_DOWNLOAD=1
+
+# 3. Install declared tools into gitignored mise.local.toml, refresh cli-lock.json,
+#    harden .gitignore, and wire agent hooks.
+kit fix
+kit agent-config
+`;
+
 export function pipelineSnippet(host: CiHost): PipelineSnippet {
   switch (host) {
     case "gitlab":
       return { file: ".gitlab-ci.yml", content: GITLAB };
     case "bitbucket":
       return { file: "bitbucket-pipelines.yml", content: BITBUCKET };
+    case "cloud":
+      return { file: "scripts/kit-cloud-setup.sh", content: CLOUD };
   }
 }

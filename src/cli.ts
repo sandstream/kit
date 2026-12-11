@@ -736,7 +736,7 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
   ci: {
     handler: cmdCi,
     stability: "stable",
-    help: "CI-native check: GitHub Actions annotations, GitLab JUnit, JSON (--init gitlab|bitbucket scaffolds a pipeline)",
+    help: "CI-native check: GitHub Actions annotations, GitLab JUnit, JSON (--init gitlab|bitbucket|cloud scaffolds setup)",
   },
   "self-audit": {
     handler: cmdSelfAudit,

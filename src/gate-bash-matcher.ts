@@ -71,14 +71,24 @@ const covers =
   (g: PreToolUseGroup): boolean =>
     GATE_TOOLS[sub].tools.every((tool) => matcherSelects(g.matcher, tool));
 
-/** The matchers of a shell gate's groups that miss a Claude Code shell tool. */
+/**
+ * The matchers of a shell gate's groups that miss a Claude Code shell tool, or `[]` when the
+ * active groups together already cover every required tool (for example a git-tracked
+ * `.claude/settings.json` still carrying `Bash` alongside `.claude/settings.local.json` carrying
+ * `Bash|PowerShell` after `kit agent-config`).
+ */
 export function staleShellGateMatchers(
   groups: PreToolUseGroup[],
   sub: ShellGate = "gate-bash",
 ): string[] {
-  const holds = holdsGate(sub);
+  const gateGroups = groups.filter(holdsGate(sub));
+  if (gateGroups.length === 0) return [];
+  const allCovered = GATE_TOOLS[sub].tools.every((tool) =>
+    gateGroups.some((g) => matcherSelects(g.matcher, tool)),
+  );
+  if (allCovered) return [];
   const coversTools = covers(sub);
-  return groups.filter((g) => holds(g) && !coversTools(g)).map((g) => g.matcher ?? "");
+  return gateGroups.filter((g) => !coversTools(g)).map((g) => g.matcher ?? "");
 }
 
 /** The matchers of `gate-bash` groups that miss a Claude Code shell tool. */

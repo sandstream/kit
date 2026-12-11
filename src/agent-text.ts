@@ -404,6 +404,16 @@ function byHarness(reads: Read[]): AgentTextHarness[] {
  */
 function withImports(root: string, reads: Read[]): Read[] {
   const byPath = new Map(reads.map((r) => [r.path, r]));
+  for (const [rel, harnesses] of importCredits(root, reads)) {
+    const known = byPath.get(rel);
+    if (known) known.harnesses = [...new Set([...known.harnesses, ...harnesses])];
+    else byPath.set(rel, importedRead(root, rel, harnesses));
+  }
+  return [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
+/** Each file the instruction files in `reads` import, with the harnesses that expand those imports. */
+function importCredits(root: string, reads: Read[]): Map<string, Set<string>> {
   const credit = new Map<string, Set<string>>();
   for (const r of reads) {
     if (r.kind !== "instructions") continue;
@@ -417,26 +427,22 @@ function withImports(root: string, reads: Read[]): Read[] {
       }
     }
   }
-  for (const [rel, harnesses] of credit) {
-    const known = byPath.get(rel);
-    if (known) {
-      known.harnesses = [...new Set([...known.harnesses, ...harnesses])];
-      continue;
-    }
-    const abs = join(root, ...rel.split("/"));
-    const text = readInstructionFile(abs);
-    const bytes = text === null ? sizeOf(abs) : Buffer.byteLength(text, "utf8");
-    const read: Read = {
-      path: rel,
-      kind: "instructions",
-      harnesses: [...harnesses],
-      text,
-      bytes,
-      symlink: isSymlink(abs),
-    };
-    byPath.set(rel, read);
-  }
-  return [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return credit;
+}
+
+/** A file listed only because an instruction file imports it. */
+function importedRead(root: string, rel: string, harnesses: Set<string>): Read {
+  const abs = join(root, ...rel.split("/"));
+  const text = readInstructionFile(abs);
+  const bytes = text === null ? sizeOf(abs) : Buffer.byteLength(text, "utf8");
+  return {
+    path: rel,
+    kind: "instructions",
+    harnesses: [...harnesses],
+    text,
+    bytes,
+    symlink: isSymlink(abs),
+  };
 }
 
 /** The inventory of `root`. */
