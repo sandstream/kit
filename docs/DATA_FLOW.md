@@ -234,7 +234,8 @@ Examples of paths kit can write:
 | `~/.kit/totp-secret`           | `auth setup-totp`                                  | yes                                  |
 | `.kit/runs/check-*.json`       | `kit check` (keeps last 10)                        | yes                                  |
 | `~/.kit/memory.db`, `device-id`, `agent-rules.json`, `user-surfaces.json`, `audit-anchor.{json,key}` | `kit check`, `kit memory`, `kit agent-audit`, audit anchoring | partial (`audit-anchor.*`, `device-id`, `memory.db` still written for audit/locking) |
-| `~/.claude/skills/triage/`     | default `kit check` auto-install (suppressed by `--no-auto-install` / `KIT_NO_DOWNLOAD=1`) | yes |
+| `~/.kit/triage/`               | `kit triage` (script-based types), default `kit check` auto-install (suppressed by `--no-auto-install` / `KIT_NO_DOWNLOAD=1`); kit's own byte-verified copy of the triage scripts, written on every machine whatever the harness | yes |
+| `~/.claude/skills/triage/`     | same as `~/.kit/triage/`, and only when `~/.claude` already exists (Claude Code's skill copy) | yes |
 | `~/.claude/settings.json`, `~/.codex/hooks.json` | `kit agent-config --user` | yes |
 
 Plus the standard `node_modules/`, `dist/`, etc. during build — but those are

@@ -50,6 +50,9 @@ function printReport(report: ScopeReport): void {
   console.log(
     `  Test : prod: ${n(added.test)} : ${n(added.prod)} lines added (tests ${share(report.testShare)})`,
   );
+  console.log(
+    `  Behind main: ${plural(report.behind.commits, "commit")}  (on ${report.behind.ref}, not in this branch, so not tested with it; as of the last fetch)`,
+  );
   printList("new production files", outOfSet.newProd);
   printList("existing production files", outOfSet.existingProd);
   printList("test files", outOfSet.tests);

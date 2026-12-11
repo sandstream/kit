@@ -1,0 +1,3 @@
+### Fixed
+
+- **`kit triage` runs on every harness again, from kit's own copy in `~/.kit/triage`.** Writing the triage skill only into an existing `~/.claude` left a machine with only Codex, Cursor or no harness with no triage script at all: `kit triage repo|pip|docker|skill` reported "skipped: Claude Code not detected" and exited 1. kit now installs and runs its triage scripts from `~/.kit/triage` whatever the harness, and writes the Claude Code skill copy under `~/.claude/skills/triage` only when `~/.claude` exists. Each copy runs only when its version marker is current and every script matches kit's bundled bytes; a tampered copy is rewritten, or refused in `--read-only` mode, which writes neither copy. A machine that has only the Claude copy keeps working.
