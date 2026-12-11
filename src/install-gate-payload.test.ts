@@ -44,13 +44,13 @@ describe("Copilot CLI's camelCase toolArgs", () => {
 });
 
 describe("--format antigravity: the required stdout decision", () => {
-  it("denies on stdout and with exit 2, and allows on stdout", () => {
+  it("denies on stdout with exit 0, and allows on stdout", () => {
     const toolCall = (command: string) => ({
       toolCall: { name: "run_command", args: { CommandLine: command } },
     });
     const denied = gate(toolCall(BLOCKED), ["--format", "antigravity"]);
-    // Antigravity documents no exit-code meaning, so the deny is on stdout and in the exit code.
-    assert.equal(denied.status, 2, denied.stderr);
+    // Antigravity workspace hooks treat non-zero exit codes as failures and fail open (hooks.md).
+    assert.equal(denied.status, 0, denied.stderr);
     const verdict = JSON.parse(denied.stdout.trim().split("\n").pop() ?? "{}");
     assert.equal(verdict.decision, "deny");
     assert.match(verdict.reason, /kit install-gate/);

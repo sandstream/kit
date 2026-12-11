@@ -2,6 +2,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   auditRemoteBranchProtection,
+  auditRemoteMergeRule,
+  checkMergeRule,
+  MERGE_RULE_ROW,
   parseGitRemote,
   runBranchProtectionAudit,
 } from "./branch-protection-audit.js";
@@ -129,6 +132,7 @@ describe("branch protection failures and project config", () => {
           ["default branch protection", "pass"],
           ["default branch required reviews", "warn"],
           ["default branch required check sources", "pass"],
+          ["default branch merge queue or up-to-date rule", "warn"],
         ],
       );
       const before = calls;
@@ -146,5 +150,108 @@ describe("branch protection failures and project config", () => {
       globalThis.fetch = oldFetch;
       rmTemp(root);
     }
+  });
+});
+
+/** A stub GitHub: the repo, its branch rules and classic required checks, by URL suffix. */
+function forge(rules: unknown, classic: { status: number; body?: unknown } = { status: 404 }) {
+  const urls: string[] = [];
+  const fetcher = async (input: string | URL | Request) => {
+    const url = String(input);
+    urls.push(url);
+    if (url.endsWith("/repos/owner/repo"))
+      return new Response(JSON.stringify({ default_branch: "main" }));
+    if (url.endsWith("/rules/branches/main"))
+      return rules === null
+        ? new Response("{}", { status: 500 })
+        : new Response(JSON.stringify(rules));
+    if (url.endsWith("/branches/main/protection/required_status_checks"))
+      return new Response(JSON.stringify(classic.body ?? {}), { status: classic.status });
+    return new Response("{}", { status: 404 });
+  };
+  return { fetcher, urls };
+}
+
+const REMOTE = "git@github.com:owner/repo.git";
+const checks = (strict: boolean) => ({
+  type: "required_status_checks",
+  parameters: {
+    strict_required_status_checks_policy: strict,
+    required_status_checks: [{ context: "build-and-test" }],
+  },
+});
+
+describe("merge rule: a merge queue or up-to-date branches on the default branch", () => {
+  it("warns when main requires neither, as sandstream/kit did on 2026-12-10", async () => {
+    const gh = forge([{ type: "pull_request", parameters: {} }, checks(false)]);
+    const row = await auditRemoteMergeRule(REMOTE, "t", gh.fetcher);
+    assert.equal(row.name, MERGE_RULE_ROW);
+    assert.equal(row.status, "warn");
+    assert.equal(row.didNotRun, undefined);
+    assert.match(
+      row.detail,
+      /main: requires neither a merge queue nor up-to-date branches; classic/,
+    );
+    assert.match(row.suggestion ?? "", /Require merge queue/);
+    assert.ok(gh.urls.every((u) => u.startsWith("https://api.github.com/repos/owner/repo")));
+  });
+
+  it("passes on a ruleset merge queue, a strict ruleset, or strict classic protection", async () => {
+    const queue = await auditRemoteMergeRule(REMOTE, "t", forge([{ type: "merge_queue" }]).fetcher);
+    assert.equal(queue.status, "pass");
+    assert.match(queue.detail, /requires a merge queue \(ruleset\)/);
+    const strict = await auditRemoteMergeRule(REMOTE, "t", forge([checks(true)]).fetcher);
+    assert.match(strict.detail, /up-to-date branches \(ruleset\)/);
+    const classic = forge([], { status: 200, body: { strict: true, contexts: [] } });
+    const fromClassic = await auditRemoteMergeRule(REMOTE, "t", classic.fetcher);
+    assert.equal(fromClassic.status, "pass");
+    assert.match(fromClassic.detail, /up-to-date branches \(classic protection\)/);
+    const classicLoose = forge([], { status: 200, body: { strict: false } });
+    const loose = await auditRemoteMergeRule(REMOTE, "t", classicLoose.fetcher);
+    assert.equal(loose.status, "warn");
+    assert.doesNotMatch(loose.detail, /classic protection not readable/);
+  });
+
+  it("never passes on missing data: no token, unreadable rules or a failed request", async () => {
+    let called = false;
+    const none = await auditRemoteMergeRule(REMOTE, null, async () => {
+      called = true;
+      throw new Error("unexpected call");
+    });
+    assert.deepEqual([none.status, none.didNotRun, called], ["warn", true, false]);
+    assert.match(none.detail, /^could not read: no GITHUB_TOKEN in kit secrets/);
+    const unread = await auditRemoteMergeRule(REMOTE, "t", forge(null).fetcher);
+    assert.deepEqual([unread.status, unread.didNotRun], ["warn", true]);
+    const thrown = await auditRemoteMergeRule(REMOTE, "t", async () => {
+      throw new Error("offline");
+    });
+    assert.deepEqual([thrown.status, thrown.didNotRun], ["warn", true]);
+    const gitlab = await auditRemoteMergeRule("https://gitlab.com/g/r.git", "t", forge([]).fetcher);
+    assert.deepEqual([gitlab.status, gitlab.didNotRun], ["skip", true]);
+  });
+
+  it("only reads: every request is a GET", async () => {
+    const methods: string[] = [];
+    await auditRemoteMergeRule(REMOTE, "t", async (input, init) => {
+      methods.push(init?.method ?? "GET");
+      return forge([checks(false)]).fetcher(input);
+    });
+    assert.ok(methods.length >= 2);
+    assert.ok(methods.every((m) => m === "GET"));
+  });
+
+  it("kit check: no row without a forge origin, 'could not read' without a token", async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "kit-merge-rule-"));
+    t.after(() => rmTemp(root));
+    execFileSync("git", ["init", "-q", root]);
+    assert.deepEqual(await checkMergeRule(root), []);
+    execFileSync("git", ["-C", root, "remote", "add", "origin", REMOTE]);
+    writeFileSync(join(root, ".kit.toml"), '[project]\nname = "x"\n');
+    const rows = await checkMergeRule(root, async () => {
+      throw new Error("no request without a token");
+    });
+    assert.equal(rows.length, 1);
+    assert.deepEqual([rows[0]!.status, rows[0]!.didNotRun], ["warn", true]);
+    assert.match(rows[0]!.detail, /could not read: no GITHUB_TOKEN in kit secrets/);
   });
 });

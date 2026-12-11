@@ -10,7 +10,8 @@
  *
  * Each chain needs a fresh `kit triage release <url>` receipt (`.kit-triage.jsonl`, type
  * `release`, the 7-day window other triage uses) in the directory the command runs in. A bare
- * download is never refused: only the chain to execution or PATH. A chain the gate cannot read
+ * download is never refused: only the chain to execution or PATH. `msiexec /i <URL>` is the whole
+ * chain in one command: msiexec downloads the package and runs it. A chain the gate cannot read
  * (a URL or file name the shell expands, `gh release download` with a pattern) is refused as
  * unverifiable, as the gate does elsewhere.
  *
@@ -39,6 +40,7 @@ import {
   pathLike,
   placeOf,
   runOperand,
+  selfFetchedPackage,
 } from "./install-gate-release-uses.js";
 import { shellPipelines } from "./install-gate-words.js";
 
@@ -148,6 +150,12 @@ function noteRun(argv: string[], state: State): void {
     chain(state, sourcesOf(file, state), `made executable (${argv.join(" ")})`);
   const run = runOperand(argv);
   if (run) chain(state, sourcesOf(run, state, false), `run (${argv.join(" ")})`);
+  const url = selfFetchedPackage(argv);
+  if (url) {
+    const why = DYNAMIC.test(url) ? `the URL ${url} is expanded at run time` : undefined;
+    const step = `run by msiexec, which downloads it itself (${argv.join(" ")})`;
+    state.chains.push({ url: why ? null : url, why, step });
+  }
   if (isBuild(argv) && state.extracted.length) {
     const dir = buildDirectory(argv);
     const inside = dir
