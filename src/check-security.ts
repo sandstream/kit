@@ -23,6 +23,7 @@ import {
 import { checkEnvGitignored } from "./check-env-gitignore.js";
 import { detectAgentSession, type AgentSession } from "./agent-session.js";
 import { checkFindingEvidence, manifestFindingSources } from "./check-finding-evidence.js";
+import { aiDevServerRows, readListeners } from "./check-ai-devservers.js";
 export { checkEnvGitignored } from "./check-env-gitignore.js";
 import { resolveWorkspaceRoots } from "./workspaces.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
@@ -2314,8 +2315,9 @@ async function appendHostSecurityChecks(
   results: SecurityCheckResult[],
   root: string,
 ): Promise<void> {
-  results.push(...(await (await import("./check-service-exposure.js")).checkServiceExposure()));
-  results.push(...(await (await import("./check-ai-devservers.js")).checkAiDevServers()));
+  const listeners = await readListeners();
+  const { checkServiceExposure } = await import("./check-service-exposure.js");
+  results.push(...(await checkServiceExposure(listeners)), ...aiDevServerRows(listeners));
   const { checkDiskEncryption, checkMemoryDirSafety } = await import("./check-disk-encryption.js");
   results.push(await checkDiskEncryption(), checkMemoryDirSafety());
   results.push(await checkMemoryInjection(), await checkMemoryHooksLiveness());

@@ -57,20 +57,70 @@ export function makeFixture(): Fixture {
   return { dir, bin };
 }
 
-export function tool(f: Fixture, name: string, body: string, withInventory = true): void {
-  const p = join(f.bin, name);
-  const witness =
-    name === "grype" && withInventory
-      ? `
+const GRYPE_PACKAGE = "fixture";
+const GRYPE_VERSION = "1.0.0";
+
+function shellQuote(value: string): string {
+  return "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+function grypeInventory(advisory?: string): string {
+  const report = {
+    components: [
+      {
+        type: "library",
+        name: GRYPE_PACKAGE,
+        version: GRYPE_VERSION,
+        "bom-ref": GRYPE_PACKAGE,
+        purl: `pkg:npm/${GRYPE_PACKAGE}@${GRYPE_VERSION}`,
+        properties: [{ name: "syft:location:0:path", value: "/package.json" }],
+      },
+    ],
+    ...(advisory && { vulnerabilities: [{ id: advisory, affects: [{ ref: GRYPE_PACKAGE }] }] }),
+  };
+  const fields = shellQuote(JSON.stringify(report).slice(1));
+  return `
 for arg in "$@"; do
   case "$arg" in
-    cyclonedx-json=*) printf '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"name":"%s","type":"file"},"tools":{"components":[{"name":"grype"}]}},"components":[{"type":"library","name":"fixture","version":"1","bom-ref":"fixture","purl":"pkg:npm/fixture@1","properties":[{"name":"syft:location:0:path","value":"/package.json"}]}]}' "$PWD" > "\${arg#*=}" ;;
+    cyclonedx-json=*) printf '{"bomFormat":"CycloneDX","specVersion":"1.6","metadata":{"component":{"name":"%s","type":"file"},"tools":{"components":[{"name":"grype"}]}},%s' "$PWD" ${fields} > "\${arg#*=}" ;;
   esac
 done
-`
-      : "";
+`;
+}
+
+export function tool(f: Fixture, name: string, body: string, withInventory = true): void {
+  const p = join(f.bin, name);
+  const witness = name === "grype" && withInventory ? grypeInventory() : "";
   writeFileSync(p, `#!/bin/sh\n${witness}${body}\n`);
   chmodSync(p, 0o755);
+}
+
+export function grypeFindingTool(
+  f: Fixture,
+  advisory: string,
+  level: "error" | "warning",
+  securitySeverity?: string,
+): void {
+  const ruleId = `${advisory}-${GRYPE_PACKAGE}`;
+  const rules = securitySeverity
+    ? [{ id: ruleId, properties: { "security-severity": securitySeverity } }]
+    : [];
+  const report = JSON.stringify({
+    version: "2.1.0",
+    runs: [
+      {
+        tool: { driver: { name: "grype", rules } },
+        results: [
+          {
+            ruleId,
+            level,
+            message: { text: `Package ${GRYPE_PACKAGE}, version ${GRYPE_VERSION} was found` },
+          },
+        ],
+      },
+    ],
+  });
+  tool(f, "grype", grypeInventory(advisory) + `printf '%s\\n' ${shellQuote(report)}`, false);
 }
 
 export function toml(f: Fixture, text: string): void {

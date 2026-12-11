@@ -676,6 +676,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--scan-bytes",
     "--since",
     "--team-id",
+    "--then-scan",
     "--tools",
     "--url",
   ],
