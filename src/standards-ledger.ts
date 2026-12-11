@@ -92,21 +92,8 @@ export function diffCommit(diff: CommitDiff): {
   added: number;
   removed: number;
 } {
-  const before = new Map<string, number>();
-  const after = new Map<string, number>();
-  let added = 0;
-  let removed = 0;
-  for (const line of diff.lines) {
-    const found = diffEntry(line);
-    if (!found) continue;
-    const values = metrics(found.entry);
-    const side = found.sign === "+" ? after : before;
-    if (values.length === 0) {
-      if (found.sign === "+") added++;
-      else removed++;
-    }
-    for (const [key, value] of values) side.set(key, Math.max(side.get(key) ?? 0, value));
-  }
+  const { before, after, unmetered } = diffSides(diff.lines);
+  let { added, removed } = unmetered;
   const changes: LedgerChange[] = [];
   for (const [key, to] of after) {
     const from = before.get(key);
@@ -118,6 +105,32 @@ export function diffCommit(diff: CommitDiff): {
   }
   for (const key of before.keys()) if (!after.has(key)) removed++;
   return { changes, added, removed };
+}
+
+/**
+ * The metric values a diff removes (`before`) and adds (`after`), the highest per key, and how
+ * many entries without a metric it adds and removes.
+ */
+function diffSides(lines: string[]): {
+  before: Map<string, number>;
+  after: Map<string, number>;
+  unmetered: { added: number; removed: number };
+} {
+  const before = new Map<string, number>();
+  const after = new Map<string, number>();
+  const unmetered = { added: 0, removed: 0 };
+  for (const line of lines) {
+    const found = diffEntry(line);
+    if (!found) continue;
+    const values = metrics(found.entry);
+    const side = found.sign === "+" ? after : before;
+    if (values.length === 0) {
+      if (found.sign === "+") unmetered.added++;
+      else unmetered.removed++;
+    }
+    for (const [key, value] of values) side.set(key, Math.max(side.get(key) ?? 0, value));
+  }
+  return { before, after, unmetered };
 }
 
 /** The pull request number in a merge or squash subject: `Merge pull request #12`, `… (#12)`. */

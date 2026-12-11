@@ -1,0 +1,40 @@
+{
+  "about": "AI coding tools that a Co-Authored-By trailer can name. kit scope --ai-share counts a commit when one of its Co-Authored-By trailers matches a pattern (case-insensitive, name or address). A trailer is a claim the tool or person chose to write, not proof, and most tools let it be turned off: the share is a lower bound. Each source says where the name or address comes from, as read on 2026-12-11. A pattern never matches a bare first name a person may have (Claude, Jules, Devin): it needs the tool's address or model wording.",
+  "tools": [
+    {
+      "name": "Claude",
+      "patterns": ["@anthropic\\.com", "^claude(?:\\s+(?:code|opus|sonnet|haiku|fable)\\b|\\s*<)"],
+      "source": "Claude Code writes `Co-Authored-By: Claude <noreply@anthropic.com>` by default (setting includeCoAuthoredBy, https://docs.anthropic.com/en/docs/claude-code/settings); kit's own history holds 832 such trailers."
+    },
+    {
+      "name": "Copilot",
+      "patterns": ["\\bcopilot\\b"],
+      "source": "VS Code adds a Copilot co-author trailer (copilot@github.com) when Copilot contributed to a commit (https://dev.to/onsen/vs-code-adding-co-authored-by-copilot-to-every-commit-19f9). Copilot coding agent instead authors its commits as Copilot with the person as co-author (https://github.blog/changelog/2026-03-20-trace-any-copilot-coding-agent-commit-to-its-session-logs), so those commits are not counted."
+    },
+    {
+      "name": "Cursor",
+      "patterns": ["\\bcursor(?:agent)?\\b", "@cursor\\.(?:sh|com)"],
+      "source": "Cursor inserts a Co-authored-by: Cursor trailer on agent commits (https://forum.cursor.com/t/disable-auto-co-authored-by-cursor-on-agent-commits-or-make-it-opt-in/168258)."
+    },
+    {
+      "name": "Aider",
+      "patterns": ["\\baider\\b"],
+      "source": "aider's --attribute-co-authored-by option (default true) attributes its edits with a Co-authored-by trailer (https://aider.chat/docs/config/options.html)."
+    },
+    {
+      "name": "Codex",
+      "patterns": ["\\bcodex\\b", "@openai\\.com"],
+      "source": "Named in the request; no documented default trailer was found (OpenAI community thread asking whether Codex adds commit metadata: https://community.openai.com/t/does-openai-codex-add-any-default-commit-level-metadata-in-git-workflows/1371947). Matches a trailer a person or tool writes by hand."
+    },
+    {
+      "name": "Gemini",
+      "patterns": ["\\bgemini\\b", "google-labs-jules"],
+      "source": "Named in the request (Gemini CLI, Jules); no documented default trailer was found. Matches a trailer a person or tool writes by hand."
+    },
+    {
+      "name": "Devin",
+      "patterns": ["\\bdevin-ai\\b", "@cognition(?:-labs)?\\.ai\\b"],
+      "source": "Named in the request; no documented default trailer was found, and Devin's own commits are identified by their author account rather than a trailer. Matches a trailer a person or tool writes by hand."
+    }
+  ]
+}

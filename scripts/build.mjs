@@ -28,8 +28,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TSC = join(ROOT, "node_modules", "typescript", "bin", "tsc");
 const CACHE = join(ROOT, "node_modules", ".cache", "kit-build");
 const FIRST = ["adapter-sdk", "kit-plugin-supabase"];
-/** `src/` data files read at run time (src/gitleaks-rules.ts reads gitleaks-rules.json). */
-const DATA_FILES = ["gitleaks-rules.json"];
+/** `src/` data files read at run time (src/gitleaks-rules.ts reads gitleaks-rules.json,
+ *  src/scope-ai-share.ts reads ai-coauthors.json). */
+const DATA_FILES = ["gitleaks-rules.json", "ai-coauthors.json"];
 
 const args = process.argv.slice(2);
 const prod = args.includes("--prod");
