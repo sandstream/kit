@@ -86,6 +86,46 @@ function splitLog(text: string): CommitDiff[] {
     });
 }
 
+/** Record one diff line's metrics (or count an unvalued entry addition/removal). */
+function recordDiffLine(
+  line: string,
+  before: Map<string, number>,
+  after: Map<string, number>,
+): { added: number; removed: number } {
+  const found = diffEntry(line);
+  if (!found) return { added: 0, removed: 0 };
+  const values = metrics(found.entry);
+  if (values.length === 0) {
+    return found.sign === "+" ? { added: 1, removed: 0 } : { added: 0, removed: 1 };
+  }
+  const side = found.sign === "+" ? after : before;
+  for (const [key, value] of values) side.set(key, Math.max(side.get(key) ?? 0, value));
+  return { added: 0, removed: 0 };
+}
+
+/** Compare before/after metric maps to produce raises, lowerings, additions and removals. */
+function compareMetricMaps(
+  commit: LedgerCommit,
+  before: Map<string, number>,
+  after: Map<string, number>,
+): { changes: LedgerChange[]; added: number; removed: number } {
+  const changes: LedgerChange[] = [];
+  let added = 0;
+  let removed = 0;
+  for (const [key, to] of after) {
+    const from = before.get(key);
+    if (from === undefined) {
+      added++;
+      continue;
+    }
+    if (to === from) continue;
+    const direction = to > from ? "raise" : "lowering";
+    changes.push({ ...commit, key, direction, from, to });
+  }
+  for (const key of before.keys()) if (!after.has(key)) removed++;
+  return { changes, added, removed };
+}
+
 /** Raises, lowerings, additions and removals of one commit's diff. */
 export function diffCommit(diff: CommitDiff): {
   changes: LedgerChange[];
@@ -94,30 +134,19 @@ export function diffCommit(diff: CommitDiff): {
 } {
   const before = new Map<string, number>();
   const after = new Map<string, number>();
-  let added = 0;
-  let removed = 0;
+  let unvaluedAdded = 0;
+  let unvaluedRemoved = 0;
   for (const line of diff.lines) {
-    const found = diffEntry(line);
-    if (!found) continue;
-    const values = metrics(found.entry);
-    const side = found.sign === "+" ? after : before;
-    if (values.length === 0) {
-      if (found.sign === "+") added++;
-      else removed++;
-    }
-    for (const [key, value] of values) side.set(key, Math.max(side.get(key) ?? 0, value));
+    const delta = recordDiffLine(line, before, after);
+    unvaluedAdded += delta.added;
+    unvaluedRemoved += delta.removed;
   }
-  const changes: LedgerChange[] = [];
-  for (const [key, to] of after) {
-    const from = before.get(key);
-    if (from === undefined) added++;
-    else if (to !== from) {
-      const direction = to > from ? "raise" : "lowering";
-      changes.push({ ...diff.commit, key, direction, from, to });
-    }
-  }
-  for (const key of before.keys()) if (!after.has(key)) removed++;
-  return { changes, added, removed };
+  const compared = compareMetricMaps(diff.commit, before, after);
+  return {
+    changes: compared.changes,
+    added: unvaluedAdded + compared.added,
+    removed: unvaluedRemoved + compared.removed,
+  };
 }
 
 /** The pull request number in a merge or squash subject: `Merge pull request #12`, `… (#12)`. */
