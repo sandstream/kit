@@ -90,6 +90,55 @@ describe("listener parsing", () => {
     ]);
   });
 
+  it("uses the local address and exact listening state in each TCP layout", () => {
+    const rows = [
+      'ESTAB 0 0 0.0.0.0:8188 192.0.2.2:443 users:(("LISTEN"))',
+      "LISTEN-CLOSED 0 0 0.0.0.0:8188 0.0.0.0:*",
+      "LISTEN 0 128 127.0.0.1:49152 0.0.0.0:8188",
+      "tcp LISTEN 0 128 192.0.2.1:8188 0.0.0.0:*",
+      "tcp 0.8188 0 127.0.0.1:49152 0.0.0.0:* LISTEN",
+      "tcp6 0 0 2001:db8::1:8188 :::* LISTEN",
+      "tcp4 0 0 127.0.0.1.49153 192.0.2.9.8188 ESTABLISHED LISTEN",
+      "TCP 127.0.0.1:49154 192.0.2.9:8188 ESTABLISHED",
+      "TCP 0.0.0.0:8188 0.0.0.0:0 NOT_LISTENING",
+      "UDP 0.0.0.0:8188 0.0.0.0:0 LISTENING",
+      "TCP 0.0.0.0:18188 0.0.0.0:0 LISTENING",
+      "TCP 192.0.2.3:8188 0.0.0.0:0 LISTENING",
+    ];
+    const listeners = parseListenerTable(rows.join("\r\n"));
+    assert.deepEqual(listeners, [
+      { host: "127.0.0.1", port: 49152 },
+      { host: "192.0.2.1", port: 8188 },
+      { host: "2001:db8::1", port: 8188 },
+      { host: "0.0.0.0", port: 18188 },
+      { host: "192.0.2.3", port: 8188 },
+    ]);
+    assert.deepEqual(exposedPorts(listeners), [8188]);
+  });
+
+  it("uses valid numeric endpoints, including IPv6 address scopes", () => {
+    const rows = [
+      "LISTEN 0 128 0.0.0.0:81880 0.0.0.0:*",
+      "LISTEN 0 128 0.0.0.0:65536 0.0.0.0:*",
+      "LISTEN 0 128 0.0.0.0:0 0.0.0.0:*",
+      "LISTEN 0 128 127.999.0.1:8188 0.0.0.0:*",
+      "LISTEN 0 128 missing-address:8188 0.0.0.0:*",
+      "LISTEN 0 128 [::1:8188 [::]:*",
+      "LISTEN 0 128 [fe80::1%eth0.100]:8188 [::]:*",
+      "tcp6 0 0 fe80::2%en0.8188 *.* LISTEN",
+      "tcp46 0 0 *.65535 *.* LISTEN",
+      "TCP [fe80::3%5]:8188 [::]:0 LISTENING",
+    ];
+    assert.deepEqual(parseListenerTable(rows.join("\n")), [
+      { host: "fe80::1", port: 8188 },
+      { host: "fe80::2", port: 8188 },
+      { host: "*", port: 65535 },
+      { host: "fe80::3", port: 8188 },
+    ]);
+  });
+});
+
+describe("kernel addresses and loopback", () => {
   it("reads /proc/net/tcp and tcp6", () => {
     assert.deepEqual(parseProcNetTcp(PROC_TCP), [
       { host: "0.0.0.0", port: 8188 },
@@ -101,10 +150,41 @@ describe("listener parsing", () => {
     ]);
   });
 
+  it("skips malformed proc hex endpoints and states", () => {
+    const rows = [
+      "sl local_address rem_address st",
+      "0: 00000000:1FFCG 00000000:0000 0A",
+      "1: 0G000000:1FFC 00000000:0000 0A",
+      "2: 00000000:001FFC 00000000:0000 0A",
+      "3: 00000000:1FFC:0000 00000000:0000 0A",
+      "4: 00000000:0000 00000000:0000 0A",
+      "5: 00000000:1FFC 00000000:0000 0A0",
+      "6: 00000000:1FFC 00000000:0000 0A",
+    ];
+    assert.deepEqual(parseProcNetTcp(rows.join("\n")), [{ host: "0.0.0.0", port: 8188 }]);
+  });
+
   it("tells loopback from every other address", () => {
-    for (const h of ["127.0.0.1", "127.1.2.3", "::1", "[::1]", "::ffff:127.0.0.1"])
+    for (const h of [
+      "127.0.0.1",
+      "127.1.2.3",
+      "::1",
+      "[::1]",
+      "0:0:0:0:0:0:0:1",
+      "::ffff:127.0.0.1",
+      "::ffff:7f00:1",
+      "[0:0:0:0:0:ffff:7f00:1%3]",
+    ])
       assert.equal(isLoopbackHost(h), true, h);
-    for (const h of ["0.0.0.0", "::", "*", "192.168.1.20", "::ffff:10.0.0.1"])
+    for (const h of [
+      "0.0.0.0",
+      "::",
+      "*",
+      "192.168.1.20",
+      "::ffff:10.0.0.1",
+      "127.999.0.1",
+      "fe80::1%en0",
+    ])
       assert.equal(isLoopbackHost(h), false, h);
   });
 });

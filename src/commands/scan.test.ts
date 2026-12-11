@@ -14,6 +14,7 @@ import { generateKeyPairSync, sign as cryptoSign, createHash } from "node:crypto
 import { rmTemp } from "../temp-cleanup.test-support.js";
 import {
   EMPTY_SARIF,
+  grypeFindingTool,
   makeFixture,
   scan,
   SOCKET_FAIL,
@@ -210,16 +211,7 @@ describe("kit scan: baseline and tooling tokens", { skip }, () => {
 
   it("--update-baseline accepts the findings; the next run suppresses them and passes", async () => {
     toml(f, '[scan]\ndelegates = ["grype"]\n');
-    const sarif = JSON.stringify({
-      version: "2.1.0",
-      runs: [
-        {
-          tool: { driver: { name: "grype", rules: [] } },
-          results: [{ ruleId: "fixture", level: "error", message: { text: "fixture finding" } }],
-        },
-      ],
-    });
-    tool(f, "grype", `echo '${sarif}'`);
+    grypeFindingTool(f, "fixture-advisory", "error");
     const env = { SOCKET_SECURITY_API_TOKEN: "t" };
     const up = await scan(f, ["--update-baseline"], env);
     assert.equal(up.exitCode, 0, up.stderr);
@@ -429,21 +421,7 @@ describe("kit scan: projects, images and severities", { skip }, () => {
 
   it("a medium finding is printed but does not fail the scan", async () => {
     toml(f, '[scan]\ndelegates = ["grype"]\n');
-    const sarif = JSON.stringify({
-      version: "2.1.0",
-      runs: [
-        {
-          tool: {
-            driver: {
-              name: "grype",
-              rules: [{ id: "R1", properties: { "security-severity": "5.0" } }],
-            },
-          },
-          results: [{ ruleId: "R1", level: "warning", message: { text: "medium thing" } }],
-        },
-      ],
-    });
-    tool(f, "grype", `echo '${sarif}'`);
+    grypeFindingTool(f, "R1", "warning", "5.0");
     const r = await scan(f, []);
     assert.equal(r.exitCode, 0, r.stdout + r.stderr);
     assert.match(plain(r.stdout), /\n {2}MEDIUM {3}[^\n]+ {2}\[grype\]\n/);
