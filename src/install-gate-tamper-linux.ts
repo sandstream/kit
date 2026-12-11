@@ -112,6 +112,16 @@ function immutable(head: string, args: readonly string[]): boolean {
   return head === "chattr" && args.some((a) => /^(?:\+|=)[a-zA-Z]*i/.test(a));
 }
 
+/** The paths one command's words write: redirect targets, a copier's destination, `sed -i`'s files. */
+export function writtenTargets(words: readonly string[]): string[] {
+  const head = bin(words[0] ?? "");
+  const args = words.slice(1);
+  return [
+    ...redirectTargets(words),
+    ...(COPIERS.has(head) || head === "sed" ? writtenPaths(head, args) : []),
+  ];
+}
+
 /** The Linux tampering in one command's words (wrappers already removed), or null. Pure. */
 export function linuxTamper(words: readonly string[], cwd: string | null): LinuxTamper | null {
   const head = bin(words[0] ?? "");
@@ -120,11 +130,7 @@ export function linuxTamper(words: readonly string[], cwd: string | null): Linux
   if (serviceStopped(head, args)) return { kind: SERVICE_STOPPED, named };
   if (head === "ufw" && args.includes("disable")) return { kind: "firewall turned off", named };
   if (immutable(head, args)) return { kind: "file made immutable", named };
-  const written = [
-    ...redirectTargets(words),
-    ...(COPIERS.has(head) || head === "sed" ? writtenPaths(head, args) : []),
-  ];
-  for (const word of written) {
+  for (const word of writtenTargets(words)) {
     const kind = pathKind(hostPath(word, cwd), true);
     if (kind) return { kind, named };
   }

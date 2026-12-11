@@ -1,6 +1,6 @@
 /**
  * One table of the files each agent harness reads: its skills, rules, instructions, commands,
- * subagents, plugins, MCP config and hooks, at project and user level.
+ * subagents, plugins, MCP config, hooks and permission rules, at project and user level.
  *
  * Before this table each kit reader kept its own list (`AGENT_DIRS` in agent-audit,
  * `PROJECT_SKILL_DIRS` and `OTHER_HARNESS_SKILL_DIRS` in agent-sbom, `INSTRUCTION_NAMES` and
@@ -24,7 +24,15 @@
 
 /** What a harness loads from a path. */
 export type HarnessSurface =
-  "instructions" | "skills" | "rules" | "commands" | "agents" | "plugins" | "mcp" | "hooks";
+  | "instructions"
+  | "skills"
+  | "rules"
+  | "commands"
+  | "agents"
+  | "plugins"
+  | "mcp"
+  | "hooks"
+  | "permissions";
 
 /** Where a path starts: the project root, the home directory, or the Codex home (`$CODEX_HOME`). */
 export type HarnessBase = "project" | "home" | "codex-home";
@@ -72,8 +80,13 @@ const CODEX_HOOKS = "unverified: Codex hooks docs not re-read; same shape as Cla
 const GROK_SKILLS = "docs.grok.com/build/agents-window/skills (read 2026-12-05)";
 const COPILOT_SKILLS =
   "docs.github.com/en/copilot/concepts/agents/about-agent-skills (read 2026-12-05)";
+const COPILOT_HOOKS = "docs.github.com/en/copilot/reference/hooks-configuration (read 2026-12-10)";
 const COPILOT_INSTRUCTIONS =
   "docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions (read 2026-12-05)";
+
+const AGY_MCP = "antigravity.google/docs/mcp (read 2026-12-11)";
+const AGY_SKILLS = "antigravity.google/docs/skills (read 2026-12-11)";
+const AGY_SETTINGS = "antigravity.google/docs/settings (read 2026-12-11)";
 
 /** Gemini CLI's custom commands are TOML whose `!{…}` runs shell: reading them is its own decision. */
 const COMMANDS_UNREAD: readonly HarnessReader[] = ["agent-audit", "triage-instructions"];
@@ -377,6 +390,22 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     source: COPILOT_SKILLS,
     label: "Copilot user skill",
   }),
+  // Copilot CLI hooks. kit writes its gate to .github/hooks/kit-install-gate.json
+  // (src/agent-gate-copilot.ts); a hook timeout fails open, even for preToolUse.
+  p("GitHub Copilot", "hooks", "project", ".github/hooks", {
+    shape: "dir",
+    source: COPILOT_HOOKS,
+    label: "Copilot hook",
+    suffix: ".json",
+    unread: ["agent-audit"],
+  }),
+  p("GitHub Copilot", "hooks", "home", ".copilot/hooks", {
+    shape: "dir",
+    source: COPILOT_HOOKS,
+    label: "Copilot user hook",
+    suffix: ".json",
+    unread: ["agent-audit-user"],
+  }),
   p("GitHub Copilot", "mcp", "project", ".vscode/mcp.json", {
     shape: "file",
     source: "unverified: code.visualstudio.com/docs/copilot/customization/mcp-servers, not re-read",
@@ -444,6 +473,37 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     source:
       "github.com/alibaba/open-code-review (.antigravity-plugin/plugin.json, install-local.sh; read 2026-12-10)",
   }),
+  // Antigravity at user level (App, IDE and CLI share `~/.gemini/config`). Mitos's paths
+  // (kit-research `mitos-vs-kit`) were checked against Antigravity's own docs; its
+  // `~/.gemini/config/config.json` `globalPermissionGrants` is not in them and has no row.
+  p("Antigravity", "mcp", "home", ".gemini/config/mcp_config.json", {
+    shape: "file",
+    source: `${AGY_MCP}; JSON, servers under mcpServers`,
+    key: "mcpServers",
+  }),
+  p("Antigravity", "skills", "home", ".gemini/config/skills", {
+    shape: "dir",
+    source: AGY_SKILLS,
+    label: "Antigravity user skill",
+  }),
+  p("Antigravity", "skills", "home", ".gemini/antigravity/skills", {
+    shape: "dir",
+    source: `${AGY_SKILLS}; the IDE's legacy folder`,
+    label: "Antigravity user skill",
+  }),
+  p("Antigravity", "hooks", "home", ".gemini/config/hooks.json", {
+    shape: "file",
+    source: AGY_SETTINGS,
+    note: "global hooks",
+    unread: ["agent-audit-user"],
+  }),
+  p("Antigravity", "permissions", "home", ".gemini/antigravity-cli/settings.json", {
+    shape: "file",
+    source:
+      "antigravity.google/docs/permissions (read 2026-12-11); CLI only, permissions allow/ask/deny",
+    note: "CLI permission rules",
+    unread: ["agent-audit-user"],
+  }),
 
   // Kimi Code: project plugins live under `.kimi-plugin/` (observed in alibaba/open-code-review).
   p("Kimi", "plugins", "project", ".kimi-plugin", {
@@ -466,6 +526,7 @@ const READERS: Record<HarnessSurface, { project: HarnessReader[]; user: HarnessR
   plugins: { project: ["agent-audit"], user: [] },
   mcp: { project: ["agent-audit", "agent-sbom"], user: ["agent-audit-user"] },
   hooks: { project: ["agent-audit"], user: ["agent-audit-user"] },
+  permissions: { project: [], user: ["agent-audit-user"] },
 };
 
 /** The readers meant to read `path`. Pure. */

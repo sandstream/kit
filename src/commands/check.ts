@@ -35,6 +35,7 @@ import {
 import { printUpstreamTable } from "../check-upstream.js";
 import { fullCheckPayload } from "../check-mcp-summary.js";
 import { writeCheckDetail } from "../check-detail-store.js";
+import { isReadOnlyMode } from "../read-only-mode.js";
 import { syncSecurityFindings } from "../findings-track.js";
 import { collectHints } from "../hints.js";
 import {
@@ -279,6 +280,9 @@ function countStatuses(items: ReadonlyArray<{ status: string }>): Counted {
  */
 async function trackFindings(config: kitConfig, run: CheckRun, jsonMode: boolean): Promise<void> {
   if (config.memory?.track_findings === false) return;
+  // The PAL ledger lives in ~/.kit/memory.db and is keyed by ~/.kit/device-id; read-only mode
+  // creates neither (its banner says kit writes only its audit log).
+  if (isReadOnlyMode()) return;
   const r = await syncSecurityFindings(run.security, run.scope);
   if (!jsonMode && r && (r.added || r.closed.length || r.reopened)) {
     const parts = [`+${r.added} tracked`];

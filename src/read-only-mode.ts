@@ -18,6 +18,16 @@ import { envTruthy } from "./utils/flags.js";
 const READ_ONLY_ENV = "KIT_READ_ONLY";
 
 /**
+ * The one thing read-only mode still writes, as the banner states it. A refusal is kit's own
+ * evidence, so it is kept: `.kit-audit.jsonl` (and its lock) in the project, and the audit
+ * anchor (`audit-anchor.json`, its lock, `audit-anchor.key`) under `~/.kit`. Every other write
+ * (the memory store, the device id, caches, hint markers, run details) is skipped.
+ * `src/read-only-check-writes.test.ts` runs `kit check --read-only` and holds this sentence true.
+ */
+export const READ_ONLY_STILL_WRITES =
+  "kit writes only its own audit log (.kit-audit.jsonl and ~/.kit/audit-anchor.*)";
+
+/**
  * Returns true when the active process should refuse mutating operations.
  * Honors:
  *   1. Explicit `--read-only` flag (parsed by main(), sets env var)
@@ -37,7 +47,7 @@ export function activateReadOnlyMode(source: "flag" | "env" | "policy"): void {
   if (isReadOnlyMode()) return;
   process.env[READ_ONLY_ENV] = "1";
   process.stderr.write(
-    `[kit] read-only mode active (source: ${source}) — all writes will be refused.\n`,
+    `[kit] read-only mode active (source: ${source}) — other writes are refused; ${READ_ONLY_STILL_WRITES}.\n`,
   );
 }
 

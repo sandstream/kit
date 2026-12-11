@@ -20,6 +20,7 @@ import {
   isolateFromMachine,
   parseResult,
 } from "./mcp-server.test-support.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 isolateFromMachine();
 
@@ -42,7 +43,7 @@ describe("the MCP tests do not scan the developer's machine", () => {
     } finally {
       await cleanup();
       process.chdir(savedCwd);
-      await rm(dir, { recursive: true, force: true });
+      rmTemp(dir);
     }
   });
 });
@@ -118,7 +119,7 @@ describe("kit_check response is summarized, and the reference resolves", () => {
 
   after(async () => {
     process.chdir(savedCwd);
-    await rm(dir, { recursive: true, force: true });
+    rmTemp(dir);
   });
 
   it("answers with the verdict, findings and counts — not the dimension arrays", async () => {
@@ -229,7 +230,7 @@ describe("kit_check", () => {
 
   after(async () => {
     process.chdir(savedCwd);
-    await rm(tempDir, { recursive: true, force: true });
+    rmTemp(tempDir);
   });
 
   it("returns zero tools and secrets with empty config", async () => {
@@ -325,7 +326,7 @@ describe("kit_review", () => {
 
   after(async () => {
     process.chdir(originalCwd);
-    await rm(tempDir, { recursive: true, force: true });
+    rmTemp(tempDir);
   });
 
   it("returns the structured report: ok, failed, and every stage in order", async () => {
@@ -430,7 +431,7 @@ describe("kit_fix", () => {
 
   afterEach(async () => {
     process.chdir(originalCwd);
-    await rm(tempDir, { recursive: true, force: true });
+    rmTemp(tempDir);
   });
 
   it("returns ok:true and generates lock files", async () => {
@@ -481,7 +482,7 @@ describe("kit_secrets", () => {
   });
 
   afterEach(async () => {
-    await rm(tempDir, { recursive: true, force: true });
+    rmTemp(tempDir);
   });
 
   it("returns no written keys when no secrets configured", async () => {
@@ -528,8 +529,8 @@ describe("kit_secrets + signed-scope runtime enforcement (MCP-runtime adoption s
   afterEach(async () => {
     if (savedId === undefined) delete process.env.KIT_IDENTITY_DIR;
     else process.env.KIT_IDENTITY_DIR = savedId;
-    await rm(tempDir, { recursive: true, force: true });
-    await rm(idDir, { recursive: true, force: true });
+    rmTemp(tempDir);
+    rmTemp(idDir);
   });
 
   it("ALLOWS the .env.local write when it is inside the signed [scope].fs (default root)", async () => {
@@ -621,8 +622,8 @@ describe("kit_run + signed-scope egress mediation", () => {
   afterEach(async () => {
     if (savedId === undefined) delete process.env.KIT_IDENTITY_DIR;
     else process.env.KIT_IDENTITY_DIR = savedId;
-    await rm(tempDir, { recursive: true, force: true });
-    await rm(idDir, { recursive: true, force: true });
+    rmTemp(tempDir);
+    rmTemp(idDir);
   });
 
   it("DENIES a command whose explicit URL is outside the signed [scope].egress", async () => {
@@ -729,7 +730,7 @@ describe("kit_init", () => {
   });
 
   after(async () => {
-    await rm(tempDir, { recursive: true, force: true });
+    rmTemp(tempDir);
   });
 
   it("returns detectedStack and generatedConfig", async () => {
@@ -933,7 +934,7 @@ describe("process-scoped tools serve a cross-project cwd", () => {
   });
 
   after(async () => {
-    await rm(other, { recursive: true, force: true });
+    rmTemp(other);
   });
 
   it("kit_check reports the REQUESTED project's gitignore state, not the server's", async () => {
@@ -1082,7 +1083,7 @@ describe("kit_map", () => {
       );
       assert.ok(["codeowners", "git", "none"].includes(data.ownerSource));
     } finally {
-      await rm(dir, { recursive: true, force: true });
+      rmTemp(dir);
       await cleanup();
     }
   });
@@ -1157,7 +1158,7 @@ describe("kit_memory tool", () => {
       if (prevDir === undefined) delete process.env.KIT_MEMORY_DIR;
       else process.env.KIT_MEMORY_DIR = prevDir;
       if (prevDb !== undefined) process.env.KIT_MEMORY_DB = prevDb;
-      await rm(dir, { recursive: true, force: true });
+      rmTemp(dir);
       await cleanup();
     }
   });
@@ -1197,7 +1198,7 @@ describe("kit_memory tool", () => {
       if (prevDir === undefined) delete process.env.KIT_MEMORY_DIR;
       else process.env.KIT_MEMORY_DIR = prevDir;
       if (prevDb !== undefined) process.env.KIT_MEMORY_DB = prevDb;
-      await rm(dir, { recursive: true, force: true });
+      rmTemp(dir);
       await cleanup();
     }
   });
