@@ -240,14 +240,20 @@ it("does not report a pass when a candidate source file cannot be scanned", asyn
 
 it("keeps verified findings and identifies skipped siblings for each guardrail", async (t) => {
   const f = fixture(t);
-  const empty = await checkCodeGuardrails(f.root);
+  const candidateRows = (rows: Awaited<ReturnType<typeof checkCodeGuardrails>>) =>
+    rows.filter((row) =>
+      ["public cloud command", "literal Dockerfile secret", "commented-out guard"].includes(
+        row.name,
+      ),
+    );
+  const empty = candidateRows(await checkCodeGuardrails(f.root));
   f.put("deploy.sh", "gcloud run deploy app --allow-unauthenticated\n");
   f.put("Dockerfile", "FROM alpine\nENV FIXTURE_TOKEN=fixture-value\n");
   f.put("src/access.ts", "if (!allowed) {\n  // return false;\n}\n");
-  const complete = await checkCodeGuardrails(f.root);
+  const complete = candidateRows(await checkCodeGuardrails(f.root));
   const skipped = ["oversized.sh", "Dockerfile.oversized", "src/oversized.ts"];
   for (const path of skipped) f.put(path, "#".repeat(256 * 1024 + 1));
-  const partial = await checkCodeGuardrails(f.root);
+  const partial = candidateRows(await checkCodeGuardrails(f.root));
   assert.equal(partial.length, 3);
   for (const [index, row] of partial.entries()) {
     assert.equal(row.status, "fail");
