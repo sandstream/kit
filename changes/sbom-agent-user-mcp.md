@@ -1,0 +1,3 @@
+### Added
+
+- **`kit sbom --agent` lists user-level MCP servers.** The servers `kit agent-audit` already reads at user level, Claude Code's `~/.claude.json` top-level `mcpServers` and Codex's `$CODEX_HOME/config.toml` `[mcp_servers]` and Antigravity's `~/.gemini/config/mcp_config.json` `mcpServers`, are now components with the CycloneDX property `kit:scope` `user`; Claude Code's `projects["<this project>"].mcpServers` entry is listed as `local`, and other projects' entries are left out. They are read through the same places and parsers as the user audit, shown as `~/…` or `$CODEX_HOME/…`, and a user server is kept apart from a project server of the same name. `kit insight` and `kit profile` still read project configs only.

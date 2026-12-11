@@ -9,6 +9,10 @@ kit standards --category general --enforce --json
 The general gate measures complexity, function length, duplication, file length and suppression comments.
 The default limits are CCN 15, 80 function lines, 5% duplication and 600 file lines.
 CCN equals one plus the number of counted decisions.
+For JavaScript and TypeScript bodies, two more rows limit nesting depth to 4 and cognitive complexity to 15.
+Cognitive complexity follows the SonarSource white paper "Cognitive Complexity: A new way of measuring understandability" (G. Ann Campbell), with each nested function measured as its own body.
+Nesting depth is the deepest level an `if`, loop, `switch`, `catch` or `?:` sits at in a body.
+Each over-limit body is frozen like CCN, in `standards.nesting_metrics` and `standards.cognitive_metrics`, and may fall but not rise.
 Set project limits in `[standards.general]`.
 
 Without `--enforce`, new findings and incomplete analysis produce warnings.

@@ -23,6 +23,7 @@ import { parseSarif, sarifFindings, type SarifRun, type SuppressionTally } from 
 export { parseSarif };
 
 type Severity = NonNullable<SecurityCheckResult["severity"]>;
+const FINDING_EVIDENCE_GAP = "Some findings' source evidence could not be verified.";
 
 // ---- OSV-scanner JSON (minimal shape) ----
 interface OsvVuln {
@@ -390,15 +391,28 @@ function readableOsvResult(value: unknown): OsvResult | undefined {
   return { packages, source: value.source };
 }
 
+function verifyOsvSource(finding: SecurityCheckResult): SecurityCheckResult {
+  const source = finding.sourceEvidence;
+  if (source?.status === "missing" && source.reported?.length)
+    return { ...finding, hasFindings: true };
+  return { ...finding, hasFindings: true, didNotRun: true, scanIncomplete: true };
+}
+
 function ingestOsvReport(parsed: unknown): IngestOutcome {
   if (!isRecord(parsed)) return reportFailure("malformed", "not an OSV report");
   const { results } = parsed;
   if (results === null) return reportFailure("missing", "OSV report has no results array");
   if (!Array.isArray(results)) return reportFailure("malformed", "invalid OSV report structure");
-  if (results.every(osvResult)) return { ok: true, findings: osvFindings({ results }) };
-  const readable = results.map(readableOsvResult).filter((entry) => entry !== undefined);
-  const findings = osvFindings({ results: readable });
-  return incompleteReport("malformed", findings, ["The OSV report contains invalid records."]);
+  const complete = results.every(osvResult);
+  const readable = complete
+    ? results
+    : results.map(readableOsvResult).filter((entry) => entry !== undefined);
+  const findings = osvFindings({ results: readable }).map(verifyOsvSource);
+  if (!complete)
+    return incompleteReport("malformed", findings, ["The OSV report contains invalid records."]);
+  return findings.some(({ scanIncomplete }) => scanIncomplete)
+    ? incompleteReport("partial", findings, [FINDING_EVIDENCE_GAP])
+    : { ok: true, findings };
 }
 
 function reportFailure(reportGap: IngestGap, reason: string): IngestOutcome {
@@ -520,7 +534,7 @@ export function ingestSarifReport(parsed: unknown): IngestOutcome {
     unjustifiedSuppressions: 0,
     malformedEvidence: false,
   };
-  const findings = sarifFindings({ runs: normalized }, tally);
+  const findings = sarifFindings({ runs: normalized }, tally, { requireFindingEvidence: true });
   const declared = kitScanCoverage(normalized);
   const counted = sarifCoverage(readable, findings, {
     malformed: !runs.every(sarifRun) || declared.malformed || tally.malformedEvidence,
@@ -557,6 +571,7 @@ function sarifCoverage(
   if (missingResults) notes.push("At least one SARIF run has no results array.");
   if (declaredPartial) notes.push("The Kit SARIF report declares incomplete scan coverage.");
   if (malformed) notes.push("The SARIF report contains invalid records.");
+  if (findings.some(({ scanIncomplete }) => scanIncomplete)) notes.push(FINDING_EVIDENCE_GAP);
   if (notes.length === 0) return { ok: true, findings };
   const missing =
     !stopped && !errors && !declaredPartial && coverage.every((run) => !run.hasResults);

@@ -12,10 +12,17 @@
  * covers both. Pure + deterministic (data → components); discovery is best-effort and
  * kept separate.
  */
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import type { Component } from "./sbom.js";
+import { userMcpPlaces } from "./agent-audit-user.js";
+import {
+  claudeServerBlocks,
+  codexServerBlocks,
+  configBlocks,
+  jsonServerBlocks,
+} from "./agent-audit-user-mcp.js";
 import { pathsReadBy, pathsUnreadBy, projectRel, type HarnessPath } from "./utils/harness-paths.js";
 
 export type AgentComponentKind = "skill" | "mcp-server" | "plugin";
@@ -25,6 +32,8 @@ export interface AgentComponentInput {
   version?: string;
   /** Provenance: a file path, server command, or source string. */
   source?: string;
+  /** Where the harness loads it from: the project (default), the user, or the user's entry for this project. */
+  scope?: "project" | "user" | "local";
 }
 
 export interface AgentToolchainInput {
@@ -52,7 +61,7 @@ export function agentToolchainComponents(input: AgentToolchainInput): Component[
     for (const it of items ?? []) {
       if (!it.name || !it.name.trim()) continue;
       const version = it.version?.trim() || DEFAULT_VERSION;
-      const key = `${kind}:${it.name}@${version}`;
+      const key = `${kind}:${it.scope ?? "project"}:${it.name}@${version}`;
       if (seen.has(key)) continue;
       seen.add(key);
       out.push({
@@ -61,13 +70,18 @@ export function agentToolchainComponents(input: AgentToolchainInput): Component[
         type: "application",
         purl: agentPurl(kind, it.name, version),
         provenance: it.source ? `${kind}: ${it.source}` : kind,
+        ...(it.scope && it.scope !== "project" ? { scope: it.scope } : {}),
       });
     }
   };
   add("skill", input.skills);
   add("mcp-server", input.mcpServers);
   add("plugin", input.plugins);
-  return out.sort((a, b) => (a.purl ?? a.name).localeCompare(b.purl ?? b.name));
+  return out.sort(
+    (a, b) =>
+      (a.purl ?? a.name).localeCompare(b.purl ?? b.name) ||
+      (a.scope ?? "").localeCompare(b.scope ?? ""),
+  );
 }
 
 /**
@@ -195,6 +209,51 @@ export function discoverPlugins(cwd: string): AgentComponentInput[] {
       /* plugin not installed — declared name only */
     }
     out.push({ name, version, source: "package.json:kitPlugins" });
+  }
+  return out;
+}
+
+function samePath(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b);
+  } catch {
+    return resolve(a) === resolve(b);
+  }
+}
+
+/**
+ * The user-level MCP servers a harness starts in every session, read through the same places and
+ * parsers as `kit agent-audit`'s user audit (`userMcpPlaces`, `claudeServerBlocks`,
+ * `codexServerBlocks`): Claude Code's `~/.claude.json` top-level `mcpServers` (scope `user`) and
+ * its `projects["<cwd>"].mcpServers` entry for this project (scope `local`; other projects' entries
+ * are left out), the Codex home's `config.toml` `[mcp_servers]` and Antigravity's
+ * `~/.gemini/config/mcp_config.json` `mcpServers` (scope `user`). A missing or
+ * unparseable config gives no servers, as for the project configs. The source is shown as `~/…` or
+ * `$CODEX_HOME/…`, never the home path.
+ */
+export function discoverUserMcpServers(
+  cwd: string,
+  home: string,
+  env: Record<string, unknown> = {},
+): AgentComponentInput[] {
+  const { claude, codex, others } = userMcpPlaces(cwd, home, env);
+  const blocks = [
+    ...(configBlocks(claude.file, (t) => claudeServerBlocks(t, claude.shown, home, cwd)) ?? []),
+    ...(configBlocks(codex.file, (t) => codexServerBlocks(t, codex.shown, cwd)) ?? []),
+    ...others.flatMap(
+      (o) => configBlocks(o.file, (t) => jsonServerBlocks(t, o.shown, cwd, o.key)) ?? [],
+    ),
+  ];
+  const out: AgentComponentInput[] = [];
+  for (const b of blocks) {
+    const local = b.shown.includes(" projects[");
+    if (local && !samePath(b.root, cwd)) continue;
+    for (const s of mcpServersFromConfig({ mcpServers: b.servers }))
+      out.push({
+        name: s.name,
+        source: s.source ? `${b.shown}: ${s.source}` : b.shown,
+        scope: local ? "local" : "user",
+      });
   }
   return out;
 }

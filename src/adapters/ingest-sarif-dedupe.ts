@@ -95,18 +95,23 @@ export function collapseDuplicates(findings: SarifFinding[]): SarifFinding[] {
   for (const finding of findings) {
     const key = JSON.stringify([finding.name, finding.fingerprint]);
     const seen = byKey.get(key);
-    if (!seen) {
-      byKey.set(key, finding);
-      continue;
-    }
-    seen.occurrences += finding.occurrences;
-    if (finding.status === "fail") seen.status = "fail";
-    if (finding.sourceEvidence)
-      seen.sourceEvidence = mergeSourceEvidence(seen.sourceEvidence, finding.sourceEvidence);
-    if (finding.findingSources)
-      seen.findingSources = mergeFindingSources(seen.findingSources, finding.findingSources);
-    const worse = SEVERITY_RANK[finding.severity ?? "low"] > SEVERITY_RANK[seen.severity ?? "low"];
-    if (worse) seen.severity = finding.severity;
+    if (seen) mergeDuplicate(seen, finding);
+    else byKey.set(key, finding);
   }
   return [...byKey.values()];
+}
+
+/** Fold a repeated finding into the first one seen with the same key. */
+function mergeDuplicate(seen: SarifFinding, finding: SarifFinding): void {
+  seen.occurrences += finding.occurrences;
+  if (finding.status === "fail") seen.status = "fail";
+  if (finding.hasFindings) seen.hasFindings = true;
+  if (finding.didNotRun) seen.didNotRun = true;
+  if (finding.scanIncomplete) seen.scanIncomplete = true;
+  if (finding.sourceEvidence)
+    seen.sourceEvidence = mergeSourceEvidence(seen.sourceEvidence, finding.sourceEvidence);
+  if (finding.findingSources)
+    seen.findingSources = mergeFindingSources(seen.findingSources, finding.findingSources);
+  const worse = SEVERITY_RANK[finding.severity ?? "low"] > SEVERITY_RANK[seen.severity ?? "low"];
+  if (worse) seen.severity = finding.severity;
 }
