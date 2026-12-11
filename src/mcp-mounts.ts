@@ -180,14 +180,14 @@ export function liveMcpMounts(
 }
 
 /** How a mount is described: type, source and tool count. */
-export function mountDetail(m: McpMount): string {
+function mountDetail(m: McpMount): string {
   const tools = m.tools > 0 ? `, ${m.tools} executable tool(s) in tools/` : "";
   const why = m.why === "tool" ? `${namedTool(m)} mount` : "MCP filesystem layout";
   return `${why} (${m.fsType} from ${m.source}${tools})`;
 }
 
 /** The warning every mount carries: its tools are plain executables to the harness and to kit. */
-export const MOUNT_WARNING =
+const MOUNT_WARNING =
   "MCP tools there run as plain executables, so MCP-name gates (kit's mcp__ refusals and matchers, a harness's MCP permission rules) do not see them, and the server's network calls leave from the mount daemon";
 
 /** `kit agent-audit` rows: one warning per mount, or a skip naming the platform gap. */
