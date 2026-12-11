@@ -92,6 +92,7 @@ The gate still reads such an entry as one total, as before, so an existing basel
 A file that has any per-kind entry is read per kind.
 Run `kit standards freeze` (or `kit baseline freeze`) once to rewrite the entries per kind. It freezes the current counts, so check the diff. Freezing needs the general tools (Lizard, jscpd, scc) and refuses without them.
 There is no threshold. The only way to raise a count is a visible `kit standards freeze`, which changes the baseline in the same diff.
+`kit standards ledger` lists every raise and lowering of a frozen value from the git history of `.kit-baseline.json`, per key, with commit, date and pull request number (`--json` for the same data).
 
 `SUPPRESSION_MARKERS` in `src/standards-suppressions.ts` is the one list of markers:
 
