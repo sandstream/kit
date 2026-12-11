@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { dedupKey, runScanners, SCANNERS, suppressBaselined } from "../scanners.js";
+import { dedupKey, runScanners, scanHealthGate, SCANNERS, suppressBaselined } from "../scanners.js";
 import { toSarif } from "../sbom.js";
-import { ingestStrict } from "./ingest.js";
+import { ingestStrict, parseOsv } from "./ingest.js";
 
 const ADVISORY = "CVE-2099-0001";
 const targets = [
@@ -80,6 +80,8 @@ it("keeps each package source when a scanner merges one advisory and when SARIF 
 it("distinguishes an omitted OSV source from a malformed source and keeps both readable findings", () => {
   const omitted = readOsv([{ ...results[0], source: undefined }]);
   assert.equal(omitted.coverage, undefined);
+  assert.equal(omitted.findings[0].hasFindings, true);
+  assert.equal(omitted.findings[0].scanIncomplete, undefined);
   assert.deepEqual(omitted.findings[0].sourceEvidence, {
     status: "missing",
     reported: [{ pattern: ADVISORY }],
@@ -92,6 +94,10 @@ it("distinguishes an omitted OSV source from a malformed source and keeps both r
   assert.equal(malformed.coverage, "partial");
   assert.equal(malformed.reportGap, "malformed");
   assert.equal(malformed.findings.length, 2);
+  assert.deepEqual(
+    malformed.findings.map(({ scanIncomplete }) => scanIncomplete),
+    [undefined, true],
+  );
   assert.deepEqual(malformed.findings[0].findingSources, [sources[0]]);
   assert.deepEqual(malformed.findings[1].findingSources, [
     {
@@ -99,6 +105,40 @@ it("distinguishes an omitted OSV source from a malformed source and keeps both r
       evidence: { status: "invalid", reported: [{ pattern: ADVISORY }] },
     },
   ]);
+});
+
+it("keeps an unsafe advisory identifier as an incomplete finding alongside its valid peer", async () => {
+  const id = "fixture\u001b[0m-advisory";
+  const damaged = {
+    ...results[1],
+    packages: [{ ...results[1].packages[0], vulnerabilities: [{ id }] }],
+  };
+  const input = [results[0], damaged];
+  const report = readOsv(input);
+  assert.equal(report.coverage, "partial");
+  assert.equal(report.reportGap, "partial");
+  assert.equal(report.findings.length, 2);
+  const [clean, incomplete] = report.findings;
+  assert.equal(clean.scanIncomplete, undefined);
+  assert.equal(incomplete.status, "fail");
+  assert.equal(incomplete.hasFindings, true);
+  assert.equal(incomplete.didNotRun, true);
+  assert.equal(incomplete.scanIncomplete, true);
+  assert.deepEqual(incomplete.sourceEvidence, {
+    status: "invalid",
+    reported: [{ file: targets[1].file }],
+  });
+
+  const parsed = parseOsv(JSON.stringify({ results: input }));
+  assert.equal(parsed[1].name, incomplete.name);
+  assert.equal(parsed[1].scanIncomplete, undefined);
+  assert.equal(parsed[1].hasFindings, undefined);
+
+  const { merged, runs } = await runOsv(input);
+  assert.equal(merged.length, 2);
+  assert.equal(runs[0].status, "partial");
+  assert.equal(runs[0].reportGap, "partial");
+  assert.equal(scanHealthGate(runs, { requiredScanners: ["osv-scanner"] }).ok, false);
 });
 
 it("preserves a validated OSV checkout revision when no package name is reported", () => {

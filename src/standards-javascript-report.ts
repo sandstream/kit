@@ -88,11 +88,17 @@ function bodyFinding(
   const { start, end, length } = bodySpan(body, source, starts);
   const ccn = decisionCount(body.decisions, start, end);
   if (body.ccn !== ccn) throw new Error("JavaScript parser returned an invalid body complexity");
+  const { nesting, cognitive } = body;
+  if (!position(nesting, source.text.length) || !position(cognitive, source.text.length)) {
+    throw new Error("JavaScript parser returned an invalid body structure");
+  }
   return {
     file: source.path,
     ...identity,
     ccn,
     length,
+    nesting,
+    cognitive,
     metricVersion: JAVASCRIPT_METRIC_VERSION,
   };
 }

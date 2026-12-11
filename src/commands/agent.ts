@@ -203,6 +203,23 @@ async function reportLimitsGate(): Promise<void> {
   console.log(`\n  ${c.bold}limits gate${c.reset}\n    ${shown}`);
 }
 
+/** Print one rules-file write; false when it failed. */
+function printAgentConfigResult(r: {
+  agent: string;
+  file: string;
+  action: string;
+  detail: string;
+}): boolean {
+  if (r.action === "failed") {
+    console.log(`  ${c.red}✗${c.reset} ${r.agent} (${r.file}): ${r.detail}`);
+    return false;
+  }
+  const mark = r.action === "unchanged" ? `${c.dim}=` : `${c.green}✓`;
+  const why = r.action === "unchanged" && r.detail.includes(" imports ") ? `: ${r.detail}` : "";
+  console.log(`  ${mark}${c.reset} ${r.agent} ${c.dim}→ ${r.file} (${r.action}${why})${c.reset}`);
+  return true;
+}
+
 async function cmdAgentConfig(): Promise<boolean> {
   console.log(`${c.bold}${c.cyan}kit agent-config${c.reset}`);
   console.log(`${c.dim}${"─".repeat(50)}${c.reset}\n`);
@@ -236,18 +253,7 @@ async function cmdAgentConfig(): Promise<boolean> {
   // .aider.conf.yml — it auto-reads no rules file), so it's not an AGENT_TARGETS row.
   const aider = await installAiderRules(process.cwd(), userRules.profile);
   if (aider.detail !== "no Aider project detected") results.push(aider);
-  for (const r of results) {
-    if (r.action === "failed") {
-      failed = true;
-      console.log(`  ${c.red}✗${c.reset} ${r.agent} (${r.file}): ${r.detail}`);
-    } else {
-      const mark = r.action === "unchanged" ? `${c.dim}=` : `${c.green}✓`;
-      const why = r.action === "unchanged" && r.detail.includes(" imports ") ? `: ${r.detail}` : "";
-      console.log(
-        `  ${mark}${c.reset} ${r.agent} ${c.dim}→ ${r.file} (${r.action}${why})${c.reset}`,
-      );
-    }
-  }
+  for (const r of results) if (!printAgentConfigResult(r)) failed = true;
   // Let the agent actually RUN kit: grant read-only kit commands in
   // .claude/settings.json, so they don't hit the permission wall in auto mode.
   const perms = await installPermissionsAndStrict();
