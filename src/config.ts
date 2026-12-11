@@ -3,6 +3,7 @@ import { parse } from "smol-toml";
 import { z } from "zod";
 import { warnUnknownConfigKeys } from "./config-unknown-keys.js";
 import { ContextSchema } from "./config-context-schema.js";
+import { AgentConfigSchema, AgentSectionSchema } from "./config-agent-schema.js";
 import { ReviewSchema, type ReviewConfig } from "./config-review.js";
 import { ProjectsSchema, type ProjectsConfig } from "./projects-config.js";
 import { resolveActiveEnvironment } from "./config-environment.js";
@@ -471,8 +472,7 @@ export interface kitConfig {
   browser?: BrowserConfig;
   /** Rules-file generation options for `kit agent-config`. */
   agent_config?: AgentConfigConfig;
-  /** `[agent]`: who owns this repo's agent workflow (`kit check` row `agent workflow owner`). */
-  agent?: { owner?: string };
+  agent?: { owner?: string }; // [agent]: who answers for the agent workflow (kit check row)
   /** Per-project CLI context lock (account+project per tool). */
   context?: ContextConfig;
   projects?: ProjectsConfig;
@@ -821,35 +821,6 @@ const DeployConfigSchema = z
         environments: z.record(z.string(), DeployEnvironmentConfigSchema).optional(),
       })
       .passthrough()
-      .optional(),
-  })
-  .passthrough()
-  .optional();
-
-const AgentConfigSchema = z
-  .object({
-    user_rules: z
-      .object({
-        enabled: z.boolean().optional(),
-        source: z.string().optional(),
-        max_lines: z.number().int().positive().optional(),
-        max_bytes: z.number().int().positive().optional(),
-      })
-      .passthrough()
-      .optional(),
-  })
-  .passthrough()
-  .optional();
-
-/** `[agent]`: the person or team who answers for this repo's agent workflow. */
-const AgentSectionSchema = z
-  .object({
-    owner: z
-      .string()
-      .refine(
-        (v) => v.trim().length > 0,
-        "Expected the name of a person or team, not a blank string",
-      )
       .optional(),
   })
   .passthrough()
