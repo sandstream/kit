@@ -29,6 +29,20 @@ setInterval(() => {
   else if (mode === "throw") fs.writeFileSync(out, nonce + JSON.stringify({ error: "bad body" }));
   else if (mode === "garbage") fs.writeFileSync(out, nonce + "{nope");
   else if (mode === "silent") return;
+  else if (mode === "inplace") {
+    // Write the answer in place, the way the documented hook's std::fs::write does: create or
+    // truncate, then write. The driver must wait out the empty and partial file, not delete it.
+    const fd = fs.openSync(out, "w");
+    const answer = nonce + JSON.stringify({ error: "bad body" });
+    fs.writeSync(fd, answer.slice(0, 3));
+    setTimeout(() => {
+      fs.writeSync(fd, answer.slice(3, nonce.length + 4));
+      setTimeout(() => {
+        fs.writeSync(fd, answer.slice(nonce.length + 4));
+        fs.closeSync(fd);
+      }, 150);
+    }, 150);
+  }
   else fs.writeFileSync(out, nonce + JSON.stringify({ value: 42 }));
 }, 10);
 `;
@@ -102,6 +116,19 @@ it("eval returns the value the app writes under the nonce", async () => {
 
 it("eval maps a thrown body to an error result", async () => {
   await withApp("throw", async ({ app }) => {
+    app.start();
+    assert.deepEqual(await app.eval("throw new Error('x');", 5_000), {
+      ok: false,
+      reason: "error",
+      message: "bad body",
+    });
+  });
+});
+
+it("eval waits for an answer the app is still writing in place", async () => {
+  // Was: the driver deleted an empty or half-written out.txt as a stale answer, the app's write
+  // went to the deleted file, and the command timed out; seen as a 5 s timeout under CI load.
+  await withApp("inplace", async ({ app }) => {
     app.start();
     assert.deepEqual(await app.eval("throw new Error('x');", 5_000), {
       ok: false,

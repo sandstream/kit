@@ -42,6 +42,7 @@ export async function checkAgentConfig(
   const { checkInstructionConstraints } = await import("./check-instruction-constraints.js");
   const { checkInstructionReadLimits } = await import("./check-instruction-read-limits.js");
   const { checkAgentBlock } = await import("./check-agent-block.js");
+  const { checkAgentOwner } = await import("./check-agent-owner.js");
   const { checkPlaintextCredentials } = await import("./check-plaintext-credentials.js");
   const { checkSshKeySizes } = await import("./check-ssh-key-sizes.js");
   const { userSurfaceDriftRows } = await import("./user-surface-drift.js");
@@ -63,6 +64,8 @@ export async function checkAgentConfig(
     checkInstructionReadLimits(root),
     // kit's own block, deleted or edited in a rules file it wrote: a warning, never a failure.
     await checkAgentBlock(root),
+    // Who answers for the agent workflow: [agent] owner, or CODEOWNERS over the agent config files.
+    await checkAgentOwner(root),
     ...runUserAgentAudit(root, home, env),
     ...userSurfaceDriftRows(home, env, !isReadOnlyMode()),
     ...checkMcpLoopbackToken(root),

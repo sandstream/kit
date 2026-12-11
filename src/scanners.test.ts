@@ -261,7 +261,10 @@ it("keeps an incomplete matching scanner result and the verified position in eit
     assert.deepEqual(finding.sourceEvidence, {
       status: "located",
       locations: [{ file: "src/fixture.ts", line: 10, pattern: "fixture-rule" }],
-      reported: [{ file: "src/other-fixture.ts", pattern: "fixture-rule" }],
+      reported: [
+        { file: "src/fixture.ts", pattern: "fixture-rule" },
+        { file: "src/other-fixture.ts", pattern: "fixture-rule" },
+      ],
     });
     const replay = ingestStrict("sarif", JSON.stringify(toSarif(merged, false, runs)));
     assert.ok(replay.ok);

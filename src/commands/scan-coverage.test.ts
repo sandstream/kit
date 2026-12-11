@@ -84,7 +84,7 @@ describe("kit scan: missing evidence and SARIF export", { skip }, () => {
     assert.equal(missing.exitCode, 1, missing.stdout);
     assert.equal(JSON.parse(missing.stdout).runs[0].reportGap, "missing");
     const ordinary = await scan(f, [], env);
-    assert.equal(ordinary.exitCode, 0, ordinary.stdout);
+    assert.equal(ordinary.exitCode, 1, ordinary.stdout);
     assert.match(ordinary.stdout, /No scanner completed/);
     assert.doesNotMatch(ordinary.stdout, /no findings/i);
 
@@ -114,7 +114,7 @@ describe("kit scan: missing evidence and SARIF export", { skip }, () => {
 
   it("exports missing coverage even when optional scanners allow exit zero", async () => {
     toml(f, '[scan]\ndelegates = ["grype"]\n');
-    const result = await scan(f, ["--sarif"], { KIT_EXPLOIT_INTEL: "0" });
+    const result = await scan(f, ["--sarif", "--allow-no-scanners"], { KIT_EXPLOIT_INTEL: "0" });
     assert.equal(result.exitCode, 0, result.stderr);
     const report = JSON.parse(result.stdout);
     assert.equal(report.runs[0].invocations[0].executionSuccessful, false);
