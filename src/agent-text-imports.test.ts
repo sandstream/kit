@@ -50,7 +50,12 @@ describe("kit agent-text follows @path imports", () => {
   });
 
   it("credits GEMINI.md imports to Gemini CLI, and leaves a no-import project as it was", (t) => {
-    const root = tree(t, { "project/GEMINI.md": "@./AGENTS.md\n", "project/AGENTS.md": AGENTS });
+    // A CLAUDE.md keeps Claude Code from reading AGENTS.md directly (agent-text-agents-md.test.ts).
+    const root = tree(t, {
+      "project/GEMINI.md": "@./AGENTS.md\n",
+      "project/CLAUDE.md": "# Rules\n",
+      "project/AGENTS.md": AGENTS,
+    });
     const agents = agentText(root).files.find((f) => f.path === "AGENTS.md")!;
     assert.ok(agents.harnesses.includes("Gemini CLI"));
     assert.ok(!agents.harnesses.includes("Claude Code"));

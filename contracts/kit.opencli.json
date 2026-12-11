@@ -2676,6 +2676,7 @@
       "kind": "command",
       "summary": "Branch scope from git alone: growth over the branch's first commit, files touched outside its file set (new and existing production files, tests) and the test : prod lines added; opt-in [review] thresholds route an over-budget branch to a person; no model (--base, --start, --json)",
       "x-kit-accepted-flags": [
+        "--ai-share",
         "--base",
         "--env",
         "--help",
