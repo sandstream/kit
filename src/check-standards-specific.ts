@@ -621,24 +621,7 @@ export async function checkStandardsSpecific(
   return results;
 }
 
-function relPath(cwd: string, p: string): string {
+export function relPath(cwd: string, p: string): string {
   const norm = p.startsWith(cwd) ? p.slice(cwd.length).replace(/^[/\\]+/, "") : p;
   return norm || p;
-}
-
-/** Snapshot current specific findings for `kit baseline freeze` (net-new thereafter). */
-export async function collectSpecificKeys(
-  cwd: string,
-  language: string,
-  enabled?: Record<string, boolean>,
-): Promise<string[]> {
-  const scan = await scanSpecific(cwd, language, enabled);
-  const keys: string[] = [];
-  for (const run of scan.runs) {
-    if (run.didNotRun) continue;
-    for (const f of run.findings) {
-      keys.push(specificKey(language, run.spec.id, { ...f, file: relPath(cwd, f.file) }));
-    }
-  }
-  return keys;
 }

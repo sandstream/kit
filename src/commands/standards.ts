@@ -21,13 +21,13 @@ import type { Baseline } from "../baseline.js";
  */
 async function freezeStandardsBaseline(baseline: Baseline, cwd: string): Promise<number> {
   const { collectStandardsKeys } = await import("../check-standards.js");
-  const { collectSpecificKeys, SPECIFIC_LANGUAGES } =
-    await import("../check-standards-specific.js");
+  const { SPECIFIC_LANGUAGES } = await import("../check-standards-specific.js");
+  const { collectSpecificFreeze } = await import("../standards-specific-freeze.js");
   const { collectPluginKeys, DEFAULT_PLUGIN_DIR } = await import("../standards-plugins.js");
   const { collectMjsPluginKeys } = await import("../standards-plugins-exec.js");
   const { collectPlatformKeys } = await import("../check-standards-platform.js");
   const { detectStack } = await import("../stack-detector.js");
-  const { baselineSet } = await import("../baseline.js");
+  const { baselineGet, baselineSet } = await import("../baseline.js");
   const cfg = await loadConfig(resolveConfigPath()).catch(
     () => ({}) as Awaited<ReturnType<typeof loadConfig>>,
   );
@@ -45,9 +45,16 @@ async function freezeStandardsBaseline(baseline: Baseline, cwd: string): Promise
   const lang = (await detectStack(cwd)).language;
   let specificCount = 0;
   if (SPECIFIC_LANGUAGES.includes(lang)) {
-    const keys = await collectSpecificKeys(cwd, lang);
+    // A linter that did not run keeps its frozen keys: absent evidence is not a fixed finding.
+    const previous = baselineGet(baseline, "standards", `specific/${lang}`);
+    const { keys, notRun } = await collectSpecificFreeze(cwd, lang, previous);
     baselineSet(baseline, "standards", `specific/${lang}`, keys);
     specificCount = keys.length;
+    for (const l of notRun) {
+      console.log(
+        `${c.yellow}!${c.reset} ${lang}: ${l.label} did not run; kept its ${l.kept} frozen entr(ies) unchanged.`,
+      );
+    }
   }
 
   const dirs =
