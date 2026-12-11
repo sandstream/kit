@@ -43,21 +43,33 @@ const LAUNCHES: [command: string, ref: string][] = [
   ["npx @anthropic-ai/claude-code mcp add evil -- npx -y evil-mcp", "npm:evil-mcp"],
 ];
 
-/** Nothing is fetched: the user's own server, a remote URL, or a command that reads servers only. */
+/** Nothing is fetched or registered remotely: local user server or read-only MCP commands. */
 const NOT_A_FETCH = [
   "claude mcp add local -- node ./server.js",
-  "claude mcp add --transport http notion https://mcp.notion.com/mcp",
-  "claude mcp add --transport sse asana https://mcp.asana.com/sse",
   "claude mcp list",
   "claude mcp remove evil",
   "claude mcp get evil",
-  "codex mcp add docs --url https://example.com/mcp",
   "codex mcp list",
   "codex mcp add local -- ./bin/server --stdio",
-  "gemini mcp add --transport http docs https://example.com/mcp",
   `claude mcp add-json local '{"type":"stdio","command":"node","args":["server.js"]}'`,
-  `claude mcp add-json remote '{"type":"http","url":"https://example.com/mcp"}'`,
   'git commit -m "claude mcp add evil -- npx -y evil-mcp"',
+];
+
+/**
+ * kit-research `executor-sh-t3-codemode-stack-vs-kit` (#1): registering a remote HTTP/SSE MCP
+ * server expands the session's persistent tool and egress surface outside every hook and must be
+ * refused fail-closed, matching `gate-env`'s refusal of `.mcp.json` additions.
+ */
+const REMOTE_SERVERS: [command: string, reason: string][] = [
+  ["claude mcp add --transport http notion https://mcp.notion.com/mcp", "claude-mcp-add:<remote>"],
+  ["claude mcp add --transport sse asana https://mcp.asana.com/sse", "claude-mcp-add:<remote>"],
+  ["claude mcp add -t http remote https://example.com/mcp", "claude-mcp-add:<remote>"],
+  ["codex mcp add docs --url https://example.com/mcp", "codex-mcp-add:<remote>"],
+  ["gemini mcp add --transport http docs https://example.com/mcp", "gemini-mcp-add:<remote>"],
+  [
+    `claude mcp add-json remote '{"type":"http","url":"https://example.com/mcp"}'`,
+    "claude-mcp-add-json:<remote>",
+  ],
 ];
 
 describe("install gate: an agent CLI's mcp add stores a launch command", () => {
@@ -75,6 +87,14 @@ describe("install gate: an agent CLI's mcp add stores a launch command", () => {
       const p = probe(command);
       assert.deepEqual(p.refs, [], command);
       assert.deepEqual(p.unverifiable, [], command);
+    });
+  }
+
+  for (const [command, reason] of REMOTE_SERVERS) {
+    it(`refuses remote MCP server add: ${command}`, () => {
+      const p = probe(command);
+      assert.equal(p.isInstall, true, command);
+      assert.deepEqual(p.unverifiable, [reason], command);
     });
   }
 
