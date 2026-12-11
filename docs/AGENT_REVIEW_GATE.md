@@ -33,7 +33,8 @@ pull-request workflow finishes. Once every check on the head commit has finished
   `triage`, `triage-npm-bins`, `triage-warnings`, the per-ecosystem `triage-cargo`, `-gem`, `-go`
   and `-registry`, the cooling period in `triage-cooling`, `-cooling-npm-advisories`,
   `-cooling-pypi` and `-current-version`, the sandbox in `triage-sandbox`, `-sandbox-binary` and
-  `-sandbox-blob`, and the registries in `airgap/config`; the skill folders and digests in
+  `-sandbox-blob`, the registries in `airgap/config`, and the triage skill's scripts under
+  `skills/triage/` that `kit triage repo`, `skill` and `plugin` run; the skill folders and digests in
   `agent-sbom` and `skill-triage-binding`; the PowerShell patterns in
   `utils/powershell-download-exec`; the signed profile in `profile/schema`, `profile/sign`,
   `signed-file-pair` and `identity`; and the gate entries `cli`, `gate`, `gate-run`, `cli-policy`
