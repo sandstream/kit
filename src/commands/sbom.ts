@@ -69,12 +69,21 @@ export async function cmdSbom(): Promise<boolean> {
   if (hasFlag(process.argv, "--agent")) {
     const { agentToolchainComponents, discoverAgentToolchain, discoverUserMcpServers } =
       await import("../agent-sbom.js");
+    const { sbomMountInputs } = await import("../mcp-mounts.js");
     const project = discoverAgentToolchain(cwd);
     // User-level MCP servers (`~/.claude.json`, `$CODEX_HOME/config.toml`) run in this project
     // too; they are listed with `kit:scope` `user` or `local`, read as `kit agent-audit` reads them.
     const user = discoverUserMcpServers(cwd, homedir(), process.env);
+    // Live MCP filesystem mounts (Linux only) are components; their warnings go to stderr.
+    const mcpMounts = sbomMountInputs((line, warn) =>
+      console.error(`${warn ? c.yellow : c.dim}sbom --agent: ${line}${c.reset}`),
+    );
     components.push(
-      ...agentToolchainComponents({ ...project, mcpServers: [...project.mcpServers, ...user] }),
+      ...agentToolchainComponents({
+        ...project,
+        mcpServers: [...project.mcpServers, ...user],
+        mcpMounts,
+      }),
     );
   }
 
