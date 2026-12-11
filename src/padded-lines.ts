@@ -9,7 +9,7 @@
  * installed and can hold long runs.
  * Used by `kit check` (a warning row) and `kit triage skill` (printed beside the score).
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 
@@ -52,17 +52,29 @@ function paddedLineNumbers(text: string): number[] {
   return out;
 }
 
+/** Read through one descriptor, so the size checked is the size of the file read. */
+function readBounded(abs: string): string | { gap: string } {
+  let fd: number;
+  try {
+    fd = openSync(abs, "r");
+  } catch {
+    return { gap: "unreadable" };
+  }
+  try {
+    if (fstatSync(fd).size > MAX_BYTES) return { gap: `over ${MAX_BYTES / 1024 / 1024} MB` };
+    return readFileSync(fd, "utf8");
+  } catch {
+    return { gap: "unreadable" };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function readOne(root: string, abs: string, scan: PaddedLineScan): void {
   const file = relative(root, abs).split(sep).join("/");
-  let text: string;
-  try {
-    if (statSync(abs).size > MAX_BYTES) {
-      scan.gaps.push(`${file} (over ${MAX_BYTES / 1024 / 1024} MB)`);
-      return;
-    }
-    text = readFileSync(abs, "utf8");
-  } catch {
-    scan.gaps.push(`${file} (unreadable)`);
+  const text = readBounded(abs);
+  if (typeof text !== "string") {
+    scan.gaps.push(`${file} (${text.gap})`);
     return;
   }
   scan.files++;
