@@ -3760,6 +3760,7 @@
         "--scan-bytes",
         "--since",
         "--team-id",
+        "--then-scan",
         "--tools",
         "--url",
         "--version"

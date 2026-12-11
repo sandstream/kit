@@ -696,10 +696,10 @@ _REPO_API_PROBES = (
 def _declare_repo_probes_unavailable(rep):
     """Mark every API-backed repo probe as not run.
 
-    Deliberately NOT paired with a git fallback. Deriving dates or the license would mean
-    cloning, and `kit triage repo` exists to be run BEFORE you fetch a repo — a triage that
-    fetches in order to judge whether you should fetch inverts the order it enforces. So the
-    honest answer is that this coverage is missing, not a substitute for it.
+    Deliberately NOT paired with a git fallback: this metadata triage never fetches, because it
+    runs BEFORE you fetch a repo. The one exception is the explicit `kit triage repo --then-scan`,
+    which clones (shallow, hooks off) only after this triage passes, runs `kit scan --strict` on
+    the files, never the repo's code, and deletes the clone (src/triage-then-scan.ts).
     """
     for probe, why in _REPO_API_PROBES:
         rep.notchecked(probe, why, transient=True)
