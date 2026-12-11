@@ -261,6 +261,7 @@ export const PURE_READ_COMMANDS = [
   "insight",
   "map",
   "open",
+  "posture",
   "sbom",
   "scope",
   "self-audit",

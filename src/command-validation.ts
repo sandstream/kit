@@ -1,4 +1,5 @@
-import { flagsForCommand, flagsWithoutValuesForCommand } from "./flag-surface.js";
+import { flagsForCommand } from "./flag-surface.js";
+import { flagsWithoutValuesForCommand } from "./flag-surface-bare.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import { authArgumentError } from "./auth-arguments.js";
 import {
