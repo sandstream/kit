@@ -1,10 +1,11 @@
-/** Static code checks for access grants, Dockerfile secrets and disabled guards. */
+/** Static code checks for access grants, Dockerfile secrets, disabled guards and padded lines. */
 import { closeSync, constants, fstatSync, openSync, readSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 import { falsePositiveMarkSchema } from "./finding-evidence.js";
 import { reportedSourcePosition } from "./reported-source-evidence.js";
 import { runRequiredInspection } from "./required-security-inspection.js";
+import { checkPaddedLines } from "./padded-lines.js";
 
 const SKIP_DIRS = new Set([
   ".git",
@@ -338,5 +339,6 @@ export async function checkCodeGuardrails(
       result("commented-out guard", "exposure", hits.guards, "medium", "L2-commented-guard"),
       errors.guards,
     ),
+    checkPaddedLines(root),
   ];
 }
