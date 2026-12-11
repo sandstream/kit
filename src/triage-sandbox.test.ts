@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { isRegistrySpec, isUnsafeEntry } from "./triage-sandbox.js";
+import { isRegistrySpec, isUnsafeEntry, isUnsafeManifestVersion } from "./triage-sandbox.js";
 
 describe("isRegistrySpec (reject non-registry npm pack specs)", () => {
   it("accepts plain and scoped registry names", () => {
@@ -59,5 +59,28 @@ describe("isUnsafeEntry (reject escaping / link tarball entries)", () => {
       isUnsafeEntry("hrw-r--r--  0 user group  0 2020-01-01 00:00 package/link link to package/x"),
       true,
     );
+  });
+});
+
+// kit-research pnpm-ghsa-jg5c-8mvg-5wph-gvs-escape-vs-kit: a dependency manifest carrying a path-
+// traversal `version` (e.g. `../../../../../../tmp/kit-probe`) escaped pnpm v12's global virtual store.
+describe("isUnsafeManifestVersion (reject traversal / path-separator package.json version)", () => {
+  it("allows ordinary semver and prerelease versions", () => {
+    for (const v of ["1.2.3", "0.0.1-alpha.1", "2.0.0+build.123", "1.0.0-rc.1"]) {
+      assert.equal(isUnsafeManifestVersion(v), false, v);
+    }
+  });
+
+  it("rejects versions containing path traversal, slashes, or NUL bytes", () => {
+    for (const v of [
+      "../../../../../../tmp/kit-probe",
+      "../escape",
+      "1.0.0/../../tmp/pwn",
+      "1.0.0\\..\\escape",
+      "/abs/path",
+      "1.0.0\0evil",
+    ]) {
+      assert.equal(isUnsafeManifestVersion(v), true, v);
+    }
   });
 });

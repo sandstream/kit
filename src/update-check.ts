@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { isAirGap } from "./scanners.js";
 import { c } from "./utils/colors.js";
+import { isReadOnlyMode } from "./read-only-mode.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PACKAGE_NAME = "sandstream-kit";
@@ -146,7 +147,8 @@ async function fetchReleases(now: number): Promise<UpdateCheckCache | null> {
     releases: releasesFrom(doc),
   };
 
-  // Write cache
+  // Write cache. Read-only mode writes only the audit log, so the lookup repeats next run.
+  if (isReadOnlyMode()) return fresh;
   try {
     await mkdir(CACHE_DIR, { recursive: true });
     await writeFile(CACHE_FILE, JSON.stringify(fresh), "utf8");

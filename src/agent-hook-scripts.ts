@@ -14,12 +14,32 @@
  * `PreCompact` or `PreToolUse` gave "no issues" (kit-research `agent-platform-2027-vs-kit`), and
  * a `PreToolUse` hook runs more often than a `SessionStart` one. One row per event and file.
  */
-import { isAbsolute, resolve } from "node:path";
+import { lstatSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 import { auditHookBody } from "./agent-audit.js";
 import { readInstructionFile } from "./instruction-scan.js";
 
 const SCRIPT = /\.(m?js|cjs|ts|mts|sh|bash|zsh|py|rb|ps1)$/i;
+const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+function stripToken(raw: string): string {
+  const withoutTail = raw.replace(/[;|&)]+$/, "");
+  const withoutAssign = withoutTail.replace(ENV_ASSIGN, "");
+  return withoutAssign.replace(/^["']|["']$/g, "").replace(/^\$\{?CLAUDE_PROJECT_DIR\}?[\\/]/, "");
+}
+
+function isProjectFile(root: string, candidate: string): boolean {
+  if (!/[\\/]/.test(candidate)) return false;
+  const full = resolve(root, candidate);
+  const rel = relative(root, full);
+  if (!rel || rel.startsWith("..") || isAbsolute(rel)) return false;
+  try {
+    return lstatSync(full).isFile();
+  } catch {
+    return false;
+  }
+}
 
 /** The commands of one hook group: nested `hooks[]` (Claude Code, Codex, Gemini CLI) or a flat entry (Cursor). */
 function groupCommands(group: unknown): string[] {
@@ -60,12 +80,24 @@ export function hookCommands(json: string): Array<[string, string]> {
   return out;
 }
 
-/** Project-relative script paths a command names (`$CLAUDE_PROJECT_DIR/` counts as relative). */
-export function scriptPaths(command: string): string[] {
-  return command
-    .split(/\s+/)
-    .map((w) => w.replace(/^["']|["']$/g, "").replace(/^\$\{?CLAUDE_PROJECT_DIR\}?[\\/]/, ""))
-    .filter((w) => w && !w.startsWith("-") && !isAbsolute(w) && SCRIPT.test(w));
+/**
+ * Project-relative script or executable paths a command names (`$CLAUDE_PROJECT_DIR/` and
+ * `VAR="..."` assignments count as relative). When `root` is supplied, extensionless
+ * project-relative paths that exist as regular files inside `root` (such as `.venv/bin/tool`)
+ * are included alongside known script extensions.
+ */
+export function scriptPaths(command: string, root?: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of command.split(/\s+/)) {
+    const w = stripToken(raw);
+    if (!w || w.startsWith("-") || isAbsolute(w)) continue;
+    if (!SCRIPT.test(w) && !(root !== undefined && isProjectFile(root, w))) continue;
+    if (seen.has(w)) continue;
+    seen.add(w);
+    out.push(w);
+  }
+  return out;
 }
 
 /** Rows for the scripts the hooks in `json` (found at `shown`) run, resolved under `root`. */
@@ -73,9 +105,12 @@ export function hookScriptRows(json: string, root: string, shown: string): Secur
   const rows: SecurityCheckResult[] = [];
   const seen = new Set<string>();
   for (const [event, command] of hookCommands(json)) {
-    for (const rel of scriptPaths(command)) {
+    for (const rel of scriptPaths(command, root)) {
+      const full = resolve(root, rel);
+      const relFromRoot = relative(root, full);
+      if (!relFromRoot || relFromRoot.startsWith("..") || isAbsolute(relFromRoot)) continue;
       // One descriptor for the size check and the read, so the file cannot be swapped between them.
-      const body = readInstructionFile(resolve(root, rel));
+      const body = readInstructionFile(full);
       if (body === null) continue;
       const why = auditHookBody(body);
       if (why.length > 0) {

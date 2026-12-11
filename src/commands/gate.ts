@@ -107,9 +107,10 @@ async function refuseTrail(
 
 /**
  * A deny on stdout for the harnesses whose contract is stdout JSON. Cline (`{cancel: true}`) and
- * Antigravity (`{decision: "deny"}`) both require exit 0: Antigravity treats any non-zero exit code
- * from a workspace `hooks.json` hook as an execution failure and fails open (Antigravity `hooks.md`,
- * Error Handling). Gemini CLI parses JSON stdout and ignores the exit code, keeping exit 2 as fallback.
+ * Antigravity (`{decision: "deny"}`) require exit 0, so it returns true: Antigravity fails open on
+ * any non-zero exit from a workspace `hooks.json` hook (Antigravity `hooks.md`, Error Handling).
+ * Gemini CLI (JSON decides, exit code ignored) and Copilot CLI (`permissionDecision: "deny"`, merged
+ * into the exit-2 deny) return false, so the caller still writes stderr and exits 2. Synchronous.
  */
 function stdoutDeny(message: string): boolean {
   const format = gateFormat();
@@ -121,6 +122,9 @@ function stdoutDeny(message: string): boolean {
     writeSync(1, `${JSON.stringify({ decision: "deny", reason: message })}\n`);
     return format === "antigravity";
   }
+  // Copilot CLI merges stdout JSON into the exit-2 deny; the reason is what the agent sees.
+  const copilot = { permissionDecision: "deny", permissionDecisionReason: message };
+  if (format === "copilot") writeSync(1, `${JSON.stringify(copilot)}\n`);
   return false;
 }
 

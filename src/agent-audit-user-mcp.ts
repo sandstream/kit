@@ -4,7 +4,8 @@
  * `claude mcp add` writes to `~/.claude.json`: user scope under top-level `mcpServers`, local scope
  * under `projects["<path>"].mcpServers` (code.claude.com/docs/en/mcp, read 2026-12-05). `codex mcp
  * add` writes to the Codex home's `config.toml` `[mcp_servers.<name>]` (learn.chatgpt.com/docs/
- * extend/mcp, read 2026-12-05). Both run at every session start, and no kit surface read them: an
+ * extend/mcp, read 2026-12-05). Antigravity's App, IDE and CLI read `~/.gemini/config/mcp_config.json`
+ * `mcpServers` (antigravity.google/docs/mcp, read 2026-12-11). All run at every session start, and no kit surface read them: an
  * `npx -y` server there gave `no issues in 0 agent config(s)` (kit-research `safe-anything-vs-kit`;
  * decision-sweep-2026-12-04 Wave 2, item 2.3).
  *
@@ -87,6 +88,24 @@ export function claudeServerBlocks(
     }
   }
   return blocks;
+}
+
+/** The servers under `key` in a JSON MCP config such as Antigravity's `mcp_config.json`. */
+export function jsonServerBlocks(
+  text: string,
+  shown: string,
+  root: string,
+  key = "mcpServers",
+): ServerBlock[] | null {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isObject(obj)) return null;
+  const servers = obj[key];
+  return isObject(servers) ? [{ shown: `${shown} ${key}`, servers, root }] : [];
 }
 
 /** The `[mcp_servers]` block of Codex's `config.toml`. */
@@ -201,7 +220,7 @@ function configRows(
 }
 
 /**
- * Rows for the user-level MCP configs of Claude Code and Codex. Run from the home directory, the
+ * Rows for the user-level MCP configs of Claude Code, Codex and Antigravity. Run from the home directory, the
  * project audit already reads `~/.claude.json`'s top-level servers (`atHomeClaude`) and
  * `~/.codex/config.toml` (`skipCodex`), so those are not read twice.
  */
@@ -212,6 +231,8 @@ export function userMcpRows(opts: {
   codex: { file: string; shown: string };
   atHomeClaude: boolean;
   skipCodex: boolean;
+  /** JSON configs at a fixed home path: Antigravity's `~/.gemini/config/mcp_config.json`. */
+  others?: readonly { file: string; shown: string; key: string }[];
 }): SecurityCheckResult[] {
   const { root, home, claude, codex } = opts;
   const codexShown = codex.shown;
@@ -222,5 +243,8 @@ export function userMcpRows(opts: {
     ...(opts.skipCodex
       ? []
       : configRows(codex.file, codexShown, (t) => codexServerBlocks(t, codexShown, root))),
+    ...(opts.others ?? []).flatMap((o) =>
+      configRows(o.file, o.shown, (t) => jsonServerBlocks(t, o.shown, root, o.key)),
+    ),
   ];
 }

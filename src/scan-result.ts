@@ -33,6 +33,33 @@ export type ScannerEvidence =
 
 type SettledScan = { run: ScannerRun; findings?: SecurityCheckResult[] };
 
+function mergedEvidenceStatus(
+  first: SecurityCheckResult["evidenceStatus"],
+  next: SecurityCheckResult["evidenceStatus"],
+): SecurityCheckResult["evidenceStatus"] {
+  if (first === undefined || first === next) return next;
+  if (next === undefined) return first;
+  const firstComplete = first.startsWith("complete");
+  const nextComplete = next.startsWith("complete");
+  if (firstComplete && nextComplete) return "complete";
+  if (firstComplete) return next;
+  if (nextComplete) return first;
+  return "partial";
+}
+
+/** Preserve a blocking finding and evidence gaps across matching outcomes. */
+export function mergeFindingOutcome(
+  existing: SecurityCheckResult,
+  incoming: SecurityCheckResult,
+): void {
+  if (incoming.status === "fail") existing.status = "fail";
+  if (incoming.hasFindings) existing.hasFindings = true;
+  if (incoming.didNotRun) existing.didNotRun = true;
+  if (incoming.scanIncomplete) existing.scanIncomplete = true;
+  const evidenceStatus = mergedEvidenceStatus(existing.evidenceStatus, incoming.evidenceStatus);
+  if (evidenceStatus !== undefined) existing.evidenceStatus = evidenceStatus;
+}
+
 const MAX_REASON = 160;
 const FAILURE_LINE = new RegExp(
   "error|fatal|fail|cannot|unable|denied|not found|no package|invalid",

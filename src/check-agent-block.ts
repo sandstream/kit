@@ -9,7 +9,9 @@
  *
  * - **Targets** are the files `kit agent-config` would write now: `detectAgentTargets`, with Cline's
  *   rules folder resolved to its `kit.md` (`rulesFileIn`). Aider's `CONVENTIONS.md` is a bespoke
- *   installer, not a target, and is not read.
+ *   installer, not a target, and is not read. A target whose rules file imports another target's
+ *   file (`CLAUDE.md` = `@AGENTS.md`, `blockCarriers`) is judged by the imported file, which is
+ *   where `kit agent-config` writes its block and where the harness reads it.
  * - **Applies** when at least one target holds a kit block. Otherwise it skips: `kit agent-config`
  *   has not run in this checkout, or the owner removed the block everywhere on purpose.
  * - **Warns** (low) for each target whose block is missing (no file, or no begin marker) or stale
@@ -22,9 +24,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   KIT_BLOCK_BEGIN,
+  blockCarriers,
   detectAgentTargets,
   loadUserRulesProfile,
-  rulesFileIn,
   upsertKitBlock,
   type UserRulesProfile,
 } from "./agent-config.js";
@@ -79,10 +81,13 @@ export async function checkAgentBlock(
   userRules?: UserRulesProfile | null,
 ): Promise<SecurityCheckResult> {
   const profile = userRules === undefined ? await configuredUserRules(cwd) : userRules;
-  const states: TargetState[] = detectAgentTargets(cwd)
-    .map((t) => {
-      const file = rulesFileIn(cwd, t.file);
-      return { agent: t.agent, file, state: blockState(readOrNull(resolve(cwd, file)), profile) };
+  const states: TargetState[] = blockCarriers(cwd, detectAgentTargets(cwd))
+    .map(({ agent, file, via }) => {
+      const read = via ?? file;
+      const state = blockState(readOrNull(resolve(cwd, read)), profile);
+      return via === undefined
+        ? { agent, file, state }
+        : { agent: `${agent}, through ${file}`, file: via, state };
     })
     .sort((a, b) => a.file.localeCompare(b.file));
   const base = { category: "exposure", name: NAME } as const;
