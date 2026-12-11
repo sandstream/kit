@@ -18,7 +18,7 @@ import { parse as parseToml } from "smol-toml";
 import type { Component } from "./sbom.js";
 import { pathsReadBy, pathsUnreadBy, projectRel, type HarnessPath } from "./utils/harness-paths.js";
 
-export type AgentComponentKind = "skill" | "mcp-server" | "plugin";
+export type AgentComponentKind = "skill" | "mcp-server" | "plugin" | "mcp-mount";
 
 export interface AgentComponentInput {
   name: string;
@@ -31,6 +31,8 @@ export interface AgentToolchainInput {
   skills?: AgentComponentInput[];
   mcpServers?: AgentComponentInput[];
   plugins?: AgentComponentInput[];
+  /** Live MCP filesystem mounts (Linux `/proc/self/mountinfo`; `src/mcp-mounts.ts`). */
+  mcpMounts?: AgentComponentInput[];
 }
 
 const DEFAULT_VERSION = "0.0.0";
@@ -67,6 +69,7 @@ export function agentToolchainComponents(input: AgentToolchainInput): Component[
   add("skill", input.skills);
   add("mcp-server", input.mcpServers);
   add("plugin", input.plugins);
+  add("mcp-mount", input.mcpMounts);
   return out.sort((a, b) => (a.purl ?? a.name).localeCompare(b.purl ?? b.name));
 }
 

@@ -161,6 +161,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
   const { runClaudeDesktopAudit } = await import("../agent-audit-claude-desktop.js");
   const { checkClineAutoApprove } = await import("../check-cline-auto-approve.js");
   const { unreadSurfaceRows } = await import("../agent-unread-surfaces.js");
+  const { mcpMountRows } = await import("../mcp-mounts.js");
   const rows = [
     ...runAgentAudit(process.cwd()),
     ...runUserAgentAudit(process.cwd(), homedir(), process.env),
@@ -175,6 +176,8 @@ export async function cmdAgentAudit(): Promise<boolean> {
     ...[claudeSandboxNetworkRow(process.cwd())].filter((r) => r.status !== "skip"),
     ...checkClineAutoApprove(homedir(), process.env),
     ...unreadSurfaceRows(process.cwd(), homedir(), process.env),
+    // Live MCP filesystem mounts (Linux only): their tools run as plain executables.
+    ...mcpMountRows(),
   ];
   const ledger = ledgerMod.runRuleLedger(process.cwd(), homedir(), process.env, {
     record: !isReadOnlyMode(),

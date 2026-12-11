@@ -7,7 +7,7 @@ output. Grouped by area; kit-specific meaning noted where it matters.
 
 | Term | Expansion | What it means in kit |
 |---|---|---|
-| **SBOM** | Software Bill of Materials | Machine-readable inventory of every component + version in a build. `kit sbom` emits it; `kit sbom --agent` also lists the agent toolchain (skills, MCP servers, plugins). |
+| **SBOM** | Software Bill of Materials | Machine-readable inventory of every component + version in a build. `kit sbom` emits it; `kit sbom --agent` also lists the agent toolchain (skills, MCP servers, plugins) and, on Linux only, live MCP filesystem mounts such as mcpfs. |
 | **MBOM** | Model Bill of Materials | The SBOM idea applied to ML models (weights, datasets, lineage). Named as an unrealized opportunity in the LLM-supply-chain agenda behind G5. |
 | **CycloneDX** | *(not an acronym)* | An OWASP SBOM format. One of the two kit emits. |
 | **SPDX** | Software Package Data Exchange | A Linux Foundation SBOM/license format. kit's other SBOM output. |
