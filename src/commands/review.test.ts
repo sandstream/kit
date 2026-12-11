@@ -1,9 +1,10 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { collectReview, type ReviewReport } from "./review.js";
+import { rmTemp } from "../temp-cleanup.test-support.js";
 
 // collectReview is the single core BOTH `kit review` (CLI renderer) and the MCP
 // `kit_review` tool consume — these tests pin the report contract that keeps the
@@ -25,9 +26,9 @@ describe("collectReview", () => {
     report = await collectReview({ cwd: tempDir });
   });
 
-  after(async () => {
+  after(() => {
     process.chdir(originalCwd);
-    await rm(tempDir, { recursive: true, force: true });
+    rmTemp(tempDir);
   });
 
   it("returns every stage in the order the CLI always ran them", () => {

@@ -5,22 +5,36 @@ import { promisify } from "node:util";
 import { writeFile, rm, mkdir, mkdtemp } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
+import { cliFixtureEnv } from "./cli-run.test-support.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const exec = promisify(execFile);
 const CLI = resolve(process.cwd(), "dist/cli.js");
+const TIMEOUT_MS = 15_000;
 
 let testDir: string;
 
+/**
+ * Run `kit ci` in the fixture. The env is the CLI fixtures' own (no agent session, no Docker
+ * process): with the runner's Docker CLI in the run, `kit ci` on Windows sometimes used the whole
+ * timeout, was killed, and left the half-written JSON that this file then failed to parse.
+ */
 async function runCi(args: string[] = [], env: Record<string, string> = {}) {
   try {
     const { stdout, stderr } = await exec("node", [CLI, "ci", ...args], {
       cwd: testDir,
-      timeout: 15_000,
-      env: { ...process.env, ...env, CI: undefined as unknown as string },
+      timeout: TIMEOUT_MS,
+      env: { ...cliFixtureEnv(), ...env, CI: undefined as unknown as string },
     });
     return { exitCode: 0, stdout, stderr };
   } catch (err: unknown) {
-    const e = err as { stdout?: string; stderr?: string; code?: number };
+    const e = err as { stdout?: string; stderr?: string; code?: number; killed?: boolean };
+    // A killed child has no exit code and may have written part of its report. Say so here,
+    // instead of letting a test read the partial output as the CLI's answer.
+    assert.ok(
+      !e.killed,
+      `kit ci ${args.join(" ")} was killed after ${TIMEOUT_MS} ms; stderr: ${e.stderr ?? ""}`,
+    );
     return { exitCode: e.code ?? 1, stdout: e.stdout ?? "", stderr: e.stderr ?? "" };
   }
 }
@@ -31,8 +45,8 @@ before(async () => {
   await writeFile(join(testDir, ".kit.toml"), `[tools]\n`, "utf8");
 });
 
-after(async () => {
-  await rm(testDir, { recursive: true, force: true });
+after(() => {
+  rmTemp(testDir);
 });
 
 describe("kit ci", () => {

@@ -44,13 +44,9 @@ function runCi(dir: string, args: string[], env: Record<string, string> = {}): s
     cwd: dir,
     encoding: "utf-8",
     env: {
-      // No agent session, and on Windows a Docker endpoint that does not exist (the CLI fixtures'
-      // own isolation). Off Windows, the same with a socket path that does not exist: a host
-      // Docker daemon, slow or not, is no part of what this file measures.
+      // No agent session and no Docker process (the CLI fixtures' own isolation): a host Docker
+      // daemon, slow or not, is no part of what this file measures.
       ...cliFixtureEnv(),
-      ...(process.platform === "win32"
-        ? {}
-        : { DOCKER_HOST: `unix://${join(dir, "no-docker.sock")}`, DOCKER_CONTEXT: "" }),
       KIT_HIDE_HOOK_SKIP_BANNER: "1",
       KIT_AUDIT_ANCHOR: "0",
       // The unset secret and unverifiable Git protection are blockers; unrelated skips are not.
@@ -116,7 +112,7 @@ describe("GitHub step summary", () => {
   // 1-9 s for the passes: `local docker image IOCs` asked the runner's real Docker daemon, hit its
   // 15 s limit and, strict by default, became a "did not run" failure. The fixture must not depend
   // on the machine's Docker at all.
-  it("reads no Docker inventory from the machine, so a slow daemon cannot add a failure", () => {
+  it("starts no Docker process, so a slow Docker CLI cannot add a failure", () => {
     const dir = bareRepo();
     const summary = join(dir, "summary.md");
     try {
@@ -129,7 +125,7 @@ describe("GitHub step summary", () => {
         .find((line) => line.includes("local docker image IOCs"));
       assert.ok(row, "the Docker row must be in the summary");
       assert.ok(row.startsWith("| ➖ |"), row);
-      assert.match(row, /Docker (daemon is not reachable|CLI is not installed)/);
+      assert.match(row, /turned off by KIT_DOCKER_IOC/);
     } finally {
       rmTemp(dir);
     }

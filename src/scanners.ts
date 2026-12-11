@@ -12,7 +12,7 @@
  */
 import type { SecurityCheckResult } from "./security-types.js";
 import type { IngestFormat, IngestGap } from "./adapters/ingest.js";
-import { settleScanner, type ScannerProcess } from "./scan-result.js";
+import { mergeFindingOutcome, settleScanner, type ScannerProcess } from "./scan-result.js";
 import { mergeFindingSources, mergeSourceEvidence } from "./reported-source-evidence.js";
 
 /**
@@ -412,7 +412,7 @@ function mergeFindingEvidence(existing: MergedFinding, finding: SecurityCheckRes
   }
 }
 
-/** Merge equivalent findings and retain the maximum severity and contributing scanners. */
+/** Merge equivalent findings and retain blocking verdicts, coverage gaps and maximum severity. */
 export function mergeFindings(
   perScanner: { id: string; findings: SecurityCheckResult[] }[],
 ): MergedFinding[] {
@@ -426,6 +426,7 @@ export function mergeFindings(
         continue;
       }
       if (!existing.scanners.includes(id)) existing.scanners.push(id);
+      mergeFindingOutcome(existing, f);
       mergeFindingEvidence(existing, f);
       if (f.aliases?.length) {
         existing.aliases = [...new Set([...(existing.aliases ?? []), ...f.aliases])];
