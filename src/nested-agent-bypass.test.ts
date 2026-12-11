@@ -157,4 +157,34 @@ describe("nested agent with approvals off: gate-bash", () => {
     const verdict = await decideBashGate("cat <<'EOF'\nclaude --dangerously-skip-permissions\nEOF");
     assert.equal(verdict.block, false);
   });
+
+  // kit-research hersir-omarchy-moshi-remote-agents-vs-kit (#1): disabling Claude hooks via
+  // --settings '{"disableAllHooks":true}' or --setting-sources user (without project/local),
+  // and Codex -c approval_policy=never + sandbox_mode=danger-full-access.
+  for (const command of [
+    'claude -p --settings \'{"disableAllHooks":true}\' "x"',
+    'claude -p --settings=\'{"disableAllHooks": true}\' "x"',
+    'claude -p --setting-sources user "x"',
+    'claude -p --setting-sources=user "x"',
+    'codex exec -c approval_policy="never" -c sandbox_mode="danger-full-access" "x"',
+    'codex exec --config approval_policy=never -s danger-full-access "x"',
+    'codex exec -a never -c sandbox_mode=danger-full-access "x"',
+  ]) {
+    it(`refuses hook-disable or -c approvals-off bypass: ${command}`, async () => {
+      const verdict = await decideBashGate(command);
+      assert.equal(verdict.block, true, command);
+    });
+  }
+
+  for (const command of [
+    'claude -p --setting-sources user,project "x"',
+    'claude -p --setting-sources project,local "x"',
+    'claude -p --settings \'{"disableAllHooks":false}\' "x"',
+    'codex exec -c approval_policy="never" "x"',
+  ]) {
+    it(`allows safe setting-sources or sandboxed -c: ${command}`, async () => {
+      const verdict = await decideBashGate(command);
+      assert.equal(verdict.block, false, command);
+    });
+  }
 });

@@ -236,6 +236,8 @@ it("keeps license file labels within the declared or physical project root", asy
         stdout: JSON.stringify(report),
       }),
     });
+    assert.equal(result.evidenceStatus, "complete");
+    assert.equal(result.scanIncomplete, undefined);
     assert.deepEqual(
       result.findingSources?.map(({ evidence }) => evidence.reported),
       [
@@ -248,6 +250,43 @@ it("keeps license file labels within the declared or physical project root", asy
   } finally {
     rmTemp(scratch);
   }
+});
+
+it("keeps the license and package when optional file metadata is malformed", async () => {
+  for (const licenseFile of [null, "", 42, "broken\u001b[31mLICENSE", "x".repeat(1025)]) {
+    const result = await licenseResult(
+      null,
+      JSON.stringify({ "fixture@1.0.0": { licenses: "GPL-3.0", licenseFile } }),
+    );
+    assert.equal(result.status, "warn");
+    assert.equal(result.severity, "medium");
+    assert.equal(result.hasFindings, true);
+    assert.equal(result.evidenceStatus, "partial");
+    assert.equal(result.scanIncomplete, true);
+    assert.equal(result.didNotRun, true);
+    assert.deepEqual(result.findingSources, [
+      {
+        severity: "medium",
+        package: { ecosystem: "npm", name: "fixture", version: "1.0.0" },
+        evidence: { status: "missing", reported: [{ pattern: "GPL-3.0" }] },
+      },
+    ]);
+    assert.doesNotMatch(JSON.stringify(result), /31mLICENSE/);
+  }
+});
+
+it("counts a copyleft finding with an omitted file as complete", async () => {
+  const result = await licenseResult(null, '{"fixture@1.0.0":{"licenses":"GPL-3.0"}}');
+  assert.equal(result.status, "warn");
+  assert.equal(result.evidenceStatus, "complete");
+  assert.equal(result.scanIncomplete, undefined);
+  assert.deepEqual(result.findingSources, [
+    {
+      severity: "medium",
+      package: { ecosystem: "npm", name: "fixture", version: "1.0.0" },
+      evidence: { status: "missing", reported: [{ pattern: "GPL-3.0" }] },
+    },
+  ]);
 });
 
 it("does not verify coverage when a successful scanner returns no license information", async () => {

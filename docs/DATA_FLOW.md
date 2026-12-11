@@ -232,6 +232,10 @@ Examples of paths kit can write:
 | `.env.template`                | `init` / regen                                     | yes                                  |
 | `.git/hooks/{pre,post}-commit` | `hooks install`                                    | yes                                  |
 | `~/.kit/totp-secret`           | `auth setup-totp`                                  | yes                                  |
+| `.kit/runs/check-*.json`       | `kit check` (keeps last 10)                        | yes                                  |
+| `~/.kit/memory.db`, `device-id`, `agent-rules.json`, `user-surfaces.json`, `audit-anchor.{json,key}` | `kit check`, `kit memory`, `kit agent-audit`, audit anchoring | partial (`audit-anchor.*`, `device-id`, `memory.db` still written for audit/locking) |
+| `~/.claude/skills/triage/`     | default `kit check` auto-install (suppressed by `--no-auto-install` / `KIT_NO_DOWNLOAD=1`) | yes |
+| `~/.claude/settings.json`, `~/.codex/hooks.json` | `kit agent-config --user` | yes |
 
 Plus the standard `node_modules/`, `dist/`, etc. during build — but those are
 not kit-specific.

@@ -93,6 +93,9 @@ describe("a fault while loading the gate denies", () => {
     assert.match(plain.stderr, /kit gate-bash: BLOCKED — gate error \(fail-closed\)/);
     const cline = gate(join(dir, "gate.js"), dir, ["--format", "cline"]);
     assert.equal(cline.status, 2);
+    const agy = gate(join(dir, "gate.js"), dir, ["--format", "antigravity"]);
+    assert.equal(agy.status, 0);
+    assert.equal(JSON.parse(agy.stdout.trim()).decision, "deny");
     assert.equal(JSON.parse(cline.stdout).cancel, true);
   });
 

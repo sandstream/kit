@@ -27,6 +27,15 @@ Deterministic, fail-closed, zero-LLM:
   same entry into `~/.claude/settings.json`, so it runs in every project (opt-in: with no verified
   `[scope].egress` it denies every network target it reads); a stale one there is widened by
   `kit agent-config --user --broker-gate`, which the row names.
+  **`[scope].egress` is an allowlist only; it has no deny entries.** Each entry is an exact host
+  (`github.com`) or a leading-dot suffix (`.terraform.io`, which covers the domain and every
+  subdomain). To block a host, for example during a vendor incident, remove it from the list,
+  together with any `.suffix` entry that covers it, and re-sign with `kit profile sign`. An entry
+  that is neither (`!host`, `-host`, `*.host`, `host:443`, a URL) is refused by `kit profile sign`
+  with that reason, and also in `[scope].sign`; a profile signed with one by an older kit fails to
+  load, so `gate-egress` denies every target it reads until it is fixed and re-signed. The gate
+  reads hosts from the command text, so a tool that picks its own host (`terraform init`,
+  `npm install`) is not held by it: pair it with a network sandbox for that.
 
   In Codex, `--broker-gate` appends a `[[hooks.PreToolUse]]` group of its own, matcher `^Bash$`,
   running `gate-egress` to `.codex/config.toml`, and with `--user` to `$CODEX_HOME/config.toml`.
