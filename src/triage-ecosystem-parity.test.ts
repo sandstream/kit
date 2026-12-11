@@ -110,66 +110,68 @@ function npmPackument(opts: {
   };
 }
 
-describe("triage ecosystem parity (real triage.py against a local registry)", () => {
-  let server: Server;
-  let base = "";
-  // OSV answers from the same fixture with no advisories, so no request leaves the machine.
-  const routes = new Map<string, unknown>([["/v1/query", {}]]);
+// The fixture registry every test below asks: PyPI, npm and OSV on one local port.
+let server: Server;
+let base = "";
+// OSV answers from the same fixture with no advisories, so no request leaves the machine.
+const routes = new Map<string, unknown>([["/v1/query", {}]]);
 
-  before(async () => {
-    server = createServer((req, res) => {
-      // Answer only once the request body is in. triage.py sends the OSV POST's headers and body
-      // in two writes; a reply sent and closed before the body arrived made Windows reset the
-      // connection, so the advisory probe read "OSV could not be queried" on a busy runner.
-      req.resume();
-      req.on("end", () => {
-        const body = routes.get(req.url ?? "");
-        if (body === undefined) {
-          res.writeHead(404, { "content-type": "application/json" });
-          res.end(JSON.stringify({ message: "Not Found" }));
-          return;
-        }
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify(body));
-      });
-    });
-    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-    const addr = server.address();
-    if (addr === null || typeof addr === "string") throw new Error("no fixture port");
-    base = `http://127.0.0.1:${addr.port}`;
-  });
-
-  after(async () => {
-    await new Promise<void>((r) => server.close(() => r()));
-  });
-
-  /**
-   * Skips LOUDLY when python3 is absent: the script under test IS python, so a silent
-   * skip here would report a passing suite for a probe that never ran — the same defect
-   * class this file exists to close.
-   */
-  const runTriage = async (
-    type: "npm" | "pip",
-    target: string,
-    t: { skip: (m: string) => void },
-  ): Promise<string | null> => {
-    try {
-      const { stdout } = await exec("python3", [TRIAGE_PY, type, target], {
-        env: { ...process.env, KIT_PYPI_INDEX: base, KIT_NPM_REGISTRY: base, KIT_OSV_API: base },
-        timeout: 30_000,
-      });
-      return stdout;
-    } catch (err) {
-      const e = err as { code?: string | number; stdout?: string };
-      if (e.code === "ENOENT") {
-        t.skip("python3 not installed — triage.py's own behaviour is NOT verified in this run");
-        return null;
+before(async () => {
+  server = createServer((req, res) => {
+    // Answer only once the request body is in. triage.py sends the OSV POST's headers and body
+    // in two writes; a reply sent and closed before the body arrived made Windows reset the
+    // connection, so the advisory probe read "OSV could not be queried" on a busy runner.
+    req.resume();
+    req.on("end", () => {
+      const body = routes.get(req.url ?? "");
+      if (body === undefined) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ message: "Not Found" }));
+        return;
       }
-      // The script exits 0 on a completed evaluation, so a non-zero exit is a real failure.
-      throw err;
-    }
-  };
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const addr = server.address();
+  if (addr === null || typeof addr === "string") throw new Error("no fixture port");
+  base = `http://127.0.0.1:${addr.port}`;
+});
 
+after(async () => {
+  await new Promise<void>((r) => server.close(() => r()));
+});
+
+/**
+ * Skips LOUDLY when python3 is absent: the script under test IS python, so a silent
+ * skip here would report a passing suite for a probe that never ran — the same defect
+ * class this file exists to close.
+ */
+const runTriage = async (
+  type: "npm" | "pip",
+  target: string,
+  t: { skip: (m: string) => void },
+): Promise<string | null> => {
+  try {
+    const { stdout } = await exec("python3", [TRIAGE_PY, type, target], {
+      env: { ...process.env, KIT_PYPI_INDEX: base, KIT_NPM_REGISTRY: base, KIT_OSV_API: base },
+      timeout: 30_000,
+    });
+    return stdout;
+  } catch (err) {
+    const e = err as { code?: string | number; stdout?: string };
+    if (e.code === "ENOENT") {
+      t.skip("python3 not installed — triage.py's own behaviour is NOT verified in this run");
+      return null;
+    }
+    // The script exits 0 on a completed evaluation, so a non-zero exit is a real failure.
+    throw err;
+  }
+};
+
+/** The pip path: maintainer, attribution and age probes. */
+function pipProbes(): void {
   it("a single declared maintainer warns, and says the number is not npm's", async (t) => {
     // Was: this fixture scored 100/100 with a PARTIAL-coverage note, because the maintainer
     // probe was declared unavailable on the claim that PyPI publishes no maintainer list.
@@ -235,7 +237,10 @@ describe("triage ecosystem parity (real triage.py against a local registry)", ()
     assert.match(out, /Health score: 76\/100/);
     assert.match(out, /single declared maintainer/);
   });
+}
 
+/** npm and pip agree on the probes they share. */
+function npmMatchesPip(): void {
   it("an npm package with the same shape scores the same as pip on the shared probes", async (t) => {
     routes.set(
       "/fresh-npm",
@@ -275,7 +280,10 @@ describe("triage ecosystem parity (real triage.py against a local registry)", ()
     assert.match(out, /no declared license -- review terms before use/);
     assert.match(out, /Health score: 88\/100/);
   });
+}
 
+/** Bus factor on both paths, and a missing package. */
+function busFactorAndMissing(): void {
   it("a single-maintainer npm package still warns (bus factor), and pip says it cannot", async (t) => {
     routes.set(
       "/solo-pkg",
@@ -318,94 +326,102 @@ describe("triage ecosystem parity (real triage.py against a local registry)", ()
     assert.ok(out.split(/\r?\n/).includes("TRIAGE FAILED"));
     assert.doesNotMatch(out, /TRIAGE PASSED/);
   });
-  /**
-   * The maintainer count, corrected.
-   *
-   * The first pass declared this probe unavailable on the claim that "PyPI publishes no maintainer
-   * list". Measured, that was wrong: `requests` carries
-   * `maintainer_email = "Ian Stapleton Cordasco <…>, Nate Prewitt <…>"`, which is countable.
-   * Two things still make it NOT npm's number, and both are asserted here: PEP 621 leaves
-   * `maintainer` null so the value hides in `maintainer_email` (and sometimes only in
-   * `author_email`), and PyPI's list is self-declared metadata inside the package while npm's is
-   * the registry's own record of who may publish. So the count is reported for what it is, or the
-   * probe is declared unavailable when the package names nobody — never presented as parity.
-   */
-  describe("pip maintainer count (self-declared, not publish rights)", () => {
-    it("counts two comma-separated maintainers out of maintainer_email", async (t) => {
-      routes.set(
-        "/pypi/two-maintainers/json",
-        pypiPackage({
-          version: "2.32.0",
-          firstReleaseDaysAgo: 4000,
-          lastReleaseDaysAgo: 30,
-          authorEmail: "Kenneth Reitz <me@example.test>",
-          maintainerEmail: "Ian Cordasco <a@example.test>, Nate Prewitt <b@example.test>",
-        }),
-      );
-      const out = await runTriage("pip", "two-maintainers", t);
-      if (out === null) return;
-      assert.match(out, /2 declared maintainer\(s\) in maintainer_email/);
-      assert.doesNotMatch(out, /single declared maintainer/);
-      assert.match(out, /Probes declared unavailable: 0/);
-    });
+}
 
-    it("falls back to author_email, warns, and refuses to claim npm parity", async (t) => {
-      routes.set(
-        "/pypi/one-maintainer/json",
-        pypiPackage({
-          version: "0.2.2",
-          firstReleaseDaysAgo: 200,
-          lastReleaseDaysAgo: 20,
-          authorEmail: "Solo Dev <solo@example.test>",
-          maintainerEmail: null,
-        }),
-      );
-      const out = await runTriage("pip", "one-maintainer", t);
-      if (out === null) return;
-      assert.match(out, /1 declared maintainer\(s\) in author_email/);
-      assert.match(out, /single declared maintainer in author_email/);
-      // The caveat is the point: this number is not npm's.
-      assert.match(out, /not registry publish rights/);
-      assert.match(out, /not comparable to npm's maintainer count/);
-      assert.match(out, /Health score: 88\/100/);
-    });
-
-    it("counts by email brackets, so a comma inside a display name is not a second maintainer", async (t) => {
-      routes.set(
-        "/pypi/comma-name/json",
-        pypiPackage({
-          version: "1.0.0",
-          firstReleaseDaysAgo: 900,
-          lastReleaseDaysAgo: 40,
-          maintainerEmail: "Cordasco, Ian <only@example.test>",
-        }),
-      );
-      const out = await runTriage("pip", "comma-name", t);
-      if (out === null) return;
-      assert.match(out, /1 declared maintainer\(s\)/);
-      assert.doesNotMatch(out, /2 declared maintainer/);
-    });
-
-    it("declares the probe unavailable — with an accurate reason — when nobody is named", async (t) => {
-      routes.set(
-        "/pypi/anonymous-pkg/json",
-        pypiPackage({
-          version: "1.0.0",
-          firstReleaseDaysAgo: 900,
-          lastReleaseDaysAgo: 40,
-          author: null,
-          authorEmail: null,
-          maintainerEmail: null,
-        }),
-      );
-      const out = await runTriage("pip", "anonymous-pkg", t);
-      if (out === null) return;
-      assert.match(out, /NOT CHECKED: maintainer count/);
-      assert.match(out, /neither maintainer_email nor author_email names anyone/);
-      // The old wording claimed PyPI has no such field at all. It does; this package has none.
-      assert.doesNotMatch(out, /publishes no maintainer list/);
-      assert.match(out, /Coverage: PARTIAL/);
-      assert.match(out, /cannot run for this ecosystem/);
-    });
+/**
+ * The maintainer count, corrected.
+ *
+ * The first pass declared this probe unavailable on the claim that "PyPI publishes no maintainer
+ * list". Measured, that was wrong: `requests` carries
+ * `maintainer_email = "Ian Stapleton Cordasco <…>, Nate Prewitt <…>"`, which is countable.
+ * Two things still make it NOT npm's number, and both are asserted here: PEP 621 leaves
+ * `maintainer` null so the value hides in `maintainer_email` (and sometimes only in
+ * `author_email`), and PyPI's list is self-declared metadata inside the package while npm's is
+ * the registry's own record of who may publish. So the count is reported for what it is, or the
+ * probe is declared unavailable when the package names nobody — never presented as parity.
+ */
+function pipMaintainerCount(): void {
+  it("counts two comma-separated maintainers out of maintainer_email", async (t) => {
+    routes.set(
+      "/pypi/two-maintainers/json",
+      pypiPackage({
+        version: "2.32.0",
+        firstReleaseDaysAgo: 4000,
+        lastReleaseDaysAgo: 30,
+        authorEmail: "Kenneth Reitz <me@example.test>",
+        maintainerEmail: "Ian Cordasco <a@example.test>, Nate Prewitt <b@example.test>",
+      }),
+    );
+    const out = await runTriage("pip", "two-maintainers", t);
+    if (out === null) return;
+    assert.match(out, /2 declared maintainer\(s\) in maintainer_email/);
+    assert.doesNotMatch(out, /single declared maintainer/);
+    assert.match(out, /Probes declared unavailable: 0/);
   });
+
+  it("falls back to author_email, warns, and refuses to claim npm parity", async (t) => {
+    routes.set(
+      "/pypi/one-maintainer/json",
+      pypiPackage({
+        version: "0.2.2",
+        firstReleaseDaysAgo: 200,
+        lastReleaseDaysAgo: 20,
+        authorEmail: "Solo Dev <solo@example.test>",
+        maintainerEmail: null,
+      }),
+    );
+    const out = await runTriage("pip", "one-maintainer", t);
+    if (out === null) return;
+    assert.match(out, /1 declared maintainer\(s\) in author_email/);
+    assert.match(out, /single declared maintainer in author_email/);
+    // The caveat is the point: this number is not npm's.
+    assert.match(out, /not registry publish rights/);
+    assert.match(out, /not comparable to npm's maintainer count/);
+    assert.match(out, /Health score: 88\/100/);
+  });
+
+  it("counts by email brackets, so a comma inside a display name is not a second maintainer", async (t) => {
+    routes.set(
+      "/pypi/comma-name/json",
+      pypiPackage({
+        version: "1.0.0",
+        firstReleaseDaysAgo: 900,
+        lastReleaseDaysAgo: 40,
+        maintainerEmail: "Cordasco, Ian <only@example.test>",
+      }),
+    );
+    const out = await runTriage("pip", "comma-name", t);
+    if (out === null) return;
+    assert.match(out, /1 declared maintainer\(s\)/);
+    assert.doesNotMatch(out, /2 declared maintainer/);
+  });
+
+  it("declares the probe unavailable — with an accurate reason — when nobody is named", async (t) => {
+    routes.set(
+      "/pypi/anonymous-pkg/json",
+      pypiPackage({
+        version: "1.0.0",
+        firstReleaseDaysAgo: 900,
+        lastReleaseDaysAgo: 40,
+        author: null,
+        authorEmail: null,
+        maintainerEmail: null,
+      }),
+    );
+    const out = await runTriage("pip", "anonymous-pkg", t);
+    if (out === null) return;
+    assert.match(out, /NOT CHECKED: maintainer count/);
+    assert.match(out, /neither maintainer_email nor author_email names anyone/);
+    // The old wording claimed PyPI has no such field at all. It does; this package has none.
+    assert.doesNotMatch(out, /publishes no maintainer list/);
+    assert.match(out, /Coverage: PARTIAL/);
+    assert.match(out, /cannot run for this ecosystem/);
+  });
+}
+
+describe("triage ecosystem parity (real triage.py against a local registry)", () => {
+  pipProbes();
+  npmMatchesPip();
+  busFactorAndMissing();
+  describe("pip maintainer count (self-declared, not publish rights)", pipMaintainerCount);
 });
