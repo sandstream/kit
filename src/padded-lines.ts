@@ -9,7 +9,15 @@
  * installed and can hold long runs.
  * Used by `kit check` (a warning row) and `kit triage skill` (printed beside the score).
  */
-import { closeSync, fstatSync, openSync, readdirSync, readFileSync, statSync } from "node:fs";
+import {
+  closeSync,
+  fstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  type Dirent,
+} from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 
@@ -85,32 +93,45 @@ function readOne(root: string, abs: string, scan: PaddedLineScan): void {
 /** Walk `root` (a directory) and report every padded line in the files it reads. */
 export function scanPaddedLines(root: string): PaddedLineScan {
   const scan: PaddedLineScan = { hits: [], files: 0, gaps: [] };
-  const visit = (dir: string, depth: number): void => {
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      scan.gaps.push(`${relative(root, dir) || "."} (cannot list)`);
-      return;
-    }
-    for (const entry of entries) {
-      const abs = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name)) continue;
-        if (depth >= MAX_DEPTH) scan.gaps.push(`${relative(root, abs)} (depth limit)`);
-        else visit(abs, depth + 1);
-      } else if (entry.isFile() && READ_FILE.test(entry.name) && !MINIFIED.test(entry.name)) {
-        if (scan.files >= MAX_FILES) {
-          scan.gaps.push("file limit reached");
-          return;
-        }
-        readOne(root, abs, scan);
-      }
-    }
-  };
-  visit(root, 0);
+  visitDir(root, root, 0, scan);
   scan.hits.sort((a, b) => a.file.localeCompare(b.file));
   return scan;
+}
+
+/** Read the files under `dir`, down to `MAX_DEPTH` and up to `MAX_FILES`. */
+function visitDir(root: string, dir: string, depth: number, scan: PaddedLineScan): void {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    scan.gaps.push(`${relative(root, dir) || "."} (cannot list)`);
+    return;
+  }
+  for (const entry of entries) if (!visitEntry(root, dir, entry, depth, scan)) return;
+}
+
+/** Visit one directory entry; false when the file limit is reached, which ends this directory. */
+function visitEntry(
+  root: string,
+  dir: string,
+  entry: Dirent,
+  depth: number,
+  scan: PaddedLineScan,
+): boolean {
+  const abs = join(dir, entry.name);
+  if (entry.isDirectory()) {
+    if (SKIP_DIRS.has(entry.name)) return true;
+    if (depth >= MAX_DEPTH) scan.gaps.push(`${relative(root, abs)} (depth limit)`);
+    else visitDir(root, abs, depth + 1, scan);
+    return true;
+  }
+  if (!entry.isFile() || !READ_FILE.test(entry.name) || MINIFIED.test(entry.name)) return true;
+  if (scan.files >= MAX_FILES) {
+    scan.gaps.push("file limit reached");
+    return false;
+  }
+  readOne(root, abs, scan);
+  return true;
 }
 
 function named(scan: PaddedLineScan): string {
