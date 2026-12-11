@@ -9,6 +9,11 @@
  * The start commit is the first commit on the branch after the base, or `--start`, because a
  * rebase or a scaffold commit moves it. Its scope is the branch as it stood at that commit.
  *
+ * One more number is report-only: `behind`, the commits the base ref (the default branch, or
+ * `--base`) has that the head does not (the commits `git rev-list head..base` lists, GitHub's `behind_by`).
+ * Growth is measured from the merge-base, so it cannot see them; a branch can be 1.0× and still
+ * untested with ten merges that landed on main since (kit-research prs-doubled-every-45-days-vs-kit).
+ *
  * Two report-only signals ride along (src/scope-history.ts): a network call replaced by a random
  * pick from a literal collection, and blocks of lines removed and later re-added.
  *
@@ -54,6 +59,8 @@ export interface ScopeReport {
   fakedCalls: FakedCall[];
   /** Blocks of added lines removed and re-added later, per file (first-parent). */
   roundTrips: RoundTrips;
+  /** Commits `ref` has that the head does not, as of the last fetch of `ref`. Report only. */
+  behind: { ref: string; commits: number };
   /** What the two signals above can and cannot see. */
   notes: string[];
 }
@@ -190,6 +197,10 @@ export async function measureScope(options: ScopeOptions): Promise<ScopeReport> 
   const startLines = lines(atStart);
   const changedLines = lines(now);
   const isTest = (path: string) => TEST_PATH.test(path);
+  // One sha per line; counted here rather than with rev-list's own count option.
+  const behind = (await git(cwd, ["rev-list", `${head}..${baseRef}`]))
+    .split("\n")
+    .filter((line) => line.trim().length > 0).length;
   const trips = await roundTrips(cwd, base, await branchCommits(cwd, base, head), isTest);
   return {
     base,
@@ -210,6 +221,7 @@ export async function measureScope(options: ScopeOptions): Promise<ScopeReport> 
     testShare: ratio(test, all),
     fakedCalls: await fakedCalls(cwd, base, head, isTest, trips),
     roundTrips: trips,
+    behind: { ref: baseRef, commits: behind },
     notes: SIGNAL_NOTES,
   };
 }

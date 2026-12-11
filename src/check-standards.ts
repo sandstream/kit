@@ -2,6 +2,14 @@
 import { BASELINE_FILE } from "./baseline.js";
 import { scanGeneral, type GeneralScan } from "./standards-general-scan.js";
 import type { SuppressionFinding } from "./standards-suppressions.js";
+import {
+  freshStructure,
+  frozenStructure,
+  measuresStructure,
+  overStructureLimit,
+  structureMetricKey,
+  type StructureMetric,
+} from "./standards-structure.js";
 export {
   scanGeneral,
   parseLizardCsv,
@@ -42,6 +50,10 @@ export interface StandardsThresholds {
   maxFileLines: number;
   /** Max overall duplicated-block percentage. */
   maxDuplicationPct: number;
+  /** Max control-structure nesting depth per body (TypeScript engine only). */
+  maxNesting: number;
+  /** Max SonarSource cognitive complexity per body (TypeScript engine only). */
+  maxCognitive: number;
 }
 
 /**
@@ -54,6 +66,10 @@ export const DEFAULT_STANDARDS_THRESHOLDS: StandardsThresholds = {
   maxFunctionLines: 80,
   maxFileLines: 600,
   maxDuplicationPct: 5,
+  // SonarSource rule S3776 reports cognitive complexity above 15. Nesting 4 is one level more
+  // permissive than Sonar's S134 default (3), so only deeper bodies flag.
+  maxNesting: 4,
+  maxCognitive: 15,
 };
 
 // ── Result assembly (thresholds + baseline → StandardsCheckResult) ─────────────
@@ -197,6 +213,8 @@ export interface CheckStandardsOptions {
     size?: string[];
     sizeMetrics?: string[];
     suppressionMetrics?: string[];
+    nestingMetrics?: string[];
+    cognitiveMetrics?: string[];
   };
   /** Injected pre-computed scan (tests / reuse). Falls back to running the tools. */
   scan?: GeneralScan;
@@ -242,6 +260,45 @@ function complexityResult(
         (finding) =>
           `${finding.file} :: ${finding.fn} (CCN ${finding.ccn}, ${finding.length} lines)`,
       ),
+  });
+}
+
+const STRUCTURE_ROWS: Record<StructureMetric, { name: string; label: string }> = {
+  nesting: { name: "nesting depth (typescript)", label: "nesting depth" },
+  cognitive: { name: "cognitive complexity (typescript)", label: "cognitive complexity" },
+};
+
+/** Nesting depth and cognitive complexity rows; none when the TypeScript engine measured nothing. */
+function structureResults(
+  scan: GeneralScan["complexity"],
+  cwd: string,
+  thresholds: StandardsThresholds,
+  baseline: CheckStandardsOptions["baseline"],
+  enforce: boolean,
+): StandardsCheckResult[] {
+  if (scan.didNotRun || !measuresStructure(scan.findings)) return [];
+  const findings = scan.findings.map((finding) => ({ ...finding, file: REL(cwd, finding.file) }));
+  const limits = { nesting: thresholds.maxNesting, cognitive: thresholds.maxCognitive };
+  const frozenEntries = {
+    nesting: baseline?.nestingMetrics ?? [],
+    cognitive: baseline?.cognitiveMetrics ?? [],
+  };
+  return (["nesting", "cognitive"] as const).map((metric) => {
+    const { name, label } = STRUCTURE_ROWS[metric];
+    const over = overStructureLimit(findings, metric, limits[metric]);
+    const frozen = frozenStructure(frozenEntries[metric], metric);
+    const fresh = freshStructure(over, metric, frozen, complexityKey);
+    return buildResult({
+      name,
+      total: over.length,
+      fresh: fresh.length,
+      enforce,
+      passDetail: `measured bodies within ${label} ${limits[metric]}`,
+      freshDetail: `${fresh.length} function(s) over ${label} ${limits[metric]}`,
+      files: fresh
+        .slice(0, 10)
+        .map((finding) => `${finding.file} :: ${finding.fn} (${label} ${finding[metric]})`),
+    });
   });
 }
 
@@ -349,6 +406,7 @@ export async function checkStandards(
   const scan = opts.scan ?? (await scanGeneral(cwd));
   return [
     complexityResult(scan.complexity, cwd, t, opts.baseline, enforce),
+    ...structureResults(scan.complexity, cwd, t, opts.baseline, enforce),
     duplicationResult(scan.duplication, t, opts.baseline, enforce),
     sizeResult(scan.size, cwd, t, opts.baseline, enforce),
     suppressionResult(scan.suppressions, opts.baseline, enforce),
@@ -399,6 +457,8 @@ export async function collectStandardsKeys(
   size: string[];
   sizeMetrics: string[];
   suppressionMetrics: string[];
+  nestingMetrics: string[];
+  cognitiveMetrics: string[];
 }> {
   const t: StandardsThresholds = { ...DEFAULT_STANDARDS_THRESHOLDS, ...thresholds };
   const scan = await scanGeneral(cwd);
@@ -446,5 +506,19 @@ export async function collectStandardsKeys(
   const suppressionMetrics = (scan.suppressions?.findings ?? [])
     .filter((f) => f.count > 0)
     .flatMap(suppressionMetricKeys);
-  return { complexity, complexityMetrics, duplication, size, sizeMetrics, suppressionMetrics };
+  const measured = scan.complexity.findings.map((f) => ({ ...f, file: REL(cwd, f.file) }));
+  const structureKeys = (metric: StructureMetric, limit: number): string[] =>
+    overStructureLimit(measured, metric, limit).map((f) =>
+      structureMetricKey(complexityKey(f), metric, f[metric]!),
+    );
+  return {
+    complexity,
+    complexityMetrics,
+    duplication,
+    size,
+    sizeMetrics,
+    suppressionMetrics,
+    nestingMetrics: structureKeys("nesting", t.maxNesting),
+    cognitiveMetrics: structureKeys("cognitive", t.maxCognitive),
+  };
 }

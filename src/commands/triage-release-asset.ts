@@ -80,13 +80,13 @@ type Parsed = { opts: ReleaseOptions } | { error: string };
 
 function checksumOption(
   given: string | undefined,
-): Pick<ReleaseOptions, "sha256" | "shasumsText"> | string {
+): Pick<ReleaseOptions, "sha256" | "shasumsText" | "shasumsPath"> | string {
   if (given === undefined) return {};
   if (/^[0-9a-fA-F]{64}$/.test(given)) return { sha256: given };
   const text = readSmallFile(given);
   return text === null
     ? `--checksum needs 64 hex digits or a readable checksum list, not ${JSON.stringify(given)}`
-    : { shasumsText: text };
+    : { shasumsText: text, shasumsPath: resolve(given) };
 }
 
 function acceptOption(given: string | undefined): ReleaseCheckName[] | string {

@@ -203,6 +203,23 @@ async function reportLimitsGate(): Promise<void> {
   console.log(`\n  ${c.bold}limits gate${c.reset}\n    ${shown}`);
 }
 
+/** Print one rules-file write; false when it failed. */
+function printAgentConfigResult(r: {
+  agent: string;
+  file: string;
+  action: string;
+  detail: string;
+}): boolean {
+  if (r.action === "failed") {
+    console.log(`  ${c.red}✗${c.reset} ${r.agent} (${r.file}): ${r.detail}`);
+    return false;
+  }
+  const mark = r.action === "unchanged" ? `${c.dim}=` : `${c.green}✓`;
+  const why = r.action === "unchanged" && r.detail.includes(" imports ") ? `: ${r.detail}` : "";
+  console.log(`  ${mark}${c.reset} ${r.agent} ${c.dim}→ ${r.file} (${r.action}${why})${c.reset}`);
+  return true;
+}
+
 async function cmdAgentConfig(): Promise<boolean> {
   console.log(`${c.bold}${c.cyan}kit agent-config${c.reset}`);
   console.log(`${c.dim}${"─".repeat(50)}${c.reset}\n`);
@@ -236,15 +253,7 @@ async function cmdAgentConfig(): Promise<boolean> {
   // .aider.conf.yml — it auto-reads no rules file), so it's not an AGENT_TARGETS row.
   const aider = await installAiderRules(process.cwd(), userRules.profile);
   if (aider.detail !== "no Aider project detected") results.push(aider);
-  for (const r of results) {
-    if (r.action === "failed") {
-      failed = true;
-      console.log(`  ${c.red}✗${c.reset} ${r.agent} (${r.file}): ${r.detail}`);
-    } else {
-      const mark = r.action === "unchanged" ? `${c.dim}=` : `${c.green}✓`;
-      console.log(`  ${mark}${c.reset} ${r.agent} ${c.dim}→ ${r.file} (${r.action})${c.reset}`);
-    }
-  }
+  for (const r of results) if (!printAgentConfigResult(r)) failed = true;
   // Let the agent actually RUN kit: grant read-only kit commands in
   // .claude/settings.json, so they don't hit the permission wall in auto mode.
   const perms = await installPermissionsAndStrict();
@@ -309,7 +318,7 @@ async function cmdAgentConfig(): Promise<boolean> {
       `  ${c.dim}· "use kit" rules block: Claude Code, Codex (+ OpenCode, Kiro, Factory Droid via AGENTS.md), Cursor, Cline, Copilot, Gemini CLI, Augment${c.reset}\n` +
       `  ${c.dim}· Config/secret audit (kit agent-audit): Claude Code, Codex, Cursor, OpenCode (+ generic .mcp.json)${c.reset}\n` +
       `  ${c.dim}· Permission allowlist: Claude Code · personal profile: Codex · auto-capture hooks: Claude Code, Codex${c.reset}\n` +
-      `  ${c.dim}· Blocking install-gate: Claude Code, Codex, Amazon Q, Kiro, Factory Droid, Augment, Antigravity, Gemini CLI, Cursor (hooks), OpenCode (plugin), Cline (PreToolUse shim); Continue has no gate surface (#146)${c.reset}\n` +
+      `  ${c.dim}· Blocking install-gate: Claude Code, Codex, Amazon Q, Kiro, Factory Droid, Augment, Antigravity, Gemini CLI, Cursor (hooks), OpenCode (plugin), Cline (PreToolUse shim), Copilot CLI (preToolUse; a hook timeout fails open); Continue has no gate surface (#146)${c.reset}\n` +
       // pogon (kit-research pogon-vs-kit) and Aider commit outside the agent with --no-verify, and
       // pogon pushes with HUSKY=0: no hook fires, so CI is the floor that still holds.
       `  ${c.dim}Git hooks (${c.reset}${c.bold}kit hooks${c.reset}${c.dim}) are the agent-agnostic floor only for commits that run them: a tool that commits or pushes outside the agent with --no-verify or HUSKY=0 skips them, and then CI's ${c.reset}${c.bold}kit check --category security${c.reset}${c.dim} is the floor. The rules block only advises.${c.reset}`,

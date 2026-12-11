@@ -57,7 +57,7 @@ export function kitGateInvocation(): string {
 }
 
 /** `--format` values kit writes for agents with a stdout-JSON contract. */
-const FORMATS = ["cursor", "antigravity", "cline", "gemini"];
+const FORMATS = ["cursor", "antigravity", "cline", "gemini", "copilot"];
 
 /**
  * Every exact command kit writes for `sub` on this machine: today's invocation, the `$HOME`
