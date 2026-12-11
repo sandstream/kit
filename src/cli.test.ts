@@ -117,7 +117,7 @@ describe("kit default command", () => {
   it("runs check when invoked with no subcommand", async () => {
     await writeFile(join(tempDir, ".kit.toml"), FIXTURE_EMPTY, "utf-8");
     const result = await runCli([], tempDir);
-    assert.equal(result.exitCode, 0);
+    assert.equal(result.exitCode, 0, `stdout: ${result.stdout}\nstderr: ${result.stderr}`);
   });
 });
 

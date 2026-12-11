@@ -64,8 +64,14 @@ function stable(message: Msg): unknown {
 describe("kit's ten tools through the SDK server and the own stdio server", () => {
   let dir = "";
   let wires: { sdk: Wire; own: Wire };
+  const dockerIoc = process.env.KIT_DOCKER_IOC;
 
   before(async () => {
+    // kit_check runs in this process, twice, and the two verdicts must agree. The Docker image
+    // check's verdict depends on how fast this machine's Docker CLI answers within its 15 s
+    // budget (on the Windows runner: pass in one run, an incomplete scan in the next), so it
+    // stays off even when this file runs outside the test runner, which turns it off too.
+    process.env.KIT_DOCKER_IOC = "0";
     dir = mkdtempSync(join(tmpdir(), "kit-stdio-tools-"));
     writeFileSync(join(dir, ".gitignore"), ".env\n.env.local\n.env.*.local\n");
     writeFileSync(join(dir, ".kit.toml"), "# empty kit config\n");
@@ -81,6 +87,8 @@ describe("kit's ten tools through the SDK server and the own stdio server", () =
     await wires.sdk.close();
     await wires.own.close();
     rmTemp(dir);
+    if (dockerIoc === undefined) delete process.env.KIT_DOCKER_IOC;
+    else process.env.KIT_DOCKER_IOC = dockerIoc;
   });
 
   const both = async (name: string, args: Msg, id: number): Promise<{ sdk: Msg; own: Msg }> => ({

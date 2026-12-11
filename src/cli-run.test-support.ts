@@ -31,10 +31,10 @@ export function outsideAgentSession(env: NodeJS.ProcessEnv = process.env): NodeJ
 export function cliFixtureEnv(): NodeJS.ProcessEnv {
   return {
     ...outsideAgentSession(),
-    // Windows CLI fixtures use no host Docker inventory unless a test opts in.
-    ...(process.platform === "win32"
-      ? { DOCKER_HOST: `npipe:////./pipe/kit-cli-fixture-${process.pid}`, DOCKER_CONTEXT: "" }
-      : {}),
+    // No host Docker inventory, and no `docker` process at all, unless a test opts in. A Docker
+    // endpoint that does not exist was not enough: on the Windows runner the Docker CLI still used
+    // its whole 15 s budget under load, so the row's verdict depended on the runner's load.
+    KIT_DOCKER_IOC: "0",
   };
 }
 
