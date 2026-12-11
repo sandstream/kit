@@ -276,14 +276,12 @@ function emitFlagTable(name, surface) {
   return lines;
 }
 
-export function emit(surface, bareFlags) {
+/** src/flag-surface.ts: the accepted flags of each command. */
+export function emit(surface) {
   const lines = [
     GENERATED_HEADER.replace(/\n+$/, ""),
     "",
     ...emitFlagTable("COMMAND_FLAGS", surface),
-    "",
-    "/** Declared flags that accept no value. Missing commands have no value contract. */",
-    ...emitFlagTable("COMMAND_BARE_FLAGS", bareFlags),
     "",
   ];
   lines.push(`/**
@@ -293,8 +291,26 @@ export function emit(surface, bareFlags) {
 export function flagsForCommand(verb: string): readonly string[] | null {
   return Object.hasOwn(COMMAND_FLAGS, verb) ? COMMAND_FLAGS[verb] : null;
 }
+`);
+  return lines.join("\n");
+}
 
-/** Return known flags without values, or null when this command has no declaration. */
+/**
+ * src/flag-surface-bare.ts: the declared flags that take no value. A file of its own so
+ * src/flag-surface.ts stays under the file-size gate as commands are added.
+ */
+export function emitBare(bareFlags) {
+  const lines = [
+    `/**
+ * Declared flags that accept no value, from contracts/command-flags.json. Generated with
+ * src/flag-surface.ts by derive-command-flags.mjs --emit; flag-surface-generation.test.ts
+ * checks it. Missing commands have no value contract.
+ */
+`,
+    ...emitFlagTable("COMMAND_BARE_FLAGS", bareFlags),
+    "",
+  ];
+  lines.push(`/** Return known flags without values, or null when this command has no declaration. */
 export function flagsWithoutValuesForCommand(verb: string): readonly string[] | null {
   return Object.hasOwn(COMMAND_BARE_FLAGS, verb) ? COMMAND_BARE_FLAGS[verb] : null;
 }
@@ -312,7 +328,8 @@ function main() {
   if (emitMode) {
     const { surface, bareFlags } = deriveFlagSurface(depth);
     const out = join(SRC, "flag-surface.ts");
-    writeFileSync(out, emit(surface, bareFlags), "utf-8");
+    writeFileSync(out, emit(surface), "utf-8");
+    writeFileSync(join(SRC, "flag-surface-bare.ts"), emitBare(bareFlags), "utf-8");
     console.log(`wrote ${out.slice(ROOT.length + 1)} — ${Object.keys(surface).length} verbs`);
     return;
   }

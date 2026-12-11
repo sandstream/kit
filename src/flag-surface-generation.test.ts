@@ -15,20 +15,24 @@ it("flag regeneration emits exactly the committed file", async () => {
       surface: Record<string, string[]>;
       bareFlags: Record<string, string[]>;
     };
-    emit: (surface: Record<string, string[]>, bareFlags: Record<string, string[]>) => string;
+    emit: (surface: Record<string, string[]>) => string;
+    emitBare: (bareFlags: Record<string, string[]>) => string;
   };
   const { surface, bareFlags } = mod.deriveFlagSurface();
-  const generated = mod.emit(surface, bareFlags);
-  const committed = readFileSync(join(REPO_ROOT, "src", "flag-surface.ts"), "utf-8");
+  assertSame(mod.emit(surface), "flag-surface.ts");
+  assertSame(mod.emitBare(bareFlags), "flag-surface-bare.ts");
+});
 
+function assertSame(generated: string, file: string): void {
+  const committed = readFileSync(join(REPO_ROOT, "src", file), "utf-8");
   if (generated !== committed) {
     const g = generated.split("\n");
     const c = committed.split("\n");
     const firstDifference = g.findIndex((line, idx) => line !== c[idx]);
     const i = firstDifference < 0 ? g.length : firstDifference;
     assert.fail(
-      `line ${i + 1} differs. Run \`node scripts/derive-command-flags.mjs --emit\`.\n` +
+      `${file} line ${i + 1} differs. Run \`node scripts/derive-command-flags.mjs --emit\`.\n` +
         `  generated: ${JSON.stringify(g[i])}\n  committed: ${JSON.stringify(c[i])}`,
     );
   }
-});
+}
