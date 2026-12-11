@@ -84,9 +84,7 @@ const COPILOT_HOOKS = "docs.github.com/en/copilot/reference/hooks-configuration 
 const COPILOT_INSTRUCTIONS =
   "docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions (read 2026-12-05)";
 
-const AGY_MCP = "antigravity.google/docs/mcp (read 2026-12-11)";
 const AGY_SKILLS = "antigravity.google/docs/skills (read 2026-12-11)";
-const AGY_SETTINGS = "antigravity.google/docs/settings (read 2026-12-11)";
 
 /** Gemini CLI's custom commands are TOML whose `!{…}` runs shell: reading them is its own decision. */
 const COMMANDS_UNREAD: readonly HarnessReader[] = ["agent-audit", "triage-instructions"];
@@ -473,12 +471,10 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     source:
       "github.com/alibaba/open-code-review (.antigravity-plugin/plugin.json, install-local.sh; read 2026-12-10)",
   }),
-  // Antigravity at user level (App, IDE and CLI share `~/.gemini/config`). Mitos's paths
-  // (kit-research `mitos-vs-kit`) were checked against Antigravity's own docs; its
-  // `~/.gemini/config/config.json` `globalPermissionGrants` is not in them and has no row.
+  // Antigravity, user level; its docs do not name Mitos's `config.json` `globalPermissionGrants`.
   p("Antigravity", "mcp", "home", ".gemini/config/mcp_config.json", {
     shape: "file",
-    source: `${AGY_MCP}; JSON, servers under mcpServers`,
+    source: "antigravity.google/docs/mcp (read 2026-12-11)",
     key: "mcpServers",
   }),
   p("Antigravity", "skills", "home", ".gemini/config/skills", {
@@ -493,7 +489,7 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
   }),
   p("Antigravity", "hooks", "home", ".gemini/config/hooks.json", {
     shape: "file",
-    source: AGY_SETTINGS,
+    source: "antigravity.google/docs/settings (read 2026-12-11)",
     note: "global hooks",
     unread: ["agent-audit-user"],
   }),
