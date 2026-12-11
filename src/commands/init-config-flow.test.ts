@@ -189,6 +189,16 @@ describe("kit init config generation: secrets", { skip }, () => {
     assert.match(written(f), /^infisical = "latest"$/m);
   });
 
+  it("uses [init] secrets_store from ~/.kit/defaults.toml when no flag or repo marker is present", async () => {
+    file(f, "requirements.txt", "flask\n");
+    mkdirSync(join(f.home, ".kit"), { recursive: true });
+    writeFileSync(join(f.home, ".kit", "defaults.toml"), '[init]\nsecrets_store = "infisical"\n');
+    const r = await init(f);
+    assert.equal(r.exitCode, 0);
+    assert.match(r.out, /Using infisical from .*defaults\.toml as the default secret backend\./);
+    assert.match(written(f), /^infisical = "latest"$/m);
+  });
+
   it("writes no [secrets] backend when nothing chose one", async () => {
     file(f, "requirements.txt", "flask\n");
     const r = await init(f);
