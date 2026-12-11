@@ -113,6 +113,22 @@ async function readReview(): Promise<ReviewConfig | undefined> {
   return existsSync(path) ? (await loadConfig(path)).review : undefined;
 }
 
+/** The AI share when `--ai-share` asks for it; null when it could not be measured (already printed). */
+async function aiShareIfAsked(
+  argv: string[],
+  report: ScopeReport,
+): Promise<AiShare | undefined | null> {
+  if (!hasFlag(argv, "--ai-share")) return undefined;
+  try {
+    return await measureAiShare(process.cwd(), report.base, report.head);
+  } catch (err) {
+    console.error(
+      `${c.red}kit scope: ${err instanceof Error ? err.message : String(err)}${c.reset}`,
+    );
+    return null;
+  }
+}
+
 export async function cmdScope(): Promise<boolean> {
   const argv = process.argv;
   const json = hasFlag(argv, "--json");
@@ -130,17 +146,8 @@ export async function cmdScope(): Promise<boolean> {
     console.error(`${c.red}kit scope: ${message}${c.reset}`);
     return false;
   }
-  let aiShare: AiShare | undefined;
-  if (hasFlag(argv, "--ai-share")) {
-    try {
-      aiShare = await measureAiShare(process.cwd(), report.base, report.head);
-    } catch (err) {
-      console.error(
-        `${c.red}kit scope: ${err instanceof Error ? err.message : String(err)}${c.reset}`,
-      );
-      return false;
-    }
-  }
+  const aiShare = await aiShareIfAsked(argv, report);
+  if (aiShare === null) return false;
   const over = exceededThresholds(report, review);
   if (json) {
     const extra = aiShare ? { aiShare } : {};
