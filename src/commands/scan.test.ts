@@ -118,7 +118,7 @@ describe("kit scan: delegates and output modes", { skip }, () => {
   });
 });
 
-describe("kit scan: scanner-health gate", { skip }, () => {
+describe("kit scan: no scanner completed", { skip }, () => {
   useFixture();
 
   it("fails by default when no scanner completed, and --allow-no-scanners opts out", async () => {
@@ -138,6 +138,10 @@ describe("kit scan: scanner-health gate", { skip }, () => {
     const strict = await scan(f, ["--allow-no-scanners", "--strict"]);
     assert.equal(strict.exitCode, 1, "--strict wins over --allow-no-scanners");
   });
+});
+
+describe("kit scan: scanner-health gate", { skip }, () => {
+  useFixture();
 
   it("--strict turns a not-installed scanner into a failure", async () => {
     toml(f, '[scan]\ndelegates = ["socket", "grype"]\n');
