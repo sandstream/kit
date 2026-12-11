@@ -29,6 +29,8 @@ export interface Component {
   purl?: string;
   /** Optional provenance note (file path, server command, source) for humans. */
   provenance?: string;
+  /** Where an agent component is loaded from when not the project: `user` or `local` (`kit:scope`). */
+  scope?: string;
 }
 
 /** Lock packages → distinct {name, version} components (skips the root + versionless). */
@@ -98,6 +100,13 @@ function cryptoAssetComponents(uses: CryptoUse[]): Record<string, unknown>[] {
 export const CBOM_FORMAT_NOTE =
   "CISA's minimum CBOM elements (EO 14412 section 5(d), due about 2027-03) are not yet published; this format may change";
 
+function componentProperties(c: Component): { name: string; value: string }[] {
+  return [
+    ...(c.provenance ? [{ name: "kit:provenance", value: c.provenance }] : []),
+    ...(c.scope ? [{ name: "kit:scope", value: c.scope }] : []),
+  ];
+}
+
 /**
  * CycloneDX from library components. With `crypto` (`kit sbom --cbom`) the document is 1.6 and
  * also carries one `cryptographic-asset` per algorithm the project's source names.
@@ -108,7 +117,7 @@ export function toCycloneDX(components: Component[], crypto?: CryptoUse[]): unkn
     name: c.name,
     version: c.version,
     purl: purl(c),
-    ...(c.provenance ? { properties: [{ name: "kit:provenance", value: c.provenance }] } : {}),
+    ...(c.provenance || c.scope ? { properties: componentProperties(c) } : {}),
   }));
   if (!crypto)
     return { bomFormat: "CycloneDX", specVersion: "1.5", version: 1, components: libraries };
