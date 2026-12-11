@@ -3361,6 +3361,15 @@
           "x-kit-flags-inherited": true,
           "x-kit-mcp": false,
           "x-kit-stability": "stable"
+        },
+        "ledger": {
+          "kind": "command",
+          "summary": "Each raise and lowering of a frozen value in .kit-baseline.json, per key, with commit, date and PR, read from git log (read-only; --json)",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "all",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "stable"
         }
       },
       "kind": "group",
