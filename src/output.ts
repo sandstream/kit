@@ -79,6 +79,34 @@ export async function runStep<T>(label: string, fn: () => Promise<T> | T): Promi
   }
 }
 
+/** ✗ when the pin fails; ! when it passes but is unenforced (not mise's) or behind. */
+function toolIcon(tool: ToolStatus): string {
+  if (!tool.ok) return CROSS;
+  const drift = tool.currency?.drift;
+  if (tool.unmanaged || drift === "behind") return `${c.yellow}!${c.reset}`;
+  return drift === "unknown" ? `${c.dim}−${c.reset}` : CHECK;
+}
+
+function currencyNote(drift: ToolStatus["currency"]): string {
+  if (drift?.drift === "behind") {
+    return `  ${c.yellow}${drift.installed} → ${drift.latest} available${c.reset}`;
+  }
+  if (drift?.drift === "ahead") return `  ${c.dim}ahead of ${drift.latest}${c.reset}`;
+  if (drift?.drift === "unknown") return `  ${c.dim}currency unchecked: ${drift.reason}${c.reset}`;
+  return "";
+}
+
+/** The version cell: "not installed" only when neither mise nor PATH found the tool. */
+function toolVersionCell(tool: ToolStatus): string {
+  if (tool.installed) return `${c.dim}${tool.installed}${c.reset}`;
+  if (tool.path) {
+    return `${c.red}version unreadable${c.reset}  ${c.dim}found at ${tool.path}${c.reset}`;
+  }
+  return tool.blockedByTriage
+    ? `${c.red}blocked by triage${c.reset}  ${c.dim}${tool.blockedByTriage}${c.reset}`
+    : `${c.red}not installed${c.reset}`;
+}
+
 export function printToolsTable(tools: ToolStatus[]): void {
   if (tools.length === 0) return;
 
@@ -90,31 +118,14 @@ export function printToolsTable(tools: ToolStatus[]): void {
     // Currency is its own axis: a tool can satisfy its pin and still be six majors old, which
     // is exactly what `✓ vercel 53.1.1 (need latest)` hid (#500). `behind` shows as a warning
     // icon; `unknown` says why it could not be checked rather than borrowing the pass icon.
-    const drift = tool.currency;
-    const icon = !tool.ok
-      ? CROSS
-      : drift?.drift === "behind"
-        ? `${c.yellow}!${c.reset}`
-        : drift?.drift === "unknown"
-          ? `${c.dim}−${c.reset}`
-          : CHECK;
+    const icon = toolIcon(tool);
     const name = pad(tool.name, nameWidth);
-    const version = tool.installed
-      ? `${c.dim}${tool.installed}${c.reset}`
-      : tool.blockedByTriage
-        ? `${c.red}blocked by triage${c.reset}  ${c.dim}${tool.blockedByTriage}${c.reset}`
-        : `${c.red}not installed${c.reset}`;
+    const version = toolVersionCell(tool);
     const required = `${c.gray}(need ${tool.required})${c.reset}`;
-    const note =
-      drift?.drift === "behind"
-        ? `  ${c.yellow}${drift.installed} → ${drift.latest} available${c.reset}`
-        : drift?.drift === "ahead"
-          ? `  ${c.dim}ahead of ${drift.latest}${c.reset}`
-          : drift?.drift === "unknown"
-            ? `  ${c.dim}currency unchecked: ${drift.reason}${c.reset}`
-            : "";
+    const note = currencyNote(tool.currency);
     const from = tool.source ? `  ${c.gray}[${tool.source}]${c.reset}` : "";
-    console.log(`  ${icon} ${name} ${version}  ${required}${from}${note}`);
+    const managed = tool.unmanaged ? `  ${c.yellow}${tool.unmanaged}${c.reset}` : "";
+    console.log(`  ${icon} ${name} ${version}  ${required}${from}${managed}${note}`);
   }
 }
 

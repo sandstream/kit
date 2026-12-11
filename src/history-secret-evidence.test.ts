@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, it } from "node:test";
 import { checkSecretsInCode, gateStatus } from "./check-security.js";
-import { readSecretsIgnore } from "./history-secret-evidence.js";
+import { readSecretsIgnore, readTrufflehogFinding } from "./history-secret-evidence.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const summary = (verified = 0, unverified = 0, chunks = 2) => ({
@@ -85,6 +85,32 @@ async function withRepo(
 
 const shellFixtures = { skip: process.platform === "win32" };
 
+it("keeps safe TruffleHog labels when a line is absent or an optional coordinate is invalid", () => {
+  const record = finding(false);
+  const git = record.SourceMetadata.Data.Git;
+  const source = (metadata: Record<string, unknown>, rawV2?: string) =>
+    readTrufflehogFinding(
+      { ...record, RawV2: rawV2, SourceMetadata: { Data: { Git: metadata } } },
+      record.DetectorName,
+    ).source;
+  const labels = [{ file: git.file, pattern: record.DetectorName }];
+  assert.deepEqual(source(git), {
+    revision: git.commit,
+    evidence: { status: "missing", reported: labels },
+  });
+  assert.deepEqual(source({ ...git, line: 0 }), {
+    revision: git.commit,
+    evidence: { status: "invalid", reported: labels },
+  });
+  const marker = "private fixture marker";
+  const tainted = source({ ...git, file: marker, line: 2 }, marker);
+  assert.deepEqual(tainted, {
+    revision: git.commit,
+    evidence: { status: "invalid", reported: [{ pattern: record.DetectorName }] },
+  });
+  assert.doesNotMatch(JSON.stringify(tainted), /private fixture marker/);
+});
+
 it("binds each reason to one entry and reports the line of each rejected exception", () => {
   const match = "aaaaaaa:sample.txt:Detector";
   const reason = "Synthetic classifier fixture";
@@ -126,6 +152,7 @@ it(
       );
       const result = await checkSecretsInCode(root);
       assert.equal(result.status, "fail");
+      assert.equal(result.evidenceStatus, "partial");
       assert.deepEqual(result.findingSources, [
         {
           severity: "critical",
@@ -135,8 +162,16 @@ it(
             locations: [{ file: git.file, line: 7, pattern: "Synthetic" }],
           },
         },
-        { severity: "medium", revision: git.commit, evidence: { status: "invalid" } },
-        { severity: "critical", revision: git.commit, evidence: { status: "invalid" } },
+        {
+          severity: "medium",
+          revision: git.commit,
+          evidence: { status: "invalid", reported: [{ file: git.file, pattern: "Synthetic" }] },
+        },
+        {
+          severity: "critical",
+          revision: git.commit,
+          evidence: { status: "invalid", reported: [{ pattern: "Synthetic" }] },
+        },
       ]);
       assert.doesNotMatch(JSON.stringify(result), /private synthetic marker/);
     });
@@ -227,7 +262,13 @@ describe("Secret classification and empty Git history", shellFixtures, () => {
       assert.equal(result.status, "warn");
       assert.match(result.detail, /1 unverified/);
       assert.match(result.detail, /\.kit-secretsignore.*line 2/);
-      assert.equal(result.findingSources?.length, 1);
+      assert.equal(result.findingSources?.length, 2);
+      assert.deepEqual(result.findingSources?.[1].evidence, {
+        status: "located",
+        locations: [
+          { file: ".kit-secretsignore", line: 2, pattern: "invalid-secrets-ignore-entry" },
+        ],
+      });
     });
   });
 
@@ -257,6 +298,9 @@ describe("Secret classification and empty Git history", shellFixtures, () => {
       const incomplete = await checkSecretsInCode(root);
       assert.equal(incomplete.status, "warn");
       assert.equal(incomplete.evidenceStatus, "partial");
+      assert.equal(incomplete.hasFindings, undefined);
+      assert.equal(incomplete.findingSources, undefined);
+      assert.equal(gateStatus(incomplete), "fail");
       assert.match(incomplete.detail, /1 accepted historical finding/);
     });
   });

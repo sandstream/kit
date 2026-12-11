@@ -6,9 +6,13 @@ import {
   type ScannerGap,
 } from "./check-scanner-evidence.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
-import type { TrufflehogFinding } from "./check-security.js";
+import type { SecurityCheckResult, TrufflehogFinding } from "./check-security.js";
 import { falsePositiveMarkSchema } from "./finding-evidence.js";
-import { reportedSourcePosition, type FindingSource } from "./reported-source-evidence.js";
+import {
+  reportedPositionOrLabels,
+  reportedSourcePosition,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 
 const NOT_GIT_REPOSITORY =
   /^fatal: not a git repository(?: \(or any of the parent directories\)(?:: \.git)?)?\r?\n(?:Stopping at filesystem boundary \(GIT_DISCOVERY_ACROSS_FILESYSTEM not set\)\.\r?\n)?$/;
@@ -74,11 +78,32 @@ function trufflehogSource(
   const { file, detector, commit } = finding;
   const revision =
     commit && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit) && safe(commit) ? commit : undefined;
-  const evidence =
-    safe(detector) && (file === undefined || safe(file))
-      ? reportedSourcePosition(file, line, detector)
-      : { status: "invalid" as const };
+  const evidence = reportedPositionOrLabels(
+    file !== undefined && !safe(file) ? null : file,
+    line,
+    detector !== undefined && !safe(detector) ? null : detector,
+  );
   return { evidence, ...(revision ? { revision } : {}) };
+}
+
+export function historyFindingEvidence(
+  sources: FindingSource[],
+  invalidIgnoreLines: number[],
+): Partial<SecurityCheckResult> {
+  if (!sources.length && !invalidIgnoreLines.length) return {};
+  const findingSources = sources.concat(
+    invalidIgnoreLines.map((line): FindingSource => ({
+      severity: "medium",
+      evidence: reportedSourcePosition(".kit-secretsignore", line, "invalid-secrets-ignore-entry"),
+    })),
+  );
+  const located = findingSources.filter(({ evidence }) => evidence.status === "located").length;
+  return {
+    hasFindings: true,
+    findingSources,
+    expectedLocatedFindingCount: located,
+    expectedReportedFindingCount: findingSources.length - located,
+  };
 }
 
 function trufflehogGitMetadata(

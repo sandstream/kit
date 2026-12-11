@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
+import { securityCheckToJson } from "./check-run.js";
 import { classifyGuardDog, guardDogScope } from "./guarddog.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
 
@@ -82,7 +83,14 @@ it("retains source positions and package identity in a partial PyPI report", () 
 });
 
 it("keeps findings separate when positions are invalid or absent", () => {
-  const locations = ["valid.py:7", "bad.py:0", "../outside.py:4", "name\ncontrol.py:4"];
+  const locations = [
+    "valid.py:7",
+    "bad.py:0",
+    "../outside.py:4",
+    "name\ncontrol.py:4",
+    "file:///unsafe-uri.py:4",
+    "ambiguous.py:unknown",
+  ];
   const results = {
     unicode: locations.map((location) => ({ location, code: "", message: "" })),
     typosquatting: "Package name is similar to a popular package",
@@ -92,10 +100,90 @@ it("keeps findings separate when positions are invalid or absent", () => {
   assert.equal(row.status, "fail");
   assert.equal(row.evidenceStatus, "complete");
   assert.deepEqual(
-    row.findingSources?.map(({ evidence }) => evidence.status),
-    ["located", "invalid", "missing"],
+    row.findingSources?.map(({ evidence }) => evidence),
+    [
+      { status: "located", locations: [{ file: "valid.py", line: 7, pattern: "unicode" }] },
+      { status: "invalid", reported: [{ file: "bad.py", pattern: "unicode" }] },
+      { status: "invalid", reported: [{ pattern: "unicode" }] },
+      { status: "missing", reported: [{ pattern: "typosquatting" }] },
+    ],
   );
-  assert.doesNotMatch(JSON.stringify(row), /outside\.py|control\.py|bad\.py|similar to/);
+  assert.doesNotMatch(
+    JSON.stringify(row),
+    /outside\.py|control\.py|unsafe-uri|ambiguous\.py|similar to/,
+  );
+});
+
+it("retains reported files and rule names when the scanner did not see a physical line", () => {
+  const fixture = { code: "private fixture code", message: "private fixture message" };
+  const results = {
+    unicode: [{ ...fixture, location: "pkg/example.py" }, fixture],
+    typosquatting: "private legacy report text",
+  };
+  const rows = [entry("a", "1.0.0", { ...clean, issues: 2, results }), entry("b", "2.1.0")];
+  const out = securityCheckToJson(classifyGuardDog(run(JSON.stringify(rows)), npm));
+  assert.equal(out.status, "fail");
+  assert.equal(out.evidenceStatus, "complete");
+  assert.equal(out.scanIncomplete, undefined);
+  assert.deepEqual(
+    out.findingSources,
+    [
+      { file: "pkg/example.py", pattern: "unicode" },
+      { pattern: "unicode" },
+      { pattern: "typosquatting" },
+    ].map((label) => ({
+      severity: "critical",
+      package: { ecosystem: "npm", name: "a", version: "1.0.0" },
+      evidence: { status: "missing", reported: [label] },
+    })),
+  );
+  assert.doesNotMatch(JSON.stringify(out), /private/);
+});
+
+it("keeps unattributed issue counts and unsafe rule keys visibly incomplete", () => {
+  for (const results of [{}, { "unsafe\nrule": "private legacy report text" }]) {
+    const rows = [entry("a", "1.0.0", { ...clean, issues: 1, results }), entry("b", "2.1.0")];
+    const out = securityCheckToJson(classifyGuardDog(run(JSON.stringify(rows)), npm));
+    assert.equal(out.status, "fail");
+    assert.equal(out.severity, "critical");
+    assert.equal(out.hasFindings, true);
+    assert.equal(out.evidenceStatus, "partial");
+    assert.equal(out.scanIncomplete, true);
+    assert.equal(out.findingSources?.length, 1);
+    assert.equal(out.findingSources[0].evidence.status === "located", false);
+    assert.equal(out.findingSources[0].evidence.reported, undefined);
+    assert.doesNotMatch(JSON.stringify(out), /unsafe|private/);
+  }
+});
+
+it("retains a readable source beside a malformed rule without applying a waiver", () => {
+  const results = {
+    unicode: [{ location: "pkg/example.py:2", code: "private code", message: "private message" }],
+    "unsafe\nrule": "private text",
+  };
+  const rows = [entry("a", "1.0.0", { ...clean, issues: 2, results }), entry("b", "2.1.0")];
+  const out = securityCheckToJson(
+    classifyGuardDog(run(JSON.stringify(rows)), npm, false, {
+      finding: () => assert.fail("an unreadable rule report must not apply waivers"),
+      summary: () => "",
+    }),
+  );
+
+  assert.equal(out.status, "fail");
+  assert.equal(out.evidenceStatus, "partial");
+  assert.equal(out.hasFindings, true);
+  assert.match(out.detail, /2 malware indicator/);
+  assert.deepEqual(out.findingSources, [
+    {
+      severity: "critical",
+      package: { ecosystem: "npm", name: "a", version: "1.0.0" },
+      evidence: {
+        status: "located",
+        locations: [{ file: "pkg/example.py", line: 2, pattern: "unicode" }],
+      },
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(out), /unsafe|private/);
 });
 
 it("separates an empty target from omitted package results and missing stdout", () => {
@@ -306,7 +394,7 @@ it("counts threat and metadata findings, not GuardDog 3 capability inventory", (
         status: "located",
         locations: [{ file: "package/c.js", line: 3, pattern: "threat-runtime-obfuscation" }],
       },
-      { status: "missing" },
+      { status: "missing", reported: [{ pattern: "typosquatting" }] },
     ],
   );
   const waived = classifyGuardDog(run(JSON.stringify([mixed, entry("b", "2.1.0")])), npm, false, {
@@ -317,7 +405,7 @@ it("counts threat and metadata findings, not GuardDog 3 capability inventory", (
   assert.match(waived.detail, /^1 malware indicator\(s\)/);
   assert.deepEqual(
     waived.findingSources?.map(({ evidence }) => evidence),
-    [{ status: "missing" }],
+    [{ status: "missing", reported: [{ pattern: "typosquatting" }] }],
   );
 
   // A rule error still leaves coverage unverified; capability inventory does not turn it into a hit.

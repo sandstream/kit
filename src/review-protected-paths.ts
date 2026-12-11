@@ -180,6 +180,9 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
       "src/commands/policy",
       "src/governance",
       "src/rbac/",
+      // The repo/skill/plugin triage logic itself: `kit triage` runs these scripts, so a change to
+      // them changes what an install or a repo is judged to be, like src/triage.ts.
+      "skills/triage/",
     ],
   },
 };

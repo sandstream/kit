@@ -183,6 +183,69 @@ it("uses the rule default severity and matches a specific column", async () => {
   }
 });
 
+it("keeps omitted and invalid native coordinates distinct in the SARIF fallback", async () => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-source-label-"));
+  try {
+    writeFileSync(join(root, "source.py"), "value = 42\n");
+    const [original] = native.results;
+    const cases = [
+      { start: undefined, status: "missing" },
+      { start: { line: 0, col: 2 }, status: "invalid" },
+    ];
+    for (const { start, status } of cases) {
+      const row = { ...original, start };
+      const output = await runSemgrepWithCoverage(root, ["scan", "--json", "."], async () => ({
+        ok: true,
+        stdout: JSON.stringify({ ...native, results: [row] }),
+      }));
+      assert.equal(output.evidence?.status, "partial");
+      const parsed = ingestStrict("sarif", output.stdout);
+      assert.ok(parsed.ok);
+      const [result] = parsed.findings;
+      assert.equal(parsed.findings.length, 1);
+      assert.equal(result.status, "fail");
+      assert.equal(result.severity, "high");
+      const evidence = { status, reported: [{ file: "source.py", pattern: "fixture-rule" }] };
+      if (status === "missing") {
+        assert.deepEqual(result.sourceEvidence, evidence);
+      } else {
+        assert.deepEqual(result.findingSources, [{ severity: "high", evidence }]);
+      }
+      assert.doesNotMatch(output.stdout, /startLine/);
+    }
+  } finally {
+    await rmTemp(root);
+  }
+});
+
+it("claims the valid SARIF sibling once and keeps the invalid native finding", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-mixed-source-"));
+  t.after(() => rmTemp(root));
+  writeFileSync(join(root, "source.py"), "value = 42\nprint(value)\n");
+  const [original] = native.results;
+  const results = [original, { ...original, start: { line: 0 } }];
+  const output = await runSemgrepWithCoverage(root, ["scan", "--json", "."], async (args) => {
+    writeFileSync(args.at(-1)!, sarif(2, "8"));
+    return { ok: true, stdout: JSON.stringify({ ...native, results }) };
+  });
+
+  assert.equal(output.evidence?.status, "partial");
+  const parsed = ingestStrict("sarif", output.stdout);
+  assert.ok(parsed.ok);
+  assert.equal(parsed.findings.length, 2);
+  const [located, unlocated] = parsed.findings;
+  assert.deepEqual(located.sourceEvidence, {
+    status: "located",
+    locations: [{ file: "source.py", line: 2, pattern: "fixture-rule" }],
+  });
+  assert.deepEqual(unlocated.findingSources, [
+    {
+      severity: "high",
+      evidence: { status: "invalid", reported: [{ file: "source.py", pattern: "fixture-rule" }] },
+    },
+  ]);
+});
+
 type Line = { line: number; nosemgrep?: boolean; json?: boolean; sarif?: boolean; column?: number };
 
 /** Semgrep 1.184.0 output for `eval` at each line: SARIF keeps `nosemgrep` lines, JSON drops them. */

@@ -256,6 +256,48 @@ it("still refuses a report of anything but the local tree", () => {
   assert.equal(readTrivyReport(JSON.stringify(remote), "configuration").gap, "unsupported");
 });
 
+it("keeps reported labels when multiple valid package rows match a Trivy advisory", () => {
+  const report = readTrivyReport(
+    JSON.stringify({
+      ...trivy,
+      Results: [
+        {
+          Class: "lang-pkgs",
+          Type: "npm",
+          Target: "package-lock.json",
+          Packages: [4, 9, 12].map((line) => ({
+            Name: "example",
+            Version: "1.2.3",
+            Locations: [{ StartLine: line }],
+          })),
+          Vulnerabilities: [
+            {
+              VulnerabilityID: "FIXTURE-ADVISORY",
+              Severity: "HIGH",
+              PkgName: "example",
+              InstalledVersion: "1.2.3",
+            },
+          ],
+        },
+      ],
+    }),
+    "vulnerability",
+  );
+  assert.deepEqual(report, {
+    count: 1,
+    findingSources: [
+      {
+        severity: "high",
+        package: { ecosystem: "npm", name: "example", version: "1.2.3" },
+        evidence: {
+          status: "missing",
+          reported: [{ file: "package-lock.json", pattern: "FIXTURE-ADVISORY" }],
+        },
+      },
+    ],
+  });
+});
+
 const gradleLock = "gradle.lockfile";
 const otherLock = "other/gradle.lockfile";
 const advisory = "CVE-2026-12345";
@@ -318,6 +360,19 @@ const unboundGradleCases = [
   {
     name: "two inventory records share the package identity",
     packages: [installed, { ...installed, Locations: [{ StartLine: 9 }] }],
+  },
+  {
+    name: "a third valid inventory record follows a duplicate with no location",
+    packages: [installed, { ...installed, Locations: [] }, installed],
+  },
+  {
+    name: "a malformed inventory position comes before a valid duplicate",
+    packages: [{ ...installed, Locations: [{ StartLine: 0 }] }, installed],
+    status: "invalid",
+  },
+  {
+    name: "a malformed inventory position comes after a valid duplicate",
+    packages: [installed, { ...installed, Locations: [{ StartLine: 8, EndLine: 7 }] }],
     status: "invalid",
   },
   {

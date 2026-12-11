@@ -37,6 +37,10 @@ export interface ReviewGateResult extends GateDecision {
   wide: string;
   checks: GateReads["checks"];
   main: GateReads["main"];
+  /** Commits main has that the head does not; null when not read. */
+  behind: number | null;
+  /** `[review] max_behind` on the default branch, or null when unset. */
+  max_behind: number | null;
   pull_state: string | null;
 }
 
@@ -118,6 +122,8 @@ function resultOf(
     wide: wide?.note ?? "not measured",
     checks: reads.checks,
     main: reads.main,
+    behind: reads.behind,
+    max_behind: reads.maxBehind ?? null,
     pull_state: pullState(reads.pull),
   };
 }
@@ -141,6 +147,8 @@ async function judgePullRequest(
     changedLines: reads.changedLines,
     truncated: reads.truncated,
     main: reads.main,
+    behind: reads.behind,
+    maxBehind: reads.maxBehind,
     unread: wide?.unread ? [...reads.unread, wide.unread] : reads.unread,
   });
   return resultOf(repo, pr, reads, wide, decision);
@@ -151,8 +159,15 @@ function render(result: ReviewGateResult): string[] {
     ? `${result.checks.state} (${result.checks.total} checks)`
     : "not read";
   const main = result.main
-    ? `${result.main.red.length ? "red" : "not red"} at ${result.main.branch}@${result.main.sha.slice(0, 12)}`
+    ? `${result.main.red.length ? "red" : "not red"} at ${result.main.branch}@${result.main.sha.slice(0, 12)}` +
+      (result.main.inFlight.length
+        ? `, in flight (${result.main.inFlight.join(", ")} still running)`
+        : ", not in flight")
     : "not read";
+  const limit =
+    result.max_behind === null ? "no [review] max_behind" : `max_behind ${result.max_behind}`;
+  const behind =
+    result.behind === null ? `not read (${limit})` : `${result.behind} commits (${limit})`;
   return [
     `kit review gate: ${result.repo}#${result.pr} (${result.pull_state ?? "unread"})`,
     `head:    ${result.head_sha ?? "unknown (not read)"}`,
@@ -160,6 +175,7 @@ function render(result: ReviewGateResult): string[] {
     ...result.reasons.map((r) => `  - [${r.verdict}] ${r.text}`),
     `checks:  ${checks}`,
     `main:    ${main}`,
+    `behind:  ${behind}`,
     `rules:   ${result.rules}`,
     `wide:    ${result.wide}`,
     "Read-only: nothing was posted to the pull request.",

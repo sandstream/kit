@@ -1,13 +1,23 @@
 /**
  * Read-only GitHub reads for `kit review gate`: the pull request, its files, its head's check runs,
- * the default branch's CI state and the protected-path rules on the default branch.
+ * the default branch's CI state (every check its rules require), how far the head is behind it,
+ * and the protected-path rules and `[review] max_behind` on the default branch.
  *
  * Node's fetch, REST only, GET only. Every list is paged explicitly (per_page=100&page=N). A read
  * that fails is recorded as unread instead of thrown, so the command can still say what it saw;
  * any unread entry makes the verdict incomplete, never approve. The token, when one is given, goes
  * only into the Authorization header and is never part of a message.
  */
-import { checksState, mainRed, type CheckRun, type ChecksState } from "./review-gate.js";
+import {
+  checksState,
+  mainCheckNames,
+  mainInFlight,
+  mainRed,
+  requiredContexts,
+  type CheckRun,
+  type ChecksState,
+} from "./review-gate.js";
+import { maxBehindFromToml } from "./config-review.js";
 import {
   DEFAULT_PROTECTED_PATH_RULES,
   parseProtectedPathRules,
@@ -18,6 +28,7 @@ export type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 
 const API = "https://api.github.com";
 const RULE_PATH = ".github/kit-protected-paths.json";
+const CONFIG_PATH = ".kit.toml";
 const MAX_PAGES = 30;
 
 class NotFound extends Error {}
@@ -73,7 +84,12 @@ export interface GateReads {
   fileCount: number;
   truncated: boolean;
   checks: ChecksState | null;
-  main: { branch: string; sha: string; red: string[] } | null;
+  /** red and inFlight name the checks the branch's rules require (MAIN_CHECKS as the floor). */
+  main: { branch: string; sha: string; red: string[]; inFlight: string[] } | null;
+  /** Commits the default branch's head has that the pull request's head does not; null unread. */
+  behind: number | null;
+  /** `[review] max_behind` in the default branch's .kit.toml; undefined when unset. */
+  maxBehind?: number;
   rules: ProtectedPathRules;
   /** "repo" when the default branch has the rule file, "default" for kit's built-in rules. */
   rulesSource: "repo" | "default" | "unread";
@@ -135,7 +151,35 @@ async function readMain(reader: GitHubReader, repo: string, reads: GateReads) {
   };
   const sha = String(head.sha ?? "");
   if (!SHA.test(sha)) throw new Error(`the default branch ${branch} has no head commit`);
-  reads.main = { branch, sha, red: mainRed(await readRuns(reader, repo, sha)) };
+  const rules = await reader.paged(`/repos/${repo}/rules/branches/${encodeURIComponent(branch)}`);
+  if (rules.truncated) throw new Error(`more than ${MAX_PAGES * 100} rules on ${branch}`);
+  const names = mainCheckNames(requiredContexts(rules.items));
+  const runs = await readRuns(reader, repo, sha);
+  reads.main = { branch, sha, red: mainRed(runs, names), inFlight: mainInFlight(runs, names) };
+}
+
+async function readBehind(reader: GitHubReader, repo: string, head: string, reads: GateReads) {
+  const main = reads.main?.sha;
+  if (!main) throw new Error("the default branch was not read");
+  const cmp = (await reader.get(`/repos/${repo}/compare/${main}...${head}`)) as {
+    behind_by?: unknown;
+  };
+  if (!Number.isInteger(cmp.behind_by)) throw new Error("the comparison has no behind_by");
+  reads.behind = cmp.behind_by as number;
+}
+
+async function readMaxBehind(reader: GitHubReader, repo: string, reads: GateReads) {
+  const ref = reads.main?.sha;
+  if (!ref) throw new Error("the default branch was not read");
+  try {
+    const text = await reader.get(
+      `/repos/${repo}/contents/${CONFIG_PATH}?ref=${ref}`,
+      "application/vnd.github.raw+json",
+    );
+    reads.maxBehind = maxBehindFromToml(String(text));
+  } catch (error) {
+    if (!(error instanceof NotFound)) throw error;
+  }
 }
 
 async function readRules(reader: GitHubReader, repo: string, reads: GateReads) {
@@ -176,6 +220,7 @@ export async function readGate(reader: GitHubReader, repo: string, n: number): P
     truncated: false,
     checks: null,
     main: null,
+    behind: null,
     rules: DEFAULT_PROTECTED_PATH_RULES,
     rulesSource: "unread",
     unread: [],
@@ -191,6 +236,16 @@ export async function readGate(reader: GitHubReader, repo: string, n: number): P
   });
   await attempt(reads, "the default branch's CI", () => readMain(reader, repo, reads));
   await attempt(reads, `${RULE_PATH} on the default branch`, () => readRules(reader, repo, reads));
+  await attempt(reads, `${CONFIG_PATH} [review] on the default branch`, () =>
+    readMaxBehind(reader, repo, reads),
+  );
+  // How far behind is a report; it is only needed for a verdict when max_behind is set.
+  const behind: GateReads = { ...reads, unread: [] };
+  await attempt(behind, "how far the head is behind the default branch", () =>
+    readBehind(reader, repo, head, behind),
+  );
+  reads.behind = behind.behind;
+  if (reads.maxBehind !== undefined) reads.unread.push(...behind.unread);
   await attempt(reads, "the pull request again", async () => {
     const now = asPull(await reader.get(`/repos/${repo}/pulls/${n}`)).headSha;
     if (now !== head)

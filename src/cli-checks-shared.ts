@@ -262,4 +262,17 @@ export async function autoInstallScanners(config: kitConfig, live: boolean): Pro
         .join(", ")} so its scan can run${c.reset}`,
     );
   }
+  // A scanner whose triage could not run because Claude Code is absent (kit writes its triage
+  // skill only into an existing ~/.claude) stays missing; say so here, not only in its row.
+  const { CLAUDE_CODE_NOT_DETECTED } = await import("./triage.js");
+  const skipped = results.filter(
+    (r) => r.action === "blocked" && r.detail.includes(CLAUDE_CODE_NOT_DETECTED),
+  );
+  if (live && skipped.length) {
+    console.log(
+      `  ${c.yellow}⚠${c.reset} ${c.dim}auto-install ${CLAUDE_CODE_NOT_DETECTED}: ${skipped
+        .map((r) => r.name)
+        .join(", ")} not installed (no ~/.claude, so kit wrote no triage skill there)${c.reset}`,
+    );
+  }
 }
