@@ -8,10 +8,11 @@ code in either direction.
 Everything below lives in `.kit.toml` at the project root. `kit config sections` prints the same
 list in the terminal, marking which ones this repo already declares.
 
-kit accepts **29 sections**.
+kit accepts **30 sections**.
 
 | Section | What it configures | Set up with |
 | --- | --- | --- |
+| [`[agent]`](#agent) | Who owns this repo's agent workflow: the person or team who answers for what its agents do. | `kit check` |
 | [`[agent_config]`](#agent_config) | How `kit agent-config` generates the rules files agents read (CLAUDE.md, AGENTS.md, …). | `kit agent-config` |
 | [`[air_gap]`](#air_gap) | No-egress posture: mirrors, offline threat data, and offline provenance verification. | [docs](AIR_GAP.md) |
 | [`[anon_access]`](#anon_access) | Database tables that the public anon role may read on purpose, each with a reason. | `kit check --category security` |
@@ -41,6 +42,19 @@ kit accepts **29 sections**.
 | [`[upstream]`](#upstream) | Adds or overrides the release sources kit upstream watches: npm packages and GitHub repos per service, or disables a built-in one. | `kit upstream check` |
 | [`[version]`](#version) | Schema version of this file, as a top-level integer. | `kit config migrate` |
 | [`[web]`](#web) | Web-search provider used by the features that need one. | [docs](PERFORMANCE_AND_DIAGNOSTICS.md) |
+
+## agent
+
+Who owns this repo's agent workflow: the person or team who answers for what its agents do.
+
+**What it buys.** `kit check` names the owner (row `agent workflow owner`) instead of warning that no one answers for `.claude/`, `.codex/`, `AGENTS.md` or `.github/hooks/`. CODEOWNERS covering those files satisfies the row too.
+
+```toml
+[agent]
+owner = "@acme/platform"
+```
+
+Set up with `kit check`.
 
 ## agent_config
 
