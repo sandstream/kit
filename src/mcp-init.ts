@@ -1,10 +1,12 @@
 /** Generate the MCP kit_init result, creating .kit.toml exclusively when requested. */
+import { existsSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { writeFileExclusive } from "./utils/exclusive-file.js";
 import { detectStack } from "./stack-detector.js";
 import { generateToml } from "./toml-generator.js";
-import { resolveInitServices } from "./user-defaults.js";
+import { resolveInitSecretStore, resolveInitServices } from "./user-defaults.js";
+import { detectSecretStore } from "./vault-meta.js";
 
 async function configExists(path: string): Promise<boolean> {
   try {
@@ -36,7 +38,12 @@ export async function generateMcpInit(cwd?: string, dryRun?: boolean) {
     applied: appliedDefaults,
     unknown: unknownDefaults,
   } = resolveInitServices(detected);
-  const { toml: generatedConfig, gaps: configGaps } = generateToml(stack);
+  const detectedStore = await detectSecretStore(async (p) => existsSync(resolve(workDir, p)));
+  const storeRes = resolveInitSecretStore(undefined, detectedStore);
+  const { toml: generatedConfig, gaps: configGaps } = generateToml(
+    stack,
+    storeRes.store ? { secretsStore: storeRes.store } : undefined,
+  );
   const gaps = offeredServices.length
     ? [
         {

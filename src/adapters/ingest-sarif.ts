@@ -215,6 +215,25 @@ function verifySarifSources(finding: SarifFinding, malformed: boolean): SarifFin
   };
 }
 
+function sarifFindingProvenance(run: SarifRun, res: SarifResult, pattern: unknown, tool: string) {
+  // Grype writes compatibility positions even when its findings have no source line.
+  const grype = tool.toLowerCase() === "grype";
+  const { evidence, malformed } = sarifSourceEvidence(
+    res.locations,
+    run.artifacts,
+    pattern,
+    res.properties?.[SARIF_REPORTED_SOURCES_PROPERTY],
+    !grype,
+  );
+  const nested = res.properties?.[SARIF_FINDING_SOURCES_PROPERTY];
+  const sourceDetails = readSarifFindingSources(grype ? undefined : nested);
+  return {
+    evidence,
+    sources: sourceDetails.sources,
+    malformed: malformed || sourceDetails.malformed || (grype && nested !== undefined),
+  };
+}
+
 function readSarifFinding(
   run: SarifRun,
   res: SarifResult,
@@ -223,21 +242,16 @@ function readSarifFinding(
   requireFindingEvidence: boolean,
 ): SarifFinding | undefined {
   const driver = run.tool?.driver;
+  const tool = driver?.name ?? "sarif";
   const { ruleId, pattern, malformed: malformedRule } = sarifRuleIdentity(res, driver?.rules);
-  const { evidence, malformed } = sarifSourceEvidence(
-    res.locations,
-    run.artifacts,
-    pattern,
-    res.properties?.[SARIF_REPORTED_SOURCES_PROPERTY],
-  );
-  const sourceDetails = readSarifFindingSources(res.properties?.[SARIF_FINDING_SOURCES_PROPERTY]);
-  const malformedSource = malformed || sourceDetails.malformed || malformedRule;
+  const { evidence, sources, malformed } = sarifFindingProvenance(run, res, pattern, tool);
+  const malformedSource = malformed || malformedRule;
   tally.malformedEvidence ||= malformedSource;
   if (SARIF_NOT_FAILED.has(String(res.kind)) || leftOutBySuppression(res.suppressions, tally))
     return undefined;
   const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
-  const finding = sarifFinding(driver?.name ?? "sarif", res, ruleId, rule, evidence);
-  if (sourceDetails.sources.length) finding.findingSources = sourceDetails.sources;
+  const finding = sarifFinding(tool, res, ruleId, rule, evidence);
+  if (sources.length) finding.findingSources = sources;
   return requireFindingEvidence ? verifySarifSources(finding, malformedSource) : finding;
 }
 

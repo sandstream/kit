@@ -100,6 +100,7 @@ const HELP_ROWS = [
   PIP_AND_GEM_HELP,
   "  kit triage brew <formula>            Evaluate Homebrew formula or cask (resolves upstream repo, then repo-scores)",
   "  kit triage repo <github-url>         Evaluate GitHub repository",
+  "  kit triage repo <url> --then-scan    Then shallow-clone it (no hooks), kit scan --strict, delete, receipt",
   "  kit triage model <path>              Evaluate an untrusted AI artifact (model weights / dataset) before loading",
   "  kit triage model <path> --scan-bytes + byte-level malware scan via a local ClamAV delegate (clean/malicious/gap; never a silent pass)",
   "  kit triage skill <path|name>         Evaluate Claude Code / agent skill",
@@ -236,7 +237,8 @@ export async function cmdTriage(): Promise<boolean> {
   const args = process.argv.slice(3);
   const sandbox = hasFlag(args, "--sandbox");
   const deep = hasFlag(args, "--deep");
-  const filtered = args.filter((a) => a !== "--sandbox" && a !== "--deep");
+  const thenScan = hasFlag(args, "--then-scan");
+  const filtered = args.filter((a) => a !== "--sandbox" && a !== "--deep" && a !== "--then-scan");
   const typeArg = filtered[0];
   // `check-deps` is a pre-commit subcommand handled below before we narrow
   // to TriageType; the rest of this function works against TriageType only.
@@ -266,7 +268,39 @@ export async function cmdTriage(): Promise<boolean> {
     console.error(`${c.red}Target required for triage ${type}${c.reset}`);
     return false;
   }
+  return thenScan
+    ? evaluateThenScan(type, target, sandbox, deep)
+    : evaluate(type, target, sandbox, deep);
+}
+
+/** `--then-scan` applies to `repo`; for any other type it is ignored, with a note. */
+function evaluateThenScan(type: TriageType, target: string, sandbox: boolean, deep: boolean) {
+  if (type === "repo") return evaluateRepoThenScan(target);
+  console.log(`${c.dim}(--then-scan only applies to repo; ignored)${c.reset}`);
   return evaluate(type, target, sandbox, deep);
+}
+
+/** `--then-scan`: metadata triage, then a hook-free clone, `kit scan --strict`, delete, receipt. */
+async function evaluateRepoThenScan(target: string): Promise<boolean> {
+  const { triageRepoThenScan } = await import("../triage-then-scan.js");
+  console.log(
+    `${c.bold}Running triage on repo: ${redactSecrets(target)} (--then-scan)${c.reset}\n`,
+  );
+  const { receipt, file } = await triageRepoThenScan(target, {
+    cwd: process.cwd(),
+    metadata: async () => {
+      const result = await runTriage("repo", target);
+      console.log(result.output);
+      return result.passed;
+    },
+  });
+  if (receipt.metadata_triage === "failed")
+    console.log(`\n${c.yellow}Metadata triage failed: nothing was cloned.${c.reset}`);
+  if (receipt.error) console.error(`${c.red}${sanitizeDisplayText(receipt.error)}${c.reset}`);
+  if (file)
+    console.log(`${c.dim}Receipt: ${file} (clone deleted: ${receipt.clone_deleted})${c.reset}`);
+  if (!receipt.passed) return false;
+  return recordTriageRun("repo", target, false, false);
 }
 
 /** For `skill`, a bare name means the local `.claude/skills/<name>`; other types are unchanged. */
