@@ -2,7 +2,7 @@
 "aqua:aquasecurity/trivy" = "0.76.2"
 "aqua:boyter/scc" = "4.1.0"
 "aqua:hadolint/hadolint" = "2.15.1"
-"aqua:trufflesecurity/trufflehog" = "3.100.0"
+"aqua:trufflesecurity/trufflehog" = "3.100.1"
 node = "26"
 "npm:jscpd" = "5.4.3"
 "npm:license-checker" = "25.0.1"

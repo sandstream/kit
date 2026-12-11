@@ -113,7 +113,7 @@ The 7.x line starts with one breaking change to the skill fingerprint.
   and MCP skills per file. `kit triage skill` names native executables and fails a script that
   tampers with a security control. `kit panic` lists the project's own secrets and the accounts
   behind its agent harnesses. Findings about the machine no longer flood the action list: they are
-  filed once per repository, one action per plugin or file. Semgrep 1.186.0, Trivy 0.76.2 and TruffleHog 3.100.0 are the pinned
+  filed once per repository, one action per plugin or file. Semgrep 1.186.0, Trivy 0.76.2 and TruffleHog 3.100.1 are the pinned
   scanners, and `cross-spawn` is overridden to 7.1.0 (GHSA-ghv9-86vm-4v8m). Things to know before you
   update: `gate-bash` now refuses commands that turn off or weaken a security control, reads a
   command sent as a list of words as a shell would, and blocks a shell command it cannot read in
