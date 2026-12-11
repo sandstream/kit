@@ -83,29 +83,40 @@ function configItem(
   };
 }
 
-function policyItems(config: Config): PostureItem[] {
-  const items: PostureItem[] = [];
-  const policy = config.policy;
-  if (policy?.default_mode === "read-only")
-    items.push(
-      configItem(
-        "policy.default_mode",
-        "kit refuses its own write commands: the repository is read-only.",
-        "policy.default_mode",
-      ),
-    );
-  if (policy?.untriaged_scripts === "deny")
-    items.push(
-      configItem(
-        "policy.untriaged_scripts",
-        "An install that runs lifecycle scripts kit has not triaged is refused.",
-        "policy.untriaged_scripts",
-      ),
-    );
-  for (const [vendor, ops] of Object.entries(policy?.agent_writes ?? {}).sort(([a], [b]) =>
-    a.localeCompare(b),
-  ))
-    items.push(
+/** Rules that are one key with one value in `.kit.toml`: [key, is it set, what it forbids]. */
+const SWITCHES: [string, (c: Config) => boolean, string][] = [
+  [
+    "policy.default_mode",
+    (c) => c.policy?.default_mode === "read-only",
+    "kit refuses its own write commands: the repository is read-only.",
+  ],
+  [
+    "policy.untriaged_scripts",
+    (c) => c.policy?.untriaged_scripts === "deny",
+    "An install that runs lifecycle scripts kit has not triaged is refused.",
+  ],
+  [
+    "air_gap.enabled",
+    (c) => c.air_gap?.enabled === true,
+    "kit makes no request to a public registry, advisory feed or API; it uses the configured mirrors only.",
+  ],
+  [
+    "governance.approval.production_writes",
+    (c) => c.governance?.approval?.production_writes === true,
+    "A production write does not run without a person's approval.",
+  ],
+  [
+    "governance.approval.secret_rotations",
+    (c) => c.governance?.approval?.secret_rotations === true,
+    "A secret rotation does not run without a person's approval.",
+  ],
+];
+
+function agentWriteItems(config: Config): PostureItem[] {
+  const writes = Object.entries(config.policy?.agent_writes ?? {});
+  return writes
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([vendor, ops]) =>
       configItem(
         `policy.agent_writes.${vendor}`,
         ops.length === 0
@@ -115,99 +126,84 @@ function policyItems(config: Config): PostureItem[] {
         { values: [...ops].sort() },
       ),
     );
-  if (config.air_gap?.enabled === true)
-    items.push(
-      configItem(
-        "air_gap.enabled",
-        "kit makes no request to a public registry, advisory feed or API; it uses the configured mirrors only.",
-        "air_gap.enabled",
-      ),
-    );
-  const days = config.supply_chain?.min_release_age_days ?? 14;
-  if (days > 0) {
-    const hold = config.supply_chain?.min_release_age_enforce !== false;
-    items.push(
-      configItem(
-        "supply_chain.min_release_age_days",
-        `A dependency release younger than ${days} day(s) ${hold ? "holds back the triage pass" : "is warned about, not held"}.`,
-        "supply_chain.min_release_age_days",
-        config.supply_chain?.min_release_age_days === undefined
-          ? { reason: "kit default (14 days); not set in .kit.toml" }
-          : {},
-      ),
-    );
+}
+
+/** The `[supply_chain]` cooling period, kit's 14-day default included; none when it is 0. */
+function coolingItems(config: Config): PostureItem[] {
+  const set = config.supply_chain?.min_release_age_days;
+  const days = set ?? 14;
+  if (days <= 0) return [];
+  const hold = config.supply_chain?.min_release_age_enforce !== false;
+  const effect = hold ? "holds back the triage pass" : "is warned about, not held";
+  const key = "supply_chain.min_release_age_days";
+  const extra = set === undefined ? { reason: "kit default (14 days); not set in .kit.toml" } : {};
+  return [
+    configItem(key, `A dependency release younger than ${days} day(s) ${effect}.`, key, extra),
+  ];
+}
+
+/** `[governance]` applies only when it is enabled; its rules are listed either way. */
+function governanceOff(config: Config): Partial<PostureItem> {
+  return config.governance?.enabled === true
+    ? {}
+    : { in_force: false, reason: "[governance] enabled is not true" };
+}
+
+function accessItems(config: Config): PostureItem[] {
+  const off = governanceOff(config);
+  return (["dev", "staging", "prod"] as const).flatMap((env) => {
+    const access = config.governance?.access?.[env];
+    const denied = (["read", "write", "delete"] as const).filter((op) => access?.[op] === false);
+    if (denied.length === 0) return [];
+    const key = `governance.access.${env}`;
+    const forbids = `Agent operations of these kinds on ${env} are refused.`;
+    return [configItem(key, forbids, key, { values: denied, ...off })];
+  });
+}
+
+const LIMITS = [
+  "max_tokens_per_day",
+  "max_operations_per_hour",
+  "max_session_minutes",
+  "max_tool_calls_per_session",
+  "max_child_agents",
+] as const;
+
+function limitItems(config: Config): PostureItem[] {
+  const off = governanceOff(config);
+  const ops = config.governance?.approval?.destructive_operations ?? [];
+  const approval = "governance.approval.destructive_operations";
+  const items =
+    ops.length === 0
+      ? []
+      : [
+          configItem(
+            approval,
+            "These operations do not run without a person's approval.",
+            approval,
+            { values: [...ops].sort(), ...off },
+          ),
+        ];
+  for (const key of LIMITS) {
+    const value = config.governance?.agent?.[key];
+    if (typeof value !== "number") continue;
+    const forbids = `An agent past its limit ${key} = ${value} is refused further operations.`;
+    items.push(configItem(`governance.agent.${key}`, forbids, `governance.agent.${key}`, off));
   }
   return items;
 }
 
-function governanceItems(config: Config): PostureItem[] {
-  const gov = config.governance;
-  if (!gov) return [];
-  const on = gov.enabled === true;
-  const off = on ? {} : { in_force: false, reason: "[governance] enabled is not true" };
-  const items: PostureItem[] = [];
-  for (const env of ["dev", "staging", "prod"] as const) {
-    const access = gov.access?.[env];
-    if (!access) continue;
-    const denied = (["read", "write", "delete"] as const).filter((op) => access[op] === false);
-    if (denied.length > 0)
-      items.push(
-        configItem(
-          `governance.access.${env}`,
-          `Agent operations of these kinds on ${env} are refused.`,
-          `governance.access.${env}`,
-          { values: denied, ...off },
-        ),
-      );
-  }
-  const ops = gov.approval?.destructive_operations ?? [];
-  if (ops.length > 0)
-    items.push(
-      configItem(
-        "governance.approval.destructive_operations",
-        "These operations do not run without a person's approval.",
-        "governance.approval.destructive_operations",
-        { values: [...ops].sort(), ...off },
-      ),
-    );
-  if (gov.approval?.production_writes === true)
-    items.push(
-      configItem(
-        "governance.approval.production_writes",
-        "A production write does not run without a person's approval.",
-        "governance.approval.production_writes",
-        off,
-      ),
-    );
-  if (gov.approval?.secret_rotations === true)
-    items.push(
-      configItem(
-        "governance.approval.secret_rotations",
-        "A secret rotation does not run without a person's approval.",
-        "governance.approval.secret_rotations",
-        off,
-      ),
-    );
-  const limits = gov.agent ?? {};
-  for (const key of [
-    "max_tokens_per_day",
-    "max_operations_per_hour",
-    "max_session_minutes",
-    "max_tool_calls_per_session",
-    "max_child_agents",
-  ] as const) {
-    const value = limits[key];
-    if (typeof value === "number")
-      items.push(
-        configItem(
-          `governance.agent.${key}`,
-          `An agent past its limit ${key} = ${value} is refused further operations.`,
-          `governance.agent.${key}`,
-          off,
-        ),
-      );
-  }
-  return items;
+function configRules(config: Config): PostureItem[] {
+  const switches = SWITCHES.filter(([, on]) => on(config)).map(([key, , forbids]) =>
+    configItem(key, forbids, key, key.startsWith("governance.") ? governanceOff(config) : {}),
+  );
+  return [
+    ...switches,
+    ...agentWriteItems(config),
+    ...coolingItems(config),
+    ...accessItems(config),
+    ...limitItems(config),
+  ];
 }
 
 async function configItems(
@@ -216,7 +212,7 @@ async function configItems(
   if (!existsSync(join(root, KIT_TOML))) return { status: "absent", items: [] };
   try {
     const config = await loadConfig(join(root, KIT_TOML));
-    return { status: "present", items: [...policyItems(config), ...governanceItems(config)] };
+    return { status: "present", items: configRules(config) };
   } catch {
     return { status: "invalid", items: [] };
   }
