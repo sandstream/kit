@@ -29,7 +29,7 @@ export interface InstallResult {
 export function miseErrorDetail(message: string, stderr = ""): string {
   const firstMsg = message.split("\n")[0];
   if (/ENOENT/.test(firstMsg)) {
-    return "mise is not installed — kit installs and pins tool versions with it. Install mise (brew install mise, or: curl https://mise.run | sh) and re-run, or install the tool yourself.";
+    return "mise is not installed — kit installs and pins tool versions with it. Install mise (brew install mise, or in a container: curl -fsSL https://mise.run -o /tmp/mise-install.sh && MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh) and re-run, or install the tool yourself.";
   }
   const combined = `${message}\n${stderr}`;
   if (/not trusted|mise trust/i.test(combined)) {
@@ -121,14 +121,17 @@ const defaultMiseExecDeps: MiseExecDeps = {
  * config if cwd is home directory" (`mise help use`, mise v2026.6.11). kit ran it with neither, so a
  * run from `~` wrote the user's global `~/.config/mise/config.toml`. kit now always passes
  * `--path <file>` ("Specify a path to a config file or directory"), and refuses in the home
- * folder, where even `~/mise.toml` would apply to every project below it. An existing `.mise.toml`
- * is reused when there is no `mise.toml`, so kit does not create a second config beside it.
+ * folder, where even `~/mise.toml` would apply to every project below it. When the repo already has
+ * `mise.toml` or `.mise.toml`, that file is reused; otherwise pins go to gitignored
+ * `mise.local.toml` so `kit fix` does not leave an untracked `mise.toml` in cloud or local runs.
  */
 export function miseUseTarget(cwd: string, home: string): string | null {
   if (sameIdentity(identityOf(cwd), identityOf(home))) return null;
   const plain = join(cwd, "mise.toml");
+  if (existsSync(plain)) return plain;
   const dotted = join(cwd, ".mise.toml");
-  return !existsSync(plain) && existsSync(dotted) ? dotted : plain;
+  if (existsSync(dotted)) return dotted;
+  return join(cwd, "mise.local.toml");
 }
 
 /** Backends whose `latest` mise resolves through a package manager kit must never let it run. */
@@ -209,6 +212,53 @@ const defaultDeps: InstallDeps = {
  * that has consumed an elevation (the `--no-triage` override) — it is audit-
  * logged at the command layer.
  */
+async function installOneTool(
+  status: ToolStatus,
+  deps: InstallDeps,
+  opts: { skipTriage?: boolean },
+): Promise<InstallResult> {
+  if (status.ok) {
+    return {
+      name: status.name,
+      action: "already_ok",
+      detail: `${status.installed} satisfies ${status.required}`,
+    };
+  }
+  // `latest` is policy, not a version: resolve it to the newest cooled release, or refuse.
+  // Never fall back to handing mise `latest` (mise-version.ts says why).
+  const resolved = await deps.resolveVersion(status.name, status.required);
+  if (resolved.kind === "refused") {
+    return { name: status.name, action: "failed", detail: resolved.reason };
+  }
+  // Triage the exact version kit installs, not whatever the registry calls latest today.
+  const gateRef = resolved.kind === "resolved" ? `${status.name}@${resolved.version}` : status.name;
+  const verdict = opts.skipTriage ? undefined : await deps.gateInstall(gateRef);
+  if (verdict?.decision === "blocked") {
+    return { name: status.name, action: "blocked", detail: verdict.reason };
+  }
+  const warned = warningsOf(verdict);
+  const { ok, detail } = await deps.miseInstall(status.name, resolved.version);
+  if (!ok) {
+    return { name: status.name, action: "failed", detail, ...warned };
+  }
+  // Re-check that installed version satisfies requirement
+  const [verified] = await deps.checkTools({ [status.name]: status.required });
+  if (verified.ok) {
+    return {
+      name: status.name,
+      action: "installed",
+      detail: `${verified.installed} satisfies ${status.required}`,
+      ...warned,
+    };
+  }
+  return {
+    name: status.name,
+    action: "failed",
+    detail: `Installed ${verified.installed ?? "unknown"} but need ${status.required}`,
+    ...warned,
+  };
+}
+
 export async function installTools(
   tools: ToolConfig,
   deps: InstallDeps = defaultDeps,
@@ -228,54 +278,11 @@ export async function installTools(
   const results: InstallResult[] = [];
 
   for (const status of statuses) {
-    if (status.ok) {
-      results.push({
-        name: status.name,
-        action: "already_ok",
-        detail: `${status.installed} satisfies ${status.required}`,
-      });
-      continue;
-    }
-
-    // `latest` is policy, not a version: resolve it to the newest cooled release, or refuse.
-    // Never fall back to handing mise `latest` (mise-version.ts says why).
-    const resolved = await deps.resolveVersion(status.name, status.required);
-    if (resolved.kind === "refused") {
-      results.push({ name: status.name, action: "failed", detail: resolved.reason });
-      continue;
-    }
-    // Triage the exact version kit installs, not whatever the registry calls latest today.
-    const gateRef =
-      resolved.kind === "resolved" ? `${status.name}@${resolved.version}` : status.name;
-    const verdict = opts.skipTriage ? undefined : await deps.gateInstall(gateRef);
-    if (verdict?.decision === "blocked") {
-      results.push({ name: status.name, action: "blocked", detail: verdict.reason });
-      continue;
-    }
-    const warned = warningsOf(verdict);
-
-    const { ok, detail } = await deps.miseInstall(status.name, resolved.version);
-    if (!ok) {
-      results.push({ name: status.name, action: "failed", detail, ...warned });
-      continue;
-    }
-
-    // Re-check that installed version satisfies requirement
-    const [verified] = await deps.checkTools({ [status.name]: status.required });
-    if (verified.ok) {
-      results.push({
-        name: status.name,
-        action: "installed",
-        detail: `${verified.installed} satisfies ${status.required}`,
-        ...warned,
-      });
-    } else {
-      results.push({
-        name: status.name,
-        action: "failed",
-        detail: `Installed ${verified.installed ?? "unknown"} but need ${status.required}`,
-        ...warned,
-      });
+    try {
+      results.push(await installOneTool(status, deps, opts));
+    } catch (err: unknown) {
+      const detail = err instanceof Error ? err.message : String(err);
+      results.push({ name: status.name, action: "failed", detail });
     }
   }
 

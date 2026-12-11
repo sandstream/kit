@@ -56,6 +56,19 @@ artifact `kit-report.xml`). Enforce it:
 - **Data Center server-side (true enforce):** a pre-receive hook rejects the
   push. Same division of labor: kit runs in it; admins install it.
 
+## Cloud and container agent sessions
+
+When running kit inside an ephemeral Linux container (for example a Claude Code cloud session):
+
+1. **Install `mise` before `kit fix`** (as `root`, install into `/usr/local/bin/mise` so every subshell finds it):
+   ```sh
+   curl -fsSL https://mise.run -o /tmp/mise-install.sh
+   MISE_INSTALL_PATH=/usr/local/bin/mise sh /tmp/mise-install.sh
+   kit fix
+   ```
+2. **Allow scanner binary downloads when desired:** inside an agent session, kit skips downloading `bumblebee` by default (`KIT_ALLOW_DOWNLOAD` is off). Set `KIT_ALLOW_DOWNLOAD=1` in the container environment if you want `kit check` to download the pinned `bumblebee` binary automatically (or pre-install it and set `KIT_BUMBLEBEE_BIN`).
+3. **Clean working tree:** `kit fix` writes local tool pins to `mise.local.toml` when no `mise.toml` or `.mise.toml` exists, and adds both `.kit-triage.jsonl` and `mise.local.toml` to `.gitignore` so cloud stop-hooks do not see untracked state files.
+
 ## What kit does and does not do
 
 - **Does:** run as a host-agnostic gate (`kit ci`), generate GitLab/Bitbucket
