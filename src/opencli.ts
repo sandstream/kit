@@ -30,7 +30,8 @@ import {
   type CommandTier,
   type CommandAudience,
 } from "./cli.js";
-import { COMMAND_FLAGS, flagsWithoutValuesForCommand } from "./flag-surface.js";
+import { COMMAND_FLAGS } from "./flag-surface.js";
+import { flagsWithoutValuesForCommand } from "./flag-surface-bare.js";
 import { KIT_MCP_TOOLS } from "./mcp-server.js";
 import { BARE_GLOBAL_FLAGS, GLOBAL_FLAGS } from "./utils/flags.js";
 import { AUTH_FLAGS, authBareFlags } from "./auth-arguments.js";

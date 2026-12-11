@@ -24,10 +24,10 @@ command has a tier _and_ a help entry, so the surface can never silently drift.
 
 ### Current tiers
 
-53 commands are `stable` and 32 are `experimental`: `adr`, `agent-plugins`, `agent-text`, `bootstrap`, `broker`,
+53 commands are `stable` and 33 are `experimental`: `adr`, `agent-plugins`, `agent-text`, `bootstrap`, `broker`,
 `browser`, `coverage`, `decisions`, `gate-bash`, `gate-egress`, `gate-env`, `gate-fs`, `gate-limits`,
 `guard`, `guard-observe`, `identity`, `insight`, `map`, `mod`, `monkey-test`, `panic`,
-`policy`, `profile`, `rig`, `scope`, `services`, `skill`, `slopsquat`, `team`, `tools`,
+`policy`, `posture`, `profile`, `rig`, `scope`, `services`, `skill`, `slopsquat`, `team`, `tools`,
 `upstream` and `worktree-gates`. `kit <cmd> --help`
 marks an experimental command.
 

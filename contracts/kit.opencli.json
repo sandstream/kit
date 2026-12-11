@@ -2377,6 +2377,20 @@
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
+    "posture": {
+      "kind": "command",
+      "summary": "What this repository forbids today, for a person signing off risk: .kit.toml policy, the signed profile scope (egress, secrets), the gates each harness runs (Claude Code, Codex, Copilot) and protected paths, each with its source, file and whether it is in force. Read-only, deterministic, no model (--json)",
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "all",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "profile": {
       "commands": {
         "check": {
