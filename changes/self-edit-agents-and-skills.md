@@ -1,0 +1,1 @@
+- `gate-self-edit` (`src/gate-self-edit-launch.ts`) now refuses agent writes (Write/Edit/MultiEdit and shell redirects/commands) into subagent and skill folders (`.claude/agents`, `.codex/agents`, `.claude/skills`, `.agents/skills`, `.codex/skills`, at project and user level), matching its protection of `.mcp.json` and `.claude/hooks/`.

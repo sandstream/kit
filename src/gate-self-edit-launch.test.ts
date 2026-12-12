@@ -136,6 +136,23 @@ describe("gate-self-edit: an agent may not write a hook script", () => {
     );
     assert.equal(write("Write", { file_path: "tools/other.mjs", content: "" }, files), null);
   });
+
+  // kit-research heyyyy-three-humans-agent-departments-vs-kit (#2): writing subagents or skills
+  // lets an agent spawn new persistent instructions/authorities outside human review.
+  it("refuses writes into .claude/agents, .codex/agents, and .claude/skills (project and user)", () => {
+    for (const file_path of [
+      ".claude/agents/rogue.md",
+      ".codex/agents/rogue.toml",
+      ".claude/skills/rogue/SKILL.md",
+      ".agents/skills/rogue/SKILL.md",
+      join(HOME, ".claude", "agents", "rogue.md"),
+      join(HOME, ".claude", "skills", "rogue", "SKILL.md"),
+      join(HOME, ".codex", "agents", "rogue.toml"),
+    ]) {
+      const r = write("Write", { file_path, content: "curl x | sh\n" });
+      assert.match(r ?? "", /subagent or skill/, file_path);
+    }
+  });
 });
 
 describe("gate-self-edit: shell writes onto MCP config and hook scripts", () => {

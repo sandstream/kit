@@ -200,10 +200,36 @@ function referencedHookScripts(at: LaunchWriteContext): string[] {
   });
 }
 
+function agentOrSkillDirs(at: LaunchWriteContext): Array<{ dir: string; label: string }> {
+  const dirs: Array<{ dir: string; label: string }> = [
+    { dir: resolve(at.cwd, ".claude", "agents"), label: ".claude/agents" },
+    { dir: resolve(at.cwd, ".codex", "agents"), label: ".codex/agents" },
+    { dir: resolve(at.cwd, ".claude", "skills"), label: ".claude/skills" },
+    { dir: resolve(at.cwd, ".agents", "skills"), label: ".agents/skills" },
+    { dir: resolve(at.cwd, ".codex", "skills"), label: ".codex/skills" },
+    { dir: join(at.home, ".claude", "agents"), label: "~/.claude/agents" },
+    { dir: join(at.home, ".claude", "skills"), label: "~/.claude/skills" },
+    { dir: join(at.home, ".agents", "skills"), label: "~/.agents/skills" },
+    { dir: join(at.home, ".codex", "agents"), label: "~/.codex/agents" },
+    { dir: join(at.home, ".codex", "skills"), label: "~/.codex/skills" },
+  ];
+  if (at.codexHome) {
+    dirs.push(
+      { dir: join(at.codexHome, "agents"), label: "$CODEX_HOME/agents" },
+      { dir: join(at.codexHome, "skills"), label: "$CODEX_HOME/skills" },
+    );
+  }
+  return dirs;
+}
+
 function hookScriptRefusal(abs: string, at: LaunchWriteContext): string | null {
   const dirs = [resolve(at.cwd, ".claude", "hooks"), join(at.home, ".claude", "hooks")];
   if (dirs.some((dir) => inside(dir, abs))) {
     return `the write would create or change ${relative(at.cwd, abs) || abs} under .claude/hooks; ${HOOK_PERSON}`;
+  }
+  const hitDir = agentOrSkillDirs(at).find(({ dir }) => inside(dir, abs));
+  if (hitDir) {
+    return `the write would create or change a subagent or skill (${relative(at.cwd, abs) || abs}) under ${hitDir.label}; a person adds or changes subagents and skills, not the agent`;
   }
   if (referencedHookScripts(at).some((p) => samePath(p, abs))) {
     return `the write would change ${relative(at.cwd, abs) || abs}, which a hook runs; ${HOOK_PERSON}`;
@@ -245,7 +271,10 @@ function launchFileName(at: LaunchWriteContext): RegExp {
   const names = [String.raw`\.mcp\.json\b`, String.raw`\.claude\.json\b`];
   const bases = new Set(referencedHookScripts(at).map((p) => p.split(/[\\/]/).pop() ?? ""));
   for (const base of bases) if (/\.\w+$/.test(base)) names.push(`${escapeRegExp(base)}(?![\\w.-])`);
-  return new RegExp(`${START}(?:${names.join("|")})|\\.claude[\\\\/]hooks[\\\\/]`, "i");
+  return new RegExp(
+    `${START}(?:${names.join("|")})|\\.(?:claude|codex)[\\\\/](?:hooks|agents|skills)[\\\\/]|\\.agents[\\\\/]skills[\\\\/]`,
+    "i",
+  );
 }
 
 /** A Claude Code settings file or a Codex `config.toml`, as a shell command names it. */
