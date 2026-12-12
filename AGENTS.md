@@ -191,6 +191,7 @@ a row that names its PR by number.
 | Say macOS is unverified in the PR | prose: judgement | on main |
 | A scanner pin is outside its cooling period | `src/scanner-pin-cooling.test.ts` | on main |
 | A manual scanner bump uses the branch `upstream/<tool>-<version>` | prose: judgement | on main |
+| Cooled scanner bumps are applied weekly and proposed in one bot PR from `upstream/scanner-bumps`; what needs a person is skipped, not half-applied | `.github/workflows/upstream-watch.yml`, `src/upstream-bump.test.ts`, `src/upstream-bump-pr.test.ts` | #1529 |
 | Do not edit `CHANGELOG.md` in a pull request | `src/changelog-fragments.test.ts` (suite "CHANGELOG.md [Unreleased] stays empty") | #1290 |
 | A changelog fragment is well-formed | `src/changelog-fragments.test.ts` | on main |
 | Never `git stash` in a shared repo | `src/install-gate-stash.ts` (gate-bash refuses writing and applying forms with more than one worktree), `src/install-gate-stash.test.ts`; `src/install-gate-irreversible.ts` refuses `drop` and `clear` | #1289 |
