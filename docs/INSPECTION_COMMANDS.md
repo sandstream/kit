@@ -278,6 +278,23 @@ When a row cannot be inspected or identified, the report marks coverage as parti
 Kit reports the managed wrapper's physical line when it can verify the entrypoint statement.
 If Kit cannot verify a line, it reports the wrapper and rule without a line number.
 
+## Agent gate liveness sources
+
+Kit reports the settings file and verified line for a gate command that cannot start.
+For a missing gate, the report names the install marker or user settings when those establish installation.
+For a linked worktree with missing gates, the report names the rule without exposing the other checkout's path in source evidence.
+
+## Lockfile index evidence
+
+Kit checks the detected manifests against exact paths in the governed project's Git index.
+A missing lockfile finding names the observed manifests. An unreadable index leaves the check unverified.
+
+## Runtime publisher evidence
+
+Runtime findings name the installed version and the publisher record that supports the result.
+Security findings identify the relevant releases and advisory IDs. The upgrade hint names the latest patch.
+An incomplete publisher feed can leave a confirmed finding with partial coverage.
+
 ## Anonymous database access evidence
 
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous

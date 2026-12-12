@@ -12,19 +12,27 @@
  */
 import type { SecurityCheckResult } from "./security-types.js";
 import { NODE_EOL_SOURCE, pinnedNodeLineEnd } from "./node-eol-table.js";
+import { validatedFindingLabel } from "./reported-source-evidence.js";
 import { assessFromLookup, serviceFor } from "./upstream-runtime-report.js";
 import {
   decideRuntime,
   detectRuntimes,
+  lineEndOfLife,
   readInstalledVersion,
   RUNTIME_SPECS,
 } from "./upstream-runtimes.js";
 import type { RuntimeAssessment, RuntimeId, RuntimeSpec } from "./upstream-runtimes.js";
 import { lookupUpstream } from "./upstream-sources.js";
-import type { UpstreamLookup, UpstreamService } from "./upstream-sources.js";
+import type {
+  ReleaseInfo,
+  SourceResult,
+  UpstreamLookup,
+  UpstreamService,
+} from "./upstream-sources.js";
 
 const GATE_TTL_MS = 24 * 60 * 60 * 1000;
-const MAX_EVIDENCE_CHARS = 160;
+const VERSION = /^\d{1,9}\.\d{1,9}\.\d{1,9}$/;
+const ADVISORY = /\b(?:CVE-\d{4}-\d{4,10}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\b/gi;
 
 export interface RuntimeCheckDeps {
   readInstalled?: (spec: RuntimeSpec, root: string) => Promise<string | null>;
@@ -45,9 +53,140 @@ function upgradeHint(spec: RuntimeSpec, latest: string): string {
   return `mise install ${spec.id}@${latest}  (or: brew upgrade ${BREW[spec.id]})`;
 }
 
-function firstEvidence(evidence: readonly string[]): string {
-  const line = evidence.find((l) => /CVE-/.test(l)) ?? evidence[0] ?? "";
-  return line.slice(0, MAX_EVIDENCE_CHARS);
+function advisoryIds(text: string): string[] {
+  return [...new Set((text.match(ADVISORY) ?? []).map((id) => id.toUpperCase()))];
+}
+
+function publisherDate(value: unknown): string | undefined {
+  if (
+    typeof value !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z)?$/.test(value)
+  )
+    return undefined;
+  const at = Date.parse(value);
+  const date = value.slice(0, 10);
+  return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === date ? date : undefined;
+}
+
+function expectedSource<T>(sources: SourceResult<T>[], name: string): SourceResult<T> | undefined {
+  if (!Array.isArray(sources)) return undefined;
+  const matched = sources.filter((source) => source?.name === name);
+  return matched.length === 1 && typeof matched[0].ok === "boolean" ? matched[0] : undefined;
+}
+
+function releaseRecord(release: ReleaseInfo): boolean {
+  return (
+    typeof release?.tag === "string" &&
+    release.tag.length <= 128 &&
+    typeof release.body === "string" &&
+    typeof release.prerelease === "boolean"
+  );
+}
+
+function publisherReleases(spec: RuntimeSpec, lookup: UpstreamLookup) {
+  const feed = expectedSource(lookup.github, spec.github);
+  const raw = feed?.ok && Array.isArray(feed.releases) ? feed.releases : undefined;
+  const byTag = new Map<string, ReleaseInfo | null>();
+  for (const release of raw ?? []) {
+    if (releaseRecord(release)) byTag.set(release.tag, byTag.has(release.tag) ? null : release);
+  }
+  const releases = [...byTag.values()].filter((release) => release !== null);
+  return { releases, incomplete: raw === undefined || raw.length !== releases.length };
+}
+
+function publisherTags(spec: RuntimeSpec, lookup: UpstreamLookup) {
+  const feed = expectedSource(lookup.tags, spec.github);
+  const raw = feed?.ok && Array.isArray(feed.tags) ? feed.tags : undefined;
+  const tags = raw?.filter((tag) => typeof tag === "string" && tag.length <= 128) ?? [];
+  return { tags, incomplete: raw === undefined || raw.length !== tags.length };
+}
+
+function publisherSchedule(
+  spec: RuntimeSpec,
+  installed: string | null,
+  lookup: UpstreamLookup,
+  now: number,
+) {
+  if (!spec.schedule) return { files: [], end: undefined, incomplete: false };
+  const { repo, path } = spec.schedule;
+  const file = expectedSource(lookup.files, `${repo}:${path}`);
+  const line =
+    file?.ok && typeof file.text === "string" && installed
+      ? lineEndOfLife(spec, installed, file.text, now)
+      : null;
+  const end = publisherDate(line?.end);
+  return { files: file?.ok && end ? [file] : [], end, incomplete: end === undefined };
+}
+
+function publisherInputs(
+  spec: RuntimeSpec,
+  installed: string | null,
+  lookup: UpstreamLookup,
+  now: number,
+) {
+  const releases = spec.source === "releases" ? publisherReleases(spec, lookup) : undefined;
+  const tags = spec.source === "tags" ? publisherTags(spec, lookup) : undefined;
+  const schedule = publisherSchedule(spec, installed, lookup, now);
+  const verified: UpstreamLookup = {
+    status: lookup.status,
+    npm: [],
+    github: releases ? [{ name: spec.github, ok: true, releases: releases.releases }] : [],
+    tags: tags ? [{ name: spec.github, ok: true, tags: tags.tags }] : [],
+    files: schedule.files,
+  };
+  return {
+    assessment: assessFromLookup(spec, installed, verified, now),
+    releases: releases?.releases ?? [],
+    scheduleEnd: schedule.end,
+    incomplete: Boolean(releases?.incomplete || tags?.incomplete || schedule.incomplete),
+  };
+}
+
+function releaseLabel(spec: RuntimeSpec, release: ReleaseInfo): string {
+  const publicUrl = `https://github.com/${spec.github}/releases/tag/${release.tag}`;
+  const date = publisherDate(release.publishedAt);
+  return [
+    `${spec.github} release ${release.tag}`,
+    date && `published ${date}`,
+    release.url === publicUrl && publicUrl,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function publicationLabels(spec: RuntimeSpec, tag: string, releases: ReleaseInfo[]): string[] {
+  if (spec.source === "tags") return [`${spec.github} tag ${tag}`];
+  const release = releases.find((record) => !record.prerelease && record.tag === tag);
+  return release ? [releaseLabel(spec, release)] : [];
+}
+
+function securityReleaseWitnesses(assessment: RuntimeAssessment, releases: ReleaseInfo[]) {
+  if (assessment.verdict !== "security release available") return [];
+  const tags = new Set(assessment.securityReleaseTags);
+  return releases
+    .filter((release) => !release.prerelease && tags.has(release.tag))
+    .map((release) => ({ release, advisories: advisoryIds(release.body) }));
+}
+
+function securityEvidence(c: RowContext): string[] {
+  return c.securityReleases.flatMap(({ release, advisories }) => [
+    releaseLabel(c.spec, release),
+    ...advisories.map((id) => `${c.spec.github} ${release.tag} advisory ${id}`),
+  ]);
+}
+
+function securityDetail(c: RowContext): string {
+  const advisories = new Set(c.securityReleases.flatMap((witness) => witness.advisories));
+  return `${c.label}: security release available. ${c.a.latest} is the latest patch in publisher data. ${[...advisories].join(", ")}`.trimEnd();
+}
+
+function scheduleEvidence(c: RowContext, end: string | undefined): string[] {
+  if (!c.spec.schedule || !end || !c.installed) return [];
+  const { repo, path } = c.spec.schedule;
+  return [
+    `${repo}:${path} v${c.installed.split(".")[0]} end ${end}`,
+    `https://api.github.com/repos/${repo}/contents/${path}`,
+  ];
 }
 
 interface RowContext {
@@ -55,6 +194,8 @@ interface RowContext {
   label: string;
   name: string;
   a: RuntimeAssessment;
+  installed: string | null;
+  securityReleases: ReturnType<typeof securityReleaseWitnesses>;
 }
 
 const FIX_CACHE = "kit upstream check  (fills the cache), or kit check --online";
@@ -65,6 +206,8 @@ function unverified(c: RowContext, why: string): SecurityCheckResult {
     name: c.name,
     status: "warn",
     severity: "medium",
+    scanIncomplete: true,
+    evidenceStatus: "unavailable",
     detail: `${c.label}: unverified, ${why}`,
     suggestion: FIX_CACHE,
   };
@@ -79,7 +222,7 @@ const BUILDERS: Partial<
     name: c.name,
     status: "fail",
     severity: "high",
-    detail: `${c.label}: ${firstEvidence(c.a.evidence)}`,
+    detail: `${c.label}: ${c.a.evidence[0] ?? "end of life"}`,
     suggestion: `move to a supported ${c.spec.label} release line: mise use ${c.spec.id}@<supported>`,
   }),
   "security release available": (c) => ({
@@ -87,7 +230,7 @@ const BUILDERS: Partial<
     name: c.name,
     status: "fail",
     severity: "high",
-    detail: `${c.label}: ${c.a.latest} is a security release. ${firstEvidence(c.a.evidence)}`,
+    detail: securityDetail(c),
     suggestion: upgradeHint(c.spec, c.a.latest ?? "latest"),
   }),
   "patch available": (c) => ({
@@ -102,43 +245,109 @@ const BUILDERS: Partial<
     category: "supply-chain",
     name: c.name,
     status: "pass",
-    detail: `${c.label} is the newest release of its line${c.a.supportedUntil ? `, supported until ${c.a.supportedUntil}` : ""}`,
+    detail: `${c.label} has no newer patch in publisher data${c.a.supportedUntil ? `, supported until ${c.a.supportedUntil}` : ""}`,
   }),
 };
+
+const FINDING_RULES = {
+  "end of life": "end-of-life",
+  "security release available": "security-release",
+  "patch available": "patch",
+} as const;
+
+function evidenceFor(c: RowContext, inputs: ReturnType<typeof publisherInputs>) {
+  if (c.a.verdict === "end of life") return scheduleEvidence(c, inputs.scheduleEnd);
+  if (c.a.verdict === "security release available") return securityEvidence(c);
+  return c.a.latest
+    ? publicationLabels(c.spec, `${c.spec.tagPrefix}${c.a.latest}`, inputs.releases)
+    : [];
+}
+
+function findingRow(
+  c: RowContext,
+  row: SecurityCheckResult,
+  rule: string,
+  inputs: ReturnType<typeof publisherInputs>,
+): SecurityCheckResult {
+  const witnesses = evidenceFor(c, inputs);
+  const patterns = [`runtime-${c.spec.id}-${rule}`, `installed ${c.label}`, ...witnesses];
+  const reported = patterns.flatMap((value) => {
+    const pattern = validatedFindingLabel(value);
+    return pattern ? [{ pattern }] : [];
+  });
+  const invalid = witnesses.length === 0 || reported.length !== patterns.length;
+  return {
+    ...row,
+    hasFindings: true,
+    expectedReportedFindingCount: 1,
+    findingSources: [
+      { severity: row.severity, evidence: { status: invalid ? "invalid" : "missing", reported } },
+    ],
+    ...(inputs.incomplete || invalid ? { scanIncomplete: true, evidenceStatus: "partial" } : {}),
+  };
+}
 
 function rowFor(
   spec: RuntimeSpec,
   installed: string | null,
-  a: RuntimeAssessment,
-  skipped: string | undefined,
+  lookup: UpstreamLookup,
+  now: number,
 ): SecurityCheckResult {
+  const inputs = publisherInputs(spec, installed, lookup, now);
+  const a = inputs.assessment;
   const c: RowContext = {
     spec,
     a,
+    installed,
+    securityReleases: securityReleaseWitnesses(a, inputs.releases),
     name: `runtime: ${spec.id}`,
     label: `${spec.label} ${installed ?? "?"}`,
   };
-  if (skipped !== undefined) return unverified(c, `skipped (${skipped})`);
+  if (lookup.status === "skipped") return unverified(c, "upstream lookup skipped");
+  if (a.verdict === "current" && inputs.incomplete)
+    return unverified(c, "publisher coverage could not be verified");
   const build = BUILDERS[a.verdict];
-  return build ? build(c) : unverified(c, a.detail ?? "no current data");
+  if (!build) return unverified(c, a.detail ?? "no current data");
+  const row = build(c);
+  if (!(a.verdict in FINDING_RULES)) return row;
+  return findingRow(c, row, FINDING_RULES[a.verdict as keyof typeof FINDING_RULES], inputs);
 }
 
 /**
  * An end-of-life verdict from the pinned Node table, only when the lookup holds no readable schedule
  * (nothing fresh cached, or the lookup was skipped). A fresh cache always decides on its own.
  */
-function pinnedEndOfLife(
+function pinnedEndOfLifeRow(
   spec: RuntimeSpec,
   installed: string | null,
   found: UpstreamLookup,
   nowMs: number,
-): RuntimeAssessment | null {
+): SecurityCheckResult | null {
   if (spec.id !== "node" || installed === null || found.files.some((f) => f.ok)) return null;
   const end = pinnedNodeLineEnd(installed, nowMs);
   if (!end?.ended) return null;
-  const a = decideRuntime(spec, installed, [], [], end);
+  const base = decideRuntime(spec, installed, [], [], end);
   const source = `pinned ${NODE_EOL_SOURCE.repo} schedule at ${NODE_EOL_SOURCE.commit.slice(0, 7)}`;
-  return { ...a, evidence: a.evidence.map((line) => `${line} (${source})`) };
+  const a: RuntimeAssessment = {
+    ...base,
+    evidence: base.evidence.map((line) => `${line} (${source})`),
+  };
+  const c: RowContext = {
+    spec,
+    a,
+    installed,
+    securityReleases: [],
+    name: `runtime: ${spec.id}`,
+    label: `${spec.label} ${installed}`,
+  };
+  const build = BUILDERS["end of life"];
+  if (!build) return null;
+  return findingRow(c, build(c), FINDING_RULES["end of life"], {
+    assessment: a,
+    releases: [],
+    scheduleEnd: end.end,
+    incomplete: false,
+  });
 }
 
 export async function checkRuntimes(
@@ -155,18 +364,18 @@ export async function checkRuntimes(
   for (const detected of detectRuntimes(root)) {
     if (deps.ids && !deps.ids.includes(detected.id)) continue;
     const spec = RUNTIME_SPECS.find((s) => s.id === detected.id) as RuntimeSpec;
-    const installed = await readInstalled(spec, root);
+    const read = await readInstalled(spec, root);
+    const installed = read !== null && VERSION.test(read) ? read : null;
     const found = await lookup(serviceFor(spec), {
       cacheOnly: deps.online !== true,
       ttlMs: GATE_TTL_MS,
     });
-    const pinnedEnd = pinnedEndOfLife(spec, installed, found, now());
-    if (pinnedEnd) {
-      rows.push(rowFor(spec, installed, pinnedEnd, undefined));
+    const pinned = pinnedEndOfLifeRow(spec, installed, found, now());
+    if (pinned) {
+      rows.push(pinned);
       continue;
     }
-    const skipped = found.status === "skipped" ? (found.reason ?? "no network") : undefined;
-    rows.push(rowFor(spec, installed, assessFromLookup(spec, installed, found, now()), skipped));
+    rows.push(rowFor(spec, installed, found, now()));
   }
   return rows;
 }
