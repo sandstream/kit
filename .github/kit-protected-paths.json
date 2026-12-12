@@ -4,7 +4,7 @@
     "prefix": [".github/workflows/publish", "packages/"]
   },
   "github": {
-    "exact": ["scripts/agent-review-gate.mjs", "scripts/agent-model-review.mjs", "scripts/github-app-token.mjs", ".kit-baseline.json", "eslint.config.js", ".semgrepignore", "src/dependency-floor.test.ts", "audit-exceptions.json", "guarddog-exceptions.json", ".trivyignore.yaml", ".trivyignore", "trivy.yaml", "trivy.yml", ".checkov.yaml", "src/audit-exceptions.ts", "src/guarddog-exceptions.ts", "scripts/npm-audit-gate.mjs"],
+    "exact": ["scripts/agent-review-gate.mjs", "scripts/agent-model-review.mjs", "scripts/github-app-token.mjs", "scripts/upstream-bump-pr.mjs", ".kit-baseline.json", "eslint.config.js", ".semgrepignore", "src/dependency-floor.test.ts", "audit-exceptions.json", "guarddog-exceptions.json", ".trivyignore.yaml", ".trivyignore", "trivy.yaml", "trivy.yml", ".checkov.yaml", "src/audit-exceptions.ts", "src/guarddog-exceptions.ts", "scripts/npm-audit-gate.mjs"],
     "prefix": [".github/", "src/review-protected-paths", "scripts/prepush", "docs/adr/", "src/adr", "src/commands/adr"]
   },
   "secrets": {

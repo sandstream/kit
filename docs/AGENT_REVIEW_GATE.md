@@ -162,3 +162,22 @@ problem. A pull request that touches a protected class always needs the owner.
 
 `Reviewer identity probe` (manual workflow) posts a COMMENT review as the App, to check the
 identity and token without approving anything.
+
+## The scanner-bump App
+
+A second App opens the weekly scanner-bump pull request. `.github/workflows/upstream-watch.yml`
+runs `node scripts/upstream-watch.mjs --apply`, which moves every scanner pin whose newest release
+outside the 14-day cooling period is newer, records the feed's own publish time and writes one
+changelog fragment; `scripts/upstream-bump-pr.mjs` then commits those files on `main` as the App and
+opens or updates one pull request from `upstream/scanner-bumps`. A pull request opened with the
+workflow's `GITHUB_TOKEN` would start no CI, so the App is required; without its secrets the job
+still updates the upstream-drift issue and then fails with that reason. A bump it cannot do blind
+(an archive checksum, vendored rule data, a re-measurement, a major step) is listed for a person.
+
+It is not the reviewer App: an App cannot approve its own pull request. Its token asks for this
+repository only, with contents, pull requests and workflows write (the semgrep and guarddog pins are
+in `.github/workflows/security.yml`). The pull request touches `.github/`, so this gate does not
+approve it, and nothing merges it automatically: the owner does. Setup: create the App with exactly
+those three permissions, install it on this repository only, add the repository secrets
+`UPSTREAM_BUMP_APP_ID` and `UPSTREAM_BUMP_APP_PRIVATE_KEY`, and keep it off every ruleset's bypass
+list.

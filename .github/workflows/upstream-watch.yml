@@ -4,6 +4,14 @@ name: Upstream watch
 # since its last reviewed baseline (contracts/upstream-watch.json)? Opens or updates ONE
 # issue labelled upstream-drift, and closes it when everything is back to unchanged.
 # Never part of a PR verdict: the answer depends on other people's release schedules.
+#
+# Then it makes the scanner bumps itself: every scanner pin whose newest release outside the
+# cooling period is newer moves (scripts/upstream-watch.mjs --apply), and ONE pull request from the
+# fixed branch upstream/scanner-bumps is opened or updated (scripts/upstream-bump-pr.mjs). That
+# pull request is opened by a GitHub App, because one opened with GITHUB_TOKEN would not start CI.
+# The App's key reaches that one step only; the job's own GITHUB_TOKEN stays read-only for code.
+# Nothing merges it: the owner does. Without the App secrets the issue is still updated, and the
+# job fails at the end with that reason when there is a bump to propose.
 
 on:
   schedule:
@@ -22,8 +30,13 @@ jobs:
   watch:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # Only whether the App secrets exist; the values reach the pull-request step alone.
+      HAS_BUMP_APP: ${{ secrets.UPSTREAM_BUMP_APP_ID != '' && secrets.UPSTREAM_BUMP_APP_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "26"
@@ -55,3 +68,29 @@ jobs:
           elif [ -n "$open" ]; then
             gh issue close "$open" --comment "All watched upstreams unchanged as of $(date -u +%F)."
           fi
+      # After the issue, so a failure here never keeps the report from being filed.
+      - name: Apply cooled scanner bumps
+        id: bump
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/upstream-watch.mjs --apply=upstream-bumps.json > upstream-apply.md
+      - name: Open, update or close the scanner-bump pull request
+        if: env.HAS_BUMP_APP == 'true' && github.ref == 'refs/heads/main'
+        env:
+          UPSTREAM_BUMP_APP_ID: ${{ secrets.UPSTREAM_BUMP_APP_ID }}
+          UPSTREAM_BUMP_APP_PRIVATE_KEY: ${{ secrets.UPSTREAM_BUMP_APP_PRIVATE_KEY }}
+          BASE_SHA: ${{ github.sha }}
+        run: node scripts/upstream-bump-pr.mjs upstream-bumps.json
+      - name: Say that the scanner-bump pull request needs the App
+        if: env.HAS_BUMP_APP != 'true'
+        env:
+          BUMPED: ${{ steps.bump.outputs.bumped }}
+        run: |
+          msg="UPSTREAM_BUMP_APP_ID and UPSTREAM_BUMP_APP_PRIVATE_KEY are not set: ${BUMPED:-0} scanner bump(s) were applied here but no pull request was opened (GITHUB_TOKEN is never used for it). See CLAUDE.md, scanner bumps."
+          echo "### Scanner bumps not proposed" >> "$GITHUB_STEP_SUMMARY"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${BUMPED:-0}" -gt 0 ]; then
+            echo "::error title=Scanner bumps not proposed::$msg"
+            exit 1
+          fi
+          echo "::warning title=Scanner-bump App not configured::$msg"
