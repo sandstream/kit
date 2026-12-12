@@ -57,8 +57,8 @@
       "bareFlags": []
     },
     "run": {
-      "flags": ["--inject"],
-      "reason": "Run uses global Kit options, and --inject passes declared secrets only in the child's environment. Arguments after the separator belong to the child command.",
+      "flags": ["--consumer", "--inject"],
+      "reason": "Run uses global Kit options. With --inject, --consumer selects one destination from the declared keys. Arguments after the separator belong to the child command.",
       "tests": [
         "src/command-owned-flags.test.ts",
         "src/cli-run-environment-policy.test.ts",

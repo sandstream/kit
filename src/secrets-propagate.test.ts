@@ -22,9 +22,10 @@ describe("parseTargets", () => {
     assert.deepEqual(ts.sort(), ["fly", "github", "vercel"]);
   });
 
-  it("drops unknown tokens silently", () => {
-    const ts = parseTargets("vercel,unknown,railway");
-    assert.deepEqual(ts.sort(), ["railway", "vercel"]);
+  it("refuses a partially valid list and avoids duplicate writes", () => {
+    assert.deepEqual(parseTargets("vercel,unknown,railway"), []);
+    assert.deepEqual(parseTargets("github,"), []);
+    assert.deepEqual(parseTargets("github, github"), ["github"]);
   });
 
   it("returns empty on empty input", () => {

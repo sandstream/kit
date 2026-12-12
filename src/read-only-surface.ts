@@ -252,6 +252,18 @@ export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
   { command: "secrets", subcommand: "propagate", operation: "secrets-propagate" },
   { command: "secrets", subcommand: "purge-history", operation: "secrets-purge-history" },
   { command: "secrets", subcommand: "revoke-old", operation: "secrets-revoke-old" },
+  {
+    command: "secrets",
+    subcommand: "rollout",
+    argument: "start",
+    operation: "secrets-rollout-start",
+  },
+  {
+    command: "secrets",
+    subcommand: "rollout",
+    argument: "close",
+    operation: "secrets-rollout-close",
+  },
   { command: "secrets", subcommand: "rotate", operation: "secrets-rotate" },
   { command: "secrets", subcommand: "set", operation: "secrets-set" },
   {

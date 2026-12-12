@@ -477,7 +477,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--split",
     "--strict",
   ],
-  run: ["--inject"],
+  run: ["--consumer", "--inject"],
   sbom: ["--agent", "--cbom", "--format"],
   scan: [
     "--allow-no-scanners",

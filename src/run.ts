@@ -36,6 +36,7 @@ export interface RunOptions {
    * `.env.local` is then neither read nor written; an unresolved key stops the run.
    */
   inject?: boolean;
+  consumer?: string;
 }
 
 export interface RunResult {
@@ -190,8 +191,16 @@ async function loadCommandEnvironment(
   inheritEnv: boolean,
   overrides: Record<string, string>,
   injected?: ReadonlyMap<string, string>,
+  exclude?: Set<string>,
 ): Promise<{ env: Record<string, string>; knownSecrets: KnownSecrets; fromEnvLocal: string[] }> {
   const inherited = inheritEnv ? { ...(process.env as Record<string, string>) } : {};
+  if (exclude?.size) {
+    const fold = (s: string) => (process.platform === "win32" ? s.toUpperCase() : s);
+    const declared = new Set([...exclude].map(fold));
+    for (const name of Object.keys(inherited)) if (declared.has(fold(name))) delete inherited[name];
+    if (Object.keys(overrides).some((name) => declared.has(fold(name))))
+      throw new Error("Cannot override a consumer credential.");
+  }
   const env = injected ? mergeInjected(inherited, injected) : inherited;
   const fromEnvLocal = injected ? [] : await mergeEnvLocal(cwd, env, overrides);
   Object.assign(env, overrides);
@@ -470,12 +479,18 @@ export async function executeCommand(opts: RunOptions): Promise<RunResult> {
   } = opts;
   if (commandArgs.length === 0) throw new Error("No command provided");
   // Resolved and recorded as `secrets.read` via "kit run" before the child exists; throws if not.
-  const injected = opts.inject ? await resolveInjectedSecrets(cwd) : undefined;
+  if (opts.consumer !== undefined && !opts.inject)
+    throw new Error("Consumer selection requires injection.");
+  const exclude = new Set<string>();
+  const injected = opts.inject
+    ? await resolveInjectedSecrets(cwd, opts.consumer, exclude)
+    : undefined;
   const { env, knownSecrets, fromEnvLocal } = await loadCommandEnvironment(
     cwd,
     inheritEnv,
     envOverrides,
     injected,
+    exclude,
   );
   if (parentSignal) throw new Error(`Cannot start a command during ${parentSignal} cleanup`);
   // The names kit hands the child from .env.local, recorded before the spawn; unrecordable → throw.
