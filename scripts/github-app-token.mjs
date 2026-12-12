@@ -14,19 +14,27 @@
  * approval is wired to it.
  *
  * Env: REVIEWER_APP_ID, REVIEWER_APP_PRIVATE_KEY (PEM), GITHUB_REPOSITORY (owner/name).
+ *
+ * `installationToken(env, app)` mints for another App the same way: `app` names its two env
+ * variables and the permissions its token asks for (scripts/upstream-bump-pr.mjs, UPSTREAM_BUMP).
  */
 import { createSign } from "node:crypto";
 import { pathToFileURL } from "node:url";
 
 const API = "https://api.github.com";
 export const REVIEWER_PERMISSIONS = Object.freeze({ pull_requests: "write", contents: "read" });
+export const REVIEWER = Object.freeze({
+  idVar: "REVIEWER_APP_ID",
+  keyVar: "REVIEWER_APP_PRIVATE_KEY",
+  permissions: REVIEWER_PERMISSIONS,
+});
 
 const b64url = (value) => Buffer.from(value).toString("base64url");
 
 /** RS256 JWT that authenticates as the App for at most ten minutes. */
 export function appJwt(appId, privateKeyPem, nowSeconds = Math.floor(Date.now() / 1000)) {
   if (!/^\d+$/.test(String(appId)) && !/^Iv[0-9A-Za-z.]+$/.test(String(appId)))
-    throw new Error("REVIEWER_APP_ID must be a numeric App ID or a client ID");
+    throw new Error("the App ID must be a numeric App ID or a client ID");
   const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
   // iat 60 s in the past absorbs clock drift; GitHub rejects exp more than 10 min ahead.
   const payload = b64url(
@@ -37,12 +45,12 @@ export function appJwt(appId, privateKeyPem, nowSeconds = Math.floor(Date.now() 
   return `${header}.${payload}.${signer.sign(privateKeyPem, "base64url")}`;
 }
 
-/** The token request body: one repository, the reviewer's permissions, nothing else. */
-export function tokenRequest(repository) {
+/** The token request body: one repository, the App's permissions (the reviewer's by default), nothing else. */
+export function tokenRequest(repository, permissions = REVIEWER_PERMISSIONS) {
   const [owner, name, extra] = String(repository).split("/");
   if (!owner || !name || extra !== undefined)
     throw new Error("GITHUB_REPOSITORY must be owner/name");
-  return { repositories: [name], permissions: { ...REVIEWER_PERMISSIONS } };
+  return { repositories: [name], permissions: { ...permissions } };
 }
 
 /** Where the App is installed, for the "not installed on this repository" error. Pure. */
@@ -73,12 +81,12 @@ async function api(path, token, init = {}) {
   return body;
 }
 
-export async function installationToken(env = process.env) {
-  const key = (env.REVIEWER_APP_PRIVATE_KEY ?? "").replace(/\\n/g, "\n");
-  if (!env.REVIEWER_APP_ID || !key.includes("PRIVATE KEY"))
-    throw new Error("REVIEWER_APP_ID and REVIEWER_APP_PRIVATE_KEY are required");
-  const request = tokenRequest(env.GITHUB_REPOSITORY);
-  const jwt = appJwt(env.REVIEWER_APP_ID, key);
+export async function installationToken(env = process.env, app = REVIEWER) {
+  const key = (env[app.keyVar] ?? "").replace(/\\n/g, "\n");
+  if (!env[app.idVar] || !key.includes("PRIVATE KEY"))
+    throw new Error(`${app.idVar} and ${app.keyVar} are required`);
+  const request = tokenRequest(env.GITHUB_REPOSITORY, app.permissions);
+  const jwt = appJwt(env[app.idVar], key);
   let installation;
   try {
     installation = await api(`/repos/${env.GITHUB_REPOSITORY}/installation`, jwt);
