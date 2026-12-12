@@ -12,6 +12,7 @@ import { rmTemp } from "./temp-cleanup.test-support.js";
 const protectedReport: IgnoreCheckResult = {
   exists: false,
   presentPatterns: [".env", ".env.local", ".env.*.local", ".env.keys"],
+  missingRulePatterns: [],
   missingPatterns: [],
   trackedFiles: [],
   unignoredFiles: [],
@@ -45,6 +46,7 @@ it("refuses absent, incomplete or contradictory reports", async () => {
   for (const report of [
     null,
     { ...protectedReport, presentPatterns: [] },
+    { ...protectedReport, missingRulePatterns: [".env"] },
     { ...protectedReport, trackedFiles: [".env"] },
     { ...protectedReport, unignoredFiles: [".env.keys"] },
   ]) {

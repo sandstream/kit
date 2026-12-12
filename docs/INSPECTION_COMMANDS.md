@@ -256,6 +256,17 @@ Each `[scan.client_exposed_allow]` exception needs a text reason of at least eig
 trimming. An invalid exception leaves the finding active. The JSON result gives the declaration's
 file, line, and rule for names read from `.env*` files.
 
+## Agent write policy evidence
+
+The agent write policy check reports each unrecognized operation in `[policy.agent_writes]`.
+It takes the source position from the same `.kit.toml` content it checks.
+When Kit cannot identify the position, it reports the file and rule without a line number.
+
+## Dotenv ignore evidence
+
+The dotenv ignore check reports tracked files, unignored files, and failed Git rule probes separately.
+Git evaluates all effective ignore rules. A failed probe identifies the checked pattern.
+
 ## Anonymous database access evidence
 
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous
@@ -323,6 +334,14 @@ npm audit does not supply physical line numbers.
 JSON output includes the file, line and rule ID when a code guardrail finding has a valid position.
 A continued command uses its first line. A finding with an invalid position still fails the check. The report omits secret values.
 A rule-specific `kit-ignore` comment requires a reason of at least eight characters after trimming spaces.
+If an input cannot be read, the row reports partial coverage and keeps the findings from readable inputs.
+
+## Browser script findings
+
+Kit reads literal script, card input and policy declarations from HTML source.
+It excludes HTML comments and keeps the physical lines of tags it reports.
+An invalid encoded CDN version is reported as unpinned.
+When a candidate file cannot be read, JSON reports partial coverage and keeps confirmed findings.
 
 ## Git fallback secret evidence
 
