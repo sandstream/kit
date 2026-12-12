@@ -162,6 +162,51 @@ describe("a pin inside its cooling period (fixtures)", () => {
     ]);
   });
 
+  it("passes the same pin once it has cooled, and stays passed", () => {
+    for (const at of ["2026-12-03T22:36:12Z", "2026-12-04T00:00:00Z", "2027-06-01T00:00:00Z"]) {
+      assert.deepEqual(coolingProblems([trufflehog()], published, 14, Date.parse(at)), [], at);
+    }
+  });
+
+  it("fails a bumped pin whose time was not recorded, and an unparseable time", () => {
+    const now = Date.parse("2027-06-01T00:00:00Z");
+    assert.deepEqual(coolingProblems([trufflehog("3.100.1")], published, 14, now), [
+      "scanner/trufflehog: no publish time recorded for 3.100.1; run --record-pins",
+    ]);
+    const bad = { "scanner/trufflehog@3.100.0": "soon" };
+    assert.equal(coolingProblems([trufflehog()], bad, 14, now).length, 1);
+  });
+
+  it("reads the pin from a vendored rule file's header, and an unreadable header as a mismatch", () => {
+    const row: WatchEntry = { ...trufflehog("8.30.1"), id: "scanner/gitleaks-rules" };
+    const header = (version: string) => JSON.stringify({ source: { tag: `v${version}`, version } });
+    const file = join("src", "gitleaks-rules.json");
+    assert.deepEqual(pinMismatches(dataFilePins(file, header("8.30.1")), [row]), []);
+    assert.deepEqual(pinMismatches(dataFilePins(file, header("8.30.2")), [row]), [
+      `${file} pins gitleaks-rules 8.30.2, the contract pins 8.30.1`,
+    ]);
+    assert.deepEqual(pinMismatches(dataFilePins(file, "{"), [row]), [
+      `${file} pins gitleaks-rules (unreadable), the contract pins 8.30.1`,
+    ]);
+  });
+
+  it("finds a pin site that disagrees with the contract", () => {
+    const sites = [
+      ...tomlPins("mise.toml", '"aqua:trufflesecurity/trufflehog" = "3.100.1"\nnode = "22"\n'),
+      ...workflowPins("w.yml", "      - uses: aquasecurity/trivy-action@abc\n        with:\n"),
+      ...workflowPins("w.yml", "run: pipx install semgrep==1.188.0\n"),
+    ];
+    const entries = [trufflehog()];
+    assert.deepEqual(pinMismatches(sites, entries), [
+      "mise.toml pins trufflehog 3.100.1, the contract pins 3.100.0",
+      "w.yml pins trivy (unpinned), no contract row",
+      "w.yml pins semgrep 1.188.0, no contract row",
+    ]);
+  });
+});
+
+describe("a pin inside its cooling period with a waiver (fixtures)", () => {
+  const published = { "scanner/trufflehog@3.100.0": "2026-11-19T22:36:12Z" };
   const go = { ecosystem: "Go" as const, package: "github.com/trufflesecurity/trufflehog/v3" };
   const waiver = {
     fixes: ["GHSA-3r74-v83p-f4f4"],
@@ -203,48 +248,6 @@ describe("a pin inside its cooling period (fixtures)", () => {
   it("finds a waiver for a version no row pins", () => {
     const waivers = { "scanner/trufflehog@3.99.0": waiver, "scanner/trufflehog@3.100.0": waiver };
     assert.deepEqual(staleWaivers([trufflehog()], waivers), ["scanner/trufflehog@3.99.0"]);
-  });
-
-  it("passes the same pin once it has cooled, and stays passed", () => {
-    for (const at of ["2026-12-03T22:36:12Z", "2026-12-04T00:00:00Z", "2027-06-01T00:00:00Z"]) {
-      assert.deepEqual(coolingProblems([trufflehog()], published, 14, Date.parse(at)), [], at);
-    }
-  });
-
-  it("fails a bumped pin whose time was not recorded, and an unparseable time", () => {
-    const now = Date.parse("2027-06-01T00:00:00Z");
-    assert.deepEqual(coolingProblems([trufflehog("3.100.1")], published, 14, now), [
-      "scanner/trufflehog: no publish time recorded for 3.100.1; run --record-pins",
-    ]);
-    const bad = { "scanner/trufflehog@3.100.0": "soon" };
-    assert.equal(coolingProblems([trufflehog()], bad, 14, now).length, 1);
-  });
-
-  it("reads the pin from a vendored rule file's header, and an unreadable header as a mismatch", () => {
-    const row: WatchEntry = { ...trufflehog("8.30.1"), id: "scanner/gitleaks-rules" };
-    const header = (version: string) => JSON.stringify({ source: { tag: `v${version}`, version } });
-    const file = join("src", "gitleaks-rules.json");
-    assert.deepEqual(pinMismatches(dataFilePins(file, header("8.30.1")), [row]), []);
-    assert.deepEqual(pinMismatches(dataFilePins(file, header("8.30.2")), [row]), [
-      `${file} pins gitleaks-rules 8.30.2, the contract pins 8.30.1`,
-    ]);
-    assert.deepEqual(pinMismatches(dataFilePins(file, "{"), [row]), [
-      `${file} pins gitleaks-rules (unreadable), the contract pins 8.30.1`,
-    ]);
-  });
-
-  it("finds a pin site that disagrees with the contract", () => {
-    const sites = [
-      ...tomlPins("mise.toml", '"aqua:trufflesecurity/trufflehog" = "3.100.1"\nnode = "22"\n'),
-      ...workflowPins("w.yml", "      - uses: aquasecurity/trivy-action@abc\n        with:\n"),
-      ...workflowPins("w.yml", "run: pipx install semgrep==1.188.0\n"),
-    ];
-    const entries = [trufflehog()];
-    assert.deepEqual(pinMismatches(sites, entries), [
-      "mise.toml pins trufflehog 3.100.1, the contract pins 3.100.0",
-      "w.yml pins trivy (unpinned), no contract row",
-      "w.yml pins semgrep 1.188.0, no contract row",
-    ]);
   });
 });
 

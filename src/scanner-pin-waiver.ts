@@ -105,14 +105,14 @@ function fixedIn(events: Record<string, string>[], current: Triple): Triple | nu
  * `x.y.z` is not read, so an advisory with only such fixes names none.
  */
 export function firstFixedAbove(vuln: OsvVuln, pkg: OsvPackage, current: Triple): Triple | null {
+  const ranges = (vuln.affected ?? [])
+    .filter((affected) => sameName(pkg, affected.package?.name))
+    .flatMap((affected) => affected.ranges ?? [])
+    .filter((range) => range.type === "SEMVER" || range.type === "ECOSYSTEM");
   let best: Triple | null = null;
-  for (const affected of vuln.affected ?? []) {
-    if (!sameName(pkg, affected.package?.name)) continue;
-    for (const range of affected.ranges ?? []) {
-      if (range.type !== "SEMVER" && range.type !== "ECOSYSTEM") continue;
-      const fixed = fixedIn(range.events ?? [], current);
-      if (fixed && (!best || cmp(fixed, best) < 0)) best = fixed;
-    }
+  for (const range of ranges) {
+    const fixed = fixedIn(range.events ?? [], current);
+    if (fixed && (!best || cmp(fixed, best) < 0)) best = fixed;
   }
   return best;
 }
@@ -178,6 +178,22 @@ export async function deriveWaiver(input: WaiverInput): Promise<Derivation> {
   return { waiver: { fixes, previous, source: "OSV", checked } };
 }
 
+/** What is wrong with a waiver's advisory ids, or null. */
+function fixesProblem(fixes: unknown): string | null {
+  const ids = Array.isArray(fixes) ? (fixes as unknown[]) : [];
+  if (ids.length === 0 || ids.length > MAX_FIXES) return "a waiver names 1 to 20 advisories";
+  const known = ids.every((id) => typeof id === "string" && ADVISORY_ID.test(id));
+  return known ? null : "a waiver's fixes must be GHSA, CVE, PYSEC or GO advisory ids";
+}
+
+/** What is wrong with a waiver's check time: it must follow the pin's release and not be in the future. */
+function checkedProblem(checked: unknown, publishedAt: string | undefined, now: number) {
+  const at = typeof checked === "string" ? Date.parse(checked) : Number.NaN;
+  const published = publishedAt ? Date.parse(publishedAt) : Number.NaN;
+  if (at >= published && at <= now) return null;
+  return "a waiver must be checked after the pin was published, and not in the future";
+}
+
 /** What is wrong with a committed waiver for a row's pin, or null when it holds. Offline. */
 export function waiverProblem(
   entry: WaivableEntry,
@@ -189,19 +205,10 @@ export function waiverProblem(
   const w = waiver as Partial<Record<keyof PinWaiver, unknown>>;
   if (w.source !== "OSV") return "a waiver's source must be OSV";
   if (!osvPackage(entry)) return `no OSV package is known for ${entry.id}`;
-  const fixes = Array.isArray(w.fixes) ? w.fixes : [];
-  if (fixes.length === 0 || fixes.length > MAX_FIXES) return "a waiver names 1 to 20 advisories";
-  if (!fixes.every((id) => typeof id === "string" && ADVISORY_ID.test(id))) {
-    return "a waiver's fixes must be GHSA, CVE, PYSEC or GO advisory ids";
-  }
   const [from, to] = [triple(String(w.previous)), triple(entry.pinned ?? "")];
-  if (!from || !to || cmp(from, to) >= 0) return "a waiver's previous must be older than the pin";
-  const checked = typeof w.checked === "string" ? Date.parse(w.checked) : Number.NaN;
-  const published = publishedAt ? Date.parse(publishedAt) : Number.NaN;
-  if (!(checked >= published) || checked > now) {
-    return "a waiver must be checked after the pin was published, and not in the future";
-  }
-  return null;
+  const older = from && to && cmp(from, to) < 0;
+  if (!older) return "a waiver's previous must be older than the pin";
+  return fixesProblem(w.fixes) ?? checkedProblem(w.checked, publishedAt, now);
 }
 
 /** An OSV lookup over a JSON POST; anything but `{ vulns?: [...] }` is a failed lookup (null). */
