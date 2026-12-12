@@ -37,6 +37,7 @@ import {
   hiddenVerb,
   isDirectoryValueFlag,
   isGlobalInstall,
+  isInterpreterValueFlag,
   PREFIX_BINS,
   skipWrapperArgs,
   sourceConfigurationFlag,
@@ -707,7 +708,8 @@ function skipsValue(tok: string, pipFamily: boolean, manager: string): boolean {
     SOURCE_FLAG_RE.test(tok) ||
     VALUE_PKG_FLAG_RE.test(tok) ||
     (pipFamily && REQUIREMENT_FLAG_RE.test(tok)) ||
-    isDirectoryValueFlag(tok, manager)
+    isDirectoryValueFlag(tok, manager) ||
+    isInterpreterValueFlag(tok, manager)
   );
 }
 
