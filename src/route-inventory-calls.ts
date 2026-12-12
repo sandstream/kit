@@ -141,6 +141,15 @@ const QUOTED = /(['"`])([^'"`\n]*)\1/g;
 const ROUTE_OBJECT = /\.route\s*\(\s*\{/g;
 const CONTEXT_CALL = /\b[A-Za-z_$][\w$]*\.(use|register|addHook)\s*\(/g;
 
+/**
+ * A path literal followed by `+` is only the start of a path built at runtime
+ * (`"/downloads" + suffix`). It is shown with `${…}` after it, the way a template literal's
+ * runtime part already reads, so the inventory never states the literal as the whole path.
+ */
+function pathAt(text: string, literal: string, end: number): string {
+  return /^\s*\+/.test(text.slice(end)) ? `${literal}\${…}` : literal;
+}
+
 interface Ctx {
   file: string;
   framework: string;
@@ -173,7 +182,7 @@ function verbRoutes(ctx: Ctx): RawRoute[] {
     const open = ctx.text.indexOf("(", m.index + m[1].length);
     const args = ctx.text.slice(open, closeOf(ctx.text, open));
     const method = m[2] === "del" ? "DELETE" : m[2].toUpperCase();
-    out.push(route(ctx, method, m[4], m.index, args));
+    out.push(route(ctx, method, pathAt(ctx.text, m[4], m.index + m[0].length), m.index, args));
   }
   return out;
 }
@@ -202,7 +211,10 @@ function onRoutes(ctx: Ctx): RawRoute[] {
     const open = ctx.text.indexOf("(", m.index + m[1].length);
     const args = ctx.text.slice(open, closeOf(ctx.text, open));
     const methods = [...m[2].matchAll(QUOTED)].map((q) => q[2]);
-    const paths = [...m[5].matchAll(QUOTED)].map((q) => q[2]);
+    const end = m.index + m[0].length;
+    const paths = [...m[5].matchAll(QUOTED)].map((q) =>
+      m[5].startsWith("[") ? q[2] : pathAt(ctx.text, q[2], end),
+    );
     for (const method of methods)
       for (const path of paths) out.push(route(ctx, method, path, m.index, args));
   }
@@ -216,9 +228,10 @@ function objectRoutes(ctx: Ctx): RawRoute[] {
     const body = ctx.text.slice(open, closeOf(ctx.text, open));
     const url = /\burl\s*:\s*(['"`])(\/[^'"`\n]*)\1/.exec(body);
     if (!url) continue;
+    const path = pathAt(body, url[2], url.index + url[0].length);
     const methodField = /\bmethod\s*:\s*(\[[^\]]*\]|(['"`])\w+\2)/.exec(body);
     const methods = methodField ? (methodField[1].match(/\w+/g) ?? []) : ["?"];
-    for (const method of methods) out.push(route(ctx, method.toUpperCase(), url[2], m.index, body));
+    for (const method of methods) out.push(route(ctx, method.toUpperCase(), path, m.index, body));
   }
   return out;
 }
