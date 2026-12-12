@@ -45,6 +45,7 @@ import { auditSecretEgress } from "./gha-secret-egress.js";
 import { auditUntrustedText } from "./gha-untrusted-text.js";
 import { auditAgentPosture } from "./gha-agent-posture.js";
 import { auditUnpinnedInstalls } from "./gha-unpinned-install.js";
+import { auditFrozenLockfile } from "./gha-frozen-lockfile.js";
 import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, stripComments } from "./gha-pwn.js";
 import { at, lineOf } from "./gha-lines.js";
 import { workflowTriggerLocations } from "./gha-workflow-triggers.js";
@@ -129,6 +130,7 @@ function unpinnedActions(content: string, file: string): SecurityCheckResult[] {
 export function auditWorkflow(content: string, file: string): SecurityCheckResult[] {
   const out = unpinnedActions(content, file);
   out.push(...auditUnpinnedInstalls(content, file));
+  out.push(...auditFrozenLockfile(content, file));
   out.push(...pwnRows(content, file));
 
   out.push(...auditSkippableGates(content, file));
