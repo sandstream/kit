@@ -1,0 +1,8 @@
+name: Kit PR follow-up
+description: Check open pull requests and queue repairs for the responsible agents.
+runs:
+  using: composite
+  steps:
+    - name: Reconcile open pull requests on the default branch
+      shell: bash
+      run: node "$GITHUB_ACTION_PATH/follow-up.mjs" observe "$GITHUB_REPOSITORY"
