@@ -293,13 +293,6 @@ export async function readPin(tool: string, deps: PinDeps): Promise<CliIdentity 
   return lock?.identity?.[tool]?.[platformKey(deps)] ?? null;
 }
 
-/** Every pinned tool, with the platforms it is pinned for. */
-export async function readAllPins(
-  cwd: string,
-): Promise<Record<string, Record<string, CliIdentity>>> {
-  return (await readCliLock(cwd))?.identity ?? {};
-}
-
 export async function writePin(tool: string, id: CliIdentity, deps: PinDeps): Promise<void> {
   const lock = (await readCliLock(deps.cwd)) ?? { version: 1, tools: {} };
   const identity = { ...(lock.identity ?? {}) };

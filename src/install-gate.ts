@@ -37,6 +37,7 @@ import {
   hiddenVerb,
   isDirectoryValueFlag,
   isGlobalInstall,
+  isInterpreterValueFlag,
   PREFIX_BINS,
   skipWrapperArgs,
   sourceConfigurationFlag,
@@ -153,13 +154,17 @@ function isFlag(tok: string): boolean {
  */
 function replacePackageFlags(rest: string[]): string[] {
   const out: string[] = [];
+  // uv's `-p` is `--python` (an interpreter), not npm's `--package`: `uvx -p 3.12 tool`.
+  const flags = /^(uv|uvx)$/.test(rest[0] ?? "")
+    ? /^(--package|--spec|--from)$/
+    : /^(-p|--package|--spec|--from)$/;
   for (let i = 0; i < rest.length; i++) {
-    const eq = rest[i].match(/^(?:-p|--package|--spec|--from)=(.+)$/);
-    if (eq) {
-      out.push(eq[1]);
+    const [name, value] = rest[i].split(/=(.*)/s, 2);
+    if (flags.test(name) && value) {
+      out.push(value);
       continue;
     }
-    if (/^(?:-p|--package|--spec|--from)$/.test(rest[i])) {
+    if (flags.test(rest[i])) {
       if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("-")) out.push(rest[i + 1]);
       i++;
     }
@@ -707,7 +712,8 @@ function skipsValue(tok: string, pipFamily: boolean, manager: string): boolean {
     SOURCE_FLAG_RE.test(tok) ||
     VALUE_PKG_FLAG_RE.test(tok) ||
     (pipFamily && REQUIREMENT_FLAG_RE.test(tok)) ||
-    isDirectoryValueFlag(tok, manager)
+    isDirectoryValueFlag(tok, manager) ||
+    isInterpreterValueFlag(tok, manager)
   );
 }
 
