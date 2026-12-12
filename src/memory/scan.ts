@@ -16,7 +16,11 @@ import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { sanitizeDisplayText } from "../display-text.js";
 import { findSecrets } from "../utils/redactSecrets.js";
-import { findInjection } from "./injection.js";
+import {
+  findInjection,
+  isHighConfidenceInjectionLabel,
+  type InjectionFinding,
+} from "./injection.js";
 
 export type ScanConfidence = "high" | "heuristic";
 
@@ -286,35 +290,70 @@ const REPLAYABLE_TARGETS: Target[] = TARGETS.filter((t) => t !== TOOL_INPUT_TARG
   t === MESSAGE_CONTENT_TARGET ? { ...t, select: `${t.select} WHERE quarantined = 0` } : t,
 );
 
-/**
- * Count the messages that would actually be REPLAYED into a prompt (quarantined = 0)
- * yet carry a HIGH-confidence injection pattern — the rows `kit check` must fail on.
- * Quarantined rows are already excluded from recall (mitigated), so they don't count;
- * a non-quarantined high-confidence row is a live vector (e.g. indexed before the
- * insert-time quarantine gate existed). Returns the count plus one sample location.
- * Throws if the store schema can't be queried — the caller turns that into a
- * fail-closed scanner-health result (never a silent pass).
- */
-export function replayableInjectionCount(db: DatabaseSync): {
+export type ReplayableInjectionDetector = (
+  text: string,
+) => readonly Pick<InjectionFinding, "label" | "confidence">[];
+
+export type ReplayableInjectionFinding = {
+  rowId?: string;
+  rules: string[];
+  incomplete: boolean;
+};
+
+const REPLAYABLE_MESSAGES =
+  "FROM main.messages WHERE quarantined = 0 AND content IS NOT NULL AND content != ''";
+
+function prepareReplayableMessages(db: DatabaseSync) {
+  try {
+    return db.prepare(`SELECT CASE WHEN NOT EXISTS (
+      SELECT 1 FROM pragma_table_xinfo('messages', 'main') WHERE lower(name) = 'rowid'
+    ) THEN rowid END AS rowid, content ${REPLAYABLE_MESSAGES}`);
+  } catch (error) {
+    // A table declared WITHOUT ROWID can still contain inspectable messages.
+    if (!(error instanceof Error) || error.message !== "no such column: rowid") throw error;
+    return db.prepare(`SELECT NULL AS rowid, content ${REPLAYABLE_MESSAGES}`);
+  }
+}
+
+/** Count recallable affected messages and keep only their verified display metadata. */
+export function replayableInjectionCount(
+  db: DatabaseSync,
+  detect: ReplayableInjectionDetector = findInjection,
+): {
   count: number;
   sample?: string;
   scanned: number;
+  scanIncomplete: boolean;
+  findings: ReplayableInjectionFinding[];
 } {
-  const rows = db
-    .prepare(
-      "SELECT rowid AS rowid, content FROM messages WHERE quarantined = 0 AND content IS NOT NULL AND content != ''",
-    )
-    .all() as { rowid: number; content: string }[];
-  let count = 0;
-  let sample: string | undefined;
-  for (const r of rows) {
-    if (findInjection(r.content).some((f) => f.confidence === "high")) {
-      count++;
-      sample ??= `messages#${r.rowid}`;
+  const query = prepareReplayableMessages(db);
+  query.setReadBigInts(true);
+  let scanned = 0;
+  let scanIncomplete = false;
+  const findings: ReplayableInjectionFinding[] = [];
+  try {
+    for (const { rowid, content } of query.iterate()) {
+      if (typeof content !== "string") {
+        scanIncomplete = true;
+        continue;
+      }
+      const high = detect(content).filter(({ confidence }) => confidence === "high");
+      scanned++;
+      if (high.length === 0) continue;
+      const labels = new Set(high.map(({ label }) => label));
+      const rules = [...labels].filter(isHighConfidenceInjectionLabel);
+      const rowId = typeof rowid === "bigint" ? rowid.toString() : undefined;
+      findings.push({
+        rowId,
+        rules,
+        incomplete: rowId === undefined || rules.length !== labels.size,
+      });
     }
+  } catch {
+    // A read or detector error cannot erase findings already verified.
+    scanIncomplete = true;
   }
-  // `scanned` = recallable (non-quarantined, non-empty) rows actually examined. Lets
-  // callers treat an EMPTY store the same as an ABSENT one, so `kit check` doesn't flip
-  // skip→pass once a run materializes an empty memory.db.
-  return { count, sample, scanned: rows.length };
+  const sampleId = findings.find(({ rowId }) => rowId !== undefined)?.rowId;
+  const sample = sampleId === undefined ? undefined : `messages#${sampleId}`;
+  return { count: findings.length, sample, scanned, scanIncomplete, findings };
 }
