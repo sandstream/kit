@@ -96,6 +96,103 @@ describe("browser scripts: payment pages", () => {
   });
 });
 
+it("ignores a commented script and keeps the opening line when it is active", async (t) => {
+  const f = fixture(t);
+  const file = "checkout.html";
+  const text = (open: string, close: string) =>
+    `${CSP_META}\r\n${open}\r${OPTIMIZELY}\n${close}\r\n${CARD_FORM}`;
+  f.put(file, text("<!--", "-->"));
+  const commented = await checkBrowserScripts(f.root);
+  assert.equal(commented.status, "skip");
+  assert.equal(commented.findingSources, undefined);
+
+  f.put(file, text("", ""));
+  const active = await checkBrowserScripts(f.root);
+  assert.equal(active.status, "fail");
+  assert.deepEqual(active.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file, line: 3, pattern: "browser-script-on-payment-page" }],
+      },
+    },
+  ]);
+});
+
+it("does not count attribute or inline script text as active markup", async (t) => {
+  const f = fixture(t);
+  f.put(
+    "plain.htm",
+    [
+      `<div data-example='<!-- <script src="https://example.invalid/inert.js">'></div>`,
+      `<script>const open = "<!--"; const card = '<input autocomplete="cc-number">';</script>`,
+      CSP_META,
+      OPTIMIZELY,
+      `<!-- ${CARD_FORM} -->`,
+    ].join("\n"),
+  );
+  const inventory = inventoryBrowserScripts(f.root);
+  assert.deepEqual(
+    inventory.scripts.map(({ src, line }) => ({ src, line })),
+    [{ src: "https://cdn.optimizely.com/js/1.js", line: 4 }],
+  );
+  assert.deepEqual(inventory.paymentFiles, []);
+  assert.equal(inventory.csp, true);
+  assert.equal((await checkBrowserScripts(f.root)).status, "pass");
+});
+
+it("does not count commented or quoted policy text as an active CSP", async (t) => {
+  const f = fixture(t);
+  const sampleMeta = '<meta http-equiv="Content-Security-Policy" content="default-src none">';
+  f.put("plain.html", `<!-- ${CSP_META} --><div title='${sampleMeta}'></div>${OPTIMIZELY}`);
+  const row = await checkBrowserScripts(f.root);
+  assert.equal(row.status, "warn");
+  assert.match(row.detail, /no Content-Security-Policy found/);
+});
+
+it("retains proven browser findings and marks scope incomplete when a sibling cannot be read", async (t) => {
+  const f = fixture(t);
+  f.put("oversized.html", "x".repeat(256 * 1024 + 1));
+  const gapOnly = await checkBrowserScripts(f.root);
+  assert.equal(gapOnly.status, "warn");
+  assert.equal(gapOnly.didNotRun, true);
+  assert.equal(gapOnly.scanIncomplete, true);
+  assert.equal(gapOnly.evidenceStatus, "partial");
+
+  f.put("index.html", '\n<script src="https://unpkg.com/fixture@latest"></script>');
+  const warn = await checkBrowserScripts(f.root);
+  assert.equal(warn.status, "warn");
+  assert.equal(warn.didNotRun, true);
+  assert.equal(warn.scanIncomplete, true);
+  assert.equal(warn.evidenceStatus, "partial");
+  assert.match(warn.detail, /Content-Security-Policy could not be verified/);
+  assert.deepEqual(warn.findingSources, [
+    {
+      severity: "medium",
+      evidence: {
+        status: "located",
+        locations: [{ file: "index.html", line: 2, pattern: "browser-script-mutable-cdn" }],
+      },
+    },
+  ]);
+
+  f.put("index.html", `\n${OPTIMIZELY}${CARD_FORM}`);
+  const fail = await checkBrowserScripts(f.root);
+  assert.equal(fail.status, "fail");
+  assert.equal(fail.scanIncomplete, true);
+  assert.equal(fail.evidenceStatus, "partial");
+  assert.deepEqual(fail.findingSources, [
+    {
+      severity: "high",
+      evidence: {
+        status: "located",
+        locations: [{ file: "index.html", line: 2, pattern: "browser-script-on-payment-page" }],
+      },
+    },
+  ]);
+});
+
 describe("browser scripts: CDN pinning and SRI", () => {
   it("warns on a mutable CDN reference", async (t) => {
     const f = fixture(t);

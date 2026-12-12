@@ -39,6 +39,7 @@ interface Lib {
   parseReviewJson(text: string): { stages?: unknown[] } | undefined;
   pinnedSemgrepVersion(workflow: string): string | undefined;
   semgrepPacks(workflow: string): string[];
+  semgrepIgnored(path: string, ignoreText: string): boolean;
   semgrepVersionFrom(output: string): string | undefined;
   untestedFiles(output: string): string[];
   selfAuditErrors(output: string): string[];
@@ -219,6 +220,51 @@ const WORKFLOW = `
             python3 scripts/run-semgrep.py --config "$config" .
           done
 `;
+
+// The changed-file Semgrep step passed `.github/workflows/security.yml` as an explicit target, which
+// Semgrep scans even though `.semgrepignore` lists `.github/`. A GitHub Actions rule then raised an
+// internal matching error (1.186.0 and 1.187.0 alike) on a file CI never scans (kit#1524).
+describe("the changed-file Semgrep step skips what .semgrepignore skips", () => {
+  it("skips every path the repository's own .semgrepignore covers, and nothing else", async () => {
+    const { semgrepIgnored } = await lib();
+    const ignore = readFileSync(join(root, ".semgrepignore"), "utf8");
+    for (const path of [
+      ".github/workflows/security.yml",
+      "dist/cli.js",
+      "packages/a/node_modules/x/index.js",
+      "src/check.test.ts",
+      "vendor/app.min.js",
+      "terraform/main.tf",
+    ]) {
+      assert.equal(semgrepIgnored(path, ignore), true, path);
+    }
+    for (const path of ["src/check.ts", "scripts/prepush.mjs", "contracts/upstream-watch.json"]) {
+      assert.equal(semgrepIgnored(path, ignore), false, path);
+    }
+  });
+
+  it("reads gitignore forms: dir/, a name, a glob, an anchored path; skips comments and !", async () => {
+    const { semgrepIgnored } = await lib();
+    const ignore = "# comment\n\nbuild/\nsecrets.json\n*.gen.ts\n/docs/api\n!keep.ts\n";
+    assert.equal(semgrepIgnored("a/build/x.js", ignore), true);
+    assert.equal(semgrepIgnored("build", ignore), false, "build/ names a directory only");
+    assert.equal(semgrepIgnored("cfg/secrets.json", ignore), true);
+    assert.equal(semgrepIgnored("src/types.gen.ts", ignore), true);
+    assert.equal(semgrepIgnored("docs/api/index.json", ignore), true);
+    assert.equal(
+      semgrepIgnored("site/docs/api/index.json", ignore),
+      false,
+      "/docs/api is anchored",
+    );
+    assert.equal(semgrepIgnored("keep.ts", ignore), false);
+    assert.equal(semgrepIgnored("src/gen.ts", ignore), false);
+  });
+
+  it("is applied to the targets of the changed-file run", () => {
+    const script = readFileSync(join(root, "scripts", "prepush.mjs"), "utf8");
+    assert.match(script, /!semgrepIgnored\(f, ignore\)/);
+  });
+});
 
 describe("the Semgrep step follows the workflow", () => {
   it("reads the pinned version from the workflow", async () => {
