@@ -384,9 +384,15 @@ function resolveHookKitBin(): string {
  * Generate hook script content
  */
 function generateHookScript(hookName: string, commands: string[]): string {
-  const total = commands.length;
   const kitBin = resolveHookKitBin();
-  commands = commands.map((cmd) => rewriteKitInvocation(cmd, kitBin));
+  return renderHookScript(
+    hookName,
+    commands.map((cmd) => rewriteKitInvocation(cmd, kitBin)),
+  );
+}
+
+export function renderHookScript(hookName: string, commands: string[]): string {
+  const total = commands.length;
   if (hookName === "post-checkout") return postCheckoutScript(commands);
 
   // Each command is framed as a numbered step with live ▶ / ✓ / ✗ markers and

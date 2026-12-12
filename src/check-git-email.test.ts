@@ -1,10 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkGitEmail, isNoReply, maskEmail } from "./check-git-email.js";
+import { securityCheckToJson } from "./check-run.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 interface Fixture {
@@ -54,16 +55,24 @@ describe("checkGitEmail", () => {
     const { root, env, git } = fixture(t);
     git("config", "--global", "user.email", "alice@example.com");
     const [row] = await checkGitEmail(root, env);
-    assert.equal(row?.status, "warn");
-    assert.equal(row?.severity, "low");
-    assert.equal(row?.category, "exposure");
-    assert.match(row?.detail ?? "", /a\*\*\*@example\.com/);
+    assert.ok(row);
+    assert.equal(row.status, "warn");
+    assert.equal(row.severity, "low");
+    assert.equal(row.category, "exposure");
+    assert.match(row.detail, /a\*\*\*@example\.com/);
     assert.doesNotMatch(JSON.stringify(row), /alice/);
-    assert.ok((row?.suggestion ?? "").includes("@users.noreply.github.com"), row?.suggestion);
+    assert.match(row.suggestion ?? "", /@users\.noreply\.github\.com/);
     // The title is read with the status after it ("<name>: warn"), so it must not assert the
     // opposite of what the row found; the detail says what was found.
-    assert.doesNotMatch(row?.name ?? "", /\bis a no-reply\b/, row?.name);
-    assert.match(row?.detail ?? "", /^not a no-reply address/);
+    assert.doesNotMatch(row.name, /\bis a no-reply\b/);
+    assert.match(row.detail, /^not a no-reply address/);
+    const json = securityCheckToJson(row);
+    assert.equal(json.hasFindings, true);
+    assert.deepEqual(json.findingSources?.[0]?.evidence, {
+      status: "missing",
+      reported: [{ pattern: "git-user-email-publishable" }],
+    });
+    assert.doesNotMatch(JSON.stringify(json), /kit-git-email-/);
   });
 
   it("passes a GitHub no-reply address", async (t) => {
@@ -81,6 +90,65 @@ describe("checkGitEmail", () => {
     const [row] = await checkGitEmail(root, env);
     assert.equal(row?.status, "warn");
     assert.match(row?.detail ?? "", /b\*\*\*@example\.org/);
+    assert.deepEqual(row?.findingSources?.[0]?.evidence, {
+      status: "missing",
+      reported: [{ file: ".git/config", pattern: "git-user-email-publishable" }],
+    });
+  });
+});
+
+describe("Git email source verification", () => {
+  it("keeps the file Git selected for an included email", async (t) => {
+    const { root, env, git } = fixture(t);
+    const include = join(root, "address settings");
+    writeFileSync(include, "[user]\n  email = sample@example.org\n");
+    git("config", "--local", "include.path", include);
+    const [row] = await checkGitEmail(root, env);
+    assert.equal(row?.status, "warn");
+    assert.deepEqual(row?.findingSources?.[0]?.evidence, {
+      status: "missing",
+      reported: [{ file: "address settings", pattern: "git-user-email-publishable" }],
+    });
+    assert.ok(!JSON.stringify(row).includes(root));
+    assert.doesNotMatch(JSON.stringify(row), /sample@example/);
+  });
+
+  it("keeps a failed Git probe separate from a missing email", async (t) => {
+    const { root, env } = fixture(t);
+    writeFileSync(join(root, ".git", "config"), "[invalid\n");
+    const [row] = await checkGitEmail(root, env);
+    assert.equal(row?.status, "warn");
+    assert.equal(row?.didNotRun, true);
+    assert.equal(row?.evidenceStatus, "unavailable");
+    assert.equal(row?.hasFindings, undefined);
+    assert.equal(row?.findingSources, undefined);
+  });
+
+  it("uses the requested worktree even when the caller supplied a different Git directory", async (t) => {
+    const { root, env, git } = fixture(t);
+    const other = fixture(t);
+    git("config", "--local", "user.email", "reader@example.org");
+    other.git("config", "--local", "user.email", "noreply@example.net");
+    const [row] = await checkGitEmail(root, { ...env, GIT_DIR: join(other.root, ".git") });
+    assert.equal(row?.status, "warn");
+    assert.match(row?.detail ?? "", /r\*\*\*@example\.org/);
+    assert.deepEqual(row?.findingSources?.[0]?.evidence?.reported, [
+      { file: ".git/config", pattern: "git-user-email-publishable" },
+    ]);
+  });
+
+  it("omits an include filename that would disclose the address", async (t) => {
+    const { root, env, git } = fixture(t);
+    const email = "sample@example.org";
+    const include = join(root, `${email}.gitconfig`);
+    writeFileSync(include, `[user]\n  email = ${email}\n`);
+    git("config", "--local", "include.path", include);
+    const [row] = await checkGitEmail(root, env);
+    assert.equal(row?.status, "warn");
+    assert.deepEqual(row?.findingSources?.[0]?.evidence?.reported, [
+      { pattern: "git-user-email-publishable" },
+    ]);
+    assert.ok(!JSON.stringify(row).includes(email));
   });
 });
 
@@ -117,5 +185,6 @@ describe("maskEmail", () => {
 
   it("masks a value that is not an address entirely", () => {
     assert.equal(maskEmail("alice"), "***");
+    assert.equal(maskEmail("alice@example.org fixture text"), "***");
   });
 });
