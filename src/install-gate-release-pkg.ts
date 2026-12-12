@@ -15,17 +15,17 @@ import { headName } from "./install-gate-release-steps.js";
 import { pathLike } from "./install-gate-release-uses.js";
 
 /** The install subcommands of each manager, after its name (`uv pip install` is `uv` + `pip install`). */
-const INSTALLS: Record<string, string[][]> = {
-  npm: [["install"], ["i"], ["in"], ["add"]],
-  pnpm: [["add"], ["install"], ["i"]],
-  yarn: [["add"], ["global", "add"]],
-  bun: [["add"], ["install"], ["i"]],
-  pip: [["install"]],
-  pip3: [["install"]],
-  pipx: [["install"]],
-  uv: [["pip", "install"], ["tool", "install"], ["add"]],
-  gem: [["install"]],
-};
+const INSTALLS = new Map<string, string[][]>([
+  ["npm", [["install"], ["i"], ["in"], ["add"]]],
+  ["pnpm", [["add"], ["install"], ["i"]]],
+  ["yarn", [["add"], ["global", "add"]]],
+  ["bun", [["add"], ["install"], ["i"]]],
+  ["pip", [["install"]]],
+  ["pip3", [["install"]]],
+  ["pipx", [["install"]]],
+  ["uv", [["pip", "install"], ["tool", "install"], ["add"]]],
+  ["gem", [["install"]]],
+]);
 
 /** Options whose value is a list or a place, never the package: `-r reqs.txt`, `--prefix dir`. */
 const VALUE_FLAGS = new Set([
@@ -61,7 +61,7 @@ function afterInstall(argv: string[]): string[] | null {
   const words = managerArgv(argv);
   const manager = headName(words[0] ?? "").replace(/\.(?:cmd|bat|ps1)$/, "");
   const rest = words.slice(1).filter((w) => !/^-/.test(w) || w === "--");
-  for (const sub of INSTALLS[manager] ?? []) {
+  for (const sub of INSTALLS.get(manager) ?? []) {
     if (sub.every((w, i) => rest[i] === w)) {
       const at = words.indexOf(sub[sub.length - 1]!, 1);
       return words.slice(at + 1);

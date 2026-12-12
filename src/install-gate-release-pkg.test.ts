@@ -65,6 +65,9 @@ describe("release gate: a fetched package file installed by a package manager", 
     assert.deepEqual(installedPackageFiles(["uv", "pip", "install", "x.whl"]), ["x.whl"]);
     assert.deepEqual(installedPackageFiles(["pip", "install", "-r", "./r.txt", "-e", "."]), ["."]);
     assert.deepEqual(installedPackageFiles(["npm", "run", "build", "./a.tgz"]), []);
+    // A command word that names an Object.prototype key is no manager (found by the property test).
+    for (const word of ["__proto__", "constructor", "toString"])
+      assert.deepEqual(installedPackageFiles([word, "install", "./a.tgz"]), []);
   });
 });
 
