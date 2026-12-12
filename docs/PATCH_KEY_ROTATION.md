@@ -37,6 +37,11 @@ A manual task closure in the general ledger supplies no evidence of rotation.
 
 ## Replace and distribute keys
 
+Use a separate working directory for each environment when you run `kit secrets incident`.
+Kit indexes snapshots by backend within a working directory.
+If you reuse a snapshot across environments, two unchanged values can appear to show a rotation.
+Take the baseline and verify it in the same directory and environment.
+
 1. Check deployment records, process logs and access logs for the affected versions. Record any uncertainty.
 2. List all credentials the process could reach, including tokens that grant access to more credentials.
 3. Use `kit secrets incident BACKEND --env ENV` for the store baseline and the provider instructions.
@@ -52,7 +57,9 @@ Select the target explicitly. Fly and Railway can expose values in process argum
 A failure can leave some targets updated. Retry only failed targets with the same replacement.
 Do not rotate again just to retry delivery.
 
-For a service that uses a shared vault, configure its supervisor to start the application with a command such as this one.
+For production, activate the production environment with `kit env switch prod` first.
+The service needs production read authorization. The environment flag alone grants no access.
+For a shared vault, configure the service supervisor to start the application with a command like this one.
 
 ```sh
 kit run --env prod --inject --consumer server:api-1 -- node server.js

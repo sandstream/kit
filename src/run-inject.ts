@@ -101,7 +101,13 @@ export async function resolveInjectedSecrets(
   } catch {
     refuse(`no .kit.toml in ${cwd} declares [secrets.keys]`);
   }
-  const config = await loadConfig(path);
+  const config = await loadConfig(path, undefined, (_, base) => {
+    if (consumer === undefined || !exclude) return;
+    // The active override can replace the entire base section. Never inherit sibling credentials.
+    for (const section of [base, ...Object.values(base.env ?? {})]) {
+      for (const name of Object.keys(section.secrets?.keys ?? {})) exclude.add(name);
+    }
+  });
   const declared = config.secrets?.keys ?? {};
   if (Object.keys(declared).length === 0) refuse(".kit.toml declares no [secrets.keys]");
   const keys =
@@ -111,7 +117,6 @@ export async function resolveInjectedSecrets(
           Object.entries(declared).filter(([, key]) => key.consumers?.includes(consumer)),
         );
   if (!Object.keys(keys).length) refuse("no keys declared for this consumer");
-  if (consumer !== undefined) for (const name of Object.keys(declared)) exclude?.add(name);
   await assertProdReadAllowed(keys, cwd);
   const { results, resolved } = await resolveSecretsInMemory(
     { ...config.secrets, keys },

@@ -1,11 +1,13 @@
 import { buildVercelDeployTargets, type VercelDeployTarget } from "./check-deploy.js";
-import type { kitConfig, EnvOverride } from "./config.js";
+import { createHash } from "node:crypto";
+import type { kitConfig, EnvOverride, SecretKeyConfig, SecretsConfig } from "./config.js";
 
 export interface RolloutKey {
   environment: string;
   name: string;
   source: string;
   consumers: string[];
+  sourceBinding?: string;
 }
 
 /** Separate the selectors so punctuation in a project label cannot alias another destination. */
@@ -18,6 +20,27 @@ function vercelConsumer(target: VercelDeployTarget): string {
     target.remoteEnv,
   ];
   return "cloud:vercel:" + selectors.map((part) => encodeURIComponent(part ?? "")).join(":");
+}
+
+/** Bind the approval to the configured store location. Never hash a credential value. */
+function sourceBinding(key?: SecretKeyConfig, secrets?: SecretsConfig) {
+  if (!key) return {};
+  const store = key.source === "infisical" ? secrets?.infisical : undefined;
+  const selectors = [
+    key.ref,
+    key.name,
+    key.vault_path,
+    key.vault_field,
+    key.aws_region,
+    key.gcp_project,
+    key.gcp_version,
+    key.azure_vault,
+    store?.project_id,
+    store?.environment,
+    store?.path,
+  ];
+  if (selectors.every((s) => s === undefined)) return {};
+  return { sourceBinding: createHash("sha256").update(JSON.stringify(selectors)).digest("hex") };
 }
 
 function deploymentKeys(target?: VercelDeployTarget) {
@@ -66,6 +89,7 @@ function environmentKeys(
       environment,
       name,
       source: key?.source ?? "unknown",
+      ...sourceBinding(key, secrets),
       consumers: [...consumers].sort(),
     });
   }

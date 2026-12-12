@@ -48,10 +48,13 @@ describe("kit run per consumer", () => {
     const config =
       CONFIG +
       'consumers = ["server:api","cloud:worker","ci:deploy"]\n' +
-      '[secrets.keys.OTHER]\nsource = "env"\nconsumers = ["server:other"]\n';
+      '[secrets.keys.OTHER]\nsource = "env"\nconsumers = ["server:other"]\n' +
+      '[env.prod.secrets.keys.PROD_ONLY]\nsource = "env"\n';
     const f = fixture(t, config);
     f.env.OTHER = "old-other-fixture";
-    const probe = "console.log(process.env.DEMO_INJECT?.length, process.env.OTHER === undefined)";
+    f.env.PROD_ONLY = "other-environment";
+    const probe =
+      "console.log(process.env.DEMO_INJECT?.length, !process.env.OTHER && !process.env.PROD_ONLY)";
     const run = (target: string) =>
       f.run(["run", "--inject", "--consumer", target, "--", process.execPath, "-e", probe]);
     const server = run("server:api");

@@ -1069,7 +1069,7 @@ export function mergeEnvironmentConfig(base: kitConfig, override: EnvOverride): 
 export async function loadConfig(
   path: string,
   envName?: string,
-  onSource?: (content: string) => void,
+  onSource?: (content: string, base: kitConfig) => void,
 ): Promise<kitConfig> {
   const content = await readFile(path, "utf-8");
   let raw: Record<string, unknown>;
@@ -1090,6 +1090,6 @@ export async function loadConfig(
   const override = base.env?.[activeEnv];
   const merged = override && activeEnv !== "dev" ? mergeEnvironmentConfig(base, override) : base;
   const sourceEnvironment = activeEnv !== "dev" && override?.secrets ? activeEnv : undefined;
-  onSource?.(content);
+  onSource?.(content, base);
   return bindConfigSecretSources(validateConfig(merged), { path, content, raw, sourceEnvironment });
 }

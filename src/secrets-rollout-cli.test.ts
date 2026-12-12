@@ -24,7 +24,7 @@ it("requires a trusted operator for a complete report and refuses partial or sta
   }
   try {
     const initial =
-      '[secrets.keys.API_KEY]\nsource = "config"\nvalue = "private-fixture"\nconsumers = ["cloud:prod","server:api","ci:deploy"]\n';
+      '[secrets.keys.API_KEY]\nsource = "vault"\nvault_path = "private-fixture"\nconsumers = ["cloud:prod","server:api","ci:deploy"]\n';
     writeFileSync(config, initial);
     assert.equal(run("start", "--read-only").code, 1);
     const start = run("start");
@@ -54,6 +54,8 @@ it("requires a trusted operator for a complete report and refuses partial or sta
     const signed = check("verify");
     assert.equal(signed.code, 0, signed.text);
     assert.equal(run("close", id, "--path", report, "--read-only").code, 1);
+    writeFileSync(config, initial.replace("private-fixture", "different-store"));
+    assert.equal(check("close").code, 1);
     writeFileSync(config, initial.replace("ci:deploy", "ci:other"));
     assert.equal(check("close").code, 1);
     writeFileSync(config, initial);

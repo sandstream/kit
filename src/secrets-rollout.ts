@@ -14,6 +14,10 @@ const keySchema = z.strictObject({
   environment: label,
   name: label,
   source: label,
+  sourceBinding: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
   consumers: z.array(label),
 });
 const findingSchema = z.strictObject({
@@ -79,7 +83,7 @@ type Proof = z.infer<typeof proof>;
 
 export function planRollout(id: string, nonce: string, record: RolloutCase, current: RolloutKey[]) {
   const keys = combineKeys(record.keys, current);
-  const plan = digest([nonce, record, keys]);
+  const plan = digest([nonce, record, keys, current]);
   const receipt: Proof = {
     plan,
     execution: "unknown",
