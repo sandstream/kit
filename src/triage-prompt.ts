@@ -103,17 +103,24 @@ function sourceArg(rest: string): string | undefined {
   return undefined;
 }
 
-/** Read with the gate's own source parser, so a source the gate refuses is not called GitHub. */
+/**
+ * Read with the gate's own source parser, so a source the gate refuses is not called GitHub. One
+ * entry per installer and source, as `urlsOf` keeps one per URL: a prompt that lists the skills, then
+ * installs them for one agent and for every agent, names the same source three times
+ * (kit-research `archify-vs-kit`).
+ */
 function repoInstallsOf(text: string): PromptRepoInstall[] {
-  const installs: PromptRepoInstall[] = [];
+  const installs = new Map<string, PromptRepoInstall>();
   for (const m of text.matchAll(REPO_INSTALL_RE)) {
     const source = sourceArg(m[2]);
     const parsed = source ? repoSourceArg(source) : null;
     if (!source || !parsed) continue; // no source, or a local path: nothing to triage
     const ownerRepo = "ref" in parsed ? parsed.ref.replace(/^github:/, "") : null;
-    installs.push({ installer: m[1].replace(/\s+/g, " "), source, ownerRepo });
+    const installer = m[1].replace(/\s+/g, " ");
+    const key = `${installer}\n${ownerRepo ?? source}`;
+    if (!installs.has(key)) installs.set(key, { installer, source, ownerRepo });
   }
-  return installs;
+  return [...installs.values()];
 }
 
 function repoInstallSteps(installs: PromptRepoInstall[]): string[] {
