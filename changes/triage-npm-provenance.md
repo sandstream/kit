@@ -1,0 +1,1 @@
+- `kit triage npm` (`skills/triage/scripts/npm_hooks.py`) now reports npm registry provenance attestations (`dist.attestations.provenance`) and lists platform-specific prebuilt binaries declared in `optionalDependencies`, warning when prebuilt platform binaries are shipped without npm provenance.
