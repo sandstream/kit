@@ -918,8 +918,14 @@ function repoFetcherSources(command: string, throughArgs: string[], probe: Insta
   }
 }
 
+/** `uv tool install` fetches like `uvx`: `--from` names the package, `--with` adds more. */
+function isUvToolInstall(tokens: string[]): boolean {
+  const [a, b, c] = compactPositionals(tokens);
+  return a === "uv" && b === "tool" && c === "install";
+}
+
 function resolveTargets(m: Matcher, args: string[], tokens: string[]): string[] {
-  if (!m.single) return args;
+  if (!m.single && !isUvToolInstall(tokens)) return args;
   const withFlags = withPackageFlags(tokens);
   const replaceFlags = replacePackageFlags(tokens);
   if (m.pkgFlagOnly || hasExecCallFlag(tokens)) return [...replaceFlags, ...withFlags];
