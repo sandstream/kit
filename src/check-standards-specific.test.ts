@@ -17,7 +17,6 @@ import {
   makeLineColParser,
   checkStandardsSpecific,
   scanSpecific,
-  collectSpecificKeys,
   specificKey,
   SPECIFIC_LANGUAGES,
   type SpecificScanResult,
@@ -224,11 +223,10 @@ describe("checkStandardsSpecific — gating", () => {
   });
 });
 
-describe("scanSpecific + collectSpecificKeys", () => {
+describe("scanSpecific", () => {
   it("an unsupported language yields no runs", async () => {
     const s = await scanSpecific(process.cwd(), "haskell");
     assert.deepEqual(s.runs, []);
-    assert.deepEqual(await collectSpecificKeys(process.cwd(), "haskell"), []);
   });
   it("disabled linters are skipped via the toggle map", async () => {
     // eslint/tsc absent in this env → didNotRun; disabling both leaves no runs at all.
