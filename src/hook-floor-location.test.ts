@@ -21,14 +21,15 @@ function git(cwd: string, ...args: string[]): void {
 let dirs: string[] = [];
 const original = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 const repo = (): string => {
-  const d = realpathSync(mkdtempSync(join(tmpdir(), "kit-floor-")));
+  // realpathSync.native resolves Windows 8.3 short paths (RUNNER~1) to match git's toplevel.
+  const d = realpathSync.native(mkdtempSync(join(tmpdir(), "kit-floor-")));
   dirs.push(d);
   execFileSync("git", ["init", "-q", d], { stdio: "ignore" });
   return d;
 };
 
 beforeEach(() => {
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "kit-floor-home-")));
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "kit-floor-home-")));
   dirs = [home];
   process.env.HOME = home;
   process.env.USERPROFILE = home;
@@ -44,7 +45,7 @@ afterEach(() => {
 describe("hook floor locations and context gate", () => {
   it("reports a floor that resolves OUTSIDE the repo", () => {
     const r = repo();
-    const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), "kit-floor-other-")));
+    const elsewhere = realpathSync.native(mkdtempSync(join(tmpdir(), "kit-floor-other-")));
     dirs.push(elsewhere);
     mkdirSync(join(elsewhere, "hooks"));
     writeFileSync(join(elsewhere, "hooks", "pre-commit"), kitHook("security scan-staged"), {
@@ -203,7 +204,7 @@ it("reports a real hook file without a line when its context command is not inde
 
 it("keeps the independent external hook and unarmed findings without inventing a hook path", async () => {
   const r = repo();
-  const outside = realpathSync(mkdtempSync(join(tmpdir(), "kit-floor-external-source-")));
+  const outside = realpathSync.native(mkdtempSync(join(tmpdir(), "kit-floor-external-source-")));
   dirs.push(outside);
   git(r, "config", "--local", "core.hooksPath", outside);
   writeFileSync(join(outside, "pre-push"), kitHook("context check"), { mode: 0o755 });
