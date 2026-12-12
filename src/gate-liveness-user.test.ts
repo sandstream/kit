@@ -69,19 +69,6 @@ describe("withUserGates", () => {
     }
   });
 
-  it("reports a user gate whose kit CLI is missing", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kit-user-gates-"));
-    try {
-      mkdirSync(join(dir, ".claude"));
-      const cmd = `${q(process.execPath)} ${q(join(dir, "gone.js"))} gate-bash`;
-      const hooks = { PreToolUse: [{ matcher: "Bash", hooks: [{ command: cmd }] }] };
-      writeFileSync(userSettingsPath(dir), JSON.stringify({ hooks }));
-      assert.match(withUserGates(NONE, dir).problems.join(), /kit CLI missing/);
-    } finally {
-      rmTemp(dir);
-    }
-  });
-
   it("reads no settings.local.json at user level, and nothing from an unparseable file", () => {
     const dir = mkdtempSync(join(tmpdir(), "kit-user-gates-"));
     try {
@@ -95,6 +82,35 @@ describe("withUserGates", () => {
       rmTemp(dir);
     }
   });
+});
+
+it("reports a user gate whose kit CLI is missing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "kit-user-gates-"));
+  try {
+    mkdirSync(join(dir, ".claude"));
+    const cmd = `${q(process.execPath)} ${q(join(dir, "gone.js"))} gate-bash`;
+    const hooks = { PreToolUse: [{ matcher: "Bash", hooks: [{ command: cmd }] }] };
+    writeFileSync(userSettingsPath(dir), JSON.stringify({ hooks }, null, 2).replace(/\n/g, "\r\n"));
+    const live = withUserGates(NONE, dir);
+    assert.match(live.problems.join(), /kit CLI missing/);
+    assert.deepEqual(live.problemSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [
+            {
+              file: "~/.claude/settings.json",
+              line: 8,
+              pattern: "pretooluse-gate-command-cannot-start",
+            },
+          ],
+        },
+      },
+    ]);
+  } finally {
+    rmTemp(dir);
+  }
 });
 
 describe("checkGateLiveness with user-level gates", () => {
@@ -122,6 +138,20 @@ describe("checkGateLiveness with user-level gates", () => {
       writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ hooks }));
       const result = await checkGateLiveness(dir, {});
       assert.equal(result.status, "pass", result.detail);
+      hooks.PreToolUse.pop();
+      writeFileSync(userSettingsPath(home), JSON.stringify({ hooks }));
+      const missing = await checkGateLiveness(dir, {});
+      assert.equal(missing.status, "fail");
+      assert.equal(missing.expectedReportedFindingCount, 1);
+      assert.deepEqual(missing.findingSources, [
+        {
+          severity: "high",
+          evidence: {
+            status: "missing",
+            reported: [{ file: "~/.claude/settings.json", pattern: "pretooluse-gate-env-missing" }],
+          },
+        },
+      ]);
     } finally {
       for (const [k, v] of Object.entries(prev)) {
         if (v === undefined) delete process.env[k];
