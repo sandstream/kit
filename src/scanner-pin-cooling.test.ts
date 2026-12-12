@@ -5,8 +5,9 @@
  * held it back, but nobody ran triage on it, and `.kit-triage.jsonl` receipts are not committed, so
  * CI had nothing to check. Now `contracts/upstream-pin-published.json` records the publish time of
  * each version `contracts/upstream-watch.json` pins, keyed `<id>@<pinned>` so a bump without a new
- * record has none (written by `scripts/upstream-watch.mjs --record-pins`), and this test holds two
- * things:
+ * record has none (written by `scripts/upstream-watch.mjs --record-pins`, or by `--apply`, which
+ * makes the weekly bump itself with the pin-site readers in `src/upstream-bump.ts`), and this test
+ * holds two things:
  *
  *   (a) every scanner pin in `.kit.toml`, `mise.toml`, the workflows and the vendored rule data
  *       (`src/gitleaks-rules.json`'s header) equals its row's `pinned`, so the recorded time is the
@@ -22,6 +23,8 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ageDays, limitFrom, supplyChainConfig } from "./triage-cooling.js";
+import { dataFilePins, pinMismatches, tomlPins, workflowPins } from "./upstream-bump.js";
+import type { PinSite } from "./upstream-bump.js";
 import type { WatchEntry } from "./upstream-watch.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -29,66 +32,6 @@ const WORKFLOWS = join(ROOT, ".github", "workflows");
 const FEEDS = new Set(["npm", "pypi", "github-release"]);
 /** Scanner rule data generated from a pinned release (scripts/gitleaks-rules.mjs). */
 const DATA_FILES = ["src/gitleaks-rules.json"];
-/** Pinned tools that are not scanners kit delegates to, and why each is not watched. */
-const NOT_SCANNERS = new Map([
-  ["typescript", "the compiler kit builds with; package-lock.json pins it"],
-  ["pipx", "the installer CI uses for the Python scanners"],
-]);
-
-interface PinSite {
-  file: string;
-  tool: string;
-  version: string;
-}
-
-/** `"aqua:owner/tool" = "1.2.3"` lines of a mise `[tools]` table (`.kit.toml`, `mise.toml`). */
-function tomlPins(file: string, text: string): PinSite[] {
-  const line = /^"[a-z]+:(?:[^"/]+\/)?([^"/]+)"\s*=\s*"([^"]+)"/gm;
-  return [...text.matchAll(line)].map((m) => ({ file, tool: m[1], version: m[2] }));
-}
-
-/** `pip install x==1.2.3` / `pipx install x==1.2.3`, and the `version:` of a trivy-action step. */
-function workflowPins(file: string, text: string): PinSite[] {
-  const pins = [...text.matchAll(/\bpipx? install (?:--user )?([A-Za-z0-9._-]+)==(\S+)/g)].map(
-    (m) => ({ file, tool: m[1], version: m[2] }),
-  );
-  for (const step of text.split(/\n\s*- (?=name:|uses:)/)) {
-    if (!/uses: aquasecurity\/trivy-action@/.test(step)) continue;
-    const version = /\n\s+version: v?(\S+)/.exec(step)?.[1];
-    pins.push({ file, tool: "trivy", version: version ?? "(unpinned)" });
-  }
-  return pins;
-}
-
-/**
- * Rule data vendored from a scanner's release (`src/gitleaks-rules.json`): the header's
- * `source.version` is the pin, and its tool is the file's name (`scanner/gitleaks-rules`).
- */
-function dataFilePins(file: string, text: string): PinSite[] {
-  const tool = /([^/\\]+)\.json$/.exec(file)?.[1] ?? file;
-  let version = "(unreadable)";
-  try {
-    const source = (JSON.parse(text) as { source?: { version?: unknown } }).source;
-    if (typeof source?.version === "string") version = source.version;
-  } catch {
-    // An unreadable header is reported as a mismatch below, never skipped.
-  }
-  return [{ file, tool, version }];
-}
-
-/** Every disagreement between a pin site and the contract, as one line each. */
-function pinMismatches(sites: PinSite[], entries: WatchEntry[]): string[] {
-  const problems: string[] = [];
-  for (const site of sites) {
-    if (NOT_SCANNERS.has(site.tool)) continue;
-    const row = entries.find((e) => e.id === `scanner/${site.tool}`);
-    if (row?.pinned !== site.version) {
-      const want = row ? `the contract pins ${row.pinned ?? "nothing"}` : "no contract row";
-      problems.push(`${site.file} pins ${site.tool} ${site.version}, ${want}`);
-    }
-  }
-  return problems;
-}
 
 type Published = Record<string, string>;
 
