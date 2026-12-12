@@ -9,7 +9,7 @@
     "scanner/license-checker@25.0.1": "2019-01-10T19:30:32.196Z",
     "scanner/lizard@1.26.1": "2026-11-16T11:22:07.700548Z",
     "scanner/scc@4.1.0": "2026-09-07T22:41:49Z",
-    "scanner/semgrep@1.186.0": "2026-11-18T00:22:47.885605Z",
+    "scanner/semgrep@1.187.0": "2026-11-24T21:39:35.181061Z",
     "scanner/trivy@0.76.2": "2026-11-05T12:50:18Z",
     "scanner/trufflehog@3.100.0": "2026-11-19T22:36:12Z"
   },
