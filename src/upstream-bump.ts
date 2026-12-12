@@ -169,6 +169,18 @@ function holdReason(
   return null;
 }
 
+/** The version a scanner row pins, without a leading `v`; null for any other row. */
+function scannerPin(entry: WatchEntry): string | null {
+  const from = entry.pinned?.replace(/^v/, "");
+  return entry.id.startsWith("scanner/") && from && from !== "latest" ? from : null;
+}
+
+function toBump(entry: WatchEntry, from: string, to: string, publishedAt: string): Bump {
+  const tool = entry.id.slice("scanner/".length);
+  const feed = FEED_NAMES[entry.source.kind] ?? entry.source.kind;
+  return { id: entry.id, tool, from, to, publishedAt, feed };
+}
+
 /** The bump one row asks for, a reason it is skipped, or null when there is nothing to move. */
 function planOne(
   entry: WatchEntry,
@@ -176,8 +188,8 @@ function planOne(
   limit: number,
   now: number,
 ): Bump | Skip | null {
-  const from = entry.pinned?.replace(/^v/, "");
-  if (!entry.id.startsWith("scanner/") || !from || from === "latest") return null;
+  const from = scannerPin(entry);
+  if (!from) return null;
   if (!result || result.state === "lookup-failed") {
     return { id: entry.id, reason: `lookup failed: ${result?.detail ?? "no result"}` };
   }
@@ -186,9 +198,7 @@ function planOne(
   const publishedAt = result.observed?.published?.[to];
   const reason = holdReason(entry.id, { from, to, publishedAt }, limit, now);
   if (reason || !publishedAt) return { id: entry.id, reason: reason ?? "no publish time" };
-  const tool = entry.id.slice("scanner/".length);
-  const feed = FEED_NAMES[entry.source.kind] ?? entry.source.kind;
-  return { id: entry.id, tool, from, to, publishedAt, feed };
+  return toBump(entry, from, to, publishedAt);
 }
 
 /** Which scanner rows move this run, and which newer cooled versions wait for a person and why. */
