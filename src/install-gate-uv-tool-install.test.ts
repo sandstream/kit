@@ -16,8 +16,14 @@ const probe = (cmd: string) => {
 
 describe("install gate — uv tool install --from and --with", () => {
   it("triages the --with package beside the tool", () => {
-    assert.deepEqual(probe("uv tool install --with evil-y evil-x").refs, ["pip:evil-x", "pip:evil-y"]);
-    assert.deepEqual(probe("uv tool install --with=evil-y evil-x").refs, ["pip:evil-x", "pip:evil-y"]);
+    assert.deepEqual(probe("uv tool install --with evil-y evil-x").refs, [
+      "pip:evil-x",
+      "pip:evil-y",
+    ]);
+    assert.deepEqual(probe("uv tool install --with=evil-y evil-x").refs, [
+      "pip:evil-x",
+      "pip:evil-y",
+    ]);
   });
 
   it("triages the --from package, which is what gets installed", () => {
