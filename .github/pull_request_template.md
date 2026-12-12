@@ -1,5 +1,9 @@
 ## Description
 
+<!-- Agents: identify the repair worker on a separate line with the format below.
+     Replace NAME with codex, claude or agy. A kit:NAME label overrides this setting. -->
+<!-- kit-agent: NAME -->
+
 <!-- Clear description of what this PR does -->
 
 ## Type of Change
