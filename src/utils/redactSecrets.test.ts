@@ -504,3 +504,59 @@ describe("redactSecrets declared values", () => {
     assert.equal(redactSecrets("enabled 1", ["1"]), "enabled 1");
   });
 });
+
+describe("redactSecrets — ASP.NET machineKey & ADO.NET connection-string passwords", () => {
+  it("redacts ASP.NET machineKey validationKey and decryptionKey hex values", () => {
+    const valKey = "A1B2C3D4".repeat(16); // 128 hex chars (HMACSHA512)
+    const decKey = "0F1E2D3C".repeat(8); // 64 hex chars (AES-256)
+    const xml = `<machineKey validationKey="${valKey}" decryptionKey="${decKey}" validation="HMACSHA512" decryption="AES" />`;
+    const out = redactSecrets(xml);
+    assert.ok(!out.includes(valKey), "validationKey must be redacted");
+    assert.ok(!out.includes(decKey), "decryptionKey must be redacted");
+    assert.equal(
+      out,
+      `<machineKey validationKey="[REDACTED]" decryptionKey="[REDACTED]" validation="HMACSHA512" decryption="AES" />`,
+    );
+    const labels = findSecrets(xml).map((f) => f.label);
+    assert.deepEqual(labels, ["aspnet-machine-key", "aspnet-machine-key"]);
+  });
+
+  it("ignores ASP.NET AutoGenerate machineKey directives (no false positive)", () => {
+    const xml = `<machineKey validationKey="AutoGenerate,IsolateApps" decryptionKey="AutoGenerate,IsolateApps" />`;
+    assert.equal(redactSecrets(xml), xml);
+    assert.deepEqual(findSecrets(xml), []);
+  });
+
+  it("redacts ADO.NET Password= and Pwd= values in semicolon-delimited connection strings", () => {
+    const conn1 = `Server=db.internal;Database=app;User Id=sa;Password=MyS3cr3t!99;TrustServerCertificate=True;`;
+    const out1 = redactSecrets(conn1);
+    assert.ok(!out1.includes("MyS3cr3t!99"));
+    assert.equal(
+      out1,
+      `Server=db.internal;Database=app;User Id=sa;Password=[REDACTED];TrustServerCertificate=True;`,
+    );
+    assert.ok(findSecrets(conn1).some((f) => f.label === "adonet-password"));
+
+    const conn2 = `connectionString="Data Source=sql01;Initial Catalog=prod;Pwd=Tr0ub4dor&3"`;
+    const out2 = redactSecrets(conn2);
+    assert.ok(!out2.includes("Tr0ub4dor&3"));
+    assert.equal(out2, `connectionString="Data Source=sql01;Initial Catalog=prod;Pwd=[REDACTED]"`);
+  });
+
+  it("does not flag short values, placeholders, or JS statements for adonet-password", () => {
+    const safe = [
+      `Server=db;Password=<your-password>;`,
+      `Server=db;Password=\${DB_PASSWORD};`,
+      `Server=db;Password={{db_pass}};`,
+      `Server=db;Password=short;`,
+      `init(); password = getDefaultPassword();`,
+    ];
+    for (const s of safe) {
+      assert.equal(
+        findSecrets(s).some((f) => f.label === "adonet-password"),
+        false,
+        `unexpected adonet-password match on: ${s}`,
+      );
+    }
+  });
+});
