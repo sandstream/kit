@@ -7,7 +7,7 @@ import { resolveConfigPath } from "../cli-shared.js";
 import { loadConfig } from "../config.js";
 import { exceededThresholds, type ReviewConfig, type ScopeExceeded } from "../config-review.js";
 import { measureScope, type ScopeReport } from "../scope.js";
-import type { TestOracleChange } from "../scope-test-oracle.js";
+import { describeOracleChange } from "../scope-test-oracle.js";
 import { measureAiShare, type AiShare } from "../scope-ai-share.js";
 import { c } from "../utils/colors.js";
 import { flagValue, hasFlag } from "../utils/flags.js";
@@ -83,19 +83,11 @@ function printSignals(report: ScopeReport): void {
   }
 }
 
-const ORACLE_LABELS: Record<TestOracleChange["kind"], string> = {
-  "assertions-removed": "assertions removed",
-  "constant-assertion": "an assertion that cannot fail",
-  "skip-added": "a skip or focus marker added",
-  "collection-changed": "which tests run changed",
-};
-
 /** One line per test-oracle change, with the first line that tripped it. */
 function printTestOracle(report: ScopeReport): void {
   for (const change of report.testOracle) {
-    const first = change.lines[0] ? `: ${change.lines[0]}` : "";
     console.log(
-      `\n  ${c.yellow}Test oracle?${c.reset} ${ORACLE_LABELS[change.kind]} in ${change.path}${first}. A person should check that the test still tests the change.`,
+      `\n  ${c.yellow}Test oracle?${c.reset} ${describeOracleChange(change)}. A person should check that the test still tests the change.`,
     );
   }
 }

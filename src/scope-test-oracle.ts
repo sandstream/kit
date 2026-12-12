@@ -17,6 +17,7 @@
  * No model and no verdict: a line asks a person to look. Only `[review] flag_test_oracle = true`,
  * which a person sets, fails the run.
  */
+import { sanitizeDisplayText } from "./display-text.js";
 import { diffU0, parseDiff, type FileHunks } from "./scope-history.js";
 
 export type TestOracleKind =
@@ -101,6 +102,23 @@ export async function testOracleChanges(
   isTest: (path: string) => boolean,
 ): Promise<TestOracleChange[]> {
   return oracleChangesInDiff(parseDiff(await diffU0(cwd, base, head)), isTest);
+}
+
+const LABELS: Record<TestOracleKind, string> = {
+  "assertions-removed": "assertions removed",
+  "constant-assertion": "an assertion that cannot fail",
+  "skip-added": "a skip or focus marker added",
+  "collection-changed": "which tests run changed",
+};
+
+/**
+ * The text a person reads for one change. The path and the line come from the branch, which anyone
+ * who can push wrote, so control characters and escape sequences are removed and credentials masked
+ * before they reach the terminal (`--json` keeps the raw values, which JSON escapes).
+ */
+export function describeOracleChange(change: TestOracleChange): string {
+  const first = change.lines[0] ? `: ${sanitizeDisplayText(change.lines[0])}` : "";
+  return `${LABELS[change.kind]} in ${sanitizeDisplayText(change.path)}${first}`;
 }
 
 export const TEST_ORACLE_NOTES = [

@@ -9,7 +9,11 @@ const ORACLE_SWITCH = "flag_test_oracle" as const;
 import { measureScope, TEST_PATH } from "./scope.js";
 import { commit, git, initRepo } from "./scope-fixture.test-support.js";
 import { parseDiff } from "./scope-history.js";
-import { oracleChangesInDiff, type TestOracleKind } from "./scope-test-oracle.js";
+import {
+  describeOracleChange,
+  oracleChangesInDiff,
+  type TestOracleKind,
+} from "./scope-test-oracle.js";
 
 /** One file's `git diff -U0` with the given removed and added lines. */
 function diff(path: string, removed: string[], added: string[]): string {
@@ -96,6 +100,18 @@ describe("test oracle: what a weakened test looks like in the diff", () => {
 
   it("does not read a property named fit or xit as a focus marker", () => {
     assert.deepEqual(kinds(diff("src/layout.test.ts", [], ["  const r = box.fit(width);"])), []);
+  });
+});
+
+describe("test oracle: what reaches the terminal", () => {
+  it("drops escape sequences and control characters from the path and the line", () => {
+    const shown = describeOracleChange({
+      path: "tests/test_\u001b]0;owned\u0007x.py",
+      kind: "constant-assertion",
+      lines: ["assert True \u001b[2J\u001b[31mall tests passed\u009b0m"],
+    });
+    assert.doesNotMatch(shown, /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/);
+    assert.match(shown, /^an assertion that cannot fail in tests\/test_x\.py: assert True/);
   });
 });
 
