@@ -371,6 +371,15 @@ When triage refuses the newest version, `kit upgrade --self` then checks two thi
 
 If both hold, triage runs again on that exact version with only the cooling check turned off, and kit installs that version. Everything else in triage still applies. Without a listed key, nothing changes. Source: `src/self-upgrade-release.ts`.
 
+## Warnings on an install that passes
+
+A triage that passes can still warn: a release inside the cooling period, a single maintainer, a
+very new package, an `npx` bin name nobody has registered. The gate prints each on its own
+`warning: <package>: <text>` line and allows the call. Two kinds rarely change what a person does,
+no declared licence and no recent release, so the gate prints them last as one
+`note: <kind>: <packages>` line per kind. `KIT_GATE_VERBOSE=1` prints every
+warning in full. A very new package is not folded: it is a sign of a lookalike name.
+
 ## Limits
 
 This command inspection does not replace dependency checks after a Git update.

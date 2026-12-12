@@ -114,3 +114,44 @@ describe("the stderr lines", () => {
     ]);
   });
 });
+
+describe("passWarningLines: folding low-signal warnings (the install gate)", () => {
+  const verdicts = [
+    {
+      tool: "pip:a",
+      decision: "pass" as const,
+      warnings: [
+        "no declared license -- review terms before use",
+        "cooling: 1.0 was published 1 days ago, limit 14",
+      ],
+    },
+    {
+      tool: "npm:b",
+      decision: "pass" as const,
+      warnings: [
+        "no publish in 1051 days -- possibly abandoned",
+        "single maintainer -- bus-factor / takeover risk",
+        "package is very new (3 days) -- limited track record",
+      ],
+    },
+    {
+      tool: "npm:c",
+      decision: "pass" as const,
+      warnings: ["no declared license -- review terms before use"],
+    },
+  ];
+
+  it("keeps every warning that can change the decision, and names each folded package", () => {
+    assert.deepEqual(passWarningLines("kit install-gate", verdicts, true), [
+      "kit install-gate: warning: pip:a: cooling: 1.0 was published 1 days ago, limit 14",
+      "kit install-gate: warning: npm:b: single maintainer -- bus-factor / takeover risk",
+      "kit install-gate: warning: npm:b: package is very new (3 days) -- limited track record",
+      "kit install-gate: note: no declared license: pip:a, npm:c (KIT_GATE_VERBOSE=1 shows the full lines)",
+      "kit install-gate: note: possibly abandoned: npm:b (KIT_GATE_VERBOSE=1 shows the full lines)",
+    ]);
+  });
+
+  it("prints every line without fold, as before", () => {
+    assert.equal(passWarningLines("kit install-gate", verdicts).length, 6);
+  });
+});
