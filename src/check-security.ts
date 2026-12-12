@@ -92,6 +92,7 @@ import {
   type ProviderSecretHit,
   type TrackedSecretScan,
 } from "./tracked-secret-shapes.js";
+import type { ReplayableInjectionDetector, ReplayableInjectionFinding } from "./memory/scan.js";
 
 export { parseSecretsIgnore, type SecretsIgnoreEntry } from "./history-secret-evidence.js";
 
@@ -253,7 +254,8 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
   const name = "git hook floor";
   const category = "exposure" as const;
   const root = cwd ?? process.cwd();
-  const { describeHookFloor, judgeHookFloor } = await import("./hook-floor.js");
+  const { describeHookFloor, judgeHookFloor, describeWrapper, judgeWrapper, wrapperFindingSource } =
+    await import("./hook-floor.js");
   let config;
   try {
     const { loadConfig } = await import("./config.js");
@@ -265,18 +267,20 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
   const verdict = judgeHookFloor(describeHookFloor(root, config));
   // The wrapper is the other half of the same floor: the hooks resolve through it, so a hook
   // directory full of correct hooks says nothing if the wrapper's entrypoint is gone (#509).
-  const { describeWrapper, judgeWrapper } = await import("./hook-floor.js");
-  const wrapper = judgeWrapper(describeWrapper());
+  const report = describeWrapper();
+  const wrapper = judgeWrapper(report);
   if (wrapper.status === "fail" || (wrapper.status === "warn" && verdict.status === "pass")) {
-    return wrapper.severity
-      ? {
-          category,
-          name: "git hook floor",
-          status: wrapper.status,
-          severity: wrapper.severity,
-          detail: wrapper.detail,
-        }
-      : { category, name: "git hook floor", status: wrapper.status, detail: wrapper.detail };
+    const source = wrapperFindingSource(report, wrapper.severity);
+    return {
+      category,
+      name,
+      ...wrapper,
+      hasFindings: true,
+      findingSources: [source],
+      ...(source.evidence.status === "located"
+        ? { expectedLocatedFindingCount: 1 }
+        : { expectedReportedFindingCount: 1 }),
+    };
   }
   return verdict.severity
     ? { category, name, status: verdict.status, severity: verdict.severity, detail: verdict.detail }
@@ -396,6 +400,17 @@ export async function checkGateLiveness(
   };
 }
 
+function memorySource({ rowId, rules, incomplete }: ReplayableInjectionFinding): FindingSource {
+  const labels = rowId === undefined ? rules : [`messages#${rowId}.content`, ...rules];
+  return {
+    severity: "high",
+    evidence: {
+      status: incomplete ? "invalid" : "missing",
+      ...(labels.length > 0 ? { reported: labels.map((pattern) => ({ pattern })) } : {}),
+    },
+  };
+}
+
 /**
  * R3 — a poisoned memory store is a delayed prompt-injection: stored text is replayed
  * into every session via recall. Quarantined rows are excluded from recall (mitigated),
@@ -410,12 +425,14 @@ export async function checkGateLiveness(
  * If the store can't be opened/scanned that is a scanner-health failure (`didNotRun`,
  * fails strict by default) — never a silent pass. No store → honest skip.
  */
-export async function checkMemoryInjection(): Promise<SecurityCheckResult> {
+export async function checkMemoryInjection(
+  options: { dbPath?: string; detect?: ReplayableInjectionDetector } = {},
+): Promise<SecurityCheckResult> {
   const name = "memory injection";
   const category = "secrets" as const;
   const { existsSync } = await import("node:fs");
   const { getMemoryDbPath, openMemoryDbReadOnly } = await import("./memory/db.js");
-  const path = getMemoryDbPath();
+  const path = options.dbPath ?? getMemoryDbPath();
   if (!existsSync(path)) {
     return { category, name, status: "skip", detail: "no memory store to scan" };
   }
@@ -434,8 +451,9 @@ export async function checkMemoryInjection(): Promise<SecurityCheckResult> {
   }
   try {
     const { replayableInjectionCount } = await import("./memory/scan.js");
-    const { count, sample, scanned } = replayableInjectionCount(db);
-    if (scanned === 0) {
+    const inspection = replayableInjectionCount(db, options.detect);
+    const { count, sample, scanned, scanIncomplete, findings } = inspection;
+    if (scanned === 0 && !scanIncomplete) {
       // Empty store ≡ absent store — nothing recallable to scan. Reporting `skip`
       // here (not `pass`) keeps `kit check` deterministic: the first run materializes
       // an empty memory.db as a side effect, and without this the second run would
@@ -443,12 +461,29 @@ export async function checkMemoryInjection(): Promise<SecurityCheckResult> {
       return { category, name, status: "skip", detail: "memory store empty — nothing to scan" };
     }
     if (count > 0) {
+      const incomplete = scanIncomplete || findings.some((finding) => finding.incomplete);
       return {
         category,
         name,
         status: "warn",
         severity: "high",
-        detail: `${count} non-quarantined high-confidence injection(s) recallable from the memory store (${sample}) — run \`kit memory scan --injection --quarantine\` (fails under --fail-on-warning)`,
+        detail: `${count} non-quarantined high-confidence injection(s) recallable from the memory store${sample ? ` (${sample})` : ""} — run \`kit memory scan --injection --quarantine\` (fails under --fail-on-warning)`,
+        hasFindings: true,
+        expectedReportedFindingCount: count,
+        findingSources: findings.map(memorySource),
+        ...(incomplete ? { scanIncomplete: true, didNotRun: true, evidenceStatus: "partial" } : {}),
+      };
+    }
+    if (scanIncomplete) {
+      return {
+        category,
+        name,
+        status: "warn",
+        severity: "high",
+        didNotRun: true,
+        scanIncomplete: true,
+        evidenceStatus: "partial",
+        detail: "Some replayable memory rows could not be inspected",
       };
     }
     return { category, name, status: "pass", detail: "no replayable injection in memory recall" };
