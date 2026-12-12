@@ -1,0 +1,1 @@
+- `kit gha-audit` now warns (`non-frozen CI install`) when a GitHub Actions workflow runs bare `pnpm install`, `yarn install`, `bun install`, or `npm install` without a frozen-lockfile flag (`--frozen-lockfile` / `--immutable` / `npm ci`), closing the non-frozen CI resolution path highlighted by pnpm `GHSA-jg5c-8mvg-5wph`.
