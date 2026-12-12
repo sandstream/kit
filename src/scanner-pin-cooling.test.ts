@@ -15,6 +15,10 @@
  *   (b) the pinned version's recorded time is at least the cooling limit before now, by triage's own `ageDays` and
  *       `limitFrom` (14 days unless `[supply_chain] min_release_age_days` says otherwise).
  *
+ * A pin inside the cooling period passes only with a well-formed waiver under the same key, which
+ * `--record-pins` writes when OSV shows the pin is the first release that fixes an advisory against
+ * the previous pin (`src/scanner-pin-waiver.ts`): a scanner's own security fix need not wait 14 days.
+ *
  * (b) reads the wall clock. That is deliberate and safe because it is monotonic: an early pin fails
  * until it has cooled, then passes for good. Nothing that passes today can fail later.
  */
@@ -26,6 +30,7 @@ import { ageDays, limitFrom, supplyChainConfig } from "./triage-cooling.js";
 import { dataFilePins, pinMismatches, tomlPins, workflowPins } from "./upstream-bump.js";
 import type { PinSite } from "./upstream-bump.js";
 import type { WatchEntry } from "./upstream-watch.js";
+import { waiverProblem, type WaivableEntry } from "./scanner-pin-waiver.js";
 
 const ROOT = join(import.meta.dirname, "..");
 const WORKFLOWS = join(ROOT, ".github", "workflows");
@@ -34,9 +39,19 @@ const FEEDS = new Set(["npm", "pypi", "github-release"]);
 const DATA_FILES = ["src/gitleaks-rules.json"];
 
 type Published = Record<string, string>;
+type Waivers = Record<string, unknown>;
 
-/** Every pinned row whose version is inside the cooling period, or whose age is unknown. */
-function coolingProblems(entries: WatchEntry[], published: Published, limit: number, now: number) {
+/**
+ * Every pinned row whose version is inside the cooling period without a waiver that holds, or whose
+ * age is unknown.
+ */
+function coolingProblems(
+  entries: WaivableEntry[],
+  published: Published,
+  limit: number,
+  now: number,
+  waivers: Waivers = {},
+) {
   const problems: string[] = [];
   for (const e of entries) {
     if (!e.pinned || e.pinned === "latest" || !FEEDS.has(e.source.kind)) continue;
@@ -44,12 +59,22 @@ function coolingProblems(entries: WatchEntry[], published: Published, limit: num
     if (age === undefined) {
       problems.push(`${e.id}: no publish time recorded for ${e.pinned}; run --record-pins`);
     } else if (age < limit) {
+      const key = `${e.id}@${e.pinned}`;
+      const why =
+        key in waivers ? waiverProblem(e, waivers[key], published[key], now) : "no waiver";
+      if (why === null) continue;
       problems.push(
-        `${e.id}: ${e.pinned} is ${age} days old, inside the ${limit}-day cooling period`,
+        `${e.id}: ${e.pinned} is ${age} days old, inside the ${limit}-day cooling period (${why})`,
       );
     }
   }
   return problems;
+}
+
+/** A waiver whose key is no pin now: `--record-pins` drops those, so one left is a hand edit. */
+function staleWaivers(entries: WatchEntry[], waivers: Waivers): string[] {
+  const pins = new Set(entries.map((e) => `${e.id}@${e.pinned}`));
+  return Object.keys(waivers).filter((key) => !pins.has(key));
 }
 
 function repoPins(): PinSite[] {
@@ -76,7 +101,7 @@ describe("a pin inside its cooling period (fixtures)", () => {
   it("fails kit#1271's pin: trufflehog 3.100.0 at 13.4 days", () => {
     const now = Date.parse("2026-12-03T07:22:00Z");
     assert.deepEqual(coolingProblems([trufflehog()], published, 14, now), [
-      "scanner/trufflehog: 3.100.0 is 13 days old, inside the 14-day cooling period",
+      "scanner/trufflehog: 3.100.0 is 13 days old, inside the 14-day cooling period (no waiver)",
     ]);
   });
 
@@ -123,13 +148,59 @@ describe("a pin inside its cooling period (fixtures)", () => {
   });
 });
 
+describe("a pin inside its cooling period with a waiver (fixtures)", () => {
+  const published = { "scanner/trufflehog@3.100.0": "2026-11-19T22:36:12Z" };
+  const go = { ecosystem: "Go" as const, package: "github.com/trufflesecurity/trufflehog/v3" };
+  const waiver = {
+    fixes: ["GHSA-3r74-v83p-f4f4"],
+    previous: "3.99.0",
+    source: "OSV",
+    checked: "2026-11-20T08:00:00Z",
+  };
+  const young = Date.parse("2026-12-03T07:22:00Z");
+
+  it("passes the same young pin with an OSV waiver: a scanner's security fix need not wait", () => {
+    const waivers = { "scanner/trufflehog@3.100.0": waiver };
+    assert.deepEqual(
+      coolingProblems([{ ...trufflehog(), osv: go }], published, 14, young, waivers),
+      [],
+    );
+  });
+
+  it("fails a young pin whose waiver does not hold, and says why", () => {
+    const cases: [unknown, string, typeof go | undefined][] = [
+      [waiver, "no OSV package is known for scanner/trufflehog", undefined],
+      [{ ...waiver, source: "release notes" }, "a waiver's source must be OSV", go],
+      [{ ...waiver, fixes: [] }, "a waiver names 1 to 20 advisories", go],
+      [{ ...waiver, fixes: ["fixes a CVE"] }, "a waiver's fixes must be GHSA", go],
+      [{ ...waiver, previous: "3.100.0" }, "a waiver's previous must be older than the pin", go],
+      [{ ...waiver, checked: "2026-11-01T00:00:00Z" }, "checked after the pin was published", go],
+      [{ ...waiver, checked: "2027-01-01T00:00:00Z" }, "not in the future", go],
+      ["yes", "the waiver is not an object", go],
+    ];
+    for (const [w, why, osv] of cases) {
+      const row = { ...trufflehog(), osv };
+      const problems = coolingProblems([row], published, 14, young, {
+        "scanner/trufflehog@3.100.0": w,
+      });
+      assert.equal(problems.length, 1, why);
+      assert.ok(problems[0].includes(why), `${problems[0]} should say ${why}`);
+    }
+  });
+
+  it("finds a waiver for a version no row pins", () => {
+    const waivers = { "scanner/trufflehog@3.99.0": waiver, "scanner/trufflehog@3.100.0": waiver };
+    assert.deepEqual(staleWaivers([trufflehog()], waivers), ["scanner/trufflehog@3.99.0"]);
+  });
+});
+
 describe("kit's own scanner pins", () => {
   const contract = JSON.parse(
     readFileSync(join(ROOT, "contracts", "upstream-watch.json"), "utf8"),
   ) as { entries: WatchEntry[] };
-  const { published } = JSON.parse(
+  const { published, waivers } = JSON.parse(
     readFileSync(join(ROOT, "contracts", "upstream-pin-published.json"), "utf8"),
-  ) as { published: Published };
+  ) as { published: Published; waivers?: Waivers };
 
   it("are the versions contracts/upstream-watch.json pins", () => {
     const sites = repoPins();
@@ -147,6 +218,10 @@ describe("kit's own scanner pins", () => {
   it("have each been public for the cooling period", async () => {
     // The env is not read: KIT_MIN_RELEASE_AGE_DAYS=0 in a CI job must not switch this off.
     const limit = limitFrom(await supplyChainConfig(ROOT), {});
-    assert.deepEqual(coolingProblems(contract.entries, published, limit, Date.now()), []);
+    assert.deepEqual(coolingProblems(contract.entries, published, limit, Date.now(), waivers), []);
+  });
+
+  it("hold no waiver for a version no row pins", () => {
+    assert.deepEqual(staleWaivers(contract.entries, waivers ?? {}), []);
   });
 });
