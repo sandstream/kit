@@ -1,5 +1,5 @@
 {
-  "$comment": "Upstreams kit's plugins, delegated scanners and agent-harness wiring depend on. A harness has a release row and, where the vendor keeps a hooks reference or schema in a public repository, a 'github-file' row whose version is that file's git blob id. Read by scripts/upstream-watch.mjs (weekly, .github/workflows/upstream-watch.yml); the logic is src/upstream-watch.ts. A baseline is the last reviewed state: update it only in a PR, with --write-baseline (add --only=<id prefix>[,…] to write only those rows), after looking at what changed. 'acknowledged' entries must say why. 'note' is a standing fact printed with the row's detail (who installs the tool, say). A row is kind 'none' only when no public release feed exists; say which one was looked for. Each pinned row's version has its publish time in contracts/upstream-pin-published.json (written by --record-pins); src/scanner-pin-cooling.test.ts fails while that version is inside the cooling period, and checks that every scanner pin in .kit.toml, mise.toml and the workflows equals the row's pinned.",
+  "$comment": "Upstreams kit's plugins, delegated scanners and agent-harness wiring depend on. A harness has a release row and, where the vendor keeps a hooks reference or schema in a public repository, a 'github-file' row whose version is that file's git blob id. Read by scripts/upstream-watch.mjs (weekly, .github/workflows/upstream-watch.yml); the logic is src/upstream-watch.ts. A baseline is the last reviewed state: update it only in a PR, with --write-baseline (add --only=<id prefix>[,…] to write only those rows), after looking at what changed. 'acknowledged' entries must say why. 'note' is a standing fact printed with the row's detail (who installs the tool, say). A row is kind 'none' only when no public release feed exists; say which one was looked for. Each pinned row's version has its publish time in contracts/upstream-pin-published.json (written by --record-pins); src/scanner-pin-cooling.test.ts fails while that version is inside the cooling period, unless a waiver there shows it is the first release that fixes an OSV advisory ('osv' names the Go module a GitHub-release scanner is filed under), and checks that every scanner pin in .kit.toml, mise.toml and the workflows equals the row's pinned.",
   "entries": [
     {
       "id": "plugin-github/api-version",
@@ -141,6 +141,7 @@
       "pinned": "0.76.2",
       "track": "minor",
       "source": { "kind": "github-release", "repo": "aquasecurity/trivy" },
+      "osv": { "ecosystem": "Go", "package": "github.com/aquasecurity/trivy" },
       "baseline": { "version": "v0.77.0", "observedAt": "2026-12-03" }
     },
     {
@@ -149,6 +150,7 @@
       "pinned": "3.100.0",
       "track": "minor",
       "source": { "kind": "github-release", "repo": "trufflesecurity/trufflehog" },
+      "osv": { "ecosystem": "Go", "package": "github.com/trufflesecurity/trufflehog/v3" },
       "baseline": { "version": "v3.100.1", "observedAt": "2026-12-03" }
     },
     {

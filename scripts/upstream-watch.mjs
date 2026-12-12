@@ -6,7 +6,9 @@
 //
 // --record-pins writes each pinned version's publish time to contracts/upstream-pin-published.json,
 // keyed `<id>@<pinned>`, and touches no baseline. Run it in the PR that moves a pin: src/scanner-pin-cooling.test.ts fails
-// while the pinned version is inside the cooling period.
+// while the pinned version is inside the cooling period, unless OSV shows the pin is the first release
+// that fixes an advisory against the previous pin: then it also writes a waiver for that pin
+// (src/scanner-pin-waiver.ts). A failed OSV lookup writes no waiver.
 // --json prints the same rows as JSON instead of markdown. Every pinned row with a release feed
 // names the newest version outside the cooling period (`cooled`), by `kit triage`'s rule and
 // limit; a scanner bump takes its version from there.
@@ -31,6 +33,7 @@ import {
   renderJson,
   renderReport,
 } from "../dist/upstream-watch.js";
+import { osvQuery, recordWaivers } from "../dist/scanner-pin-waiver.js";
 
 const CONTRACT = join(import.meta.dirname, "..", "contracts", "upstream-watch.json");
 const PIN_TIMES = join(import.meta.dirname, "..", "contracts", "upstream-pin-published.json");
@@ -56,6 +59,24 @@ async function fetchJson(url) {
   });
   if (!res.ok) throw new Error(`GET ${url} returned HTTP ${res.status}`);
   return res.json();
+}
+
+/** An OSV query; any failure is null, which never creates a waiver. */
+async function postJson(url, body) {
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "sandstream-kit-upstream-watch",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(60_000),
+    });
+    return res.ok ? await res.json() : null;
+  } catch {
+    return null;
+  }
 }
 
 const contract = JSON.parse(readFileSync(CONTRACT, "utf8"));
@@ -94,8 +115,11 @@ function writeBaselines() {
   process.stderr.write(`baseline written to ${CONTRACT}\n`);
 }
 
-/** Publish times of the versions pinned now, keyed `<id>@<pinned>`; old pins drop out. */
-function recordPinTimes() {
+/**
+ * Publish times of the versions pinned now, keyed `<id>@<pinned>`; old pins drop out. A pin inside the
+ * cooling period gets a waiver only when OSV shows it is a first fix; every other waiver drops out.
+ */
+async function recordPinTimes() {
   const file = JSON.parse(readFileSync(PIN_TIMES, "utf8"));
   const published = {};
   for (const entry of contract.entries) {
@@ -107,12 +131,23 @@ function recordPinTimes() {
     if (at) published[key] = at;
     else process.stderr.write(`${key}: no publish time found, not recorded\n`);
   }
-  file.published = Object.fromEntries(
-    Object.entries(published).sort(([a], [b]) => a.localeCompare(b)),
-  );
+  const { waivers, notes } = await recordWaivers({
+    entries: contract.entries,
+    before: { published: file.published, waivers: file.waivers ?? {} },
+    published,
+    versions: (id) => Object.keys(results.find((r) => r.id === id)?.observed?.published ?? {}),
+    limit,
+    now: cooling.now,
+    query: osvQuery(postJson),
+  });
+  for (const note of notes) process.stderr.write(`${note}\n`);
+  const sorted = (record) =>
+    Object.fromEntries(Object.entries(record).sort(([a], [b]) => a.localeCompare(b)));
+  file.published = sorted(published);
+  file.waivers = sorted(waivers);
   writeFileSync(PIN_TIMES, JSON.stringify(file, null, 2) + "\n");
   process.stderr.write(`pin publish times written to ${PIN_TIMES}\n`);
 }
 
 if (writeBaseline) writeBaselines();
-if (recordPins) recordPinTimes();
+if (recordPins) await recordPinTimes();
