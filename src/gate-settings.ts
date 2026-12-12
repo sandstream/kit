@@ -5,7 +5,12 @@
  * per-machine `.claude/settings.local.json`, so a gate in either one is wired.
  */
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import {
+  commandIncludesSubcommand,
+  GATE_SUBCOMMANDS,
+  type GateCommandObservation,
+} from "./agent-config-hook-liveness.js";
 import { portableGatesMode } from "./portable-gate.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
@@ -107,4 +112,28 @@ export function preToolUseGroups(settingsPath: string): PreToolUseGroup[] {
     ...groupsIn(settingsPath),
     ...groupsIn(join(dirname(settingsPath), "settings.local.json")),
   ];
+}
+
+export function settingsGateObservations(path: string, file?: string): GateCommandObservation[] {
+  return gateCommandsIn(path)
+    .filter(({ command }) =>
+      GATE_SUBCOMMANDS.some((sub) => commandIncludesSubcommand(command, sub)),
+    )
+    .map(({ command, line }) => ({ command, file, line: file === undefined ? undefined : line }));
+}
+
+/** Read both files Claude Code merges into its project settings. */
+export function preToolUseGateObservations(
+  settingsPath: string,
+  cwd: string,
+): GateCommandObservation[] {
+  const paths = [settingsPath, join(dirname(settingsPath), "settings.local.json")];
+  return paths.flatMap((path) => {
+    const file = relative(cwd, path);
+    const segments = file.split(sep);
+    return settingsGateObservations(
+      path,
+      isAbsolute(file) || segments[0] === ".." ? undefined : segments.join("/"),
+    );
+  });
 }
