@@ -67,6 +67,7 @@ it("protects the review gate's own decision code, not only the workflow that run
     "scripts/agent-review-gate.mjs",
     "scripts/agent-model-review.mjs",
     "scripts/github-app-token.mjs",
+    "scripts/upstream-bump-pr.mjs",
     "src/review-protected-paths.ts",
     "src/review-protected-paths-github.ts",
   ];
