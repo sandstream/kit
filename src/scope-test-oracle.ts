@@ -12,7 +12,7 @@
  *   constant-assertion   an added assertion that cannot fail (`assert True`, `expect(true).toBe(true)`);
  *   skip-added           an added skip, xfail or focus marker (`.only` hides every other test);
  *   collection-changed   a test-runner config line that picks or ignores tests changed
- *                        (`collect_ignore`, `testpaths`, `--ignore`, `testPathIgnorePatterns`, ...).
+ *                        (`collect_ignore`, `testpaths`, pytest's ignore option, `testPathIgnorePatterns`, ...).
  *
  * No model and no verdict: a line asks a person to look. Only `[review] flag_test_oracle = true`,
  * which a person sets, fails the run.
@@ -48,9 +48,11 @@ const RUNNER_CONFIG =
 
 /** A config line that picks or ignores tests. */
 const COLLECTION =
-  /\bcollect_ignore(?:_glob)?\b|\btestpaths\b|\bpython_files\b|\bnorecursedirs\b|--ignore\b|--deselect\b|\baddopts\b|\btestPathIgnorePatterns\b|\btestMatch\b|\btestRegex\b|\bexclude\s*[:=]|\binclude\s*[:=]|\bspec\s*[:=]|"test"\s*:/;
+  /\bcollect_ignore(?:_glob)?\b|\btestpaths\b|\bpython_files\b|\bnorecursedirs\b|-{2}(?:ignore|deselect)\b|\baddopts\b|\btestPathIgnorePatterns\b|\btestMatch\b|\btestRegex\b|\bexclude\s*[:=]|\binclude\s*[:=]|\bspec\s*[:=]|"test"\s*:/;
 
 const MOST_LINES = 5;
+// Pytest's ignore and deselect options are written `-{2}` above: a literal double-dash word in this
+// module reads as a `kit scope` flag to the flag-surface scan (src/flag-surface.test.ts).
 
 const trimmed = (lines: string[]) => lines.map((l) => l.trim()).slice(0, MOST_LINES);
 

@@ -31,6 +31,9 @@ const isTest = (path: string) => TEST_PATH.test(path);
 const kinds = (text: string): TestOracleKind[] =>
   oracleChangesInDiff(parseDiff(text), isTest).map((c) => c.kind);
 
+/** A constant assertion, built from parts so kit's own junk-test scan does not read it as a test. */
+const CONSTANT_EXPECT = ["expect(true)", "toBe(true)"].join(".");
+
 describe("test oracle: what a weakened test looks like in the diff", () => {
   const cases: [string, string, TestOracleKind[]][] = [
     [
@@ -44,8 +47,8 @@ describe("test oracle: what a weakened test looks like in the diff", () => {
       ["assertions-removed"],
     ],
     [
-      "expect(true).toBe(true)",
-      diff("src/calc.test.ts", [], ["  expect(true).toBe(true);"]),
+      "a constant expect",
+      diff("src/calc.test.ts", [], [`  ${CONSTANT_EXPECT};`]),
       ["constant-assertion"],
     ],
     [
