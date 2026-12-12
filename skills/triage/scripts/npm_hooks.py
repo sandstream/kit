@@ -22,6 +22,52 @@ _PRERELEASE = re.compile(r"^v?\d+\.\d+\.\d+-")
 # Registry mirrors kit passes to triage.py from `[air_gap]` (airGapTriageEnv) or the operator's env.
 _MIRRORS = ("KIT_NPM_REGISTRY", "KIT_PYPI_INDEX", "KIT_GITHUB_API", "KIT_DOCKER_REGISTRY")
 _LISTED = 5  # advisories named on the warning line before "+N more"
+_PLATFORM_TOKEN = re.compile(
+    r"(?:^|[-_/@])(?:darwin|linux|win32|windows|freebsd|openbsd|android|sunos|"
+    r"arm64|aarch64|x64|x86_64|ia32|arm|ppc64|s390x|riscv64|musl|gnu|msvc|wasm)(?:$|[-_])",
+    re.IGNORECASE,
+)
+
+
+def check_npm_provenance_and_binaries(rep):
+    """Report npm registry provenance metadata and platform-specific optionalDependencies."""
+    meta = getattr(rep, "npm_meta", None) or {}
+    if not isinstance(meta, dict) or not meta:
+        return
+    dist = meta.get("dist") if isinstance(meta.get("dist"), dict) else {}
+    att = dist.get("attestations") if isinstance(dist.get("attestations"), dict) else None
+    prov = (
+        att.get("provenance")
+        if isinstance(att, dict) and isinstance(att.get("provenance"), dict)
+        else None
+    )
+    pred = prov.get("predicateType") if isinstance(prov, dict) else None
+    has_prov = bool(pred or (isinstance(att, dict) and att.get("url")))
+    if has_prov:
+        kind = _plain(pred) if pred else "attestation url"
+        rep.fact(
+            f"provenance: npm registry declares attestation ({kind}; signature bundle not verified here)"
+        )
+    else:
+        rep.fact("provenance: none declared in npm registry metadata")
+
+    opt = (
+        meta.get("optionalDependencies")
+        if isinstance(meta.get("optionalDependencies"), dict)
+        else {}
+    )
+    bins = sorted(k for k in opt if isinstance(k, str) and _PLATFORM_TOKEN.search(k))
+    if bins:
+        shown = ", ".join(_plain(b) for b in bins[:_LISTED])
+        more = f", +{len(bins) - _LISTED} more" if len(bins) > _LISTED else ""
+        rep.fact(
+            f"prebuilt platform binaries in optionalDependencies ({len(bins)}): {shown}{more}"
+        )
+        if not has_prov:
+            rep.warn(
+                f"package ships {len(bins)} platform-specific optionalDependencies binary package(s) "
+                f"without npm provenance attestation"
+            )
 
 
 def check_npm_install_hooks(rep):
@@ -29,6 +75,7 @@ def check_npm_install_hooks(rep):
     hooks = [h for h in NPM_INSTALL_HOOKS if h in scripts]
     if hooks:
         rep.warn(f"runs install script(s) on install: {', '.join(hooks)} (unless --ignore-scripts)")
+    check_npm_provenance_and_binaries(rep)
 
 
 def check_npm_channel(rep, spec):
