@@ -2,8 +2,6 @@ import { advisoryOptionsFor, checkDependencySurface } from "./check-dependency-s
 import { auditDecision } from "./audit-exceptions.js";
 import { guardDogWaiver } from "./guarddog-exceptions.js";
 import { skipsBasicScan } from "./basic-scan-skip.js";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { readFile, access, readdir } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -39,6 +37,8 @@ import {
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
 import {
+  collectSourceEvidence,
+  reportedFindingLabels,
   reportedSourcePosition,
   type FindingSeverity,
   type FindingSource,
@@ -95,8 +95,6 @@ import {
 import type { ReplayableInjectionDetector, ReplayableInjectionFinding } from "./memory/scan.js";
 
 export { parseSecretsIgnore, type SecretsIgnoreEntry } from "./history-secret-evidence.js";
-
-const exec = promisify(execFile);
 
 function envFlagDisabled(value: string | undefined): boolean {
   if (!value) return false;
@@ -287,6 +285,22 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
     : { category, name, status: verdict.status, detail: verdict.detail };
 }
 
+function gateLivenessFindingFields(sources: FindingSource[]) {
+  if (sources.length === 0) return {};
+  const located = sources.filter(({ evidence }) => evidence.status === "located").length;
+  const reported = sources.length - located;
+  return {
+    hasFindings: true as const,
+    findingSources: sources,
+    ...(located > 0 && { expectedLocatedFindingCount: located }),
+    ...(reported > 0 && { expectedReportedFindingCount: reported }),
+  };
+}
+
+function missingGateSource(pattern: string, file?: string): FindingSource {
+  return { severity: "high", evidence: reportedFindingLabels(file, pattern) };
+}
+
 /**
  * Gate liveness — the enforcement floor must prove it exists. If kit installed the
  * PreToolUse gates on THIS machine (machine-local marker present) but a gate has
@@ -335,6 +349,39 @@ async function allowUninstalledCiWrapper(
   return !existsSync(gateMarkerPath(cwd)) && !detectAgentSession(env);
 }
 
+async function uninstalledGateLiveness(
+  cwd: string | undefined,
+  env: NodeJS.ProcessEnv,
+  gateMarkerPath: (dir?: string) => string,
+): Promise<SecurityCheckResult> {
+  const name = "enforcement gate liveness";
+  const category = "exposure" as const;
+  const { getCanonicalProjectRoot } = await import("./memory/canonical-root.js");
+  const { getCurrentProjectRoot } = await import("./memory/project.js");
+  // Both come from git (forward slashes on Windows too); resolve() puts them in one form.
+  const here = resolve(getCurrentProjectRoot(cwd));
+  const main = resolve(getCanonicalProjectRoot(cwd));
+  if (main !== here && existsSync(gateMarkerPath(main))) {
+    return {
+      category,
+      name,
+      status: "fail",
+      severity: "high",
+      detail: `this is a linked git worktree of ${main}: the gates are installed there, not here, so an agent working in this worktree runs ungated. Run: kit agent-config (in this worktree)`,
+      ...gateLivenessFindingFields([missingGateSource("pretooluse-gate-worktree-missing")]),
+    };
+  }
+  const { ungatedSessionDetail } = await import("./agent-session.js");
+  const session = ungatedSessionDetail(here, env);
+  if (session) return { category, name, status: "fail", severity: "high", detail: session };
+  return {
+    category,
+    name,
+    status: "skip",
+    detail: "enforcement gates not installed in this checkout",
+  };
+}
+
 export async function checkGateLiveness(
   cwd?: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -346,9 +393,6 @@ export async function checkGateLiveness(
   const live = (await import("./gate-liveness-user.js")).withUserGates(
     gateLiveness(cwd, undefined, { allowMissingHomeWrapper }),
   );
-  const missing: string[] = [];
-  if (!live.installGate) missing.push("install-gate (gate-bash)");
-  if (!live.envGate) missing.push("env-write-gate (gate-env)");
   if (live.problems.length > 0) {
     return {
       category,
@@ -356,47 +400,35 @@ export async function checkGateLiveness(
       status: "fail",
       severity: "high",
       detail: `PreToolUse gate command cannot reliably start — ${live.problems.join("; ")}`,
+      ...gateLivenessFindingFields(live.problemSources ?? []),
     };
   }
-  if (!live.everInstalled) {
-    const { getCanonicalProjectRoot } = await import("./memory/canonical-root.js");
-    const { getCurrentProjectRoot } = await import("./memory/project.js");
-    // Both come from git (forward slashes on Windows too); resolve() puts them in one form.
-    const here = resolve(getCurrentProjectRoot(cwd));
-    const main = resolve(getCanonicalProjectRoot(cwd));
-    if (main !== here && existsSync(gateMarkerPath(main))) {
-      return {
-        category,
-        name,
-        status: "fail",
-        severity: "high",
-        detail: `this is a linked git worktree of ${main}: the gates are installed there, not here, so an agent working in this worktree runs ungated. Run: kit agent-config (in this worktree)`,
-      };
-    }
-    const { ungatedSessionDetail } = await import("./agent-session.js");
-    const session = ungatedSessionDetail(here, env);
-    if (session) return { category, name, status: "fail", severity: "high", detail: session };
-    return {
-      category,
-      name,
-      status: "skip",
-      detail: "enforcement gates not installed in this checkout",
-    };
-  }
+  if (!live.everInstalled) return uninstalledGateLiveness(cwd, env, gateMarkerPath);
   const stale = await wiredGateHoleDetail(cwd ?? process.cwd(), live);
   if (stale) return { category, name, status: "fail", severity: "high", detail: stale };
+  const missing: { label: string; pattern: string }[] = [];
+  if (!live.installGate) {
+    missing.push({ label: "install-gate (gate-bash)", pattern: "pretooluse-gate-bash-missing" });
+  }
+  if (!live.envGate) {
+    missing.push({ label: "env-write-gate (gate-env)", pattern: "pretooluse-gate-env-missing" });
+  }
   if (missing.length === 0) {
     const { copilotGateLivenessNote } = await import("./agent-gate-copilot.js");
     const copilot = copilotGateLivenessNote(cwd ?? process.cwd());
     const detail = "PreToolUse enforcement gates wired" + (copilot ? `; ${copilot}` : "");
     return { category, name, status: "pass", detail };
   }
+  const file = live.everInstalledViaUser
+    ? "~/.claude/settings.json"
+    : ".claude/.kit-gates-installed";
   return {
     category,
     name,
     status: "fail",
     severity: "high",
-    detail: `enforcement floor has a hole — taught kit here but PreToolUse gate(s) missing from .claude/settings.json: ${missing.join(", ")}. The agent runs un-gated. Run: kit agent-config`,
+    detail: `enforcement floor has a hole — taught kit here but PreToolUse gate(s) missing from .claude/settings.json: ${missing.map(({ label }) => label).join(", ")}. The agent runs un-gated. Run: kit agent-config`,
+    ...gateLivenessFindingFields(missing.map(({ pattern }) => missingGateSource(pattern, file))),
   };
 }
 
@@ -645,65 +677,85 @@ export const LOCKFILE_ECOSYSTEMS: { name: string; manifests: string[]; lockfiles
 ];
 
 export async function checkLockfilesCommitted(root: string): Promise<SecurityCheckResult[]> {
-  const results: SecurityCheckResult[] = [];
-  const present = (f: string): Promise<boolean> =>
-    access(resolve(root, f))
-      .then(() => true)
-      .catch(() => false);
+  const active = (
+    await Promise.all(
+      LOCKFILE_ECOSYSTEMS.map(async (ecosystem) => ({
+        ecosystem,
+        manifests: (
+          await Promise.all(
+            ecosystem.manifests.map((file) =>
+              access(resolve(root, file)).then(
+                () => file,
+                () => undefined,
+              ),
+            ),
+          )
+        ).filter((file) => file !== undefined),
+      })),
+    )
+  ).filter(({ manifests }) => manifests.length > 0);
+  if (active.length === 0) return [];
 
-  // Resolve git-tracked state once — a non-git tree is a single honest warn, not a
-  // per-ecosystem repeat.
-  let gitOk = true;
-  try {
-    await exec("git", ["rev-parse", "--git-dir"], { timeout: 5_000, cwd: root });
-  } catch {
-    gitOk = false;
+  // A hook can inherit an index or Git directory from a different checkout.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("GIT_")),
+  );
+  env.GIT_OPTIONAL_LOCKS = "0";
+  env.GIT_NO_LAZY_FETCH = "1";
+  env.GIT_TERMINAL_PROMPT = "0";
+  const paths = active.flatMap(({ ecosystem }) => ecosystem.lockfiles);
+  const git = await execFileNoThrow(
+    "git",
+    [
+      "--literal-pathspecs",
+      "-c",
+      "core.fsmonitor=false",
+      "ls-files",
+      "--cached",
+      "-z",
+      "--",
+      ...paths,
+    ],
+    { timeout: 5_000, cwd: root, env },
+  );
+  const tracked = git.ok ? new Set(git.stdout.split("\0")) : undefined;
+  return active.map(({ ecosystem, manifests }) =>
+    lockfileTrackingRow(ecosystem, manifests, tracked),
+  );
+}
+
+function lockfileTrackingRow(
+  ecosystem: (typeof LOCKFILE_ECOSYSTEMS)[number],
+  manifests: string[],
+  tracked: ReadonlySet<string> | undefined,
+): SecurityCheckResult {
+  const base = { category: "supply-chain", name: ecosystem.name } as const;
+  if (!tracked) {
+    return {
+      ...base,
+      status: "warn",
+      detail: "git check failed (not in a git repo?)",
+      severity: "low",
+      didNotRun: true,
+      evidenceStatus: "unavailable",
+    };
   }
+  const committed = ecosystem.lockfiles.find((file) => tracked.has(file));
+  if (committed) return { ...base, status: "pass", detail: `committed to git (${committed})` };
 
-  for (const eco of LOCKFILE_ECOSYSTEMS) {
-    const hasManifest = (await Promise.all(eco.manifests.map(present))).some(Boolean);
-    if (!hasManifest) continue;
-
-    if (!gitOk) {
-      results.push({
-        category: "supply-chain",
-        name: eco.name,
-        status: "warn",
-        detail: "git check failed (not in a git repo?)",
-        severity: "low",
-      });
-      continue;
-    }
-
-    // A committed lockfile of ANY kind for this ecosystem satisfies the check.
-    let committed: string | null = null;
-    for (const lf of eco.lockfiles) {
-      const { stdout } = await exec("git", ["ls-files", lf], { timeout: 5_000, cwd: root });
-      if (stdout.trim()) {
-        committed = lf;
-        break;
-      }
-    }
-
-    if (committed) {
-      results.push({
-        category: "supply-chain",
-        name: eco.name,
-        status: "pass",
-        detail: `committed to git (${committed})`,
-      });
-    } else {
-      results.push({
-        category: "supply-chain",
-        name: eco.name,
-        status: "fail",
-        detail: `no committed lockfile for the detected ecosystem (${eco.lockfiles.slice(0, 3).join(" / ")}…)`,
-        severity: "high",
-      });
-    }
-  }
-
-  return results;
+  const severity = "high" as const;
+  const evidence = collectSourceEvidence(
+    manifests.map((file) => reportedFindingLabels(file, "lockfile-missing-from-git-index")),
+  );
+  return {
+    ...base,
+    status: "fail",
+    detail: `no committed lockfile for the detected ecosystem (${ecosystem.lockfiles.slice(0, 3).join(" / ")}…)`,
+    severity,
+    hasFindings: true,
+    expectedReportedFindingCount: 1,
+    findingSources: [{ severity, evidence }],
+  };
 }
 
 /** Version specifiers that are local/protocol refs (workspace:, file:, link:,
