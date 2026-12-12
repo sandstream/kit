@@ -1,0 +1,65 @@
+# Follow pull requests
+
+The observer in GitHub checks open pull requests after CI, after pushes to main and every 15 minutes.
+It can detect conflicts even when GitHub cannot start a pull request workflow.
+A separate worker runs an agent. The observer has no agent credentials.
+A maintainer decides when to merge.
+
+## Choose a worker
+
+Use one label to assign a worker. For example, use `kit:agy` when Antigravity takes over a Codex branch.
+A label overrides a line in the PR description. The description overrides the branch prefix.
+
+| Agent | Label | Line in the description | Branch prefix |
+| --- | --- | --- | --- |
+| Codex | `kit:codex` | `<!-- kit-agent: codex -->` | `codex/` |
+| Claude Code | `kit:claude` | `<!-- kit-agent: claude -->` | `claude/` |
+| Antigravity | `kit:agy` | `<!-- kit-agent: agy -->` | `agy/` or `antigravity/` |
+
+Use `kit:off` to pause a PR. Remove the label to resume.
+The observer skips drafts, forks and branches that target a secondary branch.
+It accepts PRs from owners, members and collaborators.
+For an unassigned failure, the observer asks the author to select one agent.
+
+## Run on a trusted host
+
+Use a separate checkout of the default branch and one account context for each worker.
+Use a cloud host for repairs while the local computer sleeps.
+Install Node.js 22 or later, Git, the GitHub CLI and the selected agent CLI.
+Sign in to GitHub as the PR author and to the agent in the correct work context.
+The host needs permission to read checks, write PR comments and push to the PR branch.
+Keep the usual agent sandbox, account checks and repository gates active.
+On hosts with `ctx`, start the worker in the project context. The worker checks the selected account before each claim.
+
+Preview the observer from the root of this repository. This command only reads GitHub data.
+
+```sh
+node .github/actions/pr-follow-up/follow-up.mjs preview sandstream/kit
+```
+
+Schedule one command for each installed worker every five minutes.
+Set the checkout as the working directory. Allow one run at a time per worker.
+Keep its logs private. Each invocation starts at most one repair.
+
+```sh
+node .github/actions/pr-follow-up/follow-up.mjs work sandstream/kit codex
+node .github/actions/pr-follow-up/follow-up.mjs work sandstream/kit claude
+node .github/actions/pr-follow-up/follow-up.mjs work sandstream/kit agy
+```
+
+A worker checks the current PR, agent, head and base before it starts a new session.
+It checks the result on GitHub after the session ends.
+The first claim from the author wins. An abandoned claim expires after one hour.
+After an hour without a claim, check the worker schedule and account.
+The observer counts claims across pushes. Three unsuccessful attempts require a human decision.
+Push a correction after that notice to start a new cycle. Green checks reset the count.
+A closed or merged PR leaves the queue.
+
+## Use in another repository
+
+Copy the workflow and action directory from a reviewed kit revision into the default branch.
+Set the push branch and workflow names to match the repository. Keep the default-branch guard.
+Use the same repository name for the preview and worker commands.
+Run **PR follow-up** from the Actions tab to check the configuration.
+Only the observer can issue a repair request. It uses the GitHub Actions bot identity.
+Keep the command files on the trusted default branch. Never run the worker from a PR checkout.

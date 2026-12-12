@@ -86,6 +86,8 @@ export interface RuntimeAssessment {
   latest: string | null;
   /** Lines of the newer release notes that mention a security release or a CVE. */
   evidence: string[];
+  /** Tags of the newer releases that support a security verdict. */
+  securityReleaseTags?: string[];
   detail?: string;
   /** The date the installed line stops getting fixes, when the vendor's schedule says so. */
   supportedUntil?: string;
@@ -119,15 +121,20 @@ function newest(versions: readonly string[]): string | null {
   );
 }
 
-function evidenceLines(releases: readonly { tag: string; body: string }[]): string[] {
+function securityEvidence(releases: readonly { tag: string; body: string }[]) {
   const lines: string[] = [];
-  for (const r of releases) {
-    for (const raw of stripControl(r.body, true).split("\n")) {
-      if (lines.length >= MAX_EVIDENCE) return lines;
-      if (SECURITY.test(raw)) lines.push(`${r.tag}: ${raw.trim()}`.slice(0, MAX_LINE));
+  const tags: string[] = [];
+  for (const { tag, body } of releases) {
+    const matches = stripControl(body, true)
+      .split("\n")
+      .filter((line) => SECURITY.test(line));
+    if (matches.length === 0) continue;
+    tags.push(tag);
+    for (const line of matches.slice(0, MAX_EVIDENCE - lines.length)) {
+      lines.push(`${tag}: ${line.trim()}`.slice(0, MAX_LINE));
     }
   }
-  return lines;
+  return { lines, tags };
 }
 
 export interface LineEnd {
@@ -153,7 +160,9 @@ function scheduledEnd(scheduleText: string, major: string): string | null {
   if (typeof schedule !== "object" || schedule === null || Array.isArray(schedule)) return null;
   const entry = (schedule as Record<string, unknown>)[`v${major}`];
   const end = typeof entry === "object" && entry !== null ? (entry as { end?: unknown }).end : null;
-  return typeof end === "string" && !Number.isNaN(Date.parse(end)) ? end : null;
+  if (typeof end !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return null;
+  const date = new Date(end);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === end ? end : null;
 }
 
 export function lineEndOfLife(
@@ -164,9 +173,7 @@ export function lineEndOfLife(
 ): LineEnd | null {
   if (spec.id !== "node") return null;
   const end = scheduledEnd(scheduleText, installed.split(".")[0]);
-  return end === null
-    ? null
-    : { ended: Date.parse(end) < nowMs, end: stripControl(end).slice(0, 10) };
+  return end === null ? null : { ended: Date.parse(end) < nowMs, end };
 }
 
 export function decideRuntime(
@@ -214,8 +221,12 @@ export function decideRuntime(
   if (!isNewer(latest, installed)) return { verdict: "current", latest, evidence: [] };
 
   const newer = candidates.filter((c) => isNewer(c.version, installed));
-  const evidence = evidenceLines(newer.filter((c) => SECURITY.test(c.body)));
-  if (evidence.length > 0) return { verdict: "security release available", latest, evidence };
+  const { lines, tags: securityReleaseTags } = securityEvidence(
+    newer.filter((c) => SECURITY.test(c.body)),
+  );
+  if (lines.length > 0) {
+    return { verdict: "security release available", latest, evidence: lines, securityReleaseTags };
+  }
   const noNotes =
     spec.source === "tags"
       ? "tags carry no release notes, so the security status of newer patches is unknown"

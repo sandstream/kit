@@ -278,6 +278,12 @@ When a row cannot be inspected or identified, the report marks coverage as parti
 Kit reports the managed wrapper's physical line when it can verify the entrypoint statement.
 If Kit cannot verify a line, it reports the wrapper and rule without a line number.
 
+## Runtime publisher evidence
+
+Runtime findings name the installed version and the publisher record that supports the result.
+Security findings identify the relevant releases and advisory IDs. The upgrade hint names the latest patch.
+An incomplete publisher feed can leave a confirmed finding with partial coverage.
+
 ## Anonymous database access evidence
 
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous
