@@ -81,7 +81,8 @@ describe("--format antigravity: the required stdout decision", () => {
     assert.equal(written.hooks, undefined, "kit's old entry is gone");
     const groups = written["kit-install-gate"].PreToolUse;
     assert.equal(groups.length, 1);
-    assert.ok(groups[0].hooks[0].command.endsWith("gate-bash --format antigravity"));
+    // Off Windows the line is wrapped so a missing or crashing kit still answers deny (kit#1520).
+    assert.match(groups[0].hooks[0].command, /gate-bash --format antigravity(\); case .*esac)?$/);
     assert.equal((await installInstallGateAntigravity(dir)).action, "unchanged");
   });
 });
