@@ -403,8 +403,8 @@ describe("keyed-secret detection skips a value that is only a template reference
 
   it("does not flag a quoted value that is one ${...} or {{...}} reference", () => {
     for (const input of [
-      "markup.replace(/>$/, () => ` data-delta-boundary-key=\"${esc(change.key)}\"/>`);",
-      "const attr = ` data-edge-key=\"${esc(String(key))}\"`;",
+      'markup.replace(/>$/, () => ` data-delta-boundary-key="${esc(change.key)}"/>`);',
+      'const attr = ` data-edge-key="${esc(String(key))}"`;',
       'API_TOKEN="${UPSTREAM_API_TOKEN}"',
       "password: '{{ vault_db_password }}'",
     ])
