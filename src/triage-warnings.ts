@@ -36,13 +36,46 @@ export interface WarnedVerdict {
   warnings?: string[];
 }
 
-/** One plain line per warning of each passing verdict: `<label>: warning: <tool>: <text>`. */
-export function passWarningLines(label: string, verdicts: readonly WarnedVerdict[]): string[] {
+/**
+ * Warnings that rarely change what a person does about an install: no declared licence and no
+ * recent release. With `fold`, they become one line that still names each package, so the lines
+ * that do matter (cooling, a single maintainer, a very new package, an unclaimed npx name) are not
+ * lost among them (kit-research `agentic-coding-attention-cost-vs-kit`: 3 of 5 notices in one batch
+ * were these). A very new package is kept: it is a sign of a lookalike or slopsquatted name.
+ */
+const LOW_SIGNAL: readonly [string, RegExp][] = [
+  ["no declared license", /^no declared license\b/],
+  ["possibly abandoned", /\bpossibly abandoned$/],
+];
+
+function lowSignalKind(warning: string): string | null {
+  for (const [kind, re] of LOW_SIGNAL) if (re.test(warning)) return kind;
+  return null;
+}
+
+/**
+ * One plain line per warning of each passing verdict: `<label>: warning: <tool>: <text>`. With
+ * `fold`, the low-signal warnings come last as one `<label>: note:` line per kind, naming the tools.
+ */
+export function passWarningLines(
+  label: string,
+  verdicts: readonly WarnedVerdict[],
+  fold = false,
+): string[] {
   const lines: string[] = [];
+  const folded = new Map<string, string[]>();
   for (const v of verdicts) {
     if (v.decision !== "pass") continue;
-    for (const w of v.warnings ?? []) lines.push(`${label}: warning: ${v.tool}: ${w}`);
+    for (const w of v.warnings ?? []) {
+      const kind = fold ? lowSignalKind(w) : null;
+      if (kind) folded.set(kind, [...(folded.get(kind) ?? []), v.tool]);
+      else lines.push(`${label}: warning: ${v.tool}: ${w}`);
+    }
   }
+  for (const [kind, tools] of folded)
+    lines.push(
+      `${label}: note: ${kind}: ${tools.join(", ")} (KIT_GATE_VERBOSE=1 shows the full lines)`,
+    );
   return lines;
 }
 
@@ -50,8 +83,9 @@ export function passWarningLines(label: string, verdicts: readonly WarnedVerdict
 export async function writePassWarnings(
   label: string,
   verdicts: readonly WarnedVerdict[],
+  fold = false,
 ): Promise<void> {
-  const lines = passWarningLines(label, verdicts);
+  const lines = passWarningLines(label, verdicts, fold);
   if (lines.length === 0) return;
   const { writeSync } = await import("node:fs");
   writeSync(2, `${lines.join("\n")}\n`);
