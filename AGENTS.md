@@ -40,7 +40,16 @@ say so in the PR instead of claiming it works.
 
 ## Scanner bumps take their version from the upstream watch
 
-A scanner bump takes its version from the upstream watch report (`node scripts/upstream-watch.mjs`, the row's
+The weekly upstream watch makes scanner bumps itself, and that is the normal path: `.github/workflows/upstream-watch.yml`
+runs `node scripts/upstream-watch.mjs --apply`, which moves every scanner pin whose `newest outside the 14-day cooling
+period` is newer (`.kit.toml`, `mise.toml`, the workflows' `pip` installs, `contracts/upstream-watch.json`, the prose
+that names the version), records the feed's publish time, writes one `changes/scanner-bumps-<date>.md`, and opens or
+updates ONE pull request from the bot branch `upstream/scanner-bumps` (`scripts/upstream-bump-pr.mjs`, as a GitHub App).
+The owner merges it. Do not push to that branch: it is rebuilt from `main` every week. A bump it cannot do blind (a
+checksum, vendored rule data, a major step, a re-measurement; `NOT_AUTOMATIC` in `src/upstream-bump.ts`) is listed in
+its output and left to a person.
+
+A manual bump takes its version from the same report (`node scripts/upstream-watch.mjs`, the row's
 `newest outside the 14-day cooling period`), records its publish time with `--record-pins`, and is pushed on the
 predictable branch `upstream/<tool>-<version>`, so two sessions bumping the same tool meet on one branch instead of
 opening two PRs; `src/scanner-pin-cooling.test.ts` fails CI on a pin still inside its cooling period.
@@ -181,7 +190,7 @@ a row that names its PR by number.
 | A POSIX-only test skips on `win32`, never deleted | prose: judgement (a deletion is a diff property, judged in review) | on main |
 | Say macOS is unverified in the PR | prose: judgement | on main |
 | A scanner pin is outside its cooling period | `src/scanner-pin-cooling.test.ts` | on main |
-| A scanner bump uses the branch `upstream/<tool>-<version>` | prose: judgement | on main |
+| A manual scanner bump uses the branch `upstream/<tool>-<version>` | prose: judgement | on main |
 | Do not edit `CHANGELOG.md` in a pull request | `src/changelog-fragments.test.ts` (suite "CHANGELOG.md [Unreleased] stays empty") | #1290 |
 | A changelog fragment is well-formed | `src/changelog-fragments.test.ts` | on main |
 | Never `git stash` in a shared repo | `src/install-gate-stash.ts` (gate-bash refuses writing and applying forms with more than one worktree), `src/install-gate-stash.test.ts`; `src/install-gate-irreversible.ts` refuses `drop` and `clear` | #1289 |

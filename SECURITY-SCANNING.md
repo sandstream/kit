@@ -325,6 +325,23 @@ jobs:
 
 ---
 
+## Scanner Pins and Weekly Bumps
+
+Every scanner kit installs in CI or through `mise` is pinned to an exact version, and each pin is a
+row in `contracts/upstream-watch.json`. `src/scanner-pin-cooling.test.ts` fails CI while a pinned
+version is younger than the 14-day cooling period, using the feed's own publish time recorded in
+`contracts/upstream-pin-published.json`.
+
+The weekly upstream watch (`.github/workflows/upstream-watch.yml`, Mondays) moves the pins itself:
+`node scripts/upstream-watch.mjs --apply` takes each scanner's newest release outside the cooling
+period, rewrites every pin site and the prose that names the version, records the publish time and
+writes one changelog fragment. `scripts/upstream-bump-pr.mjs` then opens or updates one pull request
+from `upstream/scanner-bumps` as a GitHub App, so CI runs on it. Nothing merges it automatically.
+
+Some bumps need a person and are only listed: a pin next to an archive checksum (trivy, bumblebee),
+vendored rule data (gitleaks rules), a pin that asks for a re-measurement first (lizard), a major
+version, or a release whose publish time the feed did not give.
+
 ## Compliance Validation
 
 ### GDPR Compliance Check
