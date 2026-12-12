@@ -4,6 +4,7 @@ import {
   type DotenvxFacts,
   type IgnoreCheckResult,
 } from "./check-gitignore.js";
+import { reportedFindingLabels } from "./reported-source-evidence.js";
 import type { SecurityCheckResult } from "./security-types.js";
 import { runRequiredInspection } from "./required-security-inspection.js";
 
@@ -52,11 +53,15 @@ function ignoreVerdict(report: IgnoreCheckResult): SecurityCheckResult | null {
   // file Git already sees as tracked or not ignored is never "nothing exposed".
   const envFiles = Array.isArray(report.envFiles) ? report.envFiles : null;
   if (envFiles !== null && envFiles.length === 0 && files.length === 0) {
+    const findingSources = dotenvFindingSources(report, "medium");
     return {
       ...check,
       status: "warn",
       detail: `no dotenv secret file in the repository yet, so nothing is exposed today; add the rules before one is created: ${missing}`,
       severity: "medium",
+      hasFindings: true,
+      expectedReportedFindingCount: findingSources.length,
+      findingSources,
       suggestion,
     };
   }
@@ -64,15 +69,36 @@ function ignoreVerdict(report: IgnoreCheckResult): SecurityCheckResult | null {
     envFiles === null
       ? "the inspector did not report whether a dotenv secret file exists"
       : `a dotenv secret file exists (${Math.max(envFiles.length, files.length)} found)`;
+  const findingSources = dotenvFindingSources(report, "high");
   const failed: SecurityCheckResult = {
     ...check,
     status: "fail",
     detail: `${present}, and Git ignore protection is incomplete: ${missing}`,
     files,
     severity: "high",
+    hasFindings: true,
+    expectedReportedFindingCount: findingSources.length,
+    findingSources,
     suggestion,
   };
   return report.dotenvx ? dotenvxVerdict(report, report.dotenvx, failed) : failed;
+}
+
+function dotenvFindingSources(
+  report: IgnoreCheckResult,
+  severity: "high" | "medium",
+): NonNullable<SecurityCheckResult["findingSources"]> {
+  return [
+    ...report.missingRulePatterns.map((pattern) =>
+      reportedFindingLabels(undefined, `dotenv-ignore-probe:${pattern}`),
+    ),
+    ...[...new Set(report.trackedFiles)].map((path) =>
+      reportedFindingLabels(path, "dotenv-tracked"),
+    ),
+    ...[...new Set(report.unignoredFiles)].map((path) =>
+      reportedFindingLabels(path, "dotenv-not-ignored"),
+    ),
+  ].map((evidence) => ({ severity, evidence }));
 }
 
 const DOTENVX_SUGGESTION =
@@ -111,12 +137,16 @@ function dotenvxVerdict(
   if (blockers.length > 0) {
     return { ...failed, detail: `${what}; still a failure: ${blockers.join("; ")}` };
   }
+  const findingSources = dotenvFindingSources(report, "medium");
   return {
     ...check,
     status: "warn",
     severity: "medium",
     detail: `${what}. Every value is encrypted and no tracked file holds a DOTENV_PRIVATE_KEY, so this warns instead of failing`,
     files: [...clean],
+    hasFindings: true,
+    expectedReportedFindingCount: findingSources.length,
+    findingSources,
     suggestion: DOTENVX_SUGGESTION,
   };
 }

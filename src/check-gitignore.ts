@@ -15,6 +15,7 @@ import { isEnvFile } from "./env-write-gate.js";
 export interface IgnoreCheckResult {
   exists: boolean;
   presentPatterns: string[];
+  missingRulePatterns: string[];
   missingPatterns: { pattern: string; reason: string }[];
   trackedFiles: string[];
   unignoredFiles: string[];
@@ -241,6 +242,7 @@ async function inspectPatterns(
       missing.push({ pattern: entry.pattern, reason: entry.reason });
     }
   }
+  const missingRulePatterns = missing.map(({ pattern }) => pattern);
   for (const path of unignoredFiles) {
     if (!missing.some((entry) => entry.pattern === path)) {
       missing.push({ pattern: path, reason: "sensitive file is not ignored by Git" });
@@ -258,6 +260,7 @@ async function inspectPatterns(
       () => false,
     ),
     presentPatterns: matched,
+    missingRulePatterns,
     missingPatterns: missing,
     trackedFiles,
     unignoredFiles,
@@ -352,8 +355,10 @@ export async function checkEnvIgnoreProtection(cwd: string): Promise<IgnoreCheck
 export function confirmsEnvIgnoreProtection(report: IgnoreCheckResult): boolean {
   return (
     Array.isArray(report.presentPatterns) &&
+    Array.isArray(report.missingRulePatterns) &&
     Array.isArray(report.trackedFiles) &&
     Array.isArray(report.unignoredFiles) &&
+    report.missingRulePatterns.length === 0 &&
     report.trackedFiles.length === 0 &&
     report.unignoredFiles.length === 0 &&
     ENV_PATTERNS.every(({ pattern }) => report.presentPatterns.includes(pattern))
