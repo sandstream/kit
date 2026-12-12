@@ -295,6 +295,11 @@ Runtime findings name the installed version and the publisher record that suppor
 Security findings identify the relevant releases and advisory IDs. The upgrade hint names the latest patch.
 An incomplete publisher feed can leave a confirmed finding with partial coverage.
 
+## Vendor CLI pin evidence
+
+For vendor CLI drift, Kit reports the accepted field in `.kit/cli-lock.json` for the affected platform.
+Kit reads the pin and its source position from one snapshot. An unavailable or malformed pin leaves verification incomplete.
+
 ## Anonymous database access evidence
 
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous
