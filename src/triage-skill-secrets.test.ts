@@ -70,6 +70,29 @@ describe("kit triage skill: secret scan", () => {
     assert.match(out, /TRIAGE FAILED/);
   });
 
+  // kit-research 100x-engineer-skill-vs-kit: a skill pack's own secret-scanner tests hold a bare
+  // PEM header as a fixture, and each one failed the pack CRITICAL. A header with no key material
+  // and no END line is not a key; kit's own redaction (src/utils/redactSecrets.ts) and gitleaks
+  // both match the whole block.
+  it("does not take a bare PEM header for a private key, and still fails a whole block", async (t) => {
+    const begin = (kind: string) => `-----BEGIN ${kind}PRIVATE KEY-----`;
+    const end = (kind: string) => `-----END ${kind}PRIVATE KEY-----`;
+    const bare = await triageSkill(t, {
+      "SKILL.md": `${FRONTMATTER}Body.\n`,
+      "scripts/lint.test.mjs": `assert.ok(rules('${begin("OPENSSH ")}').includes('secret'));\nconst k = ['${begin("")}'];\n`,
+    });
+    if (bare === null) return;
+    assert.doesNotMatch(bare, /private key/, bare);
+    const whole = await triageSkill(t, {
+      "SKILL.md": `${FRONTMATTER}Body.\n`,
+      "scripts/key.pem": `${begin("RSA ")}\n${"MIIB".repeat(16)}\n${end("RSA ")}\n`,
+      "scripts/inline.mjs": `const key = "${begin("")}\\n${"MIIB".repeat(16)}\\n${end("")}";\n`,
+    });
+    if (whole === null) return;
+    assert.match(whole, /possible secret in scripts\/key\.pem: private key/);
+    assert.match(whole, /possible secret in scripts\/inline\.mjs: private key/);
+  });
+
   it("reads the skill's scripts, not only SKILL.md", async (t) => {
     const out = await triageSkill(t, {
       "SKILL.md": `${FRONTMATTER}Run scripts/setup.sh.\n`,
