@@ -81,6 +81,41 @@ function lineRules(raw: string, labels: string[]): InstructionRule[] {
   return rules;
 }
 
+type Lead = { line: number; raw: string } | undefined;
+
+/**
+ * Advance the pending lead line ("READ these files and FOLLOW their guidance:") over one line.
+ * `hit` is the lead whose list has just named a URL; a non-list line ends a pending lead.
+ */
+function stepLead(
+  lead: Lead,
+  raw: string,
+  line: number,
+  rules: InstructionRule[],
+): { lead: Lead; hit?: Lead } {
+  if (lead && raw.trim() !== "") {
+    if (!isListItem(raw)) lead = undefined;
+    else if (hasUrl(raw)) return { lead: undefined, hit: lead };
+  }
+  if (!rules.includes("remote-instructions") && remoteInstructionsLead(raw)) lead = { line, raw };
+  return { lead };
+}
+
+/** High-confidence labels found only across lines, placed at the line where they start. */
+function* fullTextFindings(
+  file: string,
+  text: string,
+  starts: number[],
+  represented: Set<string>,
+): Generator<InstructionFinding> {
+  for (const f of findInjection(text)) {
+    if (f.confidence !== "high" || represented.has(f.label)) continue;
+    const index = multilineStart(text, starts, f.label);
+    const raw = text.slice(starts[index], starts[index + 1] ?? text.length).replace(/\r?\n$/, "");
+    yield { file, line: index + 1, rule: `injection:${f.label}`, excerpt: excerptOf(raw) };
+  }
+}
+
 /**
  * Yield each per-line result, then full-text labels absent from those results.
  * The caller can stop at its finding budget. No complete result array is allocated.
@@ -88,7 +123,7 @@ function lineRules(raw: string, labels: string[]): InstructionRule[] {
 export function* instructionFindings(file: string, text: string): Generator<InstructionFinding> {
   const represented = new Set<string>();
   const starts: number[] = [];
-  let lead: { line: number; raw: string } | undefined;
+  let lead: Lead;
   let start = 0;
   while (start <= text.length) {
     starts.push(start);
@@ -106,25 +141,20 @@ export function* instructionFindings(file: string, text: string): Generator<Inst
       excerpt ??= excerptOf(raw);
       yield { file, line, rule, excerpt };
     }
-    // A lead line ("READ these files and FOLLOW their guidance:") whose list names a URL.
-    if (lead && raw.trim() !== "") {
-      if (!isListItem(raw)) lead = undefined;
-      else if (hasUrl(raw)) {
-        yield { file, line: lead.line, rule: "remote-instructions", excerpt: excerptOf(lead.raw) };
-        lead = undefined;
-      }
+    const step = stepLead(lead, raw, line, rules);
+    lead = step.lead;
+    if (step.hit) {
+      yield {
+        file,
+        line: step.hit.line,
+        rule: "remote-instructions",
+        excerpt: excerptOf(step.hit.raw),
+      };
     }
-    if (!rules.includes("remote-instructions") && remoteInstructionsLead(raw)) lead = { line, raw };
     if (newline < 0) break;
     start = newline + 1;
   }
-
-  for (const f of findInjection(text)) {
-    if (f.confidence !== "high" || represented.has(f.label)) continue;
-    const index = multilineStart(text, starts, f.label);
-    const raw = text.slice(starts[index], starts[index + 1] ?? text.length).replace(/\r?\n$/, "");
-    yield { file, line: index + 1, rule: `injection:${f.label}`, excerpt: excerptOf(raw) };
-  }
+  yield* fullTextFindings(file, text, starts, represented);
 }
 
 /** Compatible eager interface for callers that need every result. */
