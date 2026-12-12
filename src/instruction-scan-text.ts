@@ -1,6 +1,11 @@
 /** Instruction text rules and display text. File discovery belongs to the caller. */
 import { findInjection } from "./memory/injection.js";
-import { extraInstructionRules } from "./instruction-rules.js";
+import {
+  extraInstructionRules,
+  hasUrl,
+  isListItem,
+  remoteInstructionsLead,
+} from "./instruction-rules.js";
 import { hasExecAfterDownload, hasSecretOutbound } from "./instruction-scan-patterns.js";
 import { sanitizeDisplayText as sanitizeInstructionDisplay } from "./display-text.js";
 export { sanitizeDisplayText as sanitizeInstructionDisplay } from "./display-text.js";
@@ -83,6 +88,7 @@ function lineRules(raw: string, labels: string[]): InstructionRule[] {
 export function* instructionFindings(file: string, text: string): Generator<InstructionFinding> {
   const represented = new Set<string>();
   const starts: number[] = [];
+  let lead: { line: number; raw: string } | undefined;
   let start = 0;
   while (start <= text.length) {
     starts.push(start);
@@ -95,10 +101,20 @@ export function* instructionFindings(file: string, text: string): Generator<Inst
     for (const label of labels) represented.add(label);
     // One line can match several rules. Its excerpt is the same for each, so build it once.
     let excerpt: string | undefined;
-    for (const rule of lineRules(raw, labels)) {
+    const rules = lineRules(raw, labels);
+    for (const rule of rules) {
       excerpt ??= excerptOf(raw);
       yield { file, line, rule, excerpt };
     }
+    // A lead line ("READ these files and FOLLOW their guidance:") whose list names a URL.
+    if (lead && raw.trim() !== "") {
+      if (!isListItem(raw)) lead = undefined;
+      else if (hasUrl(raw)) {
+        yield { file, line: lead.line, rule: "remote-instructions", excerpt: excerptOf(lead.raw) };
+        lead = undefined;
+      }
+    }
+    if (!rules.includes("remote-instructions") && remoteInstructionsLead(raw)) lead = { line, raw };
     if (newline < 0) break;
     start = newline + 1;
   }
