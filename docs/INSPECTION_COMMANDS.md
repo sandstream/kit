@@ -267,6 +267,17 @@ When Kit cannot identify the position, it reports the file and rule without a li
 The dotenv ignore check reports tracked files, unignored files, and failed Git rule probes separately.
 Git evaluates all effective ignore rules. A failed probe identifies the checked pattern.
 
+## Stored memory finding evidence
+
+The stored memory check reports a database row label and rule for each detected finding.
+Finding sources omit message text, database paths, and file line numbers.
+When a row cannot be inspected or identified, the report marks coverage as partial and keeps known findings.
+
+## Git hook wrapper evidence
+
+Kit reports the managed wrapper's physical line when it can verify the entrypoint statement.
+If Kit cannot verify a line, it reports the wrapper and rule without a line number.
+
 ## Anonymous database access evidence
 
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous
