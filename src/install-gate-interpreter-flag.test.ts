@@ -22,6 +22,9 @@ describe("install gate — an interpreter option's value is not a package", () =
     ["uv pip install --python 3.12 evil-x", "pip:evil-x"],
     ["uv pip install --python-version 3.12 evil-x", "pip:evil-x"],
     ["pipx install --python python3.12 evil-x", "pip:evil-x"],
+    ["uvx -p 3.12 evil-x", "pip:evil-x"],
+    ["uvx -p=3.12 evil-x", "pip:evil-x"],
+    ["uv tool run -p 3.12 evil-x", "pip:evil-x"],
   ];
   for (const [cmd, ref] of forms) {
     it(`triages only the package in ${cmd}`, () =>
@@ -35,5 +38,7 @@ describe("install gate — an interpreter option's value is not a package", () =
 
   it("does not skip a value after -p outside uv (npm -p is --package)", () => {
     assert.ok(probe("npx -p evil-x some-bin").refs.includes("npm:evil-x"));
+    assert.ok(probe("npx -p=evil-x some-bin").refs.includes("npm:evil-x"));
+    assert.deepEqual(probe("uvx --from evil-y evil-x").refs, ["pip:evil-y"]);
   });
 });
