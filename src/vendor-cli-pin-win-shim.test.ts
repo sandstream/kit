@@ -157,7 +157,10 @@ describe("vendor-CLI pin refuses changed or unusable win32 shims", () => {
     writeFileSync(t.entry, ENTRY.replace("v1", "evil"));
     const err = await refusal(resolvePinnedLaunch("vercel", t.proj, t.deps));
     assert.match(err.message, /SHA-256 differs/);
-    const rows = await checkVendorCliPins(t.proj, undefined, t.deps, async () => "41.0.0");
+    const rows = await checkVendorCliPins(t.proj, undefined, t.deps, async (launch) => {
+      assert.deepEqual(launch, { file: process.execPath, prefix: [t.entry] });
+      return "41.0.0";
+    });
     assert.equal(rows[0]!.status, "fail");
   });
 
@@ -253,4 +256,28 @@ describe("win32 npm shim, end to end", () => {
       }
     },
   );
+});
+
+describe("vendor-CLI pin reports the accepted Windows shim source", () => {
+  const tree = registerShimTree();
+  it("reports the accepted shim field without probing the unchanged entry", async () => {
+    const t = tree();
+    await pinOne("vercel", false, t.deps, t.io);
+    writeFileSync(t.shim, `${npmShim("node_modules\\vercel cli\\bin\\vc.js")}REM fixture note\r\n`);
+    const [row] = await checkVendorCliPins(t.proj, undefined, t.deps, async () => {
+      assert.fail("the measured entry bytes were unchanged");
+    });
+    assert.equal(row.status, "fail");
+    assert.match(row.detail, /shim changed/);
+    assert.doesNotMatch(row.detail, /npm dir/);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [{ file: ".kit/cli-lock.json", line: 12, pattern: "vendor-cli-shim-drift" }],
+        },
+      },
+    ]);
+  });
 });
