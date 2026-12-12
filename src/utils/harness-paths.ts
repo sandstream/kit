@@ -85,6 +85,9 @@ const COPILOT_INSTRUCTIONS =
   "docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions (read 2026-12-05)";
 
 const AGY_SKILLS = "antigravity.google/docs/skills (read 2026-12-11)";
+const DEVIN_SKILLS = "docs.devin.ai/desktop/cascade/skills (read 2026-12-12)";
+const PI_CONFIG =
+  "github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/configuration.md (read 2026-12-12)";
 
 /** Gemini CLI's custom commands are TOML whose `!{…}` runs shell: reading them is its own decision. */
 const COMMANDS_UNREAD: readonly HarnessReader[] = ["agent-audit", "triage-instructions"];
@@ -433,6 +436,36 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     label: "Windsurf rule",
     source: "docs.devin.ai/desktop/cascade/memories (read 2026-12-05)",
     suffix: ".md",
+  }),
+  // Devin Local (Windsurf's agent) also reads `.agents/skills` and `~/.agents/skills`, read above.
+  // `~/.codeium/windsurf/skills`, where some installers still write, is not in these docs.
+  p("Windsurf", "skills", "project", ".devin/skills", {
+    shape: "dir",
+    source: DEVIN_SKILLS,
+    label: "Windsurf skill",
+  }),
+  p("Windsurf", "skills", "project", ".windsurf/skills", {
+    shape: "dir",
+    source: `${DEVIN_SKILLS}; the legacy folder`,
+    label: "Windsurf skill",
+  }),
+  p("Windsurf", "skills", "home", ".config/devin/skills", {
+    shape: "dir",
+    source: DEVIN_SKILLS,
+    label: "Windsurf user skill",
+  }),
+
+  // Pi (pi-coding-agent) also reads `.agents/skills` and `~/.agents/skills`, read above.
+  // `PI_CODING_AGENT_DIR` moves `~/.pi/agent`; kit reads the default folder only.
+  p("Pi", "skills", "project", ".pi/skills", {
+    shape: "dir",
+    source: PI_CONFIG,
+    label: "Pi skill",
+  }),
+  p("Pi", "skills", "home", ".pi/agent/skills", {
+    shape: "dir",
+    source: PI_CONFIG,
+    label: "Pi user skill",
   }),
 
   // Roo Code
