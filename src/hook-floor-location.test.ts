@@ -1,10 +1,12 @@
 import { describe, it, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describeHookFloor, judgeHookFloor } from "./hook-floor.js";
+import { checkGitHookFloor } from "./check-security.js";
+import { installHooks } from "./hooks.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const kitHook = (command: string): string =>
@@ -17,6 +19,7 @@ function git(cwd: string, ...args: string[]): void {
 }
 
 let dirs: string[] = [];
+const original = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
 const repo = (): string => {
   const d = realpathSync(mkdtempSync(join(tmpdir(), "kit-floor-")));
   dirs.push(d);
@@ -25,9 +28,16 @@ const repo = (): string => {
 };
 
 beforeEach(() => {
-  dirs = [];
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "kit-floor-home-")));
+  dirs = [home];
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
 });
 afterEach(() => {
+  for (const [key, value] of Object.entries(original)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   for (const d of dirs) rmTemp(d);
 });
 
@@ -102,4 +112,165 @@ describe("hook floor locations and context gate", () => {
     assert.deepEqual(f.unarmed, []);
     assert.equal(judgeHookFloor(f).status, "pass");
   });
+});
+
+describe("hook floor finding sources", () => {
+  it("reports the observed repository Git config when its hooks directory is missing", async () => {
+    const r = repo();
+    git(r, "config", "--local", "core.hooksPath", ".missing-hooks");
+    const check = await checkGitHookFloor(r);
+    assert.equal(check.status, "fail");
+    assert.equal(check.hasFindings, true);
+    assert.deepEqual(check.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "missing",
+          reported: [{ file: ".git/config", pattern: "git-hook-floor-hooks-path-missing" }],
+        },
+      },
+    ]);
+  });
+
+  it("locates the direct context command from the exact CRLF hook snapshot", async () => {
+    const r = repo();
+    writeFileSync(
+      join(r, ".git", "hooks", "pre-push"),
+      '#!/bin/sh\r\n# context check\r\n\r\n"$HOME/.kit/bin/kit" context check\r\n',
+      { mode: 0o755 },
+    );
+    const check = await checkGitHookFloor(r);
+    assert.equal(check.status, "fail");
+    assert.equal(check.expectedLocatedFindingCount, 1);
+    assert.deepEqual(check.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [
+            { file: ".git/hooks/pre-push", line: 4, pattern: "git-hook-floor-context-unarmed" },
+          ],
+        },
+      },
+    ]);
+  });
+});
+
+it("locates the actual context step emitted by Kit's hook installer", async () => {
+  const r = repo();
+  const command = "kit context check --require-declaration";
+  const installed = await installHooks({ "pre-push": ["echo ready", command] }, ".git", r);
+  assert.equal(installed.find(({ hookName }) => hookName === "pre-push")?.action, "installed");
+  const path = join(r, ".git", "hooks", "pre-push");
+  const body = readFileSync(path, "utf-8");
+  const line = body.split("\n").indexOf(`if ${command}; then`) + 1;
+  assert.ok(line > 13);
+  const check = await checkGitHookFloor(r);
+  assert.equal(check.status, "fail");
+  assert.equal(check.expectedLocatedFindingCount, 1);
+  assert.deepEqual(check.findingSources?.[0]?.evidence, {
+    status: "located",
+    locations: [{ file: ".git/hooks/pre-push", line, pattern: "git-hook-floor-context-unarmed" }],
+  });
+  writeFileSync(path, body.replace("# Commands: 2", "# Commands: 3"));
+  const edited = await checkGitHookFloor(r);
+  assert.equal(edited.status, "fail");
+  assert.equal(edited.expectedReportedFindingCount, 1);
+  assert.deepEqual(edited.findingSources?.[0]?.evidence, {
+    status: "missing",
+    reported: [{ file: ".git/hooks/pre-push", pattern: "git-hook-floor-context-unarmed" }],
+  });
+});
+
+it("reports a real hook file without a line when its context command is not independently located", async () => {
+  const r = repo();
+  const path = join(r, ".git", "hooks", "pre-push");
+  writeFileSync(
+    path,
+    "#!/bin/sh\n# Check the declared Git context\nkit context check\necho complete\n",
+    {
+      mode: 0o755,
+    },
+  );
+  const check = await checkGitHookFloor(r);
+  assert.equal(check.status, "fail");
+  assert.equal(check.expectedReportedFindingCount, 1);
+  assert.deepEqual(check.findingSources?.[0]?.evidence, {
+    status: "missing",
+    reported: [{ file: ".git/hooks/pre-push", pattern: "git-hook-floor-context-unarmed" }],
+  });
+});
+
+it("keeps the independent external hook and unarmed findings without inventing a hook path", async () => {
+  const r = repo();
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), "kit-floor-external-source-")));
+  dirs.push(outside);
+  git(r, "config", "--local", "core.hooksPath", outside);
+  writeFileSync(join(outside, "pre-push"), kitHook("context check"), { mode: 0o755 });
+  const check = await checkGitHookFloor(r);
+  assert.equal(check.status, "fail");
+  assert.match(check.detail, /cannot fail/);
+  assert.equal(check.expectedReportedFindingCount, 2);
+  assert.deepEqual(check.findingSources, [
+    {
+      severity: "high",
+      evidence: { status: "missing", reported: [{ pattern: "git-hook-floor-context-unarmed" }] },
+    },
+    {
+      severity: "medium",
+      evidence: {
+        status: "missing",
+        reported: [{ file: ".git/config", pattern: "git-hook-floor-hooks-path-external" }],
+      },
+    },
+  ]);
+});
+
+it("keeps an explicitly empty hook directory unverified", async () => {
+  const root = repo();
+  writeFileSync(join(root, ".git", "hooks", "pre-commit"), kitHook("security scan-staged"), {
+    mode: 0o755,
+  });
+  git(root, "config", "--local", "core.hooksPath", "");
+  const check = await checkGitHookFloor(root);
+  assert.equal(check.status, "warn");
+  assert.equal(check.didNotRun, true);
+  assert.equal(check.evidenceStatus, "unavailable");
+  assert.equal(check.findingSources, undefined);
+});
+
+it("resolves configured hooks from Git's worktree root when checking a subdirectory", async () => {
+  const root = repo();
+  const child = join(root, "app");
+  const hooks = join(root, "shared hooks");
+  mkdirSync(child);
+  mkdirSync(hooks);
+  writeFileSync(join(hooks, "pre-commit"), kitHook("security scan-staged"), { mode: 0o755 });
+  git(root, "config", "--local", "core.hooksPath", "shared hooks");
+  const floor = describeHookFloor(child);
+  assert.equal(floor.dir, hooks);
+  assert.deepEqual(floor.installed, ["secret-scan"]);
+  const check = await checkGitHookFloor(child);
+  assert.equal(check.status, "warn");
+  assert.deepEqual(check.findingSources?.[0]?.evidence, {
+    status: "missing",
+    reported: [{ pattern: "git-hook-floor-hooks-path-external" }],
+  });
+});
+
+it("uses the requested worktree when the caller supplied a different Git directory", async () => {
+  const root = repo();
+  const other = repo();
+  git(root, "config", "--local", "core.hooksPath", ".actual-hooks");
+  git(other, "config", "--local", "core.hooksPath", ".foreign-hooks");
+  const previous = process.env.GIT_DIR;
+  process.env.GIT_DIR = join(other, ".git");
+  try {
+    const floor = describeHookFloor(root);
+    assert.equal(floor.dir, join(root, ".actual-hooks"));
+    assert.equal(floor.hooksPathOrigin, ".git/config");
+  } finally {
+    if (previous === undefined) delete process.env.GIT_DIR;
+    else process.env.GIT_DIR = previous;
+  }
 });
