@@ -65,7 +65,7 @@ export function dataFilePins(file: string, text: string): PinSite[] {
 }
 
 /** Pinned tools that are not scanners kit delegates to, and why each is not watched. */
-export const NOT_SCANNERS: ReadonlyMap<string, string> = new Map([
+const NOT_SCANNERS: ReadonlyMap<string, string> = new Map([
   ["typescript", "the compiler kit builds with; package-lock.json pins it"],
   ["pipx", "the installer CI uses for the Python scanners"],
 ]);
@@ -151,6 +151,24 @@ function isMajorStep(from: string, to: string): boolean {
   return x[0] !== y[0] || (x[0] === 0 && x[1] !== y[1]);
 }
 
+/** Why a newer cooled version cannot move blind, or null when it can. */
+function holdReason(
+  id: string,
+  move: { from: string; to: string; publishedAt: string | undefined },
+  limit: number,
+  now: number,
+): string | null {
+  const { from, to, publishedAt } = move;
+  const blocked = NOT_AUTOMATIC.get(id);
+  if (blocked) return `${from} → ${to} needs a person: ${blocked}`;
+  if (isMajorStep(from, to)) return `${from} → ${to} is a major step and needs a person`;
+  const age = ageDays(publishedAt, now);
+  if (age === undefined || age < limit) {
+    return `${from} → ${to}: the feed gave no publish time outside the cooling period`;
+  }
+  return null;
+}
+
 /** The bump one row asks for, a reason it is skipped, or null when there is nothing to move. */
 function planOne(
   entry: WatchEntry,
@@ -165,19 +183,9 @@ function planOne(
   }
   const to = result.cooled?.version;
   if (!to || !isNewer(to, from)) return null;
-  const blocked = NOT_AUTOMATIC.get(entry.id);
-  if (blocked) return { id: entry.id, reason: `${from} → ${to} needs a person: ${blocked}` };
-  if (isMajorStep(from, to)) {
-    return { id: entry.id, reason: `${from} → ${to} is a major step and needs a person` };
-  }
   const publishedAt = result.observed?.published?.[to];
-  const age = ageDays(publishedAt, now);
-  if (!publishedAt || age === undefined || age < limit) {
-    return {
-      id: entry.id,
-      reason: `${from} → ${to}: the feed gave no publish time outside the cooling period`,
-    };
-  }
+  const reason = holdReason(entry.id, { from, to, publishedAt }, limit, now);
+  if (reason || !publishedAt) return { id: entry.id, reason: reason ?? "no publish time" };
   const tool = entry.id.slice("scanner/".length);
   const feed = FEED_NAMES[entry.source.kind] ?? entry.source.kind;
   return { id: entry.id, tool, from, to, publishedAt, feed };

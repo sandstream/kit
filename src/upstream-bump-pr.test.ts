@@ -13,38 +13,21 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 type Api = (method: string, path: string, body?: unknown) => Promise<unknown>;
+type Args = { repo: string; baseSha: string; title: string; body: string; files: unknown[] };
 interface PrScript {
-  BRANCH: string;
-  UPSTREAM_BUMP: { idVar: string; keyVar: string; permissions: Record<string, string> };
+  UPSTREAM_BUMP: { permissions: Record<string, string> };
   manifestFiles(manifest: unknown): string[];
   client(token: string, fetchImpl: typeof fetch): Api;
-  publish(
-    api: Api,
-    args: {
-      repo: string;
-      baseSha: string;
-      files: { path: string; content: string }[];
-      title: string;
-      body: string;
-    },
-  ): Promise<{ action: string; number?: number }>;
+  publish(api: Api, args: Args): Promise<{ action: string; number?: number }>;
 }
 interface TokenScript {
-  tokenRequest(
-    repository: string,
-    permissions?: Record<string, string>,
-  ): { repositories: string[]; permissions: Record<string, string> };
+  tokenRequest(repository: string, permissions?: object): object;
   installationToken(env: Record<string, string | undefined>, app?: unknown): Promise<string>;
 }
 
-const load = async () =>
-  (await import(
-    pathToFileURL(join(REPO_ROOT, "scripts", "upstream-bump-pr.mjs")).href
-  )) as PrScript;
-const loadToken = async () =>
-  (await import(
-    pathToFileURL(join(REPO_ROOT, "scripts", "github-app-token.mjs")).href
-  )) as TokenScript;
+const script = (name: string) => import(pathToFileURL(join(REPO_ROOT, "scripts", name)).href);
+const load = async () => (await script("upstream-bump-pr.mjs")) as PrScript;
+const loadToken = async () => (await script("github-app-token.mjs")) as TokenScript;
 
 const BASE = "a".repeat(40);
 const REPO = "sandstream/kit";
@@ -67,6 +50,13 @@ const common = {
   [`POST /repos/${REPO}/git/commits`]: { sha: "c".repeat(40) },
 };
 const files = [{ path: "mise.toml", content: "x" }];
+/** An open pull request whose branch head holds `tree` on BASE. */
+const existing = (number: number, tree: string) => ({
+  ...common,
+  [PULLS]: [{ number }],
+  [`GET /repos/${REPO}/git/ref/heads/upstream/scanner-bumps`]: { object: { sha: "old" } },
+  [`GET /repos/${REPO}/git/commits/old`]: { tree: { sha: tree }, parents: [{ sha: BASE }] },
+});
 const args = { repo: REPO, baseSha: BASE, files, title: "t", body: "b" };
 
 describe("upstream-bump-pr publish", () => {
@@ -95,15 +85,7 @@ describe("upstream-bump-pr publish", () => {
 
   it("rebuilds the branch and updates the open pull request instead of opening another", async () => {
     const { publish } = await load();
-    const fake = fakeApi({
-      ...common,
-      [PULLS]: [{ number: 9 }],
-      [`GET /repos/${REPO}/git/ref/heads/upstream/scanner-bumps`]: { object: { sha: "old" } },
-      [`GET /repos/${REPO}/git/commits/old`]: {
-        tree: { sha: "oldtree" },
-        parents: [{ sha: BASE }],
-      },
-    });
+    const fake = fakeApi(existing(9, "oldtree"));
     assert.deepEqual(await publish(fake.api, args), { action: "updated", number: 9 });
     const moved = fake.calls.find((c) => c.method === "PATCH" && c.path.includes("/git/refs/"));
     assert.deepEqual(moved?.body, { sha: "c".repeat(40), force: true });
@@ -113,19 +95,13 @@ describe("upstream-bump-pr publish", () => {
 
   it("does not push when the branch already holds the same tree on the same base", async () => {
     const { publish } = await load();
-    const fake = fakeApi({
-      ...common,
-      [PULLS]: [{ number: 9 }],
-      [`GET /repos/${REPO}/git/ref/heads/upstream/scanner-bumps`]: { object: { sha: "old" } },
-      [`GET /repos/${REPO}/git/commits/old`]: {
-        tree: { sha: "newtree" },
-        parents: [{ sha: BASE }],
-      },
-    });
+    const fake = fakeApi(existing(9, "newtree"));
     assert.deepEqual(await publish(fake.api, args), { action: "unchanged", number: 9 });
     assert.ok(!fake.said().includes(`POST /repos/${REPO}/git/commits`));
   });
+});
 
+describe("upstream-bump-pr with nothing to bump, and its inputs", () => {
   it("closes an open pull request when main has caught up, and does nothing otherwise", async () => {
     const { publish } = await load();
     const open = fakeApi({ [PULLS]: [{ number: 9 }] });
