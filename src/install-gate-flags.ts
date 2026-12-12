@@ -290,6 +290,19 @@ export function isGlobalInstall(tokens: string[]): boolean {
   return tokens.some((t) => t === "-g" || t === "--global" || t === "global");
 }
 
+/**
+ * The flag whose next token names a Python interpreter or version, not a package:
+ * `uv tool install --python 3.14 x`, `uv pip install -p 3.12 x`, `pipx install --python python3.12 x`.
+ * `-p` is uv's short form only: for npm, pnpm and npx it means `--package`, and pdm reads it as
+ * `--project`, so `-p` is not skipped for those.
+ */
+export function isInterpreterValueFlag(token: string, manager: string): boolean {
+  if (manager === "uv" || manager === "uvx")
+    return /^(--python|-p|--python-version|--python-platform)$/.test(token);
+  if (manager === "pipx") return token === "--python";
+  return false;
+}
+
 /** The flag whose next token names the install directory, per package manager. Not a package. */
 export function isDirectoryValueFlag(token: string, manager: string): boolean {
   if (manager === "npm") return token === "--prefix" || token === "-C";
