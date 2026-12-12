@@ -67,6 +67,7 @@ it("protects the review gate's own decision code, not only the workflow that run
     "scripts/agent-review-gate.mjs",
     "scripts/agent-model-review.mjs",
     "scripts/github-app-token.mjs",
+    "scripts/upstream-bump-pr.mjs",
     "src/review-protected-paths.ts",
     "src/review-protected-paths-github.ts",
   ];
@@ -217,6 +218,11 @@ it("protects the rest of what a gate's verdict is computed from, as exact files"
     "src/command-validation.ts",
     // Already covered by the src/install-gate prefix (#1327 split it out of install-gate.ts).
     "src/install-gate-heredoc.ts",
+    // The triage scripts kit triage runs (repo metadata, copy signals, skill and plugin scans).
+    "skills/triage/scripts/triage.py",
+    "skills/triage/scripts/copy_signals.py",
+    "skills/triage/scripts/skill_scan.py",
+    "skills/triage/SKILL.md",
   ];
   for (const rules of [loadProtectedPathRules(process.cwd()), DEFAULT_PROTECTED_PATH_RULES]) {
     assert.deepEqual(

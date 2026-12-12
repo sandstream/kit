@@ -135,7 +135,11 @@ export const NEXT_STEPS = {
     person: "who can access or change the repository is the owner's decision",
   },
 
-  // Changes to the machine's own security (ca-trust-store, install-gate-tamper).
+  // Changes to the machine's own security (ca-trust-store, install-gate-tamper, install-gate-persistence).
+  "installs a remote-access agent": {
+    // Remote access hands control of the machine to someone outside the session (install-gate-remote-access).
+    person: "a remote-access agent gives someone outside the session control of the machine",
+  },
   "changes trusted root certificates": {
     // A trusted root intercepts TLS for every program on the machine; no project needs it changed.
     person: "a trusted root reaches every program on the machine, not only this project",
@@ -144,6 +148,11 @@ export const NEXT_STEPS = {
     // Antivirus, firewall, OS security settings, services and boot files protect the whole machine.
     person:
       "the control protects the whole machine, and the agent's task does not need it weakened",
+  },
+  "installs persistence": {
+    agent:
+      "If a scheduled or start-up job is needed, propose it to the person with the exact " +
+      "command and why; kit does not let an agent install persistence.",
   },
 
   // Other agents (nested-agent-bypass, orchestration-mcp-tools).

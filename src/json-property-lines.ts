@@ -1,5 +1,5 @@
 type EntryPosition = {
-  depth: 1 | 2;
+  depth: number;
   name: string;
   line: number;
   valueStart: string | undefined;
@@ -12,17 +12,12 @@ export function locateJsonPropertyLines(
   sections: readonly string[],
   { includeArrayObjects = false }: { includeArrayObjects?: boolean } = {},
 ): Map<string, Map<string, number>> | undefined {
-  if (!/^[ \t\r\n]*\{/.test(source)) return undefined;
-  try {
-    JSON.parse(source);
-  } catch {
-    return undefined;
-  }
-
+  if (!isJsonObjectText(source)) return undefined;
   const requested = new Set(sections);
   const locations = new Map<string, Map<string, number>>();
   let active: Map<string, number> | undefined;
   for (const { depth, name, line, valueStart } of entryPositions(source)) {
+    if (depth > 2) continue;
     if (depth === 2) {
       active?.set(name, line);
       continue;
@@ -37,6 +32,40 @@ export function locateJsonPropertyLines(
     }
   }
   return locations;
+}
+
+function isJsonObjectText(source: string): boolean {
+  if (!/^[ \t\r\n]*\{/.test(source)) return false;
+  try {
+    JSON.parse(source);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Locate fields of an effective nested JSON object, honoring duplicate and escaped keys. */
+export function locateJsonObjectPropertyLines(
+  source: string,
+  path: readonly string[],
+): Map<string, number> | undefined {
+  if (!isJsonObjectText(source)) return undefined;
+  let matched = 0;
+  let lines = path.length === 0 ? new Map<string, number>() : undefined;
+  for (const { depth, name, line, valueStart } of entryPositions(source)) {
+    if (depth === path.length + 1 && matched === path.length) {
+      lines?.set(name, line);
+      continue;
+    }
+    if (depth > matched + 1 || depth > path.length) continue;
+    matched = depth - 1;
+    if (name !== path[matched]) continue;
+    lines = undefined;
+    if (valueStart !== "{") continue;
+    matched++;
+    if (matched === path.length) lines = new Map();
+  }
+  return lines;
 }
 
 /** Walk validated JSON without recursing into nested containers. */
@@ -86,7 +115,7 @@ function propertyPosition(
   depth: number,
   line: number,
 ): EntryPosition | undefined {
-  if (depth !== 1 && depth !== 2) return undefined;
+  if (depth < 1) return undefined;
   PROPERTY_VALUE.lastIndex = end;
   if (!PROPERTY_VALUE.test(source)) return undefined;
   return {

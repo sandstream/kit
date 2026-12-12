@@ -106,6 +106,8 @@ async function withServer(
   const home = join(root, "home");
   const bin = join(root, "bin");
   for (const dir of [...Object.values(projects), home, bin]) mkdirSync(dir);
+  // kit writes its triage skill only into an existing ~/.claude (Claude Code detected).
+  mkdirSync(join(home, ".claude"));
   writeMirrors(projects.A, "server");
   writeMirrors(projects.B, "requested");
   const fixtureNodeOptions = writeExecutables(bin);

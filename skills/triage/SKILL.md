@@ -20,7 +20,7 @@ python3 scripts/triage.py <type> <target>
 | --- | --- | --- |
 | `npm` | package name | existence, deprecation, age, maintainer count, OSV advisories for the triaged version |
 | `pip` | package name | existence, yanked, age, license, OSV advisories for the triaged version |
-| `repo` | `owner/repo` or a GitHub URL | archived/disabled, maintenance, license, age |
+| `repo` | `owner/repo` or a GitHub URL | archived/disabled, maintenance, license (none, or custom/unrecognised), age; metadata only, nothing is fetched (see `--then-scan` below) |
 | `docker` | image on Docker Hub (`nginx:1.27`, `docker.io/library/nginx:1.27`, `index.docker.io/…`) | existence, freshness, publisher; an image on any other registry (`ghcr.io/…`, `quay.io/…`, `host:port/…`, `localhost/…`) is CRITICAL "not on Docker Hub; registry <host> is not checked", fail closed |
 | `skill` | path or name | validate a local `SKILL.md` (frontmatter, no secrets), else repo-check; a skill directory also gets an image ledger: each image its compose files, lock files and `docker run` lines pull, as digest-pinned, tag only, `latest` or variable |
 | `tools` | (none) | list available checks |
@@ -33,6 +33,16 @@ python3 scripts/triage.py <type> <target>
 - **Fail-closed:** if a registry cannot be reached (offline, timeout, HTTP error)
   that is a CRITICAL ("cannot verify"), so the pass is withheld and kit blocks the
   install. Set `GITHUB_TOKEN` to avoid GitHub rate limits on `repo` checks.
+
+## `kit triage repo --then-scan`
+
+The metadata triage never fetches the repo. `kit triage repo <target> --then-scan` is the one
+explicit exception: after the metadata triage passes (and only then), kit shallow-clones the repo
+into a fresh temp dir with hooks off (`-c core.hooksPath=/dev/null`, a clone without a checkout, then a
+checkout, `GIT_TERMINAL_PROMPT=0`), renames the repo's own kit and scanner control files with an
+`.untrusted` suffix, runs `kit scan --strict` on the files, deletes the clone, and writes a receipt
+to `.kit/triage-scans/`. It never installs, builds or runs anything from the repo. This skill's
+script itself still fetches nothing.
 
 ## Scope
 

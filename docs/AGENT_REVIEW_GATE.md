@@ -33,7 +33,8 @@ pull-request workflow finishes. Once every check on the head commit has finished
   `triage`, `triage-npm-bins`, `triage-warnings`, the per-ecosystem `triage-cargo`, `-gem`, `-go`
   and `-registry`, the cooling period in `triage-cooling`, `-cooling-npm-advisories`,
   `-cooling-pypi` and `-current-version`, the sandbox in `triage-sandbox`, `-sandbox-binary` and
-  `-sandbox-blob`, and the registries in `airgap/config`; the skill folders and digests in
+  `-sandbox-blob`, the registries in `airgap/config`, and the triage skill's scripts under
+  `skills/triage/` that `kit triage repo`, `skill` and `plugin` run; the skill folders and digests in
   `agent-sbom` and `skill-triage-binding`; the PowerShell patterns in
   `utils/powershell-download-exec`; the signed profile in `profile/schema`, `profile/sign`,
   `signed-file-pair` and `identity`; and the gate entries `cli`, `gate`, `gate-run`, `cli-policy`
@@ -52,11 +53,28 @@ pull-request workflow finishes. Once every check on the head commit has finished
   Measured before building (kit-research `loops-and-graphs-vs-kit`): 15 modules are wide, and over
   the 300 most recent commits on main 2 touched one that was not already protected;
 - the file list is complete, and the change is under 1,500 lines;
-- the default branch is not red: the newest `build-and-test` result on its head commit did not
-  fail. A merge onto a broken main stacks on the breakage, so while main is red a person approves.
-  A main CI that is still running does not hold. Measured before building (kit-research
-  `theo-t3-ten-videos-vs-kit`): over 90 days this would have sent about 4 of 187 merges to a person,
-  two of them merged onto a broken main.
+- the default branch is not red: no check its branch rules require (read from
+  `GET /repos/{repo}/rules/branches/{branch}`, with `build-and-test` and `Security gate` as the
+  floor) failed in its newest result on main's head commit. A merge onto a broken main stacks on
+  the breakage, so while main is red a person approves. Until 2026-12 only `build-and-test` held;
+  `security.yml` had 6 push failures on main in 90 days that held nothing;
+- with `[review] max_behind = N` in the default branch's `.kit.toml` (opt-in, unset by default):
+  - the head is at most N commits behind main's head (`compare/{main}...{head}` → `behind_by`);
+  - and, when it is behind at all, no required check is still running on main's head (_in flight_):
+    such a pull request was not tested with the commits being tested now.
+
+  Unset, both are only reported by `kit review gate` (`behind:` and `main: … in flight`), and the
+  App does not read them.
+
+Why behind and in flight (kit-research `prs-doubled-every-45-days-vs-kit`, 90 days to 2026-12-05):
+main went red in 19 incidents; 30 of 31 red merges had green checks on the pull request's own head;
+the red merges were a median 7 commits behind main (2 for the others); and on 2026-12-05, 17 pull
+requests merged in 7 minutes, six of them while main's run for the first red one was still going.
+`main` requires neither up-to-date branches nor a merge queue, so nothing tested what the merges
+produced together. `max_behind = 5` would have held 20 of the 31 red merges and 228 of 676 green
+ones: that is the price, which is why the number is the owner's. `src/review-gate-burst.test.ts`
+replays the 12-05 burst. The earlier measurement (`theo-t3-ten-videos-vs-kit`, about 4 of 187
+merges onto a red `build-and-test`) counted only the red-main hold.
 
 Otherwise it comments once with the reason and approves nothing.
 
@@ -144,3 +162,22 @@ problem. A pull request that touches a protected class always needs the owner.
 
 `Reviewer identity probe` (manual workflow) posts a COMMENT review as the App, to check the
 identity and token without approving anything.
+
+## The scanner-bump App
+
+A second App opens the weekly scanner-bump pull request. `.github/workflows/upstream-watch.yml`
+runs `node scripts/upstream-watch.mjs --apply`, which moves every scanner pin whose newest release
+outside the 14-day cooling period is newer, records the feed's own publish time and writes one
+changelog fragment; `scripts/upstream-bump-pr.mjs` then commits those files on `main` as the App and
+opens or updates one pull request from `upstream/scanner-bumps`. A pull request opened with the
+workflow's `GITHUB_TOKEN` would start no CI, so the App is required; without its secrets the job
+still updates the upstream-drift issue and then fails with that reason. A bump it cannot do blind
+(an archive checksum, vendored rule data, a re-measurement, a major step) is listed for a person.
+
+It is not the reviewer App: an App cannot approve its own pull request. Its token asks for this
+repository only, with contents, pull requests and workflows write (the semgrep and guarddog pins are
+in `.github/workflows/security.yml`). The pull request touches `.github/`, so this gate does not
+approve it, and nothing merges it automatically: the owner does. Setup: create the App with exactly
+those three permissions, install it on this repository only, add the repository secrets
+`UPSTREAM_BUMP_APP_ID` and `UPSTREAM_BUMP_APP_PRIVATE_KEY`, and keep it off every ruleset's bypass
+list.

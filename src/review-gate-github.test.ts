@@ -59,7 +59,12 @@ describe("review gate GitHub reads: rules, main and failures", () => {
     assert.equal(reads.rulesSource, "repo");
     assert.deepEqual(reads.rules.release.exact, ["R"]);
     assert.ok(gh.calls.some((c) => c.url.endsWith(`kit-protected-paths.json?ref=${MAIN}`)));
-    assert.deepEqual(reads.main, { branch: "main", sha: MAIN, red: ["build-and-test"] });
+    assert.deepEqual(reads.main, {
+      branch: "main",
+      sha: MAIN,
+      red: ["build-and-test"],
+      inFlight: [],
+    });
     const none = await readGate(
       gitHubReader(undefined, fakeGitHub({ rules: null }).fetcher),
       "o/r",
@@ -100,5 +105,63 @@ describe("review gate GitHub reads: rules, main and failures", () => {
     const anon = fakeGitHub();
     await readGate(gitHubReader(undefined, anon.fetcher), "o/r", 7);
     assert.ok(anon.calls.every((c) => !("Authorization" in c.headers)));
+  });
+});
+
+describe("review gate GitHub reads: required checks, behind and max_behind", () => {
+  const required = [
+    {
+      type: "required_status_checks",
+      parameters: { required_status_checks: [{ context: "windows-native" }] },
+    },
+  ];
+
+  it("reads main's required checks from its branch rules, red and in flight", async () => {
+    const mainRuns = [
+      run("windows-native", "failure"),
+      run("Security gate", null, "in_progress"),
+      run("Lint", "failure"),
+    ];
+    const gh = fakeGitHub({ branchRules: required, mainRuns, behind: 4 });
+    const reads = await readGate(gitHubReader(undefined, gh.fetcher), "o/r", 7);
+    assert.deepEqual(reads.main, {
+      branch: "main",
+      sha: MAIN,
+      red: ["windows-native"],
+      inFlight: ["Security gate"],
+    });
+    assert.equal(reads.behind, 4);
+    assert.equal(reads.maxBehind, undefined);
+    assert.ok(gh.calls.some((c) => c.url.includes(`/compare/${MAIN}...${HEAD}`)));
+    assert.deepEqual(reads.unread, []);
+  });
+
+  it("reads [review] max_behind from .kit.toml at the default branch's head", async () => {
+    const gh = fakeGitHub({ kitToml: "[review]\nmax_behind = 5\n", behind: 9 });
+    const reads = await readGate(gitHubReader(undefined, gh.fetcher), "o/r", 7);
+    assert.equal(reads.maxBehind, 5);
+    assert.ok(gh.calls.some((c) => c.url.endsWith(`.kit.toml?ref=${MAIN}`)));
+    const bad = await readGate(
+      gitHubReader(undefined, fakeGitHub({ kitToml: "[review]\nmax_behind = -1\n" }).fetcher),
+      "o/r",
+      7,
+    );
+    assert.match(bad.unread[0]!, /\.kit\.toml \[review\]/, "a bad value is unread, never unset");
+  });
+
+  it("counts a failed behind read as unread only when max_behind needs it", async () => {
+    const fail = { match: "/compare/", status: 500 };
+    const report = await readGate(gitHubReader(undefined, fakeGitHub({ fail }).fetcher), "o/r", 7);
+    assert.equal(report.behind, null);
+    assert.deepEqual(report.unread, []);
+    const set = fakeGitHub({ fail, kitToml: "[review]\nmax_behind = 3\n" });
+    const held = await readGate(gitHubReader(undefined, set.fetcher), "o/r", 7);
+    assert.match(held.unread[0]!, /how far the head is behind the default branch/);
+  });
+
+  it("records an unreadable branch rules list as unread", async () => {
+    const fail = { match: "/rules/branches/", status: 403 };
+    const reads = await readGate(gitHubReader(undefined, fakeGitHub({ fail }).fetcher), "o/r", 7);
+    assert.match(reads.unread[0]!, /could not read the default branch's CI: .*HTTP 403/);
   });
 });

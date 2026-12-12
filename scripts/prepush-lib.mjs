@@ -151,6 +151,42 @@ export function semgrepPacks(workflow) {
   return m ? m[1].trim().split(/\s+/) : [];
 }
 
+/** A `.semgrepignore` glob as a regex over one path segment or, with an inner `/`, a whole path. */
+function ignoreGlob(glob) {
+  const body = glob
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, "[^/]*")
+    .replace(/\?/g, "[^/]");
+  return new RegExp(`^${body}$`);
+}
+
+/**
+ * Whether `.semgrepignore` (gitignore syntax) excludes a repository-relative `/` path. CI scans the
+ * repository, so Semgrep applies the file; prepush passes changed files as explicit targets, which
+ * Semgrep scans even when ignored. A `.github/` workflow then reached rules CI never runs on it.
+ * Covers the forms the file uses: `dir/`, `name`, `*.ext` and anchored `a/b` paths; `!` re-includes
+ * are not supported and are skipped, which can only scan more.
+ */
+export function semgrepIgnored(path, ignoreText) {
+  const segments = path.split("/");
+  return ignoreText.split("\n").some((raw) => ignoreLineMatches(raw.trim(), segments));
+}
+
+/** Whether one `.semgrepignore` line excludes the path given as its `/` segments. */
+function ignoreLineMatches(line, segments) {
+  if (!line || line.startsWith("#") || line.startsWith("!")) return false;
+  const dirOnly = line.endsWith("/");
+  const pattern = line.replace(/^\//, "").replace(/\/$/, "");
+  const re = ignoreGlob(pattern);
+  // A dir-only pattern names a directory, so it never matches the path's own last segment.
+  const last = dirOnly ? segments.length - 1 : segments.length;
+  if (pattern.includes("/") || line.startsWith("/")) {
+    // Anchored: the pattern matches a leading run of segments.
+    return segments.slice(0, last).some((_, i) => re.test(segments.slice(0, i + 1).join("/")));
+  }
+  return segments.slice(0, last).some((segment) => re.test(segment));
+}
+
 /** The version in `semgrep --version` output, which may carry an update banner before it. */
 export function semgrepVersionFrom(output) {
   const lines = output.split("\n").map((l) => l.trim());

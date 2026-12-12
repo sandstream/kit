@@ -178,15 +178,19 @@ async function securityRows(cwd: string, online: boolean | undefined, config: ki
   const runtimes = await checkRuntimes(cwd, { online });
   const installs = await checkRuntimeInstalls(cwd, { online });
   const { checkWatchFreshness } = await import("./check-watch-freshness.js");
+  const { checkTrackedNodeModules } = await import("./check-tracked-node-modules.js");
   const { checkVendorCliPins } = await import("./check-vendor-cli-pin.js");
   const { checkToolCurrencyHere } = await import("./tool-currency-report.js");
+  const { checkTerraformLock } = await import("./check-terraform-lock.js");
   const declaredTools = Object.keys(config.tools ?? {});
   return [
     ...tagged,
+    ...(await checkTerraformLock(cwd)),
     ...(await checkVendorCliPins(cwd, config.secrets)),
     ...runtimes,
     ...installs,
     ...(await checkGlobalPackages(cwd)),
+    ...(await checkTrackedNodeModules(cwd)),
     ...checkMiseLatest(cwd),
     ...checkWatchFreshness(cwd),
     ...(await checkToolCurrencyHere(declaredTools, resolveAirGap(config.air_gap).enabled)),
@@ -230,7 +234,7 @@ export async function runCheckGate(opts: RunCheckOptions = {}): Promise<CheckRun
           // never makes the network a dependency of `kit check` (#500, requirement 6).
           const { cachedCurrencyChecker } = await import("./tool-inventory.js");
           const { resolveToolBin } = await import("./utils/resolveTool.js");
-          return checkTools(config.tools!, resolveToolBin, await cachedCurrencyChecker());
+          return checkTools(config.tools!, resolveToolBin, await cachedCurrencyChecker(), { cwd });
         })
       : [];
   const services =
@@ -360,16 +364,22 @@ function secretCheckRow(s: SecretStatus): JsonCheck {
   };
 }
 
+/** "not installed" only when neither mise nor PATH has the tool. */
+function toolDetail(t: ToolStatus): string {
+  if (t.unmanaged) return t.unmanaged;
+  if (t.installed) return `installed ${t.installed}`;
+  if (t.path) return `found at ${t.path}, but \`--version\` did not answer`;
+  if (t.blockedByTriage) return `blocked by triage: ${t.blockedByTriage}`;
+  return "not installed";
+}
+
 export function checkRunToJsonChecks(r: CheckRunResult): JsonCheck[] {
   return [
     ...r.tools.map((t) => ({
       name: t.name,
-      status: (t.ok ? "pass" : "fail") as JsonCheck["status"],
-      detail: t.installed
-        ? `installed ${t.installed}`
-        : t.blockedByTriage
-          ? `blocked by triage: ${t.blockedByTriage}`
-          : "not installed",
+      // Found on PATH but not managed by mise: present, and the pin is not enforced — a warning.
+      status: (!t.ok ? "fail" : t.unmanaged ? "warn" : "pass") as JsonCheck["status"],
+      detail: toolDetail(t),
       category: "tools",
     })),
     ...r.services.map((s) => ({

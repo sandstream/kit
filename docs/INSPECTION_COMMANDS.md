@@ -163,6 +163,8 @@ A merged row lists every delegate that reported it, for example `[osv-scanner, t
 Those delegates read one advisory record, often from a shared feed, so the list is not corroboration.
 In `--json`, the finding's `scanners` array holds the same list.
 `kit scan --strict` rejects incomplete coverage.
+`kit scan` exits 1 when no delegate completed a scan, because an exit 0 there is a verdict with no evidence.
+`kit scan --allow-no-scanners` accepts that as a warning. `--strict` still rejects it.
 A required delegate must complete its scan before the scanner gate can pass.
 A baseline update also needs a completed scan and an approved scanner gate.
 The SARIF export records each delegate's status and keeps coverage gaps visible on import.
@@ -172,6 +174,9 @@ Kit records Socket coverage as partial and retains reported policy violations.
 A Socket result cannot satisfy a required delegate, strict mode or a baseline update.
 An error without a policy verdict indicates that the scan did not complete.
 For a directory scan, Grype reports the scoped package inventory alongside its findings.
+Kit accepts a file label only when the inventory ties the file to the reported advisory and package.
+Kit discards Grype's placeholder line numbers.
+An unmatched file claim keeps the finding and makes coverage partial.
 If Grype reports no packages, a required Grype delegate cannot pass.
 An unreadable inventory or one that does not match the project makes coverage incomplete.
 Trivy checks the native package or configuration inventory before accepting its SARIF findings.
@@ -251,6 +256,50 @@ Each `[scan.client_exposed_allow]` exception needs a text reason of at least eig
 trimming. An invalid exception leaves the finding active. The JSON result gives the declaration's
 file, line, and rule for names read from `.env*` files.
 
+## Agent write policy evidence
+
+The agent write policy check reports each unrecognized operation in `[policy.agent_writes]`.
+It takes the source position from the same `.kit.toml` content it checks.
+When Kit cannot identify the position, it reports the file and rule without a line number.
+
+## Dotenv ignore evidence
+
+The dotenv ignore check reports tracked files, unignored files, and failed Git rule probes separately.
+Git evaluates all effective ignore rules. A failed probe identifies the checked pattern.
+
+## Stored memory finding evidence
+
+The stored memory check reports a database row label and rule for each detected finding.
+Finding sources omit message text, database paths, and file line numbers.
+When a row cannot be inspected or identified, the report marks coverage as partial and keeps known findings.
+
+## Git hook wrapper evidence
+
+Kit reports the managed wrapper's physical line when it can verify the entrypoint statement.
+If Kit cannot verify a line, it reports the wrapper and rule without a line number.
+
+## Agent gate liveness sources
+
+Kit reports the settings file and verified line for a gate command that cannot start.
+For a missing gate, the report names the install marker or user settings when those establish installation.
+For a linked worktree with missing gates, the report names the rule without exposing the other checkout's path in source evidence.
+
+## Lockfile index evidence
+
+Kit checks the detected manifests against exact paths in the governed project's Git index.
+A missing lockfile finding names the observed manifests. An unreadable index leaves the check unverified.
+
+## Runtime publisher evidence
+
+Runtime findings name the installed version and the publisher record that supports the result.
+Security findings identify the relevant releases and advisory IDs. The upgrade hint names the latest patch.
+An incomplete publisher feed can leave a confirmed finding with partial coverage.
+
+## Vendor CLI pin evidence
+
+For vendor CLI drift, Kit reports the accepted field in `.kit/cli-lock.json` for the affected platform.
+Kit reads the pin and its source position from one snapshot. An unavailable or malformed pin leaves verification incomplete.
+
 ## Anonymous database access evidence
 
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous
@@ -318,6 +367,14 @@ npm audit does not supply physical line numbers.
 JSON output includes the file, line and rule ID when a code guardrail finding has a valid position.
 A continued command uses its first line. A finding with an invalid position still fails the check. The report omits secret values.
 A rule-specific `kit-ignore` comment requires a reason of at least eight characters after trimming spaces.
+If an input cannot be read, the row reports partial coverage and keeps the findings from readable inputs.
+
+## Browser script findings
+
+Kit reads literal script, card input and policy declarations from HTML source.
+It excludes HTML comments and keeps the physical lines of tags it reports.
+An invalid encoded CDN version is reported as unpinned.
+When a candidate file cannot be read, JSON reports partial coverage and keeps confirmed findings.
 
 ## Git fallback secret evidence
 

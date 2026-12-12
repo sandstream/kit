@@ -61,7 +61,9 @@ takes over 500 ms. `src/gitleaks-rules.test.ts` repeats the check on every shipp
 ## Moving the pin
 
 The pin is the `scanner/gitleaks-rules` row in `contracts/upstream-watch.json`, a `github-release`
-row like the other scanners. To move it:
+row like the other scanners. The weekly upstream watch, which bumps most scanner pins itself, leaves
+this one to a person (the rule data must be regenerated and pass the corpus) and names it in its
+output when a newer cooled release exists. To move it:
 
 1. Take the version from the upstream watch report (`node scripts/upstream-watch.mjs`, the row's
    newest version outside the 14-day cooling period), and set the row's `pinned` to it.

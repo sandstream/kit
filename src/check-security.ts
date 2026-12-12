@@ -2,8 +2,6 @@ import { advisoryOptionsFor, checkDependencySurface } from "./check-dependency-s
 import { auditDecision } from "./audit-exceptions.js";
 import { guardDogWaiver } from "./guarddog-exceptions.js";
 import { skipsBasicScan } from "./basic-scan-skip.js";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { readFile, access, readdir } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -23,6 +21,7 @@ import {
 import { checkEnvGitignored } from "./check-env-gitignore.js";
 import { detectAgentSession, type AgentSession } from "./agent-session.js";
 import { checkFindingEvidence, manifestFindingSources } from "./check-finding-evidence.js";
+import { aiDevServerRows, readListeners } from "./check-ai-devservers.js";
 export { checkEnvGitignored } from "./check-env-gitignore.js";
 import { resolveWorkspaceRoots } from "./workspaces.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
@@ -38,6 +37,8 @@ import {
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkApkFloors } from "./check-apk-floors.js";
 import {
+  collectSourceEvidence,
+  reportedFindingLabels,
   reportedSourcePosition,
   type FindingSeverity,
   type FindingSource,
@@ -78,6 +79,7 @@ import { npmLockfileCover } from "./check-pinned-lockfile.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import {
   gitHistoryScope,
+  historyFindingEvidence,
   readBasicSecretGrep,
   readSecretsIgnore,
   type SecretsIgnoreEntry,
@@ -90,10 +92,9 @@ import {
   type ProviderSecretHit,
   type TrackedSecretScan,
 } from "./tracked-secret-shapes.js";
+import type { ReplayableInjectionDetector, ReplayableInjectionFinding } from "./memory/scan.js";
 
 export { parseSecretsIgnore, type SecretsIgnoreEntry } from "./history-secret-evidence.js";
-
-const exec = promisify(execFile);
 
 function envFlagDisabled(value: string | undefined): boolean {
   if (!value) return false;
@@ -251,7 +252,8 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
   const name = "git hook floor";
   const category = "exposure" as const;
   const root = cwd ?? process.cwd();
-  const { describeHookFloor, judgeHookFloor } = await import("./hook-floor.js");
+  const { describeHookFloor, judgeHookFloor, describeWrapper, judgeWrapper, wrapperFindingSource } =
+    await import("./hook-floor.js");
   let config;
   try {
     const { loadConfig } = await import("./config.js");
@@ -263,22 +265,40 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
   const verdict = judgeHookFloor(describeHookFloor(root, config));
   // The wrapper is the other half of the same floor: the hooks resolve through it, so a hook
   // directory full of correct hooks says nothing if the wrapper's entrypoint is gone (#509).
-  const { describeWrapper, judgeWrapper } = await import("./hook-floor.js");
-  const wrapper = judgeWrapper(describeWrapper());
+  const report = describeWrapper();
+  const wrapper = judgeWrapper(report);
   if (wrapper.status === "fail" || (wrapper.status === "warn" && verdict.status === "pass")) {
-    return wrapper.severity
-      ? {
-          category,
-          name: "git hook floor",
-          status: wrapper.status,
-          severity: wrapper.severity,
-          detail: wrapper.detail,
-        }
-      : { category, name: "git hook floor", status: wrapper.status, detail: wrapper.detail };
+    const source = wrapperFindingSource(report, wrapper.severity);
+    return {
+      category,
+      name,
+      ...wrapper,
+      hasFindings: true,
+      findingSources: [source],
+      ...(source.evidence.status === "located"
+        ? { expectedLocatedFindingCount: 1 }
+        : { expectedReportedFindingCount: 1 }),
+    };
   }
   return verdict.severity
     ? { category, name, status: verdict.status, severity: verdict.severity, detail: verdict.detail }
     : { category, name, status: verdict.status, detail: verdict.detail };
+}
+
+function gateLivenessFindingFields(sources: FindingSource[]) {
+  if (sources.length === 0) return {};
+  const located = sources.filter(({ evidence }) => evidence.status === "located").length;
+  const reported = sources.length - located;
+  return {
+    hasFindings: true as const,
+    findingSources: sources,
+    ...(located > 0 && { expectedLocatedFindingCount: located }),
+    ...(reported > 0 && { expectedReportedFindingCount: reported }),
+  };
+}
+
+function missingGateSource(pattern: string, file?: string): FindingSource {
+  return { severity: "high", evidence: reportedFindingLabels(file, pattern) };
 }
 
 /**
@@ -318,17 +338,61 @@ async function wiredGateHoleDetail(
   );
 }
 
+async function allowUninstalledCiWrapper(
+  cwd: string | undefined,
+  env: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  const { envTruthy } = await import("./utils/flags.js");
+  if (!envTruthy(env.CI)) return false;
+  const { gateMarkerPath } = await import("./agent-config.js");
+  const { detectAgentSession } = await import("./agent-session.js");
+  return !existsSync(gateMarkerPath(cwd)) && !detectAgentSession(env);
+}
+
+async function uninstalledGateLiveness(
+  cwd: string | undefined,
+  env: NodeJS.ProcessEnv,
+  gateMarkerPath: (dir?: string) => string,
+): Promise<SecurityCheckResult> {
+  const name = "enforcement gate liveness";
+  const category = "exposure" as const;
+  const { getCanonicalProjectRoot } = await import("./memory/canonical-root.js");
+  const { getCurrentProjectRoot } = await import("./memory/project.js");
+  // Both come from git (forward slashes on Windows too); resolve() puts them in one form.
+  const here = resolve(getCurrentProjectRoot(cwd));
+  const main = resolve(getCanonicalProjectRoot(cwd));
+  if (main !== here && existsSync(gateMarkerPath(main))) {
+    return {
+      category,
+      name,
+      status: "fail",
+      severity: "high",
+      detail: `this is a linked git worktree of ${main}: the gates are installed there, not here, so an agent working in this worktree runs ungated. Run: kit agent-config (in this worktree)`,
+      ...gateLivenessFindingFields([missingGateSource("pretooluse-gate-worktree-missing")]),
+    };
+  }
+  const { ungatedSessionDetail } = await import("./agent-session.js");
+  const session = ungatedSessionDetail(here, env);
+  if (session) return { category, name, status: "fail", severity: "high", detail: session };
+  return {
+    category,
+    name,
+    status: "skip",
+    detail: "enforcement gates not installed in this checkout",
+  };
+}
+
 export async function checkGateLiveness(
   cwd?: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<SecurityCheckResult> {
   const name = "enforcement gate liveness";
   const category = "exposure" as const;
-  const { gateLiveness } = await import("./agent-config.js");
-  const live = (await import("./gate-liveness-user.js")).withUserGates(gateLiveness(cwd));
-  const missing: string[] = [];
-  if (!live.installGate) missing.push("install-gate (gate-bash)");
-  if (!live.envGate) missing.push("env-write-gate (gate-env)");
+  const { gateLiveness, gateMarkerPath } = await import("./agent-config.js");
+  const allowMissingHomeWrapper = await allowUninstalledCiWrapper(cwd, env);
+  const live = (await import("./gate-liveness-user.js")).withUserGates(
+    gateLiveness(cwd, undefined, { allowMissingHomeWrapper }),
+  );
   if (live.problems.length > 0) {
     return {
       category,
@@ -336,45 +400,46 @@ export async function checkGateLiveness(
       status: "fail",
       severity: "high",
       detail: `PreToolUse gate command cannot reliably start — ${live.problems.join("; ")}`,
+      ...gateLivenessFindingFields(live.problemSources ?? []),
     };
   }
-  if (!live.everInstalled) {
-    const { getCanonicalProjectRoot } = await import("./memory/canonical-root.js");
-    const { getCurrentProjectRoot } = await import("./memory/project.js");
-    const { gateMarkerPath } = await import("./agent-config.js");
-    // Both come from git (forward slashes on Windows too); resolve() puts them in one form.
-    const here = resolve(getCurrentProjectRoot(cwd));
-    const main = resolve(getCanonicalProjectRoot(cwd));
-    if (main !== here && existsSync(gateMarkerPath(main))) {
-      return {
-        category,
-        name,
-        status: "fail",
-        severity: "high",
-        detail: `this is a linked git worktree of ${main}: the gates are installed there, not here, so an agent working in this worktree runs ungated. Run: kit agent-config (in this worktree)`,
-      };
-    }
-    const { ungatedSessionDetail } = await import("./agent-session.js");
-    const session = ungatedSessionDetail(here, env);
-    if (session) return { category, name, status: "fail", severity: "high", detail: session };
-    return {
-      category,
-      name,
-      status: "skip",
-      detail: "enforcement gates not installed in this checkout",
-    };
-  }
+  if (!live.everInstalled) return uninstalledGateLiveness(cwd, env, gateMarkerPath);
   const stale = await wiredGateHoleDetail(cwd ?? process.cwd(), live);
   if (stale) return { category, name, status: "fail", severity: "high", detail: stale };
-  if (missing.length === 0) {
-    return { category, name, status: "pass", detail: "PreToolUse enforcement gates wired" };
+  const missing: { label: string; pattern: string }[] = [];
+  if (!live.installGate) {
+    missing.push({ label: "install-gate (gate-bash)", pattern: "pretooluse-gate-bash-missing" });
   }
+  if (!live.envGate) {
+    missing.push({ label: "env-write-gate (gate-env)", pattern: "pretooluse-gate-env-missing" });
+  }
+  if (missing.length === 0) {
+    const { copilotGateLivenessNote } = await import("./agent-gate-copilot.js");
+    const copilot = copilotGateLivenessNote(cwd ?? process.cwd());
+    const detail = "PreToolUse enforcement gates wired" + (copilot ? `; ${copilot}` : "");
+    return { category, name, status: "pass", detail };
+  }
+  const file = live.everInstalledViaUser
+    ? "~/.claude/settings.json"
+    : ".claude/.kit-gates-installed";
   return {
     category,
     name,
     status: "fail",
     severity: "high",
-    detail: `enforcement floor has a hole — taught kit here but PreToolUse gate(s) missing from .claude/settings.json: ${missing.join(", ")}. The agent runs un-gated. Run: kit agent-config`,
+    detail: `enforcement floor has a hole — taught kit here but PreToolUse gate(s) missing from .claude/settings.json: ${missing.map(({ label }) => label).join(", ")}. The agent runs un-gated. Run: kit agent-config`,
+    ...gateLivenessFindingFields(missing.map(({ pattern }) => missingGateSource(pattern, file))),
+  };
+}
+
+function memorySource({ rowId, rules, incomplete }: ReplayableInjectionFinding): FindingSource {
+  const labels = rowId === undefined ? rules : [`messages#${rowId}.content`, ...rules];
+  return {
+    severity: "high",
+    evidence: {
+      status: incomplete ? "invalid" : "missing",
+      ...(labels.length > 0 ? { reported: labels.map((pattern) => ({ pattern })) } : {}),
+    },
   };
 }
 
@@ -392,12 +457,14 @@ export async function checkGateLiveness(
  * If the store can't be opened/scanned that is a scanner-health failure (`didNotRun`,
  * fails strict by default) — never a silent pass. No store → honest skip.
  */
-export async function checkMemoryInjection(): Promise<SecurityCheckResult> {
+export async function checkMemoryInjection(
+  options: { dbPath?: string; detect?: ReplayableInjectionDetector } = {},
+): Promise<SecurityCheckResult> {
   const name = "memory injection";
   const category = "secrets" as const;
   const { existsSync } = await import("node:fs");
   const { getMemoryDbPath, openMemoryDbReadOnly } = await import("./memory/db.js");
-  const path = getMemoryDbPath();
+  const path = options.dbPath ?? getMemoryDbPath();
   if (!existsSync(path)) {
     return { category, name, status: "skip", detail: "no memory store to scan" };
   }
@@ -416,8 +483,9 @@ export async function checkMemoryInjection(): Promise<SecurityCheckResult> {
   }
   try {
     const { replayableInjectionCount } = await import("./memory/scan.js");
-    const { count, sample, scanned } = replayableInjectionCount(db);
-    if (scanned === 0) {
+    const inspection = replayableInjectionCount(db, options.detect);
+    const { count, sample, scanned, scanIncomplete, findings } = inspection;
+    if (scanned === 0 && !scanIncomplete) {
       // Empty store ≡ absent store — nothing recallable to scan. Reporting `skip`
       // here (not `pass`) keeps `kit check` deterministic: the first run materializes
       // an empty memory.db as a side effect, and without this the second run would
@@ -425,12 +493,29 @@ export async function checkMemoryInjection(): Promise<SecurityCheckResult> {
       return { category, name, status: "skip", detail: "memory store empty — nothing to scan" };
     }
     if (count > 0) {
+      const incomplete = scanIncomplete || findings.some((finding) => finding.incomplete);
       return {
         category,
         name,
         status: "warn",
         severity: "high",
-        detail: `${count} non-quarantined high-confidence injection(s) recallable from the memory store (${sample}) — run \`kit memory scan --injection --quarantine\` (fails under --fail-on-warning)`,
+        detail: `${count} non-quarantined high-confidence injection(s) recallable from the memory store${sample ? ` (${sample})` : ""} — run \`kit memory scan --injection --quarantine\` (fails under --fail-on-warning)`,
+        hasFindings: true,
+        expectedReportedFindingCount: count,
+        findingSources: findings.map(memorySource),
+        ...(incomplete ? { scanIncomplete: true, didNotRun: true, evidenceStatus: "partial" } : {}),
+      };
+    }
+    if (scanIncomplete) {
+      return {
+        category,
+        name,
+        status: "warn",
+        severity: "high",
+        didNotRun: true,
+        scanIncomplete: true,
+        evidenceStatus: "partial",
+        detail: "Some replayable memory rows could not be inspected",
       };
     }
     return { category, name, status: "pass", detail: "no replayable injection in memory recall" };
@@ -592,65 +677,85 @@ export const LOCKFILE_ECOSYSTEMS: { name: string; manifests: string[]; lockfiles
 ];
 
 export async function checkLockfilesCommitted(root: string): Promise<SecurityCheckResult[]> {
-  const results: SecurityCheckResult[] = [];
-  const present = (f: string): Promise<boolean> =>
-    access(resolve(root, f))
-      .then(() => true)
-      .catch(() => false);
+  const active = (
+    await Promise.all(
+      LOCKFILE_ECOSYSTEMS.map(async (ecosystem) => ({
+        ecosystem,
+        manifests: (
+          await Promise.all(
+            ecosystem.manifests.map((file) =>
+              access(resolve(root, file)).then(
+                () => file,
+                () => undefined,
+              ),
+            ),
+          )
+        ).filter((file) => file !== undefined),
+      })),
+    )
+  ).filter(({ manifests }) => manifests.length > 0);
+  if (active.length === 0) return [];
 
-  // Resolve git-tracked state once — a non-git tree is a single honest warn, not a
-  // per-ecosystem repeat.
-  let gitOk = true;
-  try {
-    await exec("git", ["rev-parse", "--git-dir"], { timeout: 5_000, cwd: root });
-  } catch {
-    gitOk = false;
+  // A hook can inherit an index or Git directory from a different checkout.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("GIT_")),
+  );
+  env.GIT_OPTIONAL_LOCKS = "0";
+  env.GIT_NO_LAZY_FETCH = "1";
+  env.GIT_TERMINAL_PROMPT = "0";
+  const paths = active.flatMap(({ ecosystem }) => ecosystem.lockfiles);
+  const git = await execFileNoThrow(
+    "git",
+    [
+      "--literal-pathspecs",
+      "-c",
+      "core.fsmonitor=false",
+      "ls-files",
+      "--cached",
+      "-z",
+      "--",
+      ...paths,
+    ],
+    { timeout: 5_000, cwd: root, env },
+  );
+  const tracked = git.ok ? new Set(git.stdout.split("\0")) : undefined;
+  return active.map(({ ecosystem, manifests }) =>
+    lockfileTrackingRow(ecosystem, manifests, tracked),
+  );
+}
+
+function lockfileTrackingRow(
+  ecosystem: (typeof LOCKFILE_ECOSYSTEMS)[number],
+  manifests: string[],
+  tracked: ReadonlySet<string> | undefined,
+): SecurityCheckResult {
+  const base = { category: "supply-chain", name: ecosystem.name } as const;
+  if (!tracked) {
+    return {
+      ...base,
+      status: "warn",
+      detail: "git check failed (not in a git repo?)",
+      severity: "low",
+      didNotRun: true,
+      evidenceStatus: "unavailable",
+    };
   }
+  const committed = ecosystem.lockfiles.find((file) => tracked.has(file));
+  if (committed) return { ...base, status: "pass", detail: `committed to git (${committed})` };
 
-  for (const eco of LOCKFILE_ECOSYSTEMS) {
-    const hasManifest = (await Promise.all(eco.manifests.map(present))).some(Boolean);
-    if (!hasManifest) continue;
-
-    if (!gitOk) {
-      results.push({
-        category: "supply-chain",
-        name: eco.name,
-        status: "warn",
-        detail: "git check failed (not in a git repo?)",
-        severity: "low",
-      });
-      continue;
-    }
-
-    // A committed lockfile of ANY kind for this ecosystem satisfies the check.
-    let committed: string | null = null;
-    for (const lf of eco.lockfiles) {
-      const { stdout } = await exec("git", ["ls-files", lf], { timeout: 5_000, cwd: root });
-      if (stdout.trim()) {
-        committed = lf;
-        break;
-      }
-    }
-
-    if (committed) {
-      results.push({
-        category: "supply-chain",
-        name: eco.name,
-        status: "pass",
-        detail: `committed to git (${committed})`,
-      });
-    } else {
-      results.push({
-        category: "supply-chain",
-        name: eco.name,
-        status: "fail",
-        detail: `no committed lockfile for the detected ecosystem (${eco.lockfiles.slice(0, 3).join(" / ")}…)`,
-        severity: "high",
-      });
-    }
-  }
-
-  return results;
+  const severity = "high" as const;
+  const evidence = collectSourceEvidence(
+    manifests.map((file) => reportedFindingLabels(file, "lockfile-missing-from-git-index")),
+  );
+  return {
+    ...base,
+    status: "fail",
+    detail: `no committed lockfile for the detected ecosystem (${ecosystem.lockfiles.slice(0, 3).join(" / ")}…)`,
+    severity,
+    hasFindings: true,
+    expectedReportedFindingCount: 1,
+    findingSources: [{ severity, evidence }],
+  };
 }
 
 /** Version specifiers that are local/protocol refs (workspace:, file:, link:,
@@ -1265,8 +1370,13 @@ function classifyTrufflehogReport(
     if (!valid) malformed = true;
     const classification = classifyTrufflehogFinding(finding, readFile, ignores);
     counts[classification]++;
-    if (classification === "verified") findingSources.push({ severity: "critical", ...source });
-    if (classification === "unverified") findingSources.push({ severity: "medium", ...source });
+    if (classification === "verified" || classification === "unverified") {
+      if (source.evidence.status === "invalid") malformed = true;
+      findingSources.push({
+        severity: classification === "verified" ? "critical" : "medium",
+        ...source,
+      });
+    }
   }
   return { counts, malformed, findingSources };
 }
@@ -1514,7 +1624,7 @@ export async function checkSecretsInCode(root: string): Promise<SecurityCheckRes
       scope.limit,
     );
     const row = describeTrufflehogResult(counts, gap);
-    const described = findingSources.length ? { ...row, findingSources } : row;
+    const described = { ...row, ...historyFindingEvidence(findingSources, invalidLines) };
     const clean = found === 0 && gap === undefined && !malformed;
     return { row: describeHistoryIgnoreProblems(described, invalidLines), clean };
   };
@@ -1540,7 +1650,8 @@ function describeTrufflehogResult(
   gap?: ScannerGap,
 ): SecurityCheckResult {
   const { verified, unverified, publicByDesign, example, ignored } = counts;
-  const total = verified + unverified + publicByDesign + example + ignored;
+  const actionable = verified + unverified;
+  const total = actionable + publicByDesign + example + ignored;
   const notes = [
     publicByDesign > 0
       ? `${publicByDesign} public-by-design client key(s) (Firebase web config / DSN). Check API-key restrictions and security rules.`
@@ -1564,7 +1675,7 @@ function describeTrufflehogResult(
     row.detail =
       "no actionable committed secrets (TruffleHog detectors, history reachable from local Git refs)";
   }
-  const result = scannerEvidence(row, total, gap);
+  const result = scannerEvidence(row, gap ? actionable : total, gap);
   return notes.length ? { ...result, detail: `${result.detail}. ${notes.join(" ")}` } : result;
 }
 
@@ -2035,6 +2146,7 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
           status: blocking ? "fail" : "warn",
           detail: `${count} security finding(s). Run semgrep scan --config ${config}`,
           severity: blocking ? "high" : "medium",
+          hasFindings: true,
         }
       : {
           category: "supply-chain",
@@ -2290,8 +2402,9 @@ async function appendHostSecurityChecks(
   results: SecurityCheckResult[],
   root: string,
 ): Promise<void> {
-  results.push(...(await (await import("./check-service-exposure.js")).checkServiceExposure()));
-  results.push(...(await (await import("./check-ai-devservers.js")).checkAiDevServers()));
+  const listeners = await readListeners();
+  const { checkServiceExposure } = await import("./check-service-exposure.js");
+  results.push(...(await checkServiceExposure(listeners)), ...aiDevServerRows(listeners));
   const { checkDiskEncryption, checkMemoryDirSafety } = await import("./check-disk-encryption.js");
   results.push(await checkDiskEncryption(), checkMemoryDirSafety());
   results.push(await checkMemoryInjection(), await checkMemoryHooksLiveness());

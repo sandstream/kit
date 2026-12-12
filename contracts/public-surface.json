@@ -67,6 +67,7 @@
     "pkg": "stable",
     "plugin": "stable",
     "policy": "experimental",
+    "posture": "experimental",
     "profile": "experimental",
     "review": "stable",
     "rig": "experimental",
@@ -100,6 +101,7 @@
   },
   "config": {
     "knownSections": [
+      "agent",
       "agent_config",
       "air_gap",
       "anon_access",
@@ -288,6 +290,7 @@
     "plugin search",
     "plugin uninstall",
     "policy",
+    "posture",
     "profile",
     "profile check",
     "profile export",
@@ -355,6 +358,7 @@
     "slopsquat",
     "standards",
     "standards freeze",
+    "standards ledger",
     "status",
     "statusline",
     "supply-chain",

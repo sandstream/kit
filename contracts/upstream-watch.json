@@ -1,5 +1,5 @@
 {
-  "$comment": "Upstreams kit's plugins, delegated scanners and agent-harness wiring depend on. A harness has a release row and, where the vendor keeps a hooks reference or schema in a public repository, a 'github-file' row whose version is that file's git blob id. Read by scripts/upstream-watch.mjs (weekly, .github/workflows/upstream-watch.yml); the logic is src/upstream-watch.ts. A baseline is the last reviewed state: update it only in a PR, with --write-baseline (add --only=<id prefix>[,…] to write only those rows), after looking at what changed. 'acknowledged' entries must say why. 'note' is a standing fact printed with the row's detail (who installs the tool, say). A row is kind 'none' only when no public release feed exists; say which one was looked for. Each pinned row's version has its publish time in contracts/upstream-pin-published.json (written by --record-pins); src/scanner-pin-cooling.test.ts fails while that version is inside the cooling period, and checks that every scanner pin in .kit.toml, mise.toml and the workflows equals the row's pinned.",
+  "$comment": "Upstreams kit's plugins, delegated scanners and agent-harness wiring depend on. A harness has a release row and, where the vendor keeps a hooks reference or schema in a public repository, a 'github-file' row whose version is that file's git blob id. Read by scripts/upstream-watch.mjs (weekly, .github/workflows/upstream-watch.yml); the logic is src/upstream-watch.ts. A baseline is the last reviewed state: update it only in a PR, with --write-baseline (add --only=<id prefix>[,…] to write only those rows), after looking at what changed. 'acknowledged' entries must say why. 'note' is a standing fact printed with the row's detail (who installs the tool, say). A row is kind 'none' only when no public release feed exists; say which one was looked for. Each pinned row's version has its publish time in contracts/upstream-pin-published.json (written by --record-pins); src/scanner-pin-cooling.test.ts fails while that version is inside the cooling period, unless a waiver there shows it is the first release that fixes an OSV advisory ('osv' names the Go module a GitHub-release scanner is filed under), and checks that every scanner pin in .kit.toml, mise.toml and the workflows equals the row's pinned.",
   "entries": [
     {
       "id": "plugin-github/api-version",
@@ -79,11 +79,30 @@
       "baseline": { "version": "5.71.0", "observedAt": "2026-10-24" }
     },
     {
-      "id": "plugin-sentry/cli",
+      "id": "plugin-sentry/paths",
       "owner": "packages/kit-plugin-sentry/src/mgmt-api.ts",
-      "track": "major",
-      "source": { "kind": "npm", "package": "@sentry/cli" },
-      "baseline": { "version": "3.8.2", "observedAt": "2026-10-24" }
+      "note": "REST only, under https://{region}.sentry.io/api/0; the plugin never runs sentry-cli, so @sentry/cli is not watched",
+      "source": {
+        "kind": "openapi-paths",
+        "url": "https://raw.githubusercontent.com/getsentry/sentry-api-schema/main/openapi-derefed.json",
+        "base": "/api/0",
+        "paths": [
+          "/organizations/",
+          "/organizations/{organization_id_or_slug}/projects/",
+          "/organizations/{organization_id_or_slug}/issues/",
+          "/organizations/{organization_id_or_slug}/issues/{issue_id}/",
+          "/organizations/{organization_id_or_slug}/issues/{issue_id}/events/",
+          "/organizations/{organization_id_or_slug}/releases/",
+          "/issues/{issue_id}/",
+          "/issues/{issue_id}/events/",
+          "/issues/{issue_id}/comments/"
+        ],
+        "acknowledged": {
+          "/issues/{issue_id}/": "short form, no longer documented; used only when no organization is configured (issuePath)",
+          "/issues/{issue_id}/events/": "short form, no longer documented; used only when no organization is configured (issuePath)",
+          "/issues/{issue_id}/comments/": "comments are absent from Sentry's public API docs in both forms; a 404 is a soft fail (postIssueComment)"
+        }
+      }
     },
     {
       "id": "plugin-fly/flyctl",
@@ -122,14 +141,16 @@
       "pinned": "0.76.2",
       "track": "minor",
       "source": { "kind": "github-release", "repo": "aquasecurity/trivy" },
+      "osv": { "ecosystem": "Go", "package": "github.com/aquasecurity/trivy" },
       "baseline": { "version": "v0.77.0", "observedAt": "2026-12-03" }
     },
     {
       "id": "scanner/trufflehog",
       "owner": ".kit.toml",
-      "pinned": "3.100.0",
+      "pinned": "3.100.1",
       "track": "minor",
       "source": { "kind": "github-release", "repo": "trufflesecurity/trufflehog" },
+      "osv": { "ecosystem": "Go", "package": "github.com/trufflesecurity/trufflehog/v3" },
       "baseline": { "version": "v3.100.1", "observedAt": "2026-12-03" }
     },
     {
@@ -205,7 +226,7 @@
     {
       "id": "scanner/semgrep",
       "owner": ".github/workflows/security.yml",
-      "pinned": "1.186.0",
+      "pinned": "1.187.0",
       "track": "minor",
       "source": { "kind": "pypi", "package": "semgrep" },
       "baseline": { "version": "1.188.0", "observedAt": "2026-12-03" }

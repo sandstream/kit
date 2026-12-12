@@ -32,6 +32,7 @@ import {
   prTextVerdict,
   runBounded,
   selfAuditErrors,
+  semgrepIgnored,
   semgrepPacks,
   semgrepVersionFrom,
   testsForChanged,
@@ -219,8 +220,10 @@ async function heavy(label, fn) {
 // semgrep-core at 700 % CPU. CI still scans the whole repository on every pull request, and
 // --semgrep-all scans it here, one pack at a time.
 async function semgrepChanged(packs, have) {
+  const ignorePath = join(root, ".semgrepignore");
+  const ignore = existsSync(ignorePath) ? readFileSync(ignorePath, "utf8") : "";
   const targets = (await changedFiles()).filter(
-    (f) => SEMGREP_TARGET.test(f) && existsSync(join(root, f)),
+    (f) => SEMGREP_TARGET.test(f) && !semgrepIgnored(f, ignore) && existsSync(join(root, f)),
   );
   if (targets.length === 0) {
     return { ok: true, warn: "  no changed file Semgrep reads; CI scans the whole repository" };

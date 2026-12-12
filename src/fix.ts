@@ -231,6 +231,7 @@ function templateFailure(templatePath: string, keyCount: number, err: unknown): 
 interface FixState {
   fixed: number;
   manual: HitlBlock[];
+  toolsInstalled?: boolean;
 }
 
 /** A manual action for a developer. Every block `kit fix` raises has the same owner. */
@@ -260,6 +261,7 @@ async function fixTools(config: kitConfig, state: FixState): Promise<void> {
         `  ${c.green}✓${c.reset} ${r.name}  ${c.green}installed${c.reset}  ${c.dim}${r.detail}${c.reset}`,
       );
       state.fixed++;
+      state.toolsInstalled = true;
     } else if (r.action === "failed") {
       console.log(
         `  ${c.red}✗${c.reset} ${r.name}  ${c.red}failed${c.reset}  ${c.dim}${r.detail}${c.reset}`,
@@ -293,21 +295,29 @@ async function generateSkillsLock(config: kitConfig, cwd: string): Promise<void>
   console.log(`  ${c.green}✓${c.reset} Generated skills-lock.json`);
 }
 
-/** Step 2: generate the lock files that are missing. */
+/** Step 2: generate missing lock files, and refresh cli-lock.json when tool provenance changed. */
 async function fixLockFiles(config: kitConfig, cwd: string, state: FixState): Promise<void> {
   console.log(`${c.bold}[2/6] Lock Files${c.reset}`);
-  const skillsLock = await readSkillsLock(cwd);
-  const cliLock = await readCliLock(cwd);
-
-  if (skillsLock && cliLock) {
+  const [skillsLock, cliLock, { cliLockNeedsRefresh }] = await Promise.all([
+    readSkillsLock(cwd),
+    readCliLock(cwd),
+    import("./tool-inventory.js"),
+  ]);
+  const refreshCli =
+    !cliLock ||
+    Boolean(state.toolsInstalled) ||
+    (await cliLockNeedsRefresh(config.tools, cliLock.tools));
+  if (skillsLock && !refreshCli) {
     console.log(`${c.dim}Lock files exist${c.reset}`);
   } else {
-    console.log(`${c.dim}Generating missing lock files...${c.reset}\n`);
+    const msg =
+      !skillsLock || !cliLock ? "Generating missing lock files..." : "Refreshing cli-lock.json...";
+    console.log(`${c.dim}${msg}${c.reset}\n`);
     if (!skillsLock) {
       await generateSkillsLock(config, cwd);
       state.fixed++;
     }
-    if (!cliLock && (await generateCliLock(config, cwd))) state.fixed++;
+    if (refreshCli && (await generateCliLock(config, cwd))) state.fixed++;
   }
   console.log();
 }

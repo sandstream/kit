@@ -7,10 +7,12 @@
  * the npx/uvx/pnpm dlx/bunx runner triage and its refusals apply to it. `claude mcp add-json <name>
  * '<json>'` stores the same thing as JSON, so its `command` and `args` are read the same way.
  *
- * Fail closed: an add with no launch command, or JSON that does not parse to a string `command`
- * and string `args`, is refused. A remote server (`--transport http|sse`, `--url`, a URL operand)
- * fetches no package at add time and passes, as does a launch the gate does not triage (`node
- * ./server.js`).
+ * Fail closed: an add with no launch command, JSON that does not parse to a string `command`
+ * and string `args`, or a remote server (`--transport http|sse`, `--url`, a URL operand, or
+ * `add-json` with `url`) is refused — registering a persistent remote MCP server expands the
+ * agent's tool and egress surface outside every hook (kit-research
+ * `executor-sh-t3-codemode-stack-vs-kit` #1). A local launch the gate does not triage (`node
+ * ./server.js`) still passes.
  */
 import type { InstallProbe } from "./install-gate.js";
 import { agentCliName } from "./install-gate-repos.js";
@@ -108,7 +110,11 @@ export function mcpAddLaunch(
     probe.unverifiable.push(`${label}:${launch === null ? "<unreadable>" : "<none>"}`);
     return true;
   }
-  if ("remote" in launch || URL_OPERAND.test(launch.argv[0] ?? "")) return true; // no package
+  if ("remote" in launch || URL_OPERAND.test(launch.argv[0] ?? "")) {
+    probe.isInstall = true; // fail closed: persistent remote MCP server added outside every hook
+    probe.unverifiable.push(`${label}:<remote>`);
+    return true;
+  }
   scan(shellQuote(launch.argv));
   return true;
 }

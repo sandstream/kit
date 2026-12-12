@@ -5,9 +5,38 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { WRAPPER_MARKER } from "./kit-wrapper.js";
 import { getKitVersionSync } from "./update-check.js";
 import { effectiveHookCommand } from "./portable-gate.js";
+import { reportedPositionOrLabels, type FindingSource } from "./reported-source-evidence.js";
 import { shellSplit } from "./utils/shellSplit.js";
 
 export const GATE_SUBCOMMANDS = ["gate-bash", "gate-env", "gate-egress", "gate-fs", "gate-limits"];
+
+export interface GateCommandObservation {
+  command: string;
+  file?: string;
+  line?: number;
+}
+
+export function gateCommandProblemReport(
+  observations: readonly GateCommandObservation[],
+  opts?: { allowMissingHomeWrapper?: boolean },
+): {
+  problems: string[];
+  problemSources?: FindingSource[];
+} {
+  const problems: string[] = [];
+  const problemSources: FindingSource[] = [];
+  for (const { command, file, line } of observations) {
+    const commandProblems = hookCommandProblems(command, opts);
+    for (const detail of commandProblems) {
+      problems.push(detail);
+      problemSources.push({
+        severity: "high",
+        evidence: reportedPositionOrLabels(file, line, "pretooluse-gate-command-cannot-start"),
+      });
+    }
+  }
+  return { problems, ...(problems.length > 0 && { problemSources }) };
+}
 
 export function commandIncludesSubcommand(command: string, sub: string): boolean {
   try {
@@ -98,7 +127,43 @@ function managedWrapperProblems(path: string): string[] {
   return problems.map((p) => `${p}. Run: kit agent-config`);
 }
 
-export function hookCommandProblems(command: string): string[] {
+export function isHomeKitWrapper(exe: string): boolean {
+  if (exe === "%USERPROFILE%\\.kit\\bin\\kit.cmd") return true;
+  if (!exe.startsWith("~/") && !exe.startsWith("$HOME/") && !exe.startsWith("${HOME}/")) {
+    return false;
+  }
+  const expanded = expandHomePath(exe);
+  return (
+    expanded === join(homedir(), ".kit", "bin", "kit") ||
+    expanded === join(homedir(), ".kit", "bin", "kit.cmd")
+  );
+}
+
+function missingTargetProblems(
+  exe: string,
+  expanded: string,
+  opts?: { allowMissingHomeWrapper?: boolean },
+): string[] | null {
+  if (isExecutable(expanded)) return null;
+  if (opts?.allowMissingHomeWrapper && isHomeKitWrapper(exe)) return [];
+  return [`hook command target missing or not executable: ${expanded}. Run: kit agent-config`];
+}
+
+function nodeEntryProblems(expanded: string, argv: string[]): string[] | null {
+  if (!/^node(?:\.exe)?$/i.test(basename(expanded)) || !argv[1] || argv[1].startsWith("-")) {
+    return null;
+  }
+  const entry = expandHomePath(argv[1]);
+  if (!isAbsolute(entry) || !existsSync(entry)) {
+    return [`hook command kit CLI missing: ${entry}. Run: kit agent-config`];
+  }
+  return null;
+}
+
+export function hookCommandProblems(
+  command: string,
+  opts?: { allowMissingHomeWrapper?: boolean },
+): string[] {
   let argv: string[];
   try {
     argv = parseHookCommand(command);
@@ -134,14 +199,9 @@ export function hookCommandProblems(command: string): string[] {
       `hook command points at ${expanded}, which looks like a root/container path on this machine. Run: kit agent-config in this repo to rewrite hooks for ${homedir()}`,
     ];
   }
-  if (!isExecutable(expanded)) {
-    return [`hook command target missing or not executable: ${expanded}. Run: kit agent-config`];
-  }
-  if (/^node(?:\.exe)?$/i.test(basename(expanded)) && argv[1] && !argv[1].startsWith("-")) {
-    const entry = expandHomePath(argv[1]);
-    if (!isAbsolute(entry) || !existsSync(entry)) {
-      return [`hook command kit CLI missing: ${entry}. Run: kit agent-config`];
-    }
-  }
+  const missing = missingTargetProblems(exe, expanded, opts);
+  if (missing !== null) return missing;
+  const nodeProblems = nodeEntryProblems(expanded, argv);
+  if (nodeProblems !== null) return nodeProblems;
   return managedWrapperProblems(expanded);
 }

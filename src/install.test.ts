@@ -375,7 +375,7 @@ describe("miseInstall writes only to the project's mise config", () => {
     return mkdtempSync(join(tmpdir(), "kit-mise-install-"));
   }
 
-  it("passes --path <project>/mise.toml to mise use, with the exact version", async () => {
+  it("passes --path <project>/mise.local.toml to mise use when no mise.toml exists", async () => {
     const dir = tmp();
     const home = tmp();
     try {
@@ -384,7 +384,7 @@ describe("miseInstall writes only to the project's mise config", () => {
       assert.equal(r.ok, true);
       assert.deepEqual(calls, [
         ["mise", "install", "npm:snyk@1.1305.1"],
-        ["mise", "use", "--path", join(dir, "mise.toml"), "npm:snyk@1.1305.1"],
+        ["mise", "use", "--path", join(dir, "mise.local.toml"), "npm:snyk@1.1305.1"],
       ]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -392,9 +392,10 @@ describe("miseInstall writes only to the project's mise config", () => {
     }
   });
 
-  it("uses an existing .mise.toml rather than creating a second file", () => {
+  it("uses an existing .mise.toml or mise.toml, else defaults to gitignored mise.local.toml", () => {
     const dir = tmp();
     try {
+      assert.equal(miseUseTarget(dir, join(dir, "elsewhere")), join(dir, "mise.local.toml"));
       writeFileSync(join(dir, ".mise.toml"), "[tools]\n");
       assert.equal(miseUseTarget(dir, join(dir, "elsewhere")), join(dir, ".mise.toml"));
       writeFileSync(join(dir, "mise.toml"), "[tools]\n");
@@ -443,5 +444,49 @@ describe("miseInstall writes only to the project's mise config", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("installTools resilience", () => {
+  it("keeps installing remaining tools when one tool throws unexpectedly", async () => {
+    const installed: string[] = [];
+    const deps = makeDeps({
+      checkTools: async (tools) =>
+        Object.entries(tools).map(([name, required]) => ({
+          name,
+          required,
+          installed: installed.includes(name) ? "1.0.0" : null,
+          ok: installed.includes(name),
+        })),
+      resolveVersion: async (tool, version) => {
+        if (tool === "npm:@socketsecurity/cli") throw new Error("trust policy boom");
+        return {
+          kind: "resolved",
+          version: version === "latest" ? "1.0.0" : version,
+          detail: "ok",
+        };
+      },
+      miseInstall: async (tool) => {
+        installed.push(tool);
+        return { ok: true, detail: "installed" };
+      },
+    });
+    const results = await installTools(
+      {
+        "npm:@socketsecurity/cli": "latest",
+        "aqua:trufflesecurity/trufflehog": "3.100.0",
+        "aqua:google/osv-scanner": "2.7.1",
+      },
+      deps,
+    );
+    assert.deepEqual(
+      results.map((r) => [r.name, r.action]),
+      [
+        ["npm:@socketsecurity/cli", "failed"],
+        ["aqua:trufflesecurity/trufflehog", "installed"],
+        ["aqua:google/osv-scanner", "installed"],
+      ],
+    );
+    assert.match(results[0].detail, /trust policy boom/);
   });
 });

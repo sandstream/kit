@@ -106,12 +106,11 @@ async function refuseTrail(
 }
 
 /**
- * A deny on stdout for the harnesses whose contract is stdout JSON. Cline: `{cancel: true}`
- * (HookOutputSchema), and the gate then exits 0; returns true. Antigravity: a required `decision`
- * (its docs give no exit-code meaning). Gemini CLI: when stdout parses as JSON, the JSON decides
- * and the exit code is ignored (google-gemini/gemini-cli `packages/core/src/hooks/hookRunner.ts:451-489`,
- * commit 60f8082b). For those two the decision is written and false is returned, so the caller
- * still writes stderr and exits 2. Written synchronously: the caller exits right after.
+ * A deny on stdout for the harnesses whose contract is stdout JSON. Cline (`{cancel: true}`) and
+ * Antigravity (`{decision: "deny"}`) require exit 0, so it returns true: Antigravity fails open on
+ * any non-zero exit from a workspace `hooks.json` hook (Antigravity `hooks.md`, Error Handling).
+ * Gemini CLI (JSON decides, exit code ignored) and Copilot CLI (`permissionDecision: "deny"`, merged
+ * into the exit-2 deny) return false, so the caller still writes stderr and exits 2. Synchronous.
  */
 function stdoutDeny(message: string): boolean {
   const format = gateFormat();
@@ -121,7 +120,11 @@ function stdoutDeny(message: string): boolean {
   }
   if (format === "antigravity" || format === "gemini") {
     writeSync(1, `${JSON.stringify({ decision: "deny", reason: message })}\n`);
+    return format === "antigravity";
   }
+  // Copilot CLI merges stdout JSON into the exit-2 deny; the reason is what the agent sees.
+  const copilot = { permissionDecision: "deny", permissionDecisionReason: message };
+  if (format === "copilot") writeSync(1, `${JSON.stringify(copilot)}\n`);
   return false;
 }
 
@@ -250,7 +253,7 @@ export async function runGateFailClosed(
   io: GateDenyIo = GATE_DENY_IO,
 ): Promise<boolean> {
   try {
-    if (await stopInEffect(label)) return false;
+    if (await stopInEffect(label)) return true;
     return await handler();
   } catch (err) {
     return denyGateFault(label, err, io);

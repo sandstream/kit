@@ -4,6 +4,7 @@ import {
   collectSourceEvidence,
   mergeSourceEvidence,
   reportedFindingLabels,
+  reportedPositionOrLabels,
   reportedSourceEvidence,
 } from "./reported-source-evidence.js";
 
@@ -18,6 +19,22 @@ it("keeps distinct reported files when repeat findings have no physical line", (
     ],
   });
   assert.deepEqual(mergeSourceEvidence(first, first), first);
+});
+
+it("keeps safe labels for absent or rejected optional positions", () => {
+  const labels = [{ file: "source.ts", pattern: "rule/example" }];
+  assert.deepEqual(reportedPositionOrLabels("source.ts", undefined, "rule/example"), {
+    status: "missing",
+    reported: labels,
+  });
+  assert.deepEqual(reportedPositionOrLabels("source.ts", 0, "rule/example"), {
+    status: "invalid",
+    reported: labels,
+  });
+  assert.deepEqual(reportedPositionOrLabels("source.ts", 2, "rule/example"), {
+    status: "located",
+    locations: [{ ...labels[0], line: 2 }],
+  });
 });
 
 it("requires a complete safe position before producing located evidence", () => {

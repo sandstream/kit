@@ -8,7 +8,7 @@ import { chmod, lstat, mkdir, open, readFile, rename, rm, writeFile } from "node
 import { constants, existsSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
-import { isKitGateCommand, kitGateInvocation } from "./kit-gate-command.js";
+import { antigravityGateLine, isKitGateCommand, kitGateInvocation } from "./kit-gate-command.js";
 import {
   detectOpenCodeVersion,
   isV1OnlyPlugin,
@@ -327,6 +327,12 @@ function withKitAntigravityGate(
   };
 }
 
+/** kit's gate line for Antigravity, failing closed when kit cannot answer (antigravityGateLine). */
+function antigravityDesiredLine(): string {
+  const plain = `${kitGateInvocation()} --format antigravity`;
+  return process.platform === "win32" ? plain : antigravityGateLine(plain);
+}
+
 /**
  * Google Antigravity install-gate: a `PreToolUse` hook in the workspace-scoped
  * `.agents/hooks.json` (preferred over the global ~/.gemini/config/hooks.json to
@@ -334,8 +340,9 @@ function withKitAntigravityGate(
  * `{"kit-install-gate": {"enabled": true, "PreToolUse": [{"matcher": "run_command", "hooks": [...]}]}}`
  * (https://antigravity.google/docs/hooks.md, fetched 2026-11-26; Antigravity is closed source).
  * Antigravity carries the command at `toolCall.args.CommandLine` and reads a required stdout
- * `decision`; its exit-code meaning is not documented, so `--format antigravity` writes the
- * decision and also exits 2 on a deny. Migrates kit's older `{"hooks": {...}}` entry without
+ * `decision`; non-zero exit codes from workspace `hooks.json` hooks are treated as execution
+ * failures and fail open (Antigravity `hooks.md`, Error Handling), so `--format antigravity`
+ * writes `{"decision":"deny","reason":"..."}` on stdout and exits 0. Migrates kit's older `{"hooks": {...}}` entry without
  * dropping the user's hooks. Idempotent. Detected via a repo `.agents/` dir.
  */
 export async function installInstallGateAntigravity(
@@ -352,7 +359,7 @@ export async function installInstallGateAntigravity(
   if ("action" in read) return read;
   const { config, existed } = read;
   const migrated = migrateLegacyAntigravity(config);
-  const desired = `${kitGateInvocation()} --format antigravity`;
+  const desired = antigravityDesiredLine();
   const current = config[ANTIGRAVITY_HOOK_NAME] as AntigravityHook | undefined;
   const groups = Array.isArray(current?.PreToolUse)
     ? (current.PreToolUse as SettingsHookGroup[])

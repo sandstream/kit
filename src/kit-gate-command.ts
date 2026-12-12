@@ -56,8 +56,24 @@ export function kitGateInvocation(): string {
   return kitSubcommandInvocation("gate-bash");
 }
 
+/** The deny Antigravity reads when kit gave no answer. */
+export const ANTIGRAVITY_UNAVAILABLE_DENY =
+  '{"decision":"deny","reason":"kit gate unavailable: the kit command gave no answer"}';
+
+/**
+ * kit's Antigravity gate line around `gate` (the plain `... gate-bash --format antigravity`).
+ * Antigravity lets a tool call through when a hook exits non-zero, and its hooks.json has no field
+ * that turns that into a deny (antigravity.google/docs/hooks.md, read 2026-12-11: type, command,
+ * timeout). A missing kit binary exits 127, and kit 7.10.0 exits 2 after printing its deny: both let
+ * the call through (agy, measured 2026-12-11). So the line keeps kit's answer when kit printed one,
+ * prints a deny when it did not, and always exits 0. POSIX sh only: on Windows the plain line stays.
+ */
+export function antigravityGateLine(gate: string): string {
+  return `out=$(${gate}); case "$out" in *'"decision"'*) printf '%s\\n' "$out" ;; *) printf '%s\\n' '${ANTIGRAVITY_UNAVAILABLE_DENY}' ;; esac`;
+}
+
 /** `--format` values kit writes for agents with a stdout-JSON contract. */
-const FORMATS = ["cursor", "antigravity", "cline", "gemini"];
+const FORMATS = ["cursor", "antigravity", "cline", "gemini", "copilot"];
 
 /**
  * Every exact command kit writes for `sub` on this machine: today's invocation, the `$HOME`
@@ -79,7 +95,11 @@ export function kitGateCommandForms(sub: string): string[] {
       bases.add(`"${process.execPath}" "${script}" ${sub}`);
     }
   }
-  return [...bases].flatMap((base) => [base, ...FORMATS.map((f) => `${base} --format ${f}`)]);
+  return [...bases].flatMap((base) => [
+    base,
+    ...FORMATS.map((f) => `${base} --format ${f}`),
+    antigravityGateLine(`${base} --format antigravity`),
+  ]);
 }
 
 /** True when `command` is exactly one of the strings kit writes for `sub` on this machine. */

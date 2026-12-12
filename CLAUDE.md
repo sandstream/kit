@@ -40,7 +40,16 @@ say so in the PR instead of claiming it works.
 
 ## Scanner bumps take their version from the upstream watch
 
-A scanner bump takes its version from the upstream watch report (`node scripts/upstream-watch.mjs`, the row's
+The weekly upstream watch makes scanner bumps itself, and that is the normal path: `.github/workflows/upstream-watch.yml`
+runs `node scripts/upstream-watch.mjs --apply`, which moves every scanner pin whose `newest outside the 14-day cooling
+period` is newer (`.kit.toml`, `mise.toml`, the workflows' `pip` installs, `contracts/upstream-watch.json`, the prose
+that names the version), records the feed's publish time, writes one `changes/scanner-bumps-<date>.md`, and opens or
+updates ONE pull request from the bot branch `upstream/scanner-bumps` (`scripts/upstream-bump-pr.mjs`, as a GitHub App).
+The owner merges it. Do not push to that branch: it is rebuilt from `main` every week. A bump it cannot do blind (a
+checksum, vendored rule data, a major step, a re-measurement; `NOT_AUTOMATIC` in `src/upstream-bump.ts`) is listed in
+its output and left to a person.
+
+A manual bump takes its version from the same report (`node scripts/upstream-watch.mjs`, the row's
 `newest outside the 14-day cooling period`), records its publish time with `--record-pins`, and is pushed on the
 predictable branch `upstream/<tool>-<version>`, so two sessions bumping the same tool meet on one branch instead of
 opening two PRs; `src/scanner-pin-cooling.test.ts` fails CI on a pin still inside its cooling period.
@@ -133,14 +142,15 @@ above kit), ADR-0005 (browser substrate), **ADR-0007** (kit may measure model + 
 residual risk, but owns only the rig — the frozen input, ingest schema, deterministic
 adjudication and receipts — never the judgement), ADR-0008 (service passkeys and tokens
 have separate owners), ADR-0009 (cloud evidence is ingested read-only; held by the tests
-its `enforced_by` names) and ADR-0010 (a gate may ask a person, only through the agent harness;
-an unanswerable ask is a deny; accepted, no gate asks yet). ADR-0011 (files and secrets may live
+its `enforced_by` names), ADR-0010 (a gate may ask a person, only through the agent harness;
+an unanswerable ask is a deny; accepted, no gate asks yet) and ADR-0014 (each area of kit has a
+decision owner, and a person owns what cannot be delegated; accepted, level B starts only after its
+prerequisites are built). ADR-0011 (files and secrets may live
 in the repo as ciphertext per recipient, and no one may be locked out), ADR-0012 (an action
 that leaves the machine or the repository, such as egress, a push to the default branch, a forge
 merge, a publish, or a change to forge secrets, is a gated action; it says which classes kit
-enforces today), ADR-0013 (an answer that arrives through a terminal or the agent's stream is
-not a person's answer; it extends ADR-0010 to kit's own prompts) and ADR-0014 (each area of kit has a
-decision owner, and a person owns what cannot be delegated) are proposed and gate nothing
+enforces today) and ADR-0013 (an answer that arrives through a terminal or the agent's stream is
+not a person's answer; it extends ADR-0010 to kit's own prompts) are proposed and gate nothing
 until the owner accepts them.
 
 `node dist/cli.js adr check` runs them and **fails CI hard** on a violation. `kit check`
@@ -180,7 +190,8 @@ a row that names its PR by number.
 | A POSIX-only test skips on `win32`, never deleted | prose: judgement (a deletion is a diff property, judged in review) | on main |
 | Say macOS is unverified in the PR | prose: judgement | on main |
 | A scanner pin is outside its cooling period | `src/scanner-pin-cooling.test.ts` | on main |
-| A scanner bump uses the branch `upstream/<tool>-<version>` | prose: judgement | on main |
+| A manual scanner bump uses the branch `upstream/<tool>-<version>` | prose: judgement | on main |
+| Cooled scanner bumps are applied weekly and proposed in one bot PR from `upstream/scanner-bumps`; what needs a person is skipped, not half-applied | `.github/workflows/upstream-watch.yml`, `src/upstream-bump.test.ts`, `src/upstream-bump-pr.test.ts` | #1529 |
 | Do not edit `CHANGELOG.md` in a pull request | `src/changelog-fragments.test.ts` (suite "CHANGELOG.md [Unreleased] stays empty") | #1290 |
 | A changelog fragment is well-formed | `src/changelog-fragments.test.ts` | on main |
 | Never `git stash` in a shared repo | `src/install-gate-stash.ts` (gate-bash refuses writing and applying forms with more than one worktree), `src/install-gate-stash.test.ts`; `src/install-gate-irreversible.ts` refuses `drop` and `clear` | #1289 |

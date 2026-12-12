@@ -15,6 +15,7 @@ import { isEnvFile } from "./env-write-gate.js";
 export interface IgnoreCheckResult {
   exists: boolean;
   presentPatterns: string[];
+  missingRulePatterns: string[];
   missingPatterns: { pattern: string; reason: string }[];
   trackedFiles: string[];
   unignoredFiles: string[];
@@ -119,6 +120,8 @@ const REQUIRED_PATTERNS: RequiredEntry[] = [
   { pattern: ".kit-audit.jsonl.lock.sqlite*", reason: "local audit write coordination" },
   { pattern: ".kit-audit.pending", reason: "pending audit records" },
   { pattern: ".kit-skipped-commits.jsonl", reason: "local bypass records" },
+  { pattern: ".kit-triage.jsonl", reason: "local package and skill triage receipts" },
+  { pattern: "mise.local.toml", reason: "local mise tool pins written by kit fix" },
   { pattern: "*.pem", reason: "PEM keys / certs", paths: ["server.pem"] },
   { pattern: "*.key", reason: "private keys", paths: ["server.key"] },
   { pattern: "id_rsa", reason: "SSH private key" },
@@ -239,6 +242,7 @@ async function inspectPatterns(
       missing.push({ pattern: entry.pattern, reason: entry.reason });
     }
   }
+  const missingRulePatterns = missing.map(({ pattern }) => pattern);
   for (const path of unignoredFiles) {
     if (!missing.some((entry) => entry.pattern === path)) {
       missing.push({ pattern: path, reason: "sensitive file is not ignored by Git" });
@@ -256,6 +260,7 @@ async function inspectPatterns(
       () => false,
     ),
     presentPatterns: matched,
+    missingRulePatterns,
     missingPatterns: missing,
     trackedFiles,
     unignoredFiles,
@@ -350,8 +355,10 @@ export async function checkEnvIgnoreProtection(cwd: string): Promise<IgnoreCheck
 export function confirmsEnvIgnoreProtection(report: IgnoreCheckResult): boolean {
   return (
     Array.isArray(report.presentPatterns) &&
+    Array.isArray(report.missingRulePatterns) &&
     Array.isArray(report.trackedFiles) &&
     Array.isArray(report.unignoredFiles) &&
+    report.missingRulePatterns.length === 0 &&
     report.trackedFiles.length === 0 &&
     report.unignoredFiles.length === 0 &&
     ENV_PATTERNS.every(({ pattern }) => report.presentPatterns.includes(pattern))

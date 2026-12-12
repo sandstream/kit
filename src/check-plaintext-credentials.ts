@@ -26,6 +26,11 @@ import { join } from "node:path";
 
 import type { SecurityCheckResult } from "./security-types.js";
 import { sameIdentity } from "./utils/same-file.js";
+import {
+  collectSourceEvidence,
+  reportedFindingLabels,
+  type FindingSource,
+} from "./reported-source-evidence.js";
 
 const NAME = "plaintext credentials in the home directory";
 const DAY_MS = 86_400_000;
@@ -197,6 +202,17 @@ function listed(items: PlaintextCredential[]): string {
   return items.slice(0, 8).map(one).join("; ") + more;
 }
 
+function credentialSource(file: PlaintextCredential): FindingSource {
+  const reports = [];
+  if (file.othersCanRead) {
+    reports.push(reportedFindingLabels(file.shown, "plaintext-credential-permissions"));
+  }
+  if (file.ageDays >= STALE_DAYS) {
+    reports.push(reportedFindingLabels(file.shown, "plaintext-credential-age"));
+  }
+  return { severity: "medium", evidence: collectSourceEvidence(reports) };
+}
+
 /** The verdict for a set of found files. Pure. */
 export function judgePlaintextCredentials(found: PlaintextCredential[]): SecurityCheckResult[] {
   const base = { category: "exposure", name: NAME } as const;
@@ -208,6 +224,7 @@ export function judgePlaintextCredentials(found: PlaintextCredential[]): Securit
   const stale = found.filter((c) => c.ageDays >= STALE_DAYS);
   const detail = `${found.length} file(s) hold a credential in plaintext, which is what an infostealer collects: ${listed(found)} (${scope})`;
   if (open.length === 0 && stale.length === 0) return [{ ...base, status: "pass", detail }];
+  const affected = found.filter((file) => file.othersCanRead || file.ageDays >= STALE_DAYS);
   const why = [
     open.length > 0 ? `${open.length} readable by other accounts (chmod 600)` : "",
     stale.length > 0 ? `${stale.length} not rewritten in ${STALE_DAYS} days or more (rotate)` : "",
@@ -218,6 +235,8 @@ export function judgePlaintextCredentials(found: PlaintextCredential[]): Securit
       status: "warn",
       severity: "medium",
       hasFindings: true,
+      expectedReportedFindingCount: affected.length,
+      findingSources: affected.map(credentialSource),
       detail,
       suggestion: `${why.join("; ")}. Prefer short-lived logins (SSO, OIDC, a credential helper or \`kit secrets\`) over a long-lived token in a file`,
     },

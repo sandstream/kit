@@ -14,6 +14,7 @@ import { generateKeyPairSync, sign as cryptoSign, createHash } from "node:crypto
 import { rmTemp } from "../temp-cleanup.test-support.js";
 import {
   EMPTY_SARIF,
+  grypeFindingTool,
   makeFixture,
   scan,
   SOCKET_FAIL,
@@ -104,10 +105,10 @@ describe("kit scan: delegates and output modes", { skip }, () => {
     assert.match(out, /\n1 high\/critical\n/);
   });
 
-  it("text mode: incomplete Socket coverage and an absent scanner warn by default", async () => {
+  it("text mode: incomplete Socket coverage and an absent scanner warn with --allow-no-scanners", async () => {
     toml(f, '[scan]\ndelegates = ["socket", "grype"]\n');
     tool(f, "socket", SOCKET_PASS);
-    const r = await scan(f, [], { SOCKET_SECURITY_API_TOKEN: "t" });
+    const r = await scan(f, ["--allow-no-scanners"], { SOCKET_SECURITY_API_TOKEN: "t" });
     assert.equal(r.exitCode, 0, r.stdout + r.stderr);
     const out = plain(r.stdout);
     assert.match(out, /\n {2}− grype {2}not-installed[^\n]*\n/);
@@ -115,6 +116,28 @@ describe("kit scan: delegates and output modes", { skip }, () => {
     assert.match(out, /No scanner completed. Scan coverage is unverified/);
     assert.match(out, /\n {2}! [^\n]*grype[^\n]*\n/);
     assert.match(out, /use --strict or \[governance\.scan\] required_scanners to hard-fail/);
+  });
+});
+
+describe("kit scan: no scanner completed", { skip }, () => {
+  useFixture();
+
+  it("fails by default when no scanner completed, and --allow-no-scanners opts out", async () => {
+    toml(f, '[scan]\ndelegates = ["grype", "semgrep"]\n');
+    const r = await scan(f, []);
+    assert.equal(r.exitCode, 1, r.stdout + r.stderr);
+    assert.match(
+      plain(r.stdout),
+      /✗ No scanner completed\. Scan coverage is unverified\. Install a scanner [^\n]*--allow-no-scanners/,
+    );
+    const allowed = await scan(f, ["--allow-no-scanners", "--json"]);
+    assert.equal(allowed.exitCode, 0, allowed.stdout + allowed.stderr);
+    assert.match(
+      JSON.parse(allowed.stdout).scannerGate.warnings.join("\n"),
+      /No scanner completed[^\n]*allowed by --allow-no-scanners/,
+    );
+    const strict = await scan(f, ["--allow-no-scanners", "--strict"]);
+    assert.equal(strict.exitCode, 1, "--strict wins over --allow-no-scanners");
   });
 });
 
@@ -167,7 +190,8 @@ describe("kit scan: scanner-health gate", { skip }, () => {
     assert.equal(j.findings[0].severity, "high");
     assert.equal(j.suppressed, 0);
     assert.equal(j.ok, false);
-    assert.equal(j.scannerGate.ok, true);
+    // Socket coverage is partial, so no scanner completed: the gate fails too.
+    assert.equal(j.scannerGate.ok, false);
     assert.equal(j.strict, false);
   });
 
@@ -187,16 +211,7 @@ describe("kit scan: baseline and tooling tokens", { skip }, () => {
 
   it("--update-baseline accepts the findings; the next run suppresses them and passes", async () => {
     toml(f, '[scan]\ndelegates = ["grype"]\n');
-    const sarif = JSON.stringify({
-      version: "2.1.0",
-      runs: [
-        {
-          tool: { driver: { name: "grype", rules: [] } },
-          results: [{ ruleId: "fixture", level: "error", message: { text: "fixture finding" } }],
-        },
-      ],
-    });
-    tool(f, "grype", `echo '${sarif}'`);
+    grypeFindingTool(f, "fixture-advisory", "error");
     const env = { SOCKET_SECURITY_API_TOKEN: "t" };
     const up = await scan(f, ["--update-baseline"], env);
     assert.equal(up.exitCode, 0, up.stderr);
@@ -225,7 +240,7 @@ describe("kit scan: baseline and tooling tokens", { skip }, () => {
       `echo "$@" > "${f.dir}/infisical-args"\necho '[{"key":"SOCKET_SECURITY_API_TOKEN","value":"from-vault"}]'`,
     );
     tool(f, "socket", `[ "$SOCKET_SECURITY_API_TOKEN" = from-vault ] || exit 1\n${SOCKET_PASS}`);
-    const r = await scan(f, ["--json"]);
+    const r = await scan(f, ["--json", "--allow-no-scanners"]);
     assert.equal(r.exitCode, 0, r.stdout + r.stderr);
     const run = JSON.parse(r.stdout).runs[0];
     assert.equal(run.id, "socket");
@@ -391,7 +406,7 @@ describe("kit scan: projects, images and severities", { skip }, () => {
   it("a [projects] path that does not exist is refused with a warning", async () => {
     toml(f, '[scan]\ndelegates = ["socket"]\n[projects]\npaths = ["missing"]\n');
     tool(f, "socket", SOCKET_PASS);
-    const r = await scan(f, [], { SOCKET_SECURITY_API_TOKEN: "t" });
+    const r = await scan(f, ["--allow-no-scanners"], { SOCKET_SECURITY_API_TOKEN: "t" });
     assert.equal(r.exitCode, 0, r.stdout + r.stderr);
     assert.match(plain(r.stderr), /! \[projects\] path not scanned: missing \(does not exist\)/);
   });
@@ -399,28 +414,14 @@ describe("kit scan: projects, images and severities", { skip }, () => {
   it("a [scan] image that is not a valid reference is skipped with a warning", async () => {
     toml(f, '[scan]\ndelegates = ["socket"]\nimages = ["not a valid ref"]\n');
     tool(f, "socket", SOCKET_PASS);
-    const r = await scan(f, [], { SOCKET_SECURITY_API_TOKEN: "t" });
+    const r = await scan(f, ["--allow-no-scanners"], { SOCKET_SECURITY_API_TOKEN: "t" });
     assert.equal(r.exitCode, 0, r.stdout + r.stderr);
     assert.match(plain(r.stderr), /! image not scanned: not a valid ref \([^)]+\)/);
   });
 
   it("a medium finding is printed but does not fail the scan", async () => {
     toml(f, '[scan]\ndelegates = ["grype"]\n');
-    const sarif = JSON.stringify({
-      version: "2.1.0",
-      runs: [
-        {
-          tool: {
-            driver: {
-              name: "grype",
-              rules: [{ id: "R1", properties: { "security-severity": "5.0" } }],
-            },
-          },
-          results: [{ ruleId: "R1", level: "warning", message: { text: "medium thing" } }],
-        },
-      ],
-    });
-    tool(f, "grype", `echo '${sarif}'`);
+    grypeFindingTool(f, "R1", "warning", "5.0");
     const r = await scan(f, []);
     assert.equal(r.exitCode, 0, r.stdout + r.stderr);
     assert.match(plain(r.stdout), /\n {2}MEDIUM {3}[^\n]+ {2}\[grype\]\n/);

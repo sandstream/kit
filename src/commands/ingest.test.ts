@@ -164,7 +164,10 @@ for (const [format, data, count] of [
         assert.equal(output.findings[1].severity, "critical");
         assert.equal(output.findings[1].rule.id, "CWE-89");
         assert.equal(output.findings[1].detail, "SQL fixture (src/db.ts:42)");
-        assert.deepEqual(output.findings[0].sourceEvidence, { status: "missing" });
+        assert.deepEqual(output.findings[0].sourceEvidence, {
+          status: "missing",
+          reported: [{ pattern: "R2" }],
+        });
         assert.deepEqual(output.findings[1].sourceEvidence, {
           status: "located",
           locations: [{ file: "src/db.ts", line: 42, pattern: "R1" }],

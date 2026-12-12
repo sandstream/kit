@@ -5,7 +5,7 @@
 
 import { access, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,13 +15,25 @@ import { triageNpmSandbox, type SandboxResult } from "./triage-sandbox.js";
 import { applyCooling } from "./triage-cooling.js";
 import { pipSpecFromAt } from "./triage-cooling-pypi.js";
 import { exec } from "./utils/exec.js";
+import { isReadOnlyMode } from "./read-only-mode.js";
 import type { NpxBinFact } from "./triage-npm-bins.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-/** Where kit looks for the triage skill at runtime. */
-const TRIAGE_SKILL_DIR = resolve(homedir(), ".claude/skills/triage");
-const TRIAGE_SCRIPT = resolve(TRIAGE_SKILL_DIR, "scripts/triage.py");
+/** kit's own copy of the triage scripts, which kit runs whatever the harness (Claude Code, Codex,
+ *  Cursor or none). It sits with kit's other per-user state in `~/.kit`. */
+const KIT_TRIAGE_DIR = resolve(homedir(), ".kit", "triage");
+/** The Claude Code skill copy, written only when Claude Code made `~/.claude` (#1473). */
+const TRIAGE_SKILL_DIR = resolve(homedir(), ".claude", "skills", "triage");
+
+/**
+ * Whether the harness home that holds `targetDir` (`<home>/skills/triage`) exists. kit never
+ * creates `~/.claude` on a machine without Claude Code.
+ */
+export function harnessHomeExists(targetDir: string): boolean {
+  return existsSync(dirname(dirname(targetDir)));
+}
+
 /** The copy kit ships in its own package (published via package.json "files"). */
 const BUNDLED_TRIAGE_SKILL = resolve(__dirname, "..", "skills", "triage");
 /** Every file the triage script executes. Each is installed and byte-verified against the
@@ -39,6 +51,7 @@ export const TRIAGE_SCRIPTS = [
   "scripts/docker_label.py",
   "scripts/npm_hooks.py",
   "scripts/copy_signals.py",
+  "scripts/license_signal.py",
   "scripts/image_ledger.py",
 ] as const;
 /** Stamp of the kit version that produced the installed skill copy. Used to refresh a STALE
@@ -91,8 +104,8 @@ async function writeFileAtomic(destPath: string, content: string | Buffer): Prom
 }
 
 /**
- * Self-bootstrap the gate: copy the triage skill kit ships with into
- * ~/.claude/skills/triage. Copying kit's OWN bundled, provenance-published asset
+ * Self-bootstrap the gate: copy the triage skill kit ships with into `targetDir` (kit's own
+ * `~/.kit/triage`, or the Claude Code skill directory). Copying kit's OWN bundled, provenance-published asset
  * is not a third-party install, so it does not itself need triage. Returns true
  * if the script is in place afterwards.
  *
@@ -207,23 +220,39 @@ export interface TriageResult {
  * manual "copy the triage skill" step.
  */
 export async function ensureTriageScript(targetDir: string = TRIAGE_SKILL_DIR): Promise<boolean> {
-  const script = resolve(targetDir, "scripts/triage.py");
-  try {
-    await access(script);
-    // A version marker is only metadata. Trust the installed executable only when
-    // its bytes still match kit's provenance-published bundled copy.
-    if (
-      (await installedSkillIsCurrent(targetDir)) &&
-      (await installedScriptMatchesBundled(targetDir))
-    )
-      return true;
-  } catch {
-    // Missing/unreadable script follows the same self-repair path as tampering.
-  }
-  if (!(await installBundledTriageSkill(targetDir))) return false;
-  return (
-    (await installedSkillIsCurrent(targetDir)) && (await installedScriptMatchesBundled(targetDir))
-  );
+  // Without Claude Code's home there is nowhere kit may put the skill copy.
+  if (!harnessHomeExists(targetDir)) return false;
+  return ensureVerifiedCopy(targetDir);
+}
+
+/** A copy is trusted only when kit's version marker is current AND every script's bytes match
+ *  kit's provenance-published bundled copy; the marker alone is only metadata. */
+async function verifiedCopy(dir: string): Promise<boolean> {
+  return (await installedSkillIsCurrent(dir)) && (await installedScriptMatchesBundled(dir));
+}
+
+/** Trust `dir` as it is, or rewrite it from the bundled copy: a missing, stale or tampered copy
+ *  takes the same self-repair path. In read-only mode nothing is written, so it stays refused. */
+async function ensureVerifiedCopy(dir: string): Promise<boolean> {
+  if (await verifiedCopy(dir)) return true;
+  if (isReadOnlyMode() || !(await installBundledTriageSkill(dir))) return false;
+  return verifiedCopy(dir);
+}
+
+/**
+ * The directory of the verified triage copy kit runs, or null. kit's own copy (`~/.kit/triage`)
+ * comes first on every machine; the Claude Code skill copy is refreshed beside it only when
+ * `~/.claude` exists. A machine where only the Claude copy can be used (read-only mode, with
+ * `~/.kit/triage` never written) runs that copy once it verifies.
+ */
+export async function resolveTriageDir(
+  kitDir: string = KIT_TRIAGE_DIR,
+  claudeDir: string = TRIAGE_SKILL_DIR,
+): Promise<string | null> {
+  const kitOk = await ensureVerifiedCopy(kitDir);
+  const claudeOk = await ensureTriageScript(claudeDir);
+  if (kitOk) return kitDir;
+  return claudeOk ? claudeDir : null;
 }
 
 /**
@@ -450,6 +479,14 @@ async function afterScript(
   return { ...checked, ...(npxBins.length ? { npxBins } : {}) };
 }
 
+/** Script-based triage has no verified copy to run (unwritable, or read-only mode with no current
+ *  copy). It does not pass. */
+function scriptMissingResult(type: TriageType, target: string): TriageResult {
+  const why = isReadOnlyMode() ? "read-only mode, so kit wrote none" : "kit could not write one";
+  const output = `Triage script not available: no verified copy in ${KIT_TRIAGE_DIR} or ${TRIAGE_SKILL_DIR} (${why}), so ${type} triage did not run and did not pass`;
+  return { target, type, passed: false, output };
+}
+
 export async function runTriage(
   type: TriageType,
   target: string,
@@ -458,15 +495,9 @@ export async function runTriage(
   const cwd = resolve(opts.cwd ?? process.cwd());
   const native = NATIVE_TRIAGE[type];
   if (native) return native(target, cwd);
-  const scriptExists = await ensureTriageScript();
-  if (!scriptExists) {
-    return {
-      target,
-      type,
-      passed: false,
-      output: `Triage script not found at ${TRIAGE_SCRIPT}\nInstall: copy triage skill to ~/.claude/skills/triage/`,
-    };
-  }
+  const triageDir = await resolveTriageDir();
+  if (!triageDir) return scriptMissingResult(type, target);
+  const script = resolve(triageDir, "scripts", "triage.py");
 
   // npm's `name@1.2.3` means pip's `name==1.2.3`; triage.py would read `@1.2.3` as an unresolvable spec.
   const pipSpec = type === "pip" ? pipSpecFromAt(target) : null;
@@ -474,7 +505,7 @@ export async function runTriage(
     ? `  . read ${target} as ${pipSpec} (pip's spelling of an exact version)\n`
     : "";
   try {
-    const { stdout, stderr } = await exec("python3", [TRIAGE_SCRIPT, type, pipSpec ?? target], {
+    const { stdout, stderr } = await exec("python3", [script, type, pipSpec ?? target], {
       timeout: 300_000, // 5 min for Docker pulls
       cwd,
       // A piped stdout on Windows is the ANSI code page, which cannot print every path; triage.py

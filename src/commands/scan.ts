@@ -323,6 +323,7 @@ async function updateScanBaseline(cwd: string, merged: MergedFinding[]): Promise
 function scanPolicy(config: kitConfig, planned: readonly ScannerDef[]) {
   return {
     strict: hasFlag(process.argv, "--strict") || envTruthy(process.env.KIT_CI_STRICT),
+    allowNoScanners: hasFlag(process.argv, "--allow-no-scanners"),
     requiredScanners: requiredScanIds(config.governance?.scan?.required_scanners ?? [], planned),
   };
 }
@@ -360,8 +361,7 @@ async function judgeScan(
   // scanner stays a loud WARN unless strict or a required scanner missed.
   const { strict } = policy;
   const gate = assessScanHealth(runs, scopeGaps, policy);
-  if (strict && gate.ok && !hasCompletedScan(runs))
-    gate.failures.push("No scanner completed. Scan coverage is unverified [strict].");
+  if (gate.ok && !hasCompletedScan(runs)) noScannerCompleted(gate, policy);
   // A feed that did not answer is a scanner that did not run: a warning, and a failure in strict.
   for (const note of intel.notes) {
     if (strict && !(intel.kevChecked && intel.epssChecked)) gate.failures.push(note);
@@ -379,6 +379,21 @@ async function judgeScan(
     strict,
     ok: bad === 0 && gate.ok,
   };
+}
+
+/**
+ * Zero completed scanners is a failure by default: an exit 0 there is a green verdict with no
+ * evidence behind it (kit-research `reporecon-vs-kit`). `--allow-no-scanners` keeps it a warning
+ * for a caller that accepts an unscanned tree; `--strict` wins over it.
+ */
+function noScannerCompleted(gate: ScanGate, policy: ReturnType<typeof scanPolicy>): void {
+  const base = "No scanner completed. Scan coverage is unverified";
+  if (policy.strict) gate.failures.push(`${base} [strict].`);
+  else if (policy.allowNoScanners) gate.warnings.push(`${base} (allowed by --allow-no-scanners).`);
+  else
+    gate.failures.push(
+      `${base}. Install a scanner (kit scan --list-delegates), or pass --allow-no-scanners to accept it.`,
+    );
 }
 
 /**

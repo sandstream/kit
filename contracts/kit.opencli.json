@@ -638,7 +638,7 @@
     },
     "ci": {
       "kind": "command",
-      "summary": "CI-native check: GitHub Actions annotations, GitLab JUnit, JSON (--init gitlab|bitbucket scaffolds a pipeline)",
+      "summary": "CI-native check: GitHub Actions annotations, GitLab JUnit, JSON (--init gitlab|bitbucket|cloud scaffolds setup)",
       "x-kit-accepted-flags": [
         "--attest",
         "--env",
@@ -2377,6 +2377,20 @@
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
+    "posture": {
+      "kind": "command",
+      "summary": "What this repository forbids today, for a person signing off risk: .kit.toml policy, the signed profile scope (egress, secrets), the gates each harness runs (Claude Code, Codex, Copilot) and protected paths, each with its source, file and whether it is in force. Read-only, deterministic, no model (--json)",
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "all",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "profile": {
       "commands": {
         "check": {
@@ -2635,6 +2649,7 @@
       "kind": "command",
       "summary": "Run external scanners (snyk/trivy/grype/semgrep/osv) and merge them into one local verdict; --list-delegates shows the toggleable scanner library, [scan].delegates picks which run (--strict / [governance.scan] required_scanners gate non-running scanners)",
       "x-kit-accepted-flags": [
+        "--allow-no-scanners",
         "--env",
         "--help",
         "--json",
@@ -2661,6 +2676,7 @@
       "kind": "command",
       "summary": "Branch scope from git alone: growth over the branch's first commit, files touched outside its file set (new and existing production files, tests) and the test : prod lines added; opt-in [review] thresholds route an over-budget branch to a person; no model (--base, --start, --json)",
       "x-kit-accepted-flags": [
+        "--ai-share",
         "--base",
         "--env",
         "--help",
@@ -3360,6 +3376,15 @@
           "x-kit-flags-inherited": true,
           "x-kit-mcp": false,
           "x-kit-stability": "stable"
+        },
+        "ledger": {
+          "kind": "command",
+          "summary": "Each raise and lowering of a frozen value in .kit-baseline.json, per key, with commit, date and PR, read from git log (read-only; --json)",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "all",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "stable"
         }
       },
       "kind": "group",
@@ -3749,6 +3774,7 @@
         "--scan-bytes",
         "--since",
         "--team-id",
+        "--then-scan",
         "--tools",
         "--url",
         "--version"

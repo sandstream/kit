@@ -1,4 +1,4 @@
-// `kit scope [--base <ref>] [--start <commit>] [--json]`: how far this branch has grown past its
+// `kit scope [--base <ref>] [--start <commit>] [--ai-share] [--json]`: how far this branch has grown past its
 // first commit (src/scope.ts), with the opt-in `[review]` thresholds (src/config-review.ts).
 // A pure read of git; no model. Over a threshold, the run fails and asks for a person.
 import { existsSync } from "node:fs";
@@ -7,6 +7,7 @@ import { resolveConfigPath } from "../cli-shared.js";
 import { loadConfig } from "../config.js";
 import { exceededThresholds, type ReviewConfig, type ScopeExceeded } from "../config-review.js";
 import { measureScope, type ScopeReport } from "../scope.js";
+import { measureAiShare, type AiShare } from "../scope-ai-share.js";
 import { c } from "../utils/colors.js";
 import { flagValue, hasFlag } from "../utils/flags.js";
 
@@ -49,6 +50,9 @@ function printReport(report: ScopeReport): void {
   console.log(
     `  Test : prod: ${n(added.test)} : ${n(added.prod)} lines added (tests ${share(report.testShare)})`,
   );
+  console.log(
+    `  Behind main: ${plural(report.behind.commits, "commit")}  (on ${report.behind.ref}, not in this branch, so not tested with it; as of the last fetch)`,
+  );
   printList("new production files", outOfSet.newProd);
   printList("existing production files", outOfSet.existingProd);
   printList("test files", outOfSet.tests);
@@ -75,6 +79,17 @@ function printSignals(report: ScopeReport): void {
   }
 }
 
+function printAiShare(ai: AiShare): void {
+  const tools = Object.entries(ai.byTool)
+    .sort(([, a], [, b]) => b - a)
+    .map(([name, lines]) => `${name} ${n(lines)}`)
+    .join(", ");
+  console.log(
+    `\n  AI share:    ${share(ai.share)} of ${n(ai.linesAdded)} lines added (${n(ai.aiLinesAdded)} in ${ai.aiCommits} of ${ai.commits} commit(s)${tools ? `: ${tools}` : ""})`,
+  );
+  console.log(`  ${c.dim}${ai.label}${c.reset}`);
+}
+
 function printVerdict(over: ScopeExceeded[], review: ReviewConfig | undefined): void {
   if (!review || Object.keys(review).length === 0) {
     console.log(
@@ -98,6 +113,22 @@ async function readReview(): Promise<ReviewConfig | undefined> {
   return existsSync(path) ? (await loadConfig(path)).review : undefined;
 }
 
+/** The AI share when `--ai-share` asks for it; null when it could not be measured (already printed). */
+async function aiShareIfAsked(
+  argv: string[],
+  report: ScopeReport,
+): Promise<AiShare | undefined | null> {
+  if (!hasFlag(argv, "--ai-share")) return undefined;
+  try {
+    return await measureAiShare(process.cwd(), report.base, report.head);
+  } catch (err) {
+    console.error(
+      `${c.red}kit scope: ${err instanceof Error ? err.message : String(err)}${c.reset}`,
+    );
+    return null;
+  }
+}
+
 export async function cmdScope(): Promise<boolean> {
   const argv = process.argv;
   const json = hasFlag(argv, "--json");
@@ -115,11 +146,17 @@ export async function cmdScope(): Promise<boolean> {
     console.error(`${c.red}kit scope: ${message}${c.reset}`);
     return false;
   }
+  const aiShare = await aiShareIfAsked(argv, report);
+  if (aiShare === null) return false;
   const over = exceededThresholds(report, review);
   if (json) {
-    console.log(JSON.stringify({ ...report, thresholds: review ?? null, exceeded: over }, null, 2));
+    const extra = aiShare ? { aiShare } : {};
+    console.log(
+      JSON.stringify({ ...report, ...extra, thresholds: review ?? null, exceeded: over }, null, 2),
+    );
   } else {
     printReport(report);
+    if (aiShare) printAiShare(aiShare);
     printVerdict(over, review);
   }
   return over.length === 0;

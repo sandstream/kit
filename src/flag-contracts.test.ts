@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { it } from "node:test";
-import { flagsForCommand, flagsWithoutValuesForCommand } from "./flag-surface.js";
+import { flagsForCommand } from "./flag-surface.js";
+import { flagsWithoutValuesForCommand } from "./flag-surface-bare.js";
 import { buildOpenCliDoc } from "./opencli.js";
 
 const moduleUrl = pathToFileURL(

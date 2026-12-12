@@ -20,6 +20,8 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
       "scripts/agent-review-gate.mjs",
       "scripts/agent-model-review.mjs",
       "scripts/github-app-token.mjs",
+      // Holds the scanner-bump App's key and pushes as that App.
+      "scripts/upstream-bump-pr.mjs",
       // What the gates measure against: the frozen baseline, lint and scan exclusions, and the
       // test that enforces ADR-0002's dependency floor.
       ".kit-baseline.json",
@@ -180,6 +182,9 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
       "src/commands/policy",
       "src/governance",
       "src/rbac/",
+      // The repo/skill/plugin triage logic itself: `kit triage` runs these scripts, so a change to
+      // them changes what an install or a repo is judged to be, like src/triage.ts.
+      "skills/triage/",
     ],
   },
 };

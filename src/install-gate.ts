@@ -37,6 +37,7 @@ import {
   hiddenVerb,
   isDirectoryValueFlag,
   isGlobalInstall,
+  isInterpreterValueFlag,
   PREFIX_BINS,
   skipWrapperArgs,
   sourceConfigurationFlag,
@@ -47,6 +48,8 @@ import { explainUnverifiable } from "./install-gate-refusals.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
 import { tamperRefusal } from "./install-gate-tamper.js";
+import { persistenceRefusal } from "./install-gate-persistence.js";
+import { remoteAccessRefusal } from "./install-gate-remote-access.js";
 import { exfilRefusal } from "./install-gate-exfil.js";
 import { nestedAgentRefusal } from "./nested-agent-bypass.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
@@ -151,13 +154,17 @@ function isFlag(tok: string): boolean {
  */
 function replacePackageFlags(rest: string[]): string[] {
   const out: string[] = [];
+  // uv's `-p` is `--python` (an interpreter), not npm's `--package`: `uvx -p 3.12 tool`.
+  const flags = /^(uv|uvx)$/.test(rest[0] ?? "")
+    ? /^(--package|--spec|--from)$/
+    : /^(-p|--package|--spec|--from)$/;
   for (let i = 0; i < rest.length; i++) {
-    const eq = rest[i].match(/^(?:-p|--package|--spec|--from)=(.+)$/);
-    if (eq) {
-      out.push(eq[1]);
+    const [name, value] = rest[i].split(/=(.*)/s, 2);
+    if (flags.test(name) && value) {
+      out.push(value);
       continue;
     }
-    if (/^(?:-p|--package|--spec|--from)$/.test(rest[i])) {
+    if (flags.test(rest[i])) {
       if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("-")) out.push(rest[i + 1]);
       i++;
     }
@@ -705,7 +712,8 @@ function skipsValue(tok: string, pipFamily: boolean, manager: string): boolean {
     SOURCE_FLAG_RE.test(tok) ||
     VALUE_PKG_FLAG_RE.test(tok) ||
     (pipFamily && REQUIREMENT_FLAG_RE.test(tok)) ||
-    isDirectoryValueFlag(tok, manager)
+    isDirectoryValueFlag(tok, manager) ||
+    isInterpreterValueFlag(tok, manager)
   );
 }
 
@@ -1202,11 +1210,13 @@ function bareRefusal(command: string, cwd: string, probe: InstallProbe): string 
   return verdicts.find((v) => v?.block)?.reason;
 }
 
-/** Changes to the machine's own security an agent never makes: trusted roots, security controls. */
+/** Changes to the machine an agent never makes: trusted roots, security controls, persistence. */
 function machineRefusal(heredocs: { command: string; expansions: string[] }): Refusal | null {
   return (
+    refusalOf(remoteAccessRefusal(heredocs), "installs a remote-access agent") ??
     refusalOf(caTrustRefusal(heredocs), "changes trusted root certificates") ??
-    refusalOf(tamperRefusal(heredocs), "weakens a security control")
+    refusalOf(tamperRefusal(heredocs), "weakens a security control") ??
+    refusalOf(persistenceRefusal(heredocs), "installs persistence")
   );
 }
 

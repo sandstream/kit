@@ -72,6 +72,32 @@ export function checkEgress(target: string, opts: { allow: string[] }): BrokerDe
   return { ok: false, reason: `egress: host ${host} not in allowlist` };
 }
 
+/** One DNS label as `checkEgress` can ever match it: letters, digits, `_` and inner hyphens. */
+const HOST_LABEL = /^(?!-)[a-z0-9_-]{1,63}(?<!-)$/;
+
+/**
+ * Why a `[scope].egress` (or `[scope].sign`) entry can never be matched by `checkEgress`, or `null`
+ * when it can. The grammar is the matcher's: an optional leading "." (suffix), then a host that is
+ * already in the form `new URL(...).hostname` gives (lowercase is not required; the matcher folds
+ * case). Anything else, such as `!host`, `-host`, `*.host`, `host:443` or `https://host`, would be
+ * signed and then never match, so a person who meant it as a deny entry would block nothing.
+ */
+export function egressEntryProblem(entry: string): string | null {
+  const lower = entry.toLowerCase();
+  const host = lower.startsWith(".") ? lower.slice(1) : lower;
+  let parsed: string | null;
+  try {
+    parsed = new URL(`https://${host}`).hostname;
+  } catch {
+    parsed = null;
+  }
+  if (parsed === host && host.length > 0) {
+    if (host.startsWith("[")) return null; // an IPv6 literal, already in normal form
+    if (host.length <= 253 && host.split(".").every((l) => HOST_LABEL.test(l))) return null;
+  }
+  return `${JSON.stringify(entry)} is not a host or a .suffix`;
+}
+
 /**
  * Filesystem-write gate. Resolve both sides (collapsing any ".." traversal) and
  * permit only when the resolved path is `projectRoot` itself or lives strictly

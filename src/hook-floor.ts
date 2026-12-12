@@ -42,6 +42,7 @@ import { missingHookCommands, resolveHooksDir } from "./hooks.js";
 import { pathInWorkingTree } from "./kit-wrapper.js";
 import { homedir } from "node:os";
 import type { kitConfig } from "./config.js";
+import { reportedPositionOrLabels, type FindingSource } from "./reported-source-evidence.js";
 import { sameIdentity } from "./utils/same-file.js";
 
 /** The kit-managed built-in hooks, keyed by the git hook file they install into. */
@@ -239,10 +240,24 @@ export interface WrapperReport {
   managed: boolean;
   /** The entrypoint it execs, when it could be read. */
   entry: string | null;
+  /** Physical line containing the parsed entrypoint, if the exec statement occupies one line. */
+  entryLine?: number;
   /** The entrypoint does not exist — every hook on this machine is dead until it returns. */
   entryMissing: boolean;
   /** The entrypoint is inside a git working tree, i.e. a build artifact rather than an install. */
   entryInWorkingTree: boolean;
+}
+
+function verifiedEntryLine(body: string, match: RegExpExecArray | null): number | undefined {
+  if (!match || /[\r\n\u2028\u2029]/.test(match[0])) return undefined;
+  const before = body.slice(0, match.index);
+  if (before && !/[\r\n]$/.test(before)) return undefined;
+  const after = body.slice(match.index + match[0].length);
+  const [tail, ...remaining] = after.split(/\r\n?|\n/);
+  if (!/^[ \t]+"\$@"[ \t]*$/.test(tail) || remaining.some((line) => /[^ \t]/.test(line))) {
+    return undefined;
+  }
+  return before.split(/\r\n?|\n/).length;
 }
 
 /** Read the wrapper and the state of what it points at. */
@@ -265,12 +280,30 @@ export function describeWrapper(home = homedir()): WrapperReport {
   // The generated wrapper's last line is `exec "<node>" "<cli>" "$@"`.
   const m = /^exec\s+"([^"]+)"\s+"([^"]+)"/m.exec(body);
   const entry = m?.[2] ?? null;
+  const entryLine = verifiedEntryLine(body, m);
   return {
     path,
     managed: true,
     entry,
+    ...(entryLine !== undefined && { entryLine }),
     entryMissing: entry !== null && !existsSync(entry),
     entryInWorkingTree: entry !== null && pathInWorkingTree(entry),
+  };
+}
+
+export function wrapperFindingSource(
+  r: WrapperReport,
+  severity: HookFloorVerdict["severity"],
+): FindingSource {
+  const pattern =
+    r.entry === null
+      ? "git-hook-wrapper-unparsed-target"
+      : r.entryMissing
+        ? "git-hook-wrapper-missing-target"
+        : "git-hook-wrapper-working-tree";
+  return {
+    severity,
+    evidence: reportedPositionOrLabels("~/.kit/bin/kit", r.entryLine, pattern),
   };
 }
 

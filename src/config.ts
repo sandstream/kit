@@ -3,6 +3,7 @@ import { parse } from "smol-toml";
 import { z } from "zod";
 import { warnUnknownConfigKeys } from "./config-unknown-keys.js";
 import { ContextSchema } from "./config-context-schema.js";
+import { AgentConfigSchema, AgentSectionSchema } from "./config-agent-schema.js";
 import { ReviewSchema, type ReviewConfig } from "./config-review.js";
 import { ProjectsSchema, type ProjectsConfig } from "./projects-config.js";
 import { resolveActiveEnvironment } from "./config-environment.js";
@@ -471,6 +472,7 @@ export interface kitConfig {
   browser?: BrowserConfig;
   /** Rules-file generation options for `kit agent-config`. */
   agent_config?: AgentConfigConfig;
+  agent?: { owner?: string }; // [agent]: who answers for the agent workflow (kit check row)
   /** Per-project CLI context lock (account+project per tool). */
   context?: ContextConfig;
   projects?: ProjectsConfig;
@@ -824,21 +826,6 @@ const DeployConfigSchema = z
   .passthrough()
   .optional();
 
-const AgentConfigSchema = z
-  .object({
-    user_rules: z
-      .object({
-        enabled: z.boolean().optional(),
-        source: z.string().optional(),
-        max_lines: z.number().int().positive().optional(),
-        max_bytes: z.number().int().positive().optional(),
-      })
-      .passthrough()
-      .optional(),
-  })
-  .passthrough()
-  .optional();
-
 // Known top-level section names — used to detect typos
 // Exported as part of kit's frozen config surface (contracts/public-surface.json).
 // The breaking-change detector snapshots these section names; adding/removing one
@@ -854,6 +841,7 @@ export const KNOWN_SECTIONS = new Set([
   "deploy",
   "browser", // [browser] — browser-verification app/server/browser declaration
   "agent_config",
+  "agent", // [agent] — owner = the person or team who answers for the agent workflow
   "web",
   "setup",
   "licenses", // [licenses.allow] — accepted copyleft packages, each with a reason
@@ -911,6 +899,7 @@ export const kitConfigSchema = z
       .passthrough()
       .optional(),
     agent_config: AgentConfigSchema,
+    agent: AgentSectionSchema,
     context: ContextSchema,
     projects: ProjectsSchema.optional(),
     licenses: z
@@ -1072,15 +1061,17 @@ export function mergeEnvironmentConfig(base: kitConfig, override: EnvOverride): 
   };
 }
 
-export async function loadConfig(path: string, envName?: string): Promise<kitConfig> {
+export async function loadConfig(
+  path: string,
+  envName?: string,
+  onSource?: (content: string) => void,
+): Promise<kitConfig> {
   const content = await readFile(path, "utf-8");
   let raw: Record<string, unknown>;
   try {
     raw = parse(content) as Record<string, unknown>;
   } catch (err) {
-    // A TOML *syntax* error throws out of the parser before schema validation. Convert
-    // it to kit's own tagged, friendly error so the gate can fail CLOSED with a clean
-    // message instead of letting a raw TomlError crash the process (empty --json stdout).
+    // Tag TOML syntax errors like schema errors so the gate can report a failure.
     throw new InvalidConfigError(
       `Invalid .kit.toml: ${err instanceof Error ? err.message : String(err)}`,
     );
@@ -1094,5 +1085,6 @@ export async function loadConfig(path: string, envName?: string): Promise<kitCon
   const override = base.env?.[activeEnv];
   const merged = override && activeEnv !== "dev" ? mergeEnvironmentConfig(base, override) : base;
   const sourceEnvironment = activeEnv !== "dev" && override?.secrets ? activeEnv : undefined;
+  onSource?.(content);
   return bindConfigSecretSources(validateConfig(merged), { path, content, raw, sourceEnvironment });
 }

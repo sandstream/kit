@@ -110,50 +110,85 @@ const RULES = new Map<string, Rule[]>([
 ]);
 
 const runsText = (head: string) => SHELLS.has(head) || EVALUATORS.has(head);
-const known = (word: string) => {
-  const head = bin(word);
-  return RULES.has(head) || runsText(head) || WRAPPERS.has(head) || LINUX_TAMPER_HEADS.has(head);
+
+/**
+ * What one class of command looks for in a single command's words (wrappers already removed),
+ * and the command heads it reads, so a wrapper (`sudo`, `nohup`) is followed to them.
+ */
+export interface WordsReader {
+  find: (words: string[], cwd: string | null) => Tamper | null;
+  heads: ReadonlySet<string>;
+}
+
+const CONTROLS: WordsReader = {
+  find(words, cwd) {
+    const linux = linuxTamper(words, cwd);
+    if (linux) return linux;
+    const args = words.slice(1).join(" ");
+    const hit = RULES.get(bin(words[0] ?? ""))?.find(([, test]) => test.test(args));
+    return hit ? { kind: hit[0], named: `${words[0]} ${args}` } : null;
+  },
+  heads: new Set([...RULES.keys(), ...LINUX_TAMPER_HEADS]),
 };
 
 /** `cwd` is where a literal `cd` left the command, for relative paths; null before any. */
-function inWords(words: string[], depth: number, cwd: string | null): Tamper | null {
-  const linux = linuxTamper(words, cwd);
-  if (linux) return linux;
+function inWords(
+  words: string[],
+  depth: number,
+  cwd: string | null,
+  reader: WordsReader,
+): Tamper | null {
+  const found = reader.find(words, cwd);
+  if (found) return found;
   const head = bin(words[0] ?? "");
-  const args = words.slice(1).join(" ");
-  const hit = RULES.get(head)?.find(([, test]) => test.test(args));
-  if (hit || RULES.has(head)) return hit ? { kind: hit[0], named: `${words[0]} ${args}` } : null;
   if (depth >= MAX_DEPTH || !(runsText(head) || WRAPPERS.has(head))) return null;
   if (runsText(head)) {
     for (const arg of words.slice(1).filter((a) => /\s/.test(a))) {
-      const found = inText(arg, depth + 1, cwd);
-      if (found) return found;
+      const inner = inText(arg, depth + 1, cwd, reader);
+      if (inner) return inner;
     }
   }
+  const known = (w: string) => {
+    const h = bin(w);
+    return reader.heads.has(h) || runsText(h) || WRAPPERS.has(h);
+  };
   const next = words.findIndex((w, i) => i > 0 && known(w));
-  return next < 0 ? null : inWords(words.slice(next), depth + 1, cwd);
+  return next < 0 ? null : inWords(words.slice(next), depth + 1, cwd, reader);
 }
 
-function inText(text: string, depth: number, cwd: string | null = null): Tamper | null {
+function inText(
+  text: string,
+  depth: number,
+  cwd: string | null,
+  reader: WordsReader,
+): Tamper | null {
   for (const segment of shellSegments(text)) {
     const words = segmentWords(segment);
     const moved = cdTarget(words, cwd);
     if (moved !== undefined) cwd = moved;
-    const found = inWords(words, depth, cwd);
+    const found = inWords(words, depth, cwd, reader);
     if (found) return found;
   }
   if (depth >= MAX_DEPTH) return null;
   for (const body of [...substitutionBodies(text), ...windowsShellBodies(text)]) {
-    const found = inText(body, depth + 1, cwd);
+    const found = inText(body, depth + 1, cwd, reader);
     if (found) return found;
   }
   return null;
 }
 
+/**
+ * The first command `reader` finds in `command`, read through the same carriers as tampering:
+ * shells that run their text, `eval`/`iex`, substitutions and wrappers. Pure.
+ */
+export function readCommand(command: string, reader: WordsReader): Tamper | null {
+  if (!command || command.length > 100_000) return null;
+  return inText(command, 0, null, reader);
+}
+
 /** The security-control change in `command`, with its class, or null. Pure. */
 export function tamperCommand(command: string): Tamper | null {
-  if (!command || command.length > 100_000) return null;
-  return inText(command, 0);
+  return readCommand(command, CONTROLS);
 }
 
 /** The gate's refusal for `decideBashGate`, read from the command with data-only here-documents removed. */

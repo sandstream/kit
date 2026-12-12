@@ -1,10 +1,12 @@
-/** Static code checks for access grants, Dockerfile secrets and disabled guards. */
+/** Static code checks for access grants, Dockerfile secrets, disabled guards and padded lines. */
 import { closeSync, constants, fstatSync, openSync, readSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
+import { scannerEvidence } from "./check-scanner-evidence.js";
 import type { SecurityCheckResult } from "./security-types.js";
 import { falsePositiveMarkSchema } from "./finding-evidence.js";
 import { reportedSourcePosition } from "./reported-source-evidence.js";
 import { runRequiredInspection } from "./required-security-inspection.js";
+import { checkPaddedLines } from "./padded-lines.js";
 
 const SKIP_DIRS = new Set([
   ".git",
@@ -252,7 +254,10 @@ function unscannedDetail(errors: string[]): string {
   return `${errors.length} source path(s) were not scanned: ${errors.slice(0, 3).join(", ")}`;
 }
 
-export function dockerfileVerdict(report: DockerfileReport): SecurityCheckResult | null {
+export function dockerfileVerdict(
+  report: DockerfileReport,
+  walkErrors: string[] = [],
+): SecurityCheckResult | null {
   if (!Array.isArray(report.hits) || !Array.isArray(report.errors)) return null;
   const row = result(
     dockerfileCheck.name,
@@ -261,10 +266,7 @@ export function dockerfileVerdict(report: DockerfileReport): SecurityCheckResult
     "high",
     "L2-docker-env-secret",
   );
-  if (row.status === "pass" && report.errors.length) {
-    return { ...row, status: "warn", didNotRun: true, detail: unscannedDetail(report.errors) };
-  }
-  return row;
+  return withCoverage(row, [...report.errors, ...walkErrors]);
 }
 
 type Scan = "cloud" | "docker" | "guards";
@@ -307,9 +309,11 @@ function scanCandidates(root: string, inlineDocker: boolean) {
   return { hits, errors };
 }
 
-function markUnscanned(row: SecurityCheckResult, errors: string[]): SecurityCheckResult {
-  if (row.status !== "pass" || !errors.length) return row;
-  return { ...row, status: "warn", didNotRun: true, detail: unscannedDetail(errors) };
+function withCoverage(row: SecurityCheckResult, errors: string[]): SecurityCheckResult {
+  const gap = errors.length
+    ? { status: "partial" as const, reason: unscannedDetail(errors) }
+    : undefined;
+  return scannerEvidence(row, row.expectedLocatedFindingCount ?? 0, gap);
 }
 
 /** Scan the supplied project root without invoking shell commands or reading generated trees. */
@@ -322,21 +326,26 @@ export async function checkCodeGuardrails(
     inspectDockerfile === undefined
       ? () => ({ hits: hits.docker, errors: errors.docker })
       : inspectDockerfile && (() => inspectDockerfile(root));
-  const dockerVerdict = await runRequiredInspection(inspection, dockerfileVerdict, (failure) => ({
-    ...dockerfileCheck,
-    status: "fail",
-    didNotRun: true,
-    detail: `Dockerfile inspection is ${failure.kind}`,
-  }));
+  const dockerVerdict = await runRequiredInspection(
+    inspection,
+    (report) => dockerfileVerdict(report, inspectDockerfile ? errors.docker : []),
+    (failure) => ({
+      ...dockerfileCheck,
+      status: "fail",
+      didNotRun: true,
+      detail: `Dockerfile inspection is ${failure.kind}`,
+    }),
+  );
   return [
-    markUnscanned(
+    withCoverage(
       result("public cloud command", "exposure", hits.cloud, "high", "L2-cloud-public"),
       errors.cloud,
     ),
-    markUnscanned(dockerVerdict, errors.docker),
-    markUnscanned(
+    dockerVerdict,
+    withCoverage(
       result("commented-out guard", "exposure", hits.guards, "medium", "L2-commented-guard"),
       errors.guards,
     ),
+    checkPaddedLines(root),
   ];
 }
