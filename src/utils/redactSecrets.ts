@@ -541,6 +541,17 @@ function isTypeNameKeyedValue(keyAndSeparator: string, value: string): boolean {
 }
 
 /**
+ * A `keyed-secret` value that is one template reference and nothing else: `${esc(change.key)}` in a
+ * JS template literal (kit-research `archify-vs-kit`: SVG `data-*-key` attributes in an installed
+ * skill), `${UPSTREAM_API_TOKEN}` in a shell or dotenv file, `{{ vault_db_password }}` in a
+ * template. The value is resolved elsewhere, so the line holds no credential. A literal beside the
+ * reference still counts. Detection only; redaction keeps masking it.
+ */
+function isTemplateReference(value: string): boolean {
+  return /^(?:\$\{[^{}]*\}|\{\{[^{}]*\}\})$/.test(value);
+}
+
+/**
  * A `url-credentials` password that is a placeholder: `${password.plain_text}` (kit's own
  * `src/adapters/planetscale-db.ts`), `{{ db_password }}`, `<password>` or `$DB_PASSWORD`.
  */
@@ -559,6 +570,7 @@ function isBenignMatch(label: string, m: RegExpMatchArray): boolean {
     const quoted = m[3] !== undefined;
     const value = m[3] ?? m[2] ?? "";
     if (isLabelLikeKeyedValue(m[1] ?? "", value)) return true;
+    if (isTemplateReference(value)) return true;
     if (quoted) return false;
     return isSnakeCaseNameKeyedValue(m[1] ?? "", value) || isTypeNameKeyedValue(m[1] ?? "", value);
   }
