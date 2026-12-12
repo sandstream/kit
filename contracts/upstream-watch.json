@@ -146,7 +146,7 @@
     {
       "id": "scanner/trufflehog",
       "owner": ".kit.toml",
-      "pinned": "3.100.0",
+      "pinned": "3.100.1",
       "track": "minor",
       "source": { "kind": "github-release", "repo": "trufflesecurity/trufflehog" },
       "baseline": { "version": "v3.100.1", "observedAt": "2026-12-03" }
