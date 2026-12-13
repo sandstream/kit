@@ -11,6 +11,7 @@ import { redactSecrets } from "./utils/redactSecrets.js";
 import { locateSecretMatches, type EvidencedSecret } from "./finding-evidence.js";
 import { exec } from "./utils/exec.js";
 import { agentFilesIn } from "./pull-agent-files.js";
+import { launchesIn, runTargets, type Launch, type PulledRun } from "./pull-agent-runs.js";
 
 export interface PullAuditReport {
   baseRef: string;
@@ -33,6 +34,11 @@ export interface PullAuditReport {
   removedFiles: string[];
   /** Added or changed files an agent or editor executes or obeys (hooks, MCP, tasks, instructions). */
   agentFiles: { file: string; kind: string }[];
+  /**
+   * Repository files those agent files run (a hook's script, an MCP server's entry point, a
+   * folder-open task's file, an interpreter command in an always-loaded rule), with each launcher.
+   */
+  agentRuns: (PulledRun & { bytes: number | null; changed: boolean })[];
 }
 
 export interface PullAuditCoverage {
@@ -388,6 +394,41 @@ async function dependencyChanges(
   report.removedDependencies = [...new Set(report.removedDependencies)].sort();
 }
 
+/** The size of a blob in the head tree, or null when git cannot say. */
+async function blobSize(tree: Snapshot, file: string, cwd: string): Promise<number | null> {
+  const entry = tree.files.get(file);
+  if (!entry) return null;
+  try {
+    const { stdout } = await exec("git", ["cat-file", "-s", entry.oid], { cwd, timeout: 5_000 });
+    const n = Number(String(stdout).trim());
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The repository files the pulled agent files run, with their size and whether the pull changed them. */
+async function agentRunsIn(
+  before: Snapshot,
+  head: Snapshot,
+  cwd: string,
+  report: PullAuditReport,
+): Promise<PullAuditReport["agentRuns"]> {
+  const launches: Launch[] = [];
+  for (const { file, kind } of report.agentFiles) {
+    const content = await readFile(head, file, cwd, report);
+    if (content.status === "read") launches.push(...launchesIn(file, kind, content.content));
+  }
+  const inTree = (path: string) => head.files.get(path)?.type === "blob";
+  const runs = runTargets(launches, inTree);
+  const out: PullAuditReport["agentRuns"] = [];
+  for (const run of runs) {
+    const bytes = await blobSize(head, run.file, cwd);
+    out.push({ ...run, bytes, changed: fileChanged(run.file, before, head) });
+  }
+  return out;
+}
+
 /** Plaintext secrets in the head version of each changed file. */
 async function plaintextHitsIn(
   changed: string[],
@@ -443,6 +484,7 @@ export async function auditPull(
     changedFiles: [],
     removedFiles: [],
     agentFiles: [],
+    agentRuns: [],
   };
 
   const base = await resolveCommit(baseRef, cwd, report);
@@ -473,6 +515,7 @@ export async function auditPull(
   report.changedFiles = [...after.files.keys()].filter((file) => fileChanged(file, before, after));
   report.removedFiles = [...before.files.keys()].filter((file) => !after.files.has(file));
   report.agentFiles = agentFilesIn(report.changedFiles);
+  report.agentRuns = await agentRunsIn(before, after, cwd, report);
   report.plaintextHits = await plaintextHitsIn(report.changedFiles, after, cwd, report);
 
   report.allowlistChanged = fileChanged(".kit-allowlist.json", before, after);
