@@ -156,6 +156,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
   const { runUserAgentAudit } = await import("../agent-audit-user.js");
   const { runAgentSkillPosture } = await import("../agent-skill-posture.js");
   const { runCodexApprovals } = await import("../agent-codex-approvals.js");
+  const { runCodexWorkspace } = await import("../agent-codex-workspace.js");
   const { runT3Audit } = await import("../agent-audit-t3.js");
   const { claudeSandboxNetworkRow } = await import("../claude-sandbox-network.js");
   const { runClaudeDesktopAudit } = await import("../agent-audit-claude-desktop.js");
@@ -169,6 +170,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
     ...drift.userSurfaceDriftRows(homedir(), process.env, !isReadOnlyMode()),
     ...runAgentTrifecta(process.cwd(), homedir()),
     ...runCodexApprovals(process.cwd(), homedir(), process.env),
+    ...runCodexWorkspace(process.cwd(), homedir(), process.env),
     ...runAgentPreload(process.cwd(), homedir(), process.env),
     ...runAgentEndpoint(process.cwd(), homedir(), process.env),
     ...runAgentSkillPosture(process.cwd(), homedir(), process.env),
