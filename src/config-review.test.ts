@@ -10,6 +10,7 @@ const report = (growth: number | null, outside: number, testShare: number | null
     outOfSet: { count: outside },
     testShare,
     fakedCalls: Array.from({ length: faked }, () => ({ path: "src/q.ts" })),
+    testOracle: [] as ScopeReport["testOracle"],
   }) as ScopeReport;
 
 describe("[review] thresholds", () => {

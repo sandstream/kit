@@ -75,3 +75,23 @@ def judge(rep, where, code):
     launches = [what for what, pattern in LAUNCH if pattern.search(code)]
     if launches:
         rep.warn(f"{where}: starts a program {', '.join(launches)} -- read what it starts before running it")
+
+
+# A plain `.txt` or `.tsv` file is data, and its English is not a command: 38 of a skill pack's
+# unpinned-runner warnings were prose such as "as npx lays them out" in such files (kit-research
+# `100x-engineer-skill-vs-kit`). One with a shebang, or under a scripts-like folder, is still read
+# as commands. Only the runner rule is held back; the other rules read every line.
+_DATA_TEXT = re.compile(r"\.(?:txt|tsv)$", _I)
+_SCRIPT_DIRS = {"scripts", "script", "bin", "hooks", ".githooks", ".husky"}
+
+
+def runner_prose(rep, rel, text, runner):
+    """True when the runner rule does not apply to `rel`, a plain-text data file; a runner it
+    names is then a fact, not dropped silently."""
+    path = rel.rsplit(": ", 1)[-1]
+    if not _DATA_TEXT.search(path) or text.startswith("#!") or _SCRIPT_DIRS & set(path.split("/")[:-1]):
+        return False
+    if runner.search(text):
+        rep.fact(f"{rel}: names a package runner, read as prose: a .txt/.tsv file with no shebang, "
+                 "not under a scripts folder, is data, not commands")
+    return True
