@@ -112,31 +112,21 @@ function hasFlag(args: string[], names: readonly string[]): boolean {
   return args.some((a) => names.some((n) => a === n || a === `${n}=true`));
 }
 
-function checkSegment(segment: string): { manager: string; command: string } | null {
-  const tokens = stripPrefixes(segment.split(/\s+/).filter(Boolean));
-  const manager = tokens[0];
-  const sub = tokens[1];
-  if (!manager || !sub) return null;
-  const args = tokens.slice(2);
-  if (!isBareInstall(args)) return null;
+/** Per manager: the install subcommands, and the flags that make the install frozen. */
+const MANAGERS = new Map<string, { subs: readonly string[]; frozen: readonly string[] }>([
+  ["pnpm", { subs: ["install", "i"], frozen: ["--frozen-lockfile", "--offline"] }],
+  ["yarn", { subs: ["install"], frozen: ["--frozen-lockfile", "--immutable", "--offline"] }],
+  ["bun", { subs: ["install", "i"], frozen: ["--frozen-lockfile"] }],
+  ["npm", { subs: ["install", "i"], frozen: ["--package-lock-only", "--dry-run"] }],
+]);
 
-  if (manager === "pnpm" && (sub === "install" || sub === "i")) {
-    if (hasFlag(args, ["--frozen-lockfile", "--offline"])) return null;
-    return { manager, command: `${manager} ${sub}` };
-  }
-  if (manager === "yarn" && sub === "install") {
-    if (hasFlag(args, ["--frozen-lockfile", "--immutable", "--offline"])) return null;
-    return { manager, command: "yarn install" };
-  }
-  if (manager === "bun" && (sub === "install" || sub === "i")) {
-    if (hasFlag(args, ["--frozen-lockfile"])) return null;
-    return { manager, command: `${manager} ${sub}` };
-  }
-  if (manager === "npm" && (sub === "install" || sub === "i")) {
-    if (hasFlag(args, ["--package-lock-only", "--dry-run"])) return null;
-    return { manager, command: `${manager} ${sub}` };
-  }
-  return null;
+function checkSegment(segment: string): { manager: string; command: string } | null {
+  const [manager, sub, ...args] = stripPrefixes(segment.split(/\s+/).filter(Boolean));
+  if (!manager || !sub) return null;
+  const rule = MANAGERS.get(manager);
+  if (!rule || !rule.subs.includes(sub)) return null;
+  if (!isBareInstall(args) || hasFlag(args, rule.frozen)) return null;
+  return { manager, command: `${manager} ${sub}` };
 }
 
 /** Non-frozen bare JS/TS lockfile installs in a workflow file's `run:` steps. Pure. */
