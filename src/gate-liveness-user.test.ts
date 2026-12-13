@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GateLiveness } from "./agent-config.js";
@@ -40,6 +40,28 @@ describe("withUserGates", () => {
       assert.equal(live.installGate, true);
       assert.equal(live.envGate, true);
       assert.deepEqual(live.problems, []);
+    } finally {
+      rmTemp(dir);
+    }
+  });
+
+  // kit-research turnstone-vs-kit: a launcher starts Claude Code with CLAUDE_CONFIG_DIR set to a
+  // per-chat home whose settings.json is {}; the gates in ~/.claude/settings.json do not load.
+  it("reads $CLAUDE_CONFIG_DIR/settings.json, not ~/.claude, when the variable is set", () => {
+    const { dir } = home(["gate-bash", "gate-env"]);
+    const chat = join(dir, "chat-home");
+    mkdirSync(chat);
+    writeFileSync(join(chat, "settings.json"), "{}");
+    try {
+      const env = { CLAUDE_CONFIG_DIR: chat };
+      assert.equal(userSettingsPath(dir, env), join(chat, "settings.json"));
+      assert.equal(withUserGates(NONE, dir, env), NONE, "no user gate is wired");
+      assert.deepEqual(userGateCommands(dir, env), []);
+      assert.equal(withUserGates(NONE, dir, { CLAUDE_CONFIG_DIR: "  " }).installGate, true);
+      writeFileSync(join(chat, "settings.json"), readFileSync(userSettingsPath(dir), "utf-8"));
+      const live = withUserGates(NONE, dir, env);
+      assert.equal(live.installGate, true);
+      assert.equal(live.envGate, true);
     } finally {
       rmTemp(dir);
     }

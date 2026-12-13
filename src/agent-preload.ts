@@ -14,6 +14,7 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
+import { claudeConfigHome } from "./claude-config-home.js";
 
 const LOADER_FLAGS = new Set([
   "--preload",
@@ -103,9 +104,9 @@ export function claudeEnvSources(
   home: string,
   env: Record<string, unknown>,
 ): { where: string; env: Record<string, unknown> | null }[] {
-  const custom = typeof env.CLAUDE_CONFIG_DIR === "string" ? env.CLAUDE_CONFIG_DIR.trim() : "";
-  const userDir = custom || join(home, ".claude");
-  const userWhere = custom ? "$CLAUDE_CONFIG_DIR/settings.json" : "~/.claude/settings.json";
+  const user = claudeConfigHome(home, env);
+  const userDir = user.dir;
+  const userWhere = `${user.shown}/settings.json`;
   return [
     { where: "process environment", env },
     { where: ".claude/settings.json", env: settingsEnv(join(root, ".claude", "settings.json")) },

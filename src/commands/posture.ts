@@ -4,14 +4,19 @@
  * built; a rule that is not in force is listed and marked, not failed.
  */
 import { readPosture, type PostureReport } from "../posture.js";
+import { configHomeLine } from "../posture-config-home.js";
 import { c } from "../utils/colors.js";
 import { hasFlag } from "../utils/flags.js";
 
-export function renderPosture(report: PostureReport): string {
+export function renderPosture(
+  report: PostureReport,
+  env: Record<string, unknown> = process.env,
+): string {
   const s = report.sources;
   const lines = [
     `${c.bold}What this repository forbids today${c.reset}`,
     `${c.dim}.kit.toml: ${s.kit_toml} · signed profile: ${s.profile} · protected paths: ${s.protected_paths}${c.reset}`,
+    ...(report.config_homes ?? []).map((h) => `${c.yellow}${configHomeLine(h, env)}${c.reset}`),
     "",
   ];
   if (report.items.length === 0) lines.push("  Nothing is forbidden by kit in this repository.");

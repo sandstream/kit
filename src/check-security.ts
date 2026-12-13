@@ -400,6 +400,8 @@ export async function checkGateLiveness(
   const allowMissingHomeWrapper = await allowUninstalledCiWrapper(cwd, env);
   const live = (await import("./gate-liveness-user.js")).withUserGates(
     gateLiveness(cwd, undefined, { allowMissingHomeWrapper }),
+    undefined,
+    env,
   );
   if (live.problems.length > 0) {
     return {
