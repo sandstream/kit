@@ -540,16 +540,7 @@ function isTypeNameKeyedValue(keyAndSeparator: string, value: string): boolean {
   return /^(?:[A-Z][a-z]+){2,}$/.test(value);
 }
 
-/**
- * A `keyed-secret` value that is one template reference and nothing else: `${esc(change.key)}` in a
- * JS template literal (kit-research `archify-vs-kit`: SVG `data-*-key` attributes in an installed
- * skill), `${UPSTREAM_API_TOKEN}` in a shell or dotenv file, `{{ vault_db_password }}` in a
- * template. The value is resolved elsewhere, so the line holds no credential. A literal beside the
- * reference still counts. Detection only; redaction keeps masking it.
- */
-function isTemplateReference(value: string): boolean {
-  return /^(?:\$\{[^{}]*\}|\{\{[^{}]*\}\})$/.test(value);
-}
+const TEMPLATE_REFERENCE = /^(?:\$\{[^{}]*\}|\{\{[^{}]*\}\})$/;
 
 /**
  * A `url-credentials` password that is a placeholder: `${password.plain_text}` (kit's own
@@ -560,7 +551,7 @@ function isPlaceholderUrlPassword(prefix: string, match: string): boolean {
   return /^(?:\$\{[^{}]*\}|\{\{[^{}]*\}\}|<[^<>]*>|\$[A-Z_][A-Z0-9_]*)$/.test(password);
 }
 
-/** Matches that are not findings: demo JWTs, label-like keyed values (#580), names, placeholders. */
+/** Not findings: demo JWTs, label-like keyed values (#580), names, `${ref}`/`{{ ref }}` placeholders. */
 function isBenignMatch(label: string, m: RegExpMatchArray): boolean {
   // Well-known public demo JWTs (e.g. the `supabase start` anon key).
   if (label === "jwt") return isPublicDemoJwt(m[0]);
@@ -569,8 +560,7 @@ function isBenignMatch(label: string, m: RegExpMatchArray): boolean {
     // KEYED_QUOTED_RE puts the value in group 3; KEYED_UNQUOTED_RE puts it in group 2.
     const quoted = m[3] !== undefined;
     const value = m[3] ?? m[2] ?? "";
-    if (isLabelLikeKeyedValue(m[1] ?? "", value)) return true;
-    if (isTemplateReference(value)) return true;
+    if (isLabelLikeKeyedValue(m[1] ?? "", value) || TEMPLATE_REFERENCE.test(value)) return true;
     if (quoted) return false;
     return isSnakeCaseNameKeyedValue(m[1] ?? "", value) || isTypeNameKeyedValue(m[1] ?? "", value);
   }
