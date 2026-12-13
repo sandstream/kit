@@ -3690,7 +3690,7 @@
         },
         "prompt": {
           "kind": "command",
-          "summary": "Read a pasted install prompt (argument or stdin) for planted attacks, the URLs and hosts it names and repos it clones; fetches nothing",
+          "summary": "Read a pasted install prompt (argument or stdin) for planted attacks, the URLs and hosts it names and repos it clones, and list what it asks the agent to install, hook or write (facts, not scored); --json; fetches nothing",
           "x-kit-args-modeled": true,
           "x-kit-audience": "all",
           "x-kit-flags-inherited": true,
