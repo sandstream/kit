@@ -19,7 +19,7 @@
  *
  * Deterministic and offline; nothing in the tree is run, and no model is asked.
  */
-import { lstatSync, openSync, closeSync, constants, realpathSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 
 import { readLaunchers, type Launcher } from "./triage-clone-readers.js";
@@ -75,24 +75,36 @@ export const NOT_READ = [
 
 const posix = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "");
 
+/** O_NOFOLLOW where the platform has it (not Windows): a symlinked script is named, not followed. */
+const OPEN_FLAGS = constants.O_RDONLY | constants.O_NONBLOCK | (constants.O_NOFOLLOW ?? 0);
+
+const OPEN_ERRORS: Partial<Record<string, ScriptState>> = {
+  ENOENT: "missing",
+  ENOTDIR: "missing",
+  ELOOP: "symlink",
+};
+
+/** Size and state from one descriptor: opened once, then `fstat`, so the file cannot be swapped between. */
 function stateOf(root: string, rel: string): { size: number | null; state: ScriptState } {
   const full = join(root, ...posix(rel).split("/"));
   const back = relative(root, full);
   if (!back || back.startsWith("..") || isAbsolute(back)) return { size: null, state: "outside" };
-  let st;
+  let fd: number;
   try {
-    st = lstatSync(full);
-  } catch {
-    return { size: null, state: "missing" };
+    fd = openSync(full, OPEN_FLAGS);
+  } catch (e) {
+    return {
+      size: null,
+      state: OPEN_ERRORS[(e as NodeJS.ErrnoException).code ?? ""] ?? "unreadable",
+    };
   }
-  if (st.isSymbolicLink()) return { size: null, state: "symlink" };
-  if (!st.isFile()) return { size: null, state: "unreadable" };
   try {
-    closeSync(openSync(full, constants.O_RDONLY | constants.O_NONBLOCK));
-  } catch {
-    return { size: st.size, state: "unreadable" };
+    const st = fstatSync(fd);
+    if (!st.isFile()) return { size: null, state: "unreadable" };
+    return { size: st.size, state: st.size >= LARGE_SCRIPT_BYTES ? "large" : "ok" };
+  } finally {
+    closeSync(fd);
   }
-  return { size: st.size, state: st.size >= LARGE_SCRIPT_BYTES ? "large" : "ok" };
 }
 
 function surfacesOf(root: string, launchers: Launcher[]): Surface[] {
