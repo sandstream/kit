@@ -271,18 +271,20 @@ function launchFileName(at: LaunchWriteContext): RegExp {
   const names = [String.raw`\.mcp\.json\b`, String.raw`\.claude\.json\b`];
   const bases = new Set(referencedHookScripts(at).map((p) => p.split(/[\\/]/).pop() ?? ""));
   for (const base of bases) if (/\.\w+$/.test(base)) names.push(`${escapeRegExp(base)}(?![\\w.-])`);
-  return new RegExp(
-    `${START}(?:${names.join("|")})|\\.(?:claude|codex)[\\\\/](?:hooks|agents|skills)[\\\\/]|\\.agents[\\\\/]skills[\\\\/]`,
-    "i",
-  );
+  return new RegExp(`${START}(?:${names.join("|")})|\\.claude[\\\\/]hooks[\\\\/]`, "i");
 }
+
+/** A subagent or skill folder, as a shell command names it (see `agentOrSkillDirs`). */
+const AGENT_OR_SKILL_DIR =
+  /\.(?:claude|codex)[\\/](?:agents|skills)[\\/]|\.agents[\\/]skills[\\/]/i;
 
 /** A Claude Code settings file or a Codex `config.toml`, as a shell command names it. */
 const MCP_CONFIG_NAME =
   /\.claude[\\/]settings(?:\.local)?\.json|(?:\.codex|\$\{?CODEX_HOME\}?)[\\/]config\.toml\b/i;
 
 /**
- * Why a shell command is refused for an MCP server config or a hook script, or null.
+ * Why a shell command is refused for an MCP server config, a hook script, or a subagent or skill
+ * folder, or null.
  * `writesInto` says whether a segment of the command changes a file whose name matches.
  */
 export function launchCommandRefusal(
@@ -293,6 +295,9 @@ export function launchCommandRefusal(
   const mcpTable = /mcpServers|mcp_servers/.test(command) && writesInto(command, MCP_CONFIG_NAME);
   if (mcpTable || writesInto(command, launchFileName(at))) {
     return `the command changes an MCP server config or a hook script, which the harness runs outside kit's gates; a person changes it, not the agent (the harness's own command run by a person, such as \`claude mcp add\` or \`codex mcp add\`)`;
+  }
+  if (writesInto(command, AGENT_OR_SKILL_DIR)) {
+    return "the command changes a subagent or skill folder, which the harness loads outside kit's gates; a person adds or changes subagents and skills, not the agent";
   }
   return null;
 }

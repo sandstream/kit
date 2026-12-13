@@ -172,6 +172,18 @@ describe("gate-self-edit: shell writes onto MCP config and hook scripts", () => 
     }
   });
 
+  it("refuses cp, tee and redirects into a subagent or skill folder", () => {
+    for (const command of [
+      "cp -r my-skill ~/.claude/skills/",
+      "echo x > .agents/skills/pack/SKILL.md",
+      "echo x > .codex/agents/rogue.toml",
+      "tee .claude/agents/rogue.md < /tmp/x",
+    ]) {
+      assert.match(bash(command) ?? "", /subagent or skill folder/, command);
+    }
+    assert.equal(bash("ls .claude/skills/ && cat .claude/agents/a.md"), null);
+  });
+
   it("refuses a write onto a script a hook names, and allows reads and unrelated writes", () => {
     const hooked = JSON.stringify({
       hooks: { Stop: [{ hooks: [{ type: "command", command: "bash scripts/guard.sh" }] }] },
