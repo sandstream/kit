@@ -193,15 +193,25 @@ function promptFailures(t: PromptTriage): number {
   return t.findings.filter((f) => !f.heuristic).length;
 }
 
+/** A finding's line: a heuristic rule's is a warning (`!`), every other one a failure. */
+function promptFindingLine(f: InstructionFinding): string {
+  return f.heuristic
+    ? `  ${c.yellow}!${c.reset} line ${f.line} [${f.rule}, heuristic] ${f.excerpt}`
+    : `  ${c.red}✗${c.reset} line ${f.line} [${f.rule}] ${f.excerpt}`;
+}
+
+function promptVerdict(t: PromptTriage): string {
+  const failing = promptFailures(t);
+  const warnings = t.findings.length - failing;
+  const warned = warnings ? `, ${warnings} heuristic warning(s)` : "";
+  if (failing) return `${c.red}${failing} finding(s)${c.reset}${warned}`;
+  return `${warnings ? c.yellow : c.green}no finding${warned}${c.reset}`;
+}
+
 /** The report lines, uncoloured except for the marks. Every echoed piece of the text is sanitized. */
 export function renderPromptTriage(t: PromptTriage): string[] {
   const out = [`${c.bold}kit triage prompt${c.reset}`];
-  for (const f of t.findings)
-    out.push(
-      f.heuristic
-        ? `  ${c.yellow}!${c.reset} line ${f.line} [${f.rule}, heuristic] ${f.excerpt}`
-        : `  ${c.red}✗${c.reset} line ${f.line} [${f.rule}] ${f.excerpt}`,
-    );
+  for (const f of t.findings) out.push(promptFindingLine(f));
   for (const u of t.urls)
     out.push(
       `  ${c.yellow}!${c.reset} url ${sanitizeInstructionDisplay(u.url)} (host ${sanitizeInstructionDisplay(u.host)})`,
@@ -215,13 +225,7 @@ export function renderPromptTriage(t: PromptTriage): string[] {
     out.push(`  ${c.dim}asks the agent to (facts, not scored):${c.reset}`);
     for (const a of t.asks) out.push(`    ${c.dim}·${c.reset} ${renderPromptAsk(a)}`);
   }
-  const failing = promptFailures(t);
-  const warnings = t.findings.length - failing;
-  const warned = warnings ? `, ${warnings} heuristic warning(s)` : "";
-  const verdict = failing
-    ? `${c.red}${failing} finding(s)${c.reset}${warned}`
-    : `${warnings ? c.yellow : c.green}no finding${warned}${c.reset}`;
-  out.push(`\n  prompt read, nothing fetched or run: ${verdict}.`);
+  out.push(`\n  prompt read, nothing fetched or run: ${promptVerdict(t)}.`);
   if (t.nextSteps.length) {
     out.push("  Next:");
     for (const step of t.nextSteps) out.push(`    ${sanitizeInstructionDisplay(step)}`);

@@ -20,6 +20,22 @@ function failingFindings(scan: InstructionScan): InstructionScan["findings"] {
   return scan.findings.filter((f) => !f.heuristic);
 }
 
+/** A finding's report line: a heuristic rule's is a warning (`!`), every other one a failure. */
+function findingLine(f: InstructionScan["findings"][number]): string {
+  return f.heuristic
+    ? `  ${c.yellow}!${c.reset} ${f.file}:${f.line} [${f.rule}, heuristic] ${f.excerpt}`
+    : `  ${c.red}✗${c.reset} ${f.file}:${f.line} [${f.rule}] ${f.excerpt}`;
+}
+
+/** The verdict of a complete scan: failing findings, then heuristic warnings. */
+function completeVerdict(scan: InstructionScan): string {
+  const failing = failingFindings(scan).length;
+  const warnings = scan.findings.length - failing;
+  const warned = warnings ? `, ${warnings} heuristic warning(s)` : "";
+  if (failing) return `${c.red}${failing} finding(s)${c.reset}${warned}`;
+  return `${warnings ? c.yellow : c.green}no finding${warned}${c.reset}`;
+}
+
 function render(scan: InstructionScan, present: string[]): void {
   console.log(`${c.bold}kit triage instructions${c.reset}: ${scan.root}`);
   if (scan.files.length === 0 && scan.complete) {
@@ -27,12 +43,7 @@ function render(scan: InstructionScan, present: string[]): void {
       `  ${c.dim}no agent instruction files found (CLAUDE.md, AGENTS.md, SKILL.md, …)${c.reset}`,
     );
   }
-  for (const f of scan.findings)
-    console.log(
-      f.heuristic
-        ? `  ${c.yellow}!${c.reset} ${f.file}:${f.line} [${f.rule}, heuristic] ${f.excerpt}`
-        : `  ${c.red}✗${c.reset} ${f.file}:${f.line} [${f.rule}] ${f.excerpt}`,
-    );
+  for (const f of scan.findings) console.log(findingLine(f));
   for (const u of scan.unread)
     console.log(
       `  ${c.yellow}!${c.reset} ${u}: not read (unavailable, not a regular file, over 1 MB, or finding limit reached)`,
@@ -43,16 +54,9 @@ function render(scan: InstructionScan, present: string[]): void {
     console.log(
       `  ${c.dim}i ${o.file}: read through a link to outside the scanned folder (${o.target})${c.reset}`,
     );
-  const failing = failingFindings(scan).length;
-  const warnings = scan.findings.length - failing;
-  const warned = warnings ? `, ${warnings} heuristic warning(s)` : "";
   const verdict = !scan.complete
     ? `${c.red}incomplete scan (${scan.findings.length} finding(s))${c.reset}`
-    : failing
-      ? `${c.red}${failing} finding(s)${c.reset}${warned}`
-      : warnings
-        ? `${c.yellow}no finding${warned}${c.reset}`
-        : `${c.green}no finding${c.reset}`;
+    : completeVerdict(scan);
   console.log(`\n  ${filesReadPhrase(scan, "instruction file(s)")}: ${verdict}.`);
   console.log(`  ${c.dim}${INSTRUCTION_SCAN_FLOOR} ${NOT_READ}${c.reset}`);
   if (present.length > 0)
