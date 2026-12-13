@@ -95,9 +95,19 @@ function withoutBlockScalars(content: string): string {
 const USES_RE =
   /(?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)uses:\s*['"]?([A-Za-z0-9._\/-]+)@([^\s'"#,}]+)/gm;
 
-function unpinnedActions(content: string, file: string): SecurityCheckResult[] {
+/** One `uses:` step reference: the action, its ref, its line, and whether it is pinned or local. */
+export interface ActionUse {
+  action: string;
+  ref: string;
+  line: number;
+  pinned: boolean;
+  local: boolean;
+}
+
+/** Every `uses: <action>@<ref>` step in a workflow text, with its line. Pure. */
+export function actionUses(content: string): ActionUse[] {
   const workflow = withoutBlockScalars(content);
-  const references = new Map<string, { ref: string; lines: number[] }>();
+  const out: ActionUse[] = [];
   let line = 1;
   let lineEnd = workflow.indexOf("\n");
   for (const m of workflow.matchAll(USES_RE)) {
@@ -105,10 +115,17 @@ function unpinnedActions(content: string, file: string): SecurityCheckResult[] {
       line++;
       lineEnd = workflow.indexOf("\n", lineEnd + 1);
     }
-    const action = m[1];
-    const ref = m[2];
-    if (action.startsWith("./") || action.startsWith("docker://")) continue; // local / docker exempt
-    if (isPinnedSha(ref)) continue; // pinned to a full SHA = good
+    const [action, ref] = [m[1], m[2]];
+    const local = action.startsWith("./") || action.startsWith("docker://");
+    out.push({ action, ref, line, pinned: isPinnedSha(ref), local });
+  }
+  return out;
+}
+
+function unpinnedActions(content: string, file: string): SecurityCheckResult[] {
+  const references = new Map<string, { ref: string; lines: number[] }>();
+  for (const { action, ref, line, pinned, local } of actionUses(content)) {
+    if (local || pinned) continue; // local / docker exempt; pinned to a full SHA = good
     const key = `${action}@${ref}`;
     const existing = references.get(key);
     if (existing) existing.lines.push(line);

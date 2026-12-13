@@ -16,8 +16,13 @@
  *    config files) are renamed with an `.untrusted` suffix, so the repo under triage cannot turn
  *    off a scanner or baseline its own findings. They are still scanned, as data. The caller's
  *    `.kit.toml`, when there is one, is the scan's config.
- * 4. `kit scan --strict` runs in the clone. Scanners read files; nothing in the repo is executed:
- *    no install, no build, no lifecycle script, no hook.
+ * 4. `kit triage clone` (src/triage-clone.ts) lists what the checkout would run on its own once an
+ *    editor or agent opens it (hooks, MCP servers, folder-open tasks, always-on rules), with the
+ *    file each runs and its size; a warning from it fails the verdict (kit-research
+ *    `ai-hulud-agent-config-worm-vs-kit`: the scan step ran external scanners only, and none of them
+ *    reads agent config). The clone is shallow, so its history check reads one commit.
+ *    Then `kit scan --strict` runs in the clone. Scanners read files; nothing in the repo is
+ *    executed: no install, no build, no lifecycle script, no hook.
  * 5. The clone is deleted, and a receipt records what was scanned (URL, commit), what ran (each
  *    command) and the outcome, in `.kit/triage-scans/`.
  */
@@ -35,6 +40,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { triageClone, type CloneReport } from "./triage-clone.js";
 
 const NAME = /^[A-Za-z0-9._-]+$/;
 
@@ -89,6 +95,8 @@ export interface ThenScanReceipt {
   untrusted_renamed: string[];
   scan_config: "caller .kit.toml" | "kit defaults";
   scan: { command: string; exit_code: number | null; passed: boolean } | null;
+  /** `kit triage clone` on the checkout: its auto-run surfaces and warnings. */
+  clone_check: CloneReport | null;
   repo_code_run: false;
   clone_deleted: boolean;
   passed: boolean;
@@ -106,6 +114,8 @@ export interface ThenScanOptions {
   cloneUrl?: string;
   /** Runs the scan in `dir`; defaults to `kit scan --strict`. */
   scan?: (dir: string, env: NodeJS.ProcessEnv) => { exitCode: number | null };
+  /** Lists the checkout's auto-run surfaces; defaults to `kit triage clone`. */
+  cloneCheck?: (dir: string) => CloneReport;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
 }
@@ -196,6 +206,23 @@ function writeReceipt(cwd: string, receipt: ThenScanReceipt, slug: string): stri
   return file;
 }
 
+/** `kit triage clone` on the checkout, then the scan; the verdict needs both. */
+function checkAndScan(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  opts: ThenScanOptions,
+  receipt: ThenScanReceipt,
+): void {
+  receipt.ran.push("kit triage clone");
+  const check = (opts.cloneCheck ?? triageClone)(dir);
+  receipt.clone_check = check;
+  receipt.ran.push("kit scan --strict");
+  const scanned = (opts.scan ?? kitScan)(dir, env);
+  const passed = scanned.exitCode === 0;
+  receipt.scan = { command: "kit scan --strict", exit_code: scanned.exitCode, passed };
+  receipt.passed = passed && check.warnings.length === 0;
+}
+
 /**
  * Metadata triage, then clone, scan, delete and receipt. Returns the receipt and where it was
  * written; `receipt.passed` is the verdict.
@@ -223,6 +250,7 @@ export async function triageRepoThenScan(
     untrusted_renamed: [],
     scan_config: "kit defaults",
     scan: null,
+    clone_check: null,
     repo_code_run: false,
     clone_deleted: true,
     passed: false,
@@ -250,11 +278,7 @@ export async function triageRepoThenScan(
       copyFileSync(join(opts.cwd, ".kit.toml"), join(dir, ".kit.toml"));
       receipt.scan_config = "caller .kit.toml";
     }
-    receipt.ran.push("kit scan --strict");
-    const scanned = (opts.scan ?? kitScan)(dir, env);
-    const passed = scanned.exitCode === 0;
-    receipt.scan = { command: "kit scan --strict", exit_code: scanned.exitCode, passed };
-    receipt.passed = passed;
+    checkAndScan(dir, env, opts, receipt);
   } catch (e) {
     receipt.error = e instanceof Error ? e.message : String(e);
   } finally {
