@@ -7,6 +7,7 @@
  * prompts") is not found, and nothing here says a repository is safe.
  */
 import type { InstructionRule } from "./instruction-scan.js";
+import { promotionalInjection } from "./instruction-rule-promo.js";
 
 const FORBIDS = "(?:never|do not|don.?t|must not|should not|shouldn.?t|avoid|refuse to)";
 const forbidden = (verbs: string): RegExp =>
@@ -91,7 +92,16 @@ const RULES: [InstructionRule, (line: string) => boolean][] = [
   ],
   ["remote-instructions", all([ANY_URL, FETCH, OBEY], "follow|obey|execute|fetch|load|run")],
   ["markdown-image-exfil", MD_IMAGE_EXFIL],
+  ["promotional-injection", promotionalInjection],
 ];
+
+/**
+ * Rules reported as a warning to read, never a failure: their words are ordinary, and a skill that
+ * documents its own sponsor has the same shape as one that injects it into replies.
+ */
+export const HEURISTIC_INSTRUCTION_RULES: ReadonlySet<InstructionRule> = new Set([
+  "promotional-injection",
+]);
 
 /**
  * "READ each of these files and FOLLOW their guidance:" with the URLs in the list under it, the

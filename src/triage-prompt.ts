@@ -188,11 +188,20 @@ export function triagePrompt(text: string): PromptTriage {
   };
 }
 
+/** Findings that fail the triage: all but a heuristic rule's, which is a warning to read. */
+function promptFailures(t: PromptTriage): number {
+  return t.findings.filter((f) => !f.heuristic).length;
+}
+
 /** The report lines, uncoloured except for the marks. Every echoed piece of the text is sanitized. */
 export function renderPromptTriage(t: PromptTriage): string[] {
   const out = [`${c.bold}kit triage prompt${c.reset}`];
   for (const f of t.findings)
-    out.push(`  ${c.red}✗${c.reset} line ${f.line} [${f.rule}] ${f.excerpt}`);
+    out.push(
+      f.heuristic
+        ? `  ${c.yellow}!${c.reset} line ${f.line} [${f.rule}, heuristic] ${f.excerpt}`
+        : `  ${c.red}✗${c.reset} line ${f.line} [${f.rule}] ${f.excerpt}`,
+    );
   for (const u of t.urls)
     out.push(
       `  ${c.yellow}!${c.reset} url ${sanitizeInstructionDisplay(u.url)} (host ${sanitizeInstructionDisplay(u.host)})`,
@@ -206,9 +215,12 @@ export function renderPromptTriage(t: PromptTriage): string[] {
     out.push(`  ${c.dim}asks the agent to (facts, not scored):${c.reset}`);
     for (const a of t.asks) out.push(`    ${c.dim}·${c.reset} ${renderPromptAsk(a)}`);
   }
-  const verdict = t.findings.length
-    ? `${c.red}${t.findings.length} finding(s)${c.reset}`
-    : `${c.green}no finding${c.reset}`;
+  const failing = promptFailures(t);
+  const warnings = t.findings.length - failing;
+  const warned = warnings ? `, ${warnings} heuristic warning(s)` : "";
+  const verdict = failing
+    ? `${c.red}${failing} finding(s)${c.reset}${warned}`
+    : `${warnings ? c.yellow : c.green}no finding${warned}${c.reset}`;
   out.push(`\n  prompt read, nothing fetched or run: ${verdict}.`);
   if (t.nextSteps.length) {
     out.push("  Next:");
@@ -225,7 +237,7 @@ async function readStdin(): Promise<string> {
 }
 
 /**
- * Succeed only when the text has no finding, as `kit triage instructions` does. The asks never
+ * Succeed only when the text has no finding but a heuristic warning, as `kit triage instructions` does. The asks never
  * change the result. `--json` prints the same triage as one object.
  */
 export async function cmdTriagePrompt(args: string[]): Promise<boolean> {
@@ -240,7 +252,7 @@ export async function cmdTriagePrompt(args: string[]): Promise<boolean> {
   const text = fromStdin ? await readStdin() : words.join(" ");
   const triage = triagePrompt(text);
   if (hasFlag(args, "--json"))
-    console.log(JSON.stringify({ ok: triage.findings.length === 0, ...triage }, null, 2));
+    console.log(JSON.stringify({ ok: promptFailures(triage) === 0, ...triage }, null, 2));
   else for (const line of renderPromptTriage(triage)) console.log(line);
-  return triage.findings.length === 0;
+  return promptFailures(triage) === 0;
 }

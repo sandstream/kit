@@ -15,6 +15,11 @@ function notReadHere(scan: InstructionScan, isDir: boolean): string[] {
   return isDir ? unreadRuleDirs(scan.root) : [];
 }
 
+/** Findings that fail the command: every one but a heuristic rule's, which is a warning to read. */
+function failingFindings(scan: InstructionScan): InstructionScan["findings"] {
+  return scan.findings.filter((f) => !f.heuristic);
+}
+
 function render(scan: InstructionScan, present: string[]): void {
   console.log(`${c.bold}kit triage instructions${c.reset}: ${scan.root}`);
   if (scan.files.length === 0 && scan.complete) {
@@ -23,7 +28,11 @@ function render(scan: InstructionScan, present: string[]): void {
     );
   }
   for (const f of scan.findings)
-    console.log(`  ${c.red}✗${c.reset} ${f.file}:${f.line} [${f.rule}] ${f.excerpt}`);
+    console.log(
+      f.heuristic
+        ? `  ${c.yellow}!${c.reset} ${f.file}:${f.line} [${f.rule}, heuristic] ${f.excerpt}`
+        : `  ${c.red}✗${c.reset} ${f.file}:${f.line} [${f.rule}] ${f.excerpt}`,
+    );
   for (const u of scan.unread)
     console.log(
       `  ${c.yellow}!${c.reset} ${u}: not read (unavailable, not a regular file, over 1 MB, or finding limit reached)`,
@@ -34,11 +43,16 @@ function render(scan: InstructionScan, present: string[]): void {
     console.log(
       `  ${c.dim}i ${o.file}: read through a link to outside the scanned folder (${o.target})${c.reset}`,
     );
+  const failing = failingFindings(scan).length;
+  const warnings = scan.findings.length - failing;
+  const warned = warnings ? `, ${warnings} heuristic warning(s)` : "";
   const verdict = !scan.complete
     ? `${c.red}incomplete scan (${scan.findings.length} finding(s))${c.reset}`
-    : scan.findings.length
-      ? `${c.red}${scan.findings.length} finding(s)${c.reset}`
-      : `${c.green}no finding${c.reset}`;
+    : failing
+      ? `${c.red}${failing} finding(s)${c.reset}${warned}`
+      : warnings
+        ? `${c.yellow}no finding${warned}${c.reset}`
+        : `${c.green}no finding${c.reset}`;
   console.log(`\n  ${filesReadPhrase(scan, "instruction file(s)")}: ${verdict}.`);
   console.log(`  ${c.dim}${INSTRUCTION_SCAN_FLOOR} ${NOT_READ}${c.reset}`);
   if (present.length > 0)
@@ -68,7 +82,7 @@ function displayScan(scan: InstructionScan): InstructionScan {
   };
 }
 
-/** Succeed only when coverage is complete and no finding exists, including an empty scope. */
+/** Succeed only when coverage is complete and no finding but a heuristic warning exists. */
 export async function cmdTriageInstructions(args: string[]): Promise<boolean> {
   const json = hasFlag(args, "--json");
   const target = resolve(args.find((a) => !a.startsWith("--")) ?? ".");
@@ -90,5 +104,5 @@ export async function cmdTriageInstructions(args: string[]): Promise<boolean> {
       JSON.stringify({ ...display, notRead: NOT_READ, presentNotRead: present }, null, 2),
     );
   else render(display, present);
-  return scan.complete && scan.findings.length === 0;
+  return scan.complete && failingFindings(scan).length === 0;
 }

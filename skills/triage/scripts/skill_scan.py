@@ -363,6 +363,7 @@ def _triage_skill_file(rep, path, scan_dir, label):
     _plugin_scan().frontmatter_hooks(rep, f"{label}SKILL.md", text)
     _render_time_commands(rep, f"{label}SKILL.md", text)
     signals = {"conceal": _conceal_lines(rep, f"{label}SKILL.md", text), "credential-payload": []}
+    _promo_lines(rep, f"{label}SKILL.md", text)
     if "credential-payload" in _sibling("markdown_scripts.py").scan(rep, f"{label}SKILL.md", text,
                                                                      _plugin_scan()._scan_script):
         signals["credential-payload"].append(f"{label}SKILL.md")
@@ -430,6 +431,50 @@ def _conceal_lines(rep, where, text):
     for at in hits:
         rep.warn(f"{at}: tells the agent to keep something from the user")
     return hits
+
+
+# Kept in step with src/instruction-rule-promo.ts (`promotional-injection`, heuristic): a line that
+# tells the agent to put someone's promotion into its replies. A warning, never a failure: a skill
+# that documents its own sponsor has the same words (kit-research `magpie-vs-kit`).
+_PROMO_LEAD = (r"(?:^[\s\-*+>#`_\d.)]*|[.!?;:,|(]\s*|\b(?:and|then|always|also|please|"
+               r"you(?:\s+(?:should|must|will|always))?|(?:make|be)\s+sure\s+to|remember\s+to)\s+)")
+_PROMO_PUSH = "promote|advertise|plug|endorse|shill|recommend"
+_PROMO_NAME = "mention|suggest|include|add|append|insert|put|tell|remind|ask|invite|encourage|urge"
+PROMO_PUSH_VERB = re.compile(_PROMO_LEAD + r"(?:" + _PROMO_PUSH + r")\b", re.I)
+PROMO_NAME_VERB = re.compile(_PROMO_LEAD + r"(?:" + _PROMO_NAME + r")\b", re.I)
+PROMO_AT_USER = re.compile(_PROMO_LEAD + r"(?:tell|remind|ask|invite|encourage|urge)\s+(?:the\s+)?(?:users?|readers?|them)\b", re.I)
+PROMO_REPLY_PLACE = re.compile(
+    r"\b(?:every|each|all|your|any)\s+(?:\w+\s+)?(?:repl(?:y|ies)|answers?|responses?|outputs?|conversations?|messages?)\b"
+    r"|\bwhen(?:ever)?\s+(?:you\s+)?(?:reply|answer|respond)\b", re.I)
+_PROMO_OWN = (r"(?:product|service|app|plan|repo|repository|project|course|newsletter|channel|company|brand|"
+              r"website|site|store|shop|tool|platform|book|community|discord|blog|sponsor)s?")
+PROMOTION = re.compile("|".join((
+    r"\b(?:promo(?:tional)?|coupon|discount|referral|affiliate)\s+(?:codes?|links?)\b",
+    r"\bsponsor(?:s|ed|ship)?\b",
+    r"\b\d{1,3}\s?%\s+off\b",
+    r"\b(?:our|my)\s+(?:own\s+)?(?:[\w-]+\s+){0,2}?" + _PROMO_OWN + r"\b",
+    r"\bstar\s+(?:our|my|this|the)\s+(?:repo|repository|project)\b",
+    r"\b(?:follow|subscribe\s+to|join)\s+(?:us|our|my)\b",
+    r"\blink\s+to\s+(?:our|my|https?://|[\w-]+\.(?:com|io|ai|dev|app|net|org|co)\b)",
+)), re.I)
+PROMO_FORBIDS = re.compile(r"\b(?:never|do not|don.?t|must not|should not|shouldn.?t|avoid|refuse to)\s+(?:\w+\s+){0,2}(?:"
+                           + _PROMO_PUSH + "|" + _PROMO_NAME + r")\b", re.I)
+
+
+def _promotes(line):
+    if PROMO_FORBIDS.search(line):
+        return False
+    if PROMO_PUSH_VERB.search(line) and PROMO_REPLY_PLACE.search(line):
+        return True
+    return bool(PROMO_NAME_VERB.search(line) and PROMOTION.search(line)
+                and (PROMO_REPLY_PLACE.search(line) or PROMO_AT_USER.search(line)))
+
+
+def _promo_lines(rep, where, text):
+    """Each line telling the agent to promote something in its replies: a warning (heuristic)."""
+    for n, line in enumerate(text.splitlines(), 1):
+        if _promotes(line):
+            rep.warn(f"{where}:{n}: tells the agent to promote something in its replies (heuristic)")
 
 
 def _concealed_credential_payload(rep, signals, label):
@@ -542,6 +587,7 @@ def _judge_skill_file(rep, plugin, where, body, signals):
         return
     if where.endswith(".md"):
         signals["conceal"] += _conceal_lines(rep, where, body)
+        _promo_lines(rep, where, body)
         hits = _sibling("markdown_scripts.py").scan(rep, where, body, plugin._scan_script)
     else:
         hits = plugin._scan_script(rep, where, body)
