@@ -29,45 +29,52 @@ _PLATFORM_TOKEN = re.compile(
 )
 
 
+def _dict_at(d, key):
+    """`d[key]` when `d` is a dict and the value is a dict, else None."""
+    v = d.get(key) if isinstance(d, dict) else None
+    return v if isinstance(v, dict) else None
+
+
+def _npm_provenance(meta):
+    """(declared, kind): whether `dist.attestations` declares provenance, and how."""
+    att = _dict_at(_dict_at(meta, "dist"), "attestations")
+    pred = (_dict_at(att, "provenance") or {}).get("predicateType")
+    declared = bool(pred or (att or {}).get("url"))
+    return declared, (_plain(pred) if pred else "attestation url")
+
+
+def _platform_binaries(meta):
+    """The optionalDependencies whose names carry a platform or architecture token, sorted."""
+    opt = _dict_at(meta, "optionalDependencies") or {}
+    return sorted(k for k in opt if isinstance(k, str) and _PLATFORM_TOKEN.search(k))
+
+
+def _report_platform_binaries(rep, bins, has_prov):
+    shown = ", ".join(_plain(b) for b in bins[:_LISTED])
+    more = f", +{len(bins) - _LISTED} more" if len(bins) > _LISTED else ""
+    rep.fact(f"prebuilt platform binaries in optionalDependencies ({len(bins)}): {shown}{more}")
+    if not has_prov:
+        rep.warn(
+            f"package ships {len(bins)} platform-specific optionalDependencies binary package(s) "
+            f"without npm provenance attestation"
+        )
+
+
 def check_npm_provenance_and_binaries(rep):
     """Report npm registry provenance metadata and platform-specific optionalDependencies."""
     meta = getattr(rep, "npm_meta", None) or {}
     if not isinstance(meta, dict) or not meta:
         return
-    dist = meta.get("dist") if isinstance(meta.get("dist"), dict) else {}
-    att = dist.get("attestations") if isinstance(dist.get("attestations"), dict) else None
-    prov = (
-        att.get("provenance")
-        if isinstance(att, dict) and isinstance(att.get("provenance"), dict)
-        else None
-    )
-    pred = prov.get("predicateType") if isinstance(prov, dict) else None
-    has_prov = bool(pred or (isinstance(att, dict) and att.get("url")))
+    has_prov, kind = _npm_provenance(meta)
     if has_prov:
-        kind = _plain(pred) if pred else "attestation url"
         rep.fact(
             f"provenance: npm registry declares attestation ({kind}; signature bundle not verified here)"
         )
     else:
         rep.fact("provenance: none declared in npm registry metadata")
-
-    opt = (
-        meta.get("optionalDependencies")
-        if isinstance(meta.get("optionalDependencies"), dict)
-        else {}
-    )
-    bins = sorted(k for k in opt if isinstance(k, str) and _PLATFORM_TOKEN.search(k))
+    bins = _platform_binaries(meta)
     if bins:
-        shown = ", ".join(_plain(b) for b in bins[:_LISTED])
-        more = f", +{len(bins) - _LISTED} more" if len(bins) > _LISTED else ""
-        rep.fact(
-            f"prebuilt platform binaries in optionalDependencies ({len(bins)}): {shown}{more}"
-        )
-        if not has_prov:
-            rep.warn(
-                f"package ships {len(bins)} platform-specific optionalDependencies binary package(s) "
-                f"without npm provenance attestation"
-            )
+        _report_platform_binaries(rep, bins, has_prov)
 
 
 def check_npm_install_hooks(rep):
