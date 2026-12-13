@@ -219,8 +219,8 @@ export interface CoolingInput {
   osv: OsvLookup | { skipped: string };
   /** npm only: the npm advisory DB, a second source. Absent for pip and under air-gap. */
   npmAdvisories?: NpmAdvisoryLookup;
-  /** How the suggested older version is spelled: npm's `pkg@1.2.3` (default) or pip's `pkg==1.2.3`. */
-  pin?: "@" | "==";
+  /** How the suggested older version is spelled: `pkg@1.2.3` (default), `pkg==1.2.3` (pip), `module@v1.2.3` (Go). */
+  pin?: "@" | "==" | "@v";
 }
 
 /** What could not be established. Under enforcement doubt holds the pass back, as an unverified check must. */
