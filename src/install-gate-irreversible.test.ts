@@ -123,6 +123,29 @@ const BLOCKED: Array<[string, string, string]> = [
   ["pnpm publish", "package publish", "pnpm publish"],
   ["yarn npm publish", "package publish", "yarn publish"],
   ["pnpm dlx vercel --prod", "production deploy", "vercel --prod"],
+  ["vercel --target production", "production deploy", "vercel --prod"],
+  ["vercel deploy --target=production", "production deploy", "vercel --prod"],
+  ["wrangler pages deploy dist --branch main", "production deploy", "wrangler pages deploy"],
+  ["wrangler pages deploy dist", "production deploy", "wrangler pages deploy"],
+  // preview deploys leave the machine too (ADR-0012), and are never called production
+  ["vercel", "deploy (preview)", "vercel"],
+  ["vercel deploy", "deploy (preview)", "vercel"],
+  ["vercel ./dist", "deploy (preview)", "vercel"],
+  ["vercel --scope team-a deploy", "deploy (preview)", "vercel"],
+  ["vercel --target preview", "deploy (preview)", "vercel"],
+  ["npx vercel@latest", "deploy (preview)", "vercel"],
+  ["netlify deploy", "deploy (preview)", "netlify deploy"],
+  ["netlify deploy --dir dist --alias topic", "deploy (preview)", "netlify deploy"],
+  [
+    "wrangler pages deploy dist --branch preview",
+    "deploy (preview)",
+    "wrangler pages deploy --branch preview",
+  ],
+  [
+    "wrangler pages deploy dist --branch=topic",
+    "deploy (preview)",
+    "wrangler pages deploy --branch topic",
+  ],
   // carriers
   ['sh -c "git push --force"', "force push", "git push --force"],
   ["bash -lc 'git reset --hard'", "discards uncommitted work", "git reset --hard"],
@@ -176,10 +199,18 @@ const ALLOWED = [
   "rm -f .gitignore.bak",
   "rm .",
   "Remove-Item -Recurse -Force dist",
-  "vercel",
-  "vercel deploy",
-  "netlify deploy",
+  "vercel build",
+  "vercel env ls",
+  "vercel --cwd site env pull",
+  "vercel dev",
+  "vercel --version",
+  "vercel deploy --help",
+  "netlify build",
+  "netlify deploy --help",
+  "netlify status",
   "wrangler deploy --dry-run",
+  "wrangler pages deploy dist --branch preview --dry-run",
+  "wrangler pages dev dist",
   "npm publish --dry-run",
   "npm pack",
   "npm run build",
@@ -218,6 +249,21 @@ describe("install gate: commands that cannot be undone", () => {
     assert.match(verdict.reason, /cannot be undone: package publish/);
     assert.match(verdict.reason, /Ask the person to run it/);
     assert.ok("person" in NEXT_STEPS[verdict.refusal]);
+  });
+
+  it("refuses a preview deploy as a preview, never as production (ADR-0012)", async () => {
+    for (const command of [
+      "vercel",
+      "netlify deploy",
+      "wrangler pages deploy dist --branch preview",
+    ]) {
+      const verdict = await decideBashGate(command);
+      assert.ok(verdict.block, command);
+      assert.equal(verdict.refusal, "deploy (preview)", command);
+      assert.match(verdict.reason, /leaves the machine: deploy \(preview\)/, command);
+      assert.match(verdict.reason, /Ask the person to run it/, command);
+      assert.doesNotMatch(verdict.reason, /production|cannot be undone/, command);
+    }
   });
 
   it("the gate passes a feature-branch push and a here-document body that is data", async () => {

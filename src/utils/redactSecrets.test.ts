@@ -394,6 +394,37 @@ describe("keyed-secret detection skips labels, not credentials (#580)", () => {
   });
 });
 
+// kit-research `archify-vs-kit`: an installed diagram skill writes SVG attributes from template
+// literals (`data-edge-key="${esc(key)}"`), and `kit agent-audit` reported each as a plaintext
+// secret in every skill directory it was copied to. The value is a reference, as `${AWS_SECRET}`
+// and `${password.plain_text}` already are for the other rules.
+describe("keyed-secret detection skips a value that is only a template reference", () => {
+  const keyed = (input: string) => findSecrets(input).some((f) => f.label === "keyed-secret");
+
+  it("does not flag a quoted value that is one ${...} or {{...}} reference", () => {
+    for (const input of [
+      'markup.replace(/>$/, () => ` data-delta-boundary-key="${esc(change.key)}"/>`);',
+      'const attr = ` data-edge-key="${esc(String(key))}"`;',
+      'API_TOKEN="${UPSTREAM_API_TOKEN}"',
+      "password: '{{ vault_db_password }}'",
+    ])
+      assert.equal(keyed(input), false, input);
+  });
+
+  it("still flags a value that holds a literal beside the reference", () => {
+    for (const input of [
+      'API_TOKEN="${PREFIX}a1b2c3d4e5f6g7h8"',
+      'password: "hunter22${SUFFIX}"',
+      'secret = "${a}${b}"',
+    ])
+      assert.equal(keyed(input), true, input);
+  });
+
+  it("redaction still masks the reference", () => {
+    assert.equal(redactSecrets('API_TOKEN="${UPSTREAM_API_TOKEN}"'), 'API_TOKEN="[REDACTED]"');
+  });
+});
+
 describe("safeStatusLine", () => {
   it("collapses a multi-line check dump to the first non-empty line", () => {
     const dump = "color = ''\nproject-name = 'default'\n['acme']\naccount_id = 'acct_123'";
@@ -502,5 +533,61 @@ describe("redactSecrets declared values", () => {
 
   it("still ignores short values that are only secret-shaped by name", () => {
     assert.equal(redactSecrets("enabled 1", ["1"]), "enabled 1");
+  });
+});
+
+describe("redactSecrets — ASP.NET machineKey & ADO.NET connection-string passwords", () => {
+  it("redacts ASP.NET machineKey validationKey and decryptionKey hex values", () => {
+    const valKey = "A1B2C3D4".repeat(16); // 128 hex chars (HMACSHA512)
+    const decKey = "0F1E2D3C".repeat(8); // 64 hex chars (AES-256)
+    const xml = `<machineKey validationKey="${valKey}" decryptionKey="${decKey}" validation="HMACSHA512" decryption="AES" />`;
+    const out = redactSecrets(xml);
+    assert.ok(!out.includes(valKey), "validationKey must be redacted");
+    assert.ok(!out.includes(decKey), "decryptionKey must be redacted");
+    assert.equal(
+      out,
+      `<machineKey validationKey="[REDACTED]" decryptionKey="[REDACTED]" validation="HMACSHA512" decryption="AES" />`,
+    );
+    const labels = findSecrets(xml).map((f) => f.label);
+    assert.deepEqual(labels, ["aspnet-machine-key", "aspnet-machine-key"]);
+  });
+
+  it("ignores ASP.NET AutoGenerate machineKey directives (no false positive)", () => {
+    const xml = `<machineKey validationKey="AutoGenerate,IsolateApps" decryptionKey="AutoGenerate,IsolateApps" />`;
+    assert.equal(redactSecrets(xml), xml);
+    assert.deepEqual(findSecrets(xml), []);
+  });
+
+  it("redacts ADO.NET Password= and Pwd= values in semicolon-delimited connection strings", () => {
+    const conn1 = `Server=db.internal;Database=app;User Id=sa;Password=MyS3cr3t!99;TrustServerCertificate=True;`;
+    const out1 = redactSecrets(conn1);
+    assert.ok(!out1.includes("MyS3cr3t!99"));
+    assert.equal(
+      out1,
+      `Server=db.internal;Database=app;User Id=sa;Password=[REDACTED];TrustServerCertificate=True;`,
+    );
+    assert.ok(findSecrets(conn1).some((f) => f.label === "adonet-password"));
+
+    const conn2 = `connectionString="Data Source=sql01;Initial Catalog=prod;Pwd=Tr0ub4dor&3"`;
+    const out2 = redactSecrets(conn2);
+    assert.ok(!out2.includes("Tr0ub4dor&3"));
+    assert.equal(out2, `connectionString="Data Source=sql01;Initial Catalog=prod;Pwd=[REDACTED]"`);
+  });
+
+  it("does not flag short values, placeholders, or JS statements for adonet-password", () => {
+    const safe = [
+      `Server=db;Password=<your-password>;`,
+      `Server=db;Password=\${DB_PASSWORD};`,
+      `Server=db;Password={{db_pass}};`,
+      `Server=db;Password=short;`,
+      `init(); password = getDefaultPassword();`,
+    ];
+    for (const s of safe) {
+      assert.equal(
+        findSecrets(s).some((f) => f.label === "adonet-password"),
+        false,
+        `unexpected adonet-password match on: ${s}`,
+      );
+    }
   });
 });
