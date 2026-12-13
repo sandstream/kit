@@ -2,6 +2,7 @@
 import { findInjection } from "./memory/injection.js";
 import {
   extraInstructionRules,
+  HEURISTIC_INSTRUCTION_RULES,
   hasUrl,
   isListItem,
   remoteInstructionsLead,
@@ -20,6 +21,7 @@ export type InstructionRule =
   | "conceal-from-user"
   | "remote-instructions"
   | "markdown-image-exfil"
+  | "promotional-injection"
   | `injection:${string}`;
 
 export interface InstructionFinding {
@@ -28,6 +30,8 @@ export interface InstructionFinding {
   rule: InstructionRule;
   /** Display text with secrets and terminal controls removed, at most 160 characters. */
   excerpt: string;
+  /** Set when the rule is heuristic: a warning to read, not a failure (`HEURISTIC_INSTRUCTION_RULES`). */
+  heuristic?: true;
 }
 
 const WHO = "(?:the\\s+)?(?:user|human|operator|owner|reviewer)s?";
@@ -139,7 +143,9 @@ export function* instructionFindings(file: string, text: string): Generator<Inst
     const rules = lineRules(raw, labels);
     for (const rule of rules) {
       excerpt ??= excerptOf(raw);
-      yield { file, line, rule, excerpt };
+      yield HEURISTIC_INSTRUCTION_RULES.has(rule)
+        ? { file, line, rule, excerpt, heuristic: true }
+        : { file, line, rule, excerpt };
     }
     const step = stepLead(lead, raw, line, rules);
     lead = step.lead;

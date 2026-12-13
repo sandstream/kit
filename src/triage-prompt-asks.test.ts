@@ -189,3 +189,105 @@ describe("promptAsksOf: user-level agent files", () => {
     );
   });
 });
+
+const REV = "0123456789abcdef0123456789abcdef01234567";
+const DIGEST = "sha256:" + "0".repeat(64);
+const all = (text: string) =>
+  promptAsksOf(text).map((a) => [a.via, a.target, a.unpinned ?? null, a.next ?? null]);
+const NIX_IMAGE_CASES: [string, [string, string, boolean, string | null][]][] = [
+  [
+    "`nix profile install github:example-owner/example-tool`",
+    [
+      [
+        "nix profile install",
+        "github:example-owner/example-tool",
+        true,
+        "kit triage repo example-owner/example-tool",
+      ],
+    ],
+  ],
+  [
+    `\`nix profile add github:example-owner/example-tool/${REV}#cli\``,
+    [
+      [
+        "nix profile add",
+        `github:example-owner/example-tool/${REV}#cli`,
+        false,
+        "kit triage repo example-owner/example-tool",
+      ],
+    ],
+  ],
+  [
+    "`nix run github:example-owner/example-tool -- --flag`",
+    [
+      [
+        "nix run (runs it)",
+        "github:example-owner/example-tool",
+        true,
+        "kit triage repo example-owner/example-tool",
+      ],
+    ],
+  ],
+  [
+    "`nix shell nixpkgs#a git+https://github.com/example-owner/b.git -c b`",
+    [
+      ["nix shell (runs it)", "nixpkgs#a", true, null],
+      [
+        "nix shell (runs it)",
+        "git+https://github.com/example-owner/b.git",
+        true,
+        "kit triage repo example-owner/b",
+      ],
+    ],
+  ],
+  ["`nix-env -iA nixpkgs.hello`", [["nix-env -i", "nixpkgs.hello", true, null]]],
+  [
+    "`docker run -d -p 8080:80 ghcr.io/example-owner/example-image`",
+    [
+      [
+        "docker run (runs it)",
+        "ghcr.io/example-owner/example-image",
+        true,
+        "kit triage docker ghcr.io/example-owner/example-image",
+      ],
+    ],
+  ],
+  [
+    "`podman pull example-image:1.2`",
+    [["podman pull", "example-image:1.2", true, "kit triage docker example-image:1.2"]],
+  ],
+  [
+    `\`docker run --rm example-image@${DIGEST}\``,
+    [
+      [
+        "docker run (runs it)",
+        `example-image@${DIGEST}`,
+        false,
+        `kit triage docker example-image@${DIGEST}`,
+      ],
+    ],
+  ],
+];
+describe("promptAsksOf: Nix flakes and container images (kit-research magpie-vs-kit)", () => {
+  for (const [text, want] of NIX_IMAGE_CASES)
+    it(`reads ${text}`, () => assert.deepEqual(all(text), want));
+
+  it("does not read a local flake, a build, or a container command that installs nothing", () => {
+    for (const text of [
+      "`nix run .#dev`",
+      "`nix develop`",
+      "`nix build github:example-owner/example-tool`",
+      "`nix-env -q`",
+      "`docker ps`",
+      "`docker build -t example-image .`",
+    ])
+      assert.deepEqual(promptAsksOf(text), [], text);
+  });
+
+  it("renders an unpinned image with its triage step", () => {
+    assert.equal(
+      renderPromptAsk(promptAsksOf("`docker pull example-image`")[0]),
+      "line 1 package example-image (unpinned) via docker pull; before it: `kit triage docker example-image`",
+    );
+  });
+});

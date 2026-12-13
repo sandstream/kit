@@ -62,6 +62,8 @@ import { mcpAddLaunch } from "./install-gate-mcp-add.js";
 import { launchedCommand } from "./install-gate-launcher-argv.js";
 import { cargoInstall } from "./install-gate-cargo.js";
 import { goInstall } from "./install-gate-go.js";
+import { nixInstall, nixShellCommand } from "./install-gate-nix.js";
+import { unpinnedImageNotes } from "./install-gate-images.js";
 import { brewInstall } from "./install-gate-brew.js";
 import { githubRepoRef, notePipedPayloads } from "./install-gate-pipe-interp.js";
 import { releaseChains, releaseRefusal, type ReleaseChain } from "./install-gate-release.js";
@@ -78,7 +80,7 @@ import {
 
 export { ownerRepoArg, explainUnverifiable };
 
-const REGISTRY_INSTALLS = [cargoInstall, goInstall, brewInstall];
+const REGISTRY_INSTALLS = [cargoInstall, goInstall, brewInstall, nixInstall];
 
 export interface InstallProbe {
   /** A covered install or an unresolved command carrier requires a gate decision. */
@@ -110,6 +112,8 @@ export interface InstallProbe {
   requirementSegments: BareSegment[];
   /** Fetches chained into an extract, chmod, run or PATH move: install-gate-release.ts. */
   releaseChains?: ReleaseChain[];
+  /** What a segment fetches that no triage reads (nixpkgs, an image by tag): a note, never a refusal. */
+  notes: string[];
 }
 
 // Leading shell keywords / grouping tokens that precede a real command without
@@ -646,6 +650,7 @@ export function parseInstallCommand(command: string): InstallProbe {
     bareSegments: [],
     requirementSegments: [],
     releaseChains: [],
+    notes: [],
   };
   if (!command || typeof command !== "string") return probe;
   for (const ref of repoFetchToShellRefs(command)) {
@@ -690,6 +695,7 @@ export function parseInstallCommand(command: string): InstallProbe {
   probe.refs = [...new Set(probe.refs)];
   probe.unverifiable = [...new Set(probe.unverifiable)];
   probe.runnerBinCandidates = [...new Set(probe.runnerBinCandidates)];
+  probe.notes = [...new Set(probe.notes)];
   return probe;
 }
 
@@ -1101,7 +1107,7 @@ function noteRequirementFiles(pos: string[], tokens: string[], raw: string[], p:
  */
 function scanSegment(segment: string, probe: InstallProbe): void {
   const tokens = scanOwnSegment(segment, probe);
-  const launched = tokens && launchedCommand(tokens);
+  const launched = tokens && (nixShellCommand(tokens) ?? launchedCommand(tokens));
   if (launched) scanSegment(launched, probe);
 }
 
@@ -1127,6 +1133,7 @@ function scanOwnSegment(segment: string, probe: InstallProbe): string[] | null {
   if (indirectInstall(tokens, probe) || agentPluginInstall(tokens, probe)) return tokens;
   if (mcpAddLaunch(tokens, probe, (launch) => scanSegment(launch, probe))) return null;
   if (gemInstall(tokens, probe)) return tokens;
+  probe.notes.push(...unpinnedImageNotes(tokens)); // a note only: the segment is still read below
   const lead = raw.slice(0, start); // env assignments can move a registry: the parsers read them
   if (REGISTRY_INSTALLS.some((record) => record(tokens, probe, lead))) return tokens;
   const runner = npmRunnerInvocation(tokens);
@@ -1197,7 +1204,8 @@ export async function decideBashGate(
   untriagedScripts: UntriagedScriptsMode = "notice",
 ): Promise<BashGateVerdict> {
   const verdict = await gateVerdict(command, deps, cwd);
-  const notes = installNotes(command, cwd, parseInstallCommand(command).bareSegments);
+  const parsed = parseInstallCommand(command);
+  const notes = [...installNotes(command, cwd, parsed.bareSegments), ...parsed.notes];
   const scripts = untriagedScripts === "deny" && untriagedRefusal(command, notes);
   if (!verdict.block && scripts) {
     return refused({ reason: scripts, refusal: "untriaged install scripts" }, verdict.checked);

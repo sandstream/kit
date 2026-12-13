@@ -1,7 +1,7 @@
 /**
- * What a pasted setup prompt asks the agent to do, line by line: package installs, hook
- * registrations, plugin, skill and MCP installs, and writes to user-level agent files
- * (kit-research `100x-engineer-skill-vs-kit`). Facts only: nothing here is scored, and the text is
+ * What a pasted setup prompt asks the agent to do, line by line: package installs (Nix flakes and
+ * container images among them), hook registrations, plugin, skill and MCP installs, and writes to
+ * user-level agent files (kit-research `100x-engineer-skill-vs-kit`, `magpie-vs-kit`). Facts only: nothing here is scored, and the text is
  * data, so nothing it names is fetched or run.
  *
  * A command counts only where the text marks it as one: a code span, a fenced block, or a line that
@@ -252,9 +252,145 @@ function launched(line: number, rest: string[]): PromptAsk[] {
   return dashes < 0 ? [] : commandAsks(line, rest.slice(dashes + 1).join(" "));
 }
 
+/** Nix subcommands that install or run a flake, and whether they read one installable or many. */
+const NIX_VERBS: Record<string, "one" | "many"> = {
+  "profile install": "many",
+  "profile add": "many",
+  shell: "many",
+  run: "one",
+  develop: "one",
+};
+/** A flake on GitHub (`github:o/r`, a github.com git URL) as owner/repo, for `kit triage repo`. */
+const NIX_GITHUB =
+  /^(?:github:|(?:git\+)?(?:https|ssh):\/\/(?:git@)?(?:www\.)?github\.com\/)([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/?#]|$)/i;
+/** A flake pinned to one commit: a 40-hex rev in the path or as `rev=`. */
+const NIX_REV = /(?:\/|[?&]rev=)[0-9a-f]{40}(?:[?#&]|$)/i;
+
+/** The installables of a Nix command: positionals up to `--`, `-c` or `--command`. */
+function nixInstallables(rest: string[], count: "one" | "many"): string[] {
+  const found: string[] = [];
+  for (const word of rest) {
+    if (word === "--" || word === "-c" || word.startsWith("--command")) break;
+    if (word.startsWith("-") || /^\.|^\/|^~|^path:/.test(word)) continue; // local flakes are the user's own
+    found.push(word.replace(/[\\'"]+$|^['"]+/g, ""));
+    if (count === "one") break;
+  }
+  return found;
+}
+
+function nixAsk(line: number, via: string, word: string): PromptAsk {
+  const repo = NIX_GITHUB.exec(word);
+  const nixpkgs = /^(?:flake:)?nixpkgs\b|^github:nixos\/nixpkgs\b/i.test(word);
+  return {
+    line,
+    kind: "package",
+    via,
+    target: display(word),
+    unpinned: !NIX_REV.test(word),
+    next: repo && !nixpkgs ? `kit triage repo ${repo[1]}/${repo[2]}` : undefined,
+  };
+}
+
+/** `nix-env -i|-iA|--install <name…>`. */
+function nixEnvAsks(line: number, words: string[]): PromptAsk[] | undefined {
+  const op = words.findIndex((w) => w === "--install" || /^-[a-zA-Z]*i[a-zA-Z]*$/.test(w));
+  if (op < 0) return undefined;
+  const names = words.slice(op + 1).filter((w) => !w.startsWith("-"));
+  return names.map((name) => nixAsk(line, "nix-env -i", name));
+}
+
+/** The Nix subcommand at the start of `words` (after `nix`), or undefined. */
+function nixVerb(words: string[]): string | undefined {
+  const two = `${words[1]} ${words[2]}`;
+  if (Object.hasOwn(NIX_VERBS, two)) return two;
+  return Object.hasOwn(NIX_VERBS, words[1] ?? "") ? words[1] : undefined;
+}
+
+/** `nix profile install|add`, `nix run|shell|develop` and `nix-env -i|-iA|--install`. */
+function nixAsks(line: number, words: string[]): PromptAsk[] | undefined {
+  if (words[0] === "nix-env") return nixEnvAsks(line, words);
+  const verb = words[0] === "nix" ? nixVerb(words) : undefined;
+  if (!verb) return undefined;
+  const rest = words.slice(1 + verb.split(" ").length);
+  const via = verb.startsWith("profile") ? `nix ${verb}` : `nix ${verb} (runs it)`;
+  return nixInstallables(rest, NIX_VERBS[verb]).map((word) => nixAsk(line, via, word));
+}
+
+/** Options of `docker|podman run|create|pull` whose next word is their value. */
+const IMAGE_VALUE_FLAGS = new Set([
+  "-e",
+  "--env",
+  "-v",
+  "--volume",
+  "-p",
+  "--publish",
+  "--name",
+  "-w",
+  "--workdir",
+  "-u",
+  "--user",
+  "--network",
+  "--net",
+  "--entrypoint",
+  "--platform",
+  "--mount",
+  "--env-file",
+  "-l",
+  "--label",
+  "--restart",
+  "-m",
+  "--memory",
+  "--cpus",
+  "--add-host",
+  "--device",
+  "--cap-add",
+  "--cap-drop",
+  "--security-opt",
+  "--tmpfs",
+  "--ulimit",
+  "--pull",
+  "-h",
+  "--hostname",
+  "--gpus",
+  "--runtime",
+]);
+const IMAGE_DIGEST = /@sha256:[0-9a-f]{64}$/i;
+
+/** The image a `run|create|pull` names: its first positional, or undefined when it is not one. */
+function imageArg(args: string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    if (IMAGE_VALUE_FLAGS.has(args[i])) i++;
+    else if (!args[i].startsWith("-"))
+      return SPEC.test(args[i]) && !NOT_A_PACKAGE.test(args[i]) ? args[i] : undefined;
+  }
+  return undefined;
+}
+
+/** `docker|podman [container|image] run|create|pull <image>`: the image, unpinned without a digest. */
+function imageAsks(line: number, words: string[]): PromptAsk[] | undefined {
+  if (words[0] !== "docker" && words[0] !== "podman") return undefined;
+  const at = words[1] === "container" || words[1] === "image" ? 2 : 1;
+  if (!["run", "create", "pull"].includes(words[at] ?? "")) return undefined;
+  const image = imageArg(words.slice(at + 1));
+  if (!image) return [];
+  const via = `${words[0]} ${words[at]}`;
+  return [
+    {
+      line,
+      kind: "package",
+      via: words[at] === "pull" ? via : `${via} (runs it)`,
+      target: display(image),
+      unpinned: !IMAGE_DIGEST.test(image),
+      next: `kit triage docker ${display(image)}`,
+    },
+  ];
+}
+
 function commandAsks(line: number, command: string): PromptAsk[] {
   const words = command.trim().split(/\s+/).filter(Boolean);
   while (words.length && /^(?:sudo|\w+=\S*)$/.test(words[0])) words.shift();
+  const special = nixAsks(line, words) ?? imageAsks(line, words);
+  if (special) return special;
   const skills = ["npx", "pnpx", "bunx"].includes(words[0]) ? skillsAdd(words) : undefined;
   if (skills) return pluginAsk(line, skills.via, skills.rest);
   const installer = INSTALLERS.find((ins) => matchPrefix(words, ins.words));
