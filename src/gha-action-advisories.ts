@@ -328,21 +328,21 @@ function readWorkflows(cwd: string): Workflow[] {
  * The project's air gap: `KIT_AIRGAP` or `[air_gap]` in `.kit.toml`. No `.kit.toml` leaves the
  * environment to decide; one that cannot be read counts as an air gap, as for dependency advisories.
  */
-async function isOffline(cwd: string): Promise<boolean> {
+async function isOffline(cwd: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   const { resolveAirGap } = await import("./airgap/config.js");
   const path = join(cwd, ".kit.toml");
-  if (!existsSync(path)) return resolveAirGap(undefined).enabled;
+  if (!existsSync(path)) return resolveAirGap(undefined, env).enabled;
   try {
     const { loadConfig } = await import("./config.js");
-    return resolveAirGap((await loadConfig(path)).air_gap).enabled;
+    return resolveAirGap((await loadConfig(path)).air_gap, env).enabled;
   } catch {
     return true;
   }
 }
 
 /** The real I/O: kit's OSV POST, its CISA KEV reader, and the project's air-gap setting. */
-async function defaultDeps(cwd: string): Promise<ActionAdvisoryDeps> {
-  const offline = await isOffline(cwd);
+async function defaultDeps(cwd: string, env: NodeJS.ProcessEnv): Promise<ActionAdvisoryDeps> {
+  const offline = await isOffline(cwd, env);
   const { defaultAdvisoryDeps } = await import("./dependency-surface-advisories.js");
   return {
     offline,
@@ -358,14 +358,17 @@ async function defaultDeps(cwd: string): Promise<ActionAdvisoryDeps> {
   };
 }
 
-/** `kit gha-audit`: advisories for the actions in `.github/workflows/*`. */
+/**
+ * `kit gha-audit`: advisories for the actions in `.github/workflows/*`. `env` and `deps` are
+ * the process's and the real I/O unless a caller (a test) passes its own.
+ */
 export async function runActionAdvisories(
   cwd: string,
-  deps?: ActionAdvisoryDeps,
+  { deps, env = process.env }: { deps?: ActionAdvisoryDeps; env?: NodeJS.ProcessEnv } = {},
 ): Promise<SecurityCheckResult[]> {
   const workflows = readWorkflows(cwd);
   if (workflows.length === 0) return [];
-  if (process.env.KIT_ADVISORIES === "0") {
+  if (env.KIT_ADVISORIES === "0") {
     return [
       {
         category: "supply-chain",
@@ -375,5 +378,5 @@ export async function runActionAdvisories(
       },
     ];
   }
-  return auditActionAdvisories(workflows, deps ?? (await defaultDeps(cwd)));
+  return auditActionAdvisories(workflows, deps ?? (await defaultDeps(cwd, env)));
 }

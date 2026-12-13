@@ -215,8 +215,6 @@ describe("runActionAdvisories", () => {
   let dir = "";
   afterEach(() => {
     if (dir) rmSync(dir, { recursive: true, force: true });
-    delete process.env.KIT_ADVISORIES;
-    delete process.env.KIT_AIRGAP;
   });
 
   const repo = (kitToml?: string): string => {
@@ -233,13 +231,13 @@ describe("runActionAdvisories", () => {
   it("reads .github/workflows and says nothing without it", async () => {
     dir = mkdtempSync(join(tmpdir(), "kit-gha-osv-"));
     const { deps } = mockOsv();
-    assert.deepEqual(await runActionAdvisories(dir, deps), []);
+    assert.deepEqual(await runActionAdvisories(dir, { deps, env: {} }), []);
     mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
     writeFileSync(
       join(dir, ".github", "workflows", "ci.yml"),
       workflow(`${ACTION}@v45.0.7`)[0].text,
     );
-    const rows = await runActionAdvisories(dir, deps);
+    const rows = await runActionAdvisories(dir, { deps, env: {} });
     assert.equal(rows[0]?.name, `vulnerable action ${ACTION}@v45.0.7 ${ID} (ci.yml)`);
   });
 
@@ -250,9 +248,8 @@ describe("runActionAdvisories", () => {
       join(dir, ".github", "workflows", "ci.yml"),
       workflow(`${ACTION}@v45.0.7`)[0].text,
     );
-    process.env.KIT_ADVISORIES = "0";
     const { deps, calls } = mockOsv();
-    const rows = await runActionAdvisories(dir, deps);
+    const rows = await runActionAdvisories(dir, { deps, env: { KIT_ADVISORIES: "0" } });
     assert.deepEqual(
       rows.map((r) => [r.name, r.status]),
       [["action advisories: not checked", "skip"]],
@@ -262,15 +259,14 @@ describe("runActionAdvisories", () => {
 
   it("reads the air gap from the environment when there is no .kit.toml, and sends nothing", async () => {
     dir = repo();
-    process.env.KIT_AIRGAP = "1";
-    const rows = await runActionAdvisories(dir);
+    const rows = await runActionAdvisories(dir, { env: { KIT_AIRGAP: "1" } });
     assert.equal(rows[0]?.name, "action advisories: could not check");
     assert.match(rows[0].detail, /air gap/);
   });
 
   it("counts a .kit.toml it cannot read as an air gap", async () => {
     dir = repo("[[[ not toml");
-    const rows = await runActionAdvisories(dir);
+    const rows = await runActionAdvisories(dir, { env: {} });
     assert.equal(rows[0]?.name, "action advisories: could not check");
     assert.match(rows[0].detail, /air gap/);
   });
