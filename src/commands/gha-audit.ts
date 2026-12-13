@@ -6,8 +6,10 @@ export async function cmdGhaAudit(): Promise<boolean> {
   const jsonMode = hasFlag(process.argv, "--json");
   const { runPipelineAudit } = await import("../ci-audit.js");
   const { runBranchProtectionAudit } = await import("../branch-protection-audit.js");
+  const { runActionAdvisories } = await import("../gha-action-advisories.js");
   const results = [
     ...runPipelineAudit(process.cwd()),
+    ...(await runActionAdvisories(process.cwd())),
     ...(await runBranchProtectionAudit(process.cwd())),
   ];
   const fails = results.filter((r) => r.status === "fail").length;
@@ -18,7 +20,7 @@ export async function cmdGhaAudit(): Promise<boolean> {
   }
 
   console.log(
-    `${c.bold}kit gha-audit${c.reset}  ${c.dim}CI gates, image tags and default branch protection${c.reset}`,
+    `${c.bold}kit gha-audit${c.reset}  ${c.dim}CI gates, action advisories, image tags and default branch protection${c.reset}`,
   );
   for (const r of results) {
     const mark =
