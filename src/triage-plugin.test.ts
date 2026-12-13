@@ -143,4 +143,24 @@ describe("kit triage skill: prose that names a package runner", () => {
     assert.doesNotMatch(out, /`uvx \(pinned,`/, out);
     assert.match(out, /scripts\/scan\.mjs:6: `npx @acme\/cli` runs the newest published version/);
   });
+
+  it("does not read a word with a comma as a package, and ends a package at a backtick", async (t) => {
+    // kit-research 100x-engineer-skill-vs-kit: 17 of 72 warnings on a skill pack were prose such
+    // as "links into npm's npx cache, which" (`npx cache,`); no npm or PyPI name holds a comma.
+    // A backtick ends a shell substitution or a template string, so the package is before it.
+    const out = await triagePlugin(t, {
+      "SKILL.md": SKILL,
+      "scripts/doctor.mjs": [
+        "warn(`links point into npm's npx cache, which a cache clean empties`);",
+        "const v = `npx @acme/tool`;",
+        "",
+      ].join("\n"),
+    });
+    if (out === null) return;
+    assert.doesNotMatch(out, /`npx cache,`/, out);
+    assert.match(
+      out,
+      /scripts\/doctor\.mjs:2: `npx @acme\/tool` runs the newest published version/,
+    );
+  });
 });
