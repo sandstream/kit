@@ -90,3 +90,32 @@ describe("gha-audit: untrusted event text (D1)", () => {
     assert.deepEqual(untrusted(safe), []);
   });
 });
+
+describe("gha-audit: untrusted event text in actions/github-script (CWE-94)", () => {
+  it("flags event text in actions/github-script's script, the JavaScript it runs (CWE-94)", () => {
+    const wf = [
+      "on: issue_comment",
+      "jobs:",
+      "  reply:",
+      "    steps:",
+      "      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1",
+      "        with:",
+      "          github-token: ${{ secrets.GITHUB_TOKEN }}",
+      "          script: |",
+      '            const body = "${{ github.event.comment.body }}"',
+      "            console.log(body)",
+      "      - uses: 'Actions/GitHub-Script@v7'",
+      "        with:",
+      '          script: console.log("${{ github.head_ref }}")',
+    ].join("\n");
+    assert.deepEqual(rows(wf), [
+      ["untrusted text in script: github.event.comment.body, job reply", "wf.yml:8"],
+      ["untrusted text in script: github.head_ref, job reply", "wf.yml:13"],
+    ]);
+    const [row] = untrusted(wf);
+    assert.equal(row.severity, "high");
+    assert.equal(row.rule?.id, "CWE-94");
+    assert.match(row.detail, /pasted into the actions\/github-script JavaScript before it runs/);
+    assert.match(row.suggestion ?? "", /process\.env/);
+  });
+});

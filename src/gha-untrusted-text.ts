@@ -8,14 +8,18 @@
  * `discussion` backdoor echoed `github.event.discussion.body` in `run:` (kit-research
  * `gemini-cli-actions-cve-2026-85259-vs-kit` D1, `attack-detection-rules-catalog-vs-kit` Plan 4).
  *
- * Three places, each its own row with `file:line`:
+ * Four places, each its own row with `file:line`:
  *   - `run:` of any step (the shell reads it);
+ *   - the `script:` input of `actions/github-script`, which GitHub's toolkit runs as JavaScript with
+ *     the job's token: the same injection as `run:`, in another language;
  *   - `env:` of an agent step (the agent reads it; for any other step `env:` is the safe way to pass
  *     such text, so it is not reported there);
  *   - any `with:` input of a known agent action (`prompt`, `direct_prompt`, `custom_instructions`, …).
- * The fields are in src/gha-agent-steps.ts. Not read: `with:` of other actions (such as
- * `actions/github-script`'s `script`), job- or workflow-level `env:`, and bracket syntax
- * (`github.event['issue']`). Pure.
+ * The fields are in src/gha-agent-steps.ts. Not read: `with:` of other actions (other script
+ * runners such as `amadevus/pwsh-script` are not listed yet), job- or workflow-level `env:`, local
+ * composite actions (an `action.yml` under `.github/actions`), text that reaches `run:` through a step output
+ * (`steps.x.outputs.y`), and bracket syntax (`github.event['issue']`) (kit-research
+ * `github-actions-script-injection-post-vs-kit`). Pure.
  */
 import type { SecurityCheckResult } from "./security-types.js";
 import {
@@ -32,6 +36,12 @@ const SHELL_RULE = {
   ref: "https://cwe.mitre.org/data/definitions/78.html",
   title: "Improper Neutralization of Special Elements used in an OS Command",
 };
+const CODE_RULE = {
+  id: "CWE-94",
+  source: "cwe" as const,
+  ref: "https://cwe.mitre.org/data/definitions/94.html",
+  title: "Improper Control of Generation of Code ('Code Injection')",
+};
 const PROMPT_RULE = {
   id: "CWE-1427",
   source: "cwe" as const,
@@ -42,7 +52,7 @@ const PROMPT_RULE = {
 interface Hit {
   name: string;
   line: number;
-  kind: "run" | "env" | "input";
+  kind: "run" | "script" | "env" | "input";
   field: string;
   job: string;
   agent?: string;
@@ -58,6 +68,26 @@ function runHits(step: WorkflowStep, file: string): Hit[] {
       job: step.job,
     })),
   );
+}
+
+/** Actions whose input is code they run, by repository, with that input. */
+const SCRIPT_ACTIONS: ReadonlyMap<string, string> = new Map([["actions/github-script", "script"]]);
+
+function scriptHits(step: WorkflowStep, file: string): Hit[] {
+  const repo = step.uses.split("@")[0].toLowerCase();
+  const input = SCRIPT_ACTIONS.get(repo);
+  if (!input) return [];
+  return step.with
+    .filter((w) => w.key === input)
+    .flatMap((w) =>
+      untrustedFields(w.value).map((field) => ({
+        name: `untrusted text in script: ${field}, job ${step.job} (${file})`,
+        line: w.line,
+        kind: "script" as const,
+        field,
+        job: step.job,
+      })),
+    );
 }
 
 function agentHits(step: WorkflowStep, file: string): Hit[] {
@@ -88,18 +118,34 @@ function detail(hit: Hit, file: string, more: number[]): string {
   const where = `${file}:${hit.line}${also}`;
   if (hit.kind === "run")
     return `${where}: \${{ ${hit.field} }} is pasted into the shell script before it runs, so ${WHO}, and with it part of the command`;
+  if (hit.kind === "script")
+    return `${where}: \${{ ${hit.field} }} is pasted into the actions/github-script JavaScript before it runs, so ${WHO}, and with it part of the code, which runs with the job's token`;
   const via = hit.kind === "env" ? "through the step's env" : "as an action input";
   return `${where}: \${{ ${hit.field} }} reaches the ${hit.agent} agent ${via}, so ${WHO} into the agent's instructions; an agent that can run commands or holds the job's secrets and token then acts for that person (CVE-2026-85259)`;
 }
 
 const SUGGEST_RUN =
   'pass the text through the step\'s env (`TITLE: ${{ github.event.issue.title }}`) and use it quoted (`"$TITLE"`), never inside `${{ }}` in the script';
+const SUGGEST_SCRIPT =
+  "pass the text through the step's env (`BODY: ${{ github.event.comment.body }}`) and read it as `process.env.BODY`, or read `context.payload` in the script; never put `${{ }}` of event text in `script:`";
 const SUGGEST_AGENT =
   "give the agent the text as data, not as its prompt: write it to a file with jq and let the prompt name the file; keep the agent's approvals on and its shell tools off, and give the job no secrets or write token it does not need";
 
+const SUGGEST = {
+  run: SUGGEST_RUN,
+  script: SUGGEST_SCRIPT,
+  env: SUGGEST_AGENT,
+  input: SUGGEST_AGENT,
+};
+const RULE = { run: SHELL_RULE, script: CODE_RULE, env: PROMPT_RULE, input: PROMPT_RULE };
+
 /** One row per place, field and job that expands untrusted text; repeats are listed as lines. */
 export function auditUntrustedText(content: string, file: string): SecurityCheckResult[] {
-  const hits = parseSteps(content).flatMap((s) => [...runHits(s, file), ...agentHits(s, file)]);
+  const hits = parseSteps(content).flatMap((s) => [
+    ...runHits(s, file),
+    ...scriptHits(s, file),
+    ...agentHits(s, file),
+  ]);
   const byName = new Map<string, Hit[]>();
   for (const h of hits) byName.set(h.name, [...(byName.get(h.name) ?? []), h]);
   return [...byName.values()].map(([first, ...rest]) => ({
@@ -112,7 +158,7 @@ export function auditUntrustedText(content: string, file: string): SecurityCheck
       file,
       rest.map((h) => h.line),
     ),
-    suggestion: first.kind === "run" ? SUGGEST_RUN : SUGGEST_AGENT,
-    rule: first.kind === "run" ? SHELL_RULE : PROMPT_RULE,
+    suggestion: SUGGEST[first.kind],
+    rule: RULE[first.kind],
   }));
 }
