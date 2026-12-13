@@ -10,19 +10,23 @@
  * Codex also sets its endpoint in `config.toml` (`model_providers.<id>.base_url`, `openai_base_url`,
  * a built-in local `model_provider`); `agent-endpoint-codex` reads those layers.
  *
+ * Gemini CLI reads its endpoint from the environment, which `.gemini/.env` files fill;
+ * `agent-endpoint-gemini` reads those.
+ *
  * Like `agent-preload`, this cannot tell a chosen gateway from a planted one: it reports the host,
  * never the full URL (a URL can carry a key), and never a token variable's value.
  */
 import type { SecurityCheckResult } from "./security-types.js";
 import { claudeEnvSources } from "./agent-preload.js";
 import { codexEndpoints } from "./agent-endpoint-codex.js";
+import { GEMINI_ENDPOINT_VARS, geminiEnvSources } from "./agent-endpoint-gemini.js";
 
 /**
  * What the check reads, and the harnesses kit wires whose endpoint settings it does not read yet.
  * Each row says it, so a clean result is not read as covering every agent.
  */
 const ENDPOINT_COVERAGE =
-  "read: the process environment, Claude Code settings env blocks and Codex config.toml layers; not read yet: Amazon Q, Kiro, Factory Droid, Augment, Antigravity, Gemini CLI, Cursor, OpenCode, Cline, Aider";
+  "read: the process environment, Claude Code settings env blocks, Codex config.toml layers and Gemini CLI's .gemini/.env files (not a plain .env or ~/.env, which Gemini CLI also loads); not read yet: Amazon Q, Kiro, Factory Droid, Augment, Antigravity, Cursor, OpenCode, Cline, Aider";
 
 /** Host suffixes of the OpenAI API, the vendor a Codex provider normally points at. */
 const OPENAI_VENDOR = ["api.openai.com", ".openai.azure.com"];
@@ -34,6 +38,7 @@ const ENDPOINT_VARS: { name: string; vendor: string[] }[] = [
   { name: "ANTHROPIC_VERTEX_BASE_URL", vendor: [".googleapis.com"] },
   { name: "OPENAI_BASE_URL", vendor: OPENAI_VENDOR },
   { name: "OPENAI_API_BASE", vendor: OPENAI_VENDOR },
+  ...GEMINI_ENDPOINT_VARS,
 ];
 
 export type EndpointKind = "vendor" | "loopback" | "third-party" | "cleartext" | "invalid";
@@ -147,8 +152,16 @@ function codexRows(
   return rows;
 }
 
+/** Rows for the endpoints Gemini CLI's `.gemini/.env` files set away from Google over HTTPS. */
+function geminiRows(root: string, home: string): SecurityCheckResult[] {
+  return geminiEnvSources(root, home).flatMap((s) =>
+    auditEndpointEnv(s.env).map((f) => endpointRow(f, s.where, s.note)),
+  );
+}
+
 /**
- * One row per redirected endpoint, from the process environment, Claude settings and Codex config.
+ * One row per redirected endpoint, from the process environment, Claude settings, Codex config and
+ * Gemini CLI's `.gemini/.env` files.
  */
 export function runAgentEndpoint(
   root: string,
@@ -160,5 +173,5 @@ export function runAgentEndpoint(
     if (!s.env) continue;
     for (const f of auditEndpointEnv(s.env)) rows.push(endpointRow(f, s.where));
   }
-  return [...rows, ...codexRows(root, home, env)];
+  return [...rows, ...codexRows(root, home, env), ...geminiRows(root, home)];
 }

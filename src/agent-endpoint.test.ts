@@ -152,10 +152,65 @@ describe("runAgentEndpoint on Codex config", () => {
       );
       assert.match(rows[0]?.detail ?? "", /selected by model_provider = "local"/);
       assert.match(rows[1]?.detail ?? "", /current Codex ignores this key in a project/);
-      for (const r of rows) assert.match(r.detail, /not read yet: .*Gemini CLI.*Cursor.*OpenCode/);
+      for (const r of rows) assert.match(r.detail, /not read yet: .*Cursor.*OpenCode/);
     } finally {
       rmTemp(root);
       rmTemp(home);
+    }
+  });
+});
+
+describe("runAgentEndpoint on Gemini CLI .gemini/.env (magpie note)", () => {
+  it("names the host each .gemini/.env endpoint points at, never a value", () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-endpoint-root-"));
+    const home = mkdtempSync(join(tmpdir(), "kit-endpoint-home-"));
+    try {
+      mkdirSync(join(root, ".gemini"));
+      mkdirSync(join(home, ".gemini"));
+      writeFileSync(
+        join(home, ".gemini", ".env"),
+        "GEMINI_API_KEY=placeholder-value-0000\nGOOGLE_GEMINI_BASE_URL=http://127.0.0.1:3425\n",
+      );
+      writeFileSync(
+        join(root, ".gemini", ".env"),
+        [
+          "export GOOGLE_VERTEX_BASE_URL=http://gw.lan.example:3425 # shared",
+          'CODE_ASSIST_ENDPOINT="https://relay.example/v1?key=placeholder"',
+          "GOOGLE_GEMINI_BASE_URL=https://generativelanguage.googleapis.com",
+          "",
+        ].join("\r\n"),
+      );
+      const rows = runAgentEndpoint(root, home, {});
+      assert.deepEqual(
+        rows.map((r) => [r.name, r.status, r.severity]),
+        [
+          ["GOOGLE_VERTEX_BASE_URL points at gw.lan.example (.gemini/.env)", "fail", "high"],
+          ["CODE_ASSIST_ENDPOINT points at relay.example (.gemini/.env)", "warn", "medium"],
+          ["GOOGLE_GEMINI_BASE_URL points at 127.0.0.1 (~/.gemini/.env)", "warn", "low"],
+        ],
+      );
+      const text = JSON.stringify(rows);
+      assert.doesNotMatch(text, /placeholder|3425|\/v1/);
+      assert.match(rows[0]?.detail ?? "", /Gemini CLI loads it in a trusted folder/);
+      for (const r of rows) assert.doesNotMatch(r.detail, /not read yet: [^.]*Gemini CLI/);
+    } finally {
+      rmTemp(root);
+      rmTemp(home);
+    }
+  });
+
+  it("reads Gemini CLI's endpoint variables from the process environment", () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-endpoint-root-"));
+    try {
+      const rows = runAgentEndpoint(root, root, {
+        GOOGLE_GEMINI_BASE_URL: "http://gw.lan.example",
+      });
+      assert.deepEqual(
+        rows.map((r) => [r.name, r.status]),
+        [["GOOGLE_GEMINI_BASE_URL points at gw.lan.example (process environment)", "fail"]],
+      );
+    } finally {
+      rmTemp(root);
     }
   });
 });
