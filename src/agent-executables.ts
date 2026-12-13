@@ -12,6 +12,7 @@ import { readdirSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 import { fileExecutableFormat } from "./utils/native-executable.js";
+import { CONTAIN_BEFORE_REVOKE } from "./contain-before-revoke.js";
 
 const MAX_DEPTH = 8;
 const MAX_FILES = 5000;
@@ -52,7 +53,6 @@ export function executablesRow(label: string, dir: string): SecurityCheckResult 
     status: "warn",
     severity: "high",
     detail: `${found.length} native executable(s): ${found.slice(0, SHOWN).join(", ")}${more}. kit reads text and cannot judge compiled code`,
-    suggestion:
-      "remove it unless you trust its source; if it has already run on this machine, treat the machine as compromised: rotate credentials (GitHub tokens first) and reimage it",
+    suggestion: `remove it unless you trust its source; if it has already run on this machine, treat the machine as compromised. ${CONTAIN_BEFORE_REVOKE} Then rotate credentials (GitHub tokens first) and reimage it.`,
   };
 }

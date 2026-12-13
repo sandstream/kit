@@ -50,6 +50,7 @@ import {
   readIncidentKey,
   resolveIncidentProject,
 } from "./secrets-incident-key.js";
+import { CONTAIN_BEFORE_REVOKE } from "./contain-before-revoke.js";
 
 /** A vendor-CLI identity verdict. `unpinned` means no pin check ran (see {@link noCliPinCheck}). */
 export interface CliIdentityVerdict {
@@ -207,9 +208,8 @@ function printPlan(backend: string, entries: InventoryEntry[], deps: IncidentDep
   deps.out(
     `${c.dim}Rotation plan: run each command yourself. kit does not rotate remote${c.reset}`,
   );
-  deps.out(
-    `${c.dim}credentials in a batch; minting and revoking stay a person's step.${c.reset}\n`,
-  );
+  deps.out(`${c.dim}credentials in a batch; minting and revoking stay a person's step.${c.reset}`);
+  deps.out(`${c.yellow}!${c.reset} ${CONTAIN_BEFORE_REVOKE}\n`);
   for (const e of entries) {
     deps.out(`  ${c.bold}${e.name}${c.reset}  ${c.dim}(${e.rotation.kind})${c.reset}`);
     deps.out(`    ${e.rotation.command}`);

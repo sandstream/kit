@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { rmTemp } from "../temp-cleanup.test-support.js";
+import { CONTAIN_BEFORE_REVOKE } from "../contain-before-revoke.js";
 
 test("kit security scan-transcripts requires complete evidence for a clean result", (t) => {
   const root = mkdtempSync(join(tmpdir(), "kit-transcript-command-"));
@@ -65,5 +66,6 @@ test("kit security scan-transcripts requires complete evidence for a clean resul
   assert.equal(finding.status, 1);
   assert.match(finding.stderr, /Coverage unverified.*oversized/);
   assert.match(finding.stderr, /session\.jsonl.*line 2 aws-access-key/);
+  assert.ok(finding.stderr.includes(CONTAIN_BEFORE_REVOKE), "contain first");
   assert.ok(!finding.stderr.includes(credential));
 });
