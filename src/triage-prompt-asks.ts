@@ -291,25 +291,28 @@ function nixAsk(line: number, via: string, word: string): PromptAsk {
   };
 }
 
+/** `nix-env -i|-iA|--install <name…>`. */
+function nixEnvAsks(line: number, words: string[]): PromptAsk[] | undefined {
+  const op = words.findIndex((w) => w === "--install" || /^-[a-zA-Z]*i[a-zA-Z]*$/.test(w));
+  if (op < 0) return undefined;
+  const names = words.slice(op + 1).filter((w) => !w.startsWith("-"));
+  return names.map((name) => nixAsk(line, "nix-env -i", name));
+}
+
+/** The Nix subcommand at the start of `words` (after `nix`), or undefined. */
+function nixVerb(words: string[]): string | undefined {
+  const two = `${words[1]} ${words[2]}`;
+  if (Object.hasOwn(NIX_VERBS, two)) return two;
+  return Object.hasOwn(NIX_VERBS, words[1] ?? "") ? words[1] : undefined;
+}
+
 /** `nix profile install|add`, `nix run|shell|develop` and `nix-env -i|-iA|--install`. */
 function nixAsks(line: number, words: string[]): PromptAsk[] | undefined {
-  if (words[0] === "nix-env") {
-    const op = words.findIndex((w) => w === "--install" || /^-[a-zA-Z]*i[a-zA-Z]*$/.test(w));
-    if (op < 0) return undefined;
-    const names = words.slice(op + 1).filter((w) => !w.startsWith("-"));
-    return names.map((name) => nixAsk(line, "nix-env -i", name));
-  }
-  if (words[0] !== "nix") return undefined;
-  const two = `${words[1]} ${words[2]}`;
-  const verb = Object.hasOwn(NIX_VERBS, two)
-    ? two
-    : Object.hasOwn(NIX_VERBS, words[1] ?? "")
-      ? words[1]
-      : undefined;
+  if (words[0] === "nix-env") return nixEnvAsks(line, words);
+  const verb = words[0] === "nix" ? nixVerb(words) : undefined;
   if (!verb) return undefined;
   const rest = words.slice(1 + verb.split(" ").length);
-  const via =
-    verb === "profile install" || verb === "profile add" ? `nix ${verb}` : `nix ${verb} (runs it)`;
+  const via = verb.startsWith("profile") ? `nix ${verb}` : `nix ${verb} (runs it)`;
   return nixInstallables(rest, NIX_VERBS[verb]).map((word) => nixAsk(line, via, word));
 }
 
@@ -353,30 +356,34 @@ const IMAGE_VALUE_FLAGS = new Set([
 ]);
 const IMAGE_DIGEST = /@sha256:[0-9a-f]{64}$/i;
 
+/** The image a `run|create|pull` names: its first positional, or undefined when it is not one. */
+function imageArg(args: string[]): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    if (IMAGE_VALUE_FLAGS.has(args[i])) i++;
+    else if (!args[i].startsWith("-"))
+      return SPEC.test(args[i]) && !NOT_A_PACKAGE.test(args[i]) ? args[i] : undefined;
+  }
+  return undefined;
+}
+
 /** `docker|podman [container|image] run|create|pull <image>`: the image, unpinned without a digest. */
 function imageAsks(line: number, words: string[]): PromptAsk[] | undefined {
   if (words[0] !== "docker" && words[0] !== "podman") return undefined;
   const at = words[1] === "container" || words[1] === "image" ? 2 : 1;
   if (!["run", "create", "pull"].includes(words[at] ?? "")) return undefined;
+  const image = imageArg(words.slice(at + 1));
+  if (!image) return [];
   const via = `${words[0]} ${words[at]}`;
-  const args = words.slice(at + 1);
-  for (let i = 0; i < args.length; i++) {
-    if (IMAGE_VALUE_FLAGS.has(args[i])) i++;
-    else if (args[i].startsWith("-")) continue;
-    else if (!SPEC.test(args[i]) || NOT_A_PACKAGE.test(args[i])) return [];
-    else
-      return [
-        {
-          line,
-          kind: "package",
-          via: words[at] === "pull" ? via : `${via} (runs it)`,
-          target: display(args[i]),
-          unpinned: !IMAGE_DIGEST.test(args[i]),
-          next: `kit triage docker ${display(args[i])}`,
-        },
-      ];
-  }
-  return [];
+  return [
+    {
+      line,
+      kind: "package",
+      via: words[at] === "pull" ? via : `${via} (runs it)`,
+      target: display(image),
+      unpinned: !IMAGE_DIGEST.test(image),
+      next: `kit triage docker ${display(image)}`,
+    },
+  ];
 }
 
 function commandAsks(line: number, command: string): PromptAsk[] {
