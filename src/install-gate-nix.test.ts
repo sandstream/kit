@@ -16,21 +16,12 @@ import { nixSource } from "./install-gate-nix.js";
 
 describe("nixSource: where a flake reference comes from", () => {
   const cases: Array<[string, unknown]> = [
-    ["github:example-owner/example-tool", { ref: "github:example-owner/example-tool" }],
-    ["github:example-owner/example-tool/v1.2.3#cli", { ref: "github:example-owner/example-tool" }],
-    ["github:example-owner/example-tool?dir=sub", { ref: "github:example-owner/example-tool" }],
-    [
-      "git+https://github.com/example-owner/example-tool.git?ref=main",
-      { ref: "github:example-owner/example-tool" },
-    ],
-    [
-      "git+ssh://git@github.com/example-owner/example-tool",
-      { ref: "github:example-owner/example-tool" },
-    ],
-    [
-      "https://github.com/example-owner/example-tool/archive/main.tar.gz",
-      { ref: "github:example-owner/example-tool" },
-    ],
+    ["github:ex/tool", { ref: "github:ex/tool" }],
+    ["github:ex/tool/v1.2.3#cli", { ref: "github:ex/tool" }],
+    ["github:ex/tool?dir=sub", { ref: "github:ex/tool" }],
+    ["git+https://github.com/ex/tool.git?ref=main", { ref: "github:ex/tool" }],
+    ["git+ssh://git@github.com/ex/tool", { ref: "github:ex/tool" }],
+    ["https://github.com/ex/tool/archive/main.tar.gz", { ref: "github:ex/tool" }],
     ["nixpkgs#hello", { nixpkgs: "nixpkgs#hello" }],
     ["nixpkgs/nixos-24.05#hello", { nixpkgs: "nixpkgs/nixos-24.05#hello" }],
     [
@@ -41,19 +32,16 @@ describe("nixSource: where a flake reference comes from", () => {
     ["./tools/flake", { local: true }],
     ["path:/srv/flake", { local: true }],
     ["/nix/store/0000-example", { local: true }],
-    [
-      "gitlab:example-owner/example-tool",
-      { unverifiable: "nix-source:gitlab:example-owner/example-tool" },
-    ],
+    ["gitlab:ex/tool", { unverifiable: "nix-source:gitlab:ex/tool" }],
     [
       "git+https://git.example.com/tool",
       { unverifiable: "nix-source:git+https://git.example.com/tool" },
     ],
     [
-      "github:example-owner/example-tool?host=git.example.com",
-      { unverifiable: "nix-source:github:example-owner/example-tool?host=git.example.com" },
+      "github:ex/tool?host=git.example.com",
+      { unverifiable: "nix-source:github:ex/tool?host=git.example.com" },
     ],
-    ["example-registry-name#tool", { unverifiable: "nix-source:example-registry-name#tool" }],
+    ["ex-registry#tool", { unverifiable: "nix-source:ex-registry#tool" }],
     ["github:$OWNER/tool", { unverifiable: "nix-source:github:$OWNER/tool" }],
   ];
   for (const [word, want] of cases) it(word, () => assert.deepEqual(nixSource(word), want));
@@ -61,48 +49,21 @@ describe("nixSource: where a flake reference comes from", () => {
 
 describe("parseInstallCommand: nix commands", () => {
   const refs: Array<[string, string[]]> = [
+    ["nix profile install github:ex/tool", ["github:ex/tool"]],
+    ["nix profile add github:ex/tool#cli", ["github:ex/tool"]],
     [
-      "nix profile install github:example-owner/example-tool",
-      ["github:example-owner/example-tool"],
+      "nix --extra-experimental-features 'nix-command flakes' profile install github:ex/tool",
+      ["github:ex/tool"],
     ],
-    [
-      "nix profile add github:example-owner/example-tool#cli",
-      ["github:example-owner/example-tool"],
-    ],
-    [
-      "nix --extra-experimental-features 'nix-command flakes' profile install github:example-owner/example-tool",
-      ["github:example-owner/example-tool"],
-    ],
-    [
-      "nix run github:example-owner/example-tool -- --flag github:other/thing",
-      ["github:example-owner/example-tool"],
-    ],
-    [
-      "nix run github:example-owner/example-tool github:other/arg",
-      ["github:example-owner/example-tool"],
-    ],
-    [
-      "nix shell github:example-owner/a github:example-owner/b",
-      ["github:example-owner/a", "github:example-owner/b"],
-    ],
-    ["nix develop github:example-owner/example-tool", ["github:example-owner/example-tool"]],
-    [
-      "nix-env -if https://github.com/example-owner/example-tool/archive/main.tar.gz",
-      ["github:example-owner/example-tool"],
-    ],
-    [
-      "nix-env -i -f https://github.com/example-owner/example-tool/archive/main.tar.gz -A cli",
-      ["github:example-owner/example-tool"],
-    ],
-    [
-      "sudo nix profile install github:example-owner/example-tool",
-      ["github:example-owner/example-tool"],
-    ],
-    ["sh -c 'nix run github:example-owner/example-tool'", ["github:example-owner/example-tool"]],
-    [
-      "nix run nixpkgs#hello --override-input nixpkgs github:example-owner/fork",
-      ["github:example-owner/fork"],
-    ],
+    ["nix run github:ex/tool -- --flag github:other/thing", ["github:ex/tool"]],
+    ["nix run github:ex/tool github:other/arg", ["github:ex/tool"]],
+    ["nix shell github:ex/a github:ex/b", ["github:ex/a", "github:ex/b"]],
+    ["nix develop github:ex/tool", ["github:ex/tool"]],
+    ["nix-env -if https://github.com/ex/tool/archive/main.tar.gz", ["github:ex/tool"]],
+    ["nix-env -i -f https://github.com/ex/tool/archive/main.tar.gz -A cli", ["github:ex/tool"]],
+    ["sudo nix profile install github:ex/tool", ["github:ex/tool"]],
+    ["sh -c 'nix run github:ex/tool'", ["github:ex/tool"]],
+    ["nix run nixpkgs#hello --override-input nixpkgs github:ex/fork", ["github:ex/fork"]],
   ];
   for (const [command, want] of refs) {
     it(`triages ${command}`, () => {
@@ -114,11 +75,8 @@ describe("parseInstallCommand: nix commands", () => {
   }
 
   const refusedCases: Array<[string, string]> = [
-    [
-      "nix profile install gitlab:example-owner/example-tool",
-      "nix-source:gitlab:example-owner/example-tool",
-    ],
-    ["nix run example-registry-name", "nix-source:example-registry-name"],
+    ["nix profile install gitlab:ex/tool", "nix-source:gitlab:ex/tool"],
+    ["nix run ex-registry", "nix-source:ex-registry"],
     ["nix profile install --expr 'import ./x.nix'", "nix-source:--expr"],
     ["nix-env -i -E 'f: f'", "nix-source:--expr"],
     ["nix-env -if https://example.com/tool.tar.gz", "nix-source:https://example.com/tool.tar.gz"],
@@ -155,7 +113,7 @@ describe("parseInstallCommand: nix commands", () => {
     "nix run .#dev",
     "nix develop",
     "nix profile install ./flake",
-    "nix build github:example-owner/example-tool",
+    "nix build github:ex/tool",
     "nix flake update",
     "nix-env -q",
     "nix-env -e hello",
@@ -255,38 +213,30 @@ mock.module(${JSON.stringify(triage)}, {
   }
 
   it("triages a GitHub flake as its repository and allows it when triage passes", () => {
-    for (const [harness, input] of shapes(
-      "nix profile install github:example-owner/example-tool",
-    )) {
+    for (const [harness, input] of shapes("nix profile install github:ex/tool")) {
       const r = gate(input);
       assert.equal(r.status, 0, `${harness}: ${r.stderr}`);
-      assert.match(
-        r.stderr,
-        /FIXTURE_TRIAGE repo:https:\/\/github\.com\/example-owner\/example-tool/,
-        harness,
-      );
+      assert.match(r.stderr, /FIXTURE_TRIAGE repo:https:\/\/github\.com\/ex\/tool/, harness);
     }
   });
 
   it("refuses a GitHub flake whose repository triage does not pass", () => {
-    for (const [harness, input] of shapes("nix run github:example-owner/held-tool")) {
+    for (const [harness, input] of shapes("nix run github:ex/held-tool")) {
       const r = gate(input);
       assert.equal(r.status, 2, `${harness}: ${r.stderr}`);
       assert.match(
         r.stderr,
-        /triage did not pass \(repo https:\/\/github\.com\/example-owner\/held-tool\)/,
+        /triage did not pass \(repo https:\/\/github\.com\/ex\/held-tool\)/,
         harness,
       );
     }
   });
 
   it("refuses a source kit cannot read, with the next step", () => {
-    for (const [harness, input] of shapes(
-      "nix profile install gitlab:example-owner/example-tool",
-    )) {
+    for (const [harness, input] of shapes("nix profile install gitlab:ex/tool")) {
       const r = gate(input);
       assert.equal(r.status, 2, `${harness}: ${r.stderr}`);
-      assert.match(r.stderr, /UNVERIFIED SOURCE: gitlab:example-owner\/example-tool/, harness);
+      assert.match(r.stderr, /UNVERIFIED SOURCE: gitlab:ex\/tool/, harness);
       assert.match(r.stderr, /`github:owner\/repo`/, harness);
       assert.doesNotMatch(r.stderr, /FIXTURE_TRIAGE/, harness);
     }
@@ -309,7 +259,7 @@ mock.module(${JSON.stringify(triage)}, {
     const r = gate({
       hook_event_name: "PreToolUse",
       tool_name: "Bash",
-      tool_input: { command: ["nix", "run", "github:example-owner/held-tool"] },
+      tool_input: { command: ["nix", "run", "github:ex/held-tool"] },
     });
     assert.equal(r.status, 2, r.stderr);
   });

@@ -114,17 +114,33 @@ interface Operands {
   inputs: string[];
 }
 
-function readOption(args: readonly string[], i: number, out: Operands): number {
+/** What an option tells the gate: the file it reads, an expression, or a flake input it names. */
+const OPTION_ROLES: Record<string, (out: Operands, values: readonly string[]) => void> = {
+  "--file": (out, v) => (out.file = v[0] ?? ""),
+  "-f": (out, v) => (out.file = v[0] ?? ""),
+  "--expr": (out) => (out.expr = true),
+  "-E": (out) => (out.expr = true),
+  "--override-input": (out, v) => out.inputs.push(v[1] ?? ""),
+  "--override-flake": (out, v) => out.inputs.push(v[1] ?? ""),
+  "--inputs-from": (out, v) => out.inputs.push(v[0] ?? ""),
+};
+
+/** The option at `i`: its name, its values, and the index of its last word. */
+function optionAt(
+  args: readonly string[],
+  i: number,
+): { flag: string; values: string[]; last: number } {
   const tok = args[i];
-  const eq = tok.indexOf("=");
-  const flag = eq > 0 && tok.startsWith("--") ? tok.slice(0, eq) : tok;
-  const arity = VALUE_ARITY.get(flag) ?? 0;
-  const values = eq > 0 && flag !== tok ? [tok.slice(eq + 1)] : args.slice(i + 1, i + 1 + arity);
-  if (flag === "--file" || flag === "-f") out.file = values[0] ?? "";
-  if (flag === "--expr" || flag === "-E") out.expr = true;
-  if (flag === "--override-input" || flag === "--override-flake") out.inputs.push(values[1] ?? "");
-  if (flag === "--inputs-from") out.inputs.push(values[0] ?? "");
-  return eq > 0 && flag !== tok ? i : i + arity;
+  const eq = tok.startsWith("--") ? tok.indexOf("=") : -1;
+  if (eq > 0) return { flag: tok.slice(0, eq), values: [tok.slice(eq + 1)], last: i };
+  const arity = VALUE_ARITY.get(tok) ?? 0;
+  return { flag: tok, values: args.slice(i + 1, i + 1 + arity), last: i + arity };
+}
+
+function readOption(args: readonly string[], i: number, out: Operands): number {
+  const { flag, values, last } = optionAt(args, i);
+  if (Object.hasOwn(OPTION_ROLES, flag)) OPTION_ROLES[flag](out, values);
+  return last;
 }
 
 function operands(args: readonly string[], count: "many" | "one"): Operands {
@@ -241,9 +257,14 @@ function nixEnvCommand(tokens: readonly string[], probe: NixProbe): boolean {
 
 /**
  * Record a Nix segment on `probe`. `tokens` are the segment's words, de-quoted, with the binary's
- * base name first. Returns true when the segment was a Nix install or run.
+ * base name first. Returns true when the segment was a Nix install or run. `env` (the words before
+ * the command) is not read: `NIX_CONFIG` can change nix settings that kit does not read.
  */
-export function nixInstall(tokens: readonly string[], probe: NixProbe): boolean {
+export function nixInstall(
+  tokens: readonly string[],
+  probe: NixProbe,
+  env: readonly string[] = [],
+): boolean {
   if (tokens[0] === "nix") return nixCommand(tokens, probe);
   if (tokens[0] === "nix-env") return nixEnvCommand(tokens, probe);
   return false;

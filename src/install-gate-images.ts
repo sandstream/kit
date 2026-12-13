@@ -134,6 +134,12 @@ function display(image: string): string {
   return image.length > 120 ? `${image.slice(0, 117)}...` : image;
 }
 
+/** The notes for a segment: one for an image without a digest, none otherwise. */
+export function unpinnedImageNotes(tokens: readonly string[]): string[] {
+  const note = unpinnedImageNote(tokens);
+  return note ? [note] : [];
+}
+
 /**
  * The note for a `docker|podman run|create|pull` segment whose image has no digest, or null.
  * `tokens` are the segment's words, de-quoted, with the binary's base name first.

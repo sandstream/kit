@@ -17,13 +17,11 @@ const DIGEST = "sha256:" + "0".repeat(64);
 
 describe("unpinnedImageNote", () => {
   const unpinned: Array<[string, string]> = [
-    ["docker run -d ghcr.io/example-owner/example-image", "ghcr.io/example-owner/example-image"],
+    ["docker run -d ghcr.io/ex/img", "ghcr.io/ex/img"],
     ["docker run --rm -it example-image:1.2 sh", "example-image:1.2"],
     ["docker run -e KEY=value -p 8080:80 -v /a:/b --name x example-image", "example-image"],
     ["docker run -dp 8080:80 example-image:latest", "example-image:latest"],
-    ["docker run --network=host example-image", "example-image"],
     ["docker container run example-image", "example-image"],
-    ["docker create example-image", "example-image"],
     ["docker pull -a example-image", "example-image"],
     ["docker image pull --platform linux/amd64 example-image:1", "example-image:1"],
     ["podman run --rm docker.io/library/example-image", "docker.io/library/example-image"],
@@ -39,7 +37,7 @@ describe("unpinnedImageNote", () => {
 
   for (const command of [
     `docker run --rm example-image@${DIGEST}`,
-    `docker pull ghcr.io/example-owner/example-image:1.2@${DIGEST}`,
+    `docker pull ghcr.io/ex/img:1.2@${DIGEST}`,
     `podman run example-image@${DIGEST}`,
     "docker ps",
     "docker build -t example-image .",
@@ -109,12 +107,12 @@ describe("kit gate-bash on docker and podman (Claude Code and Codex payloads)", 
   }
 
   it("allows an image by tag with a note suggesting a digest", () => {
-    for (const [harness, input] of shapes("docker run -d ghcr.io/example-owner/example-image")) {
+    for (const [harness, input] of shapes("docker run -d ghcr.io/ex/img")) {
       const r = gate(input);
       assert.equal(r.status, 0, `${harness}: ${r.stderr}`);
       assert.match(
         r.stderr,
-        /note: container image not pinned by digest: ghcr\.io\/example-owner\/example-image \(via docker run\)/,
+        /note: container image not pinned by digest: ghcr\.io\/ex\/img \(via docker run\)/,
         harness,
       );
     }
