@@ -360,6 +360,8 @@ def _triage_skill_file(rep, path, scan_dir, label):
     _plugin_scan().frontmatter_hooks(rep, f"{label}SKILL.md", text)
     _render_time_commands(rep, f"{label}SKILL.md", text)
     signals = {"conceal": _conceal_lines(rep, f"{label}SKILL.md", text), "credential-payload": []}
+    if "credential-payload" in _plugin_scan().scan_markdown_scripts(rep, f"{label}SKILL.md", text):
+        signals["credential-payload"].append(f"{label}SKILL.md")
     _named_files(rep, os.path.dirname(path), text, scan_dir, label)
     if scan_dir:
         _scan_other_files(rep, os.path.dirname(path), path, label, signals)
@@ -517,7 +519,12 @@ def _scan_other_files(rep, skill_dir, skill_md, label="", signals=None):
 
 def _judge_skill_file(rep, plugin, where, body, signals):
     _secrets_in(rep, where, body)
+    if where.endswith(".json"):
+        return
     if where.endswith(".md"):
         signals["conceal"] += _conceal_lines(rep, where, body)
-    elif not where.endswith(".json") and "credential-payload" in plugin._scan_script(rep, where, body):
+        hits = plugin.scan_markdown_scripts(rep, where, body)  # a script shipped as Markdown
+    else:
+        hits = plugin._scan_script(rep, where, body)
+    if "credential-payload" in hits:
         signals["credential-payload"].append(where)
