@@ -22,7 +22,7 @@
  * parseTscOutput, …) unit-tested against fixture output — no tool needed.
  */
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { resolveToolBin } from "./utils/resolveTool.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
 import type { StandardsCheckResult } from "./check-standards.js";
@@ -621,24 +621,12 @@ export async function checkStandardsSpecific(
   return results;
 }
 
-function relPath(cwd: string, p: string): string {
+/**
+ * `p` relative to `cwd`, with `/` between segments whatever the platform: a baseline key
+ * frozen on Windows must match the same finding checked on Linux (`pathSep` is injectable
+ * for tests; it defaults to the native separator).
+ */
+export function relPath(cwd: string, p: string, pathSep: string = sep): string {
   const norm = p.startsWith(cwd) ? p.slice(cwd.length).replace(/^[/\\]+/, "") : p;
-  return norm || p;
-}
-
-/** Snapshot current specific findings for `kit baseline freeze` (net-new thereafter). */
-export async function collectSpecificKeys(
-  cwd: string,
-  language: string,
-  enabled?: Record<string, boolean>,
-): Promise<string[]> {
-  const scan = await scanSpecific(cwd, language, enabled);
-  const keys: string[] = [];
-  for (const run of scan.runs) {
-    if (run.didNotRun) continue;
-    for (const f of run.findings) {
-      keys.push(specificKey(language, run.spec.id, { ...f, file: relPath(cwd, f.file) }));
-    }
-  }
-  return keys;
+  return (norm || p).split(pathSep).join("/");
 }
