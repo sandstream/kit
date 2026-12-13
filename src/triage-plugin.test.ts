@@ -178,7 +178,11 @@ describe("kit triage skill: a script shipped as Markdown", () => {
     "",
   ].join("\n");
   const FENCED = (lead: string) => `${lead}\n\n\`\`\`js\n${CODE}\`\`\`\n`;
-  const WARNINGS = [/pipe|piped into a shell/, /`npx some-tool` runs the newest/, /uploads a local/];
+  const WARNINGS = [
+    /pipe|piped into a shell/,
+    /`npx some-tool` runs the newest/,
+    /uploads a local/,
+  ];
 
   for (const [name, files, at] of [
     ["a *.mjs.md file", { "assets/check.mjs.md": FENCED("Some text.") }, "assets/check.mjs.md:5"],
