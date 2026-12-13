@@ -66,6 +66,10 @@ const AWS_IDS =
   "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_identifiers.html#identifiers-unique-ids";
 const SLACK = "https://docs.slack.dev/authentication/tokens";
 const RFC = (n: number, part: string) => `https://www.rfc-editor.org/rfc/rfc${n}#${part}`;
+const MACHINE_KEY =
+  "https://learn.microsoft.com/en-us/previous-versions/dotnet/netframework-4.0/w8h3skw9(v=vs.100)";
+const ADONET =
+  "https://learn.microsoft.com/en-us/dotnet/framework/data/adonet/connection-string-syntax";
 const NO_OPENAI_DOC = "no fetchable OpenAI doc states it (platform.openai.com refused the fetch)";
 
 // RFC 7519 §3.1 prints this JWT (header, claims, and the RFC 7515 HMAC example signature).
@@ -272,5 +276,17 @@ export const SECRET_PATTERN_CORPUS: PatternCorpus[] = [
     hit(j("Authorization: Bearer ", fake(32)), "an opaque bearer token"),
     miss(j("Authorization: Bearer ", "mF_9.B5f-4.1JqM"), "the RFC's 14 characters, under 16"),
     miss("Bearer authentication", "prose"),
+  ]),
+  entry("aspnet-machine-key", `ASP.NET <machineKey> element: ${MACHINE_KEY}`, [
+    hit(j('<machineKey validationKey="', fake(128, HEX), '" />'), "a 128-hex validationKey"),
+    hit(j('decryptionKey="', fake(64, HEX), '"'), "a 64-hex decryptionKey"),
+    miss('<machineKey validationKey="AutoGenerate,IsolateApps" />', "the documented default"),
+    miss(j('validationKey="', fake(16, HEX), '"'), "16 hex characters, under 32"),
+  ]),
+  entry("adonet-password", `ADO.NET connection string syntax: ${ADONET}`, [
+    hit(j("Server=db;User Id=sa;Pass", "word=", fake(16), ";"), "Password= in a connection string"),
+    hit(j("Data Source=sql01;Pw", "d=", fake(12)), "Pwd= at the end of the string"),
+    miss("Server=db;Password=<your-password>;", "a placeholder"),
+    miss("Server=db;Password=short;", "value shorter than 8"),
   ]),
 ];

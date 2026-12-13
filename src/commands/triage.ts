@@ -113,7 +113,7 @@ const HELP_ROWS = [
   "  kit triage check-deps                Pre-commit gate: fail if staged deps lack triage entries",
   "  kit triage check-skills              Pre-commit gate: fail if staged skills lack a --deep triage entry",
   "  kit triage instructions [path]       Read agent instruction files (CLAUDE.md, AGENTS.md, SKILL.md …) for planted attacks",
-  '  kit triage prompt "<text>"|-        Read a pasted install prompt (or stdin) for planted attacks, URLs and repos; fetches nothing',
+  '  kit triage prompt "<text>"|-        Read a pasted install prompt (or stdin) for planted attacks, URLs, repos and what it asks to install, hook or write; --json; fetches nothing',
   "  kit triage pkg <file.pkg>            Check a macOS installer: checksum, publisher Team ID, notarization (macOS)",
   "  kit triage release <url|file>        Check a prebuilt release archive or binary: checksum, signature, age, repository, members",
   "  kit triage review [--json] [--enforce] [--since <date>]  Re-check past PASS receipts: false passes (flagged later) and missed-known (flagged before)",

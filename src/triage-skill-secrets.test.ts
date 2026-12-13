@@ -112,3 +112,43 @@ describe("kit triage skill: secret scan", () => {
     assert.match(out, /not scanned \(binary, symlink or over 1 MB\): assets\/blob\.bin/);
   });
 });
+
+// kit-research 100x-engineer-skill-vs-kit: an `AKIA` placeholder in a skill pack's own tests failed
+// the pack CRITICAL. In a test or fixture path it is an example: a warning that names the file, as a
+// "name, then value" match in someone else's plugin is (src/agent-audit-user.ts). Elsewhere the same
+// key still fails the triage.
+describe("kit triage skill: a credential shape in a test or fixture file", () => {
+  const KEY = `AKIA${"Q".repeat(16)}`;
+  const TEST_FILES = [
+    "scripts/test/a.mjs",
+    "scripts/tests/a.mjs",
+    "scripts/__tests__/a.mjs",
+    "scripts/fixtures/a.json",
+    "scripts/testdata/a.txt",
+    "scripts/rules.test.mjs",
+    "scripts/rules.spec.ts",
+  ];
+
+  it("reports it as an example warning, not a critical", async (t) => {
+    const files: Record<string, string> = { "SKILL.md": `${FRONTMATTER}Body.\n` };
+    for (const rel of TEST_FILES) files[rel] = `const key = "${KEY}";\n`;
+    const out = await triageSkill(t, files);
+    if (out === null) return;
+    for (const rel of TEST_FILES)
+      assert.ok(out.includes(`WARNING: example secret in ${rel}: AWS access key`), out);
+    assert.doesNotMatch(out, /CRITICAL/, out);
+    assert.match(out, /TRIAGE PASSED/);
+  });
+
+  it("still fails the same key outside a test path", async (t) => {
+    const out = await triageSkill(t, {
+      "SKILL.md": `${FRONTMATTER}Body.\n`,
+      "scripts/testing/a.mjs": `const key = "${KEY}";\n`,
+      "scripts/latest.mjs": `const key = "${KEY}";\n`,
+    });
+    if (out === null) return;
+    assert.match(out, /CRITICAL: possible secret in scripts\/testing\/a\.mjs: AWS access key/);
+    assert.match(out, /CRITICAL: possible secret in scripts\/latest\.mjs: AWS access key/);
+    assert.match(out, /TRIAGE FAILED/);
+  });
+});

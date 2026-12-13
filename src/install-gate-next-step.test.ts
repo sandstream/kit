@@ -52,6 +52,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "deletes an unmerged branch": { command: "git branch -D topic" },
   "recursive delete of what cannot be rebuilt": { command: "rm -rf /" },
   "production deploy": { command: "vercel --prod" },
+  "deploy (preview)": { command: "netlify deploy" },
   "package publish": { command: "npm publish" },
   "cloud resource deletion": { command: "aws s3 rb s3://example-bucket" },
   "infrastructure change with approval skipped": { command: "terraform apply -auto-approve" },
