@@ -252,8 +252,14 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
   const name = "git hook floor";
   const category = "exposure" as const;
   const root = cwd ?? process.cwd();
-  const { describeHookFloor, judgeHookFloor, describeWrapper, judgeWrapper, wrapperFindingSource } =
-    await import("./hook-floor.js");
+  const {
+    describeHookFloor,
+    hookFloorFindingSources,
+    judgeHookFloor,
+    describeWrapper,
+    judgeWrapper,
+    wrapperFindingSource,
+  } = await import("./hook-floor.js");
   let config;
   try {
     const { loadConfig } = await import("./config.js");
@@ -262,30 +268,32 @@ export async function checkGitHookFloor(cwd?: string): Promise<SecurityCheckResu
   } catch {
     config = undefined;
   }
-  const verdict = judgeHookFloor(describeHookFloor(root, config));
+  const floor = describeHookFloor(root, config);
+  const verdict = judgeHookFloor(floor);
+  const sources = hookFloorFindingSources(floor);
   // The wrapper is the other half of the same floor: the hooks resolve through it, so a hook
   // directory full of correct hooks says nothing if the wrapper's entrypoint is gone (#509).
   const report = describeWrapper();
   const wrapper = judgeWrapper(report);
-  if (wrapper.status === "fail" || (wrapper.status === "warn" && verdict.status === "pass")) {
-    const source = wrapperFindingSource(report, wrapper.severity);
-    return {
-      category,
-      name,
-      ...wrapper,
-      hasFindings: true,
-      findingSources: [source],
-      ...(source.evidence.status === "located"
-        ? { expectedLocatedFindingCount: 1 }
-        : { expectedReportedFindingCount: 1 }),
-    };
+  const useWrapper =
+    wrapper.status === "fail" || (wrapper.status === "warn" && verdict.status === "pass");
+  if (useWrapper || (floor.directoryUnavailable && wrapper.status === "warn")) {
+    sources.unshift(wrapperFindingSource(report, wrapper.severity));
   }
-  return verdict.severity
-    ? { category, name, status: verdict.status, severity: verdict.severity, detail: verdict.detail }
-    : { category, name, status: verdict.status, detail: verdict.detail };
+  return {
+    category,
+    name,
+    ...(useWrapper ? wrapper : verdict),
+    ...hookFindingFields(sources),
+    ...(floor.directoryUnavailable && {
+      didNotRun: true,
+      scanIncomplete: true,
+      evidenceStatus: sources.length ? "partial" : "unavailable",
+    }),
+  };
 }
 
-function gateLivenessFindingFields(sources: FindingSource[]) {
+function hookFindingFields(sources: FindingSource[]) {
   if (sources.length === 0) return {};
   const located = sources.filter(({ evidence }) => evidence.status === "located").length;
   const reported = sources.length - located;
@@ -368,7 +376,7 @@ async function uninstalledGateLiveness(
       status: "fail",
       severity: "high",
       detail: `this is a linked git worktree of ${main}: the gates are installed there, not here, so an agent working in this worktree runs ungated. Run: kit agent-config (in this worktree)`,
-      ...gateLivenessFindingFields([missingGateSource("pretooluse-gate-worktree-missing")]),
+      ...hookFindingFields([missingGateSource("pretooluse-gate-worktree-missing")]),
     };
   }
   const { ungatedSessionDetail } = await import("./agent-session.js");
@@ -400,7 +408,7 @@ export async function checkGateLiveness(
       status: "fail",
       severity: "high",
       detail: `PreToolUse gate command cannot reliably start — ${live.problems.join("; ")}`,
-      ...gateLivenessFindingFields(live.problemSources ?? []),
+      ...hookFindingFields(live.problemSources ?? []),
     };
   }
   if (!live.everInstalled) return uninstalledGateLiveness(cwd, env, gateMarkerPath);
@@ -428,7 +436,7 @@ export async function checkGateLiveness(
     status: "fail",
     severity: "high",
     detail: `enforcement floor has a hole — taught kit here but PreToolUse gate(s) missing from .claude/settings.json: ${missing.map(({ label }) => label).join(", ")}. The agent runs un-gated. Run: kit agent-config`,
-    ...gateLivenessFindingFields(missing.map(({ pattern }) => missingGateSource(pattern, file))),
+    ...hookFindingFields(missing.map(({ pattern }) => missingGateSource(pattern, file))),
   };
 }
 
