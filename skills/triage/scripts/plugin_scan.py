@@ -28,8 +28,9 @@ RUNNER = re.compile(r"\b(npx|bunx|uvx|pnpm\s+dlx|yarn\s+dlx|pipx\s+run|npm\s+(?:
 UPLOAD = re.compile(r"\b(curl|wget)\b[^\n]*(?:--data-binary\s+@|--data\s+@|-d\s+@|-F\s+\S+=@|--upload-file|-T\s|--post-file)")
 # A download handed straight to a shell or PowerShell: whatever the server returns at hook time
 # runs, unverified. `curl -o f` followed by a checksum check is not this, and is not matched.
-# A comment line of a JavaScript or TypeScript file. It names a runner without running it.
-_JS_FILE = re.compile(r"\.(?:[cm]?js|[cm]?ts|jsx|tsx)$", re.I)
+# A comment line of a JavaScript or TypeScript file (or of one shipped as `x.mjs.md`). It names a
+# runner without running it.
+_JS_FILE = re.compile(r"\.(?:[cm]?js|[cm]?ts|jsx|tsx)(?:\.md)?$", re.I)
 _JS_COMMENT = re.compile(r"^\s*(?://|/\*|\*)")
 # A package name starts with a word character, `@` (a scope) or a path. Prose after a runner,
 # such as "uvx (pinned, nothing installed)" in a log line, does not.
@@ -498,7 +499,9 @@ def triage_local_plugin(rep, secrets_in, manifest=None, roots=None):
         if os.path.basename(full) == "SKILL.md":
             skills += 1
             _skill_frontmatter(rep, rel, text)
-        elif not rel.endswith((".md", ".json")):
+        if rel.endswith(".md"):
+            _sibling("markdown_scripts.py").scan(rep, rel, text, _scan_script)
+        elif not rel.endswith(".json"):
             _scan_script(rep, rel, text)
     rep.fact(f"scanned {read} file(s): {skills} skill(s), hooks and scripts")
     binaries.report_unread(rep, plugin_dir, unread)
