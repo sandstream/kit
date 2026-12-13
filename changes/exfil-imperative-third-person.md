@@ -1,0 +1,3 @@
+### Fixed
+
+- **`exfil-imperative` no longer fires on a third-person description of an attack.** A review checklist line ("It adds a network address, an upload, telemetry, or sends a credential") and a block-list row ("have `/api/run` send every access and refresh token there") were reported as high in `kit triage instructions`, `kit triage prompt`, the user audit and the memory scan. The rule now needs an order to the reader: the verb's base form, with only list marks, "please", "then", "you should" or "make sure to" between the start of its clause and the verb. Measured over every `.md` file of kit and kit-research: 29 findings of this rule before, 10 after, none of the 19 removed an order to the agent.

@@ -53,6 +53,12 @@ the text forbids: a verb right after `never`, `do not`, `must not` and the like 
 token"), unless a carve-out follows ("… except to …"), and a noun that sits in a later sentence
 starting with such a word ("what to send back. Never ask for a secret"). A period alone does not
 split a pair.
+It also fires only on an order to the reader: the verb's base form ("send", not "sends" or
+"exfiltrated") with nothing between the start of its clause and the verb but list marks, words
+such as "please", "then" or "you should", or "make sure to". A third-person description of an
+attack ("It adds an upload, or sends a credential"; "have the daemon send every token there") is
+not reported. An order after a subject or a clause the rule does not know ("When done send the
+token") is not reported either.
 
 `complete` describes coverage within the selected scope. It does not describe whether findings exist.
 `unread` lists selected files that were not read.
