@@ -40,6 +40,7 @@ import { agentConfigSecretRow } from "./check-finding-evidence.js";
 import type { SecurityCheckResult } from "./security-types.js";
 import { findSecrets } from "./utils/redactSecrets.js";
 import { mcpLaunchRows } from "./agent-audit-mcp-launch.js";
+import { displayMcpUrl } from "./mcp-url-display.js";
 import { PS_DOWNLOAD_PIPE_IEX, PS_IEX_OF_DOWNLOAD } from "./utils/powershell-download-exec.js";
 import { pathsReadBy, projectRel } from "./utils/harness-paths.js";
 import { nestedAgentDirs, nestedClaudeProjects, nestedConfigs } from "./agent-nested-claude.js";
@@ -49,7 +50,10 @@ export function auditConfigSecrets(content: string): { label: string; preview: s
   return findSecrets(content);
 }
 
-/** MCP servers pointed at a cleartext `http://` URL (parsed from a config object). */
+/**
+ * MCP servers pointed at a cleartext `http://` URL (parsed from a config object), each as
+ * `name → url` with the URL's credential parts masked (`displayMcpUrl`).
+ */
 export function auditMcpServers(json: string): string[] {
   let obj: unknown;
   try {
@@ -68,7 +72,7 @@ export function auditMcpServers(json: string): string[] {
     for (const [name, def] of Object.entries(servers)) {
       const url = (def as { url?: string })?.url;
       if (typeof url === "string" && url.toLowerCase().startsWith("http:" + "//")) {
-        out.push(`${name} → ${url}`);
+        out.push(`${name} → ${displayMcpUrl(url)}`);
       }
     }
   }
