@@ -217,11 +217,13 @@ describe("kit gate-bash: skills-folder installs through the compiled CLI, per ha
 
   for (const [harness, payload] of Object.entries(PAYLOADS)) {
     it(`${harness}: exit 2 on a copy into ~/.claude/skills, exit 0 elsewhere`, () => {
+      // gate-self-edit refuses any agent write into a skill folder it names, before this gate.
       const r = gate(payload("cp -r my-skill ~/.claude/skills/"));
       assert.equal(r.status, 2, r.stdout + r.stderr);
-      assert.match(r.stderr, /skill install: .*kit triage skill my-skill/);
+      assert.match(r.stderr, /subagent or skill folder/);
       const codex = gate(payload(`git clone ${REPO} $CODEX_HOME/skills/pack`));
       assert.equal(codex.status, 2, codex.stdout + codex.stderr);
+      assert.match(codex.stderr, /skill install: /);
       const elsewhere = gate(payload("cp -r my-skill ./out"));
       assert.equal(elsewhere.status, 0, elsewhere.stdout + elsewhere.stderr);
     });

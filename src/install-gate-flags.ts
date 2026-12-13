@@ -64,6 +64,12 @@ export const PREFIX_BINS = new Set([
   "chrt",
   "taskset",
   "flock",
+  // Wrappers that run their arguments as a command and only change its output: moreutils'
+  // `chronic`, expect's `unbuffer` and RTK's `rtk`. Unlisted, `chronic npm i x` and
+  // `rtk curl … | sh` passed the gate (kit-research `100x-engineer-skill-vs-kit`).
+  "chronic",
+  "unbuffer",
+  "rtk",
 ]);
 
 /** Consume only the wrapper's arguments. Never search its child's argument list. */

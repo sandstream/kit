@@ -33,6 +33,10 @@ const BOOLEAN_FLAGS: Record<string, string> = {
   builtin: "",
   nohup: "",
   corepack: "",
+  chronic: "e v",
+  unbuffer: "p",
+  // RTK's own options were not read; any other option is refused like another wrapper's.
+  rtk: "v verbose",
 };
 
 const POSITIONAL_PREFIX = new Set(["timeout", "chrt", "taskset", "flock"]);

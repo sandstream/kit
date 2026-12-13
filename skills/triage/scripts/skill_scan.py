@@ -489,9 +489,24 @@ def _named_files(rep, skill_dir, text, scan_dir, label):
             rep.warn(f"{label}SKILL.md names {', '.join(names[:10])}{more}, {why} -- the verdict does not cover it")
 
 
+# A test or fixture path, where placeholder keys live by design: TEST_PATH_RE in
+# src/utils/test-paths.ts (`kit scan-staged` reports a hit there as advisory), plus the `test/`,
+# `tests/` and `testdata/` folders.
+_TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|__mocks__|fixtures?|testdata)/|\.(?:test|spec|fixture)\.")
+
+
 def _secrets_in(rep, label, text):
+    """A credential shape fails the triage CRITICAL; in a test or fixture file it is an example: a
+    warning, as a "name, then value" match in someone else's plugin is (src/agent-audit-user.ts).
+    kit-research `100x-engineer-skill-vs-kit`: an `AKIA` placeholder in a pack's tests failed it."""
+    example = _TEST_PATH.search(label.rsplit(": ", 1)[-1].replace("\\", "/"))
     for kind, pattern in SECRET_PATTERNS:
-        if pattern.search(text):
+        if not pattern.search(text):
+            continue
+        if example:
+            rep.warn(f"example secret in {label}: {kind} -- a test or fixture file, where placeholder keys "
+                     "live; read the line, and if it is a real credential rotate it")
+        else:
             rep.critical(f"possible secret in {label}: {kind}")
 
 

@@ -1,0 +1,3 @@
+### Fixed
+
+- **`kit triage skill` reports a credential shape in a test or fixture file as an example, not a leak.** A placeholder such as an `AKIA` key in a skill pack's own tests failed the pack CRITICAL (kit-research `100x-engineer-skill-vs-kit`). In a `test/`, `tests/`, `__tests__/`, `__mocks__/`, `fixtures/` or `testdata/` folder, or a `*.test.*`, `*.spec.*` or `*.fixture.*` file, it is now a warning, "example secret in <file>", the class a "name, then value" match in someone else's plugin gets in `kit agent-audit`. It stays visible and costs the score a warning. Outside those paths nothing changes.

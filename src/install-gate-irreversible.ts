@@ -6,6 +6,7 @@
  * `git worktree remove --force`, a recursive delete of `.git`, `/`, `~`, `.` or `..`, a
  * production deploy and a package publish. Cloud deletions (`aws s3 rb`, `sam delete`, …) and
  * `terraform apply|destroy -auto-approve` are read in `install-gate-cloud`.
+ * Deploys, production and preview, are read in `install-gate-deploys`.
  * The owner chose the strict option: an agent does not run them. The gate names the command and
  * the class, and the agent's own safe next step where one exists (a push to the default branch:
  * push a branch and open a pull request; `src/install-gate-next-step.ts`); only where none exists
@@ -48,6 +49,7 @@ import {
 import { CLOUD_CLIS, cloudIrreversible } from "./install-gate-cloud.js";
 import { installScriptBypass, installScriptBypassReason } from "./install-gate-scripts.js";
 import { sharedStash } from "./install-gate-stash.js";
+import { DEPLOYS, PREVIEW, previewReason } from "./install-gate-deploys.js";
 import { resolve } from "node:path";
 import { NEXT_STEPS, type Refusal, type RefusalClass } from "./install-gate-next-step.js";
 import {
@@ -70,7 +72,6 @@ const FORCE_PUSH = "force push";
 const DEFAULT_PUSH = "push to the default branch";
 const UNREAD_PUSH = "push whose target branch cannot be read";
 const DISCARD = "discards uncommitted work";
-const DEPLOY = "production deploy";
 const PUBLISH = "package publish";
 const DELETE = "recursive delete of what cannot be rebuilt";
 
@@ -352,35 +353,6 @@ function publishes(tool: string, args: string[]): Irreversible | null {
   return publish && !dryRun(args) ? hit(PUBLISH, `${tool} publish`) : null;
 }
 
-const DEPLOYS = new Map<string, Check>([
-  [
-    "vercel",
-    (a) =>
-      a.some((x) => /^--prod(uction)?(=true)?$/.test(x)) ? hit(DEPLOY, "vercel --prod") : null,
-  ],
-  ["fly", (a) => (first(a) === "deploy" ? hit(DEPLOY, "fly deploy") : null)],
-  ["flyctl", (a) => (first(a) === "deploy" ? hit(DEPLOY, "flyctl deploy") : null)],
-  [
-    "netlify",
-    (a) =>
-      first(a) === "deploy" && a.some((x) => /^(--prod(=true)?|-p|--prod-if-unlocked)$/.test(x))
-        ? hit(DEPLOY, "netlify deploy --prod")
-        : null,
-  ],
-  ["wrangler", wranglerDeploy],
-  ["railway", (a) => (first(a) === "up" ? hit(DEPLOY, "railway up") : null)],
-  ["firebase", (a) => (first(a) === "deploy" ? hit(DEPLOY, "firebase deploy") : null)],
-]);
-
-function wranglerDeploy(args: string[]): Irreversible | null {
-  const words = positionals(args);
-  const sub = words[0] === "pages" ? words[1] : words[0];
-  const deploys = sub === "deploy" || sub === "publish";
-  return deploys && !dryRun(args)
-    ? hit(DEPLOY, `wrangler ${words.slice(0, words[0] === "pages" ? 2 : 1).join(" ")}`)
-    : null;
-}
-
 const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 
 /** `npm publish`, or `pnpm dlx vercel --prod`: the runner's tail is a command. */
@@ -521,6 +493,7 @@ export function irreversibleCommand(
  */
 export function irreversibleReason(found: Irreversible): string {
   if (found.reason) return found.reason;
+  if (found.kind === PREVIEW) return previewReason(found.named);
   const caught = `cannot be undone: ${found.kind} (${found.named})`;
   if ("agent" in NEXT_STEPS[found.kind]) {
     return `${caught}; an agent does not run a command that cannot be undone (fail-closed)`;

@@ -25,6 +25,9 @@ export const RUNNER_WRAPPERS = [
   "chrt -f 10",
   "taskset --cpu-list 0",
   "flock -w 1 /tmp/fixture.lock",
+  "chronic -e",
+  "unbuffer -p",
+  "rtk",
   "sudo -u root nice -n 5 env -- FLAG=1 command --",
 ];
 
