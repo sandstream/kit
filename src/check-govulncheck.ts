@@ -88,25 +88,33 @@ function stepValue(state: SplitState, ch: string): boolean | undefined {
 
 const WHITESPACE = new Set([" ", "\n", "\r", "\t"]);
 
+type Step = "bad" | "open" | "close" | "inside";
+
+/** At the top level only whitespace and the start of an object may appear. */
+function advance(state: SplitState, ch: string): Step {
+  if (state.inString) {
+    stepString(state, ch);
+    return "inside";
+  }
+  const top = state.depth === 0;
+  if (top && WHITESPACE.has(ch)) return "inside";
+  if (top && ch !== "{") return "bad";
+  const closed = stepValue(state, ch);
+  if (closed === undefined) return "bad";
+  if (top) return "open";
+  return closed ? "close" : "inside";
+}
+
 /** Split concatenated JSON objects (govulncheck prints indented objects back to back). */
 export function splitJsonStream(text: string): string[] | undefined {
   const values: string[] = [];
   const state: SplitState = { depth: 0, inString: false, escaped: false };
   let start = 0;
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (state.inString) {
-      stepString(state, ch);
-      continue;
-    }
-    if (state.depth === 0) {
-      if (WHITESPACE.has(ch)) continue;
-      if (ch !== "{") return undefined;
-      start = i;
-    }
-    const closed = stepValue(state, ch);
-    if (closed === undefined) return undefined;
-    if (closed) values.push(text.slice(start, i + 1));
+    const step = advance(state, text[i]);
+    if (step === "bad") return undefined;
+    if (step === "open") start = i;
+    else if (step === "close") values.push(text.slice(start, i + 1));
   }
   return state.depth === 0 && !state.inString ? values : undefined;
 }
@@ -248,7 +256,7 @@ function calledSources(called: GoVuln[]): FindingSource[] {
  * without a CVSS score (high, as the OSV row does: the Go database gives none). An advisory that is
  * only imported or required is informational: the row names the count and does not warn for it.
  */
-export function govulncheckRow(report: GovulncheckReport, intel: KevResult): SecurityCheckResult {
+function govulncheckRow(report: GovulncheckReport, intel: KevResult): SecurityCheckResult {
   const called = report.vulns.filter((v) => v.level === "symbol");
   const unreachable = unreachableText(report.vulns.length - called.length);
   if (called.length === 0) {
@@ -315,7 +323,7 @@ function runGap(report: GovulncheckReport, run: ExecResult): ScannerGap | undefi
 }
 
 /** CISA KEV marks from kit's exploit-intel cache only: `kit check` fetches no feed for this. */
-export async function cachedKev(cves: string[]): Promise<KevResult> {
+async function cachedKev(cves: string[]): Promise<KevResult> {
   if (cves.length === 0 || process.env.KIT_EXPLOIT_INTEL === "0") return { kev: new Set() };
   const { defaultIntelDeps, loadExploitIntel } = await import("./exploit-intel.js");
   const intel = await loadExploitIntel(cves, defaultIntelDeps(true));
