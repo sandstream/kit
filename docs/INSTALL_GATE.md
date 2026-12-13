@@ -52,8 +52,10 @@ within the 7-day window every receipt reader uses), or the gate refuses it:
 
 - the folders are the ones kit names elsewhere: `.claude/skills`, `.agents/skills`, `.codex/skills`
   (agent-sbom), `.cursor/skills`, `.opencode/skills`, `.gemini/skills`, `.github/skills` and
-  `.grok/skills` (the skill posture), at any depth, so a project's own and the home directory's
-  both count, plus `$CODEX_HOME/skills`, `~/.config/opencode/skills` and `~/.copilot/skills`;
+  `.grok/skills` (the skill posture), Windsurf's `.devin/skills` and `.windsurf/skills`, and Pi's
+  `.pi/skills`, at any depth, so a project's own and the home directory's both count, plus
+  `$CODEX_HOME/skills`, `~/.config/opencode/skills`, `~/.copilot/skills`,
+  `~/.config/devin/skills` and `~/.pi/agent/skills`;
 - the destination is resolved with `node:path` against the gate's directory and each `cd` (and
   `git -C`) in the command, with `~`, `$HOME` and set environment variables expanded, then compared
   by realpath and without case, so a symlink into a skills folder or `~/.Claude/Skills` counts;
