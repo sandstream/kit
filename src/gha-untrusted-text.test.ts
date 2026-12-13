@@ -70,6 +70,28 @@ describe("gha-audit: untrusted event text (D1)", () => {
     assert.match(row.detail, /^wf\.yml:5 \(also line 6\): /);
   });
 
+  it("does not flag the safe shapes", () => {
+    const safe = [
+      "on: issues",
+      "jobs:",
+      "  a:",
+      "    if: contains(github.event.issue.title, 'bug')",
+      "    steps:",
+      "      - env:", // env of a step that runs no agent is the documented fix
+      "          TITLE: ${{ github.event.issue.title }}",
+      '        run: echo "$TITLE" ${{ github.event.issue.number }}',
+      "      - uses: actions/github-script@v7",
+      "        with:",
+      "          script: console.log(context.payload.issue.title)",
+      "      - uses: anthropics/claude-code-action@v1",
+      "        with:",
+      "          prompt: Read the issue with gh issue view ${{ github.event.issue.number }}",
+    ].join("\n");
+    assert.deepEqual(untrusted(safe), []);
+  });
+});
+
+describe("gha-audit: untrusted event text in actions/github-script (CWE-94)", () => {
   it("flags event text in actions/github-script's script, the JavaScript it runs (CWE-94)", () => {
     const wf = [
       "on: issue_comment",
@@ -95,25 +117,5 @@ describe("gha-audit: untrusted event text (D1)", () => {
     assert.equal(row.rule?.id, "CWE-94");
     assert.match(row.detail, /pasted into the actions\/github-script JavaScript before it runs/);
     assert.match(row.suggestion ?? "", /process\.env/);
-  });
-
-  it("does not flag the safe shapes", () => {
-    const safe = [
-      "on: issues",
-      "jobs:",
-      "  a:",
-      "    if: contains(github.event.issue.title, 'bug')",
-      "    steps:",
-      "      - env:", // env of a step that runs no agent is the documented fix
-      "          TITLE: ${{ github.event.issue.title }}",
-      '        run: echo "$TITLE" ${{ github.event.issue.number }}',
-      "      - uses: actions/github-script@v7",
-      "        with:",
-      "          script: console.log(context.payload.issue.title)",
-      "      - uses: anthropics/claude-code-action@v1",
-      "        with:",
-      "          prompt: Read the issue with gh issue view ${{ github.event.issue.number }}",
-    ].join("\n");
-    assert.deepEqual(untrusted(safe), []);
   });
 });
