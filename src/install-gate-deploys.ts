@@ -10,6 +10,7 @@
  * Read without execution. Pure.
  */
 import type { RefusalClass } from "./install-gate-next-step.js";
+import { flagValue } from "./utils/flags.js";
 
 /** What was caught: the refusal class and the command as the refusal names it. */
 export interface DeployHit {
@@ -78,13 +79,6 @@ function vercelWords(args: string[]): string[] {
   return words;
 }
 
-/** `vercel --target production` or `--target=production`. */
-function vercelTarget(args: string[]): string | undefined {
-  const at = args.indexOf("--target");
-  if (at >= 0) return args[at + 1];
-  return args.find((a) => a.startsWith("--target="))?.slice("--target=".length);
-}
-
 /**
  * `vercel`, `vercel deploy`, `vercel redeploy` and `vercel <dir>` deploy. Without `--prod` (or
  * `--target production`) the deploy is a preview.
@@ -95,7 +89,8 @@ function vercelDeploy(args: string[]): DeployHit | null {
     return null;
   }
   const prod =
-    args.some((x) => /^--prod(uction)?(=true)?$/.test(x)) || vercelTarget(args) === "production";
+    args.some((x) => /^--prod(uction)?(=true)?$/.test(x)) ||
+    flagValue(args, "--target") === "production";
   return prod ? hit(DEPLOY, "vercel --prod") : hit(PREVIEW, "vercel");
 }
 
@@ -111,20 +106,13 @@ function netlifyDeploy(args: string[]): DeployHit | null {
 // which branch that is, so only these names, or no branch at all, read as production.
 const PRODUCTION_BRANCHES = new Set(["main", "master", "production"]);
 
-/** `wrangler pages deploy --branch <name>` or `--branch=<name>`. */
-function pagesBranch(args: string[]): string | undefined {
-  const at = args.indexOf("--branch");
-  if (at >= 0) return args[at + 1];
-  return args.find((a) => a.startsWith("--branch="))?.slice("--branch=".length);
-}
-
 function wranglerDeploy(args: string[]): DeployHit | null {
   const words = positionals(args);
   const pages = words[0] === "pages";
   const sub = pages ? words[1] : words[0];
   if ((sub !== "deploy" && sub !== "publish") || dryRun(args)) return null;
   const named = `wrangler ${words.slice(0, pages ? 2 : 1).join(" ")}`;
-  const branch = pages ? pagesBranch(args) : undefined;
+  const branch = pages ? flagValue(args, "--branch") : undefined;
   if (branch !== undefined && !PRODUCTION_BRANCHES.has(branch)) {
     return hit(PREVIEW, `${named} --branch ${branch}`);
   }
