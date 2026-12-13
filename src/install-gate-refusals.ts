@@ -61,6 +61,24 @@ function explainForeignSource(tokens: readonly string[]): Refusal | null {
   };
 }
 
+/** A Nix install from a source that is neither GitHub, nixpkgs nor a local path (install-gate-nix). */
+function explainNixSource(tokens: readonly string[]): Refusal | null {
+  const sources = tokens
+    .filter((t) => t.startsWith("nix-source:"))
+    .map((t) => t.slice("nix-source:".length));
+  if (sources.length === 0) return null;
+  return {
+    reason:
+      `UNVERIFIED SOURCE: ${sources.join(", ")}. kit triages a Nix install from GitHub ` +
+      "(`github:owner/repo`, a github.com git or archive URL) as its repository and notes one from " +
+      "nixpkgs; it cannot read this source (another host, a flake registry name other than " +
+      "`nixpkgs`, or a Nix expression). Name the flake as `github:owner/repo`, or triage the " +
+      "source with `kit triage repo <url>` and have a person run the install: kit refuses it here " +
+      "(fail-closed).",
+    refusal: "foreign source",
+  };
+}
+
 /**
  * Explain an `indirect-bin:` refusal in terms of the HAZARD, not the machinery.
  *
@@ -105,7 +123,8 @@ export function explainUnverifiable(tokens: readonly string[]): Refusal | null {
   }
   const piped = explainPiped(tokens);
   if (piped) return piped;
-  const carrier = explainCarrier(tokens) ?? explainForeignSource(tokens);
+  const carrier =
+    explainCarrier(tokens) ?? explainForeignSource(tokens) ?? explainNixSource(tokens);
   if (carrier) return carrier;
   const sources = tokens.filter((t) => t.startsWith("repo-source:"));
   if (sources.length > 0) {
