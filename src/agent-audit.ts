@@ -555,6 +555,9 @@ function scanConfigs(
   return { results: out, scanned };
 }
 
+/** This row covers `cwd` only; the user-level files are read by other rows of the same report. */
+const OWN_ROWS = "(user-level files have rows of their own)";
+
 /** Audit agent/MCP configs + git hooks under `cwd`. Read-only; fail-open per file. */
 export function runAgentAudit(cwd: string): SecurityCheckResult[] {
   const nested = nestedClaudeProjects(cwd);
@@ -574,8 +577,8 @@ export function runAgentAudit(cwd: string): SecurityCheckResult[] {
         "agent-audit",
         total === 0 ? "skip" : "pass",
         total === 0
-          ? "no agent configs, git hooks, or command/agent/skill/plugin files found"
-          : `no issues in ${configs.scanned} agent config(s) + ${hooks.scanned} git hook file(s) + ${agent.scanned} command/agent/skill/plugin file(s)`,
+          ? `no agent configs, git hooks, or command/agent/skill/plugin files found in this project ${OWN_ROWS}`
+          : `no issues in ${configs.scanned} agent config(s) + ${hooks.scanned} git hook file(s) + ${agent.scanned} command/agent/skill/plugin file(s) in this project ${OWN_ROWS}`,
         "exposure",
       ),
     );
