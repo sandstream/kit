@@ -14,7 +14,8 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { userSurfaceFiles } from "./agent-audit-user.js";
+import { codexHome, userSurfaceFiles } from "./agent-audit-user.js";
+import { userHookDigests } from "./agent-audit-user-hooks.js";
 import type { SecurityCheckResult } from "./security-types.js";
 import { readInstructionFile } from "./instruction-scan.js";
 import { reportedFindingLabels, validatedFindingFile } from "./reported-source-evidence.js";
@@ -26,14 +27,18 @@ export function baselinePath(home: string): string {
   return join(home, ".kit", "user-surfaces.json");
 }
 
-/** sha256 per user-level agent file, keyed by how it is shown (`~/.claude/skills/…`). */
+/**
+ * sha256 per user-level agent file, keyed by how it is shown (`~/.claude/skills/…`), and of the hooks
+ * in each user-level hook file (`~/.claude/settings.json`, Codex's `hooks.json`).
+ */
 function surfaceDigests(home: string, env: Record<string, unknown>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const f of userSurfaceFiles(home, env)) {
     const body = readInstructionFile(f.abs);
     if (body !== null) out[f.shown] = createHash("sha256").update(body).digest("hex");
   }
-  return out;
+  // The user-level hook files, by their hooks only: a new or changed hook is a change.
+  return { ...out, ...userHookDigests(home, codexHome(home, env)) };
 }
 
 function readBaseline(home: string): Record<string, string> | null {
