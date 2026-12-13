@@ -62,6 +62,9 @@ const FILES = {
   ".github/kit-protected-paths.json": PROTECTED,
 };
 
+/** The runner's own config homes stay out of the CLI run. */
+const NO_CONFIG_HOMES = { CLAUDE_CONFIG_DIR: "", CODEX_HOME: "" };
+
 describe("kit posture", () => {
   it("lists each rule with its source, file and whether it is in force", async (t) => {
     const { root, home } = fixture(t, FILES);
@@ -116,8 +119,7 @@ describe("kit posture", () => {
           KIT_NO_UPDATE_CHECK: "1",
           KIT_NO_DOWNLOAD: "1",
           NO_COLOR: "1",
-          CLAUDE_CONFIG_DIR: "",
-          CODEX_HOME: "",
+          ...NO_CONFIG_HOMES,
         },
         timeout: 60_000,
       });
@@ -142,7 +144,9 @@ describe("kit posture", () => {
     });
     assert.deepEqual(report.items, []);
   });
+});
 
+describe("kit posture with a moved config home", () => {
   // kit-research turnstone-vs-kit: a launcher that starts Claude Code with its own
   // CLAUDE_CONFIG_DIR (an empty settings.json) loads none of the gates in ~/.claude.
   it("does not count gates in ~/.claude as in force when CLAUDE_CONFIG_DIR points elsewhere", async (t) => {
@@ -199,7 +203,9 @@ describe("kit posture", () => {
     assert.equal(bash.file, ".claude/settings.json, $CLAUDE_CONFIG_DIR/settings.json");
     assert.deepEqual(installed.config_homes?.[0]?.kit_gates, ["gate-bash", "gate-env"]);
   });
+});
 
+describe("kit posture with CODEX_HOME, or a variable naming the default", () => {
   it("reads Codex trust from CODEX_HOME and says when it is not ~/.codex", async (t) => {
     const { root, home } = fixture(t, { ".codex/config.toml": CODEX });
     const status = codexGateStatus(root, home, {})!;

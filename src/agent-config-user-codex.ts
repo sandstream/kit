@@ -109,6 +109,15 @@ function twoFormatNote(dir: string, shown: string): string | undefined {
   return `${posix.join(posix.dirname(shown), "hooks.json")} also declares hooks (kit memory writes it); Codex loads both and warns at startup`;
 }
 
+/** `configDir` when `CODEX_HOME` names a directory other than `~/.codex`. */
+function movedHome(
+  home: string,
+  codex: { dir: string; shown: string },
+): Pick<UserCodexGateResult, "configDir"> {
+  const moved = codex.shown === "$CODEX_HOME" && !sameDirectory(codex.dir, join(home, ".codex"));
+  return moved ? { configDir: { variable: "CODEX_HOME", dir: codex.dir } } : {};
+}
+
 /** Write kit's gate-bash hook into Codex's user config, merging into what is there. */
 export async function installUserCodexGate(
   home: string = homedir(),
@@ -136,10 +145,9 @@ export async function installUserCodexGate(
   }
   const note = twoFormatNote(codex.dir, file);
   const egress = codexKitHooks(next).some((h) => h.gate === "gate-egress");
-  const moved = codex.shown === "$CODEX_HOME" && !sameDirectory(codex.dir, join(home, ".codex"));
   const base = {
     file,
-    ...(moved && { configDir: { variable: "CODEX_HOME" as const, dir: codex.dir } }),
+    ...movedHome(home, codex),
     next: trustSteps(path, file, next),
     egress,
     ...(note ? { detail: note } : {}),
