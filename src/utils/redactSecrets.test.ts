@@ -394,6 +394,37 @@ describe("keyed-secret detection skips labels, not credentials (#580)", () => {
   });
 });
 
+// kit-research `archify-vs-kit`: an installed diagram skill writes SVG attributes from template
+// literals (`data-edge-key="${esc(key)}"`), and `kit agent-audit` reported each as a plaintext
+// secret in every skill directory it was copied to. The value is a reference, as `${AWS_SECRET}`
+// and `${password.plain_text}` already are for the other rules.
+describe("keyed-secret detection skips a value that is only a template reference", () => {
+  const keyed = (input: string) => findSecrets(input).some((f) => f.label === "keyed-secret");
+
+  it("does not flag a quoted value that is one ${...} or {{...}} reference", () => {
+    for (const input of [
+      'markup.replace(/>$/, () => ` data-delta-boundary-key="${esc(change.key)}"/>`);',
+      'const attr = ` data-edge-key="${esc(String(key))}"`;',
+      'API_TOKEN="${UPSTREAM_API_TOKEN}"',
+      "password: '{{ vault_db_password }}'",
+    ])
+      assert.equal(keyed(input), false, input);
+  });
+
+  it("still flags a value that holds a literal beside the reference", () => {
+    for (const input of [
+      'API_TOKEN="${PREFIX}a1b2c3d4e5f6g7h8"',
+      'password: "hunter22${SUFFIX}"',
+      'secret = "${a}${b}"',
+    ])
+      assert.equal(keyed(input), true, input);
+  });
+
+  it("redaction still masks the reference", () => {
+    assert.equal(redactSecrets('API_TOKEN="${UPSTREAM_API_TOKEN}"'), 'API_TOKEN="[REDACTED]"');
+  });
+});
+
 describe("safeStatusLine", () => {
   it("collapses a multi-line check dump to the first non-empty line", () => {
     const dump = "color = ''\nproject-name = 'default'\n['acme']\naccount_id = 'acct_123'";
