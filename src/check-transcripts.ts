@@ -2,6 +2,7 @@ import type { SecurityCheckResult } from "./security-types.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import { reportedSourceEvidence } from "./reported-source-evidence.js";
 import { scanTranscripts, transcriptCoverageDetail } from "./scan-transcripts.js";
+import { CONTAIN_BEFORE_REVOKE } from "./contain-before-revoke.js";
 
 type Scan = typeof scanTranscripts;
 const check = { name: "agent transcripts", category: "secrets" } as const;
@@ -56,7 +57,6 @@ function transcriptCheck(scan: Awaited<ReturnType<Scan>>): SecurityCheckResult {
     ),
     detail: `${total} potential secret(s) in ${hits.length} transcript/cache file(s). ${coverage}`,
     files: hits.map((hit) => sanitizeDisplayText(hit.file)),
-    suggestion:
-      "Rotate the leaked credential, then purge the files. Run `kit security scan-transcripts`.",
+    suggestion: `Rotate the leaked credential, then purge the files. Run \`kit security scan-transcripts\`. ${CONTAIN_BEFORE_REVOKE}`,
   };
 }

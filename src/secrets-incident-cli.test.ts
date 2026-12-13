@@ -26,6 +26,7 @@ import { snapshotPath } from "./secrets-incident.js";
 import { incidentKeyPath, isInsideTree, resolveIncidentProject } from "./secrets-incident-key.js";
 import { patchGitignore } from "./check-gitignore.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
+import { CONTAIN_BEFORE_REVOKE } from "./contain-before-revoke.js";
 
 // Fake vault values. Each must never appear in any output, state file or audit row.
 const OLD_A = "fakeold-alpha-7f3e9c";
@@ -132,6 +133,10 @@ describe("kit secrets incident: snapshot and verify", () => {
       const h = harness(cwd);
       assert.equal(await runSecretsIncident(["1password"], CONFIG, h.deps), true);
       assert.ok(h.lines.some((l) => l.includes("kit secrets rotate STRIPE_SECRET_KEY --from-cli")));
+      assert.ok(
+        h.lines.some((l) => l.includes(CONTAIN_BEFORE_REVOKE)),
+        "contain first",
+      );
       assert.ok(
         h.lines.some((l) => l.includes(FAKE_CLI)),
         "prints the CLI path",

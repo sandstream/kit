@@ -11,6 +11,7 @@ import { c } from "../utils/colors.js";
 import { hasFlag, flagValue, flagInt } from "../utils/flags.js";
 import { sanitizeDisplayText } from "../display-text.js";
 import { cmdAuditTranscripts } from "./audit-transcripts.js";
+import { CONTAIN_BEFORE_REVOKE } from "../contain-before-revoke.js";
 
 /** Key names `[deploy.<target>]` declares in any environment, or none when it declares nothing. */
 async function declaredAt(target: string): Promise<string[]> {
@@ -34,9 +35,8 @@ async function cmdAuditSecretsTarget(target: string, args: string[]): Promise<bo
     console.log(JSON.stringify(x, null, 2));
     return true;
   }
-  console.log(`${c.bold}${c.cyan}kit audit secrets --target ${target}${c.reset}`);
   console.log(
-    `${c.dim}Keys kit recorded writing to ${target} (names only; never values).${c.reset}\n`,
+    `${c.bold}${c.cyan}kit audit secrets --target ${target}${c.reset}\n${c.dim}Keys kit recorded writing to ${target} (names only; never values).${c.reset}\n`,
   );
   for (const p of x.pushed)
     console.log(
@@ -55,7 +55,7 @@ async function cmdAuditSecretsTarget(target: string, args: string[]): Promise<bo
       `  ${c.dim}No recorded write to ${target} and no [deploy.${target}] names.${c.reset}`,
     );
   console.log(
-    `\n${c.dim}Writes are recorded by kit releases after 7.2.2 (secrets propagate, sync, rotate, migrate, onecli). Anything pushed before that, or by hand, is not in this list.${c.reset}`,
+    `\n${c.dim}Writes are recorded by kit releases after 7.2.2 (secrets propagate, sync, rotate, migrate, onecli). Anything pushed before that, or by hand, is not in this list.${c.reset}\n${c.yellow}!${c.reset} ${CONTAIN_BEFORE_REVOKE}`,
   );
   return true;
 }
