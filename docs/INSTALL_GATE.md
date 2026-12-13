@@ -118,8 +118,9 @@ the gate reads the stored command as if it ran now:
   `uv tool run`, `pipx run`, also inside `cmd /c` or `sh -c`, with the same refusals (an alternate
   registry, an unreadable target);
 - a launch the gate does not triage passes, as it does when typed (`node ./server.js`, a local binary);
-  so does a remote server (`--transport http|sse`, Codex's `--url`, a URL operand, JSON with only a
-  `url`), which fetches no package when it is added;
+- a remote server (`--transport http|sse`, Codex's `--url`, a URL operand, JSON with only a `url`) is
+  refused (`REMOTE MCP SERVER`, fail-closed). It fetches no package, so there is nothing to triage, but
+  it adds tools and egress that no hook sees; a person adds it;
 - an add with no command (`claude mcp add x --`, `codex mcp add x`) or with JSON that does not parse to
   a string `command` and string `args` is refused (`UNVERIFIED MCP SERVER`, fail-closed).
 

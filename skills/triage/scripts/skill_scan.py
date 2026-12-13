@@ -444,6 +444,9 @@ _NAMED_LINK = re.compile(r"\]\(\s*<?([^)\s>]+)")
 _NAMED_PATH = re.compile(r"(?<![\w./:-])((?:\./|(?:scripts|references|reference|assets|templates|"
                          r"examples|resources)/)[\w./-]*[\w-])")
 _URL = re.compile(r"[A-Za-z][\w+.-]*://[^\s)>]+")
+# A link target of three or more dots, or the ellipsis character: an elided target in an example
+# reply (kit-research `archify-vs-kit`), not a bundled file. `.` and `..` are still read.
+_ELLIPSIS = re.compile(r"^(?:\.{3,}|…+)$")
 
 
 def _named_paths(text):
@@ -451,6 +454,8 @@ def _named_paths(text):
     out = []
     for m in _NAMED_LINK.finditer(text):
         target = re.split(r"[#?]", m.group(1), 1)[0]
+        if _ELLIPSIS.match(target):
+            continue  # `[Open the report](...)`: a placeholder in an example, not a file
         if target and ":" not in target and not target.startswith("/"):
             out.append(target)
     out += [m.group(1) for m in _NAMED_PATH.finditer(_URL.sub(" ", text))]
