@@ -285,6 +285,11 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
     shape: "file",
     source: "unverified: cursor.com/docs/agent/hooks, not re-read",
   }),
+  // User level: Cursor runs these in every project. Same flat shape as the project file.
+  p("Cursor", "hooks", "home", ".cursor/hooks.json", {
+    shape: "file",
+    source: "unverified: cursor.com/docs/agent/hooks, not re-read",
+  }),
 
   // Grok Build's terminal UI
   p("Grok", "skills", "project", ".grok/skills", {
@@ -300,6 +305,11 @@ export const HARNESS_PATHS: readonly HarnessPath[] = [
 
   // Gemini CLI
   p("Gemini CLI", "instructions", "project", "GEMINI.md", {
+    shape: "file",
+    source: "geminicli.com/docs/cli/gemini-md",
+  }),
+  // The global context file, loaded in every project; `@path` imports in it are followed.
+  p("Gemini CLI", "instructions", "home", ".gemini/GEMINI.md", {
     shape: "file",
     source: "geminicli.com/docs/cli/gemini-md",
   }),
