@@ -2,7 +2,7 @@
  * The `[review]` section of `.kit.toml`: opt-in thresholds for `kit scope`. Each number is a
  * person's, not kit's. Unset, `kit scope` only reports; set, a value over it fails the run and
  * routes the branch to a person. `flag_faked_calls` is a switch, not a number: set, any network
- * call replaced by a random pick fails the run. kit measures; whether the growth is wanted is theirs to judge.
+ * call replaced by a random pick fails the run; `flag_test_oracle` likewise for a test-oracle change. kit measures; whether the growth is wanted is theirs to judge.
  */
 import { parse } from "smol-toml";
 import { z } from "zod";
@@ -24,6 +24,8 @@ export const ReviewSchema = z
     max_behind: z.number().int().nonnegative().optional(),
     /** true: a network call replaced by a random pick (a possible stub) fails the run. */
     flag_faked_calls: z.boolean().optional(),
+    /** true: a test-oracle change (assertions lost, constant assertion, skip, collection) fails the run. */
+    flag_test_oracle: z.boolean().optional(),
   })
   .passthrough()
   .optional();
@@ -43,10 +45,13 @@ export function maxBehindFromToml(text: string): number | undefined {
 export type ReviewConfig = NonNullable<z.infer<typeof ReviewSchema>>;
 
 export interface ScopeExceeded {
-  key: "max_growth" | "max_new_files" | "max_test_share" | "flag_faked_calls";
+  key: "max_growth" | "max_new_files" | "max_test_share" | "flag_faked_calls" | "flag_test_oracle";
   value: number;
   max: number;
 }
+
+/** The `[review]` switch for test-oracle changes. */
+const ORACLE_SWITCH = "flag_test_oracle";
 
 /** The thresholds the report is over, in a fixed order. A number that cannot be computed is not over. */
 export function exceededThresholds(report: ScopeReport, review?: ReviewConfig): ScopeExceeded[] {
@@ -63,5 +68,8 @@ export function exceededThresholds(report: ScopeReport, review?: ReviewConfig): 
   const faked = report.fakedCalls.length;
   if (review?.flag_faked_calls === true && faked > 0)
     over.push({ key: "flag_faked_calls", value: faked, max: 0 });
+  const oracle = report.testOracle.length;
+  if (review?.flag_test_oracle === true && oracle > 0)
+    over.push({ key: ORACLE_SWITCH, value: oracle, max: 0 });
   return over;
 }

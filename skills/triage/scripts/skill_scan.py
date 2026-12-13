@@ -15,7 +15,10 @@ SECRET_PATTERNS = (
     ("api key (sk-)", re.compile(r"\bsk-(?:(?:proj|ant|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{40,})")),
     ("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})")),
     ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")),
-    ("private key", re.compile(r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----")),
+    # The whole block, as redactSecrets.ts matches it: a bare header is a scanner's test fixture
+    # or a doc naming the format, not a key (kit-research `100x-engineer-skill-vs-kit`).
+    ("private key", re.compile(
+        r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]{1,8000}?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----")),
     ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
 )
@@ -360,6 +363,9 @@ def _triage_skill_file(rep, path, scan_dir, label):
     _plugin_scan().frontmatter_hooks(rep, f"{label}SKILL.md", text)
     _render_time_commands(rep, f"{label}SKILL.md", text)
     signals = {"conceal": _conceal_lines(rep, f"{label}SKILL.md", text), "credential-payload": []}
+    if "credential-payload" in _sibling("markdown_scripts.py").scan(rep, f"{label}SKILL.md", text,
+                                                                     _plugin_scan()._scan_script):
+        signals["credential-payload"].append(f"{label}SKILL.md")
     _named_files(rep, os.path.dirname(path), text, scan_dir, label)
     if scan_dir:
         _scan_other_files(rep, os.path.dirname(path), path, label, signals)
@@ -517,7 +523,12 @@ def _scan_other_files(rep, skill_dir, skill_md, label="", signals=None):
 
 def _judge_skill_file(rep, plugin, where, body, signals):
     _secrets_in(rep, where, body)
+    if where.endswith(".json"):
+        return
     if where.endswith(".md"):
         signals["conceal"] += _conceal_lines(rep, where, body)
-    elif not where.endswith(".json") and "credential-payload" in plugin._scan_script(rep, where, body):
+        hits = _sibling("markdown_scripts.py").scan(rep, where, body, plugin._scan_script)
+    else:
+        hits = plugin._scan_script(rep, where, body)
+    if "credential-payload" in hits:
         signals["credential-payload"].append(where)

@@ -59,13 +59,13 @@ export interface RoundTrips {
   files: RoundTripFile[];
 }
 
-interface FileHunks {
+export interface FileHunks {
   path: string;
   /** Each hunk's removed and added lines, in diff order. */
   hunks: { removed: string[]; added: string[] }[];
 }
 
-async function diffU0(cwd: string, from: string, to: string): Promise<string> {
+export async function diffU0(cwd: string, from: string, to: string): Promise<string> {
   const args = ["-c", "core.quotePath=false", "diff", "-U0", "--no-renames", "--no-color"];
   const r = await execFileNoThrow("git", [...args, "--no-ext-diff", from, to, "--"], {
     cwd,
