@@ -1319,7 +1319,7 @@
         ".github/workflows/publish.yml|suppressions=2",
         ".github/workflows/scorecard.yml|suppressions=2",
         ".github/workflows/security.yml|suppressions=3",
-        ".github/workflows/windows.yml|suppressions=2",
+        ".github/workflows/windows.yml|suppressions=1",
         "patches/npm-11.21.1-tar-8.patch|suppressions=2",
         "scripts/test-semgrep-gate.py|suppressions=1",
         "scripts/verify-suite.sh|suppressions=1",
