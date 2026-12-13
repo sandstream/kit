@@ -187,7 +187,7 @@ const result = await runStandardsGate({ cwd: process.cwd(), category: "general",
 if (${input.surface === "cli"}) {
   const { spawnSync } = await import("node:child_process");
   const args = ${JSON.stringify(input.freeze ? [cliPath, "standards", "freeze"] : [cliPath, "standards", "--category", "general", ...(input.text ? [] : ["--enforce", "--json"])])};
-  const cli = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 10000 });
+  const cli = spawnSync(process.execPath, args, { encoding: "utf8", timeout: 45000 });
   if (cli.error || cli.signal || cli.status === null) throw cli.error ?? new Error("CLI did not finish");
   result.cli = { exit: cli.status, stdout: cli.stdout, stderr: cli.stderr };
   if (!${Boolean(input.text || input.freeze)}) result.surface = JSON.parse(cli.stdout);
@@ -251,7 +251,8 @@ export function runToolHealthFixture(input: ToolHealthInput) {
     const child = spawnSync(
       process.execPath,
       [...loader, "--input-type=module", "--eval", candidateScript(input)],
-      { cwd, env, encoding: "utf8", timeout: 20_000, maxBuffer: 1024 * 1024 },
+      // A loaded Windows runner took 21 s here (kit#1509, kit#1586); the file limit is 180 s.
+      { cwd, env, encoding: "utf8", timeout: 90_000, maxBuffer: 1024 * 1024 },
     );
     assert.ifError(child.error);
     assert.equal(child.signal, null, child.stderr);
