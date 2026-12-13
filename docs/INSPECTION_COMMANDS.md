@@ -300,6 +300,19 @@ An incomplete publisher feed can leave a confirmed finding with partial coverage
 For vendor CLI drift, Kit reports the accepted field in `.kit/cli-lock.json` for the affected platform.
 Kit reads the pin and its source position from one snapshot. An unavailable or malformed pin leaves verification incomplete.
 
+## Git hook directory evidence
+
+For a missing or external Git hook directory, Kit reports the effective `core.hooksPath` rule.
+It includes the file when Git identifies a source inside the checked project.
+For a hook without a context policy, Kit reports the observed pre-push hook.
+Kit adds a line number only when it can verify the command in the same file content.
+
+## Git email evidence
+
+Kit checks Git's effective `user.email` setting and masks the address.
+A publishable-address finding names the configuration file when Kit can safely identify it inside the project.
+The report gives the rule without a line number.
+
 ## Anonymous database access evidence
 
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous
