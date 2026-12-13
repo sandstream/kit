@@ -69,24 +69,34 @@ function below(v: Triple, end: Triple, inclusive: boolean): boolean {
   return inclusive ? c <= 0 : c < 0;
 }
 
+/** The smaller of two fixed versions, either of which may be absent. */
+function lowest(a: Triple | null, b: Triple | null): Triple | null {
+  if (!a || !b) return a ?? b;
+  return cmp(a, b) <= 0 ? a : b;
+}
+
+/** Whether `from`..this event (`fixed`, exclusive, or `last_affected`, inclusive) covers `v`. */
+function closedHit(from: Triple, event: Record<string, unknown>, v: Triple): Hit {
+  const inclusive = event.fixed === undefined;
+  const end = versionTriple(inclusive ? event.last_affected : event.fixed);
+  const affected = cmp(from, v) <= 0 && (end === null || below(v, end, inclusive));
+  return { affected, fixed: affected && end && !inclusive ? end : null };
+}
+
 /** One range's events against the version, OSV's order: introduced, then fixed or last_affected. */
 function rangeHit(range: Range, v: Triple, openEnd: ReturnType<typeof lastKnown>): Hit {
   const events = Array.isArray(range.events) ? (range.events as Record<string, unknown>[]) : [];
   const hit: Hit = { affected: false, fixed: null };
   let from: Triple | null = null;
-  for (const event of events) {
-    if (event?.introduced !== undefined) {
+  for (const event of events.filter((e) => typeof e === "object" && e !== null)) {
+    if (event.introduced !== undefined) {
       from = versionTriple(event.introduced) ?? [0, 0, 0];
-      continue;
+    } else if (from !== null) {
+      const closed = closedHit(from, event, v);
+      hit.affected ||= closed.affected;
+      hit.fixed = lowest(hit.fixed, closed.fixed);
+      from = null;
     }
-    if (from === null) continue;
-    const end = versionTriple(event?.fixed ?? event?.last_affected);
-    const inclusive = event?.fixed === undefined;
-    if (cmp(from, v) <= 0 && (end === null || below(v, end, inclusive))) {
-      hit.affected = true;
-      if (end && !inclusive) hit.fixed = end;
-    }
-    from = null;
   }
   if (from !== null && cmp(from, v) <= 0) {
     hit.affected ||= openEnd === null || below(v, openEnd.at, openEnd.inclusive);
@@ -115,6 +125,19 @@ function entriesFor(vuln: ActionVuln, names: ReadonlySet<string>): Affected[] {
   });
 }
 
+/** One affected entry against the version: its `versions` list and its readable ranges. */
+function entryHit(entry: Affected, v: Triple, version: string): Hit {
+  const hit: Hit = { affected: listed(entry.versions, version), fixed: null };
+  const openEnd = lastKnown(entry.database_specific?.last_known_affected_version_range);
+  const ranges = Array.isArray(entry.ranges) ? (entry.ranges as Range[]) : [];
+  for (const range of ranges.filter((r) => r?.type === "ECOSYSTEM" || r?.type === "SEMVER")) {
+    const one = rangeHit(range, v, openEnd);
+    hit.affected ||= one.affected;
+    hit.fixed = lowest(hit.fixed, one.fixed);
+  }
+  return hit;
+}
+
 /**
  * Whether the record covers `version` of an action filed under any of `names` (lower case), and
  * the smallest fixed version above it among the ranges that cover it.
@@ -129,14 +152,9 @@ export function actionVersionHit(
   let affected = false;
   let fixed: Triple | null = null;
   for (const entry of entriesFor(vuln, names)) {
-    affected ||= listed(entry.versions, version);
-    const openEnd = lastKnown(entry.database_specific?.last_known_affected_version_range);
-    const ranges = Array.isArray(entry.ranges) ? (entry.ranges as Range[]) : [];
-    for (const range of ranges.filter((r) => r?.type === "ECOSYSTEM" || r?.type === "SEMVER")) {
-      const hit = rangeHit(range, v, openEnd);
-      affected ||= hit.affected;
-      if (hit.fixed && (!fixed || cmp(hit.fixed, fixed) < 0)) fixed = hit.fixed;
-    }
+    const hit = entryHit(entry, v, version);
+    affected ||= hit.affected;
+    fixed = lowest(fixed, hit.fixed);
   }
   return { affected, fixed: affected && fixed ? show(fixed) : null };
 }

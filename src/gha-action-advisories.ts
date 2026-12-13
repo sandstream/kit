@@ -81,19 +81,20 @@ function commentVersion(lineText: string): string | null {
   return m ? m[1] : null;
 }
 
+/** The version a ref runs: a release tag, a SHA pin's comment (null if none), else undefined. */
+function versionOf(ref: string, lineText: string): string | null | undefined {
+  if (SHA.test(ref)) return commentVersion(lineText);
+  return RELEASE.test(ref) ? ref : undefined;
+}
+
 /** Each step's action and the version it runs, or why that is not known. Pure. */
 export function sortActionUses(workflows: Workflow[]): Sorted {
   const out: Sorted = { versioned: [], noVersion: [], moving: 0 };
   for (const { file, text } of workflows) {
     const lines = text.split(/\r?\n/);
-    for (const u of actionUses(text)) {
-      if (u.local) continue;
+    for (const u of actionUses(text).filter((use) => !use.local)) {
       const use = { file, line: u.line, action: u.action, ref: u.ref };
-      const version = SHA.test(u.ref)
-        ? commentVersion(lines[u.line - 1] ?? "")
-        : RELEASE.test(u.ref)
-          ? u.ref
-          : undefined;
+      const version = versionOf(u.ref, lines[u.line - 1] ?? "");
       if (version === undefined) out.moving++;
       else if (version === null) out.noVersion.push(use);
       else out.versioned.push({ ...use, version });

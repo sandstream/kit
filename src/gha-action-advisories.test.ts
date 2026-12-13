@@ -128,7 +128,9 @@ describe("auditActionAdvisories", () => {
     assert.match(rows[0].detail, /1 moving tag or branch ref\(s\), reported above as unpinned/);
     assert.equal(calls.urls.length, 0);
   });
+});
 
+describe("auditActionAdvisories when OSV or KEV cannot answer", () => {
   it("fails closed when OSV cannot be reached: a could-not-check row, never a pass", async () => {
     const { deps } = mockOsv({
       post: async () => {
@@ -156,7 +158,9 @@ describe("auditActionAdvisories", () => {
     assert.match(rows[0].detail, /air gap/);
     assert.equal(calls.urls.length, 0);
   });
+});
 
+describe("auditActionAdvisories requests and KEV", () => {
   it("asks once for every name, fetches records only for names that have some", async () => {
     const { deps, calls } = mockOsv();
     const wf = [
