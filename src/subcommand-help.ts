@@ -209,7 +209,7 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   "triage instructions":
     "Read agent instruction files (CLAUDE.md, AGENTS.md, SKILL.md …) for planted attacks, before an agent does",
   "triage prompt":
-    "Read a pasted install prompt (argument or stdin) for planted attacks, the URLs and hosts it names and repos it clones; fetches nothing",
+    "Read a pasted install prompt (argument or stdin) for planted attacks, the URLs and hosts it names and repos it clones, and list what it asks the agent to install, hook or write (facts, not scored); --json; fetches nothing",
   "triage pkg":
     "Check a macOS installer package: checksum, publisher Team ID, notarization. Does not install it",
   "triage release":
