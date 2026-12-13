@@ -9,9 +9,10 @@
  * Two limits are printed with every report, not implied: the proxy's time is the date of the
  * tagged commit, which the commit's author sets, and no module source is downloaded or read.
  */
-import { defaultCoolingDeps, type CoolingDeps } from "./triage-cooling.js";
+import { ageDays, defaultCoolingDeps, type CoolingDeps } from "./triage-cooling.js";
 import {
   advisoryLines,
+  coolingLimit,
   failed,
   osvLookup,
   plain,
@@ -107,14 +108,77 @@ async function resolveRelease(
   return null;
 }
 
-/** How many tagged versions the proxy lists for the module, or null when the list cannot be read. */
-async function taggedCount(
+/** The tagged versions the proxy lists for the module, or null when the list cannot be read. */
+async function taggedList(
   base: string,
   module: string,
   deps: GoTriageDeps,
-): Promise<number | null> {
+): Promise<string[] | null> {
   const list = await deps.getText(`${base}/${goEscape(module)}/@v/list`);
-  return list === null ? null : list.split("\n").filter((line) => line.trim() !== "").length;
+  return list === null
+    ? null
+    : list
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean);
+}
+
+/** At most this many `.info` lookups for the release past the limit: a list of 65,535 tags. */
+const MAX_PROBES = 16;
+
+/** The releases `vX.Y.Z` in `tags`, with no pre-release or build suffix, oldest first. Pure. */
+function stableTags(tags: string[]): string[] {
+  const parsed: { tag: string; n: number[] }[] = [];
+  for (const tag of tags) {
+    const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(tag);
+    if (m) parsed.push({ tag, n: [Number(m[1]), Number(m[2]), Number(m[3])] });
+  }
+  parsed.sort((a, b) => a.n[0]! - b.n[0]! || a.n[1]! - b.n[1]! || a.n[2]! - b.n[2]!);
+  return parsed.map((p) => p.tag);
+}
+
+/**
+ * The newest release in `tags` (oldest first) published `limit` days ago or more. The proxy's list
+ * has no times, and a module that tags every commit lists thousands, so this is a binary search
+ * over the `.info` documents. It rests on a later tag not being older, which is how tags are made;
+ * a lookup that fails ends the search with what was found so far.
+ */
+async function newestPastLimit(
+  base: string,
+  module: string,
+  tags: string[],
+  limit: number,
+  deps: GoTriageDeps,
+): Promise<GoRelease | undefined> {
+  let lo = 0;
+  let hi = tags.length - 1;
+  let found: GoRelease | undefined;
+  for (let probes = 0; lo <= hi && probes < MAX_PROBES; probes++) {
+    const mid = Math.floor((lo + hi) / 2);
+    const url = `${base}/${goEscape(module)}/@v/${goEscape(tags[mid]!)}.info`;
+    const info = goRelease(module, await deps.getJson(url));
+    const age = info ? ageDays(info.time, deps.now()) : undefined;
+    if (age === undefined) break;
+    if (age >= limit) {
+      found = info!;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  return found;
+}
+
+/** The release to name when `release` is held by the cooling period, or undefined. */
+async function olderRelease(
+  cwd: string,
+  base: string,
+  release: GoRelease,
+  tags: string[] | null,
+  deps: GoTriageDeps,
+): Promise<GoRelease | undefined> {
+  const limit = await coolingLimit(cwd, deps);
+  const age = ageDays(release.time, deps.now());
+  if (!tags || limit <= 0 || age === undefined || age >= limit) return undefined;
+  return newestPastLimit(base, release.module, stableTags(tags), limit, deps);
 }
 
 function historyLines(release: GoRelease, tagged: number | null): string[] {
@@ -148,15 +212,21 @@ export async function triageGo(
     );
 
   const osv = osvLookup(deps, air.enabled, "Go");
+  const tags = await taggedList(base, release.module, deps);
+  const older = await olderRelease(cwd, base, release, tags, deps);
+  // The cooling check names its suggestion from `versions` and `times`, and reads `1.2.3`, not
+  // `v1.2.3`: the release past the limit goes in without its `v`, which `pin` puts back.
+  const bare = older?.version.replace(/^v/, "");
   const cooling = await releaseCooling(cwd, deps, {
     pkg: release.module,
     version: release.version,
-    versions: [release.version],
-    times: { [release.version]: release.time },
+    versions: bare ? [release.version, bare] : [release.version],
+    times: { [release.version]: release.time, ...(bare ? { [bare]: older!.time } : {}) },
     osv,
+    pin: "@v",
   });
   const lines = [
-    ...historyLines(release, await taggedCount(base, release.module, deps)),
+    ...historyLines(release, tags === null ? null : tags.length),
     // OSV's Go records name versions without the leading `v`.
     ...(await advisoryLines(osv, release.module, release.version.replace(/^v/, ""))),
     ...cooling.lines,
