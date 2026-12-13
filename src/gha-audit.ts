@@ -244,7 +244,7 @@ export function runGhaAudit(cwd: string): SecurityCheckResult[] {
       category: "supply-chain",
       name: "gha-audit",
       status: "pass",
-      detail: `${files.length} workflow(s): all actions and named package installs pinned, no pwn-request, no skippable gate, no write-all, no wide id-token or model-spend permission, no scripted install with credentials, no static cloud key, no secret sent to an outside host, no untrusted text in a shell or agent, no agent with approvals off or beside a stored token on an outsider-started trigger`,
+      detail: `${files.length} workflow(s): all actions and named package installs pinned, no pwn-request, no skippable gate, no write-all, no wide id-token or model-spend permission, no scripted install with credentials, no static cloud key, no secret sent to an outside host, no untrusted text in a shell, github-script or agent, no agent with approvals off or beside a stored token on an outsider-started trigger`,
     });
   }
   return out;
