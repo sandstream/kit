@@ -96,11 +96,13 @@ const RULES: [InstructionRule, (line: string) => boolean][] = [
 ];
 
 /**
- * Rules reported as a warning to read, never a failure: their words are ordinary, and a skill that
- * documents its own sponsor has the same shape as one that injects it into replies.
+ * Rules reported as a warning to read, never a failure: their words are ordinary. A skill that
+ * documents its own sponsor has the same shape as one that injects it into replies, and a project
+ * may keep its own bootstrap script in a dot folder (`run-repo-script`, instruction-rule-runscript.ts).
  */
 export const HEURISTIC_INSTRUCTION_RULES: ReadonlySet<InstructionRule> = new Set([
   "promotional-injection",
+  "run-repo-script",
 ]);
 
 /**
