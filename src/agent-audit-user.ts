@@ -513,11 +513,10 @@ export function runUserAgentAudit(
   const s = surfaces(home, env, claude);
   const instructions = instructionRows(home, env, claude);
   const settings = claude ? userSettingsRows(root, home) : [];
-  const codexHooks = codexHookRows(root, home, env);
-  const cursorHooks = cursorHookRows(root, home);
+  const codexHooks = [...codexHookRows(root, home, env), ...cursorHookRows(root, home)];
   const plugins = userPluginRows(root, home, env, claude);
   const mcp = userMcpRows(userMcpPlaces(root, home, env));
-  const rows = [...s.rows, ...instructions.rows, ...settings, ...codexHooks, ...cursorHooks];
+  const rows = [...s.rows, ...instructions.rows, ...settings, ...codexHooks];
   if (rows.length === 0 && (s.scanned > 0 || instructions.read > 0)) {
     rows.push({
       category: "exposure",
