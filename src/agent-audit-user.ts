@@ -2,7 +2,8 @@
  * User-level agent surfaces, loaded into every session in every project, where nothing in a
  * project's history records a change: they are often synced from another repository by a script,
  * or rewritten by an agent. `runAgentAudit` reads the project's own `.claude/` only.
- *   - Claude Code: `~/.claude/skills`, `commands`, `agents`, `rules` and `~/.claude/CLAUDE.md`.
+ *   - Claude Code: `~/.claude/skills`, `commands`, `agents`, `rules`, `~/.claude/CLAUDE.md` and the
+ *     files it imports with `@path` inside `~/.claude`.
  *   - Codex (developers.openai.com/codex, 2026-11-08): global instructions in the Codex home
  *     (`$CODEX_HOME`, default `~/.codex`) as `AGENTS.override.md` or else `AGENTS.md`; user skills in
  *     `~/.agents/skills`, and in `<codex home>/skills` where older Codex versions installed them.
@@ -34,6 +35,7 @@ import { readInstructionFile, scanInstructionText } from "./instruction-scan.js"
 import { pluginLabel, pluginRows, userPlugins, type UserPlugin } from "./agent-user-plugins.js";
 import { pathsReadBy, shownPath } from "./utils/harness-paths.js";
 import { userMcpRows } from "./agent-audit-user-mcp.js";
+import { IMPORT_DEPTH, resolveImports } from "./utils/instruction-imports.js";
 import { reportedSourcePosition } from "./reported-source-evidence.js";
 
 /**
@@ -186,13 +188,28 @@ export function userInstructionFiles(
     })),
   ];
   const files = tops.filter((t) => existsSync(t.abs));
+  if (claude) files.push(...claudeImports(home));
   for (const surface of userSurfaces(home, env)) {
     if (surface.claude && !claude) continue;
     const found: string[] = [];
     filesUnder(surface.dir, MD, MAX_DEPTH, found);
     files.push(...found.map((abs) => ({ abs, shown: shownIn(surface.shown, surface.dir, abs) })));
   }
-  return files;
+  const seen = new Set<string>();
+  return files.filter((f) => !seen.has(f.shown) && (seen.add(f.shown), true));
+}
+
+/**
+ * The files `~/.claude/CLAUDE.md` imports with `@path`, which Claude Code loads into every session
+ * with it (kit-research `100x-engineer-skill-vs-kit`: a setup prompt puts `@RTK.md` there). Only
+ * imports that stay inside `~/.claude` are followed, as `resolveImports` does inside a project; a
+ * `~/` import or one elsewhere on the machine is not read.
+ */
+function claudeImports(home: string): { abs: string; shown: string }[] {
+  const dir = join(home, ".claude");
+  return resolveImports(dir, "CLAUDE.md", IMPORT_DEPTH["Claude Code"], readInstructionFile).map(
+    (rel) => ({ abs: join(dir, ...rel.split("/")), shown: `~/.claude/${rel}` }),
+  );
 }
 
 /** Every file kit reads in the user-level agent dirs, plus the top-level instruction files. */

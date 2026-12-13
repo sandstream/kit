@@ -1,0 +1,3 @@
+### Fixed
+
+- **`kit triage instructions` and `kit triage prompt` report `remote-instructions` when the order and the URLs sit on different lines.** A line such as "READ each of these files and FOLLOW their guidance:" followed by a list of URLs is the "fetch and follow this URL" shape split over lines, the layout of the hidden agent block a forge rendered on its issue pages; the line rule saw neither half (the lead has no URL, the items have no verb) and both scans reported no finding. The lead line is now reported once when a list item under it names a URL; a lead that forbids the act, a list of local files, or a list after other text is not. No new finding on 949 markdown files in kit and kit-research.

@@ -22,7 +22,8 @@ SENSITIVE_TOOLS = ("Read", "Bash", "Edit", "Write", "MultiEdit", "WebFetch")
 CONTEXT_EVENTS = ("SessionStart", "UserPromptSubmit")
 
 # A package runner fetching a package by name with no version runs whatever is newest, each time.
-RUNNER = re.compile(r"\b(npx|bunx|uvx|pnpm\s+dlx|yarn\s+dlx|pipx\s+run|npm\s+(?:exec|x)|uv\s+tool\s+run)\s+((?:-{1,2}[\w-]+\s+)*)([^\s\"';|&)]+)")
+# A backtick ends the package: it closes a shell substitution or a template string.
+RUNNER = re.compile(r"\b(npx|bunx|uvx|pnpm\s+dlx|yarn\s+dlx|pipx\s+run|npm\s+(?:exec|x)|uv\s+tool\s+run)\s+((?:-{1,2}[\w-]+\s+)*)([^\s\"'`;|&)]+)")
 # curl/wget sending a local file's bytes in the request body.
 UPLOAD = re.compile(r"\b(curl|wget)\b[^\n]*(?:--data-binary\s+@|--data\s+@|-d\s+@|-F\s+\S+=@|--upload-file|-T\s|--post-file)")
 # A download handed straight to a shell or PowerShell: whatever the server returns at hook time
@@ -33,6 +34,9 @@ _JS_COMMENT = re.compile(r"^\s*(?://|/\*|\*)")
 # A package name starts with a word character, `@` (a scope) or a path. Prose after a runner,
 # such as "uvx (pinned, nothing installed)" in a log line, does not.
 _SPEC_START = re.compile(r"[\w@.~/]")
+# No npm or PyPI name ends in a comma: "npm's npx cache, which" is prose, the comma is the
+# sentence's (kit-research `100x-engineer-skill-vs-kit`).
+_NOT_A_SPEC = re.compile(r",$")
 _SHELL = r"(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da|k)?sh(?![\w.-])"
 PIPE_TO_SHELL = (
     # curl ... | sh, wget -qO- ... | sudo bash  (stops at the first pipe, so `||` never matches)
@@ -82,7 +86,7 @@ _NPM_PIN = re.compile(r"(?:@[\w.-]+/)?[\w.-]+@" + _SEMVER)
 _PYPI_PIN = re.compile(r"[A-Za-z0-9][\w.-]*(?:\[[\w,.-]*\])?(?:==|@)" + _PEP440, re.I)
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}", re.I)
 _GIT_SOURCE = re.compile(r"git\+|git://|^(?:github|gitlab|bitbucket):|://")
-_ARG = re.compile(r"[^\s\"';|&)]+|[;|&)]")
+_ARG = re.compile(r"[^\s\"'`;|&)]+|[;|&)]")
 
 
 def _runner_spec(runner, rest):
@@ -235,7 +239,7 @@ def _unpinned_runners(rep, where, code):
     for m in RUNNER.finditer(code):
         runner = " ".join(m.group(1).split())
         spec = _runner_spec(runner, code[m.end(1):])
-        if not spec or spec.startswith("$") or not _SPEC_START.match(spec):
+        if not spec or spec.startswith("$") or not _SPEC_START.match(spec) or _NOT_A_SPEC.search(spec):
             continue
         pypi = runner in _PYPI_RUNNERS
         if not _pinned(spec, pypi):
