@@ -150,19 +150,7 @@ export const SECRET_PATTERNS: RedactPattern[] = [
   // npm automation/publish token — `npm_` + 36 base62 chars (distinct from the
   // `npm_config_*` env prefix, whose underscore breaks this run).
   { re: /\bnpm_[A-Za-z0-9]{36}\b/g, label: "npm-token" },
-  // Generic `KEY=high-entropy` — catches rotation values that get echoed
-  // back inside `op item create ... KEY=<value>` style error messages.
-  // Only triggers on uppercase-snake-case identifiers followed by `=`
-  // and a 20+ char base64url-ish blob, to avoid clobbering normal config.
-  //
-  // Negative lookahead excludes well-known non-credential env vars whose
-  // values are public identifiers or status strings (UUIDs, task statuses,
-  // wake reasons). These show up constantly in agent transcripts and would
-  // otherwise drown real credential findings.
-  //
-  // KIT_* — kit's own env vars (flags, policy hash) are runtime-injected, never
-  //               are credentials.
-  // GITHUB_RUN_ID / GITHUB_SHA — CI metadata.
+  // Generic `KEY=high-entropy` (excludes exact CI metadata names in KV_SECRET_EXCLUDE + KIT_*).
   {
     re: KV_SECRET_RE,
     label: "kv-secret",
@@ -246,6 +234,18 @@ export const SECRET_PATTERNS: RedactPattern[] = [
     re: /\bBearer\s+[A-Za-z0-9_\-+/.=]{16,}/gi,
     label: "bearer-header",
     replacement: "Bearer [REDACTED]",
+  },
+  // ASP.NET `<machineKey validationKey="..." decryptionKey="..." />` hex keys (skips AutoGenerate).
+  {
+    re: /\b((?:validation|decryption)Key\s*=\s*["'])[0-9A-Fa-f]{32,256}(["'])/gi,
+    label: "aspnet-machine-key",
+    replacement: "$1[REDACTED]$2",
+  },
+  // ADO.NET / ODBC semicolon-delimited connection-string Password/Pwd (skips placeholders and [REDACTED]).
+  {
+    re: /(;\s*(?:Password|Pwd)=)(?![<${[])[^;\r\n"'\s()]{8,256}(?=[;"'\r\n]|$)/gi,
+    label: "adonet-password",
+    replacement: "$1[REDACTED]",
   },
   // Generic high-entropy hex tokens (32+ hex chars) — last resort
   // Skipped intentionally: too many false-positives against commit hashes.
