@@ -43,10 +43,11 @@ import {
   kitGateInvocation,
 } from "./kit-gate-command.js";
 
-// The line kit writes for Antigravity on this platform.
-const PLAIN_LINE = `${kitGateInvocation()} --format antigravity`;
-const ANTIGRAVITY_LINE =
-  process.platform === "win32" ? PLAIN_LINE : antigravityGateLine(PLAIN_LINE);
+// Computed on demand: an earlier test in the same process or shard can create ~/.kit/bin/kit,
+// which switches kitGateInvocation() from the node+cli fallback to the wrapper.
+const plainLine = () => `${kitGateInvocation()} --format antigravity`;
+const antigravityLine = () =>
+  process.platform === "win32" ? plainLine() : antigravityGateLine(plainLine());
 
 const cli = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
 const POSIX = process.platform !== "win32";
@@ -279,7 +280,7 @@ describe("Gemini CLI", () => {
   it("kit agent-config prints the trust step", { skip: NO_SH }, (t) => {
     const dir = project(t, ".gemini");
     writeFileSync(join(dir, ".kit.toml"), "version = 1\n");
-    const r = run(process.execPath, [cli, "agent-config"], dir, {});
+    const r = run(process.execPath, [cli, "agent-config"], dir, { HOME: dir, USERPROFILE: dir });
     assert.ok(r.stdout.includes(GEMINI_TRUST_NOTICE), r.stdout + r.stderr);
   });
 });
@@ -323,7 +324,7 @@ describe("Antigravity: hooks.json is keyed by hook name", () => {
       const kit = cfg[ANTIGRAVITY_HOOK_NAME];
       assert.equal(kit.enabled, true);
       assert.equal(kit.PreToolUse.length, 1);
-      assert.equal(kit.PreToolUse[0].hooks[0].command, ANTIGRAVITY_LINE);
+      assert.equal(kit.PreToolUse[0].hooks[0].command, antigravityLine());
       assert.equal((await installInstallGateAntigravity(dir)).action, "unchanged");
     });
   }
@@ -375,7 +376,7 @@ describe("installInstallGateAntigravity when kit gives no answer", () => {
     if (process.platform === "win32") return t.skip("Windows keeps the plain line");
     const dir = project(t, ".agents");
     const path = join(dir, ".agents", "hooks.json");
-    const group = { matcher: "run_command", hooks: [{ type: "command", command: PLAIN_LINE }] };
+    const group = { matcher: "run_command", hooks: [{ type: "command", command: plainLine() }] };
     writeFileSync(
       path,
       JSON.stringify({ [ANTIGRAVITY_HOOK_NAME]: { enabled: true, PreToolUse: [group] } }),
@@ -384,7 +385,7 @@ describe("installInstallGateAntigravity when kit gives no answer", () => {
     const hooks = json(path)[ANTIGRAVITY_HOOK_NAME].PreToolUse[0].hooks;
     assert.deepEqual(
       hooks.map((h: { command: string }) => h.command),
-      [ANTIGRAVITY_LINE],
+      [antigravityLine()],
     );
   });
 });

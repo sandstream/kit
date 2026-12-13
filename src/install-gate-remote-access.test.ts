@@ -6,9 +6,9 @@
  */
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -102,29 +102,68 @@ before(() => {
 });
 after(() => rmTemp(dir));
 
-function gate(payload: unknown) {
-  return spawnSync(process.execPath, [CLI, "gate-bash"], {
-    input: JSON.stringify(payload),
-    cwd: dir,
-    encoding: "utf-8",
-    env: {
-      ...process.env,
-      HOME: join(dir, ".home"),
-      USERPROFILE: join(dir, ".home"),
-      KIT_NO_DOWNLOAD: "1",
-      KIT_NO_UPDATE_CHECK: "1",
-      KIT_AUDIT_ANCHOR: "0",
-      KIT_HIDE_HOOK_SKIP_BANNER: "1",
-    },
-    timeout: 60_000,
+const GATE_ENV = (): NodeJS.ProcessEnv => ({
+  ...process.env,
+  HOME: join(dir, ".home"),
+  USERPROFILE: join(dir, ".home"),
+  KIT_NO_DOWNLOAD: "1",
+  KIT_NO_UPDATE_CHECK: "1",
+  KIT_AUDIT_ANCHOR: "0",
+  KIT_HIDE_HOOK_SKIP_BANNER: "1",
+});
+
+type GateResult = { status: number | null; stderr: string };
+
+/** One compiled `gate-bash` run, asynchronous so several can run at once. */
+function gate(payload: unknown): Promise<GateResult> {
+  return new Promise((resolveRun) => {
+    const child = spawn(process.execPath, [CLI, "gate-bash"], { cwd: dir, env: GATE_ENV() });
+    let stderr = "";
+    child.stderr.setEncoding("utf-8").on("data", (chunk: string) => (stderr += chunk));
+    child.stdout.resume();
+    const timer = setTimeout(() => child.kill(), 60_000);
+    child.on("close", (status) => {
+      clearTimeout(timer);
+      resolveRun({ status, stderr });
+    });
+    child.stdin.end(JSON.stringify(payload));
   });
+}
+
+/**
+ * Every command under every harness: 184 runs of the compiled CLI. Run one after another they took
+ * ~70 s locally and passed the file's 180 s limit on loaded CI shards (kit#1545, kit#1547), so they
+ * run a few at a time and the tests below read the results.
+ */
+const results = new Map<string, GateResult>();
+const key = (command: string, harness: string) => `${harness}\u0000${command}`;
+
+before(async () => {
+  const jobs = [...REFUSED.map(([command]) => command), ...ALLOWED].flatMap((command) =>
+    Object.entries(HARNESSES).map(([harness, make]) => ({ command, harness, make })),
+  );
+  const limit = Math.max(2, Math.min(8, availableParallelism()));
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length) {
+      const job = jobs[next++];
+      results.set(key(job.command, job.harness), await gate(job.make(job.command, dir)));
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, worker));
+});
+
+function resultOf(command: string, harness: string): GateResult {
+  const r = results.get(key(command, harness));
+  assert.ok(r, `no gate result for ${harness}: ${command}`);
+  return r;
 }
 
 describe("remote-access agent gate, every harness (compiled CLI)", () => {
   for (const [command, product] of REFUSED) {
     it(`refuses: ${command}`, () => {
-      for (const [harness, make] of Object.entries(HARNESSES)) {
-        const r = gate(make(command, dir));
+      for (const harness of Object.keys(HARNESSES)) {
+        const r = resultOf(command, harness);
         assert.equal(r.status, 2, `${harness}: ${r.stderr}`);
         assert.ok(
           r.stderr.includes(`remote-access agent installed: ${product} (`),
@@ -139,9 +178,8 @@ describe("remote-access agent gate, every harness (compiled CLI)", () => {
   for (const command of ALLOWED) {
     it(`does not refuse as remote access: ${command}`, () => {
       assert.equal(remoteAccessInstall(command), null);
-      for (const [harness, make] of Object.entries(HARNESSES)) {
-        const r = gate(make(command, dir));
-        assert.doesNotMatch(r.stderr, /remote-access agent/, harness);
+      for (const harness of Object.keys(HARNESSES)) {
+        assert.doesNotMatch(resultOf(command, harness).stderr, /remote-access agent/, harness);
       }
     });
   }
