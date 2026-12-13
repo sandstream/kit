@@ -48,6 +48,7 @@ const TRIAGE_SUBCOMMANDS: Record<string, (args: string[]) => Promise<boolean>> =
   gem: async (args) => (await import("./triage-gem.js")).cmdTriageGem(args),
   cargo: async (args) => (await import("./triage-release.js")).cmdTriageCargo(args),
   go: async (args) => (await import("./triage-release.js")).cmdTriageGo(args),
+  clone: async (args) => (await import("./triage-clone.js")).cmdTriageClone(args),
 };
 
 function triageSubcommand(
@@ -80,6 +81,7 @@ export const TRIAGE_TYPES = [
   "skill",
   "mcp",
   "model",
+  "clone",
   "instructions",
   "prompt",
   "pkg",
@@ -100,7 +102,8 @@ const HELP_ROWS = [
   PIP_AND_GEM_HELP,
   "  kit triage brew <formula>            Evaluate Homebrew formula or cask (resolves upstream repo, then repo-scores)",
   "  kit triage repo <github-url>         Evaluate GitHub repository",
-  "  kit triage repo <url> --then-scan    Then shallow-clone it (no hooks), kit scan --strict, delete, receipt",
+  "  kit triage repo <url> --then-scan    Then shallow-clone it (no hooks), kit scan --strict, kit triage clone, delete, receipt",
+  "  kit triage clone [dir] [--json]      Before opening a cloned tree: every hook, MCP server, task and rule that runs on open, the file it runs and its size; exit 1 on a warning",
   "  kit triage model <path>              Evaluate an untrusted AI artifact (model weights / dataset) before loading",
   "  kit triage model <path> --scan-bytes + byte-level malware scan via a local ClamAV delegate (clean/malicious/gap; never a silent pass)",
   "  kit triage skill <path|name>         Evaluate Claude Code / agent skill",
@@ -283,7 +286,7 @@ function evaluateThenScan(type: TriageType, target: string, sandbox: boolean, de
   return evaluate(type, target, sandbox, deep);
 }
 
-/** `--then-scan`: metadata triage, then a hook-free clone, `kit scan --strict`, delete, receipt. */
+/** `--then-scan`: metadata triage, then a hook-free clone, `kit triage clone`, `kit scan --strict`, delete, receipt. */
 async function evaluateRepoThenScan(target: string): Promise<boolean> {
   const { triageRepoThenScan } = await import("../triage-then-scan.js");
   console.log(
@@ -299,6 +302,11 @@ async function evaluateRepoThenScan(target: string): Promise<boolean> {
   });
   if (receipt.metadata_triage === "failed")
     console.log(`\n${c.yellow}Metadata triage failed: nothing was cloned.${c.reset}`);
+  if (receipt.clone_check) {
+    const { cloneReportLines } = await import("./triage-clone.js");
+    console.log(`\n${c.bold}kit triage clone on the checkout (also run by --then-scan):${c.reset}`);
+    for (const line of cloneReportLines(receipt.clone_check)) console.log(line);
+  }
   if (receipt.error) console.error(`${c.red}${sanitizeDisplayText(receipt.error)}${c.reset}`);
   if (file)
     console.log(`${c.dim}Receipt: ${file} (clone deleted: ${receipt.clone_deleted})${c.reset}`);
