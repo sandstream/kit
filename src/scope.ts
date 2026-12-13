@@ -14,8 +14,9 @@
  * Growth is measured from the merge-base, so it cannot see them; a branch can be 1.0× and still
  * untested with ten merges that landed on main since (kit-research prs-doubled-every-45-days-vs-kit).
  *
- * Two report-only signals ride along (src/scope-history.ts): a network call replaced by a random
- * pick from a literal collection, and blocks of lines removed and later re-added.
+ * Three report-only signals ride along: a network call replaced by a random pick from a literal
+ * collection, blocks of lines removed and later re-added (src/scope-history.ts), and changes to the
+ * test oracle: assertions lost, constant assertions, skip markers, test collection (src/scope-test-oracle.ts).
  *
  * Only git plumbing through execFile (no shell). No model, and no verdict: a number over a
  * threshold a person set routes the branch to that person (ADR-0007).
@@ -28,6 +29,11 @@ import {
   type FakedCall,
   type RoundTrips,
 } from "./scope-history.js";
+import {
+  testOracleChanges,
+  TEST_ORACLE_NOTES,
+  type TestOracleChange,
+} from "./scope-test-oracle.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
 /**
@@ -57,6 +63,8 @@ export interface ScopeReport {
   testShare: number | null;
   /** Non-test files where a network call was removed and a random pick added (base..head). */
   fakedCalls: FakedCall[];
+  /** Test-oracle changes: assertions lost, constant assertions, skips, collection (base..head). */
+  testOracle: TestOracleChange[];
   /** Blocks of added lines removed and re-added later, per file (first-parent). */
   roundTrips: RoundTrips;
   /** Commits `ref` has that the head does not, as of the last fetch of `ref`. Report only. */
@@ -220,8 +228,9 @@ export async function measureScope(options: ScopeOptions): Promise<ScopeReport> 
     added: { test, prod: all - test },
     testShare: ratio(test, all),
     fakedCalls: await fakedCalls(cwd, base, head, isTest, trips),
+    testOracle: await testOracleChanges(cwd, base, head, isTest),
     roundTrips: trips,
     behind: { ref: baseRef, commits: behind },
-    notes: SIGNAL_NOTES,
+    notes: [...SIGNAL_NOTES, ...TEST_ORACLE_NOTES],
   };
 }

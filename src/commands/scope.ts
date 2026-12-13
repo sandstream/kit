@@ -7,6 +7,7 @@ import { resolveConfigPath } from "../cli-shared.js";
 import { loadConfig } from "../config.js";
 import { exceededThresholds, type ReviewConfig, type ScopeExceeded } from "../config-review.js";
 import { measureScope, type ScopeReport } from "../scope.js";
+import { describeOracleChange } from "../scope-test-oracle.js";
 import { measureAiShare, type AiShare } from "../scope-ai-share.js";
 import { c } from "../utils/colors.js";
 import { flagValue, hasFlag } from "../utils/flags.js";
@@ -20,12 +21,14 @@ const LABELS: Record<ScopeExceeded["key"], string> = {
   max_new_files: "files outside the start commit's set",
   max_test_share: "test share of lines added",
   flag_faked_calls: "network calls replaced by a random pick",
+  flag_test_oracle: "test-oracle changes",
 };
 
 function formatValue(item: ScopeExceeded): string {
   if (item.key === "max_growth") return `${times(item.value)} > ${item.max}`;
   if (item.key === "max_test_share") return `${share(item.value)} > ${share(item.max)}`;
   if (item.key === "flag_faked_calls") return `${item.value} file(s), flag_faked_calls = true`;
+  if (item.key === "flag_test_oracle") return `${item.value} change(s), flag_test_oracle = true`;
   return `${item.value} > ${item.max}`;
 }
 
@@ -61,7 +64,7 @@ function printReport(report: ScopeReport): void {
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-/** The two report-only signals: a faked call is a line each; round trips are only a count. */
+/** The report-only signals: a faked call and a test-oracle change are a line each; round trips are only a count. */
 function printSignals(report: ScopeReport): void {
   const { fakedCalls, roundTrips } = report;
   for (const call of fakedCalls) {
@@ -72,9 +75,19 @@ function printSignals(report: ScopeReport): void {
       `\n  ${c.yellow}Faked call?${c.reset}  network call replaced by a random pick in ${call.path} — a person should check this is not a stub${mark}`,
     );
   }
+  printTestOracle(report);
   if (roundTrips.blocks > 0) {
     console.log(
       `${fakedCalls.length > 0 ? "" : "\n"}  ${c.dim}Round trips: ${plural(roundTrips.blocks, "block")} (${plural(roundTrips.lines, "line")}) in ${plural(roundTrips.files.length, "file")} removed and re-added later${c.reset}`,
+    );
+  }
+}
+
+/** One line per test-oracle change, with the first line that tripped it. */
+function printTestOracle(report: ScopeReport): void {
+  for (const change of report.testOracle) {
+    console.log(
+      `\n  ${c.yellow}Test oracle?${c.reset} ${describeOracleChange(change)}. A person should check that the test still tests the change.`,
     );
   }
 }
@@ -93,7 +106,7 @@ function printAiShare(ai: AiShare): void {
 function printVerdict(over: ScopeExceeded[], review: ReviewConfig | undefined): void {
   if (!review || Object.keys(review).length === 0) {
     console.log(
-      `\n  ${c.dim}No [review] thresholds set in .kit.toml (max_growth, max_new_files, max_test_share, flag_faked_calls): report only.${c.reset}`,
+      `\n  ${c.dim}No [review] thresholds set in .kit.toml (max_growth, max_new_files, max_test_share, flag_faked_calls, flag_test_oracle): report only.${c.reset}`,
     );
     return;
   }

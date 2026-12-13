@@ -37,6 +37,7 @@ import { readInstructionFile, scanInstructionText } from "./instruction-scan.js"
 import { pluginLabel, pluginRows, userPlugins, type UserPlugin } from "./agent-user-plugins.js";
 import { pathsReadBy, shownPath } from "./utils/harness-paths.js";
 import { userMcpRows } from "./agent-audit-user-mcp.js";
+import { userHookInventoryRows } from "./agent-audit-user-hooks.js";
 import { IMPORT_DEPTH, resolveImports } from "./utils/instruction-imports.js";
 import { reportedSourcePosition } from "./reported-source-evidence.js";
 
@@ -516,6 +517,8 @@ export function runUserAgentAudit(
   const codexHooks = [...codexHookRows(root, home, env), ...cursorHookRows(root, home)];
   const plugins = userPluginRows(root, home, env, claude);
   const mcp = userMcpRows(userMcpPlaces(root, home, env));
+  // One row per user-level hook, malware-shaped or not (src/agent-audit-user-hooks.ts).
+  const hooks = userHookInventoryRows(home, codexHome(home, env));
   const rows = [...s.rows, ...instructions.rows, ...settings, ...codexHooks];
   if (rows.length === 0 && (s.scanned > 0 || instructions.read > 0)) {
     rows.push({
@@ -526,5 +529,8 @@ export function runUserAgentAudit(
     });
   }
   // Every row here is about the user's home directory, not the repository being checked.
-  return [...rows, ...plugins, ...mcp].map((row) => ({ ...row, outsideRepository: true as const }));
+  return [...rows, ...hooks, ...plugins, ...mcp].map((row) => ({
+    ...row,
+    outsideRepository: true as const,
+  }));
 }
