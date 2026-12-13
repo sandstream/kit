@@ -22,7 +22,7 @@
  * parseTscOutput, …) unit-tested against fixture output — no tool needed.
  */
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { resolveToolBin } from "./utils/resolveTool.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
 import type { StandardsCheckResult } from "./check-standards.js";
@@ -621,7 +621,12 @@ export async function checkStandardsSpecific(
   return results;
 }
 
-export function relPath(cwd: string, p: string): string {
+/**
+ * `p` relative to `cwd`, with `/` between segments whatever the platform: a baseline key
+ * frozen on Windows must match the same finding checked on Linux (`pathSep` is injectable
+ * for tests; it defaults to the native separator).
+ */
+export function relPath(cwd: string, p: string, pathSep: string = sep): string {
   const norm = p.startsWith(cwd) ? p.slice(cwd.length).replace(/^[/\\]+/, "") : p;
-  return norm || p;
+  return (norm || p).split(pathSep).join("/");
 }
