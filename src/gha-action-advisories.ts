@@ -17,8 +17,10 @@
  *
  * Only action names leave the machine (`owner/repo`, and `owner/repo/path` for an action in a
  * sub-folder), through the same POST kit's dependency advisories use
- * (src/dependency-surface-advisories.ts). In an air gap, or with `KIT_ADVISORIES=0`, nothing is
- * sent. A lookup that cannot finish is a "could not check" row; it never reads as clean.
+ * (src/dependency-surface-advisories.ts). Like the dependency lookup it is off unless asked for
+ * (`KIT_ADVISORIES=1` or `[scan] advisories = true`): the names of an organisation's private
+ * actions would otherwise leave the machine without anyone choosing that. In an air gap, or with
+ * `KIT_ADVISORIES=0`, nothing is sent. A lookup that cannot finish is a "could not check" row; it never reads as clean.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -340,6 +342,20 @@ async function isOffline(cwd: string, env: NodeJS.ProcessEnv): Promise<boolean> 
   }
 }
 
+/** Asked for, as the dependency lookup is: `KIT_ADVISORIES=1` or `[scan] advisories = true`; `=0` wins. */
+async function advisoriesAsked(cwd: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  if (env.KIT_ADVISORIES === "0") return false;
+  if (env.KIT_ADVISORIES === "1") return true;
+  const path = join(cwd, ".kit.toml");
+  if (!existsSync(path)) return false;
+  try {
+    const { loadConfig } = await import("./config.js");
+    return (await loadConfig(path)).scan?.advisories === true;
+  } catch {
+    return false;
+  }
+}
+
 /** The real I/O: kit's OSV POST, its CISA KEV reader, and the project's air-gap setting. */
 async function defaultDeps(cwd: string, env: NodeJS.ProcessEnv): Promise<ActionAdvisoryDeps> {
   const offline = await isOffline(cwd, env);
@@ -368,13 +384,16 @@ export async function runActionAdvisories(
 ): Promise<SecurityCheckResult[]> {
   const workflows = readWorkflows(cwd);
   if (workflows.length === 0) return [];
-  if (env.KIT_ADVISORIES === "0") {
+  if (!(await advisoriesAsked(cwd, env))) {
     return [
       {
         category: "supply-chain",
         name: `${NAME}: not checked`,
         status: "skip",
-        detail: "KIT_ADVISORIES=0: action versions are not looked up in OSV",
+        detail:
+          env.KIT_ADVISORIES === "0"
+            ? "KIT_ADVISORIES=0: action versions are not looked up in OSV"
+            : "off by default: set KIT_ADVISORIES=1 or [scan] advisories = true to look up action versions in OSV (it sends owner/repo names, private ones included)",
       },
     ];
   }
