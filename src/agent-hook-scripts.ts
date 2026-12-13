@@ -13,8 +13,12 @@
  * reported for `SessionStart` only; the same script on `Stop`, `PostToolUse`, `UserPromptSubmit`,
  * `PreCompact` or `PreToolUse` gave "no issues" (kit-research `agent-platform-2027-vs-kit`), and
  * a `PreToolUse` hook runs more often than a `SessionStart` one. One row per event and file.
+ *
+ * A script over the 1 MB read limit is still reported, as not read. The AI Hulud worm's hook ran a
+ * 6.9-7.5 MB `.github/setup.js`; the unread file dropped the row and the audit said "no issues"
+ * (kit-research `ai-hulud-agent-config-worm-vs-kit`).
  */
-import { lstatSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 import { auditHookBody } from "./agent-audit.js";
@@ -126,7 +130,7 @@ function hookScriptRow(
   if (!relFromRoot || relFromRoot.startsWith("..") || isAbsolute(relFromRoot)) return null;
   // One descriptor for the size check and the read, so the file cannot be swapped between them.
   const body = readInstructionFile(full);
-  if (body === null) return null;
+  if (body === null) return unreadScriptRow(event, rel, full, shown, seen);
   const why = auditHookBody(body);
   if (why.length > 0) {
     return {
@@ -138,6 +142,23 @@ function hookScriptRow(
       suggestion: `remove the hook from ${shown} and inspect ${rel}; it runs automatically`,
     };
   }
+  return projectFileRow(
+    event,
+    rel,
+    shown,
+    seen,
+    "no known malware shape in it, but any install script or agent edit can rewrite it",
+  );
+}
+
+/** The warn row for a hook that runs a project file, once per event and file; null when shown. */
+function projectFileRow(
+  event: string,
+  rel: string,
+  shown: string,
+  seen: Set<string>,
+  note: string,
+): SecurityCheckResult | null {
   if (seen.has(`${event}\n${rel}`)) return null;
   seen.add(`${event}\n${rel}`);
   const when = event === "SessionStart" ? "on every agent start" : `on every ${event} event`;
@@ -146,7 +167,35 @@ function hookScriptRow(
     name: `${event} hook runs a project file (${rel})`,
     status: "warn",
     severity: "low",
-    detail: `${shown} runs ${rel} ${when}; no known malware shape in it, but any install script or agent edit can rewrite it`,
+    detail: `${shown} runs ${rel} ${when}; ${note}`,
     suggestion: `confirm ${rel} is yours and reviewed, or run a command instead of a repo file`,
   };
+}
+
+/**
+ * The row for a script that exists but was not read (over the read limit, or not a regular file):
+ * the hook still runs it, so it is reported, and the detail says its content was not checked. A
+ * file that does not exist gives no row.
+ */
+function unreadScriptRow(
+  event: string,
+  rel: string,
+  full: string,
+  shown: string,
+  seen: Set<string>,
+): SecurityCheckResult | null {
+  let size: number;
+  try {
+    const st = statSync(full);
+    if (!st.isFile()) return null;
+    size = st.size;
+  } catch {
+    return null;
+  }
+  const mb = (size / 1_000_000).toFixed(1);
+  const note =
+    size > 1_000_000
+      ? `not read: ${mb} MB, over kit's 1 MB read limit, so its content is unchecked; a large script run by a hook is itself worth a look`
+      : "not read, so its content is unchecked";
+  return projectFileRow(event, rel, shown, seen, note);
 }
