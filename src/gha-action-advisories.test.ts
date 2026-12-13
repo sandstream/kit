@@ -211,6 +211,8 @@ describe("sortActionUses", () => {
   });
 });
 
+const ON = { KIT_ADVISORIES: "1" };
+
 describe("runActionAdvisories", () => {
   let dir = "";
   afterEach(() => {
@@ -231,13 +233,13 @@ describe("runActionAdvisories", () => {
   it("reads .github/workflows and says nothing without it", async () => {
     dir = mkdtempSync(join(tmpdir(), "kit-gha-osv-"));
     const { deps } = mockOsv();
-    assert.deepEqual(await runActionAdvisories(dir, { deps, env: {} }), []);
+    assert.deepEqual(await runActionAdvisories(dir, { deps, env: ON }), []);
     mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
     writeFileSync(
       join(dir, ".github", "workflows", "ci.yml"),
       workflow(`${ACTION}@v45.0.7`)[0].text,
     );
-    const rows = await runActionAdvisories(dir, { deps, env: {} });
+    const rows = await runActionAdvisories(dir, { deps, env: ON });
     assert.equal(rows[0]?.name, `vulnerable action ${ACTION}@v45.0.7 ${ID} (ci.yml)`);
   });
 
@@ -259,15 +261,33 @@ describe("runActionAdvisories", () => {
 
   it("reads the air gap from the environment when there is no .kit.toml, and sends nothing", async () => {
     dir = repo();
-    const rows = await runActionAdvisories(dir, { env: { KIT_AIRGAP: "1" } });
+    const rows = await runActionAdvisories(dir, { env: { ...ON, KIT_AIRGAP: "1" } });
     assert.equal(rows[0]?.name, "action advisories: could not check");
     assert.match(rows[0].detail, /air gap/);
   });
 
   it("counts a .kit.toml it cannot read as an air gap", async () => {
     dir = repo("[[[ not toml");
-    const rows = await runActionAdvisories(dir, { env: {} });
+    const rows = await runActionAdvisories(dir, { env: ON });
     assert.equal(rows[0]?.name, "action advisories: could not check");
     assert.match(rows[0].detail, /air gap/);
+  });
+  it("is off by default, so no action name leaves the machine unasked", async () => {
+    dir = repo();
+    const { deps, calls } = mockOsv();
+    const rows = await runActionAdvisories(dir, { deps, env: {} });
+    assert.deepEqual(
+      rows.map((r) => [r.name, r.status]),
+      [["action advisories: not checked", "skip"]],
+    );
+    assert.match(rows[0].detail, /off by default/);
+    assert.equal(calls.urls.length, 0);
+  });
+
+  it("is on with [scan] advisories = true in .kit.toml", async () => {
+    dir = repo("[scan]\nadvisories = true\n");
+    const { deps } = mockOsv();
+    const rows = await runActionAdvisories(dir, { deps, env: {} });
+    assert.equal(rows[0]?.name, `vulnerable action ${ACTION}@v45.0.7 ${ID} (ci.yml)`);
   });
 });
