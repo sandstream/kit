@@ -251,10 +251,11 @@ def _scan_script(rep, rel, text):
     """Line-scan one script or command. Returns the kinds it found that a caller combines with other
     evidence ({"credential-payload"}); every finding is also reported here."""
     hits, rules = set(), _sibling("script_rules.py")
+    prose = rules.runner_prose(rep, rel, text, RUNNER)
     for n, line in enumerate(text.splitlines(), 1):
         # A shell comment starts a word; `github:o/r#<commit>` keeps its ref.
         code = re.split(r"(?:^|\s)#", line, maxsplit=1)[0] if not line.lstrip().startswith("#!") else ""
-        if not (_JS_FILE.search(rel) and _JS_COMMENT.match(line)):
+        if not (prose or _JS_FILE.search(rel) and _JS_COMMENT.match(line)):
             _unpinned_runners(rep, f"{rel}:{n}", code)
         if UPLOAD.search(code):
             rep.warn(f"{rel}:{n}: uploads a local file's contents over the network")
