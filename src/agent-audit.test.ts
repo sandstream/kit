@@ -497,9 +497,11 @@ describe("runAgentAudit: empty repository", () => {
       const row = results.find((r) => r.name === "agent-audit");
       assert.ok(row);
       assert.equal(row.status, "skip");
+      // kit-research magpie-vs-kit: this row covers the project only, and the same report lists
+      // user-level findings (~/.claude.json, ~/.codex/config.toml) below it, so it says where.
       assert.match(
         row.detail,
-        /no agent configs, git hooks, or command\/agent\/skill\/plugin files found/,
+        /no agent configs, git hooks, or command\/agent\/skill\/plugin files found in this project \(user-level files have rows of their own\)/,
       );
     } finally {
       rmTemp(dir);
