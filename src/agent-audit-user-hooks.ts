@@ -29,7 +29,7 @@ export interface HookEntry {
 }
 
 /** One user-level hook file: which harness reads it, where it is, and how it is shown. */
-export interface UserHookFile {
+interface UserHookFile {
   harness: string;
   abs: string;
   shown: string;
@@ -87,7 +87,7 @@ const HOOK_FILES: readonly HarnessPath[] = pathsReadBy("agent-audit-user", {
 });
 
 /** Where each user-level hook file is, given the Codex home and how it is shown. Pure. */
-export function userHookFiles(home: string, codex: { dir: string; shown: string }): UserHookFile[] {
+function userHookFiles(home: string, codex: { dir: string; shown: string }): UserHookFile[] {
   return HOOK_FILES.map((h) => ({
     harness: h.harness,
     abs: h.base === "codex-home" ? join(codex.dir, ...h.parts) : join(home, ...h.parts),
@@ -96,7 +96,7 @@ export function userHookFiles(home: string, codex: { dir: string; shown: string 
 }
 
 /** One file's inventory rows. Pure. */
-export function hookInventoryRows(file: UserHookFile, json: string): SecurityCheckResult[] {
+function hookInventoryRows(file: UserHookFile, json: string): SecurityCheckResult[] {
   const seen = new Map<string, number>();
   return hookEntries(json).map((e) => {
     const at = `${e.event}${e.matcher ? ` [${e.matcher}]` : ""}`;
