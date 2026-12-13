@@ -123,18 +123,21 @@ function shellScript(argv: readonly string[]): string | null {
   return c > 0 ? (argv[c + 1] ?? null) : null;
 }
 
-function scan(command: string, depth: number, found: string[]): void {
-  for (const pipeline of shellPipelines(command)) {
-    const stages = pipeline.map(argvOf);
-    for (const argv of stages) {
-      const script = depth < MAX_DEPTH ? shellScript(argv) : null;
-      if (script) scan(script, depth + 1, found);
-      const k = unknownHead(argv) ? installAt(argv) : -1;
-      if (k > 0) found.push(warning(binBase(argv[0]!), shown(argv.slice(k))));
-    }
-    const piped = pipedScript(stages);
-    if (piped) found.push(piped);
+/** One pipeline's warnings; a shell's `-c` script is read as a command of its own. */
+function scanPipeline(pipeline: string[], depth: number, found: string[]): void {
+  const stages = pipeline.map(argvOf);
+  for (const argv of stages) {
+    const script = depth < MAX_DEPTH ? shellScript(argv) : null;
+    if (script) scan(script, depth + 1, found);
+    const k = unknownHead(argv) ? installAt(argv) : -1;
+    if (k > 0) found.push(warning(binBase(argv[0]!), shown(argv.slice(k))));
   }
+  const piped = pipedScript(stages);
+  if (piped) found.push(piped);
+}
+
+function scan(command: string, depth: number, found: string[]): void {
+  for (const pipeline of shellPipelines(command)) scanPipeline(pipeline, depth, found);
   if (depth >= MAX_DEPTH) return;
   for (const body of substitutionBodies(command)) scan(body, depth + 1, found);
 }
