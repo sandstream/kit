@@ -88,7 +88,9 @@ describe("parseInstallCommand: nix commands", () => {
       assert.deepEqual(probe.unverifiable, [want]);
     });
   }
+});
 
+describe("parseInstallCommand: nix commands that note or pass", () => {
   const noted: Array<[string, string]> = [
     ["nix profile install nixpkgs#hello", "nixpkgs#hello (via nix profile install)"],
     ["nix shell nixpkgs#a nixpkgs#b", "nixpkgs#a, nixpkgs#b (via nix shell)"],
@@ -138,80 +140,74 @@ describe("parseInstallCommand: nix commands", () => {
 const cli = fileURLToPath(new URL("./cli.js", import.meta.url));
 const triage = new URL("./triage.js", import.meta.url).href;
 
-describe("kit gate-bash on nix commands (Claude Code and Codex payloads)", () => {
-  let cwd: string;
-  let preload: string;
-  before(() => {
-    cwd = mkdtempSync(join(tmpdir(), "kit-gate-nix-"));
-    preload = join(cwd, "triage-fixture.mjs");
-    // Only the external triage is replaced; `held-*` repositories do not pass it.
-    writeFileSync(
-      preload,
-      `import { mock } from "node:test";
+let cwd = "";
+let preload = "";
+before(() => {
+  cwd = mkdtempSync(join(tmpdir(), "kit-gate-nix-"));
+  preload = join(cwd, "triage-fixture.mjs");
+  // Only the external triage is replaced; `held-*` repositories do not pass it.
+  writeFileSync(
+    preload,
+    `import { mock } from "node:test";
 const original = await import(${JSON.stringify(triage)});
 mock.module(${JSON.stringify(triage)}, {
-  namedExports: {
-    ...original,
-    runTriage: async (type, target) => {
-      process.stderr.write("FIXTURE_TRIAGE " + type + ":" + target + "\\n");
-      const passed = !target.includes("/held-");
-      return { type, target, passed, output: passed ? "TRIAGE PASSED" : "x CRITICAL: repository is 1 day old" };
-    },
+namedExports: {
+  ...original,
+  runTriage: async (type, target) => {
+    process.stderr.write("FIXTURE_TRIAGE " + type + ":" + target + "\\n");
+    const passed = !target.includes("/held-");
+    return { type, target, passed, output: passed ? "TRIAGE PASSED" : "x CRITICAL: repository is 1 day old" };
   },
+},
 });
 `,
-    );
-  });
-  after(() => rmSync(cwd, { recursive: true, force: true }));
+  );
+});
+after(() => rmSync(cwd, { recursive: true, force: true }));
 
-  function gate(input: unknown) {
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--experimental-test-module-mocks",
-        "--import",
-        pathToFileURL(preload).href,
-        cli,
-        "gate-bash",
-      ],
-      {
-        cwd,
-        input: JSON.stringify(input),
-        encoding: "utf8",
-        timeout: 30_000,
-        env: {
-          ...process.env,
-          HOME: cwd,
-          USERPROFILE: cwd,
-          KIT_NO_DOWNLOAD: "1",
-          KIT_HIDE_HOOK_SKIP_BANNER: "1",
-          KIT_AUDIT_ANCHOR: "0",
-          KIT_NO_UPDATE_CHECK: "1",
-          KIT_NON_INTERACTIVE: "1",
-        },
+function gate(input: unknown) {
+  const result = spawnSync(
+    process.execPath,
+    ["--experimental-test-module-mocks", "--import", pathToFileURL(preload).href, cli, "gate-bash"],
+    {
+      cwd,
+      input: JSON.stringify(input),
+      encoding: "utf8",
+      timeout: 30_000,
+      env: {
+        ...process.env,
+        HOME: cwd,
+        USERPROFILE: cwd,
+        KIT_NO_DOWNLOAD: "1",
+        KIT_HIDE_HOOK_SKIP_BANNER: "1",
+        KIT_AUDIT_ANCHOR: "0",
+        KIT_NO_UPDATE_CHECK: "1",
+        KIT_NON_INTERACTIVE: "1",
       },
-    );
-    assert.ifError(result.error);
-    return result;
-  }
+    },
+  );
+  assert.ifError(result.error);
+  return result;
+}
 
-  /** The same command as Claude Code's string, Codex's string, and Codex's `bash -lc` argv. */
-  function shapes(command: string): Array<[string, unknown]> {
-    const claude = { tool_name: "Bash", tool_input: { command } };
-    return [
-      ["Claude Code", claude],
-      ["Codex string", { hook_event_name: "PreToolUse", ...claude }],
-      [
-        "Codex argv",
-        {
-          hook_event_name: "PreToolUse",
-          tool_name: "Bash",
-          tool_input: { command: ["bash", "-lc", command] },
-        },
-      ],
-    ];
-  }
+/** The same command as Claude Code's string, Codex's string, and Codex's `bash -lc` argv. */
+function shapes(command: string): Array<[string, unknown]> {
+  const claude = { tool_name: "Bash", tool_input: { command } };
+  return [
+    ["Claude Code", claude],
+    ["Codex string", { hook_event_name: "PreToolUse", ...claude }],
+    [
+      "Codex argv",
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command: ["bash", "-lc", command] },
+      },
+    ],
+  ];
+}
 
+describe("kit gate-bash on nix flakes from GitHub (Claude Code and Codex payloads)", () => {
   it("triages a GitHub flake as its repository and allows it when triage passes", () => {
     for (const [harness, input] of shapes("nix profile install github:ex/tool")) {
       const r = gate(input);
@@ -231,7 +227,9 @@ mock.module(${JSON.stringify(triage)}, {
       );
     }
   });
+});
 
+describe("kit gate-bash on nix sources it cannot triage (Claude Code and Codex payloads)", () => {
   it("refuses a source kit cannot read, with the next step", () => {
     for (const [harness, input] of shapes("nix profile install gitlab:ex/tool")) {
       const r = gate(input);
