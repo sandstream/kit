@@ -186,6 +186,10 @@ export const NEXT_STEPS = {
       "Give the command after `--` (or valid JSON with a string `command` and " +
       "`args`) so its package can be triaged.",
   },
+  "remote MCP server": {
+    // A remote server runs elsewhere: no rewrite of the command gives kit code to triage.
+    person: "a remote MCP server runs on another machine, so kit has no code to triage",
+  },
   "piped payload": {
     agent: "Write it to a file and read it first, or install from a source kit can triage.",
   },
