@@ -161,3 +161,26 @@ describe("kit triage prompt: what a setup prompt asks for", () => {
     assert.equal(json.urls.length, 1);
   });
 });
+
+describe("kit triage prompt: Nix and container installs (kit-research magpie-vs-kit)", () => {
+  it("lists them in the asks section, unpinned marked", () => {
+    const text = [
+      "## Install",
+      "",
+      "```sh",
+      "nix profile install github:example-owner/example-tool",
+      "docker run -d ghcr.io/example-owner/example-image",
+      "```",
+    ].join("\n");
+    const r = kit([], text);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(
+      r.stdout,
+      /line 4 package github:example-owner\/example-tool \(unpinned\) via nix profile install; before it: `kit triage repo example-owner\/example-tool`/,
+    );
+    assert.match(
+      r.stdout,
+      /line 5 package ghcr\.io\/example-owner\/example-image \(unpinned\) via docker run \(runs it\); before it: `kit triage docker ghcr\.io\/example-owner\/example-image`/,
+    );
+  });
+});
