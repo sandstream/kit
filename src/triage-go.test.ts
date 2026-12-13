@@ -69,6 +69,20 @@ describe("goRelease", () => {
   });
 });
 
+/** v0.1.1 to v0.1.30, one a day, the newest published today; a pre-release is listed too. */
+function everyCommit(): Record<string, unknown> {
+  const routes: Record<string, unknown> = {};
+  const tags: string[] = [];
+  for (let i = 1; i <= 30; i++) {
+    const v = `v0.1.${i}`;
+    tags.push(v);
+    routes[`/example.com/every-commit/@v/${v}.info`] = { Version: v, Time: daysAgo(30 - i) };
+  }
+  routes["/example.com/every-commit/@latest"] = { Version: "v0.1.30", Time: daysAgo(0) };
+  routes["/example.com/every-commit/@v/list"] = [...tags, "v0.2.0-rc.1"].reverse().join("\n");
+  return routes;
+}
+
 let stub: StubRegistry;
 before(async () => {
   stub = await startStubRegistry({
@@ -79,6 +93,9 @@ before(async () => {
     "/github.com/!burnt!sushi/toml/@latest": { Version: "v1.5.0", Time: daysAgo(300) },
     "/github.com/!burnt!sushi/toml/@v/v1.4.0.info": { Version: "v1.4.0", Time: daysAgo(700) },
     "/github.com/!burnt!sushi/toml/@v/list": "v1.4.0\nv1.5.0\nv1.3.2\n",
+    // A module that tags every commit (kit-research magpie-vs-kit): @latest is always young, and
+    // the release past the limit is one the proxy's list names, found by its .info documents.
+    ...everyCommit(),
     // A branch resolves to a pseudo-version, and the proxy has no version list for it.
     "/example.com/untagged/@v/main.info": {
       Version: "v0.0.0-20260102150405-abcdef123456",
@@ -103,6 +120,26 @@ describe("triageGo against a stub module proxy", () => {
     assert.match(r.output, /triaged v0\.1\.0 of module example\.com\/fast-anything/);
     assert.match(r.output, /x CRITICAL: cooling: v0\.1\.0 was published 1 days ago, limit 14/);
     assert.match(r.output, /Critical issues: 1\nWarnings: \d+\nTRIAGE HELD: cooling period$/);
+  });
+
+  it("names the newest tagged release past the limit, so a held install has one to take", async () => {
+    const before = stub.asked.length;
+    const r = await triageGo("/nonexistent", "example.com/every-commit@latest", deps());
+    assert.equal(r.passed, false);
+    assert.match(
+      r.output,
+      /x CRITICAL: cooling: v0\.1\.30 was published 0 days ago, limit 14; newest version public for 14 days or more: example\.com\/every-commit@v0\.1\.16/,
+    );
+    const infos = stub.asked.slice(before).filter((a) => a.endsWith(".info"));
+    assert.ok(infos.length <= 6, `a search, not a walk: ${infos.length} lookups`);
+  });
+
+  it("asks for no other release when the one triaged is past the limit", async () => {
+    const before = stub.asked.length;
+    const r = await triageGo("/nonexistent", "example.com/every-commit@v0.1.10", deps());
+    assert.equal(r.passed, true, r.output);
+    const infos = stub.asked.slice(before).filter((a) => a.endsWith(".info"));
+    assert.deepEqual(infos, ["GET /example.com/every-commit/@v/v0.1.10.info"]);
   });
 
   it("finds the module that holds the package, passes an old release and says what rests on what", async () => {

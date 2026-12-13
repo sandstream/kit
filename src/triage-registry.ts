@@ -130,6 +130,13 @@ export interface ReleaseCooling {
   currentInstalled?: boolean;
   /** Why no current version is known, naming the sources checked. */
   currentNote?: string;
+  /** How the suggested older version is spelled; see `CoolingInput.pin`. */
+  pin?: "@" | "==" | "@v";
+}
+
+/** The project's cooling limit in days: `[supply_chain]`, then the environment, as `releaseCooling` reads it. */
+export async function coolingLimit(cwd: string, deps: CoolingDeps): Promise<number> {
+  return limitFrom(await supplyChainConfig(cwd), deps.env);
 }
 
 /** The cooling check with the limit and enforcement npm and pip use: `[supply_chain]`, then the environment. */
