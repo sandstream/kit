@@ -98,6 +98,20 @@ jobs:
       - name: Install
         run: npm ci --ignore-scripts
       - name: Download compiled dist
+        id: dist
+        continue-on-error: true # kit-self-audit: allow-continue-on-error: The retry below downloads again and "Verify compiled CLI present" gates the result.
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-compiled-dist
+      # The download verifies its digest, then extracting it on a Windows runner sometimes fails five
+      # times in a row (kit#1569, kit#1578). "Re-run failed jobs" reuses the same artifact, so retry
+      # here once, after a pause, instead of failing the shard.
+      - name: Wait before retrying the dist download
+        if: steps.dist.outcome == 'failure'
+        shell: pwsh
+        run: Start-Sleep -Seconds 30
+      - name: Retry compiled dist download
+        if: steps.dist.outcome == 'failure'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-compiled-dist
