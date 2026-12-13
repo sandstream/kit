@@ -445,10 +445,13 @@ def _concealed_credential_payload(rep, signals, label):
 # reads the same as a file of the user's project. `${VAR}/` prefixes are removed first; links are
 # read before URLs are removed, and a link whose target has a scheme is not a file. A URL ends at
 # `)`, `>` or whitespace: kit-research `auto-ontology-vs-kit` saw `[docs](https://…) before` lose
-# the link's `)` to the URL and report "names before, which is not there".
+# the link's `)` to the URL and report "names before, which is not there". A path ending in `/`
+# names a folder, as a bare `templates/` does: kit-research
+# `visa-vulnerability-agentic-harness-vs-kit` saw a census line, `templates/partials/ (2)`,
+# reported as a missing bundled file.
 _NAMED_LINK = re.compile(r"\]\(\s*<?([^)\s>]+)")
 _NAMED_PATH = re.compile(r"(?<![\w./:-])((?:\./|(?:scripts|references|reference|assets|templates|"
-                         r"examples|resources)/)[\w./-]*[\w-])")
+                         r"examples|resources)/)[\w./-]*[\w-])(?![\w/-]|\.[\w/-])")
 _URL = re.compile(r"[A-Za-z][\w+.-]*://[^\s)>]+")
 # A link target of three or more dots, or the ellipsis character: an elided target in an example
 # reply (kit-research `archify-vs-kit`), not a bundled file. `.` and `..` are still read.
