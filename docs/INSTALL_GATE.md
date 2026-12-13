@@ -52,8 +52,10 @@ within the 7-day window every receipt reader uses), or the gate refuses it:
 
 - the folders are the ones kit names elsewhere: `.claude/skills`, `.agents/skills`, `.codex/skills`
   (agent-sbom), `.cursor/skills`, `.opencode/skills`, `.gemini/skills`, `.github/skills` and
-  `.grok/skills` (the skill posture), at any depth, so a project's own and the home directory's
-  both count, plus `$CODEX_HOME/skills`, `~/.config/opencode/skills` and `~/.copilot/skills`;
+  `.grok/skills` (the skill posture), Windsurf's `.devin/skills` and `.windsurf/skills`, and Pi's
+  `.pi/skills`, at any depth, so a project's own and the home directory's both count, plus
+  `$CODEX_HOME/skills`, `~/.config/opencode/skills`, `~/.copilot/skills`,
+  `~/.config/devin/skills` and `~/.pi/agent/skills`;
 - the destination is resolved with `node:path` against the gate's directory and each `cd` (and
   `git -C`) in the command, with `~`, `$HOME` and set environment variables expanded, then compared
   by realpath and without case, so a symlink into a skills folder or `~/.Claude/Skills` counts;
@@ -371,6 +373,15 @@ When triage refuses the newest version, `kit upgrade --self` then checks two thi
 2. The npm package has SLSA provenance that names that repository, `.github/workflows/publish.yml` and that exact tag, for the exact tarball npm serves. `npm audit signatures` checks the Sigstore signature of that provenance. This needs npm 11 or later.
 
 If both hold, triage runs again on that exact version with only the cooling check turned off, and kit installs that version. Everything else in triage still applies. Without a listed key, nothing changes. Source: `src/self-upgrade-release.ts`.
+
+## Warnings on an install that passes
+
+A triage that passes can still warn: a release inside the cooling period, a single maintainer, a
+very new package, an `npx` bin name nobody has registered. The gate prints each on its own
+`warning: <package>: <text>` line and allows the call. Two kinds rarely change what a person does,
+no declared licence and no recent release, so the gate prints them last as one
+`note: <kind>: <packages>` line per kind. `KIT_GATE_VERBOSE=1` prints every
+warning in full. A very new package is not folded: it is a sign of a lookalike name.
 
 ## Limits
 
