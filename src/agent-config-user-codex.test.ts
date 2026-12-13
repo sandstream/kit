@@ -43,6 +43,12 @@ describe("installUserCodexGate", () => {
         ["^Bash$", ORCHESTRATION_MCP_MATCHER],
       );
       assert.equal(existsSync(join(home, ".codex")), false, "only $CODEX_HOME is written");
+      assert.deepEqual(r.configDir, { variable: "CODEX_HOME", dir: codex });
+      assert.ok(
+        describeUserCodexGate(r).some((l) =>
+          l.includes(`written to ${codex} because CODEX_HOME is set`),
+        ),
+      );
       assert.match((r.next ?? []).join(" "), /\/hooks/, "says Codex runs it only once trusted");
     }),
   );

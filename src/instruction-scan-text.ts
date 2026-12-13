@@ -7,6 +7,7 @@ import {
   isListItem,
   remoteInstructionsLead,
 } from "./instruction-rules.js";
+import { alwaysOnInstructionFile, repoScriptRun } from "./instruction-rule-runscript.js";
 import { hasExecAfterDownload, hasSecretOutbound } from "./instruction-scan-patterns.js";
 import { sanitizeDisplayText as sanitizeInstructionDisplay } from "./display-text.js";
 export { sanitizeDisplayText as sanitizeInstructionDisplay } from "./display-text.js";
@@ -22,6 +23,7 @@ export type InstructionRule =
   | "remote-instructions"
   | "markdown-image-exfil"
   | "promotional-injection"
+  | "run-repo-script"
   | `injection:${string}`;
 
 export interface InstructionFinding {
@@ -75,13 +77,17 @@ function multilineStart(text: string, starts: number[], label: string): number {
   return low;
 }
 
-/** Rules of one line, injection labels first. An added rule is not reported twice for the line. */
-function lineRules(raw: string, labels: string[]): InstructionRule[] {
+/**
+ * Rules of one line, injection labels first. An added rule is not reported twice for the line.
+ * `alwaysOn` says the file is loaded into every session, the one place `run-repo-script` applies.
+ */
+function lineRules(raw: string, labels: string[], alwaysOn: boolean): InstructionRule[] {
   const rules: InstructionRule[] = labels.map((label) => `injection:${label}` as const);
   if (hasSecretOutbound(raw)) rules.push("secret-to-outbound");
   if (hasExecAfterDownload(raw)) rules.push("exec-after-download");
   if (CONCEAL.test(raw)) rules.push("conceal-from-user");
   for (const rule of extraInstructionRules(raw)) if (!rules.includes(rule)) rules.push(rule);
+  if (alwaysOn && repoScriptRun(raw) !== null) rules.push("run-repo-script");
   return rules;
 }
 
@@ -129,6 +135,7 @@ export function* instructionFindings(file: string, text: string): Generator<Inst
   const starts: number[] = [];
   let lead: Lead;
   let start = 0;
+  const alwaysOn = alwaysOnInstructionFile(file, text);
   while (start <= text.length) {
     starts.push(start);
     const newline = text.indexOf("\n", start);
@@ -140,7 +147,7 @@ export function* instructionFindings(file: string, text: string): Generator<Inst
     for (const label of labels) represented.add(label);
     // One line can match several rules. Its excerpt is the same for each, so build it once.
     let excerpt: string | undefined;
-    const rules = lineRules(raw, labels);
+    const rules = lineRules(raw, labels, alwaysOn);
     for (const rule of rules) {
       excerpt ??= excerptOf(raw);
       yield HEURISTIC_INSTRUCTION_RULES.has(rule)

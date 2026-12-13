@@ -150,6 +150,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
   const { isReadOnlyMode } = await import("../read-only-mode.js");
   const { checkFindingEvidence } = await import("../check-finding-evidence.js");
   const { runAgentAudit } = await import("../agent-audit.js");
+  const { runFolderOpenAudit } = await import("../agent-folder-open.js");
   const { runAgentTrifecta } = await import("../agent-trifecta.js");
   const { runAgentPreload } = await import("../agent-preload.js");
   const { runAgentEndpoint } = await import("../agent-endpoint.js");
@@ -165,6 +166,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
   const { mcpMountRows } = await import("../mcp-mounts.js");
   const rows = [
     ...runAgentAudit(process.cwd()),
+    ...runFolderOpenAudit(process.cwd()),
     ...runUserAgentAudit(process.cwd(), homedir(), process.env),
     ...runClaudeDesktopAudit(homedir(), process.env),
     ...drift.userSurfaceDriftRows(homedir(), process.env, !isReadOnlyMode()),

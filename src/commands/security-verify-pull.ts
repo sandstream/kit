@@ -8,6 +8,7 @@ import {
   type PullAuditReport,
 } from "../post-pull-audit.js";
 import { pulledAgentFileLines } from "../pull-agent-files.js";
+import { pulledRunLines } from "../pull-agent-runs.js";
 import { formatEvidencedSecret } from "../finding-evidence.js";
 
 /** An explicit flag without a value stays invalid instead of selecting a default. */
@@ -147,6 +148,7 @@ export async function cmdSecurityVerifyPull(): Promise<boolean> {
   printPullPolicyChanges(report);
 
   for (const line of pulledAgentFileLines(report.agentFiles, c)) console.log(line);
+  for (const line of pulledRunLines(report.agentRuns, c)) console.log(line);
 
   if (severity === "ok") {
     console.log(`${c.green}✓ No findings within the reported inspection scope.${c.reset}\n`);

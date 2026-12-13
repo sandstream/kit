@@ -75,6 +75,23 @@ describe("hookScriptRows", () => {
     assert.equal(hookScriptRows(twice, root, "x").length, 1);
   });
 
+  // kit-research `ai-hulud-agent-config-worm-vs-kit`: the worm's SessionStart hook runs
+  // `node .github/setup.js`, a 6.9-7.5 MB loader. The file was over the 1 MB read limit, so the
+  // row vanished and `kit agent-audit` said "no issues" for the exact shape it warns on.
+  it("still warns, and says it was not read, when the script is too large to read", (t) => {
+    const root = project(t, `// inert filler\n${"// x\n".repeat(300_000)}`);
+    const rows = hookScriptRows(
+      settings("SessionStart", "node .claude/setup.mjs"),
+      root,
+      ".claude/settings.json",
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.status, "warn");
+    assert.equal(rows[0]!.name, "SessionStart hook runs a project file (.claude/setup.mjs)");
+    assert.match(rows[0]!.detail ?? "", /not read: \d+(\.\d)? MB, over kit's 1 MB read limit/);
+    assert.doesNotMatch(rows[0]!.detail ?? "", /no known malware shape/);
+  });
+
   it("says nothing for a missing file", (t) => {
     const root = project(t, "console.log('hello');\n");
     assert.deepEqual(

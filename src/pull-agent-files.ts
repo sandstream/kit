@@ -39,6 +39,8 @@ const EXACT: Record<string, string> = {
   ".devcontainer/devcontainer.json": "dev container (runs commands on create)",
   ".envrc": "direnv (runs on cd)",
   "t3.json": "T3 Code project scripts (run on worktree create and settle)",
+  // Aider runs lint-cmd and test-cmd after its own edits; the AI Hulud loader names this file.
+  ".aider.conf.yml": "Aider config (lint-cmd, test-cmd run commands)",
 };
 
 const FOLDER_KIND: Partial<Record<HarnessSurface, string>> = {

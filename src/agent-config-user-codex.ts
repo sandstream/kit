@@ -35,6 +35,7 @@ import { withCodexEgressGate } from "./agent-config-codex-egress.js";
 import { kitSubcommandInvocation } from "./kit-gate-command.js";
 import { isOrchestrationMatcher, ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
 import { isReadOnlyMode } from "./read-only-mode.js";
+import { sameDirectory } from "./claude-config-home.js";
 
 export interface UserCodexGateResult {
   /** The config file as shown: `~/.codex/config.toml` or `$CODEX_HOME/config.toml`. */
@@ -45,6 +46,8 @@ export interface UserCodexGateResult {
   next?: string[];
   /** kit's gate-egress hook is in the file after the run. */
   egress?: boolean;
+  /** Set when `CODEX_HOME` chose the directory instead of `~/.codex`. */
+  configDir?: { variable: "CODEX_HOME"; dir: string };
 }
 
 /** What `installUserCodexGate` writes besides gate-bash. */
@@ -106,6 +109,15 @@ function twoFormatNote(dir: string, shown: string): string | undefined {
   return `${posix.join(posix.dirname(shown), "hooks.json")} also declares hooks (kit memory writes it); Codex loads both and warns at startup`;
 }
 
+/** `configDir` when `CODEX_HOME` names a directory other than `~/.codex`. */
+function movedHome(
+  home: string,
+  codex: { dir: string; shown: string },
+): Pick<UserCodexGateResult, "configDir"> {
+  const moved = codex.shown === "$CODEX_HOME" && !sameDirectory(codex.dir, join(home, ".codex"));
+  return moved ? { configDir: { variable: "CODEX_HOME", dir: codex.dir } } : {};
+}
+
 /** Write kit's gate-bash hook into Codex's user config, merging into what is there. */
 export async function installUserCodexGate(
   home: string = homedir(),
@@ -135,6 +147,7 @@ export async function installUserCodexGate(
   const egress = codexKitHooks(next).some((h) => h.gate === "gate-egress");
   const base = {
     file,
+    ...movedHome(home, codex),
     next: trustSteps(path, file, next),
     egress,
     ...(note ? { detail: note } : {}),
@@ -153,6 +166,11 @@ export async function installUserCodexGate(
 /** Lines that say what `installUserCodexGate` did, for the command to print. */
 export function describeUserCodexGate(r: UserCodexGateResult): string[] {
   const lines = [`${r.file}: ${r.action}${r.detail ? ` (${r.detail})` : ""}`];
+  if (r.configDir) {
+    lines.push(
+      `  written to ${r.configDir.dir} because ${r.configDir.variable} is set: Codex started with this environment reads its user config there, not from ~/.codex`,
+    );
+  }
   for (const step of r.next ?? []) lines.push(`  next: ${step}`);
   if (r.action !== "failed" && r.action !== "skipped") {
     lines.push("  gate-bash: Bash and the MCP tools that start an agent, in every project");
