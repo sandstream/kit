@@ -30,6 +30,21 @@ describe("install-gate refusal wording", () => {
     assert.match(said(["indirect-bin:`x`"]), /backticks substitute inside double quotes/);
   });
 
+  it("does not ask for the launch command of a remote MCP server, which has none", () => {
+    for (const token of ["claude-mcp-add:<remote>", "codex-mcp-add:<remote>"]) {
+      assert.equal(explainUnverifiable([token])?.refusal, "remote MCP server");
+      const text = said([token]);
+      assert.match(text, /^REMOTE MCP SERVER: \w+-mcp-add:<remote>\. It runs on another machine/);
+      assert.match(text, /kit refuses the add here \(fail-closed\): have a person run it\./);
+      assert.doesNotMatch(text, /launch command at every start|Give the command after `--`/);
+    }
+  });
+
+  it("still asks for the launch command of an add that has none it can read", () => {
+    assert.equal(explainUnverifiable(["claude-mcp-add:<none>"])?.refusal, "unreadable MCP server");
+    assert.match(said(["claude-mcp-add:<none>"]), /Give the command after `--`/);
+  });
+
   it("has nothing to say about an ordinary token", () => {
     assert.equal(explainUnverifiable(["zzz"]), null);
   });

@@ -82,6 +82,19 @@ function explainForeignSource(tokens: readonly string[]): Refusal | null {
  */
 export function explainUnverifiable(tokens: readonly string[]): Refusal | null {
   const mcp = tokens.find((t) => /^\w+-mcp-add(?:-json)?:/.test(t));
+  if (mcp?.endsWith(":<remote>")) {
+    // A remote server has no launch command, so the step for an unreadable one ("give the command
+    // after `--` so its package can be triaged") cannot be followed (kit-research
+    // linkedin-batch-2026-12-12-vs-kit).
+    return {
+      reason:
+        `REMOTE MCP SERVER: ${mcp}. It runs on another machine: there is no launch command or ` +
+        "package for kit to triage, and its tools and what the agent sends them stay outside every " +
+        "hook. `kit triage mcp <name> --tools <file>` reads a tool list exported from it. kit " +
+        "refuses the add here (fail-closed): have a person run it.",
+      refusal: "remote MCP server",
+    };
+  }
   if (mcp) {
     return {
       reason:
