@@ -20,6 +20,8 @@
  * the working tree dropped since HEAD. `agent block liveness` reads the files `kit agent-config`
  * writes for kit's own block (src/check-agent-block.ts).
  *
+ * A `.vscode/tasks.json` task that runs on folder open has rows here too (src/agent-folder-open.ts).
+ *
  * T3 Code's rows (src/agent-audit-t3.ts) are here too: it starts agents in Full access by default,
  * and a repository's `t3.json` scripts run on worktree creation and settle (kit-research#241).
  */
@@ -32,6 +34,7 @@ export async function checkAgentConfig(
   env: Record<string, unknown> = process.env,
 ): Promise<SecurityCheckResult[]> {
   const { runAgentAudit } = await import("./agent-audit.js");
+  const { runFolderOpenAudit } = await import("./agent-folder-open.js");
   const { runUserAgentAudit } = await import("./agent-audit-user.js");
   const { checkMcpLoopbackToken } = await import("./check-mcp-loopback-token.js");
   const { checkPreTrusted } = await import("./check-pretrusted.js");
@@ -58,6 +61,8 @@ export async function checkAgentConfig(
   const { pluginAdviceRow } = await import("./agent-plugin-suggest.js");
   return [
     ...runAgentAudit(root),
+    // A .vscode/tasks.json task with runOn folderOpen: the editor starts it, no gate sees it.
+    ...runFolderOpenAudit(root),
     ...checkInstructionSecrets(root),
     ...checkInstructionConstraints(root),
     // Instruction text past a limit the harness documents (Codex AGENTS.md chain, Claude Code).
