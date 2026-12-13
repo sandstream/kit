@@ -540,7 +540,7 @@ function isTypeNameKeyedValue(keyAndSeparator: string, value: string): boolean {
   return /^(?:[A-Z][a-z]+){2,}$/.test(value);
 }
 
-const TEMPLATE_REFERENCE = /^(?:\$\{[^{}]*\}|\{\{[^{}]*\}\})$/;
+const PLACEHOLDER = /^(?:\$\{[^{}]*\}|\{\{[^{}]*\}\}|<[a-z][a-z_ -]*>|(\.{3}|…)[a-z][a-z -]*\1)$/i;
 
 /**
  * A `url-credentials` password that is a placeholder: `${password.plain_text}` (kit's own
@@ -551,7 +551,7 @@ function isPlaceholderUrlPassword(prefix: string, match: string): boolean {
   return /^(?:\$\{[^{}]*\}|\{\{[^{}]*\}\}|<[^<>]*>|\$[A-Z_][A-Z0-9_]*)$/.test(password);
 }
 
-/** Not findings: demo JWTs, label-like keyed values (#580), names, `${ref}`/`{{ ref }}` placeholders. */
+/** Not findings: demo JWTs, label-like keyed values (#580), names, `${ref}`/`<key>`/`...key...`. */
 function isBenignMatch(label: string, m: RegExpMatchArray): boolean {
   // Well-known public demo JWTs (e.g. the `supabase start` anon key).
   if (label === "jwt") return isPublicDemoJwt(m[0]);
@@ -560,7 +560,7 @@ function isBenignMatch(label: string, m: RegExpMatchArray): boolean {
     // KEYED_QUOTED_RE puts the value in group 3; KEYED_UNQUOTED_RE puts it in group 2.
     const quoted = m[3] !== undefined;
     const value = m[3] ?? m[2] ?? "";
-    if (isLabelLikeKeyedValue(m[1] ?? "", value) || TEMPLATE_REFERENCE.test(value)) return true;
+    if (isLabelLikeKeyedValue(m[1] ?? "", value) || PLACEHOLDER.test(value)) return true;
     if (quoted) return false;
     return isSnakeCaseNameKeyedValue(m[1] ?? "", value) || isTypeNameKeyedValue(m[1] ?? "", value);
   }
