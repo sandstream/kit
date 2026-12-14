@@ -8,7 +8,7 @@
  * them, and folds their findings into the same StandardsCheckResult verdict.
  *
  * P2 covers the four ecosystems kit provisions best:
- *   typescript (JS folded in) → eslint, tsc --noEmit
+ *   typescript (JS folded in) → eslint and/or biome (what the project configures), tsc --noEmit
  *   python                    → ruff, mypy
  *   go                        → go vet, gofmt -l
  *   rust                      → cargo clippy, cargo fmt --check
@@ -22,6 +22,7 @@
  * parseTscOutput, …) unit-tested against fixture output — no tool needed.
  */
 import { existsSync } from "node:fs";
+import * as biome from "./standards-biome.js";
 import { join, sep } from "node:path";
 import { resolveToolBin } from "./utils/resolveTool.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
@@ -53,6 +54,8 @@ interface LinterSpec {
   /** ms budget (compiling linters like clippy/vet need longer). */
   timeout: number;
   maxBuffer?: number;
+  /** Run only in a project this returns true for (biome vs eslint, src/standards-biome.ts). */
+  when?: (cwd: string) => boolean;
 }
 
 // ── Pure parsers (unit-tested against fixture output) ──────────────────────────
@@ -326,7 +329,9 @@ const REGISTRY: Record<string, LinterSpec[]> = {
       parse: parseEslintJson,
       timeout: 120_000,
       maxBuffer: 64 * 1024 * 1024,
+      when: biome.eslintApplies,
     },
+    biome.BIOME_SPEC,
     {
       id: "tsc",
       label: "tsc --noEmit",
@@ -539,7 +544,7 @@ export async function scanSpecific(
   enabled?: Record<string, boolean>,
 ): Promise<SpecificScanResult> {
   const specs = REGISTRY[language] ?? [];
-  const active = specs.filter((s) => enabled?.[s.id] !== false);
+  const active = specs.filter((s) => enabled?.[s.id] !== false && (s.when?.(cwd) ?? true));
   const runs = await Promise.all(active.map((s) => runLinter(cwd, s)));
   return { language, runs };
 }
