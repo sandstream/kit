@@ -1,14 +1,7 @@
 /**
- * `kit security` command cluster — extracted from cli.ts (5.0-alpha god-module split).
- *
- * `cmdSecurity` is the single top-level entry (registered in the COMMANDS dispatch
- * table in cli.ts); it routes `kit security <sub>` to the module-private handlers
- * below via process.argv[3]. Subcommands: policy [init|add|check], scan-staged,
- * scan-build, scan-transcripts, scan-outbound, routes, costs, check-gitignore, verify-pull, prescan,
- * prescan-diff, clear-cache.
- *
- * Self-contained lift: every dependency is a sibling core module — no cli.ts-local
- * helpers, no cross-cluster cmd* calls. Mirrors the scan.ts/triage.ts/audit.ts pattern.
+ * `kit security` command cluster (`cmdSecurity` routes `kit security <sub>` via process.argv[3]).
+ * Subcommands: policy [init|add|check], scan-staged, scan-build, scan-transcripts, scan-outbound,
+ * routes, costs, check-gitignore, verify-pull, incoming, gate-replay, prescan, prescan-diff, clear-cache.
  */
 import { resolve } from "node:path";
 import type { AuditOutcome, BaselineDiff } from "../advisory-baseline.js";
@@ -40,6 +33,7 @@ import { cmdSecurityVerifyPull } from "./security-verify-pull.js";
 import { cmdSecurityIncoming, SECURITY_INCOMING_USAGE } from "./security-incoming.js";
 import { cmdSecurityScanOutbound } from "./security-scan-outbound.js";
 import { cmdSecurityRoutes } from "./security-routes.js";
+import { cmdSecurityGateReplay } from "./security-gate-replay.js";
 import { CONTAIN_BEFORE_REVOKE } from "../contain-before-revoke.js";
 
 /** Subcommands that live in their own module. A table keeps `cmdSecurity` from growing a branch each. */
@@ -48,6 +42,7 @@ const DELEGATED_SUBCOMMANDS: Record<string, () => boolean | Promise<boolean>> = 
   incoming: () => cmdSecurityIncoming(process.argv.slice(4)),
   "scan-outbound": () => cmdSecurityScanOutbound(process.argv),
   routes: () => cmdSecurityRoutes(process.argv),
+  "gate-replay": () => cmdSecurityGateReplay(process.argv),
 };
 
 function delegatedSubcommand(sub: string | undefined) {
