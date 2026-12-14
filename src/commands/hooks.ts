@@ -299,7 +299,7 @@ async function cmdHooksAdd(): Promise<boolean> {
  * writes; an external hook, or none, gives no steps.
  */
 function kitHookSteps(hookPath: string): string[] {
-  let content = "";
+  let content: string;
   try {
     content = readFileSync(hookPath, "utf-8");
   } catch {
