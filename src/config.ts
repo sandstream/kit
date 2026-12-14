@@ -203,6 +203,8 @@ export interface GovernanceAgentConfig {
   max_session_minutes?: number;
   max_tool_calls_per_session?: number;
   max_child_agents?: number;
+  max_repeated_calls?: number;
+  max_consecutive_denies?: number;
 }
 
 /**
@@ -725,6 +727,14 @@ const GovernanceConfigSchema = z
         max_child_agents: z
           .number()
           .refine(isOperationLimit, "Expected a nonnegative safe integer agent limit")
+          .optional(),
+        max_repeated_calls: z
+          .number()
+          .refine(isOperationLimit, "Expected a nonnegative safe integer repeat limit")
+          .optional(),
+        max_consecutive_denies: z
+          .number()
+          .refine(isOperationLimit, "Expected a nonnegative safe integer deny-streak limit")
           .optional(),
       })
       .passthrough()

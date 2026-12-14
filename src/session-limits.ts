@@ -40,12 +40,19 @@ export interface SessionLimits {
   maxSessionMinutes?: number;
   maxToolCalls?: number;
   maxChildAgents?: number;
+  /** Refuse once the exact same (tool, input) call is made this many times in a row. */
+  maxRepeatedCalls?: number;
+  /** Refuse once the session hits this many consecutive gate denials without a passing call. */
+  maxConsecutiveDenies?: number;
 }
 
 export interface SessionState {
   start: string;
   calls: number;
   agents: number;
+  lastCallHash?: string;
+  repeatStreak?: number;
+  denyStreak?: number;
 }
 
 /** Tools that start another agent; `Workflow` starts at least one (see the header). */
@@ -123,8 +130,47 @@ export function hasLimits(limits: SessionLimits): boolean {
   return (
     limits.maxSessionMinutes !== undefined ||
     limits.maxToolCalls !== undefined ||
-    limits.maxChildAgents !== undefined
+    limits.maxChildAgents !== undefined ||
+    limits.maxRepeatedCalls !== undefined ||
+    limits.maxConsecutiveDenies !== undefined
   );
+}
+
+/** Map `.kit.toml [governance.agent]` fields to `SessionLimits`. Pure. */
+export function sessionLimitsFromConfig(agent?: {
+  max_session_minutes?: number;
+  max_tool_calls_per_session?: number;
+  max_child_agents?: number;
+  max_repeated_calls?: number;
+  max_consecutive_denies?: number;
+}): SessionLimits {
+  return {
+    maxSessionMinutes: agent?.max_session_minutes,
+    maxToolCalls: agent?.max_tool_calls_per_session,
+    maxChildAgents: agent?.max_child_agents,
+    maxRepeatedCalls: agent?.max_repeated_calls,
+    maxConsecutiveDenies: agent?.max_consecutive_denies,
+  };
+}
+
+/** Deterministic canonical JSON so equivalent objects hash identically regardless of key order. */
+function canonicalValue(v: unknown, depth = 0): string {
+  if (depth > 8 || v === undefined) return "null";
+  if (v === null || typeof v !== "object") return JSON.stringify(v);
+  if (Array.isArray(v)) return `[${v.map((item) => canonicalValue(item, depth + 1)).join(",")}]`;
+  const obj = v as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalValue(obj[k], depth + 1)}`).join(",")}}`;
+}
+
+/** Short SHA-256 fingerprint for `(tool, input)` used by the repeat-call loop breaker. Pure. */
+export function callFingerprint(tool: string, input?: unknown): string {
+  return createHash("sha256")
+    .update(tool)
+    .update("\0")
+    .update(canonicalValue(input))
+    .digest("hex")
+    .slice(0, 24);
 }
 
 /** The refusal for this call, or the state after counting it. Pure. */
@@ -142,6 +188,14 @@ export function decideSessionLimits(
       refuse: `the session has run ${Math.floor(minutes)} min (limit ${limits.maxSessionMinutes})`,
     };
   }
+  if (
+    limits.maxConsecutiveDenies !== undefined &&
+    (current.denyStreak ?? 0) >= limits.maxConsecutiveDenies
+  ) {
+    return {
+      refuse: `the session hit ${current.denyStreak ?? 0} consecutive gate denials (limit ${limits.maxConsecutiveDenies})`,
+    };
+  }
   if (limits.maxToolCalls !== undefined && current.calls >= limits.maxToolCalls) {
     return {
       refuse: `the session has made ${current.calls} tool calls (limit ${limits.maxToolCalls})`,
@@ -157,9 +211,38 @@ export function decideSessionLimits(
       refuse: `the session has started ${current.agents} agents (limit ${limits.maxChildAgents})`,
     };
   }
-  return {
-    next: { ...current, calls: current.calls + 1, agents: current.agents + spawns },
+  const next: SessionState = {
+    start: current.start,
+    calls: current.calls + 1,
+    agents: current.agents + spawns,
   };
+  if (limits.maxRepeatedCalls !== undefined) {
+    const hash = callFingerprint(tool, input);
+    const same = current.lastCallHash === hash;
+    const priorStreak = same ? (current.repeatStreak ?? 1) : 0;
+    if (priorStreak >= limits.maxRepeatedCalls) {
+      return {
+        refuse: `the same tool call (${tool}) was repeated ${priorStreak} times in a row (limit ${limits.maxRepeatedCalls})`,
+      };
+    }
+    next.lastCallHash = hash;
+    next.repeatStreak = priorStreak + 1;
+  }
+  if (limits.maxConsecutiveDenies !== undefined || current.denyStreak !== undefined) {
+    next.denyStreak = 0;
+  }
+  return { next };
+}
+
+/** Increment the session's consecutive-deny streak (best-effort, called on PreToolUse denies). */
+export function recordSessionDeny(home: string, sessionId: string, now = new Date()): void {
+  try {
+    const path = sessionStatePath(home, sessionId);
+    const current = readSessionState(path) ?? { start: now.toISOString(), calls: 0, agents: 0 };
+    writeSessionState(path, { ...current, denyStreak: (current.denyStreak ?? 0) + 1 });
+  } catch {
+    /* best-effort: never change a gate verdict */
+  }
 }
 
 /** Where one session's counters live; the id is hashed so it never becomes a path. */
@@ -172,11 +255,19 @@ export function readSessionState(path: string): SessionState | null {
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<SessionState>;
     if (typeof parsed.start !== "string" || Number.isNaN(Date.parse(parsed.start))) return null;
-    return {
+    const state: SessionState = {
       start: parsed.start,
       calls: Number.isSafeInteger(parsed.calls) ? (parsed.calls as number) : 0,
       agents: Number.isSafeInteger(parsed.agents) ? (parsed.agents as number) : 0,
     };
+    if (typeof parsed.lastCallHash === "string") state.lastCallHash = parsed.lastCallHash;
+    if (Number.isSafeInteger(parsed.repeatStreak) && (parsed.repeatStreak as number) >= 0) {
+      state.repeatStreak = parsed.repeatStreak;
+    }
+    if (Number.isSafeInteger(parsed.denyStreak) && (parsed.denyStreak as number) >= 0) {
+      state.denyStreak = parsed.denyStreak;
+    }
+    return state;
   } catch {
     return null;
   }
