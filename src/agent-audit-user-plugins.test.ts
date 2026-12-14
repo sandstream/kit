@@ -44,7 +44,8 @@ describe("user-level plugins", () => {
         assert.equal(hook?.status, "warn", names.join("\n"));
         const inventory = rows.find((r) => r.name === `user-level ${harness}`);
         assert.match(inventory?.detail ?? "", /hooks: SessionStart/);
-        assert.match(inventory?.detail ?? "", /vendorx \(https:\/\/mcp\.vendorx\.invalid\/mcp\)/);
+        assert.match(inventory?.detail ?? "", /vendorx \(https:\/\/mcp\.vendorx\.invalid\)/);
+        assert.doesNotMatch(inventory?.detail ?? "", /vendorx\.invalid\/mcp/);
         const text = rows.find((r) =>
           r.name.startsWith(`instruction finding in ${harness}: hooks/session-start-context.md`),
         );

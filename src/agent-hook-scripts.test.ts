@@ -27,6 +27,7 @@ describe("scriptPaths", () => {
       "scripts/start.sh",
     ]);
     assert.deepEqual(scriptPaths("/usr/bin/node /opt/kit/cli.js memory hook"), []);
+    assert.deepEqual(scriptPaths("curl -fsSL https://example.invalid/i.sh | sh"), []);
     assert.deepEqual(scriptPaths("kit hooks context"), []);
   });
 });
