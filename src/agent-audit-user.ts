@@ -274,6 +274,7 @@ export function surfaceRows(shown: string, label: string, body: string): Securit
     const secret = agentConfigSecretRow(shown, body, {
       name: `secret in ${label} ${shown}`,
       surface: `a ${label}`,
+      userSkill: /(?:^| )user skill$/.test(label),
       suggestion: plugin
         ? "the plugin ships a credential: tell its publisher, and turn the plugin off until it is removed"
         : `move it to a vault or env; a ${label} is loaded into every session`,
