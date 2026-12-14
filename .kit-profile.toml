@@ -1,0 +1,6 @@
+# Network hosts agent sessions may reach from this repo (kit gate-egress).
+# Sign with `kit profile sign` after every change; an unsigned or changed file denies all egress.
+version = 1
+
+[scope]
+egress = ["github.com", ".github.com", ".githubusercontent.com", "registry.npmjs.org", "api.npmjs.org"]
