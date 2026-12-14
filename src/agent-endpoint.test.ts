@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { auditEndpointEnv, classifyEndpoint, runAgentEndpoint } from "./agent-endpoint.js";
+import {
+  auditEndpointEnv,
+  classifyEndpoint,
+  endpointMatchesAllowlist,
+  runAgentEndpoint,
+} from "./agent-endpoint.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const ANTHROPIC = ["api.anthropic.com"];
@@ -209,6 +214,52 @@ describe("runAgentEndpoint on Gemini CLI .gemini/.env (magpie note)", () => {
         rows.map((r) => [r.name, r.status]),
         [["GOOGLE_GEMINI_BASE_URL points at gw.lan.example (process environment)", "fail"]],
       );
+    } finally {
+      rmTemp(root);
+    }
+  });
+});
+
+describe("[policy] allowed_model_endpoints data-residency allowlist", () => {
+  it("matches exact hosts and leading-dot suffixes case-insensitively", () => {
+    const allow = ["llm-gw.corp.eu", ".eu-west-1.amazonaws.com"];
+    assert.equal(endpointMatchesAllowlist("LLM-GW.corp.eu", allow), true);
+    assert.equal(endpointMatchesAllowlist("bedrock-runtime.eu-west-1.amazonaws.com", allow), true);
+    assert.equal(endpointMatchesAllowlist("api.openai.com", allow), false);
+  });
+
+  it("approves allowlisted HTTPS gateways, flags disallowed endpoints, and never waives HTTP", () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-endpoint-allow-"));
+    try {
+      const allow = ["llm-gw.corp.eu", ".eu-west-1.amazonaws.com"];
+      const okRows = runAgentEndpoint(
+        root,
+        root,
+        {
+          ANTHROPIC_BASE_URL: "https://llm-gw.corp.eu/v1",
+          ANTHROPIC_BEDROCK_BASE_URL: "https://bedrock-runtime.eu-west-1.amazonaws.com",
+        },
+        allow,
+      );
+      assert.deepEqual(okRows, []);
+
+      const badRows = runAgentEndpoint(
+        root,
+        root,
+        {
+          OPENAI_BASE_URL: "https://api.openai.com/v1",
+          ANTHROPIC_BASE_URL: "http://llm-gw.corp.eu/v1",
+        },
+        allow,
+      );
+      assert.deepEqual(
+        badRows.map((r) => [r.name, r.status, r.severity]),
+        [
+          ["ANTHROPIC_BASE_URL points at llm-gw.corp.eu (process environment)", "fail", "high"],
+          ["OPENAI_BASE_URL points at api.openai.com (process environment)", "warn", "high"],
+        ],
+      );
+      assert.match(badRows[1]?.detail ?? "", /allowed_model_endpoints/);
     } finally {
       rmTemp(root);
     }
