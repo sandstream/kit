@@ -462,6 +462,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--lenient",
     "--no-auto-install",
     "--pr",
+    "--pr-blockers",
     "--receipt",
     "--repo",
     "--stages",

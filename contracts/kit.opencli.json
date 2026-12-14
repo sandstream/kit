@@ -2537,6 +2537,7 @@
         "--no-auto-install",
         "--non-interactive",
         "--pr",
+        "--pr-blockers",
         "--read-only",
         "--readonly",
         "--receipt",
