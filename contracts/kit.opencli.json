@@ -206,7 +206,6 @@
       "x-kit-accepted-flags": [
         "--attest",
         "--claude",
-        "--ed25519",
         "--env",
         "--fail-on-warning",
         "--format",
@@ -608,7 +607,6 @@
       "x-kit-accepted-flags": [
         "--attest",
         "--category",
-        "--ed25519",
         "--enforce-tests",
         "--env",
         "--fail-on-warning",
@@ -643,7 +641,6 @@
       "summary": "CI-native check: GitHub Actions annotations, GitLab JUnit, JSON (--init gitlab|bitbucket|cloud scaffolds setup)",
       "x-kit-accepted-flags": [
         "--attest",
-        "--ed25519",
         "--env",
         "--fail-on-warning",
         "--format",
@@ -827,7 +824,6 @@
       "x-kit-accepted-flags": [
         "--attest",
         "--claude",
-        "--ed25519",
         "--env",
         "--fail-on-warning",
         "--format",
@@ -1382,7 +1378,6 @@
       "x-kit-accepted-flags": [
         "--accept-user-surfaces",
         "--attest",
-        "--ed25519",
         "--env",
         "--help",
         "--json",
@@ -2505,7 +2500,6 @@
         "--attest",
         "--category",
         "--confirm-stopped",
-        "--ed25519",
         "--enforce",
         "--enforce-tests",
         "--env",
@@ -3077,7 +3071,6 @@
       "x-kit-accepted-flags": [
         "--attest",
         "--claude",
-        "--ed25519",
         "--env",
         "--fail-on-warning",
         "--format",
@@ -3442,7 +3435,6 @@
       "x-kit-accepted-flags": [
         "--accept-user-surfaces",
         "--attest",
-        "--ed25519",
         "--env",
         "--help",
         "--json",
@@ -3483,7 +3475,6 @@
       "x-kit-accepted-flags": [
         "--accept-user-surfaces",
         "--attest",
-        "--ed25519",
         "--env",
         "--help",
         "--json",

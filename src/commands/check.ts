@@ -76,7 +76,6 @@ export const CHECK_FLAGS = [
   "--pin",
   "--key",
   "--attest", // cli-checks-shared.ts:emitAttestation
-  "--ed25519", // cli-checks-shared.ts:emitAttestation (prefer portable Ed25519 signature)
   "--no-auto-install", // cli-checks-shared.ts:autoInstallScanners
   VERBOSE_FLAG, // every row, passes and skips included; the default prints failures and warnings
   // Honored for every command by cli.ts / config.ts, not by the check path itself.

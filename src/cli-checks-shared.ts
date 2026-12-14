@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { c } from "./utils/colors.js";
-import { hasFlag, envTruthy } from "./utils/flags.js";
+import { hasFlag, flagValue, envTruthy } from "./utils/flags.js";
 import { escapeWorkflowCmd, xmlEscape } from "./utils/ci-escape.js";
 import type { AlpineSourceEvidence } from "./check-apk-sources.js";
 import type { ScannerEvidenceStatus } from "./check-scanner-evidence.js";
@@ -209,7 +209,12 @@ export async function maybeEmitCheckAttestation(
   scannersRan: { id: string; status: string }[],
   out: { quiet: boolean; scope?: readonly string[] | null },
 ): Promise<void> {
-  if (!hasFlag(process.argv, "--attest") && !envTruthy(process.env.KIT_ATTEST)) return;
+  const attestValue = flagValue(process.argv, "--attest")?.toLowerCase();
+  const wantAttest =
+    hasFlag(process.argv, "--attest") ||
+    attestValue !== undefined ||
+    envTruthy(process.env.KIT_ATTEST);
+  if (!wantAttest) return;
   const { emitAttestation } = await import("./check-attestation.js");
   const { isReadOnlyMode } = await import("./read-only-mode.js");
   const res = await emitAttestation(
@@ -225,7 +230,7 @@ export async function maybeEmitCheckAttestation(
     process.cwd(),
     undefined,
     {
-      preferEd25519: hasFlag(process.argv, "--ed25519"),
+      preferEd25519: attestValue === "ed25519" || envTruthy(process.env.KIT_ATTEST_ED25519),
       appendAudit: !isReadOnlyMode(),
     },
   );
