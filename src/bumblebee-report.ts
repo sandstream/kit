@@ -154,24 +154,26 @@ function recordIssue(state: ReportRecords, status: ScannerGap["status"], reason:
   state.gap ??= { status, reason };
 }
 
+/** False, with the gap recorded, for a record of an unknown schema or one that differs from the run's. */
+function acceptSchema(state: ReportRecords, record: RecordData): boolean {
+  const schema = String(record.schema_version);
+  if (!SCHEMAS.has(schema) || record.scanner_name !== "bumblebee") {
+    recordIssue(state, "unsupported", "unsupported Bumblebee record schema or scanner");
+    return false;
+  }
+  state.schema ??= schema;
+  if (schema === state.schema) return true;
+  recordIssue(state, "malformed", "report mixes Bumblebee record schemas");
+  return false;
+}
+
 function addRecord(state: ReportRecords, record: RecordData): void {
   const { record_type: type, run_id: run } = record;
   if (!nonempty(run)) {
     recordIssue(state, "malformed", "report record has no run ID");
     return;
   }
-  if (type !== "diagnostic") {
-    const schema = String(record.schema_version);
-    if (!SCHEMAS.has(schema) || record.scanner_name !== "bumblebee") {
-      recordIssue(state, "unsupported", "unsupported Bumblebee record schema or scanner");
-      return;
-    }
-    state.schema ??= schema;
-    if (schema !== state.schema) {
-      recordIssue(state, "malformed", "report mixes Bumblebee record schemas");
-      return;
-    }
-  }
+  if (type !== "diagnostic" && !acceptSchema(state, record)) return;
   state.runs.add(run);
   if (type === "finding") {
     const finding = readFinding(record);
