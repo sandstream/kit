@@ -78,6 +78,20 @@ recall — with zero manual steps. See [docs/ENV_FUELING.md](docs/ENV_FUELING.md
 
 The 7.x line starts with one breaking change to the skill fingerprint.
 
+- **7.11.0: kit checks a cloned repository before anything opens it, and its gates got stricter.**
+  `kit triage clone` lists every surface that runs when an editor or agent opens a working tree
+  (hooks, folder-open tasks, always-on rules, MCP servers, unpinned actions) with the file each one
+  runs and its size, and warns on one script behind several launchers, a large script and a commit
+  that reuses its parent's message and date; `triage repo --then-scan` runs it. `kit posture`, gate
+  liveness and `agent-config --user` follow `CLAUDE_CONFIG_DIR` and `CODEX_HOME`. `gha-audit` flags
+  untrusted text in `actions/github-script` and can look up action versions in OSV
+  (`KIT_ADVISORIES=1`); `kit check` runs `govulncheck` when it is installed. Things to know before
+  you update: `gate-bash` now refuses preview deploys, recursive deletes fed from stdin, agent
+  writes into subagent and skill folders, a fetched `.deb`/`.rpm` installed by the system package
+  manager, Nix installs from sources kit cannot triage and remote MCP server registrations;
+  `kit scan` with no scanner that ran now fails. Scanner bumps past the 14-day cooling period now
+  come from a weekly bot pull request. macOS is unverified in CI. Full list in the
+  [CHANGELOG](CHANGELOG.md).
 - **7.10.0: the gates refuse more ways around them, and kit ships its Claude Code mod.**
   `kit mod install` installs kit-health, the band above the Claude Code prompt, from the installed
   kit at kit's own version, and `kit upgrade --self` brings the mod along. `gate-bash` now refuses
