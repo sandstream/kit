@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { adjudicate, adjudicateRun, distance, nearest } from "./adjudicate.js";
+import { adjudicate, adjudicateRun, distance, nearest, validateGrader } from "./adjudicate.js";
 import { parseFindings, type Finding, type RunMark } from "./findings.js";
 import { parseManifest, type RigDefect } from "./manifest.js";
 
@@ -143,5 +143,48 @@ patch = "c1.diff"
       unknownTargets.map((m) => m.target),
       ["d9"],
     );
+  });
+});
+
+describe("validateGrader", () => {
+  const MANIFEST = parseManifest(`
+[input]
+repo = "acme/webapp"
+commit = "${"b".repeat(40)}"
+prompt = "p.md"
+
+[[defect]]
+id = "d1"
+file = "src/auth.ts"
+line_start = 40
+line_end = 42
+kind = "missing-check"
+split = "tune"
+patch = "d1.diff"
+
+[[control]]
+id = "c1"
+patch = "c1.diff"
+`);
+
+  it("passes mandatory oracle (100% recall, 0 FP) and nop (0% recall, 0 FP) grader self-tests", () => {
+    const res = validateGrader(MANIFEST);
+    assert.equal(res.ok, true, `unexpected problems: ${res.problems.join("; ")}`);
+    assert.deepEqual(res.oracle, { caught: 1, expected: 1, falsePositives: 0 });
+    assert.deepEqual(res.nop, { caught: 0, expected: 0, falsePositives: 0 });
+    assert.deepEqual(res.problems, []);
+  });
+
+  it("fails closed in validateGrader when a manifest has no defects or an inverted defect range", () => {
+    const empty = validateGrader({ ...MANIFEST, defects: [] });
+    assert.equal(empty.ok, false);
+    assert.ok(empty.problems.length > 0);
+
+    const inverted = validateGrader({
+      ...MANIFEST,
+      defects: [{ ...D1, line_start: 50, line_end: 40 }],
+    });
+    assert.equal(inverted.ok, false);
+    assert.ok(inverted.problems.length > 0);
   });
 });

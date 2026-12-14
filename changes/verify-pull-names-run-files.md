@@ -1,3 +1,0 @@
-### Added
-
-- **`kit security verify-pull` names the repository file a pulled hook, MCP server, task or rule runs.** It named the five files the AI Hulud worm planted and not `.github/setup.js`, the loader all of them run, added in the same pull. Each pulled agent file is now read for what it starts (hooks, MCP servers, `runOn: folderOpen` VS Code tasks, interpreter commands in always-loaded instruction and rule files, Aider's `lint-cmd`/`test-cmd`), and the file behind each launch is named with its size and whether the pull changed it. One file run from several agent or editor files gets its own warning. `.aider.conf.yml` joins the list of agent files a pull names. The JSON report has the new `agentRuns` field.
