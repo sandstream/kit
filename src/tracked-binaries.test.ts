@@ -81,6 +81,16 @@ describe("listTrackedBinaries: a real repository", () => {
     assert.deepEqual(listTrackedBinaries(root).binaries, []);
   });
 
+  it("reports a failed listing inside a work tree, and the file cap, as gaps", (t) => {
+    const root = tree(t, {});
+    const failing = (_: string, args: string[]) => (args[0] === "rev-parse" ? "true\n" : null);
+    const failed = listTrackedBinaries(root, failing);
+    assert.equal(failed.notGit, undefined);
+    assert.deepEqual(failed.gaps, ["git ls-files failed or its output was too large"]);
+    const two = "100644 a 0\tx\u0000100644 b 0\ty\u0000";
+    assert.deepEqual(listTrackedBinaries(root, () => two, 1).gaps, ["file limit reached (1)"]);
+  });
+
   it("is not a git work tree outside one", (t) => {
     assert.equal(listTrackedBinaries(tree(t, {})).notGit, true);
   });
@@ -101,5 +111,15 @@ describe("kit triage clone: a committed executable", () => {
       [["committed-executable", ["tool"]]],
     );
     assert.match(r.warnings[0]!.detail, /tool is a committed ELF executable/);
+  });
+
+  it("warns when the tracked files could not all be read, instead of reporting none", (t) => {
+    const failing = (_: string, args: string[]) => (args[0] === "rev-parse" ? "true\n" : null);
+    const r = triageClone(tree(t, {}), { history: false, git: failing });
+    assert.deepEqual(
+      r.warnings.map((w) => w.signature),
+      ["unread-surface"],
+    );
+    assert.match(r.warnings[0]!.detail, /not fully read for committed executables/);
   });
 });

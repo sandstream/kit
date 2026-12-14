@@ -58,6 +58,15 @@ describe("tracked binaries row: what passes", () => {
     assert.equal(skip!.status, "skip");
   });
 
+  it("warns, never passes, when the inventory is incomplete", async (t) => {
+    const [row] = await checkTrackedBinaries(tree(t, {}), {
+      inventory: { ...inv(), gaps: ["file limit reached (20000)"] },
+      scan: scanning("clean"),
+    });
+    assert.deepEqual([row!.status, row!.severity], ["warn", "low"]);
+    assert.match(row!.detail, /incomplete: file limit reached/);
+  });
+
   it("passes when every binary is accepted with its blob id, and scans none of them", async (t) => {
     const root = tree(t, allow(entry("tool", "blob-tool")));
     const seen: string[] = [];

@@ -136,13 +136,26 @@ function headOf(path: string): { head: Buffer; size: number } | null {
 }
 
 /** Every tracked file in `root` whose content is a binary format above. */
-export function listTrackedBinaries(root: string, git: GitRun = runGit): BinaryInventory {
+export function listTrackedBinaries(
+  root: string,
+  git: GitRun = runGit,
+  maxFiles = MAX_FILES,
+): BinaryInventory {
   const listing = git(root, ["ls-files", "-s", "-z"]);
-  if (listing === null) return { binaries: [], filesRead: 0, gaps: [], notGit: true };
+  if (listing === null) {
+    // A work tree whose listing failed (or outgrew the output limit) is a gap, never "not git".
+    const inside = git(root, ["rev-parse", "--is-inside-work-tree"])?.trim() === "true";
+    if (!inside) return { binaries: [], filesRead: 0, gaps: [], notGit: true };
+    return {
+      binaries: [],
+      filesRead: 0,
+      gaps: ["git ls-files failed or its output was too large"],
+    };
+  }
   const entries = parseIndex(listing);
   const inv: BinaryInventory = { binaries: [], filesRead: 0, gaps: [] };
-  if (entries.length > MAX_FILES) inv.gaps.push(`file limit reached (${MAX_FILES})`);
-  for (const { path, blob } of entries.slice(0, MAX_FILES)) {
+  if (entries.length > maxFiles) inv.gaps.push(`file limit reached (${maxFiles})`);
+  for (const { path, blob } of entries.slice(0, maxFiles)) {
     const read = headOf(join(root, ...path.split("/")));
     if (!read) continue;
     inv.filesRead++;

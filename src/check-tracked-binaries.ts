@@ -105,7 +105,9 @@ export async function checkTrackedBinaries(
     const what = accepted
       ? `${accepted} tracked binary file(s), each accepted in .kit.toml with its blob id`
       : `no executable, compiled or archive file among ${inv.filesRead} tracked file(s)`;
-    return [{ ...base, status: "pass", detail: `${what}${incomplete}` }];
+    if (inv.gaps.length)
+      return [{ ...base, status: "warn", severity: "low", detail: `${what}${incomplete}` }];
+    return [{ ...base, status: "pass", detail: what }];
   }
   const { hits, gaps } = await scanAll(root, open, opts.scan ?? ((p) => scanFileForMalware(p)));
   const shown = open

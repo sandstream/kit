@@ -167,13 +167,22 @@ function largeScripts(surfaces: Surface[]): CloneWarning[] {
 
 /** One warning per tracked executable or compiled file; archives are left to `kit check`. */
 function executableWarnings(root: string, git: GitRun | undefined): CloneWarning[] {
-  return listTrackedBinaries(root, git)
-    .binaries.filter((b) => EXECUTABLE_KINDS.has(b.kind))
-    .map((b) => ({
-      signature: "committed-executable",
-      detail: `${b.path} is a committed ${b.kind} (${b.size} bytes) that no diff shows; run it only after checking where it comes from`,
-      files: [b.path],
-    }));
+  const inv = listTrackedBinaries(root, git);
+  const gaps = inv.gaps.map((gap): CloneWarning => ({
+    signature: "unread-surface",
+    detail: `tracked files not fully read for committed executables (${gap}); they are not reported clean`,
+    files: [],
+  }));
+  return [
+    ...gaps,
+    ...inv.binaries
+      .filter((b) => EXECUTABLE_KINDS.has(b.kind))
+      .map((b): CloneWarning => ({
+        signature: "committed-executable",
+        detail: `${b.path} is a committed ${b.kind} (${b.size} bytes) that no diff shows; run it only after checking where it comes from`,
+        files: [b.path],
+      })),
+  ];
 }
 
 function historyWarnings(h: HistoryResult): CloneWarning[] {
