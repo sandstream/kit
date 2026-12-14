@@ -30,6 +30,10 @@ export interface PipedPayloads {
   refused: string[];
 }
 
+interface InternalPipedPayloads extends PipedPayloads {
+  notes: string[];
+}
+
 interface Spec {
   /** Short options whose value is program text: a hit only when that text is a substitution. */
   code: string;
@@ -223,21 +227,60 @@ export function githubRepoRef(rawUrl: string): string | null {
   }
 }
 
+const MOVING_REFS = new Set(["main", "master", "head", "develop", "trunk"]);
+const FULL_SHA = /^[0-9a-f]{40}$/i;
+
+/**
+ * The moving branch/HEAD ref segment in a GitHub raw/script URL (e.g. `/main/`, `/HEAD/`,
+ * `/refs/heads/main/`), or null when pinned to a 40-char commit SHA, a tag, or another host.
+ */
+export function movingRefInUrl(rawUrl: string): string | null {
+  try {
+    const u = new URL(rawUrl.replace(/[),.]+$/, ""));
+    const host = u.hostname.toLowerCase().replace(/^www\./, "");
+    const parts = u.pathname.split("/").filter(Boolean);
+    let rest: string[];
+    if (host === "raw.githubusercontent.com") rest = parts.slice(2);
+    else if (host === "github.com" && (parts[2] === "raw" || parts[2] === "blob"))
+      rest = parts.slice(3);
+    else return null;
+    if (rest.length < 2) return null;
+    if (rest[0] === "refs" && rest[1] === "heads" && rest[2]) return `refs/heads/${rest[2]}`;
+    const ref = rest[0]!;
+    if (FULL_SHA.test(ref)) return null;
+    return MOVING_REFS.has(ref.toLowerCase()) ? ref : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A moving-ref note for a GitHub script URL, or null when pinned. */
+export function movingRefNote(rawUrl: string): string | null {
+  const repo = githubRepoRef(rawUrl);
+  const moving = movingRefInUrl(rawUrl);
+  if (!repo || !moving) return null;
+  return `fetched script from ${repo} uses a moving ref (${moving}); pin to a full 40-char commit SHA so the script cannot change after triage`;
+}
+
 function record(
-  out: PipedPayloads,
+  out: InternalPipedPayloads,
   producer: { name: string; urls: string[] },
   interp: string,
 ): void {
   const refs = producer.urls.map(githubRepoRef).filter((r): r is string => r !== null);
   if (refs.length > 0) {
     out.refs.push(...refs);
+    for (const u of producer.urls) {
+      const note = movingRefNote(u);
+      if (note) out.notes.push(note);
+    }
     return;
   }
   out.refused.push(`piped-payload:${producer.name} | ${interp}`);
 }
 
 /** `eval "$(…)"` and `source <(…)` run their argument as shell text. */
-function evalStage(stage: Stage, subs: readonly string[], out: PipedPayloads): void {
+function evalStage(stage: Stage, subs: readonly string[], out: InternalPipedPayloads): void {
   if (stage.head !== "eval" && stage.head !== "source" && stage.head !== ".") return;
   for (const word of stage.raw) {
     const producer = substitutedProducer(word, subs);
@@ -245,7 +288,7 @@ function evalStage(stage: Stage, subs: readonly string[], out: PipedPayloads): v
   }
 }
 
-function scanPipeline(stages: string[], subs: readonly string[], out: PipedPayloads): void {
+function scanPipeline(stages: string[], subs: readonly string[], out: InternalPipedPayloads): void {
   let upstream: { name: string; urls: string[] } | null = null;
   for (const text of stages) {
     const stage = stageOf(text);
@@ -262,9 +305,8 @@ function scanPipeline(stages: string[], subs: readonly string[], out: PipedPaylo
   }
 }
 
-/** Decoded or downloaded text that `command` pipes or substitutes into an interpreter. */
-export function pipedPayloads(command: string): PipedPayloads {
-  const out: PipedPayloads = { refs: [], refused: [] };
+function scanPipedPayloads(command: string): InternalPipedPayloads {
+  const out: InternalPipedPayloads = { refs: [], refused: [], notes: [] };
   if (!command || command.length > 100_000) return out;
   // A substitution can hold spaces and pipes, so each one becomes a single word first.
   const subs: string[] = [];
@@ -280,17 +322,28 @@ export function pipedPayloads(command: string): PipedPayloads {
   for (const ps of powershellDownloadExecs(command)) {
     record(out, { name: ps.download, urls: ps.urls }, ps.exec);
   }
-  return { refs: [...new Set(out.refs)], refused: [...new Set(out.refused)] };
+  return {
+    refs: [...new Set(out.refs)],
+    refused: [...new Set(out.refused)],
+    notes: [...new Set(out.notes)],
+  };
+}
+
+/** Decoded or downloaded text that `command` pipes or substitutes into an interpreter. */
+export function pipedPayloads(command: string): PipedPayloads {
+  const { refs, refused } = scanPipedPayloads(command);
+  return { refs, refused };
 }
 
 /** Add `command`'s piped payloads to an install probe: refs to triage, refusals as unverifiable. */
 export function notePipedPayloads(
   command: string,
-  probe: { isInstall: boolean; refs: string[]; unverifiable: string[] },
+  probe: { isInstall: boolean; refs: string[]; unverifiable: string[]; notes?: string[] },
 ): void {
-  const { refs, refused } = pipedPayloads(command);
+  const { refs, refused, notes } = scanPipedPayloads(command);
   if (refs.length + refused.length === 0) return;
   probe.isInstall = true;
   probe.refs.push(...refs);
   probe.unverifiable.push(...refused);
+  if (probe.notes && notes.length > 0) probe.notes.push(...notes);
 }

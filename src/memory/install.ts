@@ -15,7 +15,8 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join, dirname, resolve } from "node:path";
-import { kitWrapperPath } from "../kit-wrapper.js";
+import { kitCmdWrapperPath, kitWrapperPath } from "../kit-wrapper.js";
+import { hookLocation, inspectMemoryHookPaths, type HookInspection } from "./hook-liveness.js";
 
 /**
  * Invocation of kit for use inside a lifecycle hook. Hook commands run in a
@@ -153,6 +154,52 @@ export function allMemoryHooksLiveness(): HookLiveness {
     present: sources.flatMap(({ name, live }) => live.present.map((event) => `${name}:${event}`)),
     missing: sources.flatMap(({ name, live }) => live.missing.map((event) => `${name}:${event}`)),
   };
+}
+
+/** Inspect selected settings without changing the hook installer or its legacy callers. */
+export function inspectMemoryHooksLiveness(): HookInspection {
+  const home = homedir();
+  const wrapper = kitWrapperPath(home);
+  const cmdWrapper = kitCmdWrapperPath(home);
+  const invocations = [
+    "kit",
+    "kit.cmd",
+    '"$HOME/.kit/bin/kit"',
+    wrapper,
+    `"${wrapper}"`,
+    cmdWrapper,
+    `"${cmdWrapper}"`,
+  ];
+  const entry = process.argv[1];
+  if (entry) {
+    const cli = resolve(entry);
+    invocations.push(`${process.execPath} ${cli}`, `"${process.execPath}" "${cli}"`);
+  }
+  const declarations = (definitions: MemoryHookDef[]) =>
+    definitions.map(({ event, sub, envPrefix }) => {
+      const suffix = hookSuffix(sub);
+      const commands = invocations.map((invocation) => `${invocation} ${suffix}`);
+      const prefixed = envPrefix ? commands.map((command) => `${envPrefix} ${command}`) : [];
+      return { event, suffix, commands: new Set([...commands, ...prefixed]) };
+    });
+  return inspectMemoryHookPaths([
+    {
+      harness: "Claude Code",
+      marker: hookLocation(home, ".kit/.memory-hooks-installed", memoryInstallMarkerPath()),
+      settings: hookLocation(home, ".claude/settings.json", getClaudeSettingsPath()),
+      events: declarations(CLAUDE_MEMORY_HOOKS),
+    },
+    {
+      harness: "Codex",
+      marker: hookLocation(
+        home,
+        ".kit/.memory-hooks-codex-installed",
+        codexMemoryInstallMarkerPath(),
+      ),
+      settings: hookLocation(home, ".codex/hooks.json", getCodexHooksPath()),
+      events: declarations(CODEX_MEMORY_HOOKS),
+    },
+  ]);
 }
 
 function hooksLivenessAtPath(

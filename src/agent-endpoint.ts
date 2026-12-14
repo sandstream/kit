@@ -17,9 +17,10 @@
  * never the full URL (a URL can carry a key), and never a token variable's value.
  */
 import type { SecurityCheckResult } from "./security-types.js";
-import { claudeEnvSources } from "./agent-preload.js";
+import { agentEnvFindingEvidence, claudeEnvSources } from "./agent-preload.js";
 import { codexEndpoints } from "./agent-endpoint-codex.js";
 import { GEMINI_ENDPOINT_VARS, geminiEnvSources } from "./agent-endpoint-gemini.js";
+import type { FindingSeverity } from "./reported-source-evidence.js";
 
 /**
  * What the check reads, and the harnesses kit wires whose endpoint settings it does not read yet.
@@ -118,7 +119,7 @@ export function auditEndpointEnv(
 
 const ROW: Record<
   Exclude<EndpointKind, "vendor">,
-  Pick<SecurityCheckResult, "status" | "severity"> & { why: string }
+  Pick<SecurityCheckResult, "status"> & { severity: FindingSeverity; why: string }
 > = {
   cleartext: {
     status: "fail",
@@ -150,7 +151,11 @@ const ROW: Record<
 const SUGGESTION =
   "confirm you set this and who runs that host; kit cannot tell a chosen gateway from a planted one";
 
-function endpointRow(f: EndpointFinding, where: string, note = ""): SecurityCheckResult {
+function endpointRow(
+  f: EndpointFinding,
+  where: string,
+  note = "",
+): SecurityCheckResult & { severity: FindingSeverity } {
   const r = ROW[f.kind as Exclude<EndpointKind, "vendor">];
   return {
     category: "exposure",
@@ -209,8 +214,13 @@ export function runAgentEndpoint(
   const rows: SecurityCheckResult[] = [];
   for (const s of claudeEnvSources(root, home, env)) {
     if (!s.env) continue;
-    for (const f of auditEndpointEnv(s.env, allowedModelEndpoints))
-      rows.push(endpointRow(f, s.where));
+    for (const f of auditEndpointEnv(s.env, allowedModelEndpoints)) {
+      const row = endpointRow(f, s.where);
+      rows.push({
+        ...row,
+        ...agentEnvFindingEvidence(s, f.variable, `agent-endpoint-${f.kind}`, row.severity),
+      });
+    }
   }
   return [
     ...rows,

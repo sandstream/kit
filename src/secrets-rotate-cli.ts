@@ -141,7 +141,7 @@ import { resolve } from "node:path";
 import { isNonInteractive } from "./environment.js";
 import { writeSecretToBackend } from "./secrets-migrate.js";
 import { recordSecretWrite, SECRET_WRITE_OPS } from "./secrets-write-record.js";
-import { planRotation } from "./secrets-rotate.js";
+import { planRotation, requestedTargets } from "./secrets-rotate.js";
 import { requireElevation, consumeElevation } from "./elevation.js";
 import { scopeFor } from "./elevation-scopes.js";
 import {
@@ -152,7 +152,6 @@ import {
 } from "./secrets-rotate-signing-key.js";
 import {
   propagate,
-  parseTargets,
   propagationOptionsFromArgs,
   ALL_TARGETS,
   type PropagationOptions,
@@ -355,9 +354,7 @@ async function storeRotatedValue(keyName: string, newValue: string): Promise<boo
     return false;
   }
   console.log(`  ${c.green}✓${c.reset} wrote to vault (${config.secrets.store})`);
-  console.log(
-    `\n${c.dim}Next: re-run with ${c.bold}--propagate vercel,github${c.reset}${c.dim} to push to deploy targets.${c.reset}\n`,
-  );
+  console.log("Use kit secrets propagate with the same replacement for each destination.");
   return true;
 }
 
@@ -447,6 +444,13 @@ export async function cmdSecretsRotate(): Promise<boolean> {
     return false;
   }
 
+  const targets = requestedTargets(args, "--propagate");
+  if (!targets) {
+    console.error(
+      "Specify one --propagate list for a vault rotation. Valid targets: " + ALL_TARGETS.join(", "),
+    );
+    return false;
+  }
   const explicitValue = flagValue(args, "--value");
   // `--random` takes an OPTIONAL value: bare means "generate", `--random 32` / `--random=32` a length.
   // Presence and value are read separately: the digit test keeps `--random --dry-run` meaning
@@ -549,17 +553,7 @@ export async function cmdSecretsRotate(): Promise<boolean> {
   console.log(`  ${c.green}✓${c.reset} ${writeResult.detail}\n`);
 
   // ── R2: propagate to deploy platforms ────────────────────────────────────
-  const propagatePresent = args.some((a) => a === "--propagate" || a.startsWith("--propagate="));
-  if (propagatePresent) {
-    const spec = flagValue(args, "--propagate");
-    const targets = spec ? parseTargets(spec) : [];
-    if (targets.length === 0) {
-      console.error(
-        `${c.red}--propagate requires comma list. Valid: ${ALL_TARGETS.join(", ")}${c.reset}`,
-      );
-      return false;
-    }
-
+  if (targets.length) {
     const propOpts: PropagationOptions = propagationOptionsFromArgs(args);
     // Same gate as `kit secrets propagate` — rotation must not be the way around the policy.
     if (config.policy) propOpts.policy = config.policy;
@@ -576,8 +570,9 @@ export async function cmdSecretsRotate(): Promise<boolean> {
     console.log();
     if (!propAllOk) {
       console.log(
-        `${c.yellow}Some propagations failed — check CLI auth (vercel/gh/fly/wrangler/railway/aws) and retry with the same value.${c.reset}\n`,
+        `${c.yellow}Some propagations failed. Retry failed targets with the same value using kit secrets propagate.${c.reset}\n`,
       );
+      return false;
     }
   } else {
     console.log(`${c.bold}Next steps${c.reset}`);
@@ -586,9 +581,7 @@ export async function cmdSecretsRotate(): Promise<boolean> {
       console.log(`  ${c.yellow}→${c.reset} update ${target}`);
     }
     console.log();
-    console.log(
-      `${c.dim}Or re-run with ${c.bold}--propagate vercel,github,fly,cloudflare,railway,aws-ssm${c.reset}${c.dim} to push automatically.${c.reset}\n`,
-    );
+    console.log("Use kit secrets propagate for each destination. Refresh servers from the vault.");
   }
 
   return true;

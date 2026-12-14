@@ -175,30 +175,20 @@ async function installedScriptMatchesBundled(targetDir: string): Promise<boolean
   }
 }
 
-let bundledDigests: ReadonlySet<string> | null = null;
-
 /**
- * sha256 of every file `installBundledTriageSkill` writes, read from kit's own package. A user skill
- * file with one of these digests is kit's copy byte for byte: its detection patterns look like what
- * they detect, so the user-surface audit would otherwise report kit's scanner as malware. Empty when
- * the package files cannot be read, so nothing is exempted.
+ * Kit's own scanners contain the patterns they detect. Compare only the matching packaged
+ * file, byte for byte. Never use a caller-supplied path to read from the package.
  */
-export function bundledTriageDigests(): ReadonlySet<string> {
-  if (bundledDigests) return bundledDigests;
-  const out = new Set<string>();
-  for (const rel of ["SKILL.md", ...TRIAGE_SCRIPTS]) {
-    try {
-      out.add(
-        createHash("sha256")
-          .update(readFileSync(resolve(BUNDLED_TRIAGE_SKILL, rel)))
-          .digest("hex"),
-      );
-    } catch {
-      // Not shipped: nothing to match.
-    }
+export function matchesBundledTriageFile(relativeName: string, body: string): boolean {
+  const file = ["SKILL.md", ...TRIAGE_SCRIPTS].find((entry) => entry === relativeName);
+  if (!file) return false;
+  try {
+    const bundled = readFileSync(resolve(BUNDLED_TRIAGE_SKILL, file));
+    return bundled.equals(Buffer.from(body, "utf8"));
+  } catch {
+    // An unreadable package file grants no exemption.
+    return false;
   }
-  bundledDigests = out;
-  return out;
 }
 
 export type TriageType =
