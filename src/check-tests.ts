@@ -4,15 +4,17 @@
  * Walks src/ and reports source files without a sibling `.test.ts` (or
  * `.test.js`). When the root has no src/, it walks each workspace's src/,
  * app/ and components/ dirs (package.json `workspaces` / pnpm-workspace.yaml).
- * No `.kit.toml` key configures this check: `kit check` / `kit review` read no
- * `[tests]` section. `--enforce-tests` turns warnings into failures.
+ * The source dirs are not configurable. One `.kit.toml` key adds a row:
+ * `[tests] require_smoke = true` makes `kit check` / `kit review` look for a spec
+ * tagged `@smoke` under `e2e/`, `tests/e2e/` or `smoke/` (`smoke test present`);
+ * unset, that row does not appear. `--enforce-tests` turns warnings into failures.
  *
  * Net-new vs baseline: existing untested files can be frozen via
  * `.kit-baseline.json` (see baseline.ts) — only new gaps then fail.
  */
 
 import { readFile, access } from "node:fs/promises";
-import { resolve, relative, basename } from "node:path";
+import { resolve, relative, basename, join } from "node:path";
 import { walkSourceFiles } from "./source-walk.js";
 import { workspaceSourceDirs } from "./workspaces.js";
 
@@ -114,15 +116,26 @@ export async function findUntestedSources(
   return (await inventorySources(cwd, srcDirs)).untested;
 }
 
-/** Look for at least one Playwright spec tagged `@smoke`. */
+const SMOKE_DIRS = ["e2e", join("tests", "e2e"), "smoke"];
+const SMOKE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"];
+
+/**
+ * Look for at least one spec tagged `@smoke` (a Playwright title or `tag`). Spec and test files
+ * are what this looks for, so it walks them all: `collectSourceFiles` drops `.spec.ts` and
+ * `.test.ts`, which made `e2e/home.spec.ts` invisible to this check.
+ */
 async function hasSmokeTests(
   cwd = process.cwd(),
-  smokeDirs: string[] = ["e2e", "tests/e2e", "smoke"],
+  smokeDirs: string[] = SMOKE_DIRS,
 ): Promise<boolean> {
   for (const dir of smokeDirs) {
     const root = resolve(cwd, dir);
     if (!(await pathExists(root))) continue;
-    const files = collectSourceFiles(root);
+    const files = walkSourceFiles(root, {
+      exts: SMOKE_EXTS,
+      includeTests: true,
+      skipDirs: ["node_modules"],
+    });
     for (const file of files) {
       try {
         const content = await readFile(file, "utf-8");
@@ -242,7 +255,7 @@ export async function checkTests(
       status: hasSmoke ? "pass" : enforce ? "fail" : "warn",
       detail: hasSmoke
         ? "at least one @smoke-tagged spec found"
-        : "no @smoke-tagged e2e/*.spec.ts found",
+        : "no @smoke-tagged spec under e2e/, tests/e2e/ or smoke/ ([tests] require_smoke = true asks for one)",
       severity: hasSmoke ? undefined : enforce ? "high" : "medium",
     });
   }

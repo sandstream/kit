@@ -122,6 +122,46 @@ async function clearMcp(
   return true;
 }
 
+async function listApprovedClients(): Promise<boolean> {
+  const { listMcpClients } = await import("../mcp-client-approval.js");
+  const clients = await listMcpClients();
+  if (clients.length === 0) {
+    console.log(`${c.dim}No remote MCP clients approved yet.${c.reset}`);
+    return true;
+  }
+  for (const entry of clients) {
+    const state = entry.revokedAt ? `${c.red}revoked${c.reset}` : `${c.green}approved${c.reset}`;
+    const tools = entry.allowedTools ? ` [${entry.allowedTools.join(", ")}]` : "";
+    console.log(`  ${entry.id}  ${state}${c.dim}${tools}${c.reset}`);
+  }
+  return true;
+}
+
+async function handleClientApprovalSub(
+  sub: string,
+  clientId: string | undefined,
+): Promise<boolean> {
+  if (sub === "clients") return listApprovedClients();
+  if (!clientId) return usage(`Usage: kit mcp ${sub} <client-id>`);
+  const mod = await import("../mcp-client-approval.js");
+  if (sub === "approve-client") {
+    const rawTools = flagValue(process.argv, "--tools");
+    const allowedTools = rawTools
+      ? rawTools
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean)
+      : undefined;
+    const entry = await mod.approveMcpClient(clientId, { allowedTools });
+    console.log(`${c.green}✓${c.reset} Approved remote MCP client ${entry.id}`);
+    return true;
+  }
+  const revoked = await mod.revokeMcpClient(clientId);
+  if (!revoked) return usage(`No approved MCP client '${clientId}' found`);
+  console.log(`${c.green}✓${c.reset} Revoked remote MCP client ${revoked.id}`);
+  return true;
+}
+
 /**
  * The sub-command is the first word that is not a flag: `kit mcp --read-only` is the stdio server
  * in read-only mode, not an unknown sub-command. Reading argv[3] printed the usage instead.
@@ -150,7 +190,10 @@ export async function cmdMcp(): Promise<boolean> {
   if (sub === "auth") return authMcp(name, mcpConfig);
   if (sub === "set-token") return setTokenMcp(name, mcpConfig, orchestrator);
   if (sub === "clear") return clearMcp(name, orchestrator.clearMcpToken);
+  if (sub === "clients" || sub === "approve-client" || sub === "revoke-client") {
+    return handleClientApprovalSub(sub, name);
+  }
   return usage(
-    "Usage: kit mcp [web | list | status | auth <name> | set-token <name> | clear <name> | callback]",
+    "Usage: kit mcp [web | list | status | auth <name> | set-token <name> | clear <name> | clients | approve-client <id> | revoke-client <id> | callback]",
   );
 }

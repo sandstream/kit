@@ -89,12 +89,16 @@ describe("runStandardsGate — which dimensions run for each category", () => {
         SUPPRESSIONS,
         "typescript: eslint",
         "typescript: tsc --noEmit",
+        "typescript: type strictness",
       ],
     ],
     ["general", ["complexity (lizard)", "duplication (jscpd)", "file size (scc)", SUPPRESSIONS]],
-    ["specific", ["typescript: eslint", "typescript: tsc --noEmit"]],
-    ["typescript", ["typescript: eslint", "typescript: tsc --noEmit"]],
-    ["python", ["python: ruff", "python: mypy"]],
+    ["specific", ["typescript: eslint", "typescript: tsc --noEmit", "typescript: type strictness"]],
+    [
+      "typescript",
+      ["typescript: eslint", "typescript: tsc --noEmit", "typescript: type strictness"],
+    ],
+    ["python", ["python: ruff", "python: mypy", "python: type strictness"]],
     ["go", ["go: go vet", "go: gofmt -l"]],
     ["rust", ["rust: cargo clippy", "rust: cargo fmt --check"]],
     ["plugins", []],
@@ -110,8 +114,11 @@ describe("runStandardsGate — which dimensions run for each category", () => {
         assert.equal(r.ok, true);
         // The suppression count needs no tool, so it runs (and passes) in a bare repo.
         const ran = expected.includes(SUPPRESSIONS) ? 1 : 0;
-        assert.equal(r.summary.setupGaps, expected.length - ran);
-        assert.equal(r.summary.score, `${ran}/${ran}`);
+        // Type strictness reads config and needs no tool, so it is never a setup gap.
+        const strictness = expected.filter((n) => n.endsWith("type strictness")).length;
+        assert.equal(r.summary.setupGaps, expected.length - ran - strictness);
+        // Only the suppression count passes; python's strictness row warns (mypy is not strict).
+        assert.equal(r.summary.passed, ran);
       } finally {
         dropFixture(f);
       }

@@ -271,6 +271,8 @@ export interface PolicyConfig {
   default_mode?: "read-write" | "read-only";
   /** "deny": gate-bash refuses what it names untriaged (install-gate-untriaged.ts). */
   untriaged_scripts?: "notice" | "deny";
+  /** Opt-in data-residency allowlist of HTTPS model endpoint hosts/suffixes checked by agent-audit. */
+  allowed_model_endpoints?: string[];
 }
 
 export interface GovernanceAuditConfig {
@@ -567,6 +569,8 @@ export interface kitConfig {
    * writing them is model work, scoring them would re-create the incentive the ledger removes.
    */
   decisions?: { require?: boolean };
+  /** `require_smoke = true` adds `kit check`'s `smoke test present` row (src/check-tests.ts). */
+  tests?: { require_smoke?: boolean };
   /** `kit scope` thresholds (src/config-review.ts); unset, `kit scope` only reports. */
   review?: ReviewConfig;
   upstream?: Record<string, unknown>;
@@ -869,6 +873,7 @@ export const KNOWN_SECTIONS = new Set([
   "coverage", // [coverage] — control-coverage evidence (kit coverage)
   "decisions", // [decisions] — require a per-run decision ledger (kit decisions)
   "review", // [review] — opt-in kit scope thresholds
+  "tests", // [tests] — opt-in smoke-test row (kit check)
   "upstream", // [upstream.<id>] — release sources for kit upstream
 ]);
 
@@ -986,13 +991,10 @@ export const kitConfigSchema = z
     // typo or wrong type ERRORS at load instead of silently failing the gate.
     policy: z
       .object({
-        // enum with no trailing passthrough: "read-onlyy" now throws at load,
-        // instead of silently not matching cli.ts's `=== "read-only"` gate (which
-        // would leave the repo writable while the operator believed it was locked).
         default_mode: z.enum(["read-write", "read-only"]).optional(),
         untriaged_scripts: z.enum(["notice", "deny"]).optional(),
-        // vendor → array of allowed ops. A bare string would substring-match wrongly.
         agent_writes: z.record(z.string(), z.array(z.string())).optional(),
+        allowed_model_endpoints: z.array(z.string()).optional(),
       })
       .passthrough()
       .optional(),
@@ -1018,6 +1020,7 @@ export const kitConfigSchema = z
       .optional(),
     decisions: z.object({ require: z.boolean().optional() }).passthrough().optional(),
     review: ReviewSchema,
+    tests: z.object({ require_smoke: z.boolean().optional() }).passthrough().optional(),
     upstream: z.record(z.string(), z.unknown()).optional(),
     update: z
       .object({

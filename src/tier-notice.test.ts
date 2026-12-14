@@ -65,8 +65,8 @@ describe("EXECUTING_CATEGORIES", () => {
     //   secrets, skills, hooks, lock: read files and env;
     //   web-search, deploy, upstream: query a provider or registry;
     //   security/*: git grep, npm audit, trufflehog, trivy, osv: all read text and metadata;
-    //   tests: checkTests (src/check-tests.ts) looks for a sibling .test file and greps for
-    //          an @smoke spec. It runs no test runner.
+    //   tests: checkTests (src/check-tests.ts) looks for a sibling .test file and, with
+    //          [tests] require_smoke = true, greps for an @smoke spec. It runs no test runner.
     // A check that does run a test runner must set this (or a per-row flag) when it lands.
     assert.deepEqual([...EXECUTING_CATEGORIES], []);
   });

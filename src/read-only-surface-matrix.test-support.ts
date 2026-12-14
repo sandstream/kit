@@ -161,6 +161,7 @@ export const MUTATING_COMMANDS: readonly CommandCase[] = [
   mutation("profile freeze", "profile-freeze", "profile", "freeze"),
   mutation("profile import", "profile-import", "profile", "import", "bundle.json"),
   mutation("profile sign", "profile-sign", "profile", "sign"),
+  mutation("prove-fix", "prove-fix", "prove-fix", "--test-cmd", "touch escaped"),
   mutation("run", "run", "run", "touch", "escaped"),
   mutation("scan update baseline", "scan-update-baseline", "scan", "--update-baseline"),
   mutation("secrets generate", "secrets-generate", "secrets"),

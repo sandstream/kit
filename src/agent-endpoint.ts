@@ -42,7 +42,8 @@ const ENDPOINT_VARS: { name: string; vendor: string[] }[] = [
   ...GEMINI_ENDPOINT_VARS,
 ];
 
-export type EndpointKind = "vendor" | "loopback" | "third-party" | "cleartext" | "invalid";
+export type EndpointKind =
+  "vendor" | "loopback" | "third-party" | "cleartext" | "invalid" | "disallowed";
 
 export interface EndpointFinding {
   variable: string;
@@ -59,6 +60,26 @@ function isLoopbackHost(host: string): boolean {
 function matchesVendor(host: string, vendor: string[]): boolean {
   const h = host.toLowerCase();
   return vendor.some((v) => (v.startsWith(".") ? h.endsWith(v) : h === v));
+}
+
+/** Match an endpoint host against `[policy] allowed_model_endpoints` (exact or `.suffix`). Pure. */
+export function endpointMatchesAllowlist(host: string, allowlist: readonly string[]): boolean {
+  const h = host.replace(/^\[|\]$/g, "").toLowerCase();
+  return allowlist.some((raw) => {
+    const entry = raw.trim().toLowerCase();
+    if (!entry) return false;
+    return entry.startsWith(".") ? h.endsWith(entry) || h === entry.slice(1) : h === entry;
+  });
+}
+
+function applyAllowlist(
+  finding: EndpointFinding,
+  allowlist?: readonly string[],
+): EndpointFinding | null {
+  if (!allowlist || allowlist.length === 0) return finding.kind === "vendor" ? null : finding;
+  if (finding.kind === "cleartext" || finding.kind === "invalid") return finding;
+  if (endpointMatchesAllowlist(finding.host, allowlist)) return null;
+  return { ...finding, kind: "disallowed" };
 }
 
 /** What one endpoint value points at. Pure. */
@@ -78,14 +99,20 @@ export function classifyEndpoint(
   return { host, kind: matchesVendor(host, vendor) ? "vendor" : "third-party" };
 }
 
-/** Every endpoint variable in `env` that does not point at its vendor over HTTPS. Pure. */
-export function auditEndpointEnv(env: Record<string, unknown>): EndpointFinding[] {
+/** Every endpoint variable in `env` that fails vendor or allowlist checks. Pure. */
+export function auditEndpointEnv(
+  env: Record<string, unknown>,
+  allowedModelEndpoints?: readonly string[],
+): EndpointFinding[] {
   const out: EndpointFinding[] = [];
   for (const { name, vendor } of ENDPOINT_VARS) {
     const v = env[name];
     if (typeof v !== "string" || v.trim() === "") continue;
-    const c = classifyEndpoint(v, vendor);
-    if (c.kind !== "vendor") out.push({ variable: name, ...c });
+    const finding = applyAllowlist(
+      { variable: name, ...classifyEndpoint(v, vendor) },
+      allowedModelEndpoints,
+    );
+    if (finding) out.push(finding);
   }
   return out;
 }
@@ -114,6 +141,11 @@ const ROW: Record<
     severity: "low",
     why: "the value is not a URL, so the client's behaviour is undefined",
   },
+  disallowed: {
+    status: "warn",
+    severity: "high",
+    why: "host is outside [policy] allowed_model_endpoints (data-residency policy)",
+  },
 };
 
 const SUGGESTION =
@@ -139,11 +171,12 @@ function capital(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Rows for the endpoints Codex config layers set that do not point at OpenAI over HTTPS. */
+/** Rows for the endpoints Codex config layers set that fail vendor or allowlist checks. */
 function codexRows(
   root: string,
   home: string,
   env: Record<string, unknown>,
+  allowedModelEndpoints?: readonly string[],
 ): SecurityCheckResult[] {
   const rows: SecurityCheckResult[] = [];
   for (const e of codexEndpoints(root, home, env)) {
@@ -151,32 +184,37 @@ function codexRows(
       e.url === undefined
         ? { host: e.local ?? "-", kind: "loopback" }
         : classifyEndpoint(e.url, OPENAI_VENDOR);
-    if (c.kind !== "vendor")
-      rows.push(endpointRow({ variable: e.variable, ...c }, e.where, e.note));
+    const finding = applyAllowlist({ variable: e.variable, ...c }, allowedModelEndpoints);
+    if (finding) rows.push(endpointRow(finding, e.where, e.note));
   }
   return rows;
 }
 
-/** Rows for the endpoints Gemini CLI's `.gemini/.env` files set away from Google over HTTPS. */
-function geminiRows(root: string, home: string): SecurityCheckResult[] {
+/** Rows for the endpoints Gemini CLI's `.gemini/.env` files set away from policy/vendor. */
+function geminiRows(
+  root: string,
+  home: string,
+  allowedModelEndpoints?: readonly string[],
+): SecurityCheckResult[] {
   return geminiEnvSources(root, home).flatMap((s) =>
-    auditEndpointEnv(s.env).map((f) => endpointRow(f, s.where, s.note)),
+    auditEndpointEnv(s.env, allowedModelEndpoints).map((f) => endpointRow(f, s.where, s.note)),
   );
 }
 
 /**
- * One row per redirected endpoint, from the process environment, Claude settings, Codex config and
- * Gemini CLI's `.gemini/.env` files.
+ * One row per redirected or policy-disallowed endpoint, from the process environment, Claude
+ * settings, Codex config and Gemini CLI's `.gemini/.env` files.
  */
 export function runAgentEndpoint(
   root: string,
   home: string,
   env: Record<string, unknown>,
+  allowedModelEndpoints?: readonly string[],
 ): SecurityCheckResult[] {
   const rows: SecurityCheckResult[] = [];
   for (const s of claudeEnvSources(root, home, env)) {
     if (!s.env) continue;
-    for (const f of auditEndpointEnv(s.env)) {
+    for (const f of auditEndpointEnv(s.env, allowedModelEndpoints)) {
       const row = endpointRow(f, s.where);
       rows.push({
         ...row,
@@ -184,5 +222,9 @@ export function runAgentEndpoint(
       });
     }
   }
-  return [...rows, ...codexRows(root, home, env), ...geminiRows(root, home)];
+  return [
+    ...rows,
+    ...codexRows(root, home, env, allowedModelEndpoints),
+    ...geminiRows(root, home, allowedModelEndpoints),
+  ];
 }

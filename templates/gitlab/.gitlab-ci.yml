@@ -99,6 +99,19 @@ verify-pull:
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 
+# Branch growth past its first commit (`kit scope`). Passes with one line until
+# `.kit.toml` sets a `[review]` threshold (max_growth, max_new_files, ...).
+scope-budget:
+  stage: verify
+  variables:
+    BASE_REF: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
+    GIT_DEPTH: "0" # the merge-base and the branch's first commit need full history
+  script:
+    - git fetch origin "$BASE_REF:refs/remotes/origin/$BASE_REF"
+    - kit scope --budget --base "origin/$BASE_REF"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+
 # Gitleaks — secret scan over git history.
 secret-scan-history:
   stage: secrets

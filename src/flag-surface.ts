@@ -355,7 +355,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
   install: ["--no-triage"],
   login: ["--json", "--plan", "--retry-count", "--service"],
   map: ["--budget", "--co-change", "--depth", "--json", "--name-only", "--no-merges"],
-  mcp: ["--for", "--from-env", "--paste"],
+  mcp: ["--for", "--from-env", "--paste", "--tools"],
   memory: [
     "--all",
     "--area",
@@ -448,6 +448,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
   ],
   posture: ["--json"],
   profile: ["--gate", "--json", "--key", "--out"],
+  "prove-fix": ["--base", "--cmd", "--json", "--test"],
   review: [
     "--acknowledge-unknown",
     "--attest",
@@ -487,7 +488,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--strict",
     "--update-baseline",
   ],
-  scope: ["--ai-share", "--base", "--json", "--start"],
+  scope: ["--ai-share", "--base", "--budget", "--json", "--start"],
   secrets: [
     "--auto",
     "--aws-region",
@@ -537,6 +538,8 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--approval",
     "--authority",
     "--base",
+    "--candidate-deny",
+    "--candidate-untriaged",
     "--checks",
     "--deep",
     "--exclude",

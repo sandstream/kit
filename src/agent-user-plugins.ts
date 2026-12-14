@@ -39,13 +39,8 @@ import { readdirSync, existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import type { SecurityCheckResult } from "./security-types.js";
-import {
-  auditHookBody,
-  auditMcpServers,
-  auditMcpStdio,
-  auditSettingsCommands,
-  isLoopbackUrl,
-} from "./agent-audit.js";
+import { auditHookBody, auditMcpStdio, auditSettingsCommands } from "./agent-audit.js";
+import { agentAuditEvidence, cleartextMcpRows, mcpUrlOrigin } from "./agent-audit-findings.js";
 import { hookCommands } from "./agent-hook-scripts.js";
 import { executablesRow } from "./agent-executables.js";
 import { readInstructionFile } from "./instruction-scan.js";
@@ -330,48 +325,39 @@ function mcpRows(p: UserPlugin, label: string, mcp: Source[]): SecurityCheckResu
   for (const s of mcp) {
     if (s.inline)
       for (const m of auditMcpStdio(s.json))
-        rows.push(
-          row(
+        rows.push({
+          ...row(
             `risky MCP server "${m.server}" in ${label} ${s.where}`,
             "fail",
             `${p.id} declares a stdio MCP server that ${m.why} — it executes when the plugin loads`,
             m.severity,
             "verify this MCP server's command",
           ),
-        );
-    const hits = auditMcpServers(s.json);
-    const remote = hits.filter((h) => !isLoopbackUrl(h.slice(h.indexOf("→ ") + 2)));
-    if (remote.length > 0)
-      rows.push(
-        row(
-          `cleartext MCP in ${label} ${s.where}`,
-          "warn",
-          `${remote.length} MCP server(s) on http://: ${remote.slice(0, 3).join("; ")}`,
-          "medium",
-          "use https:// MCP endpoints",
-        ),
-      );
+          ...agentAuditEvidence(undefined, m.severity, "agent-mcp-stdio-command-shape"),
+        });
+    rows.push(...cleartextMcpRows(`${label} ${s.where}`, s.json, { includeLoopback: false }));
   }
   return rows;
 }
 
+function sourceMcpNames(json: string): string[] {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  const servers = isObj(obj) && isObj(obj.mcpServers) ? obj.mcpServers : {};
+  return Object.entries(servers).map(([name, cfg]) => {
+    const { url, command } = isObj(cfg) ? cfg : {};
+    const target = typeof url === "string" ? mcpUrlOrigin(url) : (url ?? command);
+    return typeof target === "string" ? `${name} (${target})` : name;
+  });
+}
+
 /** MCP server names and their URL or command, for the inventory row. Pure. */
 function mcpNames(mcp: Source[]): string[] {
-  const out: string[] = [];
-  for (const s of mcp) {
-    let obj: unknown;
-    try {
-      obj = JSON.parse(s.json);
-    } catch {
-      continue;
-    }
-    const servers = isObj(obj) && isObj(obj.mcpServers) ? obj.mcpServers : {};
-    for (const [name, cfg] of Object.entries(servers)) {
-      const target = isObj(cfg) ? (cfg.url ?? cfg.command) : undefined;
-      out.push(typeof target === "string" ? `${name} (${target})` : name);
-    }
-  }
-  return out;
+  return mcp.flatMap((s) => sourceMcpNames(s.json));
 }
 
 /** A plugin as shown: harness and id. Pure. */
