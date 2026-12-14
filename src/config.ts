@@ -205,6 +205,8 @@ export interface GovernanceAgentConfig {
   max_session_minutes?: number;
   max_tool_calls_per_session?: number;
   max_child_agents?: number;
+  max_repeated_calls?: number;
+  max_consecutive_denies?: number;
 }
 
 /**
@@ -686,6 +688,12 @@ const SkillsConfigSchema = z
   })
   .passthrough();
 
+const opLimit = (kind: string) =>
+  z
+    .number()
+    .refine(isOperationLimit, `Expected a nonnegative safe integer ${kind} limit`)
+    .optional();
+
 const GovernanceConfigSchema = z
   .object({
     enabled: z.boolean().optional(),
@@ -715,22 +723,12 @@ const GovernanceConfigSchema = z
           .number()
           .refine(isTokenLimit, "Expected a finite nonnegative token limit")
           .optional(),
-        max_operations_per_hour: z
-          .number()
-          .refine(isOperationLimit, "Expected a nonnegative safe integer operation limit")
-          .optional(),
-        max_session_minutes: z
-          .number()
-          .refine(isOperationLimit, "Expected a nonnegative safe integer minute limit")
-          .optional(),
-        max_tool_calls_per_session: z
-          .number()
-          .refine(isOperationLimit, "Expected a nonnegative safe integer call limit")
-          .optional(),
-        max_child_agents: z
-          .number()
-          .refine(isOperationLimit, "Expected a nonnegative safe integer agent limit")
-          .optional(),
+        max_operations_per_hour: opLimit("operation"),
+        max_session_minutes: opLimit("minute"),
+        max_tool_calls_per_session: opLimit("call"),
+        max_child_agents: opLimit("agent"),
+        max_repeated_calls: opLimit("repeat"),
+        max_consecutive_denies: opLimit("deny-streak"),
       })
       .passthrough()
       .optional(),
