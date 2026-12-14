@@ -164,6 +164,9 @@ export async function cmdAgentAudit(): Promise<boolean> {
   const { checkClineAutoApprove } = await import("../check-cline-auto-approve.js");
   const { unreadSurfaceRows } = await import("../agent-unread-surfaces.js");
   const { mcpMountRows } = await import("../mcp-mounts.js");
+  const allowedModelEndpoints = (
+    await loadConfig(resolveConfigPath()).catch(() => ({}) as kitConfig)
+  ).policy?.allowed_model_endpoints;
   const rows = [
     ...runAgentAudit(process.cwd()),
     ...runFolderOpenAudit(process.cwd()),
@@ -174,7 +177,7 @@ export async function cmdAgentAudit(): Promise<boolean> {
     ...runCodexApprovals(process.cwd(), homedir(), process.env),
     ...runCodexWorkspace(process.cwd(), homedir(), process.env),
     ...runAgentPreload(process.cwd(), homedir(), process.env),
-    ...runAgentEndpoint(process.cwd(), homedir(), process.env),
+    ...runAgentEndpoint(process.cwd(), homedir(), process.env, allowedModelEndpoints),
     ...runAgentSkillPosture(process.cwd(), homedir(), process.env),
     ...runT3Audit(process.cwd(), homedir(), process.env),
     ...[claudeSandboxNetworkRow(process.cwd())].filter((r) => r.status !== "skip"),

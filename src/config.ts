@@ -271,6 +271,8 @@ export interface PolicyConfig {
   default_mode?: "read-write" | "read-only";
   /** "deny": gate-bash refuses what it names untriaged (install-gate-untriaged.ts). */
   untriaged_scripts?: "notice" | "deny";
+  /** Opt-in data-residency allowlist of HTTPS model endpoint hosts/suffixes checked by agent-audit. */
+  allowed_model_endpoints?: string[];
 }
 
 export interface GovernanceAuditConfig {
@@ -986,13 +988,10 @@ export const kitConfigSchema = z
     // typo or wrong type ERRORS at load instead of silently failing the gate.
     policy: z
       .object({
-        // enum with no trailing passthrough: "read-onlyy" now throws at load,
-        // instead of silently not matching cli.ts's `=== "read-only"` gate (which
-        // would leave the repo writable while the operator believed it was locked).
         default_mode: z.enum(["read-write", "read-only"]).optional(),
         untriaged_scripts: z.enum(["notice", "deny"]).optional(),
-        // vendor → array of allowed ops. A bare string would substring-match wrongly.
         agent_writes: z.record(z.string(), z.array(z.string())).optional(),
+        allowed_model_endpoints: z.array(z.string()).optional(),
       })
       .passthrough()
       .optional(),
