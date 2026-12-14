@@ -20,3 +20,7 @@ coverage/
 # actions, pwn-requests). semgrep's secret rules only false-positive here on
 # `${{ secrets.* }}` references (which are NOT literal tokens).
 .github/
+
+# Release-notes prose exceeded Semgrep's 1 MB target-size limit at 7.11.0;
+# markdown prose has no code rules in the SAST packs, and gitleaks still scans it.
+CHANGELOG.md
