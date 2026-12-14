@@ -316,6 +316,11 @@ export function denyGateFault(label: string, err: unknown, io: GateDenyIo = GATE
  * the deny already happened, and deny is the safe outcome.
  */
 async function auditGateDeny(gate: string, reason: string, sessionId?: string): Promise<void> {
+  if (sessionId) {
+    const { homedir } = await import("node:os");
+    const { recordSessionDeny } = await import("../session-limits.js");
+    recordSessionDeny(homedir(), sessionId);
+  }
   try {
     const { loadConfig } = await import("../config.js");
     const { mergeGovernanceConfigAsync } = await import("../governance.js");
@@ -529,13 +534,9 @@ export async function cmdGateLimits(): Promise<boolean> {
 async function configuredSessionLimits(): Promise<import("../session-limits.js").SessionLimits> {
   const { loadConfig } = await import("../config.js");
   const { resolve } = await import("node:path");
+  const { sessionLimitsFromConfig } = await import("../session-limits.js");
   const cfg = await loadConfig(resolve(process.cwd(), ".kit.toml")).catch(() => undefined);
-  const agent = cfg?.governance?.agent;
-  return {
-    maxSessionMinutes: agent?.max_session_minutes,
-    maxToolCalls: agent?.max_tool_calls_per_session,
-    maxChildAgents: agent?.max_child_agents,
-  };
+  return sessionLimitsFromConfig(cfg?.governance?.agent);
 }
 
 /** The `--format <fmt>` value for gate-bash (`--format cline` | `--format=cline`). */

@@ -347,11 +347,11 @@ async function recordAdapterRun(
 }
 
 export function parseTargets(spec: string): PropagationTarget[] {
-  const known = new Set(ALL_TARGETS);
-  return spec
-    .split(",")
-    .map((t) => t.trim())
-    .filter((t): t is PropagationTarget => known.has(t as PropagationTarget));
+  const targets = spec.split(",").map((t) => t.trim());
+  if (!targets.every((t): t is PropagationTarget => ALL_TARGETS.includes(t as PropagationTarget))) {
+    return [];
+  }
+  return [...new Set(targets)];
 }
 
 export { vercelEnvAddArgs } from "./secrets-propagate-vercel.js";

@@ -313,6 +313,25 @@ Kit checks Git's effective `user.email` setting and masks the address.
 A publishable-address finding names the configuration file when Kit can safely identify it inside the project.
 The report gives the rule without a line number.
 
+## Device override evidence
+
+When `KIT_DEVICE_ID` is active and a local memory store exists, the finding names the environment variable.
+It omits the override value and the store path.
+
+## Memory hook liveness evidence
+
+Kit reads the install markers and lifecycle settings for Claude Code and Codex.
+Confirmed missing hooks name the event and the evidence from the marker or settings.
+Kit uses standard location labels when it can identify them and gives only the role for private paths.
+Unreadable or unrecognized settings leave verification incomplete. The check inspects declarations without running hooks.
+
+## Agent environment finding sources
+
+Endpoint and preload findings can show the line of the effective environment setting in Claude Code JSON.
+Kit derives the line from the same settings content it checks.
+A process environment finding shows the variable and rule.
+These source fields omit the values of the settings.
+
 ## Anonymous database access evidence
 
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous

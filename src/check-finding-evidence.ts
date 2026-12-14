@@ -12,6 +12,7 @@ import {
   type SourceEvidence,
 } from "./reported-source-evidence.js";
 import { findSecretMatches } from "./utils/redactSecrets.js";
+import { onlyBrowserLiterals } from "./agent-skill-literals.js";
 
 /** What a secret row says, and where a match only shaped like a documentation example warns. */
 export interface AgentConfigSecretOpts {
@@ -24,13 +25,14 @@ export interface AgentConfigSecretOpts {
    */
   exampleLabels?: ReadonlySet<string>;
   exampleSuggestion?: string;
+  userSkill?: boolean;
 }
 
 /** Keep one source per match from the same text used for detection. */
 export function agentConfigSecretRow(
   file: string,
   text: string,
-  { name, surface, suggestion, exampleLabels, exampleSuggestion }: AgentConfigSecretOpts,
+  { name, surface, suggestion, exampleLabels, exampleSuggestion, userSkill }: AgentConfigSecretOpts,
 ): SecurityCheckResult | undefined {
   const matches = findSecretMatches(text);
   if (!matches.length) return undefined;
@@ -38,17 +40,24 @@ export function agentConfigSecretRow(
   const kinds = [...new Set(matches.map(({ label }) => label))].join(", ");
   const example =
     exampleLabels !== undefined && matches.every(({ label }) => exampleLabels.has(label));
-  const severity = example ? "medium" : "critical";
+  const browser = userSkill && onlyBrowserLiterals(file, text, matches);
+  const severity = example || browser ? "medium" : "critical";
   const where = `First match at line ${located[0].evidence.line}. Masked example ${matches[0].preview}.`;
   return {
     name,
     category: "secrets",
-    status: example ? "warn" : "fail",
+    status: example || browser ? "warn" : "fail",
     severity,
-    detail: example
-      ? `${matches.length} secret-shaped value(s) (${kinds}) in ${surface}, often a documentation or test example. ${where}`
-      : `${matches.length} plaintext secret(s) (${kinds}) in ${surface}. ${where}`,
-    suggestion: example ? (exampleSuggestion ?? suggestion) : suggestion,
+    detail: browser
+      ? `${matches.length} secret-shaped value(s) (${kinds}) in browser code or examples in ${surface}. ${where}`
+      : example
+        ? `${matches.length} secret-shaped value(s) (${kinds}) in ${surface}, often a documentation or test example. ${where}`
+        : `${matches.length} plaintext secret(s) (${kinds}) in ${surface}. ${where}`,
+    suggestion: browser
+      ? "verify the browser option, storage name or URL expression at the reported location"
+      : example
+        ? (exampleSuggestion ?? suggestion)
+        : suggestion,
     hasFindings: true,
     expectedLocatedFindingCount: matches.length,
     findingSources: located.map(({ evidence }) => ({
