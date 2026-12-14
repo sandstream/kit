@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, it, type TestContext } from "node:test";
+import { it, type TestContext } from "node:test";
 import { checkMergeRule, runBranchProtectionAudit } from "./branch-protection-audit.js";
 import { gateStatus } from "./security-types.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -68,142 +68,130 @@ function fakeGh(response: (path: string) => unknown = reply) {
   return { calls, run };
 }
 
-describe("read-only branch checks through GitHub CLI", () => {
-  it("uses the stored login, GET and the origin on github.com for both commands", async (t) => {
-    const root = fixture(t);
-    process.env.GH_TOKEN = "ambient";
-    process.env.GITHUB_TOKEN = "ambient";
-    process.env.GH_DEBUG = "api";
-    const gh = fakeGh();
+it("uses the stored gh login, GET and the origin on github.com for both commands", async (t) => {
+  const root = fixture(t);
+  process.env.GH_TOKEN = "ambient";
+  process.env.GITHUB_TOKEN = "ambient";
+  process.env.GH_DEBUG = "api";
+  const gh = fakeGh();
+  const [row] = await checkMergeRule(root, undefined, gh.run);
+  assert.equal(row.status, "pass");
+  assert.deepEqual(
+    gh.calls.map((c) => c[1].at(-1)),
+    ["user", base, rules, branch + "/protection/required_status_checks"],
+  );
+  gh.calls.length = 0;
+  const rows = await runBranchProtectionAudit(root, gh.run);
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0].status, "pass");
+  assert.equal(rows[3].status, "pass");
+  const paths = gh.calls.map((c) => c[1].at(-1));
+  assert.equal(new Set(paths).size, paths.length);
+  assert.ok(paths.includes(branch));
+  for (const [tool, args, options] of gh.calls) {
+    assert.equal(tool, "gh");
+    assert.deepEqual(args.slice(0, 5), ["api", "--hostname", "github.com", "--method", "GET"]);
+    assert.equal(options?.cwd, root);
+    assert.equal(options?.timeout, 10_000);
+    assert.equal(options?.maxBuffer, 1_000_000);
+    assert.equal(options?.env?.GH_PROMPT_DISABLED, "1");
+    assert.equal(options?.env?.GH_DEBUG, undefined);
+    assert.equal(options?.env?.GH_TOKEN, undefined);
+    assert.equal(options?.env?.GITHUB_TOKEN, undefined);
+    assert.doesNotMatch(JSON.stringify(args), /ambient|Authorization|auth token/);
+  }
+});
+
+it("fails closed on missing login, an unexpected identity, redirects and unreadable rules", async (t) => {
+  const root = fixture(t);
+  writeFileSync(join(root, ".kit.toml"), config + '[context.github]\nuser = "reader"\n');
+  for (const [bad, value] of [
+    ["user", {}],
+    ["user", { login: "other" }],
+    [base, { full_name: "team/another", default_branch: "main" }],
+    [base, { full_name: repo, default_branch: ".." }],
+    [rules, null],
+    [rules, "{}"],
+    [rules, "bad JSON"],
+    [rules, "[null]"],
+    [rules, [{ type: "required_status_checks" }]],
+    [
+      rules,
+      [
+        {
+          type: "required_status_checks",
+          parameters: { strict_required_status_checks_policy: "true" },
+        },
+      ],
+    ],
+    [
+      rules,
+      [
+        {
+          type: "required_status_checks",
+          parameters: {
+            strict_required_status_checks_policy: true,
+            required_status_checks: [{}],
+          },
+        },
+      ],
+    ],
+    [rules, "[" + " ".repeat(1_000_000) + "]"],
+  ] as const) {
+    const gh = fakeGh((path) => (path === bad ? value : reply(path)));
     const [row] = await checkMergeRule(root, undefined, gh.run);
-    assert.equal(row.status, "pass");
-    assert.deepEqual(
-      gh.calls.map((c) => c[1].at(-1)),
-      ["user", base, rules, branch + "/protection/required_status_checks"],
-    );
-    gh.calls.length = 0;
-    const rows = await runBranchProtectionAudit(root, gh.run);
-    assert.equal(rows.length, 4);
-    assert.equal(rows[0].status, "pass");
-    assert.equal(rows[3].status, "pass");
-    const paths = gh.calls.map((c) => c[1].at(-1));
-    assert.equal(new Set(paths).size, paths.length);
-    assert.ok(paths.includes(branch));
-    for (const [tool, args, options] of gh.calls) {
-      assert.equal(tool, "gh");
-      assert.deepEqual(args.slice(0, 5), ["api", "--hostname", "github.com", "--method", "GET"]);
-      assert.equal(options?.cwd, root);
-      assert.equal(options?.timeout, 10_000);
-      assert.equal(options?.maxBuffer, 1_000_000);
-      assert.equal(options?.env?.GH_PROMPT_DISABLED, "1");
-      assert.equal(options?.env?.GH_DEBUG, undefined);
-      assert.equal(options?.env?.GH_TOKEN, undefined);
-      assert.equal(options?.env?.GITHUB_TOKEN, undefined);
-      assert.doesNotMatch(JSON.stringify(args), /ambient|Authorization|auth token/);
-    }
-  });
-
-  it("fails closed on missing login, an unexpected identity, redirects and unreadable rules", async (t) => {
-    const root = fixture(t);
-    writeFileSync(join(root, ".kit.toml"), config + '[context.github]\nuser = "reader"\n');
-    for (const [bad, value] of [
-      ["user", {}],
-      ["user", { login: "other" }],
-      [base, { full_name: "team/another", default_branch: "main" }],
-      [base, { full_name: repo, default_branch: ".." }],
-      [rules, null],
-      [rules, "{}"],
-      [rules, "bad JSON"],
-      [rules, "[null]"],
-      [rules, [{ type: "required_status_checks" }]],
-      [
-        rules,
-        [
-          {
-            type: "required_status_checks",
-            parameters: { strict_required_status_checks_policy: "true" },
-          },
-        ],
-      ],
-      [
-        rules,
-        [
-          {
-            type: "required_status_checks",
-            parameters: {
-              strict_required_status_checks_policy: true,
-              required_status_checks: [{}],
-            },
-          },
-        ],
-      ],
-      [rules, "[" + " ".repeat(1_000_000) + "]"],
-    ] as const) {
-      const gh = fakeGh((path) => (path === bad ? value : reply(path)));
-      const [row] = await checkMergeRule(root, undefined, gh.run);
-      assert.equal(gateStatus(row), "fail");
-      assert.equal(row.didNotRun, true);
-      assert.equal(gh.calls.at(-1)?.[1].at(-1), bad);
-    }
-    const error = fakeGh(() => {
-      throw new Error("private diagnostic");
-    });
-    const [row] = await checkMergeRule(root, undefined, error.run);
     assert.equal(gateStatus(row), "fail");
-    assert.doesNotMatch(JSON.stringify(row), /private diagnostic/);
+    assert.equal(row.didNotRun, true);
+    assert.equal(gh.calls.at(-1)?.[1].at(-1), bad);
+  }
+  const error = fakeGh(() => {
+    throw new Error("private diagnostic");
   });
+  const [row] = await checkMergeRule(root, undefined, error.run);
+  assert.equal(gateStatus(row), "fail");
+  assert.doesNotMatch(JSON.stringify(row), /private diagnostic/);
+});
 
-  it("requires a matching opt-in and never replaces an explicit credential or air gap", async (t) => {
-    const root = fixture(t);
-    const gh = fakeGh();
-    for (const selected of ["", "other/sample", "*", "team/sample/other"]) {
-      process.env.KIT_GITHUB_CLI_REPO = selected;
-      assert.equal((await checkMergeRule(root, undefined, gh.run))[0].didNotRun, true);
-    }
-    process.env.KIT_GITHUB_CLI_REPO = repo;
-    process.env.KIT_AIRGAP = "1";
-    assert.equal((await checkMergeRule(root, undefined, gh.run))[0].status, "skip");
-    delete process.env.KIT_AIRGAP;
-    for (const setting of ['org = "other"', 'remote = "github.com/team/other"']) {
-      writeFileSync(join(root, ".kit.toml"), config + "[context.github]\n" + setting + "\n");
-      assert.equal((await checkMergeRule(root, undefined, gh.run))[0].didNotRun, true);
-    }
-    writeFileSync(
-      join(root, ".kit.toml"),
-      config + '[secrets.keys.GITHUB_TOKEN]\nsource = "env"\n',
-    );
-    delete process.env.GITHUB_TOKEN;
+it("requires a matching opt-in and never replaces an explicit credential or air gap", async (t) => {
+  const root = fixture(t);
+  const gh = fakeGh();
+  for (const selected of ["", "other/sample", "*", "team/sample/other"]) {
+    process.env.KIT_GITHUB_CLI_REPO = selected;
     assert.equal((await checkMergeRule(root, undefined, gh.run))[0].didNotRun, true);
-    process.env.GITHUB_TOKEN = "declared";
-    let reads = 0;
-    const denied = await checkMergeRule(
-      root,
-      async () => {
-        reads++;
-        return new Response("denied", { status: 403 });
-      },
-      gh.run,
-    );
-    assert.equal(denied[0].didNotRun, true);
-    assert.equal(reads, 1);
-    assert.equal(gh.calls.length, 0);
-  });
+  }
+  process.env.KIT_GITHUB_CLI_REPO = repo;
+  process.env.KIT_AIRGAP = "1";
+  assert.equal((await checkMergeRule(root, undefined, gh.run))[0].status, "skip");
+  delete process.env.KIT_AIRGAP;
+  for (const setting of ['org = "other"', 'remote = "github.com/team/other"']) {
+    writeFileSync(join(root, ".kit.toml"), config + "[context.github]\n" + setting + "\n");
+    assert.equal((await checkMergeRule(root, undefined, gh.run))[0].didNotRun, true);
+  }
+  writeFileSync(join(root, ".kit.toml"), config + '[secrets.keys.GITHUB_TOKEN]\nsource = "env"\n');
+  delete process.env.GITHUB_TOKEN;
+  assert.equal((await checkMergeRule(root, undefined, gh.run))[0].didNotRun, true);
+  process.env.GITHUB_TOKEN = "declared";
+  let reads = 0;
+  const denied = await checkMergeRule(
+    root,
+    async () => {
+      reads++;
+      return new Response("denied", { status: 403 });
+    },
+    gh.run,
+  );
+  assert.equal(denied[0].didNotRun, true);
+  assert.equal(reads, 1);
+  assert.equal(gh.calls.length, 0);
+});
 
-  it("never invokes gh for GitLab or an unsupported host", async (t) => {
-    const gh = fakeGh();
-    const root = fixture(t);
-    for (const host of ["gitlab.com", "example.invalid"]) {
-      execFileSync("git", [
-        "-C",
-        root,
-        "remote",
-        "set-url",
-        "origin",
-        `https://${host}/${repo}.git`,
-      ]);
-      await runBranchProtectionAudit(root, gh.run);
-      await checkMergeRule(root, undefined, gh.run);
-    }
-    assert.equal(gh.calls.length, 0);
-  });
+it("never invokes gh for GitLab or an unsupported host", async (t) => {
+  const gh = fakeGh();
+  const root = fixture(t);
+  for (const host of ["gitlab.com", "example.invalid"]) {
+    execFileSync("git", ["-C", root, "remote", "set-url", "origin", `https://${host}/${repo}.git`]);
+    await runBranchProtectionAudit(root, gh.run);
+    await checkMergeRule(root, undefined, gh.run);
+  }
+  assert.equal(gh.calls.length, 0);
 });

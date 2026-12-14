@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 import { githubBranchReader } from "./branch-protection-gh.js";
 import type { execPinned } from "./vendor-cli-pin.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, type ContextConfig } from "./config.js";
 import { resolveAirGap } from "./airgap/config.js";
 import { readBy, resolveRecorded } from "./secrets-read-record.js";
 import {
@@ -401,6 +401,23 @@ function originOf(root: string): string | null {
 type OriginAccess =
   { ok: true; access: BranchAccess } | { ok: false; detail: string; skip?: boolean };
 
+async function cliAccess(
+  root: string,
+  remote: GitRemote,
+  github: ContextConfig["github"],
+  gh?: typeof execPinned,
+): Promise<OriginAccess> {
+  const selected = process.env.KIT_GITHUB_CLI_REPO?.trim().toLowerCase();
+  if (remote.host !== "github.com" || selected !== remote.path.toLowerCase()) {
+    return { ok: false, detail: `no ${TOKEN_KEYS[remote.host]} in kit secrets` };
+  }
+  try {
+    return { ok: true, access: await githubBranchReader(root, remote.path, github, gh) };
+  } catch {
+    return { ok: false, detail: "GitHub CLI login unavailable or does not match the project" };
+  }
+}
+
 /** A declared secret takes precedence even if it cannot be resolved. */
 async function originAccess(
   root: string,
@@ -419,21 +436,7 @@ async function originAccess(
     return { ok: false, detail: "skipped (air gap)", skip: true };
   const name = TOKEN_KEYS[remote.host];
   const key = config.secrets?.keys?.[name];
-  if (
-    !key &&
-    remote.host === "github.com" &&
-    process.env.KIT_GITHUB_CLI_REPO?.trim().toLowerCase() === remote.path.toLowerCase()
-  ) {
-    try {
-      return {
-        ok: true,
-        access: await githubBranchReader(root, remote.path, config.context?.github, gh),
-      };
-    } catch {
-      return { ok: false, detail: "GitHub CLI login unavailable or does not match the project" };
-    }
-  }
-  if (!key) return { ok: false, detail: `no ${name} in kit secrets` };
+  if (!key) return cliAccess(root, remote, config.context?.github, gh);
   if (key.source === "config")
     return { ok: false, detail: `${name} must not be stored inline in .kit.toml` };
   try {
