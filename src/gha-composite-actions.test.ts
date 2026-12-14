@@ -59,7 +59,9 @@ describe("gha-composite-actions", () => {
       "expected non-frozen pnpm install finding at line 9",
     );
   });
+});
 
+describe("gha-composite-actions (runGhaAudit integration)", () => {
   it("follows nested local composite actions from runGhaAudit and handles cycles without looping", () => {
     const dir = mkdtempSync(join(tmpdir(), "kit-gha-comp-"));
     try {

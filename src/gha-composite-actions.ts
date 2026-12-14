@@ -68,61 +68,55 @@ export function isCompositeAction(content: string): boolean {
   return /^\s+using:\s*['"]?composite['"]?\s*(#.*)?$/m.test(stripped);
 }
 
+interface RewriteState {
+  inRuns: boolean;
+  runsIndent: number;
+  inSteps: boolean;
+  stepsIndent: number;
+}
+
+function rewriteCompositeLine(line: string, st: RewriteState): string {
+  const trimmed = line.trimStart();
+  const indent = line.length - trimmed.length;
+  if (trimmed === "" || trimmed.startsWith("#")) return line;
+  if (!st.inRuns) {
+    if (!/^runs:\s*(#.*)?$/.test(trimmed)) return line;
+    st.inRuns = true;
+    st.runsIndent = indent;
+    return `${" ".repeat(indent)}jobs:`;
+  }
+  if (indent <= st.runsIndent) {
+    st.inRuns = false;
+    st.inSteps = false;
+    return line;
+  }
+  if (st.inSteps) {
+    if (indent > st.stepsIndent) return `  ${line}`;
+    st.inSteps = false;
+    return line;
+  }
+  if (/^using:\s*['"]?composite['"]?\s*(#.*)?$/.test(trimmed)) {
+    return `${" ".repeat(indent)}composite:`;
+  }
+  if (/^steps:\s*(#.*)?$/.test(trimmed)) {
+    st.inSteps = true;
+    st.stepsIndent = indent;
+    return `  ${line}`;
+  }
+  return line;
+}
+
 /**
  * Rewrite a composite `action.yml` into a synthetic workflow with identical 1-based line numbers
- * so existing step-level GHA rules (`auditUnpinnedInstalls`, `auditFrozenLockfile`,
- * `auditUntrustedText`, `auditSecretsDump`, `auditSecretEgress`) inspect its `steps:` without
- * duplicating YAML/shell parsing. Pure.
+ * so existing step-level GHA rules inspect its `steps:` without duplicating YAML/shell parsing.
  */
-export function compositeAsWorkflow(content: string): string {
-  const lines = content.replace(/\r\n/g, "\n").split("\n");
-  let inRuns = false;
-  let runsIndent = -1;
-  let inSteps = false;
-  let stepsIndent = -1;
-  const out: string[] = [];
-
-  for (const line of lines) {
-    const trimmed = line.trimStart();
-    const indent = line.length - trimmed.length;
-    if (trimmed === "" || trimmed.startsWith("#")) {
-      out.push(line);
-      continue;
-    }
-    if (!inRuns && /^runs:\s*(#.*)?$/.test(trimmed)) {
-      inRuns = true;
-      runsIndent = indent;
-      out.push(`${" ".repeat(indent)}jobs:`);
-      continue;
-    }
-    if (inRuns && indent <= runsIndent) {
-      inRuns = false;
-      inSteps = false;
-    }
-    if (inRuns) {
-      if (!inSteps && /^using:\s*['"]?composite['"]?\s*(#.*)?$/.test(trimmed)) {
-        out.push(`${" ".repeat(indent)}composite:`);
-        continue;
-      }
-      if (!inSteps && /^steps:\s*(#.*)?$/.test(trimmed)) {
-        inSteps = true;
-        stepsIndent = indent;
-        out.push(`  ${line}`);
-        continue;
-      }
-      if (inSteps) {
-        if (indent <= stepsIndent) {
-          inSteps = false;
-          out.push(line);
-        } else {
-          out.push(`  ${line}`);
-        }
-        continue;
-      }
-    }
-    out.push(line);
-  }
-  return out.join("\n");
+function compositeAsWorkflow(content: string): string {
+  const st: RewriteState = { inRuns: false, runsIndent: -1, inSteps: false, stepsIndent: -1 };
+  return content
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => rewriteCompositeLine(line, st))
+    .join("\n");
 }
 
 function actionFindingSource(
