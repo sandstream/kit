@@ -2678,6 +2678,7 @@
       "x-kit-accepted-flags": [
         "--ai-share",
         "--base",
+        "--budget",
         "--env",
         "--help",
         "--json",
