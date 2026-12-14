@@ -27,6 +27,7 @@ import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 const SCRIPT = /\.(m?js|cjs|ts|mts|sh|bash|zsh|py|rb|ps1)$/i;
 const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 const MAX_HOOK_SCRIPT_BYTES = 1_000_000;
 
 function stripToken(raw: string): string {
@@ -97,7 +98,7 @@ export function scriptPaths(command: string, root?: string): string[] {
   const out: string[] = [];
   for (const raw of command.split(/\s+/)) {
     const w = stripToken(raw);
-    if (!w || w.startsWith("-") || isAbsolute(w)) continue;
+    if (!w || w.startsWith("-") || isAbsolute(w) || URL_SCHEME.test(w)) continue;
     if (!SCRIPT.test(w) && !(root !== undefined && isProjectFile(root, w))) continue;
     if (seen.has(w)) continue;
     seen.add(w);
