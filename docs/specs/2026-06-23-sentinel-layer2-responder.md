@@ -61,11 +61,24 @@ multi-target table — but the JSON is canonical; the `--agent` views are sugar.
 
 ## Triage → artifact (from the layer-1 design, unchanged)
 
-| finding class | artifact | who acts |
-|---|---|---|
-| **code** (a fix in this repo) | **draft PR** — kit proposes branch + change description + commands; the agent makes the change & opens the draft | agent |
-| **human / customer / infra** (DNS, billing, a vendor dashboard) | **issue + checklist** — kit proposes the body; the agent opens it | agent |
-| **noise** (benign, to be filtered) | **suppression PR** — kit proposes the edit to `.kit/sentinel-suppress.toml`; agent opens a draft PR. **Never a silent mute.** | agent |
+| finding class                                                   | artifact                                                                                                                      | who acts |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------- |
+| **code** (a fix in this repo)                                   | **draft PR** — kit proposes branch + change description + commands; the agent makes the change & opens the draft              | agent    |
+| **human / customer / infra** (DNS, billing, a vendor dashboard) | **issue + checklist** — kit proposes the body; the agent opens it                                                             | agent    |
+| **noise** (benign, to be filtered)                              | **suppression PR** — kit proposes the edit to `.kit/sentinel-suppress.toml`; agent opens a draft PR. **Never a silent mute.** | agent    |
+
+Record a reviewed suppression in `.kit/sentinel-suppress.toml`.
+
+```toml
+[[suppress]]
+id = "health:fixture-duplicate-reminder"
+reason = "The weekly report already tracks this duplicate reminder"
+```
+
+Use the exact finding ID. The reason needs at least eight characters after trimming whitespace.
+Invalid marks, legacy bare IDs and repeated IDs leave proposals visible.
+JSON retains `proposals` and adds `appliedSuppressions` or `suppressionIssues` when they contain entries.
+The entries identify the configuration file and key. Kit adds a line when the parser verifies it.
 
 ## Dedup / idempotency (kept in kit, deterministic)
 
@@ -73,8 +86,8 @@ Re-runs must not pile up duplicates. kit embeds a `<!-- kit-sentinel:<findingId>
 marker in every artifact body, and before emitting a proposal it **reads open
 issues/PRs read-only** (via `gh`/`glab`/`bitbucket` — the host CLIs kit already shells)
 and sets `alreadyOpen: true` when the marker exists. The agent skips `alreadyOpen`
-proposals. kit doing the host *read* keeps dedup deterministic; the agent still owns
-all *writes*. Host CLI absent → kit emits with `alreadyOpen: null` (agent dedups, fail-open).
+proposals. kit doing the host _read_ keeps dedup deterministic; the agent still owns
+all _writes_. Host CLI absent → kit emits with `alreadyOpen: null` (agent dedups, fail-open).
 
 ## What kit must NOT do (the boundary)
 
@@ -87,8 +100,7 @@ all *writes*. Host CLI absent → kit emits with `alreadyOpen: null` (agent dedu
 
 1. **Dedup reads:** OK for `kit sentinel run` to do read-only `gh/glab` calls to set
    `alreadyOpen`? (Alternative: leave all dedup to the agent — simpler kit, weaker guarantee.)
-2. **Suppression store:** `.kit/sentinel-suppress.toml` (committed, by-findingId) — confirm path/shape.
-3. **`--agent` sugar in v1**, or JSON-only first and add agent-idiom formatting later?
+2. **`--agent` sugar in v1**, or JSON-only first and add agent-idiom formatting later?
 
 ## Then layer 3 (#53)
 

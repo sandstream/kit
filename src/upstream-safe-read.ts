@@ -23,9 +23,14 @@ const MAX_BYTES = 8 * 1024 * 1024;
  * cannot be swapped between a check and the read. `O_NOFOLLOW` makes the open itself refuse a
  * symlink and `O_NONBLOCK` keeps a named pipe from waiting for a writer, where the platform has
  * them. Where it has no `O_NOFOLLOW` (Windows) the opened file is compared with the path's own
- * entry afterwards, and the read still goes through the descriptor.
+ * entry afterwards, and the read still goes through the descriptor. A caller that checked
+ * metadata first can bind this read to that observed entry.
  */
-export function readRegularFileBytesIfPresent(path: string, maxBytes = MAX_BYTES): Buffer | null {
+export function readRegularFileBytesIfPresent(
+  path: string,
+  maxBytes = MAX_BYTES,
+  expectedEntry?: BigIntStats,
+): Buffer | null {
   let fd: number;
   try {
     fd = openSync(
@@ -44,9 +49,28 @@ export function readRegularFileBytesIfPresent(path: string, maxBytes = MAX_BYTES
     if (!stat.isFile()) throw new Error("is not a regular file");
     if (stat.size > BigInt(maxBytes)) throw new Error("is too large to read");
     if (constants.O_NOFOLLOW === undefined) rejectLink(path, stat);
-    return readFileBytes(fd, Number(stat.size));
+    if (expectedEntry) assertSameEntry(expectedEntry, stat);
+    const bytes = readFileBytes(fd, Number(stat.size));
+    if (expectedEntry) {
+      assertSameEntry(stat, fstatSync(fd, { bigint: true }));
+      assertSameEntry(stat, lstatSync(path, { bigint: true }));
+    }
+    return bytes;
   } finally {
     closeSync(fd);
+  }
+}
+
+function assertSameEntry(expected: BigIntStats, observed: BigIntStats): void {
+  if (
+    !observed.isFile() ||
+    !sameIdentity(expected, observed) ||
+    expected.mode !== observed.mode ||
+    expected.size !== observed.size ||
+    expected.mtimeNs !== observed.mtimeNs ||
+    expected.ctimeNs !== observed.ctimeNs
+  ) {
+    throw new Error("file changed while it was inspected");
   }
 }
 

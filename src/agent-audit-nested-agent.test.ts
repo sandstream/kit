@@ -62,13 +62,24 @@ describe("nestedAgentGrant", () => {
 describe("lethal trifecta: a nested agent in Claude Code grants", () => {
   it("names the approvals-off grant, and warns as Bash(bash:*) does", (t) => {
     const p = project(t, {
+      "home/.claude/settings.json": allow("Bash(claude:*)"),
       "proj/.claude/settings.json": allow("Bash(claude --print --dangerously-skip-permissions:*)"),
     });
-    const names = runAgentTrifecta(p.root, p.home).map((r) => `${r.name} ${r.severity}`);
+    const rows = runAgentTrifecta(p.root, p.home);
+    const names = rows.map((r) => `${r.name} ${r.severity}`);
     assert.deepEqual(names, [
       "write access without confirmation: main session medium",
       "nested agent with approvals off: main session high",
       "lethal trifecta: main session medium",
+    ]);
+    assert.deepEqual(rows[1].findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "missing",
+          reported: [{ file: ".claude/settings.json", pattern: "agent-nested-approvals-off" }],
+        },
+      },
     ]);
   });
 
