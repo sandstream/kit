@@ -224,10 +224,9 @@ function readFromTree(cwd: string): ReadRepoFile {
 
 const ROW = (language: string) => `${language}: type strictness`;
 
-/** One row from the verdicts found; skip when none, pass when any is strict, else warn. */
-function strictnessRow(language: string, found: Strictness[], none: string): StandardsCheckResult {
+/** One row from the verdicts found (at least one): pass when any is strict, else warn. */
+function strictnessRow(language: string, found: Strictness[]): StandardsCheckResult {
   const base = { category: "standards", dimension: "specific", name: ROW(language) } as const;
-  if (found.length === 0) return { ...base, status: "skip", detail: none };
   const strict = found.find((s) => s.strict);
   if (strict) {
     const how = Object.entries(strict.flags)
@@ -258,31 +257,32 @@ function strictnessRow(language: string, found: Strictness[], none: string): Sta
 
 /**
  * The type-strictness row for `language` (typescript or python) at `cwd`, or null for another
- * language. It warns and never fails, `--enforce` included: a project that chose non-strict types
+ * language or when there is no such project (no root `tsconfig.json`; no Python config or manifest). It warns and never fails, `--enforce` included: a project that chose non-strict types
  * is a person's decision; a branch that loosens them is what `kit scope` flags.
  */
 export function checkTypeStrictness(cwd: string, language: string): StandardsCheckResult | null {
   const read = readFromTree(cwd);
   if (language === "typescript") {
     const ts = tsStrictness(read);
-    return strictnessRow(language, ts ? [ts] : [], "no tsconfig.json at the repository root");
+    return ts ? strictnessRow(language, [ts]) : null;
   }
   if (language === "python") {
     const found = [mypyStrictness(read), pyrightStrictness(read)].filter(
       (s): s is Strictness => s !== null,
     );
-    if (found.length === 0) {
-      return {
-        category: "standards",
-        dimension: "specific",
-        name: ROW(language),
-        status: "warn",
-        severity: "low",
-        detail:
-          "no mypy or pyright config (mypy.ini, .mypy.ini, pyproject.toml, setup.cfg, pyrightconfig.json): mypy runs with its defaults, which are not strict",
-      };
-    }
-    return strictnessRow(language, found, "");
+    if (found.length > 0) return strictnessRow(language, found);
+    const project = ["pyproject.toml", "setup.py", "setup.cfg"].some((f) => read(f) !== undefined);
+    return project
+      ? {
+          category: "standards",
+          dimension: "specific",
+          name: ROW(language),
+          status: "warn",
+          severity: "low",
+          detail:
+            "no mypy or pyright config (mypy.ini, .mypy.ini, pyproject.toml, setup.cfg, pyrightconfig.json): mypy runs with its defaults, which are not strict",
+        }
+      : null;
   }
   return null;
 }
