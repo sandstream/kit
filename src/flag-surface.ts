@@ -488,7 +488,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--strict",
     "--update-baseline",
   ],
-  scope: ["--ai-share", "--base", "--json", "--start"],
+  scope: ["--ai-share", "--base", "--budget", "--json", "--start"],
   secrets: [
     "--auto",
     "--aws-region",
