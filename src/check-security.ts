@@ -2456,7 +2456,7 @@ async function appendHostSecurityChecks(
   const { checkServiceExposure } = await import("./check-service-exposure.js");
   results.push(...(await checkServiceExposure(listeners)), ...aiDevServerRows(listeners));
   const { checkDiskEncryption, checkMemoryDirSafety } = await import("./check-disk-encryption.js");
-  results.push(await checkDiskEncryption(), checkMemoryDirSafety());
+  results.push(await checkDiskEncryption(), checkMemoryDirSafety(root));
   results.push(await checkMemoryInjection(), await checkMemoryHooksLiveness());
   results.push(await checkTranscriptSecrets(undefined, root));
   results.push(await checkGateLiveness(root), await checkGitHookFloor(root));

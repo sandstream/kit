@@ -510,7 +510,11 @@ function adrList(cwd: string): boolean {
 export async function cmdAdr(): Promise<boolean> {
   const args = process.argv.slice(3);
   const sub =
-    args[0] === "list" || args[0] === "check" || args[0] === "freeze" || args[0] === "derive"
+    args[0] === "list" ||
+    args[0] === "check" ||
+    args[0] === "freeze" ||
+    args[0] === "derive" ||
+    args[0] === "new"
       ? args[0]
       : args[0]
         ? "help"
@@ -519,16 +523,22 @@ export async function cmdAdr(): Promise<boolean> {
 
   if (sub === "help") {
     console.log(`${c.bold}kit adr${c.reset} — enforce architecture decisions (ADR → gate)\n`);
-    console.log("  kit adr list     ADRs + status + enforced/documented");
-    console.log("  kit adr check    gate the repo on accepted ADRs' rules (default)");
-    console.log("  kit adr freeze   snapshot current findings into the baseline");
+    console.log("  kit adr list         ADRs + status + enforced/documented");
+    console.log("  kit adr check        gate the repo on accepted ADRs' rules (default)");
+    console.log("  kit adr new <title>  scaffold the next numbered ADR under docs/adr/");
+    console.log("  kit adr freeze       snapshot current findings into the baseline");
     console.log(
-      "  kit adr derive   propose ADRs the code already obeys, each verified against the repo",
+      "  kit adr derive       propose ADRs the code already obeys, each verified against the repo",
     );
     console.log(
       `\n  ${c.dim}derive: --root <dir> --min-support <n> --json --emit <from>/<to>${c.reset}`,
     );
     return true;
+  }
+
+  if (sub === "new") {
+    const { adrNew } = await import("./adr-new.js");
+    return adrNew(cwd, args.slice(1));
   }
 
   if (sub === "derive") {

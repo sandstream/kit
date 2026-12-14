@@ -1,5 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
 
 import {
   checkTypeStrictness,
@@ -133,8 +134,10 @@ describe("mypyStrictness / pyrightStrictness", () => {
 });
 
 describe("checkTypeStrictness", () => {
-  it("returns null for a language it does not read", () => {
+  it("returns null for a language it does not read, or with no such project", () => {
     assert.equal(checkTypeStrictness(process.cwd(), "go"), null);
+    assert.equal(checkTypeStrictness(join(process.cwd(), "docs"), "typescript"), null);
+    assert.equal(checkTypeStrictness(join(process.cwd(), "docs"), "python"), null);
   });
 
   it("kit's own tsconfig.json is strict", () => {

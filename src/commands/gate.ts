@@ -578,12 +578,7 @@ async function gateEachCommand(
     const verdict = await decideBashGate(command, undefined, process.cwd(), untriaged);
     if (verdict.block) {
       await auditGateDeny("gate-bash", verdict.reason, sessionIdOf(payload));
-      // Cline reads a stdout JSON verdict and exits 0. Antigravity and Gemini CLI get a stdout
-      // decision too, and then the exit-2 PreToolUse deny that every other agent uses.
-      // The next step follows the refusal's class, set where the refusal is made: "Triage it
-      // first" only for untriaged code (stapled to a refusal about shell quoting it made a correct
-      // block read as a mis-parse, #501), the agent's own action where one exists, and nothing
-      // where the reason asks for the person (install-gate-next-step).
+      // Cline reads stdout JSON and exits 0; Antigravity/Gemini get stdout JSON + exit 2.
       const line = withNextStep(verdict.reason, verdict.refusal, ". ");
       if (stdoutDeny(`kit install-gate: ${line}`)) return true;
       writeSync(
@@ -596,5 +591,7 @@ async function gateEachCommand(
     checked.push(...verdict.checked);
     notes.push(...(verdict.notes ?? []));
   }
+  const { maybeAskGateBash } = await import("../gate-ask-policy.js");
+  if (await maybeAskGateBash(commands, gateFormat(), sessionIdOf(payload))) return true;
   return { checked, notes };
 }

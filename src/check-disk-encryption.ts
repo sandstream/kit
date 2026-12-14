@@ -15,10 +15,10 @@
  */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { resolve, relative, isAbsolute } from "node:path";
+import { resolve, relative, isAbsolute, sep } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
+import { readGovernedWorktreeRoot } from "./git-config-source.js";
 import { getMemoryDir } from "./memory/db.js";
-import { getCurrentProjectRoot } from "./memory/project.js";
 
 const exec = promisify(execFile);
 
@@ -79,7 +79,7 @@ export function memoryDirInsideRepo(memDir: string, repoRoot: string): boolean {
   // root or below it, the relative path is "" or doesn't escape with "..". This is
   // cross-platform — `r + "/"` would miss Windows "\\" separators (#43).
   const rel = relative(resolve(repoRoot), resolve(memDir));
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 }
 
 // ─── Checks ─────────────────────────────────────────────────────────────────
@@ -204,37 +204,107 @@ export async function checkDiskEncryption({
   }
 }
 
-/**
- * Flag the KIT_MEMORY_DIR foot-gun: secret-dense store redirected into a repo.
- * Sync, fail-open.
- */
-export function checkMemoryDirSafety(): SecurityCheckResult {
-  try {
-    const memDir = getMemoryDir();
-    const repoRoot = getCurrentProjectRoot();
-    if (memoryDirInsideRepo(memDir, repoRoot)) {
-      return {
-        category: "exposure",
-        name: "memory store location",
-        status: "warn",
-        severity: "high",
-        detail: `kit memory store (${memDir}) is inside the repo working tree — the secret-dense DB could be committed`,
-        suggestion:
-          "Unset KIT_MEMORY_DIR (defaults to ~/.kit, outside any repo) or point it outside the working tree",
-      };
+interface MemoryStoreSelection {
+  directory: string;
+  directoryConfigured: boolean;
+  storageCwd: string;
+  database?: string;
+}
+
+function currentMemorySelection(): MemoryStoreSelection {
+  return {
+    directory: getMemoryDir(),
+    directoryConfigured: process.env.KIT_MEMORY_DIR !== undefined,
+    storageCwd: process.cwd(),
+    database: process.env.KIT_MEMORY_DB,
+  };
+}
+
+const MEMORY_LOCATION = { category: "exposure", name: "memory store location" } as const;
+
+/** Drive-relative Windows paths depend on the native working directory of that drive. */
+function isDriveRelative(path: string): boolean {
+  return process.platform === "win32" && /^[a-z]:(?![\\/])/i.test(path);
+}
+
+function compareMemoryLocations(root: string, selection: MemoryStoreSelection) {
+  const { directory, directoryConfigured, storageCwd, database } = selection;
+  const directoryLabel = directoryConfigured ? "KIT_MEMORY_DIR" : "default memory directory";
+  const selectedPaths = [
+    { path: directory, label: directoryLabel, rule: "memory-store-inside-repository" },
+  ];
+  // The implicit database is covered by its directory. SQLite reserves the other two values.
+  if (database !== undefined && database !== "" && database !== ":memory:") {
+    selectedPaths.push({
+      path: database,
+      label: "KIT_MEMORY_DB",
+      rule: "memory-database-inside-repository",
+    });
+  }
+
+  const findingSources: NonNullable<SecurityCheckResult["findingSources"]> = [];
+  let unsupported = false;
+  for (const { path, label, rule } of selectedPaths) {
+    if (isDriveRelative(path) || (label === "KIT_MEMORY_DB" && path.startsWith("file:"))) {
+      unsupported = true;
+      continue;
     }
+    if (memoryDirInsideRepo(resolve(storageCwd, path), root)) {
+      findingSources.push({
+        severity: "high",
+        evidence: {
+          status: "missing",
+          reported: [
+            { pattern: rule },
+            { pattern: label + " resolves inside the checked project tree" },
+          ],
+        },
+      });
+    }
+  }
+  return { findingSources, unsupported };
+}
+
+/** Compare configured memory paths without opening the store or resolving symlinks. */
+export function checkMemoryDirSafety(
+  cwd = process.cwd(),
+  selection = currentMemorySelection(),
+): SecurityCheckResult {
+  const root = readGovernedWorktreeRoot(cwd);
+  if (!root) {
     return {
-      category: "exposure",
-      name: "memory store location",
-      status: "pass",
-      detail: "memory store lives outside the repo working tree",
-    };
-  } catch {
-    return {
-      category: "exposure",
-      name: "memory store location",
+      ...MEMORY_LOCATION,
       status: "skip",
-      detail: "could not resolve memory store / repo root",
+      detail: "Could not identify the Git working tree.",
     };
   }
+  const { findingSources, unsupported } = compareMemoryLocations(root, selection);
+  const hasFindings = findingSources.length > 0;
+  if (!hasFindings && !unsupported) {
+    return {
+      ...MEMORY_LOCATION,
+      status: "pass",
+      detail: "The configured memory paths are lexically outside the Git working tree.",
+    };
+  }
+  const detail = hasFindings
+    ? "A configured memory path is inside the Git working tree."
+    : "A configured memory path uses an unsupported format.";
+  return {
+    ...MEMORY_LOCATION,
+    detail,
+    status: "warn",
+    severity: "high",
+    ...(hasFindings && {
+      hasFindings: true,
+      expectedReportedFindingCount: findingSources.length,
+      findingSources,
+      suggestion: "Point the configured memory path outside the working tree.",
+    }),
+    ...(unsupported && {
+      didNotRun: true,
+      scanIncomplete: true,
+      evidenceStatus: hasFindings ? "partial" : "unsupported",
+    }),
+  };
 }
