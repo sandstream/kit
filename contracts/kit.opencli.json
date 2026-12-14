@@ -3024,6 +3024,8 @@
         "--approval",
         "--authority",
         "--base",
+        "--candidate-deny",
+        "--candidate-untriaged",
         "--checks",
         "--deep",
         "--env",

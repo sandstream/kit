@@ -1,9 +1,4 @@
-/**
- * `kit security` command cluster — extracted from cli.ts (5.0-alpha god-module split).
- *
- * `cmdSecurity` is the single top-level entry (registered in cli.ts); routes `kit security <sub>`.
- * Self-contained lift: every dependency is a sibling core module.
- */
+/** `kit security` command cluster (`cmdSecurity` routes `kit security <sub>`). */
 import { resolve } from "node:path";
 import type { AuditOutcome, BaselineDiff } from "../advisory-baseline.js";
 import { c } from "../utils/colors.js";
@@ -34,6 +29,7 @@ import { cmdSecurityVerifyPull } from "./security-verify-pull.js";
 import { cmdSecurityIncoming, SECURITY_INCOMING_USAGE } from "./security-incoming.js";
 import { cmdSecurityScanOutbound } from "./security-scan-outbound.js";
 import { cmdSecurityRoutes } from "./security-routes.js";
+import { cmdSecurityGateReplay } from "./security-gate-replay.js";
 import { cmdSecurityRedactHar } from "./security-redact-har.js";
 import { CONTAIN_BEFORE_REVOKE } from "../contain-before-revoke.js";
 
@@ -43,6 +39,7 @@ const DELEGATED_SUBCOMMANDS: Record<string, () => boolean | Promise<boolean>> = 
   incoming: () => cmdSecurityIncoming(process.argv.slice(4)),
   "scan-outbound": () => cmdSecurityScanOutbound(process.argv),
   routes: () => cmdSecurityRoutes(process.argv),
+  "gate-replay": () => cmdSecurityGateReplay(process.argv),
   "redact-har": () => cmdSecurityRedactHar(process.argv),
 };
 
