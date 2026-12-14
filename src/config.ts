@@ -567,9 +567,7 @@ export interface kitConfig {
    * writing them is model work, scoring them would re-create the incentive the ledger removes.
    */
   decisions?: { require?: boolean };
-  /** `kit check`'s tests dimension. `require_smoke = true` adds the `smoke test present` row: a
-   *  spec tagged `@smoke` under `e2e/`, `tests/e2e/` or `smoke/` (src/check-tests.ts). Off by
-   *  default; the row then does not appear. */
+  /** `require_smoke = true` adds `kit check`'s `smoke test present` row (src/check-tests.ts). */
   tests?: { require_smoke?: boolean };
   /** `kit scope` thresholds (src/config-review.ts); unset, `kit scope` only reports. */
   review?: ReviewConfig;
