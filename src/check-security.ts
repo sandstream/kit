@@ -67,7 +67,6 @@ import { npmAuditLockfile, runNpmAudit } from "./npm-audit-scope.js";
 import { npmFindingSources } from "./npm-audit-report.js";
 import { checkPipAudit } from "./check-pip-audit.js";
 import { checkGovulncheck } from "./check-govulncheck.js";
-import { checkPnpmGvs } from "./check-pnpm-gvs.js";
 import {
   scannerEvidence,
   scannerReportEvidence,
@@ -2399,17 +2398,21 @@ async function runPrimarySecurityChecks(
           import("./check-crypto-inventory.js").then((m) => m.checkCryptoInventory(root)),
           import("./check-crypto-inventory.js").then((m) => m.checkCryptoMaterial(root)),
         ];
-  // Go reachability: no row outside a Go module, so it runs beside the single-row checks.
-  const goReachability = level === "repo" ? Promise.resolve([]) : checkGovulncheck(root);
-  const pnpmGvsResults = level === "repo" ? [] : checkPnpmGvs(root);
+  // Go reachability and pnpm GVS check: no row when not applicable, beside single-row checks.
+  const extra =
+    level === "repo"
+      ? Promise.resolve([])
+      : checkGovulncheck(root).then(async (go) => [
+          ...go,
+          ...(await import("./check-pnpm-gvs.js")).checkPnpmGvs(root),
+        ]);
   const lockfileResults = level === "repo" ? [] : await checkLockfilesCommitted(root);
   const codeResults = level === "repo" ? [] : await checkCodeGuardrails(root);
   const surfaceResults =
     level === "repo" ? [] : await checkDependencySurface(root, await advisoryOptionsFor(root));
   return [
     ...(await Promise.all([...project, ...repo])),
-    ...(await goReachability),
-    ...pnpmGvsResults,
+    ...(await extra),
     ...lockfileResults,
     ...codeResults,
     ...surfaceResults,

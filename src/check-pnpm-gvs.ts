@@ -27,7 +27,7 @@ const GVS_RULE = {
 };
 
 /** True when `.npmrc` enables `enable-global-virtual-store=true`. Pure. */
-export function hasNpmrcGlobalVirtualStore(npmrc: string): boolean {
+function hasNpmrcGlobalVirtualStore(npmrc: string): boolean {
   for (const raw of npmrc.split(/\r?\n/)) {
     const line = raw.replace(/[;#].*$/, "").trim();
     if (/^enable-global-virtual-store\s*=\s*true$/i.test(line)) return true;
@@ -36,7 +36,7 @@ export function hasNpmrcGlobalVirtualStore(npmrc: string): boolean {
 }
 
 /** True when `pnpm-workspace.yaml` enables `enableGlobalVirtualStore: true`. Pure. */
-export function hasWorkspaceGlobalVirtualStore(yaml: string): boolean {
+function hasWorkspaceGlobalVirtualStore(yaml: string): boolean {
   for (const raw of yaml.split(/\r?\n/)) {
     const line = raw.replace(/#.*$/, "").trim();
     if (/^enable(?:GlobalVirtualStore|-global-virtual-store)\s*:\s*['"]?true['"]?$/i.test(line)) {
@@ -100,7 +100,7 @@ export function findPnpmLockTraversalKeys(lockYaml: string): { key: string; line
   return hits;
 }
 
-export interface PnpmGvsInputs {
+interface PnpmGvsInputs {
   npmrc?: string;
   pnpmWorkspace?: string;
   packageJson?: string;
