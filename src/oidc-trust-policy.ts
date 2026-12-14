@@ -126,29 +126,33 @@ export function auditOidcTrustPolicy(content: string, file: string): SecurityChe
   return out;
 }
 
+function isCandidateIacFile(name: string): boolean {
+  if (name === "package-lock.json" || name === "package.json") return false;
+  return IAC_EXTS.has(extname(name).toLowerCase());
+}
+
+function scanDirEntries(dir: string, stack: string[], out: string[]): void {
+  let entries;
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (out.length >= MAX_FILES) return;
+    if (entry.isDirectory()) {
+      if (!SKIP_DIRS.has(entry.name)) stack.push(join(dir, entry.name));
+      continue;
+    }
+    if (entry.isFile() && isCandidateIacFile(entry.name)) out.push(join(dir, entry.name));
+  }
+}
+
 function collectIacFiles(root: string): string[] {
   const out: string[] = [];
   const stack = [root];
   while (stack.length > 0 && out.length < MAX_FILES) {
-    const dir = stack.pop()!;
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name)) stack.push(join(dir, entry.name));
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      const ext = extname(entry.name).toLowerCase();
-      if (!IAC_EXTS.has(ext)) continue;
-      if (entry.name === "package-lock.json" || entry.name === "package.json") continue;
-      out.push(join(dir, entry.name));
-      if (out.length >= MAX_FILES) break;
-    }
+    scanDirEntries(stack.pop()!, stack, out);
   }
   return out.sort();
 }
