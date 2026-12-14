@@ -45,10 +45,10 @@ function explainCarrier(tokens: readonly string[]): Refusal | null {
   return null;
 }
 
-/** A cargo, go or brew install from somewhere other than the registry its triage reads. */
+/** A cargo, go, brew or zig install from somewhere other than a triaged default registry. */
 function explainForeignSource(tokens: readonly string[]): Refusal | null {
   const sources = tokens
-    .filter((t) => /^(cargo|go|brew)-source:/.test(t))
+    .filter((t) => /^(cargo|go|brew|zig)-source:/.test(t))
     .map((t) => t.slice(t.indexOf(":") + 1));
   if (sources.length === 0) return null;
   return {

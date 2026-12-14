@@ -97,6 +97,7 @@ const HARDENED_GITIGNORE = [
   "id_ed25519*",
   "*.p12",
   "*-service-account*.json",
+  "*.har",
   "",
 ].join("\n");
 

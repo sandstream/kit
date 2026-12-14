@@ -284,6 +284,8 @@ async function trackFindings(config: kitConfig, run: CheckRun, jsonMode: boolean
   // creates neither (its banner says kit writes only its audit log).
   if (isReadOnlyMode()) return;
   const r = await syncSecurityFindings(run.security, run.scope);
+  const { trackPatchExposure } = await import("../secrets-rollout-ledger.js");
+  await trackPatchExposure(run.security, jsonMode);
   if (!jsonMode && r && (r.added || r.closed.length || r.reopened)) {
     const parts = [`+${r.added} tracked`];
     if (r.reopened) parts.push(`${r.reopened} reopened`);
