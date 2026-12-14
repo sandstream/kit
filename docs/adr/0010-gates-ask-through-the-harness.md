@@ -2,6 +2,8 @@
 id: ADR-0010
 title: A gate may ask a person, only through the agent harness, and an unanswerable ask is a deny
 status: accepted
+enforced_by:
+  - src/gate-ask.test.ts
 ---
 
 # ADR-0010: a gate may ask a person, only through the agent harness

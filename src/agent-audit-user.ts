@@ -29,7 +29,8 @@ import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, sep } from "node:path";
 import { agentConfigSecretRow } from "./check-finding-evidence.js";
 import type { SecurityCheckResult } from "./security-types.js";
-import { auditHookBody, auditMcpStdio, auditSettingsCommands } from "./agent-audit.js";
+import { auditedHookContent, auditMcpStdio, auditSettingsCommands } from "./agent-audit.js";
+import { agentAuditEvidence } from "./agent-audit-findings.js";
 import { hookScriptRows } from "./agent-hook-scripts.js";
 import { matchesBundledTriageFile } from "./triage.js";
 import { readInstructionFile, scanInstructionText } from "./instruction-scan.js";
@@ -256,6 +257,47 @@ const TRIAGE_PREFIX = "~/.claude/skills/triage/";
 /** Secret labels that match any "name, then value" shape rather than a known token format. */
 const GENERIC_SECRET_LABELS = new Set(["keyed-secret", "kv-secret", "url-query-token"]);
 
+function surfaceSecretRow(
+  shown: string,
+  label: string,
+  body: string,
+): SecurityCheckResult | undefined {
+  if (isVendored(shown)) return undefined;
+  const plugin = label === "plugin file";
+  return agentConfigSecretRow(shown, body, {
+    name: `secret in ${label} ${shown}`,
+    surface: `a ${label}`,
+    userSkill: /(?:^| )user skill$/.test(label),
+    suggestion: plugin
+      ? "the plugin ships a credential: tell its publisher, and turn the plugin off until it is removed"
+      : `move it to a vault or env; a ${label} is loaded into every session`,
+    // In someone else's plugin, a match that only says "a name, then a value" is most often a
+    // documentation or test example; a known token shape (sk_live_, ghp_, AKIA...) is not.
+    ...(plugin
+      ? {
+          exampleLabels: GENERIC_SECRET_LABELS,
+          exampleSuggestion:
+            "read the line; if it is a real credential, tell the plugin's publisher and rotate it",
+        }
+      : {}),
+  });
+}
+
+function surfaceMcpStdioRows(shown: string, label: string, body: string): SecurityCheckResult[] {
+  if (!/\.jsonc?$/i.test(shown)) return [];
+  const file = label === "plugin file" ? undefined : shown;
+  return auditMcpStdio(body).map((m) => ({
+    category: "exposure",
+    name: `risky MCP server "${m.server}" in ${label} ${shown}`,
+    status: "fail",
+    severity: m.severity,
+    ...agentAuditEvidence(file, m.severity, "agent-mcp-stdio-command-shape"),
+    detail: `a ${label} declares a stdio MCP server that ${m.why} — it executes when the ${label} loads`,
+    suggestion:
+      "verify this MCP server's command; an inline or obfuscated command is a backdoor shape",
+  }));
+}
+
 /** One file's rows from the project audit's analyzers. Pure, apart from reading kit's own package. */
 export function surfaceRows(shown: string, label: string, body: string): SecurityCheckResult[] {
   const rows: SecurityCheckResult[] = [];
@@ -265,45 +307,22 @@ export function surfaceRows(shown: string, label: string, body: string): Securit
     matchesBundledTriageFile(shown.slice(TRIAGE_PREFIX.length), body)
   )
     return rows;
-  if (!isVendored(shown)) {
-    const plugin = label === "plugin file";
-    const secret = agentConfigSecretRow(shown, body, {
-      name: `secret in ${label} ${shown}`,
-      surface: `a ${label}`,
-      userSkill: /(?:^| )user skill$/.test(label),
-      suggestion: plugin
-        ? "the plugin ships a credential: tell its publisher, and turn the plugin off until it is removed"
-        : `move it to a vault or env; a ${label} is loaded into every session`,
-      // In someone else's plugin, a match that only says "a name, then a value" is most often a
-      // documentation or test example; a known token shape (sk_live_, ghp_, AKIA...) is not.
-      ...(plugin
-        ? {
-            exampleLabels: GENERIC_SECRET_LABELS,
-            exampleSuggestion:
-              "read the line; if it is a real credential, tell the plugin's publisher and rotate it",
-          }
-        : {}),
-    });
-    if (secret) rows.push(secret);
-  }
-  if (/\.jsonc?$/i.test(shown))
-    for (const m of auditMcpStdio(body))
-      rows.push({
-        category: "exposure",
-        name: `risky MCP server "${m.server}" in ${label} ${shown}`,
-        status: "fail",
-        severity: m.severity,
-        detail: `a ${label} declares a stdio MCP server that ${m.why} — it executes when the ${label} loads`,
-        suggestion:
-          "verify this MCP server's command; an inline or obfuscated command is a backdoor shape",
-      });
-  const reasons = auditHookBody(body);
+  const secret = surfaceSecretRow(shown, label, body);
+  if (secret) rows.push(secret);
+  rows.push(...surfaceMcpStdioRows(shown, label, body));
+  const { reasons, lines } = auditedHookContent(body);
   if (reasons.length > 0)
     rows.push({
       category: "exposure",
       name: `malware-shaped ${label} ${shown}`,
       status: "warn",
       severity: "medium",
+      ...agentAuditEvidence(
+        label === "plugin file" ? undefined : shown,
+        "medium",
+        "agent-hook-content-shape",
+        lines,
+      ),
       detail: `a ${label} contains a command that ${reasons.join("; ")} — verify it is intentional`,
       suggestion: `review ${shown}; a ${label} can run shell when invoked`,
     });
@@ -454,6 +473,7 @@ function userHookFileRows(root: string, file: string, shown: string): SecurityCh
     name: `malware-shaped command in ${shown} (${c.where})`,
     status: "fail",
     severity: "high",
+    ...agentAuditEvidence(shown, "high", "agent-hook-command-shape"),
     detail: `${c.where} ${c.why} — this command runs in every project on this machine`,
     suggestion: `review the ${c.where} command in ${shown}; it runs on every matching event`,
   }));

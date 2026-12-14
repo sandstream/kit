@@ -141,6 +141,32 @@ jobs:
             --base "origin/$BASE_REF" \
             --head HEAD
 
+  # Branch growth past its first commit (`kit scope`). Passes with one line until
+  # `.kit.toml` sets a `[review]` threshold (max_growth, max_new_files, ...); over one
+  # it fails and names it, so a person looks before the branch grows further.
+  scope-budget:
+    needs: install
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          # The branch's own commits, not the merge commit GitHub builds for a PR:
+          # growth is measured from the branch's first commit.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - run: npm install -g sandstream-kit
+
+      - name: Branch scope against the [review] thresholds
+        env:
+          KIT_NON_INTERACTIVE: "1"
+          BASE_REF: ${{ github.base_ref }}
+        run: kit scope --budget --base "origin/$BASE_REF"
+
   policy-check:
     needs: install
     runs-on: ubuntu-latest

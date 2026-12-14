@@ -38,6 +38,7 @@ export const HELP_CATEGORIES: [string, string[]][] = [
       "monkey-test",
       "adr",
       "rig",
+      "prove-fix",
       "self-audit",
       "map",
       "browser",

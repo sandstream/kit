@@ -179,6 +179,7 @@ async function securityRows(cwd: string, online: boolean | undefined, config: ki
   const installs = await checkRuntimeInstalls(cwd, { online });
   const { checkWatchFreshness } = await import("./check-watch-freshness.js");
   const { checkTrackedNodeModules } = await import("./check-tracked-node-modules.js");
+  const { checkTrackedBinaries } = await import("./check-tracked-binaries.js");
   const { checkVendorCliPins } = await import("./check-vendor-cli-pin.js");
   const { checkToolCurrencyHere } = await import("./tool-currency-report.js");
   const { checkTerraformLock } = await import("./check-terraform-lock.js");
@@ -191,6 +192,7 @@ async function securityRows(cwd: string, online: boolean | undefined, config: ki
     ...installs,
     ...(await checkGlobalPackages(cwd)),
     ...(await checkTrackedNodeModules(cwd)),
+    ...(await checkTrackedBinaries(cwd)),
     ...checkMiseLatest(cwd),
     ...checkWatchFreshness(cwd),
     ...(await checkToolCurrencyHere(declaredTools, resolveAirGap(config.air_gap).enabled)),

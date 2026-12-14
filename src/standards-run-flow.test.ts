@@ -90,18 +90,32 @@ describe("runStandardsGate — which dimensions run for each category", () => {
         "typescript: eslint",
         "typescript: tsc --noEmit",
         "typescript: knip (dead code)",
+        "typescript: type strictness",
       ],
     ],
     ["general", ["complexity (lizard)", "duplication (jscpd)", "file size (scc)", SUPPRESSIONS]],
     [
       "specific",
-      ["typescript: eslint", "typescript: tsc --noEmit", "typescript: knip (dead code)"],
+      [
+        "typescript: eslint",
+        "typescript: tsc --noEmit",
+        "typescript: knip (dead code)",
+        "typescript: type strictness",
+      ],
     ],
     [
       "typescript",
-      ["typescript: eslint", "typescript: tsc --noEmit", "typescript: knip (dead code)"],
+      [
+        "typescript: eslint",
+        "typescript: tsc --noEmit",
+        "typescript: knip (dead code)",
+        "typescript: type strictness",
+      ],
     ],
-    ["python", ["python: ruff", "python: mypy", "python: vulture (dead code)"]],
+    [
+      "python",
+      ["python: ruff", "python: mypy", "python: vulture (dead code)", "python: type strictness"],
+    ],
     ["go", ["go: go vet", "go: gofmt -l"]],
     ["rust", ["rust: cargo clippy", "rust: cargo fmt --check"]],
     ["plugins", []],
@@ -117,10 +131,12 @@ describe("runStandardsGate — which dimensions run for each category", () => {
         assert.equal(r.ok, true);
         // The suppression count needs no tool, so it runs (and passes) in a bare repo.
         const ran = expected.includes(SUPPRESSIONS) ? 1 : 0;
-        // An absent optional dead-code linter is a "not checked" skip, not a setup gap.
-        const optional = expected.filter((n) => n.endsWith("(dead code)")).length;
-        assert.equal(r.summary.setupGaps, expected.length - ran - optional);
-        assert.equal(r.summary.score, `${ran}/${ran}`);
+        // An absent optional dead-code linter is a "not checked" skip, and type strictness with
+        // no config to read is a skip: neither is a setup gap.
+        const skips = expected.filter((n) => /\(dead code\)$|type strictness$/.test(n)).length;
+        assert.equal(r.summary.setupGaps, expected.length - ran - skips);
+        // Only the suppression count passes; python's strictness row warns (mypy is not strict).
+        assert.equal(r.summary.passed, ran);
       } finally {
         dropFixture(f);
       }

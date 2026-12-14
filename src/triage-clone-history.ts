@@ -13,6 +13,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { safeGitArgs } from "./utils/git-args.js";
 
 export interface DisguisedCommit {
   commit: string;
@@ -33,19 +34,9 @@ export interface HistoryResult {
 
 export type GitRun = (root: string, args: string[]) => string | null;
 
-const SAFE = [
-  "--no-pager",
-  "-c",
-  "core.fsmonitor=false",
-  "-c",
-  "log.showSignature=false",
-  "-c",
-  "core.quotepath=off",
-];
-
 /** `git <args>` in `root`, its stdout, or null on failure. */
 export const runGit: GitRun = (root, args) => {
-  const run = spawnSync("git", [...SAFE, "-C", root, ...args], {
+  const run = spawnSync("git", safeGitArgs(args, { cwd: root, noPager: true }), {
     encoding: "utf8",
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" },
     timeout: 30_000,

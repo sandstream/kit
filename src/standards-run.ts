@@ -20,7 +20,9 @@ import { checkStandardsSpecific, SPECIFIC_LANGUAGES } from "./check-standards-sp
 import { checkStandardsPlugins, DEFAULT_PLUGIN_DIR } from "./standards-plugins.js";
 import { checkStandardsMjsPlugins } from "./standards-plugins-exec.js";
 import { checkStandardsPlatform } from "./check-standards-platform.js";
+import { checkLinterConfigWeakening } from "./standards-linter-weakening.js";
 import { detectStack } from "./stack-detector.js";
+import { checkTypeStrictness } from "./type-strictness.js";
 
 export interface StandardsSummary {
   score: string;
@@ -96,23 +98,27 @@ function generalThresholds(config: KitConfig): Partial<StandardsThresholds> {
   return thresholds;
 }
 
-function runGeneral(ctx: GateContext): Promise<StandardsCheckResult[]> {
+async function runGeneral(ctx: GateContext): Promise<StandardsCheckResult[]> {
   const { baseline } = ctx;
-  return checkStandards({
-    cwd: ctx.cwd,
-    enforce: ctx.enforce,
-    thresholds: generalThresholds(ctx.config),
-    baseline: {
-      complexity: baselineGet(baseline, "standards", "complexity"),
-      complexityMetrics: baselineGet(baseline, "standards", "complexity_metrics"),
-      duplication: baselineGet(baseline, "standards", "duplication"),
-      size: baselineGet(baseline, "standards", "size"),
-      sizeMetrics: baselineGet(baseline, "standards", "size_metrics"),
-      suppressionMetrics: baselineGet(baseline, "standards", "suppression_metrics"),
-      nestingMetrics: baselineGet(baseline, "standards", "nesting_metrics"),
-      cognitiveMetrics: baselineGet(baseline, "standards", "cognitive_metrics"),
-    },
-  });
+  const [general, weakening] = await Promise.all([
+    checkStandards({
+      cwd: ctx.cwd,
+      enforce: ctx.enforce,
+      thresholds: generalThresholds(ctx.config),
+      baseline: {
+        complexity: baselineGet(baseline, "standards", "complexity"),
+        complexityMetrics: baselineGet(baseline, "standards", "complexity_metrics"),
+        duplication: baselineGet(baseline, "standards", "duplication"),
+        size: baselineGet(baseline, "standards", "size"),
+        sizeMetrics: baselineGet(baseline, "standards", "size_metrics"),
+        suppressionMetrics: baselineGet(baseline, "standards", "suppression_metrics"),
+        nestingMetrics: baselineGet(baseline, "standards", "nesting_metrics"),
+        cognitiveMetrics: baselineGet(baseline, "standards", "cognitive_metrics"),
+      },
+    }),
+    checkLinterConfigWeakening({ cwd: ctx.cwd, enforce: ctx.enforce }),
+  ]);
+  return weakening.status === "skip" ? general : [...general, weakening];
 }
 
 async function runSpecific(
@@ -124,13 +130,16 @@ async function runSpecific(
   if (SPECIFIC_LANGUAGES.includes(language)) {
     const langCfg = (ctx.config.standards as Record<string, unknown> | undefined)?.[language] as
       Record<string, boolean> | undefined;
-    return checkStandardsSpecific({
+    const linters = await checkStandardsSpecific({
       cwd: ctx.cwd,
       language,
       enforce: ctx.enforce,
       enabled: langCfg,
       baseline: baselineGet(ctx.baseline, "standards", `specific/${language}`),
     });
+    const strictness =
+      langCfg?.strictness === false ? null : checkTypeStrictness(ctx.cwd, language);
+    return strictness ? [...linters, strictness] : linters;
   }
   if (category === "specific" || plan.langCategory) {
     return [

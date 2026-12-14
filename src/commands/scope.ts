@@ -1,12 +1,18 @@
-// `kit scope [--base <ref>] [--start <commit>] [--ai-share] [--json]`: how far this branch has grown past its
-// first commit (src/scope.ts), with the opt-in `[review]` thresholds (src/config-review.ts).
+// `kit scope [--base <ref>] [--start <commit>] [--ai-share] [--json] [--budget]`: how far this branch has grown
+// past its first commit (src/scope.ts), with the opt-in `[review]` thresholds (src/config-review.ts).
+// `--budget` is the form the `scope-budget` pre-push hook and the CI templates run.
 // A pure read of git; no model. Over a threshold, the run fails and asks for a person.
 import { existsSync } from "node:fs";
 
 import { resolveConfigPath } from "../cli-shared.js";
 import { loadConfig } from "../config.js";
-import { exceededThresholds, type ReviewConfig, type ScopeExceeded } from "../config-review.js";
-import { measureScope, type ScopeReport } from "../scope.js";
+import {
+  exceededThresholds,
+  hasScopeThresholds,
+  type ReviewConfig,
+  type ScopeExceeded,
+} from "../config-review.js";
+import { measureScope, NoBranchCommitsError, type ScopeReport } from "../scope.js";
 import { describeOracleChange } from "../scope-test-oracle.js";
 import { measureAiShare, type AiShare } from "../scope-ai-share.js";
 import { c } from "../utils/colors.js";
@@ -142,23 +148,58 @@ async function aiShareIfAsked(
   }
 }
 
-export async function cmdScope(): Promise<boolean> {
-  const argv = process.argv;
-  const json = hasFlag(argv, "--json");
-  let report: ScopeReport;
+/**
+ * `--budget`: one line and a pass when there is nothing to hold the branch to: no `[review]`
+ * threshold is set (a hook installed before a person chose a number must not block), or the head
+ * has no commit after the base (a push of the default branch itself). Null: measure as usual.
+ */
+function budgetPass(review: ReviewConfig | undefined, err?: unknown): string | null {
+  if (err instanceof NoBranchCommitsError) return `${err.message}: nothing to measure`;
+  if (err === undefined && !hasScopeThresholds(review)) {
+    return "no [review] threshold set in .kit.toml (max_growth, max_new_files, max_test_share, flag_faked_calls, flag_test_oracle): nothing to hold the branch to";
+  }
+  return null;
+}
+
+function printBudgetPass(line: string): true {
+  console.log(`${c.dim}kit scope --budget: ${line}, passing.${c.reset}`);
+  return true;
+}
+
+/**
+ * The `[review]` config and the measured report, or the run's result when it ends here: a
+ * `--budget` pass (one line) or an error (printed).
+ */
+async function readAndMeasure(
+  argv: string[],
+  budget: boolean,
+): Promise<{ report: ScopeReport; review: ReviewConfig | undefined } | boolean> {
   let review: ReviewConfig | undefined;
   try {
     review = await readReview();
-    report = await measureScope({
+    const skip = budget ? budgetPass(review) : null;
+    if (skip) return printBudgetPass(skip);
+    const report = await measureScope({
       cwd: process.cwd(),
       base: flagValue(argv, "--base"),
       start: flagValue(argv, "--start"),
     });
+    return { report, review };
   } catch (err) {
+    const skip = budget ? budgetPass(review, err) : null;
+    if (skip) return printBudgetPass(skip);
     const message = err instanceof Error ? err.message : String(err);
     console.error(`${c.red}kit scope: ${message}${c.reset}`);
     return false;
   }
+}
+
+export async function cmdScope(): Promise<boolean> {
+  const argv = process.argv;
+  const json = hasFlag(argv, "--json");
+  const measured = await readAndMeasure(argv, hasFlag(argv, "--budget"));
+  if (typeof measured === "boolean") return measured;
+  const { report, review } = measured;
   const aiShare = await aiShareIfAsked(argv, report);
   if (aiShare === null) return false;
   const over = exceededThresholds(report, review);
