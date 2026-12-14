@@ -38,7 +38,7 @@ export interface LoosenedSetting {
 }
 
 export const LOOSENED_NOTE =
-  "loosened settings: root and changed tsconfig*.json, mypy and pyright config, and .kit.toml limits; an eslint rule's severity or a CI --threshold is not read";
+  "loosened settings: root and changed tsconfig*.json, mypy and pyright config, and .kit.toml limits; an eslint rule's severity or a threshold on a CI command line is not read";
 
 const KIT_FILE = ".kit.toml";
 const TS_CONFIG = /^tsconfig(?:\.[^/]*)?\.json$/;
