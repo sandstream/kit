@@ -65,7 +65,8 @@ import { goInstall } from "./install-gate-go.js";
 import { nixInstall, nixShellCommand } from "./install-gate-nix.js";
 import { unpinnedImageNotes } from "./install-gate-images.js";
 import { brewInstall } from "./install-gate-brew.js";
-import { githubRepoRef, notePipedPayloads } from "./install-gate-pipe-interp.js";
+import { zigInstall } from "./install-gate-zig.js";
+import { githubRepoRef, movingRefNote, notePipedPayloads } from "./install-gate-pipe-interp.js";
 import { releaseChains, releaseRefusal, type ReleaseChain } from "./install-gate-release.js";
 import { skillFolderRefusal } from "./install-gate-skill-dirs.js";
 import { refusalOf, type Refusal, type RefusalClass } from "./install-gate-next-step.js";
@@ -80,7 +81,7 @@ import {
 
 export { ownerRepoArg, explainUnverifiable };
 
-const REGISTRY_INSTALLS = [cargoInstall, goInstall, brewInstall, nixInstall];
+const REGISTRY_INSTALLS = [cargoInstall, goInstall, brewInstall, nixInstall, zigInstall];
 
 export interface InstallProbe {
   /** A covered install or an unresolved command carrier requires a gate decision. */
@@ -653,10 +654,12 @@ export function parseInstallCommand(command: string): InstallProbe {
     notes: [],
   };
   if (!command || typeof command !== "string") return probe;
-  for (const ref of repoFetchToShellRefs(command)) {
+  const fetchedScripts = repoFetchToShell(command);
+  for (const ref of fetchedScripts.refs) {
     probe.isInstall = true;
     probe.refs.push(ref);
   }
+  probe.notes.push(...fetchedScripts.notes);
 
   // Scan the command AND any commands hidden in $(…)/backticks/`-c '…'`, bounded
   // so a wrapper (`sh -c '…'`, `$(…)`) can't smuggle an install past the splitter.
@@ -693,6 +696,7 @@ export function parseInstallCommand(command: string): InstallProbe {
 
   // De-dup (npm i a a, or a && a).
   probe.refs = [...new Set(probe.refs)];
+  probe.notes = [...new Set(probe.notes)];
   probe.unverifiable = [...new Set(probe.unverifiable)];
   probe.runnerBinCandidates = [...new Set(probe.runnerBinCandidates)];
   probe.notes = [...new Set(probe.notes)];
@@ -833,7 +837,9 @@ function segmentShellTokens(segment: string): string[] {
   return tokens;
 }
 
-function fetchDownload(tokens: string[]): { output: string; refs: string[] } | null {
+function fetchDownload(
+  tokens: string[],
+): { output: string; refs: string[]; notes: string[] } | null {
   const bin = tokens[0];
   if (bin !== "curl" && bin !== "wget") return null;
   let output: string | undefined;
@@ -865,7 +871,8 @@ function fetchDownload(tokens: string[]): { output: string; refs: string[] } | n
   }
   if (!output || output === "-") return null;
   const refs = repoRefsFromUrls(urls.join(" "));
-  return refs.length ? { output, refs } : null;
+  const notes = urls.map(movingRefNote).filter((n): n is string => n !== null);
+  return refs.length ? { output, refs, notes } : null;
 }
 
 function shellScriptTarget(tokens: string[]): string | null {
@@ -885,19 +892,24 @@ function directScriptTarget(tokens: string[]): string | null {
   return first && /^[./~]/.test(first) ? first : null;
 }
 
-function repoFetchToShellRefs(command: string): string[] {
+function repoFetchToShell(command: string): { refs: string[]; notes: string[] } {
   const refs: string[] = []; // a script piped to a shell: install-gate-pipe-interp.ts
+  const notes: string[] = [];
 
-  const downloads = new Map<string, string[]>();
+  const downloads = new Map<string, { refs: string[]; notes: string[] }>();
   for (const segment of shellSegments(command)) {
     const tokens = segmentShellTokens(segment);
     if (tokens.length === 0) continue;
     const fetched = fetchDownload(tokens);
-    if (fetched) downloads.set(fetched.output, fetched.refs);
+    if (fetched) downloads.set(fetched.output, { refs: fetched.refs, notes: fetched.notes });
     const target = shellScriptTarget(tokens) ?? directScriptTarget(tokens);
-    if (target && downloads.has(target)) refs.push(...downloads.get(target)!);
+    const saved = target ? downloads.get(target) : undefined;
+    if (saved) {
+      refs.push(...saved.refs);
+      notes.push(...saved.notes);
+    }
   }
-  return [...new Set(refs)];
+  return { refs: [...new Set(refs)], notes: [...new Set(notes)] };
 }
 
 const SHELL_CHILDREN = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
