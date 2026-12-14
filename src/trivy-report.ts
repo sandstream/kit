@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { isDockerfileName } from "./check-iac-detect.js";
+import { isComposeName, isDockerfileName } from "./check-iac-detect.js";
 import {
   isOtherScannerFormat,
   reportText,
@@ -273,7 +273,9 @@ export function trivyConfigKey(type: string, rawPath: string): string {
 export function expectedTrivyConfigKey(path: string): string {
   const name = posix.basename(path);
   if (name.endsWith(".tf")) return trivyConfigKey("terraform", path);
-  return trivyConfigKey(isDockerfileName(name) ? "dockerfile" : "compose", path);
+  if (isDockerfileName(name)) return trivyConfigKey("dockerfile", path);
+  if (isComposeName(name)) return trivyConfigKey("compose", path);
+  return trivyConfigKey("cloudformation", path);
 }
 
 function applyConfigCoverage(
