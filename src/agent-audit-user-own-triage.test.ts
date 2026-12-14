@@ -28,6 +28,20 @@ describe("surfaceRows: kit's own triage skill copy is not malware-shaped", () =>
     const edited = `${body}\n# local edit\n`;
     assert.equal(flagged(surfaceRows(SHOWN, "user skill", edited)), true, "modified copy");
   });
+
+  it("audits bundled bytes under another skill or the wrong script name", () => {
+    const body = readFileSync(BUNDLED_PLUGIN_SCAN, "utf8");
+    for (const shown of [
+      SHOWN.replace("/triage/", "/another/"),
+      SHOWN.replace("plugin_scan.py", "triage.py"),
+    ]) {
+      const rows = surfaceRows(shown, "user skill", body);
+      assert.ok(
+        rows.some((row) => row.name === `malware-shaped user skill ${shown}`),
+        shown,
+      );
+    }
+  });
 });
 
 describe("runUserAgentAudit with the triage skill kit installed", () => {
