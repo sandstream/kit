@@ -38,7 +38,7 @@ describe("cmdSecurityGateReplay", () => {
           "security",
           "gate-replay",
           file,
-          "--candidate-deny=npm\\s+run\\s+deploy",
+          "--candidate-deny=npm run deploy",
           "--json",
         ]),
       );
@@ -51,24 +51,24 @@ describe("cmdSecurityGateReplay", () => {
     }
   });
 
-  it("rejects missing file argument or invalid regex", async () => {
+  it("rejects missing file argument or empty candidate deny pattern", async () => {
     const missing = await captureOutput(() =>
       cmdSecurityGateReplay(["node", "kit", "security", "gate-replay"]),
     );
     assert.equal(missing.ok, false);
     assert.match(missing.err, /Usage:/);
 
-    const badRegex = await captureOutput(() =>
+    const badPattern = await captureOutput(() =>
       cmdSecurityGateReplay([
         "node",
         "kit",
         "security",
         "gate-replay",
         "does-not-matter.jsonl",
-        "--candidate-deny=[unclosed",
+        "--candidate-deny=   ",
       ]),
     );
-    assert.equal(badRegex.ok, false);
-    assert.match(badRegex.err, /Invalid --candidate-deny/);
+    assert.equal(badPattern.ok, false);
+    assert.match(badPattern.err, /Invalid --candidate-deny/);
   });
 });

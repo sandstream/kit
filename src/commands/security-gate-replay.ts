@@ -14,7 +14,7 @@ import { c } from "../utils/colors.js";
 import { flagValue, hasFlag } from "../utils/flags.js";
 
 const USAGE =
-  "Usage: kit security gate-replay <file.jsonl> [--candidate-untriaged=deny|notice] [--candidate-deny=<regex>] [--json]";
+  "Usage: kit security gate-replay <file.jsonl> [--candidate-untriaged=deny|notice] [--candidate-deny=<substring>] [--json]";
 
 function parseUntriagedMode(raw: string | undefined): ReplayUntriagedMode | undefined | "invalid" {
   if (raw === undefined) return undefined;
@@ -22,13 +22,11 @@ function parseUntriagedMode(raw: string | undefined): ReplayUntriagedMode | unde
   return "invalid";
 }
 
-function compileDenyPattern(raw: string | undefined): RegExp[] | "invalid" {
-  if (!raw) return [];
-  try {
-    return [new RegExp(raw)];
-  } catch {
-    return "invalid";
-  }
+function parseDenyPatterns(raw: string | undefined): string[] | "invalid" {
+  if (raw === undefined) return [];
+  const trimmed = raw.trim();
+  if (!trimmed) return "invalid";
+  return [trimmed];
 }
 
 export async function cmdSecurityGateReplay(argv: readonly string[]): Promise<boolean> {
@@ -44,9 +42,9 @@ export async function cmdSecurityGateReplay(argv: readonly string[]): Promise<bo
     );
     return false;
   }
-  const patterns = compileDenyPattern(flagValue(argv, "--candidate-deny"));
+  const patterns = parseDenyPatterns(flagValue(argv, "--candidate-deny"));
   if (patterns === "invalid") {
-    console.error(`${c.red}Invalid --candidate-deny regular expression${c.reset}`);
+    console.error(`${c.red}Invalid --candidate-deny pattern (must be non-empty)${c.reset}`);
     return false;
   }
   let raw: string;

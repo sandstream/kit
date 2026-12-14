@@ -28,7 +28,7 @@ export interface GateReplayOptions {
   cwd?: string;
   baselineUntriagedScripts?: ReplayUntriagedMode;
   candidateUntriagedScripts?: ReplayUntriagedMode;
-  candidateDenyPatterns?: readonly RegExp[];
+  candidateDenyPatterns?: readonly (string | RegExp)[];
   /** Custom triage deps; defaults to deterministic offline pass-through so no network calls occur. */
   deps?: GateDeps;
 }
@@ -113,10 +113,18 @@ export function extractReplayCommands(jsonl: string): ExtractReplayResult {
 
 function matchedCandidatePattern(
   command: string,
-  patterns: readonly RegExp[] | undefined,
-): RegExp | undefined {
+  patterns: readonly (string | RegExp)[] | undefined,
+): string | undefined {
   if (!patterns || patterns.length === 0) return undefined;
-  return patterns.find((re) => re.test(command));
+  const lower = command.toLowerCase();
+  for (const pat of patterns) {
+    if (typeof pat === "string") {
+      if (pat.length > 0 && lower.includes(pat.toLowerCase())) return pat;
+    } else if (pat.test(command)) {
+      return pat.source;
+    }
+  }
+  return undefined;
 }
 
 function verdictReason(v: BashGateVerdict): { reason: string; refusal?: string } {
@@ -139,7 +147,7 @@ async function evaluateEntry(
       row: {
         line: entry.line,
         command: entry.command,
-        reason: `candidate deny pattern matched: ${patternHit.source}`,
+        reason: `candidate deny pattern matched: ${patternHit}`,
         refusal: "candidate policy",
       },
     };
