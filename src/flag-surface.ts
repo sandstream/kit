@@ -537,6 +537,8 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--approval",
     "--authority",
     "--base",
+    "--candidate-deny",
+    "--candidate-untriaged",
     "--checks",
     "--deep",
     "--exclude",
