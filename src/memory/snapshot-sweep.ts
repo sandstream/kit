@@ -62,6 +62,18 @@ function ownerPid(dir: string): number | undefined {
   }
 }
 
+function isStale(path: string, d: SweepDeps): boolean {
+  const info = lstatSync(path);
+  // lstat: a symlink with the prefix is not ours to follow or delete.
+  if (!info.isDirectory()) return false;
+  if (d.uid !== undefined && info.uid !== d.uid) return false;
+  const age = d.now() - info.mtimeMs;
+  const pid = ownerPid(path);
+  if (pid === undefined) return age > UNOWNED_MAX_AGE_MS;
+  if (pid === d.selfPid) return false;
+  return !d.alive(pid) || age > OWNED_MAX_AGE_MS;
+}
+
 /**
  * Delete stale snapshot directories under the temp root. Returns the removed paths.
  * Never throws: a failed sweep must not stop a backup.
@@ -79,17 +91,7 @@ export function sweepStaleSnapshots(overrides: Partial<SweepDeps> = {}): string[
     if (!name.startsWith(SNAPSHOT_PREFIX)) continue;
     const path = join(d.root, name);
     try {
-      const info = lstatSync(path);
-      // lstat: a symlink with the prefix is not ours to follow or delete.
-      if (!info.isDirectory()) continue;
-      if (d.uid !== undefined && info.uid !== d.uid) continue;
-      const age = d.now() - info.mtimeMs;
-      const pid = ownerPid(path);
-      const stale =
-        pid === undefined
-          ? age > UNOWNED_MAX_AGE_MS
-          : pid !== d.selfPid && (!d.alive(pid) || age > OWNED_MAX_AGE_MS);
-      if (!stale) continue;
+      if (!isStale(path, d)) continue;
       rmSync(path, { recursive: true, force: true });
       removed.push(path);
     } catch {
