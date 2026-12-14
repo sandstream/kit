@@ -512,7 +512,10 @@ async function runLinter(cwd: string, spec: LinterSpec): Promise<LinterRun> {
   const meta = { id: spec.id, label: spec.label };
   const bin = await resolveLinterBin(cwd, spec.bin);
   if (!bin) return { spec: meta, findings: [], didNotRun: true };
+  // The linter runs in the project it measures (`.` and the tsconfig lookup resolve there), not in
+  // kit's own working directory: a `cwd` from `kit_review` over MCP differs from it.
   const res = await execFileNoThrow(bin, spec.args, {
+    cwd,
     timeout: spec.timeout,
     maxBuffer: spec.maxBuffer,
   });
