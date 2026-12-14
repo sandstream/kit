@@ -110,7 +110,9 @@ describe("gha-composite-actions (runGhaAudit integration)", () => {
       rmTemp(dir);
     }
   });
+});
 
+describe("gha-composite-actions (pass and missing-manifest cases)", () => {
   it("passes cleanly when a referenced composite action has only safe pinned steps", () => {
     const dir = mkdtempSync(join(tmpdir(), "kit-gha-comp-ok-"));
     try {
