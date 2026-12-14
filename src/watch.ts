@@ -5,7 +5,7 @@
  * A missing source gives `unverified`, never an empty green list.
  */
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { kitConfig } from "./config.js";
 import {
@@ -16,9 +16,10 @@ import {
   type SecurityAlert,
   type Severity,
 } from "./security-prs.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
-const WATCH_CACHE = ".kit/watch.json";
-/** A daily watch whose cache is older than this has stopped running. */
+export const WATCH_CACHE_FILE = ".kit/watch.json";
+/** A daily watch cache is stale after this interval. */
 export const WATCH_STALE_MS = 48 * 3_600_000;
 
 export interface WatchCache {
@@ -56,26 +57,55 @@ function validRanked(v: unknown): RankedPr[] {
   return out;
 }
 
-/**
- * Read the cache written by `kit watch run`; null when absent or unreadable. The file sits
- * in the working tree, so a hostile checkout can plant it: only known severity and CI
- * values and integer PR numbers survive, and the repo name is not shown.
- */
-export function readWatchCache(cwd: string): WatchCache | null {
+type WatchCacheSnapshot =
+  | { status: "complete"; cache: WatchCache; text: string }
+  | { status: "missing" | "malformed" | "unavailable" };
+
+function parseWatchCache(text: string): WatchCache | null {
+  const c = JSON.parse(text) as Partial<WatchCache> | null;
+  if (!c || typeof c !== "object" || Array.isArray(c) || typeof c.at !== "string") return null;
+  const ranked = validRanked(c.ranked);
+  const rankingUnverified =
+    c.unverified !== undefined || !Array.isArray(c.ranked) || c.ranked.length !== ranked.length;
+  const reason =
+    typeof c.unverified === "string" && c.unverified ? c.unverified : "ranking unverified";
+  return {
+    at: c.at,
+    repo: typeof c.repo === "string" ? c.repo : "",
+    ranked,
+    ...(rankingUnverified ? { unverified: reason } : {}),
+    ...(typeof c.kevNote === "string" ? { kevNote: c.kevNote.slice(0, 200) } : {}),
+  };
+}
+
+/** Keep the accepted cache and its original bytes together for source reporting. */
+export function readWatchCacheSnapshot(cwd: string): WatchCacheSnapshot {
+  const path = resolve(cwd, WATCH_CACHE_FILE);
+  let bytes: Buffer | null;
   try {
-    const raw: unknown = JSON.parse(readFileSync(resolve(cwd, WATCH_CACHE), "utf8"));
-    const c = raw as Partial<WatchCache> | null;
-    if (!c || typeof c !== "object" || Array.isArray(c) || typeof c.at !== "string") return null;
-    return {
-      at: c.at,
-      repo: typeof c.repo === "string" ? c.repo : "",
-      ranked: validRanked(c.ranked),
-      ...(typeof c.unverified === "string" ? { unverified: c.unverified } : {}),
-      ...(typeof c.kevNote === "string" ? { kevNote: c.kevNote.slice(0, 200) } : {}),
-    };
+    assertNotSymlink(dirname(path));
+    bytes = readRegularFileBytesIfPresent(path);
+    if (bytes === null) {
+      return lstatSync(path, { throwIfNoEntry: false })
+        ? { status: "unavailable" }
+        : { status: "missing" };
+    }
   } catch {
-    return null;
+    return { status: "unavailable" };
   }
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+    const cache = parseWatchCache(text);
+    return cache ? { status: "complete", cache, text } : { status: "malformed" };
+  } catch {
+    return { status: "malformed" };
+  }
+}
+
+/** Read the cache written by `kit watch run` for existing status consumers. */
+export function readWatchCache(cwd: string): WatchCache | null {
+  const snapshot = readWatchCacheSnapshot(cwd);
+  return snapshot.status === "complete" ? snapshot.cache : null;
 }
 
 function assertNotSymlink(path: string): void {
@@ -89,7 +119,7 @@ function assertNotSymlink(path: string): void {
 
 /** Write the cache without following a symlink at `.kit` or `.kit/watch.json`. */
 export function writeWatchCache(cwd: string, cache: WatchCache): void {
-  const path = resolve(cwd, WATCH_CACHE);
+  const path = resolve(cwd, WATCH_CACHE_FILE);
   assertNotSymlink(dirname(path));
   mkdirSync(dirname(path), { recursive: true });
   assertNotSymlink(dirname(path));
@@ -100,11 +130,21 @@ export function writeWatchCache(cwd: string, cache: WatchCache): void {
   renameSync(tmp, path);
 }
 
+/** Accept a calendar-valid UTC cache timestamp with an age at or before now. */
+export function watchCacheAgeMs(at: string, now: number): number | undefined {
+  const parts = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,3}))?Z$/.exec(at);
+  if (!parts || parts[0] !== at || !Number.isFinite(now)) return undefined;
+  const milliseconds = Date.parse(at);
+  if (!Number.isFinite(milliseconds) || milliseconds > now) return undefined;
+  const canonical = parts[1] + "." + (parts[2] ?? "").padEnd(3, "0") + "Z";
+  return new Date(milliseconds).toISOString() === canonical ? now - milliseconds : undefined;
+}
+
 /** The status-line segment for a cache; null = stay quiet. */
 export function watchSegment(cache: WatchCache | null, now: number): string | null {
   if (!cache) return null;
-  const age = now - Date.parse(cache.at);
-  if (!Number.isFinite(age) || age > WATCH_STALE_MS) return "sec-prs:stale";
+  const age = watchCacheAgeMs(cache.at, now);
+  if (age === undefined || age > WATCH_STALE_MS) return "sec-prs:stale";
   if (cache.unverified) return "sec-prs:unverified";
   return securityPrsLine(cache.ranked);
 }
