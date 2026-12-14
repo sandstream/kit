@@ -1730,6 +1730,7 @@
         "--paste",
         "--read-only",
         "--readonly",
+        "--tools",
         "--version"
       ],
       "x-kit-args-modeled": true,
