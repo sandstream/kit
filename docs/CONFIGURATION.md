@@ -8,7 +8,7 @@ code in either direction.
 Everything below lives in `.kit.toml` at the project root. `kit config sections` prints the same
 list in the terminal, marking which ones this repo already declares.
 
-kit accepts **30 sections**.
+kit accepts **31 sections**.
 
 | Section | What it configures | Set up with |
 | --- | --- | --- |
@@ -37,6 +37,7 @@ kit accepts **30 sections**.
 | [`[skills]`](#skills) | Agent skills this project requires or offers, and the registry to fetch them from. | `kit skills` |
 | [`[standards]`](#standards) | The deterministic dev-standards gate, and whether it fails on net-new findings. | `kit standards` |
 | [`[supply_chain]`](#supply_chain) | Install-time triage settings: which package scopes count as internal, and the cooling period for new releases. | `kit supply-chain` |
+| [`[tests]`](#tests) | Opt-in rows of `kit check`'s tests dimension: `require_smoke` adds `smoke test present`, which looks for a spec tagged `@smoke` under `e2e/`, `tests/e2e/` or `smoke/`. | `kit check --category tests` |
 | [`[tools]`](#tools) | Tool versions this project requires, provisioned through mise. | `kit install` |
 | [`[update]`](#update) | Whether kit surfaces a newer published version, and whether it may self-update. | `kit upgrade --self` |
 | [`[upstream]`](#upstream) | Adds or overrides the release sources kit upstream watches: npm packages and GitHub repos per service, or disables a built-in one. | `kit upstream check` |
@@ -400,6 +401,19 @@ min_release_age_enforce = true
 ```
 
 Set up with `kit supply-chain`.
+
+## tests
+
+Opt-in rows of `kit check`'s tests dimension: `require_smoke` adds `smoke test present`, which looks for a spec tagged `@smoke` under `e2e/`, `tests/e2e/` or `smoke/`.
+
+**What it buys.** A project that says it has an end-to-end smoke test gets a row that warns when none is left, and fails under `--enforce-tests`. kit only reads the files; it runs no test runner. Unset, the row does not appear.
+
+```toml
+[tests]
+require_smoke = true
+```
+
+Set up with `kit check --category tests`.
 
 ## tools
 

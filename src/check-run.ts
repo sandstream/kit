@@ -286,6 +286,7 @@ export async function runCheckGate(opts: RunCheckOptions = {}): Promise<CheckRun
           // tree while every other dimension was being fixed to measure the governed one.
           cwd,
           enforce: opts.enforceTests,
+          requireSmoke: config.tests?.require_smoke === true,
           baseline: baselineGet(baseline, "tests", "untested_files"),
         }),
       )

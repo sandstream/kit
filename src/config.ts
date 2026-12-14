@@ -563,6 +563,10 @@ export interface kitConfig {
    * writing them is model work, scoring them would re-create the incentive the ledger removes.
    */
   decisions?: { require?: boolean };
+  /** `kit check`'s tests dimension. `require_smoke = true` adds the `smoke test present` row: a
+   *  spec tagged `@smoke` under `e2e/`, `tests/e2e/` or `smoke/` (src/check-tests.ts). Off by
+   *  default; the row then does not appear. */
+  tests?: { require_smoke?: boolean };
   /** `kit scope` thresholds (src/config-review.ts); unset, `kit scope` only reports. */
   review?: ReviewConfig;
   upstream?: Record<string, unknown>;
@@ -866,6 +870,7 @@ export const KNOWN_SECTIONS = new Set([
   "coverage", // [coverage] — control-coverage evidence (kit coverage)
   "decisions", // [decisions] — require a per-run decision ledger (kit decisions)
   "review", // [review] — opt-in kit scope thresholds
+  "tests", // [tests] — opt-in smoke-test row (kit check)
   "upstream", // [upstream.<id>] — release sources for kit upstream
 ]);
 
@@ -1015,6 +1020,7 @@ export const kitConfigSchema = z
       .optional(),
     decisions: z.object({ require: z.boolean().optional() }).passthrough().optional(),
     review: ReviewSchema,
+    tests: z.object({ require_smoke: z.boolean().optional() }).passthrough().optional(),
     upstream: z.record(z.string(), z.unknown()).optional(),
     update: z
       .object({
