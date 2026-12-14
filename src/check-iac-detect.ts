@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join, posix } from "node:path";
 
 /**
@@ -36,7 +36,6 @@ const CFN_SKIP_NAMES = new Set([
 ]);
 const CFN_EXT_RE = /\.(?:ya?ml|json|template)$/i;
 const CFN_MARKER_RE = /(?:"AWSTemplateFormatVersion"\s*:|^\s*AWSTemplateFormatVersion\s*:)/m;
-const CFN_MAX_BYTES = 256 * 1024;
 const CFN_SNIFF_CHARS = 1024;
 
 export function isComposeName(name: string): boolean {
@@ -59,8 +58,6 @@ function isIacFile(name: string): boolean {
 async function isCloudFormationFile(absPath: string, name: string): Promise<boolean> {
   if (!CFN_EXT_RE.test(name) || CFN_SKIP_NAMES.has(name)) return false;
   try {
-    const info = await stat(absPath);
-    if (!info.isFile() || info.size > CFN_MAX_BYTES) return false;
     const content = await readFile(absPath, "utf-8");
     return CFN_MARKER_RE.test(content.slice(0, CFN_SNIFF_CHARS));
   } catch {
