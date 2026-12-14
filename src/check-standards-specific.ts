@@ -1,25 +1,9 @@
 /**
  * kit standards — P2: the SPECIFIC (per-language) gate.
- *
- * Where the general gate (check-standards.ts) measures every stack the same way,
- * the specific gate delegates to each ecosystem's own canonical linter run in
- * check/report mode. kit already detects the language (stack-detector) and
- * provisions these tools; this maps the detected language → its linters, runs
- * them, and folds their findings into the same StandardsCheckResult verdict.
- *
- * P2 covers the four ecosystems kit provisions best:
- *   typescript (JS folded in) → eslint, tsc --noEmit
- *   python                    → ruff, mypy
- *   go                        → go vet, gofmt -l
- *   rust                      → cargo clippy, cargo fmt --check
- *
- * Same principles as P1: deterministic (a linter's exit + parsed findings, never a
- * model's judgment), baseline-aware (net-new gating on stable file:rule keys), and
- * warn-by-default / `--enforce` fail-closed. A linter that isn't installed is an
- * honest SETUP GAP (didNotRun), never a silent pass.
- *
- * Each linter is a declarative LinterSpec with a PURE parser (parseEslintJson,
- * parseTscOutput, …) unit-tested against fixture output — no tool needed.
+ * Delegates to each ecosystem's canonical linter (eslint/tsc/oxlint, ruff/mypy, go vet/gofmt,
+ * cargo clippy/fmt, rubocop, phpstan, ktlint, checkstyle, dotnet format, cppcheck) in report mode.
+ * Deterministic, baseline-aware, warn-by-default / `--enforce` fail-closed; missing tools report
+ * an honest SETUP GAP (`didNotRun`). Pure parsers are unit-tested against fixture output.
  */
 import { existsSync } from "node:fs";
 import { join, sep } from "node:path";
@@ -27,6 +11,7 @@ import { resolveToolBin } from "./utils/resolveTool.js";
 import { didNotRunDetail, linterRunFailure } from "./standards-specific-run-failure.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
 import type { StandardsCheckResult } from "./check-standards.js";
+import { OXLINT_SPEC, shouldRunOxlint } from "./standards-oxlint.js";
 
 /** A normalized finding from any specific linter. `line`/`rule` are best-effort. */
 export interface SpecificFinding {
@@ -40,7 +25,7 @@ export interface SpecificFinding {
 export const specificKey = (lang: string, tool: string, f: SpecificFinding): string =>
   `${lang}/${tool}:${f.file}${f.rule ? `#${f.rule}` : f.line ? `:${f.line}` : ""}`;
 
-interface LinterSpec {
+export interface LinterSpec {
   /** Short id, also the [standards.<lang>] toggle key. */
   id: string;
   /** Human label shown in the gate output. */
@@ -546,6 +531,7 @@ export async function scanSpecific(
 ): Promise<SpecificScanResult> {
   const specs = REGISTRY[language] ?? [];
   const active = specs.filter((s) => enabled?.[s.id] !== false);
+  if (language === "typescript" && shouldRunOxlint(cwd, enabled)) active.push(OXLINT_SPEC);
   const runs = await Promise.all(active.map((s) => runLinter(cwd, s)));
   return { language, runs };
 }
