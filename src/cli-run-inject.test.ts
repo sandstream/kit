@@ -43,6 +43,47 @@ function readEvents(cwd: string): { operation: string; metadata?: Record<string,
     .map((line) => JSON.parse(line) as { operation: string; metadata?: Record<string, unknown> });
 }
 
+describe("kit run per consumer", () => {
+  it("refreshes only the named service on restart and drops unrelated inherited keys", (t) => {
+    const config =
+      CONFIG +
+      'consumers = ["server:api","cloud:worker","ci:deploy"]\n' +
+      '[secrets.keys.OTHER]\nsource = "env"\nconsumers = ["server:other"]\n' +
+      '[env.prod.secrets.keys.PROD_ONLY]\nsource = "env"\n';
+    const f = fixture(t, config);
+    f.env.OTHER = "old-other-fixture";
+    f.env.PROD_ONLY = "other-environment";
+    const probe =
+      "console.log(process.env.DEMO_INJECT?.length, !process.env.OTHER && !process.env.PROD_ONLY)";
+    const run = (target: string) =>
+      f.run(["run", "--inject", "--consumer", target, "--", process.execPath, "-e", probe]);
+    const server = run("server:api");
+    assert.equal(server.status, 0, server.stderr);
+    assert.equal(server.stdout.trim(), VALUE.length + " true");
+    writeFileSync(join(f.cwd, ".kit.toml"), config.replace(VALUE, VALUE + "-new"));
+    for (const target of ["server:api", "cloud:worker", "ci:deploy"]) {
+      const updated = run(target);
+      assert.equal(updated.status, 0, updated.stderr);
+      assert.equal(updated.stdout.trim(), VALUE.length + 4 + " true");
+    }
+    assert.ok(!readEvents(f.cwd).some((e) => e.metadata?.name === "OTHER"));
+    assert.equal(existsSync(join(f.cwd, ".env.local")), false);
+  });
+  it("rejects unknown, missing, duplicate and unscoped consumer selections before starting a command", (t) => {
+    const f = fixture(t, CONFIG + 'consumers = ["server:api"]\n');
+    for (const options of [
+      ["--inject", "--consumer", "server:unknown"],
+      ["--inject", "--consumer"],
+      ["--consumer", "server:api"],
+      ["--inject", "--consumer", "server:api", "--consumer=server:api"],
+    ]) {
+      const r = f.run(["run", ...options, "--", process.execPath, "-e", "console.log('started')"]);
+      assert.notEqual(r.status, 0, r.stderr);
+      assert.doesNotMatch(r.stdout, /started/);
+    }
+  });
+});
+
 describe("kit run --inject", () => {
   it("passes a declared secret only in the child's environment, recorded and redacted", (t) => {
     const f = fixture(t);

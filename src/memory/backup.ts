@@ -46,6 +46,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { openSqlite } from "../utils/sqlite.js";
 import { getMemoryDbPath, getMemoryDir } from "./db.js";
+import { SNAPSHOT_PREFIX, sweepStaleSnapshots, writeSnapshotOwner } from "./snapshot-sweep.js";
 import { identityOf, sameIdentity } from "../utils/same-file.js";
 import { assertRecoveryCompatible } from "./pal-check-storage.js";
 import { assertActionDeletionsPreserved } from "./pal-recovery.js";
@@ -181,8 +182,11 @@ function withMemoryDbSnapshot<T>(
   use: (snapshot: string, bytes: number) => T,
 ): T {
   assertDistinctFiles(srcPath, outPath, true);
-  const dir = mkdtempSync(join(tmpdir(), "kit-memory-snapshot-"));
+  // A killed process skips the `finally` below, so clear what earlier runs left.
+  sweepStaleSnapshots();
+  const dir = mkdtempSync(join(tmpdir(), SNAPSHOT_PREFIX));
   try {
+    writeSnapshotOwner(dir);
     const snapshot = join(dir, "memory.db");
     writeFileSync(snapshot, "", { flag: "wx", mode: 0o600 });
     const db = openSqlite(srcPath, { readOnly: true });

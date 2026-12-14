@@ -4,7 +4,7 @@
  * `cmdSecrets` is the single top-level entry (registered in the COMMANDS dispatch
  * table in cli.ts); it routes `kit secrets <sub>` to the module-private handlers
  * below via process.argv[3]. Subcommands: validate, onecli, revoke-old, set,
- * propagate, purge-history, migrate, vault-migrate, sync, rotate, list, incident.
+ * propagate, purge-history, migrate, vault-migrate, sync, rotate, list, incident, rollout.
  *
  * `ensureSecretsBackend` intentionally stays in cli.ts (cmdLogin uses it).
  * Mirrors the scan.ts/security.ts extraction pattern: imports only sibling core
@@ -33,9 +33,9 @@ import {
   previewMatches,
   purgeHistory,
 } from "../secrets-purge-history.js";
+import { requestedTargets } from "../secrets-rotate.js";
 import {
   propagate,
-  parseTargets,
   propagationOptionsFromArgs,
   ALL_TARGETS,
   type PropagationOptions,
@@ -130,6 +130,7 @@ const SECRETS_SUBCOMMANDS: Record<string, () => Promise<boolean>> = {
   validate: () => cmdSecretsValidate(),
   list: () => cmdSecretsInventory("list"),
   incident: () => cmdSecretsInventory("incident"),
+  rollout: async () => (await import("../secrets-rollout-cli.js")).cmdSecretsRollout(),
   migrate: () => cmdSecretsMigrate(),
   "vault-migrate": () => cmdSecretsVaultMigrate(),
   rotate: () => cmdSecretsRotate(),
@@ -174,7 +175,7 @@ export async function cmdSecrets(): Promise<boolean> {
   if (process.argv[3] !== undefined && !process.argv[3].startsWith("-")) {
     console.error(`Unknown secrets subcommand: ${process.argv[3]}`);
     console.error(
-      `Usage: kit secrets [sync|validate|list|incident|migrate|vault-migrate|rotate|onecli|purge-history|propagate|set|revoke-old]`,
+      `Usage: kit secrets [sync|validate|list|incident|rollout|migrate|vault-migrate|rotate|onecli|purge-history|propagate|set|revoke-old]`,
     );
     return false;
   }
@@ -623,16 +624,9 @@ async function cmdSecretsPropagateStandalone(): Promise<boolean> {
     return false;
   }
 
-  const targetSpec = flagValue(args, "--to");
-  if (!targetSpec) {
-    console.error(`${c.red}--to <targets> required${c.reset}`);
-    return false;
-  }
-  const targets = parseTargets(targetSpec);
-  if (targets.length === 0) {
-    console.error(
-      `${c.red}--to: no valid targets in "${targetSpec}". Valid: ${ALL_TARGETS.join(", ")}${c.reset}`,
-    );
+  const targets = requestedTargets(args, "--to");
+  if (!targets?.length) {
+    console.error("--to: invalid destination list. Valid targets: " + ALL_TARGETS.join(", "));
     return false;
   }
 

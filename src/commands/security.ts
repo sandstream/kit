@@ -1,7 +1,7 @@
 /**
  * `kit security` command cluster (`cmdSecurity` routes `kit security <sub>` via process.argv[3]).
- * Subcommands: policy [init|add|check], scan-staged, scan-build, scan-transcripts, scan-outbound,
- * routes, costs, check-gitignore, verify-pull, incoming, prescan, prescan-diff, clear-cache.
+ * Subcommands: policy, scan-staged, scan-build, scan-transcripts, scan-outbound, routes,
+ * redact-har, costs, check-gitignore, verify-pull, incoming, prescan, prescan-diff, clear-cache.
  */
 import { resolve } from "node:path";
 import type { AuditOutcome, BaselineDiff } from "../advisory-baseline.js";
@@ -33,6 +33,7 @@ import { cmdSecurityVerifyPull } from "./security-verify-pull.js";
 import { cmdSecurityIncoming, SECURITY_INCOMING_USAGE } from "./security-incoming.js";
 import { cmdSecurityScanOutbound } from "./security-scan-outbound.js";
 import { cmdSecurityRoutes } from "./security-routes.js";
+import { cmdSecurityRedactHar } from "./security-redact-har.js";
 import { formatAdvisoryWithFixAge, lookupAdvisoryFixAges } from "../advisory-fix-age.js";
 import { CONTAIN_BEFORE_REVOKE } from "../contain-before-revoke.js";
 
@@ -42,6 +43,7 @@ const DELEGATED_SUBCOMMANDS: Record<string, () => boolean | Promise<boolean>> = 
   incoming: () => cmdSecurityIncoming(process.argv.slice(4)),
   "scan-outbound": () => cmdSecurityScanOutbound(process.argv),
   routes: () => cmdSecurityRoutes(process.argv),
+  "redact-har": () => cmdSecurityRedactHar(process.argv),
 };
 
 function delegatedSubcommand(sub: string | undefined) {
