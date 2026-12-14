@@ -15,7 +15,9 @@
  *     read (a symlink, a directory, no permission);
  *   - **disguised-commit**: one of the newest 50 commits copies its parent's message and author date
  *     and touches a launcher or its file (src/triage-clone-history.ts);
- *   - **unread-surface**: a launcher config kit could not read, so it is not reported clean.
+ *   - **unread-surface**: a launcher config kit could not read, so it is not reported clean;
+ *   - **committed-executable**: an executable or compiled file is tracked (src/tracked-binaries.ts).
+ *     The clone's own `.kit.toml` cannot accept one here: whoever wrote the tree wrote that file too.
  *
  * Deterministic and offline; nothing in the tree is run, and no model is asked.
  */
@@ -24,6 +26,7 @@ import { isAbsolute, join, relative } from "node:path";
 
 import { readLaunchers, type Launcher } from "./triage-clone-readers.js";
 import { disguisedCommits, type GitRun, type HistoryResult } from "./triage-clone-history.js";
+import { EXECUTABLE_KINDS, listTrackedBinaries } from "./tracked-binaries.js";
 
 /** A script at or above this size behind a run-on-open launcher is a warning (the loader was 6.9–7.5 MB). */
 export const LARGE_SCRIPT_BYTES = 1_000_000;
@@ -40,7 +43,8 @@ export interface Surface extends Omit<Launcher, "scripts"> {
   scripts: ScriptRef[];
 }
 
-export type Signature = "shared-script" | "large-script" | "disguised-commit" | "unread-surface";
+export type Signature =
+  "shared-script" | "large-script" | "disguised-commit" | "unread-surface" | "committed-executable";
 
 export interface CloneWarning {
   signature: Signature;
@@ -161,6 +165,17 @@ function largeScripts(surfaces: Surface[]): CloneWarning[] {
   return [...out.values()];
 }
 
+/** One warning per tracked executable or compiled file; archives are left to `kit check`. */
+function executableWarnings(root: string, git: GitRun | undefined): CloneWarning[] {
+  return listTrackedBinaries(root, git)
+    .binaries.filter((b) => EXECUTABLE_KINDS.has(b.kind))
+    .map((b) => ({
+      signature: "committed-executable",
+      detail: `${b.path} is a committed ${b.kind} (${b.size} bytes) that no diff shows; run it only after checking where it comes from`,
+      files: [b.path],
+    }));
+}
+
 function historyWarnings(h: HistoryResult): CloneWarning[] {
   return h.disguised.map((d) => ({
     signature: "disguised-commit",
@@ -200,6 +215,7 @@ export function triageClone(dir: string, opts: CloneOptions = {}): CloneReport {
     ...sharedScripts(surfaces),
     ...largeScripts(surfaces),
     ...historyWarnings(history),
+    ...executableWarnings(root, opts.git),
     ...read.unread.map((f): CloneWarning => ({
       signature: "unread-surface",
       detail: `${f} exists but could not be read (over 1 MB, not a file, or no permission); it is not reported clean`,
