@@ -21,14 +21,20 @@
  * their user-level folders), where a skill was absent with no word said (kit-research
  * unslop-anything-vs-kit, ub-mode-vs-kit). A project folder the table marks unread is named.
  */
-import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { codexHome } from "./agent-audit-user.js";
+import { codexHome, shownIn } from "./agent-audit-user.js";
 import type { SecurityCheckResult } from "./security-types.js";
-import { parseSkillManifest, skillInvocationPosture, type SkillManifest } from "./skill/test.js";
+import {
+  parseSkillManifestWithToolSource,
+  skillInvocationPosture,
+  type SkillManifest,
+} from "./skill/test.js";
 import { shown } from "./agent-trifecta.js";
 import { executablesRow } from "./agent-executables.js";
 import { pathsReadBy, pathsUnreadBy, shownPath } from "./utils/harness-paths.js";
+import { reportedPositionOrLabels, validatedFindingFile } from "./reported-source-evidence.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 type SkillScope = "project" | "user";
 
@@ -70,11 +76,101 @@ function realOrSelf(path: string): string {
   }
 }
 
-function readManifest(path: string): SkillManifest | null {
+type AllowedToolsDeclaration = { line: number; value: string };
+type ManifestRead = {
+  manifest: SkillManifest | null;
+  status: "complete" | "malformed" | "unavailable";
+  allowedToolsLine?: number;
+};
+
+interface CheckedSkillPosture extends SkillPosture {
+  source: ManifestRead;
+  file: string;
+}
+
+/** Accept the flat scalar and list forms understood by the skill manifest parser. */
+function supportedToolItem(value: string): boolean {
+  const item = value.trim();
+  const quote = item[0];
+  const quoted = quote === "'" || quote === '"';
+  if (quoted ? !item.endsWith(quote) : /:\s/.test(item)) return false;
+  const tool = quoted ? item.slice(1, -1) : item;
+  return /^(?:\*|[A-Za-z0-9_][\w.-]*(?:\([^(),[\]{}'"#\\]*\))?)$/.test(tool);
+}
+
+function supportedToolsValue(value: string): boolean {
+  const text = value.trim();
+  const bracketed = text.startsWith("[");
+  if (bracketed !== text.endsWith("]")) return false;
+  const list = bracketed ? text.slice(1, -1).trim() : text;
+  return (
+    list === "" || (bracketed ? list.replace(/,$/, "") : list).split(",").every(supportedToolItem)
+  );
+}
+
+const FRONTMATTER_KEY = /^[A-Za-z0-9_-]+:/;
+const EMPTY_OR_COMMENT = /^[ \t]*(?:#.*)?$/;
+
+// List items must be contiguous because the manifest parser stops at the first other line.
+function supportedToolsBlock(lines: string[], inline: boolean): boolean {
+  let separated = false;
+  let indent: string | undefined;
+  for (const line of lines) {
+    if (EMPTY_OR_COMMENT.test(line)) {
+      separated = true;
+      continue;
+    }
+    if (FRONTMATTER_KEY.test(line)) return true;
+    const item = /^( +)-[ \t]+(.+)$/.exec(line);
+    if (inline || separated || !item || (indent && indent !== item[1])) return false;
+    if (!supportedToolItem(item[2])) return false;
+    indent = item[1];
+  }
+  return true;
+}
+
+function readableDeclaration(text: string, declaration?: AllowedToolsDeclaration): boolean {
+  const lines = text.split("\n");
+  if (!/^---(?:[ \t]|$)/.test(lines[0].trim())) return true;
+  if (lines[0] !== "---") return false;
+  const closing = lines.findIndex((line, index) => index > 0 && line.startsWith("---"));
+  if (closing < 0 || lines[closing] !== "---") return false;
+  const header = lines.slice(1, closing);
+  const firstKey = header.find((line) => !EMPTY_OR_COMMENT.test(line));
+  if (firstKey !== undefined && !FRONTMATTER_KEY.test(firstKey)) return false;
+  if (
+    header.some(
+      (line) => /^[^ \t]/.test(line) && !EMPTY_OR_COMMENT.test(line) && !FRONTMATTER_KEY.test(line),
+    )
+  ) {
+    return false;
+  }
+  if (!declaration) return true;
+  if (declaration.line > closing || !supportedToolsValue(declaration.value)) return false;
+  return supportedToolsBlock(
+    lines.slice(declaration.line, closing),
+    declaration.value.trim() !== "",
+  );
+}
+
+function readManifest(path: string): ManifestRead {
+  let bytes: Buffer | null;
   try {
-    return parseSkillManifest(readFileSync(path, "utf8"));
+    bytes = readRegularFileBytesIfPresent(path);
   } catch {
-    return null;
+    return { manifest: null, status: "unavailable" };
+  }
+  if (bytes === null) return { manifest: null, status: "unavailable" };
+  try {
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/\r\n/g, "\n");
+    const { manifest, declaration } = parseSkillManifestWithToolSource(text);
+    return {
+      manifest,
+      status: readableDeclaration(text, declaration) ? "complete" : "malformed",
+      allowedToolsLine: declaration?.line,
+    };
+  } catch {
+    return { manifest: null, status: "malformed" };
   }
 }
 
@@ -108,7 +204,21 @@ export function readSkillPostures(
   home: string,
   env: Record<string, unknown> = {},
 ): SkillPosture[] {
-  const out: SkillPosture[] = [];
+  return checkedSkillPostures(cwd, home, env).map(({ scope, dir, base, manifest, path }) => ({
+    scope,
+    dir,
+    base,
+    manifest,
+    path,
+  }));
+}
+
+function checkedSkillPostures(
+  cwd: string,
+  home: string,
+  env: Record<string, unknown>,
+): CheckedSkillPosture[] {
+  const out: CheckedSkillPosture[] = [];
   const seen = new Set<string>();
   for (const [scope, abs, base] of skillBases(cwd, home, env)) {
     for (const dir of skillDirs(abs)) {
@@ -116,7 +226,16 @@ export function readSkillPostures(
       const real = realOrSelf(file);
       if (seen.has(real)) continue;
       seen.add(real);
-      out.push({ scope, dir, base, manifest: readManifest(file), path: join(abs, dir) });
+      const source = readManifest(real);
+      out.push({
+        scope,
+        dir,
+        base,
+        manifest: source.manifest,
+        path: join(abs, dir),
+        source,
+        file: shownIn(base, abs, file),
+      });
     }
   }
   return out;
@@ -163,16 +282,49 @@ function postureLabel(p: SkillPosture): string {
   return `skill ${shown(p.dir)} (${p.scope}${where})`;
 }
 
-function postureRow(p: SkillPosture): SecurityCheckResult {
+function postureFinding(
+  p: CheckedSkillPosture,
+  label: string,
+  detail: string,
+): SecurityCheckResult {
+  const file = validatedFindingFile(p.file);
+  const line = p.source.allowedToolsLine;
+  const pattern =
+    line === undefined ? "skill-allowed-tools-default" : "skill-allowed-tools-wildcard";
+  const evidence = reportedPositionOrLabels(file, file === undefined ? undefined : line, pattern);
+  return {
+    ...row("warn", label, detail),
+    hasFindings: true,
+    ...(evidence.status === "located"
+      ? { expectedLocatedFindingCount: 1 }
+      : { expectedReportedFindingCount: 1 }),
+    findingSources: [{ evidence }],
+  };
+}
+
+function postureRow(p: CheckedSkillPosture): SecurityCheckResult {
   const label = postureLabel(p);
-  if (!p.manifest) return row("warn", label, "SKILL.md could not be read");
+  if (p.source.status !== "complete" || !p.manifest) {
+    return {
+      ...row(
+        "warn",
+        label,
+        p.source.status === "malformed"
+          ? "SKILL.md tool declaration could not be verified"
+          : "SKILL.md could not be read",
+      ),
+      scanIncomplete: true,
+      didNotRun: true,
+      evidenceStatus: p.source.status === "malformed" ? "malformed" : "unavailable",
+    };
+  }
   const tools = toolsPhrase(p.manifest);
   const detail = `${tools.text}; ${skillInvocationPosture(p.manifest)}`;
-  return row(tools.wildcard ? "warn" : "pass", label, detail);
+  return tools.wildcard ? postureFinding(p, label, detail) : row("pass", label, detail);
 }
 
 /** The posture row, then a row naming any native executable in the skill's folder. */
-function postureRows(p: SkillPosture): SecurityCheckResult[] {
+function postureRows(p: CheckedSkillPosture): SecurityCheckResult[] {
   const executables = executablesRow(postureLabel(p), p.path);
   return executables ? [postureRow(p), executables] : [postureRow(p)];
 }
@@ -187,7 +339,7 @@ export function runAgentSkillPosture(
   home: string,
   env: Record<string, unknown> = {},
 ): SecurityCheckResult[] {
-  const postures = readSkillPostures(cwd, home, env);
+  const postures = checkedSkillPostures(cwd, home, env);
   const unread = unreadSkillFolders(cwd);
   const unreadRows = unread.length
     ? [
