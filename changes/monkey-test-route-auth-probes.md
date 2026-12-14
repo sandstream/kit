@@ -1,4 +1,3 @@
----
-type: minor
----
-Wire `buildRouteInventory()` into `kit monkey-test plan` and `kit monkey-test run`: auto-require auth roles when `admin` or `auth-flow` routes are discovered, and run bounded read-only unauthenticated HTTP probes on `admin` and `id-param` routes against the local server.
+### Added
+
+- **Route-inventory authz probes in `kit monkey-test`.** Wire `buildRouteInventory()` into `kit monkey-test plan` (auto-requiring auth roles on `admin`/`auth-flow` routes) and `kit monkey-test run` (bounded read-only unauthenticated HTTP probes on `admin` and `id-param` routes).
