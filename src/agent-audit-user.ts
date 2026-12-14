@@ -25,14 +25,13 @@
  * enabled its plugin in both agents with no agent tool call (kit-research
  * `postman-agent-plugin-auto-install-vs-kit`).
  */
-import { createHash } from "node:crypto";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, sep } from "node:path";
 import { agentConfigSecretRow } from "./check-finding-evidence.js";
 import type { SecurityCheckResult } from "./security-types.js";
 import { auditHookBody, auditMcpStdio, auditSettingsCommands } from "./agent-audit.js";
 import { hookScriptRows } from "./agent-hook-scripts.js";
-import { bundledTriageDigests } from "./triage.js";
+import { matchesBundledTriageFile } from "./triage.js";
 import { readInstructionFile, scanInstructionText } from "./instruction-scan.js";
 import { pluginLabel, pluginRows, userPlugins, type UserPlugin } from "./agent-user-plugins.js";
 import { pathsReadBy, shownPath } from "./utils/harness-paths.js";
@@ -251,16 +250,8 @@ function isVendored(shown: string): boolean {
   return shown.split("/").includes("node_modules");
 }
 
-/**
- * The file is kit's own triage skill copy, byte for byte (`installBundledTriageSkill` writes it to
- * `~/.claude/skills/triage`). Its scanners hold the patterns they detect, so the malware analyzer
- * flagged `plugin_scan.py`. Re-encoding the text gives the original bytes only when the file was
- * valid UTF-8, so a copy with any byte changed still gets every row.
- */
-function isKitTriageCopy(body: string): boolean {
-  const digest = createHash("sha256").update(Buffer.from(body, "utf8")).digest("hex");
-  return bundledTriageDigests().has(digest);
-}
+// Display paths use forward slashes on all platforms. Only Kit's installed skill qualifies.
+const TRIAGE_PREFIX = "~/.claude/skills/triage/";
 
 /** Secret labels that match any "name, then value" shape rather than a known token format. */
 const GENERIC_SECRET_LABELS = new Set(["keyed-secret", "kv-secret", "url-query-token"]);
@@ -268,7 +259,12 @@ const GENERIC_SECRET_LABELS = new Set(["keyed-secret", "kv-secret", "url-query-t
 /** One file's rows from the project audit's analyzers. Pure, apart from reading kit's own package. */
 export function surfaceRows(shown: string, label: string, body: string): SecurityCheckResult[] {
   const rows: SecurityCheckResult[] = [];
-  if (isKitTriageCopy(body)) return rows;
+  if (
+    label === "user skill" &&
+    shown.startsWith(TRIAGE_PREFIX) &&
+    matchesBundledTriageFile(shown.slice(TRIAGE_PREFIX.length), body)
+  )
+    return rows;
   if (!isVendored(shown)) {
     const plugin = label === "plugin file";
     const secret = agentConfigSecretRow(shown, body, {
