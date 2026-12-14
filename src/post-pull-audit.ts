@@ -10,6 +10,7 @@ import { isUtf8 } from "node:buffer";
 import { redactSecrets } from "./utils/redactSecrets.js";
 import { locateSecretMatches, type EvidencedSecret } from "./finding-evidence.js";
 import { exec } from "./utils/exec.js";
+import { safeGitArgs, safeGitRefArgs } from "./utils/git-args.js";
 import { agentFilesIn } from "./pull-agent-files.js";
 import { launchesIn, runTargets, type Launch, type PulledRun } from "./pull-agent-runs.js";
 
@@ -90,7 +91,7 @@ async function resolveCommit(
   try {
     const { stdout } = await exec(
       "git",
-      ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`],
+      safeGitRefArgs(["rev-parse", "--verify"], [`${ref}^{commit}`]),
       {
         cwd,
         timeout: 5_000,
@@ -137,11 +138,15 @@ async function snapshot(
   report: PullAuditReport,
 ): Promise<Snapshot | null> {
   try {
-    const { stdout } = await exec("git", ["ls-tree", "-r", "-z", "--full-tree", ref], {
-      cwd,
-      timeout: 10_000,
-      encoding: "buffer",
-    });
+    const { stdout } = await exec(
+      "git",
+      safeGitRefArgs(["ls-tree", "-r", "-z", "--full-tree"], [ref]),
+      {
+        cwd,
+        timeout: 10_000,
+        encoding: "buffer",
+      },
+    );
     if (!isUtf8(stdout)) {
       inspectionError(report, {
         code: "invalid-path-encoding",
@@ -192,7 +197,7 @@ async function readFile(
     });
   } else {
     try {
-      const { stdout } = await exec("git", ["cat-file", "blob", entry.oid], {
+      const { stdout } = await exec("git", safeGitArgs(["cat-file", "blob", entry.oid]), {
         cwd,
         timeout: 5_000,
         maxBuffer: 5 * 1024 * 1024,
@@ -314,7 +319,10 @@ export async function defaultPullBase(
   const [orig, head] = await Promise.all([rev("ORIG_HEAD"), rev("HEAD")]);
   if (orig && head && orig !== head) {
     try {
-      await exec("git", ["merge-base", "--is-ancestor", orig, head], { cwd, timeout: 5_000 });
+      await exec("git", safeGitRefArgs(["merge-base", "--is-ancestor"], [orig, head]), {
+        cwd,
+        timeout: 5_000,
+      });
       return { base: "ORIG_HEAD", fallback: false };
     } catch {
       /* not an ancestor: fall through */
@@ -399,7 +407,10 @@ async function blobSize(tree: Snapshot, file: string, cwd: string): Promise<numb
   const entry = tree.files.get(file);
   if (!entry) return null;
   try {
-    const { stdout } = await exec("git", ["cat-file", "-s", entry.oid], { cwd, timeout: 5_000 });
+    const { stdout } = await exec("git", safeGitArgs(["cat-file", "-s", entry.oid]), {
+      cwd,
+      timeout: 5_000,
+    });
     const n = Number(String(stdout).trim());
     return Number.isFinite(n) ? n : null;
   } catch {

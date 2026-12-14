@@ -19,21 +19,9 @@
  */
 import type { SecurityCheckResult } from "./security-types.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
+import { safeGitArgs } from "./utils/git-args.js";
 
 const NAME = "unpublished commits";
-
-/**
- * `kit check` runs in repositories it does not trust. Repo-local config must not start a
- * program: no fsmonitor hook, and plumbing (`rev-list`) that verifies no signature.
- */
-const HARDEN = [
-  "-c",
-  "core.fsmonitor=false",
-  "-c",
-  "log.showSignature=false",
-  "-c",
-  "gpg.program=false",
-];
 
 /** Limits from the global rule "publish continuously": 20 commits, one day, and a sane worktree count. */
 export const MAX_UNPUBLISHED_COMMITS = 20;
@@ -77,7 +65,7 @@ export function unpublishedRow(state: UnpublishedState, now: number): SecurityCh
 /** Measures `root`; null outside a git work tree or when the repository has no remote. */
 async function measure(root: string, env: NodeJS.ProcessEnv): Promise<UnpublishedState | null> {
   const opts = { cwd: root, env: { ...env, GIT_OPTIONAL_LOCKS: "0" }, timeout: 20_000 };
-  const git = (args: string[]) => execFileNoThrow("git", [...HARDEN, ...args], opts);
+  const git = (args: string[]) => execFileNoThrow("git", safeGitArgs(args), opts);
   const inside = await git(["rev-parse", "--is-inside-work-tree"]);
   if (!inside.ok || inside.stdout.trim() !== "true") return null;
   const remotes = await git(["remote"]);
