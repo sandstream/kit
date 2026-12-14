@@ -215,6 +215,13 @@ export const CONFIG_SECTIONS: Record<string, ConfigSection> = {
     example: "[review]\nmax_growth = 2.0\nmax_new_files = 10\nmax_test_share = 0.5\nmax_behind = 5",
     command: "kit scope",
   },
+  tests: {
+    purpose:
+      "Opt-in rows of `kit check`'s tests dimension: `require_smoke` adds `smoke test present`, which looks for a spec tagged `@smoke` under `e2e/`, `tests/e2e/` or `smoke/`.",
+    buys: "A project that says it has an end-to-end smoke test gets a row that warns when none is left, and fails under `--enforce-tests`. kit only reads the files; it runs no test runner. Unset, the row does not appear.",
+    example: "[tests]\nrequire_smoke = true",
+    command: "kit check --category tests",
+  },
   upstream: {
     purpose:
       "Adds or overrides the release sources kit upstream watches: npm packages and GitHub repos per service, or disables a built-in one.",
