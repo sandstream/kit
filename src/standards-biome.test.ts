@@ -137,13 +137,17 @@ describe("which of eslint and biome a project configures", () => {
 
   it("scanSpecific runs biome instead of eslint in a biome project", async () => {
     const dir = project("scan-biome", { "biome.json": "{}" });
-    const ids = (await scanSpecific(dir, "typescript", { tsc: false })).runs.map((r) => r.spec.id);
+    const ids = (await scanSpecific(dir, "typescript", { tsc: false, knip: false })).runs.map(
+      (r) => r.spec.id,
+    );
     assert.deepEqual(ids, ["biome"]);
   });
 
   it("scanSpecific keeps eslint in a project without biome", async () => {
     const dir = project("scan-plain", { "package.json": "{}" });
-    const ids = (await scanSpecific(dir, "typescript", { tsc: false })).runs.map((r) => r.spec.id);
+    const ids = (await scanSpecific(dir, "typescript", { tsc: false, knip: false })).runs.map(
+      (r) => r.spec.id,
+    );
     assert.deepEqual(ids, ["eslint"]);
   });
 });

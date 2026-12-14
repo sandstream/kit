@@ -89,16 +89,19 @@ describe("runStandardsGate — which dimensions run for each category", () => {
         SUPPRESSIONS,
         "typescript: eslint",
         "typescript: tsc --noEmit",
-        "typescript: type strictness",
+        "typescript: knip (dead code)",
       ],
     ],
     ["general", ["complexity (lizard)", "duplication (jscpd)", "file size (scc)", SUPPRESSIONS]],
-    ["specific", ["typescript: eslint", "typescript: tsc --noEmit", "typescript: type strictness"]],
+    [
+      "specific",
+      ["typescript: eslint", "typescript: tsc --noEmit", "typescript: knip (dead code)"],
+    ],
     [
       "typescript",
-      ["typescript: eslint", "typescript: tsc --noEmit", "typescript: type strictness"],
+      ["typescript: eslint", "typescript: tsc --noEmit", "typescript: knip (dead code)"],
     ],
-    ["python", ["python: ruff", "python: mypy", "python: type strictness"]],
+    ["python", ["python: ruff", "python: mypy", "python: vulture (dead code)"]],
     ["go", ["go: go vet", "go: gofmt -l"]],
     ["rust", ["rust: cargo clippy", "rust: cargo fmt --check"]],
     ["plugins", []],
@@ -114,10 +117,9 @@ describe("runStandardsGate — which dimensions run for each category", () => {
         assert.equal(r.ok, true);
         // The suppression count needs no tool, so it runs (and passes) in a bare repo.
         const ran = expected.includes(SUPPRESSIONS) ? 1 : 0;
-        // Type strictness reads config and needs no tool, so it is never a setup gap.
-        const strictness = expected.filter((n) => n.endsWith("type strictness")).length;
-        assert.equal(r.summary.setupGaps, expected.length - ran - strictness);
-        // Only the suppression count passes; python's strictness row warns (mypy is not strict).
+        // An absent optional dead-code linter is a "not checked" skip, not a setup gap.
+        const skips = expected.filter((n) => n.endsWith("(dead code)")).length;
+        assert.equal(r.summary.setupGaps, expected.length - ran - skips);
         assert.equal(r.summary.passed, ran);
       } finally {
         dropFixture(f);

@@ -273,6 +273,7 @@ export interface PolicyConfig {
   untriaged_scripts?: "notice" | "deny";
   /** Opt-in data-residency allowlist of HTTPS model endpoint hosts/suffixes checked by agent-audit. */
   allowed_model_endpoints?: string[];
+  ask_commands?: string[];
 }
 
 export interface GovernanceAuditConfig {
@@ -995,6 +996,7 @@ export const kitConfigSchema = z
         untriaged_scripts: z.enum(["notice", "deny"]).optional(),
         agent_writes: z.record(z.string(), z.array(z.string())).optional(),
         allowed_model_endpoints: z.array(z.string()).optional(),
+        ask_commands: z.array(z.string()).optional(),
       })
       .passthrough()
       .optional(),
