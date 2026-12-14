@@ -34,6 +34,7 @@ import {
   TEST_ORACLE_NOTES,
   type TestOracleChange,
 } from "./scope-test-oracle.js";
+import { loosenedSettings, LOOSENED_NOTE, type LoosenedSetting } from "./scope-loosened.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
 /**
@@ -65,6 +66,8 @@ export interface ScopeReport {
   fakedCalls: FakedCall[];
   /** Test-oracle changes: assertions lost, constant assertions, skips, collection (base..head). */
   testOracle: TestOracleChange[];
+  /** Check settings the branch loosened, base..head: strict types off, a .kit.toml limit raised (src/scope-loosened.ts). */
+  loosened: LoosenedSetting[];
   /** Blocks of added lines removed and re-added later, per file (first-parent). */
   roundTrips: RoundTrips;
   /** Commits `ref` has that the head does not, as of the last fetch of `ref`. Report only. */
@@ -234,8 +237,9 @@ export async function measureScope(options: ScopeOptions): Promise<ScopeReport> 
     testShare: ratio(test, all),
     fakedCalls: await fakedCalls(cwd, base, head, isTest, trips),
     testOracle: await testOracleChanges(cwd, base, head, isTest),
+    loosened: await loosenedSettings(cwd, base, head),
     roundTrips: trips,
     behind: { ref: baseRef, commits: behind },
-    notes: [...SIGNAL_NOTES, ...TEST_ORACLE_NOTES],
+    notes: [...SIGNAL_NOTES, ...TEST_ORACLE_NOTES, LOOSENED_NOTE],
   };
 }
