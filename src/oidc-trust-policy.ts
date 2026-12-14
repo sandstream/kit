@@ -40,39 +40,47 @@ const OIDC_RULE = {
 
 interface OidcProvider {
   name: string;
-  hostRe: RegExp;
-  subKeyRe: RegExp;
-  broadSubRe: RegExp;
+  hostToken: string;
+  subKeyToken: string;
+  broadSubPatterns: readonly RegExp[];
 }
 
 const OIDC_PROVIDERS: readonly OidcProvider[] = [
   {
     name: "GitHub Actions",
-    hostRe: /token\.actions\.githubusercontent\.com/i,
-    subKeyRe: /token\.actions\.githubusercontent\.com:sub/i,
-    broadSubRe:
-      /["'](?:\*|repo:\*(?::\*)?|repo:[A-Za-z0-9_.-]+\/\*(?::\*)?)["']|(?::\s*)(?:\*|repo:\*(?::\*)?|repo:[A-Za-z0-9_.-]+\/\*(?::\*)?)\s*(?:#.*)?$/i,
+    hostToken: "token.actions.githubusercontent.com",
+    subKeyToken: "token.actions.githubusercontent.com:sub",
+    broadSubPatterns: [
+      /["'](?:\*|repo:\*(?::\*)?|repo:[A-Za-z0-9_.-]+\/\*(?::\*)?)["']/i,
+      /:\s*(?:\*|repo:\*(?::\*)?|repo:[A-Za-z0-9_.-]+\/\*(?::\*)?)\s*(?:#.*)?$/i,
+    ],
   },
   {
     name: "GitLab CI",
-    hostRe: /\bgitlab\.com\b/i,
-    subKeyRe: /gitlab\.com:sub/i,
-    broadSubRe:
-      /["'](?:\*|project_path:\*(?::\*)?|project_path:[A-Za-z0-9_.-]+\/\*(?::\*)?)["']|(?::\s*)(?:\*|project_path:\*(?::\*)?|project_path:[A-Za-z0-9_.-]+\/\*(?::\*)?)\s*(?:#.*)?$/i,
+    hostToken: "gitlab.com",
+    subKeyToken: "gitlab.com:sub",
+    broadSubPatterns: [
+      /["'](?:\*|project_path:\*(?::\*)?|project_path:[A-Za-z0-9_.-]+\/\*(?::\*)?)["']/i,
+      /:\s*(?:\*|project_path:\*(?::\*)?|project_path:[A-Za-z0-9_.-]+\/\*(?::\*)?)\s*(?:#.*)?$/i,
+    ],
   },
 ];
 
-function firstMatchLine(lines: readonly string[], re: RegExp): number {
-  const idx = lines.findIndex((line) => re.test(line));
+function containsToken(text: string, token: string): boolean {
+  return text.toLowerCase().includes(token);
+}
+
+function firstTokenLine(lines: readonly string[], token: string): number {
+  const idx = lines.findIndex((line) => containsToken(line, token));
   return idx >= 0 ? idx + 1 : 1;
 }
 
 function findBroadSubLine(lines: readonly string[], provider: OidcProvider): number | null {
   for (let i = 0; i < lines.length; i++) {
-    if (!provider.subKeyRe.test(lines[i]!)) continue;
+    if (!containsToken(lines[i]!, provider.subKeyToken)) continue;
     const window = lines.slice(i, Math.min(lines.length, i + 6));
     for (let j = 0; j < window.length; j++) {
-      if (provider.broadSubRe.test(window[j]!)) return i + j + 1;
+      if (provider.broadSubPatterns.some((re) => re.test(window[j]!))) return i + j + 1;
     }
   }
   return null;
@@ -85,10 +93,10 @@ export function auditOidcTrustPolicy(content: string, file: string): SecurityChe
   const out: SecurityCheckResult[] = [];
 
   for (const provider of OIDC_PROVIDERS) {
-    if (!provider.hostRe.test(content)) continue;
-    const hasSub = provider.subKeyRe.test(content);
+    if (!containsToken(content, provider.hostToken)) continue;
+    const hasSub = containsToken(content, provider.subKeyToken);
     if (!hasSub) {
-      const line = firstMatchLine(lines, provider.hostRe);
+      const line = firstTokenLine(lines, provider.hostToken);
       const evidence = collectSourceEvidence([
         reportedSourcePosition(file, line, "oidc-trust-missing-sub"),
       ]);
