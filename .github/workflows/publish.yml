@@ -29,7 +29,6 @@ jobs:
       contents: write # checkout + create release / upload SBOM assets
       id-token: write # npm provenance via OIDC (SLSA attestation)
       attestations: write # GitHub artifact attestations
-      actions: read # sbom-action downloads the SBOM artifact it uploaded, to attach it to the release
 
     steps:
       # SHA-pinned actions — protects against tag-rewrite supply-chain attacks.
@@ -489,6 +488,9 @@ jobs:
           format: cyclonedx-json
           artifact-name: sbom.cyclonedx.json
           output-file: sbom.cyclonedx.json
+          # The attach step below uploads both files and reads them back. The action's own
+          # upload downloads its workflow artifact first, which got Not Found (7.5.0 to 7.11.0).
+          upload-release-assets: false
 
       - name: Generate SBOM (SPDX)
         # Some consumers (e.g. RHEL, federal) require SPDX format.
@@ -499,6 +501,9 @@ jobs:
           format: spdx-json
           artifact-name: sbom.spdx.json
           output-file: sbom.spdx.json
+          # The attach step below uploads both files and reads them back. The action's own
+          # upload downloads its workflow artifact first, which got Not Found (7.5.0 to 7.11.0).
+          upload-release-assets: false
 
       - name: Check the SBOMs list the dependencies
         # An SBOM with only a root component passes every format check and says nothing.
