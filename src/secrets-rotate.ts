@@ -1,3 +1,5 @@
+import { parseTargets } from "./secrets-propagate.js";
+import { flagValue } from "./utils/flags.js";
 import { randomBytes } from "node:crypto";
 import type { SecretsConfig } from "./config.js";
 
@@ -64,17 +66,11 @@ export function planRotation(
     };
   }
 
-  // External-target hints — surface where else the user has to update the
-  // key after the vault write. We don't push these in MVP; that's PR R2.
-  const externalTargets: string[] = [];
-  // Heuristic: common platforms users tend to configure.
-  // We can't introspect them here (no .kit-targets.json yet), so list
-  // the ones any deploy pipeline commonly touches.
-  externalTargets.push(
-    "Vercel project env (per environment)",
-    "GitHub repo secrets",
-    "CI provider env vars",
-  );
+  // Named consumers are reminders. Only explicit propagation options authorize a destination.
+  const consumers = config.keys[key].consumers;
+  const externalTargets = consumers?.length
+    ? [...new Set(consumers)]
+    : ["Vercel project env (per environment)", "GitHub repo secrets", "CI provider env vars"];
 
   return {
     plan: {
@@ -86,4 +82,15 @@ export function planRotation(
     },
     value,
   };
+}
+
+/** Preserve every requested destination, or refuse the whole operation before any write. */
+export function requestedTargets(args: string[], flag: "--propagate" | "--to") {
+  const selectors = args.filter((arg) => arg === flag || arg.startsWith(flag + "="));
+  if (!selectors.length) return [];
+  const targets = parseTargets(flagValue(args, flag) ?? "");
+  if (selectors.length !== 1 || !targets.length) return null;
+  if (flag === "--propagate" && (flagValue(args, "--via") || args.includes("--from-cli")))
+    return null;
+  return targets;
 }
