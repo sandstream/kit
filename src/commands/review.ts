@@ -40,6 +40,7 @@ import { beginReviewTransaction, type ReviewTransaction } from "../review-receip
 import { isReadOnlyMode, refuseWrite } from "../read-only-mode.js";
 import { redactSecrets } from "../utils/redactSecrets.js";
 import { cmdReviewGate } from "./review-gate.js";
+import { renderPrBlockers } from "../review-pr-blockers.js";
 
 export type ReviewStageName = "check" | "design" | "standards" | "adr" | "skill";
 
@@ -431,7 +432,10 @@ async function runGovernedReview(options: GovernedReviewOptions): Promise<boolea
       return false;
     }
   }
-  if (!jsonMode) console.log(`${c.bold}kit review${c.reset} — full repo audit\n`);
+  const prBlockersMode = !receiptMode && hasFlag(process.argv, "--pr-blockers");
+  if (!jsonMode && !prBlockersMode) {
+    console.log(`${c.bold}kit review${c.reset} — full repo audit\n`);
+  }
   const report = await collectReview({
     cwd,
     config,
@@ -441,6 +445,8 @@ async function runGovernedReview(options: GovernedReviewOptions): Promise<boolea
     stages,
     category,
   });
+
+  if (prBlockersMode) return renderPrBlockers(report, jsonMode);
 
   if (jsonMode) return renderJsonReview(cwd, report, receiptMode, snapshot, transaction);
 
