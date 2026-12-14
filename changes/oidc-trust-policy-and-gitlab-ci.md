@@ -1,4 +1,3 @@
----
-type: minor
----
-Add OIDC trust-policy checks for Terraform and CloudFormation (`runOidcTrustAudit`, flagging missing or wildcard `:sub` claims on `AssumeRoleWithWebIdentity`) and GitLab CI parity in `ci-audit` (`auditGitLabOidc`, flagging static AWS/GCP/Azure keys and pipeline-wide `default: id_tokens:`).
+### Added
+
+- **OIDC trust-policy and GitLab CI OIDC/static-key checks.** Audit Terraform and CloudFormation `AssumeRoleWithWebIdentity` policies for missing or wildcard `:sub` claims and flag static cloud keys and pipeline-wide `default: id_tokens:` in `.gitlab-ci.yml`.
