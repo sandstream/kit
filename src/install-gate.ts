@@ -837,6 +837,22 @@ function segmentShellTokens(segment: string): string[] {
   return tokens;
 }
 
+function downloadOutputOpt(
+  bin: "curl" | "wget",
+  tok: string,
+  next: string | undefined,
+): { value: string | undefined; consumedNext: boolean } | null {
+  const sep =
+    bin === "curl"
+      ? tok === "-o" || tok === "--output"
+      : tok === "-O" || tok === "--output-document";
+  if (sep) return { value: next, consumedNext: true };
+  const eqRe = bin === "curl" ? /^--output=(.+)$/ : /^--output-document=(.+)$/;
+  const gluedRe = bin === "curl" ? /^-o(.+)$/ : /^-.*O(.+)$/;
+  const m = tok.match(eqRe) ?? tok.match(gluedRe);
+  return m ? { value: m[1], consumedNext: false } : null;
+}
+
 function fetchDownload(
   tokens: string[],
 ): { output: string; refs: string[]; notes: string[] } | null {
@@ -847,27 +863,10 @@ function fetchDownload(
   for (let i = 1; i < tokens.length; i++) {
     const tok = tokens[i];
     if (/^https?:\/\//i.test(tok)) urls.push(tok);
-    if (bin === "curl") {
-      if (tok === "-o" || tok === "--output") {
-        output = tokens[i + 1];
-        i++;
-        continue;
-      }
-      const eq = tok.match(/^--output=(.+)$/);
-      if (eq) output = eq[1];
-      const glued = tok.match(/^-o(.+)$/);
-      if (glued) output = glued[1];
-    } else {
-      if (tok === "-O" || tok === "--output-document") {
-        output = tokens[i + 1];
-        i++;
-        continue;
-      }
-      const eq = tok.match(/^--output-document=(.+)$/);
-      if (eq) output = eq[1];
-      const glued = tok.match(/^-.*O(.+)$/);
-      if (glued) output = glued[1];
-    }
+    const out = downloadOutputOpt(bin, tok, tokens[i + 1]);
+    if (!out) continue;
+    output = out.value;
+    if (out.consumedNext) i++;
   }
   if (!output || output === "-") return null;
   const refs = repoRefsFromUrls(urls.join(" "));
