@@ -35,6 +35,7 @@ import {
   PROVIDER_GLOB,
 } from "./scanners.js";
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
+import { checkNotebookPipPins, type UnpinnedNotebookPip } from "./check-ipynb-pip.js";
 import { checkApkFloors } from "./check-apk-floors.js";
 import {
   collectSourceEvidence,
@@ -1102,19 +1103,20 @@ function workspaceMemberNames(cwd: string): Set<string> {
 function unpinnedDependencySources(
   nodeSources: FindingSource[],
   python: readonly { line: number }[],
+  notebooks: readonly UnpinnedNotebookPip[],
 ): FindingSource[] {
   return [
     ...nodeSources,
     ...python.map(({ line }) => ({
       evidence: reportedSourcePosition("requirements.txt", line, "unpinned-python-requirement"),
     })),
+    ...notebooks.map(({ file, cell }) => ({
+      evidence: reportedSourcePosition(file, cell, "unpinned-notebook-pip"),
+    })),
   ];
 }
 
-/**
- * Check if dependencies use pinned versions. Says which manifests it read: with none, or
- * an unparseable package.json, there is nothing to vouch for, so it never claims "pinned".
- */
+/** Check if dependencies use pinned versions; says which manifests it read. */
 export async function checkPinnedVersions(root: string): Promise<SecurityCheckResult> {
   let unpinnedNode = 0;
   let nodeSources: FindingSource[] = [];
@@ -1165,35 +1167,33 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
     }
   }
 
-  // A committed Python lock that pins every range counts too (python-lockfile-cover.ts).
-  const python = await requirementsPins(root);
+  const [python, notebooks] = await Promise.all([
+    requirementsPins(root),
+    checkNotebookPipPins(root),
+  ]);
   if (python) {
     checked.push(python.checked);
     if (python.reason) notes.push(python.reason);
   }
-
+  if (notebooks.checked) checked.push(notebooks.checked);
   const unpinnedPython = python?.unpinned ?? [];
-  const count = unpinnedNode + unpinnedPython.length;
+  const count = unpinnedNode + unpinnedPython.length + notebooks.unpinned.length;
   if (count > 0) {
     const note = notes.length ? ` (${notes.join("; ")})` : "";
     return {
       ...result("warn", `${count} unpinned dependencies${note}`),
       expectedLocatedFindingCount: count,
-      findingSources: unpinnedDependencySources(nodeSources, unpinnedPython),
+      findingSources: unpinnedDependencySources(nodeSources, unpinnedPython, notebooks.unpinned),
     };
   }
-  if (checked.length === 0) return result("skip", "no package.json or requirements.txt to check");
+  if (checked.length === 0)
+    return result("skip", "no package.json or requirements.txt (or .ipynb) to check");
   return result("pass", `all dependencies pinned (${checked.join(", ")})`);
 }
 
 /**
  * Count trufflehog `--json` findings split by Verified (live) vs unverified. Pure.
- *
- * trufflehog prefixes an info LOG line ({"level":...}); only DetectorName lines are
- * findings. `Verified: true` = trufflehog reached the provider and the credential
- * WORKS (a real, live leak). Unverified = secret-SHAPED but unconfirmed — very often
- * test fixtures / example connection strings / docs. A DetectorName line that won't
- * parse is counted conservatively as unverified (surfaced, just not as critical).
+ * Only DetectorName lines are findings; unparseable lines count conservatively as unverified.
  */
 /**
  * Public-by-design client keys (#250): shapes that SHIP in client bundles on
