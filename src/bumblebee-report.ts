@@ -51,8 +51,13 @@ interface ReportRecords {
   summarySeen: boolean;
   runs: Set<string>;
   packages: number;
+  /** The record schema of the first record; one run never mixes schemas. */
+  schema?: string;
   gap?: ScannerGap;
 }
+
+/** Record schemas kit reads: 0.1.0 (bumblebee v0.1.x) and 0.2.0 (v0.2.x, same fields). */
+const SCHEMAS = new Set(["0.1.0", "0.2.0"]);
 
 function validCounter(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -155,12 +160,17 @@ function addRecord(state: ReportRecords, record: RecordData): void {
     recordIssue(state, "malformed", "report record has no run ID");
     return;
   }
-  if (
-    type !== "diagnostic" &&
-    (record.schema_version !== "0.1.0" || record.scanner_name !== "bumblebee")
-  ) {
-    recordIssue(state, "unsupported", "unsupported Bumblebee record schema or scanner");
-    return;
+  if (type !== "diagnostic") {
+    const schema = String(record.schema_version);
+    if (!SCHEMAS.has(schema) || record.scanner_name !== "bumblebee") {
+      recordIssue(state, "unsupported", "unsupported Bumblebee record schema or scanner");
+      return;
+    }
+    state.schema ??= schema;
+    if (schema !== state.schema) {
+      recordIssue(state, "malformed", "report mixes Bumblebee record schemas");
+      return;
+    }
   }
   state.runs.add(run);
   if (type === "finding") {
