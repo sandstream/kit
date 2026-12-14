@@ -148,6 +148,21 @@ describe("dead-code rows: optional by default, required with `= true`", () => {
     assert.match(row.detail, /knip = true/);
   });
 
+  it("an optional tool that ran and failed says so, and still does not fail --enforce", async () => {
+    const issue = "knip (dead code) ran and exited 2 without a report: no config";
+    const failed: SpecificScanResult = {
+      language: "typescript",
+      runs: [{ ...missing.runs[0], issue }],
+    };
+    const [row] = await checkStandardsSpecific({
+      language: "typescript",
+      scan: failed,
+      enforce: true,
+    });
+    assert.equal(row.status, "skip");
+    assert.match(row.detail, /^not checked: knip \(dead code\) ran and exited 2/);
+  });
+
   it("`knip = true` makes a missing knip a setup gap that --enforce fails", async () => {
     const [row] = await checkStandardsSpecific({
       language: "typescript",

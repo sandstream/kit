@@ -13,10 +13,6 @@
  *   go                        → go vet, gofmt -l
  *   rust                      → cargo clippy, cargo fmt --check
  *
- * plus two optional dead-code linters, knip (typescript) and vulture (python): they run when
- * installed and fail `--enforce` only when `[standards.<lang>]` sets them to `true`
- * (src/standards-dead-code.ts).
- *
  * Same principles as P1: deterministic (a linter's exit + parsed findings, never a
  * model's judgment), baseline-aware (net-new gating on stable file:rule keys), and
  * warn-by-default / `--enforce` fail-closed. A linter that isn't installed is an
@@ -583,7 +579,7 @@ export async function checkStandardsSpecific(
     const name = `${opts.language}: ${run.spec.label}`;
     const optional = deadCode.isOptionalLinter(run.spec.id, opts.enabled);
     if (run.didNotRun && optional) {
-      results.push(deadCode.notCheckedRow(opts.language, run.spec));
+      results.push(deadCode.notCheckedRow(opts.language, run.spec, run.issue));
       continue;
     }
     if (run.didNotRun) {

@@ -43,13 +43,15 @@ export function isOptionalLinter(
 export function notCheckedRow(
   language: string,
   spec: { id: string; label: string },
+  issue?: string,
 ): StandardsCheckResult {
+  const why = issue ?? `${spec.id} is not installed`;
   return {
     category: "standards",
     dimension: "specific",
     name: `${language}: ${spec.label}`,
     status: "skip",
-    detail: `not checked: ${spec.id} did not run (not installed, or no report). Optional, so --enforce does not fail it; set \`${spec.id} = true\` under [standards.${language}] to require it`,
+    detail: `not checked: ${why}. Optional, so --enforce does not fail it; set \`${spec.id} = true\` under [standards.${language}] to require it`,
   };
 }
 
