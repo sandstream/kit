@@ -132,6 +132,11 @@ const REQUIRED_PATTERNS: RequiredEntry[] = [
     reason: "GCP service-account JSON keys",
     paths: ["gcp-service-account-prod.json"],
   },
+  {
+    pattern: "*.har",
+    reason: "HTTP Archive captures contain session cookies, Authorization headers, and tokens",
+    paths: ["capture.har"],
+  },
 ];
 
 function git(cwd: string, args: string[], input?: string): Promise<string> {

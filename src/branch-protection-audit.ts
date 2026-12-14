@@ -4,7 +4,9 @@ import { agentApprovers, type AgentApprover } from "./agent-approval-policy.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
-import { loadConfig } from "./config.js";
+import { githubBranchReader } from "./branch-protection-gh.js";
+import type { execPinned } from "./vendor-cli-pin.js";
+import { loadConfig, type ContextConfig } from "./config.js";
 import { resolveAirGap } from "./airgap/config.js";
 import { readBy, resolveRecorded } from "./secrets-read-record.js";
 import {
@@ -25,6 +27,7 @@ export interface GitRemote {
   host: "github.com" | "gitlab.com";
   path: string;
 }
+type BranchAccess = string | Awaited<ReturnType<typeof githubBranchReader>>;
 type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 // The staged secret scanner treats a quoted key name as a secret value.
 const TOKEN_KEYS = {
@@ -70,15 +73,19 @@ function unverified(detail: string, skip = false): SecurityCheckResult {
 
 async function jsonValue(
   url: string,
-  token: string,
+  access: BranchAccess,
   host: GitRemote["host"],
   fetcher: Fetcher,
 ): Promise<unknown> {
+  if (typeof access !== "string") {
+    if (host !== "github.com") throw new Error("GitHub CLI requires a GitHub origin");
+    return access.read(url);
+  }
   const headers: Record<string, string> = { Accept: "application/json" };
   if (host === "github.com") {
-    headers.Authorization = `Bearer ${token}`;
+    headers.Authorization = `Bearer ${access}`;
     headers["X-GitHub-Api-Version"] = "2022-11-28";
-  } else headers["PRIVATE-TOKEN"] = token;
+  } else headers["PRIVATE-TOKEN"] = access;
   const response = await fetcher(url, {
     method: "GET",
     headers,
@@ -93,11 +100,11 @@ async function jsonValue(
 
 async function jsonGet(
   url: string,
-  token: string,
+  access: BranchAccess,
   host: GitRemote["host"],
   fetcher: Fetcher,
 ): Promise<Record<string, unknown> | null> {
-  const parsed = await jsonValue(url, token, host, fetcher);
+  const parsed = await jsonValue(url, access, host, fetcher);
   return parsed && typeof parsed === "object" && !Array.isArray(parsed)
     ? (parsed as Record<string, unknown>)
     : null;
@@ -117,13 +124,13 @@ function reviewsUnverified(detail: string): SecurityCheckResult {
 async function rulesetBypass(
   base: string,
   ids: number[],
-  token: string,
+  access: BranchAccess,
   fetcher: Fetcher,
 ): Promise<string | null> {
   for (const id of ids) {
     try {
       const bypass = callerBypass(
-        await jsonValue(`${base}/rulesets/${id}`, token, "github.com", fetcher),
+        await jsonValue(`${base}/rulesets/${id}`, access, "github.com", fetcher),
       );
       if (bypass) return bypass;
     } catch {
@@ -139,7 +146,7 @@ async function rulesetBypass(
  */
 export async function auditRemoteRequiredReviews(
   remoteUrl: string,
-  token: string | null,
+  access: BranchAccess | null,
   fetcher: Fetcher = fetch,
   agents: AgentApprover[] = [],
 ): Promise<SecurityCheckResult> {
@@ -147,20 +154,20 @@ export async function auditRemoteRequiredReviews(
   if (!remote) return reviewsUnverified("origin is not a supported GitHub or GitLab remote");
   if (remote.host !== "github.com")
     return reviewsUnverified("approval rules are read for GitHub only");
-  if (!token) return reviewsUnverified(`no ${TOKEN_KEYS[remote.host]} in kit secrets`);
+  if (!access) return reviewsUnverified(`no ${TOKEN_KEYS[remote.host]} in kit secrets`);
   const base = `https://api.github.com/repos/${remote.path.split("/").map(encodeURIComponent).join("/")}`;
   try {
-    const project = await jsonGet(base, token, remote.host, fetcher);
+    const project = await jsonGet(base, access, remote.host, fetcher);
     if (!project || typeof project.default_branch !== "string" || !project.default_branch)
       return reviewsUnverified("repository metadata unavailable or incomplete");
     const branch = encodeURIComponent(project.default_branch);
-    const rules = await jsonValue(`${base}/rules/branches/${branch}`, token, remote.host, fetcher);
+    const rules = await jsonValue(`${base}/rules/branches/${branch}`, access, remote.host, fetcher);
     if (rules === null) return reviewsUnverified("branch rules unavailable");
     let classic: unknown = null;
     try {
       classic = await jsonValue(
         `${base}/branches/${branch}/protection/required_pull_request_reviews`,
-        token,
+        access,
         remote.host,
         fetcher,
       );
@@ -173,7 +180,7 @@ export async function auditRemoteRequiredReviews(
       approvalsFromClassic(classic),
       agents,
     );
-    const bypass = await rulesetBypass(base, pullRequestRulesetIds(rules), token, fetcher);
+    const bypass = await rulesetBypass(base, pullRequestRulesetIds(rules), access, fetcher);
     return withCallerBypass(row, project.default_branch, bypass);
   } catch {
     return reviewsUnverified("API request failed");
@@ -197,27 +204,27 @@ function checksUnverified(detail: string): SecurityCheckResult {
  */
 export async function auditRemoteRequiredChecks(
   remoteUrl: string,
-  token: string | null,
+  access: BranchAccess | null,
   fetcher: Fetcher = fetch,
 ): Promise<SecurityCheckResult> {
   const remote = parseGitRemote(remoteUrl);
   if (!remote) return checksUnverified("origin is not a supported GitHub or GitLab remote");
   if (remote.host !== "github.com")
     return checksUnverified("required checks are read for GitHub only");
-  if (!token) return checksUnverified(`no ${TOKEN_KEYS[remote.host]} in kit secrets`);
+  if (!access) return checksUnverified(`no ${TOKEN_KEYS[remote.host]} in kit secrets`);
   const base = `https://api.github.com/repos/${remote.path.split("/").map(encodeURIComponent).join("/")}`;
   try {
-    const project = await jsonGet(base, token, remote.host, fetcher);
+    const project = await jsonGet(base, access, remote.host, fetcher);
     if (!project || typeof project.default_branch !== "string" || !project.default_branch)
       return checksUnverified("repository metadata unavailable or incomplete");
     const branch = encodeURIComponent(project.default_branch);
-    const rules = await jsonValue(`${base}/rules/branches/${branch}`, token, remote.host, fetcher);
+    const rules = await jsonValue(`${base}/rules/branches/${branch}`, access, remote.host, fetcher);
     if (rules === null) return checksUnverified("branch rules unavailable");
     let classic: unknown = null;
     try {
       classic = await jsonValue(
         `${base}/branches/${branch}/protection/required_status_checks`,
-        token,
+        access,
         remote.host,
         fetcher,
       );
@@ -279,7 +286,7 @@ function mergeRuleRow(
     };
   const classicNote =
     classic === null
-      ? "; classic protection not readable with this token (admin only) or absent"
+      ? "; classic protection not readable with this account (admin only) or absent"
       : "";
   return {
     category: "exposure",
@@ -300,33 +307,33 @@ function mergeRuleRow(
  * to date" (a ruleset's `strict_required_status_checks_policy`, or classic protection's `strict`).
  * Without either, pull requests merge green on their own head and red together on main
  * (kit-research prs-doubled-every-45-days-vs-kit: 30 of 31 red merges had green checks). Report
- * only: it never fails. Missing data never passes: no token, an unreadable rule list or a failed
+ * only: it never fails. Missing data never passes: no access, an unreadable rule list or a failed
  * request is "could not read" (didNotRun).
  */
 export async function auditRemoteMergeRule(
   remoteUrl: string,
-  token: string | null,
+  access: BranchAccess | null,
   fetcher: Fetcher = fetch,
 ): Promise<SecurityCheckResult> {
   const remote = parseGitRemote(remoteUrl);
   if (!remote) return mergeUnverified("origin is not a supported GitHub or GitLab remote");
   if (remote.host !== "github.com")
     return mergeUnverified("the merge rule is read for GitHub only", true);
-  if (!token) return mergeUnverified(`no ${TOKEN_KEYS[remote.host]} in kit secrets`);
+  if (!access) return mergeUnverified(`no ${TOKEN_KEYS[remote.host]} in kit secrets`);
   const base = `https://api.github.com/repos/${remote.path.split("/").map(encodeURIComponent).join("/")}`;
   try {
-    const project = await jsonGet(base, token, remote.host, fetcher);
+    const project = await jsonGet(base, access, remote.host, fetcher);
     if (!project || typeof project.default_branch !== "string" || !project.default_branch)
       return mergeUnverified("repository metadata unavailable or incomplete");
     const name = project.default_branch;
     const branch = encodeURIComponent(name);
-    const rules = await jsonValue(`${base}/rules/branches/${branch}`, token, remote.host, fetcher);
+    const rules = await jsonValue(`${base}/rules/branches/${branch}`, access, remote.host, fetcher);
     if (!Array.isArray(rules)) return mergeUnverified("branch rules unavailable");
     let classic: Record<string, unknown> | null = null;
     try {
       classic = await jsonGet(
         `${base}/branches/${branch}/protection/required_status_checks`,
-        token,
+        access,
         remote.host,
         fetcher,
       );
@@ -339,29 +346,29 @@ export async function auditRemoteMergeRule(
   }
 }
 
-/** Query only fixed API hosts. No token or incomplete API response stays unverified. */
+/** Query only fixed API hosts. No access or incomplete API response stays unverified. */
 export async function auditRemoteBranchProtection(
   remoteUrl: string,
-  token: string | null,
+  access: BranchAccess | null,
   fetcher: Fetcher = fetch,
 ): Promise<SecurityCheckResult> {
   const remote = parseGitRemote(remoteUrl);
   if (!remote) return unverified("origin is not a supported GitHub or GitLab remote");
-  if (!token) return unverified(`no ${TOKEN_KEYS[remote.host]} in kit secrets`);
+  if (!access) return unverified(`no ${TOKEN_KEYS[remote.host]} in kit secrets`);
   const projectPath = remote.path.split("/").map(encodeURIComponent).join("/");
   const base =
     remote.host === "github.com"
       ? `https://api.github.com/repos/${projectPath}`
       : `https://gitlab.com/api/v4/projects/${encodeURIComponent(remote.path)}`;
   try {
-    const project = await jsonGet(base, token, remote.host, fetcher);
+    const project = await jsonGet(base, access, remote.host, fetcher);
     if (!project || typeof project.default_branch !== "string" || !project.default_branch)
       return unverified("repository metadata unavailable or incomplete");
     const branchUrl =
       remote.host === "github.com"
         ? `${base}/branches/${encodeURIComponent(project.default_branch)}`
         : `${base}/repository/branches/${encodeURIComponent(project.default_branch)}`;
-    const branch = await jsonGet(branchUrl, token, remote.host, fetcher);
+    const branch = await jsonGet(branchUrl, access, remote.host, fetcher);
     if (!branch || typeof branch.protected !== "boolean")
       return unverified("default branch status unavailable or incomplete");
     return {
@@ -391,10 +398,32 @@ function originOf(root: string): string | null {
   }
 }
 
-type OriginToken = { ok: true; token: string } | { ok: false; detail: string; skip?: boolean };
+type OriginAccess =
+  { ok: true; access: BranchAccess } | { ok: false; detail: string; skip?: boolean };
 
-/** The declared kit secret for origin's host, read and recorded; never an inline value. */
-async function originToken(root: string, remote: GitRemote): Promise<OriginToken> {
+async function cliAccess(
+  root: string,
+  remote: GitRemote,
+  github: ContextConfig["github"],
+  gh?: typeof execPinned,
+): Promise<OriginAccess> {
+  const selected = process.env.KIT_GITHUB_CLI_REPO?.trim().toLowerCase();
+  if (remote.host !== "github.com" || selected !== remote.path.toLowerCase()) {
+    return { ok: false, detail: `no ${TOKEN_KEYS[remote.host]} in kit secrets` };
+  }
+  try {
+    return { ok: true, access: await githubBranchReader(root, remote.path, github, gh) };
+  } catch {
+    return { ok: false, detail: "GitHub CLI login unavailable or does not match the project" };
+  }
+}
+
+/** A declared secret takes precedence even if it cannot be resolved. */
+async function originAccess(
+  root: string,
+  remote: GitRemote,
+  gh?: typeof execPinned,
+): Promise<OriginAccess> {
   const configPath = join(root, ".kit.toml");
   if (!existsSync(configPath)) return { ok: false, detail: "kit config unavailable" };
   let config;
@@ -407,33 +436,36 @@ async function originToken(root: string, remote: GitRemote): Promise<OriginToken
     return { ok: false, detail: "skipped (air gap)", skip: true };
   const name = TOKEN_KEYS[remote.host];
   const key = config.secrets?.keys?.[name];
-  if (!key) return { ok: false, detail: `no ${name} in kit secrets` };
+  if (!key) return cliAccess(root, remote, config.context?.github, gh);
   if (key.source === "config")
     return { ok: false, detail: `${name} must not be stored inline in .kit.toml` };
   try {
     const resolved = await resolveRecorded(name, key, readBy("branch-protection", config, root));
     if (!resolved.resolved || !resolved.value || resolved.managed)
       return { ok: false, detail: `configured ${name} unavailable` };
-    return { ok: true, token: resolved.value };
+    return { ok: true, access: resolved.value };
   } catch {
     return { ok: false, detail: `configured ${name} unavailable` };
   }
 }
 
-/** Read origin and a declared kit secret, then check the remote read-only. */
-export async function runBranchProtectionAudit(root: string): Promise<SecurityCheckResult[]> {
+/** Read branch protection with a declared secret or the selected GitHub CLI account. */
+export async function runBranchProtectionAudit(
+  root: string,
+  gh?: typeof execPinned,
+): Promise<SecurityCheckResult[]> {
   const origin = originOf(root);
   if (origin === null) return [unverified("origin remote unavailable")];
   const remote = parseGitRemote(origin);
   if (!remote) return [unverified("origin is not a supported GitHub or GitLab remote")];
-  const token = await originToken(root, remote);
-  if (!token.ok) return [unverified(token.detail, token.skip)];
+  const auth = await originAccess(root, remote, gh);
+  if (!auth.ok) return [unverified(auth.detail, auth.skip)];
   try {
     return [
-      await auditRemoteBranchProtection(origin, token.token),
-      await auditRemoteRequiredReviews(origin, token.token, fetch, agentApprovers(root)),
-      await auditRemoteRequiredChecks(origin, token.token),
-      await auditRemoteMergeRule(origin, token.token),
+      await auditRemoteBranchProtection(origin, auth.access),
+      await auditRemoteRequiredReviews(origin, auth.access, fetch, agentApprovers(root)),
+      await auditRemoteRequiredChecks(origin, auth.access),
+      await auditRemoteMergeRule(origin, auth.access),
     ];
   } catch {
     return [unverified(`configured ${TOKEN_KEYS[remote.host]} unavailable`)];
@@ -443,18 +475,19 @@ export async function runBranchProtectionAudit(root: string): Promise<SecurityCh
 /**
  * `kit check`'s one network row: the merge rule of a GitHub origin. No origin, or one that is not
  * GitHub or GitLab, gives no row (there is no forge rule to read); otherwise the row is read with
- * the declared kit secret, or says it could not read. `fetcher` is for tests.
+ * the selected credentials. An unavailable rule stays unverified.
  */
 export async function checkMergeRule(
   root: string,
   fetcher: Fetcher = fetch,
+  gh?: typeof execPinned,
 ): Promise<SecurityCheckResult[]> {
   const origin = originOf(root);
   const remote = origin === null ? null : parseGitRemote(origin);
   if (origin === null || !remote) return [];
   if (remote.host !== "github.com")
     return [mergeUnverified("the merge rule is read for GitHub only", true)];
-  const token = await originToken(root, remote);
-  if (!token.ok) return [mergeUnverified(token.detail, token.skip)];
-  return [await auditRemoteMergeRule(origin, token.token, fetcher)];
+  const auth = await originAccess(root, remote, gh);
+  if (!auth.ok) return [mergeUnverified(auth.detail, auth.skip)];
+  return [await auditRemoteMergeRule(origin, auth.access, fetcher)];
 }

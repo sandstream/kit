@@ -85,6 +85,7 @@ interface RunOptions {
   dopplerFail?: boolean;
   readOnlyPolicy?: string;
   noPlugin?: boolean;
+  vaultOnly?: boolean;
   env?: Record<string, string>;
 }
 
@@ -160,9 +161,10 @@ function run(f: Fixture, o: RunOptions): Result {
   delete env.KIT_READ_ONLY;
   if (o.elevated) env.KIT_ELEVATED = "1";
   if (o.env?.SUPABASE_PROJECT_REF) env.SUPABASE_PROJECT_REF = o.env.SUPABASE_PROJECT_REF;
+  const via = o.vaultOnly ? [] : ["--via", "supabase-mgmt-api"];
   const r = spawnSync(
     process.execPath,
-    [...nodeArgs, CLI_PATH, "secrets", "rotate", KEY, "--via", "supabase-mgmt-api", ...o.args],
+    [...nodeArgs, CLI_PATH, "secrets", "rotate", KEY, ...via, ...o.args],
     { cwd: f.project, env, encoding: "utf8", timeout: 60_000 },
   );
   const calls = readFileSync(f.calls, "utf8")
@@ -470,7 +472,20 @@ describe("secrets rotate --via supabase-mgmt-api: vault write", { skip: POSIX_ON
     });
   });
 
-  it("writes the new value to the vault and points to --propagate", () => {
+  it("fails when a vault update succeeds but a cloud target cannot accept it", () => {
+    const r = run(fx(), {
+      store: "doppler",
+      elevated: true,
+      vaultOnly: true,
+      readOnlyPolicy: "[secrets.keys." + KEY + "]\nsource='doppler'",
+      args: ["--random", "--propagate", "fly"],
+    });
+    assert.ok(r.doppler.length > 0);
+    assert.equal(r.status, 1);
+    assert.match(r.out, /Some propagations failed/);
+  });
+
+  it("writes to the vault and points to separate delivery of the same value", () => {
     const r = run(fx(), {
       args: ["--project", "abc"],
       preview: SCOPED_PREVIEW,
@@ -480,7 +495,7 @@ describe("secrets rotate --via supabase-mgmt-api: vault write", { skip: POSIX_ON
     });
     assert.equal(r.status, 0);
     assert.match(r.out, /✓ wrote to vault \(doppler\)/);
-    assert.match(r.out, /Next: re-run with --propagate vercel,github/);
+    assert.match(r.out, /kit secrets propagate with the same replacement/);
     assert.equal(r.doppler.trim(), `secrets set ${KEY}=${NEW_KEY}`);
     assert.ok(!r.out.includes(NEW_KEY));
   });

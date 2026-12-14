@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { it } from "node:test";
+import { jscpdArgs, lizardArgs, sccArgs } from "./standards-general-scan.js";
 import { runToolHealthFixture } from "./standards-tool-health.test-support.js";
 
 const safeSource = "def safe():\n    return 1\n";
@@ -138,4 +140,19 @@ it("can freeze measured findings while preserving the distinction from scanner f
   assert.equal(result.freezeAccepted, true);
   const baseline = JSON.parse(result.baselineAfter!);
   assert.deepEqual(baseline.categories.standards.complexity, ["main.py:branchy"]);
+});
+
+// `kit check` writes a ~700-line JSON record per run to `.kit/runs/`. jscpd and scc read every
+// file under the root, so two runs of `kit check` took a fixture from 8.1% to 41.2% duplication
+// and gave it two "files over 600 lines", both kit's own records (kit-research
+// review-loop-scope-creep-vs-kit, follow-up 2026-12-14).
+it("leaves kit's own .kit/ records out of every general scanner", () => {
+  const root = join("repo");
+  const jscpd = jscpdArgs("out", "config.json", root);
+  const scc = sccArgs(root);
+  const lizard = lizardArgs(root);
+  assert.ok(jscpd.join(" ").includes("--ignore **/.kit/**"), jscpd.join(" "));
+  assert.ok(scc.join(" ").includes("--exclude-dir .kit"), scc.join(" "));
+  assert.ok(lizard.join(" ").includes("-x */.kit/*"), lizard.join(" "));
+  for (const args of [jscpd, scc, lizard]) assert.equal(args.at(-1), root);
 });
