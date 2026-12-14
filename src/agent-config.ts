@@ -28,6 +28,7 @@ import {
 } from "./skill-shell-gate.js";
 import { portableGateCommand, portableGatesMode } from "./portable-gate.js";
 import { IMPORT_DEPTH, resolveImports } from "./utils/instruction-imports.js";
+import { gateAwareInstruction } from "./agent-instruction-block.js";
 import {
   GATE_SUBCOMMANDS,
   commandIncludesSubcommand,
@@ -112,10 +113,8 @@ export const USER_RULES_DEFAULT_MAX_BYTES = 12_000;
  * agent at exactly the moment it matters, deterministically). That's why the
  * old hook-architecture paragraph and the `kit auth elevate` line are gone.
  * The current example of a kept line is `.env*` under Secrets: gate-env enforces it
- * on Claude Code (installEnvWriteGate), but Codex reads the same AGENTS.md and
- * gets no gate-env (Codex sends apply_patch as patch text, not a file write),
- * so the prose stays until a Codex file-write gate ships. Discovery of the rest
- * is `kit --help`, on demand, at zero standing cost.
+ * on Claude Code (installEnvWriteGate); `gateAwareInstruction` drops the `.env*`
+ * prose on CLAUDE.md when `gate-env` is wired and keeps it on ungated harnesses.
  */
 export const KIT_INSTRUCTION = `## kit
 
@@ -229,17 +228,12 @@ export async function loadUserRulesProfile(
   };
 }
 
-export function buildKitInstruction(userRules?: UserRulesProfile | null): string {
-  if (!userRules?.text) return KIT_INSTRUCTION;
-  return `${KIT_INSTRUCTION}
-
-${USER_RULES_BLOCK_BEGIN}
-
-## Personal Profile
-
-${userRules.text}
-
-${USER_RULES_BLOCK_END}`;
+export function buildKitInstruction(
+  userRules?: UserRulesProfile | null,
+  base = KIT_INSTRUCTION,
+): string {
+  if (!userRules?.text) return base;
+  return `${base}\n\n${USER_RULES_BLOCK_BEGIN}\n\n## Personal Profile\n\n${userRules.text}\n\n${USER_RULES_BLOCK_END}`;
 }
 
 export interface AgentTarget {
@@ -327,13 +321,13 @@ export function upsertKitBlock(
   content: string,
   userRules?: UserRulesProfile | null,
   agentNote?: string,
+  baseInstruction: string = KIT_INSTRUCTION,
 ): {
   next: string;
   action: "created" | "appended" | "updated" | "unchanged";
 } {
-  const body = agentNote
-    ? `${buildKitInstruction(userRules)}\n\n${agentNote}`
-    : buildKitInstruction(userRules);
+  const instr = buildKitInstruction(userRules, baseInstruction);
+  const body = agentNote ? `${instr}\n\n${agentNote}` : instr;
   const block = `${KIT_BLOCK_BEGIN}\n\n${body}\n\n${KIT_BLOCK_END}`;
   const begin = content.indexOf(KIT_BLOCK_BEGIN);
   const end = content.indexOf(KIT_BLOCK_END);
@@ -481,7 +475,8 @@ export async function writeAgentConfig(
       existing = ""; // file absent — will be created
     }
     try {
-      const { next, action } = upsertKitBlock(existing, opts.userRules);
+      const base = gateAwareInstruction(KIT_INSTRUCTION, t.file, { cwd });
+      const { next, action } = upsertKitBlock(existing, opts.userRules, undefined, base);
       if (action === "unchanged") {
         results.push({ agent: t.agent, file: t.file, action, detail: "kit block already current" });
         continue;
