@@ -181,7 +181,7 @@
     {
       "id": "scanner/bumblebee",
       "owner": "src/bumblebee.ts",
-      "pinned": "0.1.2",
+      "pinned": "0.2.1",
       "source": { "kind": "github-release", "repo": "perplexityai/bumblebee" },
       "baseline": { "version": "v0.1.2", "observedAt": "2026-10-23" }
     },
