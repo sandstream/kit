@@ -67,3 +67,57 @@ describe("standards-run — summary separates setup gaps from findings", () => {
     }
   });
 });
+
+// kit-research review-loop-scope-creep-vs-kit, follow-up 2026-12-14: tsc and mypy run at the
+// project's own strictness, so `strict: false` turned their findings into a pass with no row
+// saying why. The specific dimension now carries a row that reads the setting.
+describe("standards-run — type strictness row", () => {
+  const row = (r: Awaited<ReturnType<typeof runStandardsGate>>, name: string) =>
+    r.checks.find((c) => c.name === name);
+
+  it("a tsconfig.json with strict: false warns and names the file and setting", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "kit-srun-strict-"));
+    try {
+      writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "x", version: "1.0.0" }));
+      writeFileSync(join(repo, "tsconfig.json"), '{ "compilerOptions": { "strict": false } }\n');
+      writeFileSync(join(repo, "index.ts"), "export const x = 1;\n");
+      const r = await withoutToolPath(() =>
+        runStandardsGate({ cwd: repo, category: "typescript", enforce: true }),
+      );
+      const strict = row(r, "typescript: type strictness");
+      assert.equal(strict?.status, "warn", "warns, never fails, under --enforce");
+      assert.equal(strict?.severity, "medium");
+      assert.match(strict?.files?.[0] ?? "", /^tsconfig\.json: strict = false/);
+    } finally {
+      rmTemp(repo);
+    }
+  });
+
+  it("mypy strict = false in pyproject.toml warns; strict = true passes", async () => {
+    const repo = mkdtempSync(join(tmpdir(), "kit-srun-mypy-"));
+    try {
+      writeFileSync(
+        join(repo, "pyproject.toml"),
+        '[project]\nname = "x"\n[tool.mypy]\nstrict = false\n',
+      );
+      writeFileSync(join(repo, "app.py"), "x = 1\n");
+      const loose = await withoutToolPath(() =>
+        runStandardsGate({ cwd: repo, category: "python" }),
+      );
+      assert.match(
+        row(loose, "python: type strictness")?.files?.[0] ?? "",
+        /pyproject\.toml: strict = false/,
+      );
+      writeFileSync(
+        join(repo, "pyproject.toml"),
+        '[project]\nname = "x"\n[tool.mypy]\nstrict = true\n',
+      );
+      const strict = await withoutToolPath(() =>
+        runStandardsGate({ cwd: repo, category: "python" }),
+      );
+      assert.equal(row(strict, "python: type strictness")?.status, "pass");
+    } finally {
+      rmTemp(repo);
+    }
+  });
+});

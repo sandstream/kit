@@ -21,6 +21,7 @@ import { checkStandardsPlugins, DEFAULT_PLUGIN_DIR } from "./standards-plugins.j
 import { checkStandardsMjsPlugins } from "./standards-plugins-exec.js";
 import { checkStandardsPlatform } from "./check-standards-platform.js";
 import { detectStack } from "./stack-detector.js";
+import { checkTypeStrictness } from "./type-strictness.js";
 
 export interface StandardsSummary {
   score: string;
@@ -124,13 +125,16 @@ async function runSpecific(
   if (SPECIFIC_LANGUAGES.includes(language)) {
     const langCfg = (ctx.config.standards as Record<string, unknown> | undefined)?.[language] as
       Record<string, boolean> | undefined;
-    return checkStandardsSpecific({
+    const linters = await checkStandardsSpecific({
       cwd: ctx.cwd,
       language,
       enforce: ctx.enforce,
       enabled: langCfg,
       baseline: baselineGet(ctx.baseline, "standards", `specific/${language}`),
     });
+    const strictness =
+      langCfg?.strictness === false ? null : checkTypeStrictness(ctx.cwd, language);
+    return strictness ? [...linters, strictness] : linters;
   }
   if (category === "specific" || plan.langCategory) {
     return [
