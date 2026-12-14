@@ -199,6 +199,14 @@ export async function checkDeviceIdOverride(): Promise<SecurityCheckResult> {
     name,
     status: "warn",
     severity: "low",
+    hasFindings: true,
+    expectedReportedFindingCount: 1,
+    findingSources: [
+      {
+        severity: "low",
+        evidence: reportedFindingLabels(undefined, "device-id-override:KIT_DEVICE_ID"),
+      },
+    ],
     detail:
       "KIT_DEVICE_ID override is active — device-fenced auto-close of PAL/security findings trusts this value; unset it unless this device intentionally uses a fixed id",
   };
@@ -209,32 +217,56 @@ export async function checkDeviceIdOverride(): Promise<SecurityCheckResult> {
  * Claude Code / Codex lifecycle config. If they were installed here (durable marker
  * present) but have since VANISHED, capture is silently OFF — the store looks
  * installed but records nothing, a false green. `kit doctor` already flags this; this
- * folds the same liveness into the `kit check` security gate. Skips when never
- * installed (CI / fresh machine) and after a clean `kit memory uninstall` (which
- * clears the marker), so it fails ONLY on genuine silent degradation.
+ * folds configuration liveness into the `kit check` security gate. A missing
+ * marker skips the check. Incomplete evidence leaves the check unverified.
  */
 export async function checkMemoryHooksLiveness(): Promise<SecurityCheckResult> {
   const name = "memory hooks liveness";
   const category = "secrets" as const;
-  const { allMemoryHooksLiveness } = await import("./memory/install.js");
-  const live = allMemoryHooksLiveness();
-  if (!live.everInstalled) {
+  const { inspectMemoryHooksLiveness } = await import("./memory/install.js");
+  const live = inspectMemoryHooksLiveness();
+  if (!live.installed && live.issues.length === 0) {
     return { category, name, status: "skip", detail: "memory hooks not installed here" };
   }
+  const issue = live.issues.map(({ label, status }) => `${label} ${status}`).join(", ");
   if (live.missing.length === 0) {
+    if (issue) {
+      const problem = live.issues.some(({ status }) => status === "unavailable")
+        ? "unavailable"
+        : "malformed";
+      return {
+        category,
+        name,
+        status: "warn",
+        severity: "high",
+        didNotRun: true,
+        scanIncomplete: true,
+        evidenceStatus: live.present > 0 ? "partial" : problem,
+        detail: `could not verify memory hooks liveness (${issue})`,
+      };
+    }
     return {
       category,
       name,
       status: "pass",
-      detail: `${live.present.length} capture hook(s) wired`,
+      detail: `${live.present} capture hook(s) declared in lifecycle config`,
     };
   }
+  const missing = live.missing.map(({ label }) => label).join(", ");
+  const findingSources: FindingSource[] = live.missing.map(({ reported }) => ({
+    severity: "high",
+    evidence: { status: "missing", reported },
+  }));
   return {
     category,
     name,
     status: "fail",
     severity: "high",
-    detail: `memory capture is silently OFF — installed here but missing from lifecycle config: ${live.missing.join(", ")}. Run: kit memory install`,
+    hasFindings: true,
+    expectedReportedFindingCount: live.missing.length,
+    findingSources,
+    ...(issue ? { scanIncomplete: true, evidenceStatus: "partial" } : {}),
+    detail: `memory capture is silently OFF. Missing from lifecycle config: ${missing}. Run kit memory install.${issue ? ` Unverified: ${issue}.` : ""}`,
   };
 }
 
