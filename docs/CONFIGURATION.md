@@ -293,7 +293,7 @@ max_test_share = 0.5
 max_behind = 5
 ```
 
-Set up with `kit scope`.
+Set up with `kit scope`. To have something run it: `kit hooks add scope-budget` (pre-push) or the `kit scope --budget` step in kit's CI templates; both pass with one line until a threshold is set.
 
 ## scan
 

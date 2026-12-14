@@ -57,6 +57,18 @@ pipelines:
                 - npm install -g sandstream-kit
                 - KIT_BUMBLEBEE_PROFILE=project kit check --category security
       - step:
+          # Branch growth past its first commit (`kit scope`). Passes with one line
+          # until .kit.toml sets a [review] threshold (max_growth, max_new_files, ...).
+          name: Branch scope (kit scope --budget)
+          clone:
+            depth: full
+          caches: [kit, node]
+          script:
+            - npm install -g sandstream-kit
+            - export BASE_REF="$BITBUCKET_PR_DESTINATION_BRANCH"
+            - git fetch origin "$BASE_REF:refs/remotes/origin/$BASE_REF"
+            - kit scope --budget --base "origin/$BASE_REF"
+      - step:
           name: Verify pull range
           caches: [kit, node]
           script:

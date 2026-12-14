@@ -3,7 +3,8 @@
  *
  * `kit ci` is host-agnostic ("run → exit code + JUnit report"), so the only
  * host-specific piece is the pipeline file that invokes it. This emits a ready
- * `.gitlab-ci.yml` job and `bitbucket-pipelines.yml` step that run `kit ci`.
+ * `.gitlab-ci.yml` job and `bitbucket-pipelines.yml` step that run `kit ci`, and a merge-request /
+ * pull-request step that runs `kit scope --budget` (a pass until `[review]` sets a threshold).
  *
  * The snippets are written to pass kit's OWN ci-audit: container images use a
  * concrete version tag (never `:latest`/untagged), no remote `include:`, and no
@@ -42,6 +43,19 @@ kit-ci:
     when: always
     reports:
       junit: kit-report.xml
+
+# Branch growth past its first commit (\`kit scope\`). Passes with one line until
+# .kit.toml sets a [review] threshold (max_growth, max_new_files, ...).
+kit-scope:
+  image: ${NODE_IMAGE}
+  variables:
+    GIT_DEPTH: "0"
+    BASE_REF: $CI_MERGE_REQUEST_TARGET_BRANCH_NAME
+  script:
+    - git fetch origin "$BASE_REF:refs/remotes/origin/$BASE_REF"
+    - npx --yes sandstream-kit scope --budget --base "origin/$BASE_REF"
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
 `;
 
 const BITBUCKET = `# kit security gate — runs \`kit ci\`.
@@ -54,6 +68,18 @@ pipelines:
         name: kit ci
         script:
           - npx --yes sandstream-kit ci
+  # Branch growth past its first commit (\`kit scope\`). Passes with one line until
+  # .kit.toml sets a [review] threshold (max_growth, max_new_files, ...).
+  pull-requests:
+    "**":
+      - step:
+          name: kit scope
+          clone:
+            depth: full
+          script:
+            - export BASE_REF="$BITBUCKET_PR_DESTINATION_BRANCH"
+            - git fetch origin "$BASE_REF:refs/remotes/origin/$BASE_REF"
+            - npx --yes sandstream-kit scope --budget --base "origin/$BASE_REF"
 `;
 
 const CLOUD = `#!/usr/bin/env sh
