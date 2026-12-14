@@ -233,6 +233,7 @@ export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
   { command: "profile", subcommand: "freeze", operation: "profile-freeze" },
   { command: "profile", subcommand: "import", operation: "profile-import" },
   { command: "profile", subcommand: "sign", operation: "profile-sign" },
+  { command: "prove-fix", operation: "prove-fix" },
   { command: "run", operation: "run" },
   { command: "scan", anyFlags: ["--update-baseline"], operation: "scan-update-baseline" },
   { command: "secrets", subcommand: null, operation: "secrets-generate" },
