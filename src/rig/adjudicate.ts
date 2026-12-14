@@ -38,6 +38,13 @@ export interface Adjudication {
   unknownTargets: RunMark[];
 }
 
+export interface GraderSelfTestResult {
+  ok: boolean;
+  oracle: { caught: number; expected: number; falsePositives: number };
+  nop: { caught: number; expected: number; falsePositives: number };
+  problems: string[];
+}
+
 /** Lines from the defect to the finding (0 inside the range), or null when it does not match. */
 export function distance(
   f: Pick<Finding, "file" | "line">,
@@ -129,4 +136,75 @@ export function adjudicate(manifest: RigManifest, ingest: IngestResult): Adjudic
   outcomes.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
   unknownTargets.sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0));
   return { outcomes, unknownTargets };
+}
+
+/**
+ * Mandatory grader self-test (oracle + nop) run before any rig score counts.
+ *
+ * Synthesizes two deterministic ingests against `manifest`:
+ *  - **oracle**: one exact finding at `d.line_start` per defect and zero findings on controls
+ *    (must achieve 100% recall and 0 false positives);
+ *  - **nop**: zero findings on every defect and control (must achieve 0% recall and 0 FP).
+ *
+ * Fails closed on empty or malformed defect ranges so a broken grader or manifest never emits
+ * a misleading score.
+ */
+export function validateGrader(manifest: RigManifest): GraderSelfTestResult {
+  const problems: string[] = [];
+  const expected = manifest.defects.length;
+  if (expected === 0) problems.push("manifest declares no defects");
+  if (manifest.input.tolerance < 0 || !Number.isInteger(manifest.input.tolerance)) {
+    problems.push(`invalid tolerance (${manifest.input.tolerance})`);
+  }
+  for (const d of manifest.defects) {
+    if (d.line_start < 1 || d.line_end < d.line_start) {
+      problems.push(`defect "${d.id}" has invalid range ${d.line_start}..${d.line_end}`);
+    }
+  }
+  const baseMark = (config: string, target: string): RunMark => ({
+    run: "selftest",
+    config,
+    target,
+    model: "selftest",
+    model_version: "1",
+    date: "2026-01-01",
+  });
+  const targets = [...manifest.defects.map((d) => d.id), ...manifest.controls.map((c) => c.id)];
+  const oracleIngest: IngestResult = {
+    runs: targets.map((t) => baseMark("oracle", t)),
+    findings: manifest.defects.map((d) => ({
+      ...baseMark("oracle", d.id),
+      file: d.file,
+      line: d.line_start,
+      claim: "oracle",
+      severity: "high",
+    })),
+    errors: [],
+  };
+  const nopIngest: IngestResult = {
+    runs: targets.map((t) => baseMark("nop", t)),
+    findings: [],
+    errors: [],
+  };
+  const oracleAdj = adjudicate(manifest, oracleIngest);
+  const nopAdj = adjudicate(manifest, nopIngest);
+  const tally = (adj: Adjudication) => ({
+    caught: adj.outcomes.reduce((n, o) => n + o.caught.length, 0),
+    falsePositives: adj.outcomes.reduce((n, o) => n + o.falsePositives, 0),
+    unknown: adj.unknownTargets.length,
+  });
+  const o = tally(oracleAdj);
+  const n = tally(nopAdj);
+  if (o.unknown > 0) problems.push(`oracle had ${o.unknown} unknown target(s)`);
+  if (o.caught !== expected) problems.push(`oracle caught ${o.caught}/${expected} defect(s)`);
+  if (o.falsePositives !== 0) problems.push(`oracle had ${o.falsePositives} false positive(s)`);
+  if (n.unknown > 0) problems.push(`nop had ${n.unknown} unknown target(s)`);
+  if (n.caught !== 0) problems.push(`nop caught ${n.caught} defect(s) (expected 0)`);
+  if (n.falsePositives !== 0) problems.push(`nop had ${n.falsePositives} false positive(s)`);
+  return {
+    ok: problems.length === 0,
+    oracle: { caught: o.caught, expected, falsePositives: o.falsePositives },
+    nop: { caught: n.caught, expected: 0, falsePositives: n.falsePositives },
+    problems,
+  };
 }
