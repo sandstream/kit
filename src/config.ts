@@ -53,6 +53,8 @@ export interface SecretKeyConfig {
   ref?: string;
   value?: string;
   name?: string;
+  /** Public destination IDs for rotation plans, such as server:api-1 or ci:build. */
+  consumers?: string[];
   /** HashiCorp Vault: KV v2 path (e.g. "secret/data/myapp/db") */
   vault_path?: string;
   /** HashiCorp Vault: field inside the secret object */
@@ -624,6 +626,9 @@ const SecretKeyConfigSchema = z
     ref: z.string().optional(),
     value: z.string().optional(),
     name: z.string().optional(),
+    consumers: z
+      .array(z.string().regex(/^(?:server|cloud|ci|local):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/))
+      .optional(),
     vault_path: z.string().optional(),
     vault_field: z.string().optional(),
     aws_region: z.string().optional(),
@@ -1064,7 +1069,7 @@ export function mergeEnvironmentConfig(base: kitConfig, override: EnvOverride): 
 export async function loadConfig(
   path: string,
   envName?: string,
-  onSource?: (content: string) => void,
+  onSource?: (content: string, base: kitConfig) => void,
 ): Promise<kitConfig> {
   const content = await readFile(path, "utf-8");
   let raw: Record<string, unknown>;
@@ -1085,6 +1090,6 @@ export async function loadConfig(
   const override = base.env?.[activeEnv];
   const merged = override && activeEnv !== "dev" ? mergeEnvironmentConfig(base, override) : base;
   const sourceEnvironment = activeEnv !== "dev" && override?.secrets ? activeEnv : undefined;
-  onSource?.(content);
+  onSource?.(content, base);
   return bindConfigSecretSources(validateConfig(merged), { path, content, raw, sourceEnvironment });
 }

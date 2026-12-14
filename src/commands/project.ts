@@ -11,7 +11,7 @@ import { hasFlag, flagValue } from "../utils/flags.js";
 import { createPlugin } from "../create-plugin.js";
 import { cloneRepository } from "../clone.js";
 import { executeGovernedCommand } from "../run-governance.js";
-import { injectRequested } from "../run-inject.js";
+import { injectRequested, requestedConsumer } from "../run-inject.js";
 import { listServices, openService } from "../open.js";
 import { cmdSetup } from "./setup.js";
 
@@ -167,6 +167,7 @@ export async function cmdRun(): Promise<boolean> {
     inheritEnv: true,
     interactiveApproval: true,
     inject: injectRequested(args.slice(0, doubleDashIndex)),
+    consumer: requestedConsumer(args.slice(0, doubleDashIndex)),
   });
   if (!outcome.result) {
     console.error(`${c.red}${outcome.reason ?? "Command denied"}${c.reset}`);

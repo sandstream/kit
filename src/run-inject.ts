@@ -20,6 +20,21 @@ import { readBy } from "./secrets-read-record.js";
 // A named constant keeps `--inject` off the scanned flag surface of `kit clone`, which shares
 // `cmdRun`'s module; `kit run` declares it in contracts/command-flags.json.
 const INJECT_FLAG = "--inject";
+const CONSUMER_FLAG = "--consumer";
+
+export function requestedConsumer(args: readonly string[]): string | undefined {
+  const options = args.filter(
+    (arg) => arg === CONSUMER_FLAG || arg.startsWith(CONSUMER_FLAG + "="),
+  );
+  if (!options.length) return undefined;
+  const first = options[0];
+  const value =
+    first === CONSUMER_FLAG ? args[args.indexOf(first) + 1] : first.slice(CONSUMER_FLAG.length + 1);
+  if (options.length !== 1 || !injectRequested(args) || !value || value.startsWith("-")) {
+    refuse("use --inject with exactly one --consumer <id>");
+  }
+  return value;
+}
 
 /** True when kit's own arguments (those before `--`) ask for injection. Pure. */
 export function injectRequested(kitArgs: readonly string[]): boolean {
@@ -75,21 +90,41 @@ async function assertProdReadAllowed(
  * child exists, when there is no `[secrets.keys]`, a key is prod-scoped outside prod, the read
  * cannot be recorded, or any key does not resolve. Error messages carry key names, never values.
  */
-export async function resolveInjectedSecrets(cwd: string): Promise<Map<string, string>> {
+export async function resolveInjectedSecrets(
+  cwd: string,
+  consumer?: string,
+  exclude?: Set<string>,
+): Promise<Map<string, string>> {
   const path = resolve(cwd, ".kit.toml");
   try {
     await lstat(path);
   } catch {
     refuse(`no .kit.toml in ${cwd} declares [secrets.keys]`);
   }
-  const config = await loadConfig(path);
-  const keys = config.secrets?.keys ?? {};
-  if (Object.keys(keys).length === 0) refuse(".kit.toml declares no [secrets.keys]");
-  await assertProdReadAllowed(keys, cwd);
-  const { results, resolved } = await resolveSecretsInMemory(config.secrets!, {
-    ...readBy("kit run", config),
-    cwd,
+  const config = await loadConfig(path, undefined, (_, base) => {
+    if (consumer === undefined || !exclude) return;
+    // The active override can replace the entire base section. Never inherit sibling credentials.
+    for (const section of [base, ...Object.values(base.env ?? {})]) {
+      for (const name of Object.keys(section.secrets?.keys ?? {})) exclude.add(name);
+    }
   });
+  const declared = config.secrets?.keys ?? {};
+  if (Object.keys(declared).length === 0) refuse(".kit.toml declares no [secrets.keys]");
+  const keys =
+    consumer === undefined
+      ? declared
+      : Object.fromEntries(
+          Object.entries(declared).filter(([, key]) => key.consumers?.includes(consumer)),
+        );
+  if (!Object.keys(keys).length) refuse("no keys declared for this consumer");
+  await assertProdReadAllowed(keys, cwd);
+  const { results, resolved } = await resolveSecretsInMemory(
+    { ...config.secrets, keys },
+    {
+      ...readBy("kit run", config),
+      cwd,
+    },
+  );
   const missing = results.filter((r) => !r.resolved).map((r) => `${r.name} (${r.detail})`);
   if (missing.length > 0) refuse(`could not resolve ${missing.join(", ")}`);
   return resolved;
