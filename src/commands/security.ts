@@ -1,8 +1,4 @@
-/**
- * `kit security` command cluster (`cmdSecurity` routes `kit security <sub>` via process.argv[3]).
- * Subcommands: policy, scan-staged, scan-build, scan-transcripts, scan-outbound, routes,
- * redact-har, costs, check-gitignore, verify-pull, incoming, prescan, prescan-diff, clear-cache.
- */
+/** `kit security` command cluster (`cmdSecurity` routes `kit security <sub>`). */
 import { resolve } from "node:path";
 import type { AuditOutcome, BaselineDiff } from "../advisory-baseline.js";
 import { c } from "../utils/colors.js";
