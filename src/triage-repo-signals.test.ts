@@ -50,15 +50,14 @@ describe("triage repo_signals sibling script", () => {
     assert.ok(TRIAGE_SCRIPTS.includes("scripts/repo_signals.py"));
   });
 
-  it("flags critical published advisories and missing stable releases", () => {
+  it("flags critical published advisories and notes missing stable releases", () => {
     const res = runRepoSignalsHarness({
       advisories: [{ ghsa_id: "GHSA-1111-2222-3333", severity: "critical", state: "published" }],
       releases: [{ tag_name: "v0.1.0-alpha.1", draft: false, prerelease: true }],
     });
     assert.equal(res.criticals.length, 1);
     assert.match(res.criticals[0], /GHSA-1111-2222-3333/);
-    assert.equal(res.warnings.length, 1);
-    assert.match(res.warnings[0], /no stable GitHub release/);
+    assert.ok(res.infos.some((m) => /no stable GitHub release/.test(m)));
   });
 
   it("reports clean advisories, latest stable release, and honest notchecked on HTTP errors", () => {
