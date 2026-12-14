@@ -320,6 +320,7 @@
     "secrets propagate",
     "secrets purge-history",
     "secrets revoke-old",
+    "secrets rollout",
     "secrets rotate",
     "secrets set",
     "secrets sync",

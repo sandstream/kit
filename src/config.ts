@@ -53,6 +53,8 @@ export interface SecretKeyConfig {
   ref?: string;
   value?: string;
   name?: string;
+  /** Public destination IDs for rotation plans, such as server:api-1 or ci:build. */
+  consumers?: string[];
   /** HashiCorp Vault: KV v2 path (e.g. "secret/data/myapp/db") */
   vault_path?: string;
   /** HashiCorp Vault: field inside the secret object */
@@ -203,6 +205,8 @@ export interface GovernanceAgentConfig {
   max_session_minutes?: number;
   max_tool_calls_per_session?: number;
   max_child_agents?: number;
+  max_repeated_calls?: number;
+  max_consecutive_denies?: number;
 }
 
 /**
@@ -628,6 +632,9 @@ const SecretKeyConfigSchema = z
     ref: z.string().optional(),
     value: z.string().optional(),
     name: z.string().optional(),
+    consumers: z
+      .array(z.string().regex(/^(?:server|cloud|ci|local):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/))
+      .optional(),
     vault_path: z.string().optional(),
     vault_field: z.string().optional(),
     aws_region: z.string().optional(),
@@ -685,6 +692,12 @@ const SkillsConfigSchema = z
   })
   .passthrough();
 
+const opLimit = (kind: string) =>
+  z
+    .number()
+    .refine(isOperationLimit, `Expected a nonnegative safe integer ${kind} limit`)
+    .optional();
+
 const GovernanceConfigSchema = z
   .object({
     enabled: z.boolean().optional(),
@@ -714,22 +727,12 @@ const GovernanceConfigSchema = z
           .number()
           .refine(isTokenLimit, "Expected a finite nonnegative token limit")
           .optional(),
-        max_operations_per_hour: z
-          .number()
-          .refine(isOperationLimit, "Expected a nonnegative safe integer operation limit")
-          .optional(),
-        max_session_minutes: z
-          .number()
-          .refine(isOperationLimit, "Expected a nonnegative safe integer minute limit")
-          .optional(),
-        max_tool_calls_per_session: z
-          .number()
-          .refine(isOperationLimit, "Expected a nonnegative safe integer call limit")
-          .optional(),
-        max_child_agents: z
-          .number()
-          .refine(isOperationLimit, "Expected a nonnegative safe integer agent limit")
-          .optional(),
+        max_operations_per_hour: opLimit("operation"),
+        max_session_minutes: opLimit("minute"),
+        max_tool_calls_per_session: opLimit("call"),
+        max_child_agents: opLimit("agent"),
+        max_repeated_calls: opLimit("repeat"),
+        max_consecutive_denies: opLimit("deny-streak"),
       })
       .passthrough()
       .optional(),
@@ -1070,7 +1073,7 @@ export function mergeEnvironmentConfig(base: kitConfig, override: EnvOverride): 
 export async function loadConfig(
   path: string,
   envName?: string,
-  onSource?: (content: string) => void,
+  onSource?: (content: string, base: kitConfig) => void,
 ): Promise<kitConfig> {
   const content = await readFile(path, "utf-8");
   let raw: Record<string, unknown>;
@@ -1091,6 +1094,6 @@ export async function loadConfig(
   const override = base.env?.[activeEnv];
   const merged = override && activeEnv !== "dev" ? mergeEnvironmentConfig(base, override) : base;
   const sourceEnvironment = activeEnv !== "dev" && override?.secrets ? activeEnv : undefined;
-  onSource?.(content);
+  onSource?.(content, base);
   return bindConfigSecretSources(validateConfig(merged), { path, content, raw, sourceEnvironment });
 }

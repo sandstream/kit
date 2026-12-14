@@ -7,8 +7,8 @@
  * `.github/workflows/*` and makes no network call. The branch-protection half of `kit gha-audit`
  * needs the GitHub API and stays out of `kit check`, except one row: whether a GitHub default
  * branch requires a merge queue or up-to-date branches (src/branch-protection-audit.ts
- * `checkMergeRule`). Workflows that pass alone and break main together are a CI gate question; it
- * reads only with a GITHUB_TOKEN declared in kit secrets, and says "could not read" without one.
+ * `checkMergeRule`). It uses a declared token or the GitHub CLI login selected for this repository.
+ * If neither is available, the row says "could not read".
  */
 import type { SecurityCheckResult } from "./security-types.js";
 
