@@ -1,4 +1,4 @@
-import { readdir } from "node:fs/promises";
+import { open, readdir } from "node:fs/promises";
 import { join, posix } from "node:path";
 
 /**
@@ -28,6 +28,19 @@ const SKIPPED = new Set([
 ]);
 
 const COMPOSE = ["docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"];
+const CFN_SKIP_NAMES = new Set([
+  "package.json",
+  "package-lock.json",
+  "tsconfig.json",
+  "pnpm-lock.yaml",
+]);
+const CFN_EXT_RE = /\.(?:ya?ml|json|template)$/i;
+const CFN_MARKER_RE = /(?:"AWSTemplateFormatVersion"\s*:|^\s*AWSTemplateFormatVersion\s*:)/m;
+const CFN_SNIFF_BYTES = 1024;
+
+export function isComposeName(name: string): boolean {
+  return COMPOSE.includes(name);
+}
 
 /**
  * The Dockerfile names trivy reads: `Dockerfile`, `Dockerfile.<x>`, `<x>.Dockerfile` and
@@ -39,10 +52,25 @@ export function isDockerfileName(name: string): boolean {
 }
 
 function isIacFile(name: string): boolean {
-  return isDockerfileName(name) || name.endsWith(".tf") || COMPOSE.includes(name);
+  return isDockerfileName(name) || name.endsWith(".tf") || isComposeName(name);
 }
 
-/** Dockerfile, Compose and Terraform paths within the bounded project discovery. */
+async function isCloudFormationFile(absPath: string, name: string): Promise<boolean> {
+  if (!CFN_EXT_RE.test(name) || CFN_SKIP_NAMES.has(name)) return false;
+  let fh;
+  try {
+    fh = await open(absPath, "r");
+    const buf = Buffer.alloc(CFN_SNIFF_BYTES);
+    const { bytesRead } = await fh.read(buf, 0, CFN_SNIFF_BYTES, 0);
+    return CFN_MARKER_RE.test(buf.subarray(0, bytesRead).toString("utf-8"));
+  } catch {
+    return false;
+  } finally {
+    await fh?.close().catch(() => {});
+  }
+}
+
+/** Dockerfile, Compose, Terraform and CloudFormation paths within bounded project discovery. */
 export async function findIacFiles(root: string): Promise<string[]> {
   const found: string[] = [];
   const walk = async (dir: string, rel: string, depth: number): Promise<void> => {
@@ -54,9 +82,14 @@ export async function findIacFiles(root: string): Promise<string[]> {
     }
     for (const entry of entries) {
       const path = rel ? `${rel}/${entry.name}` : entry.name;
-      if (entry.isFile() && isIacFile(entry.name)) found.push(path);
+      const full = join(dir, entry.name);
+      if (
+        entry.isFile() &&
+        (isIacFile(entry.name) || (await isCloudFormationFile(full, entry.name)))
+      )
+        found.push(path);
       if (entry.isDirectory() && depth < MAX_DEPTH && !SKIPPED.has(entry.name))
-        await walk(join(dir, entry.name), path, depth + 1);
+        await walk(full, path, depth + 1);
     }
   };
   await walk(root, "", 0);
