@@ -232,7 +232,11 @@ describe("scanSpecific", () => {
   });
   it("disabled linters are skipped via the toggle map", async () => {
     // eslint/tsc absent in this env → didNotRun; disabling both leaves no runs at all.
-    const s = await scanSpecific(process.cwd(), "typescript", { eslint: false, tsc: false });
+    const s = await scanSpecific(process.cwd(), "typescript", {
+      eslint: false,
+      tsc: false,
+      knip: false,
+    });
     assert.deepEqual(s.runs, []);
   });
   it("exposes the P2 core + P4 breadth languages", () => {
