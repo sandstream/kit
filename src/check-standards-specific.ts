@@ -1,11 +1,13 @@
 /**
  * kit standards — P2: the SPECIFIC (per-language) gate.
- * Delegates to each ecosystem's canonical linter (eslint/tsc/oxlint, ruff/mypy, go vet/gofmt,
- * cargo clippy/fmt, rubocop, phpstan, ktlint, checkstyle, dotnet format, cppcheck) in report mode.
+ * Delegates to each ecosystem's canonical linter (eslint/biome/tsc/oxlint, ruff/mypy, go vet/
+ * gofmt, cargo clippy/fmt, rubocop, phpstan, ktlint, checkstyle, dotnet format, cppcheck) in
+ * report mode.
  * Deterministic, baseline-aware, warn-by-default / `--enforce` fail-closed; missing tools report
  * an honest SETUP GAP (`didNotRun`). Pure parsers are unit-tested against fixture output.
  */
 import { existsSync } from "node:fs";
+import * as biome from "./standards-biome.js";
 import { join, sep } from "node:path";
 import { resolveToolBin } from "./utils/resolveTool.js";
 import { didNotRunDetail, linterRunFailure } from "./standards-specific-run-failure.js";
@@ -40,6 +42,8 @@ export interface LinterSpec {
   /** ms budget (compiling linters like clippy/vet need longer). */
   timeout: number;
   maxBuffer?: number;
+  /** Run only in a project this returns true for (biome vs eslint, src/standards-biome.ts). */
+  when?: (cwd: string) => boolean;
 }
 
 // ── Pure parsers (unit-tested against fixture output) ──────────────────────────
@@ -313,7 +317,9 @@ const REGISTRY: Record<string, LinterSpec[]> = {
       parse: parseEslintJson,
       timeout: 120_000,
       maxBuffer: 64 * 1024 * 1024,
+      when: biome.eslintApplies,
     },
+    biome.BIOME_SPEC,
     {
       id: "tsc",
       label: "tsc --noEmit",
@@ -533,7 +539,7 @@ export async function scanSpecific(
   enabled?: Record<string, boolean>,
 ): Promise<SpecificScanResult> {
   const specs = REGISTRY[language] ?? [];
-  const active = specs.filter((s) => enabled?.[s.id] !== false);
+  const active = specs.filter((s) => enabled?.[s.id] !== false && (s.when?.(cwd) ?? true));
   if (language === "typescript" && shouldRunOxlint(cwd, enabled)) active.push(OXLINT_SPEC);
   const runs = await Promise.all(active.map((s) => runLinter(cwd, s)));
   return { language, runs };
