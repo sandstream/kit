@@ -217,26 +217,7 @@ async function cmdHooksAdd(): Promise<boolean> {
     return false;
   }
 
-  // A gate that cannot fail must not be installed silently. `kit context check` with no
-  // [context] block has nothing to compare the live CLI state against, so the pre-push hook
-  // passed unconditionally while reporting `✓ installed` (#497) — the false green kit exists
-  // to refuse. --force installs anyway, for someone who is about to add the block.
-  if (name === "context-check") {
-    const { hasFlag } = await import("../utils/flags.js");
-    const cfg = await loadConfig(resolveConfigPath()).catch(() => null);
-    if (!cfg?.context && !hasFlag(process.argv, "--force")) {
-      console.error(
-        `${c.red}✗ refusing to install context-check: no [context] block in ${KIT_FILE}.${c.reset}`,
-      );
-      console.error(
-        `${c.dim}The hook runs \`kit context check\`, which has nothing to compare against without one — it would pass every push and report a gate you do not have.${c.reset}`,
-      );
-      console.error(
-        `${c.dim}Run ${c.bold}kit context check${c.reset}${c.dim} first: it prints a ready-to-paste [context] block from the live CLI state. Then re-run this. Or ${c.bold}--force${c.reset}${c.dim} to install it now and declare the block after.${c.reset}`,
-      );
-      return false;
-    }
-  }
+  if (name === "context-check" && !(await contextCheckMayInstall())) return false;
 
   console.log(
     `${c.bold}${c.cyan}kit hooks add ${name}${c.reset}  ${c.dim}(git ${builtin.hookName})${c.reset}`,
@@ -290,6 +271,28 @@ async function cmdHooksAdd(): Promise<boolean> {
   // credential and commit — advice that exercises nothing for a pre-push or post-merge gate.
   console.log(`\n${c.dim}${TEST_HINTS[name]}${c.reset}\n`);
   return true;
+}
+
+/**
+ * A gate that cannot fail must not be installed silently. `kit context check` with no [context]
+ * block has nothing to compare the live CLI state against, so the pre-push hook passed
+ * unconditionally while reporting `✓ installed` (#497) — the false green kit exists to refuse.
+ * --force installs anyway, for someone who is about to add the block.
+ */
+async function contextCheckMayInstall(): Promise<boolean> {
+  const { hasFlag } = await import("../utils/flags.js");
+  const cfg = await loadConfig(resolveConfigPath()).catch(() => null);
+  if (cfg?.context || hasFlag(process.argv, "--force")) return true;
+  console.error(
+    `${c.red}✗ refusing to install context-check: no [context] block in ${KIT_FILE}.${c.reset}`,
+  );
+  console.error(
+    `${c.dim}The hook runs \`kit context check\`, which has nothing to compare against without one — it would pass every push and report a gate you do not have.${c.reset}`,
+  );
+  console.error(
+    `${c.dim}Run ${c.bold}kit context check${c.reset}${c.dim} first: it prints a ready-to-paste [context] block from the live CLI state. Then re-run this. Or ${c.bold}--force${c.reset}${c.dim} to install it now and declare the block after.${c.reset}`,
+  );
+  return false;
 }
 
 /**

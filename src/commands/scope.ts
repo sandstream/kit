@@ -166,21 +166,25 @@ function printBudgetPass(line: string): true {
   return true;
 }
 
-export async function cmdScope(): Promise<boolean> {
-  const argv = process.argv;
-  const json = hasFlag(argv, "--json");
-  const budget = hasFlag(argv, "--budget");
-  let report: ScopeReport;
+/**
+ * The `[review]` config and the measured report, or the run's result when it ends here: a
+ * `--budget` pass (one line) or an error (printed).
+ */
+async function readAndMeasure(
+  argv: string[],
+  budget: boolean,
+): Promise<{ report: ScopeReport; review: ReviewConfig | undefined } | boolean> {
   let review: ReviewConfig | undefined;
   try {
     review = await readReview();
     const skip = budget ? budgetPass(review) : null;
     if (skip) return printBudgetPass(skip);
-    report = await measureScope({
+    const report = await measureScope({
       cwd: process.cwd(),
       base: flagValue(argv, "--base"),
       start: flagValue(argv, "--start"),
     });
+    return { report, review };
   } catch (err) {
     const skip = budget ? budgetPass(review, err) : null;
     if (skip) return printBudgetPass(skip);
@@ -188,6 +192,14 @@ export async function cmdScope(): Promise<boolean> {
     console.error(`${c.red}kit scope: ${message}${c.reset}`);
     return false;
   }
+}
+
+export async function cmdScope(): Promise<boolean> {
+  const argv = process.argv;
+  const json = hasFlag(argv, "--json");
+  const measured = await readAndMeasure(argv, hasFlag(argv, "--budget"));
+  if (typeof measured === "boolean") return measured;
+  const { report, review } = measured;
   const aiShare = await aiShareIfAsked(argv, report);
   if (aiShare === null) return false;
   const over = exceededThresholds(report, review);
