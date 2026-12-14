@@ -42,7 +42,7 @@ export interface Strictness {
   gaps: StrictnessGap[];
   /** Why the verdict could not be reached, e.g. an `extends` outside the repository. */
   unknown?: string;
-  /** The settings this verdict read, by name, for a before/after comparison. */
+  /** Each setting read, true when it is on (for pyright, `typeCheckingMode` is true when "strict"). */
   flags: Record<string, boolean>;
 }
 
@@ -208,7 +208,7 @@ export function pyrightStrictness(read: ReadRepoFile, dir = ""): Strictness | nu
   const mode = typeof settings.typeCheckingMode === "string" ? settings.typeCheckingMode : "unset";
   const strict = mode === "strict";
   const gaps = strict ? [] : [{ setting: "typeCheckingMode", value: mode }];
-  return { file, strict, gaps, flags: { "typeCheckingMode=strict": strict } };
+  return { file, strict, gaps, flags: { typeCheckingMode: strict } };
 }
 
 /** A ReadRepoFile over the working tree at `cwd`. */
