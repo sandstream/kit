@@ -25,6 +25,7 @@ const mutation = (label: string, operation: string, ...args: string[]): CommandC
 export const MUTATING_COMMANDS: readonly CommandCase[] = [
   mutation("add service", "add-service", "add", "stripe/payments"),
   mutation("adr freeze", "adr-freeze", "adr", "freeze"),
+  mutation("adr new", "adr-new", "adr", "new", "Sample decision"),
   mutation("agent-config", "agent-config", "agent-config"),
   mutation("analyze --write", "analyze-write", "analyze", "--write"),
   mutation("audit anchor", "audit-anchor", "audit", "anchor"),
@@ -161,7 +162,7 @@ export const MUTATING_COMMANDS: readonly CommandCase[] = [
   mutation("profile freeze", "profile-freeze", "profile", "freeze"),
   mutation("profile import", "profile-import", "profile", "import", "bundle.json"),
   mutation("profile sign", "profile-sign", "profile", "sign"),
-  mutation("prove-fix", "prove-fix", "prove-fix", "--test-cmd", "touch escaped"),
+  mutation("prove-fix", "prove-fix", "prove-fix", "--cmd", "touch escaped"),
   mutation("run", "run", "run", "touch", "escaped"),
   mutation("scan update baseline", "scan-update-baseline", "scan", "--update-baseline"),
   mutation("secrets generate", "secrets-generate", "secrets"),

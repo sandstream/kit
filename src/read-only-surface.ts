@@ -54,6 +54,7 @@ export interface WriteSurfaceEntry {
 export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
   { command: "add", positionalAt: 3, unlessFlags: ["--list"], operation: "add-service" },
   { command: "adr", subcommand: "freeze", operation: "adr-freeze" },
+  { command: "adr", subcommand: "new", operation: "adr-new" },
   { command: "agent-config", operation: "agent-config" },
   { command: "analyze", anyFlags: ["--write"], operation: "analyze-write" },
   { command: "agent-plugins", anyFlags: ["--apply"], operation: "agent-plugins-apply" },
