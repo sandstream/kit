@@ -42,7 +42,7 @@ describe("runPrescan", () => {
           "*.prod-backup",
           "*.pem",
           "id_rsa",
-          ".kit/elevation.json",
+          ".kit/elevation.json\n*.har",
         ].join("\n"),
       );
       writeFileSync(join(repo, "README.md"), "ok");
@@ -373,7 +373,7 @@ describe("plugin-pattern checks", () => {
           "*.prod-backup",
           "*.pem",
           "id_rsa",
-          ".kit/elevation.json",
+          ".kit/elevation.json\n*.har",
         ].join("\n"),
       );
       writeFileSync(join(repo, "README.md"), "x");
@@ -424,7 +424,7 @@ describe("plugin-pattern checks", () => {
           ".env.local",
           "*.pem",
           "id_rsa",
-          ".kit/elevation.json",
+          ".kit/elevation.json\n*.har",
           ".env.*.backup",
           "*.prod-backup",
           ".env.*.local",

@@ -10,8 +10,13 @@ import { readLizardReport } from "./standards-lizard-report.js";
 import { crossCheckScan, jscpdSourceCount } from "./standards-scan-coverage.js";
 import { scanSuppressions, type SuppressionScan } from "./standards-suppressions.js";
 
-/** Directories every general tool should ignore (vendored / generated code). */
+/**
+ * Directories every general tool should ignore (vendored / generated code, and kit's own
+ * `.kit/` state: `kit check` writes a ~700-line JSON record per run to `.kit/runs/`, which
+ * jscpd counted as duplication and scc as oversized files).
+ */
 const EXCLUDE_DIRS = [
+  ".kit",
   "node_modules",
   "dist",
   "build",
@@ -207,15 +212,23 @@ export interface GeneralScan {
   suppressions?: SuppressionScan;
 }
 
-async function runLizard(cwd: string): Promise<GeneralScan["complexity"]> {
-  const bin = await resolveToolBin("lizard");
-  if (!bin) return { findings: [], didNotRun: true };
+/** lizard's arguments: CSV report mode, the excluded directories, JS/TS left to its own engine. */
+export function lizardArgs(cwd: string): string[] {
   // Kit applies its own thresholds. A nonzero exit now means incomplete analysis.
   const args = ["--csv", "--ignore_warnings", "-1"];
   for (const d of EXCLUDE_DIRS) args.push("-x", `*/${d}/*`);
   for (const extension of JAVASCRIPT_EXTENSIONS) args.push("-x", `*${extension}`);
   args.push(cwd);
-  const r = await execFileNoThrow(bin, args, { timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
+  return args;
+}
+
+async function runLizard(cwd: string): Promise<GeneralScan["complexity"]> {
+  const bin = await resolveToolBin("lizard");
+  if (!bin) return { findings: [], didNotRun: true };
+  const r = await execFileNoThrow(bin, lizardArgs(cwd), {
+    timeout: 120_000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (!r.ok || r.truncated || r.timedOut) {
     return {
       findings: [],
@@ -233,6 +246,15 @@ async function runLizard(cwd: string): Promise<GeneralScan["complexity"]> {
       };
 }
 
+/** jscpd's arguments: a JSON report into `outDir`, never failing on its own threshold. */
+export function jscpdArgs(outDir: string, config: string, cwd: string): string[] {
+  const args = ["--silent", "--reporters", "json", "--output", outDir, "--config", config];
+  args.push("--threshold", "100", "--exit-code", "0");
+  for (const d of EXCLUDE_DIRS) args.push("--ignore", `**/${d}/**`);
+  args.push(cwd);
+  return args;
+}
+
 async function runJscpd(cwd: string): Promise<GeneralScan["duplication"]> {
   const bin = await resolveToolBin("jscpd");
   if (!bin) return { report: { percentage: 0, pairs: [] }, didNotRun: true };
@@ -240,22 +262,7 @@ async function runJscpd(cwd: string): Promise<GeneralScan["duplication"]> {
   try {
     const config = join(outDir, "config.json");
     writeFileSync(config, "{}", { mode: 0o600 });
-    const args = [
-      "--silent",
-      "--reporters",
-      "json",
-      "--output",
-      outDir,
-      "--config",
-      config,
-      "--threshold",
-      "100",
-      "--exit-code",
-      "0",
-    ];
-    for (const d of EXCLUDE_DIRS) args.push("--ignore", `**/${d}/**`);
-    args.push(cwd);
-    const result = await execFileNoThrow(bin, args, {
+    const result = await execFileNoThrow(bin, jscpdArgs(outDir, config, cwd), {
       timeout: 120_000,
       maxBuffer: 16 * 1024 * 1024,
     });
@@ -286,13 +293,21 @@ async function runJscpd(cwd: string): Promise<GeneralScan["duplication"]> {
   }
 }
 
-async function runScc(cwd: string): Promise<GeneralScan["size"]> {
-  const bin = await resolveToolBin("scc");
-  if (!bin) return { findings: [], didNotRun: true };
+/** scc's arguments: per-file JSON, the excluded directories. */
+export function sccArgs(cwd: string): string[] {
   const args = ["--by-file", "--format", "json"];
   for (const d of EXCLUDE_DIRS) args.push("--exclude-dir", d);
   args.push(cwd);
-  const r = await execFileNoThrow(bin, args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
+  return args;
+}
+
+async function runScc(cwd: string): Promise<GeneralScan["size"]> {
+  const bin = await resolveToolBin("scc");
+  if (!bin) return { findings: [], didNotRun: true };
+  const r = await execFileNoThrow(bin, sccArgs(cwd), {
+    timeout: 60_000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (!r.ok || r.truncated || r.timedOut) {
     return {
       findings: [],

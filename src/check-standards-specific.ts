@@ -25,6 +25,7 @@ import { existsSync } from "node:fs";
 import * as biome from "./standards-biome.js";
 import { join, sep } from "node:path";
 import { resolveToolBin } from "./utils/resolveTool.js";
+import { didNotRunDetail, linterRunFailure } from "./standards-specific-run-failure.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
 import type { StandardsCheckResult } from "./check-standards.js";
 
@@ -492,6 +493,8 @@ export interface LinterRun {
   spec: { id: string; label: string };
   findings: SpecificFinding[];
   didNotRun: boolean;
+  /** Why a linter that started gave no report (src/standards-specific-run-failure.ts). */
+  issue?: string;
 }
 
 /**
@@ -514,7 +517,10 @@ async function runLinter(cwd: string, spec: LinterSpec): Promise<LinterRun> {
   const meta = { id: spec.id, label: spec.label };
   const bin = await resolveLinterBin(cwd, spec.bin);
   if (!bin) return { spec: meta, findings: [], didNotRun: true };
+  // The linter runs in the project it measures (`.` and the tsconfig lookup resolve there), not in
+  // kit's own working directory: a `cwd` from `kit_review` over MCP differs from it.
   const res = await execFileNoThrow(bin, spec.args, {
+    cwd,
     timeout: spec.timeout,
     maxBuffer: spec.maxBuffer,
   });
@@ -523,7 +529,7 @@ async function runLinter(cwd: string, spec: LinterSpec): Promise<LinterRun> {
   // non-zero exit with NO parseable findings AND no stdout as a genuine run failure
   // (e.g. a missing tsconfig / not a cargo project).
   if (!res.ok && findings.length === 0 && !res.stdout.trim()) {
-    return { spec: meta, findings: [], didNotRun: true };
+    return { spec: meta, findings: [], didNotRun: true, issue: linterRunFailure(spec.label, res) };
   }
   return { spec: meta, findings, didNotRun: false };
 }
@@ -581,7 +587,7 @@ export async function checkStandardsSpecific(
         status: enforce ? "fail" : "warn",
         severity: enforce ? "high" : "low",
         didNotRun: true,
-        detail: `${run.spec.label} not installed — this specific gate did not run (setup gap); --enforce fails CI on setup gaps`,
+        detail: didNotRunDetail(run.spec.label, run.issue),
       });
       continue;
     }
