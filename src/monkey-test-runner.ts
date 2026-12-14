@@ -20,6 +20,8 @@ import {
 import { runShell } from "./monkey-test-process.js";
 import { createRunContext, type RunContext } from "./monkey-test-runner-context.js";
 import { findFreePort, isLoopbackBaseUrl, waitForUrl } from "./monkey-test-runner-network.js";
+import { applyRouteAuthProbes } from "./monkey-test-route-probes.js";
+import { buildRouteInventory } from "./route-inventory.js";
 import { redactSecrets, secretValuesFromEnv } from "./utils/redactSecrets.js";
 
 interface BrowserRun {
@@ -489,6 +491,13 @@ async function runBrowser(context: RunContext): Promise<BrowserRun> {
   try {
     server = await startOrValidateServer(context, baseUrl);
     if (!hasCriticalRunnerFinding(context.findings) && (await environmentIsSafe(context))) {
+      await applyRouteAuthProbes(
+        context.root,
+        baseUrl,
+        context.findings,
+        context.steps,
+        buildRouteInventory,
+      );
       await runPlaywrightGate(context);
     }
   } finally {
