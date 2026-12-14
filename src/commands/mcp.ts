@@ -122,25 +122,28 @@ async function clearMcp(
   return true;
 }
 
+async function listApprovedClients(): Promise<boolean> {
+  const { listMcpClients } = await import("../mcp-client-approval.js");
+  const clients = await listMcpClients();
+  if (clients.length === 0) {
+    console.log(`${c.dim}No remote MCP clients approved yet.${c.reset}`);
+    return true;
+  }
+  for (const entry of clients) {
+    const state = entry.revokedAt ? `${c.red}revoked${c.reset}` : `${c.green}approved${c.reset}`;
+    const tools = entry.allowedTools ? ` [${entry.allowedTools.join(", ")}]` : "";
+    console.log(`  ${entry.id}  ${state}${c.dim}${tools}${c.reset}`);
+  }
+  return true;
+}
+
 async function handleClientApprovalSub(
   sub: string,
   clientId: string | undefined,
 ): Promise<boolean> {
-  const mod = await import("../mcp-client-approval.js");
-  if (sub === "clients") {
-    const clients = await mod.listMcpClients();
-    if (clients.length === 0) {
-      console.log(`${c.dim}No remote MCP clients approved yet.${c.reset}`);
-      return true;
-    }
-    for (const entry of clients) {
-      const state = entry.revokedAt ? `${c.red}revoked${c.reset}` : `${c.green}approved${c.reset}`;
-      const tools = entry.allowedTools ? ` [${entry.allowedTools.join(", ")}]` : "";
-      console.log(`  ${entry.id}  ${state}${c.dim}${tools}${c.reset}`);
-    }
-    return true;
-  }
+  if (sub === "clients") return listApprovedClients();
   if (!clientId) return usage(`Usage: kit mcp ${sub} <client-id>`);
+  const mod = await import("../mcp-client-approval.js");
   if (sub === "approve-client") {
     const rawTools = flagValue(process.argv, "--tools");
     const allowedTools = rawTools
