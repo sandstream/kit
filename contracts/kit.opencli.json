@@ -3038,6 +3038,7 @@
         "--format",
         "--head",
         "--help",
+        "--in-place",
         "--include-tests",
         "--json",
         "--min-chars",

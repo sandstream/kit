@@ -555,6 +555,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--fix",
     "--format",
     "--head",
+    "--in-place",
     "--include-tests",
     "--json",
     "--min-chars",

@@ -24,12 +24,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
   KIT_BLOCK_BEGIN,
+  KIT_INSTRUCTION,
   blockCarriers,
   detectAgentTargets,
   loadUserRulesProfile,
   upsertKitBlock,
   type UserRulesProfile,
 } from "./agent-config.js";
+import { gateAwareInstruction } from "./agent-instruction-block.js";
 import type { SecurityCheckResult } from "./security-types.js";
 
 const NAME = "agent block liveness";
@@ -52,9 +54,15 @@ function readOrNull(path: string): string | null {
 }
 
 /** The state of the kit block in `content`, against what `kit agent-config` writes. */
-function blockState(content: string | null, userRules: UserRulesProfile | null): BlockState {
+function blockState(
+  content: string | null,
+  userRules: UserRulesProfile | null,
+  baseInstruction: string,
+): BlockState {
   if (content === null || !content.includes(KIT_BLOCK_BEGIN)) return "missing";
-  return upsertKitBlock(content, userRules).action === "unchanged" ? "current" : "stale";
+  return upsertKitBlock(content, userRules, undefined, baseInstruction).action === "unchanged"
+    ? "current"
+    : "stale";
 }
 
 /** The personal profile `kit agent-config` would add, from `.kit.toml`; null when none or unreadable. */
@@ -84,7 +92,8 @@ export async function checkAgentBlock(
   const states: TargetState[] = blockCarriers(cwd, detectAgentTargets(cwd))
     .map(({ agent, file, via }) => {
       const read = via ?? file;
-      const state = blockState(readOrNull(resolve(cwd, read)), profile);
+      const baseInstruction = gateAwareInstruction(KIT_INSTRUCTION, read, { cwd });
+      const state = blockState(readOrNull(resolve(cwd, read)), profile, baseInstruction);
       return via === undefined
         ? { agent, file, state }
         : { agent: `${agent}, through ${file}`, file: via, state };
