@@ -173,6 +173,51 @@ export function callFingerprint(tool: string, input?: unknown): string {
     .slice(0, 24);
 }
 
+function quotaRefusal(
+  limits: SessionLimits,
+  current: SessionState,
+  spawns: number,
+  now: Date,
+): string | null {
+  const minutes = (now.getTime() - Date.parse(current.start)) / 60_000;
+  if (limits.maxSessionMinutes !== undefined && minutes >= limits.maxSessionMinutes) {
+    return `the session has run ${Math.floor(minutes)} min (limit ${limits.maxSessionMinutes})`;
+  }
+  const denies = current.denyStreak ?? 0;
+  if (limits.maxConsecutiveDenies !== undefined && denies >= limits.maxConsecutiveDenies) {
+    return `the session hit ${denies} consecutive gate denials (limit ${limits.maxConsecutiveDenies})`;
+  }
+  if (limits.maxToolCalls !== undefined && current.calls >= limits.maxToolCalls) {
+    return `the session has made ${current.calls} tool calls (limit ${limits.maxToolCalls})`;
+  }
+  if (
+    spawns > 0 &&
+    limits.maxChildAgents !== undefined &&
+    current.agents >= limits.maxChildAgents
+  ) {
+    return `the session has started ${current.agents} agents (limit ${limits.maxChildAgents})`;
+  }
+  return null;
+}
+
+function applyRepeatBreaker(
+  limits: SessionLimits,
+  current: SessionState,
+  next: SessionState,
+  tool: string,
+  input?: unknown,
+): string | null {
+  if (limits.maxRepeatedCalls === undefined) return null;
+  const hash = callFingerprint(tool, input);
+  const priorStreak = current.lastCallHash === hash ? (current.repeatStreak ?? 1) : 0;
+  if (priorStreak >= limits.maxRepeatedCalls) {
+    return `the same tool call (${tool}) was repeated ${priorStreak} times in a row (limit ${limits.maxRepeatedCalls})`;
+  }
+  next.lastCallHash = hash;
+  next.repeatStreak = priorStreak + 1;
+  return null;
+}
+
 /** The refusal for this call, or the state after counting it. Pure. */
 export function decideSessionLimits(
   limits: SessionLimits,
@@ -182,52 +227,16 @@ export function decideSessionLimits(
   input?: unknown,
 ): { refuse: string } | { next: SessionState } {
   const current = state ?? { start: now.toISOString(), calls: 0, agents: 0 };
-  const minutes = (now.getTime() - Date.parse(current.start)) / 60_000;
-  if (limits.maxSessionMinutes !== undefined && minutes >= limits.maxSessionMinutes) {
-    return {
-      refuse: `the session has run ${Math.floor(minutes)} min (limit ${limits.maxSessionMinutes})`,
-    };
-  }
-  if (
-    limits.maxConsecutiveDenies !== undefined &&
-    (current.denyStreak ?? 0) >= limits.maxConsecutiveDenies
-  ) {
-    return {
-      refuse: `the session hit ${current.denyStreak ?? 0} consecutive gate denials (limit ${limits.maxConsecutiveDenies})`,
-    };
-  }
-  if (limits.maxToolCalls !== undefined && current.calls >= limits.maxToolCalls) {
-    return {
-      refuse: `the session has made ${current.calls} tool calls (limit ${limits.maxToolCalls})`,
-    };
-  }
   const spawns = childAgentStarts(tool, input);
-  if (
-    spawns > 0 &&
-    limits.maxChildAgents !== undefined &&
-    current.agents >= limits.maxChildAgents
-  ) {
-    return {
-      refuse: `the session has started ${current.agents} agents (limit ${limits.maxChildAgents})`,
-    };
-  }
+  const quota = quotaRefusal(limits, current, spawns, now);
+  if (quota) return { refuse: quota };
   const next: SessionState = {
     start: current.start,
     calls: current.calls + 1,
     agents: current.agents + spawns,
   };
-  if (limits.maxRepeatedCalls !== undefined) {
-    const hash = callFingerprint(tool, input);
-    const same = current.lastCallHash === hash;
-    const priorStreak = same ? (current.repeatStreak ?? 1) : 0;
-    if (priorStreak >= limits.maxRepeatedCalls) {
-      return {
-        refuse: `the same tool call (${tool}) was repeated ${priorStreak} times in a row (limit ${limits.maxRepeatedCalls})`,
-      };
-    }
-    next.lastCallHash = hash;
-    next.repeatStreak = priorStreak + 1;
-  }
+  const repeat = applyRepeatBreaker(limits, current, next, tool, input);
+  if (repeat) return { refuse: repeat };
   if (limits.maxConsecutiveDenies !== undefined || current.denyStreak !== undefined) {
     next.denyStreak = 0;
   }

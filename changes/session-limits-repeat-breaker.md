@@ -1,4 +1,3 @@
----
-type: minor
----
-Add runaway-loop breakers (`max_repeated_calls` and `max_consecutive_denies`) to `[governance.agent]` and `kit gate-limits`, tracking per-session call fingerprints and consecutive PreToolUse gate denials.
+### Added
+
+- **Runaway-loop breakers in `kit gate-limits`.** Add opt-in `max_repeated_calls` and `max_consecutive_denies` limits under `[governance.agent]` to stop identical tool-call retry loops and repeated PreToolUse gate denials.
