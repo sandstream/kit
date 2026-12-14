@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { exceededThresholds, ReviewSchema } from "./config-review.js";
+import { exceededThresholds, hasScopeThresholds, ReviewSchema } from "./config-review.js";
 import type { ScopeReport } from "./scope.js";
 
 const report = (growth: number | null, outside: number, testShare: number | null, faked = 0) =>
@@ -71,5 +71,19 @@ describe("[review] flag_loosened", () => {
     assert.deepEqual(exceededThresholds(loosened(["review.flag_loosened"]), {}), [
       { key: "flag_loosened", value: 1, max: 0 },
     ]);
+  });
+});
+
+describe("hasScopeThresholds", () => {
+  it("is true only for a number or switch kit scope holds a branch to", () => {
+    assert.equal(hasScopeThresholds(undefined), false);
+    assert.equal(hasScopeThresholds({}), false);
+    assert.equal(hasScopeThresholds({ max_behind: 5 }), false);
+    assert.equal(hasScopeThresholds({ flag_faked_calls: false }), false);
+    assert.equal(hasScopeThresholds({ max_growth: 2 }), true);
+    assert.equal(hasScopeThresholds({ max_new_files: 0 }), true);
+    assert.equal(hasScopeThresholds({ max_test_share: 0.5 }), true);
+    assert.equal(hasScopeThresholds({ flag_test_oracle: true }), true);
+    assert.equal(hasScopeThresholds({ flag_loosened: true }), true);
   });
 });

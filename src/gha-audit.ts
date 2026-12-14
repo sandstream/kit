@@ -46,6 +46,7 @@ import { auditUntrustedText } from "./gha-untrusted-text.js";
 import { auditAgentPosture } from "./gha-agent-posture.js";
 import { auditUnpinnedInstalls } from "./gha-unpinned-install.js";
 import { auditFrozenLockfile } from "./gha-frozen-lockfile.js";
+import { auditLocalCompositeActions } from "./gha-composite-actions.js";
 import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, stripComments } from "./gha-pwn.js";
 import { at, lineOf } from "./gha-lines.js";
 import { workflowTriggerLocations } from "./gha-workflow-triggers.js";
@@ -73,7 +74,7 @@ function isPinnedSha(ref: string): boolean {
  * Their lines are shell or data, so a `uses:` written there is not a step. Each removed line is
  * left empty, so a match's line is still the file's.
  */
-function withoutBlockScalars(content: string): string {
+export function withoutBlockScalars(content: string): string {
   const kept: string[] = [];
   let scalarIndent = -1;
   for (const line of content.split(/\r?\n/)) {
@@ -236,6 +237,7 @@ export function runGhaAudit(cwd: string): SecurityCheckResult[] {
   }
   const out: SecurityCheckResult[] = [];
   const unreadable: string[] = [];
+  const workflowTexts: string[] = [];
   for (const f of files) {
     let text: string;
     try {
@@ -244,8 +246,11 @@ export function runGhaAudit(cwd: string): SecurityCheckResult[] {
       unreadable.push(f); // do NOT silently skip — an unread workflow must not be reported clean
       continue;
     }
+    workflowTexts.push(text);
     out.push(...auditWorkflow(text, f));
   }
+  const composite = auditLocalCompositeActions(cwd, workflowTexts);
+  out.push(...composite.findings);
   if (unreadable.length > 0) {
     // Scanner-health: a workflow we could not read was NOT audited, so we must not emit the
     // blanket "all pinned" pass over it (that would be a false green for a supply-chain scanner).

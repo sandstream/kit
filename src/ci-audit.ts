@@ -17,6 +17,8 @@
 import { resolve } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 import { runGhaAudit } from "./gha-audit.js";
+import { auditGitLabOidc } from "./ci-gitlab-oidc.js";
+import { runOidcTrustAudit } from "./oidc-trust-policy.js";
 import { auditCiCoverage, auditDeploymentImageTags } from "./ci-coverage-audit.js";
 import { collectSourceEvidence, reportedSourcePosition } from "./reported-source-evidence.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
@@ -145,6 +147,7 @@ export function auditCiYaml(content: string, file: string): SecurityCheckResult[
     });
   }
 
+  out.push(...auditGitLabOidc(content, file));
   return out;
 }
 
@@ -206,6 +209,7 @@ export function runPipelineAudit(cwd: string): SecurityCheckResult[] {
   return [
     ...runGhaAudit(cwd),
     ...runCiAudit(cwd),
+    ...runOidcTrustAudit(cwd),
     ...auditCiCoverage(cwd),
     ...auditDeploymentImageTags(cwd),
   ];

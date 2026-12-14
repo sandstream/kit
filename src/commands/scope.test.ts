@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  buildDefensiveFixFixture,
   buildGenieFixture,
   buildScopeFixture,
   commit,
@@ -149,5 +150,51 @@ describe("kit scope: a branch that loosens a check setting", () => {
       out,
       /flag_loosened: check settings loosened 4 setting\(s\), flag_loosened = true/,
     );
+  });
+});
+
+// The form the `scope-budget` pre-push hook and the CI templates run, on the shape of the
+// follow-up's P1 example: a 17-line change and one ~100-line defensive "fix" round.
+describe("kit scope --budget", () => {
+  let dir = "";
+  const toml = () => join(dir, ".kit.toml");
+  before(() => {
+    dir = buildDefensiveFixFixture().dir;
+  });
+  after(() => rmTemp(dir));
+
+  it("passes with one line and does not measure when no [review] threshold is set", () => {
+    rmSync(toml(), { force: true });
+    const { exitCode, out } = kit(dir, "--budget");
+    assert.equal(exitCode, 0, out);
+    assert.match(out, /kit scope --budget: no \[review\] threshold set in \.kit\.toml/);
+    assert.equal(out.trim().split("\n").length, 1, out);
+    // max_behind is the review gate's number, not one scope holds a branch to.
+    writeFileSync(toml(), "[review]\nmax_behind = 5\n");
+    assert.equal(kit(dir, "--budget").exitCode, 0);
+  });
+
+  it("exits 1 on the 7.3× one-round fix with max_growth = 2.0, naming it", () => {
+    writeFileSync(toml(), "[review]\nmax_growth = 2.0\n");
+    const { exitCode, out } = kit(dir, "--budget");
+    assert.equal(exitCode, 1, out);
+    assert.match(out, /Growth: +7\.3× +\(124 lines changed; 17 at the start commit\)/);
+    assert.match(out, /Spread: +3 file\(s\) outside the start commit's 2/);
+    assert.match(out, /max_growth: growth 7\.3× > 2/);
+  });
+
+  it("passes with one line on a branch with no commit of its own, and still refuses a bad config", () => {
+    writeFileSync(toml(), "[review]\nmax_growth = 2.0\n");
+    git(dir, "checkout", "-q", "main");
+    try {
+      const { exitCode, out } = kit(dir, "--budget");
+      assert.equal(exitCode, 0, out);
+      assert.match(out, /no commit on this branch after the base .*: nothing to measure, passing/);
+      assert.equal(kit(dir).exitCode, 1, "without --budget the same state is an error");
+      writeFileSync(toml(), "[review]\nmax_growth = -1\n");
+      assert.equal(kit(dir, "--budget").exitCode, 1);
+    } finally {
+      git(dir, "checkout", "-q", "feature");
+    }
   });
 });

@@ -42,6 +42,14 @@ import {
   type KeyObject,
 } from "node:crypto";
 import { anchorDir, tryReadAuditAnchorKey, getAuditAnchorKey } from "./audit-anchor.js";
+import {
+  appendAttestationAudit,
+  canonicalScanner,
+  computeResultsDigest,
+  resolveAttestationGitContext,
+  v2DigestMismatch,
+  type AttestationScanner,
+} from "./check-attestation-v2.js";
 import { secureFile } from "./utils/secure-perms.js";
 import { hardwareRequired } from "./keystore/index.js";
 
@@ -58,21 +66,27 @@ export interface AttestationSummary {
   skipped: number;
 }
 
+type AttestationSchema = "kit-check-attestation/v1" | "kit-check-attestation/v2";
+
 /** The signed body - everything except the signature envelope. */
 export interface AttestationPayload {
-  schema: "kit-check-attestation/v1";
+  schema: AttestationSchema;
   command: "check" | "ci";
   timestamp: string;
   kit_version: string;
   overall_ok: boolean;
   results: AttestationSummary;
-  /** Scanner ids and whether each actually ran vs was skipped/errored. */
-  scanners_ran: { id: string; status: string }[];
+  /** Scanner ids and whether each actually ran vs was skipped/errored (plus optional v2 provenance). */
+  scanners_ran: AttestationScanner[];
   /**
    * The check categories that ran, when the run was narrowed (`--category security`). Absent
    * for a full run, so a full run's signed bytes are what receipts without the field carried.
    */
   scope?: string[];
+  /** v2 provenance fields: repository identity, git HEAD SHA, and canonical results digest. */
+  repo?: string;
+  commit?: string;
+  results_digest?: string;
 }
 
 export interface Attestation extends AttestationPayload {
@@ -89,24 +103,41 @@ export interface BuildAttestationInput {
   kitVersion: string;
   overallOk: boolean;
   results: AttestationSummary;
-  scannersRan: { id: string; status: string }[];
+  scannersRan: AttestationScanner[];
   /** Categories of a narrowed run; null or absent for a full run. */
   scope?: readonly string[] | null;
+  /** Receipt schema version: 1 (default for backwards compatibility) or 2 (with repo/commit/digest). */
+  schemaVersion?: 1 | 2;
+  repo?: string;
+  commit?: string;
+  resultsDigest?: string;
   /** Override for deterministic tests. */
   timestamp?: string;
 }
 
-/** Build the unsigned payload. Pure. */
+/** Build the unsigned payload (v1 or v2). Pure. */
 export function buildAttestationPayload(input: BuildAttestationInput): AttestationPayload {
+  const isV2 =
+    input.schemaVersion === 2 ||
+    input.repo !== undefined ||
+    input.commit !== undefined ||
+    input.resultsDigest !== undefined;
   return {
-    schema: "kit-check-attestation/v1",
+    schema: isV2 ? "kit-check-attestation/v2" : "kit-check-attestation/v1",
     command: input.command,
     timestamp: input.timestamp ?? new Date().toISOString(),
     kit_version: input.kitVersion,
     overall_ok: input.overallOk,
     results: input.results,
-    scanners_ran: input.scannersRan,
+    scanners_ran: input.scannersRan.map(canonicalScanner),
     ...(input.scope ? { scope: [...input.scope] } : {}),
+    ...(isV2
+      ? {
+          ...(input.repo !== undefined ? { repo: input.repo } : {}),
+          ...(input.commit !== undefined ? { commit: input.commit } : {}),
+          results_digest: input.resultsDigest ?? computeResultsDigest(input),
+        }
+      : {}),
   };
 }
 
@@ -127,9 +158,12 @@ export function canonicalPayloadBytes(payload: AttestationPayload): Buffer {
       warnings: payload.results.warnings,
       skipped: payload.results.skipped,
     },
-    scanners_ran: payload.scanners_ran.map((s) => ({ id: s.id, status: s.status })),
+    scanners_ran: payload.scanners_ran.map(canonicalScanner),
     // Signed as found, so a receipt with its scope removed or widened no longer verifies.
     ...(payload.scope !== undefined ? { scope: payload.scope } : {}),
+    ...(payload.repo !== undefined ? { repo: payload.repo } : {}),
+    ...(payload.commit !== undefined ? { commit: payload.commit } : {}),
+    ...(payload.results_digest !== undefined ? { results_digest: payload.results_digest } : {}),
   };
   return Buffer.from(JSON.stringify(canonical), "utf-8");
 }
@@ -344,31 +378,26 @@ function splitEnvelope(att: Attestation): AttestationPayload {
     results: att.results,
     scanners_ran: att.scanners_ran,
     ...(att.scope !== undefined ? { scope: att.scope } : {}),
+    ...(att.repo !== undefined ? { repo: att.repo } : {}),
+    ...(att.commit !== undefined ? { commit: att.commit } : {}),
+    ...(att.results_digest !== undefined ? { results_digest: att.results_digest } : {}),
   };
 }
 
-/**
- * Verify a receipt. Fail-closed: anything unexpected is a verification failure.
- *
- *   - HMAC: needs the machine-local anchor key (genuine authenticity).
- *   - Ed25519: the embedded public key is UNTRUSTED. The math is checked against
- *     it, then the key's fingerprint is compared to an expected key (`--key`) or
- *     a TOFU pin in ~/.kit. No expected key + no pin => "unverified-authenticity"
- *     (NOT ok). A mismatch => failed (possible forgery).
- */
+function schemaOrDigestError(att: Attestation): string | null {
+  if (att.schema !== "kit-check-attestation/v1" && att.schema !== "kit-check-attestation/v2")
+    return "unknown attestation schema";
+  return v2DigestMismatch(att);
+}
+
+/** Verify a receipt (v1 or v2). Fail-closed: anything unexpected is a verification failure. */
 export async function verifyAttestation(
   att: Attestation,
   options: VerifyAttestationOptions = {},
 ): Promise<AttestationVerifyResult> {
   const { dir, expectedKey } = options;
-  if (att.schema !== "kit-check-attestation/v1") {
-    return {
-      ok: false,
-      status: "failed",
-      sig_alg: att.sig_alg,
-      reason: "unknown attestation schema",
-    };
-  }
+  const schemaErr = schemaOrDigestError(att);
+  if (schemaErr) return { ok: false, status: "failed", sig_alg: att.sig_alg, reason: schemaErr };
   const bytes = canonicalPayloadBytes(splitEnvelope(att));
 
   if (att.sig_alg === "ed25519") {
@@ -495,20 +524,32 @@ async function writeAttestation(att: Attestation, cwd: string): Promise<string> 
   return path;
 }
 
+interface EmitAttestationOptions {
+  preferEd25519?: boolean;
+  /** Append a `check-attestation` record to `.kit-audit.jsonl` (fail-soft). */
+  appendAudit?: boolean;
+}
+
 /**
- * Build + sign + write a receipt. Fully fail-soft: returns null and prints a
- * warning on any error so the calling check command's verdict is never altered
- * by attestation problems.
+ * Build + sign + write a receipt (and optionally append it to `.kit-audit.jsonl`).
+ * Fully fail-soft: returns null and prints a warning on any error.
  */
 export async function emitAttestation(
   input: BuildAttestationInput,
   cwd: string,
   dir?: string,
+  options: EmitAttestationOptions = {},
 ): Promise<{ path: string; att: Attestation } | null> {
   try {
-    const payload = buildAttestationPayload(input);
-    const att = await signAttestation(payload, { dir });
+    const git = input.schemaVersion === 2 ? resolveAttestationGitContext(cwd) : {};
+    const enriched: BuildAttestationInput =
+      input.schemaVersion === 2
+        ? { ...input, repo: input.repo ?? git.repo, commit: input.commit ?? git.commit }
+        : input;
+    const payload = buildAttestationPayload(enriched);
+    const att = await signAttestation(payload, { dir, preferEd25519: options.preferEd25519 });
     const path = await writeAttestation(att, cwd);
+    if (options.appendAudit) await appendAttestationAudit(att, cwd);
     return { path, att };
   } catch (err) {
     console.error(`[kit] check attestation not emitted: ${(err as Error).message}`);

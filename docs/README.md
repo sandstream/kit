@@ -11,6 +11,7 @@ Navigation index for `docs/`. For quick start and overview, see the root [README
 - [CLI_RUNTIME.md](./CLI_RUNTIME.md) — Runtime architecture and startup model
 - [API_STABILITY_AND_VERSIONING.md](./API_STABILITY_AND_VERSIONING.md) — Versioning, LTS, and SDK stability
 - [INSPECTION_COMMANDS.md](./INSPECTION_COMMANDS.md) — Read-only inspection and audit commands
+- [FINDING_EVIDENCE.md](./FINDING_EVIDENCE.md) — Per-check source evidence and coverage rules
 - [PLATFORM_SUPPORT.md](./PLATFORM_SUPPORT.md) — Linux, macOS, WSL2, and native Windows support
 - [GLOSSARY.md](./GLOSSARY.md) — Terminology and concepts
 - [MIGRATION_GUIDE.md](./MIGRATION_GUIDE.md) — Upgrading between major releases

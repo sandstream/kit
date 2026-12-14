@@ -54,6 +54,7 @@ export interface WriteSurfaceEntry {
 export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
   { command: "add", positionalAt: 3, unlessFlags: ["--list"], operation: "add-service" },
   { command: "adr", subcommand: "freeze", operation: "adr-freeze" },
+  { command: "adr", subcommand: "new", operation: "adr-new" },
   { command: "agent-config", operation: "agent-config" },
   { command: "analyze", anyFlags: ["--write"], operation: "analyze-write" },
   { command: "agent-plugins", anyFlags: ["--apply"], operation: "agent-plugins-apply" },
@@ -233,6 +234,7 @@ export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
   { command: "profile", subcommand: "freeze", operation: "profile-freeze" },
   { command: "profile", subcommand: "import", operation: "profile-import" },
   { command: "profile", subcommand: "sign", operation: "profile-sign" },
+  { command: "prove-fix", operation: "prove-fix" },
   { command: "run", operation: "run" },
   { command: "scan", anyFlags: ["--update-baseline"], operation: "scan-update-baseline" },
   { command: "secrets", subcommand: null, operation: "secrets-generate" },
@@ -252,6 +254,18 @@ export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
   { command: "secrets", subcommand: "propagate", operation: "secrets-propagate" },
   { command: "secrets", subcommand: "purge-history", operation: "secrets-purge-history" },
   { command: "secrets", subcommand: "revoke-old", operation: "secrets-revoke-old" },
+  {
+    command: "secrets",
+    subcommand: "rollout",
+    argument: "start",
+    operation: "secrets-rollout-start",
+  },
+  {
+    command: "secrets",
+    subcommand: "rollout",
+    argument: "close",
+    operation: "secrets-rollout-close",
+  },
   { command: "secrets", subcommand: "rotate", operation: "secrets-rotate" },
   { command: "secrets", subcommand: "set", operation: "secrets-set" },
   {

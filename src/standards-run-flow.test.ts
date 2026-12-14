@@ -89,12 +89,19 @@ describe("runStandardsGate — which dimensions run for each category", () => {
         SUPPRESSIONS,
         "typescript: eslint",
         "typescript: tsc --noEmit",
+        "typescript: knip (dead code)",
       ],
     ],
     ["general", ["complexity (lizard)", "duplication (jscpd)", "file size (scc)", SUPPRESSIONS]],
-    ["specific", ["typescript: eslint", "typescript: tsc --noEmit"]],
-    ["typescript", ["typescript: eslint", "typescript: tsc --noEmit"]],
-    ["python", ["python: ruff", "python: mypy"]],
+    [
+      "specific",
+      ["typescript: eslint", "typescript: tsc --noEmit", "typescript: knip (dead code)"],
+    ],
+    [
+      "typescript",
+      ["typescript: eslint", "typescript: tsc --noEmit", "typescript: knip (dead code)"],
+    ],
+    ["python", ["python: ruff", "python: mypy", "python: vulture (dead code)"]],
     ["go", ["go: go vet", "go: gofmt -l"]],
     ["rust", ["rust: cargo clippy", "rust: cargo fmt --check"]],
     ["plugins", []],
@@ -110,8 +117,10 @@ describe("runStandardsGate — which dimensions run for each category", () => {
         assert.equal(r.ok, true);
         // The suppression count needs no tool, so it runs (and passes) in a bare repo.
         const ran = expected.includes(SUPPRESSIONS) ? 1 : 0;
-        assert.equal(r.summary.setupGaps, expected.length - ran);
-        assert.equal(r.summary.score, `${ran}/${ran}`);
+        // An absent optional dead-code linter is a "not checked" skip, not a setup gap.
+        const skips = expected.filter((n) => n.endsWith("(dead code)")).length;
+        assert.equal(r.summary.setupGaps, expected.length - ran - skips);
+        assert.equal(r.summary.passed, ran);
       } finally {
         dropFixture(f);
       }

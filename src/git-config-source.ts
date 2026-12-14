@@ -34,6 +34,19 @@ function readGit(cwd: string, args: string[], env: NodeJS.ProcessEnv): string {
   });
 }
 
+/** Resolve the checked worktree without inheriting selectors for a different repository. */
+export function readGovernedWorktreeRoot(cwd: string): string | undefined {
+  try {
+    const root = readGit(cwd, ["rev-parse", "--show-toplevel"], governedGitEnv()).replace(
+      /\r?\n$/,
+      "",
+    );
+    return isAbsolute(root) ? root : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function gitConfigValueArgs(key: string, asPath = false): string[] {
   return [
     "config",

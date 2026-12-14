@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { auditEndpointEnv, classifyEndpoint, runAgentEndpoint } from "./agent-endpoint.js";
+import {
+  auditEndpointEnv,
+  classifyEndpoint,
+  endpointMatchesAllowlist,
+  runAgentEndpoint,
+} from "./agent-endpoint.js";
+import { securityCheckToJson } from "./check-run.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const ANTHROPIC = ["api.anthropic.com"];
@@ -100,6 +106,20 @@ describe("runAgentEndpoint", () => {
           ["ANTHROPIC_BASE_URL points at 127.0.0.1 (~/.claude/settings.json)", "warn", "low"],
         ],
       );
+      const projected = rows.map(securityCheckToJson);
+      assert.ok(
+        projected.every(({ hasFindings, scanIncomplete }) => hasFindings && !scanIncomplete),
+      );
+      assert.deepEqual(projected[0].findingSources?.[0]?.evidence, {
+        status: "missing",
+        reported: [{ pattern: "agent-endpoint-cleartext" }, { pattern: "OPENAI_BASE_URL" }],
+      });
+      assert.deepEqual(projected[2].findingSources?.[0]?.evidence, {
+        status: "located",
+        locations: [
+          { file: "~/.claude/settings.json", line: 1, pattern: "agent-endpoint-loopback" },
+        ],
+      });
     } finally {
       rmTemp(root);
       rmTemp(home);
@@ -134,7 +154,9 @@ describe("runAgentEndpoint on Codex config", () => {
         join(root, ".codex", "config.toml"),
         'model_provider = "gw"\n[model_providers.gw]\nbase_url = "http://llm-gw.example.com/v1"\n',
       );
-      const rows = runAgentEndpoint(root, home, {});
+      const [environment, ...rows] = runAgentEndpoint(root, home, {
+        OPENAI_API_BASE: "fixture-invalid-url",
+      });
       assert.deepEqual(
         rows.map((r) => [r.name, r.status, r.severity]),
         [
@@ -153,6 +175,11 @@ describe("runAgentEndpoint on Codex config", () => {
       assert.match(rows[0]?.detail ?? "", /selected by model_provider = "local"/);
       assert.match(rows[1]?.detail ?? "", /current Codex ignores this key in a project/);
       for (const r of rows) assert.match(r.detail, /not read yet: .*Cursor.*OpenCode/);
+      assert.equal(environment.name, "OPENAI_API_BASE points at - (process environment)");
+      assert.deepEqual(securityCheckToJson(environment).findingSources?.[0]?.evidence, {
+        status: "missing",
+        reported: [{ pattern: "agent-endpoint-invalid" }, { pattern: "OPENAI_API_BASE" }],
+      });
     } finally {
       rmTemp(root);
       rmTemp(home);
@@ -213,4 +240,85 @@ describe("runAgentEndpoint on Gemini CLI .gemini/.env (magpie note)", () => {
       rmTemp(root);
     }
   });
+});
+
+describe("[policy] allowed_model_endpoints data-residency allowlist", () => {
+  it("matches exact hosts and leading-dot suffixes case-insensitively", () => {
+    const allow = ["llm-gw.corp.eu", ".eu-west-1.amazonaws.com"];
+    assert.equal(endpointMatchesAllowlist("LLM-GW.corp.eu", allow), true);
+    assert.equal(endpointMatchesAllowlist("bedrock-runtime.eu-west-1.amazonaws.com", allow), true);
+    assert.equal(endpointMatchesAllowlist("api.openai.com", allow), false);
+  });
+
+  it("approves allowlisted HTTPS gateways, flags disallowed endpoints, and never waives HTTP", () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-endpoint-allow-"));
+    try {
+      const allow = ["llm-gw.corp.eu", ".eu-west-1.amazonaws.com"];
+      const okRows = runAgentEndpoint(
+        root,
+        root,
+        {
+          ANTHROPIC_BASE_URL: "https://llm-gw.corp.eu/v1",
+          ANTHROPIC_BEDROCK_BASE_URL: "https://bedrock-runtime.eu-west-1.amazonaws.com",
+        },
+        allow,
+      );
+      assert.deepEqual(okRows, []);
+
+      const badRows = runAgentEndpoint(
+        root,
+        root,
+        {
+          OPENAI_BASE_URL: "https://api.openai.com/v1",
+          ANTHROPIC_BASE_URL: "http://llm-gw.corp.eu/v1",
+        },
+        allow,
+      );
+      assert.deepEqual(
+        badRows.map((r) => [r.name, r.status, r.severity]),
+        [
+          ["ANTHROPIC_BASE_URL points at llm-gw.corp.eu (process environment)", "fail", "high"],
+          ["OPENAI_BASE_URL points at api.openai.com (process environment)", "warn", "high"],
+        ],
+      );
+      assert.match(badRows[1]?.detail ?? "", /allowed_model_endpoints/);
+    } finally {
+      rmTemp(root);
+    }
+  });
+});
+
+it("cites the effective escaped env property on its physical CRLF line", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-endpoint-source-"));
+  t.after(() => rmTemp(root));
+  const dir = join(root, ".claude");
+  mkdirSync(dir);
+  writeFileSync(
+    join(dir, "settings.local.json"),
+    [
+      "{",
+      '  "env": {"OPENAI_BASE_URL": "https://api.openai.com"},',
+      String.raw`  "\u0065nv": {`,
+      '    "OPENAI_BASE_URL": "https://api.openai.com",',
+      String.raw`    "OPENAI_BASE_UR\u004c": "https://docs.example.invalid/fixture-path-marker"`,
+      "  }",
+      "}",
+    ].join("\r\n"),
+  );
+
+  const [row, ...others] = runAgentEndpoint(root, root, {}).map(securityCheckToJson);
+  assert.deepEqual(others, []);
+  assert.equal(row.status, "warn");
+  assert.deepEqual(row.findingSources, [
+    {
+      severity: "medium",
+      evidence: {
+        status: "located",
+        locations: [
+          { file: ".claude/settings.local.json", line: 5, pattern: "agent-endpoint-third-party" },
+        ],
+      },
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(row), /fixture-path-marker|expectedLocatedFindingCount/);
 });

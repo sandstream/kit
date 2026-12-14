@@ -58,6 +58,22 @@ export interface ScopeExceeded {
   max: number;
 }
 
+/**
+ * True when `[review]` sets anything `kit scope` holds a branch to (`max_behind` is the review
+ * gate's, not scope's). `kit scope --budget` passes with one line when this is false, so a hook or
+ * CI step installed before a person chose a number never blocks.
+ */
+export function hasScopeThresholds(review?: ReviewConfig): boolean {
+  if (!review) return false;
+  const numbers = [review.max_growth, review.max_new_files, review.max_test_share];
+  return (
+    numbers.some((value) => typeof value === "number") ||
+    review.flag_faked_calls === true ||
+    review.flag_test_oracle === true ||
+    review.flag_loosened === true
+  );
+}
+
 /** The `[review]` switch for test-oracle changes. */
 const ORACLE_SWITCH = "flag_test_oracle";
 

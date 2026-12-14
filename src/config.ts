@@ -53,6 +53,8 @@ export interface SecretKeyConfig {
   ref?: string;
   value?: string;
   name?: string;
+  /** Public destination IDs for rotation plans, such as server:api-1 or ci:build. */
+  consumers?: string[];
   /** HashiCorp Vault: KV v2 path (e.g. "secret/data/myapp/db") */
   vault_path?: string;
   /** HashiCorp Vault: field inside the secret object */
@@ -203,6 +205,8 @@ export interface GovernanceAgentConfig {
   max_session_minutes?: number;
   max_tool_calls_per_session?: number;
   max_child_agents?: number;
+  max_repeated_calls?: number;
+  max_consecutive_denies?: number;
 }
 
 /**
@@ -267,6 +271,9 @@ export interface PolicyConfig {
   default_mode?: "read-write" | "read-only";
   /** "deny": gate-bash refuses what it names untriaged (install-gate-untriaged.ts). */
   untriaged_scripts?: "notice" | "deny";
+  /** Opt-in data-residency allowlist of HTTPS model endpoint hosts/suffixes checked by agent-audit. */
+  allowed_model_endpoints?: string[];
+  ask_commands?: string[];
 }
 
 export interface GovernanceAuditConfig {
@@ -563,6 +570,8 @@ export interface kitConfig {
    * writing them is model work, scoring them would re-create the incentive the ledger removes.
    */
   decisions?: { require?: boolean };
+  /** `require_smoke = true` adds `kit check`'s `smoke test present` row (src/check-tests.ts). */
+  tests?: { require_smoke?: boolean };
   /** `kit scope` thresholds (src/config-review.ts); unset, `kit scope` only reports. */
   review?: ReviewConfig;
   upstream?: Record<string, unknown>;
@@ -624,6 +633,9 @@ const SecretKeyConfigSchema = z
     ref: z.string().optional(),
     value: z.string().optional(),
     name: z.string().optional(),
+    consumers: z
+      .array(z.string().regex(/^(?:server|cloud|ci|local):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/))
+      .optional(),
     vault_path: z.string().optional(),
     vault_field: z.string().optional(),
     aws_region: z.string().optional(),
@@ -681,6 +693,12 @@ const SkillsConfigSchema = z
   })
   .passthrough();
 
+const opLimit = (kind: string) =>
+  z
+    .number()
+    .refine(isOperationLimit, `Expected a nonnegative safe integer ${kind} limit`)
+    .optional();
+
 const GovernanceConfigSchema = z
   .object({
     enabled: z.boolean().optional(),
@@ -710,22 +728,12 @@ const GovernanceConfigSchema = z
           .number()
           .refine(isTokenLimit, "Expected a finite nonnegative token limit")
           .optional(),
-        max_operations_per_hour: z
-          .number()
-          .refine(isOperationLimit, "Expected a nonnegative safe integer operation limit")
-          .optional(),
-        max_session_minutes: z
-          .number()
-          .refine(isOperationLimit, "Expected a nonnegative safe integer minute limit")
-          .optional(),
-        max_tool_calls_per_session: z
-          .number()
-          .refine(isOperationLimit, "Expected a nonnegative safe integer call limit")
-          .optional(),
-        max_child_agents: z
-          .number()
-          .refine(isOperationLimit, "Expected a nonnegative safe integer agent limit")
-          .optional(),
+        max_operations_per_hour: opLimit("operation"),
+        max_session_minutes: opLimit("minute"),
+        max_tool_calls_per_session: opLimit("call"),
+        max_child_agents: opLimit("agent"),
+        max_repeated_calls: opLimit("repeat"),
+        max_consecutive_denies: opLimit("deny-streak"),
       })
       .passthrough()
       .optional(),
@@ -866,6 +874,7 @@ export const KNOWN_SECTIONS = new Set([
   "coverage", // [coverage] — control-coverage evidence (kit coverage)
   "decisions", // [decisions] — require a per-run decision ledger (kit decisions)
   "review", // [review] — opt-in kit scope thresholds
+  "tests", // [tests] — opt-in smoke-test row (kit check)
   "upstream", // [upstream.<id>] — release sources for kit upstream
 ]);
 
@@ -983,13 +992,11 @@ export const kitConfigSchema = z
     // typo or wrong type ERRORS at load instead of silently failing the gate.
     policy: z
       .object({
-        // enum with no trailing passthrough: "read-onlyy" now throws at load,
-        // instead of silently not matching cli.ts's `=== "read-only"` gate (which
-        // would leave the repo writable while the operator believed it was locked).
         default_mode: z.enum(["read-write", "read-only"]).optional(),
         untriaged_scripts: z.enum(["notice", "deny"]).optional(),
-        // vendor → array of allowed ops. A bare string would substring-match wrongly.
         agent_writes: z.record(z.string(), z.array(z.string())).optional(),
+        allowed_model_endpoints: z.array(z.string()).optional(),
+        ask_commands: z.array(z.string()).optional(),
       })
       .passthrough()
       .optional(),
@@ -1015,6 +1022,7 @@ export const kitConfigSchema = z
       .optional(),
     decisions: z.object({ require: z.boolean().optional() }).passthrough().optional(),
     review: ReviewSchema,
+    tests: z.object({ require_smoke: z.boolean().optional() }).passthrough().optional(),
     upstream: z.record(z.string(), z.unknown()).optional(),
     update: z
       .object({
@@ -1064,7 +1072,7 @@ export function mergeEnvironmentConfig(base: kitConfig, override: EnvOverride): 
 export async function loadConfig(
   path: string,
   envName?: string,
-  onSource?: (content: string) => void,
+  onSource?: (content: string, base: kitConfig) => void,
 ): Promise<kitConfig> {
   const content = await readFile(path, "utf-8");
   let raw: Record<string, unknown>;
@@ -1085,6 +1093,6 @@ export async function loadConfig(
   const override = base.env?.[activeEnv];
   const merged = override && activeEnv !== "dev" ? mergeEnvironmentConfig(base, override) : base;
   const sourceEnvironment = activeEnv !== "dev" && override?.secrets ? activeEnv : undefined;
-  onSource?.(content);
+  onSource?.(content, base);
   return bindConfigSecretSources(validateConfig(merged), { path, content, raw, sourceEnvironment });
 }

@@ -68,6 +68,47 @@ export function locateJsonObjectPropertyLines(
   return lines;
 }
 
+function stepSectionEntry(
+  name: string,
+  valueStart: string | undefined,
+  requested: ReadonlySet<string>,
+  lines: Map<string, Map<string, number>>,
+): Map<string, number> | undefined {
+  if (!requested.has(name)) return undefined;
+  if (valueStart === "{") {
+    const section = new Map<string, number>();
+    lines.set(name, section);
+    return section;
+  }
+  lines.delete(name);
+  return undefined;
+}
+
+/** Locate a field in each effective object entry under the requested top-level objects. */
+export function locateJsonObjectEntryFieldLines(
+  source: string,
+  sections: readonly string[],
+  field: string,
+): Map<string, Map<string, number>> | undefined {
+  if (!isJsonObjectText(source)) return undefined;
+  const requested = new Set(sections);
+  const lines = new Map<string, Map<string, number>>();
+  let section: Map<string, number> | undefined;
+  let entry: string | undefined;
+  for (const { depth, name, line, valueStart } of entryPositions(source)) {
+    if (depth === 1) {
+      section = stepSectionEntry(name, valueStart, requested, lines);
+      entry = undefined;
+    } else if (depth === 2 && section) {
+      section.delete(name);
+      entry = valueStart === "{" ? name : undefined;
+    } else if (depth === 3 && section && entry !== undefined && name === field) {
+      section.set(entry, line);
+    }
+  }
+  return lines;
+}
+
 /** Walk validated JSON without recursing into nested containers. */
 function* entryPositions(source: string): Generator<EntryPosition> {
   const tokens = /["{},[\]]|\r\n?|\n/g;

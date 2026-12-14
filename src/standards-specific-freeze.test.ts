@@ -54,6 +54,24 @@ describe("specificFreezeKeys", () => {
   });
 });
 
+describe("specificFreezeKeys — optional dead-code linters", () => {
+  const knip = { id: "knip", label: "knip (dead code)" };
+  const scan: SpecificScanResult = {
+    language: "typescript",
+    runs: [{ spec: knip, findings: [], didNotRun: true }],
+  };
+
+  it("an absent optional linter with nothing frozen is not reported", () => {
+    assert.deepEqual(specificFreezeKeys(cwd, scan, []), { keys: [], notRun: [] });
+  });
+
+  it("an absent optional linter keeps and reports what it froze before", () => {
+    const out = specificFreezeKeys(cwd, scan, ["typescript/knip:src/a.ts#exports:x"]);
+    assert.deepEqual(out.keys, ["typescript/knip:src/a.ts#exports:x"]);
+    assert.deepEqual(out.notRun, [{ ...knip, kept: 1 }]);
+  });
+});
+
 describe("collectSpecificFreeze", () => {
   it("an unsupported language freezes nothing", async () => {
     assert.deepEqual(await collectSpecificFreeze(process.cwd(), "haskell", ["haskell/x:y"]), {

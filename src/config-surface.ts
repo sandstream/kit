@@ -211,9 +211,16 @@ export const CONFIG_SECTIONS: Record<string, ConfigSection> = {
   review: {
     purpose:
       "Opt-in thresholds for `kit scope` (growth over the branch's first commit, files outside its file set, the test share of lines added) and for `kit review gate` (`max_behind`: how many commits a pull request may be behind the default branch).",
-    buys: "A branch that grows past the numbers a person set fails `kit scope` and asks that person to look, instead of growing round after round unnoticed. With `max_behind`, `kit review gate` and kit's reviewer App, reading it from the default branch's .kit.toml, hold a pull request more than that many commits behind main, and one behind at all while main's required CI is still running; a value that is not a whole number of 0 or more makes the gate incomplete. Unset, both only report.",
+    buys: "A branch that grows past the numbers a person set fails `kit scope` and asks that person to look, instead of growing round after round unnoticed. With `max_behind`, `kit review gate` and kit's reviewer App, reading it from the default branch's .kit.toml, hold a pull request more than that many commits behind main, and one behind at all while main's required CI is still running; a value that is not a whole number of 0 or more makes the gate incomplete. Unset, both only report. `kit hooks add scope-budget` (pre-push) and the `kit scope --budget` step in kit's CI templates run `kit scope`; both pass with one line until a threshold is set.",
     example: "[review]\nmax_growth = 2.0\nmax_new_files = 10\nmax_test_share = 0.5\nmax_behind = 5",
     command: "kit scope",
+  },
+  tests: {
+    purpose:
+      "Opt-in rows of `kit check`'s tests dimension: `require_smoke` adds `smoke test present`, which looks for a spec tagged `@smoke` under `e2e/`, `tests/e2e/` or `smoke/`.",
+    buys: "A project that says it has an end-to-end smoke test gets a row that warns when none is left, and fails under `--enforce-tests`. kit only reads the files; it runs no test runner. Unset, the row does not appear.",
+    example: "[tests]\nrequire_smoke = true",
+    command: "kit check --category tests",
   },
   upstream: {
     purpose:

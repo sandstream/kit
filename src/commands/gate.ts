@@ -316,6 +316,11 @@ export function denyGateFault(label: string, err: unknown, io: GateDenyIo = GATE
  * the deny already happened, and deny is the safe outcome.
  */
 async function auditGateDeny(gate: string, reason: string, sessionId?: string): Promise<void> {
+  if (sessionId) {
+    const { homedir } = await import("node:os");
+    const { recordSessionDeny } = await import("../session-limits.js");
+    recordSessionDeny(homedir(), sessionId);
+  }
   try {
     const { loadConfig } = await import("../config.js");
     const { mergeGovernanceConfigAsync } = await import("../governance.js");
@@ -529,13 +534,9 @@ export async function cmdGateLimits(): Promise<boolean> {
 async function configuredSessionLimits(): Promise<import("../session-limits.js").SessionLimits> {
   const { loadConfig } = await import("../config.js");
   const { resolve } = await import("node:path");
+  const { sessionLimitsFromConfig } = await import("../session-limits.js");
   const cfg = await loadConfig(resolve(process.cwd(), ".kit.toml")).catch(() => undefined);
-  const agent = cfg?.governance?.agent;
-  return {
-    maxSessionMinutes: agent?.max_session_minutes,
-    maxToolCalls: agent?.max_tool_calls_per_session,
-    maxChildAgents: agent?.max_child_agents,
-  };
+  return sessionLimitsFromConfig(cfg?.governance?.agent);
 }
 
 /** The `--format <fmt>` value for gate-bash (`--format cline` | `--format=cline`). */
@@ -577,12 +578,7 @@ async function gateEachCommand(
     const verdict = await decideBashGate(command, undefined, process.cwd(), untriaged);
     if (verdict.block) {
       await auditGateDeny("gate-bash", verdict.reason, sessionIdOf(payload));
-      // Cline reads a stdout JSON verdict and exits 0. Antigravity and Gemini CLI get a stdout
-      // decision too, and then the exit-2 PreToolUse deny that every other agent uses.
-      // The next step follows the refusal's class, set where the refusal is made: "Triage it
-      // first" only for untriaged code (stapled to a refusal about shell quoting it made a correct
-      // block read as a mis-parse, #501), the agent's own action where one exists, and nothing
-      // where the reason asks for the person (install-gate-next-step).
+      // Cline reads stdout JSON and exits 0; Antigravity/Gemini get stdout JSON + exit 2.
       const line = withNextStep(verdict.reason, verdict.refusal, ". ");
       if (stdoutDeny(`kit install-gate: ${line}`)) return true;
       writeSync(
@@ -595,5 +591,7 @@ async function gateEachCommand(
     checked.push(...verdict.checked);
     notes.push(...(verdict.notes ?? []));
   }
+  const { maybeAskGateBash } = await import("../gate-ask-policy.js");
+  if (await maybeAskGateBash(commands, gateFormat(), sessionIdOf(payload))) return true;
   return { checked, notes };
 }

@@ -57,6 +57,11 @@ describe("watchSegment", () => {
       "sec-prs:stale",
     );
   });
+  it("does not display a fresh ranking from a future or calendar-invalid time", () => {
+    for (const at of ["2026-11-04T00:00:00Z", "2026-02-30T00:00:00Z"]) {
+      assert.equal(watchSegment(cache({ at }), NOW), "sec-prs:stale");
+    }
+  });
   it("says unverified when the advisories could not be read", () => {
     assert.equal(
       watchSegment(cache({ unverified: "no alert access", ranked: [] }), NOW),
@@ -289,6 +294,7 @@ describe("watch cache on disk", () => {
         readWatchCache(dir)?.ranked.map((r) => r.number),
         [3],
       );
+      assert.equal(watchSegment(readWatchCache(dir), NOW), "sec-prs:unverified");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

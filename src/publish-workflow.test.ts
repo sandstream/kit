@@ -521,10 +521,20 @@ describe("publish.yml audit gate with exceptions", () => {
 });
 
 describe("publish.yml SBOM upload to the release", () => {
-  it("lets the job read the workflow artifact the SBOM action attaches to the release", () => {
-    // sbom-action uploads each SBOM as a workflow artifact, then downloads it again to attach it to
-    // the release. The 7.5.0 run uploaded the artifact and then got "Not Found" on the download, so
-    // the release had no SBOM. A job with `permissions` set gives every unnamed scope `none`.
-    assert.match(WORKFLOW, /^ {6}actions:\s*read\b/m);
+  it("attaches the SBOMs in its own step, not through the SBOM action's release upload", () => {
+    // sbom-action attaches to the release by downloading the workflow artifact it uploaded. That
+    // download got "Not Found" in 7.5.0, 7.10.0 and 7.11.0, also with `actions: read`, and failed
+    // the job after npm had published. The attach step uploads both files and reads them back.
+    for (const name of ["Generate SBOM (CycloneDX)", "Generate SBOM (SPDX)"]) {
+      assert.match(stepBody(name), /^\s*upload-release-assets:\s*false\s*$/m, name);
+    }
+    const attach = stepBody("Attach SBOMs to GitHub release");
+    assert.match(
+      attach,
+      /gh release upload "\$TAG" sbom\.cyclonedx\.json sbom\.spdx\.json --clobber/,
+    );
+    assert.match(attach, /missing from release/);
+    // Nothing downloads a workflow artifact any more, so the job does not get to read them.
+    assert.doesNotMatch(WORKFLOW, /^ {6}actions:\s*read\b/m);
   });
 });
