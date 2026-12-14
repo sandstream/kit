@@ -211,6 +211,7 @@ export async function maybeEmitCheckAttestation(
 ): Promise<void> {
   if (!hasFlag(process.argv, "--attest") && !envTruthy(process.env.KIT_ATTEST)) return;
   const { emitAttestation } = await import("./check-attestation.js");
+  const { isReadOnlyMode } = await import("./read-only-mode.js");
   const res = await emitAttestation(
     {
       command,
@@ -219,8 +220,14 @@ export async function maybeEmitCheckAttestation(
       results: summary,
       scannersRan,
       scope: out.scope,
+      schemaVersion: 2,
     },
     process.cwd(),
+    undefined,
+    {
+      preferEd25519: hasFlag(process.argv, "--ed25519"),
+      appendAudit: !isReadOnlyMode(),
+    },
   );
   if (res && !out.quiet) {
     const signedNote =
