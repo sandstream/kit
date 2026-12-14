@@ -203,6 +203,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "Go module release on the module proxy: cooling, OSV malicious records; module source not read",
   "triage docker": "Docker image: CVE + sandbox",
   "triage repo": "GitHub repo evaluation",
+  "triage clone":
+    "Before an editor or agent opens a cloned tree: list each auto-run surface (hooks, MCP servers, folder-open tasks, always-on rules, Aider commands, unpinned third-party workflow actions) with its harness, trigger, command and the repo file it runs with that file's size; warn on one file behind several launchers, a run-on-open file of 1 MB or more, and a recent commit that reuses its parent's message and author date. Offline, runs nothing; --json; exit 1 on a warning",
   "triage skill": "Claude Code / agent skill evaluation",
   "triage all": "Auto-detect + run all checks",
   "triage tools": "List installed security tools",
@@ -211,7 +213,7 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   "triage instructions":
     "Read agent instruction files (CLAUDE.md, AGENTS.md, SKILL.md …) for planted attacks, before an agent does",
   "triage prompt":
-    "Read a pasted install prompt (argument or stdin) for planted attacks, the URLs and hosts it names and repos it clones; fetches nothing",
+    "Read a pasted install prompt (argument or stdin) for planted attacks, the URLs and hosts it names and repos it clones, and list what it asks the agent to install, hook or write (facts, not scored); --json; fetches nothing",
   "triage pkg":
     "Check a macOS installer package: checksum, publisher Team ID, notarization. Does not install it",
   "triage release":

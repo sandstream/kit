@@ -15,6 +15,9 @@
  * (a URL or file name the shell expands, `gh release download` with a pattern) is refused as
  * unverifiable, as the gate does elsewhere.
  *
+ * A package file counts too: `npm install -g ./x.tgz`, `pip install ./x.whl` or `gem install` of a
+ * fetched file runs what the package ships (`install-gate-release-pkg.ts`).
+ *
  * A source tarball counts. `./configure`, `make` and `cmake` run build files that came in the
  * download, so a build run inside the extracted tree (after `cd` into it, or `make -C dir`) is
  * an execution of the fetched code. A build in the caller's own tree after extracting a dataset
@@ -43,6 +46,8 @@ import {
   selfFetchedPackage,
 } from "./install-gate-release-uses.js";
 import { shellPipelines } from "./install-gate-words.js";
+import { installedPackageFiles } from "./install-gate-release-pkg.js";
+import { systemPackageOperands } from "./install-gate-release-linux-pkg.js";
 
 export interface ReleaseChain {
   /** The fetched URL, or null when the gate could not read it. */
@@ -145,17 +150,31 @@ function notePlace(argv: string[], state: State): boolean {
   return true;
 }
 
+/** A package URL that the installer downloads and runs itself: the whole chain in one word. */
+function selfFetched(state: State, url: string, step: string): void {
+  const why = DYNAMIC.test(url) ? `the URL ${url} is expanded at run time` : undefined;
+  state.chains.push({ url: why ? null : url, why, step });
+}
+
+/** A `.deb` or `.rpm` installed by the system package manager, which runs its maintainer scripts. */
+function noteSystemPackage(argv: string[], state: State): void {
+  const { files, urls } = systemPackageOperands(argv);
+  for (const file of files)
+    chain(state, sourcesOf(file, state, false), `installed by ${argv[0]} (${argv.join(" ")})`);
+  for (const u of urls)
+    selfFetched(state, u, `installed by ${argv[0]}, which downloads it itself (${argv.join(" ")})`);
+}
+
 function noteRun(argv: string[], state: State): void {
   for (const file of madeExecutable(argv))
     chain(state, sourcesOf(file, state), `made executable (${argv.join(" ")})`);
   const run = runOperand(argv);
   if (run) chain(state, sourcesOf(run, state, false), `run (${argv.join(" ")})`);
+  for (const file of installedPackageFiles(argv))
+    chain(state, sourcesOf(file, state, false), `installed by ${argv[0]} (${argv.join(" ")})`);
   const url = selfFetchedPackage(argv);
-  if (url) {
-    const why = DYNAMIC.test(url) ? `the URL ${url} is expanded at run time` : undefined;
-    const step = `run by msiexec, which downloads it itself (${argv.join(" ")})`;
-    state.chains.push({ url: why ? null : url, why, step });
-  }
+  if (url) selfFetched(state, url, `run by msiexec, which downloads it itself (${argv.join(" ")})`);
+  noteSystemPackage(argv, state);
   if (isBuild(argv) && state.extracted.length) {
     const dir = buildDirectory(argv);
     const inside = dir

@@ -27,6 +27,7 @@ import {
 } from "./agent-config.js";
 import { installStrictSettings } from "./agent-config-strict.js";
 import { installUserGates } from "./agent-config-user.js";
+import { claudeConfigHome } from "./claude-config-home.js";
 import { GATE_SUBCOMMANDS, commandIncludesSubcommand } from "./agent-config-hook-liveness.js";
 import { gateSettingsFile } from "./gate-settings.js";
 import { kitWrapperPath } from "./kit-wrapper.js";
@@ -59,6 +60,8 @@ export interface PlanOptions {
   cwd: string;
   /** The home directory, for `--user`. */
   home: string;
+  /** `$CLAUDE_CONFIG_DIR`, for `--user`: Claude Code then reads its user settings there. */
+  claudeConfigDir?: string;
   user: boolean;
   installGate: boolean;
   brokerGate: boolean;
@@ -288,11 +291,21 @@ async function planProject(scratch: string, opts: PlanOptions): Promise<PlannedF
 
 async function planUser(scratch: string, opts: PlanOptions): Promise<PlannedFile[]> {
   const copy = join(scratch, "home");
-  await mirror(opts.home, copy, [SHARED]);
+  const configDir = opts.claudeConfigDir;
+  if (configDir === undefined) await mirror(opts.home, copy, [SHARED]);
+  else mirrorConfigDir(configDir, copy);
   await withPredictedWrapper(scratch, opts, () => installUserGates(copy));
-  return [
-    planned("~/" + SHARED, textOf(join(opts.home, SHARED)), textOf(join(copy, SHARED)), false),
-  ];
+  const before =
+    configDir === undefined ? join(opts.home, SHARED) : join(configDir, "settings.json");
+  const shown = configDir === undefined ? "~/" + SHARED : "$CLAUDE_CONFIG_DIR/settings.json";
+  return [planned(shown, textOf(before), textOf(join(copy, SHARED)), false)];
+}
+
+/** `$CLAUDE_CONFIG_DIR/settings.json` copied to where the scratch home's user file sits. */
+function mirrorConfigDir(configDir: string, copy: string): void {
+  mkdirSync(join(copy, ".claude"), { recursive: true });
+  const real = join(configDir, "settings.json");
+  if (existsSync(real)) copyFileSync(real, join(copy, SHARED));
 }
 
 function planned(
@@ -417,9 +430,11 @@ function describePlan(plan: AgentConfigPlan, note?: string): string[] {
 
 /** What the flags ask agent-config to write, read the way cmdAgentConfigEntry reads them. */
 function planOptionsFrom(argv: readonly string[]): PlanOptions {
+  const claudeHome = claudeConfigHome(homedir(), process.env);
   return {
     cwd: process.cwd(),
     home: homedir(),
+    ...(claudeHome.fromEnv && { claudeConfigDir: claudeHome.dir }),
     user: hasFlag(argv, "--user"),
     installGate: !hasFlag(argv, "--no-install-gate"),
     brokerGate: hasFlag(argv, "--broker-gate"),

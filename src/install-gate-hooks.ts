@@ -127,6 +127,9 @@ export const WRAPPERS = new Set([
   "command",
   "exec",
   "xargs",
+  "chronic",
+  "unbuffer",
+  "rtk",
 ]);
 const skipsHuskyHooks = (word: string) =>
   /^HUSKY=(0|false)$/i.test(word) || /^HUSKY_SKIP_HOOKS=(1|true)$/i.test(word);

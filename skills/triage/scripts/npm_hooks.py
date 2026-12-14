@@ -22,6 +22,59 @@ _PRERELEASE = re.compile(r"^v?\d+\.\d+\.\d+-")
 # Registry mirrors kit passes to triage.py from `[air_gap]` (airGapTriageEnv) or the operator's env.
 _MIRRORS = ("KIT_NPM_REGISTRY", "KIT_PYPI_INDEX", "KIT_GITHUB_API", "KIT_DOCKER_REGISTRY")
 _LISTED = 5  # advisories named on the warning line before "+N more"
+_PLATFORM_TOKEN = re.compile(
+    r"(?:^|[-_/@])(?:darwin|linux|win32|windows|freebsd|openbsd|android|sunos|"
+    r"arm64|aarch64|x64|x86_64|ia32|arm|ppc64|s390x|riscv64|musl|gnu|msvc|wasm)(?:$|[-_])",
+    re.IGNORECASE,
+)
+
+
+def _dict_at(d, key):
+    """`d[key]` when `d` is a dict and the value is a dict, else None."""
+    v = d.get(key) if isinstance(d, dict) else None
+    return v if isinstance(v, dict) else None
+
+
+def _npm_provenance(meta):
+    """(declared, kind): whether `dist.attestations` declares provenance, and how."""
+    att = _dict_at(_dict_at(meta, "dist"), "attestations")
+    pred = (_dict_at(att, "provenance") or {}).get("predicateType")
+    declared = bool(pred or (att or {}).get("url"))
+    return declared, (_plain(pred) if pred else "attestation url")
+
+
+def _platform_binaries(meta):
+    """The optionalDependencies whose names carry a platform or architecture token, sorted."""
+    opt = _dict_at(meta, "optionalDependencies") or {}
+    return sorted(k for k in opt if isinstance(k, str) and _PLATFORM_TOKEN.search(k))
+
+
+def _report_platform_binaries(rep, bins, has_prov):
+    shown = ", ".join(_plain(b) for b in bins[:_LISTED])
+    more = f", +{len(bins) - _LISTED} more" if len(bins) > _LISTED else ""
+    rep.fact(f"prebuilt platform binaries in optionalDependencies ({len(bins)}): {shown}{more}")
+    if not has_prov:
+        rep.warn(
+            f"package ships {len(bins)} platform-specific optionalDependencies binary package(s) "
+            f"without npm provenance attestation"
+        )
+
+
+def check_npm_provenance_and_binaries(rep):
+    """Report npm registry provenance metadata and platform-specific optionalDependencies."""
+    meta = getattr(rep, "npm_meta", None) or {}
+    if not isinstance(meta, dict) or not meta:
+        return
+    has_prov, kind = _npm_provenance(meta)
+    if has_prov:
+        rep.fact(
+            f"provenance: npm registry declares attestation ({kind}; signature bundle not verified here)"
+        )
+    else:
+        rep.fact("provenance: none declared in npm registry metadata")
+    bins = _platform_binaries(meta)
+    if bins:
+        _report_platform_binaries(rep, bins, has_prov)
 
 
 def check_npm_install_hooks(rep):
@@ -29,6 +82,7 @@ def check_npm_install_hooks(rep):
     hooks = [h for h in NPM_INSTALL_HOOKS if h in scripts]
     if hooks:
         rep.warn(f"runs install script(s) on install: {', '.join(hooks)} (unless --ignore-scripts)")
+    check_npm_provenance_and_binaries(rep)
 
 
 def check_npm_channel(rep, spec):

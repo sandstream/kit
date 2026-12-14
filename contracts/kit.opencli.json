@@ -3616,6 +3616,15 @@
           "x-kit-mcp": false,
           "x-kit-stability": "stable"
         },
+        "clone": {
+          "kind": "command",
+          "summary": "Before an editor or agent opens a cloned tree: list each auto-run surface (hooks, MCP servers, folder-open tasks, always-on rules, Aider commands, unpinned third-party workflow actions) with its harness, trigger, command and the repo file it runs with that file's size; warn on one file behind several launchers, a run-on-open file of 1 MB or more, and a recent commit that reuses its parent's message and author date. Offline, runs nothing; --json; exit 1 on a warning",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "all",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "stable"
+        },
         "docker": {
           "kind": "command",
           "summary": "Docker image: CVE + sandbox",
@@ -3708,7 +3717,7 @@
         },
         "prompt": {
           "kind": "command",
-          "summary": "Read a pasted install prompt (argument or stdin) for planted attacks, the URLs and hosts it names and repos it clones; fetches nothing",
+          "summary": "Read a pasted install prompt (argument or stdin) for planted attacks, the URLs and hosts it names and repos it clones, and list what it asks the agent to install, hook or write (facts, not scored); --json; fetches nothing",
           "x-kit-args-modeled": true,
           "x-kit-audience": "all",
           "x-kit-flags-inherited": true,

@@ -26,6 +26,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, posix, relative, sep, win32 } from "node:path";
 
 import { codexHome } from "./agent-audit-user.js";
+import { claudeConfigHome } from "./claude-config-home.js";
 import { parseCodexRules, showPattern, type CodexRule } from "./codex-rules.js";
 
 export type Harness = "Claude Code" | "Codex" | "Cursor CLI" | "Gemini CLI";
@@ -101,14 +102,13 @@ function projectFile(ctx: Ctx, ...parts: string[]): { abs: string; file: string 
 }
 
 function claudeSources(ctx: Ctx): Source[] {
-  const custom = typeof ctx.env.CLAUDE_CONFIG_DIR === "string" && ctx.env.CLAUDE_CONFIG_DIR;
-  const userDir = custom ? String(ctx.env.CLAUDE_CONFIG_DIR) : join(ctx.home, ".claude");
+  const user = claudeConfigHome(ctx.home, ctx.env);
   const out: Source[] = [
     {
       harness: "Claude Code",
       scope: "user",
-      abs: join(userDir, "settings.json"),
-      file: custom ? "$CLAUDE_CONFIG_DIR/settings.json" : "~/.claude/settings.json",
+      abs: join(user.dir, "settings.json"),
+      file: `${user.shown}/settings.json`,
     },
     { harness: "Claude Code", scope: "project", ...projectFile(ctx, ".claude", "settings.json") },
     {

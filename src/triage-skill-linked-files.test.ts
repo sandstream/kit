@@ -166,6 +166,31 @@ describe("skill triage: files a SKILL.md names", () => {
     assert.ok(!failed(out) && warnings(out) === 0, out);
   });
 
+  // kit-research `archify-vs-kit`: a SKILL.md that shows the reply format as
+  // "`[Open the test report](...)`" was warned about "names ..., which is not there".
+  it("reads no file out of a link whose target is an ellipsis", async (t) => {
+    const text = "End with `[Open the report](...)` or [the page](…), then [f](references/f.md).";
+    const out = await triage(skill(t, { "SKILL.md": head(text) }), t);
+    if (out === null) return;
+    assert.doesNotMatch(out, /names (?:\.\.\.|…)/, out);
+    assert.match(out, /SKILL\.md names references\/f\.md, which is not there/, out);
+    assert.equal(warnings(out), 1, out);
+  });
+
+  // kit-research `visa-vulnerability-agentic-harness-vs-kit`: a SKILL.md that shows a directory
+  // census, "`templates/ (9)  templates/partials/ (2)`", was warned about "names
+  // templates/partials, which is not there". A path ending in `/` names a folder of the user's
+  // project, as the bare `templates/` beside it does, and is not counted.
+  it("reads no file out of a path that ends in a slash", async (t) => {
+    const text =
+      "A census: `routes/ (7)  templates/ (9)  templates/partials/ (2)`. Then run ./scripts/a.sh.";
+    const out = await triage(skill(t, { "SKILL.md": head(text) }), t);
+    if (out === null) return;
+    assert.doesNotMatch(out, /names templates\/partial/, out);
+    assert.match(out, /SKILL\.md names scripts\/a\.sh, which is not there/, out);
+    assert.equal(warnings(out), 1, out);
+  });
+
   it("still names a missing bundled file next to a link to a URL", async (t) => {
     const text =
       "See [docs](https://h.example.invalid/d) or <https://h.example.invalid/e> then [f](references/f.md).";

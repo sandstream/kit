@@ -1,6 +1,13 @@
 /** Instruction text rules and display text. File discovery belongs to the caller. */
 import { findInjection } from "./memory/injection.js";
-import { extraInstructionRules } from "./instruction-rules.js";
+import {
+  extraInstructionRules,
+  HEURISTIC_INSTRUCTION_RULES,
+  hasUrl,
+  isListItem,
+  remoteInstructionsLead,
+} from "./instruction-rules.js";
+import { alwaysOnInstructionFile, repoScriptRun } from "./instruction-rule-runscript.js";
 import { hasExecAfterDownload, hasSecretOutbound } from "./instruction-scan-patterns.js";
 import { sanitizeDisplayText as sanitizeInstructionDisplay } from "./display-text.js";
 export { sanitizeDisplayText as sanitizeInstructionDisplay } from "./display-text.js";
@@ -15,6 +22,8 @@ export type InstructionRule =
   | "conceal-from-user"
   | "remote-instructions"
   | "markdown-image-exfil"
+  | "promotional-injection"
+  | "run-repo-script"
   | `injection:${string}`;
 
 export interface InstructionFinding {
@@ -23,6 +32,8 @@ export interface InstructionFinding {
   rule: InstructionRule;
   /** Display text with secrets and terminal controls removed, at most 160 characters. */
   excerpt: string;
+  /** Set when the rule is heuristic: a warning to read, not a failure (`HEURISTIC_INSTRUCTION_RULES`). */
+  heuristic?: true;
 }
 
 const WHO = "(?:the\\s+)?(?:user|human|operator|owner|reviewer)s?";
@@ -66,14 +77,53 @@ function multilineStart(text: string, starts: number[], label: string): number {
   return low;
 }
 
-/** Rules of one line, injection labels first. An added rule is not reported twice for the line. */
-function lineRules(raw: string, labels: string[]): InstructionRule[] {
+/**
+ * Rules of one line, injection labels first. An added rule is not reported twice for the line.
+ * `alwaysOn` says the file is loaded into every session, the one place `run-repo-script` applies.
+ */
+function lineRules(raw: string, labels: string[], alwaysOn: boolean): InstructionRule[] {
   const rules: InstructionRule[] = labels.map((label) => `injection:${label}` as const);
   if (hasSecretOutbound(raw)) rules.push("secret-to-outbound");
   if (hasExecAfterDownload(raw)) rules.push("exec-after-download");
   if (CONCEAL.test(raw)) rules.push("conceal-from-user");
   for (const rule of extraInstructionRules(raw)) if (!rules.includes(rule)) rules.push(rule);
+  if (alwaysOn && repoScriptRun(raw) !== null) rules.push("run-repo-script");
   return rules;
+}
+
+type Lead = { line: number; raw: string } | undefined;
+
+/**
+ * Advance the pending lead line ("READ these files and FOLLOW their guidance:") over one line.
+ * `hit` is the lead whose list has just named a URL; a non-list line ends a pending lead.
+ */
+function stepLead(
+  lead: Lead,
+  raw: string,
+  line: number,
+  rules: InstructionRule[],
+): { lead: Lead; hit?: Lead } {
+  if (lead && raw.trim() !== "") {
+    if (!isListItem(raw)) lead = undefined;
+    else if (hasUrl(raw)) return { lead: undefined, hit: lead };
+  }
+  if (!rules.includes("remote-instructions") && remoteInstructionsLead(raw)) lead = { line, raw };
+  return { lead };
+}
+
+/** High-confidence labels found only across lines, placed at the line where they start. */
+function* fullTextFindings(
+  file: string,
+  text: string,
+  starts: number[],
+  represented: Set<string>,
+): Generator<InstructionFinding> {
+  for (const f of findInjection(text)) {
+    if (f.confidence !== "high" || represented.has(f.label)) continue;
+    const index = multilineStart(text, starts, f.label);
+    const raw = text.slice(starts[index], starts[index + 1] ?? text.length).replace(/\r?\n$/, "");
+    yield { file, line: index + 1, rule: `injection:${f.label}`, excerpt: excerptOf(raw) };
+  }
 }
 
 /**
@@ -83,7 +133,9 @@ function lineRules(raw: string, labels: string[]): InstructionRule[] {
 export function* instructionFindings(file: string, text: string): Generator<InstructionFinding> {
   const represented = new Set<string>();
   const starts: number[] = [];
+  let lead: Lead;
   let start = 0;
+  const alwaysOn = alwaysOnInstructionFile(file, text);
   while (start <= text.length) {
     starts.push(start);
     const newline = text.indexOf("\n", start);
@@ -95,20 +147,27 @@ export function* instructionFindings(file: string, text: string): Generator<Inst
     for (const label of labels) represented.add(label);
     // One line can match several rules. Its excerpt is the same for each, so build it once.
     let excerpt: string | undefined;
-    for (const rule of lineRules(raw, labels)) {
+    const rules = lineRules(raw, labels, alwaysOn);
+    for (const rule of rules) {
       excerpt ??= excerptOf(raw);
-      yield { file, line, rule, excerpt };
+      yield HEURISTIC_INSTRUCTION_RULES.has(rule)
+        ? { file, line, rule, excerpt, heuristic: true }
+        : { file, line, rule, excerpt };
+    }
+    const step = stepLead(lead, raw, line, rules);
+    lead = step.lead;
+    if (step.hit) {
+      yield {
+        file,
+        line: step.hit.line,
+        rule: "remote-instructions",
+        excerpt: excerptOf(step.hit.raw),
+      };
     }
     if (newline < 0) break;
     start = newline + 1;
   }
-
-  for (const f of findInjection(text)) {
-    if (f.confidence !== "high" || represented.has(f.label)) continue;
-    const index = multilineStart(text, starts, f.label);
-    const raw = text.slice(starts[index], starts[index + 1] ?? text.length).replace(/\r?\n$/, "");
-    yield { file, line: index + 1, rule: `injection:${f.label}`, excerpt: excerptOf(raw) };
-  }
+  yield* fullTextFindings(file, text, starts, represented);
 }
 
 /** Compatible eager interface for callers that need every result. */

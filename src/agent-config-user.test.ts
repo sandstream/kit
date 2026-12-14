@@ -4,7 +4,14 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describeUserGates, installUserGates, userFloorCoverage } from "./agent-config-user.js";
@@ -352,4 +359,54 @@ describe("userFloorCoverage", () => {
       assert.match(lines[2], new RegExp(name), name);
     }
   });
+});
+
+describe("installUserGates with CLAUDE_CONFIG_DIR", () => {
+  // kit-research turnstone-vs-kit: Claude Code started with CLAUDE_CONFIG_DIR reads its user
+  // settings there and never from ~/.claude, so that is where the gates must go.
+  it(
+    "writes into $CLAUDE_CONFIG_DIR/settings.json when the variable is set, and says so",
+    withHome(async (home) => {
+      mkdirSync(join(home, ".claude"));
+      const dir = join(home, "chat", "home");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "settings.json"), "{}");
+      const env = { CLAUDE_CONFIG_DIR: dir };
+      const r = await installUserGates(home, "linux", { env });
+      assert.equal(r.action, "updated", r.detail);
+      assert.equal(r.file, join(dir, "settings.json"));
+      assert.deepEqual(r.configDir, { variable: "CLAUDE_CONFIG_DIR", dir });
+      assert.deepEqual(
+        readdirSync(join(home, ".claude")),
+        [],
+        "~/.claude untouched, no marker either",
+      );
+      assert.equal(userGateCommands(home, env).length, 3);
+      assert.equal(userGateCommands(home).length, 0, "an explicit home without env is ~/.claude");
+      const text = describeUserGates(r).join("\n");
+      assert.match(
+        text,
+        new RegExp(
+          `written to ${dir.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")} because CLAUDE_CONFIG_DIR is set`,
+        ),
+      );
+      assert.match(text, /in every project started with CLAUDE_CONFIG_DIR=/);
+      for (const g of r.gates) assert.equal(g.result.file, join(dir, "settings.json"));
+      const again = await installUserGates(home, "linux", { env });
+      assert.equal(again.action, "unchanged", "idempotent in the config home too");
+    }),
+  );
+
+  it(
+    "keeps ~/.claude when CLAUDE_CONFIG_DIR names it",
+    withHome(async (home) => {
+      mkdirSync(join(home, ".claude"));
+      const r = await installUserGates(home, "linux", {
+        env: { CLAUDE_CONFIG_DIR: join(home, ".claude") },
+      });
+      assert.equal(r.action, "created", r.detail);
+      assert.equal(r.configDir, undefined, "no note when the variable names the default");
+      assert.equal(userGateCommands(home).length, 3);
+    }),
+  );
 });

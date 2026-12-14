@@ -17,12 +17,13 @@ import {
   makeLineColParser,
   checkStandardsSpecific,
   scanSpecific,
-  collectSpecificKeys,
   specificKey,
+  relPath,
   SPECIFIC_LANGUAGES,
   type SpecificScanResult,
 } from "./check-standards-specific.js";
 import type { ExecResult } from "./utils/execFileNoThrow.js";
+import { posix, win32 } from "node:path";
 
 const ok = (stdout: string, exitCode = 0): ExecResult => ({
   stdout,
@@ -224,11 +225,10 @@ describe("checkStandardsSpecific — gating", () => {
   });
 });
 
-describe("scanSpecific + collectSpecificKeys", () => {
+describe("scanSpecific", () => {
   it("an unsupported language yields no runs", async () => {
     const s = await scanSpecific(process.cwd(), "haskell");
     assert.deepEqual(s.runs, []);
-    assert.deepEqual(await collectSpecificKeys(process.cwd(), "haskell"), []);
   });
   it("disabled linters are skipped via the toggle map", async () => {
     // eslint/tsc absent in this env → didNotRun; disabling both leaves no runs at all.
@@ -329,5 +329,14 @@ describe("specific parsers — P4 languages", () => {
     );
     const f = parse(err(out));
     assert.deepEqual(f, [{ file: "src/main.cpp", line: 42, message: "Array index out of bounds" }]);
+  });
+});
+
+describe("relPath", () => {
+  it("joins with / on Windows and on POSIX, so a frozen key matches on both", () => {
+    const winCwd = win32.join("C:\\", "repo");
+    assert.equal(relPath(winCwd, win32.join(winCwd, "src", "c.ts"), win32.sep), "src/c.ts");
+    const posixCwd = posix.join("/", "repo");
+    assert.equal(relPath(posixCwd, posix.join(posixCwd, "src", "c.ts"), posix.sep), "src/c.ts");
   });
 });

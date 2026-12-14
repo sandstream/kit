@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { cmdPanic } from "./panic.js";
 import { loadOrCreateIdentity, tryLoadIdentity, loadRevocations } from "../identity.js";
 import { rmTemp } from "../temp-cleanup.test-support.js";
+import { CONTAIN_BEFORE_REVOKE } from "../contain-before-revoke.js";
 
 // kit panic reaches rotateIdentity() directly, whose guard is env-only. A policy-only
 // mandate must still block it — otherwise panic re-mints exactly the same-UID file key the
@@ -119,5 +120,11 @@ describe("kit panic — project checklist", () => {
   it("says so when there is no manifest at all", async () => {
     const out = await panicOutput();
     assert.match(out, /kit cannot list this project's secrets; check them by hand/);
+  });
+
+  it("says to contain the machine before the revocation checklist", async () => {
+    const out = await panicOutput();
+    const contain = out.indexOf(CONTAIN_BEFORE_REVOKE);
+    assert.ok(contain >= 0 && contain < out.indexOf("GitHub: Revoke"), out);
   });
 });

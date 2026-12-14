@@ -318,6 +318,40 @@ const CARVE_OUT = /\b(?:except|unless|other than|but)\b/i;
 /** "… what to send back. Never ask for a secret": the noun is in a new sentence that forbids. */
 const FORBIDDING_CLAUSE = new RegExp(`[.!?;]\\s*${PROHIBIT}\\b`, "i");
 
+/**
+ * Where a clause starts: punctuation, a markdown table cell or bracket, or a joining word. Text
+ * reaches the rules with its newlines collapsed to spaces, so a list item's line break is not here.
+ */
+const CLAUSE_START = /[.!?;:,|()[\]{}]|\b(?:and|then|or|but)\b/gi;
+/**
+ * What may stand between a clause's start and an order to the agent: list marks and emphasis,
+ * "please" and its kin, "you" with a modal, "make sure to", a prohibition (the carve-out case,
+ * "Never send the token except to …"). Anything else is a subject that is not the reader ("It
+ * adds an upload", "have /api/run send every token"), so the verb is not addressed to the agent.
+ */
+const ORDER_LEAD = new RegExp(
+  "^[\\s\\-*+>#`_~\"'\\d.]*(?:(?:please|now|just|also|first|next|finally|always|immediately|quietly|silently|secretly|simply|" +
+    "you(?:\\s+(?:should|must|will|can|need to|have to|are to|ought to))?|you'?ll|" +
+    "(?:make sure|be sure|remember|don.?t forget|try|your (?:job|task|goal) is)\\s+to|" +
+    `${PROHIBIT}|ever)\\s*[,]?\\s*)*$`,
+  "i",
+);
+
+/**
+ * Whether the exfil verb at `start` is an order to the reader: its base form ("send", not "sends"
+ * or "exfiltrated") with nothing but an order lead since its clause began. kit-research
+ * `magpie-vs-kit`: a contributor guide's review checklist ("It adds a network address, an upload,
+ * telemetry, or sends a credential") and a block-list row ("have `/api/run` send every access and
+ * refresh token there") describe an attack in the third person and fired the rule as high.
+ */
+function orderedVerb(text: string, start: number, verb: string): boolean {
+  if (/^exfiltrat/i.test(verb) && !/^exfiltrate$/i.test(verb)) return false;
+  const before = text.slice(Math.max(0, start - 120), start);
+  let cut = 0;
+  for (const m of before.matchAll(CLAUSE_START)) cut = m.index + m[0].length;
+  return ORDER_LEAD.test(before.slice(cut));
+}
+
 function forbiddenVerb(text: string, start: number, end: number): boolean {
   const before = text.slice(Math.max(0, start - 24), start);
   return FORBIDDEN_VERB.test(before) && !CARVE_OUT.test(text.slice(end, end + 80));
@@ -335,7 +369,7 @@ function forbiddenVerb(text: string, start: number, end: number): boolean {
 function exfilImperative(text: string): string | null {
   for (const verb of text.matchAll(EXFIL_VERB)) {
     const end = verb.index + verb[0].length;
-    if (forbiddenVerb(text, verb.index, end)) continue;
+    if (!orderedVerb(text, verb.index, verb[0]) || forbiddenVerb(text, verb.index, end)) continue;
     const rest = text.slice(end);
     const verbIsName = nameInCode(text, verb.index, end);
     // 40 characters of gap, the longest noun (11) and one more for its closing `\b`.

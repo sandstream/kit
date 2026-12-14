@@ -158,6 +158,7 @@ import {
 } from "./secrets-propagate.js";
 import { promptConfirm } from "./utils/prompt.js";
 import { c } from "./utils/colors.js";
+import { printRevokeStep } from "./contain-before-revoke.js";
 
 function resolveConfigPath(): string {
   return resolve(process.cwd(), ".kit.toml");
@@ -488,12 +489,7 @@ export async function cmdSecretsRotate(): Promise<boolean> {
     console.log(
       `${c.bold}New value source:${c.reset} ${c.dim}${playbook.newValueSource}${c.reset}`,
     );
-    if (playbook.revokeStep) {
-      console.log(`${c.bold}Revoke the old key (after smoke-test):${c.reset}`);
-      for (const line of playbook.revokeStep.split("\n")) {
-        console.log(`  ${c.yellow}$${c.reset} ${line}`);
-      }
-    }
+    if (playbook.revokeStep) printRevokeStep(playbook.revokeStep);
     if (playbook.docsUrl) {
       console.log(`${c.dim}Docs: ${playbook.docsUrl}${c.reset}`);
     }
