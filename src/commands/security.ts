@@ -1,14 +1,7 @@
 /**
- * `kit security` command cluster — extracted from cli.ts (5.0-alpha god-module split).
- *
- * `cmdSecurity` is the single top-level entry (registered in the COMMANDS dispatch
- * table in cli.ts); it routes `kit security <sub>` to the module-private handlers
- * below via process.argv[3]. Subcommands: policy [init|add|check], scan-staged,
- * scan-build, scan-transcripts, scan-outbound, routes, costs, check-gitignore, verify-pull, prescan,
- * prescan-diff, clear-cache.
- *
- * Self-contained lift: every dependency is a sibling core module — no cli.ts-local
- * helpers, no cross-cluster cmd* calls. Mirrors the scan.ts/triage.ts/audit.ts pattern.
+ * `kit security` command cluster (`cmdSecurity` routes `kit security <sub>` via process.argv[3]).
+ * Subcommands: policy [init|add|check], scan-staged, scan-build, scan-transcripts, scan-outbound,
+ * routes, costs, check-gitignore, verify-pull, incoming, prescan, prescan-diff, clear-cache.
  */
 import { resolve } from "node:path";
 import type { AuditOutcome, BaselineDiff } from "../advisory-baseline.js";
@@ -40,6 +33,7 @@ import { cmdSecurityVerifyPull } from "./security-verify-pull.js";
 import { cmdSecurityIncoming, SECURITY_INCOMING_USAGE } from "./security-incoming.js";
 import { cmdSecurityScanOutbound } from "./security-scan-outbound.js";
 import { cmdSecurityRoutes } from "./security-routes.js";
+import { formatAdvisoryWithFixAge, lookupAdvisoryFixAges } from "../advisory-fix-age.js";
 import { CONTAIN_BEFORE_REVOKE } from "../contain-before-revoke.js";
 
 /** Subcommands that live in their own module. A table keeps `cmdSecurity` from growing a branch each. */
@@ -757,7 +751,13 @@ async function cmdSecurityAdvisories(): Promise<boolean> {
     return true;
   }
 
-  printAdvisoryDebt(outcome.advisories.length, { added, stale }, describeRemaining(remaining));
+  const fixAges = await lookupAdvisoryFixAges(added.map((a) => a.id));
+  printAdvisoryDebt(
+    outcome.advisories.length,
+    { added, stale },
+    describeRemaining(remaining),
+    fixAges,
+  );
 
   // Reporting, not gating: `kit check --category security` is the gate.
   return true;
@@ -774,6 +774,7 @@ function printAdvisoryDebt(
   count: number,
   { added, stale }: Pick<BaselineDiff, "added" | "stale">,
   remaining: string,
+  fixAges: ReadonlyMap<string, string> = new Map(),
 ): void {
   console.log(`${c.bold}${count}${c.reset} advisory(ies) reported`);
   console.log(`${c.dim}known debt:${c.reset} ${remaining}`);
@@ -781,9 +782,7 @@ function printAdvisoryDebt(
   if (added.length > 0) {
     console.log(`\n${c.red}NEW since the baseline (${added.length}):${c.reset}`);
     for (const a of added) {
-      console.log(
-        `  ${a.severity.padEnd(9)} ${a.package}  ${a.id}  ${c.dim}${a.title.slice(0, 60)}${c.reset}`,
-      );
+      console.log(`  ${formatAdvisoryWithFixAge(a, fixAges.get(a.id))}`);
     }
   }
   if (stale.length > 0) {
