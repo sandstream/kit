@@ -90,44 +90,66 @@ function acceptSnippet(b: TrackedBinary): string {
   return `[[scan.binary_allow]] path = "${b.path}", blob = "${b.blob}", reason = "<where it comes from and how it is verified>"`;
 }
 
+const BASE = { category: "supply-chain" as const, name: NAME };
+const REMOVE =
+  "Do not run or open these files. Remove them from the repository, check where they came from, and check the machines that ran them.";
+
+/** The row when nothing is left to list: a pass, or a low warning when the listing was incomplete. */
+function quietRow(inv: BinaryInventory, accepted: number): SecurityCheckResult {
+  const what = accepted
+    ? `${accepted} tracked binary file(s), each accepted in .kit.toml with its blob id`
+    : `no executable, compiled or archive file among ${inv.filesRead} tracked file(s)`;
+  if (!inv.gaps.length) return { ...BASE, status: "pass", detail: what };
+  return {
+    ...BASE,
+    status: "warn",
+    severity: "low",
+    detail: `${what}; incomplete: ${inv.gaps.join(", ")}`,
+  };
+}
+
+interface Found {
+  open: TrackedBinary[];
+  accepted: number;
+  changed: (b: TrackedBinary) => boolean;
+  hits: string[];
+  gaps: string[];
+}
+
+/** The row that lists binaries not accepted, with what ClamAV said about them. */
+function foundRow(inv: BinaryInventory, f: Found): SecurityCheckResult {
+  const { open, accepted, hits } = f;
+  const shown = open
+    .slice(0, SHOWN)
+    .map((b) => label(b, f.changed(b)))
+    .join(", ");
+  const more = open.length > SHOWN ? `, +${open.length - SHOWN} more` : "";
+  const scanned = hits.length ? `ClamAV found malware: ${hits.join("; ")}` : gapText(f.gaps);
+  const kept = accepted ? ` (${accepted} accepted)` : "";
+  const incomplete = inv.gaps.length ? `; incomplete: ${inv.gaps.join(", ")}` : "";
+  const executable = open.some((b) => EXECUTABLE_KINDS.has(b.kind));
+  return {
+    ...BASE,
+    status: hits.length ? "fail" : "warn",
+    severity: hits.length ? "high" : executable ? "medium" : "low",
+    detail: `${open.length} tracked binary file(s) not accepted in .kit.toml${kept}: ${shown}${more}; ${scanned}${incomplete}`,
+    files: open.map((b) => b.path),
+    suggestion: hits.length
+      ? REMOVE
+      : `A reviewer cannot read a binary in a diff. Build it in CI from source, or fetch it with a pinned checksum. If it must stay, accept it with its blob id in .kit.toml, for example: ${acceptSnippet(open[0])}`,
+  };
+}
+
 export async function checkTrackedBinaries(
   root: string,
   opts: TrackedBinaryOptions = {},
 ): Promise<SecurityCheckResult[]> {
-  const base = { category: "supply-chain" as const, name: NAME };
   const inv = opts.inventory ?? listTrackedBinaries(root);
-  if (inv.notGit) return [{ ...base, status: "skip", detail: "not a git work tree" }];
-  const incomplete = inv.gaps.length ? `; incomplete: ${inv.gaps.join(", ")}` : "";
+  if (inv.notGit) return [{ ...BASE, status: "skip", detail: "not a git work tree" }];
   const allow = readBinaryAllow(root);
   const open = inv.binaries.filter((b) => allow.get(b.path)?.blob !== b.blob);
   const accepted = inv.binaries.length - open.length;
-  if (open.length === 0) {
-    const what = accepted
-      ? `${accepted} tracked binary file(s), each accepted in .kit.toml with its blob id`
-      : `no executable, compiled or archive file among ${inv.filesRead} tracked file(s)`;
-    if (inv.gaps.length)
-      return [{ ...base, status: "warn", severity: "low", detail: `${what}${incomplete}` }];
-    return [{ ...base, status: "pass", detail: what }];
-  }
-  const { hits, gaps } = await scanAll(root, open, opts.scan ?? ((p) => scanFileForMalware(p)));
-  const shown = open
-    .slice(0, SHOWN)
-    .map((b) => label(b, allow.has(b.path)))
-    .join(", ");
-  const more = open.length > SHOWN ? `, +${open.length - SHOWN} more` : "";
-  const scanned = hits.length ? `ClamAV found malware: ${hits.join("; ")}` : gapText(gaps);
-  const detail = `${open.length} tracked binary file(s) not accepted in .kit.toml${accepted ? ` (${accepted} accepted)` : ""}: ${shown}${more}; ${scanned}${incomplete}`;
-  const executable = open.some((b) => EXECUTABLE_KINDS.has(b.kind));
-  return [
-    {
-      ...base,
-      status: hits.length ? "fail" : "warn",
-      severity: hits.length ? "high" : executable ? "medium" : "low",
-      detail,
-      files: open.map((b) => b.path),
-      suggestion: hits.length
-        ? "Do not run or open these files. Remove them from the repository, check where they came from, and check the machines that ran them."
-        : `A reviewer cannot read a binary in a diff. Build it in CI from source, or fetch it with a pinned checksum. If it must stay, accept it with its blob id in .kit.toml, for example: ${acceptSnippet(open[0])}`,
-    },
-  ];
+  if (open.length === 0) return [quietRow(inv, accepted)];
+  const scanned = await scanAll(root, open, opts.scan ?? ((p) => scanFileForMalware(p)));
+  return [foundRow(inv, { open, accepted, changed: (b) => allow.has(b.path), ...scanned })];
 }
