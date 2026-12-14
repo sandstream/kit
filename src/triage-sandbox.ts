@@ -26,6 +26,7 @@ import { join, relative, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { sniffBinary } from "./triage-sandbox-binary.js";
 import { inspectBlob } from "./triage-sandbox-blob.js";
+import { inspectTarballAgentFile } from "./triage-sandbox-agent-files.js";
 
 const exec = promisify(execFile);
 
@@ -326,6 +327,7 @@ async function walkAndCheck(dir: string, findings: SandboxFinding[], root = dir)
       const blob = await inspectBlob(full, rel, st.size);
       if (blob)
         findings.push({ severity: blob.severity, signal: "opaque binary", detail: blob.detail });
+      await inspectTarballAgentFile(full, rel, st.size, findings);
     }
     // Bash/python/Perl scripts dropped at the package root are unusual for
     // libraries — flag them.
