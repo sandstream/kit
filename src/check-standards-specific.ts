@@ -13,6 +13,10 @@
  *   go                        → go vet, gofmt -l
  *   rust                      → cargo clippy, cargo fmt --check
  *
+ * plus two optional dead-code linters, knip (typescript) and vulture (python): they run when
+ * installed and fail `--enforce` only when `[standards.<lang>]` sets them to `true`
+ * (src/standards-dead-code.ts).
+ *
  * Same principles as P1: deterministic (a linter's exit + parsed findings, never a
  * model's judgment), baseline-aware (net-new gating on stable file:rule keys), and
  * warn-by-default / `--enforce` fail-closed. A linter that isn't installed is an
@@ -26,6 +30,7 @@ import { join, sep } from "node:path";
 import { resolveToolBin } from "./utils/resolveTool.js";
 import { execFileNoThrow, type ExecResult } from "./utils/execFileNoThrow.js";
 import type { StandardsCheckResult } from "./check-standards.js";
+import * as deadCode from "./standards-dead-code.js";
 
 /** A normalized finding from any specific linter. `line`/`rule` are best-effort. */
 export interface SpecificFinding {
@@ -336,6 +341,7 @@ const REGISTRY: Record<string, LinterSpec[]> = {
       timeout: 120_000,
       maxBuffer: 32 * 1024 * 1024,
     },
+    deadCode.KNIP_SPEC,
   ],
   python: [
     {
@@ -356,6 +362,7 @@ const REGISTRY: Record<string, LinterSpec[]> = {
       timeout: 120_000,
       maxBuffer: 32 * 1024 * 1024,
     },
+    deadCode.VULTURE_SPEC,
   ],
   go: [
     {
@@ -568,6 +575,11 @@ export async function checkStandardsSpecific(
 
   for (const run of scan.runs) {
     const name = `${opts.language}: ${run.spec.label}`;
+    const optional = deadCode.isOptionalLinter(run.spec.id, opts.enabled);
+    if (run.didNotRun && optional) {
+      results.push(deadCode.notCheckedRow(opts.language, run.spec));
+      continue;
+    }
     if (run.didNotRun) {
       results.push({
         category: "standards",
@@ -582,43 +594,36 @@ export async function checkStandardsSpecific(
     }
     const rel = run.findings.map((f) => ({ ...f, file: relPath(cwd, f.file) }));
     const fresh = rel.filter((f) => !seen.has(specificKey(opts.language, run.spec.id, f)));
-    if (rel.length === 0) {
-      results.push({
-        category: "standards",
-        dimension: "specific",
-        name,
-        status: "pass",
-        detail: "no findings",
-      });
-    } else if (fresh.length === 0) {
-      results.push({
-        category: "standards",
-        dimension: "specific",
-        name,
-        status: "warn",
-        severity: "low",
-        detail: `${rel.length} pre-existing finding(s) (baseline-frozen)`,
-      });
-    } else {
-      results.push({
-        category: "standards",
-        dimension: "specific",
-        name,
-        status: enforce ? "fail" : "warn",
-        severity: enforce ? "high" : "medium",
-        detail: `${fresh.length} new finding(s) (${rel.length} total)`,
-        files: fresh
-          .slice(0, 10)
-          .map(
-            (f) =>
-              `${f.file}${f.line ? `:${f.line}` : ""}${f.rule ? ` [${f.rule}]` : ""}${
-                f.message ? ` ${f.message}` : ""
-              }`,
-          ),
-      });
-    }
+    // An optional linter (knip, vulture) warns on new findings; only `<id> = true` makes it gate.
+    const note = optional ? deadCode.optionalNote(opts.language, run.spec.id) : "";
+    results.push(findingsRow(name, rel, fresh, { gate: enforce && !optional, note }));
   }
   return results;
+}
+
+const findingLine = (f: SpecificFinding): string =>
+  `${f.file}${f.line ? `:${f.line}` : ""}${f.rule ? ` [${f.rule}]` : ""}${f.message ? ` ${f.message}` : ""}`;
+
+/** The row of a linter that ran: pass, baseline-frozen warn, or new findings (fail when `gate`). */
+function findingsRow(
+  name: string,
+  rel: SpecificFinding[],
+  fresh: SpecificFinding[],
+  how: { gate: boolean; note: string },
+): StandardsCheckResult {
+  const row = { category: "standards", dimension: "specific", name } as const;
+  if (rel.length === 0) return { ...row, status: "pass", detail: "no findings" };
+  if (fresh.length === 0) {
+    const detail = `${rel.length} pre-existing finding(s) (baseline-frozen)`;
+    return { ...row, status: "warn", severity: "low", detail };
+  }
+  return {
+    ...row,
+    status: how.gate ? "fail" : "warn",
+    severity: how.gate ? "high" : "medium",
+    detail: `${fresh.length} new finding(s) (${rel.length} total)${how.note}`,
+    files: fresh.slice(0, 10).map(findingLine),
+  };
 }
 
 /**

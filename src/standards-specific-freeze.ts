@@ -12,6 +12,7 @@ import {
   specificKey,
   type SpecificScanResult,
 } from "./check-standards-specific.js";
+import { isOptionalLinter } from "./standards-dead-code.js";
 
 /** A linter that did not run, and how many of its frozen keys were kept. */
 export interface KeptLinter {
@@ -42,7 +43,10 @@ export function specificFreezeKeys(
       const prefix = `${scan.language}/${run.spec.id}:`;
       const kept = previous.filter((k) => k.startsWith(prefix));
       keys.push(...kept);
-      notRun.push({ id: run.spec.id, label: run.spec.label, kept: kept.length });
+      // An optional linter that is not installed (knip, vulture) is not news unless it froze something.
+      if (kept.length > 0 || !isOptionalLinter(run.spec.id, undefined)) {
+        notRun.push({ id: run.spec.id, label: run.spec.label, kept: kept.length });
+      }
       continue;
     }
     for (const f of run.findings) {
