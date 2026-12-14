@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { it } from "node:test";
 import { ingestStrict } from "./adapters/ingest.js";
 import { runSemgrepWithCoverage } from "./scan-semgrep-coverage.js";
+import { readSemgrepReport } from "./semgrep-report.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const native = {
@@ -100,6 +101,32 @@ it("does not accept a scanned path outside the requested project", async () => {
   } finally {
     await rmTemp(root);
   }
+});
+
+it("shares native scope verification with check and retains the paired SARIF finding", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-shared-scope-"));
+  t.after(() => rmTemp(root));
+  for (const name of ["source.py", "other.py"]) {
+    writeFileSync(join(root, name), "# fixture\nvalue = 1\n");
+  }
+  const converted = sarif(2, "8");
+  const stdout = JSON.stringify({ ...native, paths: { scanned: ["other.py"] } });
+  const result = await runSemgrepWithCoverage(root, ["scan", "--json", "."], async (args) => {
+    writeFileSync(args.at(-1)!, converted);
+    return { ok: true, stdout };
+  });
+  const report = readSemgrepReport(stdout, root);
+  assert.equal(report.gap, "partial");
+  assert.equal(report.count, 1);
+  assert.deepEqual(result.evidence, {
+    status: "partial",
+    reportGap: "partial",
+    reason: report.note,
+  });
+  assert.equal(result.stdout, converted);
+  const parsed = ingestStrict("sarif", result.stdout);
+  assert.ok(parsed.ok);
+  assert.equal(parsed.findings[0]?.severity, "high");
 });
 
 it("retains a readable location-less native finding and refuses extra SARIF results", async () => {

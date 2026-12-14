@@ -2177,7 +2177,7 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
       cwd: root,
     },
   );
-  const report = readSemgrepReport(result.stdout);
+  const report = readSemgrepReport(result.stdout, root);
   const { count, blocking, scanned } = report;
   const row: SecurityCheckResult =
     count > 0
