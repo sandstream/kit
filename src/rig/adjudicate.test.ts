@@ -144,6 +144,28 @@ patch = "c1.diff"
       ["d9"],
     );
   });
+});
+
+describe("validateGrader", () => {
+  const MANIFEST = parseManifest(`
+[input]
+repo = "acme/webapp"
+commit = "${"b".repeat(40)}"
+prompt = "p.md"
+
+[[defect]]
+id = "d1"
+file = "src/auth.ts"
+line_start = 40
+line_end = 42
+kind = "missing-check"
+split = "tune"
+patch = "d1.diff"
+
+[[control]]
+id = "c1"
+patch = "c1.diff"
+`);
 
   it("passes mandatory oracle (100% recall, 0 FP) and nop (0% recall, 0 FP) grader self-tests", () => {
     const res = validateGrader(MANIFEST);
