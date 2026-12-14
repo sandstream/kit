@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { MonkeyPackageJson, MonkeyRequirements } from "./monkey-test-contract.js";
+import { buildRouteInventory, type RouteInventory } from "./route-inventory.js";
 import {
   allMonkeyDependencies,
   detectPaymentProviders,
@@ -69,12 +70,21 @@ export interface MonkeyRequirementInput {
   deps: Record<string, string>;
   runtimeFiles: Record<string, string>;
   providers: string[];
+  routeInventory?: RouteInventory;
+}
+
+function authOrAdminRoutes(root: string, provided?: RouteInventory): string[] {
+  const inv = provided ?? buildRouteInventory(root);
+  return inv.routes
+    .filter((r) => r.classes.includes("admin") || r.classes.includes("auth-flow"))
+    .map((r) => r.path)
+    .slice(0, 3);
 }
 
 export async function monkeyRequirementsFrom(
   input: MonkeyRequirementInput,
 ): Promise<MonkeyRequirements> {
-  const { root, deps, runtimeFiles, providers } = input;
+  const { root, deps, runtimeFiles, providers, routeInventory } = input;
   const money: MonkeyRequirements["money"] =
     providers.length > 0
       ? { required: true, reason: `payment provider detected: ${providers.join(", ")}` }
@@ -82,6 +92,10 @@ export async function monkeyRequirementsFrom(
   const declaration = await matrixRoleDeclaration(root);
   const auth = authDependencies(deps);
   const sourceFile = auth.length === 0 ? roleSourceFile(runtimeFiles) : undefined;
+  const sensitiveRoutes =
+    !money.required && auth.length === 0 && !sourceFile
+      ? authOrAdminRoutes(root, routeInventory)
+      : [];
   let roles: MonkeyRequirements["roles"];
   if (money.required) {
     roles = { required: true, reason: "the money flow runs as a signed-in customer" };
@@ -89,6 +103,11 @@ export async function monkeyRequirementsFrom(
     roles = { required: true, reason: `auth dependency: ${auth.join(", ")}` };
   } else if (sourceFile) {
     roles = { required: true, reason: `role or auth check in ${sourceFile}` };
+  } else if (sensitiveRoutes.length > 0) {
+    roles = {
+      required: true,
+      reason: `route inventory found admin/auth-flow route(s): ${sensitiveRoutes.join(", ")}`,
+    };
   } else if (declaration === "roles") {
     roles = { required: true, reason: `role matrix ${MONKEY_ROLE_MATRIX_PATH} declares roles` };
   } else if (declaration === "unreadable") {
