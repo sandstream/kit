@@ -1116,12 +1116,47 @@ function unpinnedDependencySources(
   ];
 }
 
+async function checkNodePins(root: string): Promise<{
+  unpinned: number;
+  sources: FindingSource[];
+  checked?: string;
+  note?: string;
+  parseError?: true;
+}> {
+  const raw = await readFile(resolve(root, "package.json"), "utf-8").catch(() => undefined);
+  if (raw === undefined) return { unpinned: 0, sources: [] };
+  let pkg: { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+  try {
+    pkg = JSON.parse(raw);
+  } catch {
+    return { unpinned: 0, sources: [], parseError: true };
+  }
+  const members = workspaceMemberNames(root);
+  const isMember = (name: string) => members.has(name);
+  const ranges = (["dependencies", "devDependencies"] as const).map((section) => ({
+    section,
+    keys: unpinnedNodeEntries(pkg[section], isMember).map(([name]) => name),
+    pattern: "unpinned-node-range",
+  }));
+  const count = ranges.reduce((acc, { keys }) => acc + keys.length, 0);
+  const cover = count ? await npmLockfileCover(root, pkg) : {};
+  if (cover.covered) {
+    return {
+      unpinned: 0,
+      sources: [],
+      checked: `package.json: ${count} range${count === 1 ? "" : "s"} resolved by the committed ${cover.covered}`,
+    };
+  }
+  return {
+    unpinned: count,
+    sources: count ? manifestFindingSources(raw, ranges) : [],
+    checked: "package.json",
+    note: cover.reason,
+  };
+}
+
 /** Check if dependencies use pinned versions; says which manifests it read. */
 export async function checkPinnedVersions(root: string): Promise<SecurityCheckResult> {
-  let unpinnedNode = 0;
-  let nodeSources: FindingSource[] = [];
-  const checked: string[] = [];
-  const notes: string[] = [];
   const result = (status: "pass" | "warn" | "skip", detail: string): SecurityCheckResult => ({
     category: "supply-chain",
     name: "pinned versions",
@@ -1129,61 +1164,24 @@ export async function checkPinnedVersions(root: string): Promise<SecurityCheckRe
     detail,
     ...(status === "warn" ? { severity: "medium" as const } : {}),
   });
-
-  const packageJsonContent = await readFile(resolve(root, "package.json"), "utf-8").catch(
-    () => undefined,
-  );
-  if (packageJsonContent !== undefined) {
-    let packageJson: {
-      dependencies?: Record<string, string>;
-      devDependencies?: Record<string, string>;
-    };
-    try {
-      packageJson = JSON.parse(packageJsonContent);
-    } catch {
-      return result("warn", "package.json could not be parsed — its pins were NOT checked");
-    }
-    const members = workspaceMemberNames(root);
-    const isMember = (name: string) => members.has(name);
-    const ranges = (["dependencies", "devDependencies"] as const).map((section) => ({
-      section,
-      keys: unpinnedNodeEntries(packageJson[section], isMember).map(([name]) => name),
-      pattern: "unpinned-node-range",
-    }));
-    const rangeCount = ranges.reduce((count, { keys }) => count + keys.length, 0);
-    // A committed lockfile that matches package.json makes `npm ci` install exact versions,
-    // so its ranges are pinned in effect. `[scan] strict_pins = true` turns this off.
-    const cover = rangeCount ? await npmLockfileCover(root, packageJson) : {};
-    if (cover.covered) {
-      const s = rangeCount === 1 ? "" : "s";
-      checked.push(
-        `package.json: ${rangeCount} range${s} resolved by the committed ${cover.covered}`,
-      );
-    } else {
-      unpinnedNode = rangeCount;
-      if (rangeCount) nodeSources = manifestFindingSources(packageJsonContent, ranges);
-      checked.push("package.json");
-      if (cover.reason) notes.push(cover.reason);
-    }
-  }
-
-  const [python, notebooks] = await Promise.all([
+  const [node, python, notebooks] = await Promise.all([
+    checkNodePins(root),
     requirementsPins(root),
     checkNotebookPipPins(root),
   ]);
-  if (python) {
-    checked.push(python.checked);
-    if (python.reason) notes.push(python.reason);
+  if (node.parseError) {
+    return result("warn", "package.json could not be parsed — its pins were NOT checked");
   }
-  if (notebooks.checked) checked.push(notebooks.checked);
+  const checked = [node.checked, python?.checked, notebooks.checked].filter(Boolean) as string[];
+  const notes = [node.note, python?.reason].filter(Boolean) as string[];
   const unpinnedPython = python?.unpinned ?? [];
-  const count = unpinnedNode + unpinnedPython.length + notebooks.unpinned.length;
+  const count = node.unpinned + unpinnedPython.length + notebooks.unpinned.length;
   if (count > 0) {
     const note = notes.length ? ` (${notes.join("; ")})` : "";
     return {
       ...result("warn", `${count} unpinned dependencies${note}`),
       expectedLocatedFindingCount: count,
-      findingSources: unpinnedDependencySources(nodeSources, unpinnedPython, notebooks.unpinned),
+      findingSources: unpinnedDependencySources(node.sources, unpinnedPython, notebooks.unpinned),
     };
   }
   if (checked.length === 0)
