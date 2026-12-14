@@ -77,3 +77,4 @@ id_ed25519
 
 # Supabase CLI local state (linked project ref, CLI version cache); never commit.
 supabase/.temp/
+*.har
