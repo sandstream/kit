@@ -39,8 +39,8 @@ export const KIT_VERSION = (
  * stale as categories are added.
  *
  * Empty today: no dimension runs the code under test. The `tests` dimension was listed here
- * until it was measured: `checkTests` (check-tests.ts) looks for a sibling `.test` file and
- * greps for an `@smoke` spec, and runs no test runner. Counting it made a tests-only run print
+ * until it was measured: `checkTests` (check-tests.ts) looks for a sibling `.test` file and, with
+ * `[tests] require_smoke = true`, greps for an `@smoke` spec, and runs no test runner. Counting it made a tests-only run print
  * "1 executes it", the wider-than-real scope this line exists to prevent. Add a category only
  * when its check really runs code; `tier-notice.test.ts` pins the list and the reason.
  */

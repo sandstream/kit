@@ -283,11 +283,11 @@ export async function runCheckGate(opts: RunCheckOptions = {}): Promise<CheckRun
   const tests = wants("tests")
     ? await step("test coverage", () =>
         checkTests({
-          // `checkTests` already accepted a `cwd` and defaulted it to `process.cwd()`; this call
-          // simply never passed one, so the coverage dimension measured the calling process's
-          // tree while every other dimension was being fixed to measure the governed one.
+          // `checkTests` defaulted `cwd` to `process.cwd()` and this call never passed one, so the
+          // coverage dimension measured the calling process's tree instead of the governed one.
           cwd,
           enforce: opts.enforceTests,
+          requireSmoke: config.tests?.require_smoke === true,
           baseline: baselineGet(baseline, "tests", "untested_files"),
         }),
       )
