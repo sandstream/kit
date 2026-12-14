@@ -164,6 +164,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   "secrets vault-migrate": "Cross-vault key transfer (1Password → Infisical, etc.)",
   "secrets list":
     "List key names by backend with expiry/rotation metadata; never values (--backend, --json)",
+  "secrets rollout":
+    "Review patch exposure across servers, cloud and CI. Use start, plan ID, verify ID or close ID with --path FILE for reports.",
   "secrets incident":
     "Vendor incident: rotation plan per key + evidence plan (the store's own access-record query per key, printed only; --since <ISO>) + keyed-hash snapshot; --verify reports changed/unchanged/unresolvable",
   "secrets validate":

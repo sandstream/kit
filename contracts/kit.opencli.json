@@ -2609,7 +2609,16 @@
     "run": {
       "kind": "command",
       "summary": "Execute a command with project env vars loaded",
-      "x-kit-accepted-flags": ["--env","--help","--inject","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-accepted-flags": [
+        "--consumer",
+        "--env",
+        "--help",
+        "--inject",
+        "--non-interactive",
+        "--read-only",
+        "--readonly",
+        "--version"
+      ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
       "x-kit-flags-without-values": [
@@ -2756,6 +2765,15 @@
         "revoke-old": {
           "kind": "command",
           "summary": "Revoke a previously-minted scoped key (Supabase Mgmt API)",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "all",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "stable"
+        },
+        "rollout": {
+          "kind": "command",
+          "summary": "Review patch exposure across servers, cloud and CI. Use start, plan ID, verify ID or close ID with --path FILE for reports.",
           "x-kit-args-modeled": true,
           "x-kit-audience": "all",
           "x-kit-flags-inherited": true,
@@ -3016,6 +3034,7 @@
         "--format",
         "--head",
         "--help",
+        "--in-place",
         "--include-tests",
         "--json",
         "--min-chars",

@@ -78,9 +78,17 @@ function trufflehogSource(
   const { file, detector, commit } = finding;
   const revision =
     commit && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit) && safe(commit) ? commit : undefined;
+  // TruffleHog can report a line for a commit message without a file. That number
+  // cannot locate a source line. Retain the detector and revision for the finding.
+  const commitOnly =
+    file === undefined &&
+    revision !== undefined &&
+    typeof line === "number" &&
+    Number.isSafeInteger(line) &&
+    line > 0;
   const evidence = reportedPositionOrLabels(
     file !== undefined && !safe(file) ? null : file,
-    line,
+    commitOnly ? undefined : line,
     detector !== undefined && !safe(detector) ? null : detector,
   );
   return { evidence, ...(revision ? { revision } : {}) };

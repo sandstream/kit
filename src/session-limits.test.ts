@@ -191,6 +191,34 @@ describe("kit gate-limits (compiled)", () => {
     assert.equal(third.status, 2, third.stderr);
     assert.match(third.stderr, /limit 2/);
   });
+
+  it("refuses a runaway identical tool-call loop once max_repeated_calls is reached, and resets on a new call", (t) => {
+    const call = gateRepo(t, "max_repeated_calls = 2");
+    assert.equal(call("Bash", { command: "npm test" }).status, 0);
+    assert.equal(call("Bash", { command: "npm test" }).status, 0);
+    const third = call("Bash", { command: "npm test" });
+    assert.equal(third.status, 2, third.stderr);
+    assert.match(third.stderr, /repeated 2 times in a row \(limit 2\)/);
+    // A different command resets the repeat streak.
+    assert.equal(call("Bash", { command: "git status" }).status, 0);
+  });
+
+  it("refuses further calls once max_consecutive_denies is reached, and resets after a passing call", () => {
+    const denied = decideSessionLimits(
+      { maxConsecutiveDenies: 3 },
+      { ...fresh, denyStreak: 3 },
+      "Read",
+      T0,
+    );
+    assert.ok("refuse" in denied && /3 consecutive gate denials \(limit 3\)/.test(denied.refuse));
+    const ok = decideSessionLimits(
+      { maxConsecutiveDenies: 3 },
+      { ...fresh, denyStreak: 2 },
+      "Read",
+      T0,
+    );
+    assert.ok("next" in ok && ok.next.denyStreak === 0);
+  });
 });
 
 describe("installLimitsGate", () => {

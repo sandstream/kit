@@ -1,8 +1,4 @@
-/**
- * `kit security` command cluster (`cmdSecurity` routes `kit security <sub>` via process.argv[3]).
- * Subcommands: policy [init|add|check], scan-staged, scan-build, scan-transcripts, scan-outbound,
- * routes, costs, check-gitignore, verify-pull, incoming, gate-replay, prescan, prescan-diff, clear-cache.
- */
+/** `kit security` command cluster (`cmdSecurity` routes `kit security <sub>`). */
 import { resolve } from "node:path";
 import type { AuditOutcome, BaselineDiff } from "../advisory-baseline.js";
 import { c } from "../utils/colors.js";
@@ -34,6 +30,7 @@ import { cmdSecurityIncoming, SECURITY_INCOMING_USAGE } from "./security-incomin
 import { cmdSecurityScanOutbound } from "./security-scan-outbound.js";
 import { cmdSecurityRoutes } from "./security-routes.js";
 import { cmdSecurityGateReplay } from "./security-gate-replay.js";
+import { cmdSecurityRedactHar } from "./security-redact-har.js";
 import { CONTAIN_BEFORE_REVOKE } from "../contain-before-revoke.js";
 
 /** Subcommands that live in their own module. A table keeps `cmdSecurity` from growing a branch each. */
@@ -43,6 +40,7 @@ const DELEGATED_SUBCOMMANDS: Record<string, () => boolean | Promise<boolean>> = 
   "scan-outbound": () => cmdSecurityScanOutbound(process.argv),
   routes: () => cmdSecurityRoutes(process.argv),
   "gate-replay": () => cmdSecurityGateReplay(process.argv),
+  "redact-har": () => cmdSecurityRedactHar(process.argv),
 };
 
 function delegatedSubcommand(sub: string | undefined) {
