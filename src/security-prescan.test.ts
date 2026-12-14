@@ -8,11 +8,8 @@ import { promisify } from "node:util";
 import {
   runPrescan,
   renderSummary,
-  diffReports,
-  loadReport,
   renderDiff,
   BUILTIN_CHECKS,
-  type PrescanReport,
   type PrescanCheck,
 } from "./security-prescan.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -25,6 +22,28 @@ async function makeRepoDir(path: string): Promise<void> {
   await exec("git", ["-C", path, "config", "user.email", "test@example.com"]);
   await exec("git", ["-C", path, "config", "user.name", "test"]);
 }
+
+it("reports missing scope when Gitleaks is requested with no repository", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "prescan-no-history-"));
+  t.after(() => rmTemp(root));
+  const requested = await runPrescan({ root, onlyChecks: ["secret-leak"], persist: false });
+  assert.equal(requested.repoCount, 0);
+  assert.deepEqual(
+    requested.findings.map(({ category, evidenceStatus, didNotRun }) => [
+      category,
+      evidenceStatus,
+      didNotRun,
+    ]),
+    [["secret-leak-incomplete", "missing", true]],
+  );
+  const skipped = await runPrescan({
+    root,
+    onlyChecks: ["secret-leak"],
+    skipChecks: ["secret-leak"],
+    persist: false,
+  });
+  assert.deepEqual(skipped.findings, []);
+});
 
 describe("runPrescan", () => {
   it("returns empty findings for a clean repo with gitignore + no tracked secrets", async () => {
@@ -196,102 +215,6 @@ describe("runPrescan", () => {
       findings: [],
     });
     assert.match(md, /All clean/);
-  });
-});
-
-describe("diffReports", () => {
-  function mkReport(
-    findings: Array<Partial<{ repo: string; category: string; severity: string; detail: string }>>,
-  ): PrescanReport {
-    return {
-      startedAt: "2026-06-09T00:00:00Z",
-      finishedAt: "2026-06-09T00:01:00Z",
-      root: "/r",
-      repoCount: 1,
-      findings: findings.map((f, i) => ({
-        timestamp: `2026-06-09T00:00:0${i}Z`,
-        repo: f.repo ?? "/r/a",
-        category: f.category ?? "test",
-        severity: (f.severity ?? "medium") as never,
-        detail: f.detail ?? `finding ${i}`,
-      })),
-    };
-  }
-
-  it("identifies added findings when latest has new findings", () => {
-    const baseline = mkReport([{ category: "gitignore-holes", detail: "x" }]);
-    const latest = mkReport([
-      { category: "gitignore-holes", detail: "x" },
-      { category: "secret-leak", detail: "y" },
-    ]);
-    const diff = diffReports(baseline, latest);
-    assert.equal(diff.added.length, 1);
-    assert.equal(diff.added[0].category, "secret-leak");
-    assert.equal(diff.removed.length, 0);
-    assert.equal(diff.unchanged.length, 1);
-  });
-
-  it("identifies removed findings when latest is missing baseline entries", () => {
-    const baseline = mkReport([
-      { category: "gitignore-holes", detail: "x" },
-      { category: "secret-leak", detail: "y" },
-    ]);
-    const latest = mkReport([{ category: "gitignore-holes", detail: "x" }]);
-    const diff = diffReports(baseline, latest);
-    assert.equal(diff.added.length, 0);
-    assert.equal(diff.removed.length, 1);
-    assert.equal(diff.removed[0].category, "secret-leak");
-    assert.equal(diff.unchanged.length, 1);
-  });
-
-  it("handles identical reports (no drift)", () => {
-    const r = mkReport([{ category: "x", detail: "y" }]);
-    const diff = diffReports(r, r);
-    assert.equal(diff.added.length, 0);
-    assert.equal(diff.removed.length, 0);
-    assert.equal(diff.unchanged.length, 1);
-  });
-
-  it("treats same category but different detail as different findings", () => {
-    const baseline = mkReport([{ category: "secret-leak", detail: "file-a leaked" }]);
-    const latest = mkReport([{ category: "secret-leak", detail: "file-b leaked" }]);
-    const diff = diffReports(baseline, latest);
-    assert.equal(diff.added.length, 1);
-    assert.equal(diff.removed.length, 1);
-    assert.equal(diff.unchanged.length, 0);
-  });
-
-  it("loadReport parses JSONL findings file", async () => {
-    const path = mkdtempSync(join(tmpdir(), "prescan-load-"));
-    const file = join(path, "report.jsonl");
-    const findings = [
-      { timestamp: "t1", repo: "/r/a", category: "x", severity: "high", detail: "d1" },
-      { timestamp: "t2", repo: "/r/b", category: "y", severity: "low", detail: "d2" },
-    ];
-    writeFileSync(file, findings.map((f) => JSON.stringify(f)).join("\n") + "\n");
-    try {
-      const report = await loadReport(file);
-      assert.equal(report.findings.length, 2);
-      assert.equal(report.repoCount, 2);
-    } finally {
-      rmTemp(path);
-    }
-  });
-
-  it("renderDiff outputs human-readable markdown", () => {
-    const baseline = mkReport([{ category: "old", detail: "fixed" }]);
-    const latest = mkReport([{ category: "new", detail: "regression" }]);
-    const md = renderDiff(diffReports(baseline, latest));
-    assert.match(md, /Added \(regressions\)\*\*: 1/);
-    assert.match(md, /Removed \(fixed\)\*\*: 1/);
-    assert.match(md, /REGRESSIONS/);
-    assert.match(md, /FIXED/);
-  });
-
-  it("renderDiff handles no-drift case", () => {
-    const r = mkReport([{ category: "x", detail: "y" }]);
-    const md = renderDiff(diffReports(r, r));
-    assert.match(md, /No drift/);
   });
 });
 

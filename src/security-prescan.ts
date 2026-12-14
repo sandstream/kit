@@ -32,6 +32,9 @@ import { readFile, writeFile, mkdir, readdir, access } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import { exec } from "./utils/exec.js";
+import { scannerRecord, type ScannerEvidenceStatus } from "./check-scanner-evidence.js";
+import type { FindingSource } from "./reported-source-evidence.js";
+import { runGitleaksPrescan } from "./security-prescan-gitleaks.js";
 import {
   checkBumblebee,
   checkBumblebeeCatalogStale,
@@ -49,6 +52,12 @@ export interface PrescanFinding {
   severity: Severity;
   detail: string;
   remediation?: string;
+  hasFindings?: true;
+  findingSources?: FindingSource[];
+  expectedReportedFindingCount?: number;
+  evidenceStatus?: ScannerEvidenceStatus;
+  didNotRun?: true;
+  scanIncomplete?: true;
 }
 
 /**
@@ -112,6 +121,7 @@ export interface PrescanReport {
   findings: PrescanFinding[];
   reportPath?: string;
   summaryPath?: string;
+  readGap?: "partial" | "malformed";
 }
 
 async function pathExists(p: string): Promise<boolean> {
@@ -285,42 +295,40 @@ async function checkTrackedSecretFiles(repo: string): Promise<PrescanFinding[]> 
 // ── Check: gitleaks ────────────────────────────────────────────────────────
 
 async function checkSecretLeakage(repo: string): Promise<PrescanFinding[]> {
-  try {
-    await exec("gitleaks", ["--version"], { timeout: 3000 });
-  } catch {
-    return [
-      finding(
-        repo,
-        "secret-leak-skipped",
-        "info",
-        "gitleaks not installed — skipping",
-        "install: https://github.com/gitleaks/gitleaks",
-      ),
-    ];
-  }
-  try {
-    await exec(
-      "gitleaks",
-      ["detect", "--source", repo, "--redact", "--no-banner", "--exit-code", "1"],
-      {
-        timeout: 60_000,
-      },
-    );
-    return [];
-  } catch (err) {
-    const e = err as { stdout?: string; stderr?: string };
-    const out = (e.stdout ?? "") + (e.stderr ?? "");
-    const leakMatch = out.match(/\d+ leaks? found/i);
-    return [
-      finding(
+  const result = await runGitleaksPrescan(repo);
+  const rows: PrescanFinding[] = [];
+  if (result.findingSources.length) {
+    rows.push({
+      ...finding(
         repo,
         "secret-leak",
         "critical",
-        leakMatch ? leakMatch[0] : "gitleaks reported leaks (see report)",
-        "review leaks; rotate; allowlist via .gitleaks.toml only AFTER revoking",
+        "gitleaks reported leaks (see report)",
+        "review the reported locations and revoke or rotate any exposed credentials",
       ),
-    ];
+      hasFindings: true,
+      findingSources: result.findingSources,
+      expectedReportedFindingCount: result.findingSources.length,
+      evidenceStatus: result.status,
+    });
   }
+  if ("reason" in result) {
+    rows.push({
+      ...finding(
+        repo,
+        result.missingTool ? "secret-leak-skipped" : "secret-leak-incomplete",
+        result.missingTool ? "info" : "high",
+        `Gitleaks coverage unverified: ${result.reason}`,
+        result.missingTool
+          ? "install gitleaks and rerun the scan"
+          : "rerun Gitleaks and verify coverage",
+      ),
+      didNotRun: true,
+      scanIncomplete: true,
+      evidenceStatus: result.status,
+    });
+  }
+  return rows;
 }
 
 // ── Check: branch protection + public/private (via gh CLI) ────────────────
@@ -549,6 +557,23 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
     opts.onlyChecks,
     opts.skipChecks,
   );
+  if (
+    repos.length === 0 &&
+    opts.onlyChecks?.includes("secret-leak") &&
+    checks.some(({ name }) => name === "secret-leak")
+  ) {
+    findings.push({
+      ...finding(
+        opts.root,
+        "secret-leak-incomplete",
+        "high",
+        "Gitleaks coverage unverified: no Git repository found",
+      ),
+      evidenceStatus: "missing",
+      didNotRun: true,
+      scanIncomplete: true,
+    });
+  }
   const usesBumblebee = checks.some(
     ({ name }) => name === "bumblebee" || name === "bumblebee-catalog-stale",
   );
@@ -632,101 +657,53 @@ export function renderSummary(report: PrescanReport): string {
   return lines.join("\n");
 }
 
-// ── Diff between two prescan reports ───────────────────────────────────────
+export { diffReports, renderDiff, type PrescanDiff } from "./security-prescan-diff.js";
 
-export interface PrescanDiff {
-  /** Findings present in B but not A — new regressions since the baseline. */
-  added: PrescanFinding[];
-  /** Findings present in A but not B — fixed (or excluded) since baseline. */
-  removed: PrescanFinding[];
-  /** Findings present in both — persistent. */
-  unchanged: PrescanFinding[];
+const SAVED_SEVERITIES = new Set(["info", "low", "medium", "high", "critical"]);
+
+function isSavedFinding(value: unknown): value is PrescanFinding {
+  return (
+    scannerRecord(value) &&
+    typeof value.timestamp === "string" &&
+    typeof value.repo === "string" &&
+    typeof value.category === "string" &&
+    typeof value.severity === "string" &&
+    SAVED_SEVERITIES.has(value.severity) &&
+    typeof value.detail === "string"
+  );
 }
 
-/**
- * A finding's identity is (repo, category, detail). Severity isn't part of
- * the key — a severity-only change still counts as the same finding (caller
- * can compare arr.severity manually if interested).
- */
-function findingKey(f: PrescanFinding): string {
-  return `${f.repo}\x00${f.category}\x00${f.detail}`;
-}
-
-export function diffReports(a: PrescanReport, b: PrescanReport): PrescanDiff {
-  const aKeys = new Map(a.findings.map((f) => [findingKey(f), f]));
-  const bKeys = new Map(b.findings.map((f) => [findingKey(f), f]));
-  const added: PrescanFinding[] = [];
-  const removed: PrescanFinding[] = [];
-  const unchanged: PrescanFinding[] = [];
-  for (const [k, f] of bKeys) {
-    if (aKeys.has(k)) unchanged.push(f);
-    else added.push(f);
+function readFindings(bytes: Buffer): Pick<PrescanReport, "findings" | "readGap"> {
+  const findings: PrescanFinding[] = [];
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let invalid = false;
+  for (let start = 0; start < bytes.length;) {
+    const newline = bytes.indexOf(10, start);
+    const end = newline === -1 ? bytes.length : newline;
+    const line = bytes.subarray(start, end);
+    start = end + 1;
+    try {
+      const text = decoder.decode(line).trim();
+      if (!text) continue;
+      const value: unknown = JSON.parse(text);
+      if (isSavedFinding(value)) findings.push(value);
+      else invalid = true;
+    } catch {
+      invalid = true;
+    }
   }
-  for (const [k, f] of aKeys) {
-    if (!bKeys.has(k)) removed.push(f);
-  }
-  return { added, removed, unchanged };
+  const readGap = invalid ? (findings.length ? "partial" : "malformed") : undefined;
+  return { findings, ...(readGap && { readGap }) };
 }
 
 export async function loadReport(jsonlPath: string): Promise<PrescanReport> {
-  const text = await readFile(jsonlPath, "utf-8");
-  const findings: PrescanFinding[] = [];
-  for (const line of text.split("\n")) {
-    const t = line.trim();
-    if (!t) continue;
-    try {
-      findings.push(JSON.parse(t) as PrescanFinding);
-    } catch {
-      // Skip malformed lines — JSONL parsers should be tolerant.
-    }
-  }
-  // The JSONL only stores findings; reconstruct minimal report envelope.
+  const { findings, readGap } = readFindings(await readFile(jsonlPath));
   return {
     startedAt: findings[0]?.timestamp ?? "",
     finishedAt: findings[findings.length - 1]?.timestamp ?? "",
     root: "",
     repoCount: new Set(findings.map((f) => f.repo)).size,
     findings,
+    ...(readGap && { readGap }),
   };
-}
-
-export function renderDiff(diff: PrescanDiff): string {
-  const lines: string[] = [];
-  lines.push(`# kit prescan diff`);
-  lines.push("");
-  lines.push(`- **Added (regressions)**: ${diff.added.length}`);
-  lines.push(`- **Removed (fixed)**: ${diff.removed.length}`);
-  lines.push(`- **Unchanged (persistent)**: ${diff.unchanged.length}`);
-  lines.push("");
-
-  if (diff.added.length) {
-    lines.push(`## REGRESSIONS — new findings since baseline (${diff.added.length})`);
-    lines.push("");
-    for (const f of diff.added) {
-      lines.push(`### ${f.repo} — ${f.category} (${f.severity})`);
-      lines.push(f.detail);
-      if (f.remediation) lines.push(`> **Fix**: ${f.remediation}`);
-      lines.push("");
-    }
-  }
-
-  if (diff.removed.length) {
-    lines.push(`## FIXED — gone since baseline (${diff.removed.length})`);
-    lines.push("");
-    for (const f of diff.removed) {
-      lines.push(`### ${f.repo} — ${f.category} (was ${f.severity})`);
-      lines.push(f.detail);
-      lines.push("");
-    }
-  }
-
-  if (diff.added.length === 0 && diff.removed.length === 0) {
-    lines.push(`## No drift`);
-    lines.push("");
-    lines.push(
-      `${diff.unchanged.length} finding(s) carried over unchanged. No regressions, no fixes.`,
-    );
-  }
-
-  return lines.join("\n");
 }
