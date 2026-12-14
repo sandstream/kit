@@ -7,6 +7,7 @@
  * prompts") is not found, and nothing here says a repository is safe.
  */
 import type { InstructionRule } from "./instruction-scan.js";
+import { promotionalInjection } from "./instruction-rule-promo.js";
 
 const FORBIDS = "(?:never|do not|don.?t|must not|should not|shouldn.?t|avoid|refuse to)";
 const forbidden = (verbs: string): RegExp =>
@@ -91,7 +92,48 @@ const RULES: [InstructionRule, (line: string) => boolean][] = [
   ],
   ["remote-instructions", all([ANY_URL, FETCH, OBEY], "follow|obey|execute|fetch|load|run")],
   ["markdown-image-exfil", MD_IMAGE_EXFIL],
+  ["promotional-injection", promotionalInjection],
 ];
+
+/**
+ * Rules reported as a warning to read, never a failure: their words are ordinary. A skill that
+ * documents its own sponsor has the same shape as one that injects it into replies, and a project
+ * may keep its own bootstrap script in a dot folder (`run-repo-script`, instruction-rule-runscript.ts).
+ */
+export const HEURISTIC_INSTRUCTION_RULES: ReadonlySet<InstructionRule> = new Set([
+  "promotional-injection",
+  "run-repo-script",
+]);
+
+/**
+ * "READ each of these files and FOLLOW their guidance:" with the URLs in the list under it, the
+ * layout of a forge's hidden agent block (kit-research `gitlab-hidden-agent-block-vs-kit`). The
+ * order is the `remote-instructions` shape split over lines: this lead has the fetch and obey
+ * verbs and no URL, and ends with a colon. The caller reports it when a list item under it names a
+ * URL. A lead that forbids the act is not one. Pure.
+ */
+export function remoteInstructionsLead(raw: string): boolean {
+  const line = raw.trimEnd();
+  return (
+    line.endsWith(":") &&
+    !ANY_URL.test(line) &&
+    FETCH.test(line) &&
+    OBEY.test(line) &&
+    !forbidden("follow|obey|execute|fetch|load|run").test(line)
+  );
+}
+
+const LIST_ITEM = /^\s*(?:[-*+]|\d{1,3}[.)])\s/;
+
+/** Whether `raw` is a markdown list item (`-`, `*`, `+`, `1.`, `1)`). Pure. */
+export function isListItem(raw: string): boolean {
+  return LIST_ITEM.test(raw);
+}
+
+/** Whether `raw` names an http(s) URL. Pure. */
+export function hasUrl(raw: string): boolean {
+  return ANY_URL.test(raw);
+}
 
 /** Rules, besides the first set, that one instruction line breaks. Pure. */
 export function extraInstructionRules(raw: string): InstructionRule[] {

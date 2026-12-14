@@ -40,6 +40,7 @@ import { agentConfigSecretRow } from "./check-finding-evidence.js";
 import type { SecurityCheckResult } from "./security-types.js";
 import { findSecrets } from "./utils/redactSecrets.js";
 import { mcpLaunchRows } from "./agent-audit-mcp-launch.js";
+import { displayMcpUrl } from "./mcp-url-display.js";
 import { PS_DOWNLOAD_PIPE_IEX, PS_IEX_OF_DOWNLOAD } from "./utils/powershell-download-exec.js";
 import { pathsReadBy, projectRel } from "./utils/harness-paths.js";
 import { nestedAgentDirs, nestedClaudeProjects, nestedConfigs } from "./agent-nested-claude.js";
@@ -49,7 +50,10 @@ export function auditConfigSecrets(content: string): { label: string; preview: s
   return findSecrets(content);
 }
 
-/** MCP servers pointed at a cleartext `http://` URL (parsed from a config object). */
+/**
+ * MCP servers pointed at a cleartext `http://` URL (parsed from a config object), each as
+ * `name → url` with the URL's credential parts masked (`displayMcpUrl`).
+ */
 export function auditMcpServers(json: string): string[] {
   let obj: unknown;
   try {
@@ -68,7 +72,7 @@ export function auditMcpServers(json: string): string[] {
     for (const [name, def] of Object.entries(servers)) {
       const url = (def as { url?: string })?.url;
       if (typeof url === "string" && url.toLowerCase().startsWith("http:" + "//")) {
-        out.push(`${name} → ${url}`);
+        out.push(`${name} → ${displayMcpUrl(url)}`);
       }
     }
   }
@@ -555,6 +559,9 @@ function scanConfigs(
   return { results: out, scanned };
 }
 
+/** This row covers `cwd` only; the user-level files are read by other rows of the same report. */
+const OWN_ROWS = "(user-level files have rows of their own)";
+
 /** Audit agent/MCP configs + git hooks under `cwd`. Read-only; fail-open per file. */
 export function runAgentAudit(cwd: string): SecurityCheckResult[] {
   const nested = nestedClaudeProjects(cwd);
@@ -574,8 +581,8 @@ export function runAgentAudit(cwd: string): SecurityCheckResult[] {
         "agent-audit",
         total === 0 ? "skip" : "pass",
         total === 0
-          ? "no agent configs, git hooks, or command/agent/skill/plugin files found"
-          : `no issues in ${configs.scanned} agent config(s) + ${hooks.scanned} git hook file(s) + ${agent.scanned} command/agent/skill/plugin file(s)`,
+          ? `no agent configs, git hooks, or command/agent/skill/plugin files found in this project ${OWN_ROWS}`
+          : `no issues in ${configs.scanned} agent config(s) + ${hooks.scanned} git hook file(s) + ${agent.scanned} command/agent/skill/plugin file(s) in this project ${OWN_ROWS}`,
         "exposure",
       ),
     );

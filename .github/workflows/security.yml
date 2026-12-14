@@ -126,6 +126,32 @@ jobs:
         run: node scripts/run-guarddog-check.mjs
         timeout-minutes: 50
 
+  # Stage 1e: OSV over kit's own lockfiles, nightly (package-lock.json and any
+  # packages/*/package-lock.json). npm audit (Stage 1) reads the npm advisory database only;
+  # OSV also holds the MAL- records of the malicious-packages feed. Fails on HIGH or CRITICAL,
+  # on any MAL- record, and on a lookup that cannot finish; audit-exceptions.json can excuse a
+  # GHSA, never a MAL- record. It uses kit's own OSV lookup (src/osv-lockfile-gate.ts, the
+  # querybatch path of the dependency-surface check), so no scanner binary is installed here.
+  osv-lockfiles:
+    name: Stage 1e — OSV lockfile scan (nightly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: "npm"
+      - run: npm ci --ignore-scripts
+      - name: Build CLI
+        # The gate reads its rules from dist/osv-lockfile-gate.js.
+        run: npm run build:prod
+      - name: OSV gate (HIGH, CRITICAL, MAL-)
+        run: node scripts/osv-lockfile-gate.mjs
+
   # Stage 2: SAST (ESLint security + semgrep + SonarCloud)
   sast:
     name: Stage 2 — SAST
@@ -196,6 +222,33 @@ jobs:
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:javascript-typescript"
+
+  # Stage 2c: CodeQL over the workflows themselves (the `actions` language: script injection
+  # from untrusted context, unpinned actions, excessive permissions and the like). Its own job,
+  # so the JavaScript job and its check name stay as they are. The pinned codeql-action
+  # (v4.39.5) lists `actions` as a built-in language and its default bundle is CodeQL 2.27.6;
+  # the extractor ships in the CLI since 2.20.6.
+  codeql-actions:
+    name: Stage 2c — CodeQL (GitHub Actions)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: actions
+          queries: security-extended
+      - name: Analyze GitHub Actions workflows
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: "/language:actions"
 
   # Stage 3: DAST — N/A for this repo.
   # kit is a CLI + MCP (stdio) tool — no HTTP surface to scan.
@@ -424,7 +477,7 @@ jobs:
           node-version: "26"
           cache: "npm"
       - run: npm ci --ignore-scripts && npm run build:prod
-      - uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
       # Triage verifies each tool's upstream repo through the GitHub API. Anonymous calls share
       # a 60/hour limit per runner IP, and triage correctly fails closed when it cannot verify.
       - name: Provision declared tools via kit install (triage-gated)
@@ -445,6 +498,7 @@ jobs:
         supply-chain,
         sast,
         codeql,
+        codeql-actions,
         container,
         infra,
         secrets,
@@ -466,3 +520,70 @@ jobs:
             exit 1
           fi
           echo "Security gate PASSED — all required scans succeeded"
+
+  # Nobody is told when a scheduled run fails: the nightly run failed on 2026-12-08, -09 and -10
+  # and no one heard. This job opens or updates ONE issue labelled nightly-security with the run
+  # and the jobs that failed, and closes it when a later scheduled run is green. Same pattern as
+  # upstream-watch.yml. It runs only for schedule and a manual run on main, never for a pull
+  # request, and it is the only job here that may write issues.
+  nightly-alert:
+    name: Nightly failure issue
+    needs:
+      [
+        deps,
+        supply-chain,
+        osv-lockfiles,
+        guarddog-nightly,
+        sast,
+        codeql,
+        codeql-actions,
+        container,
+        infra,
+        secrets,
+        compliance,
+        self-check,
+        self-audit,
+        dogfood-scan,
+        gate,
+      ]
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open, update or close the nightly-security issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          NEEDS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          label=nightly-security
+          # A cancelled job is a scan that did not finish: it counts as red, as in the gate.
+          failed=$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | "- `\(.key)`: \(.value.result)"' <<<"$NEEDS")
+          gh label create "$label" --color B60205 \
+            --description "The nightly security run failed" --force
+          open=$(gh issue list --label "$label" --state open --json number --jq '.[0].number // empty')
+          today=$(date -u +%F)
+          if [ -n "$failed" ]; then
+            {
+              echo "The scheduled security run of $today failed: $RUN_URL"
+              echo
+              echo "Failing jobs:"
+              echo "$failed"
+              echo
+              echo "This issue closes itself when a later scheduled run is green."
+            } > nightly-security.md
+            title="Nightly security run failing ($today)"
+            if [ -n "$open" ]; then
+              gh issue edit "$open" --title "$title" --body-file nightly-security.md
+              gh issue comment "$open" --body-file nightly-security.md
+            else
+              gh issue create --title "$title" --label "$label" --body-file nightly-security.md
+            fi
+          elif [ -n "$open" ]; then
+            gh issue close "$open" --comment "The scheduled security run of $today is green: $RUN_URL"
+          fi

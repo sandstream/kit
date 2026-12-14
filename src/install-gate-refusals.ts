@@ -61,6 +61,24 @@ function explainForeignSource(tokens: readonly string[]): Refusal | null {
   };
 }
 
+/** A Nix install from a source that is neither GitHub, nixpkgs nor a local path (install-gate-nix). */
+function explainNixSource(tokens: readonly string[]): Refusal | null {
+  const sources = tokens
+    .filter((t) => t.startsWith("nix-source:"))
+    .map((t) => t.slice("nix-source:".length));
+  if (sources.length === 0) return null;
+  return {
+    reason:
+      `UNVERIFIED SOURCE: ${sources.join(", ")}. kit triages a Nix install from GitHub ` +
+      "(`github:owner/repo`, a github.com git or archive URL) as its repository and notes one from " +
+      "nixpkgs; it cannot read this source (another host, a flake registry name other than " +
+      "`nixpkgs`, or a Nix expression). Name the flake as `github:owner/repo`, or triage the " +
+      "source with `kit triage repo <url>` and have a person run the install: kit refuses it here " +
+      "(fail-closed).",
+    refusal: "foreign source",
+  };
+}
+
 /**
  * Explain an `indirect-bin:` refusal in terms of the HAZARD, not the machinery.
  *
@@ -82,6 +100,19 @@ function explainForeignSource(tokens: readonly string[]): Refusal | null {
  */
 export function explainUnverifiable(tokens: readonly string[]): Refusal | null {
   const mcp = tokens.find((t) => /^\w+-mcp-add(?:-json)?:/.test(t));
+  if (mcp?.endsWith(":<remote>")) {
+    // A remote server has no launch command, so the step for an unreadable one ("give the command
+    // after `--` so its package can be triaged") cannot be followed (kit-research
+    // linkedin-batch-2026-12-12-vs-kit).
+    return {
+      reason:
+        `REMOTE MCP SERVER: ${mcp}. It runs on another machine: there is no launch command or ` +
+        "package for kit to triage, and its tools and what the agent sends them stay outside every " +
+        "hook. `kit triage mcp <name> --tools <file>` reads a tool list exported from it. kit " +
+        "refuses the add here (fail-closed): have a person run it.",
+      refusal: "remote MCP server",
+    };
+  }
   if (mcp) {
     return {
       reason:
@@ -92,7 +123,8 @@ export function explainUnverifiable(tokens: readonly string[]): Refusal | null {
   }
   const piped = explainPiped(tokens);
   if (piped) return piped;
-  const carrier = explainCarrier(tokens) ?? explainForeignSource(tokens);
+  const carrier =
+    explainCarrier(tokens) ?? explainForeignSource(tokens) ?? explainNixSource(tokens);
   if (carrier) return carrier;
   const sources = tokens.filter((t) => t.startsWith("repo-source:"));
   if (sources.length > 0) {

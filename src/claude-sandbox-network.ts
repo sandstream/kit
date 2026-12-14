@@ -28,6 +28,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { claudeManagedDir } from "./agent-rule-sources.js";
 import type { SecurityCheckResult } from "./security-types.js";
+import { claudeConfigHome } from "./claude-config-home.js";
 
 const NAME = "Claude Code sandbox network";
 type Table = Record<string, unknown>;
@@ -82,10 +83,8 @@ function managedFiles(dir: string): string[] {
 
 /** The settings files Claude Code reads, lowest precedence first. */
 function layers(ctx: Ctx): Layer[] {
-  const custom = typeof ctx.env.CLAUDE_CONFIG_DIR === "string" && ctx.env.CLAUDE_CONFIG_DIR.trim();
-  const user = custom
-    ? readLayer("user", join(custom, "settings.json"), "$CLAUDE_CONFIG_DIR/settings.json")
-    : readLayer("user", join(ctx.home, ".claude", "settings.json"), "~/.claude/settings.json");
+  const home = claudeConfigHome(ctx.home, ctx.env);
+  const user = readLayer("user", join(home.dir, "settings.json"), `${home.shown}/settings.json`);
   const out = [
     user,
     readLayer("project", join(ctx.root, ".claude", "settings.json"), ".claude/settings.json"),

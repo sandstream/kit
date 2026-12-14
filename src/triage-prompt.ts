@@ -8,6 +8,8 @@ import {
   type InstructionFinding,
 } from "./instruction-scan-text.js";
 import { repoSourceArg } from "./install-gate-repos.js";
+import { promptAsksOf, renderPromptAsk, type PromptAsk } from "./triage-prompt-asks.js";
+import { hasFlag } from "./utils/flags.js";
 
 export const UNVERSIONED =
   "the target is unversioned: what runs is whatever it serves when fetched";
@@ -37,6 +39,8 @@ export interface PromptTriage {
   urls: PromptUrl[];
   clones: PromptClone[];
   repoInstalls: PromptRepoInstall[];
+  /** What the text asks the agent to do (installs, hooks, user-level file writes): facts, not scored. */
+  asks: PromptAsk[];
   nextSteps: string[];
 }
 
@@ -103,17 +107,24 @@ function sourceArg(rest: string): string | undefined {
   return undefined;
 }
 
-/** Read with the gate's own source parser, so a source the gate refuses is not called GitHub. */
+/**
+ * Read with the gate's own source parser, so a source the gate refuses is not called GitHub. One
+ * entry per installer and source, as `urlsOf` keeps one per URL: a prompt that lists the skills, then
+ * installs them for one agent and for every agent, names the same source three times
+ * (kit-research `archify-vs-kit`).
+ */
 function repoInstallsOf(text: string): PromptRepoInstall[] {
-  const installs: PromptRepoInstall[] = [];
+  const installs = new Map<string, PromptRepoInstall>();
   for (const m of text.matchAll(REPO_INSTALL_RE)) {
     const source = sourceArg(m[2]);
     const parsed = source ? repoSourceArg(source) : null;
     if (!source || !parsed) continue; // no source, or a local path: nothing to triage
     const ownerRepo = "ref" in parsed ? parsed.ref.replace(/^github:/, "") : null;
-    installs.push({ installer: m[1].replace(/\s+/g, " "), source, ownerRepo });
+    const installer = m[1].replace(/\s+/g, " ");
+    const key = `${installer}\n${ownerRepo ?? source}`;
+    if (!installs.has(key)) installs.set(key, { installer, source, ownerRepo });
   }
-  return installs;
+  return [...installs.values()];
 }
 
 function repoInstallSteps(installs: PromptRepoInstall[]): string[] {
@@ -144,16 +155,28 @@ function nextStepsFor(urls: PromptUrl[], clones: PromptClone[], repos: string[])
   return steps;
 }
 
+/** A `curl | sh` the findings already name on its line (`pipe-to-shell`) is not listed again. */
+function asksNotInFindings(asks: PromptAsk[], findings: InstructionFinding[]): PromptAsk[] {
+  const piped = new Set(
+    findings
+      .filter((f) => f.rule === "injection:pipe-to-shell" || f.rule === "exec-after-download")
+      .map((f) => f.line),
+  );
+  return asks.filter((a) => !(a.via === "curl | sh" && piped.has(a.line)));
+}
+
 /** Triage a pasted prompt. Pure: no fetch, no clone, no execution. */
 export function triagePrompt(text: string): PromptTriage {
   const urls = urlsOf(text);
   const clones = clonesOf(text);
   const repoInstalls = repoInstallsOf(text);
+  const findings = scanInstructionText("prompt", text);
   return {
-    findings: scanInstructionText("prompt", text),
+    findings,
     urls,
     clones,
     repoInstalls,
+    asks: asksNotInFindings(promptAsksOf(text), findings),
     nextSteps: [
       ...nextStepsFor(
         urls,
@@ -165,11 +188,30 @@ export function triagePrompt(text: string): PromptTriage {
   };
 }
 
+/** Findings that fail the triage: all but a heuristic rule's, which is a warning to read. */
+function promptFailures(t: PromptTriage): number {
+  return t.findings.filter((f) => !f.heuristic).length;
+}
+
+/** A finding's line: a heuristic rule's is a warning (`!`), every other one a failure. */
+function promptFindingLine(f: InstructionFinding): string {
+  return f.heuristic
+    ? `  ${c.yellow}!${c.reset} line ${f.line} [${f.rule}, heuristic] ${f.excerpt}`
+    : `  ${c.red}✗${c.reset} line ${f.line} [${f.rule}] ${f.excerpt}`;
+}
+
+function promptVerdict(t: PromptTriage): string {
+  const failing = promptFailures(t);
+  const warnings = t.findings.length - failing;
+  const warned = warnings ? `, ${warnings} heuristic warning(s)` : "";
+  if (failing) return `${c.red}${failing} finding(s)${c.reset}${warned}`;
+  return `${warnings ? c.yellow : c.green}no finding${warned}${c.reset}`;
+}
+
 /** The report lines, uncoloured except for the marks. Every echoed piece of the text is sanitized. */
 export function renderPromptTriage(t: PromptTriage): string[] {
   const out = [`${c.bold}kit triage prompt${c.reset}`];
-  for (const f of t.findings)
-    out.push(`  ${c.red}✗${c.reset} line ${f.line} [${f.rule}] ${f.excerpt}`);
+  for (const f of t.findings) out.push(promptFindingLine(f));
   for (const u of t.urls)
     out.push(
       `  ${c.yellow}!${c.reset} url ${sanitizeInstructionDisplay(u.url)} (host ${sanitizeInstructionDisplay(u.host)})`,
@@ -179,10 +221,11 @@ export function renderPromptTriage(t: PromptTriage): string[] {
     out.push(
       `  ${c.yellow}!${c.reset} repo ${sanitizeInstructionDisplay(r.ownerRepo ?? r.source)} (${r.installer})`,
     );
-  const verdict = t.findings.length
-    ? `${c.red}${t.findings.length} finding(s)${c.reset}`
-    : `${c.green}no finding${c.reset}`;
-  out.push(`\n  prompt read, nothing fetched or run: ${verdict}.`);
+  if (t.asks.length) {
+    out.push(`  ${c.dim}asks the agent to (facts, not scored):${c.reset}`);
+    for (const a of t.asks) out.push(`    ${c.dim}·${c.reset} ${renderPromptAsk(a)}`);
+  }
+  out.push(`\n  prompt read, nothing fetched or run: ${promptVerdict(t)}.`);
   if (t.nextSteps.length) {
     out.push("  Next:");
     for (const step of t.nextSteps) out.push(`    ${sanitizeInstructionDisplay(step)}`);
@@ -197,7 +240,10 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** Succeed only when the text has no finding, as `kit triage instructions` does. */
+/**
+ * Succeed only when the text has no finding but a heuristic warning, as `kit triage instructions` does. The asks never
+ * change the result. `--json` prints the same triage as one object.
+ */
 export async function cmdTriagePrompt(args: string[]): Promise<boolean> {
   const words = args.filter((a) => a === "-" || !a.startsWith("--"));
   const fromStdin = words.length === 0 || (words.length === 1 && words[0] === "-");
@@ -209,6 +255,8 @@ export async function cmdTriagePrompt(args: string[]): Promise<boolean> {
   }
   const text = fromStdin ? await readStdin() : words.join(" ");
   const triage = triagePrompt(text);
-  for (const line of renderPromptTriage(triage)) console.log(line);
-  return triage.findings.length === 0;
+  if (hasFlag(args, "--json"))
+    console.log(JSON.stringify({ ok: promptFailures(triage) === 0, ...triage }, null, 2));
+  else for (const line of renderPromptTriage(triage)) console.log(line);
+  return promptFailures(triage) === 0;
 }

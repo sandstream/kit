@@ -25,15 +25,20 @@
  *     is refused instead of being replaced by a fresh one, so no key is dropped;
  *   - the file as it was is copied to `settings.json.bak` before kit writes it (as
  *     `kit memory install` does for the same file).
- * The home directory comes from `os.homedir()`: HOME on POSIX, USERPROFILE on Windows.
+ * The home directory comes from `os.homedir()`: HOME on POSIX, USERPROFILE on Windows. When
+ * `CLAUDE_CONFIG_DIR` is set (the `env` option; the command passes the process environment), Claude
+ * Code reads its user settings from `$CLAUDE_CONFIG_DIR/settings.json` and never from
+ * `~/.claude/settings.json`, so the gates go there (src/claude-config-home.ts). kit-research
+ * `turnstone-vs-kit` measured a launcher that sets it per chat; gates in `~/.claude` did not load.
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   installEgressGate,
   installEnvWriteGate,
   installInstallGate,
+  type ClaudeSettingsTarget,
   type HookInstallResult,
 } from "./agent-config.js";
 import {
@@ -45,10 +50,14 @@ import { gateSettingsFile } from "./gate-settings.js";
 import { userGateCommands, userSettingsPath } from "./gate-liveness-user.js";
 import { commandIncludesSubcommand } from "./agent-config-hook-liveness.js";
 import { isReadOnlyMode } from "./read-only-mode.js";
+import { claudeConfigHome, sameDirectory, type HarnessEnv } from "./claude-config-home.js";
+import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
 export interface UserGatesResult {
   /** Absolute path of the user-level settings file. */
   file: string;
+  /** Set when `CLAUDE_CONFIG_DIR` chose the file's directory instead of `~/.claude`. */
+  configDir?: { variable: "CLAUDE_CONFIG_DIR"; dir: string };
   action: "created" | "updated" | "unchanged" | "skipped" | "failed";
   detail?: string;
   /** Where the file as it was is kept, when kit copied it. */
@@ -143,10 +152,32 @@ function overall(before: string | null, after: string | null, gates: UserGatesRe
 export interface UserGatesOptions {
   /** `--broker-gate`: also write kit's gate-egress hook. */
   egress?: boolean;
+  /** The environment whose `CLAUDE_CONFIG_DIR` names the user folder; none applies when omitted. */
+  env?: HarnessEnv;
 }
 
 /**
- * Write `gate-bash`, `gate-env` and the secret-read floor into `<home>/.claude/settings.json`,
+ * Why the user file cannot take the gates because git tracks it, or null. In `~/.claude` the
+ * installers would pick `settings.local.json` (a dotfiles repo in the home directory), which Claude
+ * Code does not read at user level; in a `CLAUDE_CONFIG_DIR` the same holds for a tracked file.
+ */
+async function trackedRefusal(home: string, file: string, custom: boolean): Promise<string | null> {
+  const tracked = custom
+    ? (
+        await execFileNoThrow("git", ["ls-files", "--error-unmatch", "--", "settings.json"], {
+          cwd: dirname(file),
+          timeout: 5_000,
+        })
+      ).ok
+    : resolve(home, await gateSettingsFile(home)) !== file;
+  return tracked
+    ? `${file} is tracked by git, so the gates would go to settings.local.json, which Claude Code does not read at user level`
+    : null;
+}
+
+/**
+ * Write `gate-bash`, `gate-env` and the secret-read floor into the user-level settings file
+ * (`<home>/.claude/settings.json`, or `$CLAUDE_CONFIG_DIR/settings.json` when `opts.env` sets it),
  * merging into what is there; `gate-egress` too when asked, or when kit's is already there.
  */
 export async function installUserGates(
@@ -154,39 +185,58 @@ export async function installUserGates(
   platform: NodeJS.Platform = process.platform,
   opts: UserGatesOptions = {},
 ): Promise<UserGatesResult> {
-  const file = userSettingsPath(home);
-  if (isReadOnlyMode()) return { file, action: "skipped", detail: "read-only mode", gates: [] };
-  const refused = refusal(file);
-  if (refused) return { file, action: "failed", detail: refused, gates: [] };
-  // The installers pick settings.local.json when settings.json is tracked by git (a dotfiles repo
-  // in the home directory). Claude Code reads no user-level settings.local.json, so stop there.
-  if (resolve(home, await gateSettingsFile(home)) !== file) {
-    const detail = `${file} is tracked by git, so the gates would go to settings.local.json, which Claude Code does not read at user level`;
-    return { file, action: "failed", detail, gates: [] };
-  }
+  const env = opts.env ?? {};
+  const where = claudeConfigHome(home, env);
+  const file = resolve(userSettingsPath(home, env));
+  const moved = where.fromEnv && !sameDirectory(where.dir, join(home, ".claude"));
+  const head = {
+    file,
+    ...(moved && { configDir: { variable: "CLAUDE_CONFIG_DIR" as const, dir: where.dir } }),
+  };
+  if (isReadOnlyMode()) return { ...head, action: "skipped", detail: "read-only mode", gates: [] };
+  const refused = refusal(file) ?? (await trackedRefusal(home, file, where.fromEnv));
+  if (refused) return { ...head, action: "failed", detail: refused, gates: [] };
+  const result = await writeUserGates(home, file, platform, opts.egress === true, env);
+  return { ...head, ...result };
+}
+
+/** The writes of `installUserGates`, once the file is known to take them. */
+async function writeUserGates(
+  home: string,
+  file: string,
+  platform: NodeJS.Platform,
+  askedEgress: boolean,
+  env: HarnessEnv,
+): Promise<Omit<UserGatesResult, "file">> {
   const before = textOf(file);
   const egress =
-    opts.egress === true ||
-    userGateCommands(home).some((cmd) => commandIncludesSubcommand(cmd, "gate-egress"));
+    askedEgress ||
+    userGateCommands(home, env).some((cmd) => commandIncludesSubcommand(cmd, "gate-egress"));
   let backup: string | undefined;
   if (before !== null) {
     backup = `${file}.bak`;
     copyFileSync(file, backup);
   }
   mkdirSync(dirname(file), { recursive: true });
+  // In ~/.claude the installers resolve the file from the home directory as before; a config
+  // home elsewhere is named outright.
+  const target: ClaudeSettingsTarget | undefined =
+    file === resolve(home, ".claude", "settings.json") ? undefined : { file, path: file };
+  // The installers mark `<cwd>/.claude` as gated; with a config home elsewhere, ~/.claude is not.
+  const cwd = target ? dirname(file) : home;
   const gates: UserGatesResult["gates"] = [
-    { gate: "gate-bash", result: await installInstallGate(home) },
-    { gate: "gate-env", result: await installEnvWriteGate(home) },
+    { gate: "gate-bash", result: await installInstallGate(cwd, target) },
+    { gate: "gate-env", result: await installEnvWriteGate(cwd, target) },
   ];
-  if (egress) gates.push({ gate: "gate-egress", result: await installEgressGate(home) });
+  if (egress) gates.push({ gate: "gate-egress", result: await installEgressGate(cwd, target) });
   let floor: UserReadFloor;
   try {
     floor = writeReadFloor(file, platform);
   } catch (err) {
     const detail = `deny rules: ${err instanceof Error ? err.message : String(err)}`;
-    return { file, action: "failed", detail, backup, gates };
+    return { action: "failed", detail, backup, gates };
   }
-  return { file, ...overall(before, textOf(file), gates), backup, gates, floor };
+  return { ...overall(before, textOf(file), gates), backup, gates, floor };
 }
 
 const DENYREAD_LINES: Record<UserReadFloor["denyRead"], (added: number) => string> = {
@@ -223,6 +273,11 @@ export function userFloorCoverage(): string[] {
 /** Lines that say what `installUserGates` did, for the command to print. */
 export function describeUserGates(r: UserGatesResult): string[] {
   const lines = [`${r.file}: ${r.action}${r.detail ? ` (${r.detail})` : ""}`];
+  if (r.configDir) {
+    lines.push(
+      `  written to ${r.configDir.dir} because ${r.configDir.variable} is set: Claude Code started with this environment reads its user settings there, not from ~/.claude`,
+    );
+  }
   for (const { gate, result } of r.gates) {
     lines.push(`  ${gate}: ${result.action}${result.detail ? ` (${result.detail})` : ""}`);
   }
@@ -237,7 +292,10 @@ export function describeUserGates(r: UserGatesResult): string[] {
   if (r.backup) lines.push(`the file as it was: ${r.backup}`);
   if (r.action !== "failed" && r.action !== "skipped") {
     const what = r.floor ? "these gates and deny rules" : "these gates";
-    lines.push(`Claude Code now runs ${what} in every project on this machine.`);
+    const where = r.configDir
+      ? `started with ${r.configDir.variable}=${r.configDir.dir}`
+      : "on this machine";
+    lines.push(`Claude Code now runs ${what} in every project ${where}.`);
   }
   return lines;
 }

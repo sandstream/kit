@@ -2,11 +2,14 @@
  * User-level agent surfaces, loaded into every session in every project, where nothing in a
  * project's history records a change: they are often synced from another repository by a script,
  * or rewritten by an agent. `runAgentAudit` reads the project's own `.claude/` only.
- *   - Claude Code: `~/.claude/skills`, `commands`, `agents`, `rules` and `~/.claude/CLAUDE.md`.
+ *   - Claude Code: `~/.claude/skills`, `commands`, `agents`, `rules`, `~/.claude/CLAUDE.md` and the
+ *     files it imports with `@path` inside `~/.claude`.
  *   - Codex (developers.openai.com/codex, 2026-11-08): global instructions in the Codex home
  *     (`$CODEX_HOME`, default `~/.codex`) as `AGENTS.override.md` or else `AGENTS.md`; user skills in
  *     `~/.agents/skills`, and in `<codex home>/skills` where older Codex versions installed them.
  *     Both instruction files are read: the one Codex skips today loads once the other is removed.
+ *   - Gemini CLI: `~/.gemini/GEMINI.md` and the files it imports inside `~/.gemini`
+ *     (geminicli.com/docs/cli/gemini-md). Cursor: the hooks in `~/.cursor/hooks.json`.
  *
  * Two passes, both read-only:
  *   - the project audit's secret, malware and inline-MCP analyzers, on every file in the user dirs;
@@ -34,6 +37,8 @@ import { readInstructionFile, scanInstructionText } from "./instruction-scan.js"
 import { pluginLabel, pluginRows, userPlugins, type UserPlugin } from "./agent-user-plugins.js";
 import { pathsReadBy, shownPath } from "./utils/harness-paths.js";
 import { userMcpRows } from "./agent-audit-user-mcp.js";
+import { userHookInventoryRows } from "./agent-audit-user-hooks.js";
+import { IMPORT_DEPTH, resolveImports } from "./utils/instruction-imports.js";
 import { reportedSourcePosition } from "./reported-source-evidence.js";
 
 /**
@@ -170,7 +175,8 @@ export const CODEX_HOME_INSTRUCTIONS: readonly string[] = pathsReadBy("agent-aud
 
 /**
  * The user-level instruction files, each with how it is shown: `~/.claude/CLAUDE.md`, Codex's
- * `AGENTS.override.md` and `AGENTS.md`, and every `.md` in the user dirs.
+ * `AGENTS.override.md` and `AGENTS.md`, Gemini CLI's `~/.gemini/GEMINI.md`, the files those two
+ * import, and every `.md` in the user dirs.
  */
 export function userInstructionFiles(
   home: string,
@@ -184,15 +190,39 @@ export function userInstructionFiles(
       abs: join(codex.dir, n),
       shown: `${codex.shown}/${n}`,
     })),
+    { abs: join(home, ".gemini", "GEMINI.md"), shown: "~/.gemini/GEMINI.md" },
   ];
   const files = tops.filter((t) => existsSync(t.abs));
+  if (claude) files.push(...homeImports(home, ".claude", "CLAUDE.md", "Claude Code"));
+  files.push(...homeImports(home, ".gemini", "GEMINI.md", "Gemini CLI"));
   for (const surface of userSurfaces(home, env)) {
     if (surface.claude && !claude) continue;
     const found: string[] = [];
     filesUnder(surface.dir, MD, MAX_DEPTH, found);
     files.push(...found.map((abs) => ({ abs, shown: shownIn(surface.shown, surface.dir, abs) })));
   }
-  return files;
+  const seen = new Set<string>();
+  return files.filter((f) => !seen.has(f.shown) && (seen.add(f.shown), true));
+}
+
+/**
+ * The files a user-level instruction file (`~/.claude/CLAUDE.md`, `~/.gemini/GEMINI.md`) imports
+ * with `@path`, which its harness loads into every session with it (kit-research
+ * `100x-engineer-skill-vs-kit`: a setup prompt puts `@RTK.md` in `~/.claude/CLAUDE.md`). Only
+ * imports that stay inside the harness folder are followed, as `resolveImports` does inside a
+ * project; a `~/` import or one elsewhere on the machine is not read.
+ */
+function homeImports(
+  home: string,
+  folder: string,
+  file: string,
+  harness: string,
+): { abs: string; shown: string }[] {
+  const dir = join(home, folder);
+  return resolveImports(dir, file, IMPORT_DEPTH[harness] ?? 0, readInstructionFile).map((rel) => ({
+    abs: join(dir, ...rel.split("/")),
+    shown: `~/${folder}/${rel}`,
+  }));
 }
 
 /** Every file kit reads in the user-level agent dirs, plus the top-level instruction files. */
@@ -408,6 +438,16 @@ function codexHookRows(
   return userHookFileRows(root, join(codex.dir, "hooks.json"), `${codex.shown}/hooks.json`);
 }
 
+/**
+ * The hooks in Cursor's user-level `~/.cursor/hooks.json`, which Cursor runs in every project. Its
+ * entries sit flat under `hooks.<event>[]` (`hookCommands` reads both shapes). A setup prompt that
+ * installs a skill pack writes a `subagentStart` hook there (kit-research
+ * `100x-engineer-skill-vs-kit`).
+ */
+function cursorHookRows(root: string, home: string): SecurityCheckResult[] {
+  return userHookFileRows(root, join(home, ".cursor", "hooks.json"), "~/.cursor/hooks.json");
+}
+
 /** Malware-shaped commands and hook scripts in one user-level JSON hook file. */
 function userHookFileRows(root: string, file: string, shown: string): SecurityCheckResult[] {
   const body = readInstructionFile(file);
@@ -474,9 +514,11 @@ export function runUserAgentAudit(
   const s = surfaces(home, env, claude);
   const instructions = instructionRows(home, env, claude);
   const settings = claude ? userSettingsRows(root, home) : [];
-  const codexHooks = codexHookRows(root, home, env);
+  const codexHooks = [...codexHookRows(root, home, env), ...cursorHookRows(root, home)];
   const plugins = userPluginRows(root, home, env, claude);
   const mcp = userMcpRows(userMcpPlaces(root, home, env));
+  // One row per user-level hook, malware-shaped or not (src/agent-audit-user-hooks.ts).
+  const hooks = userHookInventoryRows(home, codexHome(home, env));
   const rows = [...s.rows, ...instructions.rows, ...settings, ...codexHooks];
   if (rows.length === 0 && (s.scanned > 0 || instructions.read > 0)) {
     rows.push({
@@ -487,5 +529,8 @@ export function runUserAgentAudit(
     });
   }
   // Every row here is about the user's home directory, not the repository being checked.
-  return [...rows, ...plugins, ...mcp].map((row) => ({ ...row, outsideRepository: true as const }));
+  return [...rows, ...hooks, ...plugins, ...mcp].map((row) => ({
+    ...row,
+    outsideRepository: true as const,
+  }));
 }

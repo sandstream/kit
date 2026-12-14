@@ -87,8 +87,13 @@ export const NEXT_STEPS = {
   },
   "production deploy": {
     // Nothing the agent can run reaches production more safely: a preview deploy also leaves the
-    // machine (ADR-0012), and kit cannot see whether a rollback exists.
+    // machine (ADR-0012, refused as "deploy (preview)"), and kit cannot see whether a rollback exists.
     person: "a production deploy reaches users at once, and kit cannot see a way back",
+  },
+  "deploy (preview)": {
+    // The owner's choice (2026-12-13, kit-research `100x-engineer-skill-vs-kit`): a preview leaves
+    // the machine like a production deploy (ADR-0012), so it is the person's to run.
+    person: "a preview deploy publishes the build at a URL outside the machine",
   },
   "package publish": {
     // A dry run checks the package but publishes nothing, so it is not the step that was asked for.
@@ -185,6 +190,10 @@ export const NEXT_STEPS = {
     agent:
       "Give the command after `--` (or valid JSON with a string `command` and " +
       "`args`) so its package can be triaged.",
+  },
+  "remote MCP server": {
+    // A remote server runs elsewhere: no rewrite of the command gives kit code to triage.
+    person: "a remote MCP server runs on another machine, so kit has no code to triage",
   },
   "piped payload": {
     agent: "Write it to a file and read it first, or install from a source kit can triage.",

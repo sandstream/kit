@@ -45,6 +45,7 @@ import { auditSecretEgress } from "./gha-secret-egress.js";
 import { auditUntrustedText } from "./gha-untrusted-text.js";
 import { auditAgentPosture } from "./gha-agent-posture.js";
 import { auditUnpinnedInstalls } from "./gha-unpinned-install.js";
+import { auditFrozenLockfile } from "./gha-frozen-lockfile.js";
 import { PRT_DEFAULT_BLOCK_DATE, pwnRequest, stripComments } from "./gha-pwn.js";
 import { at, lineOf } from "./gha-lines.js";
 import { workflowTriggerLocations } from "./gha-workflow-triggers.js";
@@ -94,9 +95,19 @@ function withoutBlockScalars(content: string): string {
 const USES_RE =
   /(?:^[ \t]*(?:-[ \t]+)?|[{,][ \t]*)uses:\s*['"]?([A-Za-z0-9._\/-]+)@([^\s'"#,}]+)/gm;
 
-function unpinnedActions(content: string, file: string): SecurityCheckResult[] {
+/** One `uses:` step reference: the action, its ref, its line, and whether it is pinned or local. */
+export interface ActionUse {
+  action: string;
+  ref: string;
+  line: number;
+  pinned: boolean;
+  local: boolean;
+}
+
+/** Every `uses: <action>@<ref>` step in a workflow text, with its line. Pure. */
+export function actionUses(content: string): ActionUse[] {
   const workflow = withoutBlockScalars(content);
-  const references = new Map<string, { ref: string; lines: number[] }>();
+  const out: ActionUse[] = [];
   let line = 1;
   let lineEnd = workflow.indexOf("\n");
   for (const m of workflow.matchAll(USES_RE)) {
@@ -104,10 +115,17 @@ function unpinnedActions(content: string, file: string): SecurityCheckResult[] {
       line++;
       lineEnd = workflow.indexOf("\n", lineEnd + 1);
     }
-    const action = m[1];
-    const ref = m[2];
-    if (action.startsWith("./") || action.startsWith("docker://")) continue; // local / docker exempt
-    if (isPinnedSha(ref)) continue; // pinned to a full SHA = good
+    const [action, ref] = [m[1], m[2]];
+    const local = action.startsWith("./") || action.startsWith("docker://");
+    out.push({ action, ref, line, pinned: isPinnedSha(ref), local });
+  }
+  return out;
+}
+
+function unpinnedActions(content: string, file: string): SecurityCheckResult[] {
+  const references = new Map<string, { ref: string; lines: number[] }>();
+  for (const { action, ref, line, pinned, local } of actionUses(content)) {
+    if (local || pinned) continue; // local / docker exempt; pinned to a full SHA = good
     const key = `${action}@${ref}`;
     const existing = references.get(key);
     if (existing) existing.lines.push(line);
@@ -129,6 +147,7 @@ function unpinnedActions(content: string, file: string): SecurityCheckResult[] {
 export function auditWorkflow(content: string, file: string): SecurityCheckResult[] {
   const out = unpinnedActions(content, file);
   out.push(...auditUnpinnedInstalls(content, file));
+  out.push(...auditFrozenLockfile(content, file));
   out.push(...pwnRows(content, file));
 
   out.push(...auditSkippableGates(content, file));
@@ -242,7 +261,7 @@ export function runGhaAudit(cwd: string): SecurityCheckResult[] {
       category: "supply-chain",
       name: "gha-audit",
       status: "pass",
-      detail: `${files.length} workflow(s): all actions and named package installs pinned, no pwn-request, no skippable gate, no write-all, no wide id-token or model-spend permission, no scripted install with credentials, no static cloud key, no secret sent to an outside host, no untrusted text in a shell or agent, no agent with approvals off or beside a stored token on an outsider-started trigger`,
+      detail: `${files.length} workflow(s): all actions and named package installs pinned, no pwn-request, no skippable gate, no write-all, no wide id-token or model-spend permission, no scripted install with credentials, no static cloud key, no secret sent to an outside host, no untrusted text in a shell, github-script or agent, no agent with approvals off or beside a stored token on an outsider-started trigger`,
     });
   }
   return out;

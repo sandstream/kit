@@ -40,6 +40,7 @@ import { cmdSecurityVerifyPull } from "./security-verify-pull.js";
 import { cmdSecurityIncoming, SECURITY_INCOMING_USAGE } from "./security-incoming.js";
 import { cmdSecurityScanOutbound } from "./security-scan-outbound.js";
 import { cmdSecurityRoutes } from "./security-routes.js";
+import { CONTAIN_BEFORE_REVOKE } from "../contain-before-revoke.js";
 
 /** Subcommands that live in their own module. A table keeps `cmdSecurity` from growing a branch each. */
 const DELEGATED_SUBCOMMANDS: Record<string, () => boolean | Promise<boolean>> = {
@@ -515,8 +516,9 @@ function printTranscriptHits(hits: TranscriptHit[]): void {
     console.error(`  ${c.dim}… and ${hits.length - 20} more${c.reset}`);
   }
   console.error(
-    `\n${c.yellow}Rotate the leaked credential and purge the affected files.${c.reset}\n`,
+    `\n${c.yellow}Rotate the leaked credential and purge the affected files.${c.reset}`,
   );
+  console.error(`${c.yellow}!${c.reset} ${CONTAIN_BEFORE_REVOKE}\n`);
 }
 
 async function cmdSecurityCosts(): Promise<boolean> {

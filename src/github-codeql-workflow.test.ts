@@ -27,3 +27,31 @@ describe("CodeQL workflow action", () => {
     }
   });
 });
+
+describe("CodeQL over the workflows", () => {
+  const security = readFileSync(resolve(root, ".github/workflows/security.yml"), "utf8");
+  const job = (id: string, next: string) =>
+    security.slice(security.indexOf(`\n  ${id}:`), security.indexOf(`\n  ${next}:`));
+
+  it("analyses the actions language next to JavaScript and TypeScript", () => {
+    assert.match(job("codeql", "codeql-actions"), /languages: javascript-typescript\n/);
+    const actions = job("codeql-actions", "dast");
+    assert.match(
+      actions,
+      /github\/codeql-action\/init@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+languages: actions\n/,
+    );
+    assert.match(
+      actions,
+      /github\/codeql-action\/analyze@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+category: "\/language:actions"/,
+    );
+    assert.match(
+      actions,
+      /\n {4}permissions:\n {6}contents: read\n {6}security-events: write\n {6}actions: read\n/,
+    );
+    const gate = security.slice(
+      security.indexOf("\n  gate:"),
+      security.indexOf("\n  nightly-alert:"),
+    );
+    assert.match(gate, /needs:\s*\[[^\]]*\bcodeql-actions\b[^\]]*\]/);
+  });
+});

@@ -125,3 +125,25 @@ describe("callRoutes: QUERY and Hono on()", () => {
     assert.deepEqual(pick("e.js", express), []);
   });
 });
+
+describe("callRoutes: a path built at runtime", () => {
+  it("does not state a literal followed by + as the whole path", () => {
+    const text = [
+      'const express = require("express");',
+      "const router = express.Router();",
+      "router.get('/downloads' + suffix(), h);",
+      "router.post(\"/users\"\n  + '/:id', h);",
+      'router.get("/plain", h);',
+      'fastify.route({ method: "GET", url: "/files" + ext, handler: h });',
+    ].join("\n");
+    assert.deepEqual(
+      callRoutes("r.js", text).map((r) => `${r.method} ${r.path}`),
+      ["GET /downloads${…}", "POST /users${…}", "GET /plain", "GET /files${…}"],
+    );
+  });
+
+  it("marks a Hono on() path built at runtime", () => {
+    const text = ['import { Hono } from "hono";', "app.on('GET', '/v' + n, h);"].join("\n");
+    assert.deepEqual(pick("h.ts", text), ["GET /v${…} 2 "]);
+  });
+});

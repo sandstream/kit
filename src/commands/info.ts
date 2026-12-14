@@ -150,12 +150,14 @@ export async function cmdAgentAudit(): Promise<boolean> {
   const { isReadOnlyMode } = await import("../read-only-mode.js");
   const { checkFindingEvidence } = await import("../check-finding-evidence.js");
   const { runAgentAudit } = await import("../agent-audit.js");
+  const { runFolderOpenAudit } = await import("../agent-folder-open.js");
   const { runAgentTrifecta } = await import("../agent-trifecta.js");
   const { runAgentPreload } = await import("../agent-preload.js");
   const { runAgentEndpoint } = await import("../agent-endpoint.js");
   const { runUserAgentAudit } = await import("../agent-audit-user.js");
   const { runAgentSkillPosture } = await import("../agent-skill-posture.js");
   const { runCodexApprovals } = await import("../agent-codex-approvals.js");
+  const { runCodexWorkspace } = await import("../agent-codex-workspace.js");
   const { runT3Audit } = await import("../agent-audit-t3.js");
   const { claudeSandboxNetworkRow } = await import("../claude-sandbox-network.js");
   const { runClaudeDesktopAudit } = await import("../agent-audit-claude-desktop.js");
@@ -164,11 +166,13 @@ export async function cmdAgentAudit(): Promise<boolean> {
   const { mcpMountRows } = await import("../mcp-mounts.js");
   const rows = [
     ...runAgentAudit(process.cwd()),
+    ...runFolderOpenAudit(process.cwd()),
     ...runUserAgentAudit(process.cwd(), homedir(), process.env),
     ...runClaudeDesktopAudit(homedir(), process.env),
     ...drift.userSurfaceDriftRows(homedir(), process.env, !isReadOnlyMode()),
     ...runAgentTrifecta(process.cwd(), homedir()),
     ...runCodexApprovals(process.cwd(), homedir(), process.env),
+    ...runCodexWorkspace(process.cwd(), homedir(), process.env),
     ...runAgentPreload(process.cwd(), homedir(), process.env),
     ...runAgentEndpoint(process.cwd(), homedir(), process.env),
     ...runAgentSkillPosture(process.cwd(), homedir(), process.env),

@@ -1,6 +1,7 @@
-import { chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 export const PROVIDER_CLIS = [
   "gh",
@@ -68,7 +69,8 @@ export function installFakeProviderClis(): { calls: () => string[]; restore: () 
         if (value === undefined) delete process.env[key];
         else process.env[key] = value;
       }
-      rmSync(directory, { recursive: true, force: true });
+      // Windows can still hold a fake CLI's files open here (EPERM, kit#1569); rmTemp retries.
+      rmTemp(directory);
     },
   };
 }

@@ -22,6 +22,7 @@ import { keystoreRecordRevocation } from "../keystore/revoke.js";
 import { hardwareRequired } from "../keystore/index.js";
 import { getCurrentProjectRoot } from "../memory/project.js";
 import { appendAuditEventDirect } from "../audit.js";
+import { CONTAIN_BEFORE_REVOKE } from "../contain-before-revoke.js";
 
 /** The accounts/controls kit can only orchestrate — never silently "handle". */
 const PLATFORM_CHECKLIST: { label: string; action: string; url: string }[] = [
@@ -50,6 +51,7 @@ const PLATFORM_CHECKLIST: { label: string; action: string; url: string }[] = [
 /** The platform list, then this project's secret names and harness accounts (names only). */
 async function printChecklist(root: string): Promise<void> {
   console.log(`\n${c.bold}Now do what kit can't (your platform accounts):${c.reset}`);
+  console.log(`  ${c.yellow}!${c.reset} ${CONTAIN_BEFORE_REVOKE}`);
   for (const item of PLATFORM_CHECKLIST) {
     const link = item.url ? `  ${c.dim}${item.url}${c.reset}` : "";
     console.log(`  ${c.bold}[ ]${c.reset} ${item.label}: ${item.action}${link}`);
@@ -170,6 +172,7 @@ async function panicStop(): Promise<boolean> {
   console.log(
     `${c.dim}A stopped agent does not invalidate a credential it already copied: rotate what it could read (kit secrets rotate), then lift the stop with${c.reset} ${c.bold}kit panic --resume${c.reset}`,
   );
+  console.log(`${c.yellow}!${c.reset} ${CONTAIN_BEFORE_REVOKE}`);
   return true;
 }
 

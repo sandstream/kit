@@ -146,7 +146,10 @@ async function cmdAgentConfigUser(): Promise<boolean> {
   console.log(`${c.dim}${"─".repeat(50)}${c.reset}\n`);
   if (!isReadOnlyMode()) ensureKitWrapper();
   const egress = hasFlag(process.argv, "--broker-gate");
-  const result = await installUserGates(homedir(), process.platform, { egress });
+  const result = await installUserGates(homedir(), process.platform, {
+    egress,
+    env: process.env,
+  });
   for (const line of describeUserGates(result)) console.log(`  ${line}`);
   if (result.floor && !isReadOnlyMode()) {
     const { acceptKitUserRules } = await import("../agent-rule-ledger.js");

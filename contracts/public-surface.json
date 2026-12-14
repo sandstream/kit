@@ -372,6 +372,7 @@
     "triage cargo",
     "triage check-deps",
     "triage check-skills",
+    "triage clone",
     "triage docker",
     "triage gem",
     "triage go",

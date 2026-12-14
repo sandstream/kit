@@ -32,7 +32,7 @@ export interface McpLaunch {
 }
 
 /** Stdio servers in a config view: `mcpServers`, `servers` or OpenCode's `mcp`. Pure. */
-function stdioServers(json: string): McpLaunch[] {
+export function stdioServers(json: string): McpLaunch[] {
   let obj: Record<string, unknown>;
   try {
     obj = JSON.parse(json) as Record<string, unknown>;

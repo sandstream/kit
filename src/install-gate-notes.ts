@@ -12,6 +12,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { installDirectory, type BareSegment } from "./install-gate-bare.js";
+import { unknownWrapperWarnings } from "./install-gate-unknown-wrapper.js";
 
 const SHELL = "(?:sh|bash|zsh|dash|ksh|ash|fish)";
 const URL = "(https?:\\/\\/[^\\s'\"`<>|;&)]+)";
@@ -107,7 +108,7 @@ export function bareInstallNote(
   return `bare install (${manager}) in ${where.dir} runs ${parts.join("; ")}`;
 }
 
-/** Every note for `command`: remote scripts and bare installs. */
+/** Every note for `command`: remote scripts, bare installs, and installs behind an unknown wrapper. */
 export function installNotes(
   command: string,
   cwd: string | undefined,
@@ -118,6 +119,7 @@ export function installNotes(
       ? `remote script, triaged as its GitHub repository: ${s}`
       : `remote script, not triaged: ${s}`,
   );
+  notes.push(...unknownWrapperWarnings(command));
   const bare = cwd ? bareInstallNote(command, cwd, segments) : null;
   return bare ? [...notes, bare] : notes;
 }

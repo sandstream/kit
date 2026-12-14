@@ -1030,6 +1030,34 @@ async function rewriteWiredInstallGate(
 }
 
 /**
+ * A Claude Code settings file named outright: the user-level file `kit agent-config --user` writes,
+ * which is `$CLAUDE_CONFIG_DIR/settings.json` when that variable is set (src/agent-config-user.ts).
+ * `file` is what the result names, `path` the absolute file.
+ */
+export interface ClaudeSettingsTarget {
+  file: string;
+  path: string;
+}
+
+/**
+ * Where a Claude gate installer writes, or why it skips: the given target, else the gate settings
+ * file of the project at `cwd`, which must look like a Claude Code project.
+ */
+async function claudeGateTarget(
+  cwd: string,
+  target: ClaudeSettingsTarget | undefined,
+): Promise<{ file: string; path: string; skip?: string }> {
+  const file = target?.file ?? (await gateSettingsFile(cwd));
+  const path = target?.path ?? resolve(cwd, file);
+  const { isReadOnlyMode } = await import("./read-only-mode.js");
+  if (isReadOnlyMode()) return { file, path, skip: "read-only mode" };
+  if (!target && !existsSync(resolve(cwd, ".claude")) && !existsSync(resolve(cwd, "CLAUDE.md"))) {
+    return { file, path, skip: "no Claude Code project detected" };
+  }
+  return { file, path };
+}
+
+/**
  * Install the PreToolUse install-gate hook into `.claude/settings.json` so an
  * un-triaged package install is BLOCKED before it runs — the *enforce* layer for
  * agent auto-mode (the rules-file block only *advises*; an agent can otherwise run
@@ -1038,15 +1066,12 @@ async function rewriteWiredInstallGate(
  * other hooks. Only wired for Claude Code today (the settings schema we know). Matcher and its
  * repair of an older `Bash`-only entry: src/gate-bash-matcher.ts.
  */
-export async function installInstallGate(cwd: string = process.cwd()): Promise<HookInstallResult> {
-  const file = await gateSettingsFile(cwd);
-  const path = resolve(cwd, file);
-
-  const { isReadOnlyMode } = await import("./read-only-mode.js");
-  if (isReadOnlyMode()) return { file, action: "skipped", detail: "read-only mode" };
-  if (!existsSync(resolve(cwd, ".claude")) && !existsSync(resolve(cwd, "CLAUDE.md"))) {
-    return { file, action: "skipped", detail: "no Claude Code project detected" };
-  }
+export async function installInstallGate(
+  cwd: string = process.cwd(),
+  target?: ClaudeSettingsTarget,
+): Promise<HookInstallResult> {
+  const { file, path, skip } = await claudeGateTarget(cwd, target);
+  if (skip) return { file, action: "skipped", detail: skip };
 
   let settings: { hooks?: Record<string, SettingsHookGroup[]>; [k: string]: unknown } = {};
   let existed = false;
@@ -1095,15 +1120,12 @@ export async function installInstallGate(cwd: string = process.cwd()): Promise<H
  * `gate-env`); preserves other hooks. Claude Code only (the Write/Edit tool shapes
  * we know); other agents keep the after-the-fact plaintext scan in `kit check`.
  */
-export async function installEnvWriteGate(cwd: string = process.cwd()): Promise<HookInstallResult> {
-  const file = await gateSettingsFile(cwd);
-  const path = resolve(cwd, file);
-
-  const { isReadOnlyMode } = await import("./read-only-mode.js");
-  if (isReadOnlyMode()) return { file, action: "skipped", detail: "read-only mode" };
-  if (!existsSync(resolve(cwd, ".claude")) && !existsSync(resolve(cwd, "CLAUDE.md"))) {
-    return { file, action: "skipped", detail: "no Claude Code project detected" };
-  }
+export async function installEnvWriteGate(
+  cwd: string = process.cwd(),
+  target?: ClaudeSettingsTarget,
+): Promise<HookInstallResult> {
+  const { file, path, skip } = await claudeGateTarget(cwd, target);
+  if (skip) return { file, action: "skipped", detail: skip };
 
   let settings: { hooks?: Record<string, SettingsHookGroup[]>; [k: string]: unknown } = {};
   let existed = false;
@@ -1159,14 +1181,14 @@ export async function installLimitsGate(cwd: string = process.cwd()): Promise<Ho
  * --broker-gate` writes it into ~/.claude/settings.json (src/agent-config-user.ts), with no gate-fs.
  * An existing entry is refreshed and a stale matcher widened, as `installBrokerGates` does.
  */
-export async function installEgressGate(cwd: string = process.cwd()): Promise<HookInstallResult> {
-  return installOneSettingsGate(
-    cwd,
-    "gate-egress",
-    GATE_EGRESS_MATCHER,
-    "egress gate",
-    widenGateEgressMatchers,
-  );
+export async function installEgressGate(
+  cwd: string = process.cwd(),
+  target?: ClaudeSettingsTarget,
+): Promise<HookInstallResult> {
+  return installOneSettingsGate(cwd, "gate-egress", GATE_EGRESS_MATCHER, "egress gate", {
+    widen: widenGateEgressMatchers,
+    target,
+  });
 }
 
 /** One PreToolUse gate entry in the Claude settings file of `cwd`, added or refreshed. */
@@ -1175,15 +1197,15 @@ async function installOneSettingsGate(
   sub: string,
   matcher: string,
   label: string,
-  widen?: (groups: SettingsHookGroup[]) => boolean,
+  opts: {
+    /** Also repair a stale matcher. */
+    widen?: (groups: SettingsHookGroup[]) => boolean;
+    target?: ClaudeSettingsTarget;
+  } = {},
 ): Promise<HookInstallResult> {
-  const file = await gateSettingsFile(cwd);
-  const path = resolve(cwd, file);
-  const { isReadOnlyMode } = await import("./read-only-mode.js");
-  if (isReadOnlyMode()) return { file, action: "skipped", detail: "read-only mode" };
-  if (!existsSync(resolve(cwd, ".claude")) && !existsSync(resolve(cwd, "CLAUDE.md"))) {
-    return { file, action: "skipped", detail: "no Claude Code project detected" };
-  }
+  const { widen, target } = opts;
+  const { file, path, skip } = await claudeGateTarget(cwd, target);
+  if (skip) return { file, action: "skipped", detail: skip };
   let settings: { hooks?: Record<string, SettingsHookGroup[]>; [k: string]: unknown } = {};
   let existed = false;
   try {
