@@ -15,7 +15,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { c } from "../utils/colors.js";
 import { flagValue, GLOBAL_FLAGS, hasFlag, rejectUnknownFlags } from "../utils/flags.js";
-import { adjudicate } from "../rig/adjudicate.js";
+import { adjudicate, validateGrader } from "../rig/adjudicate.js";
 import { FindingsRefused, ingestFindings, type IngestResult } from "../rig/findings.js";
 import { instrumentsOf, instrumentWarnings } from "../rig/instruments.js";
 import { defectRangeProblems, loadManifest, RigManifestError } from "../rig/manifest.js";
@@ -207,6 +207,8 @@ async function cmdAdjudicate(cwd: string): Promise<boolean> {
   if (rejectUnknownFlags("kit rig adjudicate", READ_FLAGS)) return false;
   const loaded = await load(flagValue(process.argv, "--manifest") ?? "rig.toml");
   if (!loaded) return false;
+  const selfTest = validateGrader(loaded.manifest);
+  if (!selfTest.ok) return fail(`grader self-test failed: ${selfTest.problems.join("; ")}`);
   const files = await loadFindings(cwd, loaded.inputId);
   if (files.length === 0)
     return fail(
