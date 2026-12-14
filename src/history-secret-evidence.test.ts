@@ -111,6 +111,60 @@ it("keeps safe TruffleHog labels when a line is absent or an optional coordinate
   assert.doesNotMatch(JSON.stringify(tainted), /private fixture marker/);
 });
 
+it("keeps a commit reference without inventing a file for a commit message", () => {
+  const record = finding(false);
+  const commit = record.SourceMetadata.Data.Git.commit;
+  const source = (Git: Record<string, unknown>) =>
+    readTrufflehogFinding({ ...record, SourceMetadata: { Data: { Git } } }, record.DetectorName)
+      .source;
+  assert.deepEqual(source({ commit, line: 2 }), {
+    revision: commit,
+    evidence: { status: "missing", reported: [{ pattern: record.DetectorName }] },
+  });
+  for (const bad of [
+    { line: 2 },
+    { commit: "bad", line: 2 },
+    { commit, line: 0 },
+    { commit, line: 1.5 },
+    { commit, line: "2" },
+    { commit, file: "", line: 2 },
+    { commit, file: record.Raw, line: 2 },
+  ])
+    assert.equal(source(bad).evidence.status, "invalid");
+});
+
+it(
+  "counts findings without a file and still fails verified credentials",
+  shellFixtures,
+  async () => {
+    for (const verified of [false, true]) {
+      await withRepo(async (root, tool) => {
+        const commit = "b".repeat(40);
+        const row = {
+          ...finding(verified),
+          SourceMetadata: { Data: { Git: { commit, line: 3 } } },
+        };
+        tool(
+          "trufflehog",
+          [
+            emit("stdout", row),
+            emit("stderr", summary(verified ? 1 : 0, verified ? 0 : 1)),
+            "exit 183",
+          ].join("\n"),
+        );
+        const result = await checkSecretsInCode(root);
+        assert.equal(result.evidenceStatus, "complete");
+        assert.equal(gateStatus(result), verified ? "fail" : "warn");
+        assert.equal(result.expectedReportedFindingCount, 1);
+        assert.equal(result.expectedLocatedFindingCount, 0);
+        assert.equal(result.findingSources?.[0].revision, commit);
+        assert.equal(result.findingSources?.[0].severity, verified ? "critical" : "medium");
+        assert.doesNotMatch(JSON.stringify(result), /synthetic value/);
+      });
+    }
+  },
+);
+
 it("binds each reason to one entry and reports the line of each rejected exception", () => {
   const match = "aaaaaaa:sample.txt:Detector";
   const reason = "Synthetic classifier fixture";
