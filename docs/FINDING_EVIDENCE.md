@@ -59,6 +59,10 @@ It includes the file when Git identifies a source inside the checked project.
 For a hook without a context policy, Kit reports the observed pre-push hook.
 Kit adds a line number only when it can verify the command in the same file content.
 
+For configured hooks, missing, nonexecutable, outdated and unverified files fail the check.
+An observed entry inside the project can carry a file label. Missing and external hooks carry the rule.
+One file observation binds execute mode and content. Unreadable or changing content leaves verification incomplete.
+
 ## Git email evidence
 
 Kit checks Git's effective `user.email` setting and masks the address.
@@ -123,6 +127,13 @@ When the cache is missing, a regular scheduler file can support a finding that n
 Kit checks the presence of the file. Scheduler activation remains unverified.
 An unreadable cache or invalid timestamp leaves verification incomplete.
 A recent run with an unverified ranking reports its age and leaves the ranking unverified.
+
+## Sentinel suppression evidence
+
+Sentinel applies one reviewed mark for an exact finding ID.
+Legacy, duplicate, malformed and unreadable marks leave proposals visible.
+The report names the mark by its file and array key. It includes a verified table line when available.
+The reason stays in the mark file. Applied marks name the matched finding ID.
 
 ## Anonymous database access evidence
 

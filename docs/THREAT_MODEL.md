@@ -453,6 +453,9 @@ It also warns when declared permissions let a unit write without confirmation.
 This separate row covers file edits, broad shell access, and common file commands.
 It checks `allow` rules, `acceptEdits`, and `bypassPermissions`.
 Bare `ask` and `deny` rules take precedence for this row.
+Structured findings cite the settings files and tool lists that supply each reported grant.
+They include line numbers when Kit can establish them. An explicit subagent write cites the
+session rule and the subagent tool list. The source metadata omits the grant values.
 Cline keeps its approvals in `~/.cline/data/globalState.json` (or `$CLINE_DATA_DIR`, or
 `$CLINE_DIR/data`), not in a rule file. When its auto-approve runs shell commands without asking
 (`autoApprovalSettings.actions.executeSafeCommands` or `executeAllCommands`, or the removed
