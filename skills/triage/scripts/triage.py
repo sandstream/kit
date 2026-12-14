@@ -718,8 +718,6 @@ def triage_repo(rep):
         data, _ = _get_json(f"{GITHUB_API}/repos/{or_}", headers=headers)
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            # A definite answer, not a coverage gap: the API replied that there is no such
-            # repo. Nothing is left unknown, so no probe is declared unavailable here.
             rep.critical(f"repo '{or_}' not found (or private)")
             return
         if e.code in (403, 429):
@@ -750,6 +748,7 @@ def triage_repo(rep):
         rep.warn(f"no push in {pushed_days} days -- possibly unmaintained")
     _sibling("license_signal.py").judge(rep, data)  # none, or custom/unrecognised
     _sibling("copy_signals.py").judge_repo(rep, data, _days_since)  # fork, copied name
+    _sibling("repo_signals.py").judge_repo_security(rep, GITHUB_API, or_, headers, _get_json, _days_since)
 
 
 def _scored_repo(rep):

@@ -161,3 +161,31 @@ describe("a Dockerfile named <name>.Dockerfile or Containerfile is found", () =>
     }
   });
 });
+
+describe("CloudFormation templates are discovered for trivy config", () => {
+  it("finds YAML and JSON CloudFormation templates and maps them to cloudformation keys", async () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-cfn-"));
+    try {
+      mkdirSync(join(root, "infra"), { recursive: true });
+      writeFileSync(
+        join(root, "infra", "stack.yaml"),
+        'AWSTemplateFormatVersion: "2010-09-09"\nResources: {}\n',
+      );
+      writeFileSync(
+        join(root, "infra", "network.json"),
+        '{\n  "AWSTemplateFormatVersion": "2010-09-09",\n  "Resources": {}\n}\n',
+      );
+      writeFileSync(join(root, "infra", "plain.yaml"), "name: ci\non: push\n");
+      writeFileSync(join(root, "package.json"), '{"name":"app"}\n');
+      assert.deepEqual(await findIacFiles(root), ["infra/network.json", "infra/stack.yaml"]);
+      assert.deepEqual(await findDockerfiles(root), []);
+      assert.equal(expectedTrivyConfigKey("infra/stack.yaml"), "cloudformation:infra/stack.yaml");
+      assert.equal(
+        expectedTrivyConfigKey("infra/network.json"),
+        "cloudformation:infra/network.json",
+      );
+    } finally {
+      rmTemp(root);
+    }
+  });
+});

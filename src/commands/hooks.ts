@@ -7,6 +7,7 @@ import { isNonInteractive } from "../environment.js";
 import { promptConfirm } from "../utils/prompt.js";
 import { c } from "../utils/colors.js";
 import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { ensureKitWrapper } from "../kit-wrapper.js";
 import { runHooksContext } from "../hooks-context.js";
 
@@ -35,6 +36,14 @@ const BUILTIN_HOOKS: Record<string, { hookName: string; commands: string[]; desc
       commands: ["kit context check --require-declaration"],
       description:
         "Block a push when the live CLI context (account/project) does not match .kit.toml [context]. Stops pushes to the wrong org/project.",
+    },
+    "scope-budget": {
+      hookName: "pre-push",
+      // --budget: one line and a pass while .kit.toml sets no [review] threshold, so installing
+      // the hook never blocks a project that has not chosen a number.
+      commands: ["kit scope --budget"],
+      description:
+        "Block a push when the branch has grown past a [review] threshold in .kit.toml (max_growth, max_new_files, max_test_share, ...). Passes with one line while none is set.",
     },
   };
 
@@ -208,26 +217,7 @@ async function cmdHooksAdd(): Promise<boolean> {
     return false;
   }
 
-  // A gate that cannot fail must not be installed silently. `kit context check` with no
-  // [context] block has nothing to compare the live CLI state against, so the pre-push hook
-  // passed unconditionally while reporting `✓ installed` (#497) — the false green kit exists
-  // to refuse. --force installs anyway, for someone who is about to add the block.
-  if (name === "context-check") {
-    const { hasFlag } = await import("../utils/flags.js");
-    const cfg = await loadConfig(resolveConfigPath()).catch(() => null);
-    if (!cfg?.context && !hasFlag(process.argv, "--force")) {
-      console.error(
-        `${c.red}✗ refusing to install context-check: no [context] block in ${KIT_FILE}.${c.reset}`,
-      );
-      console.error(
-        `${c.dim}The hook runs \`kit context check\`, which has nothing to compare against without one — it would pass every push and report a gate you do not have.${c.reset}`,
-      );
-      console.error(
-        `${c.dim}Run ${c.bold}kit context check${c.reset}${c.dim} first: it prints a ready-to-paste [context] block from the live CLI state. Then re-run this. Or ${c.bold}--force${c.reset}${c.dim} to install it now and declare the block after.${c.reset}`,
-      );
-      return false;
-    }
-  }
+  if (name === "context-check" && !(await contextCheckMayInstall())) return false;
 
   console.log(
     `${c.bold}${c.cyan}kit hooks add ${name}${c.reset}  ${c.dim}(git ${builtin.hookName})${c.reset}`,
@@ -239,7 +229,6 @@ async function cmdHooksAdd(): Promise<boolean> {
   const { hooksDir } = await ensureHooksDir();
   const hookPath = join(hooksDir, builtin.hookName);
 
-  const { existsSync, readFileSync } = await import("node:fs");
   if (existsSync(hookPath)) {
     const existing = readFileSync(hookPath, "utf-8");
     if (existing.includes(builtin.commands[0])) {
@@ -253,7 +242,9 @@ async function cmdHooksAdd(): Promise<boolean> {
 
   // Wrapper first so the generated hook embeds its absolute path.
   ensureKitWrapper();
-  const results = await installHooks({ [builtin.hookName]: builtin.commands });
+  const results = await installHooks({
+    [builtin.hookName]: [...kitHookSteps(hookPath), ...builtin.commands],
+  });
   const r = results[0];
   if (r.action === "failed") {
     console.error(`${c.red}✗ install failed: ${r.detail}${c.reset}`);
@@ -280,6 +271,45 @@ async function cmdHooksAdd(): Promise<boolean> {
   // credential and commit — advice that exercises nothing for a pre-push or post-merge gate.
   console.log(`\n${c.dim}${TEST_HINTS[name]}${c.reset}\n`);
   return true;
+}
+
+/**
+ * A gate that cannot fail must not be installed silently. `kit context check` with no [context]
+ * block has nothing to compare the live CLI state against, so the pre-push hook passed
+ * unconditionally while reporting `✓ installed` (#497) — the false green kit exists to refuse.
+ * --force installs anyway, for someone who is about to add the block.
+ */
+async function contextCheckMayInstall(): Promise<boolean> {
+  const { hasFlag } = await import("../utils/flags.js");
+  const cfg = await loadConfig(resolveConfigPath()).catch(() => null);
+  if (cfg?.context || hasFlag(process.argv, "--force")) return true;
+  console.error(
+    `${c.red}✗ refusing to install context-check: no [context] block in ${KIT_FILE}.${c.reset}`,
+  );
+  console.error(
+    `${c.dim}The hook runs \`kit context check\`, which has nothing to compare against without one — it would pass every push and report a gate you do not have.${c.reset}`,
+  );
+  console.error(
+    `${c.dim}Run ${c.bold}kit context check${c.reset}${c.dim} first: it prints a ready-to-paste [context] block from the live CLI state. Then re-run this. Or ${c.bold}--force${c.reset}${c.dim} to install it now and declare the block after.${c.reset}`,
+  );
+  return false;
+}
+
+/**
+ * The steps of a hook kit generated at `hookPath`, so that adding a second built-in on the same git
+ * hook (context-check and scope-budget are both pre-push) keeps the first instead of rewriting the
+ * file with only the new one. Read from the `echo "▶ [n/N] <cmd>"` step lines `renderHookScript`
+ * writes; an external hook, or none, gives no steps.
+ */
+function kitHookSteps(hookPath: string): string[] {
+  let content: string;
+  try {
+    content = readFileSync(hookPath, "utf-8");
+  } catch {
+    return [];
+  }
+  if (!content.includes("Generated by kit")) return [];
+  return [...content.matchAll(/^echo "▶ \[\d+\/\d+\] (.+)"$/gm)].map((m) => m[1]);
 }
 
 /**
@@ -323,6 +353,8 @@ const TEST_HINTS: Record<string, string> = {
     "Test: merge or pull a branch that adds a dependency — the audit runs after the merge and reports new deps, gitignore drops and introduced secrets.",
   "context-check":
     "Test: temporarily change one value in [context] (e.g. github.org) and run `kit context check` — it must exit 1 naming the mismatch. Restore it afterwards.",
+  "scope-budget":
+    "Test: set `[review] max_growth = 2.0` in .kit.toml and run `kit scope --budget` on a branch whose later commits more than doubled its first one — it must exit 1 naming max_growth. It reads git only, so it holds every agent and person who pushes; a harness that keeps looping after a refused push is not stopped by it.",
 };
 
 /**

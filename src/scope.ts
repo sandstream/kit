@@ -85,6 +85,9 @@ export interface ScopeOptions {
 
 class ScopeError extends Error {}
 
+/** The head has no commit of its own after the base (for example, the default branch itself): nothing to measure. */
+export class NoBranchCommitsError extends ScopeError {}
+
 async function git(cwd: string, args: string[]): Promise<string> {
   const r = await execFileNoThrow("git", args, { cwd, timeout: 30_000 });
   if (!r.ok) throw new ScopeError(`git ${args[0]} failed: ${r.stderr.trim() || "no output"}`);
@@ -135,7 +138,9 @@ async function resolveStart(cwd: string, base: string, head: string, start?: str
   }
   const first = (await branchCommits(cwd, base, head))[0];
   if (!first)
-    throw new ScopeError(`no commit on this branch after the base (${base.slice(0, 12)})`);
+    throw new NoBranchCommitsError(
+      `no commit on this branch after the base (${base.slice(0, 12)})`,
+    );
   return first;
 }
 

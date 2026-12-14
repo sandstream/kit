@@ -127,3 +127,23 @@ export function buildGenieFixture(): { dir: string; commits: string[] } {
   commits.push(commit(dir, "fix flaky quote test"));
   return { dir, commits };
 }
+
+/**
+ * kit-research `review-loop-scope-creep-vs-kit`, follow-up 2026-12-14: a 17-line change (9 source,
+ * 8 test lines), then one "fix" round that adds a 79-line `src/defensive.ts`, guards in two
+ * existing modules and four test lines: 124 changed lines, 7.3× growth, 3 files outside the first
+ * commit's set. Shape only. commits[0] is the change, commits[1] the round.
+ */
+export function buildDefensiveFixFixture(): { dir: string; commits: string[] } {
+  const dir = initRepo("kit-scope-defensive-", { "src/accounts.ts": 10, "src/members.ts": 10 });
+  grow(dir, "src/account-delete.ts", 9, "del");
+  grow(dir, "src/account-delete.test.ts", 8, "delspec");
+  const commits = [commit(dir, "feat: delete an account")];
+  grow(dir, "src/account-delete.ts", 8, "lock");
+  grow(dir, "src/defensive.ts", 79, "guard");
+  grow(dir, "src/accounts.ts", 8, "guard");
+  grow(dir, "src/members.ts", 8, "guard");
+  grow(dir, "src/account-delete.test.ts", 4, "race");
+  commits.push(commit(dir, "fix: address review round 1"));
+  return { dir, commits };
+}

@@ -2482,6 +2482,31 @@
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
+    "prove-fix": {
+      "kind": "command",
+      "summary": "Deterministically prove a bug fix: verify added/modified test(s) FAIL on --base (default HEAD~1) in a temporary detached worktree and PASS on head (--base, --test, --cmd, --json)",
+      "x-kit-accepted-flags": [
+        "--base",
+        "--cmd",
+        "--env",
+        "--help",
+        "--json",
+        "--non-interactive",
+        "--read-only",
+        "--readonly",
+        "--test",
+        "--version"
+      ],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "all",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "review": {
       "commands": {
         "gate": {
@@ -2688,6 +2713,7 @@
       "x-kit-accepted-flags": [
         "--ai-share",
         "--base",
+        "--budget",
         "--env",
         "--help",
         "--json",
@@ -3025,6 +3051,8 @@
         "--approval",
         "--authority",
         "--base",
+        "--candidate-deny",
+        "--candidate-untriaged",
         "--checks",
         "--deep",
         "--env",

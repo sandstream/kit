@@ -73,6 +73,7 @@ import { cmdSelfAudit, cmdCoverage, cmdAnalyze } from "./commands/coverage.js";
 import { cmdAdr } from "./commands/adr.js";
 import { cmdDecisions } from "./commands/decisions.js";
 import { cmdRig } from "./commands/rig.js";
+import { cmdProveFix } from "./commands/prove-fix.js";
 import {
   cmdGateBash,
   cmdGateEnv,
@@ -103,20 +104,13 @@ import { cmdMemory } from "./commands/memory.js";
 import { cmdServices } from "./commands/services.js";
 import { escapeWorkflowCmd, xmlEscape } from "./utils/ci-escape.js";
 
-// Re-exported for tests + downstream emitters (ci-escaping.test.ts imports these
-// from "./cli.js"). The implementations live in utils/ci-escape.ts so the MCP
-// server can reuse them without importing the whole CLI module.
+// Re-exported for tests (ci-escaping.test.ts, upgrade-self-error.test.ts).
 export { escapeWorkflowCmd, xmlEscape };
-
-// Re-exported for upgrade-self-error.test.ts, which imports these from "./cli.js".
-// Implementations moved to commands/upgrade.ts in the 5.0-alpha cli.ts split.
 export { isNpmPermissionError, npmPermissionRemediation } from "./commands/upgrade.js";
-
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const KIT_VERSION = (
   JSON.parse(readFileSync(join(__dirname, "..", "package.json"), "utf-8")) as { version: string }
 ).version;
-
 function printCommandHelp(args: readonly string[]): boolean {
   const target = args.join(" ");
   const entries = Object.entries(COMMAND_HELP);
@@ -871,6 +865,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     handler: cmdRig,
     stability: "experimental",
     help: "The rig (ADR-0007): measure a reviewer prompt or policy against planted defects and clean controls. 'plan' freezes the input and says what to run outside kit, 'ingest' stores the reviewer's findings, 'adjudicate' decides caught/missed/false positives deterministically and signs a receipt, 'report' prints recall and spread per config with ADR-0007's three limits. kit never runs the reviewer.",
+  },
+  "prove-fix": {
+    handler: cmdProveFix,
+    stability: "experimental",
+    help: "Deterministically prove a bug fix: verify added/modified test(s) FAIL on --base (default HEAD~1) in a temporary detached worktree and PASS on head (--base, --test, --cmd, --json)",
   },
   adr: {
     handler: cmdAdr,
