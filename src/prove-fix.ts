@@ -50,7 +50,7 @@ export function isSafeGitRef(ref: string): boolean {
 }
 
 /** List test files added or modified since `baseRef` in `cwd`. */
-export async function listChangedTestFiles(cwd: string, baseRef: string): Promise<string[]> {
+async function listChangedTestFiles(cwd: string, baseRef: string): Promise<string[]> {
   if (!isSafeGitRef(baseRef)) return [];
   const res = await execFileNoThrow(
     "git",
