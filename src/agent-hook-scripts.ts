@@ -18,14 +18,16 @@
  * 6.9-7.5 MB `.github/setup.js`; the unread file dropped the row and the audit said "no issues"
  * (kit-research `ai-hulud-agent-config-worm-vs-kit`).
  */
-import { lstatSync, statSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
-import { auditHookBody } from "./agent-audit.js";
-import { readInstructionFile } from "./instruction-scan.js";
+import { auditedHookContent } from "./agent-audit.js";
+import { agentAuditEvidence } from "./agent-audit-findings.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 const SCRIPT = /\.(m?js|cjs|ts|mts|sh|bash|zsh|py|rb|ps1)$/i;
 const ENV_ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const MAX_HOOK_SCRIPT_BYTES = 1_000_000;
 
 function stripToken(raw: string): string {
   const withoutTail = raw.replace(/[;|&)]+$/, "");
@@ -104,61 +106,70 @@ export function scriptPaths(command: string, root?: string): string[] {
   return out;
 }
 
-/** Rows for the scripts the hooks in `json` (found at `shown`) run, resolved under `root`. */
-export function hookScriptRows(json: string, root: string, shown: string): SecurityCheckResult[] {
-  const rows: SecurityCheckResult[] = [];
-  const seen = new Set<string>();
-  for (const [event, command] of hookCommands(json)) {
-    for (const rel of scriptPaths(command, root)) {
-      const row = hookScriptRow(event, rel, root, shown, seen);
-      if (row) rows.push(row);
-    }
-  }
-  return rows;
+type ScriptProblem = "outside" | "unavailable";
+type ScriptRead =
+  { file: string; body: string } | { file: string; tooLargeBytes: number } | ScriptProblem | null;
+
+function outsideRoot(root: string, path: string): boolean {
+  const subpath = relative(root, path);
+  return subpath === ".." || subpath.startsWith(".." + sep) || isAbsolute(subpath);
 }
 
-/** The row for one script a hook runs, or null when it is outside `root`, unreadable or already shown. */
-function hookScriptRow(
-  event: string,
-  rel: string,
-  root: string,
-  shown: string,
-  seen: Set<string>,
-): SecurityCheckResult | null {
-  const full = resolve(root, rel);
-  const relFromRoot = relative(root, full);
-  if (!relFromRoot || relFromRoot.startsWith("..") || isAbsolute(relFromRoot)) return null;
-  // One descriptor for the size check and the read, so the file cannot be swapped between them.
-  const body = readInstructionFile(full);
-  if (body === null) return unreadScriptRow(event, rel, full, shown, seen);
-  const why = auditHookBody(body);
-  if (why.length > 0) {
-    return {
-      category: "exposure",
-      name: `malware-shaped hook script ${rel} (${shown} hooks.${event})`,
-      status: "fail",
-      severity: "high",
-      detail: `${rel}, run by a ${event} hook in ${shown}, ${why.join("; ")}`,
-      suggestion: `remove the hook from ${shown} and inspect ${rel}; it runs automatically`,
-    };
+function tooLargeScript(root: string, path: string, target: string): ScriptRead {
+  try {
+    const st = statSync(target);
+    if (!st.isFile() || realpathSync(path) !== target) return "unavailable";
+    return { file: relative(root, path), tooLargeBytes: st.size };
+  } catch {
+    return "unavailable";
   }
-  return projectFileRow(
-    event,
-    rel,
-    shown,
-    seen,
-    "no known malware shape in it, but any install script or agent edit can rewrite it",
-  );
+}
+
+function readProjectHookScript(root: string, rel: string): ScriptRead {
+  const path = resolve(root, rel);
+  if (outsideRoot(root, path)) return "outside";
+  if (/^[/\\]|[:\p{Cc}]/u.test(rel) || rel.split(/[\\/]/).includes("..")) return "unavailable";
+  let target: string;
+  try {
+    target = realpathSync(path);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : "unavailable";
+  }
+  if (outsideRoot(root, target)) return "outside";
+  try {
+    const bytes = readRegularFileBytesIfPresent(target, MAX_HOOK_SCRIPT_BYTES);
+    if (bytes === null) return null;
+    if (realpathSync(path) !== target) return "unavailable";
+    return { file: relative(root, path), body: bytes.toString("utf8") };
+  } catch (error) {
+    if (error instanceof Error && error.message === "is too large to read") {
+      return tooLargeScript(root, path, target);
+    }
+    return "unavailable";
+  }
+}
+
+function blockedHookScript(shown: string, outcome: ScriptProblem): SecurityCheckResult {
+  const name = outcome === "outside" ? "hook file outside project" : "hook file unavailable";
+  return {
+    category: "exposure",
+    name: name + " (" + shown + ")",
+    status: "fail",
+    severity: "high",
+    didNotRun: true,
+    scanIncomplete: true,
+    evidenceStatus: "unavailable",
+    detail: "Could not verify a script declared in " + shown + ".",
+    suggestion: "Check that the hook names a readable script inside the project.",
+  };
 }
 
 /** The warn row for a hook that runs a project file, once per event and file; null when shown. */
 function projectFileRow(
-  event: string,
-  rel: string,
-  shown: string,
   seen: Set<string>,
-  note: string,
+  target: { event: string; rel: string; file: string; shown: string; note: string },
 ): SecurityCheckResult | null {
+  const { event, rel, file, shown, note } = target;
   if (seen.has(`${event}\n${rel}`)) return null;
   seen.add(`${event}\n${rel}`);
   const when = event === "SessionStart" ? "on every agent start" : `on every ${event} event`;
@@ -169,33 +180,67 @@ function projectFileRow(
     severity: "low",
     detail: `${shown} runs ${rel} ${when}; ${note}`,
     suggestion: `confirm ${rel} is yours and reviewed, or run a command instead of a repo file`,
+    ...agentAuditEvidence(file, "low", "agent-hook-runs-project-file"),
   };
 }
 
-/**
- * The row for a script that exists but was not read (over the read limit, or not a regular file):
- * the hook still runs it, so it is reported, and the detail says its content was not checked. A
- * file that does not exist gives no row.
- */
-function unreadScriptRow(
+function hookScriptRow(
   event: string,
   rel: string,
-  full: string,
+  base: string,
   shown: string,
   seen: Set<string>,
 ): SecurityCheckResult | null {
-  let size: number;
-  try {
-    const st = statSync(full);
-    if (!st.isFile()) return null;
-    size = st.size;
-  } catch {
-    return null;
+  const read = readProjectHookScript(base, rel);
+  if (read === null) return null;
+  if (typeof read === "string") {
+    if (seen.has(read)) return null;
+    seen.add(read);
+    return blockedHookScript(shown, read);
   }
-  const mb = (size / 1_000_000).toFixed(1);
-  const note =
-    size > 1_000_000
-      ? `not read: ${mb} MB, over kit's 1 MB read limit, so its content is unchecked; a large script run by a hook is itself worth a look`
-      : "not read, so its content is unchecked";
-  return projectFileRow(event, rel, shown, seen, note);
+  if ("tooLargeBytes" in read) {
+    const mb = (read.tooLargeBytes / 1_000_000).toFixed(1);
+    const note = `not read: ${mb} MB, over kit's 1 MB read limit, so its content is unchecked; a large script run by a hook is itself worth a look`;
+    return projectFileRow(seen, { event, rel, file: read.file, shown, note });
+  }
+  const { reasons, lines } = auditedHookContent(read.body);
+  if (reasons.length > 0) {
+    return {
+      category: "exposure",
+      name: `malware-shaped hook script ${rel} (${shown} hooks.${event})`,
+      status: "fail",
+      severity: "high",
+      detail: `${rel}, run by a ${event} hook in ${shown}, ${reasons.join("; ")}`,
+      suggestion: `remove the hook from ${shown} and inspect ${rel}; it runs automatically`,
+      ...agentAuditEvidence(read.file, "high", "agent-hook-content-shape", lines),
+    };
+  }
+  return projectFileRow(seen, {
+    event,
+    rel,
+    file: read.file,
+    shown,
+    note: "no known malware shape in it, but any install script or agent edit can rewrite it",
+  });
+}
+
+/** Rows for the scripts the hooks in `json` (found at `shown`) run, resolved under `root`. */
+export function hookScriptRows(json: string, root: string, shown: string): SecurityCheckResult[] {
+  const hooks = hookCommands(json);
+  if (hooks.length === 0) return [];
+  let base: string;
+  try {
+    base = realpathSync(root);
+  } catch {
+    return [blockedHookScript(shown, "unavailable")];
+  }
+  const rows: SecurityCheckResult[] = [];
+  const seen = new Set<string>();
+  for (const [event, command] of hooks) {
+    for (const rel of scriptPaths(command, base)) {
+      const row = hookScriptRow(event, rel, base, shown, seen);
+      if (row) rows.push(row);
+    }
+  }
+  return rows;
 }

@@ -332,6 +332,28 @@ Kit derives the line from the same settings content it checks.
 A process environment finding shows the variable and rule.
 These source fields omit the values of the settings.
 
+## Agent MCP finding sources
+
+Cleartext MCP findings show the endpoint origin. The origin includes the protocol, host, and port.
+The source cites the effective URL property in the original JSON when Kit can locate it.
+For TOML and stdio findings, Kit reports the known file and rule.
+Plugin findings use the rule when the source has no safe file alias.
+
+## Agent hook and script finding sources
+
+Hook and agent script findings cite the first text match for each rule in the same file content.
+An inline settings command cites the settings file and rule.
+A hook that names a verified project script can cite the file without a line.
+An external or unreadable configured script leaves the check incomplete.
+
+## Disk encryption finding sources
+
+On macOS, a FileVault finding cites the observed status.
+On Windows, Kit requires one recognizable report for volume C before it cites BitLocker status.
+BitLocker findings distinguish suspended or disabled protection from a fully decrypted volume.
+Conflicting or unavailable status leaves verification open.
+On Linux, detection of a crypt block device leaves the memory store volume unverified.
+
 ## Anonymous database access evidence
 
 `kit check --json` reports the migration file, line, and rule for each finding about anonymous
