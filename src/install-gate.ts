@@ -646,6 +646,13 @@ const MATCHERS: Matcher[] = [
  * add and is ignored; local paths are ignored; a covered-ecosystem add whose
  * target is neither a clean name nor a local path is `unverifiable` (→ block).
  */
+/** The `npm:<name>` tools that the `npx` or `npm exec` segments of these commands run. */
+export function runnerTools(commands: readonly string[]): Set<string> {
+  return new Set(
+    commands.flatMap((c) => parseInstallCommand(c).runnerPackages.map((n) => `npm:${n}`)),
+  );
+}
+
 export function parseInstallCommand(command: string): InstallProbe {
   const probe: InstallProbe = {
     isInstall: false,
