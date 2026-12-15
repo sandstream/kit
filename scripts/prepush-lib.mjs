@@ -16,31 +16,122 @@ export function versionMismatches(pkg, lock, installed) {
   return out;
 }
 
-/** Compiled tests to run for the changed files: each changed source's own test, or the test itself. */
+/** The compiled test for one changed `/` path: its own test, or the test itself; undefined if none. */
+function compiledTestFor(norm) {
+  const rootMatch = /^src\/(.+)\.ts$/.exec(norm);
+  const pkgMatch = /^packages\/([^/]+)\/src\/(.+)\.ts$/.exec(norm);
+  const rel = rootMatch ? rootMatch[1] : pkgMatch?.[2];
+  if (rel === undefined || rel.endsWith(".test-support") || rel.endsWith(".d")) return undefined;
+  const base = rel.endsWith(".test") ? rel.slice(0, -".test".length) : rel;
+  return rootMatch ? `dist/${base}.test.js` : `packages/${pkgMatch[1]}/dist/${base}.test.js`;
+}
+
+/**
+ * Compiled tests to run for the changed files: each changed source's own test, or the test itself,
+ * plus every command-surface snapshot test that a changed file feeds ({@link surfaceTestsFor}).
+ */
 export function testsForChanged(changed, exists) {
   const out = [];
-  for (const file of changed) {
-    const norm = file.split("\\").join("/");
-    let test;
-    const rootMatch = /^src\/(.+)\.ts$/.exec(norm);
-    const pkgMatch = /^packages\/([^/]+)\/src\/(.+)\.ts$/.exec(norm);
-    if (rootMatch) {
-      if (rootMatch[1].endsWith(".test-support") || rootMatch[1].endsWith(".d")) continue;
-      const base = rootMatch[1].endsWith(".test")
-        ? rootMatch[1].slice(0, -".test".length)
-        : rootMatch[1];
-      test = `dist/${base}.test.js`;
-    } else if (pkgMatch) {
-      const [, pkg, rel] = pkgMatch;
-      if (rel.endsWith(".test-support") || rel.endsWith(".d")) continue;
-      const base = rel.endsWith(".test") ? rel.slice(0, -".test".length) : rel;
-      test = `packages/${pkg}/dist/${base}.test.js`;
-    } else {
-      continue;
-    }
-    if (exists(test) && !out.includes(test)) out.push(test);
+  const norm = changed.map((file) => file.split("\\").join("/"));
+  for (const file of [...norm, ...surfaceTestsFor(norm).map((s) => s.test)]) {
+    const test = compiledTestFor(file);
+    if (test && exists(test) && !out.includes(test)) out.push(test);
   }
   return out;
+}
+
+// What the command surface is built from. #1652 added `kit insight wait` (src/commands/insight.ts,
+// src/cli.ts, docs/COMMANDS.md) and changed none of the tests below, so the changed-file mapping ran
+// none of them and main went red on three. Each path is one these tests import or read, or one the
+// generators read: cli.ts holds COMMANDS, COMMAND_HELP and the tiers; derive-command-flags.mjs scans
+// cli.ts, src/commands/, utils/flags.ts and contracts/command-flags.json into flag-surface*.ts; opencli.ts
+// adds auth-arguments.ts and mcp-server.ts. A path ending in `/` is a directory prefix.
+export const COMMAND_SURFACE = [
+  "src/cli.ts",
+  "src/subcommand-help.ts",
+  "src/flag-surface.ts",
+  "src/flag-surface-bare.ts",
+  "src/utils/flags.ts",
+  "src/auth-arguments.ts",
+  "src/mcp-server.ts",
+  "src/commands/",
+  "docs/COMMANDS.md",
+  "contracts/command-flags.json",
+  "scripts/derive-command-flags.mjs",
+  "scripts/command-flag-contracts.mjs",
+];
+
+/**
+ * The tests that snapshot the command surface, each with the extra inputs only it reads and the
+ * fix a failure asks for. A change to any COMMAND_SURFACE path, or to the test's own `inputs`,
+ * runs it. `src/cli-help.test.ts` reads COMMAND_HELP too but spawns the CLI for about a minute; CI
+ * runs it.
+ */
+export const SURFACE_SNAPSHOT_TESTS = [
+  {
+    test: "src/subcommand-help.test.ts",
+    fix: "every `kit <cmd> <sub>` row in docs/COMMANDS.md needs a SUBCOMMAND_HELP entry in src/subcommand-help.ts",
+  },
+  {
+    test: "src/opencli.test.ts",
+    inputs: [
+      "src/opencli.ts",
+      "contracts/kit.opencli.json",
+      "scripts/gen-opencli.mjs",
+      "package.json",
+    ],
+    fix: "contracts/kit.opencli.json is stale: regenerate with `npm run build && node scripts/gen-opencli.mjs`",
+  },
+  {
+    test: "src/public-surface.test.ts",
+    inputs: [
+      "src/public-surface.ts",
+      "src/config.ts",
+      "contracts/public-surface.json",
+      "scripts/gen-public-surface.mjs",
+      "packages/adapter-sdk/package.json",
+    ],
+    fix: "contracts/public-surface.json is stale: regenerate with `npm run build && node scripts/gen-public-surface.mjs`",
+  },
+  {
+    test: "src/flag-surface-generation.test.ts",
+    fix: "src/flag-surface.ts is stale: regenerate with `node scripts/derive-command-flags.mjs --emit`",
+  },
+  { test: "src/flag-surface.test.ts" },
+  { test: "src/flag-contracts.test.ts" },
+  {
+    test: "src/command-surface.test.ts",
+    inputs: ["docs/CLI_STABILITY.md", "docs/MCP_TOOLS_GUIDE.md"],
+  },
+  { test: "src/triage-help-coverage.test.ts" },
+  { test: "src/docs-verbs.test.ts" },
+];
+
+const feeds = (file, input) => (input.endsWith("/") ? file.startsWith(input) : file === input);
+
+/** The SURFACE_SNAPSHOT_TESTS entries that a changed `/` path feeds. */
+export function surfaceTestsFor(changed) {
+  return SURFACE_SNAPSHOT_TESTS.filter((entry) => {
+    const inputs = [...COMMAND_SURFACE, ...(entry.inputs ?? [])];
+    return changed.some((file) => inputs.some((input) => feeds(file, input)));
+  });
+}
+
+/**
+ * One line per failed surface snapshot test that has a fix to name. A test failed when the test
+ * runner's output gives a location in its compiled file (`dist/opencli.test.js:35:3`): the TAP and spec
+ * reporters print one for each failure and none for a pass.
+ */
+export function surfaceFailureHints(changed, output) {
+  const norm = changed.map((file) => file.split("\\").join("/"));
+  return surfaceTestsFor(norm)
+    .filter((entry) => entry.fix)
+    .filter((entry) => {
+      const file = entry.test.replace(/^.*\//, "").replace(/\.ts$/, ".js");
+      const name = file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`[/\\\\]${name}:\\d+:\\d+`).test(output);
+    })
+    .map((entry) => `  ${entry.test}: ${entry.fix}`);
 }
 
 /** Failing findings in a `kit review --json` report, minus the checks named as known. Exact names only. */
