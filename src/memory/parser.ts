@@ -155,8 +155,6 @@ function indexRecords(
       continue;
     }
     if (rec.isSidechain) isSidechain = true;
-    if (rec.type === "user" && isClaudeInjectedUserRecord(rec, extractText(rec.message?.content)))
-      continue;
 
     const ts = rec.timestamp;
     if (ts) {
@@ -197,6 +195,9 @@ function storeClaudeRecord(
 ): boolean {
   const msg = rec.message;
   const ts = rec.timestamp;
+  // Text the person did not type is not stored as theirs; it still counts toward the session's time bounds.
+  if (rec.type === "user" && isClaudeInjectedUserRecord(rec, extractText(msg?.content)))
+    return false;
   const added = insertMessage(db, {
     uuid: rec.uuid,
     sessionId: rec.sessionId ?? sessionId,
