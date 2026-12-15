@@ -153,6 +153,14 @@ describe("transcript fallback", () => {
     assert.equal(readTranscriptTail(tmp), undefined);
     assert.equal(turnEndOutput({ transcript_path: join(tmp, "absent.jsonl") }), undefined);
   });
+});
+
+describe("turn-end transcript reader and FIFOs", () => {
+  let tmp: string;
+  before(() => {
+    tmp = mkdtempSync(join(tmpdir(), "kit-turn-end-fifo-"));
+  });
+  after(() => rmTemp(tmp));
 
   it(
     "does not block on a FIFO named as the transcript",
