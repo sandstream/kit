@@ -326,6 +326,13 @@ Context pointers are non-secret and live in config; the credentials they authent
   Kit checks each reported start line, including additional SARIF locations, in the source file it reads after the scan.
   It keeps verified positions when another position has incomplete evidence.
   An unavailable or out-of-range line leaves the finding active with its safe reported labels and incomplete coverage.
+  On macOS arm64, an operator can opt into a separate recheck with Python 3.12 and Semgrep CE 1.184.0.
+  Set `KIT_SEMGREP_REASON_SNAPSHOT` to the canonical path of the reviewed snapshot outside the project.
+  Set `KIT_SEMGREP_REASON_SHA256` to the reviewed snapshot manifest digest.
+  The snapshot contains `manifest.json` and `tree`, with Python in `tree/bin/python3.12`
+  and Semgrep in `tree/lib/python3.12/site-packages`.
+  The recheck keeps its runtime and scan inputs on separate read-only images. It reports reason evidence for that run.
+  The original finding stays active. The reason text stays private.
 - `kit security prescan <path> --only=secret-leak` requires a usable Gitleaks report. Findings cite the historical file, line, rule and revision when available.
   A prescan comparison requires the same history and policy, a later observation, and a verified finding location.
   The default supported local Gitleaks and Git setup can save this evidence in a `.jsonl.coverage.json` companion file.
