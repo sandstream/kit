@@ -542,6 +542,11 @@ def _named_files(rep, skill_dir, text, scan_dir, label):
 # `tests/` and `testdata/` folders.
 _TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|__mocks__|fixtures?|testdata)/|\.(?:test|spec|fixture)\.")
 
+# How docs blank a key (kit-research `trail-of-bits-skills-vs-kit`): `AIza` and 35 `X`, or
+# `AIzaSyA1B2C3D4E5…`. Eight X in a row, or an ascending run of eight, almost never occurs in a random
+# key, and every match in the file must have one.
+_BLANKED = re.compile(r"[Xx*]{8,}|A1B2C3D4|ABCDEFGH|12345678", re.IGNORECASE)
+
 
 def _secrets_in(rep, label, text):
     """A credential shape fails the triage CRITICAL; in a test or fixture file it is an example: a
@@ -549,9 +554,13 @@ def _secrets_in(rep, label, text):
     kit-research `100x-engineer-skill-vs-kit`: an `AKIA` placeholder in a pack's tests failed it."""
     example = _TEST_PATH.search(label.rsplit(": ", 1)[-1].replace("\\", "/"))
     for kind, pattern in SECRET_PATTERNS:
-        if not pattern.search(text):
+        found = [m.group(0) for m in pattern.finditer(text)]
+        if not found:
             continue
-        if example:
+        if all(_BLANKED.search(key) for key in found):
+            rep.warn(f"example secret in {label}: {kind} -- a placeholder (a run of X or an ascending run), as docs "
+                     "blank a key; read the line, and if it is a real credential rotate it")
+        elif example:
             rep.warn(f"example secret in {label}: {kind} -- a test or fixture file, where placeholder keys "
                      "live; read the line, and if it is a real credential rotate it")
         else:

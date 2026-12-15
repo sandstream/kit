@@ -152,3 +152,31 @@ describe("kit triage skill: a credential shape in a test or fixture file", () =>
     assert.match(out, /TRIAGE FAILED/);
   });
 });
+
+// kit-research trail-of-bits-skills-vs-kit: a Firebase reference page wrote its example key as `AIza`
+// and 35 `X`, and the whole plugin failed CRITICAL. A run of eight or more `X`, `x` or `*` is how
+// docs blank a key, not a key: a warning that names the file. A key without such a run still fails.
+describe("kit triage skill: a blanked-out key in a doc", () => {
+  it("reports a key with a blanked run as a placeholder warning, not a critical", async (t) => {
+    const out = await triageSkill(t, {
+      "SKILL.md": `${FRONTMATTER}Body.\n`,
+      "references/api.md": `key=AIza${"X".repeat(35)}\n`,
+      "references/aws.md": `export AWS_ACCESS_KEY_ID=AKIA${"X".repeat(16)}\n`,
+      "references/seq.md": `key=AIzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q\n`,
+    });
+    if (out === null) return;
+    assert.match(out, /WARNING: example secret in references\/api\.md: Google API key -- a placeholder/);
+    assert.match(out, /WARNING: example secret in references\/aws\.md: AWS access key -- a placeholder/);
+    assert.match(out, /WARNING: example secret in references\/seq\.md: Google API key -- a placeholder/);
+    assert.doesNotMatch(out, /CRITICAL/, out);
+  });
+
+  it("still fails a key with no blanked run", async (t) => {
+    const out = await triageSkill(t, {
+      "SKILL.md": `${FRONTMATTER}Body.\n`,
+      "references/api.md": `key=AIza${"Sy0aB9".repeat(5)}Q7xZ9\n`,
+    });
+    if (out === null) return;
+    assert.match(out, /CRITICAL: possible secret in references\/api\.md: Google API key/);
+  });
+});
