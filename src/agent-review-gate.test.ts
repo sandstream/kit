@@ -20,6 +20,7 @@ interface Run {
 interface ChecksState {
   state: string;
   failed: string[];
+  passed?: string[];
   total: number;
 }
 interface Gate {
@@ -43,7 +44,13 @@ interface Gate {
     fileCount: number;
     truncated: boolean;
     main?: { sha: string; red: string[] } | null;
+    behind?: number | null;
   }): { event: string; body: string };
+  repairsMain(
+    main: { sha: string; red: string[] } | null,
+    checks: ChecksState,
+    behind: number | null,
+  ): boolean;
 }
 
 const load = async () =>
@@ -74,7 +81,12 @@ describe("agent review gate: check state", () => {
       run("build", "failure", "completed", "1"),
       run("build", "success", "completed", "2"),
     ];
-    assert.deepEqual(checksState(runs), { state: "green", failed: [], total: 1 });
+    assert.deepEqual(checksState(runs), {
+      state: "green",
+      failed: [],
+      passed: ["build"],
+      total: 1,
+    });
   });
 
   it("names every check that did not pass; skipped and neutral pass", async () => {
@@ -85,7 +97,12 @@ describe("agent review gate: check state", () => {
       run("s", "skipped"),
       run("n", "neutral"),
     ];
-    assert.deepEqual(checksState(runs), { state: "failed", failed: ["a", "z"], total: 4 });
+    assert.deepEqual(checksState(runs), {
+      state: "failed",
+      failed: ["a", "z"],
+      passed: [],
+      total: 4,
+    });
   });
 });
 
@@ -163,6 +180,62 @@ describe("agent review gate: a red default branch holds approval", () => {
     const before = decide({ ...base, checks: green });
     const after = decide({ ...base, checks: green, main: { sha: MAIN, red: [] } });
     assert.deepEqual(after, before);
+  });
+});
+
+describe("agent review gate: a commit that repairs a red main", () => {
+  const MAIN = "c".repeat(40);
+  const red = { sha: MAIN, red: ["build-and-test"] };
+  const fixed = {
+    state: "green",
+    failed: [],
+    passed: ["Security gate", "build-and-test"],
+    total: 5,
+  };
+
+  it("approves a green commit that is current with main and passes main's red checks", async () => {
+    const { decide } = await load();
+    const d = decide({ ...base, checks: fixed, main: red, behind: 0 });
+    assert.equal(d.event, "APPROVE");
+    assert.match(
+      d.body,
+      /red at `cccccccccccc` \(build-and-test\); this commit is current with it/,
+    );
+  });
+
+  it("still holds when the commit is behind main, so its CI did not run on main's head", async () => {
+    const { decide, repairsMain } = await load();
+    assert.equal(repairsMain(red, fixed, 1), false);
+    assert.equal(repairsMain(red, fixed, null), false);
+    assert.equal(decide({ ...base, checks: fixed, main: red, behind: 2 }).event, "COMMENT");
+  });
+
+  it("still holds when a check that is red on main did not succeed here", async () => {
+    const { repairsMain } = await load();
+    const skipped = { ...fixed, passed: ["Security gate"] };
+    assert.equal(repairsMain(red, skipped, 0), false);
+    const twoRed = { sha: MAIN, red: ["Security gate", "build-and-test", "e2e"] };
+    assert.equal(repairsMain(twoRed, fixed, 0), false);
+  });
+
+  it("never lifts the other holds: protected paths still go to the owner", async () => {
+    const { decide } = await load();
+    const d = decide({
+      ...base,
+      checks: fixed,
+      main: red,
+      behind: 0,
+      protectedPaths: [{ path: "src/commands/gate.ts", classes: ["permissions"] }],
+    });
+    assert.equal(d.event, "COMMENT");
+    assert.doesNotMatch(d.body, /default branch is red/);
+    assert.match(d.body, /protected paths/);
+  });
+
+  it("records which checks succeeded", async () => {
+    const { checksState } = await load();
+    const s = checksState([run("build-and-test", "success"), run("docs", "skipped")]);
+    assert.deepEqual(s.passed, ["build-and-test"]);
   });
 });
 
