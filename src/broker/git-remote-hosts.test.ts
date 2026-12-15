@@ -78,6 +78,18 @@ describe("findGitNetworkCommands", () => {
     assert.equal(push.positionals[0], "origin");
   });
 
+  // kit-research trail-of-bits-skills-vs-kit: `git pull -q --ff-only 2>&1` was split at the `&`
+  // of `2>&1`, and `2>` became a remote git could not resolve, so the egress gate refused the pull.
+  it("does not read a redirection as the remote", () => {
+    const pos = (c: string) => findGitNetworkCommands(c, CWD).map((i) => i.positionals);
+    assert.deepEqual(pos("git pull -q --ff-only 2>&1"), [[]]);
+    assert.deepEqual(pos("git fetch origin 2>&1 | tail -1"), [["origin"]]);
+    assert.deepEqual(pos("git push > out.txt"), [[]]);
+    assert.deepEqual(pos("git fetch 2>/dev/null upstream"), [["upstream"]]);
+    assert.deepEqual(pos("git ls-remote origin &> log.txt"), [["origin"]]);
+    assert.deepEqual(pos("git fetch origin >>log 2>&1; git pull"), [["origin"], []]);
+  });
+
   it("follows -C to the repository it names", () => {
     const [inv] = findGitNetworkCommands("git -C other push", CWD);
     assert.equal(inv.cwd, resolve(CWD, "other"));
@@ -128,6 +140,12 @@ describe("resolveGitTargets", () => {
     const r = await resolveGitTargets("git clone git@evil.example.com:o/r.git dir", CWD, run);
     assert.deepEqual(r, { hosts: ["evil.example.com"], unresolved: [] });
     assert.deepEqual(calls, []);
+  });
+
+  it("resolves the default remote when the output is redirected", async () => {
+    const { run } = fakeGit({ origin: "https://github.com/o/r" });
+    const got = await resolveGitTargets("git pull -q --ff-only 2>&1", CWD, run);
+    assert.deepEqual(got, { hosts: ["github.com"], unresolved: [] });
   });
 
   it("reports a remote git cannot resolve", async () => {

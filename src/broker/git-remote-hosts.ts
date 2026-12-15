@@ -154,10 +154,17 @@ function parseSegment(segment: string, cwd: string): GitInvocation | null {
   };
 }
 
+/**
+ * A redirection and its target: `2>&1`, `>&2`, `> out.txt`, `2>/dev/null`, `&> log`, `>>log`, `< in`.
+ * It is removed before the command is split, because the `&` of `2>&1` is not a separator and its
+ * target is not a git argument (kit-research `trail-of-bits-skills-vs-kit`).
+ */
+const REDIRECTION = /(^|\s)(?:\d*|&)(?:>>?|<)(?:&(?:\d+|-)|\s*[^\s&|;<>]+)/g;
+
 /** Every git network invocation in a shell command (split on shell separators). */
 export function findGitNetworkCommands(command: string, cwd: string): GitInvocation[] {
   const out: GitInvocation[] = [];
-  for (const segment of command.split(/&&|\|\||[;\n|&]/)) {
+  for (const segment of command.replace(REDIRECTION, "$1").split(/&&|\|\||[;\n|&]/)) {
     const inv = parseSegment(segment, cwd);
     if (inv) out.push(inv);
   }
