@@ -278,7 +278,11 @@ function consumeNative(raw: Match, native: IndexedNative): Match | undefined {
 
 function pairedRow(raw: Match, native: Match | undefined): Match {
   const level = native && priority[native.level] > priority[raw.level] ? native.level : raw.level;
-  return { ...raw, level, marked: raw.marked || native?.marked === true };
+  const source =
+    raw.source.status === "missing" && native?.source.status === "invalid"
+      ? native.source
+      : raw.source;
+  return { ...raw, level, source, marked: raw.marked || native?.marked === true };
 }
 
 function normalizeResult(row: RecordValue, match: Match, activeKind: boolean): RecordValue {

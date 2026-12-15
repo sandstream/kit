@@ -1,4 +1,4 @@
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import {
   isOtherScannerFormat,
@@ -12,8 +12,11 @@ import {
   reportedPositionOrLabels,
   validatedFindingFile,
 } from "./reported-source-evidence.js";
+import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 
 const MAX_SEMGREP_REPORT_BYTES = 64 * 1024 * 1024;
+const MAX_SOURCE_FILE_BYTES = 8 * 1024 * 1024;
+const MAX_SOURCE_READ_BYTES = 64 * 1024 * 1024;
 
 interface SemgrepReport extends ScannerReport {
   blocking: boolean;
@@ -89,7 +92,13 @@ export function semgrepPathKey(path: string): string {
   return path.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
 }
 
-type VerifiedScope = { matched: Map<string, string>; paths: Set<string | undefined> };
+type VerifiedScope = {
+  matched: Map<string, string>;
+  paths: Set<string | undefined>;
+  root?: string;
+  physicalLines: Map<string, number | null>;
+  remainingBytes: number;
+};
 
 function scopePathKey(value: unknown): string | undefined {
   const name = validatedFindingFile(value);
@@ -133,7 +142,12 @@ function verifyScannedPaths(cwd: string, doc: Record<string, unknown>): Verified
   const scanned = scannedPaths(doc);
   const paths = new Set(Array.isArray(scanned) ? scanned.map(scopePathKey) : []);
   const lexical = resolve(cwd);
-  const result = { matched, paths };
+  const result: VerifiedScope = {
+    matched,
+    paths,
+    physicalLines: new Map(),
+    remainingBytes: MAX_SOURCE_READ_BYTES,
+  };
   let root: string;
   try {
     root = realpathSync(lexical);
@@ -145,17 +159,11 @@ function verifyScannedPaths(cwd: string, doc: Record<string, unknown>): Verified
     const file = projectFile(lexical, root, name);
     if (file !== undefined) matched.set(name, file);
   }
-  return result;
+  return { ...result, root };
 }
 
 function findingInScope(entry: unknown, scope: VerifiedScope): boolean {
-  if (!scannerRecord(entry)) return false;
-  const key = scopePathKey(entry.path);
-  const file = key === undefined ? undefined : scope.matched.get(key);
-  return (
-    file !== undefined &&
-    semgrepSourceEvidence(file, entry.start, entry.check_id).status === "located"
-  );
+  return scannerRecord(entry) && scopedFindingEvidence(entry, scope).status === "located";
 }
 
 function scopedCoverage(
@@ -172,18 +180,54 @@ function scopedCoverage(
     return {
       ...counted,
       gap: "partial",
-      note: "Semgrep reported inconsistent or out-of-scope source paths",
+      note: "Semgrep reported an unverified source path or position",
     };
   }
   return counted;
+}
+
+/** Semgrep counts LF bytes and the remaining unterminated line. */
+function physicalLineCount(bytes: Buffer): number {
+  let count = bytes.length > 0 && bytes.at(-1) !== 10 ? 1 : 0;
+  for (let index = 0; index < bytes.length; index++) {
+    if (bytes[index] === 10) count++;
+  }
+  return count;
+}
+
+function observePhysicalLines(scope: VerifiedScope, file: string): number | null {
+  if (!scope.root) return null;
+  const path = resolve(scope.root, file);
+  try {
+    if (relative(path, realpathSync(path))) return null;
+    const observed = lstatSync(path, { bigint: true });
+    const limit = Math.min(MAX_SOURCE_FILE_BYTES, scope.remainingBytes - 1);
+    if (!observed.isFile() || observed.size > BigInt(limit)) return null;
+    // Reserve the byte used to check end of file even if the bounded read fails.
+    scope.remainingBytes -= Number(observed.size) + 1;
+    const bytes = readRegularFileBytesIfPresent(path, Number(observed.size), observed);
+    if (!bytes || relative(path, realpathSync(path))) return null;
+    return physicalLineCount(bytes);
+  } catch {
+    return null;
+  }
+}
+
+function physicalLines(scope: VerifiedScope, file: string): number {
+  if (!scope.physicalLines.has(file))
+    scope.physicalLines.set(file, observePhysicalLines(scope, file));
+  return scope.physicalLines.get(file) ?? 0;
 }
 
 function scopedFindingEvidence(entry: Record<string, unknown>, scope?: VerifiedScope) {
   if (!scope) return semgrepSourceEvidence(entry.path, entry.start, entry.check_id);
   const key = scopePathKey(entry.path);
   const file = key === undefined ? undefined : scope.matched.get(key);
-  if (file !== undefined) return semgrepSourceEvidence(file, entry.start, entry.check_id);
-  return unverifiedSource(key, entry.check_id);
+  if (file === undefined) return unverifiedSource(key, entry.check_id);
+  const source = semgrepSourceEvidence(file, entry.start, entry.check_id);
+  return source.status === "located" && source.locations[0].line > physicalLines(scope, file)
+    ? unverifiedSource(file, entry.check_id)
+    : source;
 }
 
 function unverifiedSource(key: string | undefined, rule: unknown) {
