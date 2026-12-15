@@ -62,6 +62,12 @@ function npmTool(tool: string): string {
   return at > "npm:".length ? tool.slice(0, at) : tool;
 }
 
+/** The warnings of one verdict, without the npx bin warnings of a package the command runs. */
+function shownWarnings(v: WarnedVerdict, ran: ReadonlySet<string>): string[] {
+  const warnings = v.warnings ?? [];
+  return ran.has(npmTool(v.tool)) ? warnings.filter((w) => !NPX_BIN.test(w)) : warnings;
+}
+
 /**
  * One plain line per warning of each passing verdict: `<label>: warning: <tool>: <text>`. With
  * `fold`, the low-signal warnings come last as one `<label>: note:` line per kind, naming the tools.
@@ -78,8 +84,7 @@ export function passWarningLines(
   const folded = new Map<string, string[]>();
   for (const v of verdicts) {
     if (v.decision !== "pass") continue;
-    for (const w of v.warnings ?? []) {
-      if (NPX_BIN.test(w) && ran.has(npmTool(v.tool))) continue;
+    for (const w of shownWarnings(v, ran)) {
       const kind = fold ? lowSignalKind(w) : null;
       if (kind) folded.set(kind, [...(folded.get(kind) ?? []), v.tool]);
       else lines.push(`${label}: warning: ${v.tool}: ${w}`);
