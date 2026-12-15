@@ -35,6 +35,7 @@ import {
   semgrepIgnored,
   semgrepPacks,
   semgrepVersionFrom,
+  surfaceFailureHints,
   testsForChanged,
   untestedFiles,
   versionMismatches,
@@ -154,8 +155,11 @@ async function changedFiles() {
   ];
 }
 
+// The changed files' own tests, plus the command-surface snapshot tests a changed file feeds
+// (SURFACE_SNAPSHOT_TESTS in prepush-lib.mjs): #1652 changed the surface and none of those tests.
 async function tests() {
-  const files = testsForChanged(await changedFiles(), (p) => existsSync(join(root, p)));
+  const changed = await changedFiles();
+  const files = testsForChanged(changed, (p) => existsSync(join(root, p)));
   if (files.length === 0) return { ok: true, warn: "  no changed source file has a compiled test" };
   // As scripts/test.mjs does: no real `mise` a test reaches may read this machine's global mise
   // config, where an npm: tool at "latest" made mise recurse through its own npm shim. And no
@@ -166,9 +170,9 @@ async function tests() {
     KIT_HEAVY_SCAN_LOCK: "off",
     KIT_HISTORY_SCAN: "off",
   });
-  return r.ok
-    ? { ok: true, warn: `  ${files.length} test file(s)` }
-    : { ok: false, detail: tail(r.out) };
+  if (r.ok) return { ok: true, warn: `  ${files.length} test file(s)` };
+  const hints = surfaceFailureHints(changed, r.out);
+  return { ok: false, detail: [...hints, tail(r.out)].join("\n") };
 }
 
 // CI's "Test-coverage gate": a new source file with no test fails. `kit review` does not run it.
