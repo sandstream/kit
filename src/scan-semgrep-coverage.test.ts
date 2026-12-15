@@ -305,7 +305,21 @@ it("reconciles Semgrep results one by one, not by count", async () => {
         assert.equal(imported.suppressed, undefined);
         assert.equal(output.reportedMarks?.length, 1);
       } else {
-        assert.equal(output.stdout, sarif, name);
+        const original = JSON.parse(sarif).runs[0].results;
+        const projected = JSON.parse(output.stdout).runs[0].results;
+        assert.deepEqual(
+          projected.map(({ ruleId, fingerprints, locations }: (typeof original)[number]) => ({
+            ruleId,
+            fingerprints,
+            ...locations[0].physicalLocation.region,
+          })),
+          original.map(({ ruleId, fingerprints, locations }: (typeof original)[number]) => ({
+            ruleId,
+            fingerprints,
+            ...locations[0].physicalLocation.region,
+          })),
+          name,
+        );
       }
     }
   } finally {

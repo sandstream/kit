@@ -34,6 +34,80 @@ function creationError(message: string): Error {
   });
 }
 
+it("sets the executable image size and preserves the default", (t) => {
+  const intercepted = new Error("Intercepted fixture image creation");
+  const capacities: string[] = [];
+  const mock = t.mock.method(
+    childProcess,
+    "execFileSync",
+    (...args: Parameters<typeof childProcess.execFileSync>) => {
+      const [file, flags] = args;
+      assert.equal(file, "/usr/bin/hdiutil");
+      assert.ok(flags);
+      capacities.push(flags[flags.indexOf("-size") + 1]!);
+      throw intercepted;
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    assert.throws(
+      () => mountReadOnlyImage("image", "source", "mount", "cwd", { executable: true }),
+      intercepted,
+    );
+    assert.throws(
+      () =>
+        mountReadOnlyImage("image", "source", "mount", "cwd", {
+          executable: true,
+          imageSizeMiB: 512,
+        }),
+      intercepted,
+    );
+    assert.throws(
+      () =>
+        mountReadOnlyImage("image", "source", "mount", "cwd", {
+          executable: true,
+          imageSizeMiB: 1024,
+        }),
+      intercepted,
+    );
+    assert.deepEqual(capacities, ["256m", "512m", "1024m"]);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+it("rejects executable image sizes before starting a native command", (t) => {
+  const mock = t.mock.method(childProcess, "execFileSync", () => {
+    throw new Error("Unexpected native command for an invalid image request");
+  });
+  syncBuiltinESMExports();
+  try {
+    for (const size of [255, 1025, 512.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.throws(
+        () =>
+          mountReadOnlyImage("image", "source", "mount", "cwd", {
+            executable: true,
+            imageSizeMiB: size,
+          }),
+        /Invalid executable image size/,
+      );
+    }
+    assert.throws(
+      () =>
+        mountReadOnlyImage("image", "source", "mount", "cwd", {
+          executable: false,
+          imageSizeMiB: 512,
+        }),
+      /Invalid executable image size/,
+    );
+    assert.equal(mock.mock.callCount(), 0);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 const dissent =
   "The operation could not be completed. (com.apple.DiskImages2.ErrorDomain error 156.)";
 
