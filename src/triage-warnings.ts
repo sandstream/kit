@@ -68,6 +68,20 @@ function npmTool(tool: string): string {
  * `ran` holds the `npm:<name>` tools an `npx` or `npm exec` segment runs: the command picks their
  * bin, so their npx bin warnings (a bin the command does not run) are left out.
  */
+/** A passing verdict's warnings, without the npx bin warnings of a package the command runs. */
+function shownWarnings(v: WarnedVerdict, ran: ReadonlySet<string>): string[] {
+  if (v.decision !== "pass") return [];
+  return (v.warnings ?? []).filter((w) => !(NPX_BIN.test(w) && ran.has(npmTool(v.tool))));
+}
+
+/** The `npm:<name>` tools that the commands' npx or npm exec segments run. */
+export async function runnerTools(commands: readonly string[]): Promise<Set<string>> {
+  const { parseInstallCommand } = await import("./install-gate.js");
+  return new Set(
+    commands.flatMap((c) => parseInstallCommand(c).runnerPackages.map((n) => `npm:${n}`)),
+  );
+}
+
 export function passWarningLines(
   label: string,
   verdicts: readonly WarnedVerdict[],
@@ -77,9 +91,7 @@ export function passWarningLines(
   const lines: string[] = [];
   const folded = new Map<string, string[]>();
   for (const v of verdicts) {
-    if (v.decision !== "pass") continue;
-    for (const w of v.warnings ?? []) {
-      if (NPX_BIN.test(w) && ran.has(npmTool(v.tool))) continue;
+    for (const w of shownWarnings(v, ran)) {
       const kind = fold ? lowSignalKind(w) : null;
       if (kind) folded.set(kind, [...(folded.get(kind) ?? []), v.tool]);
       else lines.push(`${label}: warning: ${v.tool}: ${w}`);
