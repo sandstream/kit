@@ -36,8 +36,9 @@ _JS_COMMENT = re.compile(r"^\s*(?://|/\*|\*)")
 # such as "uvx (pinned, nothing installed)" in a log line, does not.
 _SPEC_START = re.compile(r"[\w@.~/]")
 # No npm or PyPI name ends in a comma: "npm's npx cache, which" is prose, the comma is the
-# sentence's (kit-research `100x-engineer-skill-vs-kit`).
-_NOT_A_SPEC = re.compile(r",$")
+# sentence's (kit-research `100x-engineer-skill-vs-kit`). Nor in `.`, `:`, `;`, `!` or `?`: "sat in
+# the npx cache." and "in the npx cache:" are a sentence (kit-research `trail-of-bits-skills-vs-kit`).
+_NOT_A_SPEC = re.compile(r"[,.:;!?]$")
 _SHELL = r"(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da|k)?sh(?![\w.-])"
 PIPE_TO_SHELL = (
     # curl ... | sh, wget -qO- ... | sudo bash  (stops at the first pipe, so `||` never matches)
