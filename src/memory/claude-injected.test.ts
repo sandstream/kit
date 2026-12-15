@@ -48,7 +48,7 @@ describe("Claude Code injected user records", () => {
       user("u2", "2026-12-15T09:00:02Z", NOTICE, { isMeta: true }),
       user("u3", "2026-12-15T09:00:03Z", TASK),
       user("u4", "2026-12-15T09:00:04Z", SUMMARY, { isCompactSummary: true }),
-      user("u5", "2026-12-15T09:00:05Z", [{ type: "text", text: "Kör" }]),
+      user("u5", "2026-12-15T09:00:05Z", [{ type: "text", text: "go ahead" }]),
     ].join("\n");
     writeFileSync(join(dir, "sess-inj.jsonl"), lines);
     process.env.KIT_CLAUDE_DIR = tmp;
@@ -69,7 +69,7 @@ describe("Claude Code injected user records", () => {
     }>;
     assert.deepEqual(
       rows.map((r) => [r.uuid, r.content]),
-      [["u5", "Kör"]],
+      [["u5", "go ahead"]],
     );
     db.close();
   });
@@ -87,7 +87,7 @@ describe("Claude Code injected user records", () => {
     assert.equal(isClaudeInjectedUserRecord({ isMeta: true }, PEER), true);
     assert.equal(isClaudeInjectedUserRecord({ isCompactSummary: true }, SUMMARY), true);
     assert.equal(isClaudeInjectedUserRecord({}, `  ${TASK}\n`), true);
-    assert.equal(isClaudeInjectedUserRecord({ isMeta: false }, "Kör"), false);
+    assert.equal(isClaudeInjectedUserRecord({ isMeta: false }, "go ahead"), false);
     assert.equal(
       isClaudeInjectedUserRecord({}, "why did a <task-notification> say failed?"),
       false,
