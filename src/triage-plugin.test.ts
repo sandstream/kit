@@ -163,6 +163,25 @@ describe("kit triage skill: prose that names a package runner", () => {
       /scripts\/doctor\.mjs:2: `npx @acme\/tool` runs the newest published version/,
     );
   });
+
+  it("does not read a word that ends a sentence or a clause as a package", async (t) => {
+    // kit-research trail-of-bits-skills-vs-kit: a Python docstring said "in the npx cache:" and
+    // "sat in the npx cache." No npm or PyPI name ends in `.`, `:`, `;`, `!` or `?`.
+    const out = await triagePlugin(t, {
+      "SKILL.md": SKILL,
+      "scripts/merge.py": [
+        '"""It depended on whether that package was in the npx cache: the two backends',
+        "differ. The result depended on whether it sat in the npx cache. Only Python dedups;",
+        'or npx help!"""',
+        'subprocess.run(["sh", "-c", "npx @acme/tool"])',
+        "",
+      ].join("\n"),
+    });
+    if (out === null) return;
+    assert.doesNotMatch(out, /`npx cache[:.]`/, out);
+    assert.doesNotMatch(out, /`npx help!`/, out);
+    assert.match(out, /scripts\/merge\.py:4: `npx @acme\/tool` runs the newest published version/);
+  });
 });
 
 // kit-research 100x-engineer-skill-vs-kit: a pack whose plugin directory takes no script files
