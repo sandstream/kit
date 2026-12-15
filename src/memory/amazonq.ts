@@ -11,10 +11,25 @@
  *     transcript: [String] }
  *
  * We index the structured `history` user/assistant turns (project-scoped via the
- * key path), tag harness="amazon-q", and synthesize stable uuids. The inner
- * message-content shape is extracted DEFENSIVELY (string | {content|text|prompt}
- * | array) so an enum/wrapper variant degrades to "no text" rather than wrong
- * text. Read-only, idempotent, fail-safe, no model calls.
+ * key path), tag harness="amazon-q", and synthesize stable uuids. Read-only,
+ * idempotent, fail-safe, no model calls.
+ *
+ * Message shapes (crates/chat-cli/src/cli/chat/message.rs, 15cc8f3c). Both enums
+ * have no serde attribute, so serde tags them externally:
+ *
+ *   user:      { additional_context, env_context, timestamp, images,
+ *                content: { Prompt: { prompt } }
+ *                       | { CancelledToolUses: { prompt: string|null, tool_use_results } }
+ *                       | { ToolUseResults: { tool_use_results } } }
+ *   assistant: { Response: { message_id, content } }
+ *            | { ToolUse: { message_id, content, tool_uses } }
+ *
+ * Only the typed `prompt` is the person's words. `additional_context` (context
+ * files, hook output), `env_context` and tool results are written by the
+ * harness and are never stored as role user. A history entry is
+ * `{ user, assistant, request_metadata }` since 398a011e (2025-07-22) and the
+ * tuple `[user, assistant]` from 99fe1dbc (2025-05-12, persistence) until then.
+ * An unknown variant yields no text rather than wrong text.
  */
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -41,34 +56,41 @@ function getAmazonQDb(): string {
   return process.env.KIT_AMAZONQ_DB ?? join(dataLocalDir(), "amazon-q", "data.sqlite3");
 }
 
-/** Defensively pull message text from a string | {content|text|prompt} | array. */
-function textOf(node: unknown, depth = 0): string {
-  if (typeof node === "string") return node;
-  if (depth > 3 || node === null || typeof node !== "object") return "";
-  if (Array.isArray(node)) {
-    return node
-      .map((n) => textOf(n, depth + 1))
-      .filter(Boolean)
-      .join("\n");
-  }
-  const obj = node as Record<string, unknown>;
-  for (const field of ["content", "text", "prompt"]) {
-    const v = obj[field];
-    if (typeof v === "string" && v.trim()) return v;
-    if (v && typeof v === "object") {
-      const nested = textOf(v, depth + 1);
-      if (nested) return nested;
-    }
-  }
-  return "";
+type Obj = Record<string, unknown>;
+
+function asObj(v: unknown): Obj | undefined {
+  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : undefined;
+}
+
+/** The person's typed prompt: `Prompt.prompt` or `CancelledToolUses.prompt`; nothing else. */
+function userPrompt(user: unknown): string {
+  const content = asObj(asObj(user)?.content);
+  const variant = asObj(content?.Prompt) ?? asObj(content?.CancelledToolUses);
+  const prompt = variant?.prompt;
+  return typeof prompt === "string" ? prompt : "";
+}
+
+/** The reply text of `Response` or `ToolUse`. */
+function assistantText(assistant: unknown): string {
+  const msg = asObj(assistant);
+  const variant = asObj(msg?.Response) ?? asObj(msg?.ToolUse);
+  const content = variant?.content;
+  return typeof content === "string" ? content : "";
 }
 
 interface HistoryEntry {
   user?: unknown;
   assistant?: unknown;
 }
+
+/** `{ user, assistant }`, or the older tuple `[user, assistant]`. */
+function entryParts(entry: unknown): HistoryEntry {
+  if (Array.isArray(entry)) return { user: entry[0], assistant: entry[1] };
+  return asObj(entry) ?? {};
+}
+
 interface ConversationState {
-  history?: HistoryEntry[];
+  history?: unknown[];
 }
 
 function indexConversation(db: DatabaseSync, key: string, value: string): { messages: number } {
@@ -86,8 +108,9 @@ function indexConversation(db: DatabaseSync, key: string, value: string): { mess
   upsertSession(db, { sessionId, harness: "amazon-q", project: cwd ? undefined : key });
 
   let messages = 0;
-  state.history.forEach((entry, idx) => {
-    const userText = textOf(entry?.user).trim();
+  state.history.forEach((raw, idx) => {
+    const entry = entryParts(raw);
+    const userText = userPrompt(entry.user).trim();
     if (userText) {
       const added = insertMessage(db, {
         uuid: `amazon-q:${key}:${idx}:user`,
@@ -99,14 +122,14 @@ function indexConversation(db: DatabaseSync, key: string, value: string): { mess
       });
       if (added) messages++;
     }
-    const assistantText = textOf(entry?.assistant).trim();
-    if (assistantText) {
+    const replyText = assistantText(entry.assistant).trim();
+    if (replyText) {
       const added = insertMessage(db, {
         uuid: `amazon-q:${key}:${idx}:assistant`,
         sessionId,
         type: "assistant",
         role: "assistant",
-        content: assistantText,
+        content: replyText,
         cwd,
       });
       if (added) messages++;

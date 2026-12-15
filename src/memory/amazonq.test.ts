@@ -8,6 +8,22 @@ import { openMemoryDb, getStats, searchMessages } from "./db.js";
 import { indexAmazonQSessions } from "./amazonq.js";
 import { rmTemp } from "../temp-cleanup.test-support.js";
 
+// A ConversationState in the CLI's externally tagged serde shape
+// (amazonq-real-format.test.ts covers every variant).
+const conversation = {
+  history: [
+    {
+      user: { additional_context: "", content: { Prompt: { prompt: "february deploy question" } } },
+      assistant: { Response: { message_id: "a1", content: "the deploy answer" } },
+    },
+    {
+      user: { additional_context: "", content: { Prompt: { prompt: "" } } }, // empty user → skipped
+      assistant: { Response: { message_id: "a2", content: "second assistant turn" } },
+    },
+  ],
+  transcript: ["> february deploy question", "the deploy answer"],
+};
+
 describe("memory amazon-q parser", () => {
   let tmp: string;
   let fixture: string;
@@ -19,24 +35,7 @@ describe("memory amazon-q parser", () => {
     const src = new DatabaseSync(fixture);
     src.exec("CREATE TABLE conversations (key TEXT PRIMARY KEY, value TEXT)");
     const ins = src.prepare("INSERT INTO conversations (key, value) VALUES (?, ?)");
-    // value = JSON ConversationState. user.content as a string; assistant.content
-    // wrapped in an object to exercise the defensive extractor.
-    ins.run(
-      "/Users/me/dev/api",
-      JSON.stringify({
-        history: [
-          {
-            user: { content: "february deploy question" },
-            assistant: { content: { text: "the deploy answer" } },
-          },
-          {
-            user: { content: "" }, // empty user → skipped, assistant still indexed
-            assistant: { content: "second assistant turn" },
-          },
-        ],
-        transcript: ["> february deploy question", "the deploy answer"],
-      }),
-    );
+    ins.run("/Users/me/dev/api", JSON.stringify(conversation));
     src.close();
     process.env.KIT_AMAZONQ_DB = fixture;
   });
@@ -47,7 +46,7 @@ describe("memory amazon-q parser", () => {
     rmTemp(tmp);
   });
 
-  it("indexes history turns (defensive content extraction), project-scopes via key, tags harness=amazon-q", () => {
+  it("indexes history turns, project-scopes via key, tags harness=amazon-q", () => {
     const db = openMemoryDb(":memory:");
     const res = indexAmazonQSessions(db);
     // turn 1: user + assistant (2); turn 2: empty user skipped + assistant (1) = 3
@@ -60,7 +59,6 @@ describe("memory amazon-q parser", () => {
     assert.equal(session?.harness, "amazon-q");
 
     assert.equal(searchMessages(db, "february").length, 1);
-    // nested {content:{text}} was extracted
     assert.equal(searchMessages(db, "deploy answer").length, 1);
     // project-scoped via the conversation key path
     assert.equal(searchMessages(db, "assistant", { projectPath: "/Users/me/dev/api" }).length, 1);
