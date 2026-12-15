@@ -64,6 +64,18 @@ function asHistory(parsed: unknown): GeminiContent[] | null {
   return null;
 }
 
+/**
+ * Gemini CLI opens every chat with a user-role turn it writes itself ("This is the Gemini CLI.
+ * We are setting up the context for our chat. …", inside `<session_context>` in newer builds),
+ * and `/chat save` keeps it in the checkpoint. It is the harness's context, not the person's words.
+ */
+const GEMINI_SESSION_CONTEXT =
+  /^(?:<session_context>\s*)?This is the Gemini CLI\. We are setting up the context for our chat\./;
+
+export function isGeminiSessionContext(text: string): boolean {
+  return GEMINI_SESSION_CONTEXT.test(text.trimStart());
+}
+
 /** Map a Gemini role/sender to the store's user|assistant. */
 function roleOf(raw: string | undefined): "user" | "assistant" {
   return raw === "user" ? "user" : "assistant"; // 'model'/'gemini'/etc → assistant
@@ -115,7 +127,7 @@ function indexCheckpoint(db: DatabaseSync, filepath: string): { messages: number
   history.forEach((c, idx) => {
     if (c?.role !== "user" && c?.role !== "model") return; // skip non-turn entries
     const text = partsText(c.parts);
-    if (!text) return;
+    if (!text || (c.role === "user" && isGeminiSessionContext(text))) return;
     const added = insertMessage(db, {
       uuid: `gemini:ckpt:${basename(filepath)}:${idx}`,
       sessionId,
