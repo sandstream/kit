@@ -127,7 +127,8 @@ export function surfaceFailureHints(changed, output) {
   return surfaceTestsFor(norm)
     .filter((entry) => entry.fix)
     .filter((entry) => {
-      const name = entry.test.replace(/^.*\//, "").replace(/\.ts$/, ".js").replace(/\./g, "\\.");
+      const file = entry.test.replace(/^.*\//, "").replace(/\.ts$/, ".js");
+      const name = file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       return new RegExp(`[/\\\\]${name}:\\d+:\\d+`).test(output);
     })
     .map((entry) => `  ${entry.test}: ${entry.fix}`);
