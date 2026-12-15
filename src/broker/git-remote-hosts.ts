@@ -154,17 +154,54 @@ function parseSegment(segment: string, cwd: string): GitInvocation | null {
   };
 }
 
+/** A redirection operator and an unquoted target at the start of a word: `2>&1`, `> out`, `&>log`. */
+const REDIRECTION = /^(?:\d*|&)(?:>>?|<)(?:&(?:\d+|-)|\s*[^\s&|;<>'"`$\\]+)(?=$|[\s;&|])/;
+
 /**
- * A redirection and its target: `2>&1`, `>&2`, `> out.txt`, `2>/dev/null`, `&> log`, `>>log`, `< in`.
- * It is removed before the command is split, because the `&` of `2>&1` is not a separator and its
- * target is not a git argument (kit-research `trail-of-bits-skills-vs-kit`).
+ * The command without its redirections (`2>&1`, `> out.txt`, `2>/dev/null`, `&> log`, `< in`). The
+ * `&` of `2>&1` is not a separator and a redirection target is not a git argument (kit-research
+ * `trail-of-bits-skills-vs-kit`). Only a redirection outside quotes, at the start of a word, with a
+ * plain target is removed: anything else stays, so the gate reads it as before and fails closed.
  */
-const REDIRECTION = /(^|\s)(?:\d*|&)(?:>>?|<)(?:&(?:\d+|-)|\s*[^\s&|;<>]+)/g;
+export function stripRedirections(command: string): string {
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (quote) {
+      if (c === "\\" && quote === '"') {
+        out += c + (command[i + 1] ?? "");
+        i++;
+      } else {
+        if (c === quote) quote = "";
+        out += c;
+      }
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      quote = c;
+      out += c;
+      continue;
+    }
+    if (c === "\\") {
+      out += c + (command[i + 1] ?? "");
+      i++;
+      continue;
+    }
+    const m = i === 0 || /\s/.test(command[i - 1]) ? REDIRECTION.exec(command.slice(i)) : null;
+    if (m) {
+      i += m[0].length - 1;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
 
 /** Every git network invocation in a shell command (split on shell separators). */
 export function findGitNetworkCommands(command: string, cwd: string): GitInvocation[] {
   const out: GitInvocation[] = [];
-  for (const segment of command.replace(REDIRECTION, "$1").split(/&&|\|\||[;\n|&]/)) {
+  for (const segment of stripRedirections(command).split(/&&|\|\||[;\n|&]/)) {
     const inv = parseSegment(segment, cwd);
     if (inv) out.push(inv);
   }

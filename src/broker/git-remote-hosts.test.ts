@@ -6,6 +6,7 @@ import {
   gitUrlHost,
   isGitUrl,
   resolveGitTargets,
+  stripRedirections,
   type GitRunner,
 } from "./git-remote-hosts.js";
 
@@ -88,6 +89,16 @@ describe("findGitNetworkCommands", () => {
     assert.deepEqual(pos("git fetch 2>/dev/null upstream"), [["upstream"]]);
     assert.deepEqual(pos("git ls-remote origin &> log.txt"), [["origin"]]);
     assert.deepEqual(pos("git fetch origin >>log 2>&1; git pull"), [["origin"], []]);
+  });
+
+  it("keeps a redirection inside quotes or with a quoted target, so the gate reads it as before", () => {
+    assert.equal(stripRedirections(`git push 'a >' evil`), `git push 'a >' evil`);
+    assert.equal(stripRedirections(`git push ">x" evil`), `git push ">x" evil`);
+    assert.equal(stripRedirections(`git push >"x y" evil`), `git push >"x y" evil`);
+    assert.equal(stripRedirections(`git push >$OUT evil`), `git push >$OUT evil`);
+    assert.equal(stripRedirections(`git push a\\>b evil`), `git push a\\>b evil`);
+    assert.equal(stripRedirections(`git push x>y evil`), `git push x>y evil`);
+    assert.equal(stripRedirections(`git push origin 2>&1 >log`), `git push origin  `);
   });
 
   it("follows -C to the repository it names", () => {
