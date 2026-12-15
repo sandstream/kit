@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -153,6 +153,60 @@ describe("scripts/test.mjs", () => {
   });
 });
 
+const { needsSecondaryMatrix, diffChangedFiles } = (await import(
+  pathToFileURL(join(ROOT, "scripts", "ci-scope.mjs")).href
+)) as {
+  needsSecondaryMatrix: (input: {
+    eventName?: string;
+    changedFiles?: readonly string[] | null;
+    focused?: boolean;
+  }) => boolean;
+  diffChangedFiles: (base: string, head: string, cwd?: string) => string[] | null;
+};
+
+function collectTestFiles(dir: string, prefix: string): string[] {
+  if (!existsSync(dir)) return [];
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const abs = join(dir, entry.name);
+    const rel = `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) out.push(...collectTestFiles(abs, rel));
+    else if (entry.name.endsWith(".test.js")) out.push(rel);
+  }
+  return out;
+}
+
+function collectAllCompiledTests(): string[] {
+  const root = collectTestFiles(join(ROOT, "dist"), "dist");
+  const pkgsDir = join(ROOT, "packages");
+  const workspace: string[] = [];
+  if (existsSync(pkgsDir)) {
+    for (const pkg of readdirSync(pkgsDir, { withFileTypes: true })) {
+      if (!pkg.isDirectory()) continue;
+      workspace.push(
+        ...collectTestFiles(join(pkgsDir, pkg.name, "dist"), `packages/${pkg.name}/dist`),
+      );
+    }
+  }
+  return [...root, ...workspace];
+}
+
+function partitionIssues(
+  expected: readonly string[],
+  shards: readonly (readonly string[])[],
+): { missing: string[]; duplicates: string[] } {
+  const counts = new Map<string, number>();
+  for (const shard of shards) {
+    for (const file of shard) counts.set(file, (counts.get(file) ?? 0) + 1);
+  }
+  const missing = expected.filter((file) => !counts.has(file)).sort();
+  const duplicates = [...counts.entries()]
+    .filter(([, count]) => count > 1)
+    .map(([file]) => file)
+    .sort();
+  return { missing, duplicates };
+}
+
 describe("scripts/test-weights.json", () => {
   // A weight for a deleted test file balances nothing and hides how stale the table is. The
   // timings themselves come only from the Windows workflow (time_files=true); this checks names.
@@ -169,5 +223,82 @@ describe("scripts/test-weights.json", () => {
       (compiled) => !existsSync(join(ROOT, ...sourceOf(compiled).split("/"))),
     );
     assert.deepEqual(gone, [], "remove these entries from scripts/test-weights.json");
+  });
+});
+
+describe("CI matrix partitions of 6 and 8 against compiled root and workspace tests", () => {
+  const table = JSON.parse(readFileSync(join(ROOT, "scripts", "test-weights.json"), "utf8")) as {
+    files: Record<string, number>;
+  };
+  const compiled = collectAllCompiledTests();
+  const realSize = (f: string) => {
+    const p = join(ROOT, ...f.split("/"));
+    return existsSync(p) ? statSync(p).size : 1024;
+  };
+  const weight = weightFrom(table, realSize);
+
+  it("partitions every compiled root and workspace test file exactly once across 6 and 8 shards", () => {
+    assert.ok(
+      compiled.some((f) => f.startsWith("dist/")),
+      "must include compiled root tests",
+    );
+    assert.ok(
+      compiled.some((f) => f.startsWith("packages/")),
+      "must include compiled workspace tests",
+    );
+    for (const total of [6, 8]) {
+      const shards = Array.from({ length: total }, (_, i) =>
+        selectShard(compiled, { index: i + 1, total }, weight),
+      );
+      for (const s of shards) assert.ok(s.length >= 1, `empty shard in ${total}-way split`);
+      assert.deepEqual(partitionIssues(compiled, shards), { missing: [], duplicates: [] });
+    }
+  });
+
+  it("places a brand-new unmeasured test file into exactly one shard for both 6 and 8", () => {
+    const withNew = [...compiled, "dist/unmeasured-new-suite.test.js"];
+    for (const total of [6, 8]) {
+      const shards = Array.from({ length: total }, (_, i) =>
+        selectShard(withNew, { index: i + 1, total }, weight),
+      );
+      assert.deepEqual(partitionIssues(withNew, shards), { missing: [], duplicates: [] });
+    }
+  });
+
+  it("detects missing files and duplicate files across shards", () => {
+    const shards6 = Array.from({ length: 6 }, (_, i) =>
+      selectShard(compiled, { index: i + 1, total: 6 }, weight),
+    );
+    const dropped = partitionIssues(compiled, shards6.slice(0, 5));
+    assert.ok(dropped.missing.length > 0, "dropping a shard must report missing files");
+    const duped = partitionIssues(compiled, [
+      [...shards6[0]!, shards6[1]![0]!],
+      ...shards6.slice(1),
+    ]);
+    assert.deepEqual(duped.duplicates, [shards6[1]![0]!]);
+  });
+});
+
+describe("CI scope fail-closed and workflow matrix invariants", () => {
+  it("fails closed on bad scope data and retains 6/8 matrices, Windows ACL check, and windows-native", () => {
+    assert.equal(needsSecondaryMatrix({ eventName: "pull_request", changedFiles: null }), true);
+    assert.equal(needsSecondaryMatrix({ eventName: "pull_request", changedFiles: [] }), true);
+    assert.equal(needsSecondaryMatrix({ eventName: "push", changedFiles: ["README.md"] }), true);
+    assert.equal(
+      needsSecondaryMatrix({ eventName: "pull_request", changedFiles: ["docs/../src/a.ts"] }),
+      true,
+    );
+    assert.equal(
+      needsSecondaryMatrix({ eventName: "pull_request", changedFiles: [".claude/commands/x.md"] }),
+      true,
+    );
+    assert.equal(diffChangedFiles("not-a-sha", "also-bad", ROOT), null);
+
+    const ciYml = readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8");
+    const winYml = readFileSync(join(ROOT, ".github", "workflows", "windows.yml"), "utf8");
+    assert.match(ciYml, /shard:\s*\[1,\s*2,\s*3,\s*4,\s*5,\s*6\]/);
+    assert.match(winYml, /shard:\s*\[1,\s*2,\s*3,\s*4,\s*5,\s*6,\s*7,\s*8\]/);
+    assert.match(winYml, /dist\/memory\/pal-authority-windows\.test\.js/);
+    assert.match(winYml, /^\s{2}windows-native:/m);
   });
 });
