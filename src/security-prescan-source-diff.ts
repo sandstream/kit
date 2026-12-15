@@ -26,6 +26,10 @@ function occurrences(row: PrescanFinding): OccurrenceSource[] | undefined {
   return count === undefined || count === sources.data.length ? sources.data : undefined;
 }
 
+export function hasComparableGitleaksLocations(row: PrescanFinding): boolean {
+  return row.evidenceStatus === "complete" && occurrences(row) !== undefined;
+}
+
 function identity({ revision, evidence }: OccurrenceSource): string {
   const { file, line, pattern } = evidence.locations[0];
   return JSON.stringify([revision.toLowerCase(), file, line, pattern]);

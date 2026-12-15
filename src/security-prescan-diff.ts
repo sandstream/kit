@@ -1,4 +1,8 @@
-import { splitGitleaksOccurrences } from "./security-prescan-source-diff.js";
+import type { PrescanCoverageWitness } from "./security-prescan-coverage-io.js";
+import {
+  hasComparableGitleaksLocations,
+  splitGitleaksOccurrences,
+} from "./security-prescan-source-diff.js";
 import type { PrescanFinding, PrescanReport } from "./security-prescan.js";
 
 export interface PrescanDiff {
@@ -45,7 +49,35 @@ function findingMap(report: PrescanReport): Map<string, PrescanFinding> {
   return rows;
 }
 
+function availableScopes(report: PrescanReport): Map<string, PrescanCoverageWitness | undefined> {
+  const blocked = new Set(
+    report.findings
+      .filter(
+        (finding) =>
+          gitleaksCoverageGap(finding) ||
+          (finding.category === "secret-leak" && !hasComparableGitleaksLocations(finding)),
+      )
+      .map(({ repo }) => repo),
+  );
+  const scopes = new Map<string, PrescanCoverageWitness | undefined>();
+  for (const witness of report.gitleaksCoverage ?? []) {
+    const { repo } = witness;
+    scopes.set(repo, scopes.has(repo) || blocked.has(repo) ? undefined : witness);
+  }
+  return scopes;
+}
+
+function matchingScope(
+  before: PrescanCoverageWitness | undefined,
+  after: PrescanCoverageWitness | undefined,
+): boolean {
+  return !!before && !!after && before.scope === after.scope && before.history === after.history;
+}
+
 function comparePrescanCoverage(a: PrescanReport, b: PrescanReport) {
+  const baseline = availableScopes(a);
+  const latest = availableScopes(b);
+  const chronological = Date.parse(b.startedAt) > Date.parse(a.finishedAt);
   const gaps = new Map(b.findings.filter(gitleaksCoverageGap).map((f) => [f.repo, f]));
   const reportGaps: NonNullable<PrescanDiff["reportGaps"]> = [];
   if (a.readGap) reportGaps.push({ report: "baseline", status: a.readGap });
@@ -55,7 +87,12 @@ function comparePrescanCoverage(a: PrescanReport, b: PrescanReport) {
 
   function recordAbsence(f: PrescanFinding): void {
     const historical = f.category === "secret-leak";
-    if (!historical && reportGaps.length === 0) {
+    const comparable =
+      historical &&
+      chronological &&
+      hasComparableGitleaksLocations(f) &&
+      matchingScope(baseline.get(f.repo), latest.get(f.repo));
+    if ((!historical || comparable) && reportGaps.length === 0) {
       removed.push(f);
       return;
     }
@@ -135,12 +172,23 @@ function renderCoverageNotes(diff: PrescanDiff): string[] {
   return lines;
 }
 
+function appendRemoved(lines: string[], findings: PrescanFinding[], title: string): void {
+  if (!findings.length) return;
+  lines.push(`## ${title} (${findings.length})`, "");
+  for (const f of findings) {
+    lines.push(`### ${f.repo} — ${f.category} (was ${f.severity})`, f.detail, "");
+  }
+}
+
 export function renderDiff(diff: PrescanDiff): string {
+  const ordinary = diff.removed.filter(({ category }) => category !== "secret-leak");
+  const history = diff.removed.filter(({ category }) => category === "secret-leak");
+  const removalLabel = history.length ? "Removed" : "Removed (fixed)";
   const lines: string[] = [];
   lines.push(`# kit prescan diff`);
   lines.push("");
   lines.push(`- **Added (regressions)**: ${diff.added.length}`);
-  lines.push(`- **Removed (fixed)**: ${diff.removed.length}`);
+  lines.push(`- **${removalLabel}**: ${diff.removed.length}`);
   lines.push(`- **Unchanged (persistent)**: ${diff.unchanged.length}`);
   lines.push("");
 
@@ -158,15 +206,8 @@ export function renderDiff(diff: PrescanDiff): string {
     }
   }
 
-  if (diff.removed.length) {
-    lines.push(`## FIXED — gone since baseline (${diff.removed.length})`);
-    lines.push("");
-    for (const f of diff.removed) {
-      lines.push(`### ${f.repo} — ${f.category} (was ${f.severity})`);
-      lines.push(f.detail);
-      lines.push("");
-    }
-  }
+  appendRemoved(lines, ordinary, "FIXED — gone since baseline");
+  appendRemoved(lines, history, "ABSENT FROM COMPARABLE SCAN");
 
   if (!diff.added.length && !diff.removed.length && !gaps.length) {
     lines.push(`## No drift`);
