@@ -15,6 +15,11 @@ import type { LockPkg } from "./supply-chain.js";
 import type { ScanScopeGap } from "./scan-plan.js";
 import { isQuantumVulnerable, type CryptoUse } from "./crypto-inventory.js";
 import {
+  SARIF_REPORTED_SEMGREP_MARKS_PROPERTY,
+  type SemgrepReportedMark,
+} from "./semgrep-reported-marks.js";
+
+import {
   SARIF_FINDING_SOURCES_PROPERTY,
   SARIF_REPORTED_SOURCES_PROPERTY,
   SARIF_SOURCE_PATTERN_PROPERTY,
@@ -179,6 +184,7 @@ export function toSarif(
   executionSuccessful?: boolean,
   scannerCoverage?: readonly DeclaredScannerCoverage[],
   scopeGaps?: readonly ScanScopeGap[],
+  reportedMarks?: readonly SemgrepReportedMark[],
 ): unknown {
   const rules = [...new Map(findings.map((f) => [f.name, f])).values()].map((f) => ({
     id: f.name,
@@ -197,6 +203,7 @@ export function toSarif(
   const properties = {
     ...(scannerCoverage?.length ? { scannerCoverage } : {}),
     ...(scopeGaps?.length ? { scopeGaps } : {}),
+    ...(reportedMarks?.length ? { [SARIF_REPORTED_SEMGREP_MARKS_PROPERTY]: reportedMarks } : {}),
   };
   return {
     version: "2.1.0",

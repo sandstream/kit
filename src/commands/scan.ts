@@ -431,6 +431,7 @@ async function withExploitIntel(
 
 async function printVerdict(v: ScanVerdict): Promise<void> {
   const completed = hasCompletedScan(v.runs);
+  const reportedMarks = v.runs.flatMap((run) => run.reportedMarks ?? []);
   const coverage =
     completed && v.gate.failures.length === 0 && v.gate.warnings.length === 0
       ? undefined
@@ -444,7 +445,11 @@ async function printVerdict(v: ScanVerdict): Promise<void> {
       reportGap,
     }));
     console.log(
-      JSON.stringify(toSarif(v.findings, coverage === undefined, scanners, v.scopeGaps), null, 2),
+      JSON.stringify(
+        toSarif(v.findings, coverage === undefined, scanners, v.scopeGaps, reportedMarks),
+        null,
+        2,
+      ),
     );
     return;
   }
@@ -475,7 +480,7 @@ async function printVerdict(v: ScanVerdict): Promise<void> {
   );
   printRuns(v.runs);
   console.log("");
-  printFindings(v.findings, v.suppressed, completed, v.scopeGaps.length > 0);
+  printFindings(v.findings, v.suppressed, completed, v.scopeGaps.length > 0, reportedMarks.length);
   const kev = v.findings.filter((f) => f.kev).length;
   if (v.bad > 0) {
     console.log(
@@ -500,6 +505,10 @@ function printRuns(runs: ScannerRun[]): void {
           ? `${r.status}: ${r.reason}`
           : r.status;
     console.log(`  ${mark} ${r.id}  ${c.dim}${note}${c.reset}`);
+    if (r.reportedMarks?.length)
+      console.log(
+        `    ${c.yellow}${r.reportedMarks.length} reported unverified suppression mark(s)${c.reset}`,
+      );
   }
 }
 
@@ -518,28 +527,33 @@ function reportedBy(m: MergedFinding, key: string): string {
   return `[${m.scanners.join(", ")}: ${same}, not independent confirmations]`;
 }
 
+function printEmptyFindings(
+  suppressed: number,
+  completed: boolean,
+  scopeIncomplete: boolean,
+  reportedMarks: number,
+): void {
+  if (!completed) return console.log("  No scanner completed. Scan coverage is unverified.");
+  if (scopeIncomplete)
+    return console.log(
+      `  ${c.yellow}Scan coverage is incomplete. No findings from the completed scans.${c.reset}`,
+    );
+  if (reportedMarks > 0)
+    return console.log("  No active findings. Review the reported unverified suppression marks.");
+  console.log(
+    `  ${c.green}no findings${suppressed > 0 ? " (after baseline)" : " from the scanners that ran"}${c.reset}`,
+  );
+}
+
 function printFindings(
   findings: MergedFinding[],
   suppressed: number,
   completed: boolean,
   scopeIncomplete: boolean,
+  reportedMarks: number,
 ): void {
-  if (findings.length === 0) {
-    if (!completed) {
-      console.log("  No scanner completed. Scan coverage is unverified.");
-      return;
-    }
-    if (scopeIncomplete) {
-      console.log(
-        `  ${c.yellow}Scan coverage is incomplete. No findings from the completed scans.${c.reset}`,
-      );
-      return;
-    }
-    console.log(
-      `  ${c.green}no findings${suppressed > 0 ? " (after baseline)" : " from the scanners that ran"}${c.reset}`,
-    );
-    return;
-  }
+  if (findings.length === 0)
+    return printEmptyFindings(suppressed, completed, scopeIncomplete, reportedMarks);
   for (const m of findings) {
     const sev = m.severity ?? "low";
     const color =
