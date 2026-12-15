@@ -1563,8 +1563,19 @@
       "x-kit-stability": "stable"
     },
     "insight": {
-      "kind": "command",
-      "summary": "Deterministic lifecycle insight (unused: loaded-but-never-called MCP servers, from the transcript index; --json)",
+      "commands": {
+        "wait": {
+          "kind": "command",
+          "summary": "Agent time vs time waiting on you, from the memory index: per harness, the turns (a prompt you typed to the agent's last message before your next one), the agent's time and the time until your next prompt (share, median, p90). Subagent sessions are left out; waits include nights. kit insight wait [--json]",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "human",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "experimental"
+        }
+      },
+      "kind": "group",
+      "summary": "Deterministic lifecycle insight from the transcript index (unused: loaded-but-never-called MCP servers; wait: agent time vs time waiting on you; --json)",
       "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
