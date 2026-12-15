@@ -30,6 +30,57 @@ function contents(db: ReturnType<typeof openMemoryDb>): string[] {
   return (rows as Array<{ content: string }>).map((r) => r.content);
 }
 
+function writeClineFixture(tmp: string): void {
+  const task = join(tmp, "cline", "tasks", "1765790000000");
+  mkdirSync(task, { recursive: true });
+  writeFileSync(
+    join(task, "api_conversation_history.json"),
+    JSON.stringify([
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "<task>\nrename the flag\n</task>" },
+          { type: "text", text: ENV_DETAILS },
+        ],
+      },
+      { role: "user", content: [{ type: "text", text: ENV_DETAILS }] },
+    ]),
+  );
+}
+
+function writeOpenCodeFixture(tmp: string): void {
+  const storage = join(tmp, "opencode", "storage");
+  mkdirSync(join(storage, "message", "ses_1"), { recursive: true });
+  mkdirSync(join(storage, "part", "msg_1"), { recursive: true });
+  writeFileSync(
+    join(storage, "message", "ses_1", "msg_1.json"),
+    JSON.stringify({ id: "msg_1", sessionID: "ses_1", role: "user" }),
+  );
+  const part = (id: string, text: string, synthetic?: boolean) =>
+    writeFileSync(
+      join(storage, "part", "msg_1", `${id}.json`),
+      JSON.stringify({ id, messageID: "msg_1", type: "text", text, synthetic }),
+    );
+  part("prt_1", "explain this file");
+  part("prt_2", 'Called the Read tool with the following input: {"filePath":"a.ts"}', true);
+  part("prt_3", "export const secretPlan = 1;", true);
+}
+
+function writeGeminiFixture(tmp: string): void {
+  const proj = join(tmp, "gemini", "tmp", "abc123");
+  mkdirSync(proj, { recursive: true });
+  writeFileSync(
+    join(proj, "checkpoint-work.json"),
+    JSON.stringify({
+      history: [
+        { role: "user", parts: [{ text: GEMINI_CONTEXT }] },
+        { role: "model", parts: [{ text: "Got it. Thanks for the context!" }] },
+        { role: "user", parts: [{ text: "add a test" }] },
+      ],
+    }),
+  );
+}
+
 describe("injected user-role text from other harnesses", () => {
   let tmp: string;
   const prev = {
@@ -40,52 +91,9 @@ describe("injected user-role text from other harnesses", () => {
 
   before(() => {
     tmp = mkdtempSync(join(tmpdir(), "kit-harness-inj-"));
-
-    const task = join(tmp, "cline", "tasks", "1765790000000");
-    mkdirSync(task, { recursive: true });
-    writeFileSync(
-      join(task, "api_conversation_history.json"),
-      JSON.stringify([
-        {
-          role: "user",
-          content: [
-            { type: "text", text: "<task>\nrename the flag\n</task>" },
-            { type: "text", text: ENV_DETAILS },
-          ],
-        },
-        { role: "user", content: [{ type: "text", text: ENV_DETAILS }] },
-      ]),
-    );
-
-    const storage = join(tmp, "opencode", "storage");
-    mkdirSync(join(storage, "message", "ses_1"), { recursive: true });
-    mkdirSync(join(storage, "part", "msg_1"), { recursive: true });
-    writeFileSync(
-      join(storage, "message", "ses_1", "msg_1.json"),
-      JSON.stringify({ id: "msg_1", sessionID: "ses_1", role: "user" }),
-    );
-    const part = (id: string, text: string, synthetic?: boolean) =>
-      writeFileSync(
-        join(storage, "part", "msg_1", `${id}.json`),
-        JSON.stringify({ id, messageID: "msg_1", type: "text", text, synthetic }),
-      );
-    part("prt_1", "explain this file");
-    part("prt_2", 'Called the Read tool with the following input: {"filePath":"a.ts"}', true);
-    part("prt_3", "export const secretPlan = 1;", true);
-
-    const proj = join(tmp, "gemini", "tmp", "abc123");
-    mkdirSync(proj, { recursive: true });
-    writeFileSync(
-      join(proj, "checkpoint-work.json"),
-      JSON.stringify({
-        history: [
-          { role: "user", parts: [{ text: GEMINI_CONTEXT }] },
-          { role: "model", parts: [{ text: "Got it. Thanks for the context!" }] },
-          { role: "user", parts: [{ text: "add a test" }] },
-        ],
-      }),
-    );
-
+    writeClineFixture(tmp);
+    writeOpenCodeFixture(tmp);
+    writeGeminiFixture(tmp);
     process.env.KIT_CLINE_DIR = join(tmp, "cline");
     process.env.KIT_OPENCODE_DIR = join(tmp, "opencode");
     process.env.KIT_GEMINI_DIR = join(tmp, "gemini");
