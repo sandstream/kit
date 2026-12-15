@@ -302,7 +302,7 @@ async function checkTrackedSecretFiles(repo: string): Promise<PrescanFinding[]> 
 
 // ── Check: gitleaks ────────────────────────────────────────────────────────
 
-async function checkSecretLeakage(repo: string): Promise<PrescanFinding[]> {
+async function checkSecretLeakage(repo: string) {
   const result = await runGitleaksPrescan(repo);
   const rows: PrescanFinding[] = [];
   if (result.findingSources.length) {
@@ -336,7 +336,7 @@ async function checkSecretLeakage(repo: string): Promise<PrescanFinding[]> {
       evidenceStatus: result.status,
     });
   }
-  return rows;
+  return { rows, witness: result.comparisonWitness };
 }
 
 // ── Check: branch protection + public/private (via gh CLI) ────────────────
@@ -490,6 +490,13 @@ async function checkAuditGap(repo: string): Promise<PrescanFinding[]> {
  * Built-in checks. New checks should be added here; external plugins can
  * pass additional checks via `PrescanOptions.extraChecks`.
  */
+const GITLEAKS_CHECK: PrescanCheck = {
+  name: "secret-leak",
+  tier: "default",
+  scope: "per-repo",
+  run: async (repo) => (await checkSecretLeakage(repo)).rows,
+};
+
 export const BUILTIN_CHECKS: PrescanCheck[] = [
   {
     name: "gitignore-holes",
@@ -503,12 +510,7 @@ export const BUILTIN_CHECKS: PrescanCheck[] = [
     scope: "per-repo",
     run: (repo) => checkTrackedSecretFiles(repo),
   },
-  {
-    name: "secret-leak",
-    tier: "default",
-    scope: "per-repo",
-    run: (repo) => checkSecretLeakage(repo),
-  },
+  GITLEAKS_CHECK,
   { name: "github-meta", tier: "default", scope: "per-repo", run: (repo) => checkGitHubMeta(repo) },
   { name: "npm-audit", tier: "deep", scope: "per-repo", run: (repo) => checkNpmAudit(repo) },
   {
@@ -551,6 +553,24 @@ function selectChecks(
 
 // ── Main entry point ───────────────────────────────────────────────────────
 
+async function runRepoPrescan(
+  repo: string,
+  checks: PrescanCheck[],
+  ctx: PrescanCheckContext,
+  findings: PrescanFinding[],
+  coverage: PrescanCoverageWitness[],
+): Promise<void> {
+  for (const check of checks) {
+    if (check === GITLEAKS_CHECK) {
+      const { rows, witness } = await checkSecretLeakage(repo);
+      findings.push(...rows);
+      if (witness) coverage.push({ repo, ...witness });
+    } else {
+      findings.push(...(await check.run(repo, ctx)));
+    }
+  }
+}
+
 async function persistPrescanPair(
   report: PrescanReport,
   outDir: string,
@@ -590,6 +610,7 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
   const repos =
     excludes.length === 0 ? allRepos : allRepos.filter((r) => !excludes.some((p) => r.includes(p)));
   const findings: PrescanFinding[] = [];
+  const coverage: PrescanCoverageWitness[] = [];
 
   const checks = selectChecks(
     [...BUILTIN_CHECKS, ...(opts.extraChecks ?? [])],
@@ -630,9 +651,7 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
   }
 
   for (const repo of repos) {
-    for (const check of perRepoChecks) {
-      findings.push(...(await check.run(repo, ctx)));
-    }
+    await runRepoPrescan(repo, perRepoChecks, ctx, findings, coverage);
   }
 
   const finishedAt = new Date().toISOString();
@@ -642,6 +661,7 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
     root: opts.root,
     repoCount: repos.length,
     findings,
+    ...(coverage.length && { gitleaksCoverage: coverage }),
   };
 
   if (opts.persist !== false) {
