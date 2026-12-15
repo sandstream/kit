@@ -19,6 +19,7 @@ import {
   type ToolUsageEntry,
 } from "../insight/usage-scan.js";
 import { computeUnused, type UnusedFinding, type UnusedReport } from "../insight/unused.js";
+import { computeWait, readWaitRows, type WaitReport, type WaitSummary } from "../insight/wait.js";
 
 /** "1 Skill call, 2 SKILL.md read(s)" for a skill with evidence; else "<n> <label>". */
 function referenceText(f: UnusedFinding, referenceLabel: string): string {
@@ -141,9 +142,65 @@ async function insightUnused(): Promise<boolean> {
   }
 }
 
+/** "3h 05m", "12m", "45s" for a duration in milliseconds; "-" for none. */
+export function formatDuration(ms: number | null): string {
+  if (ms === null) return "-";
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes === 0) return `${Math.round(ms / 1000)}s`;
+  const hours = Math.floor(minutes / 60);
+  return hours === 0 ? `${minutes}m` : `${hours}h ${String(minutes % 60).padStart(2, "0")}m`;
+}
+
+function waitLine(label: string, s: WaitSummary): string {
+  const total = s.agentMs + s.waitMs;
+  const share = total > 0 ? Math.round((100 * s.waitMs) / total) : 0;
+  return `  ${label}  ${s.turns} turn(s) in ${s.sessions} session(s) · agent ${formatDuration(s.agentMs)} · waiting on you ${formatDuration(s.waitMs)} (${share}%) · wait median ${formatDuration(s.waitMedianMs)}, p90 ${formatDuration(s.waitP90Ms)}`;
+}
+
+function printWaitReport(report: WaitReport): void {
+  console.log(`${c.bold}kit insight wait${c.reset}: agent time vs time waiting on you`);
+  console.log(waitLine("all", report));
+  for (const [harness, summary] of Object.entries(report.byHarness)) {
+    console.log(waitLine(harness, summary));
+  }
+  console.log(
+    `  ${c.dim}A turn runs from a prompt you typed to the agent's last message before your next one. Waits include nights and breaks; agent time includes the agent waiting on CI or background jobs. Subagent sessions are left out. Rows indexed before kit#1650 may count text the harness injected as your prompts.${c.reset}`,
+  );
+}
+
+async function insightWait(): Promise<boolean> {
+  const { openMemoryDbReadOnly, getMemoryDbPath } = await import("../memory/db.js");
+  const db = statSync(getMemoryDbPath(), { throwIfNoEntry: false })
+    ? openMemoryDbReadOnly()
+    : undefined;
+  try {
+    const report = computeWait(db ? readWaitRows(db) : []);
+    if (hasFlag(process.argv, "--json")) {
+      const skipped = report.turns === 0;
+      console.log(
+        JSON.stringify(
+          { skipped, ...(skipped ? { reason: "no indexed turns" } : {}), ...report },
+          null,
+          2,
+        ),
+      );
+    } else if (report.turns === 0) {
+      console.log(
+        `${c.bold}kit insight wait${c.reset}: no indexed turns. Run \`kit memory index\` first.`,
+      );
+    } else {
+      printWaitReport(report);
+    }
+    return true;
+  } finally {
+    db?.close();
+  }
+}
+
 export async function cmdInsight(): Promise<boolean> {
   const sub = process.argv[3] ?? "unused";
   if (sub === "unused") return await insightUnused();
-  console.error(`${c.red}usage: kit insight <unused> [--json]${c.reset}`);
+  if (sub === "wait") return await insightWait();
+  console.error(`${c.red}usage: kit insight <unused|wait> [--json]${c.reset}`);
   return false;
 }

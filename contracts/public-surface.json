@@ -228,6 +228,7 @@
     "ingest",
     "init",
     "insight",
+    "insight wait",
     "install",
     "login",
     "login --plan",

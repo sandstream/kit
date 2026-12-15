@@ -77,8 +77,12 @@ export async function cmdGateBash(): Promise<boolean> {
   if (passed === true) return true;
   const { checked, notes } = passed;
   const { writePassWarnings } = await import("../triage-warnings.js");
+  const { parseInstallCommand } = await import("../install-gate.js");
+  const ran = new Set(
+    commands.flatMap((c) => parseInstallCommand(c).runnerPackages.map((n) => `npm:${n}`)),
+  );
   // Low-signal warnings fold into one line per kind unless a person asks for every line.
-  await writePassWarnings("kit install-gate", checked, process.env.KIT_GATE_VERBOSE !== "1");
+  await writePassWarnings("kit install-gate", checked, process.env.KIT_GATE_VERBOSE !== "1", ran);
   return stdoutAllow(notes);
 }
 

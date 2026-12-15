@@ -53,20 +53,33 @@ function lowSignalKind(warning: string): string | null {
   return null;
 }
 
+/** A triage line about what a bare `npx <bin>` would fetch (triage-npm-bins.ts). */
+const NPX_BIN = /^npx \S+: without a local install npx /;
+
+/** `npm:<name>` without a version, so `npm:@scope/pkg@2.0.0` matches `npm:@scope/pkg`. */
+function npmTool(tool: string): string {
+  const at = tool.lastIndexOf("@");
+  return at > "npm:".length ? tool.slice(0, at) : tool;
+}
+
 /**
  * One plain line per warning of each passing verdict: `<label>: warning: <tool>: <text>`. With
  * `fold`, the low-signal warnings come last as one `<label>: note:` line per kind, naming the tools.
+ * `ran` holds the `npm:<name>` tools an `npx` or `npm exec` segment runs: the command picks their
+ * bin, so their npx bin warnings (a bin the command does not run) are left out.
  */
 export function passWarningLines(
   label: string,
   verdicts: readonly WarnedVerdict[],
   fold = false,
+  ran: ReadonlySet<string> = new Set(),
 ): string[] {
   const lines: string[] = [];
   const folded = new Map<string, string[]>();
   for (const v of verdicts) {
     if (v.decision !== "pass") continue;
     for (const w of v.warnings ?? []) {
+      if (NPX_BIN.test(w) && ran.has(npmTool(v.tool))) continue;
       const kind = fold ? lowSignalKind(w) : null;
       if (kind) folded.set(kind, [...(folded.get(kind) ?? []), v.tool]);
       else lines.push(`${label}: warning: ${v.tool}: ${w}`);
@@ -84,8 +97,9 @@ export async function writePassWarnings(
   label: string,
   verdicts: readonly WarnedVerdict[],
   fold = false,
+  ran: ReadonlySet<string> = new Set(),
 ): Promise<void> {
-  const lines = passWarningLines(label, verdicts, fold);
+  const lines = passWarningLines(label, verdicts, fold, ran);
   if (lines.length === 0) return;
   const { writeSync } = await import("node:fs");
   writeSync(2, `${lines.join("\n")}\n`);
