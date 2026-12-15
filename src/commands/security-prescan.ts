@@ -97,20 +97,18 @@ export async function cmdSecurityPrescan(): Promise<boolean> {
     return false;
   }
   const deep = hasFlag(process.argv, "--deep");
-  // Comma lists via flagValue so `--only a,b` works as well as `--only=a,b`. These read only the
-  // `=` spelling before, which made the conventional space form a silently ignored flag: the token
-  // after it is not `--`-prefixed, so `unknownFlags` skips it too and nothing complains.
-  const commaList = (name: string): string[] | undefined => {
-    const raw = flagValue(process.argv, name);
+  // Pass flag literals directly to flagValue so derive-command-flags sees them from this submodule
+  // and `--only a,b` works as well as `--only=a,b`.
+  const splitCommaList = (raw: string | undefined): string[] | undefined => {
     if (raw === undefined) return undefined;
     return raw
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
   };
-  const exclude = commaList("--exclude") ?? [];
-  const onlyChecks = commaList("--only");
-  const skipChecks = commaList("--skip");
+  const exclude = splitCommaList(flagValue(process.argv, "--exclude")) ?? [];
+  const onlyChecks = splitCommaList(flagValue(process.argv, "--only"));
+  const skipChecks = splitCommaList(flagValue(process.argv, "--skip"));
   const formatArg = flagValue(process.argv, "--format");
   const format: "text" | "json" = formatArg === "json" ? "json" : "text";
   // --vs-baseline=<path> turns prescan into a drift-detector: run once,
