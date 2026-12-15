@@ -162,7 +162,7 @@ function indexRecords(
       lastTs = ts;
     }
 
-    if (storeClaudeRecord(db, rec as TranscriptRecord & { uuid: string }, sessionId, tools))
+    if (storePersonRecord(db, rec as TranscriptRecord & { uuid: string }, sessionId, tools))
       messages++;
   }
 
@@ -187,6 +187,18 @@ function indexRecords(
   return { messages, toolUses: tools.added };
 }
 
+/** Stores a record unless it is text the person did not type; it still counts toward the session's time bounds. */
+function storePersonRecord(
+  db: DatabaseSync,
+  rec: TranscriptRecord & { uuid: string },
+  sessionId: string,
+  tools: TranscriptTools,
+): boolean {
+  if (rec.type === "user" && isClaudeInjectedUserRecord(rec, extractText(rec.message?.content)))
+    return false;
+  return storeClaudeRecord(db, rec, sessionId, tools);
+}
+
 function storeClaudeRecord(
   db: DatabaseSync,
   rec: TranscriptRecord & { uuid: string },
@@ -195,9 +207,6 @@ function storeClaudeRecord(
 ): boolean {
   const msg = rec.message;
   const ts = rec.timestamp;
-  // Text the person did not type is not stored as theirs; it still counts toward the session's time bounds.
-  if (rec.type === "user" && isClaudeInjectedUserRecord(rec, extractText(msg?.content)))
-    return false;
   const added = insertMessage(db, {
     uuid: rec.uuid,
     sessionId: rec.sessionId ?? sessionId,
