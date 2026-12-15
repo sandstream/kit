@@ -11,7 +11,10 @@
  *   It also approves nothing while a check the default branch requires (its branch rules, with
  *   MAIN_CHECKS as the floor) has failed on its head: a change merged onto a broken main stacks on
  *   the breakage (kit-research prs-doubled-every-45-days-vs-kit: 30 of 31 red merges in 90 days had
- *   green PR checks, a median 7 commits behind main). With `[review] max_behind = N` in the default
+ *   green PR checks, a median 7 commits behind main). The one exception is a repair: a commit whose
+ *   checks are all green, that is not behind main, and on which each check red on main succeeded is
+ *   what main becomes after the merge, so it is approved like any other (`repairsMain`; #1645, #1654
+ *   and #1658 waited for a person only because main was red). With `[review] max_behind = N` in the default
  *   branch's .kit.toml, it approves nothing whose head is more than N commits behind main.
  * The approval says what it is: the gates passed. It is not a review of the code's intent.
  *
@@ -47,14 +50,18 @@ export function latestChecks(runs) {
 /** pending while any check runs; failed lists the checks that did not pass. Pure. */
 export function checksState(runs) {
   const latest = latestChecks(runs);
-  if (latest.length === 0) return { state: "pending", failed: [], total: 0 };
+  if (latest.length === 0) return { state: "pending", failed: [], passed: [], total: 0 };
   if (latest.some((r) => r.status !== "completed"))
-    return { state: "pending", failed: [], total: latest.length };
+    return { state: "pending", failed: [], passed: [], total: latest.length };
   const failed = latest
     .filter((r) => !OK.has(r.conclusion))
     .map((r) => r.name)
     .sort();
-  return { state: failed.length ? "failed" : "green", failed, total: latest.length };
+  const passed = latest
+    .filter((r) => r.conclusion === "success")
+    .map((r) => r.name)
+    .sort();
+  return { state: failed.length ? "failed" : "green", failed, passed, total: latest.length };
 }
 
 /**
@@ -123,6 +130,28 @@ function stalenessReasons(main, behind, maxBehind) {
   return out;
 }
 
+/**
+ * Whether merging this commit repairs a red default branch: every check is green here, the head is
+ * not behind main (so CI ran on main plus this change, which is what the merge produces), and each
+ * check that is red on main ran and succeeded here. A skipped run proves nothing, so it does not
+ * count. Pure.
+ */
+export function repairsMain(main, checks, behind) {
+  if (!main?.red.length || checks.state !== "green" || behind !== 0) return false;
+  const passed = new Set(checks.passed ?? []);
+  return main.red.every((name) => passed.has(name));
+}
+
+/** The hold for a red default branch, or nothing when main is green or this commit repairs it. Pure. */
+function mainRedReasons(main, checks, behind) {
+  if (!main?.red.length || repairsMain(main, checks, behind)) return [];
+  return [
+    `the default branch is red at \`${main.sha.slice(0, 12)}\` (${main.red.join(", ")} failed): ` +
+      "a merge now would stack on the breakage, so a person approves until main is green again. " +
+      "A commit that is current with main and passes those checks itself is approved as a repair",
+  ];
+}
+
 /** What the App does for one pull request at one commit. Pure. */
 export function decide({
   sha,
@@ -156,11 +185,7 @@ export function decide({
   }
   if (truncated)
     reasons.push("the file list was truncated by the API, so not every path was classified");
-  if (main && main.red.length)
-    reasons.push(
-      `the default branch is red at \`${main.sha.slice(0, 12)}\` (${main.red.join(", ")} failed): ` +
-        "a merge now would stack on the breakage, so a person approves until main is green again",
-    );
+  reasons.push(...mainRedReasons(main, checks, behind));
   reasons.push(...stalenessReasons(main, behind, maxBehind));
   if (changedLines > MAX_CHANGED_LINES)
     reasons.push(
@@ -174,7 +199,11 @@ export function decide({
     body:
       `${head}: **gates passed**. All ${checks.total} checks passed on this commit, no file is in a ` +
       `protected class, ${fileCount} files and ${changedLines} lines changed. This approval is ` +
-      "deterministic; it does not judge what the change is for.",
+      "deterministic; it does not judge what the change is for." +
+      (repairsMain(main, checks, behind)
+        ? ` The default branch is red at \`${main.sha.slice(0, 12)}\` (${main.red.join(", ")}); ` +
+          "this commit is current with it and passes those checks, so merging it repairs main."
+        : ""),
   };
 }
 
@@ -360,8 +389,10 @@ async function decideAll(sha) {
   if (checks.state === "pending") return console.log("checks still running; nothing to decide");
   const main = await defaultBranchState(repo, token);
   const maxBehind = await maxBehindHere();
-  // Read only when set: without the option the App's decision does not depend on it.
-  const behind = maxBehind === undefined ? null : await behindBy(repo, main.sha, sha, token);
+  // Read only when set, or when main is red (a repair must be current with it): otherwise the
+  // App's decision does not depend on it.
+  const behind =
+    maxBehind === undefined && !main.red.length ? null : await behindBy(repo, main.sha, sha, token);
   let appToken = null;
   for (const pull of await openPullsAt(repo, sha, token)) {
     const files = await paged(`/repos/${repo}/pulls/${pull.number}/files`, token);
