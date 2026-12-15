@@ -31,10 +31,16 @@ import { npmAuditLockfile, runNpmAudit } from "./npm-audit-scope.js";
 import { readFile, writeFile, mkdir, readdir, access } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { exec } from "./utils/exec.js";
 import { scannerRecord, type ScannerEvidenceStatus } from "./check-scanner-evidence.js";
 import type { FindingSource } from "./reported-source-evidence.js";
 import { runGitleaksPrescan } from "./security-prescan-gitleaks.js";
+import {
+  readPrescanReportPair,
+  writePrescanReportPair,
+  type PrescanCoverageWitness,
+} from "./security-prescan-coverage-io.js";
 import {
   checkBumblebee,
   checkBumblebeeCatalogStale,
@@ -121,6 +127,8 @@ export interface PrescanReport {
   findings: PrescanFinding[];
   reportPath?: string;
   summaryPath?: string;
+  coveragePath?: string;
+  gitleaksCoverage?: PrescanCoverageWitness[];
   readGap?: "partial" | "malformed";
 }
 
@@ -543,6 +551,38 @@ function selectChecks(
 
 // ── Main entry point ───────────────────────────────────────────────────────
 
+async function persistPrescanPair(
+  report: PrescanReport,
+  outDir: string,
+  stamp: string,
+): Promise<void> {
+  const reportPath = join(outDir, `${stamp}.jsonl`);
+  const summaryPath = join(outDir, `${stamp}-summary.md`);
+  const jsonl = report.findings.map((f) => JSON.stringify(f)).join("\n") + "\n";
+  const coveragePath = await writePrescanReportPair(
+    reportPath,
+    jsonl,
+    report.gitleaksCoverage ?? [],
+    report.finishedAt,
+    report.startedAt,
+  );
+  await writeFile(summaryPath, renderSummary(report), { encoding: "utf-8", mode: 0o600 });
+  report.reportPath = reportPath;
+  report.summaryPath = summaryPath;
+  if (coveragePath) report.coveragePath = coveragePath;
+}
+
+async function persistPrescan(report: PrescanReport, outDir: string): Promise<void> {
+  await mkdir(outDir, { recursive: true, mode: 0o700 });
+  const stamp = report.startedAt.replace(/[:.]/g, "-");
+  try {
+    await persistPrescanPair(report, outDir, stamp);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    await persistPrescanPair(report, outDir, `${stamp}-${randomUUID()}`);
+  }
+}
+
 export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
   const startedAt = new Date().toISOString();
   const allRepos = await findRepos(opts.root, opts.maxDepth ?? 4);
@@ -605,16 +645,7 @@ export async function runPrescan(opts: PrescanOptions): Promise<PrescanReport> {
   };
 
   if (opts.persist !== false) {
-    const outDir = opts.outDir ?? PRESCAN_DIR;
-    await mkdir(outDir, { recursive: true, mode: 0o700 });
-    const stamp = startedAt.replace(/[:.]/g, "-");
-    const reportPath = join(outDir, `${stamp}.jsonl`);
-    const summaryPath = join(outDir, `${stamp}-summary.md`);
-    const jsonl = findings.map((f) => JSON.stringify(f)).join("\n") + "\n";
-    await writeFile(reportPath, jsonl, { encoding: "utf-8", mode: 0o600 });
-    await writeFile(summaryPath, renderSummary(report), { encoding: "utf-8", mode: 0o600 });
-    report.reportPath = reportPath;
-    report.summaryPath = summaryPath;
+    await persistPrescan(report, opts.outDir ?? PRESCAN_DIR);
   }
 
   return report;
@@ -697,13 +728,16 @@ function readFindings(bytes: Buffer): Pick<PrescanReport, "findings" | "readGap"
 }
 
 export async function loadReport(jsonlPath: string): Promise<PrescanReport> {
-  const { findings, readGap } = readFindings(await readFile(jsonlPath));
+  const pair = await readPrescanReportPair(jsonlPath);
+  const { findings, readGap } = readFindings(pair.bytes);
+  const coverage = !readGap && pair.coverageStatus === "verified" ? pair : undefined;
   return {
-    startedAt: findings[0]?.timestamp ?? "",
-    finishedAt: findings[findings.length - 1]?.timestamp ?? "",
+    startedAt: coverage?.startedAt ?? findings[0]?.timestamp ?? "",
+    finishedAt: coverage?.observedAt ?? findings.at(-1)?.timestamp ?? "",
     root: "",
     repoCount: new Set(findings.map((f) => f.repo)).size,
     findings,
+    ...(coverage && { gitleaksCoverage: coverage.coverage }),
     ...(readGap && { readGap }),
   };
 }

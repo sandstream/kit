@@ -4,7 +4,12 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { diffReports, renderDiff } from "./security-prescan-diff.js";
-import { loadReport, type PrescanFinding, type PrescanReport } from "./security-prescan.js";
+import {
+  loadReport,
+  runPrescan,
+  type PrescanFinding,
+  type PrescanReport,
+} from "./security-prescan.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 function mkReport(
@@ -163,4 +168,121 @@ it("renderDiff handles no-drift case", () => {
   const r = mkReport([{ category: "x", detail: "y" }]);
   const md = renderDiff(diffReports(r, r));
   assert.match(md, /No drift/);
+});
+
+const matchingScope = { repo: "/r/a", scope: "a".repeat(64), history: "b".repeat(64) };
+
+function comparableReports() {
+  const prior = mkReport([{ category: "secret-leak", detail: "historical fixture finding" }]);
+  Object.assign(prior.findings[0], {
+    hasFindings: true,
+    evidenceStatus: "complete",
+    expectedReportedFindingCount: 1,
+    findingSources: [
+      {
+        severity: "critical",
+        revision: "a".repeat(40),
+        evidence: {
+          status: "located",
+          locations: [{ file: "notes.txt", line: 2, pattern: "fixture-marker" }],
+        },
+      },
+    ],
+  });
+  return {
+    baseline: { ...prior, gitleaksCoverage: [matchingScope] },
+    latest: {
+      ...mkReport([]),
+      startedAt: "2026-06-09T00:02:00.000Z",
+      finishedAt: "2026-06-09T00:03:00.000Z",
+      gitleaksCoverage: [matchingScope],
+    },
+  };
+}
+
+it("reports an absent historical location only after a comparable scan", () => {
+  const { baseline, latest } = comparableReports();
+  const diff = diffReports(baseline, latest);
+  assert.deepEqual(diff.removed, baseline.findings);
+  assert.equal(diff.unverified, undefined);
+  assert.match(renderDiff(diff), /ABSENT FROM COMPARABLE SCAN/);
+  assert.doesNotMatch(renderDiff(diff), /FIXED/);
+});
+
+it("requires the same history and policy from both scans", () => {
+  const { baseline, latest } = comparableReports();
+  for (const candidate of [
+    { ...latest, startedAt: baseline.finishedAt },
+    { ...latest, gitleaksCoverage: undefined },
+    { ...latest, gitleaksCoverage: [matchingScope, matchingScope] },
+    { ...latest, gitleaksCoverage: [{ ...matchingScope, repo: "/r/other" }] },
+    { ...latest, gitleaksCoverage: [{ ...matchingScope, history: "c".repeat(64) }] },
+    { ...latest, gitleaksCoverage: [{ ...matchingScope, scope: "c".repeat(64) }] },
+    { ...latest, readGap: "partial" as const },
+  ]) {
+    const diff = diffReports(baseline, candidate);
+    assert.deepEqual(diff.unverified, baseline.findings);
+    assert.deepEqual(diff.removed, []);
+  }
+});
+
+it("does not resolve legacy or invalid locations even with matching coverage", () => {
+  const { baseline, latest } = comparableReports();
+  const prior = baseline.findings[0];
+  const missingLocation: PrescanFinding["findingSources"] = [
+    { evidence: { status: "missing", reported: [{ pattern: "fixture-marker" }] } },
+  ];
+  for (const candidate of [
+    { ...prior, findingSources: undefined },
+    { ...prior, findingSources: missingLocation },
+    { ...prior, expectedReportedFindingCount: 2 },
+    { ...prior, evidenceStatus: "partial" as const },
+  ]) {
+    const diff = diffReports({ ...baseline, findings: [candidate] }, latest);
+    assert.deepEqual(diff.removed, []);
+    assert.deepEqual(diff.unverified, [candidate]);
+  }
+});
+
+it("leaves a prior location unresolved when a new result lacks usable source evidence", () => {
+  const { baseline, latest } = comparableReports();
+  const invalid: PrescanFinding = {
+    ...baseline.findings[0],
+    timestamp: latest.startedAt,
+    findingSources: [
+      { evidence: { status: "missing", reported: [{ pattern: "fixture-marker" }] } },
+    ],
+  };
+  const diff = diffReports(baseline, { ...latest, findings: [invalid] });
+  assert.deepEqual(diff.added, [invalid]);
+  assert.deepEqual(diff.removed, []);
+  assert.deepEqual(diff.unverified, baseline.findings);
+});
+
+it("keeps both findings files when concurrent prescans begin on the same timestamp", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "prescan-same-time-"));
+  t.after(() => rmTemp(dir));
+  const now = "2026-06-09T00:00:00.000Z";
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(now) });
+  const produce = (detail: string) =>
+    runPrescan({
+      root: dir,
+      outDir: join(dir, "results"),
+      onlyChecks: ["fixture"],
+      extraChecks: [
+        {
+          name: "fixture",
+          scope: "global",
+          tier: "default",
+          run: async () => [
+            { repo: dir, category: "fixture", severity: "low", detail, timestamp: now },
+          ],
+        },
+      ],
+    });
+  const [a, b] = await Promise.all([produce("first observation"), produce("second observation")]);
+  assert.ok(a.reportPath && b.reportPath);
+  assert.notEqual(a.reportPath, b.reportPath);
+  assert.equal((await loadReport(a.reportPath)).findings[0]?.detail, "first observation");
+  assert.equal((await loadReport(b.reportPath)).findings[0]?.detail, "second observation");
 });
