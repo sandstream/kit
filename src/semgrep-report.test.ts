@@ -267,17 +267,64 @@ it("requires both the named and resolved scan targets to belong to the project",
 
 const posix = { skip: process.platform === "win32" ? "scanner fixture uses POSIX shell" : false };
 
+function sarifEnvelope(results: object[]): object {
+  return { version: "2.1.0", runs: [{ tool: { driver: { name: "Semgrep OSS" } }, results }] };
+}
+
+function pairedFixture(report: object): object {
+  const { results } = report as {
+    results?: Array<ReturnType<typeof finding> & { start?: { line?: number; col?: number } }>;
+  };
+  return sarifEnvelope(
+    (results ?? [])
+      .filter((row) => row?.check_id && row.path)
+      .map((row) => ({
+        ruleId: row.check_id,
+        level: row.extra.severity === "WARNING" ? "warning" : "error",
+        message: { text: "Inert report fixture" },
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: row.path },
+              ...(row.start && {
+                region: { startLine: row.start.line, startColumn: row.start.col },
+              }),
+            },
+          },
+        ],
+      })),
+  );
+}
+
+function shellJson(report: object): string {
+  return `'${JSON.stringify(report).replaceAll("'", "'\\''")}'`;
+}
+
 async function checkWithSemgrep(
   t: TestContext,
   report: object,
-  options: { exit?: number; lenient?: true; missingConfig?: true } = {},
+  options: { exit?: number; lenient?: true; missingConfig?: true; sarif?: object | null } = {},
 ) {
   const fixture = makeFixture();
   t.after(() => rmTemp(fixture.dir));
   toml(fixture, "version = 1\n[memory]\ntrack_findings = false\n");
   writeFileSync(join(fixture.dir, "sample.js"), "// fixture\nconst value = 1;\n");
-  const json = JSON.stringify(report).replaceAll("'", "'\\''");
-  tool(fixture, "semgrep", `printf '%s\\n' '${json}'\nexit ${options.exit ?? 0}`);
+  const paired = options.sarif === undefined ? pairedFixture(report) : options.sarif;
+  const sidecar = paired
+    ? `while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--sarif-output" ]; then
+    shift
+    printf '%s\\n' ${shellJson(paired)} > "$1"
+    break
+  fi
+  shift
+done\n`
+    : "";
+  tool(
+    fixture,
+    "semgrep",
+    `${sidecar}printf '%s\\n' ${shellJson(report)}\nexit ${options.exit ?? 0}`,
+  );
   const flags = options.lenient ? ["--lenient"] : [];
   const run = await runCli(
     ["check", "--category", "security", "--json", "--no-auto-install", ...flags],
@@ -339,6 +386,62 @@ it(
     ]);
   },
 );
+
+it(
+  "keeps a Semgrep-reported suppression active when its reason has no verified authority",
+  posix,
+  async (t) => {
+    const sarif = sarifEnvelope([
+      {
+        ruleId: "sample-rule",
+        level: "error",
+        message: { text: "Inert marked observation" },
+        suppressions: [{ kind: "inSource", justification: "Report-only fixture reason" }],
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: "sample.js" },
+              region: { startLine: 2, startColumn: 1 },
+            },
+          },
+        ],
+      },
+    ]);
+    const { row, exit } = await checkWithSemgrep(t, clean, { sarif });
+    assert.equal(exit, 1);
+    assert.equal(row.status, "fail");
+    assert.equal(row.evidenceStatus, "complete");
+    assert.equal(row.hasFindings, true);
+    assert.match(row.detail, /unverified suppression/);
+    assert.doesNotMatch(JSON.stringify(row), /Report-only fixture reason/);
+    assert.deepEqual(row.findingSources, [
+      {
+        severity: "high",
+        evidence: {
+          status: "located",
+          locations: [{ file: "sample.js", line: 2, pattern: "sample-rule" }],
+        },
+      },
+    ]);
+    assert.deepEqual(row.reportedMarks, [
+      {
+        status: "unverified",
+        sourceEvidence: {
+          status: "located",
+          locations: [{ file: "sample.js", line: 2, pattern: "sample-rule" }],
+        },
+      },
+    ]);
+  },
+);
+
+it("does not establish a clean Semgrep check without the paired report", posix, async (t) => {
+  const { row, exit } = await checkWithSemgrep(t, clean, { sarif: null });
+  assert.equal(exit, 1);
+  assert.equal(row.status, "warn");
+  assert.equal(row.evidenceStatus, "partial");
+  assert.equal(row.scanIncomplete, true);
+});
 
 it("marks an exit-zero Semgrep report with scan errors as incomplete", posix, async (t) => {
   const report = { ...clean, errors: [{ code: 3, type: "Syntax error" }] };
