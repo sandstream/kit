@@ -195,7 +195,9 @@ The end date must be a valid calendar date in UTC and at most 90 days ahead.
 The exception ends at the end of that date.
 The JSON check keeps advisory IDs and package references for each finding, including findings
 that have a valid exception. It names the lockfile when Kit verifies the audit scope.
-npm audit does not supply physical line numbers.
+Kit finds the line in the verified lockfile when npm identifies the package entry.
+For format 1, Kit locates top-level dependency entries.
+If the reported entries and advisory causes cannot be matched, Kit keeps the finding and its available labels.
 
 ## Code guardrail finding evidence
 
