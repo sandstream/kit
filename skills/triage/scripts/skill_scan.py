@@ -8,20 +8,6 @@ import json
 import os
 import re
 
-# Credential shapes, anchored so ordinary words are not credentials: the old bare `sk-`
-# substring matched "ask-first", "task-" and "risk-" and failed real skills CRITICAL.
-# Kept in step with the same families in src/utils/redactSecrets.ts.
-SECRET_PATTERNS = (
-    ("api key (sk-)", re.compile(r"\bsk-(?:(?:proj|ant|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{40,})")),
-    ("GitHub token", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})")),
-    ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")),
-    # The whole block, as redactSecrets.ts matches it: a bare header is a scanner's test fixture
-    # or a doc naming the format, not a key (kit-research `100x-engineer-skill-vs-kit`).
-    ("private key", re.compile(
-        r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----[\s\S]{1,8000}?-----END (?:[A-Z0-9]+ )*PRIVATE KEY-----")),
-    ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
-    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
-)
 FILE_LIMIT = 1_000_000  # bytes; a larger file is reported unread, never skipped silently
 
 
@@ -537,25 +523,9 @@ def _named_files(rep, skill_dir, text, scan_dir, label):
             rep.warn(f"{label}SKILL.md names {', '.join(names[:10])}{more}, {why} -- the verdict does not cover it")
 
 
-# A test or fixture path, where placeholder keys live by design: TEST_PATH_RE in
-# src/utils/test-paths.ts (`kit scan-staged` reports a hit there as advisory), plus the `test/`,
-# `tests/` and `testdata/` folders.
-_TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|__mocks__|fixtures?|testdata)/|\.(?:test|spec|fixture)\.")
-
-
 def _secrets_in(rep, label, text):
-    """A credential shape fails the triage CRITICAL; in a test or fixture file it is an example: a
-    warning, as a "name, then value" match in someone else's plugin is (src/agent-audit-user.ts).
-    kit-research `100x-engineer-skill-vs-kit`: an `AKIA` placeholder in a pack's tests failed it."""
-    example = _TEST_PATH.search(label.rsplit(": ", 1)[-1].replace("\\", "/"))
-    for kind, pattern in SECRET_PATTERNS:
-        if not pattern.search(text):
-            continue
-        if example:
-            rep.warn(f"example secret in {label}: {kind} -- a test or fixture file, where placeholder keys "
-                     "live; read the line, and if it is a real credential rotate it")
-        else:
-            rep.critical(f"possible secret in {label}: {kind}")
+    """The secret scan, in skill_secrets.py."""
+    _sibling("skill_secrets.py").secrets_in(rep, label, text)
 
 
 def _scan_other_files(rep, skill_dir, skill_md, label="", signals=None):

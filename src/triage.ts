@@ -43,6 +43,7 @@ export const TRIAGE_SCRIPTS = [
   "scripts/triage.py",
   "scripts/skill_binaries.py",
   "scripts/skill_scan.py",
+  "scripts/skill_secrets.py",
   "scripts/plugin_scan.py",
   "scripts/markdown_scripts.py",
   "scripts/plugin_hooks.py",
