@@ -879,7 +879,7 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
   insight: {
     handler: cmdInsight,
     stability: "experimental",
-    help: "Deterministic lifecycle insight (unused: loaded-but-never-called MCP servers, from the transcript index; --json)",
+    help: "Deterministic lifecycle insight from the transcript index (unused: loaded-but-never-called MCP servers; wait: agent time vs time waiting on you; --json)",
   },
   map: {
     handler: cmdMap,
