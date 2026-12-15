@@ -175,7 +175,7 @@ A Socket result cannot satisfy a required delegate, strict mode or a baseline up
 An error without a policy verdict indicates that the scan did not complete.
 For a directory scan, Grype reports the scoped package inventory alongside its findings.
 Kit accepts a file label only when the inventory ties the file to the reported advisory and package.
-Kit discards Grype's placeholder line numbers.
+Kit discards placeholder lines. Kit locates a unique package and version in a format 2 or 3 npm lockfile.
 An unmatched file claim keeps the finding and makes coverage partial.
 If Grype reports no packages, a required Grype delegate cannot pass.
 An unreadable inventory or one that does not match the project makes coverage incomplete.

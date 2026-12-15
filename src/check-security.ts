@@ -64,7 +64,6 @@ import { describeTrivyFsResult } from "./check-trivy-text.js";
 import { checkOsvScanner } from "./osv-source-check.js";
 import { readTrivyReport } from "./trivy-report.js";
 import { npmAuditLockfile, runNpmAudit } from "./npm-audit-scope.js";
-import { npmFindingSources } from "./npm-audit-report.js";
 import { checkPipAudit } from "./check-pip-audit.js";
 import { checkGovulncheck } from "./check-govulncheck.js";
 import {
@@ -656,7 +655,7 @@ export async function checkNpmAudit(root: string): Promise<SecurityCheckResult> 
   }
 
   const timeout = Number(process.env.KIT_NPM_AUDIT_TIMEOUT_MS ?? "") || 300_000;
-  const { report, gap, lockfile } = await runNpmAudit(root, timeout);
+  const { report, gap, findingSources } = await runNpmAudit(root, timeout);
   const { high, critical } = report.metadata.vulnerabilities;
   const row: SecurityCheckResult =
     high + critical > 0
@@ -667,7 +666,6 @@ export async function checkNpmAudit(root: string): Promise<SecurityCheckResult> 
           status: "pass",
           detail: "no high or critical findings in the npm audit report",
         };
-  const findingSources = npmFindingSources(report, lockfile);
   return scannerEvidence(
     findingSources.length ? { ...row, findingSources } : row,
     report.count,
