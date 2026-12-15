@@ -53,12 +53,24 @@ interface ClineMessage {
   content?: string | AnthropicBlock[];
 }
 
-/** Flatten Anthropic content (string | block[]) to plain text. */
+/**
+ * Cline appends an `<environment_details>` block (open tabs, time, file list, mode) to every
+ * user-role message it sends. It is the harness's context, not the person's words, so a text
+ * block that is exactly one such block is dropped; a block that only mentions the tag is kept.
+ */
+export function isClineEnvironmentDetails(text: string): boolean {
+  const t = text.trim();
+  return t.startsWith("<environment_details>") && t.endsWith("</environment_details>");
+}
+
+/** Flatten Anthropic content (string | block[]) to plain text, without Cline's injected context. */
 function textOf(content: string | AnthropicBlock[] | undefined): string {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
     return content
-      .map((b) => (b?.type === "text" ? (b.text ?? "") : ""))
+      .map((b) =>
+        b?.type === "text" && !isClineEnvironmentDetails(b.text ?? "") ? (b.text ?? "") : "",
+      )
       .filter(Boolean)
       .join("\n");
   }
