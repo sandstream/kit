@@ -490,3 +490,48 @@ it("keeps an external report-only mark active without treating it as coverage", 
   assert.equal(output.report.blocking, true);
   assert.equal(output.process.reportedMarks?.[0]?.status, "unverified");
 });
+
+it("keeps a marked finding active when a requested recheck cannot run", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "kit-semgrep-retained-refusal-"));
+  const keys = ["KIT_SEMGREP_REASON_SNAPSHOT", "KIT_READ_ONLY"] as const;
+  const previous = keys.map((key) => process.env[key]);
+  t.after(() => {
+    for (const [index, key] of keys.entries()) {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    }
+    return rmTemp(root);
+  });
+  process.env.KIT_SEMGREP_REASON_SNAPSHOT = join(root, "unavailable-runtime");
+  process.env.KIT_READ_ONLY = "1";
+  writeFileSync(join(root, "source.py"), "value = 42\nprint(value)\n");
+  const sidecar = JSON.parse(sarif(2, "8"));
+  const [finding] = sidecar.runs[0].results;
+  finding.suppressions = [{ kind: "inSource" }];
+  Object.assign(finding.locations[0].physicalLocation.region, {
+    startColumn: 1,
+    endLine: 2,
+    endColumn: 6,
+  });
+  const result = await collectSemgrepReports(
+    root,
+    ["scan", "--config", "./rules.yml", "--json"],
+    async (args) => {
+      writeFileSync(args.at(-1)!, JSON.stringify(sidecar));
+      return { ok: true, exitCode: 0, stdout: JSON.stringify({ ...native, results: [] }) };
+    },
+  );
+  assert.equal(result.report.gap, undefined);
+  assert.equal(result.report.count, 1);
+  assert.equal(result.report.blocking, true);
+  assert.deepEqual(result.process.reportedMarks, [
+    {
+      status: "unverified",
+      sourceEvidence: {
+        status: "located",
+        locations: [{ file: "source.py", line: 2, pattern: "fixture-rule" }],
+      },
+      reasonEvidence: { status: "unverified", cause: "unsupported-profile" },
+    },
+  ]);
+});
