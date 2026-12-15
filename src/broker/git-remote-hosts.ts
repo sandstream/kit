@@ -165,37 +165,38 @@ const REDIRECTION = /^(?:\d*|&)(?:>>?|<)(?:&(?:\d+|-)|\s*[^\s&|;<>'"`$\\]+)(?=$|
  */
 export function stripRedirections(command: string): string {
   let out = "";
-  let quote = "";
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i];
-    if (quote) {
-      if (c === "\\" && quote === '"') {
-        out += c + (command[i + 1] ?? "");
-        i++;
-      } else {
-        if (c === quote) quote = "";
-        out += c;
-      }
+  let i = 0;
+  while (i < command.length) {
+    const kept = keptSpan(command, i);
+    if (kept > 0) {
+      out += command.slice(i, i + kept);
+      i += kept;
       continue;
     }
-    if (c === "'" || c === '"') {
-      quote = c;
-      out += c;
-      continue;
-    }
-    if (c === "\\") {
-      out += c + (command[i + 1] ?? "");
-      i++;
-      continue;
-    }
-    const m = i === 0 || /\s/.test(command[i - 1]) ? REDIRECTION.exec(command.slice(i)) : null;
-    if (m) {
-      i += m[0].length - 1;
-      continue;
-    }
-    out += c;
+    const dropped = redirectionAt(command, i);
+    if (dropped > 0) i += dropped;
+    else out += command[i++];
   }
   return out;
+}
+
+/**
+ * The length of a quoted string or an escaped character that starts at `i`, kept whole; 0 when
+ * none starts there. An unclosed quote runs to the end of the command.
+ */
+function keptSpan(command: string, i: number): number {
+  const c = command[i];
+  if (c === "\\") return Math.min(2, command.length - i);
+  if (c !== "'" && c !== '"') return 0;
+  let j = i + 1;
+  while (j < command.length && command[j] !== c) j += c === '"' && command[j] === "\\" ? 2 : 1;
+  return Math.min(j + 1, command.length) - i;
+}
+
+/** The length of a redirection at the start of a word at `i`; 0 when none is there. */
+function redirectionAt(command: string, i: number): number {
+  if (i > 0 && !/\s/.test(command[i - 1])) return 0;
+  return REDIRECTION.exec(command.slice(i))?.[0].length ?? 0;
 }
 
 /** Every git network invocation in a shell command (split on shell separators). */
