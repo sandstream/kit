@@ -323,6 +323,8 @@ Context pointers are non-secret and live in config; the credentials they authent
   A finding outside that scope keeps its severity and marks the report incomplete.
   Semgrep suppression marks are unverified observations. Kit retains the findings and reports the marks separately.
   The mark uses the finding location when available. It omits the scanner's reason and the source excerpt.
+  Kit checks that each reported start line exists in the source file it reads after the scan.
+  An unavailable or out-of-range line leaves the finding active with its safe reported labels and incomplete coverage.
 - `kit security prescan <path> --only=secret-leak` requires a usable Gitleaks report. Findings cite the historical file, line, rule and revision when available.
   A prescan comparison requires the same history and policy, a later observation, and a verified finding location.
   The default supported local Gitleaks and Git setup can save this evidence in a `.jsonl.coverage.json` companion file.
