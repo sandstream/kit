@@ -48,7 +48,11 @@ export function semgrepFindingLevel(
   }
 }
 
-type SemgrepDocument = { coverage: SemgrepReport; document?: Record<string, unknown> };
+type SemgrepDocument = {
+  coverage: SemgrepReport;
+  document?: Record<string, unknown>;
+  scope?: VerifiedScope;
+};
 
 export function readSemgrepReport(raw: string, root?: string): SemgrepReport {
   return readSemgrepDocument(raw, root).coverage;
@@ -72,10 +76,11 @@ export function readSemgrepDocument(raw: string, root?: string): SemgrepDocument
   return {
     coverage: scope ? scopedCoverage(coverage, scope, doc.results) : coverage,
     document: doc,
+    scope,
   };
 }
 
-export function semgrepSourceEvidence(file: unknown, start: unknown, pattern: unknown) {
+function semgrepSourceEvidence(file: unknown, start: unknown, pattern: unknown) {
   const line = start === undefined || scannerRecord(start) ? start?.line : null;
   return reportedPositionOrLabels(file, line, pattern);
 }
@@ -178,11 +183,27 @@ function scopedFindingEvidence(entry: Record<string, unknown>, scope?: VerifiedS
   const key = scopePathKey(entry.path);
   const file = key === undefined ? undefined : scope.matched.get(key);
   if (file !== undefined) return semgrepSourceEvidence(file, entry.start, entry.check_id);
+  return unverifiedSource(key, entry.check_id);
+}
+
+function unverifiedSource(key: string | undefined, rule: unknown) {
   const safeLabel = key && !/^(?:[a-z][a-z\d+.-]*:|\/)/i.test(key) && !hasParentSegment(key);
   return {
-    ...reportedFindingLabels(safeLabel ? key : undefined, entry.check_id),
+    ...reportedFindingLabels(safeLabel ? key : undefined, rule),
     status: "invalid" as const,
   };
+}
+
+/** A paired occurrence can use a reported position only within the native scanned inventory. */
+export function semgrepPairedSource(
+  { scope }: SemgrepDocument,
+  file: string,
+  start: unknown,
+  id: string,
+) {
+  return scope
+    ? scopedFindingEvidence({ path: file, start, check_id: id }, scope)
+    : unverifiedSource(scopePathKey(file), id);
 }
 
 function addFinding(report: SemgrepReport, entry: unknown, scope?: VerifiedScope): void {

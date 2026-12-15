@@ -63,7 +63,6 @@ import { bumblebeeFindingSource } from "./bumblebee-report.js";
 import { describeTrivyFsResult } from "./check-trivy-text.js";
 import { checkOsvScanner } from "./osv-source-check.js";
 import { readTrivyReport } from "./trivy-report.js";
-import { readSemgrepReport } from "./semgrep-report.js";
 import { npmAuditLockfile, runNpmAudit } from "./npm-audit-scope.js";
 import { npmFindingSources } from "./npm-audit-report.js";
 import { checkPipAudit } from "./check-pip-audit.js";
@@ -2157,7 +2156,7 @@ function semgrepAirGapRefusal(config: string): SecurityCheckResult {
   };
 }
 
-async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
+async function checkSemgrep(projectRoot: string): Promise<SecurityCheckResult> {
   // SAST is opt-in. Once requested, a missing scanner is an unscanned warning,
   // while air-gap mode refuses registry rules before spawning the process.
   if (!process.env.KIT_SEMGREP_CONFIG?.trim()) return semgrepNotConfigured();
@@ -2168,16 +2167,12 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
   if (isAirGap(process.env) && !isLocalSemgrepConfig(config)) {
     return semgrepAirGapRefusal(config);
   }
-  const result = await heavyExec(
-    "semgrep",
-    semgrepBin,
+  const { collectSemgrepReports } = await import("./scan-semgrep-coverage.js");
+  const { process: result, report } = await collectSemgrepReports(
+    projectRoot,
     buildSemgrepArgs({ mode: "json", config }),
-    {
-      timeout: 120_000,
-      cwd: root,
-    },
+    (args, root) => heavyExec("semgrep", semgrepBin, args, { timeout: 120_000, cwd: root }),
   );
-  const report = readSemgrepReport(result.stdout, root);
   const { count, blocking, scanned } = report;
   const row: SecurityCheckResult =
     count > 0
@@ -2196,7 +2191,15 @@ async function checkSemgrep(root: string): Promise<SecurityCheckResult> {
           detail: `Semgrep reported ${scanned} scanned file(s) and no findings at warning severity or higher`,
         };
   // This command omits --error, so only exit zero can establish coverage.
-  return scannerReportEvidence(row, report, result);
+  const checked = scannerReportEvidence(row, report, { ...result, exitCode: result.exitCode ?? 1 });
+  const { reportedMarks } = result;
+  return reportedMarks?.length
+    ? {
+        ...checked,
+        reportedMarks,
+        detail: `${checked.detail}. ${reportedMarks.length} unverified suppression mark(s)`,
+      }
+    : checked;
 }
 
 /**
