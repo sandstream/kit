@@ -98,10 +98,12 @@ function timeOf(obj: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
-/** Pull the `type:"text"` text out of a part object (skips ignored/empty). */
+/** Pull the `type:"text"` text out of a part object (skips ignored/empty). A `synthetic` part is
+ *  text OpenCode added to a user message itself (file contents, tool notices, compaction
+ *  follow-ups), not the person's words, so it is skipped too. */
 function textPartContent(part: Record<string, unknown>): string | null {
   if (part.type !== "text") return null;
-  if (part.ignored === true) return null;
+  if (part.ignored === true || part.synthetic === true) return null;
   const text = part.text;
   return typeof text === "string" && text !== "" ? text : null;
 }
