@@ -165,9 +165,18 @@ describe("kit triage skill: a blanked-out key in a doc", () => {
       "references/seq.md": `key=AIzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q\n`,
     });
     if (out === null) return;
-    assert.match(out, /WARNING: example secret in references\/api\.md: Google API key -- a placeholder/);
-    assert.match(out, /WARNING: example secret in references\/aws\.md: AWS access key -- a placeholder/);
-    assert.match(out, /WARNING: example secret in references\/seq\.md: Google API key -- a placeholder/);
+    assert.match(
+      out,
+      /WARNING: example secret in references\/api\.md: Google API key -- a placeholder/,
+    );
+    assert.match(
+      out,
+      /WARNING: example secret in references\/aws\.md: AWS access key -- a placeholder/,
+    );
+    assert.match(
+      out,
+      /WARNING: example secret in references\/seq\.md: Google API key -- a placeholder/,
+    );
     assert.doesNotMatch(out, /CRITICAL/, out);
   });
 
