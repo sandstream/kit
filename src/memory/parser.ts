@@ -73,6 +73,8 @@ interface TranscriptRecord {
   gitBranch?: string;
   version?: string;
   isSidechain?: boolean;
+  isMeta?: boolean;
+  isCompactSummary?: boolean;
   message?: {
     role?: string;
     content?: Content;
@@ -103,6 +105,23 @@ function indexFile(
   }
 
   return captureTranscript(db, (tools) => indexRecords(db, raw, sessionId, project, tools));
+}
+
+/**
+ * Claude Code writes text the person did not type as user-role records: messages from other
+ * agent sessions and environment notices (`isMeta`), the summary that continues a compacted
+ * conversation (`isCompactSummary`), and background-task notifications. Stored as user turns,
+ * they showed in recall and in the session pickup as the person's own words ("you: Another
+ * Claude session sent a message: …"). The match is strict, so a prompt that only quotes a
+ * marker is still indexed. Codex has the same rule (`isCodexInjectedUserText`).
+ */
+export function isClaudeInjectedUserRecord(
+  rec: { isMeta?: boolean; isCompactSummary?: boolean },
+  text: string,
+): boolean {
+  if (rec.isMeta === true || rec.isCompactSummary === true) return true;
+  const t = text.trim();
+  return t.startsWith("<task-notification>") && t.endsWith("</task-notification>");
 }
 
 function indexRecords(
@@ -143,7 +162,7 @@ function indexRecords(
       lastTs = ts;
     }
 
-    if (storeClaudeRecord(db, rec as TranscriptRecord & { uuid: string }, sessionId, tools))
+    if (storePersonRecord(db, rec as TranscriptRecord & { uuid: string }, sessionId, tools))
       messages++;
   }
 
@@ -166,6 +185,18 @@ function indexRecords(
   }
 
   return { messages, toolUses: tools.added };
+}
+
+/** Stores a record unless it is text the person did not type; it still counts toward the session's time bounds. */
+function storePersonRecord(
+  db: DatabaseSync,
+  rec: TranscriptRecord & { uuid: string },
+  sessionId: string,
+  tools: TranscriptTools,
+): boolean {
+  if (rec.type === "user" && isClaudeInjectedUserRecord(rec, extractText(rec.message?.content)))
+    return false;
+  return storeClaudeRecord(db, rec, sessionId, tools);
 }
 
 function storeClaudeRecord(

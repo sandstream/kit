@@ -88,6 +88,12 @@ const CODEX_RETIRED_MEMORY_HOOKS: MemoryHookDef[] = [
   { event: "UserPromptSubmit", sub: "user-prompt-submit" },
 ];
 
+// Opt-in (`kit memory install --turn-end-needs`): the Stop hook that sends a turn back once when
+// the final message does not end with a `needs:` line (src/memory/turn-end-needs.ts). Claude Code
+// and Codex share the Stop payload and the block answer, so one definition serves both. It has no
+// liveness marker: it is a format nudge, and its absence degrades nothing.
+const TURN_END_HOOKS: MemoryHookDef[] = [{ event: "Stop", sub: "turn-end" }];
+
 export function getClaudeSettingsPath(): string {
   return process.env.KIT_CLAUDE_SETTINGS ?? join(homedir(), ".claude", "settings.json");
 }
@@ -300,7 +306,7 @@ export function installCodexMemoryHooks(path: string = getCodexHooksPath()): {
 
 function installHooksAtPath(
   path: string,
-  markerPath: string,
+  markerPath: string | undefined,
   definitions: MemoryHookDef[],
   retiredDefinitions: MemoryHookDef[] = [],
 ): { added: string[]; alreadyPresent: string[]; updated: string[]; resolved: boolean } {
@@ -334,6 +340,11 @@ function installHooksAtPath(
     added.push(event);
   }
   if (added.length || updated.length || retired.length) writeSettings(path, s);
+  if (markerPath !== undefined) stampMarker(markerPath);
+  return { added, alreadyPresent, updated, resolved };
+}
+
+function stampMarker(markerPath: string): void {
   // Durable "installed here" marker for the liveness check (idempotent). After
   // this call the hooks ARE present (added or alreadyPresent), so stamp it.
   try {
@@ -342,7 +353,6 @@ function installHooksAtPath(
   } catch {
     /* best-effort: a missing marker only weakens the liveness check, never breaks install */
   }
-  return { added, alreadyPresent, updated, resolved };
 }
 
 /** Remove only kit commands from matching groups, preserving unrelated hooks. */
@@ -474,12 +484,13 @@ export function uninstallCodexMemoryHooks(path: string = getCodexHooksPath()): {
 
 function uninstallHooksAtPath(
   path: string,
-  markerPath: string,
+  markerPath: string | undefined,
   definitions: MemoryHookDef[],
 ): { removed: string[] } {
   const s = readSettings(path);
   const removed = removeHookDefinitions(s, definitions);
   if (removed.length) writeSettings(path, s);
+  if (markerPath === undefined) return { removed };
   // Intentional uninstall clears the marker, so the liveness check won't then
   // report the (deliberate) absence as silent tampering.
   try {
@@ -488,4 +499,31 @@ function uninstallHooksAtPath(
     /* best-effort */
   }
   return { removed };
+}
+
+export interface TurnEndInstall {
+  claude: { added: string[]; alreadyPresent: string[]; updated: string[]; resolved: boolean };
+  codex: { added: string[]; alreadyPresent: string[]; updated: string[]; resolved: boolean };
+}
+
+/** Wire the opt-in turn-end Stop hook into Claude Code's settings and Codex's hooks.json. Idempotent. */
+export function installTurnEndHooks(
+  claudePath: string = getClaudeSettingsPath(),
+  codexPath: string = getCodexHooksPath(),
+): TurnEndInstall {
+  return {
+    claude: installHooksAtPath(claudePath, undefined, TURN_END_HOOKS),
+    codex: installHooksAtPath(codexPath, undefined, TURN_END_HOOKS),
+  };
+}
+
+/** Remove kit's turn-end Stop hook from both harnesses, leaving every other Stop hook. */
+export function uninstallTurnEndHooks(
+  claudePath: string = getClaudeSettingsPath(),
+  codexPath: string = getCodexHooksPath(),
+): { claude: string[]; codex: string[] } {
+  return {
+    claude: uninstallHooksAtPath(claudePath, undefined, TURN_END_HOOKS).removed,
+    codex: uninstallHooksAtPath(codexPath, undefined, TURN_END_HOOKS).removed,
+  };
 }

@@ -41,6 +41,8 @@ export interface CheckRun {
 export interface ChecksState {
   state: "pending" | "failed" | "green";
   failed: string[];
+  /** The checks whose newest run succeeded (not skipped or neutral). */
+  passed?: string[];
   total: number;
 }
 
@@ -58,14 +60,18 @@ export function latestChecks<T extends CheckRun>(runs: readonly T[]): T[] {
 /** pending while any check runs; failed lists the checks that did not pass. Pure. */
 export function checksState(runs: readonly CheckRun[]): ChecksState {
   const latest = latestChecks(runs);
-  if (latest.length === 0) return { state: "pending", failed: [], total: 0 };
+  if (latest.length === 0) return { state: "pending", failed: [], passed: [], total: 0 };
   if (latest.some((r) => r.status !== "completed"))
-    return { state: "pending", failed: [], total: latest.length };
+    return { state: "pending", failed: [], passed: [], total: latest.length };
   const failed = latest
     .filter((r) => !OK.has(r.conclusion ?? ""))
     .map((r) => r.name)
     .sort();
-  return { state: failed.length ? "failed" : "green", failed, total: latest.length };
+  const passed = latest
+    .filter((r) => r.conclusion === "success")
+    .map((r) => r.name)
+    .sort();
+  return { state: failed.length ? "failed" : "green", failed, passed, total: latest.length };
 }
 
 /**
@@ -194,13 +200,30 @@ function checksReason(checks: ChecksState): GateReason | null {
   return null;
 }
 
-function mainReason(main: GateInput["main"]): GateReason | null {
-  if (!main || !main.red.length) return null;
+/**
+ * Whether merging this commit repairs a red default branch: every check is green here, the head is
+ * not behind main (so CI ran on main plus this change, which is what the merge produces), and each
+ * check that is red on main ran and succeeded here. A skipped run proves nothing. Pure.
+ */
+export function repairsMain(
+  main: GateInput["main"],
+  checks: GateInput["checks"],
+  behind: GateInput["behind"],
+): boolean {
+  if (!main?.red.length || checks.state !== "green" || behind !== 0) return false;
+  const passed = new Set(checks.passed ?? []);
+  return main.red.every((name) => passed.has(name));
+}
+
+function mainReason(input: GateInput): GateReason | null {
+  const { main } = input;
+  if (!main || !main.red.length || repairsMain(main, input.checks, input.behind)) return null;
   return {
     verdict: "hold",
     text:
       `the default branch is red at \`${main.sha.slice(0, 12)}\` (${main.red.join(", ")} failed): ` +
-      "a merge now would stack on the breakage, so a person approves until main is green again",
+      "a merge now would stack on the breakage, so a person approves until main is green again. " +
+      "A commit that is current with main and passes those checks itself is approved as a repair",
   };
 }
 
@@ -243,7 +266,7 @@ function gateReasons(input: GateInput): GateReason[] {
       verdict: "incomplete",
       text: "the file list was truncated by the API, so not every path was classified",
     });
-  reasons.push(mainReason(input.main));
+  reasons.push(mainReason(input));
   reasons.push(behindReason(input.behind, input.maxBehind));
   reasons.push(inFlightReason(input));
   if (input.changedLines > MAX_CHANGED_LINES)

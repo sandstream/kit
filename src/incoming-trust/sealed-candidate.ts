@@ -24,8 +24,8 @@ import {
   startImageOwner,
   type ImageCleanupStep,
 } from "./sealed-image-owner.js";
-import { captureIncomingSnapshot } from "./snapshot.js";
-import { snapshotLimits } from "./snapshot-limits.js";
+import { captureIncomingSnapshot, verifyIncomingSnapshot } from "./snapshot.js";
+import { snapshotLimits, type IncomingSnapshotLimits } from "./snapshot-limits.js";
 import { copySnapshotFile, readSnapshotFile } from "./snapshot-io.js";
 import { removeOwnedSnapshot } from "./snapshot-storage.js";
 import { snapshotDigest } from "./snapshot-format.js";
@@ -52,6 +52,7 @@ export type SealedIncomingPreflight =
   IncomingPreflight | { verified: true; inputs: "read-only-image" } | SealedFailure;
 
 type MountedOperation<T> = (mount: string, assertPinned: () => void) => T;
+type WorkspaceOperation<T> = (mount: string, assertPinned: () => void, workspace: string) => T;
 
 interface ImageOwnerHost {
   executable: string;
@@ -60,6 +61,7 @@ interface ImageOwnerHost {
 
 interface ImageOptions {
   executable?: boolean;
+  imageSizeMiB?: number;
   host?: ImageOwnerHost;
 }
 
@@ -78,7 +80,7 @@ function checkMountedCandidate<T>(
   work: string,
   root: { mount: string; unmounted: BigIntStats; volume: string },
   assertOwner: () => void,
-  use: MountedOperation<T>,
+  use: WorkspaceOperation<T>,
 ): T {
   const { mount, unmounted, volume } = root;
   const handle = openSync(mount, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
@@ -93,7 +95,7 @@ function checkMountedCandidate<T>(
       assertOwner();
     };
     assertPinned();
-    const result = use(mount, assertPinned);
+    const result = use(mount, assertPinned, work);
     assertPinned();
     return result;
   } finally {
@@ -126,6 +128,48 @@ export function withSealedCandidate<T>(
   host?: ImageOwnerHost,
 ): T | SealedFailure {
   return withPinnedImage((work) => copyRetainedCandidate(source, work), use, { host });
+}
+
+/** The image owner cleans the prepared input and private output if the caller stops. */
+export function withSealedDataImage<T>(
+  prepare: (workspace: string) => string,
+  use: WorkspaceOperation<T>,
+): T | SealedFailure {
+  return withPinnedImage(prepare, use, {});
+}
+
+/** Keep an explicitly enrolled tool snapshot pinned for a bounded host operation. */
+export function withSealedExecutableSnapshot<T>(
+  source: string,
+  digest: string,
+  limits: Partial<IncomingSnapshotLimits>,
+  use: MountedOperation<T>,
+): T | SealedFailure {
+  const verify = (path: string) => {
+    if (!verifyIncomingSnapshot(path, digest, limits).ok) throw new Error("Tool snapshot changed");
+  };
+  return withPinnedImage(
+    (work) => {
+      verify(source);
+      const directory = join(work, "tool");
+      mkdirSync(directory, { mode: 0o700 });
+      const copy = captureIncomingSnapshot(
+        join(source, "tree"),
+        join(directory, "snapshot"),
+        limits,
+      );
+      if (copy.digest !== digest) throw new Error("Tool snapshot copy changed");
+      return directory;
+    },
+    (mount, assertPinned) => {
+      const snapshot = join(mount, "snapshot");
+      verify(snapshot);
+      const result = use(join(snapshot, "tree"), assertPinned);
+      verify(snapshot);
+      return result;
+    },
+    { executable: true, imageSizeMiB: 512 },
+  );
 }
 
 /** The signed input mount remains pinned while this independently checked tree is used. */
@@ -218,7 +262,7 @@ function mountStagedRuntime<T>(
 
 function withPinnedImage<T>(
   materialize: (work: string) => string,
-  use: MountedOperation<T>,
+  use: WorkspaceOperation<T>,
   options: ImageOptions,
 ): T | SealedFailure {
   if (isReadOnlyMode()) return { verified: false, reason: "read-only" };
@@ -235,7 +279,7 @@ function withPinnedImage<T>(
 function verifyInWorkspace<T>(
   work: string,
   materialize: (work: string) => string,
-  use: MountedOperation<T>,
+  use: WorkspaceOperation<T>,
   options: ImageOptions,
 ): T | SealedFailure {
   const identity = lstatSync(work, { bigint: true });
@@ -251,7 +295,11 @@ function verifyInWorkspace<T>(
     const { mount } = imageOwnerPaths(work);
     mkdirSync(mount, { mode: 0o700 });
     const unmounted = lstatSync(mount, { bigint: true });
-    const volume = owner.mount({ source, executable: options.executable ?? false });
+    const volume = owner.mount({
+      source,
+      executable: options.executable ?? false,
+      imageSizeMiB: options.imageSizeMiB,
+    });
     result = checkMountedCandidate(work, { mount, unmounted, volume }, owner.assertRunning, use);
   } catch (error) {
     result = {

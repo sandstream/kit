@@ -13,6 +13,9 @@ interface Lib {
     installed: (name: string) => string | undefined,
   ): { name: string; installed: string | undefined; locked: string }[];
   testsForChanged(changed: string[], exists: (path: string) => boolean): string[];
+  COMMAND_SURFACE: string[];
+  SURFACE_SNAPSHOT_TESTS: { test: string; inputs?: string[]; fix?: string }[];
+  surfaceFailureHints(changed: string[], output: string): string[];
   failedChecks(
     report: {
       stages?: { stage: string; findings?: { name: string; status: string; detail?: string }[] }[];
@@ -123,6 +126,74 @@ describe("testsForChanged", () => {
       testsForChanged(["README.md", "scripts/x.mjs", "src/a.test-support.ts"], exists),
       [],
     );
+  });
+});
+
+// #1652 added `kit insight wait` and changed no test, so the changed-file mapping ran none of the
+// three snapshot tests that read the command surface; main went red until #1654.
+describe("testsForChanged runs the command-surface snapshot tests a change feeds", () => {
+  const all = () => true;
+  const surface = [
+    "dist/subcommand-help.test.js",
+    "dist/opencli.test.js",
+    "dist/public-surface.test.js",
+  ];
+
+  it("runs them for a docs/COMMANDS.md row alone", async () => {
+    const { testsForChanged } = await lib();
+    const run = testsForChanged(["docs/COMMANDS.md"], all);
+    for (const test of [...surface, "dist/docs-verbs.test.js", "dist/triage-help-coverage.test.js"])
+      assert.ok(run.includes(test), test);
+  });
+
+  it("runs them for #1652's files, beside the changed source's own test", async () => {
+    const { testsForChanged } = await lib();
+    const run = testsForChanged(["src/commands/insight.ts", "src/cli.ts", "docs/COMMANDS.md"], all);
+    assert.equal(run[0], "dist/commands/insight.test.js");
+    for (const test of surface) assert.ok(run.includes(test), test);
+    assert.equal(new Set(run).size, run.length);
+  });
+
+  it("runs a snapshot test for its own inputs only, and none for an unrelated file", async () => {
+    const { testsForChanged } = await lib();
+    assert.deepEqual(testsForChanged(["package.json"], all), ["dist/opencli.test.js"]);
+    assert.deepEqual(testsForChanged(["packages/adapter-sdk/package.json"], all), [
+      "dist/public-surface.test.js",
+    ]);
+    assert.deepEqual(testsForChanged(["README.md", "docs/RELEASING.md"], all), []);
+  });
+
+  it("names only tests, inputs and regenerate scripts that exist", async () => {
+    const { COMMAND_SURFACE, SURFACE_SNAPSHOT_TESTS } = await lib();
+    const paths = [
+      ...COMMAND_SURFACE,
+      ...SURFACE_SNAPSHOT_TESTS.flatMap((e) => [e.test, ...(e.inputs ?? [])]),
+      ...SURFACE_SNAPSHOT_TESTS.flatMap((e) =>
+        [...(e.fix ?? "").matchAll(/node (scripts\/\S+\.mjs)/g)].map((m) => m[1]!),
+      ),
+    ];
+    for (const path of paths) assert.ok(existsSync(join(root, path)), path);
+  });
+});
+
+describe("surfaceFailureHints", () => {
+  const changed = ["src/cli.ts"];
+
+  it("names the regenerate command of a stale contract, from TAP or spec output", async () => {
+    const { surfaceFailureHints } = await lib();
+    const tap = "not ok 1 - regenerates\n  location: '/w/kit/dist/opencli.test.js:35:3'\n";
+    assert.deepEqual(surfaceFailureHints(changed, tap), [
+      "  src/opencli.test.ts: contracts/kit.opencli.json is stale: regenerate with `npm run build && node scripts/gen-opencli.mjs`",
+    ]);
+    const spec = "test at C:\\w\\kit\\dist\\public-surface.test.js:21:3\n";
+    assert.match(surfaceFailureHints(changed, spec).join(""), /gen-public-surface\.mjs/);
+  });
+
+  it("says nothing for a pass, for another test's failure, or for a test the change did not run", async () => {
+    const { surfaceFailureHints } = await lib();
+    assert.deepEqual(surfaceFailureHints(changed, "ok 1 - opencli.test.js passes\n"), []);
+    assert.deepEqual(surfaceFailureHints(changed, "location: '/w/dist/x-opencli.test.js:1:1'"), []);
+    assert.deepEqual(surfaceFailureHints(["README.md"], "/w/dist/opencli.test.js:35:3"), []);
   });
 });
 

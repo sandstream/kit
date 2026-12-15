@@ -1,6 +1,6 @@
 import { describe, it, before, after, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, mkdir, writeFile, chmod, symlink } from "node:fs/promises";
+import { mkdtemp, rm, mkdir, writeFile, chmod, symlink, truncate } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { checkHooks, hookCheckStatus, isGitRepository } from "./check-hooks.js";
@@ -64,6 +64,10 @@ describe("checkHooks", () => {
     assert.equal(results[0].installed, false);
     assert.equal(results[0].upToDate, false);
     assert.ok(results[0].detail.includes("not installed"));
+    assert.deepEqual(results[0].findingEvidence, {
+      status: "missing",
+      reported: [{ pattern: "git-hook-missing" }],
+    });
   });
 
   it("accepts externally managed hooks when configured commands are present", async () => {
@@ -81,6 +85,7 @@ describe("checkHooks", () => {
     assert.equal(results[0].installed, true);
     assert.equal(results[0].upToDate, true);
     assert.ok(results[0].detail.includes("externally managed"));
+    assert.equal(results[0].findingEvidence, undefined);
   });
 
   it("does not count a symlinked hook as installed enforcement", async () => {
@@ -92,6 +97,10 @@ describe("checkHooks", () => {
     const [result] = await checkHooks({ "pre-commit": ["npm test"] });
     assert.equal(hookCheckStatus(result), "fail");
     assert.match(result.detail, /symbolic link/i);
+    assert.deepEqual(result.findingEvidence, {
+      status: "missing",
+      reported: [{ file: ".git/hooks/pre-commit", pattern: "git-hook-symbolic-link" }],
+    });
     await rm(target);
   });
 
@@ -141,6 +150,10 @@ describe("checkHooks generated hooks", () => {
     assert.equal(results[0].installed, true);
     assert.equal(results[0].upToDate, false);
     assert.ok(results[0].detail.includes("outdated"));
+    assert.deepEqual(results[0].findingEvidence, {
+      status: "missing",
+      reported: [{ file: ".git/hooks/pre-commit", pattern: "git-hook-command-missing" }],
+    });
   });
 
   it("checks multiple hooks independently", async () => {
@@ -190,6 +203,10 @@ describe("checkHooks: the execute bit (BH-01)", () => {
       assert.equal(results[0].executable, false);
       assert.equal(results[0].upToDate, false);
       assert.match(results[0].detail, /not executable/);
+      assert.deepEqual(results[0].findingEvidence, {
+        status: "missing",
+        reported: [{ file: ".git/hooks/pre-commit", pattern: "git-hook-not-executable" }],
+      });
     },
   );
 
@@ -244,4 +261,49 @@ describe("checkHooks: the execute bit (BH-01)", () => {
     assert.equal(results[0].installed, false);
     assert.equal(results[0].executable, false);
   });
+});
+
+it("labels an observed directory in place of a hook as a non-file", async () => {
+  await mkdir(join(gitDir, "hooks", "pre-commit"), { recursive: true });
+  const [result] = await checkHooks({ "pre-commit": ["npm test"] });
+  assert.equal(hookCheckStatus(result), "fail");
+  assert.deepEqual(result.findingEvidence, {
+    status: "missing",
+    reported: [{ file: ".git/hooks/pre-commit", pattern: "git-hook-not-regular-file" }],
+  });
+});
+
+it("leaves an installed hook with unavailable content unverified", async () => {
+  await mkdir(join(gitDir, "hooks"), { recursive: true });
+  const path = join(gitDir, "hooks", "pre-commit");
+  await writeFile(path, "#!/bin/sh\n", { mode: 0o755 });
+  await truncate(path, 9 * 1024 * 1024);
+  const [result] = await checkHooks({ "pre-commit": ["npm test"] });
+  assert.equal(hookCheckStatus(result), "fail");
+  assert.equal(result.didNotRun, true);
+  assert.equal(result.findingEvidence, undefined);
+  assert.ok(!result.detail.includes(tempDir));
+});
+
+it("does not accept an invalid UTF-8 hook even when the expected command is present", async () => {
+  await mkdir(join(gitDir, "hooks"), { recursive: true });
+  const path = join(gitDir, "hooks", "pre-commit");
+  await writeFile(path, Buffer.concat([Buffer.from("# fixture-check\n"), Buffer.from([0xff])]), {
+    mode: 0o755,
+  });
+  const [result] = await checkHooks({ "pre-commit": ["fixture-check"] });
+  assert.equal(hookCheckStatus(result), "fail");
+  assert.equal(result.didNotRun, true);
+  assert.equal(result.findingEvidence, undefined);
+  assert.doesNotMatch(result.detail, /fixture-check/);
+});
+
+it("treats a blocked parent path as unavailable instead of reporting a missing hook", async () => {
+  await mkdir(gitDir, { recursive: true });
+  await writeFile(join(gitDir, "hooks"), "# fixture only\n");
+  const [result] = await checkHooks({ "pre-commit": ["fixture-check"] });
+  assert.equal(hookCheckStatus(result), "fail");
+  assert.equal(result.didNotRun, true);
+  assert.equal(result.findingEvidence, undefined);
+  assert.doesNotMatch(result.detail, /fixture/);
 });

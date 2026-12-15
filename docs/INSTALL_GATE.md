@@ -380,7 +380,8 @@ A triage that passes can still warn: a release inside the cooling period, a sing
 very new package, an `npx` bin name nobody has registered. The gate prints each on its own
 `warning: <package>: <text>` line and allows the call. Two kinds rarely change what a person does,
 no declared licence and no recent release, so the gate prints them last as one
-`note: <kind>: <packages>` line per kind. `KIT_GATE_VERBOSE=1` prints every
+`note: <kind>: <packages>` line per kind. A warning about another bin of a package that `npx` or
+`npm exec` runs is left out: the command picks the bin. `KIT_GATE_VERBOSE=1` prints every folded
 warning in full. A very new package is not folded: it is a sign of a lookalike name.
 
 ## Limits

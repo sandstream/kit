@@ -102,6 +102,11 @@ export interface InstallProbe {
    */
   runnerBinCandidates: string[];
   /**
+   * npm names an `npx` or `npm exec` segment runs. The command picks the bin of these packages, so a
+   * triage warning about their other bins is not about this command (triage-warnings.ts).
+   */
+  runnerPackages: string[];
+  /**
    * A package-less npm, pnpm, yarn or bun install (`npm ci`, `yarn`, `npm update`): it fetches the
    * manifest's declared dependencies. Not `isInstall`, because `guard` reads that flag. `decideBashGate`
    * asks `checkBareInstall` about it when it knows the directory.
@@ -641,12 +646,20 @@ const MATCHERS: Matcher[] = [
  * add and is ignored; local paths are ignored; a covered-ecosystem add whose
  * target is neither a clean name nor a local path is `unverifiable` (→ block).
  */
+/** The `npm:<name>` tools that the `npx` or `npm exec` segments of these commands run. */
+export function runnerTools(commands: readonly string[]): Set<string> {
+  return new Set(
+    commands.flatMap((c) => parseInstallCommand(c).runnerPackages.map((n) => `npm:${n}`)),
+  );
+}
+
 export function parseInstallCommand(command: string): InstallProbe {
   const probe: InstallProbe = {
     isInstall: false,
     refs: [],
     unverifiable: [],
     runnerBinCandidates: [],
+    runnerPackages: [],
     bareInstall: false,
     bareSegments: [],
     requirementSegments: [],
@@ -986,6 +999,7 @@ function applyNpmRunner(
   if (runner.packages.length > 0 || refused.length > 0) probe.isInstall = true;
   probe.unverifiable.push(...refused);
   recordTargets({ scheme: "npm", toName: npmName }, runner.packages, probe);
+  for (const name of runner.packages.map(npmName)) if (name) probe.runnerPackages.push(name);
   repoFetcherSources(runner.argv[0] ?? "", runner.argv.slice(1), probe);
   mcpAddLaunch(runner.argv, probe, (launch) => scanSegment(launch, probe)); // `npx @openai/codex mcp add`
   const shell = shellChildRefusal(runner.packages, runner.argv);

@@ -347,6 +347,7 @@ export function securityCheckToJson(row: SecurityCheckResult): JsonCheck {
     ...(s.evidenceSources ? { evidenceSources: s.evidenceSources } : {}),
     ...(s.sourceEvidence ? { sourceEvidence: s.sourceEvidence } : {}),
     ...(s.findingSources ? { findingSources: s.findingSources } : {}),
+    ...(s.reportedMarks?.length ? { reportedMarks: s.reportedMarks } : {}),
     // The text table prints these three; a JSON consumer (CI annotations, a GRC importer) must
     // get the same citation, affected files and remediation instead of a poorer copy.
     ...(s.rule ? { rule: s.rule } : {}),
@@ -375,6 +376,27 @@ function toolDetail(t: ToolStatus): string {
   return "not installed";
 }
 
+function hookCheckRow(hook: HookCheckResult): JsonCheck {
+  const evidence = hook.findingEvidence;
+  const checked = securityCheckToJson({
+    category: "exposure",
+    name: hook.hookName,
+    status: hookCheckStatus(hook),
+    detail: hook.detail,
+    ...(evidence && {
+      hasFindings: true,
+      expectedReportedFindingCount: 1,
+      findingSources: [{ evidence }],
+    }),
+    ...(hook.didNotRun && {
+      didNotRun: true,
+      scanIncomplete: true,
+      evidenceStatus: "unavailable",
+    }),
+  });
+  return { ...checked, category: "hooks" };
+}
+
 export function checkRunToJsonChecks(r: CheckRunResult): JsonCheck[] {
   return [
     ...r.tools.map((t) => ({
@@ -399,12 +421,7 @@ export function checkRunToJsonChecks(r: CheckRunResult): JsonCheck[] {
       detail: s.installed ? "installed" : "not installed",
       category: "skills",
     })),
-    ...r.hooks.map((h) => ({
-      name: h.hookName,
-      status: hookCheckStatus(h) as JsonCheck["status"],
-      detail: h.detail,
-      category: "hooks",
-    })),
+    ...r.hooks.map(hookCheckRow),
     ...(r.webSearch
       ? [
           {

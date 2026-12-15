@@ -103,8 +103,15 @@ function grid<T extends Record<string, readonly unknown[]>>(
 
 function fixtures(): GateInput[] {
   const checks = [
-    { state: "green" as const, failed: [], total: 4 },
-    { state: "failed" as const, failed: ["CI", "lint"], total: 4 },
+    { state: "green" as const, failed: [], passed: [], total: 4 },
+    { state: "failed" as const, failed: ["CI", "lint"], passed: [], total: 4 },
+    // Green with main's checks succeeding here: with behind 0 it repairs a red main.
+    {
+      state: "green" as const,
+      failed: [],
+      passed: ["Security gate", "build-and-test"],
+      total: 4,
+    },
   ];
   return grid({
     checks,
@@ -153,7 +160,7 @@ describe("review gate parity: the command and the App's script", () => {
   it("approve exactly when the App approves, with the App's reasons otherwise", async () => {
     const script = await load();
     const all = fixtures();
-    assert.equal(all.length, 2880, "the fixture grid covers every combination");
+    assert.equal(all.length, 4320, "the fixture grid covers every combination");
     for (const input of all) {
       const app = script.decide({ ...input, sha: "a".repeat(40), fileCount: 3 });
       const cmd = shared.decideGate(input);

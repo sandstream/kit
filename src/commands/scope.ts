@@ -28,6 +28,7 @@ const LABELS: Record<ScopeExceeded["key"], string> = {
   max_test_share: "test share of lines added",
   flag_faked_calls: "network calls replaced by a random pick",
   flag_test_oracle: "test-oracle changes",
+  flag_loosened: "check settings loosened",
 };
 
 function formatValue(item: ScopeExceeded): string {
@@ -35,6 +36,7 @@ function formatValue(item: ScopeExceeded): string {
   if (item.key === "max_test_share") return `${share(item.value)} > ${share(item.max)}`;
   if (item.key === "flag_faked_calls") return `${item.value} file(s), flag_faked_calls = true`;
   if (item.key === "flag_test_oracle") return `${item.value} change(s), flag_test_oracle = true`;
+  if (item.key === "flag_loosened") return `${item.value} setting(s), flag_loosened = true`;
   return `${item.value} > ${item.max}`;
 }
 
@@ -82,6 +84,7 @@ function printSignals(report: ScopeReport): void {
     );
   }
   printTestOracle(report);
+  printLoosened(report);
   if (roundTrips.blocks > 0) {
     console.log(
       `${fakedCalls.length > 0 ? "" : "\n"}  ${c.dim}Round trips: ${plural(roundTrips.blocks, "block")} (${plural(roundTrips.lines, "line")}) in ${plural(roundTrips.files.length, "file")} removed and re-added later${c.reset}`,
@@ -94,6 +97,15 @@ function printTestOracle(report: ScopeReport): void {
   for (const change of report.testOracle) {
     console.log(
       `\n  ${c.yellow}Test oracle?${c.reset} ${describeOracleChange(change)}. A person should check that the test still tests the change.`,
+    );
+  }
+}
+
+/** One line per loosened check setting, with its file and both values. */
+function printLoosened(report: ScopeReport): void {
+  for (const l of report.loosened) {
+    console.log(
+      `\n  ${c.yellow}Loosened?${c.reset}   ${l.file}: ${l.setting} ${l.before} → ${l.after}. A check this branch made easier to pass; a person who means it should say so.`,
     );
   }
 }
@@ -112,7 +124,7 @@ function printAiShare(ai: AiShare): void {
 function printVerdict(over: ScopeExceeded[], review: ReviewConfig | undefined): void {
   if (!review || Object.keys(review).length === 0) {
     console.log(
-      `\n  ${c.dim}No [review] thresholds set in .kit.toml (max_growth, max_new_files, max_test_share, flag_faked_calls, flag_test_oracle): report only.${c.reset}`,
+      `\n  ${c.dim}No [review] thresholds set in .kit.toml (max_growth, max_new_files, max_test_share, flag_faked_calls, flag_test_oracle, flag_loosened): report only.${c.reset}`,
     );
     return;
   }

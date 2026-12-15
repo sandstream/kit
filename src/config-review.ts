@@ -26,6 +26,8 @@ export const ReviewSchema = z
     flag_faked_calls: z.boolean().optional(),
     /** true: a test-oracle change (assertions lost, constant assertion, skip, collection) fails the run. */
     flag_test_oracle: z.boolean().optional(),
+    /** true: a check setting the branch loosened (strict types off, a .kit.toml limit raised) fails the run. */
+    flag_loosened: z.boolean().optional(),
   })
   .passthrough()
   .optional();
@@ -45,7 +47,13 @@ export function maxBehindFromToml(text: string): number | undefined {
 export type ReviewConfig = NonNullable<z.infer<typeof ReviewSchema>>;
 
 export interface ScopeExceeded {
-  key: "max_growth" | "max_new_files" | "max_test_share" | "flag_faked_calls" | "flag_test_oracle";
+  key:
+    | "max_growth"
+    | "max_new_files"
+    | "max_test_share"
+    | "flag_faked_calls"
+    | "flag_test_oracle"
+    | "flag_loosened";
   value: number;
   max: number;
 }
@@ -61,12 +69,22 @@ export function hasScopeThresholds(review?: ReviewConfig): boolean {
   return (
     numbers.some((value) => typeof value === "number") ||
     review.flag_faked_calls === true ||
-    review.flag_test_oracle === true
+    review.flag_test_oracle === true ||
+    review.flag_loosened === true
   );
 }
 
 /** The `[review]` switch for test-oracle changes. */
 const ORACLE_SWITCH = "flag_test_oracle";
+
+/**
+ * `flag_loosened` is on when the head's .kit.toml sets it, or when this branch removed or turned it
+ * off: a branch cannot switch off the ratchet that would report it switching the ratchet off.
+ */
+function loosenedSwitchOn(report: ScopeReport, review?: ReviewConfig): boolean {
+  if (review?.flag_loosened === true) return true;
+  return (report.loosened ?? []).some((l) => l.setting === "review.flag_loosened");
+}
 
 /** The thresholds the report is over, in a fixed order. A number that cannot be computed is not over. */
 export function exceededThresholds(report: ScopeReport, review?: ReviewConfig): ScopeExceeded[] {
@@ -86,5 +104,7 @@ export function exceededThresholds(report: ScopeReport, review?: ReviewConfig): 
   const oracle = report.testOracle.length;
   if (review?.flag_test_oracle === true && oracle > 0)
     over.push({ key: ORACLE_SWITCH, value: oracle, max: 0 });
+  if (loosenedSwitchOn(report, review) && report.loosened.length > 0)
+    over.push({ key: "flag_loosened", value: report.loosened.length, max: 0 });
   return over;
 }

@@ -11,6 +11,7 @@ const report = (growth: number | null, outside: number, testShare: number | null
     testShare,
     fakedCalls: Array.from({ length: faked }, () => ({ path: "src/q.ts" })),
     testOracle: [] as ScopeReport["testOracle"],
+    loosened: [] as ScopeReport["loosened"],
   }) as ScopeReport;
 
 describe("[review] thresholds", () => {
@@ -45,6 +46,34 @@ describe("[review] thresholds", () => {
   });
 });
 
+describe("[review] flag_loosened", () => {
+  const loosened = (settings: string[]) =>
+    ({
+      ...report(1, 0, 0),
+      loosened: settings.map((setting) => ({
+        file: ".kit.toml",
+        setting,
+        before: "1",
+        after: "2",
+      })),
+    }) as ScopeReport;
+
+  it("fails only when on and a setting was loosened", () => {
+    const one = loosened(["standards.general.max_duplication_pct"]);
+    assert.deepEqual(exceededThresholds(one, { flag_loosened: true }), [
+      { key: "flag_loosened", value: 1, max: 0 },
+    ]);
+    assert.deepEqual(exceededThresholds(one), []);
+    assert.deepEqual(exceededThresholds(loosened([]), { flag_loosened: true }), []);
+  });
+
+  it("is on when the branch itself removed or turned off flag_loosened", () => {
+    assert.deepEqual(exceededThresholds(loosened(["review.flag_loosened"]), {}), [
+      { key: "flag_loosened", value: 1, max: 0 },
+    ]);
+  });
+});
+
 describe("hasScopeThresholds", () => {
   it("is true only for a number or switch kit scope holds a branch to", () => {
     assert.equal(hasScopeThresholds(undefined), false);
@@ -55,5 +84,6 @@ describe("hasScopeThresholds", () => {
     assert.equal(hasScopeThresholds({ max_new_files: 0 }), true);
     assert.equal(hasScopeThresholds({ max_test_share: 0.5 }), true);
     assert.equal(hasScopeThresholds({ flag_test_oracle: true }), true);
+    assert.equal(hasScopeThresholds({ flag_loosened: true }), true);
   });
 });

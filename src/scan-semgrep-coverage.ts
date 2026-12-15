@@ -1,23 +1,37 @@
-import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { join } from "node:path";
 import { ingestStrict } from "./adapters/ingest.js";
-import { sarifFindings, type SarifRun } from "./adapters/ingest-sarif.js";
-import { reportText, scannerObject, scannerRecord } from "./check-scanner-evidence.js";
+import { reportText, scannerRecord } from "./check-scanner-evidence.js";
+import { collectSourceEvidence } from "./reported-source-evidence.js";
 import type { ScannerEvidence, ScannerProcess } from "./scan-result.js";
-import { SARIF_FINDING_SOURCES_PROPERTY } from "./sarif-source-evidence.js";
 import {
-  readSemgrepDocument,
-  semgrepFindingLevel,
-  semgrepSourceEvidence,
-} from "./semgrep-report.js";
+  indexedSarifEntry,
+  SARIF_FINDING_SOURCES_PROPERTY,
+  SARIF_REPORTED_SOURCES_PROPERTY,
+} from "./sarif-source-evidence.js";
+import { readSemgrepDocument, semgrepFindingLevel, semgrepPairedSource } from "./semgrep-report.js";
+import { semgrepMarkCandidates, type SemgrepReasonCandidate } from "./semgrep-reason-evidence.js";
+import {
+  projectSemgrepSarifLocations,
+  readSemgrepSarifPosition,
+  semgrepOccurrencePath,
+  semgrepPositionSpan,
+  semgrepSarifProperties,
+  type SemgrepSourcePosition,
+} from "./semgrep-sarif-positions.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
+import { parseJsonObject } from "./utils/json-object.js";
 
 const MAX_SARIF_BYTES = 64 * 1024 * 1024;
 type Run = (args: string[], cwd: string) => Promise<ScannerProcess>;
 type PartialEvidence = Extract<ScannerEvidence, { status: "partial" }>;
-const priority = { note: 0, warning: 1, error: 2, critical: 3 } as const;
-type Level = keyof typeof priority;
+type Document = ReturnType<typeof readSemgrepDocument>;
+type Report = Document["coverage"];
+type RecordValue = Record<string, unknown>;
+const levels = ["note", "warning", "error", "critical"] as const;
+type Level = (typeof levels)[number];
+const priority: Record<Level, number> = { note: 0, warning: 1, error: 2, critical: 3 };
 
 function partial(
   reason: string,
@@ -26,37 +40,17 @@ function partial(
   return { status: "partial", reportGap, reason };
 }
 
-function fileInScope(root: string, name: string): boolean {
-  if (name.split(/[\\/]/).includes("..")) return false;
-  try {
-    const path = realpathSync(resolve(root, name));
-    const local = relative(root, path);
-    return (
-      local !== ".." &&
-      !local.startsWith(".." + sep) &&
-      !isAbsolute(local) &&
-      statSync(path).isFile()
-    );
-  } catch {
-    return false;
-  }
-}
+type Match = SemgrepSourcePosition & {
+  id: string;
+  level: Level;
+  marked: boolean;
+  additional?: SemgrepSourcePosition[];
+  reasonEligible?: boolean;
+};
 
-type Location = { path: string; line?: number; column?: number };
-type MatchIdentity = Location & { id: string };
-type Match = MatchIdentity & { level: Level; start: unknown };
-
-function coordinate(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
-}
-
-function pathKey(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "");
-}
-
-function nativeMatch(value: unknown): Match | undefined {
+function nativeMatch(value: unknown, read: Document): Match | undefined {
   if (!scannerRecord(value) || !scannerRecord(value.extra)) return undefined;
-  const { check_id: id, path, start } = value;
+  const { check_id: id, path, start, end } = value;
   const kind = semgrepFindingLevel(value);
   if (!reportText(id) || !reportText(path) || !kind) return undefined;
   const level =
@@ -67,42 +61,47 @@ function nativeMatch(value: unknown): Match | undefined {
       : kind === "warning"
         ? "warning"
         : "note";
-  return { id, path: pathKey(path), ...nativeCoordinates(start), level, start };
+  return {
+    id,
+    path: semgrepOccurrencePath(path),
+    ...nativeSpan(start, end),
+    level,
+    source: semgrepPairedSource(read, path, start, id),
+    marked: value.extra.is_ignored === true,
+  };
 }
 
-function nativeCoordinates(value: unknown): Omit<Location, "path"> {
-  return scannerRecord(value)
-    ? { line: coordinate(value.line), column: coordinate(value.col) }
-    : {};
+function field(row: unknown, key: string): unknown {
+  return scannerRecord(row) ? row[key] : undefined;
 }
 
-function sarifLocation(value: unknown): Location | undefined {
-  if (!scannerRecord(value)) return undefined;
-  const { artifactLocation, region } = value;
-  if (!scannerRecord(artifactLocation) || !reportText(artifactLocation.uri)) return undefined;
-  if (!scannerRecord(region)) return undefined;
-  try {
-    return {
-      path: pathKey(decodeURI(artifactLocation.uri)),
-      line: coordinate(region.startLine),
-      column: coordinate(region.startColumn),
-    };
-  } catch {
-    return undefined;
-  }
+function nativeSpan(start: unknown, end: unknown) {
+  const span = semgrepPositionSpan(
+    field(start, "line"),
+    field(start, "col"),
+    field(end, "line"),
+    field(end, "col"),
+  );
+  return {
+    ...span,
+    malformed:
+      span.malformed || [start, end].some((value) => value !== undefined && !scannerRecord(value)),
+  };
 }
 
-function sarifMatch(value: unknown): MatchIdentity | undefined {
-  if (!scannerRecord(value) || !reportText(value.ruleId) || !Array.isArray(value.locations))
-    return undefined;
-  const location = value.locations[0];
-  if (!scannerRecord(location)) return undefined;
-  const target = sarifLocation(location.physicalLocation);
-  return target && { ...target, id: value.ruleId };
+function sarifLevel(result: RecordValue, rule: unknown): Level {
+  const score =
+    field(result.properties, "security-severity") ??
+    field(field(rule, "properties"), "security-severity");
+  const cvss = typeof score === "string" ? Number.parseFloat(score) : Number.NaN;
+  if (!Number.isNaN(cvss))
+    return cvss >= 9 ? "critical" : cvss >= 7 ? "error" : cvss >= 4 ? "warning" : "note";
+  const level = result.level ?? field(field(rule, "defaultConfiguration"), "level");
+  return level === "error" || level === "warning" ? level : "note";
 }
 
-function key({ id, path, line, column }: MatchIdentity): string {
-  return JSON.stringify([id, path, line, column]);
+function key({ id, path, line, column, endLine, endColumn }: Match): string {
+  return JSON.stringify([id, path, line, column, endLine, endColumn]);
 }
 
 const fallbackSeverity = {
@@ -112,147 +111,344 @@ const fallbackSeverity = {
   note: "low",
 } as const;
 
-function fallbackProperties({ id, path, level, start }: Match) {
-  const cvss = level === "critical" ? { "security-severity": "9.5" } : undefined;
-  const evidence = semgrepSourceEvidence(path, start, id);
-  if (evidence.status !== "invalid") return cvss;
+function positions(match: Match): SemgrepSourcePosition[] {
+  return [match, ...(match.additional ?? [])];
+}
+
+function sourceObservations(match: Match) {
+  const sources = positions(match).map(({ source }) => source);
   return {
-    ...cvss,
-    [SARIF_FINDING_SOURCES_PROPERTY]: [{ severity: fallbackSeverity[level], evidence }],
+    all: collectSourceEvidence(sources),
+    invalid: collectSourceEvidence(sources.filter(({ status }) => status === "invalid")),
   };
 }
 
-const normalizedPriority = { critical: 3, high: 2, medium: 1, low: 0 } as const;
-type Reconciliation = { missing: Match[]; complete: boolean };
-/** One SARIF result: its identity, the severity kit reads from it, and whether a mark suppresses it. */
-type SarifEntry = { key?: string; severity?: number; suppressed: boolean; claimed?: boolean };
-
-function sarifEntry(run: Record<string, unknown>, result: unknown): SarifEntry {
-  const record = scannerRecord(result) ? result : {};
-  const suppressed = Array.isArray(record.suppressions) && record.suppressions.length > 0;
-  const match = sarifMatch(result);
-  if (!match) return { suppressed };
-  try {
-    const single = { ...run, results: [{ ...record, suppressions: undefined }] } as SarifRun;
-    const [finding] = sarifFindings({ runs: [single] });
-    const severity = finding?.severity && normalizedPriority[finding.severity];
-    return { key: key(match), severity, suppressed };
-  } catch {
-    return { suppressed };
-  }
-}
-
-function sarifEntries(runs: unknown[]): Map<string | undefined, SarifEntry[]> {
-  const byKey = new Map<string | undefined, SarifEntry[]>();
-  for (const run of runs) {
-    if (!scannerRecord(run) || !Array.isArray(run.results)) continue;
-    for (const result of run.results) {
-      const entry = sarifEntry(run, result);
-      byKey.set(entry.key, [...(byKey.get(entry.key) ?? []), entry]);
-    }
-  }
-  return byKey;
-}
-
-/** Claims the least severe unclaimed SARIF result at the native row's location that is not milder. */
-function claim(entries: Map<string | undefined, SarifEntry[]>, match: Match): boolean {
-  if (match.line === undefined) return false;
-  let best: SarifEntry | undefined;
-  for (const entry of entries.get(key(match)) ?? []) {
-    if (entry.claimed || entry.severity === undefined || entry.severity < priority[match.level])
-      continue;
-    if (!best || entry.severity < best.severity!) best = entry;
-  }
-  if (best) best.claimed = true;
-  return best !== undefined;
-}
-
-/**
- * Pairs each native JSON row with one SARIF result of the same rule, path, line and column. Counts
- * cannot be compared: Semgrep OSS gives every result the fingerprint `requires login`, so the
- * normalized findings collapse, and its JSON leaves out results that a `nosemgrep` mark suppresses.
- * A SARIF result no row claims is accepted only when it carries a suppression.
- */
-function reconcile(native: Match[], runs: unknown[], ingested: boolean): Reconciliation {
-  if (!ingested || !runs.length || !runs.every(semgrepRun))
-    return { missing: native, complete: false };
-  const entries = sarifEntries(runs);
-  const missing = native.filter((match) => !claim(entries, match));
-  const unexplained = [...entries.values()]
-    .flat()
-    .some((entry) => !entry.claimed && !(entry.suppressed && entry.key));
-  return { missing, complete: missing.length === 0 && !unexplained };
-}
-
-function fallbackRun(matches: Match[]) {
+function provenanceProperties(match: Match) {
+  const { all, invalid } = sourceObservations(match);
   return {
-    tool: { driver: { name: "Semgrep" } },
-    results: matches.map((match) => ({
-      ruleId: match.id,
-      level: match.level === "critical" ? "error" : match.level,
-      properties: fallbackProperties(match),
-      message: { text: "Semgrep reported a rule finding" },
-      locations: [
-        {
-          physicalLocation: {
-            artifactLocation: { uri: match.path },
-            ...(match.line === undefined
-              ? {}
-              : { region: { startLine: match.line, startColumn: match.column } }),
-          },
-        },
+    ...(all.reported && { [SARIF_REPORTED_SOURCES_PROPERTY]: all.reported }),
+    ...(invalid.status === "invalid" && {
+      [SARIF_FINDING_SOURCES_PROPERTY]: [
+        { severity: fallbackSeverity[match.level], evidence: invalid },
       ],
-    })),
+    }),
+  };
+}
+
+function fallbackResult(match: Match) {
+  return {
+    ruleId: match.id,
+    level: match.level === "critical" ? "error" : match.level,
+    properties: {
+      ...(match.level === "critical" && { "security-severity": "9.5" }),
+      ...provenanceProperties(match),
+    },
+    message: { text: "Semgrep reported a rule finding" },
+    locations: projectSemgrepSarifLocations(positions(match)),
   };
 }
 
 function scopeEvidence(
-  root: string,
   { coverage, document }: ReturnType<typeof readSemgrepDocument>,
-  rows: (Match | undefined)[],
+  rowCount: number,
 ): ScannerEvidence {
   const scanned = scannerRecord(document?.paths) ? document.paths.scanned : undefined;
-  if (coverage.gap === "missing" && Array.isArray(scanned) && !scanned.length && !rows.length)
+  if (coverage.gap === "missing" && Array.isArray(scanned) && !scanned.length && rowCount === 0)
     return { status: "not-applicable", reason: "Semgrep reported no scanned files" };
   if (coverage.gap)
     return partial(
       coverage.note ?? "Semgrep did not produce complete native coverage",
       coverage.gap === "unavailable" ? "partial" : coverage.gap,
     );
-  const paths = new Set(Array.isArray(scanned) ? scanned.filter(reportText).map(pathKey) : []);
-  if (
-    ![...paths].every((path) => fileInScope(root, path)) ||
-    rows.some((row) => !row || row.line === undefined || !paths.has(row.path))
-  )
-    return partial("Semgrep reported inconsistent or out-of-scope source paths");
-  return { status: "complete", fileCount: paths.size };
+  return { status: "complete", fileCount: coverage.scanned };
 }
 
-function semgrepRun(run: unknown): boolean {
-  if (!scannerRecord(run) || !scannerRecord(run.tool) || !scannerRecord(run.tool.driver))
-    return false;
-  const name = run.tool.driver.name;
-  return typeof name === "string" && /^Semgrep(?:\s|$)/i.test(name);
+type RawRun = { data: RecordValue; rules: unknown; byId: Map<string, unknown>; rows: unknown[] };
+
+function sarifRun(value: unknown): RawRun | undefined {
+  if (!scannerRecord(value)) return undefined;
+  const driver = field(value.tool, "driver");
+  const name = field(driver, "name");
+  if (typeof name !== "string" || !/^Semgrep(?:\s|$)/i.test(name)) return undefined;
+  if (!Array.isArray(value.results)) return undefined;
+  const rules = field(driver, "rules");
+  const byId = new Map<string, unknown>();
+  for (const rule of Array.isArray(rules) ? rules : []) {
+    const id = field(rule, "id");
+    if (reportText(id)) byId.set(id, rule);
+  }
+  return { data: value, rules, byId, rows: value.results };
 }
 
-function pairedOutput(root: string, native: string, sarif: string) {
-  const read = readSemgrepDocument(native);
-  const { document } = read;
-  const rows = Array.isArray(document?.results) ? document.results.map(nativeMatch) : [];
-  const evidence = scopeEvidence(root, read, rows);
-  const checked = ingestStrict("sarif", sarif);
-  const parsed = checked.ok ? scannerObject(sarif) : undefined;
-  const runs = Array.isArray(parsed?.runs) ? parsed.runs : [];
-  const paired = reconcile(
-    rows.filter((row) => row !== undefined),
-    runs,
-    checked.ok && !checked.coverage,
-  );
-  if (checked.ok && !checked.coverage && paired.complete) return { stdout: sarif, evidence };
+function sarifRule(row: RecordValue, rules: unknown) {
+  const indexed = field(indexedSarifEntry(rules, row.ruleIndex), "id");
+  const direct = reportText(row.ruleId) ? row.ruleId : undefined;
+  const byIndex = reportText(indexed) ? indexed : undefined;
   return {
-    stdout: JSON.stringify({ version: "2.1.0", runs: [...runs, fallbackRun(paired.missing)] }),
-    evidence:
-      evidence.status === "partial" ? evidence : partial("Semgrep SARIF coverage was incomplete"),
+    id: direct ?? byIndex ?? "",
+    incomplete:
+      (row.ruleIndex !== undefined && row.ruleIndex !== -1 && byIndex === undefined) ||
+      (row.ruleId !== undefined && direct === undefined) ||
+      (direct !== undefined && byIndex !== undefined && direct !== byIndex),
+  };
+}
+
+function sarifMatch(row: RecordValue, run: RawRun, read: Document, marked: boolean): Match {
+  const { id, incomplete } = sarifRule(row, run.rules);
+  const [first, ...rest] = Array.isArray(row.locations) ? row.locations : [];
+  const readPosition = (location: unknown) =>
+    readSemgrepSarifPosition(location, run.data.artifacts, read, id);
+  const primary = readPosition(first);
+  return {
+    ...primary,
+    id,
+    level: sarifLevel(row, run.byId.get(id)),
+    marked,
+    malformed: primary.malformed || incomplete,
+    additional: rest.map(readPosition),
+  };
+}
+
+const NON_FINDING_KINDS = new Set<unknown>(["pass", "notApplicable", "informational"]);
+const SUPPRESSION_KINDS = new Set<unknown>(["inSource", "external"]);
+const SUPPRESSION_STATES = new Set<unknown>([undefined, "accepted", "underReview", "rejected"]);
+const OMITTED_STATES = new Set<unknown>([undefined, "accepted"]);
+
+function suppressionClaim(raw: unknown) {
+  const entries = Array.isArray(raw) ? raw : [];
+  const valid = entries.filter(
+    (mark) =>
+      SUPPRESSION_KINDS.has(field(mark, "kind")) && SUPPRESSION_STATES.has(field(mark, "status")),
+  );
+  return {
+    marked: valid.length > 0,
+    omitted: valid.some(
+      (entry) => field(entry, "kind") === "inSource" && OMITTED_STATES.has(field(entry, "status")),
+    ),
+    malformed: raw !== undefined && (!Array.isArray(raw) || valid.length !== entries.length),
+    reasonEligible:
+      entries.length === 1 &&
+      field(entries[0], "kind") === "inSource" &&
+      OMITTED_STATES.has(field(entries[0], "status")),
+  };
+}
+
+type IndexedNative = Map<string, Map<Level, Match[]>>;
+
+function indexNative(matches: Match[]): IndexedNative {
+  const byOccurrence: IndexedNative = new Map();
+  for (const match of matches) {
+    const identity = match.malformed ? `invalid:${key(match)}` : key(match);
+    const byLevel = byOccurrence.get(identity) ?? new Map();
+    const bucket = byLevel.get(match.level) ?? [];
+    bucket.push(match);
+    byLevel.set(match.level, bucket);
+    byOccurrence.set(identity, byLevel);
+  }
+  return byOccurrence;
+}
+
+function consumeNative(raw: Match, native: IndexedNative): Match | undefined {
+  // Matching incomplete observations avoids double counting. Scope still needs a valid location.
+  if (!raw.id || !raw.path || raw.malformed) return undefined;
+  const bucket = native.get(key(raw));
+  if (!bucket) return undefined;
+  const allowed = levels.slice(0, priority[raw.level] + 1).reverse();
+  const greater = levels.slice(priority[raw.level] + 1);
+  for (const level of [...allowed, ...greater]) {
+    const match = bucket.get(level)?.pop();
+    if (match) return match;
+  }
+  return undefined;
+}
+
+function pairedRow(raw: Match, native: Match | undefined): Match {
+  const level = native && priority[native.level] > priority[raw.level] ? native.level : raw.level;
+  const source =
+    raw.source.status === "missing" && native?.source.status === "invalid"
+      ? native.source
+      : raw.source;
+  return { ...raw, level, source, marked: raw.marked || native?.marked === true };
+}
+
+function normalizeResult(row: RecordValue, match: Match, properties: RecordValue): RecordValue {
+  if (match.marked) return privateResult(row, match);
+  const result = { ...row };
+  delete result.suppressions;
+  delete result.ruleIndex;
+  if (match.id) result.ruleId = match.id;
+  else delete result.ruleId;
+  result.locations = projectSemgrepSarifLocations(positions(match));
+  const normalizedProperties = { ...properties, ...provenanceProperties(match) };
+  if (row.properties !== undefined || Object.keys(normalizedProperties).length)
+    result.properties = normalizedProperties;
+  return result;
+}
+
+function privateResult(row: RecordValue, match: Match): RecordValue {
+  return {
+    ...fallbackResult(match),
+    ...(row.kind === "review" && { kind: "review" }),
+    fingerprints: row.fingerprints,
+    partialFingerprints: row.partialFingerprints,
+  };
+}
+
+function recoveryResult(row: RecordValue, match: Match): RecordValue {
+  const result = privateResult(row, match);
+  const message = field(row.message, "text");
+  if (!match.marked && typeof message === "string") result.message = { text: message };
+  return result;
+}
+
+function elevateResult(result: RecordValue, match: Match): void {
+  result.level = match.level === "critical" ? "error" : match.level;
+  result.properties = {
+    ...(scannerRecord(result.properties) && result.properties),
+    "security-severity": match.level === "critical" ? "9.5" : match.level === "error" ? "8" : "5",
+  };
+}
+
+function positionsComplete(match: Match): boolean {
+  return positions(match).every(
+    ({ source, malformed, incomplete }) => source.status === "located" && !malformed && !incomplete,
+  );
+}
+
+function matchSarifResult(row: unknown, run: RawRun, read: Document, native: IndexedNative) {
+  if (!scannerRecord(row)) return { complete: false };
+  const claim = suppressionClaim(row.suppressions);
+  const activeKind = !NON_FINDING_KINDS.has(String(row.kind));
+  if (!activeKind && !claim.marked) return { complete: false };
+  const raw = sarifMatch(row, run, read, claim.marked);
+  if (!raw.id && !raw.path) return { complete: false };
+  const partner = consumeNative(raw, native);
+  const match = pairedRow(raw, partner);
+  const { properties, incomplete } = semgrepSarifProperties(row.properties);
+  const result = normalizeResult(row, match, properties);
+  const downgraded = match.level !== raw.level;
+  if (downgraded) elevateResult(result, match);
+  const complete =
+    !claim.malformed &&
+    activeKind &&
+    !downgraded &&
+    !incomplete &&
+    positionsComplete(match) &&
+    (!!partner || claim.omitted);
+  match.reasonEligible = complete && claim.reasonEligible;
+  return { complete, row: result, match, recovery: recoveryResult(row, match) };
+}
+
+function normalizeSarif(read: Document, raw: string, matches: Match[]) {
+  const decoded = parseJsonObject(Buffer.from(raw), MAX_SARIF_BYTES);
+  const log = "value" in decoded ? decoded.value : undefined;
+  const rawRuns = log?.version === "2.1.0" && Array.isArray(log.runs) ? log.runs : [];
+  const indexed = indexNative(matches);
+  const runs: RecordValue[] = [];
+  const recovered: RecordValue[] = [];
+  const paired: Match[] = [];
+  let complete = rawRuns.length > 0;
+  for (const rawRun of rawRuns) {
+    const run = sarifRun(rawRun);
+    if (!run) {
+      complete = false;
+      continue;
+    }
+    const results = run.rows.map((row) => matchSarifResult(row, run, read, indexed));
+    runs.push({ ...run.data, results: results.flatMap(({ row }) => (row ? [row] : [])) });
+    recovered.push({
+      tool: { driver: { name: field(field(run.data.tool, "driver"), "name") } },
+      results: results.flatMap(({ recovery }) => (recovery ? [recovery] : [])),
+    });
+    for (const result of results) {
+      if (result.match) paired.push(result.match);
+      complete &&= result.complete;
+    }
+  }
+  const onlyNative = [...indexed.values()].flatMap((bucket) => [...bucket.values()].flat());
+  if (onlyNative.length) {
+    const run = { tool: { driver: { name: "Semgrep" } }, results: onlyNative.map(fallbackResult) };
+    runs.push(run);
+    recovered.push(run);
+  }
+  return {
+    runs,
+    recovered,
+    matches: paired.concat(onlyNative),
+    complete: complete && !onlyNative.length,
+  };
+}
+
+function combinedReport(
+  coverage: Report,
+  matches: Match[],
+  gap: PartialEvidence | undefined,
+): Report {
+  const findings = matches.filter(({ level }) => level !== "note");
+  return {
+    ...coverage,
+    ...(gap && !coverage.gap && { gap: "partial", note: gap.reason }),
+    count: findings.length,
+    blocking: findings.some(({ level }) => level !== "warning"),
+    findingSources: findings.flatMap(findingSources),
+  };
+}
+
+function findingSources(match: Match) {
+  const { all, invalid } = sourceObservations(match);
+  const severity = fallbackSeverity[match.level];
+  const located = { severity, evidence: all };
+  return all.status === "located" && invalid.status === "invalid"
+    ? [located, { severity, evidence: invalid }]
+    : [located];
+}
+
+function retainedCount(checked: ReturnType<typeof ingestStrict>): number {
+  if (!checked.ok) return 0;
+  return checked.findings.reduce((count, finding) => {
+    const occurrences = "occurrences" in finding ? finding.occurrences : undefined;
+    return count + (typeof occurrences === "number" ? occurrences : 1);
+  }, 0);
+}
+
+type PairedSemgrepOutput = {
+  sarif: string;
+  report: Report;
+  evidence: ScannerEvidence;
+  markCandidates: SemgrepReasonCandidate[];
+  tested?: string[];
+};
+
+export function pairedSemgrepOutput(
+  root: string,
+  native: string,
+  sarif: string,
+): PairedSemgrepOutput {
+  const read = readSemgrepDocument(native, root);
+  const rows = Array.isArray(read.document?.results) ? read.document.results : [];
+  const nativeMatches = rows
+    .map((row) => nativeMatch(row, read))
+    .filter((row) => row !== undefined);
+  const normalized = normalizeSarif(read, sarif, nativeMatches);
+  const output = JSON.stringify({ version: "2.1.0", runs: normalized.runs });
+  const checked = ingestStrict("sarif", output);
+  const { matches } = normalized;
+  const lostFindings = retainedCount(checked) < matches.length;
+  const gap =
+    !lostFindings && normalized.complete && checked.ok && !checked.coverage
+      ? undefined
+      : partial("Semgrep SARIF coverage was incomplete");
+  const nativeEvidence = scopeEvidence(read, matches.length);
+  const tested = field(read.document?.paths, "scanned");
+  return {
+    sarif: lostFindings ? JSON.stringify({ version: "2.1.0", runs: normalized.recovered }) : output,
+    evidence: nativeEvidence.status === "partial" ? nativeEvidence : (gap ?? nativeEvidence),
+    report: combinedReport(read.coverage, matches, gap),
+    markCandidates: semgrepMarkCandidates(matches),
+    tested:
+      Array.isArray(tested) && tested.every(reportText)
+        ? tested.map(semgrepOccurrencePath)
+        : undefined,
   };
 }
 
@@ -274,42 +470,97 @@ function removeWorkspace(path: string): boolean {
   }
 }
 
-export async function runSemgrepWithCoverage(
+type Collection = {
+  process: ScannerProcess;
+  report: Report;
+  sarif: string;
+  evidence: ScannerEvidence;
+};
+
+function collectionFailure(reason: string): Collection {
+  return {
+    process: {
+      ok: false,
+      stdout: "",
+      stderr: reason,
+      didNotStart: true,
+      noNumericExitStatus: true,
+    },
+    report: { count: 0, scanned: 0, blocking: false, gap: "unavailable", note: reason },
+    sarif: "",
+    evidence: partial(reason),
+  };
+}
+
+export async function collectSemgrepReports(
   cwd: string,
   args: string[],
   run: Run,
-): Promise<ScannerProcess> {
+): Promise<Collection> {
   let root: string;
   let work: string;
   try {
     root = realpathSync(cwd);
     work = mkdtempSync(join(tmpdir(), "kit-semgrep-report-"));
   } catch {
-    return {
-      ok: false,
-      stdout: "",
-      stderr: "Unable to prepare Semgrep report workspace",
-      noNumericExitStatus: true,
-    };
+    return collectionFailure("Unable to prepare Semgrep report workspace");
   }
-  let output: ScannerProcess;
+  let output: Collection;
+  let candidates: SemgrepReasonCandidate[] = [];
   let removed: boolean;
   try {
     const path = join(work, "report.sarif");
     writeFileSync(path, "", { flag: "wx", mode: 0o600 });
     const process = await run([...args, "--sarif-output", path], root);
-    output = { ...process, ...pairedOutput(root, process.stdout, readSarif(path)) };
+    const {
+      markCandidates,
+      tested: _tested,
+      ...paired
+    } = pairedSemgrepOutput(root, process.stdout, readSarif(path));
+    candidates = markCandidates;
+    output = { ...paired, process };
   } catch {
-    output = {
-      ok: false,
-      stdout: "",
-      stderr: "Unable to collect Semgrep reports",
-      noNumericExitStatus: true,
-    };
+    output = collectionFailure("Unable to collect Semgrep reports");
   } finally {
     removed = removeWorkspace(work);
   }
-  return removed
-    ? output
-    : { ...output, evidence: partial("Semgrep report workspace cleanup failed") };
+  await annotateReportedMarks(root, args, output, candidates, removed);
+  if (removed) return output;
+  const evidence = partial("Semgrep report workspace cleanup failed");
+  return {
+    ...output,
+    evidence,
+    report: { ...output.report, gap: "partial", note: evidence.reason },
+  };
+}
+
+async function annotateReportedMarks(
+  root: string,
+  args: string[],
+  collection: Collection,
+  candidates: SemgrepReasonCandidate[],
+  removed: boolean,
+): Promise<void> {
+  if (!candidates.length) return;
+  const { process, evidence } = collection;
+  const ready =
+    removed &&
+    process.ok &&
+    !process.timedOut &&
+    !process.truncated &&
+    !process.didNotStart &&
+    !process.noNumericExitStatus &&
+    evidence.status === "complete";
+  process.reportedMarks = await import("./semgrep-reason-recheck.js")
+    .then(({ attachSemgrepReasons }) => attachSemgrepReasons(root, args, candidates, ready))
+    .catch(() => candidates.map(({ mark }) => mark));
+}
+
+export async function runSemgrepWithCoverage(
+  cwd: string,
+  args: string[],
+  run: Run,
+): Promise<ScannerProcess> {
+  const { process, sarif, evidence } = await collectSemgrepReports(cwd, args, run);
+  return { ...process, stdout: sarif, evidence };
 }

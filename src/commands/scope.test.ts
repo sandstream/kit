@@ -9,7 +9,10 @@ import {
   buildDefensiveFixFixture,
   buildGenieFixture,
   buildScopeFixture,
+  commit,
   git,
+  grow,
+  initRepo,
 } from "../scope-fixture.test-support.js";
 import { rmTemp } from "../temp-cleanup.test-support.js";
 
@@ -107,6 +110,46 @@ describe("kit scope: a network call replaced by a random pick", () => {
     assert.ok(report.notes.some((note: string) => /mock servers/.test(note)));
     writeFileSync(join(dir, ".kit.toml"), '[review]\nflag_faked_calls = "yes"\n');
     assert.match(kit(dir).out, /Could not read or validate project configuration/);
+  });
+});
+
+// kit-research review-loop-scope-creep-vs-kit, follow-up 2026-12-14, Innovation: a branch that
+// answers a red check by switching it off. Shape only: strict off, a duplication limit raised.
+describe("kit scope: a branch that loosens a check setting", () => {
+  let dir = "";
+  before(() => {
+    dir = initRepo("kit-scope-loosen-", { "src/a.ts": 3 });
+    git(dir, "checkout", "-q", "main");
+    writeFileSync(join(dir, "tsconfig.json"), '{ "compilerOptions": { "strict": true } }\n');
+    writeFileSync(join(dir, ".kit.toml"), "[standards.general]\nmax_duplication_pct = 5\n");
+    commit(dir, "strict main");
+    git(dir, "checkout", "-q", "-B", "feature");
+    grow(dir, "src/feature.ts", 4, "f");
+    commit(dir, "feature");
+    writeFileSync(join(dir, "tsconfig.json"), '{ "compilerOptions": { "strict": false } }\n');
+    writeFileSync(join(dir, ".kit.toml"), "[standards.general]\nmax_duplication_pct = 15\n");
+    commit(dir, "loosen");
+  });
+  after(() => rmTemp(dir));
+
+  it("names each loosened setting and stays report-only without flag_loosened", () => {
+    const { exitCode, out } = kit(dir, "--base", "main");
+    assert.equal(exitCode, 0, out);
+    assert.match(out, /Loosened\? +tsconfig\.json: strict true → false/);
+    assert.match(out, /Loosened\? +\.kit\.toml: standards\.general\.max_duplication_pct 5 → 15/);
+  });
+
+  it("exits 1 with [review] flag_loosened = true", () => {
+    writeFileSync(
+      join(dir, ".kit.toml"),
+      "[standards.general]\nmax_duplication_pct = 15\n[review]\nflag_loosened = true\n",
+    );
+    const { exitCode, out } = kit(dir, "--base", "main");
+    assert.equal(exitCode, 1, out);
+    assert.match(
+      out,
+      /flag_loosened: check settings loosened 4 setting\(s\), flag_loosened = true/,
+    );
   });
 });
 

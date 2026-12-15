@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -107,6 +107,140 @@ describe("runAgentSkillPosture", () => {
     const names = runAgentSkillPosture(f.cwd, f.home).map((r) => r.name);
     assert.ok(names.includes("skill evil[31m (project)"), names.join(" | "));
   });
+});
+
+it("binds the wildcard to the effective alias declaration in the same skill file", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  const codexHome = join(f.home, "private-skill-fixture-home");
+  const dir = join(codexHome, "skills", "effective");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "SKILL.md"),
+    [
+      "---",
+      "name: effective",
+      "description: |",
+      "  allowed-tools: inert description text",
+      "allowed-tools: Read",
+      "allowed_tools:",
+      "  - 'all'",
+      "---",
+      "Inert body.",
+      "allowed-tools: ignored body text",
+    ].join("\r\n"),
+  );
+  const row = runAgentSkillPosture(f.cwd, f.home, { CODEX_HOME: codexHome }).find(({ name }) =>
+    name.includes("skill effective"),
+  );
+  assert.equal(row?.status, "warn");
+  assert.equal(row?.hasFindings, true);
+  assert.equal(row?.expectedLocatedFindingCount, 1);
+  assert.deepEqual(row?.findingSources, [
+    {
+      evidence: {
+        status: "located",
+        locations: [
+          {
+            file: "$CODEX_HOME/skills/effective/SKILL.md",
+            line: 6,
+            pattern: "skill-allowed-tools-wildcard",
+          },
+        ],
+      },
+    },
+  ]);
+  assert.doesNotMatch(
+    JSON.stringify(row),
+    /private-skill-fixture-home|inert description text|ignored body text/,
+  );
+});
+
+it("keeps an incomplete manifest separate from an observed missing declaration", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  for (const [name, source] of [
+    ["unclosed", "---\nname: unclosed\nallowed-tools: '*'\n"],
+    ["malformed", "---\nname: malformed\nallowed-tools: ['*'\n---\nInert body."],
+    ["quoted-key", '---\nname: quoted\n"allowed-tools": [Read]\n---\nInert body.'],
+    ["mapping", "---\nname: mapping\nallowed-tools:\n  mode: Read\n---\nInert body."],
+    ["body-boundary", "---\n---\nallowed-tools: '*'\n---\nInert body."],
+    ["inline-comment", "---\nallowed-tools: all # note\n---\nBody."],
+    ["block-comment", "---\nallowed-tools:\n  - all # note\n---\nBody."],
+    ["indentless-list", "---\nallowed-tools:\n- all\n---\nBody."],
+    ["interrupted-list", "---\nallowed-tools:\n  - Read\n# note\n  - all\n---\nBody."],
+    ["continued-scalar", "---\nallowed-tools: Read\n  all\n---\nBody."],
+    ["yaml-alias", "---\nx: &toolset [all]\nallowed-tools: *toolset\n---\nBody."],
+    ["yaml-tag", "---\nallowed-tools: !custom [all]\n---\nBody."],
+    ["nested-flow", "---\nallowed-tools: [Read, [all]]\n---\nBody."],
+    ["yaml-merge", "---\nx: &base {allowed-tools: [all]}\n<<: *base\n---\nBody."],
+    ["commented-header", "--- # metadata\nallowed-tools: all\n---\nBody."],
+    ["invalid-utf8", Buffer.from([0xff])],
+  ] as const) {
+    const dir = join(f.cwd, ".claude", "skills", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), source);
+  }
+  const rows = runAgentSkillPosture(f.cwd, f.home);
+  for (const name of [
+    "unclosed",
+    "malformed",
+    "quoted-key",
+    "mapping",
+    "body-boundary",
+    "inline-comment",
+    "block-comment",
+    "indentless-list",
+    "interrupted-list",
+    "continued-scalar",
+    "yaml-alias",
+    "yaml-tag",
+    "nested-flow",
+    "yaml-merge",
+    "commented-header",
+    "invalid-utf8",
+  ]) {
+    const row = rows.find(({ name: label }) => label === `skill ${name} (project)`);
+    assert.equal(row?.status, "warn");
+    assert.equal(row?.evidenceStatus, "malformed");
+    assert.equal(row?.scanIncomplete, true);
+    assert.equal(row?.hasFindings, undefined);
+    assert.equal(row?.findingSources, undefined);
+  }
+});
+
+it("rejects ambiguous bounded-looking YAML and preserves a quoted scoped tool", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  skill(f.cwd, "empty-item", "allowed-tools: [,]\n");
+  skill(f.cwd, "key-value", "allowed-tools:\n  - Bash(example: all)\n");
+  skill(f.cwd, "quoted-tool", 'allowed-tools: ["Bash(example: *)", Read]\n');
+  const indented = join(f.cwd, ".claude", "skills", "indented-root");
+  mkdirSync(indented, { recursive: true });
+  writeFileSync(join(indented, "SKILL.md"), "---\n  allowed-tools: all\n---\nBody.");
+  const rows = runAgentSkillPosture(f.cwd, f.home);
+  const get = (name: string) => rows.find((row) => row.name === `skill ${name} (project)`);
+  for (const name of ["empty-item", "key-value", "indented-root"]) {
+    assert.equal(get(name)?.evidenceStatus, "malformed", name);
+    assert.equal(get(name)?.hasFindings, undefined, name);
+  }
+  assert.equal(get("quoted-tool")?.status, "pass");
+});
+
+it("keeps an unavailable skill read separate from malformed frontmatter", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  skill(f.cwd, "unavailable", "allowed-tools: ['*']\n");
+  truncateSync(join(f.cwd, ".claude", "skills", "unavailable", "SKILL.md"), 8 * 1024 * 1024 + 1);
+  const row = runAgentSkillPosture(f.cwd, f.home).find(
+    ({ name }) => name === "skill unavailable (project)",
+  );
+  assert.equal(row?.status, "warn");
+  assert.equal(row?.evidenceStatus, "unavailable");
+  assert.equal(row?.didNotRun, true);
+  assert.equal(row?.scanIncomplete, true);
+  assert.equal(row?.hasFindings, undefined);
+  assert.equal(row?.findingSources, undefined);
 });
 
 describe("kit agent-audit prints the skill posture", () => {

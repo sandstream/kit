@@ -406,6 +406,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--title",
     "--to",
     "--tokens",
+    "--turn-end-needs",
     "--verify-file",
     "--verify-http",
   ],

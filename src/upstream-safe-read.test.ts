@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import fs, { appendFileSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import fs, {
+  appendFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
-import { entryExists, readRegularFileIfPresent } from "./upstream-safe-read.js";
+import {
+  entryExists,
+  readRegularFileBytesIfPresent,
+  readRegularFileIfPresent,
+} from "./upstream-safe-read.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 function inDir(body: (dir: string) => void): void {
@@ -91,6 +102,19 @@ it("stops at the observed file size when a repository file grows", (t) =>
       spy.mock.restore();
       syncBuiltinESMExports();
     }
+  }));
+
+it("only returns bytes that match the bound file observation", () =>
+  inDir((dir) => {
+    const file = join(dir, "bound");
+    const other = join(dir, "other");
+    writeFileSync(file, "first");
+    writeFileSync(other, "first");
+    const expected = lstatSync(file, { bigint: true });
+    assert.equal(readRegularFileBytesIfPresent(file, undefined, expected)?.toString(), "first");
+    assert.throws(() => readRegularFileBytesIfPresent(other, undefined, expected), /changed/);
+    writeFileSync(file, "longer");
+    assert.throws(() => readRegularFileBytesIfPresent(file, undefined, expected), /changed/);
   }));
 
 describe("entryExists", () => {

@@ -9,6 +9,7 @@ import type { FindingSource, SourceEvidence } from "./reported-source-evidence.j
 import type { AlpineSourceEvidence } from "./check-apk-sources.js";
 import type { RuleRef } from "./rules/catalog.js";
 import type { ScannerEvidenceStatus } from "./check-scanner-evidence.js";
+import type { SemgrepReportedMark } from "./semgrep-reported-marks.js";
 
 /**
  * The renderable security categories, in display order.
@@ -53,6 +54,7 @@ export interface SecurityCheckResult extends Partial<{ hasFindings: true; scanIn
   evidenceSources?: AlpineSourceEvidence[];
   sourceEvidence?: SourceEvidence;
   findingSources?: FindingSource[];
+  reportedMarks?: SemgrepReportedMark[];
   /** Counts of physical lines or archive byte positions detected before source projection. */
   expectedLocatedFindingCount?: number;
   expectedArchiveFindingCount?: number;
