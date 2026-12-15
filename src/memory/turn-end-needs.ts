@@ -19,7 +19,7 @@
  * FAIL OPEN: this is a format nudge, not a security gate. A missing, malformed or oversized
  * payload, an unreadable transcript, or any error allows the stop silently.
  */
-import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { readHookPayload, type HookPayload } from "../utils/hook-payload.js";
 
 /** The whole last non-empty line, trimmed. Deterministic; the text after the dash is not read. */
@@ -104,9 +104,12 @@ export function readTranscriptTail(
 ): string | undefined {
   let fd: number | undefined;
   try {
-    if (!statSync(path).isFile()) return undefined;
-    fd = openSync(path, "r");
-    const size = fstatSync(fd).size;
+    // Open first, then check what was opened: no window between the check and the read.
+    // O_NONBLOCK keeps a FIFO from holding up the open; Windows has no such flag and no FIFOs.
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return undefined;
+    const size = stat.size;
     const length = Math.min(size, maxBytes);
     const buf = Buffer.alloc(length);
     const read = readSync(fd, buf, 0, length, size - length);

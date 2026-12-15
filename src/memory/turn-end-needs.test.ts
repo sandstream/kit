@@ -1,6 +1,7 @@
 import { describe, it, before, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -152,6 +153,18 @@ describe("transcript fallback", () => {
     assert.equal(readTranscriptTail(tmp), undefined);
     assert.equal(turnEndOutput({ transcript_path: join(tmp, "absent.jsonl") }), undefined);
   });
+
+  it(
+    "does not block on a FIFO named as the transcript",
+    { skip: process.platform === "win32" ? "Windows has no FIFOs (mkfifo)" : false },
+    () => {
+      const fifo = join(tmp, "transcript.fifo");
+      const made = spawnSync("mkfifo", [fifo]);
+      if (made.status !== 0) return;
+      // Opened without O_NONBLOCK, this read would wait for a writer forever.
+      assert.equal(readTranscriptTail(fifo), undefined);
+    },
+  );
 });
 
 describe("turn-end hook installer", () => {
