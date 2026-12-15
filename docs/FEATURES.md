@@ -322,7 +322,9 @@ Context pointers are non-secret and live in config; the credentials they authent
   For Semgrep, both `kit check` and `kit scan` verify that the reported scan targets exist inside the project.
   A finding outside that scope keeps its severity and marks the report incomplete.
 - `kit security prescan <path> --only=secret-leak` requires a usable Gitleaks report. Findings cite the historical file, line, rule and revision when available.
-  A prescan comparison leaves earlier history findings unresolved when it cannot verify equivalent coverage.
+  A prescan comparison requires the same history and policy, a later observation, and a verified finding location.
+  The default supported local Gitleaks and Git setup can save this evidence in a `.jsonl.coverage.json` companion file.
+  Keep it beside the JSONL on the original filesystem. Missing or changed evidence leaves history findings unresolved.
   `kit scan --update-baseline` requires complete coverage of the selected scan. It preserves the prior baseline when coverage is incomplete.
 - `kit airgap verify`: assert every scanner that would run in air-gap mode resolves to a local artifact (no cloud-only scanner, no registry config) and print a pass/fail table. In air-gap mode a registry (`p/…`) `KIT_SEMGREP_CONFIG` is refused in both scan paths (it would egress to the semgrep registry), while a **local** ruleset path is kept so semgrep can still run fully offline
 - Supply-chain findings auto-append to `.kit-findings.jsonl` (one JSON line per finding). They stay separate from the hash-chained `.kit-audit.jsonl`, whose integrity would be broken by raw finding rows
