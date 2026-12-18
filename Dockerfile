@@ -66,20 +66,20 @@ WORKDIR /app
 # whole image build with "unable to select packages". The floor keeps the security
 # minimum and still builds when the index moves on. Raise the floor for each affected package
 # to invalidate cached vulnerable layers. OpenSSL 3.5.10-r0 fixes CVE-2026-107494.
-# BusyBox 1.37.0-r32 fixes CVE-2026-140044 in BusyBox, its shell, and ssl_client.
+# BusyBox 1.37.0-r33 fixes CVE-2026-140044 and CVE-2026-38754 in BusyBox, its shell, and ssl_client.
 # Expat 2.11.0-r0 fixes CVE-2026-124317, CVE-2026-128241 and CVE-2026-134703 on Alpine 3.24.
-# SQLite 3.54.1-r0 fixes CVE-2026-119373, CVE-2026-119374 and CVE-2026-119379 in sqlite-libs.
+# SQLite 3.54.1-r1 fixes CVE-2026-119373, CVE-2026-119374, CVE-2026-119379 and CVE-2026-119586 in sqlite-libs.
 RUN apk add --no-cache --upgrade \
         'bash>=5.3.9-r1' \
-        'busybox>=1.37.0-r32' \
-        'busybox-binsh>=1.37.0-r32' \
+        'busybox>=1.37.0-r33' \
+        'busybox-binsh>=1.37.0-r33' \
         'dumb-init>=1.2.5-r4' \
         'libcrypto3>=3.5.10-r0' \
         'libexpat>=2.11.0-r0' \
         'libssl3>=3.5.10-r0' \
         'python3>=3.14.10-r1' \
-        'sqlite-libs>=3.54.1-r0' \
-        'ssl_client>=1.37.0-r32' \
+        'sqlite-libs>=3.54.1-r1' \
+        'ssl_client>=1.37.0-r33' \
     && npm install -g npm@11.21.1 --ignore-scripts \
     && npm cache clean --force
 

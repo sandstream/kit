@@ -63,7 +63,7 @@ export interface EnsureResult {
  * Pinned bumblebee release. Bump deliberately, and update TARBALL_CHECKSUMS to
  * match the release's checksums.txt — the two MUST move together.
  */
-export const BUMBLEBEE_VERSION = "0.1.2";
+export const BUMBLEBEE_VERSION = "0.2.0";
 
 const RELEASE_BASE_URL = "https://github.com/perplexityai/bumblebee/releases/download";
 
@@ -75,14 +75,14 @@ const RELEASE_BASE_URL = "https://github.com/perplexityai/bumblebee/releases/dow
  * kit package itself.
  */
 export const TARBALL_CHECKSUMS: Record<string, string> = {
-  "bumblebee_0.1.2_darwin_amd64.tar.gz":
-    "ea7f0ea303f712f3073ddb0f9fc0b368692ec1eee581b9a5d069ed986db2b433",
-  "bumblebee_0.1.2_darwin_arm64.tar.gz":
-    "0535aefeb6d1bdc2b4f44e393c5da385c95ac63c7c8f0bcee01b054d688bdab5",
-  "bumblebee_0.1.2_linux_amd64.tar.gz":
-    "53b080cf3ddb692b0c4e5492ef4785b4c54daf1624fcd0fcba3958116a0be8d9",
-  "bumblebee_0.1.2_linux_arm64.tar.gz":
-    "cb641a1023b12cd7b1411ebef5c7d426f7ecd81770a15a85873c5334a0e6b74d",
+  "bumblebee_0.2.0_darwin_amd64.tar.gz":
+    "864aaadbafd5cc257cd7d80045537237302557ce05c5f2a9b0ee6a1e8ae3832b",
+  "bumblebee_0.2.0_darwin_arm64.tar.gz":
+    "6ab439d78c9eb4882559d0ea0267485f58c1ca217454a9d0946fef91dd176f05",
+  "bumblebee_0.2.0_linux_amd64.tar.gz":
+    "daccd70e5df35da4cb2663a7dee1ade7136984e37afb2e5fae83828ee652e064",
+  "bumblebee_0.2.0_linux_arm64.tar.gz":
+    "788e04bbdf3fa4762d0792cbf791a09fe69acd1683a33559f948cae38d32c430",
 };
 
 export interface PlatformTarget {
