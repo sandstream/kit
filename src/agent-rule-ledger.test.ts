@@ -94,7 +94,7 @@ describe("agent rule ledger: one row per rule, per harness and scope", () => {
         "Read(~/.ssh/**)",
         "private data",
       ],
-      ["Claude Code", "local", ".claude/settings.local.json", "ask", "Bash(git push:*)", "narrow"],
+      ["Claude Code", "local", ".claude/settings.local.json", "ask", "Bash(git push:*)", "way out"],
     ]);
     assert.deepEqual(
       got.slice(5).map((r) => [r[1], r[3], r[4]]),
@@ -126,7 +126,7 @@ describe("agent rule ledger: Codex, Cursor CLI and Gemini CLI", () => {
         "~/.codex/rules/default.rules",
         "allow",
         "prefix_rule: git push",
-        "narrow, unsandboxed",
+        "way out, unsandboxed",
       ],
       [
         "Codex",
