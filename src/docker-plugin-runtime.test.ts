@@ -81,7 +81,7 @@ describe("Docker plugin runtime", () => {
   });
 });
 
-it("invalidates a cached runtime layer with vulnerable OpenSSL or BusyBox packages", async () => {
+it("invalidates a cached runtime layer with vulnerable OpenSSL, BusyBox or SQLite packages", async () => {
   const dockerfile = await readFile(resolve(repoRoot, "Dockerfile"), "utf-8");
   const runtime = dockerfile.slice(dockerfile.lastIndexOf("FROM node-base AS runtime"));
   const apkCommand = runtime.match(/^RUN apk add --no-cache --upgrade \\[\s\S]*?(?=\n {4}&&)/m);
@@ -94,11 +94,12 @@ it("invalidates a cached runtime layer with vulnerable OpenSSL or BusyBox packag
     ]),
   );
   const fixes = {
-    busybox: "1.37.0-r32",
-    "busybox-binsh": "1.37.0-r32",
+    busybox: "1.37.0-r33",
+    "busybox-binsh": "1.37.0-r33",
     libcrypto3: "3.5.10-r0",
     libssl3: "3.5.10-r0",
-    ssl_client: "1.37.0-r32",
+    ssl_client: "1.37.0-r33",
+    "sqlite-libs": "3.54.1-r1",
   };
   for (const [name, fixed] of Object.entries(fixes)) {
     const floor = floors.get(name);
