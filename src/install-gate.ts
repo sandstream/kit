@@ -53,6 +53,7 @@ import { remoteAccessRefusal } from "./install-gate-remote-access.js";
 import { exfilRefusal } from "./install-gate-exfil.js";
 import { nestedAgentRefusal } from "./nested-agent-bypass.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
+import { tokenReadRefusal } from "./install-gate-token-reads.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import { windowsShellBodies } from "./install-gate-shells.js";
 import { installNotes, withNotes } from "./install-gate-notes.js";
@@ -1270,7 +1271,7 @@ function fetchedCodeRefusal(
 
 /** Actions that leave the machine: forge tokens and secrets, the metadata service, env files as data. */
 function leavingRefusal(heredocs: { command: string; expansions: string[] }): Refusal | null {
-  return ghTokenRefusal(heredocs) ?? exfilRefusal(heredocs);
+  return ghTokenRefusal(heredocs) ?? tokenReadRefusal(heredocs) ?? exfilRefusal(heredocs);
 }
 
 async function gateVerdict(
