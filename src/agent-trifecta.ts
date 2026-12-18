@@ -18,6 +18,7 @@ import { agentAuditEvidence } from "./agent-audit-findings.js";
 import type { SecurityCheckResult } from "./security-types.js";
 import { locateJsonObjectPropertyLines } from "./json-property-lines.js";
 import { nestedAgentBypass, nestedAgentCli } from "./nested-agent-bypass.js";
+import { uploadLegs } from "./agent-trifecta-uploads.js";
 import type { FindingSeverity } from "./reported-source-evidence.js";
 
 export interface Legs {
@@ -158,7 +159,14 @@ function bashLegs(grant: string, arg: string | null, out: Legs): void {
   } else if (NETWORK_COMMANDS.includes(first)) {
     out.vector.push(grant);
     out.egress.push(grant);
-  }
+  } else addUploadLegs(grant, arg, out);
+}
+
+/** A push, a publish or a wildcard `gh` grant (`agent-trifecta-uploads.ts`). */
+function addUploadLegs(grant: string, arg: string | null, out: Legs): void {
+  const upload = uploadLegs(arg);
+  if (upload?.vector) out.vector.push(grant);
+  if (upload?.egress) out.egress.push(grant);
 }
 
 function readsPrivate(arg: string | null): boolean {
