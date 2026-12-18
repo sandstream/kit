@@ -175,3 +175,23 @@ it("preserves findings when the child exits nonzero and verifies its reported sc
   assert.equal(withFinding.gap?.status, "partial");
   assert.equal(withFinding.findings.length, 1);
 });
+
+it("reads the 0.2.0 records that bumblebee v0.2.x writes, and no later schema", () => {
+  // Measured with bumblebee v0.2.1 against a project that pins node-ipc 10.1.1: the records keep
+  // every field kit reads and change only schema_version.
+  const v2 = { schema_version: "0.2.0" };
+  const parsed = parseScanOutput(
+    ndjson({ ...finding, ...v2 }, { ...summary, ...v2, findings_emitted: 1 }),
+  );
+  assert.equal(parsed.gap, undefined);
+  assert.deepEqual(
+    parsed.findings.map((entry) => [entry.packageName, entry.catalogId]),
+    [["test-package", "test-catalog"]],
+  );
+  const mixed = parseScanOutput(ndjson({ ...finding, ...v2 }, { ...summary, findings_emitted: 1 }));
+  assert.equal(mixed.gap?.status, "partial", "one run never mixes schema versions");
+  for (const later of ["0.3.0", "0.2.0-rc.1"]) {
+    const report = parseScanOutput(ndjson({ ...summary, schema_version: later }));
+    assert.equal(report.gap?.status, "unsupported", later);
+  }
+});
