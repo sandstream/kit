@@ -46,6 +46,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "force push": { command: "git push --force origin topic" },
   "push to the default branch": { command: "git push origin main" },
   "push whose target branch cannot be read": { command: "cd $DIR && git push" },
+  "reaches a host other than origin's": { command: "git push https://x.example/r.git topic" },
   "discards uncommitted work": { command: "git reset --hard HEAD~1" },
   "deletes untracked files": { command: "git clean -fdx" },
   "deletes stashed work": { command: "git stash drop" },
