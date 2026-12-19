@@ -1,0 +1,105 @@
+/**
+ * `rm -r` over tracked files with uncommitted changes.
+ *
+ * `gate-bash` passed `rm -rf src` (a tracked directory) with exit 0 (kit-research
+ * `claude-code-build-apps-tips-vs-kit`): only `/`, `~`, `.`, `..` and `.git` were protected
+ * (`install-gate-irreversible`). Deleting a clean tracked directory is undone by
+ * `git restore`; deleting one whose tracked files hold uncommitted changes loses those changes.
+ * So for a recursive `rm`, each named path is asked about with
+ * `git status --porcelain -z -- <path>` in each directory the command may run in, and the command
+ * is refused when a tracked file under it is modified or staged. The refusal names up to five.
+ *
+ * Allowed on purpose: a clean path, a path holding only untracked or ignored files (build output,
+ * `node_modules`), and a path outside any repository. A file already deleted in the work tree has
+ * nothing left for `rm` to lose and is not counted.
+ *
+ * Fail-open where git says there is nothing to protect: the directory is not a repository, the
+ * path is outside it, or git is not installed. Anything else that stops git from answering (a
+ * timeout, a corrupt index) refuses the command, the gate's fail-closed convention for what cannot
+ * be undone. git runs without a shell, with `LC_ALL=C` so its messages can be read, and with
+ * `GIT_OPTIONAL_LOCKS=0` so the gate never takes the index lock.
+ *
+ * Not covered: PowerShell `Remove-Item -Recurse` and `rmdir /s` (read for protected targets only),
+ * `find -delete`, a non-recursive `rm` of one changed file, and paths past the first
+ * `MAX_PATHS`.
+ */
+import { spawnSync } from "node:child_process";
+import { resolve } from "node:path";
+import type { Irreversible } from "./install-gate-irreversible.js";
+
+const DISCARD = "discards uncommitted work";
+const MAX_PATHS = 16;
+const SHOWN = 5;
+const TIMEOUT_MS = 5_000;
+const UNREAD = "git status could not be read, so uncommitted changes under it cannot be ruled out";
+
+/** git said there is no work tree to protect here. */
+const NOTHING_TO_PROTECT = /not a git repository|is outside repository|outside of the work ?tree/i;
+
+/** Changed tracked files in `git status --porcelain -z` output: neither untracked, ignored nor gone. */
+export function changedTracked(porcelain: string): string[] {
+  const entries = porcelain.split("\0");
+  const files: string[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i]!;
+    if (entry.length < 4) continue;
+    const xy = entry.slice(0, 2);
+    if (xy[0] === "R" || xy[0] === "C") i++; // the next entry is the original path
+    if (xy === "??" || xy === "!!" || /^[ D]{2}$/.test(xy)) continue;
+    files.push(entry.slice(3));
+  }
+  return files;
+}
+
+/** Changed tracked files under `path` in `dir`, `[]` when git says there is none to protect, null when git could not answer. */
+export function changedUnder(dir: string, path: string): string[] | null {
+  const run = spawnSync("git", ["status", "--porcelain", "-z", "--", path], {
+    cwd: dir,
+    encoding: "utf-8",
+    env: { ...process.env, LC_ALL: "C", LANGUAGE: "C", GIT_OPTIONAL_LOCKS: "0" },
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: TIMEOUT_MS,
+    windowsHide: true,
+  });
+  const code = (run.error as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "ENOENT") return []; // no git, so no repository git could restore from
+  if (run.error || run.status === null) return null;
+  if (run.status !== 0) return NOTHING_TO_PROTECT.test(run.stderr) ? [] : null;
+  return changedTracked(run.stdout);
+}
+
+function refusal(named: string, detail: string): Irreversible {
+  return {
+    kind: DISCARD,
+    named,
+    reason:
+      `cannot be undone: ${DISCARD} (${named}: ${detail}). Commit them first, or save them with ` +
+      "`git diff > work.patch`; an agent does not run a command that cannot be undone (fail-closed)",
+  };
+}
+
+function changedDetail(files: string[]): string {
+  const more = files.length > SHOWN ? ` and ${files.length - SHOWN} more` : "";
+  return `tracked files with uncommitted changes: ${files.slice(0, SHOWN).join(", ")}${more}`;
+}
+
+/**
+ * The refusal for `rm -r <targets>` run in any of `dirs`, or null. Without `dirs` (the pure
+ * reading of a command, no cwd known) nothing is asked.
+ */
+export function dirtyRemoval(
+  targets: string[],
+  dirs: Array<string | null> | undefined,
+): Irreversible | null {
+  if (!dirs) return null;
+  const known = [...new Set(dirs.filter((d): d is string => d !== null).map((d) => resolve(d)))];
+  for (const target of targets.slice(0, MAX_PATHS)) {
+    for (const dir of known) {
+      const files = changedUnder(dir, target);
+      const named = `rm -r ${target}`;
+      if (files === null) return refusal(named, UNREAD);
+      if (files.length > 0) return refusal(named, changedDetail(files));
+    }
+  }
+  return null;
+}
