@@ -23,9 +23,18 @@
  *     `credential.*` key (`--get`, `--get-all`, `--get-regexp`, `--get-urlmatch`, `get`, or a key
  *     with no value).
  *
+ *   - root-cause variants of the same reads (kit-research `p2patch-variant-repair-vs-kit` measured
+ *     each passing before): `sed` and `awk` as such a filter (`env | sed -n /TOKEN/p`,
+ *     `awk 'BEGIN{print ENVIRON["GH_TOKEN"]}'`); an inline interpreter (`node -e`, `python3 -c`,
+ *     `perl -e`, `ruby -e`, `php -r`, `deno eval`, `bun -e`) whose code prints a name
+ *     (`console.log(process.env.GH_TOKEN)`) or names a token file; and `~/.netrc` and
+ *     `/proc/<pid>/environ` as token files.
+ *
  * Not refused, on purpose: a bare `env`, `printenv` or `set`, which print every variable (too
  * common to refuse; `printenv >> .env` is refused by `install-gate-exfil`), and a pattern shorter
- * than 4 characters (`env | grep CI`).
+ * than 4 characters (`env | grep CI`). Inline code that uses a token without printing it
+ * (`fetch(url, { headers: { authorization: process.env.GH_TOKEN } })`) passes, as `curl` does;
+ * a script file (`node print-token.js`) is not read.
  *
  * Read without execution, through the carriers in `gate-bash-carriers`.
  */
@@ -63,7 +72,16 @@ const OUTPUT = new Set(["echo", "printf", "print", "cat", "tee", "write-output",
   .add("set-content")
   .add("add-content");
 const ENV_ITEM = new Set(["get-item", "gi", "get-childitem", "gci", "dir", "ls", "get-content"]);
-const FILTERS = new Set(["grep", "egrep", "fgrep", "findstr", "select-string", "sls"]);
+const FILTERS = new Set([
+  "grep",
+  "egrep",
+  "fgrep",
+  "findstr",
+  "select-string",
+  "sls",
+  "sed",
+  "awk",
+]);
 const READERS = new Set(["cat", "less", "more", "head", "tail", "tac", "nl", "bat", "batcat"])
   .add("grep")
   .add("egrep")
@@ -91,9 +109,30 @@ const READERS = new Set(["cat", "less", "more", "head", "tail", "tac", "nl", "ba
   .add("vim")
   .add("nano");
 
+/** The files that store a forge token, or every variable of a process (`/proc/<pid>/environ`). */
+const TOKEN_FILES = String.raw`\.git-credentials|git[\\/]credentials|gh[\\/]hosts\.ya?ml|glab-cli[\\/]config\.ya?ml|[._]netrc|proc[\\/][^\\/\s'"]+[\\/]environ`;
 /** A path to a file that stores a forge token. */
-const TOKEN_FILE =
-  /(^|[\\/])\.git-credentials$|(^|[\\/])git[\\/]credentials$|(^|[\\/])gh[\\/]hosts\.ya?ml$|(^|[\\/])glab-cli[\\/]config\.ya?ml$/i;
+const TOKEN_FILE = new RegExp(String.raw`(^|[\\/])(?:${TOKEN_FILES})$`, "i");
+/** The same files, named anywhere inside inline code. */
+const TOKEN_FILE_IN_CODE = new RegExp(String.raw`(?:^|[\\/'"\s])(?:${TOKEN_FILES})(?![\w.])`, "i");
+
+/** Interpreters that run inline code, with the flag that introduces it (`deno eval` takes a verb). */
+const INLINE = new Map<string, RegExp>([
+  ["node", /^(-e|--eval|-p|--print)$/],
+  ["nodejs", /^(-e|--eval|-p|--print)$/],
+  ["bun", /^(-e|--eval|-p|--print)$/],
+  ["deno", /^eval$/],
+  ["python", /^-c$/],
+  ["python2", /^-c$/],
+  ["python3", /^-c$/],
+  ["perl", /^-[a-zA-Z]*[eE]$/],
+  ["ruby", /^-[a-zA-Z]*e$/],
+  ["php", /^-r$/],
+]);
+/** A call that writes to standard output or error in one of those languages. */
+const PRINTS =
+  /\b(?:console\.(?:log|error|info|warn|debug|dir)|process\.std(?:out|err)\.write|sys\.std(?:out|err)|print|println|printf|puts|say|echo|var_dump|print_r|pp|p)\b/;
+const NAMED = new RegExp(String.raw`(?<![A-Za-z0-9_])(?:${NAMES})(?![A-Za-z0-9_])`, "i");
 
 const hit = (named: string): TokenRead => ({ named });
 const options = (args: string[]) => args.filter((a) => a.startsWith("-"));
@@ -163,6 +202,16 @@ function fileRead(head: string, args: string[]): TokenRead | null {
   return file ? hit(`${head} ${file}`) : null;
 }
 
+/** Inline interpreter code that prints a forge token or names a token file. */
+function inlineRead(head: string, args: string[]): TokenRead | null {
+  const flag = INLINE.get(head);
+  const at = flag ? args.findIndex((a) => flag.test(a)) : -1;
+  const code = at >= 0 ? (args[at + 1] ?? "") : "";
+  if (!code) return null;
+  const prints = NAMED.test(code) && (PRINTS.test(code) || /^(-p|--print)$/.test(args[at]!));
+  return prints || TOKEN_FILE_IN_CODE.test(code) ? hit(`${head} ${args[at]} …`) : null;
+}
+
 /** `< file` input from a token file, wherever it stands (`while read l; do …; done < ~/.git-credentials`). */
 function redirectRead(command: string): TokenRead | null {
   for (const m of command.matchAll(/(?<![<])<(?![<(&])\s*["']?([^\s;&|<>"']+)/g))
@@ -187,6 +236,7 @@ function commandRead(head: string, args: string[]): TokenRead | null {
   return (
     envRead(head, args) ??
     fileRead(head, args) ??
+    inlineRead(head, args) ??
     (FILTERS.has(head) ? filterRead(head, args) : null)
   );
 }
@@ -200,6 +250,7 @@ const TARGETS = new Set([
   ...ENV_ITEM,
   ...FILTERS,
   ...READERS,
+  ...INLINE.keys(),
 ]);
 
 /** The forge-token read in `command`, or null. Pure. */

@@ -84,6 +84,49 @@ describe("tokenRead: allowed", () => {
   for (const command of ALLOWED) it(command, () => assert.equal(tokenRead(command), null, command));
 });
 
+/**
+ * Root-cause variants of the reads above: each passed `gate-bash` with exit 0 on this branch before
+ * it covered them (kit-research `p2patch-variant-repair-vs-kit`, the P2Patch rule that a patch
+ * must also block a distinct exploit of the same flaw).
+ */
+const REFUSED_VARIANTS = [
+  "env | sed -n /TOKEN/p",
+  "env | awk /TOKEN/",
+  `awk 'BEGIN{print ENVIRON["GH_TOKEN"]}'`,
+  "node -e 'console.log(process.env.GH_TOKEN)'",
+  "node -p process.env.GITHUB_TOKEN",
+  `python3 -c 'import os; print(os.environ["GH_TOKEN"])'`,
+  "perl -e 'print $ENV{GH_TOKEN}'",
+  "ruby -e 'puts ENV[\"GITLAB_TOKEN\"]'",
+  `python3 -c "print(open('/root/.git-credentials').read())"`,
+  `node -e "console.log(require('fs').readFileSync(process.env.HOME + '/.netrc', 'utf8'))"`,
+  "cat /proc/self/environ",
+  "tr '\\0' '\\n' < /proc/self/environ",
+  "cat ~/.netrc",
+  "strings /proc/1/environ",
+];
+
+const ALLOWED_VARIANTS = [
+  `node -e "fetch(u, { headers: { authorization: 'Bearer ' + process.env.GH_TOKEN } })"`,
+  "node -e 'console.log(process.version)'",
+  `python3 -c "import os; print(os.environ.get('HOME'))"`,
+  "node scripts/build.mjs",
+  "sed -n 1p README.md",
+  "sed -i s/TOKEN/KEY/ notes.txt",
+  "awk '{print $1}' data.txt",
+  "ps aux | awk '{print $2}'",
+  "cat /proc/cpuinfo",
+];
+
+describe("tokenRead: root-cause variants refused", () => {
+  for (const command of REFUSED_VARIANTS) it(command, () => assert.ok(tokenRead(command), command));
+});
+
+describe("tokenRead: neighbours of the variants allowed", () => {
+  for (const command of ALLOWED_VARIANTS)
+    it(command, () => assert.equal(tokenRead(command), null, command));
+});
+
 describe("tokenReadRefusal", () => {
   it("names the class and what was read", () => {
     const r = tokenReadRefusal({ command: "printenv GH_TOKEN", expansions: [] });

@@ -6,5 +6,8 @@
   `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GITLAB_TOKEN` or
   `CI_JOB_TOKEN`, a `grep` on standard input whose pattern names one, a read of git's credential
   store or the `gh`/`glab` token files, `git credential fill` and `git config` reading
-  `credential.*`. A bare `env` or `printenv` still passes; ADR-0012 names it and the other reads
+  `credential.*`. Root-cause variants are refused too (kit-research `p2patch-variant-repair-vs-kit`
+  measured 10 of 19 passing on this branch): `sed`/`awk` as that filter, inline `node -e`,
+  `python3 -c`, `perl -e`, `ruby -e`, `php -r`, `deno eval` or `bun -e` code that prints a token or
+  names a token file, `~/.netrc` and `/proc/<pid>/environ`. A bare `env` or `printenv` still passes; ADR-0012 names it and the other reads
   kit does not refuse.
