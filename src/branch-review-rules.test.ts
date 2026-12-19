@@ -14,6 +14,9 @@ import {
   withCallerBypass,
 } from "./branch-review-rules.js";
 
+/** An environment no agent harness marked (`agent-session.ts`); the tests may run inside one. */
+const NO_AGENT: NodeJS.ProcessEnv = {};
+
 const prRule = (n: unknown) => ({
   type: "pull_request",
   parameters: { required_approving_review_count: n },
@@ -122,7 +125,8 @@ describe("a required review the caller can bypass", () => {
   it("downgrades a pass to a warning only when the caller can bypass", () => {
     const pass = reviewRequirement("main", 1, null);
     assert.equal(withCallerBypass(pass, "main", null), pass);
-    const row = withCallerBypass(pass, "main", "pull_requests_only");
+    assert.equal(withCallerBypass(pass, "main", null, "Codex"), pass);
+    const row = withCallerBypass(pass, "main", "pull_requests_only", undefined);
     assert.equal(row.status, "warn");
     assert.equal(row.severity, "low");
     assert.match(row.detail, /can bypass the required review \(pull_requests_only\)/);
@@ -138,7 +142,13 @@ describe("a required review the caller can bypass", () => {
       "/rules/branches/main": { status: 200, body: [ruleset(42, 1)] },
       "/rulesets/42": { status: 200, body: { current_user_can_bypass: "pull_requests_only" } },
     });
-    const row = await auditRemoteRequiredReviews("git@github.com:owner/repo.git", "t", fetcher);
+    const row = await auditRemoteRequiredReviews(
+      "git@github.com:owner/repo.git",
+      "t",
+      fetcher,
+      [],
+      NO_AGENT,
+    );
     assert.equal(row.status, "warn");
     assert.match(row.detail, /main: the identity this token belongs to can bypass/);
     assert.deepEqual(urls.slice(-1), ["https://api.github.com/repos/owner/repo/rulesets/42"]);
@@ -152,5 +162,35 @@ describe("a required review the caller can bypass", () => {
     });
     const row = await auditRemoteRequiredReviews("git@github.com:owner/repo.git", "t", fetcher);
     assert.equal(row.status, "pass");
+  });
+});
+
+describe("a required-review bypass inside an agent session", () => {
+  const ruleset = (id: number, n: number) => ({ ...prRule(n), ruleset_id: id });
+
+  it("fails the bypass in an agent session, where the agent holds that identity now", async () => {
+    // uzi refuses to run when its bot can merge to main; kit fails the row where an agent runs it.
+    const bypassing = () =>
+      github({
+        "/repos/owner/repo": { status: 200, body: { default_branch: "main" } },
+        "/rules/branches/main": { status: 200, body: [ruleset(42, 1)] },
+        "/rulesets/42": { status: 200, body: { current_user_can_bypass: "always" } },
+      }).fetcher;
+    const origin = "git@github.com:owner/repo.git";
+    const claude = await auditRemoteRequiredReviews(origin, "t", bypassing(), [], {
+      CLAUDECODE: "1",
+    });
+    assert.equal(claude.status, "fail");
+    assert.equal(claude.severity, "high");
+    assert.match(claude.detail, /can bypass the required review \(always\)/);
+    assert.match(claude.detail, /runs in a Claude Code session under that identity/);
+    const codex = await auditRemoteRequiredReviews(origin, "t", bypassing(), [], {
+      CODEX_THREAD_ID: "t-1",
+    });
+    assert.equal(codex.status, "fail");
+    assert.match(codex.detail, /a Codex session/);
+    const person = await auditRemoteRequiredReviews(origin, "t", bypassing(), [], NO_AGENT);
+    assert.equal(person.status, "warn");
+    assert.equal(person.severity, "low");
   });
 });

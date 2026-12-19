@@ -1,6 +1,7 @@
 /** Read-only default branch protection check for GitHub and GitLab. */
 import { execFileSync } from "node:child_process";
 import { agentApprovers, type AgentApprover } from "./agent-approval-policy.js";
+import { detectAgentSession } from "./agent-session.js";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
@@ -143,12 +144,14 @@ async function rulesetBypass(
 /**
  * GitHub only: how many approvals the default branch requires. Rulesets are readable with read
  * access; classic protection's review settings need admin, so a 403 there stays unknown.
+ * `env` decides whether an agent session runs this check (`withCallerBypass`).
  */
 export async function auditRemoteRequiredReviews(
   remoteUrl: string,
   access: BranchAccess | null,
   fetcher: Fetcher = fetch,
   agents: AgentApprover[] = [],
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<SecurityCheckResult> {
   const remote = parseGitRemote(remoteUrl);
   if (!remote) return reviewsUnverified("origin is not a supported GitHub or GitLab remote");
@@ -181,7 +184,7 @@ export async function auditRemoteRequiredReviews(
       agents,
     );
     const bypass = await rulesetBypass(base, pullRequestRulesetIds(rules), access, fetcher);
-    return withCallerBypass(row, project.default_branch, bypass);
+    return withCallerBypass(row, project.default_branch, bypass, detectAgentSession(env));
   } catch {
     return reviewsUnverified("API request failed");
   }
