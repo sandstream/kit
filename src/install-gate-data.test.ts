@@ -127,6 +127,26 @@ describe("install gate data: helpers", () => {
     assert.equal(destructiveSql("UPDATE a SET b = 1 WHERE c = 2"), null);
   });
 
+  it("treats an always-true WHERE as no WHERE (variants that passed before)", () => {
+    for (const sql of [
+      "DELETE FROM users WHERE 1=1",
+      "DELETE FROM users WHERE true",
+      "DELETE FROM users WHERE ( 1 = 1 )",
+      "delete from users where 'a' = 'a'",
+      "UPDATE users SET admin = true WHERE TRUE",
+      "UPDATE users SET admin = true WHERE NOT FALSE",
+      "DELETE FROM users WHERE 1",
+    ])
+      assert.match(destructiveSql(sql) ?? "", /without WHERE/, sql);
+    for (const sql of [
+      "DELETE FROM users WHERE 1=2",
+      "DELETE FROM users WHERE id = 1",
+      "UPDATE users SET admin = true WHERE id = 10",
+      "DELETE FROM users WHERE name = 'a'",
+    ])
+      assert.equal(destructiveSql(sql), null, sql);
+  });
+
   it("reads option values in their four spellings", () => {
     assert.deepEqual(optionValues(["-h", "a", "-hb", "--host=c", "--host", "d"], "-h", "--host"), [
       "a",

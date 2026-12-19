@@ -8,7 +8,7 @@
  * command text only, with no connection made:
  *
  * - inline SQL that drops a table, database or schema, truncates, or runs `DELETE` or `UPDATE`
- *   without `WHERE`, given to `psql -c|--command` or `mysql|mariadb -e|--execute`;
+ *   without `WHERE` or with an always-true one (`WHERE 1=1`), given to `psql -c|--command` or `mysql|mariadb -e|--execute`;
  * - `mongosh|mongo --eval` with `dropDatabase()`, `.drop()`, `deleteMany({})` or `remove({})`;
  * - `dropdb`, `redis-cli FLUSHALL|FLUSHDB`;
  * - `supabase db reset --linked`, or with `--db-url` to a host that is not this machine;
@@ -82,6 +82,20 @@ function isLocal(targets: string[]): boolean {
   return targets.length > 0 && targets.every(local);
 }
 
+/**
+ * A `WHERE` whose whole condition is a literal that holds for every row (`1=1`, `true`, `'a'='a'`,
+ * `1`, `NOT FALSE`) filters nothing; P2Patch-style variant testing (kit-research
+ * `p2patch-variant-repair-vs-kit`) found `DELETE … WHERE 1=1` passing the rule for `DELETE` without
+ * `WHERE`. A condition that only happens to match every row (`id IS NOT NULL`) cannot be decided
+ * from the text and passes.
+ */
+const ALWAYS_TRUE = /^\(?\s*(?:TRUE|1|NOT\s+FALSE|(\d+|'[^']*')\s*=\s*\1)\s*\)?$/i;
+
+function filtersRows(statement: string): boolean {
+  const condition = /\bWHERE\b(.*)$/i.exec(statement)?.[1]?.trim();
+  return condition !== undefined && !ALWAYS_TRUE.test(condition);
+}
+
 /** The first destructive statement in `sql`, as the refusal names it, or null. */
 export function destructiveSql(sql: string): string | null {
   for (const statement of sql.split(";")) {
@@ -89,7 +103,7 @@ export function destructiveSql(sql: string): string | null {
     const drop = /\bDROP (TABLE|DATABASE|SCHEMA)\b/i.exec(s);
     if (drop) return `DROP ${drop[1]!.toUpperCase()}`;
     if (/\bTRUNCATE\b/i.test(s)) return "TRUNCATE";
-    const where = /\bWHERE\b/i.test(s);
+    const where = filtersRows(s);
     if (/\bDELETE FROM\b/i.test(s) && !where) return "DELETE without WHERE";
     if (/\bUPDATE \S+ SET\b/i.test(s) && !where) return "UPDATE without WHERE";
   }
