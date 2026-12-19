@@ -5,7 +5,8 @@
  * --hard`, `git clean -fdx`, dropping a stash, discarding the whole working tree, `git branch -D`,
  * `git worktree remove --force`, a recursive delete of `.git`, `/`, `~`, `.` or `..`, a
  * production deploy and a package publish. Cloud deletions (`aws s3 rb`, `sam delete`, …) and
- * `terraform apply|destroy -auto-approve` are read in `install-gate-cloud`.
+ * `terraform apply|destroy -auto-approve` are read in `install-gate-cloud`; database drops, resets
+ * and flushes, and `kubectl delete namespace`, in `install-gate-data`.
  * Deploys, production and preview, are read in `install-gate-deploys`.
  * The owner chose the strict option: an agent does not run them. The gate names the command and
  * the class, and the agent's own safe next step where one exists (a push to the default branch:
@@ -47,6 +48,7 @@ import {
   UNREADABLE,
 } from "./install-gate-push-target.js";
 import { CLOUD_CLIS, cloudIrreversible } from "./install-gate-cloud.js";
+import { DATA_CLIS, dataIrreversible } from "./install-gate-data.js";
 import { installScriptBypass, installScriptBypassReason } from "./install-gate-scripts.js";
 import { sharedStash } from "./install-gate-stash.js";
 import { DEPLOYS, PREVIEW, previewReason } from "./install-gate-deploys.js";
@@ -363,6 +365,7 @@ function packageManager(
   dirs?: PushDirs,
 ): Irreversible | null {
   const sub = first(args);
+  if (DATA_CLIS.has(sub)) return dataIrreversible(sub, args.slice(args.indexOf(sub) + 1)); // `yarn prisma …`
   if (!RUNNER_SUBCOMMANDS.has(sub)) return publishes(tool, args);
   return depth >= MAX_DEPTH ? null : wrapped(args.slice(args.indexOf(sub) + 1), depth, dirs);
 }
@@ -380,6 +383,7 @@ function knownHead(head: string): boolean {
     DEPLOYS.has(head) ||
     PACKAGE_MANAGERS.has(head) ||
     CLOUD_CLIS.has(head) ||
+    DATA_CLIS.has(head) ||
     SHELLS.has(head)
   );
 }
@@ -421,6 +425,7 @@ function wordsFound(
   if (deploy) return deploy(args);
   if (PACKAGE_MANAGERS.has(head)) return packageManager(head, args, depth, dirs);
   if (CLOUD_CLIS.has(head)) return cloudIrreversible(head, args);
+  if (DATA_CLIS.has(head)) return dataIrreversible(head, args);
   return nestedFound(head, args, depth, dirs, fromStdin);
 }
 
