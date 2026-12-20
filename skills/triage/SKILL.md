@@ -29,7 +29,11 @@ python3 scripts/triage.py <type> <target>
 
 - Prints `Health score: N/100`, `Critical issues: N`, `Warnings: N`.
 - Prints `TRIAGE PASSED` when there are **zero critical issues**; warnings are
-  surfaced and scored but do not, by themselves, withhold a pass (criticals do).
+  surfaced and scored but do not, by themselves, withhold a pass (criticals do). A
+  `Verdict basis:` line above the verdict says so, since warnings alone can score 0/100.
+- In a skill or plugin, code a harness can run (`.js`, `.mjs`, `.cjs`, `.ts`, `.mts`, `.cts`,
+  `.py`, `.sh`, `.bash`, `.ps1`, `.rb`, `.pl`, or a file a hook or MCP server command names) that
+  kit did not read (over 1 MB, a symlink, not UTF-8 text) is a CRITICAL ("cannot verify").
 - **Fail-closed:** if a registry cannot be reached (offline, timeout, HTTP error)
   that is a CRITICAL ("cannot verify"), so the pass is withheld and kit blocks the
   install. Set `GITHUB_TOKEN` to avoid GitHub rate limits on `repo` checks.
