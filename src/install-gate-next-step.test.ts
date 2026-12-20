@@ -56,6 +56,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "deploy (preview)": { command: "netlify deploy" },
   "package publish": { command: "npm publish" },
   "cloud resource deletion": { command: "aws s3 rb s3://example-bucket" },
+  "data deletion": { command: 'psql "$DATABASE_URL" -c "DROP TABLE users"' },
   "infrastructure change with approval skipped": { command: "terraform apply -auto-approve" },
   "merges into the base branch": { command: "gh pr merge 1 --admin" },
   "reads or replaces the GitHub token": { command: "gh auth token" },

@@ -5,7 +5,8 @@
  * --hard`, `git clean -fdx`, dropping a stash, discarding the whole working tree, `git branch -D`,
  * `git worktree remove --force`, a recursive delete of `.git`, `/`, `~`, `.` or `..`, a
  * production deploy and a package publish. Cloud deletions (`aws s3 rb`, `sam delete`, …) and
- * `terraform apply|destroy -auto-approve` are read in `install-gate-cloud`.
+ * `terraform apply|destroy -auto-approve` are read in `install-gate-cloud`; database drops, resets
+ * and flushes, and `kubectl delete namespace`, in `install-gate-data`.
  * Deploys, production and preview, are read in `install-gate-deploys`.
  * The owner chose the strict option: an agent does not run them. The gate names the command and
  * the class, and the agent's own safe next step where one exists (a push to the default branch:
@@ -18,7 +19,8 @@
  * `git push origin main`. A repository whose branch cannot be read refuses it too (fail-closed).
  *
  * `git stash` that writes or applies the stash is refused where the repository has more than one
- * worktree, since they all share `refs/stash` (`install-gate-stash`).
+ * worktree, since they all share `refs/stash` (`install-gate-stash`). Given the command's
+ * directory, `rm -r` over tracked files with uncommitted changes is refused (`install-gate-rm-dirty`).
  *
  * Allowed on purpose: `git push origin <feature-branch>` (how agents deliver work), a bare
  * `git push` on a feature branch, deleting build output (`rm -rf dist node_modules`),
@@ -47,8 +49,10 @@ import {
   UNREADABLE,
 } from "./install-gate-push-target.js";
 import { CLOUD_CLIS, cloudIrreversible } from "./install-gate-cloud.js";
+import { DATA_CLIS, dataIrreversible } from "./install-gate-data.js";
 import { installScriptBypass, installScriptBypassReason } from "./install-gate-scripts.js";
 import { sharedStash } from "./install-gate-stash.js";
+import { dirtyRemoval } from "./install-gate-rm-dirty.js";
 import { DEPLOYS, PREVIEW, previewReason } from "./install-gate-deploys.js";
 import { resolve } from "node:path";
 import { NEXT_STEPS, type Refusal, type RefusalClass } from "./install-gate-next-step.js";
@@ -329,10 +333,12 @@ function removal(named: string, recursive: boolean, targets: string[]): Irrevers
   return target ? hit(DELETE, `${named} ${target}`) : null;
 }
 
-function rmIrreversible(args: string[], fromStdin = false): Irreversible | null {
+/** Protected targets first; then, given the command's directories, tracked files with changes. */
+function rmIrreversible(args: string[], fromStdin = false, dirs?: PushDirs): Irreversible | null {
   const recursive = options(args).some((a) => a === "--recursive" || clusterHas(a, "rR"));
   if (recursive && fromStdin) return hit(DELETE, "xargs rm -r (stdin targets)");
-  return removal("rm -r", recursive, positionals(args));
+  const found = removal("rm -r", recursive, positionals(args));
+  return found ?? (recursive ? dirtyRemoval(positionals(args), dirs) : null);
 }
 
 /** PowerShell `Remove-Item -Recurse` (any prefix) and cmd `rmdir /s`. */
@@ -363,6 +369,7 @@ function packageManager(
   dirs?: PushDirs,
 ): Irreversible | null {
   const sub = first(args);
+  if (DATA_CLIS.has(sub)) return dataIrreversible(sub, args.slice(args.indexOf(sub) + 1)); // `yarn prisma …`
   if (!RUNNER_SUBCOMMANDS.has(sub)) return publishes(tool, args);
   return depth >= MAX_DEPTH ? null : wrapped(args.slice(args.indexOf(sub) + 1), depth, dirs);
 }
@@ -380,6 +387,7 @@ function knownHead(head: string): boolean {
     DEPLOYS.has(head) ||
     PACKAGE_MANAGERS.has(head) ||
     CLOUD_CLIS.has(head) ||
+    DATA_CLIS.has(head) ||
     SHELLS.has(head)
   );
 }
@@ -415,12 +423,13 @@ function wordsFound(
   const head = headOf(words[0] ?? "");
   const args = words.slice(1);
   if (head === "git") return gitIrreversible(args, dirs, dryOk);
-  if (head === "rm") return rmIrreversible(args, fromStdin);
+  if (head === "rm") return rmIrreversible(args, fromStdin, dirs);
   if (WINDOWS_REMOVERS.has(head)) return windowsRemove(args, fromStdin);
   const deploy = DEPLOYS.get(head);
   if (deploy) return deploy(args);
   if (PACKAGE_MANAGERS.has(head)) return packageManager(head, args, depth, dirs);
   if (CLOUD_CLIS.has(head)) return cloudIrreversible(head, args);
+  if (DATA_CLIS.has(head)) return dataIrreversible(head, args);
   return nestedFound(head, args, depth, dirs, fromStdin);
 }
 
