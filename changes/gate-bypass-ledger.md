@@ -1,0 +1,3 @@
+### Added
+
+- **Gate bypass ledger.** `contracts/gate-bypass-ledger.tsv` lists every measured `gate-bash` bypass, its root-cause variants and allowed neighbours, each with its expected verdict (`refuse` or `pass`) and the assumptions that verdict rests on. `src/gate-bypass-ledger.test.ts` validates every row (a bypass may pass only under `declared-limit`, `open-gap:#<n>` or `by-design`) and replays each command through `decideBashGate`, reporting every mismatching row by id in one failure. A pull request that closes a gap flips its `open-gap` rows to `refuse` in the same change; the ledger is a protected path, so any other change to an expectation goes to the owner.
