@@ -506,7 +506,8 @@ def triage_local_plugin(rep, secrets_in, manifest=None, roots=None):
         elif not rel.endswith(".json"):
             _scan_script(rep, rel, text)
     rep.fact(f"scanned {read} file(s): {skills} skill(s), hooks and scripts")
-    binaries.report_unread(rep, plugin_dir, unread)
+    named = _sibling("plugin_hooks.py").declared_paths(plugin_dir, manifest, _mcp_servers)
+    binaries.report_unread(rep, plugin_dir, unread, named=named)
 
 
 class _InPlugin:

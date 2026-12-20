@@ -8,6 +8,11 @@ font or a PNG gets, and printed TRIAGE PASSED at 88/100. kit reads text; it cann
 compiled program does. So an executable in the folder makes the verdict INCOMPLETE and is named
 with its format. A font, an image or an archive stays the plain "not scanned" warning.
 
+Code a harness can run that kit did not read is a CRITICAL "cannot verify", which withholds TRIAGE
+PASSED: a script by its extension, or a file a hook or MCP server command names, that is over 1 MB,
+a symlink or not UTF-8 text. The coffeehouse plugin's MCP server loads a 2.7 MB `server/dist/
+server.mjs`; it got the "not scanned" warning and the plugin printed TRIAGE PASSED at 0/100.
+
 Formats, from the first bytes only (nothing is run, nothing is decoded beyond the header):
   - PE: `MZ`, and `PE\\0\\0` at the offset the DOS header names (e_lfanew), when the file holds it.
     An `MZ` file without that signature is named when its header has a NUL byte, which text never
@@ -21,9 +26,14 @@ same headers. Deterministic and stdlib only (ADR-0001, ADR-0002).
 """
 
 import os
+import posixpath
 import struct
 
 HEAD = 4096  # bytes read from each file; every header below fits
+FILE_LIMIT = 1_000_000  # bytes; the read limit of skill_scan.py and plugin_scan.py
+# Extensions of code an agent harness runs: a hook command, an MCP server or a skill's script.
+CODE_EXTENSIONS = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".py", ".sh", ".bash", ".ps1",
+                   ".rb", ".pl")
 _MACHO = {b"\xfe\xed\xfa\xce", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xcf\xfa\xed\xfe"}
 _JAVA_MIN_MAJOR = 45
 
@@ -72,12 +82,34 @@ def _base(rep):
     return getattr(rep, "_rep", rep)
 
 
-def report_unread(rep, root, unread, label=""):
-    """Name each native executable among `unread` (paths relative to `root`, `/`-separated) and
-    make the verdict INCOMPLETE; the rest keeps the plain "not scanned" warning."""
-    found = [(rel, file_format(os.path.join(root, *rel.split("/")))) for rel in unread]
-    executables = [(rel, fmt) for rel, fmt in found if fmt]
-    rest = [rel for rel, fmt in found if not fmt]
+def _why_unread(full):
+    """Why a file that is not a native executable was not read as text."""
+    if os.path.islink(full):
+        return "a symlink"
+    try:
+        size = os.path.getsize(full)
+    except OSError:
+        return "unreadable"
+    return f"{size:,} bytes, over the 1 MB limit" if size > FILE_LIMIT else "not UTF-8 text"
+
+
+def _runnable(rel, named):
+    """Why `rel` is code a harness can run, or None for an asset (an image, a font, data)."""
+    if rel in named:
+        return "named by a hook or MCP server command"
+    ext = posixpath.splitext(rel)[1].lower()
+    return f"{ext} code" if ext in CODE_EXTENSIONS else None
+
+
+def _report_unverified(rep, root, code, label):
+    """One CRITICAL naming the unread code, each file with why it was not read."""
+    parts = [f"{rel} ({_why_unread(os.path.join(root, *rel.split('/')))}; {why})" for rel, why in code[:10]]
+    more = f" and {len(code) - 10} more" if len(code) > 10 else ""
+    rep.critical(f"{label}cannot verify {len(code)} file(s) of code the harness can run, not read: "
+                 f"{', '.join(parts)}{more} -- review them, or triage their source, before installing")
+
+
+def _report_executables(rep, executables, label):
     for rel, fmt in executables:
         rep.warn(f"{label}{rel} is a native executable ({fmt}) -- kit reads text and cannot judge what "
                  "it does; do not install or run a skill that ships one unless you trust its source")
@@ -87,6 +119,19 @@ def report_unread(rep, root, unread, label=""):
         base = _base(rep)
         why = f"{label}{len(executables)} native executable(s) not judged: {names}{more}"
         base.incomplete(f"{base.unread}; {why}" if base.unread else why)
+
+
+def report_unread(rep, root, unread, label="", named=()):
+    """Name each native executable among `unread` (paths relative to `root`, `/`-separated) and
+    make the verdict INCOMPLETE; report unread code (by extension, or named in `named` by a hook or
+    MCP server command) as a CRITICAL; the rest keeps the plain "not scanned" warning."""
+    found = [(rel, file_format(os.path.join(root, *rel.split("/")))) for rel in unread]
+    _report_executables(rep, [(rel, fmt) for rel, fmt in found if fmt], label)
+    others = [(rel, _runnable(rel, named)) for rel, fmt in found if not fmt]
+    code = [(rel, why) for rel, why in others if why]
+    rest = [rel for rel, why in others if not why]
+    if code:
+        _report_unverified(rep, root, code, label)
     if rest:
         more = f" and {len(rest) - 10} more" if len(rest) > 10 else ""
         rep.warn(f"{label}not scanned (binary, symlink or over 1 MB): {', '.join(rest[:10])}{more}")
