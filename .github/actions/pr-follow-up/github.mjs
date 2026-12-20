@@ -2,13 +2,21 @@
 // and legacy commit statuses, including reruns, in the commit's status rollup.
 import { execFileSync } from "node:child_process";
 
+const CONTEXTS = `contexts(first: 100) {
+  nodes { ... on CheckRun { name conclusion } ... on StatusContext { context state } }
+  pageInfo { hasNextPage }
+}`;
+
 const PULL = `
   number state isDraft body author { login } authorAssociation
   headRefName headRefOid baseRefName headRepository { nameWithOwner }
   mergeable mergeStateStatus
   labels(first: 100) { nodes { name } pageInfo { hasNextPage } }
-  commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
+  commits(last: 1) { nodes { commit { oid statusCheckRollup { state ${CONTEXTS} } } } }
 `;
+
+// The same rollup on the default branch, to tell a PR's own failure from one main already has.
+const BASE = `baseRollup: defaultBranchRef { target { ... on Commit { statusCheckRollup { ${CONTEXTS} } } } }`;
 
 function gh(args, input) {
   const out = execFileSync("gh", args, {
@@ -73,7 +81,7 @@ export function github(repo) {
     },
     pull(number) {
       if (!Number.isSafeInteger(number) || number < 1) throw new Error("Invalid PR number");
-      const [page] = query(`pullRequest(number:${number}) { ${PULL} }`);
+      const [page] = query(`pullRequest(number:${number}) { ${PULL} } ${BASE}`);
       const pr = page.pullRequest;
       if (!pr || !page.defaultBranchRef) throw new Error("Missing pull request or base");
       // baseRefOid can still refer to the old base on a conflicting PR.
@@ -81,6 +89,7 @@ export function github(repo) {
         ...pr,
         defaultBranch: page.defaultBranchRef.name,
         baseRefOid: page.defaultBranchRef.target.oid,
+        baseRollup: page.baseRollup?.target?.statusCheckRollup ?? null,
       };
     },
     comments(number) {

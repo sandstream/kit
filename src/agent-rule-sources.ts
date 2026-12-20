@@ -57,6 +57,7 @@ export const NOT_COVERED = [
   "OpenCode",
   "Cline",
   "Continue",
+  "Grok Build",
   "Codex team and system config layers",
   "Codex MCP server approval modes (mcp_servers.<id>.default_tools_approval_mode, mcp_servers.<id>.tools.<tool>.approval_mode)",
   "Gemini CLI policy files",
