@@ -31,7 +31,7 @@ const OVER_LIMIT = 1_000_001;
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const SKILL = "---\nname: brew\ndescription: Brews coffee.\n---\nBrew the coffee.\n";
 const BASIS =
-  /^Verdict basis: only critical issues fail triage; the health score also counts warnings and does not decide the verdict$/m;
+  /^Verdict basis: critical issues and unjudged files decide it; the health score also counts warnings and does not decide the verdict$/m;
 
 async function triage(
   t: { after(fn: () => void): void; skip(m: string): void },

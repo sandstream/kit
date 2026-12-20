@@ -178,8 +178,8 @@ class Report:
             scope = "; ".join(f"{kind} ({probes})" for kind, probes in groups if probes)
             print(f"Coverage: PARTIAL -- {len(self.notrun)} probe(s) {scope}; "
                   "the score covers only what was checked")
-        print("Verdict basis: only critical issues fail triage; the health score also counts "
-              "warnings and does not decide the verdict")
+        print("Verdict basis: critical issues and unjudged files decide it; the health score "
+              "also counts warnings and does not decide the verdict")
         if self.criticals:
             print("TRIAGE FAILED")
         elif self.unread:
