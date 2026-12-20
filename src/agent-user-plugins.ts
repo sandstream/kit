@@ -61,7 +61,7 @@ interface Source {
 }
 
 type Obj = Record<string, unknown>;
-const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
+export const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
 function readJson(path: string): Obj | null {
   const text = readInstructionFile(path);
@@ -93,7 +93,7 @@ function versionDirs(base: string): string[] {
 }
 
 /** `name@marketplace` split at the last `@`; null for anything else. Pure. */
-function splitId(id: string): { name: string; marketplace: string } | null {
+export function splitId(id: string): { name: string; marketplace: string } | null {
   const at = id.lastIndexOf("@");
   if (at <= 0 || at === id.length - 1) return null;
   const name = id.slice(0, at);
