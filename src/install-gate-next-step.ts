@@ -44,7 +44,7 @@ export const NEXT_STEPS = {
       "`git show origin/main:<path> > <path>`. `git stash list` and `git stash show` stay allowed.",
   },
 
-  // Commands that cannot be undone (install-gate-irreversible, install-gate-cloud).
+  // Commands that cannot be undone (install-gate-irreversible, install-gate-cloud, install-gate-data).
   "force push": {
     agent:
       "Push the rewritten history to a new branch (`git push origin HEAD:<new-branch>`) " +
@@ -103,6 +103,11 @@ export const NEXT_STEPS = {
     // There is no smaller form of a deletion; the resource and its data do not come back.
     person:
       "deleted cloud resources and their data do not come back, and the repository cannot recreate them",
+  },
+  "data deletion": {
+    // A drop, reset or flush has no smaller form; a local database (localhost, a socket) passes.
+    person:
+      "dropped, emptied or reset data comes back only from a backup, and kit cannot see whether one exists",
   },
   "infrastructure change with approval skipped": {
     agent:
