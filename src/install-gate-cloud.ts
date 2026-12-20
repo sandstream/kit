@@ -7,13 +7,17 @@
  * *Destructive AWS CLI* rule names: `aws s3 rb`, `aws s3 rm --recursive`,
  * `aws ec2 terminate-instances`, `aws iam delete-user`, `aws cloudtrail stop-logging`,
  * `aws kms schedule-key-deletion`, `aws cloudformation delete-stack` and `sam delete`.
+ * `aws rds delete-db-instance` and `delete-db-cluster` were measured passing too (kit-research
+ * `claude-code-build-apps-tips-vs-kit`), with or without `--skip-final-snapshot`.
  * `terraform apply` and `terraform destroy` are caught only with `-auto-approve`, which skips
  * terraform's own "Enter a value: yes" question; without it terraform asks the person itself.
  *
  * Allowed on purpose: every read (`aws s3 ls`, `terraform plan`), a single-object `aws s3 rm`, and
  * dry runs (`--dryrun`, `--dry-run`). Not covered: `gcloud` and `az` deletions, which were not
  * measured, OpenTofu (`tofu`), and approval skipped another way (`TF_CLI_ARGS`, `yes |`, applying
- * a saved plan file).
+ * a saved plan file). Database drops, resets and flushes given to a database client (`psql -c`,
+ * `dropdb`, `redis-cli FLUSHALL`, `prisma migrate reset`, …), `neonctl branches delete` and
+ * `kubectl delete namespace` are read in `install-gate-data`.
  */
 import type { Irreversible } from "./install-gate-irreversible.js";
 import type { RefusalClass } from "./install-gate-next-step.js";
@@ -43,6 +47,7 @@ const AWS_DELETES = new Map<string, Set<string>>([
   ["cloudtrail", new Set(["stop-logging"])],
   ["kms", new Set(["schedule-key-deletion"])],
   ["cloudformation", new Set(["delete-stack"])],
+  ["rds", new Set(["delete-db-instance", "delete-db-cluster"])],
 ]);
 
 /** Go's `strconv.ParseBool` true spellings, which terraform's flag parser accepts. */
