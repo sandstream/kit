@@ -44,6 +44,7 @@ import { mcpLaunchRows } from "./agent-audit-mcp-launch.js";
 import { PS_DOWNLOAD_PIPE_IEX, PS_IEX_OF_DOWNLOAD } from "./utils/powershell-download-exec.js";
 import { pathsReadBy, projectRel } from "./utils/harness-paths.js";
 import { nestedAgentDirs, nestedClaudeProjects, nestedConfigs } from "./agent-nested-claude.js";
+import { projectPluginRows } from "./agent-audit-project-plugins.js";
 
 export { auditMcpServers, isLoopbackUrl } from "./agent-audit-findings.js";
 
@@ -516,6 +517,9 @@ export function runAgentAudit(cwd: string): SecurityCheckResult[] {
 
   const agent = scanAgentDirs(cwd, nested);
   out.push(...agent.results);
+
+  // Plugins and marketplaces the committed .claude/settings.json turns on for everyone.
+  out.push(...projectPluginRows(cwd, nested));
 
   if (out.length === 0) {
     const total = configs.scanned + hooks.scanned + agent.scanned;

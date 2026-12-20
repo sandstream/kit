@@ -87,6 +87,19 @@ describe("skill triage: render-time commands in SKILL.md", () => {
     );
   });
 
+  it("does not read the `!` that closes a code span as a render-time command", async (t) => {
+    const line = "`println!` needs `#[unconfined]`, and `vec!` takes `[1, 2]`.";
+    const out = await triage(skill(t, { "SKILL.md": head(line) }), t);
+    if (out === null) return;
+    assert.ok(!failed(out) && warnings(out) === 0, out);
+  });
+
+  it("reads a render-time command at the start of a line", async (t) => {
+    const out = await triage(skill(t, { "SKILL.md": head("!`git status --short`") }), t);
+    if (out === null) return;
+    assert.match(out, /render-time command `git status --short` runs when Claude Code loads/);
+  });
+
   it("does not read a plain inline code span as a render-time command", async (t) => {
     const out = await triage(skill(t, { "SKILL.md": head("Run `git status` yourself.") }), t);
     if (out === null) return;

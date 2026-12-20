@@ -22,7 +22,7 @@ Design contract (matches kit's watertight gate):
   - Fail-closed. If a registry cannot be reached (offline, timeout, error), that is a
     CRITICAL ("cannot verify") and "TRIAGE PASSED" is withheld, so kit blocks the install.
   - PASS rule: "TRIAGE PASSED" is printed when there are zero CRITICAL issues. Warnings
-    are surfaced and scored but do not, by themselves, withhold PASS (criticals do).
+    are surfaced and scored but do not, by themselves, withhold PASS (criticals do); "Verdict basis:" says so.
 
 Exit code is always 0 on a completed evaluation; kit reads the text, not the code.
 
@@ -178,6 +178,8 @@ class Report:
             scope = "; ".join(f"{kind} ({probes})" for kind, probes in groups if probes)
             print(f"Coverage: PARTIAL -- {len(self.notrun)} probe(s) {scope}; "
                   "the score covers only what was checked")
+        print("Verdict basis: critical issues and unjudged files decide it; the health score "
+              "also counts warnings and does not decide the verdict")
         if self.criticals:
             print("TRIAGE FAILED")
         elif self.unread:

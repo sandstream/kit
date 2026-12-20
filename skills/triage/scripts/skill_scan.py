@@ -366,8 +366,11 @@ def _triage_skill_file(rep, path, scan_dir, label):
 # the model reads the skill, and the model sees only its output. kit knows no other harness that
 # does this: OpenAI Codex and other readers of SKILL.md document no such step and hand the line to
 # the model as text. Every `!`...`` span is read, inside code fences too: whether a harness skips
-# fences is not something kit can verify here.
-RENDER_CMD = re.compile(r"!`([^`\n]+)`")
+# fences is not something kit can verify here. Like Claude Code, a span counts only where the `!`
+# starts the line or follows whitespace: Claude Code 2.1.353 matches `(?<=^|\s)!`[^`]+``, so the
+# `!` that closes an inline code span such as `println!` is text, not a command (kit-research
+# p2patch-variant-repair-vs-kit, measured on anthropics/rattle's skill).
+RENDER_CMD = re.compile(r"(?<!\S)!`([^`\n]+)`")
 _RENDER_NET = re.compile(r"\b(?:curl|wget|nc|ncat|ssh|scp|rsync|ftp|telnet|Invoke-WebRequest|"
                          r"Invoke-RestMethod|iwr|irm)\b|https?://|/dev/(?:tcp|udp)/", re.I)
 _RENDER_SECRET = re.compile(r"\$\{?[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSWD|KEY|CREDENTIAL)|\bprintenv\b|"
