@@ -10,6 +10,7 @@
  * Pure: the caller fetches the active rules and, when readable, classic protection.
  */
 import { describeApprovers, type AgentApprover } from "./agent-approval-policy.js";
+import type { AgentSession } from "./agent-session.js";
 import type { SecurityCheckResult } from "./security-types.js";
 
 const NAME = "default branch required reviews";
@@ -136,27 +137,50 @@ export function callerBypass(ruleset: unknown): string | null {
   return typeof mode === "string" && BYPASS_MODES.has(mode) ? mode : null;
 }
 
+const BYPASS_SUGGESTION =
+  "give agents an identity of their own (a GitHub App or machine user) that is not on the " +
+  "ruleset's bypass list, so the required review binds them";
+
 /**
  * A required review binds nobody who can bypass it. GitHub tells the caller whether it can; when
  * an agent works under the same identity (the owner's token, as is common), the agent merges
  * without the review the rule asks for.
+ *
+ * Outside an agent session that is a warning about what an agent could do. Inside one
+ * (`agent-session.ts`: Claude Code or Codex) the agent running this check holds that identity
+ * now, so the row fails: nothing in the forge stops it merging its own pull request
+ * (kit-research `uzi-dark-factory-vs-kit`). High, as the other agent-session exposure fails
+ * (an ungated session, an allow rule that overrides kit's deny rules): each is an agent action
+ * the control meant to hold it does not hold.
  */
 export function withCallerBypass(
   row: SecurityCheckResult,
   branch: string,
   bypass: string | null,
+  session?: AgentSession,
 ): SecurityCheckResult {
   if (bypass === null || row.status !== "pass") return row;
+  const detail =
+    `${branch}: the identity this token belongs to can bypass the required review ` +
+    `(${bypass}). An agent working under this identity merges without that review`;
+  if (session) {
+    return {
+      category: "exposure",
+      name: NAME,
+      status: "fail",
+      severity: "high",
+      detail:
+        `${detail}. This check runs in a ${session} session under that identity, so the ` +
+        "agent running it can merge without the review now",
+      suggestion: BYPASS_SUGGESTION,
+    };
+  }
   return {
     category: "exposure",
     name: NAME,
     status: "warn",
     severity: "low",
-    detail:
-      `${branch}: the identity this token belongs to can bypass the required review ` +
-      `(${bypass}). An agent working under this identity merges without that review`,
-    suggestion:
-      "give agents an identity of their own (a GitHub App or machine user) that is not on the " +
-      "ruleset's bypass list, so the required review binds them",
+    detail,
+    suggestion: BYPASS_SUGGESTION,
   };
 }

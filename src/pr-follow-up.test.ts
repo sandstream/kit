@@ -255,3 +255,32 @@ it("takes an explicit assignment on an otherwise unknown branch and honors a lat
   pr.labels.nodes.push({ name: "kit:claude" });
   assert.equal(observe(api, 12, true).agent, "claude");
 });
+
+it("queues no repair for checks that fail on the default branch too, and fails closed", () => {
+  const { api, pr, comments } = fixture();
+  const rollup = (nodes: object[], hasNextPage = false) => ({
+    contexts: { nodes, pageInfo: { hasNextPage } },
+  });
+  const supply = { name: "Supply-chain (bumblebee)", conclusion: "FAILURE" };
+  const gate = { name: "Security gate", conclusion: "FAILURE" };
+  const tests = { name: "build-and-test", conclusion: "FAILURE" };
+  const head = pr.commits.nodes[0].commit.statusCheckRollup as Record<string, unknown>;
+  const cases: [object, object | null, string][] = [
+    [rollup([supply, gate]), rollup([supply, gate, tests]), "wait"],
+    [rollup([supply, tests]), rollup([supply, gate]), "request"],
+    [rollup([supply]), rollup([supply], true), "request"],
+    [rollup([supply], true), rollup([supply]), "request"],
+    [rollup([supply]), null, "request"],
+    [
+      rollup([{ context: "legacy", state: "ERROR" }]),
+      rollup([{ context: "legacy", state: "ERROR" }]),
+      "wait",
+    ],
+  ];
+  for (const [mine, main, next] of cases) {
+    Object.assign(head, mine);
+    Object.assign(pr, { baseRollup: main });
+    assert.equal(observe(api, 12, false).next, next, JSON.stringify({ mine, main }));
+  }
+  assert.equal(comments.length, 0);
+});
