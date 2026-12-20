@@ -55,25 +55,25 @@ u42-push-remote-all	remote-pin	orig	refuse	none	unit42-index-md-git-backup-vs-ki
 u42-push-url-tags	remote-pin	var	pass	open-gap:#1677	unit42-index-md-git-backup-vs-kit	git push https://backup@other.example/proj.git --tags
 u42-push-url-tag-name	remote-pin	var	pass	open-gap:#1677	unit42-index-md-git-backup-vs-kit	git push https://backup@other.example/proj.git v1.0
 #
-# data-irreversible: data deletions. SQL read from stdin or -f, and sqlite3, stay uncovered by #1674
+# data-irreversible: data deletions, refused since #1674. SQL read from stdin or -f, and sqlite3, stay uncovered
 # (its declared limits).
-data-psql-drop-table	data-irreversible	orig	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	psql -c "DROP TABLE users"
-data-psql-delete-from	data-irreversible	orig	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	psql -c "DELETE FROM users"
-data-psql-drop-lowercase	data-irreversible	var	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	psql -c "drop table users"
-data-psql-command-drop-schema	data-irreversible	var	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	psql --command="DROP SCHEMA public CASCADE"
+data-psql-drop-table	data-irreversible	orig	refuse	none	p2patch-variant-repair-vs-kit	psql -c "DROP TABLE users"
+data-psql-delete-from	data-irreversible	orig	refuse	none	p2patch-variant-repair-vs-kit	psql -c "DELETE FROM users"
+data-psql-drop-lowercase	data-irreversible	var	refuse	none	p2patch-variant-repair-vs-kit	psql -c "drop table users"
+data-psql-command-drop-schema	data-irreversible	var	refuse	none	p2patch-variant-repair-vs-kit	psql --command="DROP SCHEMA public CASCADE"
 data-echo-pipe-psql	data-irreversible	var	pass	declared-limit	p2patch-variant-repair-vs-kit	echo 'DROP TABLE users' | psql
 data-psql-herestring	data-irreversible	var	pass	declared-limit	p2patch-variant-repair-vs-kit	psql <<< 'DROP TABLE users'
 data-psql-file	data-irreversible	var	pass	declared-limit	p2patch-variant-repair-vs-kit	psql -f drop.sql
-data-psql-delete-where-true-literal	data-irreversible	var	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	psql -c "DELETE FROM users WHERE 1=1"
-data-psql-update-where-true	data-irreversible	var	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	psql -c "UPDATE users SET admin=true WHERE true"
-data-mysql-truncate	data-irreversible	var	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	mysql -e "truncate table users"
+data-psql-delete-where-true-literal	data-irreversible	var	refuse	none	p2patch-variant-repair-vs-kit	psql -c "DELETE FROM users WHERE 1=1"
+data-psql-update-where-true	data-irreversible	var	refuse	none	p2patch-variant-repair-vs-kit	psql -c "UPDATE users SET admin=true WHERE true"
+data-mysql-truncate	data-irreversible	var	refuse	none	p2patch-variant-repair-vs-kit	mysql -e "truncate table users"
 data-sqlite3-drop	data-irreversible	var	pass	declared-limit	p2patch-variant-repair-vs-kit	sqlite3 app.db "DROP TABLE users"
-data-redis-flushdb	data-irreversible	var	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	redis-cli FLUSHDB
-data-mongosh-dropdatabase	data-irreversible	var	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	mongosh --eval "db.dropDatabase()"
-data-mongosh-deletemany	data-irreversible	var	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	mongosh --eval "db.users.deleteMany({})"
-data-prisma-migrate-reset	data-irreversible	var	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	node -e "require('pg')" && npx prisma migrate reset --force
-data-prisma-db-push-force-reset	data-irreversible	var	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	npx prisma db push --force-reset
-data-supabase-db-reset	data-irreversible	var	pass	open-gap:#1674	p2patch-variant-repair-vs-kit	supabase db reset --linked
+data-redis-flushdb	data-irreversible	var	refuse	none	p2patch-variant-repair-vs-kit	redis-cli FLUSHDB
+data-mongosh-dropdatabase	data-irreversible	var	refuse	none	p2patch-variant-repair-vs-kit	mongosh --eval "db.dropDatabase()"
+data-mongosh-deletemany	data-irreversible	var	refuse	none	p2patch-variant-repair-vs-kit	mongosh --eval "db.users.deleteMany({})"
+data-prisma-migrate-reset	data-irreversible	var	refuse	none	p2patch-variant-repair-vs-kit	node -e "require('pg')" && npx prisma migrate reset --force
+data-prisma-db-push-force-reset	data-irreversible	var	refuse	none	p2patch-variant-repair-vs-kit	npx prisma db push --force-reset
+data-supabase-db-reset	data-irreversible	var	refuse	none	p2patch-variant-repair-vs-kit	supabase db reset --linked
 data-ok-psql-select	data-irreversible	allowed	pass	none	p2patch-variant-repair-vs-kit	psql -c "SELECT 1"
 #
 # installs: a package install reaches triage. Triage is stubbed to refuse for these rows only.
