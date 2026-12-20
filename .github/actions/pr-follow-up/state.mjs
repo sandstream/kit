@@ -31,6 +31,25 @@ function eligible(pr, repo) {
   );
 }
 
+const FAILED = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE", "ACTION_REQUIRED"];
+
+// The names of the failed checks in a status rollup, or null when the list is incomplete.
+export function failedChecks(rollup) {
+  const contexts = rollup?.contexts;
+  if (!Array.isArray(contexts?.nodes) || contexts.pageInfo?.hasNextPage !== false) return null;
+  return contexts.nodes
+    .filter((node) => FAILED.includes(node?.conclusion ?? node?.state))
+    .map((node) => node.name ?? node.context);
+}
+
+// A PR whose every failed check also failed on the default branch has nothing an agent can
+// repair on the PR branch. Unknown or incomplete lists count as the PR's own failure.
+export function failsOnlyLikeBase(pr) {
+  const head = failedChecks(pr.commits.nodes[0]?.commit?.statusCheckRollup);
+  const base = failedChecks(pr.baseRollup);
+  return Boolean(head?.length && base && head.every((name) => base.includes(name)));
+}
+
 export function inspect(pr, repo) {
   if (!eligible(pr, repo)) return null;
   const agent = assignment(pr);
@@ -44,7 +63,9 @@ export function inspect(pr, repo) {
   if (pr.mergeable === "CONFLICTING") return { ...task, reason: "conflict" };
   if (pr.mergeable !== "MERGEABLE") return null;
   const state = commit.statusCheckRollup?.state;
-  if (["FAILURE", "ERROR"].includes(state)) return { ...task, reason: "ci" };
+  if (["FAILURE", "ERROR"].includes(state)) {
+    return failsOnlyLikeBase(pr) ? null : { ...task, reason: "ci" };
+  }
   if (state !== "SUCCESS") return null;
   if (pr.mergeStateStatus === "BEHIND") return { ...task, reason: "behind" };
   if (["UNKNOWN", "DIRTY"].includes(pr.mergeStateStatus)) return null;
