@@ -7,7 +7,7 @@
  * marketplace and its `enabledPlugins["<plugin>@<marketplace>"]: true` turns a plugin on, so a
  * clone carries both a plugin and where it comes from. `trailhq/coffeehouse` ships exactly that,
  * and its plugin registers SessionStart and UserPromptSubmit hooks and an MCP server, while
- * `kit agent-audit` reported no issues for the repository (kit-research `coffeehouse-vs-kit`).
+ * `kit agent-audit` reported no issues for the repository (kit-research `coffeehouse-agent-rooms-vs-kit`).
  *
  * This reads the names only: no network, no plugin cache. The user-level audit
  * (`agent-user-plugins.ts`) reads an installed plugin's hooks and MCP servers. `.claude/
