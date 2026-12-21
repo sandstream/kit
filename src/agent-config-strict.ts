@@ -20,8 +20,19 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
-/** Credential directories no agent session needs to read. */
-export const CREDENTIAL_DIRS = ["~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gcloud"];
+/**
+ * Credential directories no agent session needs to read. The Azure CLI keeps its token cache in
+ * `~/.azure` (`msal_token_cache.*`, `accessTokens.json`), and `src/home-credential-stores.ts`
+ * refuses printing those in `gate-bash`; `src/agent-config-strict-stores.test.ts` holds the two
+ * lists in step.
+ */
+export const CREDENTIAL_DIRS = ["~/.ssh", "~/.aws", "~/.gnupg", "~/.config/gcloud", "~/.azure"];
+
+/** Credential files whose directory also holds what tools read freely (`~/.kube/cache`). */
+export const CREDENTIAL_FILES = ["~/.kube/config"];
+
+/** Every credential path, for `sandbox.filesystem.denyRead`: the directories, then the files. */
+export const CREDENTIAL_PATHS = [...CREDENTIAL_DIRS, ...CREDENTIAL_FILES];
 
 /** `.env` and `.env.*` at any depth, then `.env.example` carved back out (order matters). */
 const ENV_DENY_RULES = ["Read(.env)", "Read(.env.*)"];
@@ -38,6 +49,7 @@ const GIT_DENY_RULES = [
 
 export const KIT_DENY_RULES: string[] = [
   ...CREDENTIAL_DIRS.map((dir) => `Read(${dir}/**)`),
+  ...CREDENTIAL_FILES.map((file) => `Read(${file})`),
   ...ENV_DENY_RULES,
   ENV_EXAMPLE_CARVE_OUT,
   ...GIT_DENY_RULES,
@@ -125,10 +137,10 @@ function mergeSandbox(
   return { state, added: addCredentialDenyRead(sandbox) };
 }
 
-/** Append the credential dirs missing from `sandbox.filesystem.denyRead`; returns what was added. */
+/** Append the credential paths missing from `sandbox.filesystem.denyRead`; returns what was added. */
 export function addCredentialDenyRead(sandbox: { filesystem?: { denyRead?: string[] } }): string[] {
   const denyRead = ((sandbox.filesystem ??= {}).denyRead ??= []);
-  const added = CREDENTIAL_DIRS.filter((dir) => !denyRead.includes(dir));
+  const added = CREDENTIAL_PATHS.filter((path) => !denyRead.includes(path));
   denyRead.push(...added);
   return added;
 }
