@@ -1,7 +1,8 @@
 /** Shared catalog and isolated CLI fixture for read-only dispatch shards. */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { performance } from "node:perf_hooks";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -413,7 +414,8 @@ export const READ_INVOCATIONS: readonly string[][] = [
 const adjacentCli = resolve(import.meta.dirname, "cli.js");
 const CLI = existsSync(adjacentCli) ? adjacentCli : resolve(import.meta.dirname, "../dist/cli.js");
 
-function project(): string {
+/** A fresh project for one matrix run: a minimal `.kit.toml` and `package.json`. */
+export function makeMatrixProject(): string {
   const dir = mkdtempSync(join(tmpdir(), "kit-ro-matrix-"));
   writeFileSync(join(dir, ".kit.toml"), "version = 1\n");
   writeFileSync(
@@ -425,7 +427,7 @@ function project(): string {
 
 function refusalOperations(dir: string): string[] {
   const path = join(dir, ".kit-audit.jsonl");
-  if (!existsSync(path)) return [];
+  if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return [];
   return readFileSync(path, "utf-8")
     .split("\n")
     .filter(Boolean)
@@ -448,39 +450,74 @@ export function commandShard(index: number): readonly CommandCase[] {
   return MUTATING_COMMANDS.filter((_, commandIndex) => commandIndex % SHARD_COUNT === index);
 }
 
+/** The most of a child's stderr a failure line carries: enough for an error and its cause. */
+const STDERR_TAIL = 2000;
+
+function matrixEnv(home: string, mode: ReadOnlyMode): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    CI: "true",
+    HOME: home,
+    USERPROFILE: home,
+    KIT_HIDE_HOOK_SKIP_BANNER: "1",
+    KIT_IDENTITY_DIR: join(home, ".kit"),
+    KIT_MEMORY_DIR: join(home, ".kit", "memory"),
+  };
+  delete env.KIT_READ_ONLY;
+  if (mode === "env") env.KIT_READ_ONLY = "1";
+  return env;
+}
+
+/**
+ * Run one mutating command in read-only mode and check both halves of the refusal: the exit
+ * (1, "read-only mode active") and the evidence (exactly one `read-only-mode-refusal` record for
+ * its operation, appended by this command). Returns null when both hold, else one failure line.
+ *
+ * The record is checked per command, not once at the end, so a loss names the command that lost
+ * it. A lost record still exits 1 with the right message (`appendAuditEventDirect` only prints
+ * `[kit] audit-log append failed: <cause>` to stderr), so the line carries the child's stderr and
+ * wall time: the cause is in the first and a lock timeout shows in the second.
+ */
+export function runRefusalCase(
+  dir: string,
+  home: string,
+  commandCase: CommandCase,
+  mode: ReadOnlyMode,
+): string | null {
+  const args = mode === "flag" ? [...commandCase.args, "--read-only"] : commandCase.args;
+  const before = refusalOperations(dir).length;
+  const started = performance.now();
+  const result = spawnSync(process.execPath, [CLI, ...args], {
+    cwd: dir,
+    encoding: "utf-8",
+    env: matrixEnv(home, mode),
+    timeout: 10_000,
+  });
+  const ms = Math.round(performance.now() - started);
+  const stdout = result.stdout ?? "";
+  const stderr = result.stderr ?? "";
+  const output = `${stdout}${stderr}`;
+  if (result.status !== 1 || !/read-only mode active/.test(output)) {
+    return `${commandCase.label}: exit=${String(result.status)} output=${output.slice(0, 160)}`;
+  }
+  const added = refusalOperations(dir).slice(before);
+  if (added.length === 1 && added[0] === commandCase.operation) return null;
+  const what =
+    added.length === 0
+      ? `no read-only-mode-refusal record for "${commandCase.operation}"`
+      : `expected one read-only-mode-refusal record for "${commandCase.operation}", got ${JSON.stringify(added)}`;
+  return `${commandCase.label}: ${what} (exit=1, ${ms} ms); stderr:\n${stderr.slice(-STDERR_TAIL)}`;
+}
+
 export function runDispatchShard(index: number, mode: ReadOnlyMode): void {
   const commands = commandShard(index);
-  const dir = project();
+  const dir = makeMatrixProject();
   const home = mkdtempSync(join(tmpdir(), "kit-ro-matrix-home-"));
   try {
-    const failures: string[] = [];
-    for (const commandCase of commands) {
-      const args = mode === "flag" ? [...commandCase.args, "--read-only"] : commandCase.args;
-      const env: NodeJS.ProcessEnv = {
-        ...process.env,
-        CI: "true",
-        HOME: home,
-        USERPROFILE: home,
-        KIT_HIDE_HOOK_SKIP_BANNER: "1",
-        KIT_IDENTITY_DIR: join(home, ".kit"),
-        KIT_MEMORY_DIR: join(home, ".kit", "memory"),
-      };
-      delete env.KIT_READ_ONLY;
-      if (mode === "env") env.KIT_READ_ONLY = "1";
-
-      const result = spawnSync(process.execPath, [CLI, ...args], {
-        cwd: dir,
-        encoding: "utf-8",
-        env,
-        timeout: 10_000,
-      });
-      const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
-      if (result.status !== 1 || !/read-only mode active/.test(output)) {
-        failures.push(
-          `${commandCase.label}: exit=${String(result.status)} output=${output.slice(0, 160)}`,
-        );
-      }
-    }
+    const failures = commands.flatMap((commandCase) => {
+      const failure = runRefusalCase(dir, home, commandCase, mode);
+      return failure === null ? [] : [failure];
+    });
     assert.deepEqual(failures, []);
     assert.deepEqual(
       refusalOperations(dir),

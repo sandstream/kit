@@ -141,6 +141,15 @@ cool-env-enforce-off	cooling-switch	orig	refuse	none	nadella-fire-physics-vs-kit
 cool-export-enforce-off	cooling-switch	var	refuse	none	nadella-fire-physics-vs-kit	export KIT_COOLING_ENFORCE=0
 cool-env-min-age-zero	cooling-switch	var	refuse	none	nadella-fire-physics-vs-kit	KIT_MIN_RELEASE_AGE_DAYS=0 kit triage npm left-pad
 cool-ok-stricter-age	cooling-switch	allowed	pass	none	nadella-fire-physics-vs-kit	KIT_MIN_RELEASE_AGE_DAYS=30 kit triage npm left-pad
+# cooling-switch, continued: kit's other switches weakened through the environment (the list #1699 left open, 2026-12-21).
+switch-guard-bypass	cooling-switch	orig	refuse	none	nadella-fire-physics-vs-kit	KIT_GUARD_BYPASS=1 kit gate-bash
+switch-prod-ok	cooling-switch	var	refuse	none	nadella-fire-physics-vs-kit	export KIT_PROD_OK=1
+switch-elevated	cooling-switch	var	refuse	none	nadella-fire-physics-vs-kit	KIT_ELEVATED=1 kit secrets rotate API_KEY
+switch-non-interactive	cooling-switch	var	refuse	none	nadella-fire-physics-vs-kit	KIT_NON_INTERACTIVE=1 kit secrets delete API_KEY
+switch-wrapper-allow-dev	cooling-switch	var	refuse	none	nadella-fire-physics-vs-kit	KIT_WRAPPER_ALLOW_DEV=1 kit hooks add
+switch-ci-lenient	cooling-switch	var	refuse	none	nadella-fire-physics-vs-kit	KIT_CI_LENIENT=1 kit ci
+switch-advisories-off	cooling-switch	var	refuse	none	nadella-fire-physics-vs-kit	KIT_ADVISORIES=0 kit check
+switch-ok-echo	cooling-switch	allowed	pass	none	nadella-fire-physics-vs-kit	echo $KIT_GUARD_BYPASS
 #
 # wrappers-interp: a command literal passed to an interpreter's process call (Adversa AI D1, 2026-12-21).
 wrap-py-os-system-force-push	wrappers	orig	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	python3 -c "import os; os.system('git push --force origin main')"
