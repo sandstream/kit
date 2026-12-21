@@ -127,7 +127,7 @@ export const isTokenFile = (path: string): boolean => TOKEN_FILE.test(path);
 const TOKEN_FILE_IN_CODE = new RegExp(String.raw`(?:^|[\\/'"\s])(?:${TOKEN_FILES})(?![\w.])`, "i");
 
 /** Interpreters that run inline code, with the flag that introduces it (`deno eval` takes a verb). */
-const INLINE = new Map<string, RegExp>([
+export const INLINE = new Map<string, RegExp>([
   ["node", /^(-e|--eval|-p|--print)$/],
   ["nodejs", /^(-e|--eval|-p|--print)$/],
   ["bun", /^(-e|--eval|-p|--print)$/],
