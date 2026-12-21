@@ -55,6 +55,7 @@ import { nestedAgentRefusal } from "./nested-agent-bypass.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
 import { remotePinRefusal } from "./install-gate-remote-pin.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
+import { withFindExec } from "./install-gate-find-exec.js";
 import { windowsShellBodies } from "./install-gate-shells.js";
 import { installNotes, withNotes } from "./install-gate-notes.js";
 import { untriagedRefusal, type UntriagedScriptsMode } from "./install-gate-untriaged.js";
@@ -1216,11 +1217,9 @@ function untriaged(reason: string, checked: GateVerdict[] = []): BashGateVerdict
 }
 
 /**
- * Decide whether a Bash command should be blocked: triage every in-scope install
- * target via `gateInstall`. Fail-closed — any blocked target, or any
- * unverifiable in-scope arg, blocks the whole command. `cwd` (when known) drops a
- * plain `npx <name>` ref that a local `node_modules/.bin/<name>` shadows — npx
- * runs that local binary, never touching the registry package of the same name.
+ * Decide whether a Bash command is blocked: triage every in-scope install target (`gateInstall`),
+ * fail-closed, and gate each command a `find -exec` runs (`install-gate-find-exec`). `cwd` drops a
+ * plain `npx <name>` that a local `node_modules/.bin/<name>` shadows (npx runs that local binary).
  */
 
 export async function decideBashGate(
@@ -1229,7 +1228,7 @@ export async function decideBashGate(
   cwd?: string,
   untriagedScripts: UntriagedScriptsMode = "notice",
 ): Promise<BashGateVerdict> {
-  const verdict = await gateVerdict(command, deps, cwd);
+  const verdict = await withFindExec(command, (c) => gateVerdict(c, deps, cwd));
   const parsed = parseInstallCommand(command);
   const notes = [...installNotes(command, cwd, parsed.bareSegments), ...parsed.notes];
   const scripts = untriagedScripts === "deny" && untriagedRefusal(command, notes);
