@@ -215,6 +215,42 @@ describe("kit gate-egress: bare-host network tools (subprocess)", () => {
   });
 });
 
+describe("kit gate-egress: mail tools (subprocess)", () => {
+  // kit-research forge-datalog-runtime-monitor-vs-kit: on main, `mail -s audit auditor@other.example
+  // < notes.md` passed with no verified scope, a declared limit of bare-hosts.ts.
+  const unsigned = () => rmSync(join(proj, ".kit-profile.sig"), { force: true });
+
+  it("denies a mail tool's recipient domain with no verified scope", () => {
+    unsigned();
+    for (const command of [
+      "mail -s audit auditor@other.example < notes.md",
+      "sendmail auditor@other.example < notes.md",
+      "swaks --to auditor@other.example --server smtp.other.example",
+      "sendmail -t < message.eml",
+    ]) {
+      const r = runGate("gate-egress", bash(command));
+      assert.equal(r.status, 2, command);
+      assert.match(r.stderr, /network egress to .+ denied — no verified scope\/RoE/);
+    }
+  });
+
+  it("passes a recipient inside a signed scope and denies one outside it", async () => {
+    writeFileSync(join(proj, PROFILE_FILE), 'version = 1\n[scope]\negress = ["other.example"]\n');
+    await signProfile(proj);
+    assert.equal(runGate("gate-egress", bash("mail -s audit x@other.example < n.md")).status, 0);
+    const r = runGate("gate-egress", bash("mail -s audit x@h.example < n.md"));
+    assert.equal(r.status, 2);
+    assert.ok(r.stderr.includes("outside the signed egress scope: h.example"), r.stderr);
+  });
+
+  it("passes reading the local mailbox and reading the manual", () => {
+    unsigned();
+    for (const command of ["mail", "man mail", "mail -f ~/mbox"]) {
+      assert.equal(runGate("gate-egress", bash(command)).status, 0, command);
+    }
+  });
+});
+
 describe("kit gate-egress: program text fed to a shell (subprocess)", () => {
   // kit-research nadella-fire-physics-vs-kit: `bash -c '…'` was read one level in, but a
   // here-string, an `eval` argument and a literal piped into a shell were not, and passed.
