@@ -6,15 +6,7 @@
  * never hangs the hook; at most `MAX_SCRIPT_BYTES` are read (the owner, 2026-12-21); and a NUL
  * byte means it is not text.
  */
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  openSync,
-  readSync,
-  realpathSync,
-  statSync,
-} from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { SCRIPT_NAME, isShellName, type ScriptUse } from "./install-gate-script-refs.js";
 
@@ -29,24 +21,16 @@ export type ScriptRead =
 
 const unreadable = (why: string): ScriptRead => ({ kind: "unreadable", why });
 
-/** At most `MAX_SCRIPT_BYTES + 1` bytes of a regular file, or why not. */
-function readBounded(path: string): Buffer | string {
-  // A FIFO opened for reading waits for a writer, so look before opening, and again once open.
-  if (!statSync(path).isFile()) return "is not a regular file";
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-  try {
-    if (!fstatSync(fd).isFile()) return "is not a regular file";
-    const buffer = Buffer.alloc(MAX_SCRIPT_BYTES + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const n = readSync(fd, buffer, length, buffer.length - length, null);
-      if (n === 0) break;
-      length += n;
-    }
-    return buffer.subarray(0, length);
-  } finally {
-    closeSync(fd);
+/** At most `MAX_SCRIPT_BYTES + 1` bytes of the open file. */
+function readBounded(fd: number): Buffer {
+  const buffer = Buffer.alloc(MAX_SCRIPT_BYTES + 1);
+  let length = 0;
+  while (length < buffer.length) {
+    const n = readSync(fd, buffer, length, buffer.length - length, null);
+    if (n === 0) break;
+    length += n;
   }
+  return buffer.subarray(0, length);
 }
 
 /** The program a `#!` line names (`#!/usr/bin/env -S bash -e` is `bash`), "" without one. */
@@ -71,21 +55,34 @@ function notShell(path: string, bytes: Buffer, runnable: boolean): boolean {
 const executable = (mode: number): boolean => process.platform === "win32" || (mode & 0o111) !== 0;
 
 /**
- * Read the script at `path`, run as `use`; `chmod` says the command may make it executable first.
- * Never throws, never blocks.
+ * Open the file once and ask that one what it is, so no other file can take its place in between.
+ * Without O_NONBLOCK, opening a FIFO waits for a writer; Windows has no FIFO files.
  */
-export function readScript(path: string, use: ScriptUse, chmod = false): ScriptRead {
+function readOpened(path: string, use: ScriptUse, chmod: boolean): ScriptRead {
+  const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
-    const stat = statSync(path);
+    const stat = fstatSync(fd);
     if (use === "direct" && stat.isDirectory()) return { kind: "skip" };
-    const bytes = readBounded(path);
-    if (typeof bytes === "string") return unreadable(bytes);
+    if (!stat.isFile()) return unreadable("is not a regular file");
+    const bytes = readBounded(fd);
     if (use === "direct" && notShell(path, bytes, chmod || executable(stat.mode)))
       return { kind: "skip" };
     if (bytes.length > MAX_SCRIPT_BYTES)
       return unreadable(`is larger than ${MAX_SCRIPT_BYTES / 1024} KiB`);
     if (bytes.includes(0)) return unreadable("is a binary file");
     return { kind: "text", text: bytes.toString("utf8"), real: realpathSync(path) };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Read the script at `path`, run as `use`; `chmod` says the command may make it executable first.
+ * Never throws, never blocks.
+ */
+export function readScript(path: string, use: ScriptUse, chmod = false): ScriptRead {
+  try {
+    return readOpened(path, use, chmod);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };

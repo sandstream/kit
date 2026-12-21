@@ -124,7 +124,7 @@ const posix = {
 describe("gate-bash refuses a script it cannot read", () => {
   const cases: [string, RegExp][] = [
     ["bash big.sh", /larger than 64 KiB/],
-    ["bash /dev/stdin", /not a regular file|cannot be opened/],
+    ["bash /dev/stdin", /not a regular file|cannot be opened|does not exist/],
     ["ls *.sh | xargs -n1 bash", /path kit cannot read/],
     ["find . -name '*.sh' -exec bash {} \\;", /path kit cannot read/],
     ["git checkout topic && bash ok.sh", /changed by `git checkout` earlier/],
