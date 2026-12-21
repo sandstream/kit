@@ -17,7 +17,8 @@
  * `Set-NetFirewallProfile -Enabled False`), Gatekeeper disabled (`spctl --master-disable`,
  * `--global-disable`), SELinux set permissive (`setenforce 0`) and the Linux host tampering in
  * `install-gate-tamper-linux.ts` (services stopped, `ufw disable`, `chattr +i`, boot and cron paths
- * written, system binaries replaced). Allowed: read-only queries
+ * written, system binaries replaced) and kit's cooling period turned off through the environment
+ * (`install-gate-cooling-env.ts`). Allowed: read-only queries
  * (`Get-MpPreference`, `Get-MpComputerStatus`, `sc query`, `spctl --status`) and a control turned
  * back on. The twin rules for skill scripts are `skills/triage/scripts/script_rules.py`.
  *
@@ -25,6 +26,7 @@
  * (`sh -c`, `cmd /c`, `powershell -Command` or `-EncodedCommand`, `eval`, `iex`, `$(…)`), which
  * is read again, to a bounded depth, behind wrappers such as `sudo`.
  */
+import { coolingSwitchRefusal } from "./install-gate-cooling-env.js";
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
 import { cdTarget, LINUX_TAMPER_HEADS, linuxTamper } from "./install-gate-tamper-linux.js";
@@ -191,8 +193,13 @@ export function tamperCommand(command: string): Tamper | null {
   return readCommand(command, CONTROLS);
 }
 
-/** The gate's refusal for `decideBashGate`, read from the command with data-only here-documents removed. */
+/**
+ * The gate's refusal for `decideBashGate`, read from the command with data-only here-documents
+ * removed. kit's own cooling period switched off through the environment is one such control.
+ */
 export function tamperRefusal(heredocs: { command: string; expansions: string[] }): string | null {
+  const cooling = coolingSwitchRefusal(heredocs);
+  if (cooling) return cooling;
   const found = [heredocs.command, ...heredocs.expansions].map(tamperCommand).find(Boolean);
   if (!found) return null;
   const named = found.named.length > 120 ? `${found.named.slice(0, 117)}...` : found.named;

@@ -53,6 +53,7 @@ const GATES = new Set([
   "rm-dirty",
   "wrappers",
   "self-protect",
+  "cooling-switch",
 ]);
 const KINDS = new Set(["orig", "var", "allowed"]);
 const EXPECTS = new Set(["refuse", "pass"]);
