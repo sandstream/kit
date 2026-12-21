@@ -46,14 +46,14 @@ export async function cmdGateBash(): Promise<boolean> {
   // Agent-agnostic command extraction (Claude/Codex/Amazon Q/Gemini tool_input.command,
   // Cursor top-level command, Cline run_commands `commands`) — shared pure helper. Cline sends
   // several commands in one call, and each one must pass.
-  // An MCP tool that starts or steers another agent (T3 Code's `delegate_task`, …): no shell
-  // command, but the same nested-agent refusal (src/orchestration-mcp-tools.ts).
-  const { orchestrationRefusal } = await import("../orchestration-mcp-tools.js");
-  const orchestration = orchestrationRefusal(payload);
-  if (orchestration) {
-    const said = withNextStep(orchestration, "nested agent through an MCP tool", "\n");
+  // An MCP tool that starts or steers another agent, or a read tool on a credential file: no shell
+  // command, but the same refusals (src/orchestration-mcp-tools.ts, src/install-gate-read-tools.ts).
+  const { toolCallRefusal } = await import("../install-gate-read-tools.js");
+  const early = toolCallRefusal(payload);
+  if (early) {
+    const said = withNextStep(early.reason, early.refusal, "\n");
     const reason = `kit install-gate: BLOCKED: ${said}`;
-    await auditGateDeny("gate-bash", orchestration, sessionIdOf(payload));
+    await auditGateDeny("gate-bash", early.reason, sessionIdOf(payload));
     if (stdoutDeny(reason)) return true;
     writeSync(2, `${reason}\n`);
     process.exit(2); // PreToolUse deny

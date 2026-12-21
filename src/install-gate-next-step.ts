@@ -138,6 +138,11 @@ export const NEXT_STEPS = {
       "`$GH_TOKEN` inside the command that sends it; each reads the token itself, so the agent " +
       "never prints it.",
   },
+  "reads a credential store": {
+    agent:
+      "Run the command that uses the key or credential directly (`ssh -i`, `git`, `aws`, " +
+      "`gcloud`, `az`, `kubectl`); each reads it itself, so the agent never prints or copies it.",
+  },
   "changes a secret": {
     // An agent that writes a secret decides what every workflow run receives; reading it is refused too.
     person: "a secret reaches every workflow that runs, and kit cannot see what it replaced",
