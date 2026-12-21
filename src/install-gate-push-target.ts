@@ -110,16 +110,41 @@ function globalConfigPaths(): string[] {
   return [join(xdg, "git", "config"), join(homedir(), ".gitconfig")];
 }
 
-/** Global config first, then the repository's, so the repository's last value wins. */
-function readConfig(gitDir: string): Map<string, string[]> {
-  const common = readText(join(gitDir, "commondir"))?.trim();
-  const commonDir = common ? resolve(gitDir, common) : gitDir;
+function readConfigFiles(paths: string[]): Map<string, string[]> {
   const config = new Map<string, string[]>();
-  for (const path of [...globalConfigPaths(), join(commonDir, "config")]) {
+  for (const path of paths) {
     const text = readText(path);
     if (text !== null) parseConfig(text, config);
   }
   return config;
+}
+
+/** Global config first, then the repository's, so the repository's last value wins. */
+function readConfig(gitDir: string): Map<string, string[]> {
+  const common = readText(join(gitDir, "commondir"))?.trim();
+  const commonDir = common ? resolve(gitDir, common) : gitDir;
+  return readConfigFiles([...globalConfigPaths(), join(commonDir, "config")]);
+}
+
+/** git's config as `dir` sees it (`section.sub.key` → values), and the branch checked out there. */
+export interface GitConfigView {
+  config: Map<string, string[]>;
+  /** "" when detached, outside a repository, or in a directory that does not exist yet. */
+  branch: string;
+}
+
+/**
+ * The config a git command in `dir` reads: the global config, then the repository's. Outside a
+ * repository, or in a directory that does not exist yet (`git init x && cd x && …`), only the
+ * global config. null when a repository is there but cannot be read.
+ */
+export function gitConfigAt(dir: string): GitConfigView | null {
+  if (entry(dir) === "none") return { config: readConfigFiles(globalConfigPaths()), branch: "" };
+  const gitDir = findGitDir(dir);
+  if (gitDir === null) return null;
+  if (gitDir === undefined) return { config: readConfigFiles(globalConfigPaths()), branch: "" };
+  const branch = currentBranch(gitDir);
+  return branch === null ? null : { config: readConfig(gitDir), branch };
 }
 
 const last = (config: Map<string, string[]>, key: string) => config.get(key)?.at(-1);

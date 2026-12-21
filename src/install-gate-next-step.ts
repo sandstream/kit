@@ -61,6 +61,12 @@ export const NEXT_STEPS = {
       "Name the branch in the push (`git push origin HEAD:<topic-branch>`) and open a " +
       "pull request from it.",
   },
+  "reaches a host other than origin's": {
+    agent:
+      "Push the branch to origin (`git push origin HEAD:<topic-branch>`) and open a pull " +
+      "request there. Another host is the person's: they declare it in `.kit-profile.toml` " +
+      "[scope].egress and re-sign (`kit profile sign`), or run the command themselves.",
+  },
   "discards uncommitted work": {
     agent:
       "Keep the work first: commit it on a branch (`git switch -c wip/<name>`, then " +
