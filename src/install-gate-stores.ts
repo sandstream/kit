@@ -30,6 +30,7 @@
  * Read without execution. Pure.
  */
 import type { DeployHit } from "./install-gate-deploys.js";
+import { flagValue, hasFlag } from "./utils/flags.js";
 
 const SUBMISSION = "app store submission";
 
@@ -130,14 +131,14 @@ function validatesOnly(option: string, args: string[]): boolean {
 }
 
 function fastlane(args: string[]): DeployHit | null {
-  // `--env <name>` may stand anywhere; fastlane removes it before it reads the tool's name.
-  const env = args.indexOf("--env");
-  const own = env < 0 ? args : [...args.slice(0, env), ...args.slice(env + 2)];
-  const words = own.filter((a) => !a.startsWith("-"));
+  // `--env <name>` may stand anywhere: its value is not the tool's name.
+  const words = args.filter((a) => !a.startsWith("-"));
+  const env = hasFlag(args, "--env") ? words.indexOf(flagValue(args, "--env") ?? "") : -1;
+  if (env >= 0) words.splice(env, 1);
   const run = words[0] === "run";
   const name = (run ? words[1] : words[0]) ?? "";
   const tool = FASTLANE_TOOLS.get(name.toLowerCase());
-  if (!tool || asksHelp(own) || validatesOnly(FASTLANE_VALIDATES[tool], own)) return null;
+  if (!tool || asksHelp(args) || validatesOnly(FASTLANE_VALIDATES[tool], args)) return null;
   const sub = run ? "" : (words[1] ?? "");
   if (FASTLANE_READS[tool].test(sub)) return null;
   // `fastlane pilot` alone prints its help.
