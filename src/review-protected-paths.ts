@@ -159,6 +159,7 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
       ".kit-policy.toml",
       ".kit-policy.sig",
       "src/security-policy.ts",
+      "contracts/gate-bypass-ledger.tsv",
     ],
     prefix: [
       // Every module the install gate is built from, not only its entry file.
