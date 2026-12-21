@@ -130,19 +130,21 @@ function validatesOnly(option: string, args: string[]): boolean {
   return args.some((a) => a.startsWith(`${option}:`) && TRUE.test(a.slice(option.length + 1)));
 }
 
-function fastlane(args: string[]): DeployHit | null {
-  // `--env <name>` may stand anywhere: its value is not the tool's name.
+/** The words after `fastlane`. `--env <name>` may stand anywhere: its value is not a tool's name. */
+function fastlaneWords(args: string[]): string[] {
   const words = args.filter((a) => !a.startsWith("-"));
   const env = hasFlag(args, "--env") ? words.indexOf(flagValue(args, "--env") ?? "") : -1;
-  if (env >= 0) words.splice(env, 1);
+  return words.filter((_, i) => i !== env);
+}
+
+function fastlane(args: string[]): DeployHit | null {
+  const words = fastlaneWords(args);
   const run = words[0] === "run";
-  const name = (run ? words[1] : words[0]) ?? "";
+  const [name = "", sub = ""] = run ? [words[1]] : words;
   const tool = FASTLANE_TOOLS.get(name.toLowerCase());
   if (!tool || asksHelp(args) || validatesOnly(FASTLANE_VALIDATES[tool], args)) return null;
-  const sub = run ? "" : (words[1] ?? "");
-  if (FASTLANE_READS[tool].test(sub)) return null;
   // `fastlane pilot` alone prints its help.
-  if (name === "pilot" && !run && sub === "") return null;
+  if (FASTLANE_READS[tool].test(sub) || (words.length === 1 && name === "pilot")) return null;
   const verb = /^(run|submit_build|upload|distribute)$/.test(sub) ? sub : "";
   return submission(["fastlane", run ? "run" : "", name, verb].filter(Boolean).join(" "));
 }
