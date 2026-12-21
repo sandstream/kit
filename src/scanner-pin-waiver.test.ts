@@ -1,9 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import type { OsvVuln } from "./triage-cooling.js";
+import { firstFixedAbove, type OsvVuln } from "./osv-first-fixed.js";
 import {
   deriveWaiver,
-  firstFixedAbove,
   osvPackage,
   osvQuery,
   previousPin,
