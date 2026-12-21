@@ -78,7 +78,9 @@ describe("computedSpawn: a process call whose command is not a literal", () => {
   for (const [code, lang] of read) {
     it(`passes ${lang}: ${code}`, () => assert.equal(computedSpawn(code, lang), null));
   }
+});
 
+describe("computedSpawn: no bound passes silently", () => {
   it("refuses what is too long to read, in length or in arguments", () => {
     assert.match(
       computedSpawn(`os.system(c)${" ".repeat(100_001)}`, "python") ?? "",
