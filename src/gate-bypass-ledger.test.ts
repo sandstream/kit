@@ -51,6 +51,7 @@ const GATES = new Set([
   "nested-agent",
   "value",
   "rm-dirty",
+  "wrappers",
   "self-protect",
 ]);
 const KINDS = new Set(["orig", "var", "allowed"]);
