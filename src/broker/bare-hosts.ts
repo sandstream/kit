@@ -11,7 +11,8 @@
  * segment (after `sudo`, `env`, `timeout` and the like), the word must not be an option or an
  * option's value, and it must be host-shaped (a domain, an IPv4 address or range, or
  * `localhost`). `git commit -m "ping h.example"`, `echo nc h.example` and `grep nmap file` hold
- * no target. `bash -c "…"` and `powershell -c "…"` are read one level in.
+ * no target. `bash -c "…"` and `powershell -c "…"` are read one level in, and so are the program
+ * text of `bash <<< "…"`, of `eval "…"` and of a literal `echo`/`printf` piped into a shell.
  *
  * `curl`/`wget` take a URL without a scheme as their positional. Their domain targets were read by
  * extract.ts; a bare address (`curl 10.0.0.5`, `curl localhost:3000`, `curl -g [::1]:3000`) was
@@ -33,7 +34,7 @@
  * not listed here, or a program that opens its own sockets passes. Pure and deterministic.
  */
 import { unwrapCommandWrappers } from "../install-gate-wrappers.js";
-import { shellSegments, shellWords, shellWordValue } from "../install-gate-words.js";
+import { shellPipelines, shellWords, shellWordValue } from "../install-gate-words.js";
 import { expandCurlGlob } from "./curl-glob.js";
 
 /** How a tool names its target: every positional, every positional as a URL (no address
@@ -369,8 +370,27 @@ function shellProgram(args: readonly string[]): string | null {
   return i >= 0 ? (args[i + 1] ?? null) : null;
 }
 
-function segmentHosts(segment: string, hosts: Set<string>, depth: number): void {
-  const words = shellWords(segment).map(shellWordValue);
+/** Raw words with a here-string operator split off: `bash<<<"x"` → `bash`, `<<<`, `"x"`. */
+function splitHereStrings(raw: readonly string[]): string[] {
+  return raw.flatMap((word) => {
+    const at = word.indexOf("<<<");
+    if (at < 0 || /['"]/.test(word.slice(0, at))) return [word];
+    return [word.slice(0, at), "<<<", word.slice(at + 3)].filter((w) => w !== "");
+  });
+}
+
+interface Stage {
+  tool: string;
+  args: string[];
+  /** The operand of `<<<`, which the command reads on stdin. */
+  hereString: string | null;
+}
+
+function parseStage(segment: string): Stage {
+  const raw = splitHereStrings(shellWords(segment));
+  const at = raw.indexOf("<<<");
+  const hereString = at >= 0 && at + 1 < raw.length ? shellWordValue(raw[at + 1]!) : null;
+  const words = (at >= 0 ? [...raw.slice(0, at), ...raw.slice(at + 2)] : raw).map(shellWordValue);
   let start = 0;
   while (start < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[start]!)) start++;
   const { argv } = unwrapCommandWrappers(words.slice(start));
@@ -381,9 +401,34 @@ function segmentHosts(segment: string, hosts: Set<string>, depth: number): void 
     .pop()!
     .toLowerCase()
     .replace(/\.exe$/, "");
-  const args = argv.slice(1);
-  if (SHELLS.has(tool)) {
-    const program = shellProgram(args);
+  return { tool, args: argv.slice(1), hereString };
+}
+
+/**
+ * The text a literal `echo`/`printf` writes, or null for any other command. `printf`'s `%s`
+ * takes the next argument; `\n` is read as a line break. Reading more can only deny more.
+ */
+function literalOutput({ tool, args }: Stage): string | null {
+  if (tool === "echo") {
+    let i = 0;
+    while (i < args.length && /^-[neE]+$/.test(args[i]!)) i++;
+    return args.slice(i).join(" ").replaceAll("\\n", "\n");
+  }
+  if (tool !== "printf" || args.length === 0) return null;
+  const rest = args.slice(1);
+  return args[0]!.replace(/%s/g, () => rest.shift() ?? "").replaceAll("\\n", "\n");
+}
+
+/**
+ * Hosts in one pipeline stage. A shell reads its program from `-c`, else from stdin: a
+ * here-string, or the literal output of an `echo`/`printf` piped into it (`stdin`). `eval` runs
+ * its arguments as a program. Each is read one level in, as `bash -c` is.
+ */
+function stageHosts(stage: Stage, stdin: string | null, hosts: Set<string>, depth: number) {
+  const { tool, args } = stage;
+  if (tool === "eval" || SHELLS.has(tool)) {
+    const program =
+      tool === "eval" ? args.join(" ") : (shellProgram(args) ?? stage.hereString ?? stdin);
     if (program !== null && depth < 2) commandHosts(program, hosts, depth + 1);
     return;
   }
@@ -393,7 +438,14 @@ function segmentHosts(segment: string, hosts: Set<string>, depth: number): void 
 }
 
 function commandHosts(command: string, hosts: Set<string>, depth: number): void {
-  for (const segment of shellSegments(command)) segmentHosts(segment, hosts, depth);
+  for (const pipeline of shellPipelines(command)) {
+    let stdin: string | null = null;
+    for (const segment of pipeline) {
+      const stage = parseStage(segment);
+      stageHosts(stage, stdin, hosts, depth);
+      stdin = literalOutput(stage);
+    }
+  }
 }
 
 /** Add the bare-host targets of the network tools in `command` to `hosts`. */

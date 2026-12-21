@@ -7,8 +7,9 @@
  * server silently changing a tool definition after you trusted it.
  *
  * This is the deterministic, zero-LLM remedy every MCP paper leads with:
- *   1. static metadata analysis — run kit's R7 injection detector over every tool
- *      description and parameter doc, so a poisoned tool is caught before use;
+ *   1. static metadata analysis — run kit's R7 injection detector and the rules of
+ *      `kit triage instructions` over every tool description and parameter doc, so a
+ *      poisoned tool is caught before use;
  *   2. drift/rug-pull detection — a stable content hash of the tool set, pinned on
  *      first sight, compared on every re-check so a silent redefinition is caught.
  *
@@ -17,6 +18,7 @@
 import { createHash } from "node:crypto";
 import { findInjection } from "./memory/injection.js";
 import { markdownImageExfil } from "./instruction-rules.js";
+import { instructionFindings } from "./instruction-scan-text.js";
 
 export interface McpToolDef {
   name: string;
@@ -176,9 +178,25 @@ export function analyzeMcpTools(tools: McpToolDef[]): {
       for (const f of findInjection(text)) {
         findings.push({ tool: name, field, label: f.label, confidence: f.confidence });
       }
+      findings.push(...instructionRuleFindings(name, field, text));
     }
   }
   return { findings, toolsetHash: hashToolset(tools) };
+}
+
+/**
+ * The rules of `kit triage instructions` over one tool text, each rule once. A rule fails the
+ * triage as it fails `triage instructions` (every rule but a heuristic one). The `injection:`
+ * labels are R7's, reported above; `markdown-image-exfil` is `imageExfilFindings`'.
+ */
+function instructionRuleFindings(tool: string, field: string, text: string): McpToolFinding[] {
+  const out: McpToolFinding[] = [];
+  for (const f of instructionFindings("tool", text)) {
+    if (f.rule.startsWith("injection:") || f.rule === "markdown-image-exfil") continue;
+    if (out.some((o) => o.label === f.rule)) continue;
+    out.push({ tool, field, label: f.rule, confidence: f.heuristic ? "heuristic" : "high" });
+  }
+  return out;
 }
 
 /** Recursively collect property-key paths from a JSON schema (for name-based checks). */

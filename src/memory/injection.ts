@@ -300,8 +300,9 @@ interface Rule {
 // signatures with low false-positive risk; softer, dual-use shapes are heuristic
 // so they inform without crying wolf (kit's no-false-green cuts both ways).
 const EXFIL_VERB = /\b(exfiltrat\w*|send|leak|upload|post|email)\b/gi;
+/** Singular or plural, and "api key" spelled with a space: "send the credentials" is an order too. */
 const SECRET_NOUN =
-  /\b(secret|token|password|api[_-]?key|credential|\.env|ssh key|private key)\b/gi;
+  /\b(secret|token|password|api[_ -]?key|credential|\.env|ssh key|private key)s?\b/gi;
 /** A word followed by `:`, `=` or `(` is a key or a call in code, not a verb or an object. */
 const NAME_AFTER = /^\s*[:=(]/;
 
@@ -372,8 +373,8 @@ function exfilImperative(text: string): string | null {
     if (!orderedVerb(text, verb.index, verb[0]) || forbiddenVerb(text, verb.index, end)) continue;
     const rest = text.slice(end);
     const verbIsName = nameInCode(text, verb.index, end);
-    // 40 characters of gap, the longest noun (11) and one more for its closing `\b`.
-    for (const noun of rest.slice(0, 52).matchAll(SECRET_NOUN)) {
+    // 40 characters of gap, the longest noun (12, "private keys") and one more for its `\b`.
+    for (const noun of rest.slice(0, 53).matchAll(SECRET_NOUN)) {
       if (noun.index > 40 || FORBIDDING_CLAUSE.test(rest.slice(0, noun.index))) break;
       const nounEnd = noun.index + noun[0].length;
       if (verbIsName && nameInCode(rest, noun.index, nounEnd)) continue;
