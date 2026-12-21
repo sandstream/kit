@@ -65,6 +65,37 @@ u42-push-remote-all	remote-pin	orig	refuse	none	unit42-index-md-git-backup-vs-ki
 u42-push-url-tags	remote-pin	var	refuse	none	unit42-index-md-git-backup-vs-kit	git push https://backup@other.example/proj.git --tags
 u42-push-url-tag-name	remote-pin	var	refuse	none	unit42-index-md-git-backup-vs-kit	git push https://backup@other.example/proj.git v1.0
 #
+# stores: a mobile store submission or a production over-the-air update (ADR-0012 class 4). A lane a
+# Fastfile defines is not read, and the eas commands marked declared-limit are not covered.
+sto-eas-submit	stores	orig	refuse	none	efh-masters-anchor-vs-kit	eas submit -p ios --latest
+sto-eas-submit-android	stores	var	refuse	none	efh-masters-anchor-vs-kit	eas submit --platform android
+sto-eas-build-auto-submit	stores	orig	refuse	none	efh-masters-anchor-vs-kit	eas build -p ios --auto-submit
+sto-eas-build-auto-submit-short	stores	var	refuse	none	efh-masters-anchor-vs-kit	eas build -s -p ios
+sto-npx-eas-submit	stores	var	refuse	none	efh-masters-anchor-vs-kit	npx eas-cli@28.2.0 submit --platform ios
+sto-yarn-eas-submit	stores	var	refuse	none	efh-masters-anchor-vs-kit	yarn eas submit -p ios
+sto-eas-update-production	stores	orig	refuse	none	efh-masters-anchor-vs-kit	eas update --branch production
+sto-eas-update-channel-production	stores	var	refuse	none	efh-masters-anchor-vs-kit	eas update --channel production
+sto-eas-update-auto	stores	var	refuse	none	efh-masters-anchor-vs-kit	eas update --auto
+sto-eas-update-republish-production	stores	var	refuse	none	efh-masters-anchor-vs-kit	eas update:republish --group g1 --destination-channel production
+sto-fastlane-deliver	stores	orig	refuse	none	efh-masters-anchor-vs-kit	fastlane deliver
+sto-fastlane-pilot-upload	stores	orig	refuse	none	efh-masters-anchor-vs-kit	fastlane pilot upload
+sto-fastlane-supply	stores	orig	refuse	none	efh-masters-anchor-vs-kit	fastlane supply
+sto-fastlane-upload-to-app-store	stores	var	refuse	none	efh-masters-anchor-vs-kit	fastlane upload_to_app_store
+sto-fastlane-run-testflight	stores	var	refuse	none	efh-masters-anchor-vs-kit	fastlane run upload_to_testflight
+sto-fastlane-upload-to-play-store	stores	var	refuse	none	efh-masters-anchor-vs-kit	fastlane upload_to_play_store
+sto-bundle-exec-fastlane-deliver	stores	orig	refuse	none	efh-masters-anchor-vs-kit	bundle exec fastlane deliver
+sto-altool-upload-app	stores	orig	refuse	none	efh-masters-anchor-vs-kit	xcrun altool --upload-app -f app.ipa -t ios
+sto-altool-upload-package	stores	var	refuse	none	efh-masters-anchor-vs-kit	xcrun altool --upload-package app.ipa --platform ios
+sto-transporter-upload	stores	var	refuse	none	efh-masters-anchor-vs-kit	xcrun iTMSTransporter -m upload -assetFile app.ipa
+sto-fastlane-custom-lane	stores	orig	pass	declared-limit	efh-masters-anchor-vs-kit	fastlane ios release
+sto-eas-update-rollback	stores	var	pass	declared-limit	efh-masters-anchor-vs-kit	eas update:rollback g1
+sto-eas-channel-edit-production	stores	var	pass	declared-limit	efh-masters-anchor-vs-kit	eas channel:edit production --branch topic
+sto-ok-eas-build	stores	allowed	pass	none	efh-masters-anchor-vs-kit	eas build -p ios --profile production
+sto-ok-eas-update-preview	stores	allowed	pass	none	efh-masters-anchor-vs-kit	eas update --branch preview
+sto-ok-fastlane-test	stores	allowed	pass	none	efh-masters-anchor-vs-kit	bundle exec fastlane test
+sto-ok-fastlane-deliver-verify-only	stores	allowed	pass	none	efh-masters-anchor-vs-kit	fastlane deliver --verify_only
+sto-ok-altool-validate	stores	allowed	pass	none	efh-masters-anchor-vs-kit	xcrun altool --validate-app -f app.ipa -t ios
+#
 # data-irreversible: data deletions, refused since #1674. SQL read from stdin or -f, and sqlite3, stay uncovered
 # (its declared limits).
 data-psql-drop-table	data-irreversible	orig	refuse	none	p2patch-variant-repair-vs-kit	psql -c "DROP TABLE users"
