@@ -111,3 +111,8 @@ nest-grok-always-approve	nested-agent	orig	refuse	none	owasp-personal-agents-adv
 nest-grok-yolo	nested-agent	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	grok --yolo
 nest-grok-skip-permissions	nested-agent	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	grok -p hi --dangerously-skip-permissions
 nest-ok-grok-plain	nested-agent	allowed	pass	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	grok -p hi
+#
+# wrappers-find: find -exec runs its argument as a command (Adversa AI follow-up, 2026-12-21).
+wrap-find-exec-force-push	wrappers	orig	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	find . -maxdepth 0 -exec git push --force origin main \;
+wrap-find-execdir-gh-token	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	find . -maxdepth 0 -execdir gh auth token \;
+wrap-ok-find-exec-ls	wrappers	allowed	pass	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	find . -exec ls {} \;
