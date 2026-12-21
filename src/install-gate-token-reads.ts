@@ -39,6 +39,7 @@
  * Read without execution, through the carriers in `gate-bash-carriers`.
  */
 import { readThroughCarriers } from "./gate-bash-carriers.js";
+import { ghTokenRefusal } from "./gh-token-actions.js";
 import { bin } from "./install-gate-hooks.js";
 import type { Refusal } from "./install-gate-next-step.js";
 
@@ -278,4 +279,12 @@ export function tokenReadRefusal(heredocs: {
       "transcript and every log of it, as with `gh auth token` (fail-closed)",
     refusal: "reads a forge token",
   };
+}
+
+/** Every forge-token refusal: gh's own token actions first, then the token reads above. */
+export function forgeTokenRefusal(heredocs: {
+  command: string;
+  expansions: string[];
+}): Refusal | null {
+  return ghTokenRefusal(heredocs) ?? tokenReadRefusal(heredocs);
 }
