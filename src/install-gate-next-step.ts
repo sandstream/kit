@@ -132,6 +132,12 @@ export const NEXT_STEPS = {
       "Run the `gh` or `gh api` call you need directly; gh sends the session's token " +
       "itself, so the agent never prints, refreshes or replaces it.",
   },
+  "reads a forge token": {
+    agent:
+      "Run the `git`, `gh` or `glab` command that needs the token directly, or pass it as " +
+      "`$GH_TOKEN` inside the command that sends it; each reads the token itself, so the agent " +
+      "never prints it.",
+  },
   "changes a secret": {
     // An agent that writes a secret decides what every workflow run receives; reading it is refused too.
     person: "a secret reaches every workflow that runs, and kit cannot see what it replaced",

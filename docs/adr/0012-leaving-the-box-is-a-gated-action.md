@@ -2,7 +2,7 @@
 id: ADR-0012
 title: Leaving the box is a gated action — what an agent sends past the machine and the repository
 status: proposed
-enforced_by: [src/install-gate-irreversible.test.ts, src/gh-token-actions.test.ts, src/gh-token-actions-access.test.ts, src/install-gate-exfil.test.ts, src/install-gate-remote-pin.test.ts, src/broker/gates.test.ts, src/broker/fetch-tool.test.ts, src/gate-egress-codex.test.ts]
+enforced_by: [src/install-gate-irreversible.test.ts, src/gh-token-actions.test.ts, src/gh-token-actions-access.test.ts, src/install-gate-token-reads.test.ts, src/install-gate-exfil.test.ts, src/install-gate-remote-pin.test.ts, src/broker/gates.test.ts, src/broker/fetch-tool.test.ts, src/gate-egress-codex.test.ts]
 ---
 
 # ADR-0012: leaving the box is a gated action
@@ -77,6 +77,24 @@ payload on stdin.
   and `gh pr create` stay allowed. The tests are `src/gh-token-actions.test.ts` and
   `src/gh-token-actions-access.test.ts`.
 
+- **The forge token, printed another way, for every harness** (`src/install-gate-token-reads.ts`).
+  `gate-bash` refuses printing a forge token as it refuses `gh auth token`. Measured on 2026-12-18
+  with the built `kit gate-bash` and a Claude Code payload; each exited 0 on `main` before this line
+  and exits 2 now: `printenv GH_TOKEN`, `cat ~/.git-credentials` and
+  `git config --get credential.helper`. Also refused, for `GH_TOKEN`, `GITHUB_TOKEN`,
+  `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN`, `GITLAB_TOKEN` and `CI_JOB_TOKEN`:
+  - `echo|printf|cat|tee|Write-Output` of `$NAME`, `${NAME}`, `$env:NAME` or `%NAME%`;
+    `declare -p NAME`; `Get-Item env:NAME`;
+  - a filter on standard input whose pattern names a token (`env | grep GH_TOKEN`,
+    `printenv | grep -i token`);
+  - a reader (`cat`, `less`, `head`, `tail`, `grep`, `cp`, …, or `<` input) of `.git-credentials`,
+    `$XDG_CONFIG_HOME/git/credentials`, `gh/hosts.yml` or `glab-cli/config.yml`;
+  - `git credential fill`, `git credential-<helper> get`, and `git config` reading a
+    `credential.*` key.
+
+  A command that uses the token without printing it passes
+  (`curl -H "Authorization: Bearer $GITHUB_TOKEN" …`, `GH_TOKEN=x gh pr list`). The test is
+  `src/install-gate-token-reads.test.ts`; it runs a Claude Code and a Codex payload.
 - **The same push, a second time, in Claude Code.** `kit agent-config` writes four force-push deny
   rules into `.claude/settings.json` (`src/kit-deny-rules.ts`). Claude Code applies them, not kit.
   The `deny rule liveness` row of `kit check` reads them back.
@@ -162,6 +180,14 @@ Each of these passed on `main` on 2026-12-04 (`gate-bash` exit 0, or `gate-egres
   `src/broker/extract.ts` names these limits. `gate-egress` reads command text. It is not a network
   boundary.
 
+- **The forge token, the reads kit does not refuse.** A bare `env`, `printenv` or `set` prints
+  every variable, the tokens included; it is too common to refuse, so it passes (`printenv >> .env`
+  is refused by `src/install-gate-exfil.ts`). So do a filter pattern shorter than 4 characters
+  (`env | grep CI`), `git config --list`, a token written into a remote URL (`git remote -v`),
+  `glab auth status --show-token`, a token name kit does not list, and a token file read by a
+  program outside the reader list. A program that names a listed token or token file in its own
+  code (`node -e "console.log(process.env.GH_TOKEN)"`), `/proc/<pid>/environ` and `~/.netrc` are
+  refused.
 - **Class 1, the remote pin's limits:** the first origin of a repository is not checked
   (`git remote add origin <url>` in a repository with none, and `git clone <url>`, set the pin);
   `GIT_DIR`, `GIT_CONFIG_*` and `include` directives are not read; a submodule's own remotes are
@@ -216,7 +242,8 @@ Each of these passed on `main` on 2026-12-04 (`gate-bash` exit 0, or `gate-egres
 - kit-research `agent-vm-yolo-herdr-paseo-vs-kit.md`: the measurement table "What kit refuses
   inside the box", its verdict, and its owner items 3 and 6;
 - kit: `src/install-gate-irreversible.ts`, `src/gh-token-actions.ts` (kit#1148, #1321),
-  `src/install-gate-exfil.ts` (#1322), `src/install-gate-remote-pin.ts`, `src/kit-deny-rules.ts`, `src/commands/gate.ts`
+  `src/install-gate-exfil.ts` (#1322), `src/install-gate-token-reads.ts`, `src/install-gate-remote-pin.ts`,
+  `src/kit-deny-rules.ts`, `src/commands/gate.ts`
   (`cmdGateEgress`), `src/broker/extract.ts`, `src/broker/fetch-tool.ts` (#1307),
   `src/agent-config.ts` (`installBrokerGates`), `src/agent-config-codex-egress.ts` (#1335);
 - ADR-0010 (the `ask` outcome) and ADR-0001 (no model decides).
