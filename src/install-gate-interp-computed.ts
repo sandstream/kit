@@ -37,18 +37,25 @@ import {
 import { endsInNodeModule, nodeModuleNames } from "./install-gate-interp-names.js";
 import type { Refusal } from "./install-gate-next-step.js";
 
+/** Is the string at `i` an f-string, whose braces hold code that runs? */
+const formatted = (code: string, i: number): boolean =>
+  /(?<!\w)[rRbB]?[fF][rRbB]?$/.test(code.slice(Math.max(0, i - 3), i));
+
+/** The end of the string or comment that starts at `i`, or -1. */
+function textEnd(code: string, i: number, lang: Lang): number {
+  if (code[i] === "'" || code[i] === '"') return quotedEnd(code, i, lang);
+  const comment = lang === "python" ? /#[^\n]*/y : /\/\/[^\n]*|\/\*[\s\S]*?\*\//y;
+  comment.lastIndex = i;
+  return comment.test(code) ? comment.lastIndex : -1;
+}
+
 /** The strings and comments of Python or Node code, as [start, end) pairs, in order. */
 function textRanges(code: string, lang: Lang): [number, number][] {
   const out: [number, number][] = [];
-  const comment = lang === "python" ? /^#[^\n]*/ : /^(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)/;
   for (let i = 0; i < code.length; i++) {
-    const c = code[i]!;
-    let end = -1;
-    if (c === "'" || c === '"') end = quotedEnd(code, i, lang);
-    else if (c === "#" || c === "/") end = i + (comment.exec(code.slice(i))?.[0].length ?? -i - 1);
+    const end = textEnd(code, i, lang);
     if (end <= i) continue;
-    const runs = lang === "python" && /(?<!\w)[rRbB]?[fF][rRbB]?$/.test(code.slice(0, i).slice(-3));
-    if (!runs) out.push([i, end]);
+    if (lang !== "python" || !formatted(code, i)) out.push([i, end]);
     i = end - 1;
   }
   return out;
@@ -68,7 +75,7 @@ const startsExpression = (code: string, at: number) =>
   EXPRESSION.test(code.slice(Math.max(0, at - 40), at));
 
 /** Perl and Ruby: is `m` a call, not a word in a regular expression or a sentence? */
-function perlRubyCall(code: string, m: RegExpMatchArray & { index: number }): boolean {
+function perlRubyCall(code: string, m: Call): boolean {
   if (/(?:\bdef|\bsub)\s+$/.test(code.slice(0, m.index))) return false;
   const after = code.slice(m.index + m[0].length);
   if (m[0].trimEnd().endsWith("(")) return !/[/|^"'\\]/.test(code[m.index - 1] ?? "");
@@ -78,7 +85,7 @@ function perlRubyCall(code: string, m: RegExpMatchArray & { index: number }): bo
 }
 
 /** Node: a `child_process` call, not a regular expression's `exec` or a method of that name. */
-function nodeCall(code: string, m: RegExpMatchArray & { index: number }): boolean {
+function nodeCall(code: string, m: Call): boolean {
   const before = code.slice(0, m.index);
   if (/(?:^|[^\w$.])Bun\s*\.\s*$/.test(before)) return true;
   if (!code.includes("child_process") || /\bfunction\s+$/.test(before)) return false;
@@ -104,41 +111,61 @@ const RUBY_OPTION = /^(?:\w+:(?!:)|:\w+\s*=>|\{)/;
 /** Node options or a callback after the program: no arguments of the program. */
 const NODE_OPTIONS = /^(?:\{|function\b|(?:async\s*)?(?:\([^()]*\)|\w+)\s*=>)/;
 
-/** The arguments of a call that must all be literals for kit to read its command. */
-function commandArguments(name: string, args: Argument[], lang: Lang): (Argument | undefined)[] {
-  if (lang === "python") return pythonCommand(name.replace(/^\w+\./, ""), args);
-  if (lang === "php") return args.slice(0, 1);
-  if (lang === "node") {
-    const program = args.slice(0, /^exec(?:Sync)?$/.test(name) ? 1 : 2);
-    return program.filter((a, i) => i === 0 || !NODE_OPTIONS.test(a.text));
-  }
-  if (lang === "perl") return args;
+/** Node: the program, and its argument list when the call takes one. */
+function nodeCommand(name: string, args: Argument[]): Argument[] {
+  const program = args.slice(0, /^exec(?:Sync)?$/.test(name) ? 1 : 2);
+  return program.filter((a, i) => i === 0 || !NODE_OPTIONS.test(a.text));
+}
+
+/** Ruby: every word that is not an option; `IO.popen` takes its command first. */
+function rubyCommand(name: string, args: Argument[]): Argument[] {
   const words = args.filter((a) => !RUBY_OPTION.test(a.text));
   return name === "IO.popen" ? words.slice(0, 1) : words;
 }
 
+/** The arguments of a call that must all be literals for kit to read its command. */
+const COMMAND: Record<Lang, (name: string, args: Argument[]) => (Argument | undefined)[]> = {
+  python: (name, args) => pythonCommand(name.replace(/^\w+\./, ""), args),
+  node: nodeCommand,
+  perl: (_name, args) => args,
+  ruby: rubyCommand,
+  php: (_name, args) => args.slice(0, 1),
+};
+
 /** `args=['ls']`: the value of a keyword that names the command, read as a positional argument. */
 const unnamed = (code: string) => code.replace(/([(,]\s*)(?:args|cmd|command)\s*=(?!=)\s*/g, "$1");
 
-/** The process calls in `code` whose command is computed, by name. */
-export function computedSpawns(source: string, lang: Lang): string[] {
-  if (!source || source.length > 100_000) return [];
+type Call = RegExpMatchArray & { index: number };
+
+/** Is `m` a process call, and not text or another thing of that name? */
+function isCall(code: string, m: Call, lang: Lang, text: readonly [number, number][]): boolean {
+  if (lang === "perl" || lang === "ruby") return perlRubyCall(code, m);
+  if (text.some(([from, to]) => m.index >= from && m.index < to)) return false;
+  return lang !== "node" || nodeCall(code, m);
+}
+
+/** Is the command of this call computed? With no arguments (`platform.system()`) there is none. */
+function isComputed(code: string, m: Call, name: string, lang: Lang): boolean {
+  const close = m[0].trimEnd().endsWith("(") ? ")" : ";\n}";
+  const args = argumentsAt(code, m.index + m[0].length, lang, close);
+  return args.length > 0 && !COMMAND[lang](name, args).every(isLiteral);
+}
+
+/** The first process call in `source` whose command is computed, by name, or null. */
+export function computedSpawn(source: string, lang: Lang): string | null {
+  if (!source || source.length > 100_000) return null;
   const code = lang === "python" ? unnamed(source) : source;
-  const out: string[] = [];
-  for (const c of quotedCommands(code, lang))
-    if (INTERPOLATES[lang]!.test(c.text) && startsExpression(code, c.index)) out.push("backticks");
-  const text = lang === "python" || lang === "node" ? textRanges(code, lang) : [];
+  const run = quotedCommands(code, lang).some(
+    (c) => INTERPOLATES[lang]!.test(c.text) && startsExpression(code, c.index),
+  );
+  if (run) return "backticks";
+  let text: [number, number][] | undefined;
   for (const m of code.matchAll(CALLS[lang])) {
-    if (text.some(([from, to]) => m.index >= from && m.index < to)) continue;
-    if (lang === "node" && !nodeCall(code, m)) continue;
-    if ((lang === "perl" || lang === "ruby") && !perlRubyCall(code, m)) continue;
+    text ??= lang === "python" || lang === "node" ? textRanges(code, lang) : [];
     const name = m[0].replace(/\s*\(?$/, "").trim();
-    const close = m[0].trimEnd().endsWith("(") ? ")" : ";\n}";
-    const args = argumentsAt(code, m.index + m[0].length, lang, close);
-    if (args.length === 0) continue; // `platform.system()`, `exec()`: no command is given
-    if (!commandArguments(name, args, lang).every(isLiteral)) out.push(name);
+    if (isCall(code, m, lang, text) && isComputed(code, m, name, lang)) return name;
   }
-  return [...new Set(out)];
+  return null;
 }
 
 /**
@@ -150,8 +177,8 @@ export function computedSpawnRefusal(texts: readonly string[], raw: string): Ref
   // `raw` holds data-only here-documents too, so it is read only for the ones an interpreter runs.
   const programs = texts.flatMap((t, i) => inlinePrograms(t, i === 0 ? raw : t));
   for (const { lang, code } of programs) {
-    const [name] = computedSpawns(code, lang);
-    if (name === undefined) continue;
+    const name = computedSpawn(code, lang);
+    if (name === null) continue;
     return {
       reason:
         `UNVERIFIED COMMAND: ${name} in inline ${lang} code runs a command that is computed (a ` +

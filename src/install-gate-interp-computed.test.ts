@@ -1,13 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { computedSpawnRefusal, computedSpawns } from "./install-gate-interp-computed.js";
+import { computedSpawnRefusal, computedSpawn } from "./install-gate-interp-computed.js";
 import { decideBashGate, shellRunTexts } from "./install-gate.js";
 import type { GateDeps } from "./triage-gate.js";
 
 // Fixtures only: nothing here is executed.
-type Lang = Parameters<typeof computedSpawns>[1];
+type Lang = Parameters<typeof computedSpawn>[1];
 
-describe("computedSpawns: a process call whose command is not a literal", () => {
+describe("computedSpawn: a process call whose command is not a literal", () => {
   const computed: [string, Lang][] = [
     [`import os,sys; os.system(sys.argv[1])`, "python"],
     [`import os; c='ls'; os.system(c)`, "python"],
@@ -40,7 +40,7 @@ describe("computedSpawns: a process call whose command is not a literal", () => 
     [`exec($c, $out);`, "php"],
   ];
   for (const [code, lang] of computed) {
-    it(`${lang}: ${code}`, () => assert.equal(computedSpawns(code, lang).length, 1));
+    it(`${lang}: ${code}`, () => assert.notEqual(computedSpawn(code, lang), null));
   }
 
   const read: [string, Lang][] = [
@@ -76,11 +76,11 @@ describe("computedSpawns: a process call whose command is not a literal", () => 
     [`exec('ls', $out, $code);`, "php"],
   ];
   for (const [code, lang] of read) {
-    it(`passes ${lang}: ${code}`, () => assert.deepEqual(computedSpawns(code, lang), []));
+    it(`passes ${lang}: ${code}`, () => assert.equal(computedSpawn(code, lang), null));
   }
 
   it("reads nothing past its size bound", () => {
-    assert.deepEqual(computedSpawns(`os.system(c)${" ".repeat(100_001)}`, "python"), []);
+    assert.equal(computedSpawn(`os.system(c)${" ".repeat(100_001)}`, "python"), null);
   });
 });
 

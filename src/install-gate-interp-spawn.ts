@@ -98,10 +98,13 @@ const SELF: Partial<Record<Lang, [string, string]>> = {
   perl: ["$^X", "perl"],
 };
 
+function selfAt(code: string, p: number, lang: Lang): { value: string; end: number } | null {
+  const self = SELF[lang];
+  return self && code.startsWith(self[0], p) ? { value: self[1], end: p + self[0].length } : null;
+}
+
 /** The value of the string literal at `p` (prefix included), or null when it is not a literal. */
 function stringAt(code: string, p: number, lang: Lang): { value: string; end: number } | null {
-  const self = SELF[lang];
-  if (self && code.startsWith(self[0], p)) return { value: self[1], end: p + self[0].length };
   const prefix = /^[rRbBuU]{0,2}/.exec(code.slice(p, p + 2))![0];
   if (lang !== "python" && prefix) return null;
   const q = p + prefix.length;
@@ -148,7 +151,7 @@ function listAt(code: string, p: number, lang: Lang): { list: string[]; end: num
   const list: string[] = [];
   let i = skipSpace(code, p + 1);
   while (code[i] !== "]") {
-    const s = stringAt(code, i, lang);
+    const s = selfAt(code, i, lang) ?? stringAt(code, i, lang);
     if (!s) return null;
     list.push(s.value);
     i = skipSpace(code, s.end);
@@ -169,7 +172,8 @@ function argumentEnds(code: string, p: number, close: string): boolean {
 
 /** One argument at `p`: a string literal, a list of string literals, or null; and where it ends. */
 function itemAt(code: string, p: number, lang: Lang, close: string): { item: Item; end: number } {
-  const lit = code[p] === "[" ? listAt(code, p, lang) : stringAt(code, p, lang);
+  const lit =
+    code[p] === "[" ? listAt(code, p, lang) : (selfAt(code, p, lang) ?? stringAt(code, p, lang));
   if (lit) {
     const end = code.startsWith(".split()", lit.end) ? lit.end + ".split()".length : lit.end;
     // Without parentheses a newline ends the call, so only blanks are skipped before it.
