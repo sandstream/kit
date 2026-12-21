@@ -58,7 +58,6 @@ const TOKEN = "reads or replaces the GitHub token";
 const ACCESS = "changes who can access or change the repository";
 
 const SUBCOMMANDS = new Map<string, Map<string, RefusalClass>>([
-  ["pr", new Map<string, RefusalClass>([["merge", MERGE]])],
   [
     "secret",
     new Map([
@@ -240,21 +239,27 @@ function aliasAction(args: string[]): GhTokenAction | null {
   return ghArgsAction(shellWords(expansion).map(shellWordValue));
 }
 
+/** `gh pr merge`, and `gh pr review` that approves. */
+function prAction(sub: string, args: string[]): GhTokenAction | null {
+  if (sub === "merge")
+    return hit(MERGE, `gh pr merge${args.includes("--admin") ? " --admin" : ""}`);
+  return sub === "review" && reviewFlagApproves(args)
+    ? hit(APPROVE, "gh pr review --approve")
+    : null;
+}
+
 /** The action in one `gh` argument list, or null. */
 function ghArgsAction(args: string[]): GhTokenAction | null {
   const words = commandWords(args);
   const [group = "", sub = ""] = words;
   if (group === "repo") return repoAction(words, args);
+  if (group === "pr") return prAction(sub, args);
   if (group === "api") return apiAction(args.slice(args.indexOf("api") + 1));
   if (group === "alias" && sub === "set") return aliasAction(args);
   if (group === "auth" && sub === "status" && args.some((a) => a === "--show-token" || a === "-t"))
     return hit(TOKEN, "gh auth status --show-token");
-  if (group === "pr" && sub === "review")
-    return reviewFlagApproves(args) ? hit(APPROVE, "gh pr review --approve") : null;
   const kind = SUBCOMMANDS.get(group)?.get(sub);
-  if (!kind) return null;
-  const admin = group === "pr" && args.includes("--admin") ? " --admin" : "";
-  return hit(kind, `gh ${group} ${sub}${admin}`);
+  return kind ? hit(kind, `gh ${group} ${sub}`) : null;
 }
 
 /** The GitHub action in `command` that the person decides on, or null. Pure. */

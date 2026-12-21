@@ -37,19 +37,23 @@ function shortCluster(word: string): { approve: boolean; takesNext: boolean } {
   return { approve, takesNext: false };
 }
 
+/** The same for a long option: `--approve`, `--approve=true`, `--body <text>`. */
+function longOption(word: string): { approve: boolean; takesNext: boolean } {
+  const [name, value = ""] = word.split("=", 2);
+  return {
+    approve: name === "--approve" && !FALSE_VALUE.test(value),
+    takesNext: VALUE_OPTIONS.has(word),
+  };
+}
+
 /** Whether `gh pr review <args>` approves. A `--body` value that reads `--approve` is text. Pure. */
 export function reviewFlagApproves(args: readonly string[]): boolean {
   for (let i = 0; i < args.length && args[i] !== "--"; i++) {
     const a = args[i]!;
-    if (VALUE_OPTIONS.has(a)) i++;
-    else if (a.startsWith("--")) {
-      const [name, value = ""] = a.split("=", 2);
-      if (name === "--approve" && !FALSE_VALUE.test(value)) return true;
-    } else if (a.startsWith("-")) {
-      const { approve, takesNext } = shortCluster(a);
-      if (approve) return true;
-      if (takesNext) i++;
-    }
+    if (!a.startsWith("-")) continue;
+    const { approve, takesNext } = a.startsWith("--") ? longOption(a) : shortCluster(a);
+    if (approve) return true;
+    if (takesNext) i++;
   }
   return false;
 }
