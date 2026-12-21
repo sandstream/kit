@@ -50,6 +50,7 @@ const GATES = new Set([
   "nested-agent",
   "value",
   "rm-dirty",
+  "wrappers",
 ]);
 const KINDS = new Set(["orig", "var", "allowed"]);
 const EXPECTS = new Set(["refuse", "pass"]);
