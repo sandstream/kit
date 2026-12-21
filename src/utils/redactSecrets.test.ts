@@ -13,23 +13,17 @@ import {
   secretShapeLabels,
 } from "./redactSecrets.js";
 
-/** A linear scan of these inputs takes about 25 ms, a backtracking pattern more than ten seconds. */
-const SCAN_LIMIT_MS = 1000;
+const SCAN_LIMIT_MS = 1000; // a linear scan takes about 25 ms, a backtracking one over ten seconds
 
-/**
- * The fastest of three scans, in ms of this process's CPU time. The clock also counts what a loaded
- * CI machine gives other processes, which failed a linear scan. Windows keeps the clock, whose
- * process times tick at 15.6 ms.
- */
+/** The fastest of three scans in CPU ms, which a loaded machine does not inflate (Windows: clock). */
 function fastestScanMs(payload: string): number {
   const runs = [0, 1, 2].map(() => {
     const cpu0 = process.cpuUsage();
-    const t0 = process.hrtime.bigint();
+    const t0 = performance.now();
     redactSecrets(payload);
     findSecrets(payload);
-    if (process.platform === "win32") return Number(process.hrtime.bigint() - t0) / 1e6;
     const cpu = process.cpuUsage(cpu0);
-    return (cpu.user + cpu.system) / 1000;
+    return process.platform === "win32" ? performance.now() - t0 : (cpu.user + cpu.system) / 1000;
   });
   return Math.min(...runs);
 }
