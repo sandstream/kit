@@ -10,7 +10,7 @@
  * the file is refreshed (command and matcher) on any `--user` run, as Codex's is.
  *
  * The same file gets the secret-read floor the project writer puts in `.claude/settings.json`: the
- * seven `Read(...)` deny rules (`KIT_READ_DENY_RULES`) and, off native Windows, the credential dirs
+ * nine `Read(...)` deny rules (`KIT_READ_DENY_RULES`) and, off native Windows, the credential paths
  * in `sandbox.filesystem.denyRead`. kit-research `rules-that-never-load-vs-kit` (D2) measured that a
  * project kit never configured got none of them. Claude Code merges list settings across scopes
  * (code.claude.com/docs/en/settings, "Lists merge instead of overriding"), so these add to a
