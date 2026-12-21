@@ -19,7 +19,7 @@ const HEREDOC_OPENER = /<<(?!<)(-?)\s*(?:'([^']*)'|"([^"]*)"|(\\?)([A-Za-z_][A-Z
 // Does this line feed the here-document to something that EXECUTES it? Anchored to command
 // heads (line start, or after a pipe / `;` / `&&` / `||` / `(`) so `bash <<EOF` and
 // `cat <<EOF | bash` match while the `cat` inside `$(cat <<EOF` does not.
-const HEREDOC_SHELL_CONSUMER =
+export const HEREDOC_SHELL_CONSUMER =
   /(?:^|[|;&(]|&&|\|\|)\s*(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|ash|fish|eval)\b/;
 
 // `cat > deploy.sh <<'EOF'` — the body is not executed by THIS command, but writing a shell

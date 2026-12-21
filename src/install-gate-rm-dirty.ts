@@ -33,8 +33,9 @@ const SHOWN = 5;
 const TIMEOUT_MS = 5_000;
 const UNREAD = "git status could not be read, so uncommitted changes under it cannot be ruled out";
 
-/** git said there is no work tree to protect here. */
-const NOTHING_TO_PROTECT = /not a git repository|is outside repository|outside of the work ?tree/i;
+/** git said there is no work tree to protect here, or that the path's own directory does not exist. */
+const NOTHING_TO_PROTECT =
+  /not a git repository|is outside repository|outside of the work ?tree|invalid path .*no such file/i;
 
 /** Changed tracked files in `git status --porcelain -z` output: neither untracked, ignored nor gone. */
 export function changedTracked(porcelain: string): string[] {

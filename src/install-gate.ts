@@ -43,7 +43,7 @@ import {
   sourceConfigurationFlag,
 } from "./install-gate-flags.js";
 import { splitHeredocs } from "./install-gate-heredoc.js";
-
+import { withScripts } from "./install-gate-script-files.js";
 import { explainUnverifiable } from "./install-gate-refusals.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
@@ -1218,24 +1218,25 @@ function untriaged(reason: string, checked: GateVerdict[] = []): BashGateVerdict
 
 /**
  * Decide whether a Bash command is blocked: triage every in-scope install target (`gateInstall`),
- * fail-closed, and gate each command a `find -exec` runs (`install-gate-find-exec`). `cwd` drops a
- * plain `npx <name>` that a local `node_modules/.bin/<name>` shadows (npx runs that local binary).
+ * fail-closed, and gate each command a `find -exec` runs (`install-gate-find-exec`) and each script
+ * file it runs, read in `cwd` (`install-gate-script-files`). `cwd` also drops a plain `npx <name>` that a local `node_modules/.bin/<name>` shadows (npx runs that local binary).
  */
-
 export async function decideBashGate(
   command: string,
   deps?: GateDeps,
   cwd?: string,
   untriagedScripts: UntriagedScriptsMode = "notice",
 ): Promise<BashGateVerdict> {
-  const verdict = await withFindExec(command, (c) => gateVerdict(c, deps, cwd));
-  const parsed = parseInstallCommand(command);
-  const notes = [...installNotes(command, cwd, parsed.bareSegments), ...parsed.notes];
-  const scripts = untriagedScripts === "deny" && untriagedRefusal(command, notes);
-  if (!verdict.block && scripts) {
-    return refused({ reason: scripts, refusal: "untriaged install scripts" }, verdict.checked);
-  }
-  return withNotes(verdict, notes);
+  return withScripts(command, cwd, async (text, dir, known = deps) => {
+    const verdict = await withFindExec(text, (c) => gateVerdict(c, known, dir));
+    const parsed = parseInstallCommand(text);
+    const notes = [...installNotes(text, dir, parsed.bareSegments), ...parsed.notes];
+    const scripts = untriagedScripts === "deny" && untriagedRefusal(text, notes);
+    if (!verdict.block && scripts) {
+      return refused({ reason: scripts, refusal: "untriaged install scripts" }, verdict.checked);
+    }
+    return withNotes(verdict, notes);
+  });
 }
 
 /** Why a package-less install (`npm install`, `pip install -r <file>`) in `cwd` is refused, or undefined. */

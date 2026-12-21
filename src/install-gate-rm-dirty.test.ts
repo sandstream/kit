@@ -122,6 +122,8 @@ describe("install gate rm-dirty: helpers", () => {
 
   it("a directory outside any repository has nothing to protect", () => {
     assert.deepEqual(changedUnder(outside, "build"), []);
+    // A path whose own directory does not exist: git calls it invalid, and there is nothing there.
+    assert.deepEqual(changedUnder(repo, join(outside, "absent", "x")), []);
   });
 
   it("reads nothing for unknown directories", () => {

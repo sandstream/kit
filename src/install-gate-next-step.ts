@@ -227,6 +227,12 @@ export const NEXT_STEPS = {
   "wrapper option": {
     agent: "Use explicit command arguments without this wrapper option.",
   },
+  "script kit cannot read": {
+    agent:
+      "Name the script by a literal path to a text file of at most 64 KiB that is already on disk. " +
+      "If this command writes or changes the script, do that in one command and run it in the next; " +
+      "split a larger script, or run its commands directly.",
+  },
   "source configuration": {
     agent: "Remove the source configuration to use the default registry, which the gate triages.",
   },
