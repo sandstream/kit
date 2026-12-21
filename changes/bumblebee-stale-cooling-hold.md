@@ -1,0 +1,3 @@
+### Fixed
+
+- The bumblebee catalog-age warning no longer fails CI while every newer bumblebee release is still inside the cooling period that forbids pinning it. From 2026-12-17 the v0.1.2 catalogs were 181 days old, `KIT_BUMBLEBEE_REQUIRED=1` made the warning fatal, and v0.2.1 could not be pinned until 2026-12-23, so every pull request was red with no allowed fix. `scripts/run-supply-chain-check.mjs` now holds that one warning (`src/bumblebee-cooling-hold.ts`) and prints when the hold ends; once the oldest newer release has cooled, the warning fails again. A finding, an unscanned tree, or a release list it cannot read is never held.
