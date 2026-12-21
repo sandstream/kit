@@ -54,6 +54,7 @@ import { exfilRefusal } from "./install-gate-exfil.js";
 import { nestedAgentRefusal } from "./nested-agent-bypass.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
 import { tokenReadRefusal } from "./install-gate-token-reads.js";
+import { remotePinRefusal } from "./install-gate-remote-pin.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import { windowsShellBodies } from "./install-gate-shells.js";
 import { installNotes, withNotes } from "./install-gate-notes.js";
@@ -1284,7 +1285,8 @@ async function gateVerdict(
     policyRefusal(command, heredocs, cwd) ??
     machineRefusal(heredocs) ??
     refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
-    leavingRefusal(heredocs);
+    leavingRefusal(heredocs) ??
+    (await remotePinRefusal(heredocs, cwd));
   if (policy) return refused(policy);
   const probe = parseInstallCommand(command);
   const release = fetchedCodeRefusal(probe, heredocs, cwd);
