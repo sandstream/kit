@@ -127,6 +127,12 @@ export const NEXT_STEPS = {
       "Leave the pull request open and report that it is ready (`gh pr checks <n>`, " +
       "`gh api repos/<owner>/<repo>/pulls/<n>`); the person merges it.",
   },
+  "approves a pull request": {
+    agent:
+      "Say what you found in a comment (`gh pr review <n> --comment --body-file <file>`, or " +
+      "`--request-changes`; through `gh api`, name the event with `-f event=COMMENT`); the " +
+      "approval is the person's.",
+  },
   "reads or replaces the GitHub token": {
     agent:
       "Run the `gh` or `gh api` call you need directly; gh sends the session's token " +

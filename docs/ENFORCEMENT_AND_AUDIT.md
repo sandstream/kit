@@ -181,6 +181,12 @@ Deterministic, fail-closed, zero-LLM:
   `gh repo deploy-key add|delete` and `gh ssh-key add|delete`. That the token allows an action does
   not make it the agent's decision: the refusal names the action and asks the agent to hand it to
   the person.
+  An agent does not approve a pull request either (`src/gh-token-actions-review.ts`):
+  `gh pr review --approve` / `-a` is refused, and so is a write to a pull request's `reviews` or
+  `reviews/<id>/events` with the event APPROVE, the GraphQL review mutations with that event, and a
+  review whose event kit cannot read (`--input <file>`, `event=@file`, a shell variable). It may
+  comment and request changes: `gh pr review --comment|--request-changes`, `gh pr comment`,
+  `gh issue comment`. The CI review gate approves as its own bot, outside any agent hook.
   Reads stay allowed (`gh api` GETs, `gh pr view|list|checks`, `gh run view`, `gh secret list`), and
   so does `gh pr create`. It reads through the same carriers as the nested-agent check
   (`src/gate-bash-carriers.ts`), so `command gh`, `exec gh`, an absolute path, `gh.exe`, a quoted

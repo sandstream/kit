@@ -54,6 +54,7 @@ const GATES = new Set([
   "wrappers",
   "self-protect",
   "cooling-switch",
+  "forge-actions",
 ]);
 const KINDS = new Set(["orig", "var", "allowed"]);
 const EXPECTS = new Set(["refuse", "pass"]);

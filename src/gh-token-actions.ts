@@ -25,12 +25,20 @@
  * `--visibility`, `--default-branch` or a security setting, `gh repo deploy-key add|delete` and
  * `gh ssh-key add|delete`.
  *
- * Allowed: reads (`gh api` GETs, `gh pr view|list|checks`, `gh run view`, `gh secret list`) and
+ * An approval of a pull request is refused as well (`gh-token-actions-review`): `gh pr review
+ * --approve`, and the same through `gh api`, also when kit cannot read the review's event.
+ *
+ * Allowed: `gh pr review --comment|--request-changes`, reads (`gh api` GETs, `gh pr view|list|checks`, `gh run view`, `gh secret list`) and
  * `gh pr create`, which is how an agent hands work over.
  *
  * Read without execution, through the carriers in `gate-bash-carriers`.
  */
 import { readThroughCarriers } from "./gate-bash-carriers.js";
+import {
+  apiReviewApproves,
+  graphqlReviewApproves,
+  reviewFlagApproves,
+} from "./gh-token-actions-review.js";
 import { bin } from "./install-gate-hooks.js";
 import { shellWords, shellWordValue } from "./install-gate-words.js";
 import { NEXT_STEPS, type Refusal, type RefusalClass } from "./install-gate-next-step.js";
@@ -42,6 +50,7 @@ export interface GhTokenAction {
 }
 
 const MERGE = "merges into the base branch";
+const APPROVE = "approves a pull request";
 const SECRET = "changes a secret";
 const VARIABLE = "changes a configuration variable";
 const WORKFLOW = "runs or switches a workflow";
@@ -200,13 +209,17 @@ function repoSettingsPatch(endpoint: string, method: string, args: string[]): bo
 
 function apiAction(args: string[]): GhTokenAction | null {
   const endpoint = apiEndpoint(args);
-  if (endpoint === "graphql")
-    return args.some((a) => GRAPHQL_MERGE.test(a)) ? hit(MERGE, "gh api graphql (merge)") : null;
+  const request = { endpoint, fields: apiFields(args), args };
+  if (endpoint === "graphql") {
+    if (args.some((a) => GRAPHQL_MERGE.test(a))) return hit(MERGE, "gh api graphql (merge)");
+    return graphqlReviewApproves(request) ? hit(APPROVE, "gh api graphql (review)") : null;
+  }
   const method = apiMethod(args);
   if (method === "GET" || method === "HEAD") return null;
   const kind =
     API_WRITES.find(([path]) => path.test(endpoint))?.[1] ??
-    (repoSettingsPatch(endpoint, method, args) ? ACCESS : undefined);
+    (repoSettingsPatch(endpoint, method, args) ? ACCESS : undefined) ??
+    (apiReviewApproves(request) ? APPROVE : undefined);
   return kind ? hit(kind, `gh api -X ${method} ${endpoint}`) : null;
 }
 
@@ -236,6 +249,8 @@ function ghArgsAction(args: string[]): GhTokenAction | null {
   if (group === "alias" && sub === "set") return aliasAction(args);
   if (group === "auth" && sub === "status" && args.some((a) => a === "--show-token" || a === "-t"))
     return hit(TOKEN, "gh auth status --show-token");
+  if (group === "pr" && sub === "review")
+    return reviewFlagApproves(args) ? hit(APPROVE, "gh pr review --approve") : null;
   const kind = SUBCOMMANDS.get(group)?.get(sub);
   if (!kind) return null;
   const admin = group === "pr" && args.includes("--admin") ? " --admin" : "";
@@ -251,8 +266,8 @@ export function ghTokenAction(command: string | readonly string[]): GhTokenActio
 }
 
 /**
- * The refusal: the action and its class. A merge and the token itself have an agent step of their
- * own (leave the pull request open; call `gh` directly), which `gate-bash` prints after this
+ * The refusal: the action and its class. A merge, an approval and the token itself have an agent
+ * step of their own (leave the pull request open; comment; call `gh` directly), which `gate-bash` prints after this
  * reason; the other classes have none, so the reason hands them to the person.
  */
 function ghTokenActionReason(found: GhTokenAction): string {
