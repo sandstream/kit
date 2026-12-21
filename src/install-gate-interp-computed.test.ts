@@ -79,8 +79,18 @@ describe("computedSpawn: a process call whose command is not a literal", () => {
     it(`passes ${lang}: ${code}`, () => assert.equal(computedSpawn(code, lang), null));
   }
 
-  it("reads nothing past its size bound", () => {
-    assert.equal(computedSpawn(`os.system(c)${" ".repeat(100_001)}`, "python"), null);
+  it("refuses what is too long to read, in length or in arguments", () => {
+    assert.match(
+      computedSpawn(`os.system(c)${" ".repeat(100_001)}`, "python") ?? "",
+      /over 100000/,
+    );
+    const many = `import os; os.execlp('ls', ${"'a', ".repeat(40)}x)`;
+    assert.equal(computedSpawn(many, "python"), "os.execlp");
+  });
+  it("finds a call behind any amount of blank space", () => {
+    const blank = " ".repeat(300);
+    assert.ok(computedSpawn(`require('child_process')${blank}.exec(c)`, "node"));
+    assert.ok(computedSpawn(`my $x =${blank}system $c;`, "perl"));
   });
 });
 
@@ -95,6 +105,14 @@ describe("computedSpawnRefusal: which text of a command is a program", () => {
   it("reads a here-document an interpreter runs, and a nested shell", () => {
     assert.ok(refusal(`python3 - <<'EOF'\nimport os\nos.system(c)\nEOF`));
     assert.ok(refusal(`bash -c "python3 -c 'import os; os.system(c)'"`));
+  });
+  it("refuses code past the bound: as written, and grown by the names written into it", () => {
+    const padded = `python3 -c 'import os\n#${"x".repeat(100_001)}\nos.system(c)'`;
+    assert.match(refusal(padded)?.reason ?? "", /too long/);
+    const grown = `python3 -c 'import os as o\n${"o.a;".repeat(24_000)}\no.system(c)'`;
+    assert.ok(grown.length < 100_000);
+    assert.match(refusal(grown)?.reason ?? "", /too long/);
+    assert.equal(refusal(`echo ${"x".repeat(100_001)}`), null);
   });
   it("leaves here-documents that are data", () => {
     assert.equal(refusal(`cat > run.py <<'EOF'\nimport os\nos.system(c)\nEOF`), null);

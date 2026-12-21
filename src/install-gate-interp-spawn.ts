@@ -185,11 +185,14 @@ function itemAt(code: string, p: number, lang: Lang, close: string): { item: Ite
   return { item: null, end: skipArgument(code, p, close) };
 }
 
+/** Arguments read per call. A call with this many counts as unread (`install-gate-interp-computed`). */
+export const MAX_ARGUMENTS = 32;
+
 /** The arguments of a call starting at `p`, up to its close (bounded). */
 export function argumentsAt(code: string, p: number, lang: Lang, close: string): Argument[] {
   const items: Argument[] = [];
   let i = skipSpace(code, p);
-  while (i < code.length && items.length < 32 && !close.includes(code[i]!)) {
+  while (i < code.length && items.length < MAX_ARGUMENTS && !close.includes(code[i]!)) {
     const { item, end } = itemAt(code, i, lang, close);
     items.push({ item, text: code.slice(i, end).trim() });
     i = code[end] === "," ? skipSpace(code, end + 1) : end;

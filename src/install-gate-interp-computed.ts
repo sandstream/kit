@@ -17,6 +17,9 @@
  *   - Perl and Ruby: `system` and `exec` are also words in a regular expression (`s/system x/y/`),
  *     so a call without parentheses, and backticks, count only where an expression can start.
  *
+ * Code past `MAX_CODE` characters is refused unread: nothing passes because it is long. The names
+ * of `install-gate-interp-names` are written in first and can make code longer than the command.
+ *
  * Declared limits: a call reached through a variable or `getattr`, or in code built as text; a
  * literal shell fed computed input (`subprocess.run(['sh'], input=x)`); process calls outside the
  * lists in `install-gate-interp-spawn` (`pty.spawn`, `asyncio.create_subprocess_shell`, Perl's
@@ -27,6 +30,7 @@
 import {
   argumentsAt,
   CALLS,
+  MAX_ARGUMENTS,
   inlinePrograms,
   INTERPOLATES,
   quotedCommands,
@@ -72,7 +76,12 @@ function quotedEnd(code: string, i: number, lang: Lang): number {
 const EXPRESSION =
   /(?:^|[\n;{}(,=!?:]|&&|\|\||\b(?:and|or|not|if|unless|while|until|return|do|then|else|begin|my|print|say|puts|p|chomp|die|split|join|in|scalar)\s)[ \t]*$/;
 const startsExpression = (code: string, at: number) =>
-  EXPRESSION.test(code.slice(Math.max(0, at - 40), at));
+  EXPRESSION.test(
+    code
+      .slice(0, at)
+      .replace(/[ \t]+$/, " ")
+      .slice(-40),
+  );
 
 /** Perl and Ruby: is `m` a call, not a word in a regular expression or a sentence? */
 function perlRubyCall(code: string, m: Call): boolean {
@@ -90,7 +99,10 @@ function nodeCall(code: string, m: Call): boolean {
   if (/(?:^|[^\w$.])Bun\s*\.\s*$/.test(before)) return true;
   if (!code.includes("child_process") || /\bfunction\s+$/.test(before)) return false;
   if (!before.trimEnd().endsWith(".") || !/^exec\s*\($/.test(m[0])) return true;
-  const receiver = before.trimEnd().replace(/\??\.$/, "");
+  const receiver = before
+    .trimEnd()
+    .replace(/\??\.$/, "")
+    .trimEnd();
   const name = /(?<![\w$.])(\w+)$/.exec(receiver)?.[1];
   return endsInNodeModule(receiver) || (name !== undefined && nodeModuleNames(code).has(name));
 }
@@ -148,12 +160,19 @@ function isCall(code: string, m: Call, lang: Lang, text: readonly [number, numbe
 function isComputed(code: string, m: Call, name: string, lang: Lang): boolean {
   const close = m[0].trimEnd().endsWith("(") ? ")" : ";\n}";
   const args = argumentsAt(code, m.index + m[0].length, lang, close);
-  return args.length > 0 && !COMMAND[lang](name, args).every(isLiteral);
+  return (
+    args.length >= MAX_ARGUMENTS || (args.length > 0 && !COMMAND[lang](name, args).every(isLiteral))
+  );
 }
 
-/** The first process call in `source` whose command is computed, by name, or null. */
+/** The longest code, and the longest command, that is read. */
+const MAX_CODE = 100_000;
+const TOO_LONG = `code over ${MAX_CODE} characters`;
+const NAMES_INTERPRETER = /\b(?:python|pypy|node|bun|deno|perl|ruby|php)/;
+
+/** The first process call in `source` whose command kit cannot read, by name, or null. */
 export function computedSpawn(source: string, lang: Lang): string | null {
-  if (!source || source.length > 100_000) return null;
+  if (source.length > MAX_CODE) return TOO_LONG;
   const code = lang === "python" ? unnamed(source) : source;
   const run = quotedCommands(code, lang).some(
     (c) => INTERPOLATES[lang]!.test(c.text) && startsExpression(code, c.index),
@@ -174,18 +193,26 @@ export function computedSpawn(source: string, lang: Lang): string | null {
  * for the here-documents an interpreter runs.
  */
 export function computedSpawnRefusal(texts: readonly string[], raw: string): Refusal | null {
+  // `inlinePrograms` reads nothing past the bound, so a longer command that names one is unread.
+  if ([raw, ...texts].some((t) => t.length > MAX_CODE && NAMES_INTERPRETER.test(t)))
+    return refusal(TOO_LONG, "interpreter");
   // `raw` holds data-only here-documents too, so it is read only for the ones an interpreter runs.
   const programs = texts.flatMap((t, i) => inlinePrograms(t, i === 0 ? raw : t));
   for (const { lang, code } of programs) {
     const name = computedSpawn(code, lang);
-    if (name === null) continue;
-    return {
-      reason:
-        `UNVERIFIED COMMAND: ${name} in inline ${lang} code runs a command that is computed (a ` +
-        "variable, an interpolation or a call, not a literal), and kit cannot read it before it " +
-        "runs (fail-closed).",
-      refusal: "computed command in inline code",
-    };
+    if (name !== null) return refusal(name, lang);
   }
   return null;
+}
+
+function refusal(name: string, lang: string): Refusal {
+  const why =
+    name === TOO_LONG
+      ? "is too long for kit to read"
+      : "runs a command that is computed (a variable, an interpolation or a call, not a literal), " +
+        "and kit cannot read it";
+  return {
+    reason: `UNVERIFIED COMMAND: ${name} in inline ${lang} code ${why} before it runs (fail-closed).`,
+    refusal: "computed command in inline code",
+  };
 }
