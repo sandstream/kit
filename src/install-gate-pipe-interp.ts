@@ -191,6 +191,18 @@ function programSource(stage: Stage, spec: Spec): "stdin" | "argument" | number 
   return "stdin";
 }
 
+/**
+ * How a shell stage (`bash`, `sudo sh -s`, `zsh -c '…'`) reads its program: from stdin, from an
+ * argument, or from the argument at this index of `args`. Null when the stage runs no shell.
+ */
+export function shellProgram(
+  text: string,
+): { args: string[]; source: "stdin" | "argument" | number } | null {
+  const stage = stageOf(text);
+  if (!stage || !SHELL_NAMES.has(stage.head)) return null;
+  return { args: stage.args, source: programSource(stage, SHELL) };
+}
+
 const SUBSTITUTION = /\$\(([^()]{1,2000})\)|`([^`]{1,2000})`|<\(([^()]{1,2000})\)/g;
 
 const PLACEHOLDER = /\u0000kitsub(\d+)\u0000/g;
