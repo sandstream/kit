@@ -299,7 +299,7 @@ jobs:
           limit-severities-for-sarif: true
           # Name the waiver file, so the gate reads the protected, dated list and not a default one.
           trivyignores: .trivyignore.yaml
-          version: v0.76.2
+          version: v0.77.0
       - name: Upload SARIF
         # SARIF upload requires Code Scanning enabled in repo settings.
         # Don't fail the job if Code Scanning is off — scan result is the gate.
