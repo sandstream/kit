@@ -333,23 +333,31 @@ function shellOption(a: string): "none" | "code" | "stdin" | "value" | "startup"
   return a.startsWith("-") && a.includes("s") ? "stdin" : null;
 }
 
+const isOption = (a: string | undefined): boolean => a !== "--" && /^[-+]./.test(a ?? "");
+
 /** How a shell's arguments say what it runs: `-c <code>`, a file, stdin, or nothing (`-n`). */
 function shellOptions(args: string[]): ShellInput {
   const startup: string[] = [];
   let stdin = false;
   let i = 0;
-  while (/^[-+]./.test(args[i] ?? "") && args[i] !== "--") {
+  while (isOption(args[i])) {
     const says = shellOption(args[i]!);
     if (says === "none") return { kind: "none", startup };
     if (says === "code") return codeAfter(args, i, startup);
-    stdin ||= says === "stdin";
     if (says === "startup") startup.push(args[i + 1] ?? "");
-    i += says === "value" || says === "startup" ? 2 : 1;
+    stdin ||= says === "stdin";
+    i += TAKES_NEXT.has(says) ? 2 : 1;
   }
-  const word = args[/^--?$/.test(args[i] ?? "") ? i + 1 : i];
-  if (stdin || word === undefined) return { kind: "stdin", startup };
-  return { kind: "file", word, startup };
+  const word = args[args[i] === "--" || args[i] === "-" ? i + 1 : i];
+  return word === undefined || stdin ? { kind: "stdin", startup } : fileInput(word, startup);
 }
+
+const TAKES_NEXT = new Set<ReturnType<typeof shellOption>>(["value", "startup"]);
+const fileInput = (word: string, startup: string[]): ShellInput => ({
+  kind: "file",
+  word,
+  startup,
+});
 
 /** The code after `-c`, past any further options (`bash -c -e 'code'`). */
 function codeAfter(args: string[], at: number, startup: string[]): ShellInput {
