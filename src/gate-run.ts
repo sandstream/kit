@@ -26,10 +26,10 @@ import {
   cmdGateEnv,
   cmdGateFs,
   cmdGateLimits,
-  cmdGateMcp,
   denyGateFault,
   runGateFailClosed,
 } from "./commands/gate.js";
+import { cmdGateMcp } from "./commands/gate-mcp.js";
 import { hasFlag } from "./utils/flags.js";
 
 const HANDLERS: Readonly<Record<string, () => Promise<boolean>>> = {

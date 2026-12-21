@@ -80,10 +80,10 @@ import {
   cmdGateEgress,
   cmdGateFs,
   cmdGateLimits,
-  cmdGateMcp,
   runGateFailClosed,
   denyGateFault,
 } from "./commands/gate.js";
+import { cmdGateMcp } from "./commands/gate-mcp.js";
 import { cmdGuard, cmdGuardObserve } from "./commands/guard.js";
 import { cmdCi } from "./commands/ci.js";
 import { cmdSentinel } from "./commands/sentinel.js";

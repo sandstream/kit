@@ -197,7 +197,7 @@ export async function cmdGateEnv(): Promise<boolean> {
  * (gate-egress): a body that is not JSON, or JSON `null`, comes back as its text, which
  * unreadableCommandReason denies as gate-bash does; an empty body is still `null`.
  */
-async function readHookPayload(keepText = false): Promise<unknown | null> {
+export async function readHookPayload(keepText = false): Promise<unknown | null> {
   let raw: string;
   try {
     const chunks: Buffer[] = [];
@@ -215,7 +215,7 @@ async function readHookPayload(keepText = false): Promise<unknown | null> {
 }
 
 /** Deny helper for the broker gates: Cline stdout-JSON contract or exit-2 PreToolUse deny. */
-async function gateDeny(label: string, message: string): Promise<boolean> {
+export async function gateDeny(label: string, message: string): Promise<boolean> {
   if (stdoutDeny(`kit ${label}: ${message}`)) return true;
   writeSync(2, `kit ${label}: BLOCKED — ${message}\n`);
   process.exit(2); // PreToolUse deny
@@ -319,7 +319,11 @@ export function denyGateFault(label: string, err: unknown, io: GateDenyIo = GATE
  * Wrapped: a missing/unreadable .kit.toml or audit backend must never change the verdict —
  * the deny already happened, and deny is the safe outcome.
  */
-async function auditGateDeny(gate: string, reason: string, sessionId?: string): Promise<void> {
+export async function auditGateDeny(
+  gate: string,
+  reason: string,
+  sessionId?: string,
+): Promise<void> {
   if (sessionId) {
     const { homedir } = await import("node:os");
     const { recordSessionDeny } = await import("../session-limits.js");
@@ -354,7 +358,7 @@ async function auditGateDeny(gate: string, reason: string, sessionId?: string): 
 }
 
 /** Read the harness-supplied `session_id` off a PreToolUse payload; "" when absent. */
-function sessionIdOf(payload: unknown): string {
+export function sessionIdOf(payload: unknown): string {
   if (payload && typeof payload === "object") {
     const s = (payload as { session_id?: unknown }).session_id;
     if (typeof s === "string") return s;
@@ -532,19 +536,6 @@ export async function cmdGateLimits(): Promise<boolean> {
   const why = `${verdict.refuse}; stop and hand the remaining work to a person`;
   await auditGateDeny("gate-limits", why, sessionId);
   return await gateDeny("limits-gate", why);
-}
-
-/**
- * `kit gate-mcp`: PreToolUse gate for MCP tools (src/gate-mcp.ts): refuses key material in the
- * arguments and a forge tool that merges or approves. A payload it cannot read is refused.
- */
-export async function cmdGateMcp(): Promise<boolean> {
-  const payload = await readHookPayload(true);
-  const { mcpGateRefusal } = await import("../gate-mcp.js");
-  const why = mcpGateRefusal(payload);
-  if (why === null) return true;
-  await auditGateDeny("gate-mcp", why, sessionIdOf(payload));
-  return await gateDeny("mcp-gate", why);
 }
 
 /** The per-session limits in `.kit.toml [governance.agent]`; none when there is no config. */
