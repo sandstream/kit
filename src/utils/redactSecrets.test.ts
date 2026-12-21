@@ -13,6 +13,20 @@ import {
   secretShapeLabels,
 } from "./redactSecrets.js";
 
+/**
+ * The fastest of three scans, in ms. A pause of the CI machine only ever adds time to a run, so one
+ * pause cannot break these limits, while a backtracking pattern is slow in every run.
+ */
+function fastestScanMs(payload: string): number {
+  const runs = [0, 1, 2].map(() => {
+    const t0 = process.hrtime.bigint();
+    redactSecrets(payload);
+    findSecrets(payload);
+    return Number(process.hrtime.bigint() - t0) / 1e6;
+  });
+  return Math.min(...runs);
+}
+
 describe("findSecrets — entropy backstop (fail-closed shared-memory gate)", () => {
   const has = (text: string, opts?: { entropyBackstop?: boolean }) =>
     findSecrets(text, opts).some((f) => f.label === "high-entropy-kv");
@@ -72,10 +86,7 @@ describe("redactSecrets — connection-string + sk-svcacct (regression)", () => 
   // — a CPU DoS reachable via scan-staged / memory scan / status redaction.
   it("scans a hostile GCP-key-shaped blob in linear time (ReDoS-safe)", () => {
     const payload = '"private_key": "-----BEGIN K-----' + "-----END ".repeat(3000); // ~27 KB
-    const t0 = process.hrtime.bigint();
-    redactSecrets(payload);
-    findSecrets(payload);
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    const ms = fastestScanMs(payload);
     assert.ok(ms < 200, `GCP-shaped blob scanned in ${ms.toFixed(0)}ms — should be <200ms`);
   });
 
@@ -130,10 +141,7 @@ describe("redactSecrets — B3 coverage (PEM / cloud / url-token)", () => {
     // The unbounded scheme run `[a-z0-9+.-]*` rescanned from every start looking for `://`
     // → O(n²). Bounding the scheme keeps it linear.
     const payload = "a-".repeat(100000); // 200 KB, no `://`
-    const t0 = process.hrtime.bigint();
-    redactSecrets(payload);
-    findSecrets(payload);
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    const ms = fastestScanMs(payload);
     assert.ok(ms < 200, `hyphen-run scanned in ${ms.toFixed(0)}ms — possible ReDoS`);
     // real connection strings still redact (incl. a long-ish scheme like mongodb+srv)
     const connectionString = ["mongodb+srv://u:", "passwordvalue", "@c.mongodb.net"].join("");
@@ -142,10 +150,7 @@ describe("redactSecrets — B3 coverage (PEM / cloud / url-token)", () => {
 
   it("PEM matcher is ReDoS-safe on an unterminated near-miss body", () => {
     const payload = "-----BEGIN RSA PRIVATE KEY-----" + "A".repeat(200000);
-    const t0 = process.hrtime.bigint();
-    redactSecrets(payload);
-    findSecrets(payload);
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    const ms = fastestScanMs(payload);
     assert.ok(ms < 200, `PEM-shaped blob scanned in ${ms.toFixed(0)}ms — should be <200ms`);
   });
 });
