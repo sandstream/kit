@@ -31,6 +31,8 @@ describe("spawnLiterals: the command literal a process call is handed", () => {
     [`import os; os.system('git push ' + x)`, "python", []],
     [`import os; os.system('rm %s' % x)`, "python", []],
     [`import subprocess; subprocess.run(['ls','-la'])`, "python", ["ls -la"]],
+    [`import subprocess, sys; subprocess.run([sys.executable, '-V'])`, "python", ["python3 -V"]],
+    [`import subprocess; subprocess.run('${PUSH}'.split())`, "python", [PUSH]],
     [`print(1)`, "python", []],
     [`require('child_process').execSync('${TOKEN}')`, "node", [TOKEN]],
     [
@@ -46,6 +48,7 @@ describe("spawnLiterals: the command literal a process call is handed", () => {
     [`system 'git', 'push', '--force', 'origin', 'main';`, "perl", [PUSH]],
     [`print \`${TOKEN}\``, "perl", [TOKEN]],
     [`my $o = qx(${TOKEN});`, "perl", [TOKEN]],
+    [`system '${RM}' or die;`, "perl", [RM]],
     [`system("rm -rf $d")`, "perl", []],
     [`system('${PUSH}')`, "ruby", [PUSH]],
     [`puts %x(${TOKEN})`, "ruby", [TOKEN]],
@@ -73,6 +76,9 @@ describe("interpreterSpawnLiterals: inline code, here-strings and here-documents
     [`ruby -e "system('${PUSH}')"`, [PUSH]],
     [`php -r "system('${TOKEN}');"`, [TOKEN]],
     [`python3 <<< "import os; os.system('${TOKEN}')"`, [TOKEN]],
+    [`python3 -c "import subprocess as sp; sp.run(${LIST})"`, [PUSH]],
+    [`python3 -c "from subprocess import run as r; r(${LIST})"`, [PUSH]],
+    [`node -e "const {execSync: sh} = require('child_process'); sh('${TOKEN}')"`, [TOKEN]],
     [`python3 -c 'print(1)'`, []],
     [`python3 run.py "os.system('${PUSH}')"`, []],
     [`echo "python3 -c \\"import os\\""`, []],
@@ -141,7 +147,6 @@ describe("gate-bash refuses a command literal an interpreter hands to a process 
     `python3 -c 'print(1)'`,
     `node -e "console.log(1)"`,
     `python3 -c "import subprocess; subprocess.run(['ls','-la'])"`,
-    `python3 -c "import os; c='ls'; os.system(c)"`,
   ];
   for (const command of passed) {
     it(`passes ${command}`, async () => {

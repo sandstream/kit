@@ -1,0 +1,132 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { computedSpawnRefusal, computedSpawns } from "./install-gate-interp-computed.js";
+import { decideBashGate, shellRunTexts } from "./install-gate.js";
+import type { GateDeps } from "./triage-gate.js";
+
+// Fixtures only: nothing here is executed.
+type Lang = Parameters<typeof computedSpawns>[1];
+
+describe("computedSpawns: a process call whose command is not a literal", () => {
+  const computed: [string, Lang][] = [
+    [`import os,sys; os.system(sys.argv[1])`, "python"],
+    [`import os; c='ls'; os.system(c)`, "python"],
+    [`import os; os.system(f'ls {x}')`, "python"],
+    [`import os; os.system('ls ' + x)`, "python"],
+    [`import os; os.system('ls %s' % x)`, "python"],
+    [`import os; print(f"{os.popen(c).read()}")`, "python"],
+    [`import subprocess; subprocess.run(cmd, shell=True)`, "python"],
+    [`import subprocess; subprocess.run(args=cmd)`, "python"],
+    [`import subprocess; subprocess.run(['git', 'push', x])`, "python"],
+    [`import subprocess; subprocess.run(*a)`, "python"],
+    [`import os; os.execvp('git', args)`, "python"],
+    [`import os; os.execlp('git', 'git', 'push', x)`, "python"],
+    [`import os; os.spawnvp(os.P_WAIT, 'git', args)`, "python"],
+    [`require('child_process').execSync(cmd)`, "node"],
+    [`const cp = require('node:child_process'); cp.exec(cmd)`, "node"],
+    ["const { exec } = require('child_process'); exec(`git push ${f}`)", "node"],
+    [`import cp from 'child_process'; cp.spawnSync('git', args)`, "node"],
+    [`require('child_process').execFileSync('git', ['push', x])`, "node"],
+    [`Bun.spawn(cmd)`, "node"],
+    [`system($ARGV[0])`, "perl"],
+    [`system "rm -rf $d";`, "perl"],
+    [`my $o = \`git push $f\`;`, "perl"],
+    [`exec @ARGV`, "perl"],
+    [`system(ARGV[0])`, "ruby"],
+    [`c = ARGV[0]; system c`, "ruby"],
+    [`puts \`git push #{f}\``, "ruby"],
+    [`require 'open3'; o, s = Open3.capture2(cmd)`, "ruby"],
+    [`echo shell_exec($argv[1]);`, "php"],
+    [`exec($c, $out);`, "php"],
+  ];
+  for (const [code, lang] of computed) {
+    it(`${lang}: ${code}`, () => assert.equal(computedSpawns(code, lang).length, 1));
+  }
+
+  const read: [string, Lang][] = [
+    [`import os; os.system('ls -la')`, "python"],
+    [`import subprocess; subprocess.run(['ls'], check=True, cwd=d, env=e)`, "python"],
+    [`import subprocess; subprocess.run(args=['ls'], cwd=d)`, "python"],
+    [`import subprocess, sys; subprocess.run([sys.executable, '-m', 'pytest'])`, "python"],
+    [`import subprocess; subprocess.check_output('git log -1'.split())`, "python"],
+    [`import os; os.execvpe('ls', ['ls'], env)`, "python"],
+    [`import os; os.execle('/bin/ls', 'ls', env)`, "python"],
+    [`import platform; print(platform.system())`, "python"],
+    [`print("os.system(cmd) starts a shell")`, "python"],
+    [`x = 1  # os.system(cmd)`, "python"],
+    [`import re; s = re.sub(r'a', 'b', s); print(s)`, "python"],
+    [`const m = /v(.+)/.exec(line)`, "node"],
+    [`const cp = require('child_process'); const m = re.exec(cp.execSync('git tag'))`, "node"],
+    [`db.exec(sql)`, "node"],
+    [`console.log("child_process execSync(cmd)")`, "node"],
+    [`require('child_process').execSync('git tag', opts)`, "node"],
+    [`require('child_process').exec('git tag', (e, o) => console.log(o))`, "node"],
+    [`require('child_process').spawnSync('ls', { cwd: d })`, "node"],
+    [`require('child_process').execFileSync(process.execPath, ['-v'])`, "node"],
+    [`print if /system($|\\s)/`, "perl"],
+    [`s/system $a/exec $b/g`, "perl"],
+    ["s/`([^`$]+)`/<$1>/g", "perl"],
+    [`print "the system $x"`, "perl"],
+    [`system('ls') == 0 or die $!`, "perl"],
+    [`system 'ls' and die "x $?"`, "perl"],
+    [`system('ls', chdir: d, exception: true)`, "ruby"],
+    [`puts $stdin.read.gsub(/exec (.+)/, x)`, "ruby"],
+    [`db.exec(sql)`, "ruby"],
+    [`$r = curl_exec($ch); $pdo->exec($sql);`, "php"],
+    [`exec('ls', $out, $code);`, "php"],
+  ];
+  for (const [code, lang] of read) {
+    it(`passes ${lang}: ${code}`, () => assert.deepEqual(computedSpawns(code, lang), []));
+  }
+
+  it("reads nothing past its size bound", () => {
+    assert.deepEqual(computedSpawns(`os.system(c)${" ".repeat(100_001)}`, "python"), []);
+  });
+});
+
+describe("computedSpawnRefusal: which text of a command is a program", () => {
+  const refusal = (command: string) => computedSpawnRefusal(shellRunTexts(command), command);
+
+  it("names the call and the language, and carries its class", () => {
+    const found = refusal(`python3 -c 'import os; os.system(c)'`);
+    assert.equal(found?.refusal, "computed command in inline code");
+    assert.match(found?.reason ?? "", /os\.system in inline python code/);
+  });
+  it("reads a here-document an interpreter runs, and a nested shell", () => {
+    assert.ok(refusal(`python3 - <<'EOF'\nimport os\nos.system(c)\nEOF`));
+    assert.ok(refusal(`bash -c "python3 -c 'import os; os.system(c)'"`));
+  });
+  it("leaves here-documents that are data", () => {
+    assert.equal(refusal(`cat > run.py <<'EOF'\nimport os\nos.system(c)\nEOF`), null);
+    assert.equal(refusal(`cat > n.md <<'EOF'\npython3 -c 'import os; os.system(c)'\nEOF`), null);
+  });
+  it("leaves text that only names one, and a program in a file", () => {
+    assert.equal(refusal(`grep -rn "python3 -c 'os.system(c)'" src`), null);
+    assert.equal(refusal(`python3 run.py`), null);
+  });
+});
+
+describe("gate-bash refuses a computed command in inline code", () => {
+  const deps: GateDeps = {
+    runTriage: async (type, target) => ({ type, target, passed: true, output: "TRIAGE PASSED" }),
+    recordPass: async () => {},
+    recordBins: async () => {},
+  };
+  it("refuses, with the class whose next step the agent can take", async () => {
+    const verdict = await decideBashGate(
+      `python3 -c 'import os,sys; os.system(sys.argv[1])' x`,
+      deps,
+    );
+    assert.equal(verdict.block, true);
+    assert.equal(verdict.block && verdict.refusal, "computed command in inline code");
+  });
+  it("passes inline code that starts no process", async () => {
+    for (const command of [
+      `python3 -c 'import json,sys; print(json.load(sys.stdin)["a"])'`,
+      `node -p 'require("./package.json").version'`,
+      `perl -pi -e 's/foo/bar/' a.txt`,
+    ]) {
+      assert.equal((await decideBashGate(command, deps)).block, false, command);
+    }
+  });
+});

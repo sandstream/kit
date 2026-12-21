@@ -1,0 +1,3 @@
+### Security
+
+- `gate-bash` refuses inline interpreter code that hands a process call a command kit cannot read: `python3 -c 'import os,sys; os.system(sys.argv[1])' …`, `subprocess.run([...])` with one computed word, `node -e "…execSync(cmd)"`, `perl -e 'system($x)'`, `ruby -e`, `php -r`, and the same code in a here-document. These passed as a declared limit. The refusal tells the agent to write the command as a literal or run it directly. Inline code that starts no process still passes, and so does a call whose words are all literals, `sys.executable` included. `import subprocess as sp`, `from subprocess import run` and a renamed `child_process` import are now read too, for literals as well.

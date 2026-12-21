@@ -16,14 +16,16 @@
  * followed by more strings or an array, is joined with spaces.
  *
  * Only literals. An argument that is a variable, an f-string, a template or an interpolating
- * string with a substitution, a concatenation or a call is not read and the code passes: the owner
- * chose not to refuse interpreter one-liners as a class (D1, mild form). Declared limits: a
- * computed command; an interpreter reached through a nested shell (`bash -c "python3 -c …"`); a
- * program read from a file (`python3 run.py`) or piped from another command.
+ * string with a substitution, a concatenation or a call is not read here; the call that takes it is
+ * refused by `install-gate-interp-computed` (the owner, 2026-12-21: a command kit cannot read is
+ * refused). Declared limits: a literal in an interpreter reached through a nested shell
+ * (`bash -c "python3 -c …"`); a program read from a file (`python3 run.py`) or piped from another
+ * command.
  *
  * Read without execution. Pure.
  */
 import { bin } from "./install-gate-hooks.js";
+import { nodeNames, pythonNames } from "./install-gate-interp-names.js";
 import { INLINE } from "./install-gate-token-reads.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import {
@@ -34,7 +36,7 @@ import {
   substitutionBodies,
 } from "./install-gate-words.js";
 
-type Lang = "python" | "node" | "perl" | "ruby" | "php";
+export type Lang = "python" | "node" | "perl" | "ruby" | "php";
 
 const LANG: Record<string, Lang> = {
   node: "node",
@@ -50,7 +52,7 @@ const LANG: Record<string, Lang> = {
 };
 
 /** The calls that start a process, per language; the match ends where the arguments begin. */
-const CALLS: Record<Lang, RegExp> = {
+export const CALLS: Record<Lang, RegExp> = {
   python:
     /(?<![\w.])(?:os\.(system|popen|exec[lv]p?e?|spawn[lv]p?e?)|subprocess\.(?:run|call|check_call|check_output|Popen|getoutput|getstatusoutput)|(system|popen))\s*\(/g,
   node: /(?<![\w$])(?:exec|execSync|spawn|spawnSync|execFile|execFileSync)\s*\(/g,
@@ -60,7 +62,7 @@ const CALLS: Record<Lang, RegExp> = {
 };
 
 /** What a string with a substitution looks like in each language: such a string is not a literal. */
-const INTERPOLATES: Record<Lang, RegExp | null> = {
+export const INTERPOLATES: Record<Lang, RegExp | null> = {
   python: null,
   node: /\$\{/,
   perl: /[$@]/,
@@ -68,12 +70,18 @@ const INTERPOLATES: Record<Lang, RegExp | null> = {
   php: /\$/,
 };
 
-type Item = { str: string } | { list: string[] } | null;
+export type Item = { str: string } | { list: string[] } | null;
 
 const OPEN: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
 
+/** One argument of a process call: what it says, and its own text. */
+export interface Argument {
+  item: Item;
+  text: string;
+}
+
 /** The end of a quoted string that starts at `p` (its opening quote), or -1. */
-function stringEnd(code: string, p: number): number {
+export function stringEnd(code: string, p: number): number {
   const triple = code.startsWith(code[p]!.repeat(3), p) ? code[p]!.repeat(3) : "";
   const close = triple || code[p]!;
   for (let i = p + close.length; i < code.length; i++) {
@@ -83,8 +91,17 @@ function stringEnd(code: string, p: number): number {
   return -1;
 }
 
+/** The interpreter's own path, by the name each language gives it: as good as a literal. */
+const SELF: Partial<Record<Lang, [string, string]>> = {
+  python: ["sys.executable", "python3"],
+  node: ["process.execPath", "node"],
+  perl: ["$^X", "perl"],
+};
+
 /** The value of the string literal at `p` (prefix included), or null when it is not a literal. */
 function stringAt(code: string, p: number, lang: Lang): { value: string; end: number } | null {
+  const self = SELF[lang];
+  if (self && code.startsWith(self[0], p)) return { value: self[1], end: p + self[0].length };
   const prefix = /^[rRbBuU]{0,2}/.exec(code.slice(p, p + 2))![0];
   if (lang !== "python" && prefix) return null;
   const q = p + prefix.length;
@@ -141,25 +158,36 @@ function listAt(code: string, p: number, lang: Lang): { list: string[]; end: num
   return { list, end: i + 1 };
 }
 
+/** Words that end the arguments of a call written without parentheses (`system "ls" or die`). */
+const MODIFIER = /^(?:(?:or|and|if|unless|while|until|do)\b|\|\||&&|==|!=|\)|\?)/;
+
+/** Does the argument list end, or its next argument start, at `p`? */
+function argumentEnds(code: string, p: number, close: string): boolean {
+  if (p >= code.length || code[p] === "," || close.includes(code[p]!)) return true;
+  return close !== ")" && MODIFIER.test(code.slice(p, p + 8));
+}
+
 /** One argument at `p`: a string literal, a list of string literals, or null; and where it ends. */
 function itemAt(code: string, p: number, lang: Lang, close: string): { item: Item; end: number } {
   const lit = code[p] === "[" ? listAt(code, p, lang) : stringAt(code, p, lang);
   if (lit) {
-    const after = skipSpace(code, lit.end);
-    if (after >= code.length || code[after] === "," || close.includes(code[after]!)) {
-      return { item: "list" in lit ? { list: lit.list } : { str: lit.value }, end: after };
+    const end = code.startsWith(".split()", lit.end) ? lit.end + ".split()".length : lit.end;
+    // Without parentheses a newline ends the call, so only blanks are skipped before it.
+    const next = end + (close === ")" ? /^\s*/ : /^[ \t]*/).exec(code.slice(end))![0].length;
+    if (argumentEnds(code, next, close)) {
+      return { item: "list" in lit ? { list: lit.list } : { str: lit.value }, end: next };
     }
   }
   return { item: null, end: skipArgument(code, p, close) };
 }
 
 /** The arguments of a call starting at `p`, up to its close (bounded). */
-function argumentsAt(code: string, p: number, lang: Lang, close: string): Item[] {
-  const items: Item[] = [];
+export function argumentsAt(code: string, p: number, lang: Lang, close: string): Argument[] {
+  const items: Argument[] = [];
   let i = skipSpace(code, p);
   while (i < code.length && items.length < 32 && !close.includes(code[i]!)) {
     const { item, end } = itemAt(code, i, lang, close);
-    items.push(item);
+    items.push({ item, text: code.slice(i, end).trim() });
     i = code[end] === "," ? skipSpace(code, end + 1) : end;
     if (code[end] !== ",") break;
   }
@@ -187,27 +215,34 @@ function commandOf(items: Item[], execForm: boolean): string | null {
   return words.length > 0 && args[0] !== null ? words.join(" ") : null;
 }
 
-/** Backticks, `qx(…)` and `%x(…)`: a command in Perl, Ruby and PHP. */
-function quotedCommands(code: string, lang: Lang): string[] {
+/** Backticks, `qx(…)` and `%x(…)`: a command in Perl, Ruby and PHP, read or not. */
+export function quotedCommands(code: string, lang: Lang): { text: string; index: number }[] {
   if (lang !== "perl" && lang !== "ruby" && lang !== "php") return [];
-  const out: string[] = [];
-  for (const m of code.matchAll(/`([^`]{1,2000})`/g)) out.push(m[1]!);
+  const out: { text: string; index: number }[] = [];
+  for (const m of code.matchAll(/`([^`]{1,2000})`/g)) out.push({ text: m[1]!, index: m.index });
   for (const m of code.matchAll(/(?<![\w$])(?:qx|%x)\s*([({[])/g)) {
-    const end = code.indexOf(OPEN[m[1]!]!, m.index + m[0].length);
-    if (end > 0) out.push(code.slice(m.index + m[0].length, end));
+    const from = m.index + m[0].length;
+    const end = code.indexOf(OPEN[m[1]!]!, from);
+    if (end > 0) out.push({ text: code.slice(from, end), index: m.index });
   }
-  return out.filter((c) => !INTERPOLATES[lang]!.test(c));
+  return out;
 }
 
 /** Each command literal `code`, written in `lang`, hands to a process call. */
 export function spawnLiterals(code: string, lang: Lang): string[] {
   if (!code || code.length > 100_000) return [];
-  const out = quotedCommands(code, lang);
+  const out = quotedCommands(code, lang)
+    .map((c) => c.text)
+    .filter((c) => !INTERPOLATES[lang]!.test(c));
   for (const m of code.matchAll(CALLS[lang])) {
     const paren = m[0].trimEnd().endsWith("(");
     const close = paren ? ")" : ";\n}";
     const execForm = lang === "python" && /^(exec|spawn)/.test(m[1] ?? "");
-    const found = commandOf(argumentsAt(code, m.index + m[0].length, lang, close), execForm);
+    const args = argumentsAt(code, m.index + m[0].length, lang, close);
+    const found = commandOf(
+      args.map((a) => a.item),
+      execForm,
+    );
     if (found !== null) out.push(found);
   }
   return out;
@@ -247,9 +282,21 @@ function hereString(raw: string[]): { words: string[]; operand: string | null } 
   return { words, operand: shellWordValue(glued || (raw[at + 1] ?? "")) };
 }
 
-/** Literals from `-c` / `-e` code and here-strings in each pipeline stage of `text`. */
-function stageLiterals(text: string): string[] {
-  const out: string[] = [];
+/** `code` with the names it gives process calls written back to the plain ones. */
+function plainNames(code: string, lang: Lang): string {
+  if (code.length > 100_000) return code;
+  return lang === "python" ? pythonNames(code) : lang === "node" ? nodeNames(code) : code;
+}
+
+/** Inline interpreter code in a command: its language and its text. */
+export interface InlineProgram {
+  lang: Lang;
+  code: string;
+}
+
+/** `-c` / `-e` code and here-strings in each pipeline stage of `text`. */
+function stagePrograms(text: string): InlineProgram[] {
+  const out: InlineProgram[] = [];
   for (const stages of shellPipelines(text)) {
     for (const stage of stages) {
       const { words, operand } = hereString(shellWords(stage));
@@ -257,7 +304,7 @@ function stageLiterals(text: string): string[] {
       if (!found) continue;
       const stdin = operand === null ? [] : [operand];
       const code = found.code === "stdin" ? stdin : found.code;
-      for (const c of code) out.push(...spawnLiterals(c, found.lang));
+      for (const c of code) out.push({ lang: found.lang, code: c });
     }
   }
   return out;
@@ -281,9 +328,9 @@ function heredocReader(line: string): Lang | null {
   return null;
 }
 
-/** Literals from here-document bodies an interpreter reads as its program. */
-function heredocLiterals(raw: string): string[] {
-  const out: string[] = [];
+/** Here-document bodies an interpreter reads as its program. */
+function heredocPrograms(raw: string): InlineProgram[] {
+  const out: InlineProgram[] = [];
   const lines = raw.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const m = HEREDOC.exec(lines[i]!);
@@ -292,20 +339,25 @@ function heredocLiterals(raw: string): string[] {
     const lang = heredocReader(lines[i]!);
     const body: string[] = [];
     while (++i < lines.length && lines[i]!.trim() !== delim) body.push(lines[i]!);
-    if (lang) out.push(...spawnLiterals(body.join("\n"), lang));
+    if (lang) out.push({ lang, code: body.join("\n") });
   }
   return out;
 }
 
 /**
- * Each command literal that inline interpreter code in `command` hands to a process call.
+ * Each program inline interpreter code in `command` runs.
  * `command` is the text with data-only here-documents removed; `raw` is the full text, read only
  * for here-documents an interpreter runs.
  */
-export function interpreterSpawnLiterals(command: string, raw: string = command): string[] {
+export function inlinePrograms(command: string, raw: string = command): InlineProgram[] {
   if (!command || command.length > 100_000 || raw.length > 100_000) return [];
-  const out: string[] = [];
-  for (const text of [command, ...substitutionBodies(command)]) out.push(...stageLiterals(text));
-  if (raw.includes("<<")) out.push(...heredocLiterals(raw));
-  return out;
+  const out: InlineProgram[] = [];
+  for (const text of [command, ...substitutionBodies(command)]) out.push(...stagePrograms(text));
+  if (raw.includes("<<")) out.push(...heredocPrograms(raw));
+  return out.map(({ lang, code }) => ({ lang, code: plainNames(code, lang) }));
+}
+
+/** Each command literal that inline interpreter code in `command` hands to a process call. */
+export function interpreterSpawnLiterals(command: string, raw: string = command): string[] {
+  return inlinePrograms(command, raw).flatMap((p) => spawnLiterals(p.code, p.lang));
 }

@@ -43,7 +43,7 @@ import {
   sourceConfigurationFlag,
 } from "./install-gate-flags.js";
 import { splitHeredocs } from "./install-gate-heredoc.js";
-
+import { computedSpawnRefusal } from "./install-gate-interp-computed.js";
 import { explainUnverifiable } from "./install-gate-refusals.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
@@ -1284,7 +1284,8 @@ async function gateVerdict(
     machineRefusal(heredocs) ??
     refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
     leavingRefusal(heredocs) ??
-    (await remotePinRefusal(heredocs, cwd));
+    (await remotePinRefusal(heredocs, cwd)) ??
+    computedSpawnRefusal(shellRunTexts(command), command);
   if (policy) return refused(policy);
   const probe = parseInstallCommand(command);
   const release = fetchedCodeRefusal(probe, heredocs, cwd);
