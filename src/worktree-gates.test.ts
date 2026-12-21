@@ -25,7 +25,7 @@ import {
   installInstallGate,
   markGatesInstalled,
 } from "./agent-config.js";
-import { CREDENTIAL_DIRS, KIT_DENY_RULES, installStrictSettings } from "./agent-config-strict.js";
+import { CREDENTIAL_PATHS, KIT_DENY_RULES, installStrictSettings } from "./agent-config-strict.js";
 import { ensureWorktreeGates } from "./worktree-gates.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 import { ensureKitWrapper } from "./kit-wrapper.js";
@@ -228,7 +228,7 @@ describe("ensureWorktreeGates: the deny floor", () => {
       assert.deepEqual(settingsOf(r.wt).permissions?.deny, KIT_DENY_RULES);
       if (process.platform !== "win32") {
         assert.equal(settingsOf(r.wt).sandbox?.enabled, true);
-        assert.deepEqual(settingsOf(r.wt).sandbox?.filesystem?.denyRead, CREDENTIAL_DIRS);
+        assert.deepEqual(settingsOf(r.wt).sandbox?.filesystem?.denyRead, CREDENTIAL_PATHS);
       }
       assert.equal(git(r.wt, "status", "--short").trim(), "", "no tracked file changes");
     } finally {

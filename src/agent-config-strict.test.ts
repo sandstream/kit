@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  CREDENTIAL_DIRS,
+  CREDENTIAL_PATHS,
   ENV_EXAMPLE_CARVE_OUT,
   KIT_DENY_RULES,
   describeStrictResult,
@@ -66,7 +66,7 @@ describe("installStrictSettings", () => {
     assert.deepEqual(s.permissions.allow, ["Bash(npm test)"]);
     assert.deepEqual(s.permissions.deny.slice(0, 2), ["Bash(curl *)", "Read(~/.ssh/**)"]);
     assert.equal(s.permissions.deny.length, KIT_DENY_RULES.length + 1);
-    assert.deepEqual(s.sandbox.filesystem.denyRead, ["~/.kube", ...CREDENTIAL_DIRS]);
+    assert.deepEqual(s.sandbox.filesystem.denyRead, ["~/.kube", ...CREDENTIAL_PATHS]);
   });
 
   it("enables the sandbox with credential read denies off Windows", async (t) => {
@@ -75,7 +75,7 @@ describe("installStrictSettings", () => {
     assert.equal(r.sandbox, "enabled");
     const s = settingsOf(dir);
     assert.equal(s.sandbox.enabled, true);
-    assert.deepEqual(s.sandbox.filesystem.denyRead, CREDENTIAL_DIRS);
+    assert.deepEqual(s.sandbox.filesystem.denyRead, CREDENTIAL_PATHS);
   });
 
   it("leaves an explicit sandbox.enabled: false as the user set it", async (t) => {
