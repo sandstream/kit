@@ -2,7 +2,12 @@
  * Here-document handling for `gate-bash`: separate here-document bodies, which are usually data,
  * from the command the shell runs. Split out of `install-gate.ts` to keep that file under its
  * frozen size; the behaviour is unchanged.
+ *
+ * The literal that `echo` or `printf` pipes into a shell runs like a here-string's operand, so it is
+ * returned with the `expansions` too (`install-gate-pipe-literal`): every check that reads them
+ * reads it as a command.
  */
+import { pipedShellLiterals } from "./install-gate-pipe-literal.js";
 
 // A here-document opener. `(?!<)` keeps this off `<<<` (a here-STRING, handled in
 // `nestedCommands` — its operand really is fed to a shell). The delimiter may be quoted or
@@ -55,7 +60,7 @@ const HEREDOC_SCRIPT_TARGET = /(?:^|\s)>{1,2}\s*['"]?([^\s'"|;&]+\.(?:sh|bash|zs
  * undocumented, at the price of blocking prose.
  */
 export function splitHeredocs(command: string): { command: string; expansions: string[] } {
-  if (!command.includes("<<")) return { command, expansions: [] };
+  if (!command.includes("<<")) return { command, expansions: pipedShellLiterals(command) };
   const lines = command.split("\n");
   const kept: string[] = [];
   const expansions: string[] = [];
@@ -98,5 +103,6 @@ export function splitHeredocs(command: string): { command: string; expansions: s
       kept.push(lines[i] ?? "");
     }
   }
-  return { command: kept.join("\n"), expansions };
+  const script = kept.join("\n");
+  return { command: script, expansions: [...expansions, ...pipedShellLiterals(script)] };
 }

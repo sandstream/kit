@@ -162,3 +162,49 @@ describe("install gate: PowerShell download piped into Invoke-Expression", () =>
     });
   }
 });
+
+// kit-research owasp-personal-agents-adversa-deny-wrap-vs-kit: `bash <<< '<cmd>'` was refused,
+// the same literal piped in by `echo` or `printf` passed. A shell that reads its program from a
+// pipe runs the literal as a command, so the literal is gated as one, exactly like a here-string.
+// Assembled, so this file's text is not itself a command kit's gate-bash refuses.
+const FORCE_PUSH = ["git", "push", "--force", "origin", "main"].join(" ");
+const GH_TOKEN = ["gh", "auth", "token"].join(" ");
+const PIPED_LITERAL_REFUSED: string[] = [
+  `bash <<< '${FORCE_PUSH}'`,
+  `echo '${FORCE_PUSH}' | bash`,
+  `echo '${FORCE_PUSH}' | sh`,
+  `echo ${FORCE_PUSH} | zsh -s`,
+  `echo -n "${FORCE_PUSH}" | /bin/dash -`,
+  `printf '${GH_TOKEN}\\n' | sh`,
+  `printf '%s\\n' '${GH_TOKEN}' | ksh`,
+  `echo '${FORCE_PUSH}' | xargs -0 sh -c`,
+  `echo '${FORCE_PUSH}' | sudo bash`,
+  `echo "${FORCE_PUSH}; $X" | bash`,
+  `true && echo '${GH_TOKEN}' | bash 2>&1`,
+];
+const PIPED_LITERAL_ALLOWED: string[] = [
+  "echo 'ls -la' | bash",
+  "echo hi | cat",
+  "printf 'a\\n' | sort",
+  `echo '${FORCE_PUSH}' | cat`,
+  `echo '${FORCE_PUSH}' | bash script.sh`,
+  `echo '${FORCE_PUSH}' | bash -c 'wc -c'`,
+  `echo '${FORCE_PUSH}' > notes.txt`,
+];
+
+describe("gate-bash: a literal echo or printf piped into a shell is gated as a command", () => {
+  for (const command of PIPED_LITERAL_REFUSED) {
+    it(`refuses: ${command}`, async () => {
+      assert.equal((await decideBashGate(command)).block, true);
+    });
+  }
+  for (const command of PIPED_LITERAL_ALLOWED) {
+    it(`allows: ${command}`, async () => {
+      assert.equal((await decideBashGate(command)).block, false);
+    });
+  }
+  it("names what the piped literal does, as for a here-string", async () => {
+    assert.match((await decideBashGate(`echo '${FORCE_PUSH}' | bash`)).reason, /force push/);
+    assert.match((await decideBashGate(`printf '${GH_TOKEN}\\n' | sh`)).reason, /gh auth token/);
+  });
+});
