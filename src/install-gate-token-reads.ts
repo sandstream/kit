@@ -114,6 +114,8 @@ const READERS = new Set(["cat", "less", "more", "head", "tail", "tac", "nl", "ba
 const TOKEN_FILES = String.raw`\.git-credentials|git[\\/]credentials|gh[\\/]hosts\.ya?ml|glab-cli[\\/]config\.ya?ml|[._]netrc|proc[\\/][^\\/\s'"]+[\\/]environ`;
 /** A path to a file that stores a forge token. */
 const TOKEN_FILE = new RegExp(String.raw`(^|[\\/])(?:${TOKEN_FILES})$`, "i");
+/** Whether `path` names a file that stores a forge token (`~/.git-credentials`, `$HOME/.netrc`, …). */
+export const isTokenFile = (path: string): boolean => TOKEN_FILE.test(path);
 /** The same files, named anywhere inside inline code. */
 const TOKEN_FILE_IN_CODE = new RegExp(String.raw`(?:^|[\\/'"\s])(?:${TOKEN_FILES})(?![\w.])`, "i");
 
@@ -199,7 +201,7 @@ function gitRead(args: string[]): TokenRead | null {
 
 /** A reader whose operand is a token file. */
 function fileRead(head: string, args: string[]): TokenRead | null {
-  const file = READERS.has(head) ? args.find((a) => TOKEN_FILE.test(a)) : undefined;
+  const file = READERS.has(head) ? args.find(isTokenFile) : undefined;
   return file ? hit(`${head} ${file}`) : null;
 }
 

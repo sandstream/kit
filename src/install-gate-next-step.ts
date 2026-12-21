@@ -196,6 +196,10 @@ export const NEXT_STEPS = {
     // The env file's contents are the project's secrets; there is no safe subset to send.
     person: "an env file holds the project's secrets",
   },
+  "credential store sent as data": {
+    // A forge token or an SSH private key has no safe subset to send either.
+    person: "the file holds this machine's forge or SSH credentials",
+  },
   "env file written through the shell": {
     agent:
       "Write env files with the Write/Edit tools, which gate-env checks for plaintext " +

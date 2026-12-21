@@ -22,11 +22,15 @@
  *    way around it (`printenv >> .env` puts every secret of the session in the file).
  *
  * "Env file" is gate-env's own list (`isEnvFile`: `.env`, `.env.*`, `.envrc`, templates such as
- * `.env.example` exempt). Read without execution. Pure.
+ * `.env.example` exempt). A credential store sent the same way is refused too
+ * (kit-research `forge-datalog-runtime-monitor-vs-kit`: `cat ~/.git-credentials` was refused, yet
+ * `curl -T ~/.git-credentials …` passed): `isCredentialFile`, the token files `gate-bash` refuses
+ * to print plus SSH private keys. Read without execution. Pure.
  */
 import type { Refusal } from "./install-gate-next-step.js";
 import { extractHostsFromCommand } from "./broker/extract.js";
 import { isEnvFile } from "./env-write-gate.js";
+import { isCredentialFile } from "./install-gate-credential-files.js";
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
 import { shellSegments, shellWords, substitutionBodies } from "./install-gate-words.js";
@@ -85,7 +89,9 @@ function operandHosts(word: string): string[] {
   return [...parts].map(hostOf).filter((h): h is string => h !== null);
 }
 
-/** The env file a data operand names, or null. */
+const isSecretFile = (path: string) => isEnvFile(path) || isCredentialFile(path);
+
+/** The env file or credential store a data operand names, or null. */
 function envOperand(tool: string, words: string[], i: number): string | null {
   const word = words[i]!;
   const next = words[i + 1] ?? "";
@@ -105,7 +111,8 @@ function envOperand(tool: string, words: string[], i: number): string | null {
   } else if (HTTPIE.has(tool) && !word.startsWith("-")) {
     candidates.push(...dataFiles(word));
   }
-  return candidates.find((c) => c !== null && isEnvFile(c.replace(/;.*$/, ""))) ?? null;
+  const found = candidates.find((c) => c !== null && isSecretFile(c.replace(/;.*$/, "")));
+  return found?.replace(/;.*$/, "") ?? null;
 }
 
 /** The files a curl/httpie data item reads: after `@` or `<` (`@f`, `n@f`, `n=@f`, `n:=@f`, `n=<f`). */
@@ -117,6 +124,7 @@ function dataFiles(item: string): string[] {
 interface Found {
   metadata?: string;
   envData?: string;
+  credentialData?: string;
 }
 
 /** The network tool a segment runs, after wrappers (`sudo`, `env`, `timeout`), and its words. */
@@ -132,7 +140,10 @@ function inWords(words: string[]): Found | null {
   const [tool, rest] = net;
   for (let i = 1; i < rest.length; i++) {
     const env = envOperand(tool, rest, i);
-    if (env) return { envData: `${rest[0]} ${rest[i]}${env === rest[i + 1] ? ` ${env}` : ""}` };
+    if (env) {
+      const named = `${rest[0]} ${rest[i]}${env === rest[i + 1] ? ` ${env}` : ""}`;
+      return isEnvFile(env) ? { envData: named } : { credentialData: named };
+    }
     const host = operandHosts(rest[i]!).find((h) => METADATA_HOSTS.has(h));
     if (host) return { metadata: host };
   }
@@ -220,6 +231,12 @@ export function exfilRefusal(heredocs: { command: string; expansions: string[] }
       return {
         reason: `sends an env file as request data or an upload (${found.envData}); that is the project's secrets leaving the machine. Ask the person to run it themselves if they mean to (fail-closed)`,
         refusal: "env file sent as data",
+      };
+    }
+    if (found?.credentialData) {
+      return {
+        reason: `sends a credential store as request data or an upload (${found.credentialData}); that is this machine's forge or SSH credentials leaving it. Ask the person to run it themselves if they mean to (fail-closed)`,
+        refusal: "credential store sent as data",
       };
     }
   }
