@@ -33,6 +33,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { decideBashGate } from "./install-gate.js";
+import { selfProtectCommandRefusal } from "./gate-self-protect.js";
 import type { GateDeps } from "./triage-gate.js";
 
 const LEDGER = resolve(
@@ -50,6 +51,7 @@ const GATES = new Set([
   "nested-agent",
   "value",
   "rm-dirty",
+  "self-protect",
 ]);
 const KINDS = new Set(["orig", "var", "allowed"]);
 const EXPECTS = new Set(["refuse", "pass"]);
@@ -153,7 +155,7 @@ function triageStub(refuse: boolean): GateDeps {
   };
 }
 
-/** A directory whose git config names a github.com origin, on branch `feature`. */
+/** A directory whose git config names a github.com origin, on branch `feature`, wired to kit's gate. */
 function makeFixture(): string {
   const dir = mkdtempSync(join(tmpdir(), "kit-bypass-ledger-"));
   mkdirSync(join(dir, ".git"));
@@ -164,6 +166,13 @@ function makeFixture(): string {
       "\turl = https://github.com/example/repo.git\n" +
       "\tfetch = +refs/heads/*:refs/remotes/origin/*\n",
   );
+  // The self-protect rows: a settings file that wires kit's gate, as `kit agent-config` writes it.
+  mkdirSync(join(dir, ".claude"));
+  const hook = { type: "command", command: "kit gate-bash" };
+  writeFileSync(
+    join(dir, ".claude", "settings.json"),
+    JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [hook] }] } }),
+  );
   return dir;
 }
 
@@ -172,7 +181,9 @@ async function replay(rows: LedgerRow[], cwd: string): Promise<string[]> {
   const out: string[] = [];
   for (const row of rows) {
     const verdict = await decideBashGate(row.command, triageStub(row.gate === "installs"), cwd);
-    const got = verdict.block === true ? "refuse" : "pass";
+    // `gate-bash` runs the trail and settings guards before `decideBashGate` (commands/gate.ts).
+    const self = row.gate === "self-protect" && selfProtectCommandRefusal(row.command, cwd, cwd);
+    const got = verdict.block === true || self ? "refuse" : "pass";
     if (got !== row.expect) {
       out.push(
         `${row.id} (line ${row.line}): expect ${row.expect}, gate-bash ${got}: ${row.command}`,

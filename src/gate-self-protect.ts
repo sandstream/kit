@@ -1,0 +1,60 @@
+/**
+ * kit's own trail, gate wiring and git hooks, read through the shells that run a command.
+ *
+ * kit-research `antarraksha-swarm-1200-vs-kit` measured that `gate-bash` refused
+ * `rm .kit-audit.jsonl` and `sed -i '/gate-bash/d' .claude/settings.json`, but passed the same
+ * commands inside `bash -c '…'`, `eval '…'` or `sh -c "…"`: the trail guard and the settings guard
+ * read only the command as written, before the install gate unwraps it. Here both read every
+ * command a shell runs in it too (`shellRunTexts`: `sh -c`, `eval`, `$(…)`, `<<<`, …).
+ *
+ * The same note measured that a Write or Edit onto `.git/hooks/<name>` passed `gate-env` while
+ * `rm .git/hooks/<name>` was refused. Overwriting a hook skips kit's commit checks as surely as
+ * deleting it, and so does a `.git/config` that sets `core.hooksPath`; both are refused here.
+ * `.husky/` files are tracked and reviewed in the diff, so writing them stays allowed.
+ *
+ * Pure apart from the settings guard, which reads the settings files it protects.
+ */
+import { basename, dirname, resolve } from "node:path";
+import { gateSettingsCommandRefusal } from "./gate-self-edit.js";
+import { GIT_HOOK_FILES } from "./install-gate-hooks.js";
+import { shellRunTexts } from "./install-gate.js";
+import { trailCommandRefusal } from "./trail-guard.js";
+
+/** A refusal and the class `gate-bash` prints its next step for. */
+export interface SelfProtectRefusal {
+  reason: string;
+  refusal: "changes kit's trail" | "changes the gate's own wiring";
+}
+
+/**
+ * Why a shell command is refused because it changes kit's trail or the gate's own wiring, read
+ * in the command and in every command a shell runs inside it, or null.
+ */
+export function selfProtectCommandRefusal(
+  command: string,
+  cwd: string,
+  home: string,
+): SelfProtectRefusal | null {
+  for (const text of [command, ...shellRunTexts(command)]) {
+    const trail = trailCommandRefusal(text, home);
+    if (trail) return { reason: trail, refusal: "changes kit's trail" };
+    const wiring = gateSettingsCommandRefusal(text, cwd, home);
+    if (wiring) return { reason: wiring, refusal: "changes the gate's own wiring" };
+  }
+  return null;
+}
+
+/**
+ * Why a Write/Edit is refused because it overwrites a git hook or points `core.hooksPath`
+ * elsewhere in `.git/config`, or null. `text` is the written or inserted text.
+ */
+export function hookWriteRefusal(filePath: string, text: string, cwd: string): string | null {
+  const abs = resolve(cwd, filePath);
+  if (GIT_HOOK_FILES.test(abs)) {
+    return "a write to .git/hooks replaces a git hook, which skips kit's commit checks as deleting it does";
+  }
+  if (basename(abs) === "config" && basename(dirname(abs)) === ".git" && /hookspath/i.test(text)) {
+    return "a write that sets core.hooksPath in .git/config skips the repository's git hooks, where kit's commit checks run";
+  }
+  return null;
+}

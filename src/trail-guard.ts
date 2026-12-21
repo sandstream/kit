@@ -68,8 +68,18 @@ const MUTATING = new Set([
   "rename-item",
 ]);
 
-/** Prefixes that run the next word as the command. */
-const WRAPPERS = new Set(["sudo", "doas", "command", "builtin", "exec", "nohup", "env", "time"]);
+/** Prefixes that run the next word as the command (`eval rm x` runs `rm x`). */
+const WRAPPERS = new Set([
+  "sudo",
+  "doas",
+  "command",
+  "builtin",
+  "exec",
+  "nohup",
+  "env",
+  "time",
+  "eval",
+]);
 
 /** A home `.kit` directory reference, in the spellings a shell or an agent uses. */
 function homeKitPattern(home: string): RegExp {
