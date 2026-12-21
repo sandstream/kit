@@ -5,8 +5,10 @@
  *
  * The literal that `echo` or `printf` pipes into a shell runs like a here-string's operand, so it is
  * returned with the `expansions` too (`install-gate-pipe-literal`): every check that reads them
- * reads it as a command.
+ * reads it as a command. So is a command literal that inline interpreter code hands to a process
+ * call (`python3 -c "import os; os.system('…')"`, `install-gate-interp-spawn`).
  */
+import { interpreterSpawnLiterals } from "./install-gate-interp-spawn.js";
 import { pipedShellLiterals } from "./install-gate-pipe-literal.js";
 
 // A here-document opener. `(?!<)` keeps this off `<<<` (a here-STRING, handled in
@@ -60,7 +62,12 @@ const HEREDOC_SCRIPT_TARGET = /(?:^|\s)>{1,2}\s*['"]?([^\s'"|;&]+\.(?:sh|bash|zs
  * undocumented, at the price of blocking prose.
  */
 export function splitHeredocs(command: string): { command: string; expansions: string[] } {
-  if (!command.includes("<<")) return { command, expansions: pipedShellLiterals(command) };
+  if (!command.includes("<<")) {
+    return {
+      command,
+      expansions: [...pipedShellLiterals(command), ...interpreterSpawnLiterals(command)],
+    };
+  }
   const lines = command.split("\n");
   const kept: string[] = [];
   const expansions: string[] = [];
@@ -104,5 +111,6 @@ export function splitHeredocs(command: string): { command: string; expansions: s
     }
   }
   const script = kept.join("\n");
-  return { command: script, expansions: [...expansions, ...pipedShellLiterals(script)] };
+  const literals = [...pipedShellLiterals(script), ...interpreterSpawnLiterals(script, command)];
+  return { command: script, expansions: [...expansions, ...literals] };
 }
