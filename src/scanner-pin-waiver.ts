@@ -26,10 +26,15 @@
  * Which OSV package a row is: a PyPI or npm row's own package; a GitHub-release row only when the
  * contract names its Go module in `osv` (`github.com/<repo>` or `github.com/<repo>/vN`).
  */
-import { ageDays, triple, type OsvVuln } from "./triage-cooling.js";
+import { ageDays } from "./triage-cooling.js";
+import {
+  compareTriple as cmp,
+  firstFixedAbove,
+  triple,
+  type OsvVuln,
+  type Triple,
+} from "./osv-first-fixed.js";
 import type { WatchEntry } from "./upstream-watch.js";
-
-type Triple = NonNullable<ReturnType<typeof triple>>;
 
 /** A contract row, with the Go module OSV files a GitHub-release scanner under. */
 export type WaivableEntry = WatchEntry & { osv?: { ecosystem: "Go"; package: string } };
@@ -58,10 +63,6 @@ export const ADVISORY_ID =
 const MAX_FIXES = 20;
 const OSV_QUERY = "https://api.osv.dev/v1/query";
 
-function cmp(a: Triple, b: Triple): number {
-  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-}
-
 /** The OSV package a contract row is filed under, or null when none is known. */
 export function osvPackage(entry: WaivableEntry): OsvPackage | null {
   const { source } = entry;
@@ -77,44 +78,6 @@ export function osvPackage(entry: WaivableEntry): OsvPackage | null {
 
 function literal(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function sameName(pkg: OsvPackage, name: unknown): boolean {
-  if (typeof name !== "string") return false;
-  if (pkg.ecosystem !== "PyPI") return name === pkg.name;
-  const norm = (n: string) => n.toLowerCase().replace(/[-_.]+/g, "-");
-  return norm(name) === norm(pkg.name);
-}
-
-/** The smallest fixed version above `current` in one range's events that cover `current`. */
-function fixedIn(events: Record<string, string>[], current: Triple): Triple | null {
-  let introduced: Triple = [0, 0, 0];
-  let best: Triple | null = null;
-  for (const event of events) {
-    if (event.introduced !== undefined) introduced = triple(event.introduced) ?? [0, 0, 0];
-    const fixed = event.fixed === undefined ? null : triple(event.fixed);
-    if (!fixed || cmp(introduced, current) > 0 || cmp(fixed, current) <= 0) continue;
-    if (!best || cmp(fixed, best) < 0) best = fixed;
-  }
-  return best;
-}
-
-/**
- * The smallest fixed version above `current` named by the advisory for this package. SEMVER and
- * ECOSYSTEM ranges both count (OSV files PyPI under ECOSYSTEM); a fixed version that is not a plain
- * `x.y.z` is not read, so an advisory with only such fixes names none.
- */
-export function firstFixedAbove(vuln: OsvVuln, pkg: OsvPackage, current: Triple): Triple | null {
-  const ranges = (vuln.affected ?? [])
-    .filter((affected) => sameName(pkg, affected.package?.name))
-    .flatMap((affected) => affected.ranges ?? [])
-    .filter((range) => range.type === "SEMVER" || range.type === "ECOSYSTEM");
-  let best: Triple | null = null;
-  for (const range of ranges) {
-    const fixed = fixedIn(range.events ?? [], current);
-    if (fixed && (!best || cmp(fixed, best) < 0)) best = fixed;
-  }
-  return best;
 }
 
 /** The lowest published `x.y.z` at or above `floor`. */

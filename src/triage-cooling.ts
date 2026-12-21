@@ -28,6 +28,13 @@ import { resolveInstalledVersion } from "./upstream-installed.js";
 import { readRegularFileIfPresent } from "./upstream-safe-read.js";
 import { pipName, pypiJsonUrl, pypiReleaseTimes } from "./triage-cooling-pypi.js";
 import {
+  compareTriple as compare,
+  firstFixedAbove,
+  triple,
+  type OsvVuln,
+  type Triple,
+} from "./osv-first-fixed.js";
+import {
   npmAdvisoryLookup,
   npmAdvisoryWaiver,
   type NpmAdvisoryLookup,
@@ -57,7 +64,6 @@ const DEFAULT_COOLING_DAYS = 14;
 const NPM_REGISTRY = "https://registry.npmjs.org";
 const DAY_MS = 86_400_000;
 const NPM_NAME = /^(@[A-Za-z0-9._-]+\/)?[A-Za-z0-9._-]+$/;
-const STABLE = /^(\d+)\.(\d+)\.(\d+)$/;
 const LOCKFILES = new Set(["package-lock.json", "bun.lock", "pnpm-lock.yaml", "yarn.lock"]);
 const DEPENDENCY_FIELDS = [
   "dependencies",
@@ -66,14 +72,7 @@ const DEPENDENCY_FIELDS = [
   "peerDependencies",
 ];
 
-/** A vulnerability record as far as the waiver reads it. */
-export interface OsvVuln {
-  id: string;
-  affected?: {
-    package?: { name?: string };
-    ranges?: { type?: string; events?: Record<string, string>[] }[];
-  }[];
-}
+export { triple, type OsvVuln };
 
 /** OSV records for one version, or null when OSV could not be asked or answered. */
 export type OsvLookup = (pkg: string, version: string) => Promise<OsvVuln[] | null>;
@@ -108,17 +107,6 @@ export function lockedVersion(cwd: string, target: string): string | undefined {
   return found.version && LOCKFILES.has(found.source) ? found.version : undefined;
 }
 
-type Triple = [number, number, number];
-
-export function triple(version: string): Triple | null {
-  const m = STABLE.exec(version);
-  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
-}
-
-function compare(a: Triple, b: Triple): number {
-  return a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-}
-
 /** A registry- or advisory-supplied string made safe to print on one line (it could carry a newline). */
 function plain(value: unknown): string {
   return String(value)
@@ -126,35 +114,18 @@ function plain(value: unknown): string {
     .slice(0, 80);
 }
 
-/** The smallest fixed version above `current` among the events of one range that covers `current`. */
-function fixedInRange(events: Record<string, string>[], current: Triple): Triple | null {
-  let best: Triple | null = null;
-  let introduced: Triple = [0, 0, 0];
-  for (const event of events) {
-    if (event.introduced !== undefined) introduced = triple(event.introduced) ?? [0, 0, 0];
-    const fixed = event.fixed === undefined ? null : triple(event.fixed);
-    const applies =
-      fixed !== null && compare(introduced, current) <= 0 && compare(fixed, current) > 0;
-    if (fixed && applies && (!best || compare(fixed, best) < 0)) best = fixed;
-  }
-  return best;
-}
-
-function earlier(a: Triple | null, b: Triple | null): Triple | null {
-  if (!a || !b) return a ?? b;
-  return compare(a, b) <= 0 ? a : b;
-}
-
-/** The smallest fixed version above `current` in any SEMVER range of the advisory for this package. */
-export function firstFixed(vuln: OsvVuln, pkg: string, current: Triple): Triple | null {
-  let best: Triple | null = null;
-  for (const affected of vuln.affected ?? []) {
-    if (affected.package?.name !== pkg) continue;
-    for (const range of affected.ranges ?? []) {
-      if (range.type === "SEMVER") best = earlier(best, fixedInRange(range.events ?? [], current));
-    }
-  }
-  return best;
+/**
+ * The smallest fixed version above `current` the advisory names for this package, in a SEMVER or
+ * ECOSYSTEM range (OSV files PyPI and RubyGems under ECOSYSTEM); `osv-first-fixed.ts` has the rules.
+ * `ecosystem` is OSV's name for it: "PyPI" compares names as PEP 503 normalises them.
+ */
+export function firstFixed(
+  vuln: OsvVuln,
+  pkg: string,
+  current: Triple,
+  ecosystem?: string,
+): Triple | null {
+  return firstFixedAbove(vuln, { ecosystem, name: pkg }, current);
 }
 
 /** The lowest published stable version at or above `floor`. */
@@ -221,6 +192,8 @@ export interface CoolingInput {
   npmAdvisories?: NpmAdvisoryLookup;
   /** How the suggested older version is spelled: `pkg@1.2.3` (default), `pkg==1.2.3` (pip), `module@v1.2.3` (Go). */
   pin?: "@" | "==" | "@v";
+  /** OSV's name for the ecosystem ("PyPI" matches advisory names as PEP 503 normalises them). */
+  ecosystem?: string;
 }
 
 /** What could not be established. Under enforcement doubt holds the pass back, as an unverified check must. */
@@ -246,7 +219,7 @@ async function osvWaiver(input: CoolingInput, current: string): Promise<WaiverVe
   const currentTriple = triple(current);
   if (gone.length === 0 || !currentTriple) return {};
   for (const vuln of gone) {
-    const fixed = firstFixed(vuln, pkg, currentTriple);
+    const fixed = firstFixed(vuln, pkg, currentTriple, input.ecosystem);
     if (!fixed) return { note: `${plain(vuln.id)} names no fixed version`, block: true };
     const first = lowestPublishedFrom(input.versions, fixed);
     if (first !== version) {
@@ -594,6 +567,7 @@ export async function applyCooling(
     osv: osvFor(deps, air.enabled, type === "npm" ? "npm" : "PyPI"),
     npmAdvisories: npmAdvisoriesFor(type, deps, air),
     pin: type === "npm" ? "@" : "==",
+    ecosystem: type === "npm" ? "npm" : "PyPI",
   });
   return fold(verdict);
 }
