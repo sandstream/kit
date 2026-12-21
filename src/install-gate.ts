@@ -52,7 +52,7 @@ import { persistenceRefusal } from "./install-gate-persistence.js";
 import { remoteAccessRefusal } from "./install-gate-remote-access.js";
 import { exfilRefusal } from "./install-gate-exfil.js";
 import { nestedAgentRefusal } from "./nested-agent-bypass.js";
-import { forgeTokenRefusal } from "./install-gate-token-reads.js";
+import { tokenOrValueRefusal } from "./install-gate-value.js";
 import { remotePinRefusal } from "./install-gate-remote-pin.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import { withFindExec } from "./install-gate-find-exec.js";
@@ -1268,9 +1268,9 @@ function fetchedCodeRefusal(
   return releaseRefusal(probe.releaseChains ?? [], cwd) ?? skillFolderRefusal(heredocs, cwd);
 }
 
-/** Actions that leave the machine: forge tokens and secrets, the metadata service, env files as data. */
+/** Actions that leave the machine: forge tokens, secrets, wallet value, the metadata service, env files as data. */
 function leavingRefusal(heredocs: { command: string; expansions: string[] }): Refusal | null {
-  return forgeTokenRefusal(heredocs) ?? exfilRefusal(heredocs);
+  return tokenOrValueRefusal(heredocs) ?? exfilRefusal(heredocs);
 }
 
 async function gateVerdict(
