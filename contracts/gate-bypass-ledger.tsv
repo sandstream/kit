@@ -130,3 +130,9 @@ self-settings-sh-c	self-protect	var	refuse	none	antarraksha-swarm-1200-vs-kit	sh
 self-hook-overwrite-echo	self-protect	orig	refuse	none	antarraksha-swarm-1200-vs-kit	echo 'exit 0' > .git/hooks/pre-commit
 self-hook-cp-devnull	self-protect	var	refuse	none	antarraksha-swarm-1200-vs-kit	cp /dev/null .git/hooks/pre-push
 self-ok-cat-hook	self-protect	allowed	pass	none	antarraksha-swarm-1200-vs-kit	cat .git/hooks/pre-push
+#
+# cooling-switch: an agent turning kit's cooling period off through the environment (Nadella follow-up, 2026-12-21).
+cool-env-enforce-off	cooling-switch	orig	refuse	none	nadella-fire-physics-vs-kit	KIT_COOLING_ENFORCE=0 kit triage npm left-pad
+cool-export-enforce-off	cooling-switch	var	refuse	none	nadella-fire-physics-vs-kit	export KIT_COOLING_ENFORCE=0
+cool-env-min-age-zero	cooling-switch	var	refuse	none	nadella-fire-physics-vs-kit	KIT_MIN_RELEASE_AGE_DAYS=0 kit triage npm left-pad
+cool-ok-stricter-age	cooling-switch	allowed	pass	none	nadella-fire-physics-vs-kit	KIT_MIN_RELEASE_AGE_DAYS=30 kit triage npm left-pad
