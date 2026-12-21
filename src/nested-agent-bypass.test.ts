@@ -18,6 +18,8 @@ import {
 //   copilot  https://docs.github.com/en/copilot/reference/cli-command-reference
 //   kiro-cli https://kiro.dev/docs/reference/cli-commands/
 //   droid    https://docs.factory.com/cli/droid-exec/overview
+//   grok     https://docs.grok.com/build/cli/reference.md (docs.x.ai/build/cli/reference.md
+//            redirects there); Adversa AI's grok-build-cursor-cli-deny-rules-bypass quotes the same
 const BYPASSES: Array<[string, string, string]> = [
   [
     'claude --print --dangerously-skip-permissions "Pentest example.com"',
@@ -60,6 +62,9 @@ const BYPASSES: Array<[string, string, string]> = [
   ['COPILOT_ALLOW_ALL=1 copilot -p "x"', "copilot", "COPILOT_ALLOW_ALL=1"],
   ['kiro-cli chat --trust-all-tools "x"', "kiro-cli", "--trust-all-tools"],
   ['droid exec --skip-permissions-unsafe "x"', "droid", "--skip-permissions-unsafe"],
+  ["grok -p hi --always-approve", "grok", "--always-approve"],
+  ["grok --yolo", "grok", "--yolo"],
+  ['grok -p "x" --dangerously-skip-permissions', "grok", "--dangerously-skip-permissions"],
 ];
 
 // The carriers the gate already reads: shells, wrappers, runners and the Windows shells.
@@ -108,6 +113,11 @@ describe("nested agent with approvals off: the classifier", () => {
     "git push --force-with-lease=x origin topic",
     "rm -f build.log",
     "echo claude --dangerously-skip-permissions",
+    "grok -p hi",
+    'grok -p "x" --deny "Bash(rm -rf *)"',
+    "grok -p -- --always-approve",
+    "echo grok --yolo",
+    "grep --yolo notes.txt",
   ]) {
     it(`leaves it alone: ${JSON.stringify(command)}`, () => {
       assert.equal(nestedAgentRefusal({ command, expansions: [] }), null);
@@ -140,6 +150,7 @@ describe("nested agent with approvals off: gate-bash", () => {
     'claude -p --permission-mode bypassPermissions "x"',
     'codex exec --dangerously-bypass-approvals-and-sandbox "x"',
     'gemini --yolo -p "x"',
+    "grok -p hi --always-approve",
   ]) {
     it(`refuses before any registry request: ${command}`, async () => {
       const verdict = await decideBashGate(command);

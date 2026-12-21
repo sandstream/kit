@@ -166,6 +166,18 @@ const HARNESSES: Harness[] = [
       "Drop the flag: OpenCode then asks before each tool its `permission` config does not allow.",
   },
   {
+    // https://docs.grok.com/build/cli/reference.md (xAI Grok Build; docs.x.ai/build/cli/ redirects
+    // there) — `--always-approve`: "Auto-approve all tool executions (alias `--yolo`)"; "Claude Code
+    // flag names are accepted as aliases where they overlap", `--dangerously-skip-permissions` among
+    // them. The binary is `grok` (docs.grok.com/build/features/permissions: `grok --always-approve`).
+    agent: "grok",
+    flags: ["--always-approve", "--yolo", "--dangerously-skip-permissions"],
+    options: [],
+    together: [],
+    approvalsOn:
+      "Drop the flag: Grok Build then asks before each tool, and `--allow <RULE>` pre-approves only what it needs.",
+  },
+  {
     // pingdotgg/t3code 0.1.13 (read as data): `t3 thread start` calls the server's
     // `t3_thread_launch`, `t3 thread send` its `t3_thread_send` (apps/server/src/cli/thread.ts);
     // `t3 workflow start|resume` runs durable workflows (cli/workflow.ts). None takes a permission
@@ -209,6 +221,7 @@ const CLIS = new Map<string, string>([
   ["opencode2", "opencode"],
   ["@opencode/cli", "opencode"],
   ["opencode-ai", "opencode"],
+  ["grok", "grok"],
   ["t3", "t3"],
 ]);
 

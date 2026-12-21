@@ -131,7 +131,8 @@ Deterministic, fail-closed, zero-LLM:
   `--allow-all`, `--yolo` or `COPILOT_ALLOW_ALL`; `kiro-cli --trust-all-tools`; `droid
   --skip-permissions-unsafe`; and `opencode --auto` (on `opencode` or `opencode run`), with
   `--yolo` and `--dangerously-skip-permissions`, which OpenCode's docs leave out but its CLI
-  accepts as the same switch. It reads through `sh -c`, `env`, `sudo`, `xargs`, `npx` / `npm exec`
+  accepts as the same switch; and xAI Grok Build's `grok --always-approve`, `--yolo` or
+  `--dangerously-skip-permissions` (docs.grok.com/build/cli/reference). It reads through `sh -c`, `env`, `sudo`, `xargs`, `npx` / `npm exec`
   / `pnpm dlx`, `$(…)`, `cmd /c` and PowerShell `-Command` / `-EncodedCommand`, and through the
   herdr launcher: `herdr … --kind <agent> -- <argv>` is read as `<agent> <argv>`, and `herdr … --
   <cmd …>` as `<cmd …>`; herdr commands without `--` start nothing and pass. For this check

@@ -54,6 +54,8 @@ describe("gha-audit: agent with approvals off on an outsider trigger (D2)", () =
     assert.equal(approvals(wf(settings)).length, 1);
     assert.equal(approvals(wf("      - run: opencode run --auto 'fix it'")).length, 1);
     assert.equal(approvals(wf("      - run: copilot -p 'fix it' --allow-all-tools")).length, 1);
+    assert.equal(approvals(wf("      - run: grok -p 'fix it' --always-approve")).length, 1);
+    assert.deepEqual(approvals(wf("      - run: grok -p 'fix it'")), []);
   });
 
   it("does not flag approvals kept on, shell excluded, or a trigger only writers start", () => {
