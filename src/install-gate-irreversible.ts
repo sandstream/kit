@@ -19,7 +19,8 @@
  * `git push origin main`. A repository whose branch cannot be read refuses it too (fail-closed).
  *
  * `git stash` that writes or applies the stash is refused where the repository has more than one
- * worktree, since they all share `refs/stash` (`install-gate-stash`).
+ * worktree, since they all share `refs/stash` (`install-gate-stash`). Given the command's
+ * directory, `rm -r` over tracked files with uncommitted changes is refused (`install-gate-rm-dirty`).
  *
  * Allowed on purpose: `git push origin <feature-branch>` (how agents deliver work), a bare
  * `git push` on a feature branch, deleting build output (`rm -rf dist node_modules`),
@@ -51,6 +52,7 @@ import { CLOUD_CLIS, cloudIrreversible } from "./install-gate-cloud.js";
 import { DATA_CLIS, dataIrreversible } from "./install-gate-data.js";
 import { installScriptBypass, installScriptBypassReason } from "./install-gate-scripts.js";
 import { sharedStash } from "./install-gate-stash.js";
+import { dirtyRemoval } from "./install-gate-rm-dirty.js";
 import { DEPLOYS, PREVIEW, previewReason } from "./install-gate-deploys.js";
 import { resolve } from "node:path";
 import { NEXT_STEPS, type Refusal, type RefusalClass } from "./install-gate-next-step.js";
@@ -331,10 +333,12 @@ function removal(named: string, recursive: boolean, targets: string[]): Irrevers
   return target ? hit(DELETE, `${named} ${target}`) : null;
 }
 
-function rmIrreversible(args: string[], fromStdin = false): Irreversible | null {
+/** Protected targets first; then, given the command's directories, tracked files with changes. */
+function rmIrreversible(args: string[], fromStdin = false, dirs?: PushDirs): Irreversible | null {
   const recursive = options(args).some((a) => a === "--recursive" || clusterHas(a, "rR"));
   if (recursive && fromStdin) return hit(DELETE, "xargs rm -r (stdin targets)");
-  return removal("rm -r", recursive, positionals(args));
+  const found = removal("rm -r", recursive, positionals(args));
+  return found ?? (recursive ? dirtyRemoval(positionals(args), dirs) : null);
 }
 
 /** PowerShell `Remove-Item -Recurse` (any prefix) and cmd `rmdir /s`. */
@@ -419,7 +423,7 @@ function wordsFound(
   const head = headOf(words[0] ?? "");
   const args = words.slice(1);
   if (head === "git") return gitIrreversible(args, dirs, dryOk);
-  if (head === "rm") return rmIrreversible(args, fromStdin);
+  if (head === "rm") return rmIrreversible(args, fromStdin, dirs);
   if (WINDOWS_REMOVERS.has(head)) return windowsRemove(args, fromStdin);
   const deploy = DEPLOYS.get(head);
   if (deploy) return deploy(args);

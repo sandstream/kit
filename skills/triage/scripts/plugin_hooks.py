@@ -8,6 +8,7 @@ this file as it does triage.py (src/triage.ts `TRIAGE_SCRIPTS`). Reads JSON only
 
 import json
 import os
+import posixpath
 import re
 
 # Codex's manifests (developers.openai.com/codex/plugins): `.codex-plugin/plugin.json`, and a root
@@ -85,6 +86,36 @@ def hook_sources(plugin_dir, manifest):
             yield label, None
             continue
         yield label, data.get("hooks", data) if isinstance(data, dict) else {}
+
+
+# A plugin file in a command or argument: `${CLAUDE_PLUGIN_ROOT}/x`, `$CLAUDE_PLUGIN_ROOT/x`, `./x`.
+_PLUGIN_PATH = re.compile(r"""(?:\$\{CLAUDE_PLUGIN_ROOT\}|\$CLAUDE_PLUGIN_ROOT|(?<![\w.])\.)/([^\s"'`;|&)]+)""")
+
+
+def _strings(value):
+    """Every string in a JSON value, depth first."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _strings(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from _strings(v)
+
+
+def declared_paths(plugin_dir, manifest, servers_of):
+    """The plugin-relative files (`/`-separated) that its hook registrations and MCP servers name:
+    the code they start. `servers_of(plugin_dir, manifest)` is plugin_scan.py's (source, name,
+    server) list."""
+    manifest, found = manifest or {}, set()
+    events = [e for _, e in hook_sources(plugin_dir, manifest) if isinstance(e, dict)]
+    for text in _strings(events + [s for _, _, s in servers_of(plugin_dir, manifest)]):
+        for rel in _PLUGIN_PATH.findall(text):
+            norm = posixpath.normpath(rel)
+            if not norm.startswith(".."):
+                found.add(norm)
+    return found
 
 
 # A program that runs the script or package named in its arguments. Reporting `node` alone hid

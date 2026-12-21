@@ -20,6 +20,8 @@ Use `kit:off` to pause a PR. Remove the label to resume.
 The observer skips drafts, forks and branches that target a secondary branch.
 It accepts PRs from owners, members and collaborators.
 For an unassigned failure, the observer asks the author to select one agent.
+It queues no repair when every failed check also failed on the default branch: an agent cannot fix main from the PR branch.
+An incomplete check list on either side counts as the PR's own failure.
 
 ## Run on a trusted host
 
