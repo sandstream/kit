@@ -11,7 +11,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readToolPaths, readToolRefusal } from "./install-gate-read-tools.js";
+import { readToolPaths, readToolRefusal, toolCallRefusal } from "./install-gate-read-tools.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const CLI = fileURLToPath(new URL("./cli.js", import.meta.url));
@@ -62,6 +62,15 @@ describe("readToolRefusal", () => {
   it("passes public keys, config and project files", () => {
     for (const path of ["~/.ssh/id_ed25519.pub", "~/.ssh/config", "~/.aws/config", "src/a.ts"])
       assert.equal(readToolRefusal(claudeRead(path)), null, path);
+  });
+});
+
+describe("toolCallRefusal", () => {
+  it("refuses a nested-agent MCP tool first, then a read tool, and passes the rest", () => {
+    const nested = toolCallRefusal({ tool_name: "mcp__t3__delegate_task", tool_input: {} });
+    assert.equal(nested?.refusal, "nested agent through an MCP tool");
+    assert.equal(toolCallRefusal(claudeRead("~/.ssh/id_rsa"))?.refusal, "reads a credential store");
+    assert.equal(toolCallRefusal(claudeRead("README.md")), null);
   });
 });
 

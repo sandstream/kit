@@ -46,16 +46,10 @@ export async function cmdGateBash(): Promise<boolean> {
   // Agent-agnostic command extraction (Claude/Codex/Amazon Q/Gemini tool_input.command,
   // Cursor top-level command, Cline run_commands `commands`) — shared pure helper. Cline sends
   // several commands in one call, and each one must pass.
-  // An MCP tool that starts or steers another agent (T3 Code's `delegate_task`, …): no shell
-  // command, but the same nested-agent refusal (src/orchestration-mcp-tools.ts).
-  // A read tool (Claude Code `Read`, Gemini `read_file`, …) on a credential file: the same
-  // refusal as `cat ~/.ssh/id_ed25519` (src/install-gate-read-tools.ts).
-  const { orchestrationRefusal } = await import("../orchestration-mcp-tools.js");
-  const { readToolRefusal } = await import("../install-gate-read-tools.js");
-  const nested = orchestrationRefusal(payload);
-  const early = nested
-    ? { reason: nested, refusal: "nested agent through an MCP tool" as const }
-    : readToolRefusal(payload);
+  // An MCP tool that starts or steers another agent, or a read tool on a credential file: no shell
+  // command, but the same refusals (src/orchestration-mcp-tools.ts, src/install-gate-read-tools.ts).
+  const { toolCallRefusal } = await import("../install-gate-read-tools.js");
+  const early = toolCallRefusal(payload);
   if (early) {
     const said = withNextStep(early.reason, early.refusal, "\n");
     const reason = `kit install-gate: BLOCKED: ${said}`;

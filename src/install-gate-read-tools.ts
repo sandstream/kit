@@ -21,6 +21,7 @@
 import { isCredentialFile } from "./install-gate-credential-files.js";
 import type { Refusal } from "./install-gate-next-step.js";
 import { credentialStoreRefusal } from "./install-gate-token-reads.js";
+import { orchestrationRefusal } from "./orchestration-mcp-tools.js";
 
 const READ_TOOLS = new Set(["Read", "read_file", "read_many_files", "read_files"]);
 const PATH_KEYS = ["file_path", "absolute_path", "filePath", "path", "paths", "file_paths"];
@@ -51,4 +52,14 @@ export function readToolRefusal(payload: unknown): Refusal | null {
   if (!file) return null;
   const tool = (payload as Payload).tool_name ?? (payload as Payload).preToolUse?.toolName;
   return credentialStoreRefusal(`${String(tool)} ${file}`);
+}
+
+/**
+ * The refusal `gate-bash` makes before it reads a shell command: an MCP tool that starts or steers
+ * another agent (`orchestration-mcp-tools`), then a read tool on a credential file. Null otherwise.
+ */
+export function toolCallRefusal(payload: unknown): Refusal | null {
+  const nested = orchestrationRefusal(payload);
+  if (nested) return { reason: nested, refusal: "nested agent through an MCP tool" };
+  return readToolRefusal(payload);
 }
