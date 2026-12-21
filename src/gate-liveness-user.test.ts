@@ -151,6 +151,7 @@ describe("checkGateLiveness with user-level gates", () => {
       const hooks = {
         PreToolUse: [
           { matcher: "Bash|PowerShell", hooks: [{ type: "command", command: cmd("gate-bash") }] },
+          { matcher: "^mcp__.*", hooks: [{ type: "command", command: cmd("gate-mcp") }] },
           { matcher: "Write|Edit", hooks: [{ type: "command", command: cmd("gate-env") }] },
         ],
         PreSkillShellCommand: [
@@ -217,6 +218,7 @@ async function withUserEgress(
     const hooks = {
       PreToolUse: [
         { matcher: "Bash|PowerShell", hooks: [{ type: "command", command: cmd("gate-bash") }] },
+        { matcher: "^mcp__.*", hooks: [{ type: "command", command: cmd("gate-mcp") }] },
         { matcher: "Write|Edit", hooks: [{ type: "command", command: cmd("gate-env") }] },
         { matcher: egressMatcher, hooks: [{ type: "command", command: cmd("gate-egress") }] },
       ],

@@ -258,6 +258,7 @@ export const PURE_READ_COMMANDS = [
   "gate-env",
   "gate-fs",
   "gate-limits",
+  "gate-mcp",
   "gha-audit",
   "governance",
   "guard-observe",

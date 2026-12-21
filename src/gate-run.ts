@@ -26,6 +26,7 @@ import {
   cmdGateEnv,
   cmdGateFs,
   cmdGateLimits,
+  cmdGateMcp,
   denyGateFault,
   runGateFailClosed,
 } from "./commands/gate.js";
@@ -37,6 +38,7 @@ const HANDLERS: Readonly<Record<string, () => Promise<boolean>>> = {
   "gate-egress": cmdGateEgress,
   "gate-fs": cmdGateFs,
   "gate-limits": cmdGateLimits,
+  "gate-mcp": cmdGateMcp,
 };
 
 /** The gate verb this entry answers itself, or undefined when the full CLI answers (another

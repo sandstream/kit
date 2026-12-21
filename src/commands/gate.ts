@@ -534,6 +534,19 @@ export async function cmdGateLimits(): Promise<boolean> {
   return await gateDeny("limits-gate", why);
 }
 
+/**
+ * `kit gate-mcp`: PreToolUse gate for MCP tools (src/gate-mcp.ts): refuses key material in the
+ * arguments and a forge tool that merges or approves. A payload it cannot read is refused.
+ */
+export async function cmdGateMcp(): Promise<boolean> {
+  const payload = await readHookPayload(true);
+  const { mcpGateRefusal } = await import("../gate-mcp.js");
+  const why = mcpGateRefusal(payload);
+  if (why === null) return true;
+  await auditGateDeny("gate-mcp", why, sessionIdOf(payload));
+  return await gateDeny("mcp-gate", why);
+}
+
 /** The per-session limits in `.kit.toml [governance.agent]`; none when there is no config. */
 async function configuredSessionLimits(): Promise<import("../session-limits.js").SessionLimits> {
   const { loadConfig } = await import("../config.js");

@@ -23,6 +23,7 @@ const GATE_SUBCOMMANDS = new Set([
   "gate-egress",
   "gate-fs",
   "gate-limits",
+  "gate-mcp",
 ]);
 
 /**
