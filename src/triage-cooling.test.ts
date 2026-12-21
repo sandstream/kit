@@ -22,6 +22,7 @@ import {
   triagedVersion,
   withCoolingLines,
   type CoolingDeps,
+  type OsvVuln,
 } from "./triage-cooling.js";
 import { parseTriageOutput, verdictPassed } from "./triage.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -117,6 +118,45 @@ describe("coolingCheck (pure, with an injected advisory lookup)", () => {
   it("reports an unknown publish time as not checked, never as fine", async () => {
     const r = await coolingCheck({ ...base, times: {} });
     assert.match(r.lines[0], /NOT CHECKED: cooling -- the registry gives no publish time/);
+  });
+
+  // OSV files PyPI advisories under ECOSYSTEM ranges, and may spell the name differently
+  // (GHSA-j8r2-6x86-q33q, PYSEC-2023-74). The waiver read only SEMVER ranges and exact names.
+  describe("a PyPI advisory", () => {
+    const GHSA = "GHSA-2222-3333-4444";
+    const record = (type: string, fixed: string): OsvVuln => ({
+      id: GHSA,
+      affected: [
+        {
+          package: { name: "Example_Pkg" },
+          ranges: [{ type, events: [{ introduced: "0" }, { fixed }] }],
+        },
+      ],
+    });
+    const pip = (advisory: OsvVuln) => {
+      const input = {
+        ...base,
+        pkg: "example-pkg",
+        current: "1.0.0",
+        currentFrom: "an installed dist-info",
+        currentInstalled: true,
+        pin: "==" as const,
+        ecosystem: "PyPI",
+        osv: async (_pkg: string, v: string) => (v === "1.0.0" ? [advisory] : []),
+      };
+      return coolingCheck(input);
+    };
+
+    it("waives the first release an ECOSYSTEM range names as fixed", async () => {
+      const r = await pip(record("ECOSYSTEM", "1.0.1"));
+      assert.equal(r.held, false);
+      assert.match(r.lines.join("\n"), new RegExp(`cooling: waived.*${GHSA}.*source: OSV`));
+    });
+
+    it("still names no fixed version for a GIT range, which names commits", async () => {
+      const r = await pip(record("GIT", "4f2a9c1e"));
+      assert.match(r.lines.join("\n"), new RegExp(`${GHSA} names no fixed version`));
+    });
   });
 
   it("does not print a newline or escape sequence from a version string", async () => {
