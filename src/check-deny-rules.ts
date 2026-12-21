@@ -2,9 +2,10 @@
  * The `deny rule liveness` row of `kit check`: are kit's Claude Code deny rules still where
  * `kit agent-config` wrote them?
  *
- * `kit agent-config` writes twelve deny rules (`KIT_DENY_RULES`: credential directories, `.env*`
- * with the `.env.example` carve-out, force push, `git reset --hard`) into the project
- * `.claude/settings.json`; `--user` writes the seven `Read(...)` ones into `~/.claude/settings.json`,
+ * `kit agent-config` writes fourteen deny rules (`KIT_DENY_RULES`: credential directories and
+ * `~/.kube/config`, `.env*` with the `.env.example` carve-out, force push, `git reset --hard`) into
+ * the project `.claude/settings.json`; `--user` writes the nine `Read(...)` ones into
+ * `~/.claude/settings.json`,
  * which this row does not read (the agent rule ledger does). kit-research
  * `prismor-always-allowed-rules-vs-kit` deleted five of them and added three allows to
  * `.claude/settings.local.json`, and no `kit check` row changed. `enforcement gate liveness`
@@ -17,6 +18,9 @@
  * - **Fails** when a kit deny rule is missing from `.claude/settings.json` (all of them count:
  *   fail closed, the set is fixed), or when that file no longer parses. The detail names each
  *   missing rule and the repair: `kit agent-config` appends the missing ones and keeps the rest.
+ * - **Warns** instead when every missing rule is one kit added after `kit agent-config` last ran
+ *   here (`ADDED_ON`, against the date in the marker; no marker counts as before): an install from
+ *   an older kit never had it, so nothing was removed. The repair is the same.
  * - **Overriding allows:** Claude Code applies deny rules before allow rules, so an allow in
  *   `.claude/settings.local.json` that matches a kit deny rule takes effect only once that deny
  *   rule is gone. Such an allow is named in the failure when its deny rule is missing, and named in
@@ -40,6 +44,12 @@ const NAME = "deny rule liveness";
 const SETTINGS = ".claude/settings.json";
 const LOCAL = ".claude/settings.local.json";
 const REPAIR = "Run: kit agent-config (it appends the missing deny rules and keeps the rest)";
+
+/** The day kit added a deny rule after the first twelve. A run before it could not write it. */
+const ADDED_ON: Readonly<Record<string, string>> = {
+  "Read(~/.azure/**)": "2026-12-21",
+  "Read(~/.kube/config)": "2026-12-21",
+};
 
 function readOrNull(path: string): string | null {
   try {
@@ -69,6 +79,40 @@ const fail = (detail: string): SecurityCheckResult => ({
   suggestion: REPAIR,
 });
 
+/** Whether `rule` is newer than the last `kit agent-config` run the marker records. */
+function addedSinceRun(rule: string, cwd: string): boolean {
+  const added = ADDED_ON[rule];
+  if (!added) return false;
+  const ran = (readOrNull(denyRulesMarkerPath(cwd)) ?? "").slice(0, 10);
+  return !/^\d{4}-\d{2}-\d{2}$/.test(ran) || ran <= added;
+}
+
+/**
+ * The row when rules are missing: a failure naming each one and any allow it lets through, or a
+ * warning when every missing rule is one kit added after `kit agent-config` last ran here.
+ */
+function missingRules(
+  missing: string[],
+  overrides: DenyOverride[],
+  cwd: string,
+): SecurityCheckResult {
+  const live = overrides.filter((o) => missing.includes(o.deny));
+  if (live.length > 0 || !missing.every((r) => addedSinceRun(r, cwd))) {
+    const allowed = live.length > 0 ? `; ${LOCAL} allows ${describeOverrides(live)}` : "";
+    return fail(
+      `${missing.length} of kit's deny rule(s) missing from ${SETTINGS}: ${missing.join(", ")}${allowed}`,
+    );
+  }
+  return {
+    category: "exposure",
+    name: NAME,
+    status: "warn",
+    severity: "medium",
+    detail: `${missing.length} deny rule(s) kit added after kit agent-config last ran here, not yet in ${SETTINGS}: ${missing.join(", ")}`,
+    suggestion: REPAIR,
+  };
+}
+
 /** The row. `cwd` is the governed root. */
 export async function checkKitDenyRules(cwd: string = process.cwd()): Promise<SecurityCheckResult> {
   const text = readOrNull(resolve(cwd, SETTINGS));
@@ -84,13 +128,7 @@ export async function checkKitDenyRules(cwd: string = process.cwd()): Promise<Se
   }
   const missing = missingKitDenyRules(lists?.deny ?? []);
   const overrides = overridesIn(cwd);
-  const live = overrides.filter((o) => missing.includes(o.deny));
-  if (missing.length > 0) {
-    const allowed = live.length > 0 ? `; ${LOCAL} allows ${describeOverrides(live)}` : "";
-    return fail(
-      `${missing.length} of kit's deny rule(s) missing from ${SETTINGS}: ${missing.join(", ")}${allowed}`,
-    );
-  }
+  if (missing.length > 0) return missingRules(missing, overrides, cwd);
   const inert =
     overrides.length > 0
       ? `; ${LOCAL} allows ${describeOverrides(overrides)}, inert while the deny rules stay`

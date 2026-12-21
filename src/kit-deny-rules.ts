@@ -40,6 +40,8 @@ const WITNESSES: Record<string, { tool: "Read" | "Bash"; call: string }> = {
   "Read(~/.aws/**)": { tool: "Read", call: "~/.aws/credentials" },
   "Read(~/.gnupg/**)": { tool: "Read", call: "~/.gnupg/private-keys-v1.d/key.key" },
   "Read(~/.config/gcloud/**)": { tool: "Read", call: "~/.config/gcloud/credentials.db" },
+  "Read(~/.azure/**)": { tool: "Read", call: "~/.azure/msal_token_cache.json" },
+  "Read(~/.kube/config)": { tool: "Read", call: "~/.kube/config" },
   "Read(.env)": { tool: "Read", call: ".env" },
   "Read(.env.*)": { tool: "Read", call: ".env.production" },
   "Bash(git push *--force*)": { tool: "Bash", call: "git push origin main --force" },
