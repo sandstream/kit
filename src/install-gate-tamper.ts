@@ -18,7 +18,7 @@
  * `--global-disable`), SELinux set permissive (`setenforce 0`) and the Linux host tampering in
  * `install-gate-tamper-linux.ts` (services stopped, `ufw disable`, `chattr +i`, boot and cron paths
  * written, system binaries replaced) and kit's cooling period turned off through the environment
- * (`install-gate-cooling-env.ts`). Allowed: read-only queries
+ * and kit's other switches (`install-gate-cooling-env.ts`). Allowed: read-only queries
  * (`Get-MpPreference`, `Get-MpComputerStatus`, `sc query`, `spctl --status`) and a control turned
  * back on. The twin rules for skill scripts are `skills/triage/scripts/script_rules.py`.
  *
@@ -195,7 +195,8 @@ export function tamperCommand(command: string): Tamper | null {
 
 /**
  * The gate's refusal for `decideBashGate`, read from the command with data-only here-documents
- * removed. kit's own cooling period switched off through the environment is one such control.
+ * removed. kit's own switches (the cooling period, elevation, prompts) set through the environment
+ * are such controls.
  */
 export function tamperRefusal(heredocs: { command: string; expansions: string[] }): string | null {
   const cooling = coolingSwitchRefusal(heredocs);
