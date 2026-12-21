@@ -1268,9 +1268,10 @@ function fetchedCodeRefusal(
   return releaseRefusal(probe.releaseChains ?? [], cwd) ?? skillFolderRefusal(heredocs, cwd);
 }
 
-/** Actions that leave the machine: forge tokens and secrets, the metadata service, env files as data. */
-function leavingRefusal(heredocs: { command: string; expansions: string[] }): Refusal | null {
-  return forgeTokenRefusal(heredocs) ?? exfilRefusal(heredocs);
+/** Tokens, secrets and env files leaving the machine; a computed command, which could be any action. */
+function leavingRefusal(command: string, heredocs: ReturnType<typeof splitHeredocs>) {
+  const leaving = forgeTokenRefusal(heredocs) ?? exfilRefusal(heredocs);
+  return leaving ?? computedSpawnRefusal(shellRunTexts(command), command);
 }
 
 async function gateVerdict(
@@ -1283,9 +1284,8 @@ async function gateVerdict(
     policyRefusal(command, heredocs, cwd) ??
     machineRefusal(heredocs) ??
     refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
-    leavingRefusal(heredocs) ??
-    (await remotePinRefusal(heredocs, cwd)) ??
-    computedSpawnRefusal(shellRunTexts(command), command);
+    leavingRefusal(command, heredocs) ??
+    (await remotePinRefusal(heredocs, cwd));
   if (policy) return refused(policy);
   const probe = parseInstallCommand(command);
   const release = fetchedCodeRefusal(probe, heredocs, cwd);
