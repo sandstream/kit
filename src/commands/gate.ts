@@ -48,12 +48,18 @@ export async function cmdGateBash(): Promise<boolean> {
   // several commands in one call, and each one must pass.
   // An MCP tool that starts or steers another agent (T3 Code's `delegate_task`, …): no shell
   // command, but the same nested-agent refusal (src/orchestration-mcp-tools.ts).
+  // A read tool (Claude Code `Read`, Gemini `read_file`, …) on a credential file: the same
+  // refusal as `cat ~/.ssh/id_ed25519` (src/install-gate-read-tools.ts).
   const { orchestrationRefusal } = await import("../orchestration-mcp-tools.js");
-  const orchestration = orchestrationRefusal(payload);
-  if (orchestration) {
-    const said = withNextStep(orchestration, "nested agent through an MCP tool", "\n");
+  const { readToolRefusal } = await import("../install-gate-read-tools.js");
+  const nested = orchestrationRefusal(payload);
+  const early = nested
+    ? { reason: nested, refusal: "nested agent through an MCP tool" as const }
+    : readToolRefusal(payload);
+  if (early) {
+    const said = withNextStep(early.reason, early.refusal, "\n");
     const reason = `kit install-gate: BLOCKED: ${said}`;
-    await auditGateDeny("gate-bash", orchestration, sessionIdOf(payload));
+    await auditGateDeny("gate-bash", early.reason, sessionIdOf(payload));
     if (stdoutDeny(reason)) return true;
     writeSync(2, `${reason}\n`);
     process.exit(2); // PreToolUse deny

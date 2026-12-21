@@ -61,6 +61,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "merges into the base branch": { command: "gh pr merge 1 --admin" },
   "reads or replaces the GitHub token": { command: "gh auth token" },
   "reads a forge token": { command: "printenv GH_TOKEN" },
+  "reads a credential store": { command: "cat ~/.ssh/id_ed25519" },
   "changes a secret": { command: "gh secret set TOKEN --body x" },
   "changes a configuration variable": { command: "gh variable set NAME --body x" },
   "runs or switches a workflow": { command: "gh workflow run ci.yml" },

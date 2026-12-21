@@ -29,6 +29,10 @@
  *     `perl -e`, `ruby -e`, `php -r`, `deno eval`, `bun -e`) whose code prints a name
  *     (`console.log(process.env.GH_TOKEN)`) or names a token file; and `~/.netrc` and
  *     `/proc/<pid>/environ` as token files.
+ *   - the same readers, `<` input and inline code on a home credential store (`home-credential-stores`:
+ *     SSH private keys, `~/.aws/credentials`, GnuPG, gcloud, Azure and `~/.kube/config`), refused as
+ *     "reads a credential store" (kit-research `ai-security-fundamentals-vs-kit`). Using the key
+ *     (`ssh -i ~/.ssh/id_ed25519 host`) passes.
  *
  * Not refused, on purpose: a bare `env`, `printenv` or `set`, which print every variable (too
  * common to refuse; `printenv >> .env` is refused by `install-gate-exfil`), and a pattern shorter
@@ -40,6 +44,7 @@
  */
 import { readThroughCarriers } from "./gate-bash-carriers.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
+import { homeCredentialStoreInCode, isHomeCredentialStore } from "./home-credential-stores.js";
 import { bin } from "./install-gate-hooks.js";
 import type { Refusal } from "./install-gate-next-step.js";
 
@@ -60,6 +65,8 @@ export const FORGE_TOKENS = [
 /** What was caught: the command as the refusal names it. */
 export interface TokenRead {
   named: string;
+  /** A home credential store (a private key or cloud credential), not a forge token. */
+  store?: boolean;
 }
 
 const NAMES = FORGE_TOKENS.join("|");
@@ -137,7 +144,10 @@ const PRINTS =
   /\b(?:console\.(?:log|error|info|warn|debug|dir)|process\.std(?:out|err)\.write|sys\.std(?:out|err)|print|println|printf|puts|say|echo|var_dump|print_r|pp|p)\b/;
 const NAMED = new RegExp(String.raw`(?<![A-Za-z0-9_])(?:${NAMES})(?![A-Za-z0-9_])`, "i");
 
-const hit = (named: string): TokenRead => ({ named });
+const hit = (named: string, store = false): TokenRead => (store ? { named, store } : { named });
+/** A token file or a home credential store, and which: a store read is refused as its own class. */
+const readable = (path: string) => isTokenFile(path) || isHomeCredentialStore(path);
+const storeHit = (named: string, path: string) => hit(named, !isTokenFile(path));
 const options = (args: string[]) => args.filter((a) => a.startsWith("-"));
 const operands = (args: string[]) => args.filter((a) => !a.startsWith("-"));
 
@@ -201,8 +211,8 @@ function gitRead(args: string[]): TokenRead | null {
 
 /** A reader whose operand is a token file. */
 function fileRead(head: string, args: string[]): TokenRead | null {
-  const file = READERS.has(head) ? args.find(isTokenFile) : undefined;
-  return file ? hit(`${head} ${file}`) : null;
+  const file = READERS.has(head) ? args.find(readable) : undefined;
+  return file ? storeHit(`${head} ${file}`, file) : null;
 }
 
 /** Inline interpreter code that prints a forge token or names a token file. */
@@ -212,13 +222,14 @@ function inlineRead(head: string, args: string[]): TokenRead | null {
   const code = at >= 0 ? (args[at + 1] ?? "") : "";
   if (!code) return null;
   const prints = NAMED.test(code) && (PRINTS.test(code) || /^(-p|--print)$/.test(args[at]!));
-  return prints || TOKEN_FILE_IN_CODE.test(code) ? hit(`${head} ${args[at]} …`) : null;
+  if (prints || TOKEN_FILE_IN_CODE.test(code)) return hit(`${head} ${args[at]} …`);
+  return homeCredentialStoreInCode(code) ? hit(`${head} ${args[at]} …`, true) : null;
 }
 
 /** `< file` input from a token file, wherever it stands (`while read l; do …; done < ~/.git-credentials`). */
 function redirectRead(command: string): TokenRead | null {
   for (const m of command.matchAll(/(?<![<])<(?![<(&])\s*["']?([^\s;&|<>"']+)/g))
-    if (TOKEN_FILE.test(m[1]!)) return hit(`< ${m[1]!}`);
+    if (readable(m[1]!)) return storeHit(`< ${m[1]!}`, m[1]!);
   return null;
 }
 
@@ -275,11 +286,22 @@ export function tokenReadRefusal(heredocs: {
 }): Refusal | null {
   const found = [heredocs.command, ...heredocs.expansions].map((c) => tokenRead(c)).find(Boolean);
   if (!found) return null;
+  if (found.store) return credentialStoreRefusal(found.named);
   return {
     reason:
       `prints a forge token or the file that stores one (${found.named}); the token reaches the ` +
       "transcript and every log of it, as with `gh auth token` (fail-closed)",
     refusal: "reads a forge token",
+  };
+}
+
+/** The refusal for reading a home credential store (`what` names the command or the tool call). */
+export function credentialStoreRefusal(what: string): Refusal {
+  return {
+    reason:
+      `prints or copies a credential store (${what}): a private key or cloud credential reaches ` +
+      "the transcript and every log of it (fail-closed)",
+    refusal: "reads a credential store",
   };
 }
 
