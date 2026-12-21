@@ -56,6 +56,10 @@ export const GIT_VALUE_OPTIONS = new Set([
 const COMMIT_VALUE_SHORTS = new Set(["m", "F", "c", "C", "t", "S", "u"]);
 const HOOK_FILES = /(^|[\\/])(\.git[\\/]hooks|\.husky)([\\/]|$)/;
 const FILE_EDITORS = new Set(["rm", "unlink", "mv", "chmod", "truncate", "shred"]);
+/** A path in `.git/hooks`, untracked and unreviewed. `.husky` files are tracked, so writes there pass. */
+export const GIT_HOOK_FILES = /(^|[\\/])\.git[\\/]hooks([\\/]|$)/;
+// Commands that write onto a file they name: an overwrite skips the hook as a delete does.
+const HOOK_WRITERS = new Set(["cp", "install", "ln", "tee", "dd", "sed", "perl"]);
 
 export function bin(word: string): string {
   return (word.split(/[\\/]/).pop() ?? "").replace(/\.exe$/i, "").toLowerCase();
@@ -139,7 +143,11 @@ function wrappedBypass(args: string[], depth: number): string | null {
   const husky = args.find(skipsHuskyHooks);
   if (husky) return husky;
   const k = args.findIndex(
-    (a) => bin(a) === "git" || SHELLS.has(bin(a)) || FILE_EDITORS.has(bin(a)),
+    (a) =>
+      bin(a) === "git" ||
+      SHELLS.has(bin(a)) ||
+      FILE_EDITORS.has(bin(a)) ||
+      HOOK_WRITERS.has(bin(a)),
   );
   return k < 0 ? null : segmentBypass(args.slice(k).map(quoteWord).join(" "), depth + 1);
 }
@@ -153,8 +161,41 @@ function shellStringBypass(args: string[], depth: number): string | null {
   return wrappedBypass(args, depth); // `cmd /c git commit --no-verify`: the command is its words
 }
 
+/** `> .git/hooks/x`, `x>>.git/hooks/x`: an unquoted redirect whose target is a git hook. */
+function redirectsOntoHook(raw: string[]): boolean {
+  return raw.some((word, i) => {
+    const m = /^[^'"]*?>{1,2}\|?(.*)$/s.exec(word);
+    if (!m || m[1]!.startsWith("&")) return false;
+    return GIT_HOOK_FILES.test(shellWordValue(m[1] || (raw[i + 1] ?? "")));
+  });
+}
+
+/** The file a writer changes: `tee`'s and `sed -i`'s operands, `dd of=`, `cp`/`install`/`ln`'s destination. */
+function writesOntoHook(head: string, args: string[]): boolean {
+  const operands = args.filter((a) => !a.startsWith("-"));
+  if (head === "tee") return operands.some((a) => GIT_HOOK_FILES.test(a));
+  if (head === "dd")
+    return args.some((a) => a.startsWith("of=") && GIT_HOOK_FILES.test(a.slice(3)));
+  if (head === "sed" || head === "perl") {
+    const inPlace = args.some((a) => /^-[A-Za-z]*i|^--in-place/.test(a));
+    return inPlace && operands.some((a) => GIT_HOOK_FILES.test(a));
+  }
+  const t = args.findIndex((a) => a === "-t" || a.startsWith("--target-directory"));
+  const target = t < 0 ? operands.at(-1) : (args[t]!.split("=")[1] ?? args[t + 1]);
+  return GIT_HOOK_FILES.test(target ?? "");
+}
+
+/** A redirect onto a hook, or a command that deletes, edits or overwrites one, named; or null. */
+function hookFileBypass(raw: string[], head: string, args: string[]): string | null {
+  if (redirectsOntoHook(raw)) return "a redirect onto a git hook";
+  if (FILE_EDITORS.has(head))
+    return args.some((a) => HOOK_FILES.test(a)) ? `${head} on a git hook` : null;
+  return HOOK_WRITERS.has(head) && writesOntoHook(head, args) ? `${head} onto a git hook` : null;
+}
+
 function segmentBypass(segment: string, depth: number): string | null {
-  const words = shellWords(segment).map(shellWordValue);
+  const raw = shellWords(segment);
+  const words = raw.map(shellWordValue);
   let i = 0;
   // Leading assignments (`HUSKY=0 git commit`) apply to the command they precede.
   for (; i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i]!); i++) {
@@ -162,10 +203,10 @@ function segmentBypass(segment: string, depth: number): string | null {
   }
   const head = bin(words[i] ?? "");
   const args = words.slice(i + 1);
+  const file = hookFileBypass(raw, head, args);
+  if (file) return file;
   if (head === "export") return args.find(skipsHuskyHooks) ?? null;
   if (head === "git") return gitBypass(args);
-  if (FILE_EDITORS.has(head))
-    return args.some((a) => HOOK_FILES.test(a)) ? `${head} on a git hook` : null;
   if (depth >= MAX_DEPTH) return null;
   if (WRAPPERS.has(head)) return wrappedBypass(args, depth);
   return SHELLS.has(head) || head === "eval" ? shellStringBypass(args, depth) : null;

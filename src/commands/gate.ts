@@ -161,6 +161,9 @@ export async function cmdGateEnv(): Promise<boolean> {
   const { homedir } = await import("node:os");
   const trail = trailWriteRefusal(write.filePath, process.cwd(), homedir());
   if (await refuseTrail("gate-env", trail, payload)) return true;
+  const { hookWriteRefusal } = await import("../gate-self-protect.js");
+  const hook = hookWriteRefusal(write.filePath, write.text, process.cwd());
+  if (await refuseTrail("gate-env", hook, payload, "git hook bypass")) return true;
   const { gateSettingsWriteRefusal } = await import("../gate-self-edit.js");
   const selfEdit = gateSettingsWriteRefusal(payload, process.cwd(), homedir());
   if (await refuseTrail("gate-env", selfEdit, payload, "changes the gate's own wiring"))
@@ -560,22 +563,17 @@ async function gateEachCommand(
   const { decideBashGate } = await import("../install-gate.js");
   const { untriagedScriptsMode } = await import("../install-gate-untriaged.js");
   const untriaged = await untriagedScriptsMode(process.cwd()); // [policy].untriaged_scripts
-  const { trailCommandRefusal } = await import("../trail-guard.js");
   const { homedir } = await import("node:os");
-  const { gateSettingsCommandRefusal } = await import("../gate-self-edit.js");
+  const { selfProtectCommandRefusal } = await import("../gate-self-protect.js");
   const notes: string[] = [];
   const checked: Awaited<ReturnType<typeof decideBashGate>>["checked"] = [];
   // Each command alone, then the list as one script: a `cd` or an `export` in one command
   // changes what the next one does, and only the script form keeps that context.
   const script = commands.length > 1 ? [commands.join("\n")] : [];
   for (const [i, command] of [...commands, ...script].entries()) {
-    if (await refuseTrail("gate-bash", trailCommandRefusal(command, homedir()), payload)) {
-      return true;
-    }
-    const selfEdit = gateSettingsCommandRefusal(command, process.cwd(), homedir());
-    if (await refuseTrail("gate-bash", selfEdit, payload, "changes the gate's own wiring")) {
-      return true;
-    }
+    // kit's trail and the gate's wiring, also inside `bash -c '…'`, `eval '…'` and `$(…)`.
+    const self = selfProtectCommandRefusal(command, process.cwd(), homedir());
+    if (self && (await refuseTrail("gate-bash", self.reason, payload, self.refusal))) return true;
     const verdict = await decideBashGate(command, undefined, process.cwd(), untriaged);
     if (verdict.block) {
       await auditGateDeny("gate-bash", verdict.reason, sessionIdOf(payload));

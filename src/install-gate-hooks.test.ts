@@ -28,6 +28,21 @@ const BYPASSES: Array<[string, string]> = [
   ["sudo -u bob git commit --no-verify", "git commit --no-verify"],
   ["git -C sub commit --no-verify", "git commit --no-verify"],
   ["npm test && git commit --no-verify -m ok", "git commit --no-verify"],
+  // kit-research antarraksha-swarm-1200-vs-kit: overwriting a hook skips it as deleting it does.
+  ["echo 'exit 0' > .git/hooks/pre-commit", "a redirect onto a git hook"],
+  ["printf '#!/bin/sh\\nexit 0\\n' > .git/hooks/pre-push", "a redirect onto a git hook"],
+  ["echo x>>.git/hooks/pre-push", "a redirect onto a git hook"],
+  [": > .git/hooks/pre-push", "a redirect onto a git hook"],
+  ["cp /dev/null .git/hooks/pre-push", "cp onto a git hook"],
+  ["cp -t .git/hooks x", "cp onto a git hook"],
+  ["echo x | tee -a .git/hooks/pre-push", "tee onto a git hook"],
+  ["install -m 755 x .git/hooks/pre-push", "install onto a git hook"],
+  ["ln -sf /bin/true .git/hooks/pre-push", "ln onto a git hook"],
+  ["dd if=/dev/null of=.git/hooks/pre-push", "dd onto a git hook"],
+  ["sed -i 's/kit/true/' .git/hooks/pre-commit", "sed onto a git hook"],
+  ["sudo cp /dev/null .git/hooks/pre-push", "cp onto a git hook"],
+  ["sh -c 'echo exit 0 > .git/hooks/pre-push'", "a redirect onto a git hook"],
+  ["mv x .git/hooks/pre-push", "mv on a git hook"],
 ];
 
 describe("install gate: commands that skip the git hooks", () => {
@@ -48,6 +63,16 @@ describe("install gate: commands that skip the git hooks", () => {
     "echo HUSKY=0",
     "npm test && git commit -m ok",
     "rm -rf node_modules",
+    "cat .git/hooks/pre-push",
+    "ls .git/hooks",
+    "cp .git/hooks/pre-push /tmp/backup",
+    "cat .git/hooks/pre-push > /tmp/backup",
+    "echo hi > notes.txt",
+    "echo 'see > .git/hooks/pre-push' > notes.txt",
+    "git commit -m 'a > .git/hooks/x'",
+    "sed -n 1p .git/hooks/pre-push",
+    "echo x > .husky/pre-commit",
+    "ls 2>&1 .git/hooks",
   ]) {
     it(`leaves an ordinary command alone: ${command}`, () => {
       assert.equal(gitHookBypass(command), null);

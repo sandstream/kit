@@ -655,6 +655,33 @@ export function runnerTools(commands: readonly string[]): Set<string> {
   );
 }
 
+/**
+ * The command and every command hidden in it that a shell runs (`$(…)`, backticks, `sh -c '…'`,
+ * `eval '…'`, `<<<`), whitespace-normalized, bounded so a wrapper cannot smuggle a command past
+ * the splitter. Here-document bodies are data unless a shell eats them; an unquoted delimiter's
+ * command substitutions come back as separate commands (`splitHeredocs`). Pure.
+ */
+export function shellRunTexts(command: string): string[] {
+  const seen = new Set<string>();
+  const { command: kept, expansions } = splitHeredocs(command);
+  const queue = [kept, ...expansions];
+  // A head cursor, NOT queue.shift() (O(N) per dequeue), and each distinct nested command is
+  // enqueued once: `$(npm i evil)` repeated must stay linear on the PreToolUse hot path.
+  const queued = new Set<string>(queue);
+  let head = 0;
+  while (head < queue.length && seen.size < 64) {
+    const cmd = normalizeShellWhitespace(queue[head++]);
+    if (seen.has(cmd)) continue;
+    seen.add(cmd);
+    for (const nested of nestedCommands(cmd)) {
+      if (queued.has(nested)) continue;
+      queued.add(nested);
+      queue.push(nested);
+    }
+  }
+  return [...seen];
+}
+
 export function parseInstallCommand(command: string): InstallProbe {
   const probe: InstallProbe = {
     isInstall: false,
@@ -676,34 +703,7 @@ export function parseInstallCommand(command: string): InstallProbe {
   }
   probe.notes.push(...fetchedScripts.notes);
 
-  // Scan the command AND any commands hidden in $(…)/backticks/`-c '…'`, bounded
-  // so a wrapper (`sh -c '…'`, `$(…)`) can't smuggle an install past the splitter.
-  const seen = new Set<string>();
-  // Here-document bodies are data unless a shell eats them. Their genuinely-executing parts (an
-  // unquoted delimiter's command substitutions) come back as separate commands to scan. See
-  // `splitHeredocs` — without this, every line of a `gh pr create --body "$(cat <<'EOF' …)"`
-  // was scanned as a command, and prose mentioning `npx tsc` was blocked as an install.
-  const heredocs = splitHeredocs(command);
-  const queue: string[] = [heredocs.command, ...heredocs.expansions];
-  // Dequeue with a head cursor, NOT queue.shift(): shift() is O(N) on a large array, and the
-  // `seen` cap doesn't bound the array — a command with many identical nested items (e.g.
-  // `$(npm i evil)` repeated) enqueues N duplicates that are shifted-and-skipped, giving O(N²)
-  // on the PreToolUse hot path. A cursor makes each dequeue O(1); only-push-unseen keeps the
-  // array near-linear in the input.
-  const queued = new Set<string>(queue);
-  let head = 0;
-  while (head < queue.length && seen.size < 64) {
-    const cmd = normalizeShellWhitespace(queue[head++]);
-    if (seen.has(cmd)) continue;
-    seen.add(cmd);
-    // Enqueue each distinct nested command once — a command with N identical nested items
-    // (`$(npm i evil)` repeated) must not push N duplicates that keep the array growing.
-    for (const nested of nestedCommands(cmd)) {
-      if (!queued.has(nested)) {
-        queued.add(nested);
-        queue.push(nested);
-      }
-    }
+  for (const cmd of shellRunTexts(command)) {
     for (const segment of shellSegments(cmd)) scanSegment(segment, probe);
     notePipedPayloads(cmd, probe);
     probe.releaseChains!.push(...releaseChains(cmd));

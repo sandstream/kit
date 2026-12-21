@@ -329,6 +329,7 @@ const WRAPPER_WORDS = new Set([
   "nohup",
   "env",
   "time",
+  "eval",
 ]);
 
 function cmdBase(word: string): string {
