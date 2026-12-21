@@ -215,6 +215,40 @@ describe("kit gate-egress: bare-host network tools (subprocess)", () => {
   });
 });
 
+describe("kit gate-egress: program text fed to a shell (subprocess)", () => {
+  // kit-research nadella-fire-physics-vs-kit: `bash -c '…'` was read one level in, but a
+  // here-string, an `eval` argument and a literal piped into a shell were not, and passed.
+  it("reads a here-string, an eval argument and a literal piped into a shell", () => {
+    for (const command of [
+      "bash <<< 'nc other.example 80'",
+      'bash<<<"nc other.example 80"',
+      "eval 'nc other.example 80'",
+      "echo 'nc other.example 80' | bash",
+      "echo 'ssh other.example' | sh",
+      "printf 'nslookup x.other.example' | bash",
+      "printf 'nc %s 80\\n' other.example | bash",
+      "echo -n 'nc other.example 80' |& bash -s",
+    ]) {
+      const r = runGate("gate-egress", bash(command));
+      assert.equal(r.status, 2, command);
+      assert.match(r.stderr, /outside the signed egress scope: .*other\.example/, command);
+    }
+  });
+
+  it("passes the same text when no shell runs it", () => {
+    for (const command of [
+      "echo 'nc other.example 80' > notes.txt",
+      "echo 'nc other.example 80' | cat",
+      "cat <<< 'nc other.example 80'",
+      "echo hi | cat",
+      "ls -la",
+      "git status",
+    ]) {
+      assert.equal(runGate("gate-egress", bash(command)).status, 0, command);
+    }
+  });
+});
+
 describe("kit gate-egress: bare addresses to curl/wget (subprocess)", () => {
   // Owner decision 2026-11-26: `curl 10.0.0.5` and `curl localhost:3000` passed with no verified
   // scope, where `curl http://127.0.0.1` was denied.
