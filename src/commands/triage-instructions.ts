@@ -36,7 +36,8 @@ function completeVerdict(scan: InstructionScan): string {
   return `${warnings ? c.yellow : c.green}no finding${warned}${c.reset}`;
 }
 
-function render(scan: InstructionScan, present: string[]): void {
+/** README files are skipped only in a folder scan; a README named on the command line is read. */
+function render(scan: InstructionScan, present: string[], isDir: boolean): void {
   console.log(`${c.bold}kit triage instructions${c.reset}: ${scan.root}`);
   if (scan.files.length === 0 && scan.complete) {
     console.log(
@@ -58,7 +59,7 @@ function render(scan: InstructionScan, present: string[]): void {
     ? `${c.red}incomplete scan (${scan.findings.length} finding(s))${c.reset}`
     : completeVerdict(scan);
   console.log(`\n  ${filesReadPhrase(scan, "instruction file(s)")}: ${verdict}.`);
-  console.log(`  ${c.dim}${INSTRUCTION_SCAN_FLOOR} ${NOT_READ}${c.reset}`);
+  console.log(`  ${c.dim}${INSTRUCTION_SCAN_FLOOR}${isDir ? ` ${NOT_READ}` : ""}${c.reset}`);
   if (present.length > 0)
     console.log(`  ${c.yellow}!${c.reset} present here and not read: ${present.join(", ")}`);
 }
@@ -105,8 +106,12 @@ export async function cmdTriageInstructions(args: string[]): Promise<boolean> {
   const display = displayScan(scan);
   if (json)
     console.log(
-      JSON.stringify({ ...display, notRead: NOT_READ, presentNotRead: present }, null, 2),
+      JSON.stringify(
+        { ...display, notRead: isDir ? NOT_READ : undefined, presentNotRead: present },
+        null,
+        2,
+      ),
     );
-  else render(display, present);
+  else render(display, present, isDir);
   return scan.complete && failingFindings(scan).length === 0;
 }
