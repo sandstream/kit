@@ -668,8 +668,8 @@ export function shellRunTexts(command: string): string[] {
   // A head cursor, NOT queue.shift() (O(N) per dequeue), and each distinct nested command is
   // enqueued once: `$(npm i evil)` repeated must stay linear on the PreToolUse hot path.
   const queued = new Set<string>(queue);
-  let head = 0;
-  while (head < queue.length && seen.size < 64) {
+  let [head, read] = [0, 0]; // the bound is on text read, not on how many commands a script nests
+  while (head < queue.length && (read += queue[head]!.length) < 6_400_000) {
     const cmd = normalizeShellWhitespace(queue[head++]);
     if (seen.has(cmd)) continue;
     seen.add(cmd);

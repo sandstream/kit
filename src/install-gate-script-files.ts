@@ -29,13 +29,23 @@ import { delimiter, join } from "node:path";
 import { HEREDOC_SHELL_CONSUMER, splitHeredocs } from "./install-gate-heredoc.js";
 import type { Refusal, RefusalClass } from "./install-gate-next-step.js";
 import type { Scope } from "./install-gate-script-paths.js";
-import { readScript, type ScriptRead } from "./install-gate-script-read.js";
+import { MAX_SCRIPT_BYTES, readScript, type ScriptRead } from "./install-gate-script-read.js";
 import { SCRIPT_NAME, scriptRefs, type ScriptRef } from "./install-gate-script-refs.js";
 import { plainScript } from "./install-gate-script-text.js";
 import type { GateDeps, GateVerdict } from "./triage-gate.js";
 
 const MAX_NESTING = 4;
 const MAX_FILES = 64;
+/** The longest text the gate's readers read; past it they find nothing, so kit refuses instead. */
+const MAX_TEXT = 100_000;
+/** `cmd /c` and PowerShell bodies are read this far into a line (`install-gate-shells`). */
+const LONG_WINDOWS_LINE = /^(?=.{4000})(?=.*\b(?:cmd|powershell|pwsh)\b)/im;
+
+/** Why the gate would read only part of `text`, or null. */
+function readInPart(text: string): string | null {
+  if (text.length > MAX_TEXT) return `is over ${MAX_TEXT} characters with its variables written in`;
+  return LONG_WINDOWS_LINE.test(text) ? "runs cmd or PowerShell on a line too long to read" : null;
+}
 
 /** A script a command runs: its text and where, or why kit cannot read it. */
 export type ScriptRun =
@@ -125,7 +135,7 @@ class Collector {
     const body = ref.changed?.body ?? null;
     const read: ScriptRead =
       body !== null
-        ? { kind: "text", text: body, real: ref.path }
+        ? writtenScript(body, ref.path)
         : readScript(onPath(ref), ref.use, /\b(?:chmod|install)\b/.test(command));
     const changed = changedFirst(ref, read.kind === "missing");
     // A program that is not a shell script is not this gate's, changed or not.
@@ -148,8 +158,7 @@ class Collector {
       return this.refuse(ref, `is nested more than ${MAX_NESTING} scripts deep`);
     if (this.seen.size > MAX_FILES)
       return this.refuse(ref, `is past the ${MAX_FILES} scripts kit reads`);
-    const run = { name: ref.word, text: read.text, dir: scope.dir ?? undefined };
-    this.runs.push(run);
+    const at = this.runs.push({ name: ref.word, text: "", dir: scope.dir ?? undefined }) - 1;
     // A script that is started has variables of its own; a sourced one shares the caller's.
     const sourced = ref.use === "source";
     const zero = sourced ? scope.zero : ref.path;
@@ -159,9 +168,19 @@ class Collector {
       { dir: scope.dir, home: this.home, vars, self: ref.path, zero },
       depth + 1,
     );
-    run.text = plainScript(read.text, vars); // the walk above filled `vars`
+    const text = plainScript(read.text, vars); // the walk above filled `vars`
+    const part = readInPart(text);
+    this.runs[at] = part
+      ? { name: ref.word, refused: unreadableScript(ref.word, part) }
+      : { name: ref.word, text, dir: scope.dir ?? undefined };
   }
 }
+
+/** A here-document the command writes to the script's path, held to the same size as a file. */
+const writtenScript = (text: string, real: string): ScriptRead =>
+  Buffer.byteLength(text) > MAX_SCRIPT_BYTES
+    ? { kind: "unreadable", why: `is larger than ${MAX_SCRIPT_BYTES / 1024} KiB` }
+    : { kind: "text", text, real };
 
 /** The refusal of a script kit cannot read. */
 function unreadableScript(name: string, why: string): Refusal {
@@ -173,7 +192,11 @@ function unreadableScript(name: string, why: string): Refusal {
 
 /** Each script file `command` runs in `cwd`, in order, nested ones after the script that runs them. */
 export function commandScripts(command: string, cwd: string, home = homedir()): ScriptRun[] {
-  if (!command || command.length > 100_000) return [];
+  if (!command) return [];
+  if (command.length > MAX_TEXT) {
+    const why = `is over ${MAX_TEXT} characters`;
+    return [{ name: "the command", refused: unreadableScript("the command", why) }];
+  }
   const collector = new Collector(home);
   collector.collect(command, { dir: cwd, home, vars: new Map(), self: null, zero: null }, 0);
   return collector.runs;

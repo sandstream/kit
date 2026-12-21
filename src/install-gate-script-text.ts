@@ -35,7 +35,7 @@ function heredocsEnd(text: string, line: string, at: number, unclosed: Set<strin
 
 /** `$NAME` or `${NAME}` at `i`: the name and where it ends. */
 function reference(text: string, i: number): { name: string; end: number } | null {
-  const m = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/.exec(text.slice(i, i + 80));
+  const m = /^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))/.exec(text.slice(i, i + 1_000));
   return m ? { name: m[1] ?? m[2]!, end: i + m[0].length } : null;
 }
 

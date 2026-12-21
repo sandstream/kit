@@ -82,8 +82,9 @@ class Walk {
   }
 
   text(text: string, scope: Scope, depth: number): void {
-    if (depth > MAX_WALK) return;
+    if (depth > MAX_WALK) return this.unknown("shell", "a command nested this deep", scope);
     const masked = maskSubstitutions(text);
+    if (masked.unread) this.unknown("shell", "a command in an unclosed substitution", scope);
     masked.text = withoutCasePatterns(masked.text);
     const outer: (string | null)[] = [];
     for (const stages of shellPipelines(withoutArrays(masked.text)))

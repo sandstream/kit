@@ -16,6 +16,8 @@ export interface Masked {
   text: string;
   /** The body of each substitution, and its text as written. */
   bodies: { body: string; raw: string }[];
+  /** More unclosed substitutions than are searched for: what they hold was not read. */
+  unread: boolean;
 }
 
 /** Substitutions inside quotes inside substitutions: past this depth the text is read as unclosed. */
@@ -82,7 +84,7 @@ class Masking {
 
   run(): Masked {
     while (this.i < this.text.length) if (!this.substitution()) this.character();
-    return { text: this.out, bodies: this.bodies };
+    return { text: this.out, bodies: this.bodies, unread: this.unclosed >= MAX_UNCLOSED };
   }
 
   private substitution(): boolean {
