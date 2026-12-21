@@ -30,12 +30,16 @@
  * (`ping -n` on Windows and Linux, `nc -c` in ncat and OpenBSD nc) consumes the next word only when
  * that word is not host-shaped, so the reading fails closed.
  *
+ * Mail tools (`mail`, `mailx`, `s-nail`, `mutt`, `sendmail`, `msmtp`, `swaks`) name their target
+ * as a recipient address; `mail-hosts.ts` reads the address's domain.
+ *
  * Still not a boundary: a host in a variable, a file of targets (`nmap -iL hosts.txt`), a tool
  * not listed here, or a program that opens its own sockets passes. Pure and deterministic.
  */
 import { unwrapCommandWrappers } from "../install-gate-wrappers.js";
 import { shellPipelines, shellWords, shellWordValue } from "../install-gate-words.js";
 import { expandCurlGlob } from "./curl-glob.js";
+import { addMailHosts } from "./mail-hosts.js";
 
 /** How a tool names its target: every positional, every positional as a URL (no address
  *  ranges), the first one, `[user@]host:path` words (scp), socat address specs, or only through
@@ -422,10 +426,19 @@ function literalOutput({ tool, args }: Stage): string | null {
 /**
  * Hosts in one pipeline stage. A shell reads its program from `-c`, else from stdin: a
  * here-string, or the literal output of an `echo`/`printf` piped into it (`stdin`). `eval` runs
- * its arguments as a program. Each is read one level in, as `bash -c` is.
+ * its arguments as a program. Each is read one level in, as `bash -c` is. A mail tool's message
+ * may also come from a here-document (`heredoc`), where `To:` lines name its recipients.
  */
-function stageHosts(stage: Stage, stdin: string | null, hosts: Set<string>, depth: number) {
+function stageHosts(
+  stage: Stage,
+  stdin: string | null,
+  hosts: Set<string>,
+  depth: number,
+  heredoc: string | null,
+) {
   const { tool, args } = stage;
+  const mailInput = stage.hereString ?? stdin ?? heredoc;
+  if (addMailHosts(tool, args, mailInput, hosts, bareTargetHost)) return;
   if (tool === "eval" || SHELLS.has(tool)) {
     const program =
       tool === "eval" ? args.join(" ") : (shellProgram(args) ?? stage.hereString ?? stdin);
@@ -437,12 +450,16 @@ function stageHosts(stage: Stage, stdin: string | null, hosts: Set<string>, dept
   addTargets(tool, spec, args, hosts);
 }
 
+/** A here-document (`<<EOF`) in a stage: its text is in `command`, so a mail tool reads all of it. */
+const hereDocument = (stage: Stage, command: string) =>
+  stage.args.some((a) => /^<<[^<]/.test(a)) ? command : null;
+
 function commandHosts(command: string, hosts: Set<string>, depth: number): void {
   for (const pipeline of shellPipelines(command)) {
     let stdin: string | null = null;
     for (const segment of pipeline) {
       const stage = parseStage(segment);
-      stageHosts(stage, stdin, hosts, depth);
+      stageHosts(stage, stdin, hosts, depth, hereDocument(stage, command));
       stdin = literalOutput(stage);
     }
   }
@@ -458,6 +475,7 @@ export function addBareToolHosts(command: string, hosts: Set<string>): void {
 export function addBareToolHostsFromArgs(args: readonly string[], hosts: Set<string>): void {
   const tool = (args[0] ?? "").replaceAll("\\", "/").split("/").pop()!.toLowerCase();
   const name = tool.replace(/\.exe$/, "");
+  if (addMailHosts(name, args.slice(1), null, hosts, bareTargetHost)) return;
   const spec = Object.hasOwn(TOOLS, name) ? TOOLS[name] : undefined;
   if (!spec) return;
   addTargets(name, spec, args.slice(1), hosts);
