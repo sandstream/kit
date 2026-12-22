@@ -307,22 +307,20 @@ function tempInProject(dir: string | undefined): boolean {
 /** The text of each script that is sourced, by the word that names it; null when kit cannot read it. */
 export type Sourced = ReadonlyMap<string, readonly string[] | null>;
 
+/** The words `text` sources by, or null when one of `commands` hides what it sets. */
+const sourcedWords = (commands: readonly Command[]): string[] | null =>
+  commands.some(hidden) ? null : commands.filter(sources).map((c) => c.words[1]?.text ?? "");
+
 /** The texts that share a shell with the block `to` of `script`, or null when one is not known. */
 function sharing(script: ScriptText, to: Block, sourced: Sourced): ScriptText[] | null {
   const out = [script];
   const seen = new Set<string>();
   for (const text of out) {
-    for (const command of text.commands) {
-      if (text === script && !reaches(command, to)) continue;
-      if (hidden(command)) return null;
-      if (!sources(command)) continue;
-      const word = command.words[1]?.text ?? "";
-      if (seen.has(word)) continue;
-      seen.add(word);
-      const texts = sourced.get(word)?.map(scriptCommands);
-      if (!texts || texts.includes(null)) return null;
-      out.push(...(texts as ScriptText[]));
-    }
+    const words = sourcedWords(text.commands.filter((c) => text !== script || reaches(c, to)));
+    const fresh = words?.filter((word) => !seen.has(word) && seen.add(word));
+    const texts = fresh?.flatMap((word) => sourced.get(word)?.map(scriptCommands) ?? [null]);
+    if (!texts || texts.includes(null)) return null;
+    out.push(...(texts as ScriptText[]));
   }
   return out;
 }

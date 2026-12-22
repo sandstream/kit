@@ -68,9 +68,7 @@ export async function cmdGateBash(): Promise<boolean> {
     process.exit(2); // PreToolUse deny
   }
   const commands = extractCommandsFromHookPayload(payload);
-  if (commands.length === 0) {
-    return stdoutAllow(); // no shell command in this tool call → allow
-  }
+  if (commands.length === 0) return stdoutAllow(); // no shell command in this tool call
   const passed = await gateEachCommand(commands, payload);
   if (passed === true) return true;
   const { checked, notes, notices } = passed;
