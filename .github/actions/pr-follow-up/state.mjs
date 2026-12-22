@@ -50,6 +50,16 @@ export function failsOnlyLikeBase(pr) {
   return Boolean(head?.length && base && head.every((name) => base.includes(name)));
 }
 
+/** Whether the PR is still this agent's at the head and branch it claimed. The base may have moved. */
+export function heldBy(pr, repo, agent, head, branch) {
+  return (
+    eligible(pr, repo) &&
+    assignment(pr) === agent &&
+    pr.headRefOid === head &&
+    pr.headRefName === branch
+  );
+}
+
 export function inspect(pr, repo) {
   if (!eligible(pr, repo)) return null;
   const agent = assignment(pr);

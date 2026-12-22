@@ -126,6 +126,17 @@ it("keeps absent, empty, clean and unreadable fixture outcomes honest", async (t
     "skip",
   );
   assert.equal((await checkMemoryInjection({ dbPath, detect })).status, "skip");
+  // As another kit process leaves it between making the file and committing its tables.
+  const creating = join(root, "creating.db");
+  const starting = new DatabaseSync(creating);
+  try {
+    starting.exec("PRAGMA journal_mode = WAL");
+    assert.equal((await checkMemoryInjection({ dbPath: creating, detect })).status, "skip");
+    starting.exec("BEGIN IMMEDIATE; CREATE TABLE messages (id INTEGER PRIMARY KEY, content TEXT)");
+    assert.equal((await checkMemoryInjection({ dbPath: creating, detect })).status, "skip");
+  } finally {
+    starting.close();
+  }
   const db = new DatabaseSync(dbPath);
   try {
     db.exec("UPDATE messages SET quarantined = 0");

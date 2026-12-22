@@ -51,15 +51,19 @@ kit pr-worker remove codex agy
 The command makes a separate checkout of the default branch for each worker and updates it before each run.
 It runs every five minutes, one run at a time, and keeps a private log. Each run starts at most one repair.
 It wires kit's gates for the agent there, and a run without them starts nothing and claims nothing.
-A Codex worker also needs your trust answer in Codex and network in its sandbox. `status` says what is missing.
+A Codex worker also needs your trust answer in Codex. `status` says what is missing.
+Codex only edits files, without network or write access to `.git`. The script checks, commits and pushes for it.
+See [how Codex repairs are checked](../../../docs/PR_WORKER.md) and `checks.json`, which names what runs here and what CI does.
 Add `claude` only when no Claude cloud session watches the same pull requests. Otherwise both push to one branch.
 
 To schedule a worker another way, run this every five minutes, one run at a time per worker.
 Set the trusted checkout as the working directory and keep its logs private.
 
 ```sh
-node .github/actions/pr-follow-up/follow-up.mjs work sandstream/kit codex
+node .github/actions/pr-follow-up/follow-up.mjs work sandstream/kit agy
 ```
+
+Codex repairs need the folders and the kit that `kit pr-worker` sets up, and stop without them.
 
 A worker checks the current PR, agent, head and base before it starts a new session.
 It checks the result on GitHub after the session ends.

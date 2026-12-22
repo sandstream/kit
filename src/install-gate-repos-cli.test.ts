@@ -89,8 +89,11 @@ it("refuses unresolved npm runner calls through the compiled CLI", () => {
       `${prefix}${prefix.endsWith("=") ? "" : " "}'skills add https://foreign.example/owner/repo'`,
     );
     assert.equal(result.status, 2, result.stderr);
-    // The source is named first; install-gate-runners.test.ts holds the `runner-command:` reason.
-    assert.match(result.stderr, /unsupported repository source: https:\/\/foreign\.example/);
+    // `npm exec` reads the call text, so it names the source; `npx --call` names the runner.
+    assert.match(
+      result.stderr,
+      /unsupported repository source: https:\/\/foreign\.example|runner-command:/,
+    );
     assert.doesNotMatch(result.stderr, /FIXTURE_TRIAGE/);
   }
   const unresolved = gate("npm exec --package=skills --call 'echo fixture'");
