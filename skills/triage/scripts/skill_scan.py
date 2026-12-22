@@ -555,6 +555,7 @@ def _scan_other_files(rep, skill_dir, skill_md, label="", signals=None):
             _judge_skill_file(rep, plugin, f"{label}{rel}", body, signals)
     rep.fact(f"{label}scanned {read} other file(s) in the skill directory")
     binaries.report_unread(rep, skill_dir, unread, label)
+    _sibling("hidden_code.py").shipped_packages(rep, skill_dir, label)
 
 
 def _judge_skill_file(rep, plugin, where, body, signals):
