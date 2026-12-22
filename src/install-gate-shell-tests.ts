@@ -15,8 +15,11 @@
  * - What stands after `&&`, `||` or a new line stays in the text when it starts with a literal word
  *   (`[[ a || npm == x ]]` runs npm in dash). Only an operand that starts with a variable goes.
  *
- * Only a test that starts a command, outside quotes, and that ends is taken out. Pure.
+ * Only a test that starts a command, outside quotes and comments, and that ends is taken out. A
+ * quoted text with a separator and a word in it (`' ; npm i x ; '`) keeps the test in the text: with
+ * one quote miscounted before it, such as in a here-document, it is a command and not a quote. Pure.
  */
+import { quoteAfter, walkUnquoted } from "./install-gate-shell-commands.js";
 
 /** What stands before a command: a separator, a brace, or a keyword. */
 const STARTS = /(?:^|[\n;&|({]|(?:^|[\s;&|({])(?:if|elif|while|until|then|else|do|!))[ \t]*$/;
@@ -27,10 +30,10 @@ const MAX_TEST = 1_000;
 
 /** The index after the quoted text that opens at `i`, or -1. */
 function afterQuote(text: string, i: number): number {
-  const quote = text[i]!;
+  const quote = quoteAfter("", text, i);
   for (let k = i + 1; k < text.length; k++) {
-    if (text[k] === "\\" && quote === '"') k++;
-    else if (text[k] === quote) return k + 1;
+    if (text[k] === "\\" && quote !== "'") k++;
+    else if (!quoteAfter(quote, text, k)) return k + 1;
   }
   return -1;
 }
@@ -60,6 +63,9 @@ function afterGroup(text: string, open: number): number {
   return -1;
 }
 
+/** A quoted text that would be a command if its quotes were the other way around. */
+const QUOTED_COMMAND = /^['"][^]*[;&|\n`]\s*[^\s;&|][^]*['"]$/;
+
 /**
  * The operands between `&&`, `||` and new lines, or null when something stands there that a test
  * cannot hold. `^(a|b)$` and `@(a|b)` are part of a word, and no command to a shell without `[[`.
@@ -73,6 +79,7 @@ function operands(test: string): string[] | null {
     if (two === "&&" || two === "||") to = i + 2;
     else if (/^(?:[;&`]|[<>]\()/.test(two)) return null;
     else if (two[0] === "|" && !/^\S\|\S$/.test(test.slice(i - 1, i + 2))) return null;
+    else if (to > i + 1 && QUOTED_COMMAND.test(test.slice(i, to))) return null;
     if (/^(?:&&|[|\n])/.test(two)) out.push("");
     else if (two[0] === "(" && !/^[\s!(]*$/.test(out.at(-1)!)) {
       to = afterGroup(test, i);
@@ -144,15 +151,12 @@ export function withoutTests(text: string): string {
   if (!/\[\[|\(\(/.test(text)) return text;
   let out = "";
   let from = 0;
-  for (let i = 0; i < text.length;) {
+  walkUnquoted(text, (i) => {
     const test = testAt(text, i);
-    if (test) {
-      out += text.slice(from, i) + test.left;
-      from = i = test.end;
-      continue;
-    }
-    i = next(text, i);
-    if (i <= 0) break; // a quote that never closes: the rest stays as it is
-  }
+    if (!test) return -1;
+    out += text.slice(from, i) + test.left;
+    from = test.end;
+    return from;
+  });
   return out + text.slice(from);
 }

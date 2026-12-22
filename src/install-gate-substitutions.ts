@@ -30,6 +30,8 @@ interface Frame {
   /** Where `depth` first came back to 0. */
   zero: number;
   quote: string;
+  /** The `depth` of each `case` without its `esac`: a `)` at that depth ends a pattern. */
+  cases: number[];
 }
 
 export interface MaskedText {
@@ -46,13 +48,34 @@ const newFrame = (start: number): Frame => ({
   depth: 0,
   zero: -1,
   quote: "",
+  cases: [],
 });
 
 /** Whether the `)` at `i` closes a plain parenthesis of the body, rather than the body. */
 function closesParenthesis(frame: Frame, i: number): boolean {
+  if (frame.cases.at(-1) === frame.depth) return true; // the pattern of a `case` clause
   if (frame.depth === 0) return false;
   if (--frame.depth === 0 && frame.zero < 0) frame.zero = i;
   return true;
+}
+
+/** Does a command start at `i`, in the substitution that starts at `from`? */
+function startsCommand(text: string, i: number, from: number): boolean {
+  let k = i - 1;
+  while (k >= from && /[ \t]/.test(text[k]!)) k--;
+  if (k < from || /[;|&(){\n]/.test(text[k]!)) return true;
+  return (
+    k < i - 1 && /(?:^|[\s;|&(])(?:then|do|else|!)$/.test(text.slice(Math.max(0, k - 4), k + 1))
+  );
+}
+
+/** Follow `case … esac` in an unquoted text: its patterns end with a `)` that closes nothing. */
+function followCase(text: string, i: number, frame: Frame): void {
+  if (text[i] !== "c" && text[i] !== "e") return;
+  const word = text.slice(i, i + 5);
+  if (/^case\s$/.test(word) && startsCommand(text, i, frame.start)) frame.cases.push(frame.depth);
+  const after = frame.cases.length > 0 && /^esac(?![\w-])/.test(word);
+  if (after && startsCommand(text, i, frame.start)) frame.cases.pop();
 }
 
 /** Read one character inside a substitution: the next index, or -1 when it closes the body. */
@@ -63,6 +86,7 @@ function step(text: string, i: number, frame: Frame): number {
     if (c === frame.quote) frame.quote = "";
     return i + 1;
   }
+  followCase(text, i, frame);
   if (c === ")") return closesParenthesis(frame, i) ? i + 1 : -1;
   if (c === "(") frame.depth++;
   if (c === "'" || c === '"') frame.quote = c;

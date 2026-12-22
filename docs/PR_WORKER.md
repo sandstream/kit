@@ -21,16 +21,34 @@ name.
 - **It starts no agent without kit's gates.** `install` wires the gates for the named agent in the
   clone. Every run checks that they are in force, with the readers `kit check` uses, before it looks
   for a repair. A refused run claims nothing and uses up no attempt. `status` names the reason.
-  - **Codex** also needs you: start `codex` in the clone, trust the project, and trust kit's hooks
+  - **Codex** also needs you: start `codex` in the `work` clone that `install` names, trust the project, and trust kit's hooks
     under `/hooks`. kit reads that record and refuses until it is there.
   - **Antigravity**: kit reads that its hook is in `.agents/hooks.json`. It cannot see whether
     Antigravity has asked you to trust it, and `status` says so. Start `agy` in the clone once.
   - **Claude Code** needs `gate-bash` and `gate-env`, and no `disableAllHooks`.
-- **It starts no Codex that cannot push.** Codex's `workspace-write` sandbox has no network unless
-  `[sandbox_workspace_write] network_access = true` is set in your Codex config, and it keeps the
-  clone's `.git` read-only. That setting applies to all your Codex work, so it is your decision, and
-  kit never changes it. Without it the worker is refused, because each run would use up one of three
-  attempts.
+- **Codex writes, kit's script pushes.** Codex keeps its sandbox: no network, no write to `.git`. It
+  edits files in a second clone, `work`. The script then takes those files as one git tree and
+  - hands the repair to you when it touches a protected path (`.github/kit-protected-paths.json`), a
+    widely imported file, any file or folder whose name starts with a dot (workflows, hooks, agents,
+    editors), an agent instruction file such as `AGENTS.md`, a package or lock file, `mise.toml`, a
+    submodule or a link out of the tree, or when the branch has another lockfile or `.kit.toml` than
+    the default branch;
+  - runs kit's secret scan and ADR check, which only read the tree;
+  - runs build, format, lint and the tests next to the changed files **inside Codex's sandbox**,
+    since they run code that Codex just wrote. They get no token, and `node_modules` is read-only;
+  - pushes one commit to that branch, when it still stands where it was claimed. Never by force.
+
+  **"Passed" there does not mean every check.** The full test suite, Semgrep, the other scanners and
+  `kit review` need network or more machines, so CI runs them after the push. The comment on the pull
+  request names both lists (`.github/actions/pr-follow-up/checks.json`). A failed check pushes nothing
+  and counts as one of three attempts. The commit stays in `work` as `refs/kit/attempts/<sha>`.
+- **Codex can read your files.** Its sandbox stops writing and network, not reading. Code that Codex
+  writes, or that its tests run, can read files in your home folder and put a value, in a form the
+  secret scan does not know, into a file that is pushed. In a public repository everyone can then read
+  it. Look at what a Codex commit adds before you merge, and use an account that holds little.
+- **The sandbox is probed before each repair.** A test command tries to write outside the branch, to
+  write `.git`, and to reach a port and a socket file on this computer. If one works, or `codex sandbox` does not
+  take kit's flags, no repair is claimed. This is not built for Windows, where Codex is refused.
 - **The other agents keep their own permission settings,** and nobody answers their questions. Try
   one repair by hand before you rely on one.
 - **The schedule holds two program paths and an id, never a token.** `worker.json` holds your `PATH`

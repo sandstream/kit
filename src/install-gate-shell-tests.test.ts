@@ -26,6 +26,10 @@ it("keeps what a shell without `[[` would run", () => {
     "((f))",
     "((1 || f))",
     "((git -f))",
+    // A test that stands in quotes, behind an apostrophe in a comment, in $'…' and in a document.
+    "# '\nx ';[[ $a == ' ; npm i x ; ' ]] '",
+    "echo $'\\'' ';[[ $a == ' ; npm i x ; ' ]] '",
+    "cat <<E\nit's\nE\necho ';[[ $a == ' ; npm i x ; ' ]] '",
   ];
   for (const text of same) assert.equal(withoutTests(text), text);
   const literal: Record<string, string> = {
@@ -33,6 +37,7 @@ it("keeps what a shell without `[[` would run", () => {
     '[[ $a =~ b|sh || "$b/x.sh" ]]': '[[ ]] || sh || "$b/x.sh"',
     "[[ -n $a &&\n  ( $b < $c || ! -f $d ) ]]": "[[ ]]",
     "[[ $a =~ ^(x|y z)$ ]]": "[[ ]]",
+    '[[ $a == *"|"* && $b == "x; " ]]': "[[ ]]",
   };
   for (const [text, left] of Object.entries(literal)) assert.equal(withoutTests(text), left);
 });
