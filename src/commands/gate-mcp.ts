@@ -3,7 +3,7 @@
  * the arguments and a forge tool that merges or approves, and a payload it cannot read. Deny is exit
  * 2 with the reason on stderr, and an audit row; the reason never holds a value from the input.
  */
-import { auditGateDeny, gateDeny, readHookPayload, sessionIdOf } from "./gate.js";
+import { auditGateDeny, gateDeny, readHookPayload } from "./gate.js";
 
 export async function cmdGateMcp(): Promise<boolean> {
   const payload = await readHookPayload(true);
@@ -11,6 +11,6 @@ export async function cmdGateMcp(): Promise<boolean> {
   const { mcpGateRefusal } = await import("../gate-mcp.js");
   const why = mcpGateRefusal(payload);
   if (why === null) return true;
-  await auditGateDeny("gate-mcp", why, sessionIdOf(payload));
+  await auditGateDeny("gate-mcp", why, payload);
   return await gateDeny("mcp-gate", why);
 }

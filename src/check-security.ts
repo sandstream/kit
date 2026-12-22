@@ -2464,8 +2464,8 @@ async function appendHostSecurityChecks(
   results.push(await checkTranscriptSecrets(undefined, root));
   results.push(await checkGateLiveness(root), await checkGitHookFloor(root));
   results.push(await (await import("./check-deny-rules.js")).checkKitDenyRules(root));
-  const { claudeSandboxNetworkRow } = await import("./claude-sandbox-network.js");
-  results.push(claudeSandboxNetworkRow(root));
+  const { agentSettingsRows } = await import("./check-hooks-disabled.js");
+  results.push(...agentSettingsRows(root));
   results.push(await checkDeviceIdOverride());
   results.push(await (await import("./check-docker-ioc.js")).checkDockerIocs());
 }

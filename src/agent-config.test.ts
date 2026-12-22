@@ -1127,7 +1127,7 @@ describe("installInstallGateGemini", () => {
       assert.equal(r1.action, "created");
       const s = JSON.parse(readFileSync(join(dir, ".gemini", "settings.json"), "utf-8"));
       // A stdout JSON decision, which Gemini CLI reads before the exit code.
-      assert.ok(s.hooks.BeforeTool[0].hooks[0].command.endsWith("gate-bash --format gemini"));
+      assert.ok(s.hooks.BeforeTool[0].hooks[0].command.includes("gate-bash --format gemini"));
       assert.equal((await installInstallGateGemini(dir)).action, "unchanged");
     } finally {
       rmTemp(dir);

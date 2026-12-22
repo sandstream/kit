@@ -9,8 +9,11 @@ import {
   childAgentStarts,
   decideSessionLimits,
   hasLimits,
+  openToolCall,
   readSessionState,
+  recordSessionDeny,
   sessionStatePath,
+  toolCallKey,
   writeSessionState,
   type SessionState,
 } from "./session-limits.js";
@@ -146,6 +149,16 @@ describe("session state file", () => {
     writeFileSync(path, "nope");
     assert.equal(readSessionState(path), null);
   });
+
+  it("keeps a well-formed lastCall and drops a malformed one", (t) => {
+    const home = mkdtempSync(join(tmpdir(), "kit-sess-"));
+    t.after(() => rmTemp(home));
+    const path = sessionStatePath(home, "s");
+    writeSessionState(path, { ...fresh, denyStreak: 1, lastCall: { id: "id:x", denied: true } });
+    assert.deepEqual(readSessionState(path)?.lastCall, { id: "id:x", denied: true });
+    writeFileSync(path, JSON.stringify({ ...fresh, lastCall: { id: 3, denied: "yes" } }));
+    assert.equal(readSessionState(path)?.lastCall, undefined);
+  });
 });
 
 describe("kit gate-limits (compiled)", () => {
@@ -157,10 +170,15 @@ describe("kit gate-limits (compiled)", () => {
     t.after(() => rmTemp(dir));
     spawnSync("git", ["init", "-q", dir]);
     writeFileSync(join(dir, ".kit.toml"), `[governance.agent]\n${toml}\n`);
-    return (tool = "Read", toolInput: unknown = {}) =>
-      spawnSync(process.execPath, [CLI, "gate-limits"], {
+    return (tool = "Read", toolInput: unknown = {}, gate = "gate-limits", toolUseId?: string) =>
+      spawnSync(process.execPath, [CLI, gate], {
         cwd: dir,
-        input: JSON.stringify({ session_id: "s-1", tool_name: tool, tool_input: toolInput }),
+        input: JSON.stringify({
+          session_id: "s-1",
+          tool_name: tool,
+          tool_input: toolInput,
+          ...(toolUseId === undefined ? {} : { tool_use_id: toolUseId }),
+        }),
         encoding: "utf-8",
         env: {
           ...process.env,
@@ -183,6 +201,30 @@ describe("kit gate-limits (compiled)", () => {
     assert.match(second.stderr, /started 1 agents \(limit 1\)/);
   });
 
+  it("trips max_consecutive_denies when gate-bash refuses each of two calls", (t) => {
+    const call = gateRepo(t, "max_consecutive_denies = 2");
+    const push = { command: "git push --force origin main" };
+    for (const id of ["toolu_1", "toolu_2"]) {
+      assert.equal(call("Bash", push, "gate-limits", id).status, 0);
+      assert.equal(call("Bash", push, "gate-bash", id).status, 2);
+    }
+    const third = call("Bash", push, "gate-limits", "toolu_3");
+    assert.equal(third.status, 2, third.stderr);
+    assert.match(third.stderr, /2 consecutive gate denials \(limit 2\)/);
+  });
+
+  it("trips max_consecutive_denies when gate-mcp refuses each of two calls", (t) => {
+    const call = gateRepo(t, "max_consecutive_denies = 2");
+    const tool = "mcp__github__merge_pull_request";
+    for (const id of ["toolu_1", "toolu_2"]) {
+      assert.equal(call(tool, {}, "gate-limits", id).status, 0);
+      assert.equal(call(tool, {}, "gate-mcp", id).status, 2);
+    }
+    const third = call(tool, {}, "gate-limits", "toolu_3");
+    assert.equal(third.status, 2);
+    assert.match(third.stderr, /2 consecutive gate denials \(limit 2\)/);
+  });
+
   it("allows up to the limit, then refuses with exit 2", (t) => {
     const call = gateRepo(t, "max_tool_calls_per_session = 2");
     assert.equal(call().status, 0);
@@ -202,8 +244,43 @@ describe("kit gate-limits (compiled)", () => {
     // A different command resets the repeat streak.
     assert.equal(call("Bash", { command: "git status" }).status, 0);
   });
+});
 
-  it("refuses further calls once max_consecutive_denies is reached, and resets after a passing call", () => {
+/** One session in a temp HOME: `admit` is gate-limits, `deny` is any other gate refusing. */
+const denySession = (t: { after: (fn: () => void) => void }, max = 2) => {
+  const home = mkdtempSync(join(tmpdir(), "kit-deny-streak-"));
+  t.after(() => rmTemp(home));
+  const path = sessionStatePath(home, "s-1");
+  const payload = (id: string | undefined, command: string) => ({
+    session_id: "s-1",
+    tool_name: "Bash",
+    tool_input: { command },
+    ...(id === undefined ? {} : { tool_use_id: id }),
+  });
+  return {
+    admit(id: string | undefined, command = "git push --force origin main"): string | null {
+      const p = payload(id, command);
+      const state = openToolCall(readSessionState(path), toolCallKey(p), T0);
+      const verdict = decideSessionLimits(
+        { maxConsecutiveDenies: max },
+        state,
+        "Bash",
+        T0,
+        p.tool_input,
+      );
+      if ("refuse" in verdict) return verdict.refuse;
+      writeSessionState(path, verdict.next);
+      return null;
+    },
+    deny(id: string | undefined, command = "git push --force origin main"): void {
+      recordSessionDeny(home, "s-1", toolCallKey(payload(id, command)), T0);
+    },
+    state: () => readSessionState(path),
+  };
+};
+
+describe("consecutive denies count tool calls, not gate refusals", () => {
+  it("refuses further calls once max_consecutive_denies is reached", () => {
     const denied = decideSessionLimits(
       { maxConsecutiveDenies: 3 },
       { ...fresh, denyStreak: 3 },
@@ -211,13 +288,74 @@ describe("kit gate-limits (compiled)", () => {
       T0,
     );
     assert.ok("refuse" in denied && /3 consecutive gate denials \(limit 3\)/.test(denied.refuse));
-    const ok = decideSessionLimits(
-      { maxConsecutiveDenies: 3 },
-      { ...fresh, denyStreak: 2 },
-      "Read",
-      T0,
-    );
-    assert.ok("next" in ok && ok.next.denyStreak === 0);
+  });
+  it("reads a state file written before calls were tracked: the streak stays, the call opens", () => {
+    const state = openToolCall({ ...fresh, denyStreak: 2 }, "id:c9", T0);
+    const ok = decideSessionLimits({ maxConsecutiveDenies: 3 }, state, "Read", T0);
+    assert.ok("next" in ok);
+    assert.equal(ok.next.denyStreak, 2);
+    assert.deepEqual(ok.next.lastCall, { id: "id:c9", denied: false });
+  });
+
+  it("trips on the third call when each of two calls was refused by one gate", (t) => {
+    const s = denySession(t);
+    assert.equal(s.admit("toolu_1"), null);
+    s.deny("toolu_1");
+    assert.equal(s.admit("toolu_2"), null);
+    s.deny("toolu_2");
+    const third = s.admit("toolu_3");
+    assert.match(third ?? "", /2 consecutive gate denials \(limit 2\)/);
+  });
+
+  it("counts one call refused by two gates once", (t) => {
+    const s = denySession(t);
+    assert.equal(s.admit("toolu_1"), null);
+    s.deny("toolu_1");
+    s.deny("toolu_1");
+    assert.equal(s.admit("toolu_2"), null);
+    assert.equal(s.state()?.denyStreak, 1);
+  });
+
+  it("is reset by a call that no gate refused", (t) => {
+    const s = denySession(t);
+    s.admit("toolu_1");
+    s.deny("toolu_1");
+    s.admit("toolu_2", "git status");
+    s.admit("toolu_3");
+    s.deny("toolu_3");
+    assert.equal(s.admit("toolu_4"), null);
+    assert.equal(s.state()?.denyStreak, 1);
+  });
+
+  it("does not depend on whether gate-limits or the refusing gate runs first", (t) => {
+    const s = denySession(t);
+    s.deny("toolu_1");
+    assert.equal(s.admit("toolu_1"), null);
+    s.deny("toolu_2");
+    s.deny("toolu_2");
+    assert.equal(s.admit("toolu_2"), null);
+    assert.equal(s.state()?.denyStreak, 1);
+    assert.match(s.admit("toolu_3") ?? "", /2 consecutive gate denials/);
+  });
+
+  it("without a tool_use_id, counts each gate-limits call as a new call", (t) => {
+    const s = denySession(t);
+    assert.equal(s.admit(undefined), null);
+    s.deny(undefined);
+    s.deny(undefined);
+    assert.equal(s.admit(undefined), null);
+    assert.equal(s.state()?.denyStreak, 1);
+    s.deny(undefined);
+    assert.match(s.admit(undefined) ?? "", /2 consecutive gate denials \(limit 2\)/);
+  });
+});
+
+describe("toolCallKey", () => {
+  it("keys a call by its tool_use_id, else by a fingerprint of tool and input", () => {
+    assert.equal(toolCallKey({ tool_use_id: "toolu_1", tool_name: "Bash" }), "id:toolu_1");
+    const a = toolCallKey({ tool_name: "Bash", tool_input: { command: "ls" } });
+    assert.match(a, /^fp:[0-9a-f]{24}$/);
+    assert.notEqual(a, toolCallKey({ tool_name: "Bash", tool_input: { command: "pwd" } }));
   });
 });
 

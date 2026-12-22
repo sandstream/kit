@@ -24,6 +24,7 @@
  * Read without execution. Pure.
  */
 import { bin } from "./install-gate-hooks.js";
+import { backtickBodies } from "./install-gate-substitutions.js";
 import { INLINE } from "./install-gate-token-reads.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import {
@@ -191,7 +192,7 @@ function commandOf(items: Item[], execForm: boolean): string | null {
 function quotedCommands(code: string, lang: Lang): string[] {
   if (lang !== "perl" && lang !== "ruby" && lang !== "php") return [];
   const out: string[] = [];
-  for (const m of code.matchAll(/`([^`]{1,2000})`/g)) out.push(m[1]!);
+  out.push(...backtickBodies(code));
   for (const m of code.matchAll(/(?<![\w$])(?:qx|%x)\s*([({[])/g)) {
     const end = code.indexOf(OPEN[m[1]!]!, m.index + m[0].length);
     if (end > 0) out.push(code.slice(m.index + m[0].length, end));

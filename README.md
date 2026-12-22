@@ -147,8 +147,9 @@ The 7.x line starts with one breaking change to the skill fingerprint.
   secret sent to an outside host. New worktrees get the deny floor and the gates, including sparse
   ones. Trivy findings in an ordinary git clone are no longer hidden, a committed Python lockfile
   counts for pinned versions, AWS's documented example keys no longer fail the secrets scan,
-  CLI `kit check` saves its runs, and `kit coverage` no longer counts a scan that skipped the repository. Proposed ADR-0012
-  (leaving the box is a gated action) and ADR-0013 (a terminal-borne answer is not a person's).
+  CLI `kit check` saves its runs, and `kit coverage` no longer counts a scan that skipped the repository. New ADR-0012
+  (leaving the box is a gated action; proposed then, accepted since) and proposed ADR-0013 (a
+  terminal-borne answer is not a person's).
   Things to know before you update: agents can no longer merge, set secrets or run workflows
   through `gh`, and new warning rows (plugin hooks, foreign Codex trust, unread skill folders) have
   no accept step yet. macOS is unverified in CI. Full list in the [CHANGELOG](CHANGELOG.md).
