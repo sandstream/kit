@@ -119,6 +119,7 @@ def triage_local_skill(rep):
     rep.fact(f"triaged {min(len(skills), SKILL_PACK_LIMIT)} skill(s) in the pack at {target}")
     _sibling("copy_signals.py").judge_pack(rep, [os.path.basename(os.path.dirname(s)) for s in skills])
     _declare_outside_skills(rep, target, skills)
+    _declare_node_modules(rep, target, skills)
     return True
 
 
@@ -159,9 +160,29 @@ def _declare_outside_skills(rep, root, skills):
     rest = _read_hooks_and_scripts(rep, root, _read_pack_mcp(rep, root, _outside_skills(root, skills)))
     if not rest:
         return
-    more = f" and {len(rest) - 10} more" if len(rest) > 10 else ""
     rep.notchecked(f"{len(rest)} file(s) outside the skill directories",
-                   f"pack triage reads skill directories, hook fragments and scripts only: {', '.join(rest[:10])}{more}")
+                   f"pack triage reads skill directories, hook fragments and scripts only: {_first_ten(rest)}")
+
+
+def _first_ten(names):
+    more = f" and {len(names) - 10} more" if len(names) > 10 else ""
+    return ", ".join(names[:10]) + more
+
+
+def _declare_node_modules(rep, root, skills):
+    """A `node_modules` shipped in a pack is code its scripts can load, and pack triage does not read
+    it outside a skill. LeaderboardCoup kept its loader in one (kit-research
+    `leaderboardcoup-skills-sh-vs-kit`). One inside a skill directory is read with that skill."""
+    skill_dirs = {os.path.dirname(s) for s in skills}
+    found = []
+    for current, dirs, _files in os.walk(root):
+        dirs[:] = sorted(d for d in dirs if d != ".git" and os.path.join(current, d) not in skill_dirs)
+        if "node_modules" in dirs:
+            dirs.remove("node_modules")
+            found.append(os.path.relpath(os.path.join(current, "node_modules"), root).replace(os.sep, "/"))
+    if found:
+        rep.notchecked(f"{len(found)} node_modules folder(s) shipped in the pack",
+                       f"its packages are not read, and a script can load them: {_first_ten(found)}")
 
 
 _HOOK_SCRIPTS = (".sh", ".py", ".js")

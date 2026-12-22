@@ -63,9 +63,9 @@ describe("text that only looks like a function passes", () => {
 
 describe("where a body opens", () => {
   it("is a boundary between commands, and never between words", () => {
-    assert.deepEqual(shellSegments("f(){ a b; }"), ["f()", " a b", " }"]);
-    assert.deepEqual(shellPipelines("f(){ a | b; }"), [["f()"], [" a ", " b"], [" }"]]);
-    assert.deepEqual(shellSegments("function f { a; }"), ["function f ", " a", " }"]);
+    assert.deepEqual(shellSegments("f(){ a b; }"), ["f()", " a b"]);
+    assert.deepEqual(shellPipelines("f(){ a | b; }"), [["f()"], [" a ", " b"]]);
+    assert.deepEqual(shellSegments("function f { a; }"), ["function f ", " a"]);
     assert.deepEqual(shellWords("f(){ a b; }"), ["f(){", "a", "b;", "}"]);
   });
   it("is not a brace or parenthesis inside a word or after an ordinary one", () => {

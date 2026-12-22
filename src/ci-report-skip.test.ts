@@ -49,6 +49,8 @@ function runCi(dir: string, args: string[], env: Record<string, string> = {}): s
       ...cliFixtureEnv(),
       KIT_HIDE_HOOK_SKIP_BANNER: "1",
       KIT_AUDIT_ANCHOR: "0",
+      // The machine's own memory store is shared: another test may be creating it right now.
+      KIT_MEMORY_DB: join(dir, "memory.db"),
       // The unset secret and unverifiable Git protection are blockers; unrelated skips are not.
       ...env,
     },

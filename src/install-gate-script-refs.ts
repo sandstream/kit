@@ -11,6 +11,7 @@
  * Only names a file; `install-gate-script-files` reads and gates it. Pure apart from the directory
  * names `install-gate-script-paths` reads.
  */
+import { shellCommandPipelines, type ShellCommand } from "./install-gate-shell-commands.js";
 import { bin, SHELLS } from "./install-gate-hooks.js";
 import { printedText } from "./install-gate-pipe-literal.js";
 import { findExecClauses } from "./install-gate-find-exec.js";
@@ -26,7 +27,7 @@ import {
 import { plainScript } from "./install-gate-script-text.js";
 import { fileChanges, type FileChange } from "./install-gate-script-writes.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
-import { shellPipelines, shellWords, shellWordValue } from "./install-gate-words.js";
+import { shellWords, shellWordValue } from "./install-gate-words.js";
 
 /** How a file is run: by a shell, in the current shell, by its own path, or on a shell's stdin. */
 export type ScriptUse = "shell" | "source" | "direct" | "stdin";
@@ -134,12 +135,8 @@ class Walk {
     if (masked.unread) this.unknown("shell", "a command in an unclosed substitution", scope);
     masked.text = withoutCasePatterns(masked.text);
     const outer: (string | null)[] = [];
-    for (const stages of shellPipelines(withoutArrays(masked.text)))
-      this.pipeline(
-        stages.map((s) => grouped(shellWords(s))),
-        { scope, masked, depth },
-        outer,
-      );
+    for (const stages of shellCommandPipelines(withoutArrays(masked.text)))
+      this.pipeline(stages.map(grouped), { scope, masked, depth }, outer);
   }
 
   /** Each stage of one pipeline; `outer` holds the directory outside each open subshell. */
@@ -358,31 +355,18 @@ class Walk {
 /** A file name a shell script has. */
 export const SCRIPT_NAME = /\.(?:sh|bash|zsh|ksh|dash|command)$/;
 
-/** A command's words without grouping syntax, and how many subshells open and close here. */
+/** A command's words without a function's head, and how many subshells open and close here. */
 interface Grouped {
   raw: string[];
   opens: number;
   closes: number;
 }
 
-function grouped(words: string[]): Grouped {
-  const raw = [...words];
-  let opens = 0;
-  while (raw[0]?.startsWith("(")) {
-    opens++;
-    raw[0] = raw[0].slice(1);
-    if (!raw[0]) raw.shift();
-  }
+function grouped({ text, opens, closes }: ShellCommand): Grouped {
+  const raw = [...shellWords(text)];
   if (raw[0] === "function") raw.splice(0, 2);
   while (/^(?:[\w:.-]+)?\(\)\{?$/.test(raw[0] ?? "")) raw.shift();
-  if (raw[0] === "case") return { raw: raw.slice(raw.indexOf("in") + 1), opens, closes: 0 };
-  let closes = 0;
-  for (let k = raw.length - 1; /(?:^|[^\\])\)$/.test(raw[k] ?? ""); k = raw.length - 1) {
-    closes++;
-    raw[k] = raw[k]!.slice(0, -1);
-    if (!raw[k]) raw.pop();
-  }
-  return { raw, opens, closes };
+  return { raw: raw[0] === "case" ? raw.slice(raw.indexOf("in") + 1) : raw, opens, closes };
 }
 
 /** A command's words, and the files its redirections read and write, raw. */

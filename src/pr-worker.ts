@@ -28,6 +28,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { sanitizeDisplayText } from "./display-text.js";
 import { parseGitRemote } from "./branch-protection-audit.js";
 import { agentProblem } from "./pr-worker-ready.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
@@ -41,7 +42,7 @@ export const FOLLOW_UP = [".github", "actions", "pr-follow-up", "follow-up.mjs"]
 
 const LOG_MAX = 1_000_000;
 const RUN_LOG_MAX = 1_000_000;
-const RUN_TIMEOUT_MS = 60 * 60_000; // follow-up.mjs stops its agent after 45 minutes
+const RUN_TIMEOUT_MS = 75 * 60_000; // follow-up.mjs stops its agent, and the checks, before that
 const LOCK_MAX_MS = 2 * 60 * 60_000;
 
 /** What `install` records. No token: the worker uses the login that gh and the agent store. */
@@ -82,6 +83,8 @@ export function workerPaths(home: string, id: string) {
   return {
     dir,
     checkout: join(dir, "checkout"),
+    /** Where Codex edits. The checkout holds the scripts that judge its work, so it stays out. */
+    work: join(dir, "work"),
     state: join(dir, "worker.json"),
     last: join(dir, "last.json"),
     log: join(dir, "worker.log"),
@@ -89,6 +92,11 @@ export function workerPaths(home: string, id: string) {
   };
 }
 export type WorkerPaths = ReturnType<typeof workerPaths>;
+
+/** The folder an agent starts in: it reads its gates from there, and a person trusts that path. */
+export function agentFolder(paths: WorkerPaths, agent: WorkerAgent): string {
+  return agent === "codex" ? paths.work : paths.checkout;
+}
 
 function readJson(path: string): Record<string, unknown> | null {
   try {
@@ -238,34 +246,38 @@ function followUp(
   paths: WorkerPaths,
   state: WorkerState,
   env: NodeJS.ProcessEnv,
-): Promise<{ code: number | null; bytes: number }> {
+): Promise<{ code: number | null; bytes: number; why: string }> {
   return new Promise((done) => {
     const script = join(paths.checkout, ...FOLLOW_UP);
     const child = spawn(process.execPath, [script, "work", state.repo, state.agent], {
       cwd: paths.checkout,
-      env,
+      // The kit that runs now checks what Codex wrote, and says which paths a person must merge.
+      env: { ...env, KIT_PR_WORKER_CLI: process.argv[1] },
       stdio: ["ignore", "pipe", "pipe"],
       timeout: RUN_TIMEOUT_MS,
       windowsHide: true,
     });
     let bytes = 0;
+    let end = "";
     const copy = (chunk: Buffer): void => {
       const room = RUN_LOG_MAX - bytes;
       bytes += chunk.length;
+      end = (end + chunk.toString("utf8")).slice(-4000);
       if (room > 0) log(paths, chunk.subarray(0, room));
       if (room > 0 && chunk.length >= room) log(paths, "\n[kit] the rest of this run is cut off\n");
     };
     child.stdout.on("data", copy);
     child.stderr.on("data", copy);
-    child.on("error", () => done({ code: null, bytes }));
-    child.on("close", (code) => done({ code, bytes }));
+    const why = () => sanitizeDisplayText(/^PR #\d+: .*$/gm.exec(end)?.[0] ?? "").slice(0, 300);
+    child.on("error", () => done({ code: null, bytes, why: why() }));
+    child.on("close", (code) => done({ code, bytes, why: why() }));
   });
 }
 
 /** Whether the agent may start; `agentProblem` for this computer's home unless a test says so. */
 export type Ready = (paths: WorkerPaths, state: WorkerState) => string | null;
 export const gatesReady: Ready = (paths, state) =>
-  agentProblem(paths.checkout, state.agent, homedir(), workerEnv(state));
+  agentProblem(agentFolder(paths, state.agent), state.agent, homedir(), workerEnv(state));
 
 async function attempt(
   paths: WorkerPaths,
@@ -278,9 +290,10 @@ async function attempt(
   // Before follow-up.mjs: a refusal here claims no repair and uses up no attempt.
   const blocked = ready(paths, state);
   if (blocked) return { result: "refused", detail: blocked };
-  const { code, bytes } = await followUp(paths, state, env);
-  if (code !== 0)
-    return { result: "failed", detail: `the worker ended with ${code ?? "a signal"}` };
+  const { code, bytes, why } = await followUp(paths, state, env);
+  if (code !== 0) {
+    return { result: "failed", detail: why || `the worker ended with ${code ?? "a signal"}` };
+  }
   const detail = bytes === 0 ? `no repair was queued for ${state.agent}` : "a repair was run";
   return { result: "ok", detail };
 }
