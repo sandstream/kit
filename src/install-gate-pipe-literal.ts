@@ -10,7 +10,8 @@
  * nothing expanded, so `$X` and `$(…)` stay text, exactly as they do after `<<<`. `echo -e` and
  * `printf` escapes (`\n`, `\t`, `\\`) are applied, and `printf`'s `%s` takes its arguments; a
  * format with any other conversion is not read. Only the stage right before the shell counts:
- * `echo … | tr … | sh` runs text the gate cannot know.
+ * `echo … | tr … | sh` runs text the gate cannot know. `cat` and `tee` between them change nothing.
+ * The shell is found behind the wrappers and remote carriers `install-gate-stdin-shell` reads.
  *
  * `xargs … sh -c` with nothing after `-c` appends the piped text as the program, so it counts
  * too, unless `-I` / `-i` places it somewhere else. Without `-0` xargs splits the text into
@@ -18,8 +19,8 @@
  *
  * Read without execution. Pure.
  */
-import { bin, quoteWord } from "./install-gate-hooks.js";
-import { shellProgram } from "./install-gate-pipe-interp.js";
+import { bin } from "./install-gate-hooks.js";
+import { runsStdin } from "./install-gate-stdin-shell.js";
 import {
   shellPipelines,
   shellWords,
@@ -74,37 +75,27 @@ function literalOf(text: string): string | null {
   return head === undefined ? null : printedText(bin(head), args);
 }
 
-const XARGS_VALUE = /^-[dEILnPsa]$/;
+/** `cat` and `tee` hand on what they read unchanged. */
+const COPIES = /^\s*(?:sudo\s+)?(?:cat|tee)(?=\s|$)/;
 
-/** `xargs [-0 …] sh -c`: the piped text becomes the `-c` program. */
-function xargsShell(words: string[]): boolean {
-  let i = 1;
-  while (i < words.length && words[i]!.startsWith("-")) {
-    if (/^-(I|i|-replace)/.test(words[i]!)) return false;
-    i += XARGS_VALUE.test(words[i]!) ? 2 : 1;
-  }
-  const inner = words.slice(i);
-  const shell = shellProgram(inner.map(quoteWord).join(" "));
-  return shell !== null && shell.source === shell.args.length;
-}
-
-/** Does this stage run what is piped into it as a shell program? */
-function runsPipe(text: string): boolean {
-  if (shellProgram(text)?.source === "stdin") return true;
-  const words = stageWords(text);
-  return words.length > 0 && bin(words[0]!) === "xargs" && xargsShell(words);
+/** Does the text stage `at` writes reach a shell, past stages that only copy it? */
+function reachesShell(stages: readonly string[], at: number): boolean {
+  let reader = at + 1;
+  while (reader + 1 < stages.length && COPIES.test(stages[reader]!) && !runsStdin(stages[reader]!))
+    reader++;
+  return reader < stages.length && runsStdin(stages[reader]!);
 }
 
 /** Each literal `command` pipes from `echo` or `printf` straight into a shell. */
 export function pipedShellLiterals(command: string): string[] {
+  if (!command || command.length > 100_000) return [];
   const out: string[] = [];
-  if (!command || command.length > 100_000) return out;
   for (const text of [command, ...substitutionBodies(command)]) {
     for (const stages of shellPipelines(text)) {
-      for (let i = 1; i < stages.length; i++) {
-        const literal = literalOf(stages[i - 1]!);
-        if (literal !== null && runsPipe(stages[i]!)) out.push(literal);
-      }
+      stages.slice(0, -1).forEach((stage, at) => {
+        const literal = literalOf(stage);
+        if (literal !== null && reachesShell(stages, at)) out.push(literal);
+      });
     }
   }
   return out;

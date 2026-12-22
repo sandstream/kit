@@ -10,6 +10,7 @@
  */
 import { interpreterSpawnLiterals } from "./install-gate-interp-spawn.js";
 import { pipedShellLiterals } from "./install-gate-pipe-literal.js";
+import { goesOn, HeredocReaders, hereStringPrograms } from "./install-gate-stdin-shell.js";
 import { substitutionBodies } from "./install-gate-substitutions.js";
 
 // A here-document opener. `(?!<)` keeps this off `<<<` (a here-STRING, handled in
@@ -43,8 +44,8 @@ const HEREDOC_SCRIPT_TARGET = /(?:^|\s)>{1,2}\s*['"]?([^\s'"|;&]+\.(?:sh|bash|zs
  *
  * The rule, which follows what the shell actually does:
  *
- * - **Fed to a shell** (`bash <<EOF`, `cat <<EOF | bash`) → the body IS a script. Scanned, as
- *   before.
+ * - **Fed to a shell** (`bash <<EOF`, `cat <<EOF | bash`), also one behind a wrapper, a container
+ *   or `ssh` (`install-gate-stdin-shell`) → the body IS a script. Scanned.
  * - **Written to a `*.sh`-shaped file** → not executed now, but authored to run later. Scanned.
  * - **Otherwise data.** Not scanned as commands — with one exception that matters: if the
  *   delimiter is UNQUOTED (`<<EOF`, not `<<'EOF'`), the shell performs command substitution
@@ -73,6 +74,8 @@ export function splitHeredocs(command: string): { command: string; expansions: s
   const kept: string[] = [];
   const expansions: string[] = [];
 
+  const readers = new HeredocReaders();
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     kept.push(line);
@@ -81,36 +84,45 @@ export function splitHeredocs(command: string): { command: string; expansions: s
       // `<<'EOF'`, `<<"EOF"` and `<<\EOF` all suppress expansion inside the body.
       expands: m[2] === undefined && m[3] === undefined && m[4] !== "\\",
     }));
-    if (openers.length === 0) continue;
-    const isScript = HEREDOC_SHELL_CONSUMER.test(line) || HEREDOC_SCRIPT_TARGET.test(line);
-
+    if (openers.length === 0) {
+      readers.add(line);
+      continue;
+    }
+    // A line that ends with a backslash goes on before the bodies start.
+    let last = line;
+    while (goesOn(lines[i]!) && i + 1 < lines.length) {
+      kept.push(lines[++i]!);
+      last = last.slice(0, -1) + lines[i]!;
+    }
     // Bodies follow the opener line in the order their openers appeared (`cmd <<A <<B`).
-    for (const op of openers) {
+    const bodies = openers.map((op) => {
       const body: string[] = [];
-      let terminated = false;
       while (++i < lines.length) {
         // Lenient terminator match (trimmed, not column-exact). Being generous here is the safe
         // direction: failing to FIND the terminator would absorb the commands after the
         // here-document into the body.
-        if (lines[i]!.trim() === op.delim) {
-          terminated = true;
-          break;
-        }
+        if (lines[i]!.trim() === op.delim) return { op, body, end: lines[i] };
         body.push(lines[i]!);
       }
-      if (isScript || !terminated) {
-        kept.push(...body);
-        if (terminated) kept.push(lines[i]!);
-        continue;
-      }
-      if (op.expands) {
-        const text = body.join("\n");
-        expansions.push(...substitutionBodies(text));
-      }
-      kept.push(lines[i] ?? "");
+      return { op, body, end: undefined };
+    });
+    const isScript =
+      HEREDOC_SHELL_CONSUMER.test(last) ||
+      HEREDOC_SCRIPT_TARGET.test(last) ||
+      readers.runs(last, lines[i + 1] ?? "");
+    readers.add(last);
+    for (const { op, body, end } of bodies) {
+      if (isScript || end === undefined) kept.push(...body);
+      else if (op.expands) expansions.push(...substitutionBodies(body.join("\n")));
+      if (end !== undefined) kept.push(end);
     }
   }
   const script = kept.join("\n");
-  const literals = [...pipedShellLiterals(script), ...interpreterSpawnLiterals(script, command)];
+  const strings = [script, ...substitutionBodies(script)].flatMap(hereStringPrograms);
+  const literals = [
+    ...strings,
+    ...pipedShellLiterals(script),
+    ...interpreterSpawnLiterals(script, command),
+  ];
   return { command: script, expansions: [...expansions, ...literals] };
 }

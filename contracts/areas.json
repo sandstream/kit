@@ -236,6 +236,7 @@
         "src/sentinel.ts",
         "src/session-gates.ts",
         "src/session-start-gate.ts",
+        "src/unclaimed-repairs.ts",
         "src/user-surface-drift.ts"
       ]
     },
