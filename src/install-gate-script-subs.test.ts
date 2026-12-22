@@ -35,7 +35,7 @@ describe("maskSubstitutions: one word per substitution", () => {
 
 describe("withoutCasePatterns", () => {
   it("blanks what a case matches, and keeps what it runs", () => {
-    const text = `case "$1" in\n  a/*|./b.sh) ./c.sh ;;\n  "x y") d ;;\nesac\n(./e.sh)`;
+    const text = `case "$1" in\n  a/*|./b.sh) ./c.sh ;;\n  "x y"|*[\\'\\"]*) d ;;\nesac\n(./e.sh)`;
     const left = withoutCasePatterns(text);
     assert.equal(left.length, text.length);
     assert.doesNotMatch(left, /b\.sh|x y/);

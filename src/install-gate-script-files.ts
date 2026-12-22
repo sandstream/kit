@@ -28,6 +28,7 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { HEREDOC_SHELL_CONSUMER, splitHeredocs } from "./install-gate-heredoc.js";
 import type { Refusal, RefusalClass } from "./install-gate-next-step.js";
+import { withRememberedStatus } from "./install-gate-rm-dirty.js";
 import type { Scope } from "./install-gate-script-paths.js";
 import { MAX_SCRIPT_BYTES, readScript, type ScriptRead } from "./install-gate-script-read.js";
 import { SCRIPT_NAME, scriptRefs, type ScriptRef } from "./install-gate-script-refs.js";
@@ -266,6 +267,15 @@ export async function withScripts<V extends Verdict>(
 ): Promise<V> {
   const verdict = await gate(command, cwd);
   if (verdict.block || !cwd) return verdict;
+  return withRememberedStatus(() => gateScripts(command, cwd, verdict, gate));
+}
+
+async function gateScripts<V extends Verdict>(
+  command: string,
+  cwd: string,
+  verdict: V,
+  gate: Gate<V>,
+): Promise<V> {
   const notes: string[] = [];
   for (const run of commandScripts(command, cwd)) {
     if ("refused" in run) return { ...verdict, ...run.refused, block: true };

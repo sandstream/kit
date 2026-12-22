@@ -52,8 +52,33 @@ export function changedTracked(porcelain: string): string[] {
   return files;
 }
 
+/** git's answers during `withRememberedStatus`, by directory and path. */
+let answers: Map<string, string[] | null> | null = null;
+
+/**
+ * Run `work`, asking git once about each path: finding the line of a refused script gates parts of
+ * the same text many times. Only inside this call, so a later command sees later changes.
+ */
+export async function withRememberedStatus<T>(work: () => Promise<T>): Promise<T> {
+  answers ??= new Map();
+  try {
+    return await work();
+  } finally {
+    answers = null;
+  }
+}
+
 /** Changed tracked files under `path` in `dir`, `[]` when git says there is none to protect, null when git could not answer. */
 export function changedUnder(dir: string, path: string): string[] | null {
+  const key = `${dir}\0${path}`;
+  const known = answers?.get(key);
+  if (known !== undefined) return known;
+  const found = askGit(dir, path);
+  answers?.set(key, found);
+  return found;
+}
+
+function askGit(dir: string, path: string): string[] | null {
   const run = spawnSync("git", ["status", "--porcelain", "-z", "--", path], {
     cwd: dir,
     encoding: "utf-8",

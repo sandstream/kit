@@ -44,12 +44,37 @@ function quoteAfter(quote: string, char: string): string {
   return !quote && (char === "'" || char === '"') ? char : quote;
 }
 
-/** Raw words retain quotes for redirection handling and preserve empty quoted arguments. */
-export function shellWords(text: string): string[] {
-  return splitUnquoted(text, (value, i) => /\s/.test(value[i])).filter(
-    (word) => !/^(?:\\\n)+$/.test(word),
-  );
+/** Text kept by `remembered`, in characters, before it starts over. */
+const MAX_REMEMBERED = 4_000_000;
+
+/**
+ * `split`, answering the same text from memory: each of the gate's readers splits the same command
+ * or script again. Pure, so an answer never goes stale; a caller gets an array of its own.
+ */
+function remembered<T>(split: (text: string) => T[]): (text: string) => T[] {
+  const known = new Map<string, T[]>();
+  let size = 0;
+  return (text) => {
+    let parts = known.get(text);
+    if (!parts) {
+      parts = split(text);
+      size += text.length;
+      if (size > MAX_REMEMBERED) {
+        known.clear();
+        size = text.length;
+      }
+      known.set(text, parts);
+    }
+    return [...parts];
+  };
 }
+
+/** Raw words retain quotes for redirection handling and preserve empty quoted arguments. */
+export const shellWords = remembered((text) =>
+  splitUnquoted(text, (value, i) => /\s/.test(value[i])).filter(
+    (word) => !/^(?:\\\n)+$/.test(word),
+  ),
+);
 
 /**
  * Remove shell redirects before matching package operands.
@@ -112,19 +137,20 @@ function listBoundary(text: string, i: number): boolean {
 }
 
 /** Each pipeline's stages, as text. `a | b && c` is `[["a ", " b "], [" c"]]`. */
-export function shellPipelines(text: string): string[][] {
-  return splitUnquoted(text, listBoundary).map((pipeline) =>
+const pipelines = remembered((text) =>
+  splitUnquoted(text, listBoundary).map((pipeline) =>
     splitUnquoted(pipeline, (value, i) => value[i] === "|").map((s) => s.replace(/^&/, "")),
-  );
-}
+  ),
+);
+export const shellPipelines = (text: string): string[][] => pipelines(text).map((s) => [...s]);
 
 /** Shell redirections such as 2>&1 and &>file do not separate commands. */
-export function shellSegments(text: string): string[] {
-  return splitUnquoted(text, (value, i) => {
+export const shellSegments = remembered((text) =>
+  splitUnquoted(text, (value, i) => {
     if (/^[;|\n]$/.test(value[i])) return true;
     return value[i] === "&" && value[i - 1] !== ">" && value[i + 1] !== ">";
-  });
-}
+  }),
+);
 
 /**
  * The commands a shell runs inside `$(…)` and backticks in `text`. Inside backticks the shell

@@ -149,7 +149,8 @@ function patternEnd(text: string, from: number): number {
   let quote = "";
   for (let i = text[from] === "(" ? from + 1 : from; i < text.length && i < from + 500; i++) {
     const c = text[i]!;
-    if (quote) {
+    if (c === "\\" && quote !== "'") i++;
+    else if (quote) {
       if (c === quote) quote = "";
     } else if (c === ")") return i;
     else if (c === "\n" || c === "(") return -1;
