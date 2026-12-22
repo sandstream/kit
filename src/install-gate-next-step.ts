@@ -253,6 +253,11 @@ export const NEXT_STEPS = {
   "wrapper option": {
     agent: "Use explicit command arguments without this wrapper option.",
   },
+  "script the command writes first": {
+    agent:
+      "Write the script in one command (or with the Write tool) and run it in the next, so kit reads " +
+      "the text that runs; or run its commands directly.",
+  },
   "source configuration": {
     agent: "Remove the source configuration to use the default registry, which the gate triages.",
   },
@@ -307,6 +312,11 @@ export type RefusalClass = keyof typeof NEXT_STEPS;
 export interface Refusal {
   reason: string;
   refusal: RefusalClass;
+  /**
+   * kit reached this class by not knowing something, not by finding the action. A typed command is
+   * refused all the same; a script file is warned about (`install-gate-script-rule`).
+   */
+  unread?: true;
 }
 
 /** `reason` as a refusal of `refusal`, or null when there is no reason. */

@@ -1,3 +1,4 @@
+import { inScriptFile, warnsOnly } from "./install-gate-script-rule.js";
 import type { Refusal } from "./install-gate-next-step.js";
 
 /*
@@ -151,3 +152,21 @@ export function explainUnverifiable(tokens: readonly string[]): Refusal | null {
     refusal: "command substitution",
   };
 }
+
+/**
+ * The refusal of install targets kit cannot reduce to something it can triage. In a script file each
+ * is judged on its own, and only warned of unless it names an action (`install-gate-script-rule`).
+ */
+export function unverifiableRefusal(tokens: readonly string[]): Refusal | null {
+  if (!inScriptFile()) return tokens.length > 0 ? unverifiable(tokens) : null;
+  return tokens.map((t) => unverifiable([t])).find((r) => !warnsOnly(r)) ?? null;
+}
+
+// A refusal that misdescribes what it caught trains people to route around the gate, so a hazard is
+// named for what the shell would do (#501); the rest are install targets kit cannot resolve.
+const unverifiable = (tokens: readonly string[]): Refusal =>
+  explainUnverifiable(tokens) ?? {
+    reason: `cannot reduce to a triage target: ${tokens.join(", ")} — run \`kit triage\` manually, or install via \`kit pkg\` (fail-closed)`,
+    refusal: "untriaged code",
+    unread: true,
+  };

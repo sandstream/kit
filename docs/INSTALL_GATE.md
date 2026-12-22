@@ -132,6 +132,47 @@ string, `cd … &&` or an absolute path. Not covered: a server added by editing 
 add-from-claude-desktop` (it imports servers from Claude Desktop's file), Amazon Q's `q mcp add --command`,
 and harnesses that add servers only from their UI (Cursor, OpenCode, Cline, Windsurf).
 
+## Script files a command runs
+
+`gate-bash` reads the script a command hands to a shell: `bash x.sh`, `source x.sh`, `. x.sh`, `./x.sh` with a shell
+`#!` line or none, `bash < x.sh`, `cat x.sh | bash`, and the scripts those run, to four levels. Two rules differ on
+purpose (the owner's decision, 2026-12-22):
+
+| | A dangerous action kit can name | What kit cannot read or resolve |
+|---|---|---|
+| typed command | refused | refused |
+| script file | refused, with the script and the line | runs, with one notice |
+
+- **Named actions** are force pushes and pushes to the default branch, publishes, deploys, store
+  submissions, merges, approvals of pull requests, reads of tokens, wallet keys and credential stores, moves of
+  value, secrets and access changes, uploads of env files or credentials, `.env` files written through the
+  shell, destructive removals, cloud and data deletion, agents started with approvals off, changes to kit's trail or
+  wiring, to git hooks or to the CA store, and a package that triage does not pass. `src/install-gate-script-rule.ts`
+  holds the choice for every kind of refusal.
+- **What kit cannot read** is, for example, a copy to `"$2"` that may be a skills folder, a download from a URL in a
+  variable, a script past 64 KiB (its first 64 KiB are read), a script that does not exist yet, or a path in a variable.
+- **A `.env` in the script's own temporary directory** (`d=$(mktemp -d); echo K=v > "$d/.env"`) is a notice, because
+  tests make fixtures that way. kit must be sure of the directory: the variable is set only from `mktemp -d`, that
+  assignment has run before the write, the directory is a system temporary directory, and the script makes no link, sets no `PATH`, and copies or moves nothing that may be the file out of the directory. A
+  `cd` into it counts only when a failure stops the script (`set -e` at the top, `|| exit`, `&&`). A `source` or `eval`
+  that kit cannot read, and any other doubt, leaves the refusal. Every other rule is the same there: a push from such a
+  directory is refused.
+- **A package install** in a script is triaged as if typed. A package triage does not pass is refused. One kit cannot
+  name, or a download with no triage receipt, gets the notice.
+- **A script the command writes first** (`sed -i … x.sh; bash x.sh`) is refused: kit would read the old text. Text that
+  is in the command, from a here-document, `echo` or `printf`, is read instead. Inside a script file it is a notice.
+- **An action in a function that nothing calls** is a notice, not a refusal: many scripts source one library. A call
+  through a name built from a variable is not seen.
+
+The notice always goes to stderr. It reaches the agent in Claude Code and Codex (`additionalContext`) and in Antigravity
+(`reason`). In Gemini CLI only the person sees it. Cursor's documentation does not say that it shows a message for an
+allowed command. Copilot CLI, Cline and the OpenCode plugin do not show it.
+
+Not covered: a script another program writes or changes while the command runs, a `mktemp` that another
+file on PATH replaces, a script found through PATH by a bare
+name, scripts in other languages, `make` and `npm run`, `.ps1`, `.bat` and `.cmd` files, and the other gates
+(`gate-egress` does not read script files).
+
 ## Commands in variables
 
 `gate-bash` writes the values a command sets itself into the command before it reads it: `X="git push --force"; $X`,
@@ -351,8 +392,7 @@ scratch directory or from `/dev/shm` (tmpfs is ordinary scratch space), `sed -i`
 crontab, renaming binaries in a scratch `bin`, writing a scratch `init.d` script, and `shutdown -h
 now`, which stops the machine but weakens no control. Not refused, because the note did not
 measure them: `iptables -F`/`nft flush ruleset`, a user crontab (`crontab <file>`), `systemctl
---user` units and `~/.config/systemd/user`, and the same changes made from a script file the agent
-writes and then runs.
+--user` units and `~/.config/systemd/user`.
 
 ## A push to the default branch
 

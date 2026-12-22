@@ -34,8 +34,9 @@ const SHOWN = 5;
 const TIMEOUT_MS = 5_000;
 const UNREAD = "git status could not be read, so uncommitted changes under it cannot be ruled out";
 
-/** git said there is no work tree to protect here. */
-const NOTHING_TO_PROTECT = /not a git repository|is outside repository|outside of the work ?tree/i;
+/** git said there is no work tree to protect here, or that the path's own directory does not exist. */
+const NOTHING_TO_PROTECT =
+  /not a git repository|is outside repository|outside of the work ?tree|invalid path .*no such file/i;
 
 /** Changed tracked files in `git status --porcelain -z` output: neither untracked, ignored nor gone. */
 export function changedTracked(porcelain: string): string[] {
@@ -52,8 +53,36 @@ export function changedTracked(porcelain: string): string[] {
   return files;
 }
 
+/** git's answers during `withRememberedStatus`, by directory and path. */
+let answers: Map<string, string[] | null> | null = null;
+/** Paths asked about for one command's scripts; past it git counts as unable to answer. */
+const MAX_ASKED = 32;
+
+/**
+ * Run `work`, asking git once about each path: finding the line of a refused script gates parts of
+ * the same text many times. Only inside this call, so a later command sees later changes.
+ */
+export async function withRememberedStatus<T>(work: () => Promise<T>): Promise<T> {
+  answers ??= new Map();
+  try {
+    return await work();
+  } finally {
+    answers = null;
+  }
+}
+
 /** Changed tracked files under `path` in `dir`, `[]` when git says there is none to protect, null when git could not answer. */
 export function changedUnder(dir: string, path: string): string[] | null {
+  const key = `${dir}\0${path}`;
+  const known = answers?.get(key);
+  if (known !== undefined) return known;
+  if (answers && answers.size >= MAX_ASKED) return null;
+  const found = askGit(dir, path);
+  answers?.set(key, found);
+  return found;
+}
+
+function askGit(dir: string, path: string): string[] | null {
   const run = spawnSync("git", ["status", "--porcelain", "-z", "--", path], {
     cwd: dir,
     encoding: "utf-8",
@@ -94,15 +123,21 @@ export function dirtyRemoval(
 ): Irreversible | null {
   if (!dirs) return null;
   const known = [...new Set(dirs.filter((d): d is string => d !== null).map((d) => resolve(d)))];
+  // Changes git names come before a path it could not answer for.
+  let unread: Irreversible | null = null;
   for (const target of targets.slice(0, MAX_PATHS)) {
     for (const dir of known) {
       const files = changedUnder(dir, target);
       const named = `rm -r ${target}`;
-      if (files === null) return refusal(named, UNREAD);
+      if (files === null) {
+        unread ??= { ...refusal(named, UNREAD), unread: true };
+        continue;
+      }
       if (files.length > 0) return refusal(named, changedDetail(files));
     }
   }
-  return targets.length > MAX_PATHS ? unaskedRemoval(targets.length, known) : null;
+  if (unread || targets.length <= MAX_PATHS) return unread;
+  return unaskedRemoval(targets.length, known);
 }
 
 /** The refusal for the paths past `MAX_PATHS`, when a work tree they may stand in has changes. */
@@ -111,10 +146,9 @@ function unaskedRemoval(count: number, dirs: string[]): Irreversible | null {
     const files = changedUnder(dir, ":/");
     if (files !== null && files.length === 0) continue;
     const detail = files === null ? UNREAD : `the work tree has ${changedDetail(files)}`;
-    return refusal(
-      `rm -r with ${count} paths`,
-      `kit checks the first ${MAX_PATHS}, and ${detail}; remove fewer paths per command`,
-    );
+    const named = `rm -r with ${count} paths`;
+    const why = `kit checks the first ${MAX_PATHS}, and ${detail}; remove fewer paths per command`;
+    return { ...refusal(named, why), unread: true };
   }
   return null;
 }
