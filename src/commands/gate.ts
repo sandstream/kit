@@ -197,7 +197,7 @@ export async function cmdGateEnv(): Promise<boolean> {
  * (gate-egress): a body that is not JSON, or JSON `null`, comes back as its text, which
  * unreadableCommandReason denies as gate-bash does; an empty body is still `null`.
  */
-export async function readHookPayload(keepText = false): Promise<unknown | null> {
+async function readHookPayload(keepText = false): Promise<unknown | null> {
   let raw: string;
   try {
     const chunks: Buffer[] = [];
@@ -215,7 +215,7 @@ export async function readHookPayload(keepText = false): Promise<unknown | null>
 }
 
 /** Deny helper for the broker gates: Cline stdout-JSON contract or exit-2 PreToolUse deny. */
-export async function gateDeny(label: string, message: string): Promise<boolean> {
+async function gateDeny(label: string, message: string): Promise<boolean> {
   if (stdoutDeny(`kit ${label}: ${message}`)) return true;
   writeSync(2, `kit ${label}: BLOCKED — ${message}\n`);
   process.exit(2); // PreToolUse deny
@@ -319,11 +319,7 @@ export function denyGateFault(label: string, err: unknown, io: GateDenyIo = GATE
  * Wrapped: a missing/unreadable .kit.toml or audit backend must never change the verdict —
  * the deny already happened, and deny is the safe outcome.
  */
-export async function auditGateDeny(
-  gate: string,
-  reason: string,
-  payload?: unknown,
-): Promise<void> {
+async function auditGateDeny(gate: string, reason: string, payload?: unknown): Promise<void> {
   const sessionId = sessionIdOf(payload);
   if (sessionId) {
     const { homedir } = await import("node:os");
@@ -359,7 +355,7 @@ export async function auditGateDeny(
 }
 
 /** Read the harness-supplied `session_id` off a PreToolUse payload; "" when absent. */
-export function sessionIdOf(payload: unknown): string {
+function sessionIdOf(payload: unknown): string {
   if (payload && typeof payload === "object") {
     const s = (payload as { session_id?: unknown }).session_id;
     if (typeof s === "string") return s;
@@ -600,3 +596,5 @@ async function gateEachCommand(
   if (await maybeAskGateBash(commands, gateFormat(), sessionIdOf(payload))) return true;
   return { checked, notes };
 }
+
+export { auditGateDeny, gateDeny, readHookPayload };
