@@ -251,6 +251,7 @@
       "owner": "person",
       "prefix": [
         "src/adr",
+        "src/areas",
         "src/ci",
         "src/coverage/",
         "src/monkey-test",
@@ -261,7 +262,6 @@
         "src/standards"
       ],
       "exact": [
-        "src/areas.ts",
         "src/baseline.ts",
         "src/check-code-guardrails.ts",
         "src/check-design.ts",

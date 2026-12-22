@@ -765,6 +765,20 @@
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
+    "consult": {
+      "kind": "command",
+      "summary": "The area that owns a file (contracts/areas.json, ADR-0014): its owner, source files, the ADRs that bind it and the open items that name its files. Read-only, zero-LLM (--area <key>, --json)",
+      "x-kit-accepted-flags": ["--area","--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "all",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": true,
+      "x-kit-stability": "experimental"
+    },
     "context": {
       "commands": {
         "--prompt": {

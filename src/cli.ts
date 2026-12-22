@@ -47,6 +47,7 @@ import { cmdBootstrap } from "./commands/bootstrap.js";
 import { cmdSkill } from "./commands/skill.js";
 import { cmdMonkeyTest } from "./commands/monkey-test.js";
 import { cmdMap } from "./commands/repomap.js";
+import { cmdConsult } from "./commands/consult.js";
 import { cmdBrowser } from "./commands/browser.js";
 import { cmdUsage } from "./commands/usage.js";
 import { cmdAgentPlugins } from "./commands/agent-plugins.js";
@@ -892,6 +893,12 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     handler: cmdMap,
     stability: "experimental",
     help: "Deterministic repo-map: the relevant slice of files around a seed (import graph, --depth, --budget, --co-change, --json) — load part of a growing repo, not all of it (experimental)",
+    mcp: true,
+  },
+  consult: {
+    handler: cmdConsult,
+    stability: "experimental",
+    help: "The area that owns a file (contracts/areas.json, ADR-0014): its owner, source files, the ADRs that bind it and the open items that name its files. Read-only, zero-LLM (--area <key>, --json)",
     mcp: true,
   },
   profile: {

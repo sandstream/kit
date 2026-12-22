@@ -30,6 +30,7 @@
     "ci": "stable",
     "clone": "stable",
     "config": "stable",
+    "consult": "experimental",
     "context": "stable",
     "coverage": "experimental",
     "create-plugin": "stable",
@@ -185,6 +186,7 @@
     "config migrate",
     "config recommend",
     "config sections",
+    "consult",
     "context",
     "context --prompt",
     "context check",
@@ -412,6 +414,7 @@
   ],
   "mcpTools": [
     "kit_check",
+    "kit_consult",
     "kit_context",
     "kit_fix",
     "kit_init",

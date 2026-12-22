@@ -24,8 +24,8 @@ command has a tier _and_ a help entry, so the surface can never silently drift.
 
 ### Current tiers
 
-53 commands are `stable` and 36 are `experimental`: `adr`, `agent-plugins`, `agent-text`, `bootstrap`, `broker`,
-`browser`, `coverage`, `decisions`, `gate-bash`, `gate-egress`, `gate-env`, `gate-fs`, `gate-limits`,
+53 commands are `stable` and 37 are `experimental`: `adr`, `agent-plugins`, `agent-text`, `bootstrap`, `broker`,
+`browser`, `consult`, `coverage`, `decisions`, `gate-bash`, `gate-egress`, `gate-env`, `gate-fs`, `gate-limits`,
 `gate-mcp`, `guard`, `guard-observe`, `identity`, `insight`, `map`, `mod`, `monkey-test`, `panic`,
 `policy`, `posture`, `pr-worker`, `profile`, `prove-fix`, `rig`, `scope`, `services`, `skill`, `slopsquat`, `team`, `tools`,
 `upstream` and `worktree-gates`. `kit <cmd> --help`

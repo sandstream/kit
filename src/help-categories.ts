@@ -41,6 +41,7 @@ export const HELP_CATEGORIES: [string, string[]][] = [
       "prove-fix",
       "self-audit",
       "map",
+      "consult",
       "browser",
     ],
   ],

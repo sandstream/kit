@@ -253,6 +253,7 @@ export const PURE_READ_COMMANDS = [
   "agent-text",
   "airgap",
   "browser",
+  "consult",
   "coverage",
   "design",
   "doctor",

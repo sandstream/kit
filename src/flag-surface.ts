@@ -156,6 +156,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--yes",
   ],
   config: ["--allow-comment-loss", "--check", "--dry-run", "--force", "--json"],
+  consult: ["--area", "--json"],
   context: ["--json", "--prompt", "--require-declaration"],
   coverage: [
     "--attest",
