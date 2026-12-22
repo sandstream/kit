@@ -411,6 +411,22 @@ async function statusRow(id: string): Promise<StatusRow | null> {
   };
 }
 
+function printRow(r: StatusRow): void {
+  const mark = r.scheduled ? `${c.green}✓ installed${c.reset}` : `${c.red}✗ not loaded${c.reset}`;
+  console.log(`${c.bold}${r.agent}${c.reset} ${r.repo}  ${mark} (${r.scheduler})`);
+  if (r.blocked) console.log(`  ${c.red}✗ does not start${c.reset}: ${r.blocked}`);
+  else console.log("  gates:       wired for this agent in its checkout");
+  if (r.agent === "agy") console.log(`  ${c.dim}${AGY_NOTE}${c.reset}`);
+  console.log(`  last run:    ${r.lastRun ?? "none yet"}`);
+  const same = r.blocked !== null && r.lastResult === `refused: ${r.blocked}`;
+  console.log(`  last result: ${same ? "refused, for that reason" : (r.lastResult ?? "-")}`);
+  if (r.scheduled && r.lastRun && Date.now() - Date.parse(r.lastRun) > QUIET_MS)
+    console.log(
+      `  ${c.yellow}! no run has finished for over an hour: was the computer asleep, or did node or kit move? Installing again records where they are.${c.reset}`,
+    );
+  console.log(`  log:         ${r.log}`);
+}
+
 async function status(): Promise<boolean> {
   const root = workersRoot(homedir());
   const ids = existsSync(root) ? readdirSync(root).sort() : [];
@@ -421,21 +437,7 @@ async function status(): Promise<boolean> {
   }
   if (rows.length === 0)
     console.log("not installed: no pull request worker is scheduled on this computer");
-  for (const r of rows) {
-    const mark = r.scheduled ? `${c.green}✓ installed${c.reset}` : `${c.red}✗ not loaded${c.reset}`;
-    console.log(`${c.bold}${r.agent}${c.reset} ${r.repo}  ${mark} (${r.scheduler})`);
-    if (r.blocked) console.log(`  ${c.red}✗ does not start${c.reset}: ${r.blocked}`);
-    else console.log("  gates:       wired for this agent in its checkout");
-    if (r.agent === "agy") console.log(`  ${c.dim}${AGY_NOTE}${c.reset}`);
-    console.log(`  last run:    ${r.lastRun ?? "none yet"}`);
-    const same = r.blocked !== null && r.lastResult === `refused: ${r.blocked}`;
-    console.log(`  last result: ${same ? "refused, for that reason" : (r.lastResult ?? "-")}`);
-    if (r.scheduled && r.lastRun && Date.now() - Date.parse(r.lastRun) > QUIET_MS)
-      console.log(
-        `  ${c.yellow}! no run has finished for over an hour: was the computer asleep, or did node or kit move? Installing again records where they are.${c.reset}`,
-      );
-    console.log(`  log:         ${r.log}`);
-  }
+  for (const r of rows) printRow(r);
   return true;
 }
 
