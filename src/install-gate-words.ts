@@ -1,54 +1,17 @@
-/** Split literal shell text without expansion or execution. Keep quoted and escaped delimiters. */
-function splitUnquoted(text: string, boundary: (text: string, index: number) => boolean): string[] {
-  const parts: string[] = [];
-  let start = 0;
-  let quote = "";
-  let wordStart = true;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    const comment = quote || !wordStart ? -1 : commentEnd(text, i);
-    if (comment >= 0) {
-      i = comment;
-      continue;
-    }
-    if (char === "\\" && quote !== "'" && i + 1 < text.length) {
-      wordStart &&= text[i + 1] === "\n";
-      i++;
-      continue;
-    }
-    const nextQuote = quoteAfter(quote, char);
-    if (nextQuote !== quote) {
-      quote = nextQuote;
-      wordStart = false;
-      continue;
-    }
-    wordStart = !quote && /[\s;|&()<>]/.test(char);
-    if (!quote && boundary(text, i)) {
-      if (i > start) parts.push(text.slice(start, i));
-      start = i + 1;
-    }
-  }
-  if (start < text.length) parts.push(text.slice(start));
-  return parts;
-}
+import { quoteAfter, shellCommands, walkUnquoted } from "./install-gate-shell-commands.js";
 
-/** Quotes and operators inside a shell comment have no syntax. Leave the newline for the caller. */
-function commentEnd(text: string, i: number): number {
-  if (text[i] !== "#") return -1;
-  const end = text.indexOf("\n", i);
-  return end < 0 ? text.length : end - 1;
-}
-
-function quoteAfter(quote: string, char: string): string {
-  if (char === quote) return "";
-  return !quote && (char === "'" || char === '"') ? char : quote;
-}
-
-/** Raw words retain quotes for redirection handling and preserve empty quoted arguments. */
+/** Split into words without expansion or execution. Raw words retain quotes for redirection handling and preserve empty quoted arguments. */
 export function shellWords(text: string): string[] {
-  return splitUnquoted(text, (value, i) => /\s/.test(value[i])).filter(
-    (word) => !/^(?:\\\n)+$/.test(word),
-  );
+  const words: string[] = [];
+  let start = 0;
+  walkUnquoted(text, (i) => {
+    if (!/\s/.test(text[i]!)) return -1;
+    if (i > start) words.push(text.slice(start, i));
+    start = i + 1;
+    return start;
+  });
+  if (start < text.length) words.push(text.slice(start));
+  return words.filter((word) => !/^(?:\\\n)+$/.test(word));
 }
 
 /**
@@ -103,60 +66,21 @@ function removesEscape(char: string, next: string | undefined, quote: string): b
   return !quote || '\\$"`\n'.includes(next);
 }
 
-/** The index of the last character before `i` that is no space or tab, or -1. */
-function lastBefore(text: string, i: number): number {
-  let k = i - 1;
-  while (k >= 0 && (text[k] === " " || text[k] === "\t")) k--;
-  return k;
-}
-
-/** Does `function <name>` end at `end`? */
-function namesFunction(text: string, end: number): boolean {
-  let from = end;
-  while (from >= 0 && !/[\s;|&(){}'"]/.test(text[from]!)) from--;
-  const keyword = from === end ? -1 : lastBefore(text, from + 1);
-  return (
-    keyword < from &&
-    /(?:^|[\s;|&(){}])function$/.test(text.slice(Math.max(0, keyword - 8), keyword + 1))
-  );
-}
-
-/**
- * The `{` or `(` that opens the body of a function, or a `{ …; }` group, where a command starts.
- * `f(){ git push; }` is one line, but its body is read as the commands on lines of their own are.
- * A function nothing calls is read too: kit does not decide whether a call comes.
- */
-function opensBody(text: string, i: number): boolean {
-  const char = text[i];
-  if (char !== "(" && !(char === "{" && /\s/.test(text[i + 1] ?? ""))) return false;
-  const before = lastBefore(text, i);
-  if (char === "{" && (before < 0 || ";|&\n({)".includes(text[before]!))) return true;
-  // `f() (…)`: a subshell as the body. Any other `(` belongs to its word (`$(…)`, `a=(…)`).
-  if (char === "(" && text[before] === ")") return text[lastBefore(text, before)] === "(";
-  return namesFunction(text, before);
-}
-
-/** A list separator: `;`, a newline, `&`, `&&` or `||`. A single `|` (and `|&`) is a pipe. */
-function listBoundary(text: string, i: number): boolean {
-  const char = text[i];
-  if (char === ";" || char === "\n" || opensBody(text, i)) return true;
-  if (char === "|") return text[i - 1] === "|" || text[i + 1] === "|";
-  return char === "&" && !/[>|]/.test(text[i - 1] ?? "") && text[i + 1] !== ">";
-}
-
 /** Each pipeline's stages, as text. `a | b && c` is `[["a ", " b "], [" c"]]`. */
 export function shellPipelines(text: string): string[][] {
-  return splitUnquoted(text, listBoundary).map((pipeline) =>
-    splitUnquoted(pipeline, (value, i) => value[i] === "|").map((s) => s.replace(/^&/, "")),
-  );
+  const out: string[][] = [];
+  let piped = false;
+  for (const command of shellCommands(text)) {
+    if (piped) out.at(-1)!.push(command.text);
+    else out.push([command.text]);
+    piped = command.piped;
+  }
+  return out;
 }
 
-/** Shell redirections such as 2>&1 and &>file do not separate commands. */
+/** Every command, pipes split too. Redirections such as 2>&1 and &>file do not separate commands. */
 export function shellSegments(text: string): string[] {
-  return splitUnquoted(text, (value, i) => {
-    if (/^[;|\n]$/.test(value[i]) || opensBody(value, i)) return true;
-    return value[i] === "&" && value[i - 1] !== ">" && value[i + 1] !== ">";
-  });
+  return shellCommands(text).map((command) => command.text);
 }
 
 export { substitutionBodies } from "./install-gate-substitutions.js";
