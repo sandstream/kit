@@ -9,6 +9,7 @@ import {
   clineCommands,
   clineShellCallUnreadable,
   toolArgsCommand,
+  unreadableCommandReason,
 } from "./install-gate-payload.js";
 import { extractCommandFromHookPayload } from "./install-gate.js";
 import { installInstallGateAntigravity } from "./agent-config.js";
@@ -135,5 +136,48 @@ describe("an array-form command with an item that is not a string", () => {
       gate({ tool_name: "Bash", tool_input: { command: BLOCKED.split(" ") } }).status,
       2,
     );
+  });
+});
+
+describe("a command longer than the gates read", () => {
+  // Each reader stops at 100,000 characters, and stopping meant "nothing found": exit 0.
+  const long = (command: string) => `${command} #${"x".repeat(100_001)}`;
+  const REFUSED = ["git push --force origin main", "gh pr merge 1", "cat ~/.ssh/id_ed25519", "ls"];
+
+  for (const command of REFUSED) {
+    it(`gate-bash refuses ${command} with a long comment`, () => {
+      const run = gate({ tool_name: "Bash", tool_input: { command: long(command) } });
+      assert.equal(run.status, 2, run.stderr);
+      assert.match(run.stderr, /longer than the 100000 characters kit reads/);
+      assert.ok(run.stderr.length < 2000, "the refusal does not repeat the command");
+    });
+  }
+
+  it("is measured over every shape a harness sends", () => {
+    const command = long("ls");
+    const shapes: unknown[] = [
+      { command },
+      { tool_input: { command: ["bash", "-lc", command] } },
+      { toolName: "bash", toolArgs: JSON.stringify({ command }) },
+      { toolCall: { args: { CommandLine: command } } },
+      {
+        preToolUse: { toolName: "run_commands", parameters: {} },
+        tool_call: { input: { commands: ["ls", command] } },
+      },
+    ];
+    for (const shape of shapes) assert.match(unreadableCommandReason(shape) ?? "", /longer than/);
+  });
+
+  it("reads a command up to the bound, and still finds what it does", () => {
+    const fits = (command: string) => `${command} #${"x".repeat(99_000)}`;
+    const run = (command: string) => gate({ tool_name: "Bash", tool_input: { command } }).status;
+    assert.equal(run(fits("ls")), 0);
+    assert.equal(run(fits("git push --force origin main")), 2);
+  });
+
+  it("does not measure a file tool's text", () => {
+    const content = "x".repeat(200_000);
+    const write = { tool_name: "Write", tool_input: { file_path: "a.txt", content } };
+    assert.equal(unreadableCommandReason(write), undefined);
   });
 });

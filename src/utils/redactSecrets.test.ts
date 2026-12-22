@@ -13,6 +13,21 @@ import {
   secretShapeLabels,
 } from "./redactSecrets.js";
 
+const SCAN_LIMIT_MS = 1000; // a linear scan takes about 25 ms, a backtracking one over ten seconds
+
+/** The fastest of three scans in CPU ms, which a loaded machine does not inflate (Windows: clock). */
+function fastestScanMs(payload: string): number {
+  const runs = [0, 1, 2].map(() => {
+    const cpu0 = process.cpuUsage();
+    const t0 = performance.now();
+    redactSecrets(payload);
+    findSecrets(payload);
+    const cpu = process.cpuUsage(cpu0);
+    return process.platform === "win32" ? performance.now() - t0 : (cpu.user + cpu.system) / 1000;
+  });
+  return Math.min(...runs);
+}
+
 describe("findSecrets — entropy backstop (fail-closed shared-memory gate)", () => {
   const has = (text: string, opts?: { entropyBackstop?: boolean }) =>
     findSecrets(text, opts).some((f) => f.label === "high-entropy-kv");
@@ -72,11 +87,8 @@ describe("redactSecrets — connection-string + sk-svcacct (regression)", () => 
   // — a CPU DoS reachable via scan-staged / memory scan / status redaction.
   it("scans a hostile GCP-key-shaped blob in linear time (ReDoS-safe)", () => {
     const payload = '"private_key": "-----BEGIN K-----' + "-----END ".repeat(3000); // ~27 KB
-    const t0 = process.hrtime.bigint();
-    redactSecrets(payload);
-    findSecrets(payload);
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-    assert.ok(ms < 200, `GCP-shaped blob scanned in ${ms.toFixed(0)}ms — should be <200ms`);
+    const ms = fastestScanMs(payload);
+    assert.ok(ms < SCAN_LIMIT_MS, `GCP-shaped blob scanned in ${ms.toFixed(0)}ms — possible ReDoS`);
   });
 
   it("still redacts a real GCP private_key value", () => {
@@ -130,11 +142,8 @@ describe("redactSecrets — B3 coverage (PEM / cloud / url-token)", () => {
     // The unbounded scheme run `[a-z0-9+.-]*` rescanned from every start looking for `://`
     // → O(n²). Bounding the scheme keeps it linear.
     const payload = "a-".repeat(100000); // 200 KB, no `://`
-    const t0 = process.hrtime.bigint();
-    redactSecrets(payload);
-    findSecrets(payload);
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-    assert.ok(ms < 200, `hyphen-run scanned in ${ms.toFixed(0)}ms — possible ReDoS`);
+    const ms = fastestScanMs(payload);
+    assert.ok(ms < SCAN_LIMIT_MS, `hyphen-run scanned in ${ms.toFixed(0)}ms — possible ReDoS`);
     // real connection strings still redact (incl. a long-ish scheme like mongodb+srv)
     const connectionString = ["mongodb+srv://u:", "passwordvalue", "@c.mongodb.net"].join("");
     assert.match(redactSecrets(connectionString), /\[REDACTED\]@/);
@@ -142,11 +151,8 @@ describe("redactSecrets — B3 coverage (PEM / cloud / url-token)", () => {
 
   it("PEM matcher is ReDoS-safe on an unterminated near-miss body", () => {
     const payload = "-----BEGIN RSA PRIVATE KEY-----" + "A".repeat(200000);
-    const t0 = process.hrtime.bigint();
-    redactSecrets(payload);
-    findSecrets(payload);
-    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-    assert.ok(ms < 200, `PEM-shaped blob scanned in ${ms.toFixed(0)}ms — should be <200ms`);
+    const ms = fastestScanMs(payload);
+    assert.ok(ms < SCAN_LIMIT_MS, `PEM-shaped blob scanned in ${ms.toFixed(0)}ms — possible ReDoS`);
   });
 });
 

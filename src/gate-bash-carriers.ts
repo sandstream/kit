@@ -15,7 +15,9 @@
  */
 import { REMOTE_CARRIERS, remoteCommand } from "./gate-bash-remote.js";
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
-import { windowsShellBodies } from "./install-gate-shells.js";
+import type { Refusal } from "./install-gate-next-step.js";
+import { isUnreadOutsideDecision, UNREADABLE_NESTING } from "./install-gate-nested-budget.js";
+import { nestedBodies } from "./install-gate-shells.js";
 import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
 
 /** What a classifier looks for. */
@@ -122,17 +124,15 @@ class Walk<T> {
     return this.viaCarrier(bin(head), args, depth);
   }
 
-  command(command: string, depth: number): T | null {
+  /** `closed`: every body inside `command` is already read beside it. */
+  command(command: string, depth: number, closed = false): T | null {
     for (const segment of shellSegments(command)) {
       const found = this.words(segmentWords(segment), depth);
       if (found) return found;
     }
-    if (depth >= MAX_DEPTH) {
-      if (innerCommands(command).length > 0) this.exhausted = true;
-      return null;
-    }
-    for (const inner of innerCommands(command)) {
-      const found = this.command(inner, depth + 1);
+    if (closed) return null;
+    for (const inner of nestedBodies(command)) {
+      const found = this.command(inner, depth + 1, true);
       if (found) return found;
     }
     return null;
@@ -144,14 +144,6 @@ function segmentWords(segment: string): string[] {
   return shellWords(segment)
     .map((w) => shellWordValue(w).replace(/^[({]+|[)}]+$/g, ""))
     .filter(Boolean);
-}
-
-/** Text a shell runs inside this command: `$(…)`, backticks, `cmd /c`, `powershell -c|-e`. */
-function innerCommands(command: string): string[] {
-  const out = [...command.matchAll(/\$\(([^()]{1,2000})\)|`([^`]{1,2000})`/g)].map(
-    (m) => m[1] ?? m[2]!,
-  );
-  return [...out, ...windowsShellBodies(command)];
 }
 
 /**
@@ -168,7 +160,8 @@ export function readThroughCarriers<T>(
 /**
  * `readThroughCarriers`, and whether the walk stopped at its depth limit with a carrier or an inner
  * command left unread (`exhausted`). A caller that must fail closed, such as the child-agent count
- * in `session-limits`, treats an exhausted walk as unread. Pure.
+ * in `session-limits`, treats an exhausted walk as unread. Text past the nesting budget is unread
+ * too; inside a `gate-bash` decision it throws on, and the decision refuses. Pure.
  */
 export function walkCarriers<T>(
   command: string | readonly string[],
@@ -176,7 +169,26 @@ export function walkCarriers<T>(
 ): { found: T | null; exhausted: boolean } {
   const walk = new Walk(reader);
   let found: T | null = null;
-  if (typeof command !== "string") found = walk.words(command, 0);
-  else if (command && command.length <= 100_000) found = walk.command(command, 0);
+  try {
+    if (typeof command !== "string") found = walk.words(command, 0);
+    else if (command && command.length <= 100_000) found = walk.command(command, 0);
+  } catch (err) {
+    if (!isUnreadOutsideDecision(err)) throw err;
+    walk.exhausted = true;
+  }
   return { found, exhausted: walk.exhausted };
+}
+
+const NOTHING: CommandReader<never> = { isTarget: () => false, read: () => null };
+
+/**
+ * The refusal for a command that nests carriers deeper than any reader follows, or null. The
+ * readers stop at `MAX_DEPTH` and find nothing below it, so this has to answer before they do.
+ */
+export function nestingRefusal(heredocs: {
+  command: string;
+  expansions: string[];
+}): Refusal | null {
+  const texts = [heredocs.command, ...heredocs.expansions];
+  return texts.some((text) => walkCarriers(text, NOTHING).exhausted) ? UNREADABLE_NESTING : null;
 }

@@ -14,14 +14,9 @@
  * Read without execution, from shell words. A shell's command string (`sh -c '…'`) is read
  * again, to a bounded depth.
  */
-import { quoteWord } from "./install-gate-hooks.js";
-import { windowsShellBodies } from "./install-gate-shells.js";
-import {
-  shellSegments,
-  shellWords,
-  shellWordValue,
-  substitutionBodies,
-} from "./install-gate-words.js";
+import { MAX_DEPTH, quoteWord } from "./install-gate-hooks.js";
+import { nestedBodies } from "./install-gate-shells.js";
+import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
 
 const MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
 const SHELLS = new Set([
@@ -36,7 +31,6 @@ const SHELLS = new Set([
   "powershell",
   "pwsh",
 ]);
-const MAX_DEPTH = 3;
 
 const bin = (word: string) =>
   (word.split(/[\\/]/).pop() ?? "").replace(/\.(exe|cmd)$/i, "").toLowerCase();
@@ -124,15 +118,15 @@ function segmentBypass(segment: string, depth: number): string | null {
   return depth >= MAX_DEPTH ? null : nestedBypass(head, args, depth);
 }
 
-function commandBypass(command: string, depth: number): string | null {
+function commandBypass(command: string, depth: number, closed = false): string | null {
   for (const segment of shellSegments(command)) {
     const found = segmentBypass(segment, depth);
     if (found) return found;
   }
-  if (depth >= MAX_DEPTH) return null;
+  if (closed) return null;
   // `$(…)`, backticks and `cmd /c` run, even inside double quotes.
-  for (const inner of [...substitutionBodies(command), ...windowsShellBodies(command)]) {
-    const found = commandBypass(inner, depth + 1);
+  for (const inner of nestedBodies(command)) {
+    const found = commandBypass(inner, depth + 1, true);
     if (found) return found;
   }
   return null;
