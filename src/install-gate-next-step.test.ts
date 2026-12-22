@@ -4,7 +4,7 @@
  * A1 and Plan 7).
  *
  * `PROBES` is typed over every refusal class, so a new class does not compile without a probe
- * here, and each probe runs through the compiled CLI with a Claude Code and a Codex payload. Every
+ * here, and each probe runs through the compiled gate with a Claude Code and a Codex payload. Every
  * probe is refused before any registry request, so this file never touches the network.
  */
 import { after, before, describe, it } from "node:test";
@@ -18,7 +18,8 @@ import { decideBashGate } from "./install-gate.js";
 import { NEXT_STEPS, type RefusalClass } from "./install-gate-next-step.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
-const CLI_PATH = resolve(dirname(fileURLToPath(import.meta.url)), "cli.js");
+/** The entry the hooks run: the same answer as cli.js (gate-run.test.ts), at under half its CPU time. */
+const GATE = resolve(dirname(fileURLToPath(import.meta.url)), "gate.js");
 
 /** How the agent is sent to the person, in any refusal kit prints. */
 const ASKS_PERSON =
@@ -54,14 +55,18 @@ const PROBES: Record<RefusalClass, Probe> = {
   "recursive delete of what cannot be rebuilt": { command: "rm -rf /" },
   "production deploy": { command: "vercel --prod" },
   "deploy (preview)": { command: "netlify deploy" },
+  "app store submission": { command: "eas submit -p ios --latest" },
   "package publish": { command: "npm publish" },
   "cloud resource deletion": { command: "aws s3 rb s3://example-bucket" },
   "data deletion": { command: 'psql "$DATABASE_URL" -c "DROP TABLE users"' },
   "infrastructure change with approval skipped": { command: "terraform apply -auto-approve" },
   "merges into the base branch": { command: "gh pr merge 1 --admin" },
+  "approves a pull request": { command: "gh pr review 1 --approve" },
   "reads or replaces the GitHub token": { command: "gh auth token" },
   "reads a forge token": { command: "printenv GH_TOKEN" },
   "reads a credential store": { command: "cat ~/.ssh/id_ed25519" },
+  "reads wallet key material": { command: "echo $PRIVATE_KEY" },
+  "moves value": { command: "solana transfer 11111111111111111111111111111111 1" },
   "changes a secret": { command: "gh secret set TOKEN --body x" },
   "changes a configuration variable": { command: "gh variable set NAME --body x" },
   "runs or switches a workflow": { command: "gh workflow run ci.yml" },
@@ -110,11 +115,17 @@ const HARNESSES: Record<string, (command: string) => unknown> = {
 };
 
 function gateBash(payload: unknown, cwd: string): { status: number | null; stderr: string } {
-  const r = spawnSync(process.execPath, [CLI_PATH, "gate-bash"], {
+  const r = spawnSync(process.execPath, [GATE, "gate-bash"], {
     input: JSON.stringify(payload),
     cwd,
     encoding: "utf-8",
-    env: { ...process.env, KIT_HIDE_HOOK_SKIP_BANNER: "1", KIT_AUDIT_ANCHOR: "0" },
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      KIT_HIDE_HOOK_SKIP_BANNER: "1",
+      KIT_AUDIT_ANCHOR: "0",
+    },
     timeout: 60_000,
   });
   return { status: r.status, stderr: r.stderr ?? "" };
@@ -122,19 +133,23 @@ function gateBash(payload: unknown, cwd: string): { status: number | null; stder
 
 let plain = "";
 let untriagedDeny = "";
+/** gate.js keeps its compile cache under HOME: not in the real one. */
+let home = "";
 before(() => {
   plain = realpathSync(mkdtempSync(join(tmpdir(), "kit-next-step-")));
   untriagedDeny = realpathSync(mkdtempSync(join(tmpdir(), "kit-next-step-deny-")));
+  home = mkdtempSync(join(tmpdir(), "kit-next-step-home-"));
   writeFileSync(join(untriagedDeny, ".kit.toml"), DENY_UNTRIAGED);
 });
 after(() => {
   rmTemp(plain);
   rmTemp(untriagedDeny);
+  rmTemp(home);
 });
 
 const dirOf = (probe: Probe): string => (probe.kitToml ? untriagedDeny : plain);
 
-describe("gate-bash next step: every refusal class (compiled CLI)", () => {
+describe("gate-bash next step: every refusal class (compiled gate)", () => {
   it("every class chooses an agent step or a stated reason for the person", () => {
     for (const [refusal, step] of Object.entries(NEXT_STEPS)) {
       const text = "agent" in step ? step.agent : step.person;

@@ -143,8 +143,9 @@ purpose (the owner's decision, 2026-12-22):
 | typed command | refused | refused |
 | script file | refused, with the script and the line | runs, with one notice |
 
-- **Named actions** are force pushes and pushes to the default branch, publishes, deploys, merges, reads of tokens and
-  credential stores, secrets and access changes, uploads of env files or credentials, `.env` files written through the
+- **Named actions** are force pushes and pushes to the default branch, publishes, deploys, store
+  submissions, merges, approvals of pull requests, reads of tokens, wallet keys and credential stores, moves of
+  value, secrets and access changes, uploads of env files or credentials, `.env` files written through the
   shell, destructive removals, cloud and data deletion, agents started with approvals off, changes to kit's trail or
   wiring, to git hooks or to the CA store, and a package that triage does not pass. `src/install-gate-script-rule.ts`
   holds the choice for every kind of refusal.

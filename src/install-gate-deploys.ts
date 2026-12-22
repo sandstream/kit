@@ -1,6 +1,7 @@
 /**
  * Deploy commands `gate-bash` refuses: a production deploy, and a preview deploy of Vercel, Netlify
- * or Cloudflare Pages. Split from `install-gate-irreversible.ts`, which reads them.
+ * or Cloudflare Pages. Split from `install-gate-irreversible.ts`, which reads them. Mobile store
+ * submissions and over-the-air updates are in `install-gate-stores.ts`.
  *
  * kit-research `100x-engineer-skill-vs-kit` measured `wrangler pages deploy --branch preview`
  * refused as a "production deploy" while `vercel` and `netlify deploy` previews passed. The owner
@@ -10,12 +11,15 @@
  * Read without execution. Pure.
  */
 import type { RefusalClass } from "./install-gate-next-step.js";
+import { STORES } from "./install-gate-stores.js";
 import { flagValue } from "./utils/flags.js";
 
 /** What was caught: the refusal class and the command as the refusal names it. */
 export interface DeployHit {
   kind: RefusalClass;
   named: string;
+  /** Its own refusal text, where the class's shared text does not fit. */
+  reason?: string;
 }
 
 type Check = (args: string[]) => DeployHit | null;
@@ -52,6 +56,7 @@ export const DEPLOYS = new Map<string, Check>([
   ["wrangler", wranglerDeploy],
   ["railway", (a) => (first(a) === "up" ? hit(DEPLOY, "railway up") : null)],
   ["firebase", (a) => (first(a) === "deploy" ? hit(DEPLOY, "firebase deploy") : null)],
+  ...STORES,
 ]);
 
 // Vercel subcommands that deploy nothing. Any other first word is the directory to deploy.

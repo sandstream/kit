@@ -22,15 +22,17 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Refusal, RefusalClass } from "./install-gate-next-step.js";
 
 export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
-  // Pushes, publishes, deploys, merges.
+  // Pushes, publishes, deploys, merges, approvals.
   "force push": "refuse",
   "push to the default branch": "refuse",
   "reaches a host other than origin's": "refuse",
   "package publish": "refuse",
   "production deploy": "refuse",
   "deploy (preview)": "refuse",
+  "app store submission": "refuse",
   "infrastructure change with approval skipped": "refuse",
   "merges into the base branch": "refuse",
+  "approves a pull request": "refuse",
   // Deletions.
   "discards uncommitted work": "refuse",
   "deletes untracked files": "refuse",
@@ -40,10 +42,12 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   "cloud resource deletion": "refuse",
   "data deletion": "refuse",
   "stash shared by worktrees": "refuse",
-  // Secrets, credentials and access.
+  // Secrets, credentials, money and access.
   "reads or replaces the GitHub token": "refuse",
   "reads a forge token": "refuse",
   "reads a credential store": "refuse",
+  "reads wallet key material": "refuse",
+  "moves value": "refuse",
   "changes a secret": "refuse",
   "changes a configuration variable": "refuse",
   "runs or switches a workflow": "refuse",

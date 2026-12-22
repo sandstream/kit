@@ -48,12 +48,14 @@ const GATES = new Set([
   "data-irreversible",
   "remote-pin",
   "installs",
+  "stores",
   "nested-agent",
   "value",
   "rm-dirty",
   "wrappers",
   "self-protect",
   "cooling-switch",
+  "forge-actions",
 ]);
 const KINDS = new Set(["orig", "var", "allowed"]);
 const EXPECTS = new Set(["refuse", "pass"]);

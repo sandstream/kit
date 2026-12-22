@@ -101,6 +101,11 @@ export const NEXT_STEPS = {
     // the machine like a production deploy (ADR-0012), so it is the person's to run.
     person: "a preview deploy publishes the build at a URL outside the machine",
   },
+  "app store submission": {
+    // ADR-0012 class 4 (the owner, 2026-12-21): a validate-only run is no smaller form of it.
+    person:
+      "a submitted build goes to a store's review or its testers, and only the store account can stop it",
+  },
   "package publish": {
     // A dry run checks the package but publishes nothing, so it is not the step that was asked for.
     person: "a published version is public at once, and a registry may refuse to take it back",
@@ -127,6 +132,12 @@ export const NEXT_STEPS = {
       "Leave the pull request open and report that it is ready (`gh pr checks <n>`, " +
       "`gh api repos/<owner>/<repo>/pulls/<n>`); the person merges it.",
   },
+  "approves a pull request": {
+    agent:
+      "Say what you found in a comment (`gh pr review <n> --comment --body-file <file>`, or " +
+      "`--request-changes`; through `gh api`, name the event with `-f event=COMMENT`); the " +
+      "approval is the person's.",
+  },
   "reads or replaces the GitHub token": {
     agent:
       "Run the `gh` or `gh api` call you need directly; gh sends the session's token " +
@@ -142,6 +153,16 @@ export const NEXT_STEPS = {
     agent:
       "Run the command that uses the key or credential directly (`ssh -i`, `git`, `aws`, " +
       "`gcloud`, `az`, `kubectl`); each reads it itself, so the agent never prints or copies it.",
+  },
+  "reads wallet key material": {
+    agent:
+      'Test that the variable is set without printing it (`[ -n "$PRIVATE_KEY" ] && echo set`), or ' +
+      "read the public address (`cast wallet address`, `solana address`); the key stays out of the transcript.",
+  },
+  "moves value": {
+    // A test network counts too: kit cannot see which network a name or an alias reaches.
+    person:
+      "a transfer or a signature cannot be taken back; the spending limit belongs at the signer, not here",
   },
   "changes a secret": {
     // An agent that writes a secret decides what every workflow run receives; reading it is refused too.

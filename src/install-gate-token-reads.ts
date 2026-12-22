@@ -30,8 +30,8 @@
  *     (`console.log(process.env.GH_TOKEN)`) or names a token file; and `~/.netrc` and
  *     `/proc/<pid>/environ` as token files.
  *   - the same readers, `<` input and inline code on a home credential store (`home-credential-stores`:
- *     SSH private keys, `~/.aws/credentials`, GnuPG, gcloud, Azure and `~/.kube/config`), refused as
- *     "reads a credential store" (kit-research `ai-security-fundamentals-vs-kit`). Using the key
+ *     SSH private keys, `~/.aws/credentials`, GnuPG, gcloud, Azure, `~/.kube/config` and wallet key
+ *     files), refused as "reads a credential store" (kit-research `ai-security-fundamentals-vs-kit`). Using the key
  *     (`ssh -i ~/.ssh/id_ed25519 host`) passes.
  *
  * Not refused, on purpose: a bare `env`, `printenv` or `set`, which print every variable (too
@@ -78,13 +78,29 @@ const NAMES = FORGE_TOKENS.join("|");
 const EXPANDS = new RegExp(`\\$\\{?!?(?:env:)?(?:${NAMES})(?![A-Za-z0-9_])|%(?:${NAMES})%`, "i");
 const ENV_DRIVE = new RegExp(`^env:(?:${NAMES})$`, "i");
 
-const OUTPUT = new Set(["echo", "printf", "print", "cat", "tee", "write-output", "write-host"])
+export const OUTPUT = new Set([
+  "echo",
+  "printf",
+  "print",
+  "cat",
+  "tee",
+  "write-output",
+  "write-host",
+])
   .add("write-error")
   .add("out-file")
   .add("set-content")
   .add("add-content");
-const ENV_ITEM = new Set(["get-item", "gi", "get-childitem", "gci", "dir", "ls", "get-content"]);
-const FILTERS = new Set([
+export const ENV_ITEM = new Set([
+  "get-item",
+  "gi",
+  "get-childitem",
+  "gci",
+  "dir",
+  "ls",
+  "get-content",
+]);
+export const FILTERS = new Set([
   "grep",
   "egrep",
   "fgrep",
@@ -144,7 +160,7 @@ export const INLINE = new Map<string, RegExp>([
   ["php", /^-r$/],
 ]);
 /** A call that writes to standard output or error in one of those languages. */
-const PRINTS =
+export const PRINTS =
   /\b(?:console\.(?:log|error|info|warn|debug|dir)|process\.std(?:out|err)\.write|sys\.std(?:out|err)|print|println|printf|puts|say|echo|var_dump|print_r|pp|p)\b/;
 const NAMED = new RegExp(String.raw`(?<![A-Za-z0-9_])(?:${NAMES})(?![A-Za-z0-9_])`, "i");
 
@@ -163,7 +179,10 @@ function namesToken(piece: string): boolean {
 }
 
 /** The pattern of a grep-like filter and whether it reads standard input. */
-function filterPattern(head: string, args: string[]): { pattern: string; stdin: boolean } | null {
+export function filterPattern(
+  head: string,
+  args: string[],
+): { pattern: string; stdin: boolean } | null {
   const explicit: string[] = [];
   const rest: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -323,7 +342,7 @@ const tokenRefusal = (found: TokenRead): Refusal => ({
 export function credentialStoreRefusal(what: string): Refusal {
   return {
     reason:
-      `prints or copies a credential store (${what}): a private key or cloud credential reaches ` +
+      `prints or copies a credential store (${what}): a private key, wallet key or cloud credential reaches ` +
       "the transcript and every log of it (fail-closed)",
     refusal: "reads a credential store",
   };
