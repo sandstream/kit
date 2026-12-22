@@ -173,10 +173,19 @@ function assign(vars: ShellVars, name: string, value: string | null): void {
 }
 
 /** A right-hand side without its quotes, known variables written in; null when kit cannot read it. */
-function valueFrom(raw: string, vars: ShellVars): string | null {
+function valueFrom(raw: string, vars: ShellVars, turn = MAX_VALUES): string | null {
   if (raw.length > MAX_VALUE) return null;
-  const value = shellWordValue(writeIn(raw, vars, MAX_VALUES));
+  const value = shellWordValue(writeIn(raw, vars, turn));
   return value.length > MAX_VALUE || value.includes("`") ? null : value;
+}
+
+/** `x=$c`: the earlier values of `c` are values of `x` too. `x="$x y"` only ever adds to the last. */
+function copyEarlier(name: string, raw: string, vars: ShellVars): void {
+  const copied = /^"?\$\{?(\w+)\}?"?$/.exec(raw)?.[1];
+  if (!copied || copied === name) return;
+  const values = vars.get(copied) ?? [];
+  for (let turn = 0; turn < values.length - 1; turn++)
+    assign(vars, name, valueFrom(raw, vars, turn));
 }
 
 /** The words of an array, known variables written in. */
@@ -234,6 +243,7 @@ function readSegment(segment: string, vars: ShellVars): void {
     const array = raw.startsWith("(") && raw.endsWith(")");
     const value = array ? arrayFrom(raw.slice(1, -1), vars) : valueFrom(raw, vars);
     if (names) return assign(vars, name, value && NAMES + value);
+    if (!append) copyEarlier(name, raw, vars);
     assign(vars, name, append ? appended(vars.get(name)?.at(-1), value) : value);
   });
   if (words[at] === "for") readLoop(words.slice(at), vars);

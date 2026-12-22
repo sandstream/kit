@@ -20,9 +20,13 @@ const DECLARES = /^(?:export|local|declare|readonly|typeset)$/;
 
 /** `"$@"`, `$1` or `${@}` where a command stands, also in a `-c '…'` program. */
 const RUNS_ARGUMENTS =
-  /(?:^|[\n;&|{]|(?<!\()\(|-\w*c\s+['"]|\b(?:do|then|else|if|while|until|time|exec|command|env|sudo|timeout\s+\S+)\s)[ \t]*(?:![ \t]+)?"?\$\{?[@*1-9]/;
+  /(?:^|[\n;&|{]|(?<!\()\(|-\w*c\s+['"]|\b(?:do|then|else|if|while|until|time|exec|command|builtin|env|sudo|nohup|setsid|nice|timeout\s+\S+)\s)[ \t]*(?:![ \t]+)?"?\$\{?[@*1-9]/;
 /** `eval "$2"`, `sh -c "$1"`, and `$1` on its own, which the shell splits into words. */
 const RUNS_ONE = /(?:\beval|\s-\w*c)\s+"?\$\{?[@*1-9]|(?:^|[\n;&|{]|(?<!\()\()[ \t]*\$\{?[@*1-9]/;
+/** The words after a `$1` that is a command. */
+const AFTER_FIRST = /(?:^|[\n;&|]|\{\s)[ \t]*"?\$\{?1\}?"?([ \t]+[\w-][^\n;&|}]{0,200})/g;
+const MAX_AFTER = 20;
+const PROGRAM = /^["']?[\w./-]+["']?$/;
 /** The function takes its first arguments for itself. */
 const SKIPS = /\bshift\b|\$\{@:/;
 const DEFINES = /(?<![\w$:.-])(?:function\s+([\w:.-]+)|([A-Za-z_][\w:.-]*)[ \t]*\([ \t]*\))/g;
@@ -82,11 +86,24 @@ function handedOn(
 interface Readings {
   whole: number;
   each: boolean;
+  /** What stands after a `$1` that is a command: ` push --force` in `$1 push --force`. */
+  after: readonly string[];
 }
+
+/** `text` with the arguments of a call in place of `$1`, `"$2"` and so on. */
+const withArguments = (text: string, args: readonly string[]): string =>
+  text.replace(/"\$\{?([1-9])\}?"|\$\{?([1-9])\}?/g, (_m, a?: string, b?: string) => {
+    return args[Number(a ?? b) - 1] ?? "";
+  });
 
 /** The command lines one call hands on. */
 function linesOf(args: readonly string[], readings: Readings): string[] {
   const lines = args.slice(0, readings.whole).map((_arg, skip) => args.slice(skip).join(" "));
+  // `f $(true) git push`: a substitution outside quotes can print nothing.
+  const said = args.findIndex((arg) => !/^\u0005\d+\u0005$/.test(arg));
+  if (lines.length > 0 && said > 0) lines.push(args.slice(said).join(" "));
+  if (PROGRAM.test(args[0] ?? ""))
+    for (const rest of readings.after) lines.push(withArguments(`$1${rest}`, args));
   if (!readings.each) return lines;
   const values = args.map(shellWordValue).filter((value) => /\s/.test(value));
   return [...lines, ...values.map((value) => `sh -c ${quoteWord(value)}`)];
@@ -95,7 +112,8 @@ function linesOf(args: readonly string[], readings: Readings): string[] {
 /** How `text` reads the arguments it is given. */
 function readingsOf(text: string): Readings {
   const whole = !RUNS_ARGUMENTS.test(text) ? 0 : SKIPS.test(text) ? 3 : 1;
-  return { whole, each: RUNS_ONE.test(text) };
+  const after = whole ? [...text.matchAll(AFTER_FIRST)].map((m) => m[1]!) : [];
+  return { whole, each: RUNS_ONE.test(text), after: [...new Set(after)].slice(0, MAX_AFTER) };
 }
 
 const runsSome = (r: Readings): boolean => r.whole > 0 || r.each;
@@ -143,7 +161,9 @@ export function calledText(text: string): string {
       /\u0005(\d+)\u0005/g,
       (_m, i: string) => `$(${unmasked(bodies[Number(i)] ?? "")})`,
     );
-  return [masked, ...bodies]
+  // The commands in backticks, which `maskSubstitutions` leaves where they stand.
+  const ticked = [...masked.matchAll(/`([^`\n]{1,500})`/g)].map((m) => m[1]!);
+  return [masked, ...bodies, ...ticked]
     .flatMap(shellSegments)
     .map((segment) => {
       const words = shellWords(segment);

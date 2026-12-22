@@ -257,7 +257,7 @@ function inlineRead(head: string, args: string[]): TokenRead | null {
 
 /** `< file` input from a token file, wherever it stands (`while read l; do …; done < ~/.git-credentials`). */
 function redirectRead(command: string): TokenRead | null {
-  for (const m of command.matchAll(/(?<![<])<(?![<(&])\s*["']?([^\s;&|<>"']+)/g))
+  for (const m of command.matchAll(/(?<![<])<(?![<(&])\s*["']?([^\s;&|<>"')]+)/g))
     if (readable(m[1]!)) return storeHit(`< ${m[1]!}`, m[1]!);
   return null;
 }
