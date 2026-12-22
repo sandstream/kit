@@ -207,7 +207,7 @@ describe("scheduler entries", () => {
   it("launchd plist runs `kit watch run` daily from the project and escapes XML", () => {
     const xml = launchdPlist({
       label: "com.sandstream.kit-watch.ab12",
-      command: ["/usr/bin/node", "/opt/kit/cli.js"],
+      command: ["/usr/bin/node", "/opt/kit/cli.js", "watch", "run"],
       cwd: "/p/a&b",
       hour: 7,
       minute: 15,

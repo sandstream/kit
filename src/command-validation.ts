@@ -39,6 +39,7 @@ const PREVIEW_FORMS = new Set([
   "heal",
   "config migrate",
   "escalate feed",
+  "pr-worker install",
   "secrets sync",
   "secrets migrate",
   "secrets vault-migrate",

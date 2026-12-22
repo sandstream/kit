@@ -148,3 +148,31 @@ it("still passes a harmless script, and reads none without a directory", async (
   assert.equal((await decideBashGate("bash bad.sh", deps)).block, false);
   assert.deepEqual(commandScripts("[ -f absent.sh ] && . ./absent.sh", dir), []);
 });
+
+describe("a here-document written to a path in a variable is the text that runs", () => {
+  const write = (file: string, body: string) => `cat > $S/${file} <<'E'\n${body}\nE\n`;
+  const passes = [
+    `S=/tmp/x\n${write("a.sh", "echo a")}${write("b", "echo b")}bash $S/a.sh && bash $S/b`,
+    `for S in /tmp/x /tmp/y; do\n${write("a", "echo a")}bash $S/a\ndone`,
+  ];
+  const refused = [
+    `S=/tmp/x\n${write("a", "echo a")}${write("b", PUSH)}bash $S/b`,
+    `S=/tmp/x\n${write("a", "echo a")}${write("b", PUSH)}X="bash $S/b"; $X`,
+    // The script runs before a second here-document replaces it.
+    `S=/tmp/x\nX='bash /tmp/x/a'\n${write("a", PUSH)}$X\n${write("a", "echo a")}`,
+  ];
+  for (const command of passes)
+    it(command, async () => {
+      const verdict = await decide(command);
+      assert.equal(verdict.block, false, verdict.reason);
+    });
+  for (const command of refused)
+    it(command, async () => {
+      const verdict = await decide(command);
+      assert.equal(verdict.block && verdict.refusal, "force push", verdict.reason);
+    });
+  it("stays unknown when something else writes the file too", async () => {
+    const verdict = await decide(`S=/tmp/x\n${write("a", "echo a")}sed -i s/a/b/ $S/a; bash $S/a`);
+    assert.equal(verdict.block && verdict.refusal, "script the command writes first");
+  });
+});

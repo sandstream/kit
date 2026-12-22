@@ -335,6 +335,12 @@ export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
     operation: "security-policy-update",
   },
   { command: "sentinel", subcommand: "install", operation: "sentinel-install" },
+  {
+    command: "pr-worker",
+    subcommands: ["install", "remove", "run"],
+    unlessFlags: ["--dry-run"],
+    operation: "pr-worker-write",
+  },
   { command: "watch", subcommand: "install", operation: "watch-install" },
   { command: "worktree-gates", operation: "worktree-gates" },
   {
