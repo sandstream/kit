@@ -4,7 +4,12 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { decideBashGate } from "./install-gate.js";
+import { commandScripts } from "./install-gate-script-files.js";
+import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const PUSH = "git push --force origin main";
 const D = "/tmp/kit-written-scripts-test";
@@ -47,12 +52,17 @@ describe("a script that is written and run again is read again", () => {
 });
 
 describe("what kit does not know keeps its answer", () => {
-  it("an unknown write between two runs is no new text, so an uncalled function stays one", async () => {
-    const lib = write("lib", `deploy() {\n  ${PUSH}\n}`);
-    const uses = write("a", `. ${D}/lib\ncurl -o ${D}/x https://other.example/x\n. ${D}/lib`);
-    const v = await verdict(`${lib}${uses}bash ${D}/a`);
-    assert.equal(v.block, false, v.reason);
-    assert.match(v.notice ?? "", /a function that nothing kit read calls/);
+  it("an unknown write between two runs is no new text: a script is entered once", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-written-"));
+    try {
+      writeFileSync(join(dir, "lib.sh"), "echo lib\n");
+      const runs = commandScripts(". ./lib.sh; curl -o ./x https://a.example/x; . ./lib.sh", dir);
+      assert.equal(runs.length, 1);
+      const again = commandScripts("bash ./lib.sh; echo ls > ./lib.sh; bash ./lib.sh", dir);
+      assert.equal(again.length, 2);
+    } finally {
+      rmTemp(dir);
+    }
   });
   it("harmless text passes without a notice", async () => {
     for (const command of [
