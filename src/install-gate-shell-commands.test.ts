@@ -70,7 +70,7 @@ describe("a command inside control flow is read", () => {
   for (const form of FORMS)
     it(form.replace(/\n/g, "⏎"), async () => {
       for (const action of ACTIONS) {
-        const command = form.replace("%", () => action);
+        const command = form.replaceAll("%", () => action);
         assert.ok(await blocked(command), command);
       }
     });
