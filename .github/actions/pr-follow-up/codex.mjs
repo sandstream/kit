@@ -17,10 +17,11 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
-  lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -33,9 +34,25 @@ import * as tree from "./tree.mjs";
 const AGENT_MS = 30 * 60_000;
 const CHECKS_MS = 20 * 60_000; // with the agent, under the hour after which a claim expires
 const GATES = [".codex", ".agents", ".claude/settings.local.json", ".claude/.kit-gates-installed"];
-/** Hooks, gate wiring, workflows and what a package manager runs, in any repository. */
-const WIRING =
-  /(?:^|\/)(?:\.git[^/]*|\.husky|package\.json|\.npmrc)(?:\/|$)|^(?:\.claude|\.codex|\.agents|\.cursor|\.gemini|\.kit[^/]*|\.pre-commit-config\.yaml|lefthook\.ya?ml)(?:\/|$)/i;
+/**
+ * Files that start code, steer an agent or change what gets installed when a person, their editor or
+ * another agent opens the branch. At any depth and in any letter case, because agents and tools read
+ * them from subfolders and a Mac opens `agents.md` as `AGENTS.md`.
+ *
+ * Every name that starts with a dot is one: agent folders, editors, dev containers, hooks, git
+ * settings, workflows, version managers and package manager settings all live there, and so will the
+ * next one. The rest is named here. A test holds this against kit's own table of what each agent
+ * reads (src/utils/harness-paths.ts), so a new agent there fails until it is held here.
+ */
+const HANDED = [
+  /(?:^|\/)\.[^/]/,
+  /(?:^|\/)(?:agents|claude|gemini|copilot|codex|conventions)(?:\.[\w-]+)?\.md$/,
+  /(?:^|\/)(?:opencode|mcp|mcp_config|kilo|crush)\.jsonc?$/,
+  /(?:^|\/)(?:mise(?:\.[\w-]+)*\.toml|lefthook[^/]*\.ya?ml|action\.ya?ml|justfile|makefile)$/,
+  /(?:^|\/)(?:package|npm-shrinkwrap|package-lock)\.json$/,
+  /(?:^|\/)(?:pnpm-(?:lock|workspace)\.yaml|yarn\.lock|bun\.lockb?)$/,
+];
+export const handedOver = (path) => HANDED.some((rule) => rule.test(path.toLowerCase()));
 
 /** A repair that a person must finish. */
 export class Handover extends tree.Stopped {}
@@ -107,28 +124,39 @@ export async function openDesk(checkout = process.cwd(), env = process.env) {
 
 /** The default branch's own dependencies, without their install scripts, in the trusted checkout. */
 function installModules({ checkout }, env) {
-  const lock = join(checkout, "package-lock.json");
-  if (!existsSync(lock)) return;
+  // npm reads the first of these that is there.
+  const locks = ["npm-shrinkwrap.json", "package-lock.json"].map((n) =>
+    contents(join(checkout, n)),
+  );
+  const lock = locks[0] ?? locks[1];
+  if (lock === null) return;
   const stamp = join(dirname(checkout), "modules.sha256");
-  const hash = createHash("sha256").update(readFileSync(lock)).digest("hex");
-  const done = existsSync(stamp) && readFileSync(stamp, "utf8") === hash;
-  if (done && existsSync(join(checkout, "node_modules"))) return;
+  const hash = createHash("sha256").update(lock).digest("hex");
+  if (contents(stamp) === hash && existsSync(join(checkout, "node_modules"))) return;
   const args = ["ci", "--ignore-scripts", "--no-audit", "--no-fund"];
-  const result = spawnSync("npm", args, {
-    cwd: checkout,
-    env,
-    stdio: "inherit",
-    timeout: 10 * 60_000,
-  });
+  const stdio = ["ignore", "inherit", "inherit"];
+  const result = spawnSync("npm", args, { cwd: checkout, env, stdio, timeout: 10 * 60_000 });
   if (result.status !== 0) throw new tree.Stopped("npm ci failed in the trusted checkout");
-  writeFileSync(stamp, hash);
+  const next = join(mkdtempSync(join(env.TMPDIR, "stamp-")), "sha256");
+  writeFileSync(next, hash, { flag: "wx" });
+  renameSync(next, stamp);
+}
+
+/** A file's text, or null when there is none. One read, so nothing changes between look and use. */
+function contents(path) {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 /** A link to the trusted checkout's modules: the sandbox reads through it and cannot write there. */
 function linkModules({ checkout }, dir) {
   const link = join(dir, "node_modules");
   const target = join(checkout, "node_modules");
-  if (lstatSync(link, { throwIfNoEntry: false })) rmSync(link, { recursive: true, force: true });
+  rmSync(link, { recursive: true, force: true });
   if (existsSync(target)) symlinkSync(target, link);
 }
 
@@ -164,7 +192,7 @@ function protectedPaths(desk, changed) {
   const rules = paths.loadProtectedPathRules(desk.at.checkout);
   const spelled = (path) => [path, path.toLowerCase()]; // the owner's Mac reads both as one file
   const isProtected = (path) =>
-    WIRING.test(path) || paths.classifyProtectedPaths(spelled(path), rules).length > 0;
+    handedOver(path) || paths.classifyProtectedPaths(spelled(path), rules).length > 0;
   const counts = existsSync(join(desk.at.checkout, "src"))
     ? wide.importerCounts(desk.at.checkout)
     : new Map();

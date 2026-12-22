@@ -1,5 +1,5 @@
 {
-  "same": ["package-lock.json", ".npmrc", ".kit.toml"],
+  "same": ["package-lock.json", "npm-shrinkwrap.json", ".npmrc", ".kit.toml"],
   "sandboxed": [
     { "name": "build", "run": ["npm", "run", "build"] },
     { "name": "format", "run": ["npm", "run", "format:check"] },

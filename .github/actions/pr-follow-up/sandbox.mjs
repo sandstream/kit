@@ -49,6 +49,7 @@ export function sandboxProblem(tree, outside, tmp, env) {
     ["git", "the branch's .git"],
     ["outside", "a file outside the branch"],
     ["network", "the network"],
+    ["socket", "a socket file outside the branch"],
   ]) {
     if (seen[key] !== false) return `a command in \`codex sandbox\` reached ${what}`;
   }

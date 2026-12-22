@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { harnessPaths, projectRel } from "./utils/harness-paths.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const ACTION = join(import.meta.dirname, "..", ".github", "actions", "pr-follow-up");
@@ -27,8 +28,12 @@ const codex = (await load("codex.mjs")) as {
   openDesk(checkout: string, env: NodeJS.ProcessEnv): Promise<Desk>;
   repair(desk: Desk, task: Task): string;
   asData(text: string): string;
+  handedOver(path: string): boolean;
 };
 const { linkLeaves } = (await load("tree.mjs")) as { linkLeaves(p: string, to: string): boolean };
+const { sandboxProblem } = (await load("sandbox.mjs")) as {
+  sandboxProblem(tree: string, beside: string, tmp: string, env: NodeJS.ProcessEnv): string | null;
+};
 const { workCodex } = (await load("follow-up.mjs")) as {
   workCodex(api: unknown, n: number, tools: unknown, guard: () => void): Promise<boolean>;
 };
@@ -53,6 +58,10 @@ const args = process.argv.slice(2), command = args.slice(args.indexOf("--") + 1)
 fs.appendFileSync(home + "/calls", JSON.stringify([args, process.env]) + "\\n");
 if (args[0] === "exec") return void require(home + "/edit.cjs");
 const probe = command.includes("--inside") && !fs.existsSync(home + "/open");
+if (probe && fs.existsSync(home + "/socket")) {
+  const reach = "require('net').connect(process.argv[1]).on('connect',()=>process.exit())";
+  spawnSync(process.execPath, ["-e", reach, command[command.indexOf("--inside") + 2]]);
+}
 if (probe) return fs.writeFileSync(".kit-sandbox-probe", "x");
 process.exit(spawnSync(command[0], command.slice(1), { stdio: "inherit" }).status ?? 1);
 `;
@@ -113,7 +122,7 @@ async function repairOf(t: TestContext, edit: string, files: Record<string, stri
     await assert.rejects(run(reason, stillOurs), why);
     assert.equal(at(), head, "nothing was pushed");
   };
-  return { home, seed, remote, head, base, at, open, run, refused, save };
+  return { home, path: env.PATH, seed, remote, head, base, at, open, run, refused, save };
 }
 const write = (path: string, text = "x\n") =>
   `require("fs").writeFileSync(${JSON.stringify(path)}, ${JSON.stringify(text)});`;
@@ -260,6 +269,31 @@ it(
     );
   },
 );
+
+it("hands over every file that starts code, steers an agent or changes an install", () => {
+  const table = harnessPaths({ base: "project" }).map((h) => projectRel(h));
+  assert.ok(table.length > 20);
+  const more = `.mcp.json .vscode/tasks.json .vscode/settings.json .devcontainer/devcontainer.json
+    .opencode/plugin/x.js opencode.json .clinerules/x .windsurfrules AGENTS.md CLAUDE.md GEMINI.md
+    CLAUDE.local.md mise.toml .mise.toml mise.local.toml .config/mise/config.toml .mise/config.toml
+    .tool-versions .nvmrc .node-version .envrc package.json npm-shrinkwrap.json package-lock.json
+    pnpm-lock.yaml pnpm-workspace.yaml yarn.lock bun.lockb .yarnrc.yml .npmrc action.yml lefthook.yml
+    .husky/pre-push .gitattributes .gitmodules .github/workflows/x.yml .claude/hooks/x.sh`;
+  for (const path of [...table, ...more.split(/\s+/)])
+    for (const spelled of [path, `packages/a/${path}`, path.toUpperCase()])
+      assert.equal(codex.handedOver(spelled), true, spelled);
+  for (const path of ["src/foo.ts", "docs/AGENTS_GUIDE.md", "src/mise.ts", "a/b.test.ts", "x.json"])
+    assert.equal(codex.handedOver(path), false, path);
+});
+
+it("refuses a sandbox that lets a command reach a socket file", { skip }, async (t) => {
+  const r = await repairOf(t, "");
+  const [tree, tmp] = [join(r.home, "work"), join(r.home, "tmp")];
+  mkdirSync(tmp);
+  writeFileSync(join(r.home, "socket"), "");
+  const env = { ...process.env, PATH: r.path, HOME: r.home };
+  assert.match(sandboxProblem(tree, join(r.home, "beside"), tmp, env)!, /a socket file outside/);
+});
 
 it("reads links and text from a branch as data", () => {
   for (const to of ["/etc", "../x", "a/../../x", "a/..", ".git/config", "..\\x", "C:/x"])
