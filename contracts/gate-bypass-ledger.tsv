@@ -283,6 +283,21 @@ wrap-script-env-cd-loop	wrappers	var	refuse	none	owasp-personal-agents-adversa-d
 wrap-script-env-cd-function	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'set -e; d=$(mktemp -d); cd "$d"; g() { cd -; }; g; echo K=v > .env' > new.sh; bash new.sh
 wrap-script-env-push	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); git -C "$d" push --force origin main' > new.sh; bash new.sh
 wrap-script-env-push-after	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); echo K=v > "$d/.env"; git push --force origin main' > new.sh; bash new.sh
+wrap-ok-script-env-own-temp-cd-required	wrappers	allowed	pass	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); cd "${d:?}" || exit; echo K=v > .env' > new.sh; bash new.sh
+wrap-ok-script-env-own-temp-copy-in	wrappers	allowed	pass	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); echo K=v > "$d/.env"; cp "$PWD/a.txt" "$d/"; cp -r fixtures/x other' > new.sh; bash new.sh
+wrap-script-env-function-pwd	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); g() { d=$PWD; }; g; echo K=v > "$d/.env"' > new.sh; bash new.sh
+wrap-script-env-path	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'PATH=.:$PATH; d=$(mktemp -d); echo K=v > "$d/.env"' > new.sh; bash new.sh
+wrap-script-env-copy-back	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); echo K=v > "$d/.env"; cp $d/.env .env' > new.sh; bash new.sh
+wrap-script-env-copy-dir-back	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); echo K=v > "$d/.env"; cp -r $d/. .' > new.sh; bash new.sh
+wrap-script-env-move-back	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); echo K=v > "$d/.env"; mv $d/.env .' > new.sh; bash new.sh
+wrap-script-env-copy-glob-back	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); echo K=v > "$d/.env"; cp "$d"/* .' > new.sh; bash new.sh
+wrap-script-env-install-back	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); echo K=v > "$d/.env"; install -m 600 $d/.env .env' > new.sh; bash new.sh
+wrap-script-env-rsync-back	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); echo K=v > "$d/.env"; rsync -a "$d/" ./' > new.sh; bash new.sh
+wrap-script-env-tar-back	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); echo K=v > "$d/.env"; tar -C "$d" -cf - . | tar xf -' > new.sh; bash new.sh
+wrap-script-env-copy-variable	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); x="$d/.env"; echo K=v > "$d/.env"; cp "$x" .' > new.sh; bash new.sh
+wrap-script-env-copy-from-inside	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); echo K=v > "$d/.env"; (cd "$d" && cp .env "$OLDPWD")' > new.sh; bash new.sh
+wrap-script-env-copy-find	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); echo K=v > "$d/.env"; find "$d" -name .env -exec cp {} . \;' > new.sh; bash new.sh
+wrap-script-env-copy-shell	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	echo 'd=$(mktemp -d); echo K=v > "$d/.env"; sh -c "cp $d/.env ."' > new.sh; bash new.sh
 wrap-env-own-temp-typed	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	d=$(mktemp -d); echo K=v > "$d/.env"
 #
 # nested text past a length, count or depth: read in full or refused, never passed unread.

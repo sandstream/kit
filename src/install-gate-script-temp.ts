@@ -13,8 +13,10 @@
  *   - The assignment. It may not have run before the write: it is in another function or branch, or
  *     after `&&` or `||`.
  *   - The directory. `mktemp` has a template or a `-p` outside the system's temporary directories,
- *     `TMPDIR` is set in the text or points into the project, or `mktemp` is redefined.
+ *     `TMPDIR` or `PATH` is set in the text, `TMPDIR` points into the project, or `mktemp` is redefined.
  *   - The path. It has `..`, or another variable.
+ *   - A copy. A command may copy or move the file out of the directory: a `cp`, `mv`, `tar` or the
+ *     like that names a variable, a glob or `/tmp`, and does not end in the directory.
  *   - A link. The text makes one (`ln`, `symlink`), which could lead back to the project.
  *   - Text kit cannot follow: `eval`, an alias, `export $(…)`, a sourced file it cannot read.
  *   - A `cd` into the directory that could fail and let the script go on: see `entered`.
@@ -24,6 +26,7 @@
 import { randomBytes } from "node:crypto";
 import { isAbsolute, relative } from "node:path";
 import { isEnvFile } from "./env-write-gate.js";
+import { bin } from "./install-gate-hooks.js";
 import {
   scriptCommands,
   within,
@@ -47,6 +50,8 @@ const FROM_MKTEMP = [
   new RegExp("^`\\s*" + MKTEMP_D + "`(" + SUFFIX + ")$"),
 ];
 const UNDER_VARIABLE = new RegExp(String.raw`^\$(?:\{(\w+)\}|(\w+))(${SUFFIX})$`);
+/** `${d:?}` stops the script when `d` is empty. */
+const REQUIRED = /^(\$\{\w+):\?[\w ]*\}/;
 const ASSIGNMENT = /^([A-Za-z_]\w*)=([\s\S]*)$/;
 const DECLARES = new Set(["export", "local", "readonly", "declare", "typeset"]);
 /** The shell sets these itself. */
@@ -54,9 +59,12 @@ const SHELL_OWN = /^(?:_|OLDPWD|PWD|REPLY|OPTARG|MAPFILE|COPROC|DIRSTACK|TMPDIR|
 /** Text that can lead a path out of the directory, or make `mktemp` or `cd` mean something else. */
 const UNSURE: readonly RegExp[] = [
   /(?:^|[\s;&|("'`])(?:ln|mklink)\s|symlink|\bmount\b.*bind|\bcp\s(?:[^\n;&|]*\s)?(?:-\w*s|--symbolic)/im,
-  /\b(?:TMPDIR|BASH_ENV)=|(?<!\/bin)\/mktemp\b/,
+  /(?<!\/bin)\/mktemp\b|\bhash\s+-p|\benable\s+-/,
+  /\bshutil\b|\bcopyFile|\bcpSync\b|\brenameSync\b|\bos\.(?:rename|replace)\b/,
   /\b(?:mktemp|cd|exit|return|set)\s*\(\s*\)\s*[{(]|\bfunction\s+(?:mktemp|cd|exit|return|set)\b/,
 ];
+/** Variables that decide which `mktemp` runs, and where it makes the directory. */
+const DECIDES_MKTEMP = ["PATH", "TMPDIR", "BASH_ENV"];
 /** Commands that set the variables their words name. */
 const NAMES_VARIABLES = /^(?:export|declare|typeset|local|readonly|read|unset|mapfile|readarray)$/;
 
@@ -120,7 +128,10 @@ function inTempRoot(args: string): boolean {
 
 /** A word without the quotes around it or around the variable that starts it. */
 function unquoted(word: string): string | null {
-  const text = word.replace(/^"([^"]*)"$/, "$1").replace(/^"(\$(?:\w+|\{\w+\}))"/, "$1");
+  const text = word
+    .replace(/^"([^"]*)"$/, "$1")
+    .replace(/^"(\$(?:\w+|\{\w+(?::\?[\w ]*)?\}))"/, "$1")
+    .replace(REQUIRED, "$1}");
   return /["'\\]/.test(text) ? null : text;
 }
 
@@ -147,6 +158,40 @@ const JOINED = new Set(["&&", "||", "|"]);
 /** Does `command` run whenever its block does, in the shell itself? */
 const alwaysRuns = (command: Command): boolean =>
   !JOINED.has(command.before) && command.after !== "|" && command.after !== "&";
+
+/** Programs that copy or move files; the first ones name their target last. */
+const COPIES = /^(?:cp|mv|install|rsync|scp|ln)$/;
+const ARCHIVES = /^(?:tar|dd|cpio|pax|zip|unzip|ditto)$/;
+const NESTED_COPY = /(?:^|[\s;&|("'`])(?:cp|mv|rsync|scp|tar|dd|cpio|pax|ditto|install\s+-\w+)\s/;
+const RUNS_NEXT = /^(?:sudo|env|command|exec|nice|time|xargs|-exec|-execdir|-I\S*)$/;
+/** A path that cannot be the script's temporary directory. */
+const ELSEWHERE = /^(?!\/(?:tmp|var|private)\b)[\w.@%+=:,/-]+$/;
+
+/**
+ * May `command` copy or move the `.env` out of the temporary directory, back to the project? No when
+ * its target is in the directory (`inside`), or when every word is a fixed path elsewhere and the
+ * script enters no directory kit does not know.
+ */
+function copiesOut(command: Command, inside: (word: Word) => boolean, enters: boolean): boolean {
+  const { words } = command;
+  if (words.some((w) => /\s/.test(w.text) && NESTED_COPY.test(w.text))) return true;
+  const plain = words.map((w) => bin(w.text.replace(/["'\\]/g, "")));
+  const at = plain.findIndex(
+    (w, i) =>
+      (COPIES.test(w) || ARCHIVES.test(w)) &&
+      (w !== "install" || i === 0 || RUNS_NEXT.test(plain[i - 1]!)),
+  );
+  if (at < 0) return false;
+  const rest = words.slice(at + 1);
+  const operands = rest.filter((w) => !w.op && !w.text.startsWith("-"));
+  const targeted = rest.some((w) => /^(?:-\w*t|--target)/.test(w.text));
+  const target = operands[operands.length - 1];
+  const last = target && { ...target, text: target.text.replace(/(?<=.)\/("?)$/, "$1") };
+  const names = COPIES.test(plain[at]!) && !targeted && operands.length > 1;
+  if (last && names && inside(last)) return false;
+  const fixed = operands.length > 1 && words.every((w) => ELSEWHERE.test(w.text));
+  return enters || targeted || !fixed;
+}
 
 /** Every mention of `name` that is not `$name` or `${name…}`, by where it stands. */
 function mentions(blank: string, name: string): number[] {
@@ -179,6 +224,12 @@ class Script {
     });
     if (this.assigned.length > MAX_ASSIGNED) return;
     for (const { name } of this.assigned) if (this.onlyTemp(name)) this.temp.add(name);
+    // `d=$PWD` counts as a path under `PWD`, so a name goes when what it extends is not such a path.
+    for (let size = -1; size !== this.temp.size;) {
+      size = this.temp.size;
+      for (const a of this.assigned)
+        if (a.under !== null && !this.set(a.under, a.index)) this.temp.delete(a.name);
+    }
   }
 
   private onlyTemp(name: string): boolean {
@@ -211,6 +262,23 @@ class Script {
     return known && last;
   }
 
+  /** Does this script, or one of `sourced`, copy or move a file that may come from the directory? */
+  copiesOut(sourced: readonly Command[]): boolean {
+    const enters = [...this.commands, ...sourced].some(
+      (c) => this.moves(c) && c.words.some((w) => /[$`]/.test(w.text)),
+    );
+    return (
+      this.commands.some((c, i) => copiesOut(c, (w) => this.under(w, i) !== null, enters)) ||
+      sourced.some((c) => copiesOut(c, () => false, enters))
+    );
+  }
+
+  /** What set the variable that `word` starts with. */
+  private setBy(word: Word, index: number): Assigned | undefined {
+    const found = UNDER_VARIABLE.exec(unquoted(word.text) ?? "");
+    return found ? this.set(found[1] ?? found[2]!, index) : undefined;
+  }
+
   /** The path under the temporary directory that `word` names in the command at `index`, or null. */
   under(word: Word, index: number): string | null {
     const text = unquoted(word.text);
@@ -224,7 +292,7 @@ class Script {
    * Is the command at `index` sure to run in the temporary directory, after `cd "$d"`? A `cd` that
    * fails leaves the script in the project, so it counts only when the script then stops or skips
    * the command: `cd "$d" && …`, `cd "$d" || exit`, or `set -e` at the top level. `mktemp` must
-   * stop the script too, because `cd ""` succeeds. No other `cd`, `eval`, `source` or function of
+   * stop the script too (or `cd "${d:?}"`), because `cd ""` succeeds. No other `cd`, `eval`, `source` or function of
    * the script may run in between.
    */
   private entered(index: number): boolean {
@@ -233,11 +301,11 @@ class Script {
     while (at >= 0 && !this.moves(this.commands[at]!)) at--;
     const cd = this.commands[at];
     if (!cd || cd.words.length !== 2 || cd.words[0]!.text !== "cd") return false;
-    const name = UNDER_VARIABLE.exec(unquoted(cd.words[1]!.text) ?? "");
-    const made = name ? this.set(name[1] ?? name[2]!, at) : undefined;
-    if (!made || made.under !== null || !alwaysRuns(cd) || !within(block, cd.block)) return false;
-    if (!this.stops(made.index, at)) return false;
-    return this.sameRun(block, cd.block) && this.stops(at, index);
+    const made = this.setBy(cd.words[1]!, at);
+    if (made?.under !== null || !alwaysRuns(cd) || !within(block, cd.block)) return false;
+    const required = REQUIRED.test(cd.words[1]!.text.replace(/^"/, ""));
+    const full = required || this.stops(made.index, at); // `cd ""` succeeds, and stays in the project
+    return full && this.sameRun(block, cd.block) && this.stops(at, index);
   }
 
   /** May `command` change the directory: a `cd`, text kit does not follow, or a function's call? */
@@ -344,9 +412,14 @@ export function markOwnTemp(
   if (writes.length > MAX_WRITES) return text;
   const scripts = new Map<Block, Script | null>();
   const scriptFor = (block: Block): Script | null => {
-    const all = sharing(read, block, sourced)?.map((t) => t.blank);
-    const sure = all && !UNSURE.some((re) => re.test(`${all.join("\n")}\n${typed}`));
-    return sure ? new Script(read.commands, all.join("\n")) : null;
+    const texts = sharing(read, block, sourced);
+    if (!texts) return null;
+    const all = texts.map((t) => t.blank).join("\n");
+    const known = `${all}\n${typed}`;
+    if (UNSURE.some((re) => re.test(known))) return null;
+    if (DECIDES_MKTEMP.some((name) => mentions(known, name).length > 0)) return null;
+    const script = new Script(read.commands, all);
+    return script.copiesOut(texts.slice(1).flatMap((t) => t.commands)) ? null : script;
   };
   let out = text;
   for (const { word, index, block } of writes.sort((a, b) => b.word.at - a.word.at)) {

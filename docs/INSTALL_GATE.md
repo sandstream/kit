@@ -153,7 +153,7 @@ purpose (the owner's decision, 2026-12-22):
   variable, a script past 64 KiB (its first 64 KiB are read), a script that does not exist yet, or a path in a variable.
 - **A `.env` in the script's own temporary directory** (`d=$(mktemp -d); echo K=v > "$d/.env"`) is a notice, because
   tests make fixtures that way. kit must be sure of the directory: the variable is set only from `mktemp -d`, that
-  assignment has run before the write, the directory is a system temporary directory, and the script makes no link. A
+  assignment has run before the write, the directory is a system temporary directory, and the script makes no link, sets no `PATH`, and copies or moves nothing that may be the file out of the directory. A
   `cd` into it counts only when a failure stops the script (`set -e` at the top, `|| exit`, `&&`). A `source` or `eval`
   that kit cannot read, and any other doubt, leaves the refusal. Every other rule is the same there: a push from such a
   directory is refused.
