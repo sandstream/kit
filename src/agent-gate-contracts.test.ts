@@ -39,7 +39,9 @@ import { detectOpenCodeVersion } from "./opencode-gate.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 import {
   ANTIGRAVITY_UNAVAILABLE_DENY,
+  GEMINI_UNAVAILABLE_REASON,
   antigravityGateLine,
+  geminiGateLine,
   kitGateInvocation,
 } from "./kit-gate-command.js";
 
@@ -48,6 +50,9 @@ import {
 const plainLine = () => `${kitGateInvocation()} --format antigravity`;
 const antigravityLine = () =>
   process.platform === "win32" ? plainLine() : antigravityGateLine(plainLine());
+const plainGemini = () => `${kitGateInvocation()} --format gemini`;
+const geminiLine = () =>
+  process.platform === "win32" ? plainGemini() : geminiGateLine(plainGemini());
 
 const cli = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
 const POSIX = process.platform !== "win32";
@@ -273,7 +278,23 @@ describe("Gemini CLI", () => {
     assert.equal(s.theme, "x");
     assert.equal(s.hooks.BeforeTool.length, 1);
     assert.equal(s.hooks.BeforeTool[0].hooks.length, 1);
-    assert.ok(s.hooks.BeforeTool[0].hooks[0].command.endsWith("gate-bash --format gemini"));
+    assert.equal(s.hooks.BeforeTool[0].hooks[0].command, geminiLine());
+    assert.equal((await installInstallGateGemini(dir)).action, "unchanged");
+  });
+
+  it("wraps the plain line an earlier kit wrote on a re-run, then leaves it", async (t) => {
+    const dir = project(t, ".gemini");
+    const path = join(dir, ".gemini", "settings.json");
+    const group = { matcher: "", hooks: [{ type: "command", command: plainGemini() }] };
+    writeFileSync(path, JSON.stringify({ hooks: { BeforeTool: [group] } }));
+    assert.equal((await installInstallGateGemini(dir)).action, POSIX ? "updated" : "unchanged");
+    assert.ok(!geminiLine().includes("\n"), "one line in settings.json");
+    const s = json(path);
+    assert.equal(s.hooks.BeforeTool.length, 1);
+    assert.deepEqual(
+      s.hooks.BeforeTool[0].hooks.map((h: { command: string }) => h.command),
+      [geminiLine()],
+    );
     assert.equal((await installInstallGateGemini(dir)).action, "unchanged");
   });
 
@@ -344,6 +365,47 @@ describe("Antigravity: hooks.json is keyed by hook name", () => {
     writeFileSync(join(dir, ".agents", "hooks.json"), "{ not json");
     assert.equal((await installInstallGateAntigravity(dir)).action, "failed");
     assert.equal(readFileSync(join(dir, ".agents", "hooks.json"), "utf8"), "{ not json");
+  });
+});
+
+describe("installInstallGateGemini when kit gives no answer", () => {
+  // Gemini CLI: an exit other than 0 and 2 is "Warning. A non-fatal failure occurred; the CLI
+  // continues with a warning" (geminicli.com/docs/hooks/reference, read 2026-12-21).
+  const sh = (gate: string) =>
+    spawnSync("sh", ["-c", geminiGateLine(gate)], { encoding: "utf8", input: "{}" });
+  const DENY = JSON.stringify({ decision: "deny", reason: GEMINI_UNAVAILABLE_REASON });
+  it("denies with exit 2 when kit is missing, crashes or exits with another code", (t) => {
+    if (process.platform === "win32")
+      return t.skip("the wrapper is POSIX sh; Windows keeps the plain line");
+    const cases: [string, string][] = [
+      ["/nonexistent/kit gate-bash --format gemini", "127"],
+      ["echo crashed >&2; exit 1", "1"],
+      [`printf '%s' '{"decision":"allow"}'; exit 3`, "3"],
+      ["sh -c 'kill -9 $$'", "137"],
+    ];
+    for (const [gate, code] of cases) {
+      const r = sh(gate);
+      assert.equal(r.status, 2, gate);
+      assert.equal(r.stdout, `${DENY}\n`, gate);
+      assert.ok(r.stderr.includes(`${GEMINI_UNAVAILABLE_REASON} (exit ${code})`), r.stderr);
+    }
+  });
+
+  it("keeps kit's own answers: allow (exit 0) and deny (exit 2)", (t) => {
+    if (process.platform === "win32")
+      return t.skip("the wrapper is POSIX sh; Windows keeps the plain line");
+    const deny = `{"decision":"deny","reason":"r"}`;
+    const cases: [string, number, string][] = [
+      ["true", 0, ""],
+      [`printf '%s' '{"decision":"allow"}'`, 0, `{"decision":"allow"}\n`],
+      [`printf '%s' '${deny}'; echo blocked >&2; exit 2`, 2, `${deny}\n`],
+      ["cat >/dev/null", 0, ""],
+    ];
+    for (const [gate, status, stdout] of cases) {
+      const r = sh(gate);
+      assert.equal(r.status, status, gate);
+      assert.equal(r.stdout, stdout, gate);
+    }
   });
 });
 
