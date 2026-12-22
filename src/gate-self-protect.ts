@@ -5,7 +5,8 @@
  * `rm .kit-audit.jsonl` and `sed -i '/gate-bash/d' .claude/settings.json`, but passed the same
  * commands inside `bash -c '…'`, `eval '…'` or `sh -c "…"`: the trail guard and the settings guard
  * read only the command as written, before the install gate unwraps it. Here both read every
- * command a shell runs in it too (`shellRunTexts`: `sh -c`, `eval`, `$(…)`, `<<<`, …).
+ * command a shell runs in it too (`shellRunTexts`: `sh -c`, `eval`, `$(…)`, `<<<`, …), and the
+ * script files it runs (`install-gate-script-files`: `bash x.sh`, `source x.sh`, `./x.sh`).
  *
  * The same note measured that a Write or Edit onto `.git/hooks/<name>` passed `gate-env` while
  * `rm .git/hooks/<name>` was refused. Overwriting a hook skips kit's commit checks as surely as
@@ -22,6 +23,8 @@ import { approvalCommandRefusal } from "./gate-self-edit-approvals-shell.js";
 import { gateSettingsCommandRefusal } from "./gate-self-edit.js";
 import { GIT_HOOK_FILES } from "./install-gate-hooks.js";
 import { UNREADABLE_NESTING, UnreadableNesting } from "./install-gate-nested-budget.js";
+import { commandScripts } from "./install-gate-script-files.js";
+import { asScriptFile } from "./install-gate-script-rule.js";
 import { shellRunTexts } from "./install-gate.js";
 import { trailCommandRefusal } from "./trail-guard.js";
 
@@ -54,6 +57,20 @@ export function selfProtectCommandRefusal(
   cwd: string,
   home: string,
 ): SelfProtectRefusal | null {
+  const own = textRefusal(command, cwd, home);
+  if (own) return own;
+  for (const script of commandScripts(command, cwd, home)) {
+    if (!("text" in script)) continue;
+    const found = asScriptFile(() => textRefusal(script.text, script.dir ?? cwd, home));
+    // Nesting kit does not read is warned of in a script file, by the install gate.
+    if (found && found.refusal !== "unreadable nested command")
+      return { ...found, reason: `${script.name}: ${found.reason}` };
+  }
+  return null;
+}
+
+/** The refusal of one text, read in it and in every command a shell runs inside it, or null. */
+function textRefusal(command: string, cwd: string, home: string): SelfProtectRefusal | null {
   const texts = runTexts(command);
   if (!texts) return { reason: UNREADABLE_NESTING.reason, refusal: "unreadable nested command" };
   for (const text of texts) {

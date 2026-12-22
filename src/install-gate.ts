@@ -43,10 +43,12 @@ import {
   sourceConfigurationFlag,
 } from "./install-gate-flags.js";
 import { splitHeredocs } from "./install-gate-heredoc.js";
+import { withScripts } from "./install-gate-script-files.js";
+import { explainUnverifiable, unverifiableRefusal } from "./install-gate-refusals.js";
+import { warnsOnly } from "./install-gate-script-rule.js";
 import { computedSpawnRefusal } from "./install-gate-interp-computed.js";
 import { computedCommandRefusal } from "./install-gate-shell-computed.js";
 import { withVariables } from "./install-gate-shell-vars.js";
-import { explainUnverifiable } from "./install-gate-refusals.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
 import { tamperRefusal } from "./install-gate-tamper.js";
@@ -1095,6 +1097,7 @@ interface VerdictFields {
   reason: string;
   checked: GateVerdict[];
   notes?: string[]; // what an allowed command runs untriaged: install-gate-notes.ts
+  notice?: string; // what kit could not read in the scripts it runs: install-gate-script-files.ts
 }
 
 /**
@@ -1117,10 +1120,13 @@ function untriaged(reason: string, checked: GateVerdict[] = []): BashGateVerdict
   return refused({ reason, refusal: "untriaged code" }, checked);
 }
 
+/** In a script file: code kit could not triage, which it warns of (`install-gate-script-rule`). */
+const unread = (reason: string) => warnsOnly({ reason, refusal: "untriaged code", unread: true });
+
 /**
  * Decide whether a Bash command is blocked: triage every in-scope install target (`gateInstall`),
- * fail-closed, and gate each command a `find -exec` runs (`install-gate-find-exec`). `cwd` drops a
- * plain `npx <name>` that a local `node_modules/.bin/<name>` shadows (npx runs that local binary).
+ * fail-closed, and gate each command a `find -exec` runs (`install-gate-find-exec`) and each script
+ * file it runs, read in `cwd` (`install-gate-script-files`). `cwd` also drops a plain `npx <name>` that a local `node_modules/.bin/<name>` shadows (npx runs that local binary).
  */
 
 export function decideBashGate(
@@ -1129,7 +1135,11 @@ export function decideBashGate(
   cwd?: string,
   untriagedScripts: UntriagedScriptsMode = "notice",
 ): Promise<BashGateVerdict> {
-  return withinNestedBudget(() => decide(command, deps, cwd, untriagedScripts), refused);
+  const scripts = () =>
+    withScripts(command, cwd, (text, dir, known = deps) =>
+      decide(text, known, dir, untriagedScripts),
+    );
+  return withinNestedBudget(scripts, refused);
 }
 
 async function decide(
@@ -1146,8 +1156,8 @@ async function decide(
     return refused({ reason: scripts, refusal: "untriaged install scripts" }, verdict.checked);
   }
   // Last, so a danger kit can name is refused by its name.
-  const unread = verdict.block ? null : computedCommandRefusal(splitHeredocs(command));
-  if (unread) return refused(unread, verdict.checked);
+  const computed = verdict.block ? null : computedCommandRefusal(splitHeredocs(command));
+  if (computed && !warnsOnly(computed)) return refused(computed, verdict.checked);
   return withNotes(verdict, notes);
 }
 
@@ -1178,13 +1188,16 @@ function fetchedCodeRefusal(
   heredocs: { command: string; expansions: string[] },
   cwd?: string,
 ): string | null | undefined {
-  return releaseRefusal(probe.releaseChains ?? [], cwd) ?? skillFolderRefusal(heredocs, cwd);
+  const release = releaseRefusal(probe.releaseChains ?? [], cwd);
+  return release && !unread(release) ? release : skillFolderRefusal(heredocs, cwd);
 }
 
 /** Actions that leave the machine: tokens, wallet value, secrets, env files; a computed command, which could be any. */
 function leavingRefusal(command: string, heredocs: ReturnType<typeof splitHeredocs>) {
   const leaving = tokenOrValueRefusal(heredocs) ?? exfilRefusal(heredocs);
-  return leaving ?? computedSpawnRefusal(shellRunTexts(command), command);
+  if (leaving) return leaving;
+  const computed = computedSpawnRefusal(shellRunTexts(command), command);
+  return computed && warnsOnly(computed) ? null : computed;
 }
 
 /** The first refusal no package triage decides, or null. Text kit cannot read comes first. */
@@ -1217,18 +1230,10 @@ async function gateVerdict(
   if (!probe.isInstall && !probe.bareInstall && probe.requirementSegments.length === 0) {
     return { block: false, reason: "no in-scope package install detected", checked: [] };
   }
-  if (probe.unverifiable.length > 0) {
-    // A refusal that misdescribes what it caught trains people to route around the gate, so
-    // the substitution case says what the shell would actually do (#501). Everything else
-    // keeps the generic wording, which is correct for a genuinely unresolvable install target.
-    const hazard = explainUnverifiable(probe.unverifiable);
-    if (hazard) return refused(hazard); // shell semantics, no package
-    return untriaged(
-      `cannot reduce to a triage target: ${probe.unverifiable.join(", ")} — run \`kit triage\` manually, or install via \`kit pkg\` (fail-closed)`,
-    );
-  }
+  const hazard = unverifiableRefusal(probe.unverifiable);
+  if (hazard) return refused(hazard);
   const bare = cwd ? bareRefusal(command, cwd, probe) : undefined;
-  if (bare) return untriaged(bare);
+  if (bare && !unread(bare)) return untriaged(bare);
   const shadowed = shadowedBins(command, probe.runnerBinCandidates, cwd);
   const binRefused = npxBinRefusal(probe, shadowed, cwd); // a bin named after another package
   if (binRefused) return untriaged(binRefused);
@@ -1245,7 +1250,9 @@ async function triageRefs(
   for (const ref of new Set(refs)) {
     const v = deps ? await gateInstall(ref, deps) : await gateInstall(ref);
     checked.push(v);
-    if (v.decision === "blocked") return untriaged(v.reason, checked);
+    // No triage type: kit has no way to triage this target, so nothing said no to it.
+    if (v.decision === "blocked" && !(v.triageType === undefined && unread(v.reason)))
+      return untriaged(v.reason, checked);
   }
   return {
     block: false,

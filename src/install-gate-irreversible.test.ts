@@ -222,11 +222,11 @@ const ALLOWED = [
 ];
 
 describe("install gate: commands that cannot be undone", () => {
-  for (const [command, kind, named] of BLOCKED) {
+  for (const [command, kind, named] of BLOCKED)
     it(`refuses: ${command}`, () => {
-      assert.deepEqual(irreversibleCommand(command), { kind, named });
+      const unread = named.includes("(stdin targets)") ? { unread: true } : {};
+      assert.deepEqual(irreversibleCommand(command), { kind, named, ...unread });
     });
-  }
 
   for (const command of ALLOWED) {
     it(`allows: ${JSON.stringify(command)}`, () => {

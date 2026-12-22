@@ -106,7 +106,7 @@ describe("container and remote carriers: the nested-agent reader", () => {
     assert.ok(ghTokenAction("sudo gh auth token"));
   });
   it("reads the carrier words and the ssh string", () => {
-    assert.deepEqual(remoteCommand("docker", ["exec", "w", "ls"]), { words: ["w", "ls"] });
+    assert.deepEqual(remoteCommand("docker", ["exec", "w", "ls"]), { words: ["ls"] });
     assert.deepEqual(remoteCommand("ssh", ["-p", "22", "h", "a", "b c"]), { text: "a b c" });
     assert.equal(remoteCommand("docker", ["build", "-t", "run", "."]), null);
   });
