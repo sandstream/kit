@@ -20,7 +20,6 @@ import {
   openCodePluginApi,
   renderOpenCodeInstallGate,
 } from "./opencode-gate.js";
-import { hookCommandProblems } from "./agent-config-hook-liveness.js";
 import type { HookInstallResult } from "./agent-gate-installers.js";
 
 interface SettingsHookCmd {
@@ -342,29 +341,26 @@ function antigravityDesiredLine(): string {
   return process.platform === "win32" ? plain : antigravityGateLine(plain);
 }
 
-/**
- * Why Antigravity would run without kit's gate in `cwd`, or null when its hook is there, enabled and
- * able to start. Whether Antigravity asks a person to trust the hook is not something kit can read.
- */
-export function antigravityGateProblem(cwd: string): string | null {
+/** The gate command Antigravity runs in `cwd` (`kit gate-bash`), or why it runs none. */
+export function antigravityGate(cwd: string): { command: string } | { problem: string } {
+  const problem = "kit's gate-bash is not wired in .agents/hooks.json";
   let hook: AntigravityHook | undefined;
   try {
     const config: unknown = JSON.parse(readFileSync(resolve(cwd, ".agents/hooks.json"), "utf-8"));
     hook = (config as Record<string, AntigravityHook> | null)?.[ANTIGRAVITY_HOOK_NAME];
   } catch {
-    return "kit's gate-bash is not wired in .agents/hooks.json";
+    return { problem };
   }
-  if (hook?.enabled === false) return "kit's gate-bash is turned off in .agents/hooks.json";
+  if (hook?.enabled === false) return { problem: `${problem}: it is turned off` };
   const groups = Array.isArray(hook?.PreToolUse) ? (hook.PreToolUse as SettingsHookGroup[]) : [];
   const command = groups
     .filter((g) => g.matcher === "run_command")
     .flatMap((g) => g.hooks ?? [])
     .find((h) => isKitGateCommand(h.command))?.command;
-  if (!command) return "kit's gate-bash is not wired in .agents/hooks.json";
   // The POSIX line wraps the plain one and denies when kit gives no answer (antigravityGateLine).
-  // Such an agent can do nothing, so a kit that cannot start is a problem there too.
-  const plain = /^out=\$\((.+?)\); case /.exec(command)?.[1] ?? command;
-  return hookCommandProblems(plain)[0] ?? null;
+  return command
+    ? { command: /^out=\$\((.+?)\); case /.exec(command)?.[1] ?? command }
+    : { problem };
 }
 
 /**

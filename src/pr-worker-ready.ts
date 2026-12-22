@@ -13,10 +13,12 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { codexLayers } from "./agent-codex-approvals.js";
+import { hookCommandProblems } from "./agent-config-hook-liveness.js";
 import { gateLiveness, installAllInstallGates } from "./agent-config.js";
-import { antigravityGateProblem } from "./agent-gate-contracts.js";
+import { antigravityGate } from "./agent-gate-contracts.js";
 import { checkHooksDisabled } from "./check-hooks-disabled.js";
 import { codexActivationSteps, codexGateStatus } from "./codex-hook-trust.js";
+import { gateIdentityFacts, identifyGate } from "./gate-identity.js";
 import { gateItems, type PostureItem } from "./posture.js";
 import type { WorkerAgent } from "./pr-worker.js";
 
@@ -51,19 +53,32 @@ function notInForce(harness: string, gates: string[], items: PostureItem[]): str
   return null;
 }
 
+/**
+ * Why a wired command does not start kit, or null when kit can name the entrypoint it starts. What
+ * cannot be read or named is a problem: this asks for a yes, not for the absence of a no.
+ */
+function notKit(command: string): string | null {
+  const [problem] = hookCommandProblems(command);
+  if (problem) return problem;
+  const gate = identifyGate(command);
+  return gate.kit ? null : `the hook does not start kit (${gate.target}): ${gate.why}`;
+}
+
 const claudeProblem: Reader = (root, home, env) => {
   const off = checkHooksDisabled(root, { home, env });
   if (off.status === "fail") return off.detail;
-  const why = notInForce("claude-code", ["gate-bash", "gate-env"], gateItems(root, home, env));
+  const [other] = gateIdentityFacts(root, "unknown", home).notKit;
+  const why =
+    notInForce("claude-code", ["gate-bash", "gate-env"], gateItems(root, home, env)) ??
+    (other ? `the hook does not start kit (${other.target}): ${other.why}` : null);
   return why && rewire(why, "claude");
 };
 
 const codexProblem: Reader = (root, home, env) => {
   const status = codexGateStatus(root, home, env);
-  if (!status?.hooks.some((h) => h.gate === "gate-bash")) {
-    return rewire("kit's gate-bash is not wired there", "codex");
-  }
-  const [broken] = gateLiveness(root).problems;
+  const shell = status?.hooks.find((h) => h.gate === "gate-bash");
+  if (!status || !shell) return rewire("kit's gate-bash is not wired there", "codex");
+  const broken = gateLiveness(root).problems[0] ?? notKit(shell.command);
   if (broken) return rewire(broken, "codex");
   // The last step only says how to check the others.
   const steps = codexActivationSteps(root, status).slice(0, -1);
@@ -71,7 +86,8 @@ const codexProblem: Reader = (root, home, env) => {
 };
 
 const agyProblem: Reader = (root) => {
-  const why = antigravityGateProblem(root);
+  const gate = antigravityGate(root);
+  const why = "problem" in gate ? gate.problem : notKit(gate.command);
   return why && rewire(why, "agy");
 };
 
@@ -90,6 +106,20 @@ function codexCannotPush(root: string, home: string, env: NodeJS.ProcessEnv): st
 
 /** Why `agent` must not start in `checkout` now, with what to do about it, or null. */
 export function agentProblem(
+  checkout: string,
+  agent: WorkerAgent,
+  home: string,
+  env: NodeJS.ProcessEnv,
+): string | null {
+  try {
+    return findProblem(checkout, agent, home, env);
+  } catch (error) {
+    // A check that breaks has not said yes.
+    return `kit could not check its gates for ${agent}: ${(error as Error).message}`;
+  }
+}
+
+function findProblem(
   checkout: string,
   agent: WorkerAgent,
   home: string,
