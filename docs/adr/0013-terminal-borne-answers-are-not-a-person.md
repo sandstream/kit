@@ -2,6 +2,7 @@
 id: ADR-0013
 title: An answer that arrives through a terminal or the agent's stream is not a person's answer
 status: proposed
+owner: gates
 ---
 
 # ADR-0013: a terminal-borne answer is not a person's answer

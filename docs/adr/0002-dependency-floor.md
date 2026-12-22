@@ -2,6 +2,7 @@
 id: ADR-0002
 title: Dependency floor — two runtime deps, stdlib otherwise
 status: accepted
+owner: supply
 enforced_by: [src/dependency-floor.test.ts]
 ---
 

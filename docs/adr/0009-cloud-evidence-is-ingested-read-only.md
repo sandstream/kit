@@ -2,6 +2,7 @@
 id: ADR-0009
 title: cloud evidence is ingested read-only, kit holds no cloud credential
 status: accepted
+owner: audit
 enforced_by: [src/ingest-offline.test.ts, src/commands/ingest.test.ts]
 ---
 

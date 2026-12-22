@@ -219,3 +219,57 @@ describe("kit adr list: a rule adr check reports as a gap is not listed as enfor
     );
   });
 });
+
+describe("collectAdrFindings — an accepted ADR names its owner (ADR-0014 step 2)", () => {
+  let dir = "";
+  const AREAS = {
+    areas: [{ id: 1, key: "keys", name: "Keys", adrs: [], owner: "person", prefix: [], exact: [] }],
+  };
+
+  const seed = (owner: string, status = "accepted", areas: unknown = AREAS): string => {
+    rmTemp(dir);
+    const root = mkdtempSync(join(tmpdir(), "kit-adr-owner-"));
+    mkdirSync(join(root, "docs", "adr"), { recursive: true });
+    writeFileSync(
+      join(root, "docs", "adr", "0001-x.md"),
+      `---\nid: ADR-0001\ntitle: X\nstatus: ${status}\n${owner}---\n\n# X\n`,
+    );
+    if (areas) {
+      mkdirSync(join(root, "contracts"));
+      writeFileSync(join(root, "contracts", "areas.json"), JSON.stringify(areas));
+    }
+    return root;
+  };
+  const messages = (root: string): string[] =>
+    collectAdrFindings(root).violations.map((v) => v.message);
+
+  after(() => rmTemp(dir));
+
+  it("fails an accepted ADR with no owner when the repository has an area list", () => {
+    dir = seed("");
+    assert.deepEqual(messages(dir), [
+      "ADR-0001 is accepted but names no owner: add owner: <area key> or owner: person (ADR-0014)",
+    ]);
+  });
+
+  it("fails an owner that is neither an area key nor person", () => {
+    dir = seed("owner: [keys, memroy]\n");
+    assert.deepEqual(messages(dir), [
+      "ADR-0001 names owner memroy, which is not an area in contracts/areas.json or person",
+    ]);
+  });
+
+  it("passes an area key or person, and fails the gate otherwise", async () => {
+    for (const owner of ["owner: keys\n", "owner: person\n"])
+      assert.deepEqual(messages((dir = seed(owner))), [], owner);
+    dir = seed("");
+    assert.equal((await runAdrGate(dir)).ok, false);
+  });
+
+  it("asks nothing of a proposal, or of a repository without an area list", () => {
+    dir = seed("", "proposed");
+    assert.deepEqual(messages(dir), []);
+    dir = seed("", "accepted", null);
+    assert.deepEqual(messages(dir), []);
+  });
+});

@@ -2,6 +2,7 @@
 id: ADR-0004
 title: Agent workflow skills operate above kit
 status: accepted
+owner: gates
 ---
 
 # ADR-0004: Agent workflow skills operate above kit

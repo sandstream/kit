@@ -20,6 +20,7 @@
  *                       using an injected resolver so this module stays I/O-free.
  */
 import { parse as parseToml } from "smol-toml";
+import { ownerOf } from "./adr-owner.js";
 import {
   evaluateTransitiveImport,
   extractImports,
@@ -108,6 +109,8 @@ export interface Adr {
    * cannot rot into a lie.
    */
   enforcedBy: string[];
+  /** Area keys or `person` that decide this ADR (ADR-0014 step 2, `src/adr-owner.ts`). */
+  owner: string[];
 }
 
 export interface AdrViolation {
@@ -371,6 +374,7 @@ export function parseAdr(raw: string): Adr | null {
     status: parseAdrStatus(document.frontmatter),
     ...parseEnforcement(document.body, document.bodyLine),
     enforcedBy: list(document.frontmatter, "enforced_by"),
+    owner: ownerOf(list(document.frontmatter, "owner"), scalar(document.frontmatter, "owner")),
   };
 }
 
