@@ -38,6 +38,7 @@ import {
   type PackageResolver,
 } from "../adr.js";
 import { baselineSet, type Baseline } from "../baseline.js";
+import { parseAreas } from "../areas.js";
 
 const ADR_DIRS = ["docs/adr", "docs/decisions"];
 const CODE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".rs", ".java", ".rb", ".php"];
@@ -225,6 +226,62 @@ function invalidBlockFindings(adr: Adr, file: string): AdrViolation[] {
   }));
 }
 
+/**
+ * ADR-0014 step 2: in a repository with an area list (`contracts/areas.json`), an accepted ADR
+ * names its owner, and each owner is an area key or `person`. Without the list nothing is asked,
+ * so a repository that uses `kit adr` without areas keeps passing.
+ */
+function ownerFindings(cwd: string, adrs: { adr: Adr; file: string }[]): AdrViolation[] {
+  const areasFile = pathJoin(cwd, "contracts", "areas.json");
+  if (!exists(areasFile)) return [];
+  const finding = (adrId: string, file: string, detail: string, message: string): AdrViolation => ({
+    adrId,
+    file,
+    line: 1,
+    rule: "require-pattern",
+    detail,
+    message,
+    kind: "violation",
+  });
+  let keys: Set<string>;
+  try {
+    keys = new Set(parseAreas(JSON.parse(read(areasFile, "utf-8"))).map((area) => area.key));
+  } catch (error) {
+    return [
+      finding(
+        "ADR-0014",
+        "contracts/areas.json",
+        "areas",
+        `contracts/areas.json cannot be read: ${(error as Error).message}`,
+      ),
+    ];
+  }
+  keys.add("person");
+  return adrs
+    .filter(({ adr }) => adr.status === "accepted")
+    .flatMap(({ adr, file }) =>
+      adr.owner.length === 0
+        ? [
+            finding(
+              adr.id,
+              file,
+              "owner",
+              `${adr.id} is accepted but names no owner: add owner: <area key> or owner: person (ADR-0014)`,
+            ),
+          ]
+        : adr.owner
+            .filter((owner) => !keys.has(owner))
+            .map((owner) =>
+              finding(
+                adr.id,
+                file,
+                owner,
+                `${adr.id} names owner ${owner}, which is not an area in contracts/areas.json or person`,
+              ),
+            ),
+    );
+}
+
 /** Gather every accepted ADR's findings over the repo. Pure-ish (reads the repo, no gating). */
 export function collectAdrFindings(cwd: string): AdrFindings {
   const adrs = loadAdrs(cwd);
@@ -232,7 +289,7 @@ export function collectAdrFindings(cwd: string): AdrFindings {
     path: rel(cwd, f).replaceAll("\\", "/"),
     content: read(f, "utf-8"),
   }));
-  const violations: AdrViolation[] = [];
+  const violations: AdrViolation[] = ownerFindings(cwd, adrs);
   const gaps: AdrViolation[] = [];
   const invalidBlocks: AdrViolation[] = [];
   let enforcedCount = 0;
@@ -492,6 +549,8 @@ function adrList(cwd: string): boolean {
     console.log(
       `  ${adr.id}  ${adr.title}  [${c[tone]}${label}${c.reset}]  ${c.dim}${file}${c.reset}`,
     );
+    if (adr.owner.length > 0)
+      console.log(`      ${c.dim}└ owner: ${adr.owner.join(", ")}${c.reset}`);
     for (const error of adr.enforceErrors) {
       console.log(`      ${c.yellow}└ ${file}:${error.line} ${error.message}${c.reset}`);
     }

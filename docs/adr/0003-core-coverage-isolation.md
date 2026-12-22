@@ -2,6 +2,7 @@
 id: ADR-0003
 title: Core never imports coverage frameworks
 status: accepted
+owner: review
 ---
 
 # ADR-0003: Core / coverage isolation

@@ -108,6 +108,12 @@ export interface Adr {
    * cannot rot into a lie.
    */
   enforcedBy: string[];
+  /**
+   * Who decides this ADR (ADR-0014 step 2): area keys from `contracts/areas.json`, or `person`
+   * for a decision that crosses all of kit. Written `owner: keys` or `owner: [review, platform]`.
+   * `adr check` requires it for an accepted ADR only in a repository that has an area list.
+   */
+  owner: string[];
 }
 
 export interface AdrViolation {
@@ -170,6 +176,14 @@ function list(frontmatter: string, key: string): string[] {
 
 function str(o: Record<string, unknown>, k: string): string | undefined {
   return typeof o[k] === "string" ? (o[k] as string) : undefined;
+}
+
+/** `owner:` as a list: a bracket or block list, or one bare value. */
+function ownerList(frontmatter: string): string[] {
+  const listed = list(frontmatter, "owner");
+  if (listed.length > 0) return listed;
+  const one = scalar(frontmatter, "owner");
+  return one && !one.startsWith("[") ? [one] : [];
 }
 
 type AdrDocument = { frontmatter: string; body: string; bodyLine: number };
@@ -371,6 +385,7 @@ export function parseAdr(raw: string): Adr | null {
     status: parseAdrStatus(document.frontmatter),
     ...parseEnforcement(document.body, document.bodyLine),
     enforcedBy: list(document.frontmatter, "enforced_by"),
+    owner: ownerList(document.frontmatter),
   };
 }
 

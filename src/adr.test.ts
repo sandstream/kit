@@ -590,3 +590,18 @@ message = "use the glossary term: install gate"
     assert.equal(v[0].file, "ADR-0042");
   });
 });
+
+describe("parseAdr — owner (ADR-0014 step 2)", () => {
+  const withOwner = (extra: string): string =>
+    `---\nid: ADR-0099\ntitle: T\nstatus: accepted\n${extra}---\n\n# body\n`;
+
+  it("reads one owner, a list of areas, or none", () => {
+    assert.deepEqual(parseAdr(withOwner("owner: person\n"))?.owner, ["person"]);
+    assert.deepEqual(parseAdr(withOwner("owner: [review, platform]\n"))?.owner, [
+      "review",
+      "platform",
+    ]);
+    assert.deepEqual(parseAdr(withOwner("owner:\n  - keys\n"))?.owner, ["keys"]);
+    assert.deepEqual(parseAdr(withOwner(""))?.owner, []);
+  });
+});
