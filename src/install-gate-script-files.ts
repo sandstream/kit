@@ -132,6 +132,13 @@ function onPath(ref: ScriptRef): string {
   return dirs.map((d) => join(d, ref.word)).find((p) => existsSync(p)) ?? path;
 }
 
+/** The text the command itself writes to the script, or the file as it is. */
+function textOf(ref: ScriptRef, path: string, chmod: boolean): ScriptRead {
+  const body = ref.changed?.body ?? null;
+  if (body === null) return readScript(onPath(ref), ref.use, chmod);
+  return { kind: "text", ...cutToSize(body), real: path };
+}
+
 /** `python3 -m venv .venv && . .venv/bin/activate`: a file venv writes from its own template. */
 const venvActivate = (ref: ScriptRef, command: string): boolean =>
   /[\\/]bin[\\/]activate$/.test(ref.path ?? "") &&
@@ -176,11 +183,7 @@ class Collector {
 
   private one(ref: ScriptRef, from: { text: string; chmod: boolean }, depth: number): void {
     if (ref.path === null) return this.unread(ref, "has a path kit cannot tell");
-    const body = ref.changed?.body ?? null;
-    const read: ScriptRead =
-      body !== null
-        ? { kind: "text", ...cutToSize(body), real: ref.path }
-        : readScript(onPath(ref), ref.use, from.chmod);
+    const read = textOf(ref, ref.path, from.chmod);
     if (read.kind === "skip") return; // not a shell script, so not this gate's, changed or not
     const change = changedFirst(ref, read.kind === "missing");
     if (change?.path && depth === 0) return void this.runs.push(writtenFirst(ref.word, change.by));
