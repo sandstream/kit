@@ -73,7 +73,9 @@ function globTest(name: string): RegExp | null {
       if (part === "?") return ".";
       if (!part.startsWith("{")) return quoteRegex(part);
       const choices = part.replace(/[{}]/g, "").split(",");
-      return `(?:${choices.map(quoteRegex).join("|")})`;
+      // A choice can hold wildcards of its own: `{Cargo.toml,*.rs}`.
+      const choice = (c: string) => quoteRegex(c).replace(/\*+/g, ".*").replace(/\?/g, ".");
+      return `(?:${choices.map(choice).join("|")})`;
     })
     .join("");
   return new RegExp(`^${source}$`, "i");

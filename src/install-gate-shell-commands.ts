@@ -21,6 +21,9 @@
 export interface ShellCommand {
   text: string;
   piped: boolean;
+  /** The subshells that open before it and close after it: a `cd` in one ends with it. */
+  opens: number;
+  closes: number;
 }
 
 /** What the scanner does at one character: end the command there, or leave its start out. */
@@ -28,8 +31,10 @@ interface Cut {
   /** The text so far is a command of its own; otherwise it is dropped. */
   keep: boolean;
   piped?: boolean;
-  /** A `(…)`, `{ …; }` or loop ends here: what follows goes with its last command. */
-  closes?: boolean;
+  /** Where the word or `)` starts that ends a group here. */
+  closer?: number;
+  /** The next command starts in a subshell, or the last one ended it. */
+  subshell?: boolean;
   /** Where the text so far ends, when that is before the cut. */
   end?: number;
   /** Where the next command starts. */
@@ -221,7 +226,7 @@ class Scanner {
   private endsWord(word: string, from: number, i: number): Cut | null {
     if (i === this.patternAt) return this.start(this.afterPattern(i + 1), true);
     if (word && this.fresh) {
-      if (CLOSERS.has(word)) return this.ends(i, false);
+      if (CLOSERS.has(word)) return this.ends(from, i, false);
       const start = KEYWORDS.has(word) ? this.afterKeyword(word, i) : -1;
       if (start >= 0) return { ...this.start(start, true), end: from };
       this.fresh = false;
@@ -252,8 +257,8 @@ class Scanner {
   }
 
   /** A group ends before `next`. A redirect, an operator, or a keyword (`if (a) then`) follows. */
-  private ends(next: number, keep: boolean): Cut {
-    return { ...this.start(next, keep), closes: true };
+  private ends(closer: number, next: number, keep: boolean): Cut {
+    return { ...this.start(next, keep), closer };
   }
 
   /** Where the command after a pattern at `from` starts, or `from` when no pattern stands there. */
@@ -276,13 +281,13 @@ class Scanner {
     const subshell = own && arithmetic < 0;
     const body = !own && opensFunction(this.text, i);
     this.open.push(subshell || body);
-    if (subshell || body) return this.start(i + 1, body);
+    if (subshell || body) return { ...this.start(i + 1, body), subshell: true };
     this.fresh = false;
     return null;
   }
 
   private closes(i: number): Cut | null {
-    if (this.open.pop()) return this.ends(i + 1, true);
+    if (this.open.pop()) return { ...this.ends(i, i + 1, true), subshell: true };
     this.fresh = i === this.arithmeticEnd;
     return null;
   }
@@ -307,18 +312,21 @@ class Scanner {
 class Commands {
   readonly all: ShellCommand[] = [];
   private start = 0;
-  /** The text from `start` follows the end of a group. */
-  private tail = false;
+  /** The closer of the group that ended right before `start`, or -1. */
+  private closer = -1;
+  /** Subshells that opened since the last command. */
+  private opened = 0;
 
   constructor(private readonly text: string) {}
 
   /** End the command at `i`; returns where the next one starts. */
   cut(cut: Cut, i: number): number {
     // `} <<EOF` on a line of its own: the group's commands are not in this text.
-    if (cut.closes && !cut.keep && this.all.length === 0) return i + 1;
+    if (cut.closer !== undefined && !cut.keep && this.all.length === 0) return i + 1;
     const text = this.text.slice(this.start, cut.end ?? i);
     if (cut.keep && (cut.end === undefined || text.trim())) this.add(text, cut.piped === true);
-    this.tail = cut.closes === true;
+    if (cut.subshell) this.nest(cut.closer !== undefined);
+    this.closer = cut.closer ?? -1;
     this.start = cut.next;
     return cut.next;
   }
@@ -328,28 +336,29 @@ class Commands {
     if (this.start < length) this.cut({ keep: true, next: length }, length);
   }
 
+  private nest(closes: boolean): void {
+    if (!closes) this.opened++;
+    else if (this.opened > 0) this.opened--;
+    else if (this.all.length > 0) this.all.at(-1)!.closes++;
+  }
+
+  /**
+   * A pipe after a group takes the output of its last command. A redirect there makes a command of
+   * its own (`} > f`, `done < <(x)`), headed by the closer: it is not part of the last command.
+   */
   private add(text: string, piped: boolean): void {
-    const last = this.all.at(-1);
-    if (this.tail && last) {
-      if (text.trim()) last.text += text;
-      last.piped = piped;
-    } else if (text) this.all.push({ text, piped });
+    const last = this.closer < 0 ? undefined : this.all.at(-1);
+    if (last && piped) last.piped = true;
+    if (last && !text.trim()) return;
+    if (!text) return;
+    const own = last ? this.text.slice(this.closer, this.start) + text : text;
+    this.all.push({ text: own, piped, opens: this.opened, closes: 0 });
+    this.opened = 0;
   }
 }
 
-/** A text this long is remembered: each of the gate's readers takes the same command apart again. */
-const LONG = 5_000;
-let last: { text: string; commands: readonly ShellCommand[] } = { text: "", commands: [] };
-
 /** The commands of `text`. An empty one is left out. */
-export function shellCommands(text: string): readonly ShellCommand[] {
-  if (text === last.text) return last.commands;
-  const commands = splitCommands(text);
-  if (text.length > LONG) last = { text, commands };
-  return commands;
-}
-
-function splitCommands(text: string): ShellCommand[] {
+export function shellCommands(text: string): ShellCommand[] {
   const full = `${text}\n`; // the last command ends too
   const scanner = new Scanner(full);
   const commands = new Commands(full);
@@ -359,4 +368,16 @@ function splitCommands(text: string): ShellCommand[] {
   });
   commands.finish(text.length);
   return commands.all;
+}
+
+/** The same commands, by pipeline. */
+export function shellCommandPipelines(text: string): ShellCommand[][] {
+  const out: ShellCommand[][] = [];
+  let piped = false;
+  for (const command of shellCommands(text)) {
+    if (piped) out.at(-1)!.push(command);
+    else out.push([command]);
+    piped = command.piped;
+  }
+  return out;
 }

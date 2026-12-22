@@ -1,7 +1,40 @@
-import { quoteAfter, shellCommands, walkUnquoted } from "./install-gate-shell-commands.js";
+import {
+  quoteAfter,
+  shellCommandPipelines,
+  shellCommands,
+  walkUnquoted,
+} from "./install-gate-shell-commands.js";
 
-/** Split into words without expansion or execution. Raw words retain quotes for redirection handling and preserve empty quoted arguments. */
-export function shellWords(text: string): string[] {
+/** Text kept by `remembered`, in characters, before it starts over. */
+const MAX_REMEMBERED = 4_000_000;
+
+/**
+ * `split`, answering the same text from memory: each of the gate's readers splits the same command
+ * or script again. Pure, so an answer never goes stale; a caller gets an array of its own.
+ */
+function remembered<T>(split: (text: string) => T[]): (text: string) => T[] {
+  const known = new Map<string, T[]>();
+  let size = 0;
+  return (text) => {
+    let parts = known.get(text);
+    if (!parts) {
+      parts = split(text);
+      size += text.length;
+      if (size > MAX_REMEMBERED) {
+        known.clear();
+        size = text.length;
+      }
+      known.set(text, parts);
+    }
+    return [...parts];
+  };
+}
+
+/**
+ * Split into words without expansion or execution. Raw words retain quotes for redirection handling
+ * and preserve empty quoted arguments.
+ */
+export const shellWords = remembered((text) => {
   const words: string[] = [];
   let start = 0;
   walkUnquoted(text, (i) => {
@@ -12,7 +45,7 @@ export function shellWords(text: string): string[] {
   });
   if (start < text.length) words.push(text.slice(start));
   return words.filter((word) => !/^(?:\\\n)+$/.test(word));
-}
+});
 
 /**
  * Remove shell redirects before matching package operands.
@@ -66,22 +99,14 @@ function removesEscape(char: string, next: string | undefined, quote: string): b
   return !quote || '\\$"`\n'.includes(next);
 }
 
+const pipelines = remembered((text) =>
+  shellCommandPipelines(text).map((stages) => stages.map((command) => command.text)),
+);
 /** Each pipeline's stages, as text. `a | b && c` is `[["a ", " b "], [" c"]]`. */
-export function shellPipelines(text: string): string[][] {
-  const out: string[][] = [];
-  let piped = false;
-  for (const command of shellCommands(text)) {
-    if (piped) out.at(-1)!.push(command.text);
-    else out.push([command.text]);
-    piped = command.piped;
-  }
-  return out;
-}
+export const shellPipelines = (text: string): string[][] => pipelines(text).map((s) => [...s]);
 
 /** Every command, pipes split too. Redirections such as 2>&1 and &>file do not separate commands. */
-export function shellSegments(text: string): string[] {
-  return shellCommands(text).map((command) => command.text);
-}
+export const shellSegments = remembered((text) => shellCommands(text).map((c) => c.text));
 
 export { substitutionBodies } from "./install-gate-substitutions.js";
 

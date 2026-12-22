@@ -97,6 +97,7 @@ describe("words that only look like control flow pass", () => {
     `cat > notes.md <<'E'\ncase x in x) ${PUSH};; esac\nE`,
     "awk 'if (x) { print $1 }' f",
     "a=(if then case); echo ${a[0]} $((1 + (2)))",
+    'while read -r a b; do X+=("$a"); done < <(list "$b" "$a")',
     "((i++)) || echo $((i << 2))",
   ];
   for (const command of harmless)
@@ -107,8 +108,9 @@ describe("where commands start and end", () => {
   const cases: [string, string[][]][] = [
     ["case x in a|b) c;; (d) e;& *) f;; esac; g", [["case x in"], [" c"], [" e"], [" f"], [" g"]]],
     ["if (a) then b | c; fi", [["a"], [" b ", " c"]]],
-    ["(a) 2>&1 | b", [["a 2>&1 ", " b"]]],
-    ["for x in y; do a; done > f; b", [["for x in y"], [" a > f"], [" b"]]],
+    ["(a) 2>&1 | b", [["a", ") 2>&1 ", " b"]]],
+    ["for x in y; do a; done > f; b", [["for x in y"], [" a"], ["done > f"], [" b"]]],
+    ["{ a; } | b", [[" a", " b"]]],
     ["a | while b; do c; done", [["a ", " b"], [" c"]]],
     ["a |& b &>f || c", [["a ", " b &>f "], [" c"]]],
     ["echo case x in y", [["echo case x in y"]]],

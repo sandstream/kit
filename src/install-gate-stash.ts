@@ -22,6 +22,8 @@ import { resolve } from "node:path";
 
 /** What the gate refuses, with the refusal it prints. */
 export interface SharedStash {
+  /** The worktrees could not be counted. */
+  unread?: true;
   kind: RefusalClass;
   named: string;
   reason: string;
@@ -102,5 +104,6 @@ export function sharedStash(
         "repository), and `refs/stash` is shared by every worktree"
       : `\`refs/stash\` is shared by the ${count} worktrees of this repository, so it can write ` +
         "another worktree's stash stack or apply another worktree's entry";
-  return { kind: KIND, named, reason: `refused: ${named}: ${why} (fail-closed)` };
+  const unread = count === null ? { unread: true as const } : {};
+  return { kind: KIND, named, ...unread, reason: `refused: ${named}: ${why} (fail-closed)` };
 }
