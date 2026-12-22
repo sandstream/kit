@@ -24,6 +24,7 @@ import {
   approvalFileIn,
   approvalRefusal,
   isApprovalFile,
+  located,
 } from "./gate-self-edit-approvals.js";
 import { splitHeredocs } from "./install-gate-heredoc.js";
 import { bin } from "./install-gate-hooks.js";
@@ -93,7 +94,7 @@ function named(word: string, cwd: string | null): string | null {
   const dir = posix.dirname(path);
   const hit = APPROVAL_NAMES.filter((n) => glob.test(n))
     .map((n) => posix.join(dir, n))
-    .find((p) => isApprovalFile(p, cwd) && (cwd === null || existsSync(posix.resolve(cwd, p))));
+    .find((p) => isApprovalFile(p, cwd) && (cwd === null || existsSync(located(p, cwd))));
   return hit ?? null;
 }
 
@@ -114,8 +115,8 @@ function copiedNames(source: string, cwd: string | null): string[] {
   const glob = globTest(base);
   if (cwd === null) return glob ? [] : [base];
   if (glob)
-    return protectedEntries(posix.resolve(cwd, posix.dirname(source))).filter((e) => glob.test(e));
-  const entries = protectedEntries(posix.resolve(cwd, source));
+    return protectedEntries(located(posix.dirname(source), cwd)).filter((e) => glob.test(e));
+  const entries = protectedEntries(located(source, cwd));
   return [base, ...entries, ...entries.map((e) => `${base}/${e}`)];
 }
 
@@ -160,7 +161,7 @@ function gitParts(
   let i = 1;
   let at = cwd;
   for (; words[i]?.startsWith("-"); i++) {
-    if (words[i] === "-C") at = at === null ? null : posix.resolve(at, words[i + 1] ?? ".");
+    if (words[i] === "-C") at = at === null ? null : located(words[i + 1] ?? ".", at);
     if (words[i] === "-C" || words[i] === "-c") i++;
   }
   return { sub: words[i] ?? "", args: words.slice(i + 1), at };

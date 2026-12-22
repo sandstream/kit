@@ -40,9 +40,9 @@ const isAbsolute = (path: string): boolean => /^(?:\/|[a-z]:\/)/i.test(path);
 
 /**
  * `path` against `cwd` (null: unknown), with forward slashes; a relative path when its place is
- * unknown, as behind a variable or `~`.
+ * unknown, as behind a variable or `~`. Not `posix.resolve`: it takes `D:/repo` for a relative path.
  */
-function located(path: string, cwd: string | null): string {
+export function located(path: string, cwd: string | null): string {
   const p = slashed(path);
   return posix.normalize(
     isAbsolute(p) || cwd === null || /^[$~`]/.test(p) ? p : posix.join(slashed(cwd), p),

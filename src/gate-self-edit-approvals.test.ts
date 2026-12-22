@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { approvalWriteRefusal } from "./gate-self-edit-approvals.js";
+import { approvalWriteRefusal, located } from "./gate-self-edit-approvals.js";
 import { approvalRepository } from "./gate-self-edit-approvals.test-support.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -59,6 +59,18 @@ describe("an agent's Write or Edit of a file that says who must approve", () => 
   it("follows a linked directory", { skip: process.platform === "win32" && "symlinks" }, () => {
     symlinkSync(join(repo, ".claude"), join(repo, "alias"));
     assert.notEqual(approvalWriteRefusal("alias/approvals.yml", repo), null);
+  });
+});
+
+describe("located: a path against the directory it is written in", () => {
+  it("keeps a Windows drive, on every platform", () => {
+    assert.equal(
+      located(".claude\\approvals.yml", "D:\\a\\repo"),
+      "D:/a/repo/.claude/approvals.yml",
+    );
+    assert.equal(located("../x", "D:/a/repo"), "D:/a/x");
+    assert.equal(located("C:/b", "D:/a/repo"), "C:/b");
+    assert.equal(located("/b/../c", "/a"), "/c");
   });
 });
 
