@@ -196,13 +196,23 @@ function rawHookCommand(payload: unknown): unknown {
 }
 
 /**
+ * The longest command the gates read, in characters: the bound every reader in `install-gate*` and
+ * `broker/` sets for itself. Past it each of them returned "nothing found", so any command padded
+ * past the bound passed. It is refused here, before the first reader.
+ */
+const MAX_COMMAND = 100_000;
+
+/**
  * Why kit cannot read the whole command of a hook payload, or undefined when it can. A Cline shell
  * call it cannot read in full (`clineShellCallUnreadable`), or an array-form command (`[bin,
  * ...args]`) with an item that is not a string: the join keeps only the strings, so
  * `["bash", "-lc", {…}]` would gate a shorter command than the one the harness was asked to run.
- * The gate blocks both, and a payload shape it does not know (install-gate-payload-shape.ts).
+ * The gate blocks both, a command past `MAX_COMMAND`, and a payload shape it does not know (install-gate-payload-shape.ts).
  */
 export function unreadableCommandReason(payload: unknown): string | undefined {
+  if (extractCommandFromHookPayload(payload).length > MAX_COMMAND) {
+    return `the command is longer than the ${MAX_COMMAND} characters kit reads, so it is blocked. Write the long text to a file with the file tool, then run a short command that uses it.`;
+  }
   if (clineShellCallUnreadable(payload)) {
     return "cannot read every command of this Cline run_commands call, so it is blocked. Send the commands as a list of strings, or as {command, args} with string args.";
   }

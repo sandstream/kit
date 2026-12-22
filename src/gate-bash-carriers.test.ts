@@ -36,11 +36,13 @@ describe("gate-bash carriers", () => {
 
 describe("walkCarriers", () => {
   it("says when the depth limit left a carrier unread", () => {
-    assert.deepEqual(walkCarriers("env env env env probe --hit", PROBE), {
+    const deep = `${"env ".repeat(9)}probe --hit`;
+    assert.deepEqual(walkCarriers(deep, PROBE), {
       found: null,
       exhausted: true,
     });
-    assert.equal(read("env env env env probe --hit"), null);
+    assert.equal(read(deep), null);
+    assert.equal(read("env env env env probe --hit"), "--hit");
   });
 
   it("is not exhausted by a shallow command or plain data", () => {
