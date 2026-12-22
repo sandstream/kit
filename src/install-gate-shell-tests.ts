@@ -13,7 +13,7 @@ const STARTS = /(?:^|[\n;&|({]|(?:^|[\s;&|({])(?:if|elif|while|until|then|else|d
 /** How far back a keyword and its spaces are looked for. */
 const BEHIND = 24;
 /** A longer test is left as it stands. */
-const MAX_TEST = 2_000;
+const MAX_TEST = 1_000;
 
 /** The index after the quoted text that opens at `i`, or -1. */
 function afterQuote(text: string, i: number): number {
@@ -51,7 +51,7 @@ function afterArithmetic(text: string, from: number): number {
 /** Where the test that starts at `i` ends, or -1 when none starts there. */
 function testEnd(text: string, i: number): number {
   const opens = text.startsWith("[[", i) && /\s/.test(text[i + 2] ?? "");
-  if (!opens && !text.startsWith("((", i)) return -1;
+  if (!opens && !/^\(\([^(]/.test(text.slice(i, i + 3))) return -1;
   if (!STARTS.test(text.slice(Math.max(0, i - BEHIND), i))) return -1;
   return opens ? afterBrackets(text, i + 3) : afterArithmetic(text, i + 2);
 }

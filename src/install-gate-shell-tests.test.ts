@@ -16,6 +16,6 @@ it("takes out a test and an arithmetic command, and nothing beside them", () => 
 
 it("stays fast on text built to make it search", () => {
   const started = process.cpuUsage();
-  for (const unit of ["[[ ", "(( ", "if [[ a ", '[[ "a']) withoutTests(unit.repeat(16_000));
+  for (const unit of ["[[ ", "(( ", "(", "if [[ a ", '[[ "a']) withoutTests(unit.repeat(16_000));
   assert.ok(process.cpuUsage(started).user < 20_000_000);
 });
