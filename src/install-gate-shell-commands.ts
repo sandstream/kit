@@ -37,9 +37,20 @@ interface Cut {
 }
 
 /** Words that stand before a command. `time` does too, unless it has options of its own. */
-const KEYWORD = /^(?:if|then|else|elif|do|while|until|!|coproc|time)$/;
+const KEYWORDS = new Set([
+  "if",
+  "then",
+  "else",
+  "elif",
+  "do",
+  "while",
+  "until",
+  "!",
+  "coproc",
+  "time",
+]);
 /** Words that end a group. A redirect or a pipe after one takes the output of what is inside. */
-const CLOSER = /^(?:\}|fi|done|esac)$/;
+const CLOSERS = new Set(["}", "fi", "done", "esac"]);
 /** What ends a word, unquoted. */
 const DELIMITERS = new Set(" \t\n\r\v\f;|&()<>");
 /** How far a `case` head, a pattern or an arithmetic command is looked for. */
@@ -210,8 +221,8 @@ class Scanner {
   private endsWord(word: string, from: number, i: number): Cut | null {
     if (i === this.patternAt) return this.start(this.afterPattern(i + 1), true);
     if (word && this.fresh) {
-      if (CLOSER.test(word)) return this.ends(i, false);
-      const start = KEYWORD.test(word) ? this.afterKeyword(word, i) : -1;
+      if (CLOSERS.has(word)) return this.ends(i, false);
+      const start = KEYWORDS.has(word) ? this.afterKeyword(word, i) : -1;
       if (start >= 0) return { ...this.start(start, true), end: from };
       this.fresh = false;
       this.head = word;
@@ -326,8 +337,19 @@ class Commands {
   }
 }
 
+/** A text this long is remembered: each of the gate's readers takes the same command apart again. */
+const LONG = 5_000;
+let last: { text: string; commands: readonly ShellCommand[] } = { text: "", commands: [] };
+
 /** The commands of `text`. An empty one is left out. */
-export function shellCommands(text: string): ShellCommand[] {
+export function shellCommands(text: string): readonly ShellCommand[] {
+  if (text === last.text) return last.commands;
+  const commands = splitCommands(text);
+  if (text.length > LONG) last = { text, commands };
+  return commands;
+}
+
+function splitCommands(text: string): ShellCommand[] {
   const full = `${text}\n`; // the last command ends too
   const scanner = new Scanner(full);
   const commands = new Commands(full);
