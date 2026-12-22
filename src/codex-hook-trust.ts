@@ -121,8 +121,9 @@ export function codexCommandHookHash(
   return codexVersionHash(identity);
 }
 
-/** The kit gates kit writes into a Codex config: the install gate and the opt-in egress gate. */
-export type CodexKitGate = "gate-bash" | "gate-egress";
+/** The kit gates kit writes into a Codex config: the install gate, the MCP gate and the opt-in egress gate. */
+const CODEX_KIT_GATES = ["gate-bash", "gate-egress", "gate-mcp"] as const;
+export type CodexKitGate = (typeof CODEX_KIT_GATES)[number];
 
 /** One kit gate handler in a project `.codex/config.toml`, with its Codex key and hash. */
 export interface CodexGateHook {
@@ -180,7 +181,7 @@ export function codexGateHooks(
 }
 
 /**
- * kit's own PreToolUse handlers of either gate, `gate-bash` and the opt-in `gate-egress`
+ * kit's own PreToolUse handlers: `gate-bash`, `gate-mcp` and the opt-in `gate-egress`
  * (`kit agent-config --broker-gate`), each the exact line kit writes. Pure.
  */
 export function codexKitHooks(
@@ -188,11 +189,7 @@ export function codexKitHooks(
   platform: NodeJS.Platform = process.platform,
 ): CodexGateHook[] {
   const gateOf = (command: string): CodexKitGate | null =>
-    isKitGateCommand(command, "gate-bash")
-      ? "gate-bash"
-      : isKitGateCommand(command, "gate-egress")
-        ? "gate-egress"
-        : null;
+    CODEX_KIT_GATES.find((gate) => isKitGateCommand(command, gate)) ?? null;
   return preToolUseHandlers(configToml).flatMap(
     ({ groupIndex, handlerIndex, matcher, handler }) => {
       const command = effectiveCommand(handler, platform);
@@ -441,7 +438,9 @@ export function checkCodexHookTrust(
   const mcpNote =
     (mcp.length > 0
       ? "; MCP tools that start an agent run ungated until their hook is trusted"
-      : "") + egressNote(status);
+      : "") +
+    mcpGateNote(status) +
+    egressNote(status);
   return [
     {
       category: "exposure",
@@ -461,6 +460,14 @@ export function checkCodexHookTrust(
 function gatesNamed(status: CodexGateStatus): string {
   const gates = [...new Set(status.hooks.map((h) => h.gate))];
   return `${gates.join(" and ")} hook ${gates.length > 1 ? "hashes" : "hash"}`;
+}
+
+/** What a gate-mcp hook Codex will not run leaves open, or "" when there is none. Pure. */
+function mcpGateNote(status: CodexGateStatus): string {
+  const mcp = status.hooks.filter((h) => h.gate === "gate-mcp");
+  if (mcp.length === 0 || (status.projectTrusted && mcp.every((h) => h.trust === "trusted")))
+    return "";
+  return "; MCP tool calls go unchecked until kit's gate-mcp hook runs";
 }
 
 /** What an egress hook Codex will not run leaves open, or "" when there is none. Pure. */
