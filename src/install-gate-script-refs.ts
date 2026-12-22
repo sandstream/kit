@@ -242,7 +242,9 @@ class Walk {
   private shell(command: Command, at: Place): void {
     const found = shellOptions(command.argv.slice(1));
     for (const file of found.startup) this.ref("source", file, at);
-    if (found.kind === "code") this.nested(found.word, { ...at, scope: copyScope(at.scope) });
+    // In `bash -c code name`, `$0` is `name`, not this script.
+    const inner = { ...copyScope(at.scope), zero: null, self: null };
+    if (found.kind === "code") this.nested(found.word, { ...at, scope: inner });
     if (found.kind === "file") this.ref("shell", found.word, at);
     if (found.kind !== "stdin") return;
     const files = command.inputs.length > 0 ? command.inputs.slice(-1) : catFiles(command.before);

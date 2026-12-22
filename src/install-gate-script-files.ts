@@ -45,6 +45,7 @@ import type { Scope } from "./install-gate-script-paths.js";
 import { cutToSize, readScript, type ScriptRead } from "./install-gate-script-read.js";
 import { SCRIPT_NAME, scriptRefs, type ScriptRef } from "./install-gate-script-refs.js";
 import { readingScriptFile } from "./install-gate-script-rule.js";
+import { markOwnTemp } from "./install-gate-script-temp.js";
 import { plainScript, withoutUncalled } from "./install-gate-script-text.js";
 import type { FileChange } from "./install-gate-script-writes.js";
 import type { GateDeps, GateVerdict } from "./triage-gate.js";
@@ -152,9 +153,15 @@ function missingFile(ref: ScriptRef, command: string): string | null {
   return "does not exist yet";
 }
 
+/** The run of a script that is started, not sourced. */
+type Started = Extract<ScriptRun, { text: string }>;
+
 class Collector {
   readonly runs: ScriptRun[] = [];
   private readonly seen = new Set<string>();
+  /** The scripts started, not sourced, and the sourced ones (null when kit cannot read one). */
+  private readonly started: { run: Started; script: string; vars: Scope["vars"] }[] = [];
+  private readonly sourced = new Map<string, string[] | null>();
 
   constructor(private readonly home: string) {}
 
@@ -179,6 +186,7 @@ class Collector {
 
   private unread(ref: ScriptRef, why: string): void {
     this.runs.push({ name: ref.word, unread: why });
+    if (ref.use === "source") this.sourced.set(ref.word, null);
   }
 
   private one(ref: ScriptRef, from: { text: string; chmod: boolean }, depth: number): void {
@@ -201,6 +209,7 @@ class Collector {
     depth: number,
   ): void {
     const { scope } = ref;
+    if (ref.use === "source") this.share(ref.word, read.text);
     const key = `${read.real}\0${scope.dir ?? ""}`;
     if (this.seen.has(key)) return;
     this.seen.add(key);
@@ -214,14 +223,25 @@ class Collector {
     const sourced = ref.use === "source";
     const zero = sourced ? scope.zero : ref.path;
     const vars = sourced ? new Map(scope.vars) : new Map<string, string[] | null>();
-    this.collect(
-      read.text,
-      { dir: scope.dir, home: this.home, vars, self: ref.path, zero },
-      depth + 1,
-    );
+    const inside = { dir: scope.dir, home: this.home, vars, self: ref.path, zero };
+    if (!sourced) this.started.push({ run, script: read.text, vars });
+    this.collect(read.text, inside, depth + 1);
     const { text, part } = readable(read.text, vars); // the walk above filled `vars`
     run.text = text;
     for (const why of [read.cut, part]) if (why) this.unread(ref, why);
+  }
+
+  private share(word: string, text: string): void {
+    const known = this.sourced.get(word);
+    if (known !== null) this.sourced.set(word, [...(known ?? []), text]);
+  }
+
+  /** Mark each `.env` a started script writes in its own `mktemp -d` (install-gate-script-temp). */
+  markTemp(command: string): void {
+    for (const { run, script, vars } of this.started) {
+      const marked = markOwnTemp(script, { typed: command, sourced: this.sourced, dir: run.dir });
+      if (marked !== script) run.text = readable(marked, vars).text;
+    }
   }
 }
 
@@ -245,6 +265,7 @@ export function commandScripts(command: string, cwd: string, home = homedir()): 
   }
   const collector = new Collector(home);
   collector.collect(command, { dir: cwd, home, vars: new Map(), self: null, zero: null }, 0);
+  collector.markTemp(command);
   return collector.runs;
 }
 
