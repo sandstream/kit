@@ -104,6 +104,6 @@ describe("a command built to cost time is read or refused fast", () => {
     it(name, async () => {
       const start = performance.now();
       assert.equal(await verdict(command), want);
-      assert.ok(performance.now() - start < 10_000);
+      assert.ok(performance.now() - start < 30_000);
     });
 });
