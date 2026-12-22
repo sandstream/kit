@@ -215,8 +215,8 @@ class Reader {
   private arithmetic(): void {
     const at = this.i - 1;
     this.i = this.balanced(this.i, "(", ")");
-    this.words.push({ text: this.text.slice(at, this.i), at, op: "" });
     if (this.text[this.i++] !== ")") throw new Unread();
+    this.words.push({ text: this.text.slice(at, this.i), at, op: "" });
   }
 
   /** The next branch of a `case` or an `if`: it may run or not, apart from the one before. */

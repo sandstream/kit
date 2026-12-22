@@ -1291,6 +1291,20 @@
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
+    "gate-mcp": {
+      "kind": "command",
+      "summary": "PreToolUse MCP gate: block (exit 2) an MCP tool call whose arguments hold a private key or a provider token, and forge tools that merge or approve a pull request",
+      "x-kit-accepted-flags": ["--env","--format","--help","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "harness",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "gha-audit": {
       "kind": "command",
       "summary": "CI hardening lint — unpinned actions/images + pwn-request/remote-include (GitHub Actions, GitLab CI, Bitbucket Pipelines)",

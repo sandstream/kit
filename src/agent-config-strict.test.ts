@@ -113,7 +113,7 @@ describe("mergeDenyRules", () => {
 });
 
 describe("gate hooks fail closed", () => {
-  it("writes onFailure: block on the gate-bash and gate-env hooks", async (t) => {
+  it("writes onFailure: block on the gate-bash, gate-mcp and gate-env hooks", async (t) => {
     const dir = project(t);
     await installInstallGate(dir);
     await installEnvWriteGate(dir);
@@ -122,8 +122,8 @@ describe("gate hooks fail closed", () => {
     );
     assert.equal(
       hooks.length,
-      3,
-      "gate-bash (shell tools and agent-launching MCP tools), gate-env",
+      4,
+      "gate-bash (shell tools and agent-launching MCP tools), gate-mcp, gate-env",
     );
     for (const h of hooks) assert.equal(h.onFailure, "block");
   });

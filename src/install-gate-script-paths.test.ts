@@ -9,10 +9,7 @@ const dir = resolve("/work");
 const scope: Scope = {
   dir,
   home: homedir(),
-  vars: new Map<string, string[] | null>([
-    ["A", ["one"]],
-    ["TWO", ["x", "y"]],
-  ]),
+  vars: new Map([["A", ["one"]]]),
   self: join(dir, "lib", "x.sh"),
   zero: join(dir, "main.sh"),
 };

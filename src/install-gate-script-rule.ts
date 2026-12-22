@@ -69,6 +69,7 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   "remote MCP server": "refuse",
   "changes kit's trail": "refuse",
   "changes the gate's own wiring": "refuse",
+  "changes who must approve": "refuse",
   // A package triage said no to, or a skills folder filled; what kit could not triage is `unread`.
   "untriaged code": "refuse",
   // `[policy].untriaged_scripts = "deny"`: the project's own setting.
@@ -84,6 +85,7 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   "foreign source": "warn",
   "unsupported repository source": "warn",
   "command substitution": "warn",
+  "computed command in inline code": "warn",
   "unreadable nested command": "warn",
 };
 

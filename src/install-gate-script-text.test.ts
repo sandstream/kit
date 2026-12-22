@@ -10,10 +10,8 @@ const vars = new Map<string, string[] | null>([
 ]);
 
 it("takes comments out and writes known values in, line by line", () => {
-  assert.equal(
-    plainScript("a # b\n# c 'd\ngit push $F ${F}", vars),
-    "a \n\ngit push --force --force",
-  );
+  const text = "a # b\n# c 'd\ngit push $F ${F}";
+  assert.equal(plainScript(text, vars), "a \n\ngit push --force --force");
   assert.equal(plainScript(`x "$F" '$F' \\$F a#b`, vars), `x "--force" '$F' \\$F a#b`);
   assert.equal(plainScript("$TWO $WIDE $NONE $OTHER", vars), "$TWO $WIDE $NONE $OTHER");
 });
