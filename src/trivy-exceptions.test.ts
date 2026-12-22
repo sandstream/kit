@@ -11,8 +11,7 @@ const workflow = readFileSync(join(root, ".github", "workflows", "docker-build.y
 
 // The image scan fails the Docker job, and with it every merge, on any HIGH or CRITICAL finding.
 // A waiver is allowed only when it is narrow: one id, one path, a statement, and an end date. Trivy
-// stops honouring it on that date. The list is empty when nothing needs waiving: the picomatch
-// advisory that needed one on 18 November 2026 was withdrawn by GitHub the same day.
+// stops honouring it on that date.
 
 interface Entry {
   id: string;
