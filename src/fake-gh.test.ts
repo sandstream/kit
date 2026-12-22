@@ -1,5 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { propagate } from "./secrets-propagate.js";
 import { installFakeGh, withFakeGh } from "./fake-gh.test-support.js";
 
@@ -30,4 +34,21 @@ describe("fake gh test support", () => {
     );
     assert.equal(process.env.PATH, before);
   });
+
+  it(
+    "removes its directory while gh.exe is still running for a moment",
+    { skip: process.platform !== "win32" && "only Windows locks a running executable" },
+    async () => {
+      const gh = installFakeGh();
+      const dir = process.env.PATH!.split(delimiter)[0]!;
+      const child = spawn(join(dir, "gh.exe"), ["-e", "setTimeout(() => {}, 500)"], {
+        stdio: "ignore",
+      });
+      const exited = once(child, "exit");
+      await once(child, "spawn");
+      gh.restore();
+      assert.equal(existsSync(dir), false);
+      await exited;
+    },
+  );
 });
