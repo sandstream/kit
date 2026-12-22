@@ -440,6 +440,25 @@ It does not read server-managed or MDM settings or `--settings`, and it does not
 (`httpProxyPort`, `socksProxyPort`), which takes over the filtering. It covers Claude Code only. Codex
 network access is not covered.
 
+## A settings file that turns every hook off
+
+A harness can turn off all of its hooks from one settings key, and kit's gates then stay wired but
+never run, so `enforcement gate liveness` still passes. The `agent hooks disabled` row of `kit check`
+fails (high) when the effective value of such a key turns hooks off, and names the file:
+
+- **Claude Code:** `"disableAllHooks": true` in `~/.claude/settings.json` (or
+  `$CLAUDE_CONFIG_DIR/settings.json`), `.claude/settings.json`, `.claude/settings.local.json`, or
+  managed settings (`managed-settings.json` and `managed-settings.d/` in `/etc/claude-code`,
+  `/Library/Application Support/ClaudeCode` or `C:\Program Files\ClaudeCode`). The highest-precedence
+  file that sets the key wins, so a `false` in a higher file clears a `true` below it; the passing
+  detail names the overridden file.
+- **Gemini CLI:** `"hooksConfig": { "enabled": false }` in the system, user or workspace settings,
+  where a Gemini settings file wires kit's gate.
+
+The fix is a person's: remove the key and start a new session. kit does not edit the file. The row
+does not read `--settings` on a command line, server-managed or MDM settings, or Gemini's per-hook
+`hooksConfig.disabled` list. Other harnesses' hooks-off switches are not covered.
+
 ## Verify a Vercel token
 
 Run `kit check verify-vercel-token` when `VERCEL_TOKEN` is declared
