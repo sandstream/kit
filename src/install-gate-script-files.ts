@@ -226,23 +226,32 @@ function replay(checked: readonly GateVerdict[]): GateDeps {
   };
 }
 
-/** The line of `text` the refusal comes from: the shortest start of the text refused the same way. */
-async function refusedLine<V extends Verdict>(
+/**
+ * The lines of a script the refusal comes from: `line 12`, or `lines 4 to 30` when it takes more than
+ * one (a download on one line, its run on another). Each half is gated on its own and the search goes
+ * on in the first one that is refused the same way, so finding the line costs at most about twice
+ * what gating the script did, however long it is.
+ */
+async function refusedLines<V extends Verdict>(
   run: { text: string; dir: string | undefined },
   verdict: V,
   gate: Gate<V>,
-): Promise<number> {
+): Promise<string> {
   const lines = run.text.split("\n");
   const known = replay(verdict.checked);
-  let low = 1;
-  let high = lines.length;
-  while (low < high) {
-    const middle = (low + high) >> 1;
-    const v = await gate(lines.slice(0, middle).join("\n"), run.dir, known);
-    if (v.block && v.refusal === verdict.refusal) high = middle;
-    else low = middle + 1;
+  const refused = async (from: number, to: number) => {
+    const v = await gate(lines.slice(from, to).join("\n"), run.dir, known);
+    return v.block && v.refusal === verdict.refusal;
+  };
+  let from = 0;
+  let to = lines.length;
+  while (to - from > 1) {
+    const middle = (from + to) >> 1;
+    if (await refused(from, middle)) to = middle;
+    else if (await refused(middle, to)) from = middle;
+    else return `lines ${from + 1} to ${to}`;
   }
-  return low;
+  return `line ${to}`;
 }
 
 /**
@@ -262,8 +271,8 @@ export async function withScripts<V extends Verdict>(
     if ("refused" in run) return { ...verdict, ...run.refused, block: true };
     const inner = await gate(run.text, run.dir);
     if (inner.block) {
-      const line = await refusedLine(run, inner, gate);
-      return { ...inner, reason: `${run.name}, line ${line}: ${inner.reason}` };
+      const where = await refusedLines(run, inner, gate);
+      return { ...inner, reason: `${run.name}, ${where}: ${inner.reason}` };
     }
     notes.push(...(inner.notes ?? []).map((n) => `${run.name}: ${n}`));
   }
