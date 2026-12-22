@@ -18,7 +18,7 @@
  *     `launchctl load` / `bootstrap` of a plist from anywhere else, which is one a session wrote.
  *     Reloading a plist already in a LaunchAgents folder (a `brew services` agent) passes;
  *   - `kit pr-worker install` and `run`, by any runner (`npx sandstream-kit`, `node dist/cli.js`):
- *     it schedules an agent with the person's logins. `status`, `remove` and `--dry-run` pass.
+ *     it schedules an agent with the person's logins. `status`, `remove` and its own `--dry-run` pass.
  *
  * Allowed: read-only forms (`crontab -l`, `crontab -r`, `schtasks /query`, `reg query`,
  * `Get-ItemProperty`, `launchctl list`) and registry writes outside the start-up keys.
@@ -77,16 +77,39 @@ const KIT_RUNNERS = [
 
 /** Programs that give a command a terminal of its own, so a person's prompt seems answerable. */
 const TERMINAL_WRAPPERS = ["script", "unbuffer", "expect", "tmux", "screen"];
-const PR_WORKER_START = /\bpr-worker\s+(?:-\S+\s+)*(?:install|run)\b/;
+const PR_WORKER_START = /\bpr-worker((?:\s+-\S+)*\s+(?:install|run)(?!\S)[^;&|\n()`#<>]*)/g;
 
-/** `pr-worker install|run`, with any flags between; `--dry-run` writes nothing. */
+/** Whether kit itself reads `--dry-run` among the words after `pr-worker`. */
+function isDry(words: string[]): boolean {
+  const end = words.indexOf("--");
+  return (end < 0 ? words : words.slice(0, end)).includes("--dry-run");
+}
+
+/**
+ * Whether `text` holds a `pr-worker install|run` that is not a preview. Each one needs its own
+ * `--dry-run`, before the end of its command: another command's does not count.
+ */
+function startsWorker(text: string): boolean {
+  return [...text.replace(/['"\\]/g, "").matchAll(PR_WORKER_START)].some(
+    ([, rest]) => !isDry(rest!.trim().split(/\s+/)),
+  );
+}
+
+/**
+ * `pr-worker install|run`, with any flags between; its own `--dry-run` writes nothing. A terminal
+ * wrapper's other arguments are the wrapper's (`script -qc '…' -- --dry-run` names a file), so each
+ * argument is read alone, and all of them together for a command given as separate words.
+ */
 function prWorker(head: string, args: string[]): boolean {
-  if (args.includes("--dry-run")) return false;
-  if (TERMINAL_WRAPPERS.includes(head)) return PR_WORKER_START.test(args.join(" "));
+  if (TERMINAL_WRAPPERS.includes(head)) return [...args, args.join(" ")].some(startsWorker);
   if (!KIT_RUNNERS.includes(head)) return false;
-  const rest = args.slice(args.indexOf("pr-worker") + 1);
-  if (rest.length === args.length) return false;
-  return ["install", "run"].includes(rest.find((a) => !a.startsWith("-")) ?? "");
+  const at = args.indexOf("pr-worker");
+  const rest = args.slice(at + 1);
+  if (at < 0 || !["install", "run"].includes(rest.find((a) => !a.startsWith("-")) ?? "")) {
+    return false;
+  }
+  // `npm exec` keeps a flag for itself unless `--` comes before the command.
+  return !isDry(rest) || (head === "npm" && !args.slice(0, at).includes("--"));
 }
 
 function persistence(words: string[]): Tamper | null {
