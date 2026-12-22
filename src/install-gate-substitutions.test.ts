@@ -2,8 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   backtickBodies,
+  expansionBodies,
   maskSubstitutions,
-  processSubstitutionBodies,
   substitutionBodies,
 } from "./install-gate-substitutions.js";
 
@@ -62,8 +62,9 @@ describe("maskSubstitutions", () => {
   });
 });
 
-describe("processSubstitutionBodies", () => {
-  it("reads both directions", () => {
-    assert.deepEqual(processSubstitutionBodies(`tee >(a ${long}) <(b)`), [`a ${long}`, "b"]);
+describe("process substitution", () => {
+  it("is read in both directions, and not in the text of a here-document", () => {
+    assert.deepEqual(substitutionBodies(`tee >(a ${long}) <(b)`), [`a ${long}`, "b"]);
+    assert.deepEqual(expansionBodies("<(a) $(b)"), ["b"]);
   });
 });

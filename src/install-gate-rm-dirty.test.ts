@@ -92,6 +92,15 @@ describe("install gate: rm -r over uncommitted tracked work", () => {
     assert.equal(irreversibleCommand("rm -rf src"), null);
   });
 
+  it("refuses more paths than it asks about when the work tree has changes, and only then", () => {
+    const many = `rm -rf ${Array.from({ length: 16 }, (_, i) => `none${i}`).join(" ")}`;
+    assert.equal(irreversibleCommand(many, repo), null);
+    const found = irreversibleCommand(`${many} src`, repo);
+    assert.equal(found?.kind, DISCARD);
+    assert.match(found?.reason ?? "", /17 paths.*first 16/);
+    assert.equal(irreversibleCommand(`${many} build`, outside), null);
+  });
+
   it("follows cd into the repository", () => {
     assert.equal(irreversibleCommand(`cd '${repo}' && rm -rf src`, outside)?.kind, DISCARD);
   });
