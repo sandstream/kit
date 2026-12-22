@@ -73,25 +73,36 @@ describe("install gate: Windows shells carry an install", () => {
   }
 });
 
+const bodies = (command: string): string[] => {
+  const { plain, opened } = windowsShellBodies(command);
+  return [...plain, ...opened];
+};
+
 describe("windowsShellBodies", () => {
   it("reads cmd's text after /c, with and without its outer quotes", () => {
-    assert.deepEqual(windowsShellBodies('cmd /s /c "npm i x"'), ['"npm i x"', "npm i x"]);
+    assert.deepEqual(bodies('cmd /s /c "npm i x"'), ['"npm i x"', "npm i x"]);
   });
 
   it("does not read a pwsh positional as a command: pwsh's default is -File", () => {
-    assert.deepEqual(windowsShellBodies("pwsh script.ps1"), []);
+    assert.deepEqual(bodies("pwsh script.ps1"), []);
   });
 
   it("ignores an -EncodedCommand value that is not base64", () => {
-    assert.deepEqual(windowsShellBodies("powershell -enc not*base64"), []);
+    assert.deepEqual(bodies("powershell -enc not*base64"), []);
   });
 
   it("stops at the end of the line", () => {
-    assert.deepEqual(windowsShellBodies("cmd /c echo a\nnpm i x"), ["echo a"]);
+    assert.deepEqual(bodies("cmd /c echo a\nnpm i x"), ["echo a"]);
   });
 
-  it("is bounded on long input", () => {
-    const long = `cmd /c ${"a".repeat(100_000)}`;
-    assert.ok(windowsShellBodies(long).every((body) => body.length <= 4000));
+  it("reads a long body to the end of its line", () => {
+    const long = `echo ${"a".repeat(50_000)} & npm i x`;
+    assert.deepEqual(bodies(`cmd /c ${long}`), [long]);
+  });
+
+  it("keeps apart what its surroundings already show and what they do not", () => {
+    const { plain, opened } = windowsShellBodies('cmd /c "npm i x"');
+    assert.deepEqual([[...plain], [...opened]], [['"npm i x"'], ["npm i x"]]);
+    assert.deepEqual([...windowsShellBodies("cmd /ccmd /c npm i x").opened], ["cmd /c npm i x"]);
   });
 });

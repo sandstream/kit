@@ -21,6 +21,7 @@
  */
 import { bin } from "./install-gate-hooks.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
+import { maskSubstitutions } from "./install-gate-substitutions.js";
 import { shellPipelines, shellWords, shellWordValue } from "./install-gate-words.js";
 import { powershellDownloadExecs } from "./utils/powershell-download-exec.js";
 
@@ -203,23 +204,67 @@ export function shellProgram(
   return { args: stage.args, source: programSource(stage, SHELL) };
 }
 
-const SUBSTITUTION = /\$\(([^()]{1,2000})\)|`([^`]{1,2000})`|<\(([^()]{1,2000})\)/g;
-
 const PLACEHOLDER = /\u0000kitsub(\d+)\u0000/g;
 
-/** The producer behind a `$(…)`, backtick or `<(…)` in a raw word, if any. */
-function substitutedProducer(
-  word: string,
-  subs: readonly string[],
-): { name: string; urls: string[] } | null {
-  for (const m of word.matchAll(PLACEHOLDER)) {
-    for (const stages of shellPipelines(subs[Number(m[1])] ?? "")) {
-      for (const text of stages) {
-        const stage = stageOf(text);
+interface Producer {
+  name: string;
+  urls: string[];
+}
+
+/** `command` with each substitution replaced by a one-word placeholder, and what each one ran. */
+interface Substituted {
+  masked: string;
+  subs: string[];
+  /** The producer behind each substitution, its own or that of one inside it. */
+  producers: (Producer | null)[];
+}
+
+const BACKTICKS = /`([^`]+)`/g;
+/** Pairs as `backtickBodies` does after a stray backtick: a far pair is skipped, not taken. */
+const NEAR_BACKTICKS = /`([^`]{1,2000})`/g;
+
+/** A substitution can hold spaces and pipes, so each one becomes a single word first. */
+function substituted(command: string, backticks: RegExp): Substituted {
+  const word = (index: number) => `\u0000kitsub${index}\u0000`;
+  const { masked, bodies } = maskSubstitutions(command, "$<", word);
+  const subs = [...bodies];
+  const maskBackticks = (text: string) =>
+    text.replace(backticks, (_m, body: string) => word(subs.push(body) - 1));
+  for (let i = 0; i < bodies.length; i++) subs[i] = maskBackticks(bodies[i]!);
+  const text = maskBackticks(masked);
+  const producers: (Producer | null)[] = subs.map((sub) => {
+    for (const stages of shellPipelines(sub)) {
+      for (const stage of stages.map(stageOf)) {
         const found = stage && producerOf(stage);
         if (found) return found;
       }
     }
+    return null;
+  });
+  // A placeholder names a substitution inside this one, however deep: carry its producer up.
+  const waiting = new Map<number, number>();
+  subs.forEach((sub, outer) => {
+    for (const m of sub.matchAll(PLACEHOLDER)) waiting.set(Number(m[1]), outer);
+  });
+  for (let i = 0; i < subs.length; i++) {
+    let at = i;
+    for (let up = waiting.get(at); up !== undefined; up = waiting.get(at)) {
+      if (!producers[at] || producers[up]) break;
+      producers[up] = producers[at]!;
+      at = up;
+    }
+  }
+  return { masked: text, subs, producers };
+}
+
+/** The producer behind a `$(…)`, backtick or `<(…)` in a raw word, if any. */
+function substitutedProducer(
+  word: string,
+  producers: readonly (Producer | null)[],
+): Producer | null {
+  for (const m of word.matchAll(PLACEHOLDER)) {
+    const found = producers[Number(m[1])];
+    if (found) return found;
   }
   return null;
 }
@@ -292,25 +337,33 @@ function record(
 }
 
 /** `eval "$(…)"` and `source <(…)` run their argument as shell text. */
-function evalStage(stage: Stage, subs: readonly string[], out: InternalPipedPayloads): void {
+function evalStage(
+  stage: Stage,
+  producers: readonly (Producer | null)[],
+  out: InternalPipedPayloads,
+): void {
   if (stage.head !== "eval" && stage.head !== "source" && stage.head !== ".") return;
   for (const word of stage.raw) {
-    const producer = substitutedProducer(word, subs);
+    const producer = substitutedProducer(word, producers);
     if (producer) record(out, producer, stage.head);
   }
 }
 
-function scanPipeline(stages: string[], subs: readonly string[], out: InternalPipedPayloads): void {
+function scanPipeline(
+  stages: string[],
+  producers: readonly (Producer | null)[],
+  out: InternalPipedPayloads,
+): void {
   let upstream: { name: string; urls: string[] } | null = null;
   for (const text of stages) {
     const stage = stageOf(text);
     if (!stage) continue;
-    evalStage(stage, subs, out);
+    evalStage(stage, producers, out);
     const spec = specOf(stage.head);
     const source = spec ? programSource(stage, spec) : null;
     if (source === "stdin" && upstream) record(out, upstream, stage.head);
     if (typeof source === "number" && source < stage.raw.length) {
-      const producer = substitutedProducer(stage.raw[source]!, subs);
+      const producer = substitutedProducer(stage.raw[source]!, producers);
       if (producer) record(out, producer, stage.head);
     }
     upstream = upstream ?? producerOf(stage);
@@ -320,14 +373,12 @@ function scanPipeline(stages: string[], subs: readonly string[], out: InternalPi
 function scanPipedPayloads(command: string): InternalPipedPayloads {
   const out: InternalPipedPayloads = { refs: [], refused: [], notes: [] };
   if (!command || command.length > 100_000) return out;
-  // A substitution can hold spaces and pipes, so each one becomes a single word first.
-  const subs: string[] = [];
-  const masked = command.replace(SUBSTITUTION, (_m, a?: string, b?: string, c?: string) => {
-    subs.push(a ?? b ?? c ?? "");
-    return `\u0000kitsub${subs.length - 1}\u0000`;
-  });
-  for (const text of [masked, ...subs]) {
-    for (const stages of shellPipelines(text)) scanPipeline(stages, subs, out);
+  const pairings = /`[^`]{2001}/.test(command) ? [BACKTICKS, NEAR_BACKTICKS] : [BACKTICKS];
+  for (const backticks of pairings) {
+    const { masked, subs, producers } = substituted(command, backticks);
+    for (const text of [masked, ...subs]) {
+      for (const stages of shellPipelines(text)) scanPipeline(stages, producers, out);
+    }
   }
   // PowerShell (`irm … | iex`, `iex (irm …)`), read as text: its quoting is not POSIX, and it
   // runs the same inside `powershell -c "…"` (kit-research `decepticon-vs-kit`).
