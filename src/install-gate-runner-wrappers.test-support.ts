@@ -42,8 +42,6 @@ export const AMBIGUOUS_RUNNER_WRAPPERS = [
 export const BENIGN_RUNNER_WRAPPERS = [
   "sudo FLAG=skills other",
   "sudo -u skills FLAG=1 other",
-  "command FLAG=1 skills",
-  "nice -n 5 FLAG=1 skills",
   "sudo -u skills other",
   "env -u skills other",
   "exec -a skills other",
