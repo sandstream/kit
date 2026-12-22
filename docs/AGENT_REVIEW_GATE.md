@@ -24,7 +24,7 @@ pull-request workflow finishes. Once every check on the head commit has finished
   broker and OpenCode gates, what `gate-bash` refuses (`src/install-gate*`, the GitHub token actions
   in `src/gh-token-actions*`, `src/gate-bash-*` and the gate self-edit rules in
   `src/gate-self-edit*`), the other modules a gate reads a refusal from (`nested-agent-bypass`,
-  `ca-trust-store`, `orchestration-mcp-tools`, `triage-gate` with `triage-receipt` and
+  `ca-trust-store`, `orchestration-mcp-tools`, `gate-mcp` with `agent-config-mcp-gate`, `triage-gate` with `triage-receipt` and
   `release-url`, `kit-deny-rules`, `env-write-gate`, `trail-guard`, `stop-switch` and
   `session-limits`, each as its exact `src/<name>.ts`), what a gate's verdict is computed from
   beyond those (the deny rules in `agent-config-strict` and the reading of a gate hook command in

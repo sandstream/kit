@@ -70,12 +70,12 @@ function step(text: string, i: number, frame: Frame): number {
 
 /**
  * Take every substitution out of `text`. `openers` are the characters that open one before a
- * `(`, and `placeholder` is what the body with that index leaves behind.
+ * `(`, and `placeholder` is what the body with that index and opener leaves behind.
  */
 export function maskSubstitutions(
   text: string,
   openers: string,
-  placeholder: (index: number) => string,
+  placeholder: (index: number, opener: string) => string,
 ): MaskedText {
   const bodies: string[] = [];
   const root = newFrame(0);
@@ -86,7 +86,7 @@ export function maskSubstitutions(
     // `$((1 + 2))` is arithmetic: the shell runs no command for it.
     const arithmetic = text[frame.start] === "(" && frame.zero === end - 1;
     const outer = open[open.length - 1]!;
-    outer.parts.push(placeholder(bodies.length));
+    outer.parts.push(placeholder(bodies.length, text[frame.start - 2]!));
     outer.last = Math.min(end + 1, text.length);
     bodies.push(arithmetic ? "" : body);
   };
@@ -133,9 +133,15 @@ export function backtickPairings(text: string): Pairing[] {
   return out;
 }
 
-/** The text between backticks, in every pairing (`backtickPairings`), once each. */
+/** The text between backticks and where each opens, in every pairing (`backtickPairings`), once each. */
+export function backtickSpans(text: string): BacktickSpan[] {
+  const spans = backtickPairings(text).flatMap((pair) => pair(text));
+  return [...new Map(spans.map((span) => [`${span.index}:${span.text}`, span])).values()];
+}
+
+/** The text of each span between backticks (`backtickSpans`), once. */
 export function backtickBodies(text: string): string[] {
-  return [...new Set(backtickPairings(text).flatMap((pair) => pair(text).map((s) => s.text)))];
+  return [...new Set(backtickSpans(text).map((span) => span.text))];
 }
 
 /** Backtick bodies that hold an escape, unescaped as the shell does before it runs them. */

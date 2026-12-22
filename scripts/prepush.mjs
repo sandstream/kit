@@ -35,6 +35,7 @@ import {
   semgrepIgnored,
   semgrepPacks,
   semgrepVersionFrom,
+  failingTests,
   surfaceFailureHints,
   testsForChanged,
   untestedFiles,
@@ -164,7 +165,7 @@ async function tests() {
   // As scripts/test.mjs does: no real `mise` a test reaches may read this machine's global mise
   // config, where an npm: tool at "latest" made mise recurse through its own npm shim. And no
   // machine state: a `kit scan` under test waited 30 s for this gate's own Semgrep lock.
-  const r = await runAsync(process.execPath, ["--test", ...files], {
+  const r = await runAsync(process.execPath, ["--test", "--test-reporter=tap", ...files], {
     MISE_GLOBAL_CONFIG_FILE: join(tmpdir(), "kit-test-no-global-mise-config.toml"),
     KIT_TOOL_CURRENCY: "off",
     KIT_HEAVY_SCAN_LOCK: "off",
@@ -172,7 +173,7 @@ async function tests() {
   });
   if (r.ok) return { ok: true, warn: `  ${files.length} test file(s)` };
   const hints = surfaceFailureHints(changed, r.out);
-  return { ok: false, detail: [...hints, tail(r.out)].join("\n") };
+  return { ok: false, detail: [...hints, failingTests(r.out) || tail(r.out)].join("\n") };
 }
 
 // CI's "Test-coverage gate": a new source file with no test fails. `kit review` does not run it.

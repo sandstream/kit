@@ -14,6 +14,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "Track what outside services report as broken as action items: github (failed workflows on the default branch, open Dependabot alerts) and vercel (failed production deploys). kit escalate feed <github|vercel> [--repo owner/name | --team id-or-slug] [--dry-run] [--json]",
   "insight wait":
     "Agent time vs time waiting on you, from the memory index: per harness, the turns (a prompt you typed to the agent's last message before your next one), the agent's time and the time until your next prompt (share, median, p90). Subagent sessions are left out; waits include nights. kit insight wait [--json]",
+  "review compare":
+    "Group external reviews for HEAD by file, line and pattern. Use kit review compare [--json] < reports.jsonl. Reports are unverified. See docs/review-compare.md",
   "review gate":
     "Read-only, deterministic verdict on one pull request: kit review gate --pr <n> [--repo owner/name] [--json]. Prints approve (exit 0), owner (3: protected path, wide module or over 1500 lines), hold (4: failed checks or red main), pending (5) or incomplete (6: a read failed; never approves), with the reasons and the exact head SHA; appends one audit row. Reads GitHub, not the agent, so it is harness-neutral. Never posts. Token: GITHUB_TOKEN or GH_TOKEN, none for public repos",
   "check verify-attestation": "Verify a signed .kit-check-attestation.json receipt",

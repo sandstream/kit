@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { describeUserGates, installUserGates, userFloorCoverage } from "./agent-config-user.js";
 import { userGateCommands, userSettingsPath } from "./gate-liveness-user.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
+import { MCP_GATE_MATCHER } from "./agent-config-mcp-gate.js";
 import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
 
 type Settings = {
@@ -50,10 +51,10 @@ describe("installUserGates", () => {
       const pre = read(home).hooks?.PreToolUse ?? [];
       assert.deepEqual(
         pre.map((g) => g.matcher),
-        ["Bash|PowerShell", ORCHESTRATION_MCP_MATCHER, "Write|Edit|NotebookEdit"],
+        ["Bash|PowerShell", ORCHESTRATION_MCP_MATCHER, MCP_GATE_MATCHER, "Write|Edit|NotebookEdit"],
       );
       for (const g of pre) assert.equal(g.hooks[0].onFailure, "block");
-      assert.equal(userGateCommands(home).length, 3);
+      assert.equal(userGateCommands(home).length, 4);
     }),
   );
 
@@ -86,7 +87,7 @@ describe("installUserGates", () => {
         g.hooks.map((h) => h.command),
       );
       assert.ok(commands.includes("/opt/mine.sh"), "the user's own PreToolUse hook stays");
-      assert.equal(userGateCommands(home).length, 3);
+      assert.equal(userGateCommands(home).length, 4);
       assert.equal(r.backup, `${userSettingsPath(home)}.bak`);
       assert.equal(readFileSync(r.backup, "utf-8"), text);
     }),
@@ -100,7 +101,7 @@ describe("installUserGates", () => {
       const r = await installUserGates(home);
       assert.equal(r.action, "unchanged", r.detail);
       assert.equal(readFileSync(userSettingsPath(home), "utf-8"), first);
-      assert.equal(userGateCommands(home).length, 3, "no duplicate gate entries");
+      assert.equal(userGateCommands(home).length, 4, "no duplicate gate entries");
     }),
   );
 });
@@ -361,7 +362,10 @@ describe("describeUserGates", () => {
 describe("userFloorCoverage", () => {
   it("names what each harness gets at user level, and every harness that gets nothing", () => {
     const lines = userFloorCoverage();
-    assert.match(lines[0], /Claude Code: gate-bash, gate-env, 9 Read deny rules, sandbox denyRead/);
+    assert.match(
+      lines[0],
+      /Claude Code: gate-bash, gate-mcp, gate-env, 9 Read deny rules, sandbox denyRead/,
+    );
     assert.match(lines[0], /gate-egress with --broker-gate/);
     assert.match(lines[1], /Codex: gate-bash/);
     for (const name of ["Cursor", "Gemini CLI", "OpenCode", "Cline", "Amazon Q", "Kiro", "Aider"]) {
@@ -390,7 +394,7 @@ describe("installUserGates with CLAUDE_CONFIG_DIR", () => {
         [],
         "~/.claude untouched, no marker either",
       );
-      assert.equal(userGateCommands(home, env).length, 3);
+      assert.equal(userGateCommands(home, env).length, 4);
       assert.equal(userGateCommands(home).length, 0, "an explicit home without env is ~/.claude");
       const text = describeUserGates(r).join("\n");
       assert.match(
@@ -415,7 +419,7 @@ describe("installUserGates with CLAUDE_CONFIG_DIR", () => {
       });
       assert.equal(r.action, "created", r.detail);
       assert.equal(r.configDir, undefined, "no note when the variable names the default");
-      assert.equal(userGateCommands(home).length, 3);
+      assert.equal(userGateCommands(home).length, 4);
     }),
   );
 });

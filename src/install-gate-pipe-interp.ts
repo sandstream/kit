@@ -19,7 +19,7 @@
  *
  * Read without execution. Pure.
  */
-import { bin } from "./install-gate-hooks.js";
+import { bin, MAX_DEPTH } from "./install-gate-hooks.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import { backtickPairings, maskSubstitutions, type Pairing } from "./install-gate-substitutions.js";
 import { shellPipelines, shellWords, shellWordValue } from "./install-gate-words.js";
@@ -82,7 +82,11 @@ interface Stage {
 
 const REDIRECT = /^(\d*(>>?|<<?<?)|&>>?|>&)(.*)$/;
 
-function stageOf(text: string): Stage | null {
+/** Is `name` the bare name of a POSIX shell? */
+export const isShellName = (name: string): boolean => SHELL_NAMES.has(name);
+
+/** The raw words of a stage's command: redirects and leading assignments removed. */
+export function commandWords(text: string): string[] {
   const raw: string[] = [];
   const words = shellWords(text);
   for (let i = 0; i < words.length; i++) {
@@ -93,8 +97,12 @@ function stageOf(text: string): Stage | null {
   }
   let start = 0;
   while (start < raw.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(raw[start]!)) start++;
-  const values = raw.slice(start).map(shellWordValue);
-  const { argv } = unwrapCommandWrappers(values);
+  return raw.slice(start);
+}
+
+function stageOf(text: string): Stage | null {
+  const raw = commandWords(text);
+  const { argv } = unwrapCommandWrappers(raw.map(shellWordValue));
   if (argv.length === 0) return null;
   const from = raw.length - argv.length;
   return { head: bin(argv[0]!), args: argv.slice(1), raw: raw.slice(from + 1) };
@@ -211,18 +219,27 @@ interface Producer {
   urls: string[];
 }
 
+/** What a pipeline scan knows of the substitutions its placeholders name. */
+type Known = Pick<Substituted, "producers" | "written">;
+
 /** `command` with each substitution replaced by a one-word placeholder, and what each one ran. */
 interface Substituted {
   masked: string;
   subs: string[];
   /** The producer behind each substitution, its own or that of one inside it. */
   producers: (Producer | null)[];
+  /** The body of each `>(…)`, by placeholder index: it reads what the stage writes. */
+  written: Map<number, string>;
 }
 
 /** A substitution can hold spaces and pipes, so each one becomes a single word first. */
 function substituted(command: string, pair: Pairing): Substituted {
-  const word = (index: number) => `\u0000kitsub${index}\u0000`;
-  const { masked, bodies } = maskSubstitutions(command, "$<", word);
+  const outward = new Set<number>();
+  const word = (index: number, opener = "") => {
+    if (opener === ">") outward.add(index);
+    return `\u0000kitsub${index}\u0000`;
+  };
+  const { masked, bodies } = maskSubstitutions(command, "$<>", word);
   const subs = [...bodies];
   const maskBackticks = (text: string) => {
     let out = "";
@@ -257,7 +274,8 @@ function substituted(command: string, pair: Pairing): Substituted {
       at = up;
     }
   }
-  return { masked: text, subs, producers };
+  const written = new Map([...outward].map((index) => [index, subs[index]!]));
+  return { masked: text, subs, producers, written };
 }
 
 /** The producer behind a `$(…)`, backtick or `<(…)` in a raw word, if any. */
@@ -354,22 +372,58 @@ function evalStage(
 
 function scanPipeline(
   stages: string[],
-  producers: readonly (Producer | null)[],
+  { producers, written }: Known,
   out: InternalPipedPayloads,
+  source: Producer | null = null,
+  depth = 0,
 ): void {
-  let upstream: { name: string; urls: string[] } | null = null;
+  let upstream = source;
   for (const text of stages) {
     const stage = stageOf(text);
     if (!stage) continue;
     evalStage(stage, producers, out);
-    const spec = specOf(stage.head);
-    const source = spec ? programSource(stage, spec) : null;
-    if (source === "stdin" && upstream) record(out, upstream, stage.head);
-    if (typeof source === "number" && source < stage.raw.length) {
-      const producer = substitutedProducer(stage.raw[source]!, producers);
-      if (producer) record(out, producer, stage.head);
-    }
+    runStage(stage, upstream, producers, out);
     upstream = upstream ?? producerOf(stage);
+    scanWritten(text, upstream ?? downloader(stage), { producers, written }, out, depth);
+  }
+}
+
+/** An interpreter whose program is downloaded or decoded text: piped in, or as its argument. */
+function runStage(
+  stage: Stage,
+  upstream: Producer | null,
+  producers: readonly (Producer | null)[],
+  out: InternalPipedPayloads,
+): void {
+  const spec = specOf(stage.head);
+  const program = spec ? programSource(stage, spec) : null;
+  if (program === "stdin" && upstream) record(out, upstream, stage.head);
+  if (typeof program === "number" && program < stage.raw.length) {
+    const producer = substitutedProducer(stage.raw[program]!, producers);
+    if (producer) record(out, producer, stage.head);
+  }
+}
+
+/** curl or wget, wherever it writes: `-o >(bash)` and `> >(bash)` hand the download to the shell. */
+function downloader({ head, args }: Stage): Producer | null {
+  if (head !== "curl" && head !== "wget") return null;
+  return { name: head, urls: args.filter((a) => URL_RE.test(a)) };
+}
+
+/** `curl … | tee >(bash)`: each `>(…)` in the stage reads what the stage was given or fetched. */
+function scanWritten(
+  text: string,
+  source: Producer | null,
+  known: Known,
+  out: InternalPipedPayloads,
+  depth: number,
+): void {
+  if (!source || known.written.size === 0) return;
+  for (const m of text.matchAll(PLACEHOLDER)) {
+    const body = known.written.get(Number(m[1]));
+    if (body === undefined) continue;
+    if (depth >= MAX_DEPTH) record(out, source, ">(…)");
+    else for (const s of shellPipelines(body)) scanPipeline(s, known, out, source, depth + 1);
   }
 }
 
@@ -378,9 +432,9 @@ function scanPipedPayloads(command: string): InternalPipedPayloads {
   if (!command || command.length > 100_000) return out;
   const pairings = backtickPairings(command);
   for (const pair of pairings.length > 0 ? pairings : [() => []]) {
-    const { masked, subs, producers } = substituted(command, pair);
+    const { masked, subs, ...known } = substituted(command, pair);
     for (const text of [masked, ...subs]) {
-      for (const stages of shellPipelines(text)) scanPipeline(stages, producers, out);
+      for (const stages of shellPipelines(text)) scanPipeline(stages, known, out);
     }
   }
   // PowerShell (`irm … | iex`, `iex (irm …)`), read as text: its quoting is not POSIX, and it
