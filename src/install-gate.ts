@@ -21,7 +21,7 @@
  */
 import { refIsBareName, shadowedBins } from "./install-gate-cwd.js";
 import { npxBinRefusal } from "./install-gate-npx-bin.js";
-import { checkBareInstall, type BareSegment } from "./install-gate-bare.js";
+import { checkBareInstall, dropRepeats, type BareSegment } from "./install-gate-bare.js";
 import * as requirements from "./install-gate-requirements.js";
 import { gateInstall, type GateVerdict, type GateDeps } from "./triage-gate.js";
 import {
@@ -47,6 +47,8 @@ import { withScripts } from "./install-gate-script-files.js";
 import { explainUnverifiable, unverifiableRefusal } from "./install-gate-refusals.js";
 import { warnsOnly } from "./install-gate-script-rule.js";
 import { computedSpawnRefusal } from "./install-gate-interp-computed.js";
+import { computedCommandRefusal } from "./install-gate-shell-computed.js";
+import { withVariables } from "./install-gate-shell-vars.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
 import { tamperRefusal } from "./install-gate-tamper.js";
@@ -594,8 +596,13 @@ export function parseInstallCommand(command: string): InstallProbe {
   }
   probe.notes.push(...fetchedScripts.notes);
 
+  const varied = command.includes("$") ? withVariables(splitHeredocs(command).command) : [];
+  const variants = new Set(varied.map(normalizeShellWhitespace));
   for (const cmd of shellRunTexts(command)) {
+    const lists = [probe.bareSegments, probe.requirementSegments];
+    const from = lists.map((list) => list.length);
     for (const segment of shellSegments(cmd)) scanSegment(segment, probe);
+    if (variants.has(cmd)) lists.forEach((list, i) => dropRepeats(list, from[i]!));
     notePipedPayloads(cmd, probe);
     probe.releaseChains!.push(...releaseChains(cmd));
   }
@@ -1148,6 +1155,9 @@ async function decide(
   if (!verdict.block && scripts) {
     return refused({ reason: scripts, refusal: "untriaged install scripts" }, verdict.checked);
   }
+  // Last, so a danger kit can name is refused by its name.
+  const computed = verdict.block ? null : computedCommandRefusal(splitHeredocs(command));
+  if (computed && !warnsOnly(computed)) return refused(computed, verdict.checked);
   return withNotes(verdict, notes);
 }
 

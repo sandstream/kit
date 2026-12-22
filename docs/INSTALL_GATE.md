@@ -173,6 +173,23 @@ file on PATH replaces, a script found through PATH by a bare
 name, scripts in other languages, `make` and `npm run`, `.ps1`, `.bat` and `.cmd` files, and the other gates
 (`gate-egress` does not read script files).
 
+## Commands in variables
+
+`gate-bash` writes the values a command sets itself into the command before it reads it: `X="git push --force"; $X`,
+`F=--force; git push $F`, arrays, `for c in …`, `$(which git)`, and the arguments of a function or a `-c` program that
+runs `"$@"`. A variable with several values is read with each of them.
+
+What is left comes from elsewhere, and a typed command kit cannot read is refused (the owner's decision, 2026-12-21):
+`eval "$X"`, `bash -c "$X"`, `eval "$(cat x)"`, `bash <<< "$X"`, `echo "$X" | sh`, `$CMD a`. To go on, type the
+command itself or set the variable in the same command.
+
+Allowed: a path that names its program (`"$HOME/bin/x"`), the conventional names `$SHELL`, `$PYTHON`, `$PYTHON3`,
+`$NODE`, `$MAKE`, `$CC`, `$CXX`, `$EDITOR` and `$PAGER`, which are read as that tool, `eval "$(…)"` around a tool that
+prints shell settings (`ssh-agent -s`, `brew shellenv`, `mise activate`), and `sh "$F"`.
+
+Not covered: an unknown value inside a known command (`bash -c "cd $D && ls"`, `ssh host "$X"`), text another program
+writes to a shell (`cat x | sh`), and variables set by a file the command sources.
+
 ## Removing a worktree
 
 `gate-bash` refuses `git worktree remove --force` (also `-f`, `-f -f` and any prefix of `--force`) as a

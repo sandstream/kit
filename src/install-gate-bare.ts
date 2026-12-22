@@ -45,6 +45,16 @@ export interface BareSegment {
   files?: string[];
 }
 
+/**
+ * Drop the segments from index `from` on that repeat an earlier one. The same command read once more
+ * with its variables written in holds the same install, not a second one in another directory.
+ */
+export function dropRepeats(segments: BareSegment[], from: number): void {
+  const key = (s: BareSegment) => s.tokens.join("\0");
+  const known = new Set(segments.slice(0, from).map(key));
+  segments.push(...segments.splice(from).filter((s) => !known.has(key(s))));
+}
+
 const EQUALS_FLAGS = ["--prefix", "-C", "--dir", "--cwd"];
 
 /** The directory flag values in a parsed install command. `undefined` marks a flag with no value. */

