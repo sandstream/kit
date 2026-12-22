@@ -13,30 +13,41 @@ export interface BacktickSpan {
   index: number;
 }
 
+/** Does a `#` at `i` start a comment: is it the first character of a word? */
+const startsComment = (text: string, i: number): boolean =>
+  text[i] === "#" && (i === 0 || /[\s;|&()]/.test(text[i - 1]!));
+
+/** The index of `mark` at or after `from`, or the end of the text. */
+function indexOrEnd(text: string, mark: string, from: number): number {
+  const at = text.indexOf(mark, from);
+  return at < 0 ? text.length : at;
+}
+
 /**
- * Call `visit` for each character that is not escaped, in single quotes or in a comment. `visit`
- * may return the index to go on from. Returns the quote left open at the end, or "".
+ * Call `visit` for each character that is not escaped, in single quotes or in a comment, and for
+ * the `#` that starts one. `visit` may return the index to go on from. Returns whether every quote
+ * was closed.
  */
-function scanText(text: string, visit: (i: number, quote: string) => number | void): string {
-  let quote = "";
+function scanText(text: string, visit: (i: number, quoted: boolean) => number | void): boolean {
+  let quoted = false;
+  let closed = true;
   let i = 0;
   while (i < text.length) {
-    const c = text[i]!;
-    if (c === "\\") i += 2;
-    else if (c === "'" && !quote) {
-      const end = text.indexOf("'", i + 1);
-      if (end < 0) return "'";
-      i = end + 1;
-    } else if (c === "#" && !quote && (i === 0 || /[\s;|&()]/.test(text[i - 1]!))) {
-      visit(i, quote);
-      const end = text.indexOf("\n", i);
-      i = end < 0 ? text.length : end;
-    } else {
-      if (c === '"') quote = quote ? "" : c;
-      i = visit(i, quote) ?? i + 1;
+    if (text[i] === "\\") {
+      i += 2;
+      continue;
     }
+    if (!quoted && text[i] === "'") {
+      const end = indexOrEnd(text, "'", i + 1);
+      closed = end < text.length;
+      i = end + 1;
+      continue;
+    }
+    if (text[i] === '"') quoted = !quoted;
+    const next = visit(i, quoted) ?? i + 1;
+    i = !quoted && startsComment(text, i) ? indexOrEnd(text, "\n", i) : next;
   }
-  return quote;
+  return closed && !quoted;
 }
 
 /** The backtick pairs as the shell makes them: a quoted, escaped or commented one opens nothing. */
@@ -72,10 +83,10 @@ export function substitutesNothing(text: string): boolean {
   const stages: string[] = [];
   let from = 0;
   let plain = true;
-  const open = scanText(text, (i, quote) => {
+  const closed = scanText(text, (i, quoted) => {
     const c = text[i]!;
     if (c === "`" || (c === "$" && /[({'"]/.test(text[i + 1] ?? ""))) plain = false;
-    if (quote || c === '"') return undefined;
+    if (quoted || c === '"') return undefined;
     DISCARDS.lastIndex = i;
     if (DISCARDS.test(text)) return DISCARDS.lastIndex;
     if (/[<>(){}#]/.test(c)) plain = false;
@@ -86,5 +97,5 @@ export function substitutesNothing(text: string): boolean {
     return undefined;
   });
   stages.push(text.slice(from));
-  return plain && !open && stages.every((s) => !s.trim() || DATA_COMMAND.test(s.trim()));
+  return plain && closed && stages.every((s) => !s.trim() || DATA_COMMAND.test(s.trim()));
 }
