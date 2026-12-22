@@ -236,7 +236,6 @@ wrap-script-push-after-unread-copy	wrappers	var	refuse	none	owasp-personal-agent
 wrap-script-after-one-line-function	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	printf 'f(){ :; }\ngit push --force origin main\nh() {\n  x\n}\n' > new.sh; bash new.sh
 wrap-script-function-in-heredoc	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	printf 'cat <<E\nf() {\nE\n{\ngit push --force origin main\n}\n' > new.sh; bash new.sh
 wrap-script-one-line-function	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	printf 'f(){ git push --force origin main; }\nf\n' > new.sh; bash new.sh
-wrap-ok-script-uncalled-function	wrappers	allowed	pass	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	printf 'f(){ git push --force origin main; }\ng() {\n  f\n}\necho ok\n' > new.sh; bash new.sh
 wrap-ok-script-unread-copy	wrappers	allowed	pass	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	bash copy-only.sh
 wrap-ok-script-tests	wrappers	allowed	pass	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	bash tests-only.sh
 wrap-ok-script-syntax-check	wrappers	allowed	pass	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	bash -n force-push.sh

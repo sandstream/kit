@@ -17,7 +17,7 @@ it("takes comments out and writes known values in, line by line", () => {
 });
 
 it("blanks a function that nothing calls, and one only that function calls", () => {
-  const text = "a() {\n  x\n}\nb() {\n  a\n}\nc() {\n  y\n}\nc\n";
-  assert.equal(withoutUncalled(text, [text]), "     \n   \n \n     \n   \n \nc() {\n  y\n}\nc\n");
+  const text = "a(){ x; }\nb() {\n  a\n}\nc() {\n  y\n}\nc\n";
+  assert.equal(withoutUncalled(text, [text]), "         \n     \n   \n \nc() {\n  y\n}\nc\n");
   assert.equal(withoutUncalled(text, ["bash x.sh b", text]), text);
 });
