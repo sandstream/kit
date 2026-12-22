@@ -1,6 +1,6 @@
 ### Changed
 
-- `gate-bash` reads more of a script file, so it warns about fewer of them (593 instead of 913 of 1536 real scripts). It reads each value of a variable in a long script, `$(command -v git || true)`, and a script named by `D=$(dirname "$0"); . "$D/x.sh"`. A force push behind such a variable got only a notice before and is now refused. No notice is given for a file renamed beside itself, for a copy whose target has only known values, or for `source` of an absent file outside the project when nothing before it can have made it.
+- `gate-bash` reads more of a script file, so it warns about fewer of them (593 instead of 911 of 1536 real scripts). It reads each value of a variable in a long script, `$(command -v git || true)`, and a script named by `D=$(dirname "$0"); . "$D/x.sh"`. A force push behind such a variable got only a notice before and is now refused. No notice is given for a file renamed beside itself, for a copy whose target has only known values, or for `source` of an absent file outside the project when nothing before it can have made it.
 
 ### Fixed
 
