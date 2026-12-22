@@ -145,6 +145,43 @@ it("keeps the supported GitHub source and wrapper on the real triage path", () =
   assert.match(result.stderr, /FIXTURE_TRIAGE repo:https:\/\/github\.com\/owner\/repo/);
 });
 
+for (const command of ["skills add", "skills -y a", "/usr/local/bin/skills install", "skills i"]) {
+  it(`reads the globally installed Skills CLI as npx does: ${command}`, () => {
+    const site = gate(`${command} https://react-kit.example.invalid --skill x`);
+    assert.equal(site.status, 2, site.stderr);
+    assert.match(
+      site.stderr,
+      /unsupported repository source: https:\/\/react-kit\.example\.invalid/,
+    );
+    const repo = gate(`${command} owner/repo`);
+    assert.equal(repo.status, 0, repo.stderr);
+    assert.match(repo.stderr, /FIXTURE_TRIAGE repo:\S*owner\/repo/);
+  });
+}
+
+// The shell would look for a program named `FLAG=1` here, so this runs nothing. The gate drops an
+// assignment behind a wrapper, and refuses this as it does `nice FLAG=1 npm i <untriaged>`.
+for (const child of ["command FLAG=1 skills", "nice -n 5 FLAG=1 skills"]) {
+  it(`reads past an assignment behind a wrapper: ${child}`, () => {
+    const result = gate(`${child} add https://foreign.example/owner/repo`);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /unsupported repository source/);
+  });
+}
+
+it("leaves the Skills CLI's other verbs and a local source alone", () => {
+  for (const command of [
+    "skills list",
+    "skills find a/b",
+    "skills add ./mine",
+    "skills remove x",
+  ]) {
+    const result = gate(command);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /FIXTURE_TRIAGE/);
+  }
+});
+
 it("refuses an unsupported plugin marketplace and allows a local marketplace", () => {
   const foreign = gate("claude plugin marketplace add ssh://git@internal/owner/repo.git");
   assert.equal(foreign.status, 2, foreign.stderr);
