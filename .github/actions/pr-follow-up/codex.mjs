@@ -25,7 +25,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { closed, plainEnv, sandboxed, sandboxProblem } from "./sandbox.mjs";
 import * as tree from "./tree.mjs";
@@ -83,6 +83,10 @@ async function installedKit(env) {
 export async function openDesk(checkout = process.cwd(), env = process.env) {
   const at = folders(realpathSync(checkout));
   const kit = await installedKit(env);
+  // This empties and removes folders beside the checkout, so it runs only where kit made them.
+  if (basename(at.checkout) !== "checkout" || !existsSync(join(at.checkout, "..", "worker.json"))) {
+    throw new tree.Stopped("this is not a folder that `kit pr-worker install codex` made");
+  }
   if (!existsSync(join(at.work, ".git"))) {
     throw new tree.Stopped(
       "the Codex work folder is missing: run `kit pr-worker install codex` again",

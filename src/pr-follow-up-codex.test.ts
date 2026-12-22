@@ -6,7 +6,7 @@
 import { it, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -91,7 +91,7 @@ async function repairOf(t: TestContext, edit: string, files: Record<string, stri
   git(work, "config", "user.email", "owner@e.example");
   put(work, { ".git/hooks/pre-push": "#!/bin/sh\nexit 1\n" });
   execFileSync("chmod", ["+x", join(work, ".git/hooks/pre-push")]);
-  put(home, { "bin/codex": STAND_IN, "edit.cjs": edit });
+  put(home, { "bin/codex": STAND_IN, "edit.cjs": edit, "worker.json": "{}" });
   execFileSync("chmod", ["+x", join(bin, "codex")]);
   const env = {
     ...process.env,
@@ -248,7 +248,11 @@ it(
     writeFileSync(join(r.home, "open"), "");
     await assert.rejects(work(), /reached (?:a file outside the branch|the branch's \.git)/);
     assert.equal(comments.length, 1);
-    execFileSync("rm", [join(r.home, "open")]);
+    rmSync(join(r.home, "open"));
+    rmSync(join(r.home, "worker.json"));
+    await assert.rejects(work(), /not a folder that `kit pr-worker install codex` made/);
+    assert.equal(comments.length, 1);
+    put(r.home, { "worker.json": "{}" });
     await assert.rejects(work(), /package\.json/);
     assert.match(
       comments[1]!.body,
