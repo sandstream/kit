@@ -89,6 +89,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "unsupported repository source": { command: "npx skills add https://gitlab.com/a/b" },
   "command substitution": { command: "`x` install foo" },
   "unreadable tool call": { payload: {} },
+  "unreadable nested command": { command: `${"sudo ".repeat(12)}ls` },
   "changes kit's trail": { command: "kit panic", gate: true },
   "changes who must approve": { command: "cd $DIR && echo {} > .claude/approvals.yml", gate: true },
   "changes the gate's own wiring": { command: "echo {} > .mcp.json", gate: true },
