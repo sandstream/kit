@@ -14,6 +14,12 @@ import { withNextStep } from "./install-gate-next-step.js";
 import type { GateDeps } from "./triage-gate.js";
 import type { TriageType } from "./triage.js";
 
+/** CPU time since `start`: wall time also counts the waiting on a busy machine. */
+function cpuMs(start: NodeJS.CpuUsage): number {
+  const { user, system } = process.cpuUsage(start);
+  return (user + system) / 1000;
+}
+
 describe("extractCommandFromHookPayload — per-agent wire shapes", () => {
   it("reads tool_input.command (Claude/Codex/Amazon Q/Gemini)", () => {
     assert.equal(
@@ -692,9 +698,9 @@ describe("parseInstallCommand — round-5 bypass closes", () => {
     // regex (overlapping `-\S+` / `\S+=\S+` alternatives) into 2^N parse paths. The mutually
     // exclusive alternatives make it linear — this completes near-instantly instead of hanging.
     const cmd = "npm exec " + "-x=y ".repeat(400) + "sometool";
-    const start = process.hrtime.bigint();
+    const start = process.cpuUsage();
     const p = parseInstallCommand(cmd);
-    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    const ms = cpuMs(start);
     assert.ok(ms < 500, `parse took ${ms}ms — possible ReDoS regression`);
     assert.deepEqual(p.refs, ["npm:sometool"]);
   });
@@ -703,9 +709,9 @@ describe("parseInstallCommand — round-5 bypass closes", () => {
     // A long leading whitespace run made SEGMENT_SPLIT's `\s*` padding quadratic (~30s at
     // 200k). Detection stays correct; this guards the timing.
     const cmd = " ".repeat(200000) + "npm i evil";
-    const start = process.hrtime.bigint();
+    const start = process.cpuUsage();
     const p = parseInstallCommand(cmd);
-    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    const ms = cpuMs(start);
     assert.ok(ms < 500, `parse took ${ms}ms — possible O(N^2) regression`);
     assert.deepEqual(p.refs, ["npm:evil"]);
   });
@@ -745,9 +751,9 @@ describe("parseInstallCommand — round-5 bypass closes", () => {
 
   it("escaped-quote body regex is ReDoS-safe (backslash run stays linear)", () => {
     const cmd = 'bash -c "' + "\\".repeat(200000);
-    const start = process.hrtime.bigint();
+    const start = process.cpuUsage();
     parseInstallCommand(cmd);
-    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    const ms = cpuMs(start);
     assert.ok(ms < 500, `parse took ${ms}ms — possible ReDoS regression`);
   });
 
