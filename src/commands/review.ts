@@ -39,6 +39,7 @@ import {
 import { beginReviewTransaction, type ReviewTransaction } from "../review-receipt-transaction.js";
 import { isReadOnlyMode, refuseWrite } from "../read-only-mode.js";
 import { redactSecrets } from "../utils/redactSecrets.js";
+import { cmdReviewCompare } from "../review-compare.js";
 import { cmdReviewGate } from "./review-gate.js";
 import { renderPrBlockers } from "../review-pr-blockers.js";
 
@@ -324,6 +325,8 @@ function specialReviewCommand(cwd: string): Promise<boolean> | undefined {
       return recoverReceiptCommand(cwd);
     case "resolve-interruption":
       return resolveInterruptionCommand(cwd);
+    case "compare":
+      return cmdReviewCompare(cwd);
     case "gate":
       return cmdReviewGate(process.argv, { cwd });
   }
