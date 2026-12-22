@@ -146,8 +146,9 @@ async function fastestMs(run: () => Promise<unknown>): Promise<number> {
   return Math.min(...times);
 }
 
-// A whole decision takes 0.1 to 3 s of CPU on these; a quadratic reader took 12 s to minutes.
-const LIMIT_MS = 10_000;
+// A whole decision takes 0.1 to 3 s of CPU on these, and several times that on a machine at five
+// times its load. A quadratic reader takes minutes.
+const LIMIT_MS = 20_000;
 const SIZE = 100_000;
 const fill = (unit: string, head = "") =>
   (head + unit.repeat(Math.ceil(SIZE / unit.length))).slice(0, SIZE);

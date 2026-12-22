@@ -142,5 +142,5 @@ function unescapedBacktickBodies(text: string): string[] {
 export function substitutionBodies(text: string): string[] {
   const out = text.includes("$(") ? maskSubstitutions(text, "$", () => "$()").bodies : [];
   if (text.includes("`")) out.push(...backtickBodies(text), ...unescapedBacktickBodies(text));
-  return out.filter(Boolean);
+  return [...new Set(out)].filter(Boolean); // the same body twice says nothing new
 }
