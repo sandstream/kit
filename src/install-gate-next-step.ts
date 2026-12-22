@@ -260,6 +260,11 @@ export const NEXT_STEPS = {
     person:
       "kit cannot read what this call would run, so no rewrite by the agent is known to be safe",
   },
+  "unreadable nested command": {
+    agent:
+      "Run the inner commands on their own, one per call, or write them to a script file the " +
+      "person can read and run that file.",
+  },
   "changes kit's trail": {
     // The trail records what agents did; an agent changing it would edit its own record.
     person: "kit's trail records what agents did, and an agent may not edit its own record",
