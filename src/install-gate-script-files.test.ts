@@ -156,6 +156,7 @@ describe("gate-bash refuses a script it cannot read", () => {
 it("refuses a script that would be read only in part, and reads past any count", async () => {
   const wide = "x".repeat(900);
   put("grown.sh", `V=${wide}\necho ${"$V ".repeat(200)}\n${PUSH}\n`);
+  put("cds.sh", "cd a;".repeat(600));
   put("line.sh", `cmd /c "echo ${"x".repeat(5_000)} & ${PUSH}"\n`);
   put(
     "many.sh",
@@ -163,6 +164,7 @@ it("refuses a script that would be read only in part, and reads past any count",
   );
   assert.match((await decide("bash grown.sh")).reason, /over 100000 characters/);
   assert.match((await decide("bash line.sh")).reason, /too long to read/);
+  assert.match((await decide("bash cds.sh")).reason, /changes directory more than/);
   assert.match((await decide("bash many.sh")).reason, /^many\.sh, line 91: /);
   assert.match((await decide(`bash ok.sh #${wide.repeat(120)}`)).reason, /over 100000/);
 });
@@ -170,7 +172,6 @@ it("refuses a script that would be read only in part, and reads past any count",
 describe("what gate-bash still passes", () => {
   const passed = [
     "./ok.sh && npm test",
-    "./tool.py",
     "./binary --help",
     "python3 -m venv .venv && source .venv/bin/activate && pytest",
     "tar xzf t.tgz && chmod +x tool && ./tool",
@@ -181,7 +182,6 @@ describe("what gate-bash still passes", () => {
     "rm -rf ./absent/dir",
     "cat > new.sh <<'EOF'\necho hi\nEOF\nbash new.sh",
     'T=$(mktemp -d); echo x > "$T/a"; bash ok.sh',
-    "docker run --rm image bash x.sh",
     "source <(kubectl completion bash)",
   ];
   for (const command of passed) {

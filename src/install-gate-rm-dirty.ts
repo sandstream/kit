@@ -54,6 +54,8 @@ export function changedTracked(porcelain: string): string[] {
 
 /** git's answers during `withRememberedStatus`, by directory and path. */
 let answers: Map<string, string[] | null> | null = null;
+/** Paths asked about for one command's scripts; past it git counts as unable to answer. */
+const MAX_ASKED = 32;
 
 /**
  * Run `work`, asking git once about each path: finding the line of a refused script gates parts of
@@ -73,6 +75,7 @@ export function changedUnder(dir: string, path: string): string[] | null {
   const key = `${dir}\0${path}`;
   const known = answers?.get(key);
   if (known !== undefined) return known;
+  if (answers && answers.size >= MAX_ASKED) return null;
   const found = askGit(dir, path);
   answers?.set(key, found);
   return found;

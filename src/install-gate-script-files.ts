@@ -42,9 +42,14 @@ const MAX_TEXT = 100_000;
 /** `cmd /c` and PowerShell bodies are read this far into a line (`install-gate-shells`). */
 const LONG_WINDOWS_LINE = /^(?=.{4000})(?=.*\b(?:cmd|powershell|pwsh)\b)/im;
 
+/** Each `cd` is resolved against the ones before it, in several readers. */
+const MAX_CD = 500;
+
 /** Why the gate would read only part of `text`, or null. */
 function readInPart(text: string): string | null {
   if (text.length > MAX_TEXT) return `is over ${MAX_TEXT} characters with its variables written in`;
+  if ((text.match(/\b(?:cd|pushd)\b/g)?.length ?? 0) > MAX_CD)
+    return `changes directory more than ${MAX_CD} times`;
   return LONG_WINDOWS_LINE.test(text) ? "runs cmd or PowerShell on a line too long to read" : null;
 }
 
@@ -124,24 +129,24 @@ class Collector {
   collect(text: string, scope: Scope, depth: number): void {
     const { text: own, written } = takeHeredocs(text);
     const { expansions } = splitHeredocs(text);
-    for (const ref of scriptRefs([own, ...expansions], scope, written)) this.one(ref, text, depth);
+    const refs = scriptRefs([own, ...expansions], scope, written);
+    const chmod = refs.length > 0 && /\b(?:chmod|install)\b/.test(text);
+    for (const ref of refs) this.one(ref, { text, chmod }, depth);
   }
 
   private refuse(ref: ScriptRef, why: string): void {
     this.runs.push({ name: ref.word, refused: unreadableScript(ref.word, why) });
   }
 
-  private one(ref: ScriptRef, command: string, depth: number): void {
+  private one(ref: ScriptRef, from: { text: string; chmod: boolean }, depth: number): void {
     if (ref.path === null) return this.refuse(ref, "has a path kit cannot read before it runs");
     const body = ref.changed?.body ?? null;
     const read: ScriptRead =
-      body !== null
-        ? writtenScript(body, ref.path)
-        : readScript(onPath(ref), ref.use, /\b(?:chmod|install)\b/.test(command));
+      body !== null ? writtenScript(body, ref.path) : readScript(onPath(ref), ref.use, from.chmod);
     const changed = changedFirst(ref, read.kind === "missing");
     // A program that is not a shell script is not this gate's, changed or not.
     if (read.kind === "skip" || (read.kind === "missing" && !changed)) {
-      const why = read.kind === "missing" ? missingFile(ref, command) : null;
+      const why = read.kind === "missing" ? missingFile(ref, from.text) : null;
       if (why) this.refuse(ref, why);
       return;
     }
