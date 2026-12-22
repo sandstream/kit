@@ -2,8 +2,10 @@
 # CRITICAL). Trivy stops honouring an entry on its expired_at date, so the scan goes red again
 # by itself. Each entry is one CVE id at one exact path. A second copy of the package elsewhere
 # in the image still fails. Checked by src/trivy-exceptions.test.ts.
-#
-# Empty on purpose. The one waiver that lived here (CVE-2026-112366, picomatch inside npm's own
-# bundled tinyglobby) covered an advisory that GitHub withdrew on 2026-11-18. Put an entry back
-# only when a finding has no fix, and give it an end date.
-vulnerabilities: []
+# Put an entry here only when a finding has no fix, and give it an end date.
+vulnerabilities:
+  - id: CVE-2026-127109
+    paths:
+      - "usr/local/lib/node_modules/npm/node_modules/promzard/package.json"
+    statement: promzard code injection through context property names, every version up to 4.0.0 (the latest), no patched release exists. Only npm's own bundled copy inside the image is affected. npm loads it for npm init without arguments and passes fixed property names, so an attacker does not choose them. kit does not run npm init and does not depend on promzard. Re-check when promzard publishes a fix or npm ships one.
+    expired_at: 2027-01-21
