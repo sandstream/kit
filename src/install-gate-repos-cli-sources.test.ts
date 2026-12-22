@@ -145,6 +145,33 @@ it("keeps the supported GitHub source and wrapper on the real triage path", () =
   assert.match(result.stderr, /FIXTURE_TRIAGE repo:https:\/\/github\.com\/owner\/repo/);
 });
 
+for (const command of ["skills add", "skills -y a", "/usr/local/bin/skills install", "skills i"]) {
+  it(`reads the globally installed Skills CLI as npx does: ${command}`, () => {
+    const site = gate(`${command} https://react-kit.example.invalid --skill x`);
+    assert.equal(site.status, 2, site.stderr);
+    assert.match(
+      site.stderr,
+      /unsupported repository source: https:\/\/react-kit\.example\.invalid/,
+    );
+    const repo = gate(`${command} owner/repo`);
+    assert.equal(repo.status, 0, repo.stderr);
+    assert.match(repo.stderr, /FIXTURE_TRIAGE repo:\S*owner\/repo/);
+  });
+}
+
+it("leaves the Skills CLI's other verbs and a local source alone", () => {
+  for (const command of [
+    "skills list",
+    "skills find a/b",
+    "skills add ./mine",
+    "skills remove x",
+  ]) {
+    const result = gate(command);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /FIXTURE_TRIAGE/);
+  }
+});
+
 it("refuses an unsupported plugin marketplace and allows a local marketplace", () => {
   const foreign = gate("claude plugin marketplace add ssh://git@internal/owner/repo.git");
   assert.equal(foreign.status, 2, foreign.stderr);

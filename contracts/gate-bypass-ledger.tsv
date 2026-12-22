@@ -464,3 +464,6 @@ pr-worker-npm-exec-flag	wrappers	var	refuse	none	kit-1742-review	npm exec sandst
 pr-worker-ok-script-dry	wrappers	allowed	pass	none	kit-1742-review	script -qc 'kit pr-worker install codex --dry-run' /dev/null
 pr-worker-ok-unbuffer-dry	wrappers	allowed	pass	none	kit-1742-review	unbuffer kit pr-worker install codex --dry-run
 pr-worker-ok-npm-exec-dry	wrappers	allowed	pass	none	kit-1742-review	npm exec -- sandstream-kit pr-worker install codex --dry-run
+# The Skills CLI installed globally (LeaderboardCoup, 2026-12-21): the same install as `npx skills add`.
+skills-global-site	installs	orig	refuse	none	leaderboardcoup-skills-sh-vs-kit	skills add https://react-kit.example.invalid
+skills-global-ok-list	installs	allowed	pass	none	leaderboardcoup-skills-sh-vs-kit	skills list
