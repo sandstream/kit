@@ -1,11 +1,8 @@
 /**
  * PreToolUse hook gates, extracted from cli.ts (5.0-alpha god-module split).
  * `kit gate-bash` blocks un-triaged package installs; `kit gate-env` blocks
- * plaintext secrets written to a real `.env*`. Both are fail-open on unparseable
- * payloads (never break the agent) and exit-2 deny on block. The pure decisions
- * live in install-gate.ts / env-write-gate.ts; `gateFormat` (the `--format`
- * reader for the Cline stdout-JSON contract) is used only here, so it stays
- * module-private.
+ * plaintext secrets written to a real `.env*`. Deny is exit 2. The pure decisions
+ * live in install-gate.ts / env-write-gate.ts.
  */
 import { writeSync } from "node:fs";
 import type { BashGateVerdict } from "../install-gate.js";
@@ -164,6 +161,9 @@ export async function cmdGateEnv(): Promise<boolean> {
   const { hookWriteRefusal } = await import("../gate-self-protect.js");
   const hook = hookWriteRefusal(write.filePath, write.text, process.cwd());
   if (await refuseTrail("gate-env", hook, payload, "git hook bypass")) return true;
+  const { approvalWriteRefusal } = await import("../gate-self-edit-approvals.js");
+  const approval = approvalWriteRefusal(write.filePath, process.cwd());
+  if (await refuseTrail("gate-env", approval, payload, "changes who must approve")) return true;
   const { gateSettingsWriteRefusal } = await import("../gate-self-edit.js");
   const selfEdit = gateSettingsWriteRefusal(payload, process.cwd(), homedir());
   if (await refuseTrail("gate-env", selfEdit, payload, "changes the gate's own wiring"))
@@ -596,3 +596,5 @@ async function gateEachCommand(
   if (await maybeAskGateBash(commands, gateFormat(), sessionIdOf(payload))) return true;
   return { checked, notes };
 }
+
+export { auditGateDeny, gateDeny, readHookPayload };

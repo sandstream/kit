@@ -174,6 +174,7 @@ describe(
       assert.deepEqual(gates(), [
         portableGateCommand("gate-bash"),
         portableGateCommand("gate-bash"),
+        portableGateCommand("gate-mcp"),
         portableGateCommand("gate-env"),
         portableGateCommand("gate-bash"), // PreSkillShellCommand
       ]);
@@ -183,6 +184,7 @@ describe(
       assert.deepEqual(gates(), [
         portableGateCommand("gate-bash"),
         portableGateCommand("gate-bash"),
+        portableGateCommand("gate-mcp"),
         portableGateCommand("gate-env"),
         portableGateCommand("gate-bash"), // PreSkillShellCommand
       ]);

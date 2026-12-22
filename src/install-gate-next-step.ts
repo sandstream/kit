@@ -245,6 +245,11 @@ export const NEXT_STEPS = {
   "piped payload": {
     agent: "Write it to a file and read it first, or install from a source kit can triage.",
   },
+  "computed command in inline code": {
+    agent:
+      "Write the command as a literal string in the code, or run it directly as its own shell " +
+      "command, so kit can read it.",
+  },
   "wrapper option": {
     agent: "Use explicit command arguments without this wrapper option.",
   },
@@ -283,6 +288,10 @@ export const NEXT_STEPS = {
   "changes kit's trail": {
     // The trail records what agents did; an agent changing it would edit its own record.
     person: "kit's trail records what agents did, and an agent may not edit its own record",
+  },
+  "changes who must approve": {
+    // The refusal itself says how to hand the change over (gate-self-edit-approvals.ts).
+    person: "who must approve a pull request is not for the agent whose pull request it is",
   },
   "changes the gate's own wiring": {
     // The settings and hook files decide what the gates let an agent do; an agent that changed

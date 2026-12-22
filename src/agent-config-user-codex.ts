@@ -14,7 +14,7 @@
  * project gate is TOML too. The same page says Codex warns at startup when one layer declares hooks
  * in both files; `kit memory install` writes `hooks.json`, so the output says so when it is there.
  *
- * gate-bash, and gate-egress with `--broker-gate`: Codex sends `apply_patch` with the patch text in
+ * gate-bash, gate-mcp (every MCP tool), and gate-egress with `--broker-gate`: Codex sends `apply_patch` with the patch text in
  * `tool_input.command`, which is not the file write `gate-env` reads. The matchers are the
  * project's: `^Bash$` and the MCP tools that start an agent for gate-bash, `^Bash$` for gate-egress
  * (src/agent-config-codex-egress.ts). A user-level gate-egress runs in every project, and denies
@@ -31,6 +31,7 @@ import { parse as parseToml } from "smol-toml";
 import { codexGateTomlBlock, kitGateInvocation, replaceTomlGateCommand } from "./agent-config.js";
 import { codexHome } from "./agent-audit-user.js";
 import { codexGateHooks, codexGateTrust, codexKitHooks } from "./codex-hook-trust.js";
+import { withCodexMcpGate } from "./agent-config-mcp-gate.js";
 import { withCodexEgressGate } from "./agent-config-codex-egress.js";
 import { kitSubcommandInvocation } from "./kit-gate-command.js";
 import { isOrchestrationMatcher, ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
@@ -71,7 +72,7 @@ const why = (err: unknown) => (err instanceof Error ? err.message : String(err))
  * when `egress` is set, and refreshed where it is already kit's. Pure.
  */
 function withKitGates(existing: string, desired: string, egress: boolean): string {
-  const withBash = withKitGate(existing, desired);
+  const withBash = withCodexMcpGate(withKitGate(existing, desired));
   const egressCommand = kitSubcommandInvocation("gate-egress");
   return egress
     ? withCodexEgressGate(withBash, egressCommand)
@@ -174,6 +175,7 @@ export function describeUserCodexGate(r: UserCodexGateResult): string[] {
   for (const step of r.next ?? []) lines.push(`  next: ${step}`);
   if (r.action !== "failed" && r.action !== "skipped") {
     lines.push("  gate-bash: Bash and the MCP tools that start an agent, in every project");
+    lines.push("  gate-mcp: every MCP tool the model calls, in every project");
     lines.push(
       r.egress
         ? "  gate-egress: Bash, in every project; it denies every network target it reads where no signed [scope].egress is verified (Codex's WebSearch is hosted and cannot be hooked)"
