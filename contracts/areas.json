@@ -309,7 +309,8 @@
         "src/transcript",
         "src/usage"
       ],
-      "exact": ["src/findings-track.ts"]
+      "exact": ["src/findings-track.ts"],
+      "agent": { "deputy": "person", "confirmed": "2026-12-22", "heartbeat_hours": 48 }
     },
     {
       "id": 7,

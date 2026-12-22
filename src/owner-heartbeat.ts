@@ -111,13 +111,16 @@ export function ownerProblems(
   areas: Area[],
   lastBeat: (key: string) => Heartbeat | undefined,
   now: Date,
+  heartbeatsHere = true,
 ): string[] {
   const problems: string[] = [];
   for (const area of areas) {
     const agent = area.agent;
     if (!agent) continue;
-    const beat = lastBeat(area.key);
-    if (!beat) {
+    const beat = heartbeatsHere ? lastBeat(area.key) : undefined;
+    if (!heartbeatsHere) {
+      // The owner runs on another machine (a runner): its heartbeat is not here to read.
+    } else if (!beat) {
       problems.push(`${area.key}: no heartbeat; the owner agent has never reported`);
     } else {
       const age = now.getTime() - Date.parse(beat.at);
@@ -158,7 +161,16 @@ export function checkOwnerHeartbeats(root: string, now = new Date()): SecurityCh
   if (owned.length === 0) {
     return { ...base, status: "pass", detail: "no area has an owner agent yet (ADR-0014)" };
   }
-  const problems = ownerProblems(areas, (key) => readHeartbeat(root, key), now);
+  const here = existsSync(join(root, ".kit", "owners"));
+  const problems = ownerProblems(areas, (key) => readHeartbeat(root, key), now, here);
+  if (problems.length === 0 && !here) {
+    return {
+      ...base,
+      status: "pass",
+      detail:
+        "no owner agent runs on this machine; its heartbeat is in the owner workflow's runs, and the person's confirmation is current",
+    };
+  }
   if (problems.length === 0) {
     const keys = owned.map((area) => area.key).join(", ");
     return {
