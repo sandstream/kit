@@ -42,6 +42,10 @@ export class WindowsBodies {
     this.open(unquote(trimmed), trimmed);
   }
 
+  get size(): number {
+    return this.plain.size + this.opened.size;
+  }
+
   open(text: string, outer = ""): void {
     if (text !== outer && text.trim()) this.opened.add(text);
     for (const inner of invokeScriptBodies(text)) this.opened.add(inner);
@@ -150,6 +154,29 @@ function powershellBodies(
   }
 }
 
+/** Where the quote still open at the end of the line from `start` opens, or -1. */
+function openQuote(text: string, start: number, lineEnd: number): number {
+  let open = -1;
+  for (let i = start; i < lineEnd; i++) {
+    const c = text[i];
+    if (c === "\\" && text[open] !== "'") i++;
+    else if (open >= 0) open = c === text[open] ? -1 : open;
+    else if (c === "'" || c === '"') open = i;
+  }
+  return open;
+}
+
+/** The whole string whose quote opens at `open`, with its later lines, or "" when it never closes. */
+function quotedLines(text: string, open: number, budget: NestedBudget): string {
+  const quote = text[open]!;
+  let end = open + 1;
+  while (end < text.length && text[end] !== quote)
+    end += text[end] === "\\" && quote === '"' ? 2 : 1;
+  budget.spend(end - open);
+  const body = end < text.length ? text.slice(open + 1, end) : "";
+  return quote === '"' ? body.replace(/\\(["\\$`])/g, "$1") : body;
+}
+
 /** Command text run by `cmd /c|/k` or `powershell`/`pwsh` anywhere in `command`. Pure. */
 export function windowsShellBodies(command: string): WindowsBodies {
   const out = new WindowsBodies();
@@ -161,8 +188,13 @@ export function windowsShellBodies(command: string): WindowsBodies {
     if (lineEnd < 0) lineEnd = command.length;
     const rest = command.slice(start, lineEnd);
     const shell = m[1]!.toLowerCase();
+    const before = out.size;
     if (shell !== "cmd") powershellBodies(rest, shell === "powershell", budget, out);
     else if (cmdBodies(rest, out)) budget.spend(rest.length);
+    if (out.size === before || lineEnd === command.length) continue;
+    // `powershell -c "…` can go on past the line; its lines are commands of their own.
+    const open = openQuote(command, start, lineEnd);
+    if (open >= 0) out.open(quotedLines(command, open, budget));
   }
   return out;
 }
