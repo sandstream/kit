@@ -1,0 +1,55 @@
+name: Owner of area 6 (memory), shadow mode
+
+# ADR-0014 step 5. Once a day, the owner agent of area 6 judges each open pull request that
+# changes a file of the area. Its verdict is shadow: it lands in the job summary and an artifact,
+# and changes nothing. The person merges.
+#
+# It runs on the self-hosted runner registered to this repository only (label sandstream-1). This
+# repository is public, so the workflow never runs on pull_request: code from a fork must not
+# reach that machine. It checks out main, reads pull requests through the API with a read-only
+# token, and the model reads the diff only as data, with no tools.
+#
+# CLAUDE_CODE_OAUTH_TOKEN is a repository secret made with `claude setup-token`. Without it, or
+# without the runner, the job fails and the heartbeat row of `kit check` says the owner stopped.
+
+on:
+  schedule:
+    - cron: "41 6 * * *" # daily 06:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: owner-memory
+  cancel-in-progress: false
+
+jobs:
+  shadow:
+    runs-on: [self-hosted, Linux, sandstream-1]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - name: Judge open pull requests in area 6
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: node scripts/owner-review.mjs memory
+      - name: Keep the verdicts and the heartbeat
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: owner-memory-${{ github.run_id }}
+          path: .kit/owners/
+          include-hidden-files: true
+          retention-days: 90
+          if-no-files-found: ignore
