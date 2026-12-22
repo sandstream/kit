@@ -4,41 +4,19 @@ Automated security scanning and compliance validation for kit CI/CD pipeline.
 
 ## Security Scanning Pipeline
 
-### Stage 1: Dependency Scanning (Pre-commit)
+### Stage 1: Dependency Scanning
 
-**Tool:** `npm audit` + Snyk
+**Tools, on every pull request and push to `main`:** `npm audit`, through
+`scripts/npm-audit-gate.mjs`. It fails on high and critical findings; `audit-exceptions.json` can
+excuse one that has no patched version. The pre-push hook in `.kit.toml` runs the same script.
 
-**Configuration:**
-```bash
-# .pre-commit-config.yaml
-- repo: npm
-  hooks:
-  - id: npm-audit
-    stages: [commit]
-    args: ["--audit-level=moderate"]
-```
+**Tools, every night** (`.github/workflows/security.yml`):
+- OSV over kit's own lockfiles (`osv-lockfiles`);
+- Snyk (`snyk-nightly`), with `--severity-threshold=high --all-projects`. It needs the repository
+  secret `SNYK_TOKEN`. Without it the job scans nothing and prints the warning "Snyk skipped".
 
-**GitHub Actions Workflow:**
-```yaml
-name: Dependency Scan
-on: [push, pull_request]
-
-jobs:
-  audit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v3
-      
-      - name: npm audit
-        run: npm audit --audit-level=moderate
-      
-      - name: Snyk scan
-        uses: snyk/actions/node@master
-        env:
-          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        with:
-          args: --severity-threshold=high
-```
+Snyk does not run on pull requests, because a Snyk plan can cap the number of tests. A nightly job
+that fails opens or updates the issue labelled `nightly-security`.
 
 **Passing Criteria:**
 - ✓ Zero critical vulnerabilities
@@ -94,7 +72,7 @@ Where `npm audit` / Snyk flag *known CVEs*, bumblebee flags *known compromises*:
 ```bash
 npm install -D sonarqube-scanner
 npm install -D eslint-plugin-security
-npm install -D @snyk/cli
+npm install -D snyk
 
 # Run locally
 npx sonar-scanner
