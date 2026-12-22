@@ -32,9 +32,17 @@ export interface Command {
   after: string;
 }
 
-/** A script's commands, and its text with the comments blanked. */
+/** A function: its name, and where its definition starts and ends. */
+export interface FunctionText {
+  name: string;
+  from: number;
+  to: number;
+}
+
+/** A script's commands and functions, and its text with the comments blanked. */
 export interface ScriptText {
   commands: Command[];
+  functions: FunctionText[];
   blank: string;
 }
 
@@ -65,13 +73,15 @@ const ASSIGNS = /^[A-Za-z_]\w*\+?=/;
 
 class Reader {
   readonly commands: Command[] = [];
+  readonly functions: FunctionText[] = [];
   /** Where its comments are. */
   readonly comments: [from: number, to: number][] = [];
   private block: Block = { kind: "script", end: "", parent: null };
   private words: Word[] = [];
   private before = ";";
   private op = "";
-  private named = false; // a function's name was read, its body comes next
+  private named: Omit<FunctionText, "to"> | null = null; // a function whose body comes next
+  private readonly bodies = new Map<Block, Omit<FunctionText, "to">>();
   private pattern = false; // between `in` or `;;` and the `)` of a case branch
   private documents: { word: string; tabs: boolean }[] = [];
 
@@ -180,13 +190,16 @@ class Reader {
     // An empty command stands for the group in its parent, so what joins it to the rest is kept.
     this.push("");
     this.block = { kind: this.named ? "function" : kind, end, parent: this.block };
-    this.named = false;
+    if (this.named) this.bodies.set(this.block, this.named);
+    this.named = null;
     this.before = ";";
   }
 
   private close(end: string): void {
     this.end(";");
     if (!this.block.parent || this.block.end !== end) throw new Unread();
+    const body = this.bodies.get(this.block);
+    if (body) this.functions.push({ ...body, to: this.i });
     this.block = this.block.parent;
   }
 
@@ -202,8 +215,8 @@ class Reader {
     const empty = /^\s*\)/.exec(this.text.slice(this.i, this.i + 100));
     if (!empty || this.words.length > 1) throw new Unread();
     this.i += empty[0].length;
+    this.named = { name: this.words[0]!.text, from: this.words[0]!.at };
     this.words = [];
-    this.named = true;
   }
 
   /** Does a command start here, with nothing or a `!` before it? */
@@ -261,8 +274,8 @@ class Reader {
   private header(text: string): void {
     const first = this.words[0]!.text;
     if (first === "function" && this.words.length === 2) {
+      this.named = { name: text, from: this.words[0]!.at };
       this.words = [];
-      this.named = true;
       const parentheses = /^\s*\(\s*\)/.exec(this.text.slice(this.i, this.i + 100));
       this.i += parentheses?.[0].length ?? 0;
     } else if (this.block.kind === "branch" && first === CASE && text === "in") {
@@ -359,7 +372,8 @@ export function scriptCommands(text: string): ScriptText | null {
     let blank = "";
     for (const [from, to] of reader.comments.sort(([a], [b]) => a - b))
       blank += text.slice(blank.length, from) + " ".repeat(to - from);
-    return { commands: reader.commands, blank: blank + text.slice(blank.length) };
+    const { commands, functions } = reader;
+    return { commands, functions, blank: blank + text.slice(blank.length) };
   } catch (error) {
     if (error instanceof Unread) return null;
     throw error;
