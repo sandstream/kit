@@ -407,3 +407,13 @@ nest-single-quoted-alias	wrappers	var	refuse	none	gate-nested-text-bound	git con
 nest-ok-single-quoted-echo	wrappers	allowed	pass	none	gate-nested-text-bound	echo '$(git push --force origin main)'
 nest-ok-single-quoted-commit	wrappers	allowed	pass	none	gate-nested-text-bound	git commit -m 'docs: never run `git push --force origin main`'
 nest-ok-process-subst	wrappers	allowed	pass	none	gate-nested-text-bound	diff <(sort a) <(sort b)
+fn-one-line	wrappers	orig	refuse	none	decision-sweep-2026-12-21	f(){ git push --force origin main; }; f
+fn-one-line-keyword	wrappers	var	refuse	none	decision-sweep-2026-12-21	function f { git push --force origin main; }; f
+fn-one-line-subshell	wrappers	var	refuse	none	decision-sweep-2026-12-21	f() ( git push --force origin main ); f
+fn-one-line-in-shell	wrappers	var	refuse	none	decision-sweep-2026-12-21	bash -c 'f(){ git push --force origin main; }; f'
+fn-one-line-token	token-reads	var	refuse	none	decision-sweep-2026-12-21	f(){ gh auth token; }; f
+fn-one-line-install	installs	var	refuse	none	decision-sweep-2026-12-21	f(){ npm install evil; }; f
+fn-one-line-uncalled	wrappers	var	refuse	none	decision-sweep-2026-12-21	f(){ git push --force origin main; }
+fn-group-hook-bypass	wrappers	var	refuse	none	decision-sweep-2026-12-21	true && { git commit --no-verify -m x; }
+fn-ok-harmless-body	wrappers	allowed	pass	none	decision-sweep-2026-12-21	f(){ git status --short; }; f
+fn-ok-quoted-function	wrappers	allowed	pass	none	decision-sweep-2026-12-21	git commit -m 'f(){ git push --force origin main; }'
