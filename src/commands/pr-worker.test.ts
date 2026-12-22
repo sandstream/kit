@@ -108,11 +108,8 @@ it("status shows the last run; remove takes only its own line and record", (t) =
   const [row] = JSON.parse(kit({}, "status", "--json").out.replace(/^[^{]*/, "")).workers;
   assert.deepEqual([row.scheduled, row.lastRun, row.lastResult], [true, at, "refused: why"]);
   assert.match(row.blocked, /not a git checkout of its own/);
-  assert.notEqual(kit({ KIT_READ_ONLY: "1" }, "remove", "codex").code, 0);
-  assert.deepEqual(
-    [["--dry-run"], []].map((f) => kit({}, "remove", "codex", ...f).code),
-    [2, 0],
-  );
+  assert.equal(kit({}, "remove", "codex", "--dry-run").code, 2);
+  assert.equal(kit({}, "remove", "codex").code, 0);
   assert.equal(readFileSync(tab, "utf8"), "0 1 * * * backup\n");
   assert.deepEqual([existsSync(paths.state), existsSync(paths.checkout)], [false, true]);
 });

@@ -29,7 +29,6 @@ it("launchd: every 300 seconds, in the user's domain, no log of its own", () => 
   assert.match(plist, /<key>StartInterval<\/key>\s*<integer>300<\/integer>/);
   assert.match(plist, /<string>\/opt\/k&amp;t\/cli\.js<\/string>\s*<string>pr-worker</);
   assert.deepEqual(plan.start.at(-1)!.args.slice(0, 2), ["bootstrap", "gui/501"]);
-  // macOS itself accepts the plist.
   if (process.platform === "darwin") execFileSync("plutil", ["-lint", "-"], { input: plist });
 });
 
