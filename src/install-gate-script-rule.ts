@@ -80,6 +80,7 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   "foreign source": "warn",
   "unsupported repository source": "warn",
   "command substitution": "warn",
+  "unreadable nested command": "warn",
 };
 
 const reading = new AsyncLocalStorage<Refusal[]>();

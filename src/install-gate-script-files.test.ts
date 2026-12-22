@@ -1,14 +1,7 @@
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import {
-  chmodSync,
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decideBashGate } from "./install-gate.js";
@@ -30,16 +23,19 @@ const deps: GateDeps = {
 
 let dir = "";
 const put = (name: string, text: string | Buffer) => {
-  writeFileSync(join(dir, name), text);
-  chmodSync(join(dir, name), 0o755);
+  fs.writeFileSync(join(dir, name), text);
+  fs.chmodSync(join(dir, name), 0o755);
 };
 
 before(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "kit-script-files-")));
-  mkdirSync(join(dir, ".git"));
-  writeFileSync(join(dir, ".git", "HEAD"), "ref: refs/heads/topic\n");
-  writeFileSync(join(dir, ".git", "config"), '[remote "origin"]\n\turl = https://github.com/o/r\n');
-  for (const d of ["sub", "lib", "t"]) mkdirSync(join(dir, d));
+  dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "kit-script-files-")));
+  fs.mkdirSync(join(dir, ".git"));
+  fs.writeFileSync(join(dir, ".git", "HEAD"), "ref: refs/heads/topic\n");
+  fs.writeFileSync(
+    join(dir, ".git", "config"),
+    '[remote "origin"]\n\turl = https://github.com/o/r\n',
+  );
+  for (const d of ["sub", "lib", "t"]) fs.mkdirSync(join(dir, d));
   put("bad.sh", `${BASH}set -e\necho start\n${PUSH}\necho done\n`);
   put("ok.sh", `${BASH}# never run: ${PUSH}\nset -euo pipefail\nnpm test\necho "done"\n`);
   put("bad", `${BASH}${PUSH}\n`);
@@ -51,11 +47,14 @@ before(() => {
   put("trail.sh", `${BASH}rm .kit-audit.jsonl\n`);
   put("big.sh", `# ${"x".repeat(MAX_SCRIPT_BYTES - 2)}\n`);
   put("array.sh", `${BASH}FILES=(\n  ./bad\n  sub/inner.sh\n)\nA=(./bad.sh ./bad)\necho ok\n`);
-  writeFileSync(join(dir, "notes"), `${PUSH}\n`);
-  chmodSync(join(dir, "notes"), 0o644);
+  fs.writeFileSync(join(dir, "notes"), `${PUSH}\n`);
+  fs.chmodSync(join(dir, "notes"), 0o644);
   const copies = `${BASH}set -e\ncp "$1" "$2"\n`;
   put("copies.sh", `${copies}cp "$2" "$3"\nmv "$3" "$4"\n`);
   put("copies-then-push.sh", `${copies}${PUSH}\n`);
+  const deep = `echo a\n${"sudo ".repeat(12)}ls\n`;
+  put("deep.sh", deep);
+  put("deep-push.sh", `${deep}${PUSH}\n`);
   put("writes.sh", `${BASH}sed -i s/a/b/ gen.sh\nbash gen.sh\n`);
   put("big-push.sh", `${PUSH}\n${"echo a\n".repeat(MAX_SCRIPT_BYTES / 7)}`);
   put("grown.sh", `V=${"x".repeat(900)}\necho ${"$V ".repeat(200)}\n`);
@@ -77,12 +76,11 @@ describe("gate-bash reads a script file and refuses what it would refuse typed o
     "find . -maxdepth 0 -exec bash bad.sh \\;",
     `cat > new <<'EOF'\n${PUSH}\nEOF\nchmod +x new && ./new`,
   ];
-  for (const command of refused) {
+  for (const command of refused)
     it(`refuses ${command}`, async () => {
       const verdict = await decide(command);
       assert.equal(verdict.block && verdict.refusal, "force push", verdict.reason);
     });
-  }
 
   it("names the script and the line", async () => {
     assert.match((await decide("bash bad.sh")).reason, /^bad\.sh, line 4: /);
@@ -100,9 +98,7 @@ describe("gate-bash reads a script file and refuses what it would refuse typed o
   });
 });
 
-const posix = {
-  skip: process.platform === "win32" && "file modes, FIFOs and unprivileged symlinks are POSIX",
-};
+const posix = { skip: process.platform === "win32" && "FIFOs and /dev/zero are POSIX" };
 
 /** The one notice of an allowed command, or why it was refused. */
 const notice = async (command: string) => {
@@ -116,6 +112,7 @@ describe("gate-bash warns once of what it cannot read in a script, and passes", 
     ["git checkout topic && bash ok.sh", /changed by `git checkout`/],
     ["bash copies.sh a", /: copies\.sh, line 3: skill install: .*\(and 2 more in copies\.sh\)/],
     ["source lib/bad.sh", /line 2: a function that nothing kit read calls cannot be undone: force/],
+    ["bash deep.sh", /deep\.sh, line 2: UNREADABLE COMMAND/],
     ["bash grown.sh", /over 100000 characters/],
   ];
   for (const [command, why] of cases)
@@ -127,8 +124,8 @@ describe("gate-bash warns once of what it cannot read in a script, and passes", 
 
   it("follows a symlink, and never waits on a FIFO", posix, async () => {
     assert.equal(spawnSync("mkfifo", [join(dir, "pipe.sh")]).status, 0);
-    symlinkSync(join(dir, "bad.sh"), join(dir, "link.sh"));
-    symlinkSync("/dev/zero", join(dir, "zero.sh"));
+    fs.symlinkSync(join(dir, "bad.sh"), join(dir, "link.sh"));
+    fs.symlinkSync("/dev/zero", join(dir, "zero.sh"));
     assert.match((await decide("bash link.sh")).reason, /link\.sh, line 4/);
     for (const name of ["pipe.sh", "zero.sh"])
       assert.match(await notice(`./${name}`), /not a regular file/);
@@ -138,6 +135,7 @@ describe("gate-bash warns once of what it cannot read in a script, and passes", 
 describe("a dangerous action is refused whatever kit cannot read around it", () => {
   const push: [string, RegExp][] = [
     ["bash copies-then-push.sh", /line 4: /], // after a copy kit cannot resolve
+    ["bash deep-push.sh", /line 3: /], // after a line that nests past what kit reads
     ["bash big-push.sh", /line 1: /], // in the part of a long script that is read
     ["chmod +x notes && ./notes", /line 1: /],
     [`echo '${PUSH}' > ok.sh; bash ok.sh`, /ok\.sh, line 1: /],
@@ -168,12 +166,8 @@ describe("what gate-bash still passes", () => {
     'T=$(mktemp -d); echo x > "$T/a"; bash ok.sh',
     "source <(kubectl completion bash)",
   ];
-  for (const command of passed) {
-    it(`passes ${command}`, async () => {
-      const verdict = await decide(command);
-      assert.equal(verdict.block, false, verdict.reason);
-    });
-  }
+  for (const command of passed)
+    it(`passes ${command}`, async () => assert.equal((await decide(command)).block, false));
 
   it("reads no file without a directory to read it from", async () => {
     assert.equal((await decideBashGate("bash bad.sh", deps)).block, false);

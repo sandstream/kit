@@ -24,8 +24,8 @@ import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
 import { warnsOnly } from "./install-gate-script-rule.js";
 import { ownerRepoArg } from "./install-gate-repos.js";
-import { windowsShellBodies } from "./install-gate-shells.js";
-import { shellSegments, substitutionBodies } from "./install-gate-words.js";
+import { nestedBodies } from "./install-gate-shells.js";
+import { shellSegments } from "./install-gate-words.js";
 import { readSkillDir, skillDigest } from "./skill-triage-binding.js";
 import { TRIAGE_LOG_FILE, TRIAGE_MAX_AGE_DAYS } from "./triage-receipt.js";
 import { harnessPaths } from "./utils/harness-paths.js";
@@ -271,16 +271,14 @@ function inWords(words: string[], depth: number, ctx: Context, out: SkillCopy[])
     inWords(words.slice(next), depth + 1, ctx, out);
 }
 
-function inText(text: string, depth: number, ctx: Context, out: SkillCopy[]): void {
+function inText(text: string, depth: number, ctx: Context, out: SkillCopy[], closed = false): void {
   for (const segment of shellSegments(text)) {
     const words = segmentWords(segment);
     followCd(words, ctx);
     inWords(words, depth, ctx, out);
   }
-  if (depth >= MAX_DEPTH) return;
-  for (const body of [...substitutionBodies(text), ...windowsShellBodies(text)]) {
-    inText(body, depth + 1, ctx, out);
-  }
+  if (closed) return;
+  for (const body of nestedBodies(text)) inText(body, depth + 1, ctx, out, true);
 }
 
 /** Every clone or copy in `command` whose destination is, or may be, a skills folder. */

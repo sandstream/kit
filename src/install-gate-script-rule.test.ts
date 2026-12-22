@@ -10,6 +10,7 @@ const WARNS: RefusalClass[] = [
   "piped payload",
   "push whose target branch cannot be read",
   "source configuration",
+  "unreadable nested command",
   "unsupported repository source",
   "wrapper option",
 ];

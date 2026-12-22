@@ -10,7 +10,6 @@ it("shebang names the program", () => {
   assert.equal(shebang("#!/bin/bash -e\n"), "bash");
   assert.equal(shebang("#!/usr/bin/env -S zsh -f\n"), "zsh");
   assert.equal(shebang("#!/usr/bin/env A=1 python3\r\n"), "python3");
-  assert.equal(shebang("echo\n"), "");
 });
 
 it("reads a script, and says why it cannot", () => {

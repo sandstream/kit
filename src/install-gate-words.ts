@@ -152,23 +152,21 @@ export const shellSegments = remembered((text) =>
   }),
 );
 
-/**
- * The commands a shell runs inside `$(…)` and backticks in `text`. Inside backticks the shell
- * unescapes `` \` ``, `\$` and `\\` first, which is how a nested substitution is written
- * (`` echo `echo \`npm i x\`` ``), so such a body is also returned unescaped. Reading more can
- * only block more.
- */
-export function substitutionBodies(text: string): string[] {
-  const out = [...text.matchAll(/\$\(([^()]{1,2000})\)|`([^`]{1,2000})`/g)].map(
-    (m) => m[1] ?? m[2]!,
-  );
-  for (const m of text.matchAll(/`((?:\\[\s\S]|[^`\\]){1,2000})`/g)) {
-    if (m[1]!.includes("\\")) out.push(m[1]!.replace(/\\([\\`$])/g, "$1"));
+export { substitutionBodies } from "./install-gate-substitutions.js";
+
+/** Where the shell word that starts at `start` ends: the next whitespace outside quotes. */
+function wordEnd(text: string, start: number): number {
+  let quote = "";
+  for (let i = start; i < text.length; i++) {
+    const char = text[i]!;
+    if (char === "\\" && quote !== "'") i++;
+    else if (!quote && /\s/.test(char)) return i;
+    else quote = quoteAfter(quote, char);
   }
-  return out;
+  return text.length;
 }
 
 /** The value of the whole shell word that starts at `start`: `'a '\''b'` is one word, `a 'b`. */
 export function wordValueAt(text: string, start: number): string {
-  return shellWordValue(shellWords(text.slice(start, start + 4100))[0] ?? "");
+  return shellWordValue(text.slice(start, wordEnd(text, start)));
 }

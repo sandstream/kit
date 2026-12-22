@@ -34,6 +34,11 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { HEREDOC_SHELL_CONSUMER, splitHeredocs } from "./install-gate-heredoc.js";
+import {
+  UNREADABLE_NESTING,
+  UnreadableNesting,
+  withinNestedBudget,
+} from "./install-gate-nested-budget.js";
 import type { Refusal, RefusalClass } from "./install-gate-next-step.js";
 import { withRememberedStatus } from "./install-gate-rm-dirty.js";
 import type { Scope } from "./install-gate-script-paths.js";
@@ -149,10 +154,20 @@ class Collector {
   /** The scripts `text` runs, then the ones those run. */
   collect(text: string, scope: Scope, depth: number): void {
     const { text: own, written } = takeHeredocs(text);
-    const { expansions } = splitHeredocs(text);
+    const expansions = this.expansions(text, depth);
     const refs = scriptRefs([own, ...expansions], scope, written);
     const chmod = refs.length > 0 && /\b(?:chmod|install)\b/.test(text);
     for (const ref of refs) this.one(ref, { text, chmod }, depth);
+  }
+
+  /** What a shell also runs in `text`. A typed command nested past what kit reads is refused. */
+  private expansions(text: string, depth: number): string[] {
+    try {
+      return splitHeredocs(text).expansions;
+    } catch (error) {
+      if (depth === 0 || !(error instanceof UnreadableNesting)) throw error;
+      return []; // the gate meets the same nesting in this script, and warns of it
+    }
   }
 
   private unread(ref: ScriptRef, why: string): void {
@@ -261,10 +276,10 @@ function replay(checked: readonly GateVerdict[]): GateDeps {
  * in the first one where it holds, so finding the line costs at most about twice what gating the
  * script did, however long it is.
  */
-async function linesWhere(
+async function rangeWhere(
   text: string,
   found: (part: string) => Promise<boolean>,
-): Promise<string> {
+): Promise<{ from: number; to: number }> {
   const lines = text.split("\n");
   const holds = (from: number, to: number) => found(lines.slice(from, to).join("\n"));
   let from = 0;
@@ -273,9 +288,45 @@ async function linesWhere(
     const middle = (from + to) >> 1;
     if (await holds(from, middle)) to = middle;
     else if (await holds(middle, to)) from = middle;
-    else return `lines ${from + 1} to ${to}`;
+    else break;
   }
-  return `line ${to}`;
+  return { from, to };
+}
+
+async function linesWhere(text: string, found: (part: string) => Promise<boolean>) {
+  const { from, to } = await rangeWhere(text, found);
+  return to - from > 1 ? `lines ${from + 1} to ${to}` : `line ${to}`;
+}
+
+/** Gate a part of a script file under a budget of its own; null when it nests past what kit reads. */
+async function readPart<V extends Verdict>(
+  text: string,
+  dir: string | undefined,
+  gate: Gate<V>,
+  known?: GateDeps,
+): Promise<{ result: V; unread: Refusal[] } | null> {
+  const read = () => readingScriptFile(() => gate(text, dir, known));
+  const part = await withinNestedBudget<Awaited<ReturnType<typeof read>> | null>(read, () => null);
+  return part?.result.refusal === UNREADABLE_NESTING.refusal ? null : part;
+}
+
+/** Lines left out at most because they nest past what kit reads, so the rest of a script is read. */
+const MAX_LEFT_OUT = 3;
+
+/** `text` with the lines blanked that nest past what kit reads, or null when that does not help. */
+async function withoutNesting<V extends Verdict>(
+  text: string,
+  dir: string | undefined,
+  gate: Gate<V>,
+): Promise<string | null> {
+  const tooDeep = async (part: string) => (await readPart(part, dir, gate)) === null;
+  const lines = text.split("\n");
+  for (let i = 0; i < MAX_LEFT_OUT; i++) {
+    const { from, to } = await rangeWhere(lines.join("\n"), tooDeep);
+    lines.fill("", from, to);
+    if (!(await tooDeep(lines.join("\n")))) return lines.join("\n");
+  }
+  return null;
 }
 
 /** One thing kit could not read: in which script, why, and how to find its line. */
@@ -293,7 +344,9 @@ const shown = (name: string): string => {
 
 /** One notice for all of them: the first with its line, the rest as a count per script. */
 async function noticeOf(unread: readonly Unread[]): Promise<string | undefined> {
-  const [first, ...rest] = unread.map((u) => ({ ...u, name: shown(u.name) }));
+  const named = unread.map((u) => ({ ...u, name: shown(u.name) }));
+  // One that names a line tells the reader more than one that names a path only.
+  const [first, ...rest] = [...named.filter((u) => u.where), ...named.filter((u) => !u.where)];
   if (!first) return undefined;
   const at = first.where ? `${first.name}, ${await first.where()}:` : first.name;
   const names = [...new Set(rest.map((u) => u.name))].slice(0, 5).join(", ");
@@ -321,23 +374,43 @@ export async function withScripts<V extends Verdict>(
   return withRememberedStatus(() => gateScripts(command, cwd, verdict, gate));
 }
 
+/** What gating one script gave, and the text it stands for. */
+interface GatedScript<V> {
+  text: string;
+  result: V;
+  unread: Refusal[];
+  /** An action that stands only in a function nothing calls. */
+  uncalled?: Refusal;
+}
+
 /**
- * Gate one script. An action that stands only in a function nothing calls does not run, as when
- * twenty scripts source one library and one of them pushes: it is warned of. A call kit cannot see
- * (a name built from a variable) is the reason it is not left out.
+ * Gate one script; null when nothing of it can be read. Lines that nest past what kit reads are left
+ * out and warned of, so an action elsewhere in the script is still found.
+ *
+ * An action that stands only in a function nothing calls does not run, as when twenty scripts source
+ * one library and one of them pushes: it is warned of. It is not left out, because kit may miss a
+ * call (a name built from a variable).
  */
 async function gateRun<V extends Verdict>(
   run: { text: string; dir: string | undefined },
   all: readonly string[],
   gate: Gate<V>,
-): Promise<{ text: string; result: V; unread: Refusal[]; uncalled?: Refusal }> {
-  const { text, dir } = run;
-  const full = await readingScriptFile(() => gate(text, dir));
+): Promise<GatedScript<V> | null> {
+  const { dir } = run;
+  let { text } = run;
+  let full = await readPart(text, dir, gate);
+  if (!full) {
+    const rest = await withoutNesting(text, dir, gate);
+    full = rest === null ? null : await readPart(rest, dir, gate);
+    if (rest === null || !full) return null;
+    text = rest;
+    full.unread.unshift(UNREADABLE_NESTING);
+  }
   const { block, refusal, reason } = full.result;
   if (!block || !refusal) return { text, ...full };
   const called = withoutUncalled(text, all);
-  if (called === text) return { text, ...full };
-  const live = await readingScriptFile(() => gate(called, dir));
+  const live = called === text ? null : await readPart(called, dir, gate);
+  if (!live) return { text, ...full };
   if (live.result.block) return { text: called, ...live };
   return { text, ...live, uncalled: { refusal, reason } };
 }
@@ -359,12 +432,15 @@ async function gateScripts<V extends Verdict>(
       continue;
     }
     const read = await gateRun(run, all, gate);
+    if (!read) {
+      unread.push({ name: run.name, why: UNREADABLE_NESTING.reason });
+      continue;
+    }
     const known = replay(read.result.checked);
-    const again = (part: string) => readingScriptFile(() => gate(part, run.dir, known));
     const refusedAt = (refusal: RefusalClass | undefined) =>
       linesWhere(read.text, async (part) => {
-        const { result } = await again(part);
-        return result.block && result.refusal === refusal;
+        const result = (await readPart(part, run.dir, gate, known))?.result;
+        return result?.block === true && result.refusal === refusal;
       });
     if (read.result.block) {
       const { reason, refusal } = read.result;
@@ -376,9 +452,13 @@ async function gateScripts<V extends Verdict>(
       unread.push({ name: run.name, why, where: () => refusedAt(refusal) });
     }
     for (const { reason, refusal } of read.unread) {
-      const same = async (part: string) =>
-        (await again(part)).unread.some((u) => u.refusal === refusal && u.reason === reason);
-      unread.push({ name: run.name, why: reason, where: () => linesWhere(run.text, same) });
+      const nested = refusal === UNREADABLE_NESTING.refusal;
+      const same = async (part: string) => {
+        const again = await readPart(part, run.dir, gate, known);
+        return again?.unread.some((u) => u.refusal === refusal && u.reason === reason) ?? nested;
+      };
+      const where = () => linesWhere(nested ? run.text : read.text, same);
+      unread.push({ name: run.name, why: reason, where });
     }
     notes.push(...(read.result.notes ?? []).map((n) => `${run.name}: ${n}`));
   }

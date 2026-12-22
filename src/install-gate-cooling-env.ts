@@ -28,13 +28,8 @@
  * CI system and many test commands set, so it is not refused here.
  */
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
-import { windowsShellBodies } from "./install-gate-shells.js";
-import {
-  shellSegments,
-  shellWords,
-  shellWordValue,
-  substitutionBodies,
-} from "./install-gate-words.js";
+import { nestedBodies } from "./install-gate-shells.js";
+import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
 
 /** The cooling period's default, as `triage-cooling.ts` and `update-check.ts` set it. */
 const DEFAULT_DAYS = 14;
@@ -190,7 +185,7 @@ function powershellAssignment(text: string): string | null {
   return null;
 }
 
-function inText(text: string, depth: number): string | null {
+function inText(text: string, depth: number, closed = false): string | null {
   const ps = powershellAssignment(text);
   if (ps) return ps;
   for (const segment of shellSegments(text)) {
@@ -200,9 +195,9 @@ function inText(text: string, depth: number): string | null {
     const found = inWords(words, depth);
     if (found) return found;
   }
-  if (depth >= MAX_DEPTH) return null;
-  for (const body of [...substitutionBodies(text), ...windowsShellBodies(text)]) {
-    const found = inText(body, depth + 1);
+  if (closed) return null;
+  for (const body of nestedBodies(text)) {
+    const found = inText(body, depth + 1, true);
     if (found) return found;
   }
   return null;
