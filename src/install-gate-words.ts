@@ -139,7 +139,7 @@ export function substitutionBodies(text: string): string[] {
   for (const m of text.matchAll(/`((?:\\[\s\S]|[^`\\]){1,2000})`/g)) {
     if (m[1]!.includes("\\")) out.push(m[1]!.replace(/\\([\\`$])/g, "$1"));
   }
-  return out;
+  return [...new Set(out)]; // the same body twice is one command to read
 }
 
 /** The value of the whole shell word that starts at `start`: `'a '\''b'` is one word, `a 'b`. */

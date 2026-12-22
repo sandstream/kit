@@ -23,7 +23,7 @@ const PIPED = new RegExp(
 );
 // `bash -c "$(curl … <url>)"` and `bash <(curl … <url>)`, the substitution forms.
 const SUBSTITUTED = new RegExp(
-  `(?:^|[\\s;&|(])(?:\\S*\\/)?(${SHELL})\\s+(?:-\\w+\\s+)*["']?(?:\\$|<)\\(\\s*(?:curl|wget)\\b[^)]{0,2000}?${URL}`,
+  `(?:^|[\\s;&|(])(?:[^\\s;&|(]*\\/)?(${SHELL})\\s+(?:-\\w+\\s+)*["']?(?:\\$|<)\\(\\s*(?:curl|wget)\\b[^)]{0,2000}?${URL}`,
   "g",
 );
 

@@ -96,6 +96,29 @@ describe("computedSpawn: no bound passes silently", () => {
   });
 });
 
+describe("text built to be slow costs little CPU time", () => {
+  // The hook has a time limit, and a harness may let the command through when it runs past it.
+  const fill = (unit: string) => unit.repeat(Math.floor(98_000 / unit.length));
+  const shapes: [string, string][] = [
+    ["a method call per 10 characters", `node -e 'require("child_process");${fill("x.exec(1);")}'`],
+    ["an import per 16 characters", `python3 -c '${fill("import os as o;")}'`],
+    ["a literal call per 17 characters", `python3 -c '${fill(`os.system("ls");`)}'`],
+    ["backticks", `perl -e '${fill("`a` ")}'`],
+    ["one long word", `node -e 'child_process;exec("ls");${fill("x")}'`],
+    ["open comments", `node -e 'child_process;exec("ls");${fill("/* ")}'`],
+  ];
+  for (const [name, command] of shapes)
+    it(name, () => {
+      const start = process.cpuUsage();
+      computedSpawnRefusal(shellRunTexts(command), command);
+      const { user, system } = process.cpuUsage(start);
+      assert.ok((user + system) / 1e6 < 2, `${(user + system) / 1e6} s of CPU`);
+    });
+  it("refuses more process calls than it reads", () => {
+    assert.match(computedSpawn(`os.system("ls");`.repeat(300), "python") ?? "", /more than 256/);
+  });
+});
+
 describe("computedSpawnRefusal: which text of a command is a program", () => {
   const refusal = (command: string) => computedSpawnRefusal(shellRunTexts(command), command);
 
@@ -111,7 +134,7 @@ describe("computedSpawnRefusal: which text of a command is a program", () => {
   it("refuses code past the bound: as written, and grown by the names written into it", () => {
     const padded = `python3 -c 'import os\n#${"x".repeat(100_001)}\nos.system(c)'`;
     assert.match(refusal(padded)?.reason ?? "", /too long/);
-    const grown = `python3 -c 'import os as o\n${"o.a;".repeat(24_000)}\no.system(c)'`;
+    const grown = `python3 -c 'import os as o\n${"o.system(1);".repeat(8_000)}\no.system(c)'`;
     assert.ok(grown.length < 100_000);
     assert.match(refusal(grown)?.reason ?? "", /too long/);
     assert.equal(refusal(`echo ${"x".repeat(100_001)}`), null);

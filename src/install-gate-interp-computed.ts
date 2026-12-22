@@ -17,7 +17,8 @@
  *   - Perl and Ruby: `system` and `exec` are also words in a regular expression (`s/system x/y/`),
  *     so a call without parentheses, and backticks, count only where an expression can start.
  *
- * Code past `MAX_CODE` characters is refused unread: nothing passes because it is long. The names
+ * Code past `MAX_CODE` characters or `MAX_CALLS` calls is refused unread: nothing passes because it
+ * is long, and the hook stays inside its time limit. The names
  * of `install-gate-interp-names` are written in first and can make code longer than the command.
  *
  * Declared limits: a call reached through a variable or `getattr`, or in code built as text; a
@@ -31,6 +32,7 @@ import {
   argumentsAt,
   CALLS,
   MAX_ARGUMENTS,
+  MAX_CALLS,
   inlinePrograms,
   INTERPOLATES,
   quotedCommands,
@@ -38,28 +40,30 @@ import {
   type Argument,
   type Lang,
 } from "./install-gate-interp-spawn.js";
-import { endsInNodeModule, nodeModuleNames } from "./install-gate-interp-names.js";
+import { nodeModuleNames, nodeNames } from "./install-gate-interp-names.js";
 import type { Refusal } from "./install-gate-next-step.js";
 
 /** Is the string at `i` an f-string, whose braces hold code that runs? */
 const formatted = (code: string, i: number): boolean =>
   /(?<!\w)[rRbB]?[fF][rRbB]?$/.test(code.slice(Math.max(0, i - 3), i));
 
-/** The end of the string or comment that starts at `i`, or -1. */
-function textEnd(code: string, i: number, lang: Lang): number {
-  if (code[i] === "'" || code[i] === '"') return quotedEnd(code, i, lang);
-  const comment = lang === "python" ? /#[^\n]*/y : /\/\/[^\n]*|\/\*[\s\S]*?\*\//y;
-  comment.lastIndex = i;
-  return comment.test(code) ? comment.lastIndex : -1;
+/** The end of the comment that starts at `i`, -1 without one, or the length when it is not closed. */
+function commentEnd(code: string, i: number, lang: Lang): number {
+  const line = lang === "python" ? code[i] === "#" : code.startsWith("//", i);
+  const close = line ? "\n" : lang === "node" && code.startsWith("/*", i) ? "*/" : null;
+  if (close === null) return -1;
+  const end = code.indexOf(close, line ? i : i + 2);
+  return end < 0 ? code.length : line ? end : end + 2;
 }
 
 /** The strings and comments of Python or Node code, as [start, end) pairs, in order. */
 function textRanges(code: string, lang: Lang): [number, number][] {
   const out: [number, number][] = [];
   for (let i = 0; i < code.length; i++) {
-    const end = textEnd(code, i, lang);
+    const quote = code[i] === "'" || code[i] === '"';
+    const end = quote ? quotedEnd(code, i, lang) : commentEnd(code, i, lang);
     if (end <= i) continue;
-    if (lang !== "python" || !formatted(code, i)) out.push([i, end]);
+    if (!quote || lang !== "python" || !formatted(code, i)) out.push([i, end]);
     i = end - 1;
   }
   return out;
@@ -76,16 +80,18 @@ function quotedEnd(code: string, i: number, lang: Lang): number {
 const EXPRESSION =
   /(?:^|[\n;{}(,=!?:]|&&|\|\||\b(?:and|or|not|if|unless|while|until|return|do|then|else|begin|my|print|say|puts|p|chomp|die|split|join|in|scalar)\s)[ \t]*$/;
 const startsExpression = (code: string, at: number) =>
-  EXPRESSION.test(
-    code
-      .slice(0, at)
-      .replace(/[ \t]+$/, " ")
-      .slice(-40),
-  );
+  EXPRESSION.test(textBefore(code, at, /[ \t]/));
+
+/** The 40 characters before `at`, any run of `blank` right before it read as one space. */
+function textBefore(code: string, at: number, blank = /\s/): string {
+  let end = at;
+  while (end > 0 && blank.test(code[end - 1]!)) end--;
+  return code.slice(Math.max(0, end - 40), end) + (end < at ? " " : "");
+}
 
 /** Perl and Ruby: is `m` a call, not a word in a regular expression or a sentence? */
 function perlRubyCall(code: string, m: Call): boolean {
-  if (/(?:\bdef|\bsub)\s+$/.test(code.slice(0, m.index))) return false;
+  if (/(?:\bdef|\bsub) $/.test(textBefore(code, m.index))) return false;
   const after = code.slice(m.index + m[0].length);
   if (m[0].trimEnd().endsWith("(")) return !/[/|^"'\\]/.test(code[m.index - 1] ?? "");
   const argument =
@@ -93,18 +99,22 @@ function perlRubyCall(code: string, m: Call): boolean {
   return startsExpression(code, m.index) && argument.test(after);
 }
 
+/** The name a method is called on: `cp` in `cp?.exec(`, `child_process` in `(child_process).exec(`. */
+function receiverName(code: string, at: number): string | undefined {
+  let end = at;
+  while (end > 0 && /[\s.?)]/.test(code[end - 1]!)) end--;
+  let from = end;
+  while (from > 0 && /[\w$.]/.test(code[from - 1]!)) from--;
+  return code.slice(from, end);
+}
+
 /** Node: a `child_process` call, not a regular expression's `exec` or a method of that name. */
-function nodeCall(code: string, m: Call): boolean {
-  const before = code.slice(0, m.index);
-  if (/(?:^|[^\w$.])Bun\s*\.\s*$/.test(before)) return true;
-  if (!code.includes("child_process") || /\bfunction\s+$/.test(before)) return false;
-  if (!before.trimEnd().endsWith(".") || !/^exec\s*\($/.test(m[0])) return true;
-  const receiver = before
-    .trimEnd()
-    .replace(/\??\.$/, "")
-    .trimEnd();
-  const name = /(?<![\w$.])(\w+)$/.exec(receiver)?.[1];
-  return endsInNodeModule(receiver) || (name !== undefined && nodeModuleNames(code).has(name));
+function nodeCall(code: string, m: Call, modules: ReadonlySet<string>): boolean {
+  const before = textBefore(code, m.index).trimEnd();
+  const receiver = before.endsWith(".") ? receiverName(code, m.index) : undefined;
+  if (receiver === "Bun") return true;
+  if (modules.size === 0 || /\bfunction$/.test(before)) return false;
+  return receiver === undefined || !/^exec\s*\($/.test(m[0]) || modules.has(receiver);
 }
 
 const isLiteral = (a: Argument | undefined): boolean => a !== undefined && a.item !== null;
@@ -149,11 +159,23 @@ const unnamed = (code: string) => code.replace(/([(,]\s*)(?:args|cmd|command)\s*
 
 type Call = RegExpMatchArray & { index: number };
 
+/** What is read once per program: its strings and comments, and the names of its process module. */
+interface Program {
+  text: [number, number][];
+  modules: ReadonlySet<string>;
+}
+
+function programOf(code: string, lang: Lang): Program {
+  const text = lang === "python" || lang === "node" ? textRanges(code, lang) : [];
+  const names = lang === "node" && code.includes("child_process");
+  return { text, modules: names ? nodeModuleNames(code) : new Set() };
+}
+
 /** Is `m` a process call, and not text or another thing of that name? */
-function isCall(code: string, m: Call, lang: Lang, text: readonly [number, number][]): boolean {
+function isCall(code: string, m: Call, lang: Lang, program: Program): boolean {
   if (lang === "perl" || lang === "ruby") return perlRubyCall(code, m);
-  if (text.some(([from, to]) => m.index >= from && m.index < to)) return false;
-  return lang !== "node" || nodeCall(code, m);
+  if (program.text.some(([from, to]) => m.index >= from && m.index < to)) return false;
+  return lang !== "node" || nodeCall(code, m, program.modules);
 }
 
 /** Is the command of this call computed? With no arguments (`platform.system()`) there is none. */
@@ -168,21 +190,26 @@ function isComputed(code: string, m: Call, name: string, lang: Lang): boolean {
 /** The longest code, and the longest command, that is read. */
 const MAX_CODE = 100_000;
 const TOO_LONG = `code over ${MAX_CODE} characters`;
+const TOO_MANY = `more than ${MAX_CALLS} process calls`;
 const NAMES_INTERPRETER = /\b(?:python|pypy|node|bun|deno|perl|ruby|php)/;
 
 /** The first process call in `source` whose command kit cannot read, by name, or null. */
 export function computedSpawn(source: string, lang: Lang): string | null {
   if (source.length > MAX_CODE) return TOO_LONG;
-  const code = lang === "python" ? unnamed(source) : source;
-  const run = quotedCommands(code, lang).some(
+  const code = lang === "python" ? unnamed(source) : lang === "node" ? nodeNames(source) : source;
+  const quoted = quotedCommands(code, lang);
+  if (quoted.length > MAX_CALLS) return TOO_MANY;
+  const run = quoted.some(
     (c) => INTERPOLATES[lang]!.test(c.text) && startsExpression(code, c.index),
   );
   if (run) return "backticks";
-  let text: [number, number][] | undefined;
+  let program: Program | undefined;
+  let count = 0;
   for (const m of code.matchAll(CALLS[lang])) {
-    text ??= lang === "python" || lang === "node" ? textRanges(code, lang) : [];
+    if (++count > MAX_CALLS) return TOO_MANY;
+    program ??= programOf(code, lang);
     const name = m[0].replace(/\s*\(?$/, "").trim();
-    if (isCall(code, m, lang, text) && isComputed(code, m, name, lang)) return name;
+    if (isCall(code, m, lang, program) && isComputed(code, m, name, lang)) return name;
   }
   return null;
 }
@@ -207,7 +234,7 @@ export function computedSpawnRefusal(texts: readonly string[], raw: string): Ref
 
 function refusal(name: string, lang: string): Refusal {
   const why =
-    name === TOO_LONG
+    name === TOO_LONG || name === TOO_MANY
       ? "is too long for kit to read"
       : "runs a command that is computed (a variable, an interpolation or a call, not a literal), " +
         "and kit cannot read it";

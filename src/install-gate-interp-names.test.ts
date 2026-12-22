@@ -1,11 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import {
-  endsInNodeModule,
-  nodeModuleNames,
-  nodeNames,
-  pythonNames,
-} from "./install-gate-interp-names.js";
+import { nodeModuleNames, nodeNames, pythonNames } from "./install-gate-interp-names.js";
 
 describe("pythonNames writes an imported call back to its plain name", () => {
   const cases: [string, string][] = [
@@ -15,6 +10,14 @@ describe("pythonNames writes an imported call back to its plain name", () => {
     ["__import__('os').system(c)", "os.system(c)"],
     ["from os import path; path(c)", "from os import path; path(c)"],
     ["run(c); app.run(c)", "run(c); app.run(c)"],
+    [
+      "from os import path\nfrom subprocess import run\nrun(c)",
+      "from os import path\nfrom subprocess import run\nsubprocess.run(c)",
+    ],
+    [
+      "import os as o; import subprocess as o; o.system(c)",
+      "import os as o; import subprocess as o; os.system(c)",
+    ],
   ];
   for (const [code, expected] of cases) {
     it(code, () => assert.equal(pythonNames(code), expected));
@@ -36,11 +39,11 @@ describe("nodeNames writes a renamed child_process import back to its own name",
 describe("the names bound to the whole child_process module", () => {
   it("reads require and import", () => {
     const code = `const cp = require("child_process"); const f = require("fs")`;
-    assert.deepEqual([...nodeModuleNames(code)], ["child_process", "cp"]);
+    assert.deepEqual([...nodeModuleNames(nodeNames(code))], ["child_process", "cp"]);
     assert.ok(nodeModuleNames(`import * as run from 'node:child_process'`).has("run"));
   });
-  it("sees the module itself in front of a call", () => {
-    assert.equal(endsInNodeModule(`x = require('child_process')`), true);
-    assert.equal(endsInNodeModule(`x = require('fs')`), false);
+  it("writes the module itself by its name, however it is spaced", () => {
+    const code = `(await import( ${" ".repeat(300)}'node:child_process')).exec(c)`;
+    assert.equal(nodeNames(code), "(child_process).exec(c)");
   });
 });

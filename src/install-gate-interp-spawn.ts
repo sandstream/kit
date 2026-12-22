@@ -185,6 +185,12 @@ function itemAt(code: string, p: number, lang: Lang, close: string): { item: Ite
   return { item: null, end: skipArgument(code, p, close) };
 }
 
+/**
+ * Process calls, or words that look like one, read per program. A program with more counts as unread
+ * (`install-gate-interp-computed`): each call costs time, and the hook has a time limit.
+ */
+export const MAX_CALLS = 256;
+
 /** Arguments read per call. A call with this many counts as unread (`install-gate-interp-computed`). */
 export const MAX_ARGUMENTS = 32;
 
@@ -226,11 +232,14 @@ function commandOf(items: Item[], execForm: boolean): string | null {
 export function quotedCommands(code: string, lang: Lang): { text: string; index: number }[] {
   if (lang !== "perl" && lang !== "ruby" && lang !== "php") return [];
   const out: { text: string; index: number }[] = [];
-  for (const m of code.matchAll(/`([^`]{1,2000})`/g)) out.push({ text: m[1]!, index: m.index });
+  for (const m of code.matchAll(/`([^`]{1,2000})`/g)) {
+    if (out.push({ text: m[1]!, index: m.index }) > MAX_CALLS) return out;
+  }
   for (const m of code.matchAll(/(?<![\w$])(?:qx|%x)\s*([({[])/g)) {
     const from = m.index + m[0].length;
     const end = code.indexOf(OPEN[m[1]!]!, from);
     if (end > 0) out.push({ text: code.slice(from, end), index: m.index });
+    if (end < 0 || out.length > MAX_CALLS) break;
   }
   return out;
 }
@@ -241,7 +250,9 @@ export function spawnLiterals(code: string, lang: Lang): string[] {
   const out = quotedCommands(code, lang)
     .map((c) => c.text)
     .filter((c) => !INTERPOLATES[lang]!.test(c));
+  let count = 0;
   for (const m of code.matchAll(CALLS[lang])) {
+    if (++count > MAX_CALLS) break;
     const paren = m[0].trimEnd().endsWith("(");
     const close = paren ? ")" : ";\n}";
     const execForm = lang === "python" && /^(exec|spawn)/.test(m[1] ?? "");
@@ -252,7 +263,7 @@ export function spawnLiterals(code: string, lang: Lang): string[] {
     );
     if (found !== null) out.push(found);
   }
-  return out;
+  return [...new Set(out)];
 }
 
 /** The language an interpreter word runs (`python3.12` is Python), or null. */
