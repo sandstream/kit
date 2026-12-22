@@ -2,6 +2,7 @@
 id: ADR-0012
 title: Leaving the box is a gated action — what an agent sends past the machine and the repository
 status: accepted
+owner: gates
 enforced_by: [src/install-gate-irreversible.test.ts, src/gh-token-actions.test.ts, src/gh-token-actions-access.test.ts, src/install-gate-token-reads.test.ts, src/install-gate-exfil.test.ts, src/install-gate-remote-pin.test.ts, src/broker/gates.test.ts, src/broker/fetch-tool.test.ts, src/gate-egress-codex.test.ts]
 ---
 

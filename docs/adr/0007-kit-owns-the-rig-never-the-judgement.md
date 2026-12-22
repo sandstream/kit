@@ -2,6 +2,7 @@
 id: ADR-0007
 title: kit owns the rig, never the judgement — measuring model + kit residual risk
 status: accepted
+owner: audit
 ---
 
 # ADR-0007: kit owns the rig, never the judgement

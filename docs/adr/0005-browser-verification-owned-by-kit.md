@@ -2,6 +2,7 @@
 id: ADR-0005
 title: Browser verification substrate is owned by kit
 status: accepted
+owner: surface
 ---
 
 # ADR-0005: Browser verification substrate is owned by kit

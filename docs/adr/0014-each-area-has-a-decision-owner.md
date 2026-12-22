@@ -2,6 +2,7 @@
 id: ADR-0014
 title: Each area of kit has a decision owner, and a person owns what cannot be delegated
 status: accepted
+owner: person
 ---
 
 # ADR-0014: each area of kit has a decision owner

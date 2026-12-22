@@ -2,6 +2,7 @@
 id: ADR-0006
 title: src/utils is a leaf — it depends on nothing in the repo
 status: accepted
+owner: [review, platform]
 enforced_by: [src/docker-plugin-runtime.test.ts]
 ---
 
