@@ -20,6 +20,7 @@
  *                       using an injected resolver so this module stays I/O-free.
  */
 import { parse as parseToml } from "smol-toml";
+import { ownerOf } from "./adr-owner.js";
 import {
   evaluateTransitiveImport,
   extractImports,
@@ -108,11 +109,7 @@ export interface Adr {
    * cannot rot into a lie.
    */
   enforcedBy: string[];
-  /**
-   * Who decides this ADR (ADR-0014 step 2): area keys from `contracts/areas.json`, or `person`
-   * for a decision that crosses all of kit. Written `owner: keys` or `owner: [review, platform]`.
-   * `adr check` requires it for an accepted ADR only in a repository that has an area list.
-   */
+  /** Area keys or `person` that decide this ADR (ADR-0014 step 2, `src/adr-owner.ts`). */
   owner: string[];
 }
 
@@ -176,14 +173,6 @@ function list(frontmatter: string, key: string): string[] {
 
 function str(o: Record<string, unknown>, k: string): string | undefined {
   return typeof o[k] === "string" ? (o[k] as string) : undefined;
-}
-
-/** `owner:` as a list: a bracket or block list, or one bare value. */
-function ownerList(frontmatter: string): string[] {
-  const listed = list(frontmatter, "owner");
-  if (listed.length > 0) return listed;
-  const one = scalar(frontmatter, "owner");
-  return one && !one.startsWith("[") ? [one] : [];
 }
 
 type AdrDocument = { frontmatter: string; body: string; bodyLine: number };
@@ -385,7 +374,7 @@ export function parseAdr(raw: string): Adr | null {
     status: parseAdrStatus(document.frontmatter),
     ...parseEnforcement(document.body, document.bodyLine),
     enforcedBy: list(document.frontmatter, "enforced_by"),
-    owner: ownerList(document.frontmatter),
+    owner: ownerOf(list(document.frontmatter, "owner"), scalar(document.frontmatter, "owner")),
   };
 }
 
