@@ -138,7 +138,10 @@
     ],
     "schemaVersion": 1
   },
-  "exitCodes": [0, 1],
+  "exitCodes": [
+    0,
+    1
+  ],
   "helpKeys": [
     "add",
     "adr",
