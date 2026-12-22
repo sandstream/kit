@@ -32,11 +32,20 @@ describe("a command in a variable is gated as the command it holds", () => {
     `\${X:-${PUSH}}`,
     `$(which git) push --force`,
     `G=$(command -v git); $G push --force`,
+    `declare -n r=X; X="${PUSH}"; $r`,
+    `f() {\n  local -n r=X\n  $r\n}\nX="${PUSH}"\nf`,
+    `X=ls; typeset -n r=X; r="${PUSH}"; $X`,
     `$SHELL -c '${PUSH}'`,
     `# don't\nX="${PUSH}"\n$X`,
   ];
   for (const command of pushes)
     it(command.replace(/\n/g, "⏎"), async () => assert.equal(await verdict(command), "force push"));
+
+  it("a name reference kit does not follow is refused", async () => {
+    for (const c of ["declare -n r; r=X; $r", "declare -n a=b; declare -n b=a; a=ls; $a -la"])
+      assert.equal(await verdict(c), "computed command in inline code", c);
+    assert.equal(await verdict("X=ls; declare -n r=X; $r -la"), "pass");
+  });
 
   it("in every reader, not only the one for git", async () => {
     assert.equal(await verdict("D=.git; rm -rf $D"), "recursive delete of what cannot be rebuilt");

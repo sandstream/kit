@@ -38,6 +38,11 @@ const MAX_VALUE = 10_000;
  */
 const ARRAY = "\u0002";
 
+/** Marks the value of a name reference (`declare -n r=X`): the variable it stands for. */
+const NAMES = "\u0003";
+/** `declare -n`, `local -n` or `typeset -n` (`export -n` is something else). */
+const NAME_REFERENCE = /(?:^| )(?:declare|local|typeset)(?: -\w+)*? -\w*n\w*(?= |$)/;
+
 /** The text variables and calls add to one command; a command past it is refused as unreadable. */
 const MAX_WRITTEN = 60_000;
 
@@ -67,12 +72,17 @@ function written(value: string, quote: string): string {
   return value.replace(syntax, (m) => (m === "$()" ? m : `\\${m}`));
 }
 
+/** The value of `values` in the `turn`th reading. */
+const inTurn = (values: readonly (string | null)[], turn: number) =>
+  values[Math.min(turn, values.length - 1)];
+
 /** The text the reference `m` stands for in the `turn`th reading, or undefined when unknown. */
 function valueOf(m: RegExpExecArray, vars: ShellVars, turn: number, quote: string) {
   const name = m[1] ?? m[2]!;
   const values = vars.get(name) ?? [m[3] || (CONVENTION.get(name) ?? null)];
-  const value = values[Math.min(turn, values.length - 1)];
-  if (value === null || value === undefined) return undefined;
+  let value = inTurn(values, turn);
+  if (value?.startsWith(NAMES)) value = inTurn(vars.get(value.slice(1)) ?? [], turn);
+  if (value === null || value === undefined || value.startsWith(NAMES)) return undefined;
   if (value.startsWith(ARRAY)) return quote ? `"${value.slice(1)}"` : value.slice(1);
   return written(value, quote);
 }
@@ -122,6 +132,8 @@ function assign(vars: ShellVars, name: string, value: string | null): void {
   const values = vars.get(name) ?? [];
   if (values.length > MAX_VALUES || values.includes(value)) return;
   vars.set(name, [...values, values.length === MAX_VALUES ? null : value]);
+  // Setting a name reference sets the variable it stands for.
+  for (const v of values) if (v?.startsWith(NAMES)) assign(vars, v.slice(1), value);
 }
 
 /** A right-hand side without its quotes, known variables written in; null when kit cannot read it. */
@@ -181,14 +193,17 @@ function readLoop(words: readonly string[], vars: ShellVars): void {
 /** The values one command sets. */
 function readSegment(segment: string, vars: ShellVars): void {
   const words = shellWords(segment);
+  const names = NAME_REFERENCE.test(segment);
   const at = commandAt(words, (name, append, raw) => {
     const array = raw.startsWith("(") && raw.endsWith(")");
     const value = array ? arrayFrom(raw.slice(1, -1), vars) : valueFrom(raw, vars);
+    if (names) return assign(vars, name, value && NAMES + value);
     assign(vars, name, append ? appended(vars.get(name)?.at(-1), value) : value);
   });
   if (words[at] === "for") readLoop(words.slice(at), vars);
-  if (!READERS.has(words[at] ?? "")) return;
-  for (const w of words.slice(at + 1)) if (/^\w+$/.test(w)) assign(vars, w, null);
+  // `declare -n r` alone: kit does not follow what `r` is set to later.
+  const unread = names ? 0 : READERS.has(words[at] ?? "") ? at + 1 : words.length;
+  for (const w of words.slice(unread)) if (/^\w+$/.test(w)) assign(vars, w, null);
 }
 
 /** Every variable `command` sets, also in the commands inside it: a child shell inherits them. */

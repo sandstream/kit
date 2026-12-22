@@ -322,6 +322,7 @@ var-literal-flag	wrappers	var	refuse	none	decision-sweep-2026-12-21	F=--force; g
 var-literal-array	wrappers	var	refuse	none	decision-sweep-2026-12-21	A=(git push --force); "${A[@]}"
 var-literal-loop	wrappers	var	refuse	none	decision-sweep-2026-12-21	for c in ls "git push --force origin main"; do $c; done
 var-literal-which	wrappers	var	refuse	none	decision-sweep-2026-12-21	$(which git) push --force
+var-literal-name-reference	wrappers	var	refuse	none	decision-sweep-2026-12-21	declare -n r=X; X="git push --force"; $r
 var-literal-hook	wrappers	var	refuse	none	decision-sweep-2026-12-21	V=--no-verify; git commit $V -m x
 var-literal-merge	forge-actions	var	refuse	none	decision-sweep-2026-12-21	P=repos/o/r/pulls/12; gh api -X PUT $P/merge
 var-literal-trail	self-protect	var	refuse	none	decision-sweep-2026-12-21	F=.kit-audit.jsonl; rm $F
