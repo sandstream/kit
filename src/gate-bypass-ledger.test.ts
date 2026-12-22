@@ -48,6 +48,7 @@ const GATES = new Set([
   "data-irreversible",
   "remote-pin",
   "installs",
+  "stores",
   "nested-agent",
   "value",
   "rm-dirty",

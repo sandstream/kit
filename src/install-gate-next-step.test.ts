@@ -54,6 +54,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "recursive delete of what cannot be rebuilt": { command: "rm -rf /" },
   "production deploy": { command: "vercel --prod" },
   "deploy (preview)": { command: "netlify deploy" },
+  "app store submission": { command: "eas submit -p ios --latest" },
   "package publish": { command: "npm publish" },
   "cloud resource deletion": { command: "aws s3 rb s3://example-bucket" },
   "data deletion": { command: 'psql "$DATABASE_URL" -c "DROP TABLE users"' },

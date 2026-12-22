@@ -101,6 +101,11 @@ export const NEXT_STEPS = {
     // the machine like a production deploy (ADR-0012), so it is the person's to run.
     person: "a preview deploy publishes the build at a URL outside the machine",
   },
+  "app store submission": {
+    // ADR-0012 class 4 (the owner, 2026-12-21): a validate-only run is no smaller form of it.
+    person:
+      "a submitted build goes to a store's review or its testers, and only the store account can stop it",
+  },
   "package publish": {
     // A dry run checks the package but publishes nothing, so it is not the step that was asked for.
     person: "a published version is public at once, and a registry may refuse to take it back",
