@@ -19,7 +19,7 @@ const NAME = "owner heartbeats";
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 /** ADR-0014: the person confirms each owner at least this often. */
-export const CONFIRM_DAYS = 90;
+const CONFIRM_DAYS = 90;
 /** A clock a few minutes ahead is not a forged date. */
 const FUTURE_SLACK = 5 * 60_000;
 
