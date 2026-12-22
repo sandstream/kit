@@ -154,11 +154,32 @@ describe("the owner heartbeats row of kit check", () => {
   it("warns on a missing heartbeat and passes once the owner reports", () => {
     const root = repo([area("memory", AGENT)]);
     try {
+      mkdirSync(join(root, ".kit", "owners"), { recursive: true });
       const before = checkOwnerHeartbeats(root, NOW);
       assert.equal(before.status, "warn");
       assert.match(before.detail, /memory: no heartbeat/);
       writeHeartbeat(root, "memory", "schedule", NOW);
       assert.equal(checkOwnerHeartbeats(root, NOW).status, "pass");
+    } finally {
+      rmTemp(root);
+    }
+  });
+
+  it("on a machine where no owner runs, checks only the person's confirmation", () => {
+    const root = repo([area("memory", AGENT)]);
+    try {
+      const row = checkOwnerHeartbeats(root, NOW);
+      assert.equal(row.status, "pass");
+      assert.match(row.detail, /no owner agent runs on this machine/);
+      const stale = repo([area("memory", { ...AGENT, confirmed: "2026-08-01" })]);
+      try {
+        const old = checkOwnerHeartbeats(stale, NOW);
+        assert.equal(old.status, "warn");
+        assert.match(old.detail, /last confirmed the owner on 2026-08-01/);
+        assert.doesNotMatch(old.detail, /no heartbeat/);
+      } finally {
+        rmTemp(stale);
+      }
     } finally {
       rmTemp(root);
     }
