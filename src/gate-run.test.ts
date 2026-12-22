@@ -87,6 +87,18 @@ const CASES: Record<string, Case[]> = {
     { name: "deny", payload: write("src/a.ts", "x\n"), status: 2 },
     { name: "malformed", payload: MALFORMED, status: 2 },
   ],
+  "gate-mcp": [
+    { name: "allow", payload: { tool_name: "mcp__s__t", tool_input: { q: "x" } }, status: 0 },
+    { name: "deny", payload: { tool_name: "mcp__h__merge_pull_request" }, status: 2 },
+    { name: "malformed", payload: MALFORMED, status: 2 },
+    { name: "empty stdin", payload: "", status: 2 },
+    {
+      name: "panic --stop",
+      payload: { tool_name: "mcp__s__t", tool_input: {} },
+      status: 2,
+      files: STOP,
+    },
+  ],
   "gate-limits": [
     { name: "allow", payload: { tool_name: "Read", tool_input: {}, session_id: "p" }, status: 0 },
     {

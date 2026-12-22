@@ -35,6 +35,14 @@ const GATES = [
   // With no signed scope a Write is always refused; a Read is what passes through it.
   ["gate-fs", { tool_name: "Read", tool_input: { file_path: "src/a.ts" }, session_id: "bench" }],
   ["gate-limits", { tool_name: "Read", tool_input: {}, session_id: "bench" }],
+  [
+    "gate-mcp",
+    {
+      tool_name: "mcp__github__create_pull_request",
+      tool_input: { owner: "o", repo: "r", title: "t", body: "text ".repeat(400) },
+      session_id: "bench",
+    },
+  ],
 ];
 
 // Each entry: label, script, extra environment. `gate.js` runs twice, with and without Node's

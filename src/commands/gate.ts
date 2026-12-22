@@ -596,3 +596,5 @@ async function gateEachCommand(
   if (await maybeAskGateBash(commands, gateFormat(), sessionIdOf(payload))) return true;
   return { checked, notes };
 }
+
+export { auditGateDeny, gateDeny, readHookPayload };

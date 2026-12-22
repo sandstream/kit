@@ -201,17 +201,21 @@ describe("kit gate-limits (compiled)", () => {
     assert.match(second.stderr, /started 1 agents \(limit 1\)/);
   });
 
-  it("trips max_consecutive_denies when gate-bash refuses each of two calls", (t) => {
-    const call = gateRepo(t, "max_consecutive_denies = 2");
-    const push = { command: "git push --force origin main" };
-    for (const id of ["toolu_1", "toolu_2"]) {
-      assert.equal(call("Bash", push, "gate-limits", id).status, 0);
-      assert.equal(call("Bash", push, "gate-bash", id).status, 2);
-    }
-    const third = call("Bash", push, "gate-limits", "toolu_3");
-    assert.equal(third.status, 2, third.stderr);
-    assert.match(third.stderr, /2 consecutive gate denials \(limit 2\)/);
-  });
+  for (const [gate, tool, input] of [
+    ["gate-bash", "Bash", { command: "git push --force origin main" }],
+    ["gate-mcp", "mcp__github__merge_pull_request", {}],
+  ] as const) {
+    it(`trips max_consecutive_denies when ${gate} refuses each of two calls`, (t) => {
+      const call = gateRepo(t, "max_consecutive_denies = 2");
+      for (const id of ["toolu_1", "toolu_2"]) {
+        assert.equal(call(tool, input, "gate-limits", id).status, 0);
+        assert.equal(call(tool, input, gate, id).status, 2);
+      }
+      const third = call(tool, input, "gate-limits", "toolu_3");
+      assert.equal(third.status, 2, third.stderr);
+      assert.match(third.stderr, /2 consecutive gate denials \(limit 2\)/);
+    });
+  }
 
   it("allows up to the limit, then refuses with exit 2", (t) => {
     const call = gateRepo(t, "max_tool_calls_per_session = 2");

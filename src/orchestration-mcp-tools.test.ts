@@ -17,6 +17,7 @@ import { parse as parseToml } from "smol-toml";
 
 import { installInstallGate, installInstallGateCodex } from "./agent-config.js";
 import { checkCodexHookTrust, codexGateHooks } from "./codex-hook-trust.js";
+import { MCP_GATE_MATCHER } from "./agent-config-mcp-gate.js";
 import { matcherSelects } from "./gate-bash-matcher.js";
 import {
   ORCHESTRATION_MCP_MATCHER,
@@ -188,7 +189,7 @@ describe("orchestration MCP tools: the installed matchers", () => {
       await installInstallGate(dir);
       assert.deepEqual(
         groups().map((g) => g.matcher),
-        ["Bash|PowerShell", ORCHESTRATION_MCP_MATCHER],
+        ["Bash|PowerShell", ORCHESTRATION_MCP_MATCHER, MCP_GATE_MATCHER],
       );
       // A gate wired before this change: the shell group only.
       writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [groups()[0]] } }));
@@ -197,7 +198,7 @@ describe("orchestration MCP tools: the installed matchers", () => {
       assert.match(r.detail ?? "", /MCP tools that start or steer an agent/);
       assert.deepEqual(
         groups().map((g) => g.matcher),
-        ["Bash|PowerShell", ORCHESTRATION_MCP_MATCHER],
+        ["Bash|PowerShell", ORCHESTRATION_MCP_MATCHER, MCP_GATE_MATCHER],
       );
       assert.match(groups()[1]!.hooks[0]!.command, /gate-bash/);
       assert.equal((await installInstallGate(dir)).action, "unchanged");
@@ -208,7 +209,7 @@ describe("orchestration MCP tools: the installed matchers", () => {
       assert.equal((await installInstallGate(dir)).action, "updated");
       assert.deepEqual(
         groups().map((g) => g.matcher),
-        ["Bash|PowerShell", ORCHESTRATION_MCP_MATCHER],
+        ["Bash|PowerShell", ORCHESTRATION_MCP_MATCHER, MCP_GATE_MATCHER],
       );
     } finally {
       rmTemp(dir);
@@ -227,19 +228,24 @@ describe("orchestration MCP tools: the installed matchers, Codex", () => {
         (
           parseToml(readFileSync(path, "utf8")) as { hooks: { PreToolUse: { matcher: string }[] } }
         ).hooks.PreToolUse.map((g) => g.matcher);
-      assert.deepEqual(matchers(), ["^Bash$", ORCHESTRATION_MCP_MATCHER]);
+      assert.deepEqual(matchers(), ["^Bash$", ORCHESTRATION_MCP_MATCHER, MCP_GATE_MATCHER]);
       const full = readFileSync(path, "utf8");
-      const bashOnly = full.slice(0, full.lastIndexOf("\n[[hooks.PreToolUse]]") + 1);
+      const bashOnly = full.slice(0, full.indexOf("\n[[hooks.PreToolUse]]", 5) + 1);
       writeFileSync(path, bashOnly);
       const before = codexGateHooks(bashOnly)[0]!.hash;
       await installInstallGateCodex(dir);
-      assert.deepEqual(matchers(), ["^Bash$", ORCHESTRATION_MCP_MATCHER]);
+      assert.deepEqual(matchers(), ["^Bash$", ORCHESTRATION_MCP_MATCHER, MCP_GATE_MATCHER]);
       assert.equal(codexGateHooks(readFileSync(path, "utf8"))[0]!.hash, before);
       // The block kit wrote before pogon's schedule stays (still trusted); the current one is added.
       const prior = readFileSync(path, "utf8").split(ORCHESTRATION_MCP_MATCHER).join(PRIOR_MATCHER);
       writeFileSync(path, prior);
       await installInstallGateCodex(dir);
-      assert.deepEqual(matchers(), ["^Bash$", PRIOR_MATCHER, ORCHESTRATION_MCP_MATCHER]);
+      assert.deepEqual(matchers(), [
+        "^Bash$",
+        PRIOR_MATCHER,
+        MCP_GATE_MATCHER,
+        ORCHESTRATION_MCP_MATCHER,
+      ]);
     } finally {
       rmTemp(dir);
     }

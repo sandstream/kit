@@ -162,6 +162,15 @@ Deterministic, fail-closed, zero-LLM:
   file or `-c` override rather than on the command line, and launchers that set the mode in their
   own settings (Orca, Paseo, T3 Code).
 
+  `gate-mcp` (`src/gate-mcp.ts`) reads every MCP tool call the model makes, in Claude Code and Codex.
+  It refuses arguments that hold a private key or a provider's token, with the detectors `kit check`
+  runs over tracked files, and names the kind of secret, never the value. It refuses a forge tool
+  that merges, arms auto-merge or approves, by the tool's name after the server's. Not covered: an
+  opaque bearer token or password, a JWT or a Google `AIza` key (public by design in client code),
+  an encoded or split secret, a forge tool of another name, a merge through a generic GraphQL or
+  HTTP tool, a call a widget makes itself (Codex's MCP Apps), what a server returns, and every other
+  harness.
+
   It refuses the GitHub actions a scoped token reaches, as it refuses a push to the default branch
   (`src/gh-token-actions.ts`): every `gh pr merge` (plain, `--auto` and `--admin` all land or queue
   a change on the base branch), `gh secret set|delete`, `gh variable set|delete`,
@@ -287,6 +296,7 @@ Most gates and limits exist but stay off until you turn them on. Measured on 7.6
 |---|---|---|---|
 | `gate-bash` (install gate, nested-agent and orchestration MCP tools) | **on** (`Bash\|PowerShell`) | **on** (`^Bash$`, once you trust the hook in Codex) | — |
 | `gate-env` (plaintext secrets into `.env*`) | **on** (`Write\|Edit\|NotebookEdit`) | not wired | Claude Code only |
+| `gate-mcp` (a secret in MCP tool arguments, a merge or approval through a forge's MCP tools) | **on** (`^mcp__.*`) | **on** (`^mcp__.*`, once you trust the hook in Codex) | — |
 | `gate-egress` (network outside the signed `[scope].egress`, shell commands and `WebFetch`) | off | off (`^Bash$` shell commands; `WebSearch` is hosted and cannot be hooked) | `kit agent-config --broker-gate`; for every project, `--user --broker-gate` (Codex: once you trust the hook in `/hooks`) |
 | `gate-fs` (writes outside the signed `[scope].fs`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
 | `gate-limits` (`max_session_minutes`, `max_tool_calls_per_session`, `max_child_agents`) | off, and no limit set | not wired | `kit agent-config --limits-gate` plus the limits under `[governance.agent]`, Claude Code only |
