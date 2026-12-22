@@ -63,10 +63,12 @@ function isGithubOwners(path: string): boolean {
 /** Whether `path` lies in a repository (a `.git` above it): a copy in a scratch directory does not. */
 function inRepository(path: string): boolean {
   if (!isAbsolute(path)) return true; // unknown counts as yes
-  for (let dir = posix.dirname(path); ; dir = posix.dirname(dir)) {
+  // Above `D:` posix.dirname gives `.`, which is wherever this process runs: stop before it.
+  for (let dir = posix.dirname(path); dir !== "."; dir = posix.dirname(dir)) {
     if (existsSync(posix.join(dir, ".git"))) return true;
-    if (posix.dirname(dir) === dir || dir === ".") return false;
+    if (posix.dirname(dir) === dir) return false;
   }
+  return false;
 }
 
 /** Where a path really lands when its directory, or the file, is a link; null when it does not exist. */

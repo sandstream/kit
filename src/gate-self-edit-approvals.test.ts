@@ -56,6 +56,11 @@ describe("an agent's Write or Edit of a file that says who must approve", () => 
     });
   }
 
+  it("leaves a Windows path outside every repository writable, on every platform", () => {
+    // The walk up from `Z:/x` ended in `.`, the directory the test runs in: a repository.
+    assert.equal(approvalWriteRefusal("Z:/kit-none/.claude/approvals.yml", repo), null);
+  });
+
   it("follows a linked directory", { skip: process.platform === "win32" && "symlinks" }, () => {
     symlinkSync(join(repo, ".claude"), join(repo, "alias"));
     assert.notEqual(approvalWriteRefusal("alias/approvals.yml", repo), null);
