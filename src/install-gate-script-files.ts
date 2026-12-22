@@ -121,13 +121,16 @@ export function takeHeredocs(command: string): { text: string; written: string[]
 }
 
 /** What changes the file before the shell runs it, when kit does not know its new text, or null. */
-function changedFirst(ref: ScriptRef, missing: boolean): FileChange | null {
+function changedFirst(ref: ScriptRef, depth: number, read: ScriptRead["kind"]): FileChange | null {
   const change = ref.changed;
   if (!change || change.body !== null) return null;
+  // `echo … >> x`: kit has read the file and what is added. Typed, that stays a refusal.
+  if (depth > 0 && change.added !== undefined && read === "text") return null;
   // `tar xzf t.tgz && ./tool`, `curl -o tool … && ./tool`: a program from an archive or a download,
   // which needs a triage receipt of its own (install-gate-release).
   const fetched = change.path === null || change.by === "curl" || change.by === "wget";
-  if (missing && fetched && ref.use === "direct" && !SCRIPT_NAME.test(ref.path!)) return null;
+  if (read === "missing" && fetched && ref.use === "direct" && !SCRIPT_NAME.test(ref.path!))
+    return null;
   return change;
 }
 
@@ -140,11 +143,14 @@ function onPath(ref: ScriptRef): string {
   return dirs.map((d) => join(d, ref.word)).find((p) => existsSync(p)) ?? path;
 }
 
-/** The text the command itself writes to the script, or the file as it is. */
+/** The text the command itself writes to the script, or the file as it is, with what it adds. */
 function textOf(ref: ScriptRef, path: string, chmod: boolean): ScriptRead {
-  const body = ref.changed?.body ?? null;
-  if (body === null) return readScript(onPath(ref), ref.use, chmod);
-  return { kind: "text", ...cutToSize(body), real: path };
+  const { body = null, added } = ref.changed ?? {};
+  if (body !== null) return { kind: "text", ...cutToSize(body), real: path };
+  const read = readScript(onPath(ref), ref.use, chmod);
+  if (added === undefined) return read;
+  if (read.kind === "missing") return { kind: "text", ...cutToSize(added), real: path };
+  return read.kind === "text" ? { ...read, text: read.text + added } : read;
 }
 
 /** `python3 -m venv .venv && . .venv/bin/activate`: a file venv writes from its own template. */
@@ -169,14 +175,17 @@ interface Entry {
   paths: string[];
 }
 
-/** The text the command gave `path`, or null: never written, or by something kit cannot read. */
-const knownText = (written: Written | null, path: string): string | null =>
-  lastWrite(written, path)?.body ?? null;
+/** What the command did to the file: gave it a text, added one, or something kit cannot read. */
+function effect(change: FileChange | null): string {
+  if (!change?.path) return "";
+  if (change.body !== null) return `=${change.body}`;
+  return change.added === undefined ? "?" : `+${change.added}`;
+}
 
 /** Would reading the script again find the same text behind each script it leads to? */
 const sameTexts = (entry: Entry, written: Written | null): boolean =>
   entry.written === written ||
-  entry.paths.every((p) => knownText(entry.written, p) === knownText(written, p));
+  entry.paths.every((p) => effect(lastWrite(entry.written, p)) === effect(lastWrite(written, p)));
 
 class Collector {
   readonly runs: ScriptRun[] = [];
@@ -228,10 +237,12 @@ class Collector {
     this.paths.push(ref.path);
     const read = textOf(ref, ref.path, from.chmod);
     if (read.kind === "skip") return; // not a shell script, so not this gate's, changed or not
-    const change = changedFirst(ref, read.kind === "missing");
+    const change = changedFirst(ref, depth, read.kind);
     if (change?.path && depth === 0) return void this.runs.push(writtenFirst(ref.word, change.by));
     if (change) this.unread(ref, `is or may be changed by \`${change.by}\` before it runs`);
-    if (change?.path) return; // the text on disk is not the text that runs
+    // The text on disk is not the text that runs. After a write of the typed command it is read all
+    // the same: a danger in it is refused, as it is without that write.
+    if (change?.path && !ref.earlier) return;
     if (read.kind === "text") return this.enter(ref, read, depth);
     if (read.kind === "unreadable") return this.unread(ref, read.why);
     const why = change ? null : missingFile(ref, from.text);
@@ -246,7 +257,7 @@ class Collector {
     const { scope } = ref;
     if (ref.use === "source") this.share(ref.word, read.text);
     // Text the command gave the script is part of the key: the file may be written and run again.
-    const key = `${read.real}\0${scope.dir ?? ""}\0${ref.changed?.body ?? ""}`;
+    const key = `${read.real}\0${scope.dir ?? ""}\0${effect(ref.changed)}`;
     const entries = this.entered.get(key) ?? [];
     if (entries.some((entry) => sameTexts(entry, ref.written))) return;
     const entry: Entry = { written: ref.written, paths: [] };
@@ -504,7 +515,8 @@ async function gateScripts<V extends Verdict>(
   const notes = [...(verdict.notes ?? [])];
   const unread: Unread[] = [];
   const runs = commandScripts(command, cwd);
-  const all = [command, ...runs.flatMap((run) => ("text" in run ? [run.text] : []))];
+  // A script read twice names its functions once.
+  const all = [...new Set([command, ...runs.flatMap((run) => ("text" in run ? [run.text] : []))])];
   for (const run of runs) {
     if ("refused" in run) return { ...verdict, ...run.refused, block: true };
     if ("unread" in run) {

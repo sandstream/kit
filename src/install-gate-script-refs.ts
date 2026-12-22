@@ -57,6 +57,8 @@ export interface ScriptRef {
   scope: Scope;
   /** What the same text did to this path, or to the whole tree, before running it. */
   changed: FileChange | null;
+  /** `changed` is a write of an earlier text, one that led to this script. */
+  earlier: boolean;
   /** Every file written before it runs, by this text and by the ones that led to it. */
   written: Written | null;
   /** The text tests that the file exists before it uses it (`[ -f x ] && . x`). */
@@ -174,18 +176,20 @@ class Walk {
   /** Writing the same text again changes nothing: a script read before need not be read again. */
   private write(change: FileChange): void {
     const last = change.path === null ? null : lastWrite(this.written, change.path, this.inherited);
-    if (last?.path === change.path && last.body === change.body) return;
+    const same = last?.path === change.path && last.body === change.body;
+    if (same && last.added === change.added) return;
     this.written = { change, before: this.written };
   }
 
   /**
-   * What changed `path` before this point. For a file only an earlier text wrote, that counts when
-   * kit knows the text; otherwise the file is read as it is.
+   * What changed `path` before this point. A write of an earlier text counts when it names the file:
+   * after `git pull` or `tar x`, which may change any file, the file is read as it is.
    */
-  private changed(path: string): FileChange | null {
+  private changed(path: string): Pick<ScriptRef, "changed" | "earlier"> {
     const own = lastWrite(this.written, path, this.inherited);
-    const earlier = own ? null : lastWrite(this.inherited, path);
-    return own ?? (earlier?.body == null ? null : earlier);
+    if (own) return { changed: own, earlier: false };
+    const change = lastWrite(this.inherited, path);
+    return { changed: change?.path ? change : null, earlier: true };
   }
 
   /** What `echo` or `printf` writes, or null when a word of it is unknown. */
@@ -200,9 +204,11 @@ class Walk {
   /** `>>`: the text goes after what the command wrote to the file before, when kit knows that. */
   private added(change: FileChange): FileChange {
     const last = change.path === null ? null : lastWrite(this.written, change.path);
-    const before = last?.body ?? null;
-    const known = change.path !== null && change.body !== null && before !== null;
-    return { ...change, body: known ? before + change.body : null };
+    if (change.path === null || change.body === null) return { ...change, body: null };
+    if (typeof last?.body === "string") return { ...change, body: last.body + change.body };
+    // The file as it was, and what is added to it; unknown once something else wrote it.
+    const added = last === null ? "" : last.added;
+    return { ...change, body: null, added: added === undefined ? added : added + change.body };
   }
 
   private values(raw: string | undefined, at: Place): string[] | null {
@@ -327,7 +333,8 @@ class Walk {
   private unknown(use: ScriptUse, word: string, scope: Scope): void {
     const at = copyScope(scope);
     const { written } = this;
-    this.refs.push({ use, word, path: null, scope: at, changed: null, written, guarded: false });
+    const none = { changed: null, earlier: false, guarded: false };
+    this.refs.push({ use, word, path: null, scope: at, written, ...none });
   }
 
   private ref(use: ScriptUse, raw: string, at: Place): void {
@@ -340,17 +347,10 @@ class Walk {
         this.unknown(use, word, at.scope);
         continue;
       }
-      const changed = this.changed(path);
       const guarded = this.guards.has(path);
-      this.refs.push({
-        use,
-        word,
-        path,
-        scope: copyScope(at.scope),
-        changed,
-        written: this.written,
-        guarded,
-      });
+      const scope = copyScope(at.scope);
+      const { written } = this;
+      this.refs.push({ use, word, path, scope, ...this.changed(path), written, guarded });
     }
   }
 }

