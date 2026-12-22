@@ -44,7 +44,7 @@ const COPIES = setOf("cp copy cpi copy-item install ln rsync");
 /** Editors that write their operands only with an in-place option. */
 const EDITS_IN_PLACE = setOf("sed gsed perl ruby awk gawk yq");
 const IN_PLACE = /^(?:-[a-zA-Z0-9]*i|--in-place|--inplace)/;
-const OUTPUT_OPTION = setOf("curl wget sort");
+const OUTPUT_OPTION = setOf("curl wget sort dd");
 const INTERPRETERS = /^(?:python[\d.]*|node|nodejs|deno|bun|perl|ruby|php)$/;
 const HEADS = new Set([
   ...CHANGES_OPERANDS,
@@ -52,7 +52,7 @@ const HEADS = new Set([
   ...COPIES,
   ...EDITS_IN_PLACE,
   ...OUTPUT_OPTION,
-  ...setOf("dd git find python python3 node nodejs deno bun php"),
+  ...setOf("git find python python3 node nodejs deno bun php"),
 ]);
 
 const operands = (args: readonly string[]): string[] =>
@@ -137,6 +137,9 @@ function landsOn(args: readonly string[], cwd: string | null): string | null {
   return null;
 }
 
+const movedFile = (args: readonly string[], cwd: string | null): string | null =>
+  first(operands(args), (w) => removed(w, cwd)) ?? landsOn(args, cwd);
+
 /** The value of `-o f`, `-O f`, `-of`, `--output=f`, `of=f`. */
 function outputFiles(args: readonly string[]): string[] {
   return args.flatMap((a, i) => {
@@ -149,23 +152,24 @@ function outputFiles(args: readonly string[]): string[] {
 /** Refs whose copy of the file is the reviewed one: taking it back undoes a change. */
 const REVIEWED_REF = /^(?:HEAD|@|(?:(?:origin|upstream)\/)?(?:main|master|HEAD))$/;
 
-function gitChange(words: readonly string[], cwd: string | null): string | null {
+/** A git command's subcommand and arguments, and the directory `-C` moves it to. */
+function gitParts(
+  words: readonly string[],
+  cwd: string | null,
+): { sub: string; args: string[]; at: string | null } {
   let i = 1;
   let at = cwd;
-  while (i < words.length && words[i]!.startsWith("-")) {
-    if (words[i] === "-C") {
-      const dir = words[i + 1] ?? ".";
-      at = at === null && !dir.startsWith("/") ? null : posix.resolve(at ?? "/", dir);
-    }
-    i += words[i] === "-C" || words[i] === "-c" ? 2 : 1;
+  for (; words[i]?.startsWith("-"); i++) {
+    if (words[i] === "-C") at = at === null ? null : posix.resolve(at, words[i + 1] ?? ".");
+    if (words[i] === "-C" || words[i] === "-c") i++;
   }
-  const sub = words[i];
-  const args = words.slice(i + 1);
-  if (sub === "rm" || sub === "mv") {
-    return (
-      first(operands(args), (w) => removed(w, at)) ?? (sub === "mv" ? landsOn(args, at) : null)
-    );
-  }
+  return { sub: words[i] ?? "", args: words.slice(i + 1), at };
+}
+
+function gitChange(words: readonly string[], cwd: string | null): string | null {
+  const { sub, args, at } = gitParts(words, cwd);
+  if (sub === "rm") return first(operands(args), (w) => removed(w, at));
+  if (sub === "mv") return movedFile(args, at);
   if (sub !== "checkout" && sub !== "restore") return null;
   const ref = foreignRef(sub, args);
   return ref ? first(operands(args), (w) => (w === ref ? null : named(w, at))) : null;
@@ -220,7 +224,7 @@ function codeChange(code: string, cwd: string | null): string | null {
 
 function operandChange(head: string, args: readonly string[], cwd: string | null): string | null {
   if (CHANGES_OPERANDS.has(head)) return first(operands(args), (w) => removed(w, cwd));
-  if (MOVES.has(head)) return first(operands(args), (w) => removed(w, cwd)) ?? landsOn(args, cwd);
+  if (MOVES.has(head)) return movedFile(args, cwd);
   if (COPIES.has(head)) return landsOn(args, cwd);
   if (EDITS_IN_PLACE.has(head) && args.some((a) => IN_PLACE.test(a))) {
     return first(operands(args), (w) => named(w, cwd));
@@ -228,25 +232,24 @@ function operandChange(head: string, args: readonly string[], cwd: string | null
   return null;
 }
 
+/** Redirect targets and a copier's destination; `echo x>f` glues the operator to a word. */
+function redirectedFile(words: readonly string[], cwd: string | null): string | null {
+  const glued = words
+    .filter((w) => /^[^\s>]+>+[^\s>&]+$/.test(w))
+    .map((w) => w.replace(/^.*>/, ""));
+  return first([...writtenTargets(words), ...glued], (w) => named(w, cwd));
+}
+
 /** The protected file one command's words change (wrappers already removed), or null. */
 function changedFile(words: readonly string[], cwd: string | null): string | null {
   const head = bin(words[0] ?? "");
   const args = words.slice(1);
-  // `echo x>f`: the operator is glued to the word before it.
-  const glued = words.flatMap((w) =>
-    /^[^\s>]+>+[^\s>&]+$/.test(w) ? [w.replace(/^.*>/, "")] : [],
-  );
-  const direct =
-    first([...writtenTargets(words), ...glued], (w) => named(w, cwd)) ??
-    operandChange(head, args, cwd);
+  const direct = redirectedFile(words, cwd) ?? operandChange(head, args, cwd);
   if (direct) return direct;
-  if (OUTPUT_OPTION.has(head) || head === "dd") {
-    return first(outputFiles(args), (w) => named(w, cwd));
-  }
   if (head === "git") return gitChange(words, cwd);
   if (head === "find") return findChange(args, cwd);
-  if (INTERPRETERS.test(head)) return first(args, (a) => codeChange(a, cwd));
-  return null;
+  if (OUTPUT_OPTION.has(head)) return first(outputFiles(args), (w) => named(w, cwd));
+  return INTERPRETERS.test(head) ? first(args, (a) => codeChange(a, cwd)) : null;
 }
 
 const READER = {
