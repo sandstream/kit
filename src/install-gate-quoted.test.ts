@@ -15,7 +15,7 @@ describe("quotedCommandBodies", () => {
     ["corepack pnpm@9 dlx --call='%'", `npm i a #${long}`],
   ] as const)
     it(`reads the whole string: ${carrier}`, () => {
-      assert.ok(quotedCommandBodies(carrier.replace("%", body)).includes(body));
+      assert.ok(quotedCommandBodies(carrier.split("%").join(body)).includes(body));
     });
 
   it("reads a command that stands after long filler in the same string", () => {
