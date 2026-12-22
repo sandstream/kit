@@ -13,7 +13,7 @@
 import { join } from "node:path";
 import { launchdPlist } from "./watch.js";
 
-export const EVERY_MINUTES = 5;
+const EVERY_MINUTES = 5;
 const NAME = "kit-pr-worker";
 
 export type Scheduler = "launchd" | "systemd" | "cron" | "schtasks";

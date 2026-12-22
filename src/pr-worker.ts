@@ -110,7 +110,10 @@ export function readState(paths: WorkerPaths): WorkerState | null {
 }
 
 export function readLast(paths: WorkerPaths): LastRun | null {
-  return readJson(paths.last) as LastRun | null;
+  const last = readJson(paths.last);
+  if (!last || ![last.at, last.result, last.detail].every((x) => typeof x === "string"))
+    return null;
+  return last as unknown as LastRun;
 }
 
 export function writePrivate(path: string, content: string | Buffer): void {
@@ -146,7 +149,7 @@ async function git(checkout: string, env: NodeJS.ProcessEnv, ...args: string[]) 
 }
 
 /** Why the checkout is not a clean checkout of the default branch of `repo`, or null. */
-export async function checkoutProblem(
+async function checkoutProblem(
   checkout: string,
   state: Pick<WorkerState, "repo" | "branch">,
   env: NodeJS.ProcessEnv,

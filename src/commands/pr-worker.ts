@@ -136,10 +136,10 @@ async function preconditions(repo: string, agents: WorkerAgent[]): Promise<Found
   const facts = login ? await gh(`repos/${repo}`, "[.default_branch, .permissions.push]") : "";
   const [branch, push] = facts.startsWith("[") ? (JSON.parse(facts) as unknown[]) : [];
   const system = await scheduler(env);
-  const node = Number(process.versions.node.split(".")[0]);
+  const major = Number.parseInt(process.versions.node, 10);
   const npx = /[\\/]_npx[\\/]/.test(process.argv[1] ?? "");
   const rows: [ok: boolean, name: string, fix: string][] = [
-    [node >= 22, `Node.js 22 or later (${process.versions.node})`, "install a newer Node.js"],
+    [major >= 22, `Node.js 22 or later (${process.versions.node})`, "install a newer Node.js"],
     [!npx, "kit installed", "npx keeps kit in a cache: run `npm i -g sandstream-kit` first"],
     [has("git") !== null, "git", "install git"],
     [login !== "", `GitHub CLI signed in${login && ` as ${login}`}`, "run `gh auth login`"],
