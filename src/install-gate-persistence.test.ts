@@ -15,7 +15,8 @@ import { persistenceCommand } from "./install-gate-persistence.js";
 import { NEXT_STEPS } from "./install-gate-next-step.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
-const CLI = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
+/** The entry the hooks run: the same answer as cli.js (gate-run.test.ts), at under half its CPU time. */
+const GATE = join(dirname(fileURLToPath(import.meta.url)), "gate.js");
 const RUN = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
 const REFUSED: [command: string, kind: RegExp][] = [
@@ -93,7 +94,7 @@ before(() => {
 after(() => rmTemp(dir));
 
 function gate(payload: unknown) {
-  return spawnSync(process.execPath, [CLI, "gate-bash"], {
+  return spawnSync(process.execPath, [GATE, "gate-bash"], {
     input: JSON.stringify(payload),
     cwd: dir,
     encoding: "utf-8",
@@ -110,7 +111,7 @@ function gate(payload: unknown) {
   });
 }
 
-describe("persistence gate: start-up and schedule entries, every harness (compiled CLI)", () => {
+describe("persistence gate: start-up and schedule entries, every harness (compiled gate)", () => {
   const step = NEXT_STEPS["installs persistence"].agent;
   for (const [command, kind] of REFUSED) {
     it(`refuses: ${command}`, () => {
