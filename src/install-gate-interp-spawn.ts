@@ -26,6 +26,7 @@
  */
 import { bin } from "./install-gate-hooks.js";
 import { nodeNames, pythonNames } from "./install-gate-interp-names.js";
+import { backtickSpans } from "./install-gate-substitutions.js";
 import { INLINE } from "./install-gate-token-reads.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import {
@@ -232,8 +233,8 @@ function commandOf(items: Item[], execForm: boolean): string | null {
 export function quotedCommands(code: string, lang: Lang): { text: string; index: number }[] {
   if (lang !== "perl" && lang !== "ruby" && lang !== "php") return [];
   const out: { text: string; index: number }[] = [];
-  for (const m of code.matchAll(/`([^`]{1,2000})`/g)) {
-    if (out.push({ text: m[1]!, index: m.index }) > MAX_CALLS) return out;
+  for (const span of backtickSpans(code)) {
+    if (out.push(span) > MAX_CALLS) return out;
   }
   for (const m of code.matchAll(/(?<![\w$])(?:qx|%x)\s*([({[])/g)) {
     const from = m.index + m[0].length;
