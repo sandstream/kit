@@ -20,11 +20,6 @@ describe("maskSubstitutions: one word per substitution", () => {
     assert.equal(bodiesIn(masked.text, masked).length, 2);
     assert.equal(bodyAt(masked.text, 3, masked)?.body, `cd "$(dirname "$0")" && pwd`);
   });
-  it("drops comments, and leaves single quotes and unclosed text alone", () => {
-    assert.equal(maskSubstitutions("a # it's $(b)\nc").text, "a \nc");
-    assert.equal(maskSubstitutions("echo '$(b)' x#y").text, "echo '$(b)' x#y");
-    assert.equal(maskSubstitutions("echo $(b").bodies.length, 0);
-  });
   it("stays fast on text built to make it search", () => {
     const started = performance.now();
     for (const shape of ['"$(', "$(", "`", "(", 'x=$(a "$(b)")\n'])

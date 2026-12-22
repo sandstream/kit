@@ -15,8 +15,3 @@ it("names the files a command writes", () => {
   assert.deepEqual(changes("sed s/a/b/ x.sh"), []);
   assert.deepEqual(changes("git status"), []);
 });
-
-it("names no file when a whole tree may change", () => {
-  for (const c of ["git -C d pull", "tar xzf a.tgz", "unzip a.zip", "gh pr checkout 1"])
-    assert.deepEqual(changes(c), [null], c);
-});

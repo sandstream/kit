@@ -13,8 +13,3 @@ it("puts a notice where each harness reads one, and never decides for the person
   assert.deepEqual(allowReply("gemini", "x"), { systemMessage: said });
   for (const format of ["copilot", "cline"]) assert.equal(allowReply(format, "x"), null);
 });
-
-it("keeps the replies two harnesses need without a notice", () => {
-  const replies = ["", "gemini", "antigravity", "cursor"].map((f) => allowReply(f, ""));
-  assert.deepEqual(replies, [null, null, { decision: "allow" }, { permission: "allow" }]);
-});

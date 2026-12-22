@@ -285,9 +285,15 @@ interface Unread {
   where?: () => Promise<string>;
 }
 
+/** A script's name on one line, as short as a name should be. */
+const shown = (name: string): string => {
+  const line = name.replace(/\s+/g, " ").trim();
+  return line.length > 80 ? `${line.slice(0, 77)}...` : line;
+};
+
 /** One notice for all of them: the first with its line, the rest as a count per script. */
 async function noticeOf(unread: readonly Unread[]): Promise<string | undefined> {
-  const [first, ...rest] = unread;
+  const [first, ...rest] = unread.map((u) => ({ ...u, name: shown(u.name) }));
   if (!first) return undefined;
   const at = first.where ? `${first.name}, ${await first.where()}:` : first.name;
   const names = [...new Set(rest.map((u) => u.name))].slice(0, 5).join(", ");

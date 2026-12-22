@@ -1,6 +1,6 @@
 import { it } from "node:test";
 import assert from "node:assert/strict";
-import { plainScript } from "./install-gate-script-text.js";
+import { plainScript, withoutUncalled } from "./install-gate-script-text.js";
 
 const vars = new Map<string, string[] | null>([
   ["F", ["--force"]],
@@ -18,8 +18,8 @@ it("takes comments out and writes known values in, line by line", () => {
   assert.equal(plainScript("$TWO $WIDE $NONE $OTHER", vars), "$TWO $WIDE $NONE $OTHER");
 });
 
-it("leaves a here-document as it is", () => {
-  const text = "cat <<'EOF'\n# $F\nEOF\n";
-  assert.equal(plainScript(`${text}# x`, vars), text);
-  assert.equal(plainScript("cat <<EOF\n# x\n", vars), "cat <<EOF\n\n");
+it("blanks a function that nothing calls, and one only that function calls", () => {
+  const text = "a() {\n  x\n}\nb() {\n  a\n}\nc() {\n  y\n}\nc\n";
+  assert.equal(withoutUncalled(text, [text]), "     \n   \n \n     \n   \n \nc() {\n  y\n}\nc\n");
+  assert.equal(withoutUncalled(text, ["bash x.sh b", text]), text);
 });

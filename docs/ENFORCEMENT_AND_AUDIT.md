@@ -81,6 +81,10 @@ Deterministic, fail-closed, zero-LLM:
   the body really runs and is still gated — a quoted delimiter expands nothing, so the identical
   body is inert.
 
+  It also reads the script files a command runs (`bash x.sh`, `source x.sh`, `./x.sh`). There it
+  refuses the dangerous actions it can name and only gives a notice of what it cannot read:
+  [Install gate boundaries](INSTALL_GATE.md#script-files-a-command-runs).
+
   A command that arrives as a list of words (`["bash", "-lc", "curl … | sh"]`) is read as the
   same argv a shell would build: each word is quoted before the gate parses it, so the `-c`/`-lc`
   script stays one word and is followed like the string form, and a word such as `"x; npm i y"`
@@ -228,8 +232,8 @@ Deterministic, fail-closed, zero-LLM:
   command (`git commit -m`, `grep`, `echo`). There is no agent-side allow: the refusal asks the
   person to run it. Copied "improved" skills ran these through a side-loaded DLL (kit-research
   `trojanpony-fake-improved-skills-vs-kit`); the same list is a critical finding in a skill's
-  scripts under `kit triage skill`. Not covered: the same change made through a script file the
-  agent writes and then runs (the gate reads the command line, not the file), Group Policy
+  scripts under `kit triage skill`. A shell script the command runs is
+  read too. Not covered: the same change made through a script in another language, Group Policy
   editors, and third-party antivirus products' own CLIs.
   On Linux it also refuses host tampering (`src/install-gate-tamper-linux.ts`, kit-research
   `weak-password-honeypot-xorddos-vs-kit`): a system service stopped, disabled or masked, the
