@@ -25,6 +25,15 @@
  * when it started; any other tool call; `claude --version`, `codex login` or `gemini --help` in
  * Bash. Codex's own sub-agent tools are not seen: kit installs this gate for Claude Code only.
  *
+ * Consecutive denies (`max_consecutive_denies`) count tool calls, not gate refusals. gate-limits
+ * runs beside the other gates of the same call, in either order, so the state keeps the open call
+ * (`lastCall`, keyed by `toolCallKey`) apart from the closed streak (`denyStreak`). A refusal marks
+ * the open call denied, however many gates refuse it; a new call key closes the open call, which
+ * adds one to the streak if it was denied and resets it if not. gate-limits decides from closed
+ * calls only. Without a `tool_use_id` in the payload, the key is a fingerprint of tool and input,
+ * which a retried call repeats, so each gate-limits run opens a new call: that case assumes
+ * gate-limits runs before the other gates of the call.
+ *
  * The decision is pure (`decideSessionLimits`); the state file is best-effort. Two tool calls of
  * one session running at the same moment can both be counted from the same state, so a limit can
  * be passed by the number of parallel calls. A payload without a session id is not counted.
@@ -52,7 +61,39 @@ export interface SessionState {
   agents: number;
   lastCallHash?: string;
   repeatStreak?: number;
+  /** Denied calls in a row, among calls already closed. */
   denyStreak?: number;
+  /** The open tool call: its `toolCallKey`, and whether a gate refused it. */
+  lastCall?: { id: string; denied: boolean };
+}
+
+/**
+ * The key one tool call shares across every gate it passes: `id:<tool_use_id>`, or without one
+ * `fp:<fingerprint of tool and input>`. Pure.
+ */
+export function toolCallKey(payload: unknown): string {
+  const p = (payload ?? {}) as { tool_use_id?: unknown; tool_name?: unknown; tool_input?: unknown };
+  if (typeof p.tool_use_id === "string" && p.tool_use_id !== "") return `id:${p.tool_use_id}`;
+  return `fp:${callFingerprint(typeof p.tool_name === "string" ? p.tool_name : "", p.tool_input)}`;
+}
+
+/**
+ * The deny state once the call `key` is seen: the open call is closed when `key` is another call,
+ * or always when `alwaysNew` (gate-limits without a tool_use_id). Pure.
+ */
+function denyStateFor(
+  current: SessionState,
+  key: string,
+  alwaysNew: boolean,
+): Pick<SessionState, "denyStreak" | "lastCall"> {
+  const open = current.lastCall;
+  if (open && open.id === key && !alwaysNew)
+    return { denyStreak: current.denyStreak, lastCall: open };
+  const streak = current.denyStreak ?? 0;
+  return {
+    denyStreak: open === undefined ? current.denyStreak : open.denied ? streak + 1 : 0,
+    lastCall: { id: key, denied: false },
+  };
 }
 
 /** Tools that start another agent; `Workflow` starts at least one (see the header). */
@@ -183,7 +224,7 @@ function quotaRefusal(
   if (limits.maxSessionMinutes !== undefined && minutes >= limits.maxSessionMinutes) {
     return `the session has run ${Math.floor(minutes)} min (limit ${limits.maxSessionMinutes})`;
   }
-  const denies = current.denyStreak ?? 0;
+  const denies = current.denyStreak ?? 0; // closed calls only (see the header)
   if (limits.maxConsecutiveDenies !== undefined && denies >= limits.maxConsecutiveDenies) {
     return `the session hit ${denies} consecutive gate denials (limit ${limits.maxConsecutiveDenies})`;
   }
@@ -218,7 +259,16 @@ function applyRepeatBreaker(
   return null;
 }
 
-/** The refusal for this call, or the state after counting it. Pure. */
+/**
+ * The state as gate-limits sees it for the call `key` (`toolCallKey`): the open call is closed
+ * when `key` is another call, or always for a key without a tool_use_id (see the header). Pure.
+ */
+export function openToolCall(state: SessionState | null, key: string, now: Date): SessionState {
+  const current = state ?? { start: now.toISOString(), calls: 0, agents: 0 };
+  return { ...current, ...denyStateFor(current, key, !key.startsWith("id:")) };
+}
+
+/** The refusal for this call, or the state after counting it; run `openToolCall` first. Pure. */
 export function decideSessionLimits(
   limits: SessionLimits,
   state: SessionState | null,
@@ -237,18 +287,31 @@ export function decideSessionLimits(
   };
   const repeat = applyRepeatBreaker(limits, current, next, tool, input);
   if (repeat) return { refuse: repeat };
-  if (limits.maxConsecutiveDenies !== undefined || current.denyStreak !== undefined) {
-    next.denyStreak = 0;
-  }
+  if (current.denyStreak !== undefined) next.denyStreak = current.denyStreak;
+  if (current.lastCall) next.lastCall = current.lastCall;
   return { next };
 }
 
-/** Increment the session's consecutive-deny streak (best-effort, called on PreToolUse denies). */
-export function recordSessionDeny(home: string, sessionId: string, now = new Date()): void {
+/**
+ * Mark the tool call `callKey` denied (best-effort, called on PreToolUse denies). A second gate
+ * refusing the same call changes nothing; a deny for a call gate-limits has not opened yet closes
+ * the open one first.
+ */
+export function recordSessionDeny(
+  home: string,
+  sessionId: string,
+  callKey: string,
+  now = new Date(),
+): void {
   try {
     const path = sessionStatePath(home, sessionId);
     const current = readSessionState(path) ?? { start: now.toISOString(), calls: 0, agents: 0 };
-    writeSessionState(path, { ...current, denyStreak: (current.denyStreak ?? 0) + 1 });
+    const deny = denyStateFor(current, callKey, false);
+    writeSessionState(path, {
+      ...current,
+      denyStreak: deny.denyStreak ?? 0,
+      lastCall: { id: callKey, denied: true },
+    });
   } catch {
     /* best-effort: never change a gate verdict */
   }
@@ -275,6 +338,10 @@ export function readSessionState(path: string): SessionState | null {
     }
     if (Number.isSafeInteger(parsed.denyStreak) && (parsed.denyStreak as number) >= 0) {
       state.denyStreak = parsed.denyStreak;
+    }
+    const last = parsed.lastCall as { id?: unknown; denied?: unknown } | undefined;
+    if (last && typeof last.id === "string" && typeof last.denied === "boolean") {
+      state.lastCall = { id: last.id, denied: last.denied };
     }
     return state;
   } catch {

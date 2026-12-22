@@ -7,7 +7,8 @@
  * production deploy and a package publish. Cloud deletions (`aws s3 rb`, `sam delete`, …) and
  * `terraform apply|destroy -auto-approve` are read in `install-gate-cloud`; database drops, resets
  * and flushes, and `kubectl delete namespace`, in `install-gate-data`.
- * Deploys, production and preview, are read in `install-gate-deploys`.
+ * Deploys, production and preview, are read in `install-gate-deploys`, and mobile store
+ * submissions in `install-gate-stores`.
  * The owner chose the strict option: an agent does not run them. The gate names the command and
  * the class, and the agent's own safe next step where one exists (a push to the default branch:
  * push a branch and open a pull request; `src/install-gate-next-step.ts`); only where none exists
@@ -54,6 +55,7 @@ import { installScriptBypass, installScriptBypassReason } from "./install-gate-s
 import { sharedStash } from "./install-gate-stash.js";
 import { dirtyRemoval } from "./install-gate-rm-dirty.js";
 import { DEPLOYS, PREVIEW, previewReason } from "./install-gate-deploys.js";
+import { CARRIERS, carriedCommand, STORES } from "./install-gate-stores.js";
 import { resolve } from "node:path";
 import { NEXT_STEPS, type Refusal, type RefusalClass } from "./install-gate-next-step.js";
 import {
@@ -360,6 +362,7 @@ function publishes(tool: string, args: string[]): Irreversible | null {
 }
 
 const PACKAGE_MANAGERS = new Set(["npm", "pnpm", "yarn", "bun"]);
+const STORE_CLIS = new Map(STORES);
 
 /** `npm publish`, or `pnpm dlx vercel --prod`: the runner's tail is a command. */
 function packageManager(
@@ -370,6 +373,8 @@ function packageManager(
 ): Irreversible | null {
   const sub = first(args);
   if (DATA_CLIS.has(sub)) return dataIrreversible(sub, args.slice(args.indexOf(sub) + 1)); // `yarn prisma …`
+  const store = STORE_CLIS.get(sub); // `yarn eas submit`: the project's own copy
+  if (store) return store(args.slice(args.indexOf(sub) + 1));
   if (!RUNNER_SUBCOMMANDS.has(sub)) return publishes(tool, args);
   return depth >= MAX_DEPTH ? null : wrapped(args.slice(args.indexOf(sub) + 1), depth, dirs);
 }
@@ -385,6 +390,7 @@ function knownHead(head: string): boolean {
     head === "rm" ||
     WINDOWS_REMOVERS.has(head) ||
     DEPLOYS.has(head) ||
+    CARRIERS.has(head) ||
     PACKAGE_MANAGERS.has(head) ||
     CLOUD_CLIS.has(head) ||
     DATA_CLIS.has(head) ||
@@ -399,8 +405,14 @@ function wrapped(
   dirs?: PushDirs,
   fromStdin = false,
 ): Irreversible | null {
-  const k = args.findIndex((a) => knownHead(headOf(a)));
-  return k < 0 ? null : wordsFound(args.slice(k), depth + 1, dirs, false, fromStdin);
+  for (let k = 0; k < args.length; k++) {
+    const head = headOf(args[k]!);
+    if (!knownHead(head)) continue;
+    const found = wordsFound(args.slice(k), depth + 1, dirs, false, fromStdin);
+    // `sudo -u fastlane git push --force`: a store tool's name may be another option's value.
+    if (found || !(STORE_CLIS.has(head) || CARRIERS.has(head))) return found;
+  }
+  return null;
 }
 
 /** A shell's command string is run: read each multi-word argument as a command. */
@@ -429,8 +441,9 @@ function wordsFound(
   if (deploy) return deploy(args);
   if (PACKAGE_MANAGERS.has(head)) return packageManager(head, args, depth, dirs);
   if (CLOUD_CLIS.has(head)) return cloudIrreversible(head, args);
-  if (DATA_CLIS.has(head)) return dataIrreversible(head, args);
-  return nestedFound(head, args, depth, dirs, fromStdin);
+  // `bundle` is both: `bundle exec rails db:drop` is a data command, `bundle exec fastlane` is not.
+  const data = DATA_CLIS.has(head) ? dataIrreversible(head, args) : null;
+  return data ?? nestedFound(head, args, depth, dirs, fromStdin);
 }
 
 /** A wrapper, runner or shell (`xargs` feeds stdin targets): read the command it runs, up to MAX_DEPTH. */
@@ -442,6 +455,8 @@ function nestedFound(
   fromStdin: boolean,
 ): Irreversible | null {
   if (depth >= MAX_DEPTH) return null;
+  const carried = carriedCommand(head, args);
+  if (carried) return wordsFound(carried, depth + 1, dirs, false, fromStdin);
   if (WRAPPERS.has(head) || RUNNERS.has(head))
     return wrapped(args, depth, dirs, fromStdin || head === "xargs");
   return SHELLS.has(head) || head === "eval" ? shellString(args, depth, dirs) : null;
