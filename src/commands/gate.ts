@@ -551,6 +551,18 @@ function gateFormat(): string {
   return i !== -1 && i + 1 < argv.length ? argv[i + 1] : "";
 }
 
+/** Refuse on the harness's channel: true when the refusal is JSON on stdout, else exits 2. */
+async function denyCommand(
+  { reason, refusal }: Extract<BashGateVerdict, { block: true }>,
+  payload: unknown,
+): Promise<true> {
+  await auditGateDeny("gate-bash", reason, sessionIdOf(payload));
+  // Cline reads stdout JSON and exits 0; Antigravity/Gemini get stdout JSON + exit 2.
+  if (stdoutDeny(`kit install-gate: ${withNextStep(reason, refusal, ". ")}`)) return true;
+  writeSync(2, `kit install-gate: BLOCKED: ${withNextStep(reason, refusal, "\n")}\n`);
+  process.exit(2); // PreToolUse deny
+}
+
 /**
  * Gate each command of a tool call, then the list as one script (see cmdGateBash). Returns true
  * when a refusal was written on stdout; exits 2 on any other refusal; else what passed.
@@ -575,17 +587,7 @@ async function gateEachCommand(
     const self = selfProtectCommandRefusal(command, process.cwd(), homedir());
     if (self && (await refuseTrail("gate-bash", self.reason, payload, self.refusal))) return true;
     const verdict = await decideBashGate(command, undefined, process.cwd(), untriaged);
-    if (verdict.block) {
-      await auditGateDeny("gate-bash", verdict.reason, sessionIdOf(payload));
-      // Cline reads stdout JSON and exits 0; Antigravity/Gemini get stdout JSON + exit 2.
-      const line = withNextStep(verdict.reason, verdict.refusal, ". ");
-      if (stdoutDeny(`kit install-gate: ${line}`)) return true;
-      writeSync(
-        2,
-        `kit install-gate: BLOCKED: ${withNextStep(verdict.reason, verdict.refusal, "\n")}\n`,
-      );
-      process.exit(2); // PreToolUse deny
-    }
+    if (verdict.block) return denyCommand(verdict, payload);
     if (i >= commands.length) break; // the script repeats the notes of its commands
     checked.push(...verdict.checked);
     notes.push(...(verdict.notes ?? []));

@@ -415,6 +415,21 @@ async function gateRun<V extends Verdict>(
   return { text, ...live, uncalled: { refusal, reason } };
 }
 
+/** The line of one thing kit could not read; `text` is the script without the lines left out. */
+function unreadAt(
+  found: Refusal,
+  run: { text: string },
+  text: string,
+  again: (part: string) => Promise<{ unread: Refusal[] } | null>,
+): Promise<string> {
+  const nested = found.refusal === UNREADABLE_NESTING.refusal;
+  const same = (u: Refusal) => u.refusal === found.refusal && u.reason === found.reason;
+  return linesWhere(
+    nested ? run.text : text,
+    async (part) => (await again(part))?.unread.some(same) ?? nested,
+  );
+}
+
 async function gateScripts<V extends Verdict>(
   command: string,
   cwd: string,
@@ -451,15 +466,14 @@ async function gateScripts<V extends Verdict>(
       const why = `a function that nothing kit read calls ${reason}`;
       unread.push({ name: run.name, why, where: () => refusedAt(refusal) });
     }
-    for (const { reason, refusal } of read.unread) {
-      const nested = refusal === UNREADABLE_NESTING.refusal;
-      const same = async (part: string) => {
-        const again = await readPart(part, run.dir, gate, known);
-        return again?.unread.some((u) => u.refusal === refusal && u.reason === reason) ?? nested;
-      };
-      const where = () => linesWhere(nested ? run.text : read.text, same);
-      unread.push({ name: run.name, why: reason, where });
-    }
+    unread.push(
+      ...read.unread.map((found) => ({
+        name: run.name,
+        why: found.reason,
+        where: () =>
+          unreadAt(found, run, read.text, (part) => readPart(part, run.dir, gate, known)),
+      })),
+    );
     notes.push(...(read.result.notes ?? []).map((n) => `${run.name}: ${n}`));
   }
   const notice = await noticeOf(unread);

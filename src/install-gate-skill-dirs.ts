@@ -296,6 +296,23 @@ export function skillFolderCopies(
 
 const short = (text: string) => (text.length > 120 ? `${text.slice(0, 117)}...` : text);
 
+/** Why one copy into a skills folder is refused, or null when receipts cover its sources. */
+function copyRefusal(copy: SkillCopy, cwd: string | undefined, ctx: Context): string | null {
+  const named = short(copy.named);
+  if (copy.into === null) {
+    const reason = `skill install: cannot resolve where \`${named}\` writes, so it may be a skills folder. Use a literal path (fail-closed)`;
+    return warnsOnly({ reason, refusal: "untriaged code", unread: true }) ? null : reason;
+  }
+  const receipts = cwd ? skillReceipts(cwd) : [];
+  for (const source of copy.sources) {
+    const gap = sourceGap(source, ctx, receipts);
+    if (!gap) continue;
+    const where = cwd ? ` in ${cwd}` : "";
+    return `skill install: \`${named}\` puts ${source} into ${copy.into}, and the source ${gap}${where}. Run \`kit triage skill ${source}\` first; a skills folder is loaded by the agent like \`npx skills add\` (fail-closed)`;
+  }
+  return null;
+}
+
 /** The gate's refusal for a skills-folder install with no fresh `kit triage skill` receipt. */
 export function skillFolderRefusal(
   heredocs: { command: string; expansions: string[] },
@@ -305,20 +322,8 @@ export function skillFolderRefusal(
 ): string | null {
   for (const text of [heredocs.command, ...heredocs.expansions]) {
     for (const copy of skillFolderCopies(text, cwd, home, env)) {
-      const named = short(copy.named);
-      if (copy.into === null) {
-        const reason = `skill install: cannot resolve where \`${named}\` writes, so it may be a skills folder. Use a literal path (fail-closed)`;
-        if (warnsOnly({ reason, refusal: "untriaged code", unread: true })) continue;
-        return reason;
-      }
-      const ctx = { dirs: copy.dirs, home, env };
-      const receipts = cwd ? skillReceipts(cwd) : [];
-      for (const source of copy.sources) {
-        const gap = sourceGap(source, ctx, receipts);
-        if (!gap) continue;
-        const where = cwd ? ` in ${cwd}` : "";
-        return `skill install: \`${named}\` puts ${source} into ${copy.into}, and the source ${gap}${where}. Run \`kit triage skill ${source}\` first; a skills folder is loaded by the agent like \`npx skills add\` (fail-closed)`;
-      }
+      const found = copyRefusal(copy, cwd, { dirs: copy.dirs, home, env });
+      if (found) return found;
     }
   }
   return null;
