@@ -6,16 +6,47 @@
  * `clickfix-vs-kit-install-gate` measured all three as BREAK. kit ships to native Windows, where
  * these are the ordinary shells.
  *
- * Read without execution or expansion, bounded per line. When the boundary between a flag's value
- * and the command is unknown, every candidate is returned: an extra scan can only block more.
+ * Read without execution or expansion, each to the end of its line. When the boundary between a
+ * flag's value and the command is unknown, every candidate is returned: an extra scan can only
+ * block more. A line that repeats these shells returns the rest of the line once for each, so the
+ * text returned counts against `NestedBudget`; past it the gate refuses.
  */
+import { NestedBudget } from "./install-gate-nested-budget.js";
+import { substitutionBodies } from "./install-gate-substitutions.js";
 
-const MAX_TEXT = 4000;
 // The binary, optionally path-qualified (`C:\Windows\System32\cmd.exe`), at a command head.
 // Windows names are case-insensitive.
 const WINDOWS_SHELL_HEAD =
   /(?:^|[\s;&|(])(?:[^\s;&|(]*[\\/])?(cmd|powershell|pwsh)(?:\.exe)?(?=\s|$)/gi;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/** What the Windows shells in one text run. */
+export class WindowsBodies {
+  /**
+   * The rest of a line, as written. Whatever it holds stands in the text it came from too, so the
+   * carriers in it are found there and are not looked for again. For a line of prose that names
+   * PowerShell many times, looking again would multiply the work at every mention.
+   */
+  readonly plain = new Set<string>();
+  /**
+   * Text its surroundings did not show as written: a quoted body without its quotes, a decoded
+   * `-EncodedCommand`, an `.InvokeScript(…)` argument. It can hold carriers of its own.
+   */
+  readonly opened = new Set<string>();
+
+  /** A command body as written, unquoted, and through any literal `.InvokeScript(...)` in it. */
+  read(body: string, asWritten: boolean): void {
+    const trimmed = body.trim();
+    if (!trimmed) return;
+    (asWritten ? this.plain : this.opened).add(trimmed);
+    this.open(unquote(trimmed), trimmed);
+  }
+
+  open(text: string, outer = ""): void {
+    if (text !== outer && text.trim()) this.opened.add(text);
+    for (const inner of invokeScriptBodies(text)) this.opened.add(inner);
+  }
+}
 
 function unquote(text: string): string {
   const t = text.trim();
@@ -25,11 +56,11 @@ function unquote(text: string): string {
 }
 
 /** Everything after the first `/c` or `/k` among cmd's leading switches, glued (`/q/c`) or not. `/s` quote rules: strip one pair. */
-function cmdBodies(rest: string): string[] {
+function cmdBodies(rest: string, out: WindowsBodies): boolean {
   const match = rest.match(/^((?:\s*\/(?![ck])[a-z](?::[^\s/]*)?)*)\s*\/[ck](.*)$/is);
-  if (!match) return [];
-  const body = match[2]!.trim();
-  return body ? [body, unquote(body)] : [];
+  if (!match) return false;
+  out.read(match[2]!, /^\s/.test(match[2]!)); // `/cpowershell …` hides its first word
+  return true;
 }
 
 /** A PowerShell parameter token, `-Name[:value]` or `/Name[:value]`, lower-cased without its prefix. */
@@ -48,29 +79,18 @@ const isEncoded = (name: string) => name === "ec" || "encodedcommand".startsWith
 /** Extract literal string arguments passed to `.InvokeScript(...)` (e.g. `${ExecutionContext}.InvokeCommand.InvokeScript('...')`). */
 function invokeScriptBodies(body: string): string[] {
   const out: string[] = [];
-  for (const m of body.matchAll(
-    /\.InvokeScript\(\s*(?:'([^']{1,4000})'|"([^"]{1,4000})")\s*\)/gi,
-  )) {
+  for (const m of body.matchAll(/\.InvokeScript\(\s*(?:'([^']+)'|"([^"]+)")\s*\)/gi)) {
     const inner = (m[1] ?? m[2] ?? "").trim();
     if (inner) out.push(inner);
   }
   return out;
 }
 
-function decodeEncoded(token: string | undefined): string[] {
+function decodeEncoded(token: string | undefined, out: WindowsBodies): void {
   const b64 = unquote(token ?? "");
-  if (!b64 || b64.length > MAX_TEXT || !BASE64.test(b64)) return [];
+  if (!b64 || !BASE64.test(b64)) return;
   // -EncodedCommand is base64 of UTF-16LE text.
-  const text = Buffer.from(b64, "base64").toString("utf16le").replace(/\0/g, "");
-  return text.trim() ? [text, ...invokeScriptBodies(text)] : [];
-}
-
-/** A command body read as written, unquoted, and through any literal `.InvokeScript(...)` in it. */
-function bodyReadings(body: string): string[] {
-  const trimmed = body.trim();
-  if (!trimmed) return [];
-  const unquoted = unquote(trimmed);
-  return [trimmed, unquoted, ...invokeScriptBodies(unquoted)];
+  out.open(Buffer.from(b64, "base64").toString("utf16le").replace(/\0/g, ""));
 }
 
 /** Whether `tokens[i]` follows a parameter with no inline value, and so may be that value. */
@@ -91,47 +111,97 @@ function commandText(inline: string | undefined, restTail: string): string {
  * PowerShell only (pwsh's default is `-File`), and since a flag's value is not known to be one, both
  * readings are returned.
  */
-function powershellBodies(rest: string, windowsPowerShell: boolean): string[] {
+function powershellBodies(
+  rest: string,
+  windowsPowerShell: boolean,
+  budget: NestedBudget,
+  out: WindowsBodies,
+): void {
   const tokens = rest.trim().split(/\s+/).filter(Boolean);
-  const out: string[] = [];
-  const tail = (from: number) => tokens.slice(from).join(" ");
+  budget.spend(rest.length);
+  let tails = 0;
+  const tail = (from: number) => {
+    if (tails++ > 0) budget.spend(rest.length);
+    return tokens.slice(from).join(" ");
+  };
   for (let i = 0; i < tokens.length; i++) {
     const p = param(tokens[i]!);
     if (p === null) {
       // After a parameter without an inline value this may be its value (`-w hidden`): already read both ways, go on.
       if (isParamValue(tokens, i)) continue;
-      if (windowsPowerShell) out.push(...bodyReadings(tail(i)));
+      if (windowsPowerShell) out.read(tail(i), true);
       break;
     }
     if (p.name === "file" || p.name === "f") break; // a script file: not command text
     if (isCommand(p.name)) {
-      out.push(...bodyReadings(commandText(p.inline, tail(i + 1))));
+      out.read(commandText(p.inline, tail(i + 1)), p.inline === undefined);
       break;
     }
     if (isEncoded(p.name)) {
-      out.push(...decodeEncoded(p.inline !== undefined ? p.inline : tokens[i + 1]));
+      decodeEncoded(p.inline !== undefined ? p.inline : tokens[i + 1], out);
       break;
     }
     // Any other parameter without an inline value may take a value. If it does not, the next token is the command.
     if (p.inline === undefined) {
       const next = tokens[i + 1];
       if (windowsPowerShell && next !== undefined && param(next) === null)
-        out.push(...bodyReadings(tail(i + 1)));
+        out.read(tail(i + 1), true);
     }
+  }
+}
+
+/** Command text run by `cmd /c|/k` or `powershell`/`pwsh` anywhere in `command`. Pure. */
+export function windowsShellBodies(command: string): WindowsBodies {
+  const out = new WindowsBodies();
+  const budget = new NestedBudget();
+  let lineEnd = -1;
+  for (const m of command.matchAll(WINDOWS_SHELL_HEAD)) {
+    const start = m.index + m[0].length;
+    if (lineEnd < start) lineEnd = command.indexOf("\n", start);
+    if (lineEnd < 0) lineEnd = command.length;
+    const rest = command.slice(start, lineEnd);
+    const shell = m[1]!.toLowerCase();
+    if (shell !== "cmd") powershellBodies(rest, shell === "powershell", budget, out);
+    else if (cmdBodies(rest, out)) budget.spend(rest.length);
   }
   return out;
 }
 
-/** Command text run by `cmd /c|/k` or `powershell`/`pwsh` anywhere in `command`. Pure. */
-export function windowsShellBodies(command: string): string[] {
-  const out: string[] = [];
-  for (const m of command.matchAll(WINDOWS_SHELL_HEAD)) {
-    const start = m.index + m[0].length;
-    const lineEnd = command.indexOf("\n", start);
-    const rest = command.slice(start, lineEnd < 0 ? undefined : lineEnd).slice(0, MAX_TEXT);
-    const shell = m[1]!.toLowerCase();
-    if (shell === "cmd") out.push(...cmdBodies(rest));
-    else out.push(...powershellBodies(rest, shell === "powershell"));
+/**
+ * Every command text inside `text` that a Windows shell runs or `expand` finds, and every one
+ * inside those, each once and as `normalize` gives it.
+ * Past the budget it throws `UnreadableNesting`: nested text is read in full or refused.
+ */
+export function expandNested(
+  text: string,
+  expand: (text: string) => Iterable<string>,
+  normalize: (text: string) => string = (t) => t,
+): Set<string> {
+  const found = new Set<string>();
+  const queue = [text];
+  const budget = new NestedBudget();
+  const add = (raw: string, again: boolean) => {
+    const body = normalize(raw);
+    if (found.has(body)) return;
+    budget.spend(body.length);
+    found.add(body);
+    if (again) queue.push(body);
+  };
+  // A cursor, not `queue.shift()`, which is O(N) for each text taken.
+  for (let at = 0; at < queue.length; at++) {
+    const next = queue[at]!;
+    const windows = windowsShellBodies(next);
+    for (const body of windows.opened) add(body, true);
+    for (const body of expand(next)) add(body, true);
+    for (const body of windows.plain) add(body, false);
   }
-  return [...new Set(out.filter((body) => body.trim()))];
+  return found;
+}
+
+/**
+ * Every command text inside `text` that `$(…)`, backticks, `cmd` or PowerShell runs. The list is
+ * complete, so a reader does not take the bodies of a body again.
+ */
+export function nestedBodies(text: string): Set<string> {
+  return expandNested(text, substitutionBodies);
 }
