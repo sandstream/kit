@@ -108,3 +108,20 @@ describe("the owner workflow", () => {
     assert.doesNotMatch(yml, /: write/);
   });
 });
+
+describe("summaryLines", () => {
+  it("puts a reason on one line, so a newline in it cannot start a new list item", () => {
+    const mod2 = mod as unknown as { summaryLines: (r: object) => string[] };
+    const lines = mod2.summaryLines({
+      pr: 7,
+      head: "abcdef1234567890",
+      decision: "escalate",
+      injection: true,
+      reasons: ["one\n- two"],
+    });
+    assert.deepEqual(lines, [
+      "- #7 at abcdef123456: **escalate** (injection flagged)",
+      "  - one - two",
+    ]);
+  });
+});

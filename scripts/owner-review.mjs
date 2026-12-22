@@ -145,30 +145,70 @@ function github(repo, token) {
   };
 }
 
-async function main([key]) {
-  if (!key || !/^[a-z][a-z0-9-]{0,39}$/.test(key))
-    throw new Error("usage: owner-review.mjs <area key>");
-  const repo = process.env.GITHUB_REPOSITORY;
-  const token = process.env.GITHUB_TOKEN;
-  if (!repo) throw new Error("GITHUB_REPOSITORY must be set");
+function runKit(args) {
+  return spawnSync(process.execPath, [join(ROOT, "dist", "cli.js"), ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+}
+
+/** The area list, the owner's instructions and the area as `kit consult` sees it. */
+async function loadOwner(key) {
   const { parseAreas, areaOf } = await import(pathToFileURL(join(ROOT, "dist", "areas.js")).href);
   const areas = parseAreas(JSON.parse(readFileSync(join(ROOT, "contracts", "areas.json"), "utf8")));
   if (!areas.find((area) => area.key === key)?.agent)
     throw new Error(`area ${key} has no owner agent`);
-  const instructions = agentBody(
-    readFileSync(join(ROOT, ".claude", "agents", `${key}-owner.md`), "utf8"),
-  );
-  const consulted = spawnSync(
-    process.execPath,
-    [join(ROOT, "dist", "cli.js"), "consult", "--area", key, "--json"],
-    {
-      cwd: ROOT,
-      encoding: "utf8",
-    },
-  );
+  const definition = readFileSync(join(ROOT, ".claude", "agents", `${key}-owner.md`), "utf8");
+  const consulted = runKit(["consult", "--area", key, "--json"]);
   if (consulted.status !== 0) throw new Error(`kit consult --area ${key} failed`);
-  const consultation = JSON.parse(consulted.stdout);
-  const api = github(repo, token);
+  return {
+    areas,
+    areaOf,
+    instructions: agentBody(definition),
+    consultation: JSON.parse(consulted.stdout),
+  };
+}
+
+/** Ask the owner about one pull request; write and return its receipt. */
+function judge(owner, key, pr, files, out) {
+  const diff = diffText(files);
+  const prompt = buildPrompt({ ...owner, pr, files, diff });
+  const run = spawnSync("claude", ownerArgv(), {
+    input: prompt,
+    encoding: "utf8",
+    timeout: 10 * 60_000,
+  });
+  if (run.error || run.status !== 0)
+    throw new Error(`the owner agent did not run for #${pr.number}`);
+  const verdict = parseVerdict(run.stdout, diff.cut);
+  const receipt = {
+    area: key,
+    pr: pr.number,
+    head: pr.head.sha,
+    at: new Date().toISOString(),
+    ...verdict,
+  };
+  const name = `pr-${pr.number}-${pr.head.sha.slice(0, 12)}.json`;
+  writeFileSync(join(out, name), JSON.stringify(receipt, null, 2) + "\n");
+  return receipt;
+}
+
+/** Markdown lines for one receipt. */
+export function summaryLines(receipt) {
+  const flag = receipt.injection ? " (injection flagged)" : "";
+  return [
+    `- #${receipt.pr} at ${receipt.head.slice(0, 12)}: **${receipt.decision}**${flag}`,
+    ...receipt.reasons.map((reason) => `  - ${reason.replace(/[\r\n]+/g, " ")}`),
+  ];
+}
+
+async function main([key]) {
+  if (!key || !/^[a-z][a-z0-9-]{0,39}$/.test(key))
+    throw new Error("usage: owner-review.mjs <area key>");
+  const repo = process.env.GITHUB_REPOSITORY;
+  if (!repo) throw new Error("GITHUB_REPOSITORY must be set");
+  const owner = await loadOwner(key);
+  const api = github(repo, process.env.GITHUB_TOKEN);
   const open = (await api("/pulls?state=open&per_page=100")).filter((pr) => !pr.draft);
   const out = join(ROOT, ".kit", "owners", key, "reviews");
   mkdirSync(out, { recursive: true });
@@ -178,51 +218,21 @@ async function main([key]) {
     if (judged >= PR_LIMIT) break;
     const files = areaFiles(
       await api(`/pulls/${pr.number}/files?per_page=100`),
-      areas,
-      areaOf,
+      owner.areas,
+      owner.areaOf,
       key,
     );
     if (files.length === 0) continue;
     judged++;
-    const diff = diffText(files);
-    const prompt = buildPrompt({ instructions, consultation, pr, files, diff });
-    const run = spawnSync("claude", ownerArgv(), {
-      input: prompt,
-      encoding: "utf8",
-      timeout: 10 * 60_000,
-    });
-    if (run.error || run.status !== 0)
-      throw new Error(`the owner agent did not run for #${pr.number}`);
-    const verdict = parseVerdict(run.stdout, diff.cut);
-    const receipt = {
-      area: key,
-      pr: pr.number,
-      head: pr.head.sha,
-      at: new Date().toISOString(),
-      ...verdict,
-    };
-    writeFileSync(
-      join(out, `pr-${pr.number}-${pr.head.sha.slice(0, 12)}.json`),
-      JSON.stringify(receipt, null, 2) + "\n",
-    );
-    summary.push(
-      `- #${pr.number} at ${pr.head.sha.slice(0, 12)}: **${verdict.decision}**${verdict.injection ? " (injection flagged)" : ""}`,
-    );
-    for (const reason of verdict.reasons) summary.push(`  - ${reason.replace(/[\r\n]+/g, " ")}`);
+    summary.push(...summaryLines(judge(owner, key, pr, files, out)));
   }
   if (judged === 0) summary.push("No open pull request changes this area.");
   if (process.env.GITHUB_STEP_SUMMARY)
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join("\n") + "\n");
   console.log(summary.join("\n"));
   const trigger = process.env.GITHUB_EVENT_NAME === "schedule" ? "schedule" : "dispatch";
-  const beat = spawnSync(
-    process.execPath,
-    [join(ROOT, "dist", "cli.js"), "owner", "heartbeat", key, "--trigger", trigger],
-    {
-      cwd: ROOT,
-      stdio: "inherit",
-    },
-  );
+  const beat = runKit(["owner", "heartbeat", key, "--trigger", trigger]);
+  process.stdout.write(beat.stdout);
   if (beat.status !== 0) throw new Error("kit owner heartbeat failed");
 }
 
