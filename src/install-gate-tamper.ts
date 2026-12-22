@@ -181,11 +181,16 @@ function inText(
 
 /**
  * The first command `reader` finds in `command`, read through the same carriers as tampering:
- * shells that run their text, `eval`/`iex`, substitutions and wrappers. Pure.
+ * shells that run their text, `eval`/`iex`, substitutions and wrappers. `cwd` is where the command
+ * starts, when the reader needs relative paths. Pure.
  */
-export function readCommand(command: string, reader: WordsReader): Tamper | null {
+export function readCommand(
+  command: string,
+  reader: WordsReader,
+  cwd: string | null = null,
+): Tamper | null {
   if (!command || command.length > 100_000) return null;
-  return inText(command, 0, null, reader);
+  return inText(command, 0, cwd, reader);
 }
 
 /** The security-control change in `command`, with its class, or null. Pure. */

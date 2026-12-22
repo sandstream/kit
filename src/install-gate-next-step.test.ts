@@ -90,6 +90,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "command substitution": { command: "`x` install foo" },
   "unreadable tool call": { payload: {} },
   "changes kit's trail": { command: "kit panic", gate: true },
+  "changes who must approve": { command: "cd $DIR && echo {} > .claude/approvals.yml", gate: true },
   "changes the gate's own wiring": { command: "echo {} > .mcp.json", gate: true },
 };
 

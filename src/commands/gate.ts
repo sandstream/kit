@@ -164,6 +164,9 @@ export async function cmdGateEnv(): Promise<boolean> {
   const { hookWriteRefusal } = await import("../gate-self-protect.js");
   const hook = hookWriteRefusal(write.filePath, write.text, process.cwd());
   if (await refuseTrail("gate-env", hook, payload, "git hook bypass")) return true;
+  const { approvalWriteRefusal } = await import("../gate-self-edit-approvals.js");
+  const approval = approvalWriteRefusal(write.filePath, process.cwd());
+  if (await refuseTrail("gate-env", approval, payload, "changes who must approve")) return true;
   const { gateSettingsWriteRefusal } = await import("../gate-self-edit.js");
   const selfEdit = gateSettingsWriteRefusal(payload, process.cwd(), homedir());
   if (await refuseTrail("gate-env", selfEdit, payload, "changes the gate's own wiring"))
