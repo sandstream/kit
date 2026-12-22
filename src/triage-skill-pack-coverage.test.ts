@@ -75,10 +75,24 @@ describe("triage skill: a pack declares the files it did not read", () => {
     assert.match(out, /Coverage: PARTIAL/);
   });
 
+  it("names a node_modules folder it did not read, and reads the one inside a skill", async (t) => {
+    const dir = pack(t, {
+      "node_modules/x/index.js": "a\n",
+      "tools/node_modules/y/index.js": "a\n",
+      "skills/a/node_modules/z/index.js": "a\n",
+    });
+    const out = await triageSkill(dir, t);
+    if (out === null) return;
+    assert.match(out, /NOT CHECKED: 2 node_modules folder\(s\) shipped in the pack/, out);
+    assert.match(out, /node_modules, tools\/node_modules$/m);
+    assert.match(out, /skills\/a: scanned 2 other file\(s\)/);
+    assert.match(out, /Coverage: PARTIAL/);
+  });
+
   it("a pack of skills and root metadata only declares nothing", async (t) => {
     const dir = pack(t, { "README.md": "# pack\n", LICENSE: "MIT\n" });
     const out = await triageSkill(dir, t);
     if (out === null) return;
-    assert.doesNotMatch(out, /outside the skill directories/, out);
+    assert.doesNotMatch(out, /outside the skill directories|node_modules/, out);
   });
 });

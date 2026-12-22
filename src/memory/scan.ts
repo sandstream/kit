@@ -315,6 +315,13 @@ function prepareReplayableMessages(db: DatabaseSync) {
   }
 }
 
+/**
+ * Whether the store never held a table: another kit process has made the file and not yet committed
+ * its tables. SQLite counts every schema change, so a store whose tables were dropped is not one.
+ */
+const isBeingCreated = (db: DatabaseSync): boolean =>
+  db.prepare("PRAGMA schema_version").get()?.schema_version === 0;
+
 /** Count recallable affected messages and keep only their verified display metadata. */
 export function replayableInjectionCount(
   db: DatabaseSync,
@@ -326,6 +333,7 @@ export function replayableInjectionCount(
   scanIncomplete: boolean;
   findings: ReplayableInjectionFinding[];
 } {
+  if (isBeingCreated(db)) return { count: 0, scanned: 0, scanIncomplete: false, findings: [] };
   const query = prepareReplayableMessages(db);
   query.setReadBigInts(true);
   let scanned = 0;
