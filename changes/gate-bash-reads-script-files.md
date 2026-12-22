@@ -6,3 +6,4 @@
 
 - `gate-bash` no longer refuses `rm -r` of a path outside the repository whose own directory does not exist, such as `rm -rf /tmp/absent/x`: git called the path invalid, and kit read that as a failed `git status`.
 - `gate-bash` no longer takes the service name in `docker compose exec agent rm -f x` for an agent started with its approvals off, or `env | grep -q TOKEN`, which prints nothing, for a token read.
+- `gate-bash` no longer stops with a gate error on a brace choice that holds a wildcard, such as `install src/{Cargo.toml,*.rs} out`.
