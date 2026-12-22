@@ -207,6 +207,8 @@ export interface GovernanceAgentConfig {
   max_child_agents?: number;
   max_repeated_calls?: number;
   max_consecutive_denies?: number;
+  /** `kit check` warns when more finished pull requests wait (ready-pull-requests.ts); default 8. */
+  max_ready_prs?: number;
 }
 
 /**

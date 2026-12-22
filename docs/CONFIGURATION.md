@@ -195,6 +195,15 @@ enabled = true
 environment = "dev"
 ```
 
+**Finished work that waits for a person.** `kit check` warns when more open pull requests than this are finished: not a draft, no conflict, and every check green, neutral or skipped. It lists them oldest first and refuses nothing.
+
+```toml
+[governance.agent]
+max_ready_prs = 8   # the default
+```
+
+The row reads GitHub with the same login as `kit check`'s merge-rule row. With at most the limit open that is one request; above it, up to three per pull request, for the oldest 30. No row where nothing is open, or where the login cannot push. Without a token, offline, in air gap or on an API error it is a skip that says `could not read`.
+
 Set up with `kit governance`. Fuller treatment: [`docs/ENFORCEMENT_AND_AUDIT.md`](ENFORCEMENT_AND_AUDIT.md).
 
 ## hooks
