@@ -2,6 +2,7 @@
 id: ADR-0011
 title: Files and secrets may live in the repo as ciphertext per recipient, and no one may be locked out
 status: proposed
+owner: keys
 ---
 
 # ADR-0011: encrypted per recipient in the repo, with no lockout

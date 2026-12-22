@@ -2,6 +2,7 @@
 id: ADR-0008
 title: Service passkeys and tokens have separate owners
 status: accepted
+owner: keys
 ---
 
 # ADR-0008: Service passkeys and tokens have separate owners
