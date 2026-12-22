@@ -30,20 +30,15 @@ const put = (name: string, text: string | Buffer) => {
 
 before(() => {
   dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "kit-script-files-")));
-  fs.mkdirSync(join(dir, ".git"));
-  fs.writeFileSync(join(dir, ".git", "HEAD"), "ref: refs/heads/topic\n");
-  fs.writeFileSync(
-    join(dir, ".git", "config"),
-    '[remote "origin"]\n\turl = https://github.com/o/r\n',
-  );
-  for (const d of ["sub", "lib", "t"]) fs.mkdirSync(join(dir, d));
+  for (const d of [".git", "sub", "lib", "t"]) fs.mkdirSync(join(dir, d));
+  put(".git/HEAD", "ref: refs/heads/topic\n");
+  put(".git/config", '[remote "origin"]\n\turl = https://github.com/o/r\n');
   put("bad.sh", `${BASH}set -e\necho start\n${PUSH}\necho done\n`);
   put("ok.sh", `${BASH}# never run: ${PUSH}\nset -euo pipefail\nnpm test\necho "done"\n`);
   for (const name of ["bad", "sub/inner.sh"]) put(name, `${BASH}${PUSH}\n`);
   put("calls.sh", `${BASH}cd "$(dirname "$0")"\n./sub/inner.sh\n`);
   put("lib/bad.sh", `f() {\n  ${PUSH}\n}\n`);
   put("evil.sh", `${BASH}npm test\nnpm install evil\n`);
-  put("trail.sh", `${BASH}rm .kit-audit.jsonl\n`);
   put("big.sh", `# ${"x".repeat(MAX_SCRIPT_BYTES - 2)}\n`);
   put("array.sh", `${BASH}FILES=(\n  ./bad\n  sub/inner.sh\n)\nA=(./bad.sh ./bad)\necho ok\n`);
   for (const name of ["notes", "t/b.sh"]) put(name, `${PUSH}\n`);
@@ -59,7 +54,13 @@ before(() => {
   put("grown.sh", `V=${"x".repeat(900)}\necho ${"$V ".repeat(200)}\n`);
   const counted = Array.from({ length: 90 }, (_, i) => `a=$(echo ${i})`).join("\n");
   put("many.sh", `${counted}\nb=$(npm i evil)\n`);
-  put("values-push.sh", `V=a\nV=b\nV=c\n${"echo $V\n".repeat(4000)}${PUSH}\n`);
+  const last = {
+    "long.sh": PUSH,
+    "trail.sh": "rm .kit-audit.jsonl",
+    "calls2.sh": "echo ./bad | sh",
+  };
+  for (const [name, line] of Object.entries(last))
+    put(name, `V=a\nV=b\nV=c\n${"echo $V\n".repeat(4000)}${line}\n`);
 });
 after(() => rmTemp(dir));
 
@@ -74,7 +75,6 @@ describe("gate-bash reads a script file and refuses what it would refuse typed o
     assert.match(evil.reason, /^evil\.sh, line 3: /);
     assert.equal(evil.block && evil.refusal, "untriaged code");
   });
-
   it("reads kit's own trail and wiring in a script too", () => {
     const found = selfProtectCommandRefusal("bash trail.sh", dir, dir);
     assert.equal(found?.refusal, "changes kit's trail");
@@ -118,7 +118,8 @@ describe("a dangerous action is refused whatever kit cannot read around it", () 
   const push: [string, RegExp][] = [
     ["bash copies-then-push.sh", /line 4: /], // after a copy kit cannot resolve
     ["bash deep-push.sh", /line 3: /], // after a line that nests past what kit reads
-    ["bash values-push.sh", /line 4004: /], // where variables make more text than kit reads
+    ["bash long.sh", /line 4004: /], // where variables make more text than kit reads
+    ["bash calls2.sh", /^\.\/bad, line 2: /],
     ["bash big-push.sh", /line 1: /], // in the part of a long script that is read
     ["chmod +x notes && ./notes", /line 1: /],
     ['bash -c "cd sub && ./inner.sh"', /line 2: /],
@@ -132,7 +133,6 @@ describe("a dangerous action is refused whatever kit cannot read around it", () 
       assert.equal(verdict.block && verdict.refusal, "force push", verdict.reason);
       assert.match(verdict.reason, where);
     });
-
   it("refuses a script the typed command writes first, and warns of it inside a script", async () => {
     for (const write of ["sed -i s/a/b/ ok.sh", "cp t/b.sh ok.sh", 'echo "$X" > ok.sh']) {
       const verdict = await decide(`${write}; bash ok.sh`);

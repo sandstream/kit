@@ -99,6 +99,9 @@ export async function readingScriptFile<T>(
   return { result: await reading.run(unread, work), unread };
 }
 
+/** The same for a reader beside the gate, which warns of the same text itself. */
+export const asScriptFile = <T>(work: () => T): T => reading.run([], work);
+
 /** Is a script file being read? */
 export const inScriptFile = (): boolean => reading.getStore() !== undefined;
 

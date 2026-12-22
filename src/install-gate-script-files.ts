@@ -44,7 +44,7 @@ import { withRememberedStatus } from "./install-gate-rm-dirty.js";
 import type { Scope } from "./install-gate-script-paths.js";
 import { cutToSize, readScript, type ScriptRead } from "./install-gate-script-read.js";
 import { SCRIPT_NAME, scriptRefs, type ScriptRef } from "./install-gate-script-refs.js";
-import { readingScriptFile } from "./install-gate-script-rule.js";
+import { asScriptFile, readingScriptFile } from "./install-gate-script-rule.js";
 import { markOwnTemp } from "./install-gate-script-temp.js";
 import { plainScript, withoutUncalled } from "./install-gate-script-text.js";
 import type { FileChange } from "./install-gate-script-writes.js";
@@ -176,8 +176,9 @@ class Collector {
 
   /** What a shell also runs in `text`. A typed command nested past what kit reads is refused. */
   private expansions(text: string, depth: number): string[] {
+    const read = () => splitHeredocs(text).expansions;
     try {
-      return splitHeredocs(text).expansions;
+      return depth === 0 ? read() : asScriptFile(read);
     } catch (error) {
       if (depth === 0 || !(error instanceof UnreadableNesting)) throw error;
       return []; // the gate meets the same nesting in this script, and warns of it

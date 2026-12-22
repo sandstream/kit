@@ -24,6 +24,7 @@ import { gateSettingsCommandRefusal } from "./gate-self-edit.js";
 import { GIT_HOOK_FILES } from "./install-gate-hooks.js";
 import { UNREADABLE_NESTING, UnreadableNesting } from "./install-gate-nested-budget.js";
 import { commandScripts } from "./install-gate-script-files.js";
+import { asScriptFile } from "./install-gate-script-rule.js";
 import { shellRunTexts } from "./install-gate.js";
 import { trailCommandRefusal } from "./trail-guard.js";
 
@@ -59,7 +60,8 @@ export function selfProtectCommandRefusal(
   const own = textRefusal(command, cwd, home);
   if (own) return own;
   for (const script of commandScripts(command, cwd, home)) {
-    const found = "text" in script ? textRefusal(script.text, script.dir ?? cwd, home) : null;
+    if (!("text" in script)) continue;
+    const found = asScriptFile(() => textRefusal(script.text, script.dir ?? cwd, home));
     // Nesting kit does not read is warned of in a script file, by the install gate.
     if (found && found.refusal !== "unreadable nested command")
       return { ...found, reason: `${script.name}: ${found.reason}` };
