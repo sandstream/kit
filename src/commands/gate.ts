@@ -1,11 +1,8 @@
 /**
  * PreToolUse hook gates, extracted from cli.ts (5.0-alpha god-module split).
  * `kit gate-bash` blocks un-triaged package installs; `kit gate-env` blocks
- * plaintext secrets written to a real `.env*`. Both are fail-open on unparseable
- * payloads (never break the agent) and exit-2 deny on block. The pure decisions
- * live in install-gate.ts / env-write-gate.ts; `gateFormat` (the `--format`
- * reader for the Cline stdout-JSON contract) is used only here, so it stays
- * module-private.
+ * plaintext secrets written to a real `.env*`. Deny is exit 2. The pure decisions
+ * live in install-gate.ts / env-write-gate.ts.
  */
 import { writeSync } from "node:fs";
 import type { BashGateVerdict } from "../install-gate.js";
