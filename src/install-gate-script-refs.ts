@@ -77,10 +77,29 @@ class Walk {
   readonly refs: ScriptRef[] = [];
   private readonly changes: FileChange[] = [];
   private readonly guards = new Set<string>();
-  private readonly heredocs: string[];
+  private heredocs: string[];
+  /** A command wrote a here-document that was not in the list. */
+  private missed = false;
 
   constructor(heredocs: readonly string[]) {
     this.heredocs = [...heredocs];
+  }
+
+  /**
+   * The first text again with its variables written in, so its here-documents are the same ones in
+   * the same order. When it does not write exactly those, kit does not know which is which, and
+   * what it writes stays unknown.
+   */
+  copy(text: string, scope: Scope, heredocs: readonly string[]): void {
+    const [refs, changes] = [this.refs.length, this.changes.length];
+    this.heredocs = [...heredocs];
+    this.missed = false;
+    this.text(text, copyScope(scope), 0);
+    if (!this.missed && this.heredocs.length === 0) return;
+    this.refs.length = refs;
+    this.changes.length = changes;
+    this.heredocs = [];
+    this.text(text, copyScope(scope), 0);
   }
 
   text(text: string, scope: Scope, depth: number): void {
@@ -121,6 +140,7 @@ class Walk {
     if (argv.length > 0) this.run({ argv, inputs, before }, at);
     const writesText = raw.some((w) => /^<<(?!<)/.test(w)) && outputs.length > 0;
     const document = writesText ? (this.heredocs.shift() ?? null) : null;
+    this.missed ||= writesText && document === null;
     const body = document === null ? this.printed(argv, at) : plainScript(document, at.scope.vars);
     const paths = (w: string) => this.values(w, at)?.map((v) => resolvePath(v, at.scope)) ?? [null];
     for (const change of fileChanges(argv, outputs, paths, body))
@@ -402,14 +422,17 @@ function codeAfter(args: string[], at: number, startup: string[]): ShellInput {
 
 /**
  * Each script file `texts` run, in order. `texts` share one scope and are read one after the
- * other; `heredocs` are the bodies of the here-documents the first one writes to a file.
+ * other; `heredocs` are the bodies of the here-documents the first one writes to a file, and
+ * `copies` the first one with its variables written in (`install-gate-shell-vars`).
  */
 export function scriptRefs(
   texts: readonly string[],
   scope: Scope,
   heredocs: readonly string[] = [],
+  copies: readonly string[] = [],
 ): ScriptRef[] {
   const walk = new Walk(heredocs);
   texts.forEach((text, i) => walk.text(text, i === 0 ? scope : copyScope(scope), 0));
+  for (const text of copies) walk.copy(text, scope, heredocs);
   return walk.refs;
 }
