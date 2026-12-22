@@ -65,9 +65,15 @@ const ARITHMETIC = /\(\([^;'"]{0,500}?\)\)/y;
 const FOR_ARITHMETIC = /\(\([^'"]{0,500}?\)\)/y;
 const COPROC_NAME = /\s+[A-Za-z_]\w*\s+(?=[{(])/y;
 
-export function quoteAfter(quote: string, char: string): string {
-  if (char === quote) return "";
-  return !quote && (char === "'" || char === '"') ? char : quote;
+/**
+ * The quote that is open after the character at `i`, when `quote` was open before it. `$'…'` is a
+ * quote of its own: a backslash escapes in it, so `$'it\\'s'` ends at the last quote.
+ */
+export function quoteAfter(quote: string, text: string, i: number): string {
+  const char = text[i]!;
+  if (quote) return char === quote.at(-1) ? "" : quote;
+  if (char === "'") return text[i - 1] === "$" && text[i - 2] !== "\\" ? "$'" : char;
+  return char === '"' ? char : "";
 }
 
 /** Quotes and operators inside a shell comment have no syntax. Leave the newline for the caller. */
@@ -97,7 +103,7 @@ export function walkUnquoted(text: string, visit: (i: number) => number): void {
       i = skipped;
       continue;
     }
-    const after = quoteAfter(quote, text[i]!);
+    const after = quoteAfter(quote, text, i);
     if (quote || after) {
       quote = after;
       wordStart = false;
@@ -132,25 +138,35 @@ function namesFunction(text: string, end: number): boolean {
   );
 }
 
-/** The `{` or `(` after `f()` or `function f`. A function nothing calls is read too. */
-function opensFunction(text: string, i: number): boolean {
-  const before = lastBefore(text, i);
-  const called = text[before] === ")" && text[lastBefore(text, before)] === "(";
-  return called || namesFunction(text, before);
+/** Is the `(` at `i` the start of `()` after a name, the head of a function? */
+function headsFunction(text: string, i: number): boolean {
+  return (
+    /[\w.:-]/.test(text[lastBefore(text, i)] ?? "") && /^\([ \t]*\)/.test(text.slice(i, i + 9))
+  );
 }
 
-/** The end of the word at `from`: quotes, `$(…)` and `@(…)` belong to it. -1 when it does not end. */
+/** What closes the part of a word that opens at `i`: `(…)`, `${…}` or backticks; or "". */
+function partCloser(text: string, i: number): string {
+  if (text[i] === "(") return ")";
+  if (text[i] === "`") return "`";
+  return text[i] === "$" && text[i + 1] === "{" ? "}" : "";
+}
+
+/**
+ * The end of the word at `from`, or -1 when it does not end. Quotes, `$(…)`, `@(…)`, `${…}` and
+ * backticks belong to it, with the spaces in them.
+ */
 function wordEnd(text: string, from: number): number {
   const limit = Math.min(text.length, from + MAX_AHEAD);
+  const parts: string[] = [];
   let quote = "";
-  let depth = 0;
   for (let i = from; i < limit; i++) {
     const char = text[i]!;
     if (char === "\\" && quote !== "'") i++;
-    else if (quote || char === "'" || char === '"') quote = quoteAfter(quote, char);
-    else if (char === "(") depth++;
-    else if (depth > 0) depth -= Number(char === ")");
-    else if (DELIMITERS.has(char)) return i;
+    else if (quote || char === "'" || char === '"') quote = quoteAfter(quote, text, i);
+    else if (char === parts.at(-1)) parts.pop();
+    else if (partCloser(text, i)) parts.push(partCloser(text, i));
+    else if (parts.length === 0 && DELIMITERS.has(char)) return i;
   }
   return -1;
 }
@@ -175,10 +191,13 @@ function caseHead(text: string, from: number): number {
   return word > end && /^in\s$/.test(text.slice(word, word + 3)) ? word + 2 : -1;
 }
 
-/** Where the command of a clause starts whose pattern starts at `from`, or -1 without a pattern. */
+/**
+ * Where the command of a clause starts whose pattern starts at `from`. -1 when no pattern stands
+ * there as far as kit looks, and `from` when the `case` ends.
+ */
 function clauseStart(text: string, from: number): number {
   let i = skipBlank(text, from);
-  if (/^esac(?![\w-])/.test(text.slice(i, i + 5))) return -1;
+  if (/^esac(?![\w-])/.test(text.slice(i, i + 5))) return from;
   if (text[i] === "(") i = skipBlank(text, i + 1);
   for (const limit = i + MAX_AHEAD; i < limit;) {
     const end = wordEnd(text, i);
@@ -201,10 +220,14 @@ class Scanner {
   private word = 0;
   /** The delimiter after the `in` of a `case`, where its first pattern follows. */
   private patternAt = -1;
+  /** A `case` whose `in` was too far to look for: the next `in` is taken for it. */
+  private awaitsIn = false;
+  /** A pattern without an end that kit found: the next `)` is taken for it. */
+  private awaitsClose = false;
   /** The last `)` of an arithmetic command, or -1. */
   private arithmeticEnd = -1;
-  /** Each open `(`: true for a subshell, false when it belongs to a word. */
-  private readonly open: boolean[] = [];
+  /** Each open `(`: of a subshell, of a function's `()`, or part of a word. */
+  private readonly open: ("subshell" | "function" | "word")[] = [];
 
   constructor(private readonly text: string) {}
 
@@ -224,17 +247,24 @@ class Scanner {
 
   /** What the word that ends at `i` says: a pattern follows, a group ends, or a command starts. */
   private endsWord(word: string, from: number, i: number): Cut | null {
-    if (i === this.patternAt) return this.start(this.afterPattern(i + 1), true);
+    if (i === this.patternAt || (this.awaitsIn && word === "in")) return this.firstPattern(i);
     if (word && this.fresh) {
       if (CLOSERS.has(word)) return this.ends(from, i, false);
       const start = KEYWORDS.has(word) ? this.afterKeyword(word, i) : -1;
       if (start >= 0) return { ...this.start(start, true), end: from };
       this.fresh = false;
       this.head = word;
-      if (word === "case") this.patternAt = caseHead(this.text, i);
+      if (word !== "case") return null;
+      this.patternAt = caseHead(this.text, i);
+      this.awaitsIn = this.patternAt < 0;
     }
     this.fresh ||= word === "]]"; // `if [[ … ]] then`
     return null;
+  }
+
+  private firstPattern(i: number): Cut {
+    this.awaitsIn = false;
+    return this.start(this.afterPattern(i + 1), true);
   }
 
   /** The next command starts at `next`. */
@@ -246,7 +276,7 @@ class Scanner {
 
   private opensGroup(i: number): boolean {
     if (!/\s/.test(this.text[i + 1] ?? "")) return false;
-    return (this.fresh && this.word === i) || opensFunction(this.text, i);
+    return (this.fresh && this.word === i) || namesFunction(this.text, lastBefore(this.text, i));
   }
 
   /** Where the command after the keyword that ends at `i` starts, or -1 when it is none. */
@@ -264,6 +294,7 @@ class Scanner {
   /** Where the command after a pattern at `from` starts, or `from` when no pattern stands there. */
   private afterPattern(from: number): number {
     const start = clauseStart(this.text, from);
+    this.awaitsClose = start < 0;
     return start < 0 ? from : start;
   }
 
@@ -279,15 +310,20 @@ class Scanner {
     const arithmetic = this.arithmeticFrom(i, own);
     if (arithmetic > 0) this.arithmeticEnd = arithmetic - 1;
     const subshell = own && arithmetic < 0;
-    const body = !own && opensFunction(this.text, i);
-    this.open.push(subshell || body);
+    const body = !own && word === "" && namesFunction(this.text, lastBefore(this.text, i));
+    const other = headsFunction(this.text, i) ? "function" : "word";
+    this.open.push(subshell || body ? "subshell" : other);
     if (subshell || body) return { ...this.start(i + 1, body), subshell: true };
     this.fresh = false;
     return null;
   }
 
   private closes(i: number): Cut | null {
-    if (this.open.pop()) return { ...this.ends(i, i + 1, true), subshell: true };
+    const opened = this.open.pop();
+    if (opened === "subshell") return { ...this.ends(i, i + 1, true), subshell: true };
+    // The body is the next command.
+    if (opened === "function") return { ...this.start(i + 1, true), end: i + 1 };
+    if (opened === undefined && this.awaitsClose) return this.start(i + 1, true);
     this.fresh = i === this.arithmeticEnd;
     return null;
   }

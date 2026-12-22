@@ -117,7 +117,7 @@ function wordEnd(text: string, start: number): number {
     const char = text[i]!;
     if (char === "\\" && quote !== "'") i++;
     else if (!quote && /\s/.test(char)) return i;
-    else quote = quoteAfter(quote, char);
+    else quote = quoteAfter(quote, text, i);
   }
   return text.length;
 }

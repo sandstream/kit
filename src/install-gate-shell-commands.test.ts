@@ -53,6 +53,14 @@ const FORMS = [
   "x=$(case x in x) %;; esac)",
   'echo "$(case $1 in\na) :;;\nb) %;;\nesac)"',
   "f(){ case $1 in x) %;; esac; }; f x",
+  "case x in `echo x`) %;; esac",
+  "case x in ${y:-a b}|x) %;; esac",
+  "case $'it\\'s' in *) %;; esac",
+  `case x in ${"x".repeat(2_100)}|x) %;; esac`,
+  `case ${"x".repeat(2_100)} in x) :;; *) %;; esac`,
+  "f() case x in x) %;; esac; f",
+  "f() if a; then %; fi; f",
+  "echo $'it\\'s'; %",
   "( % )",
   "(%)",
   "((%); true)",
@@ -68,7 +76,7 @@ const FORMS = [
 
 describe("a command inside control flow is read", () => {
   for (const form of FORMS)
-    it(form.replace(/\n/g, "⏎"), async () => {
+    it(form.replace(/\n/g, "⏎").slice(0, 60), async () => {
       for (const action of ACTIONS) {
         const command = form.replaceAll("%", () => action);
         assert.ok(await blocked(command), command);
