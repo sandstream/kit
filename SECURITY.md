@@ -86,9 +86,9 @@ npx npm-check-updates -u
 npm install -D sonarqube-scanner
 
 # Run security linting
-npm install -D @snyk/cli
-snyk test
-snyk test --severity-threshold=high
+npm install -D snyk
+npx snyk test
+npx snyk test --severity-threshold=high
 
 # Code quality and security
 npm install -D eslint-plugin-security

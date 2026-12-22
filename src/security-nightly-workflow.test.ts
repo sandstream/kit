@@ -84,3 +84,20 @@ describe("nightly OSV scan of kit's own lockfiles", () => {
     assert.doesNotMatch(osv.body, /continue-on-error/);
   });
 });
+
+describe("nightly Snyk scan of kit's own dependencies", () => {
+  const snyk = job("snyk-nightly");
+
+  it("runs nightly and by hand, never on a pull request, and never optional", () => {
+    assert.equal(
+      snyk.cond,
+      "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+    );
+    assert.doesNotMatch(snyk.body, /continue-on-error/);
+  });
+
+  it("is the only job that holds the token or runs Snyk", () => {
+    const holders = jobs.filter((j) => /SNYK_TOKEN:|snyk\/actions/.test(j.body)).map((j) => j.id);
+    assert.deepEqual(holders, ["snyk-nightly"]);
+  });
+});

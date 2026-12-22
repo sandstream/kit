@@ -24,16 +24,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Stage 1: Dependency scanning (npm audit + Snyk)
+  # Stage 1: Dependency scanning (npm audit). Snyk runs nightly, in Stage 1f.
   deps:
     name: Stage 1 — Dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      # JOB-level so the Snyk step's `if: env.SNYK_TOKEN != ''` can actually see it.
-      # A step-level env is applied AFTER the step's own `if` is evaluated, so the
-      # gate was always false and Snyk SILENTLY never ran (false "deps scanned").
-      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -51,16 +46,6 @@ jobs:
         # finding that has no patched version, per advisory id, with a reason and an end date
         # within 90 days.
         run: node scripts/npm-audit-gate.mjs
-      - name: Snyk scan
-        if: env.SNYK_TOKEN != ''
-        uses: snyk/actions/node@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
-        env:
-          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
-        with:
-          args: --severity-threshold=high --all-projects
-      - name: Note Snyk skip (visible, not a silent green)
-        if: env.SNYK_TOKEN == ''
-        run: echo "::warning title=Snyk skipped::SNYK_TOKEN not set; dependency stage ran npm audit only"
 
   # Stage 1b: Supply-chain (bumblebee — known compromises, not CVEs)
   supply-chain:
@@ -151,6 +136,40 @@ jobs:
         run: npm run build:prod
       - name: OSV gate (HIGH, CRITICAL, MAL-)
         run: node scripts/osv-lockfile-gate.mjs
+
+  # Stage 1f: Snyk over kit's own dependencies, nightly. Not on pull requests: a Snyk plan can cap the
+  # number of tests, and a used-up quota would turn every pull request red. npm audit (Stage 1) is
+  # the check a pull request must pass. A failed scan, a used-up quota or a rejected token fails this
+  # job, and nightly-alert reports it. Without the token the job says so and scans nothing.
+  snyk-nightly:
+    name: Stage 1f — Snyk (nightly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # JOB-level so the Snyk step's `if: env.SNYK_TOKEN != ''` can actually see it.
+      # A step-level env is applied AFTER the step's own `if` is evaluated, so the
+      # gate was always false and Snyk SILENTLY never ran (false "deps scanned").
+      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: "npm"
+      - run: npm ci --ignore-scripts
+      - name: Snyk scan
+        if: env.SNYK_TOKEN != ''
+        uses: snyk/actions/node@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          args: --severity-threshold=high --all-projects
+      - name: Note Snyk skip (visible, not a silent green)
+        if: env.SNYK_TOKEN == ''
+        run: echo "::warning title=Snyk skipped::SNYK_TOKEN not set; no Snyk scan ran"
 
   # Stage 2: SAST (ESLint security + semgrep + SonarCloud)
   sast:
@@ -534,6 +553,7 @@ jobs:
         supply-chain,
         osv-lockfiles,
         guarddog-nightly,
+        snyk-nightly,
         sast,
         codeql,
         codeql-actions,
