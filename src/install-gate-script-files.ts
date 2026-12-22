@@ -45,10 +45,10 @@ import type { Scope } from "./install-gate-script-paths.js";
 import { cutToSize, readScript, type ScriptRead } from "./install-gate-script-read.js";
 import { SCRIPT_NAME, scriptRefs, type ScriptRef } from "./install-gate-script-refs.js";
 import { asScriptFile, readingScriptFile } from "./install-gate-script-rule.js";
+import { withVariables, withWholeValues } from "./install-gate-shell-vars.js";
 import { markOwnTemp } from "./install-gate-script-temp.js";
 import { plainScript, withoutUncalled } from "./install-gate-script-text.js";
 import type { FileChange } from "./install-gate-script-writes.js";
-import { withWholeValues } from "./install-gate-shell-vars.js";
 import type { GateDeps, GateVerdict } from "./triage-gate.js";
 
 const MAX_NESTING = 4;
@@ -185,20 +185,28 @@ class Collector {
   /** The scripts `text` runs, then the ones those run; `first` when nothing ran before it. */
   collect(text: string, scope: Scope, depth: number, first = true): void {
     const { text: own, written } = takeHeredocs(text);
-    const expansions = this.expansions(text, depth);
-    const refs = scriptRefs([own, ...expansions], scope, written, first);
+    const { expansions, copies } = this.expansions(text, own, depth);
+    const refs = scriptRefs([own, ...expansions], scope, { heredocs: written, copies, first });
     const chmod = refs.length > 0 && /\b(?:chmod|install)\b/.test(text);
     for (const ref of refs) this.one(ref, { text, chmod, depth, cwd: this.cwd });
   }
 
-  /** What a shell also runs in `text`. A typed command nested past what kit reads is refused. */
-  private expansions(text: string, depth: number): string[] {
-    const read = () => withWholeValues(() => splitHeredocs(text).expansions);
+  /**
+   * What a shell also runs in `text`, and `own` (`text` without its here-documents) with its
+   * variables written in. A typed command nested past what kit reads is refused.
+   */
+  private expansions(text: string, own: string, depth: number) {
+    const read = () => {
+      const { command, expansions } = splitHeredocs(text);
+      const whole = new Set(withVariables(command));
+      return { expansions: expansions.filter((e) => !whole.has(e)), copies: withVariables(own) };
+    };
     try {
-      return depth === 0 ? read() : asScriptFile(read);
+      const all = () => withWholeValues(read);
+      return depth === 0 ? all() : asScriptFile(all);
     } catch (error) {
       if (depth === 0 || !(error instanceof UnreadableNesting)) throw error;
-      return []; // the gate meets the same nesting in this script, and warns of it
+      return { expansions: [], copies: [] }; // the gate meets the same nesting in this script, and warns of it
     }
   }
 

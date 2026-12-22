@@ -82,7 +82,7 @@ describe("repairs without a worker: what waits", () => {
       row?.detail,
       "3 queued for over an hour and not claimed: codex 1 (#3), claude 2 (#5, #4).",
     );
-    assert.match(row?.suggestion ?? "", /work team\/sample codex` every five minutes/);
+    assert.match(row?.suggestion ?? "", /`kit pr-worker install codex claude`/);
   });
 
   it("passes under an hour, and counts one the bot marked overdue at once", async () => {

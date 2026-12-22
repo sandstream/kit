@@ -313,7 +313,7 @@ const INERT =
 /**
  * The lines of a script that can say something else in the `turn`th reading than in the first: the
  * ones that use a variable with several values, the ones that name such a value (`curl -o a …` and
- * `./$f`), and every `cd`.
+ * `./$f`), every `cd`, and every here-document, which are counted.
  */
 function changedLines(lines: readonly string[], vars: ShellVars, turn: number): string {
   const several = [...vars].filter(([, values]) => values.length > 1);
@@ -323,7 +323,7 @@ function changedLines(lines: readonly string[], vars: ShellVars, turn: number): 
     .filter((v): v is string => typeof v === "string" && v.length > 2 && v.length < 200);
   const uses = (line: string) =>
     [...line.matchAll(/\$\{?!?(\w+)/g)].some((m) => names.has(m[1]!)) && !INERT.test(line);
-  const moves = /(?:^|[\s;&|(])(?:cd|pushd|popd)\s/;
+  const moves = /(?:^|[\s;&|(])(?:cd|pushd|popd)\s|<</;
   return lines
     .filter((line) => uses(line) || moves.test(line) || values.some((v) => line.includes(v)))
     .join("\n");

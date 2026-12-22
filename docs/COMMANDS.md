@@ -77,7 +77,7 @@ An install observation records an explicit reason when read-only mode prevents t
 
 ## Preview flags
 
-Use the bare `--dry-run` flag with `heal`, `config migrate`, or `escalate feed`.
+Use the bare `--dry-run` flag with `heal`, `config migrate`, `pr-worker install` ([the pull request worker](PR_WORKER.md)), or `escalate feed`.
 The secret operations `sync`, `migrate`, `vault-migrate`, and `rotate` also support it.
 Other command forms reject this flag with exit 2 before command dispatch.
 Values such as `--dry-run=true` also produce exit 2. They never silently disable preview mode.

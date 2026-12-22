@@ -91,13 +91,34 @@ class Walk {
   readonly refs: ScriptRef[] = [];
   private readonly changes: FileChange[] = [];
   private readonly guards = new Set<string>();
-  private readonly heredocs: string[];
+  private heredocs: string[];
+  /** A command wrote a here-document that was not in the list. */
+  private missed = false;
 
   constructor(
     heredocs: readonly string[],
     private first: boolean,
   ) {
     this.heredocs = [...heredocs];
+  }
+
+  /**
+   * The first text again with its variables written in, so its here-documents are the same ones in
+   * the same order. When it does not write exactly those, kit does not know which is which, and
+   * what it writes stays unknown.
+   */
+  copy(text: string, scope: Scope, heredocs: readonly string[], first: boolean): void {
+    this.first = first;
+    const [refs, changes] = [this.refs.length, this.changes.length];
+    this.heredocs = [...heredocs];
+    this.missed = false;
+    this.text(text, copyScope(scope), 0);
+    if (!this.missed && this.heredocs.length === 0) return;
+    this.refs.length = refs;
+    this.changes.length = changes;
+    this.heredocs = [];
+    this.first = false;
+    this.text(text, copyScope(scope), 0);
   }
 
   text(text: string, scope: Scope, depth: number): void {
@@ -141,6 +162,7 @@ class Walk {
     }
     const writesText = raw.some((w) => /^<<(?!<)/.test(w)) && outputs.length > 0;
     const document = writesText ? (this.heredocs.shift() ?? null) : null;
+    this.missed ||= writesText && document === null;
     const body = document === null ? this.printed(argv, at) : plainScript(document, at.scope.vars);
     const paths = (w: string) => this.values(w, at)?.map((v) => resolvePath(v, at.scope)) ?? [null];
     for (const change of fileChanges(argv, outputs, paths, body))
@@ -445,18 +467,28 @@ function codeAfter(args: string[], at: number, startup: string[]): ShellInput {
   return word === undefined ? { kind: "none", startup } : { kind: "code", word, startup };
 }
 
-/**
- * Each script file `texts` run, in order. `texts` share one scope and are read one after the
- * other; `heredocs` are the bodies of the here-documents the first one writes to a file, and
- * `first` says that nothing ran before them.
- */
+/** What the first of the texts comes with. */
+interface Given {
+  /** The bodies of the here-documents it writes to a file, in order. */
+  heredocs?: readonly string[];
+  /** The same text with its variables written in (`install-gate-shell-vars`). */
+  copies?: readonly string[];
+  /** Nothing ran before it. */
+  first?: boolean;
+}
+
+/** Each script file `texts` run, in order. `texts` share one scope and are read one after the other. */
 export function scriptRefs(
   texts: readonly string[],
   scope: Scope,
-  heredocs: readonly string[] = [],
-  first = false,
+  { heredocs = [], copies = [], first = false }: Given = {},
 ): ScriptRef[] {
-  const walk = new Walk(heredocs, first && !RUNS_LATER.test(texts[0] ?? ""));
+  const begins = first && !RUNS_LATER.test(texts[0] ?? "");
+  const walk = new Walk(heredocs, begins);
   texts.forEach((text, i) => walk.text(text, i === 0 ? scope : copyScope(scope), 0));
+  const lines = (text = "") => text.split("\n").length;
+  // A copy can hold only some of the lines, and then what ran before a command is not in it.
+  for (const text of copies)
+    walk.copy(text, scope, heredocs, begins && lines(text) >= lines(texts[0]));
   return walk.refs;
 }

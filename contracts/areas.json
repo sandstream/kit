@@ -230,6 +230,9 @@
         "src/posture-config-home.ts",
         "src/posture.ts",
         "src/pull-agent-files.ts",
+        "src/pr-worker-ready.ts",
+        "src/pr-worker-schedule.ts",
+        "src/pr-worker.ts",
         "src/pull-agent-runs.ts",
         "src/ready-pull-requests.ts",
         "src/required-check-source.ts",
@@ -306,7 +309,8 @@
         "src/transcript",
         "src/usage"
       ],
-      "exact": ["src/findings-track.ts"]
+      "exact": ["src/findings-track.ts"],
+      "agent": { "deputy": "person", "confirmed": "2026-12-22", "heartbeat_hours": 48 }
     },
     {
       "id": 7,
