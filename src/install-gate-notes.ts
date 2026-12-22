@@ -35,38 +35,44 @@ const LIFECYCLE = ["preinstall", "install", "postinstall", "prepare"];
 const MAX_NAMED = 8;
 const MAX_FILE = 50 * 1024 * 1024;
 
-/** Each remote script that `command` feeds to a shell, as `<url> (run by <shell>)`. Pure. */
-export function remoteScripts(command: string): string[] {
-  if (!command || command.length > 100_000) return [];
+/** The pipe form: the first URL after `curl` or `wget` in the stage before a pipe into a shell. */
+function pipedScripts(command: string): string[] {
   const found: string[] = [];
-  // The pipe form: the first URL after `curl` or `wget` in the stage before the pipe.
   let from = 0;
   for (const m of command.matchAll(/[\n|;&]/g)) {
     const stage = command.slice(from, m.index);
     from = m.index + 1;
-    if (m[0] !== "|") continue;
     INTO_SHELL.lastIndex = m.index;
     const shell = INTO_SHELL.exec(command)?.[1];
-    const fetch = shell === undefined ? -1 : stage.search(FETCH);
+    if (shell === undefined) continue;
+    const fetch = stage.search(FETCH);
     const url = fetch < 0 ? undefined : stage.slice(fetch).match(URL)?.[0];
     if (url) found.push(`${url} (run by ${shell})`);
   }
-  // The substitution forms: the first URL before the `)`. Both only move forward.
-  URL.lastIndex = 0;
-  let url: RegExpExecArray | null = null;
+  return found;
+}
+
+/** The substitution forms: the first URL before the `)`. The lookups only move forward. */
+function substitutedScripts(command: string): string[] {
+  const found: string[] = [];
+  const url = new RegExp(URL);
+  let next = url.exec(command);
   let close = -1;
   for (const m of command.matchAll(FROM_FETCH)) {
     const start = m.index + m[0].length;
     if (close < start) close = command.indexOf(")", start);
     if (close < 0) close = command.length;
-    if (!url || url.index < start) {
-      URL.lastIndex = start;
-      url = URL.exec(command);
-    }
-    if (!url) break;
-    if (url.index < close) found.push(`${url[0]} (run by ${m[1]})`);
+    while (next && next.index < start) next = url.exec(command);
+    if (!next) break;
+    if (next.index < close) found.push(`${next[0]} (run by ${m[1]})`);
   }
-  return [...new Set(found)];
+  return found;
+}
+
+/** Each remote script that `command` feeds to a shell, as `<url> (run by <shell>)`. Pure. */
+export function remoteScripts(command: string): string[] {
+  if (!command || command.length > 100_000) return [];
+  return [...new Set([...pipedScripts(command), ...substitutedScripts(command)])];
 }
 
 /** One read, then the size check: no check-then-use on the path (CodeQL file race). */

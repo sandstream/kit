@@ -42,18 +42,24 @@ const newFrame = (start: number): Frame => ({
   quote: "",
 });
 
+/** Whether the `)` at `i` closes a plain parenthesis of the body, rather than the body. */
+function closesParenthesis(frame: Frame, i: number): boolean {
+  if (frame.depth === 0) return false;
+  if (--frame.depth === 0 && frame.zero < 0) frame.zero = i;
+  return true;
+}
+
 /** Read one character inside a substitution: the next index, or -1 when it closes the body. */
 function step(text: string, i: number, frame: Frame): number {
   const c = text[i]!;
   if (c === "\\" && frame.quote !== "'") return /[()'"\\]/.test(text[i + 1] ?? "") ? i + 2 : i + 1;
   if (frame.quote) {
     if (c === frame.quote) frame.quote = "";
-  } else if (c === "'" || c === '"') frame.quote = c;
-  else if (c === "(") frame.depth++;
-  else if (c === ")") {
-    if (frame.depth === 0) return -1;
-    if (--frame.depth === 0 && frame.zero < 0) frame.zero = i;
+    return i + 1;
   }
+  if (c === ")") return closesParenthesis(frame, i) ? i + 1 : -1;
+  if (c === "(") frame.depth++;
+  if (c === "'" || c === '"') frame.quote = c;
   return i + 1;
 }
 

@@ -1198,19 +1198,29 @@ function leavingRefusal(heredocs: { command: string; expansions: string[] }): Re
   return forgeTokenRefusal(heredocs) ?? exfilRefusal(heredocs);
 }
 
+/** The first refusal no package triage decides, or null. Text kit cannot read comes first. */
+async function policyOf(
+  command: string,
+  heredocs: { command: string; expansions: string[] },
+  cwd?: string,
+): Promise<Refusal | null> {
+  return (
+    nestingRefusal(heredocs) ??
+    policyRefusal(command, heredocs, cwd) ??
+    machineRefusal(heredocs) ??
+    refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
+    leavingRefusal(heredocs) ??
+    (await remotePinRefusal(heredocs, cwd))
+  );
+}
+
 async function gateVerdict(
   command: string,
   deps?: GateDeps,
   cwd?: string,
 ): Promise<BashGateVerdict> {
   const heredocs = splitHeredocs(command);
-  const policy =
-    nestingRefusal(heredocs) ??
-    policyRefusal(command, heredocs, cwd) ??
-    machineRefusal(heredocs) ??
-    refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
-    leavingRefusal(heredocs) ??
-    (await remotePinRefusal(heredocs, cwd));
+  const policy = await policyOf(command, heredocs, cwd);
   if (policy) return refused(policy);
   const probe = parseInstallCommand(command);
   const release = fetchedCodeRefusal(probe, heredocs, cwd);
