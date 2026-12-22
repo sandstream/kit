@@ -10,6 +10,7 @@
  */
 import { interpreterSpawnLiterals } from "./install-gate-interp-spawn.js";
 import { pipedShellLiterals } from "./install-gate-pipe-literal.js";
+import { substitutionBodies } from "./install-gate-substitutions.js";
 
 // A here-document opener. `(?!<)` keeps this off `<<<` (a here-STRING, handled in
 // `nestedCommands` — its operand really is fed to a shell). The delimiter may be quoted or
@@ -104,8 +105,7 @@ export function splitHeredocs(command: string): { command: string; expansions: s
       }
       if (op.expands) {
         const text = body.join("\n");
-        for (const m of text.matchAll(/\$\(([^()]{1,2000})\)/g)) expansions.push(m[1]!);
-        for (const m of text.matchAll(/`([^`]{1,2000})`/g)) expansions.push(m[1]!);
+        expansions.push(...substitutionBodies(text));
       }
       kept.push(lines[i] ?? "");
     }

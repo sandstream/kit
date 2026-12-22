@@ -14,8 +14,8 @@ import { reviewRequirement } from "./branch-review-rules.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const CLAUDE = {
-  approves: /\bclaude\s*:\s*["']?approves\b/,
-  observe: /^mode\s*:\s*["']?observe\b/,
+  approves: /\bclaude["']?\s*:\s*["']?approves\b/,
+  observe: /^["']?mode["']?\s*:\s*["']?observe\b/m,
 };
 const POLICY = [
   "version: 1",
@@ -60,6 +60,23 @@ describe("agentApprovers", () => {
     assert.deepEqual(agentApprovers(root), [
       { tool: "Claude Approvals", file: ".claude/approvals.yml", lines: [5, 10] },
     ]);
+  });
+
+  it("reads a quoted key and a value on the next line, as YAML does", (t) => {
+    const root = mkdtempSync(join(tmpdir(), "kit-agent-approvers-yaml-"));
+    t.after(() => rmTemp(root));
+    const file = ".claude/approvals.yml";
+    mkdirSync(join(root, ".claude"));
+    const linesOf = (text: string) => {
+      writeFileSync(join(root, file), text);
+      return agentApprovers(root, [file]).flatMap((a) => a.lines);
+    };
+    const quoted = 'rules:\n  - verdict: { "claude": "approves", "seats": 0 }\n';
+    assert.deepEqual(linesOf(quoted), [2]);
+    assert.deepEqual(linesOf("rules:\n  - verdict:\n      claude: # why\n        approves\n"), [3]);
+    assert.deepEqual(linesOf(`"mode": "observe"\n${quoted}`), []);
+    assert.deepEqual(linesOf("rules:\n  - verdict:\n      claude:\n        comments\n"), []);
+    assert.deepEqual(linesOf("rules:\n  - purpose: claude approves nothing here\n"), []);
   });
 
   it("returns nothing outside a git repository", (t) => {
