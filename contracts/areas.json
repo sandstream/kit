@@ -249,6 +249,7 @@
       "prefix": [
         "src/adr",
         "src/areas",
+        "src/owner-heartbeat",
         "src/ci",
         "src/coverage/",
         "src/monkey-test",
