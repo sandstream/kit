@@ -38,8 +38,8 @@ const MAX_VALUE = 10_000;
  */
 const ARRAY = "\u0002";
 
-/** The text written out for all values together; a command past it is refused as unreadable. */
-const MAX_WRITTEN = 300_000;
+/** The text variables and calls add to one command; a command past it is refused as unreadable. */
+const MAX_WRITTEN = 200_000;
 
 /** What a variable holds by convention when the command does not set it. */
 const CONVENTION = new Map([
@@ -218,11 +218,18 @@ export function resolvedTexts(command: string): { text: string; quoted: boolean 
   return [...out].map(([text, quoted]) => ({ text, quoted }));
 }
 
-/** The texts of `resolvedTexts` that say something the command as typed does not. */
+/** The last answer: each of the gate's readers takes the same command apart again. */
+let last: { command: string; texts: string[] } = { command: "", texts: [] };
+
+/** The texts of `resolvedTexts`, and what calls hand on, that the command as typed does not say. */
 export function withVariables(command: string): string[] {
   if (!command.includes("$")) return [];
+  if (last.command === command) return last.texts;
   const typed = new Set([command, ...quotedCommandBodies(command)]);
   const texts = resolvedTexts(command).map((r) => r.text);
   const called = texts.map(calledText).filter(Boolean);
-  return [...new Set([...texts, ...called])].filter((text) => !typed.has(text));
+  const all = [...new Set([...texts, ...called])].filter((text) => !typed.has(text));
+  if (all.reduce((sum, text) => sum + text.length, 0) > MAX_WRITTEN) throw new UnreadableNesting();
+  last = { command, texts: all };
+  return all;
 }

@@ -25,7 +25,7 @@ import { delimiter, join } from "node:path";
 
 import { hasFlag } from "./utils/flags.js";
 
-const GATES = ["gate-bash", "gate-env", "gate-egress", "gate-fs", "gate-limits"];
+const GATES = ["gate-bash", "gate-env", "gate-egress", "gate-fs", "gate-limits", "gate-mcp"];
 const SHARED_SETTINGS = join(".claude", "settings.json");
 
 /** The committed gate line for one gate subcommand. */

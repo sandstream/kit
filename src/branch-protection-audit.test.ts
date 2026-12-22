@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   auditRemoteBranchProtection,
   auditRemoteMergeRule,
-  checkMergeRule,
+  checkForgeRows,
   MERGE_RULE_ROW,
   parseGitRemote,
   runBranchProtectionAudit,
@@ -12,6 +12,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { READY_PRS_ROW } from "./ready-pull-requests.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 describe("branch protection audit", () => {
@@ -244,14 +245,16 @@ describe("merge rule: a merge queue or up-to-date branches on the default branch
     const root = mkdtempSync(join(tmpdir(), "kit-merge-rule-"));
     t.after(() => rmTemp(root));
     execFileSync("git", ["init", "-q", root]);
-    assert.deepEqual(await checkMergeRule(root), []);
+    assert.deepEqual(await checkForgeRows(root), []);
     execFileSync("git", ["-C", root, "remote", "add", "origin", REMOTE]);
     writeFileSync(join(root, ".kit.toml"), '[project]\nname = "x"\n');
-    const rows = await checkMergeRule(root, async () => {
+    const rows = await checkForgeRows(root, async () => {
       throw new Error("no request without a token");
     });
-    assert.equal(rows.length, 1);
+    assert.equal(rows.length, 2);
     assert.deepEqual([rows[0]!.status, rows[0]!.didNotRun], ["warn", true]);
-    assert.match(rows[0]!.detail, /could not read: no GITHUB_TOKEN in kit secrets/);
+    assert.deepEqual([rows[1]!.name, rows[1]!.status], [READY_PRS_ROW, "skip"]);
+    for (const row of rows)
+      assert.match(row.detail, /could not read: no GITHUB_TOKEN in kit secrets/);
   });
 });

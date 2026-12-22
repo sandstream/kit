@@ -231,6 +231,7 @@
         "src/posture.ts",
         "src/pull-agent-files.ts",
         "src/pull-agent-runs.ts",
+        "src/ready-pull-requests.ts",
         "src/required-check-source.ts",
         "src/sentinel.ts",
         "src/session-gates.ts",

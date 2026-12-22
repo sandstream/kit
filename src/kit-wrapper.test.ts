@@ -274,6 +274,7 @@ describe("the wrapper sends gate verbs to the slim gate.js", () => {
     const run = (verb: string) => spawnSync("sh", [wrapper, verb], { encoding: "utf-8" }).stdout;
     assert.equal(run("gate-env"), "gate.js gate-env");
     assert.equal(run("gate-limits"), "gate.js gate-limits");
+    assert.equal(run("gate-mcp"), "gate.js gate-mcp");
     assert.equal(run("status"), "cli.js status");
     // The wrapper's readers still find the CLI line, not the gate line.
     assert.deepEqual(hookCommandProblems(`"${wrapper}" gate-bash`), []);

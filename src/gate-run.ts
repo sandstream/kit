@@ -29,6 +29,7 @@ import {
   denyGateFault,
   runGateFailClosed,
 } from "./commands/gate.js";
+import { cmdGateMcp } from "./commands/gate-mcp.js";
 import { hasFlag } from "./utils/flags.js";
 
 const HANDLERS: Readonly<Record<string, () => Promise<boolean>>> = {
@@ -37,6 +38,7 @@ const HANDLERS: Readonly<Record<string, () => Promise<boolean>>> = {
   "gate-egress": cmdGateEgress,
   "gate-fs": cmdGateFs,
   "gate-limits": cmdGateLimits,
+  "gate-mcp": cmdGateMcp,
 };
 
 /** The gate verb this entry answers itself, or undefined when the full CLI answers (another
