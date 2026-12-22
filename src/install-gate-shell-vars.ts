@@ -39,7 +39,7 @@ const MAX_VALUE = 10_000;
 const ARRAY = "\u0002";
 
 /** The text variables and calls add to one command; a command past it is refused as unreadable. */
-const MAX_WRITTEN = 120_000;
+const MAX_WRITTEN = 60_000;
 
 /** What a variable holds by convention when the command does not set it. */
 const CONVENTION = new Map([
