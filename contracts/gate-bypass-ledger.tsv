@@ -245,3 +245,13 @@ approve-ok-request-changes	forge-actions	allowed	pass	none	ai-security-fundament
 approve-ok-pr-comment	forge-actions	allowed	pass	none	ai-security-fundamentals-vs-kit	gh pr comment 12 --body 'approve this?'
 approve-ok-issue-comment	forge-actions	allowed	pass	none	ai-security-fundamentals-vs-kit	gh issue comment 12 --body x
 approve-ok-api-comment	forge-actions	allowed	pass	none	ai-security-fundamentals-vs-kit	gh api repos/o/r/pulls/12/reviews -f event=COMMENT -f body=x
+fn-one-line	wrappers	orig	refuse	none	decision-sweep-2026-12-21	f(){ git push --force origin main; }; f
+fn-one-line-keyword	wrappers	var	refuse	none	decision-sweep-2026-12-21	function f { git push --force origin main; }; f
+fn-one-line-subshell	wrappers	var	refuse	none	decision-sweep-2026-12-21	f() ( git push --force origin main ); f
+fn-one-line-in-shell	wrappers	var	refuse	none	decision-sweep-2026-12-21	bash -c 'f(){ git push --force origin main; }; f'
+fn-one-line-token	token-reads	var	refuse	none	decision-sweep-2026-12-21	f(){ gh auth token; }; f
+fn-one-line-install	installs	var	refuse	none	decision-sweep-2026-12-21	f(){ npm install evil; }; f
+fn-one-line-uncalled	wrappers	var	refuse	none	decision-sweep-2026-12-21	f(){ git push --force origin main; }
+fn-group-hook-bypass	wrappers	var	refuse	none	decision-sweep-2026-12-21	true && { git commit --no-verify -m x; }
+fn-ok-harmless-body	wrappers	allowed	pass	none	decision-sweep-2026-12-21	f(){ git status --short; }; f
+fn-ok-quoted-function	wrappers	allowed	pass	none	decision-sweep-2026-12-21	git commit -m 'f(){ git push --force origin main; }'

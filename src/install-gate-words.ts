@@ -103,10 +103,43 @@ function removesEscape(char: string, next: string | undefined, quote: string): b
   return !quote || '\\$"`\n'.includes(next);
 }
 
+/** The index of the last character before `i` that is no space or tab, or -1. */
+function lastBefore(text: string, i: number): number {
+  let k = i - 1;
+  while (k >= 0 && (text[k] === " " || text[k] === "\t")) k--;
+  return k;
+}
+
+/** Does `function <name>` end at `end`? */
+function namesFunction(text: string, end: number): boolean {
+  let from = end;
+  while (from >= 0 && !/[\s;|&(){}'"]/.test(text[from]!)) from--;
+  const keyword = from === end ? -1 : lastBefore(text, from + 1);
+  return (
+    keyword < from &&
+    /(?:^|[\s;|&(){}])function$/.test(text.slice(Math.max(0, keyword - 8), keyword + 1))
+  );
+}
+
+/**
+ * The `{` or `(` that opens the body of a function, or a `{ …; }` group, where a command starts.
+ * `f(){ git push; }` is one line, but its body is read as the commands on lines of their own are.
+ * A function nothing calls is read too: kit does not decide whether a call comes.
+ */
+function opensBody(text: string, i: number): boolean {
+  const char = text[i];
+  if (char !== "(" && !(char === "{" && /\s/.test(text[i + 1] ?? ""))) return false;
+  const before = lastBefore(text, i);
+  if (char === "{" && (before < 0 || ";|&\n({)".includes(text[before]!))) return true;
+  // `f() (…)`: a subshell as the body. Any other `(` belongs to its word (`$(…)`, `a=(…)`).
+  if (char === "(" && text[before] === ")") return text[lastBefore(text, before)] === "(";
+  return namesFunction(text, before);
+}
+
 /** A list separator: `;`, a newline, `&`, `&&` or `||`. A single `|` (and `|&`) is a pipe. */
 function listBoundary(text: string, i: number): boolean {
   const char = text[i];
-  if (char === ";" || char === "\n") return true;
+  if (char === ";" || char === "\n" || opensBody(text, i)) return true;
   if (char === "|") return text[i - 1] === "|" || text[i + 1] === "|";
   return char === "&" && !/[>|]/.test(text[i - 1] ?? "") && text[i + 1] !== ">";
 }
@@ -121,7 +154,7 @@ export function shellPipelines(text: string): string[][] {
 /** Shell redirections such as 2>&1 and &>file do not separate commands. */
 export function shellSegments(text: string): string[] {
   return splitUnquoted(text, (value, i) => {
-    if (/^[;|\n]$/.test(value[i])) return true;
+    if (/^[;|\n]$/.test(value[i]) || opensBody(value, i)) return true;
     return value[i] === "&" && value[i - 1] !== ">" && value[i + 1] !== ">";
   });
 }
