@@ -596,9 +596,8 @@ export function parseInstallCommand(command: string): InstallProbe {
   }
   probe.notes.push(...fetchedScripts.notes);
 
-  const variants = new Set(
-    withVariables(splitHeredocs(command).command).map(normalizeShellWhitespace),
-  );
+  const varied = command.includes("$") ? withVariables(splitHeredocs(command).command) : [];
+  const variants = new Set(varied.map(normalizeShellWhitespace));
   for (const cmd of shellRunTexts(command)) {
     const lists = [probe.bareSegments, probe.requirementSegments];
     const from = lists.map((list) => list.length);
