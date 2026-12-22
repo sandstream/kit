@@ -67,7 +67,7 @@ const DATA = [
   "sudo bash -c 'cat > /etc/a' <<EOF",
   "cat <<EOF | grep x | sudo tee a",
   "while read -r l; do echo $l; done <<EOF",
-  "while read -r l; do\nout=$(node $K scan < in.json); echo $l | $K scan\ndone <<EOF",
+  "while read -r l; do\nout=$(node $K scan < in.json); echo $l | node $K scan\ndone <<EOF",
   "gh pr create --body-file - <<EOF",
 ];
 
@@ -77,7 +77,9 @@ describe("a here-document is a script when a shell reads it", () => {
       assert.equal((await gate(`${command}\n${PUSH}\nEOF`)).block, true, "a push");
       assert.equal((await gate(`${command}\necho a\nnpm i evil\nEOF`)).block, true, "an install");
       const harmless = await gate(`${command}\necho "npm i evil"\nls\nEOF`);
-      assert.equal(harmless.block, false, harmless.reason);
+      // What `eval` gets from another command is refused whatever the here-document says.
+      const unread = command.includes("eval") ? "computed command in inline code" : undefined;
+      assert.equal(harmless.block ? harmless.refusal : undefined, unread, harmless.reason);
     });
   it("reads a pipe that goes on after the body", async () => {
     assert.equal((await gate(`cat <<EOF |\n${PUSH}\nEOF\nsudo bash`)).block, true);
