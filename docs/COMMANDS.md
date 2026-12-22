@@ -413,6 +413,9 @@ name.
   the default branch. It does not start on another branch, with a changed tracked file, with commits
   of its own or when the fetch fails. A new clone has no kit gates for the agent: after `install`, run
   `kit agent-config && git restore .` in it, and answer the agent's trust question once.
+- **The agent keeps its own sandbox and permission settings,** and nobody answers its questions. With
+  Codex's defaults (no network, a read-only `.git`) it cannot commit or push, so a repair ends as
+  failed. Try one by hand before you rely on it.
 - **The schedule holds two program paths and an id, never a token.** `worker.json` holds your `PATH`
   and the folders that select an account. The log is private, at most two files of about 2 MB.
 - **`status`** shows whether the schedule is loaded, the last run and its result. **`remove`** takes

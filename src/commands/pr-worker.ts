@@ -196,6 +196,10 @@ ${repo} and starts ${agents.join(" or ")} on it. Nobody is asked first. The agen
 It is told not to merge, force push or change permissions. That is an instruction, not a lock:
 what holds is the agent's own sandbox, kit's gates and the branch protection on GitHub.
 Everything merged into the default branch runs here at the next start, since the worker follows it.`);
+  console.log(`
+${c.yellow}!${c.reset} Nobody answers the agent's own questions, so it does only what its settings allow unasked.
+  Codex's default sandbox has no network and cannot write \`.git\`, so it cannot commit or push: such a
+  repair ends as failed, and the third one stops the pull request. Try one repair by hand first.`);
   if (agents.includes("claude"))
     console.log(`
 ${c.yellow}! claude:${c.reset} if a Claude cloud session already watches the same pull requests, two sessions
