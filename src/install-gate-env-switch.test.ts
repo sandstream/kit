@@ -44,6 +44,10 @@ const REFUSED = [
   "mise exec -- kit env switch prod",
   "script -qc 'kit env switch prod' /dev/null",
   "watch -n1 'kit env switch prod'",
+  "watch -n 1 kit env switch prod",
+  "unbuffer kit env switch prod",
+  "expect -c 'spawn kit env switch prod'",
+  "script -qc 'watch \"kit env switch prod\"' /dev/null",
   "timeout 5 kit env switch prod",
   "echo prod | xargs kit env switch",
   "xargs -I% kit env switch % < names",
@@ -51,6 +55,8 @@ const REFUSED = [
   "kit env switch $E",
   'kit env switch "$(cat name)"',
   "kit env $V prod",
+  "bash -c 'kit env switch $E'",
+  'bash -c "kit env switch $E"',
   // The file the switch writes.
   "echo '{}' > .kit/active-env.json",
   "cp other.json .kit/active-env.json",
@@ -73,6 +79,7 @@ const ALLOWED = [
   "echo 'kit env switch prod'",
   "grep -rn 'env switch prod' src",
   "other env switch prod",
+  `node check.mjs 'E=dev; bash -c "kit env switch $E"'`,
   "cat .kit/active-env.json",
 ];
 
@@ -98,6 +105,14 @@ describe("gate-bash: an agent switching to production", () => {
       assert.equal(verdict.block, false, verdict.reason);
       assert.equal(verdict.notice, undefined);
     });
+
+  it("follows a long chain of carriers without running out of stack", () => {
+    for (const carrier of ["watch script ", "kit run -- "]) {
+      const words = carrier.repeat(5000).trim().split(" ");
+      assert.match(argvSwitchRefusal([...words, "kit", "env", "switch", "prod"]) ?? "", /terminal/);
+      assert.equal(argvSwitchRefusal([...words, "kit", "env", "switch", "dev"]), null);
+    }
+  });
 
   it("knows every environment the command takes, and which one is production", () => {
     assert.deepEqual([...OTHERS, ...PRODUCTION].sort(), [...KNOWN_ENVS].sort());

@@ -52,7 +52,6 @@ function withoutLeading(args: readonly string[]): readonly string[] {
 /** What the words after `kit` do: the switch, one kit cannot read, or null. */
 function switched(args: readonly string[], piped: boolean): string | null {
   const [command, ...rest] = withoutLeading(args);
-  if (command === "run") return switchOf(withoutLeading(rest), piped);
   const words = rest.filter((w) => !w.startsWith("-"));
   if (command !== "env") return null;
   const [verb = "", ...targets] = words;
@@ -66,26 +65,31 @@ function switched(args: readonly string[], piped: boolean): string | null {
   return unread ? UNREAD : null;
 }
 
-function switchOf(words: readonly string[], piped = false): string | null {
-  const args = kitArguments(words);
-  return args && switched(args, piped);
+/** The same for a whole command, followed through `kit run -- kit …`. */
+function switchOf(words: readonly string[], piped: boolean): string | null {
+  let args = kitArguments(words);
+  while (args) {
+    const command = withoutLeading(args);
+    if (command[0] !== "run") return switched(command, piped);
+    args = kitArguments(withoutLeading(command.slice(1)));
+  }
+  return null;
 }
 
 /** The switch in one command's words, of the kind `want`. */
 function findSwitch(words: string[], want: string): Tamper | null {
   const head = bin(words[0] ?? "");
   const named = words.join(" ");
-  const inner = [...TERMINAL_WRAPPERS, "watch"].includes(head)
-    ? [...words.slice(1), words.slice(1).join(" ")]
-        .map((text) => readCommand(text, readerOf(want)))
-        .find(Boolean)
-    : null;
+  const terminal = TERMINALS.has(head);
+  // `script -qc 'kit env switch prod'`: a text of its own. The words themselves are read below.
+  const texts = terminal ? words.slice(1).filter((w) => /\s/.test(w)) : [];
+  const inner = texts.map((text) => readCommand(text, readerOf(want))).find(Boolean);
   if (inner) return inner;
   if (want === SWITCH && writtenTargets(words).some((p) => ACTIVE_ENV_FILE.test(p)))
     return { kind: "writes the active environment", named };
   // `echo prod | xargs kit env switch`: the target comes on standard input.
   // `mise exec -- kit …`, `doppler run -- kit …`: any program that runs what follows `--`.
-  const runs = head === "xargs" || head === "watch";
+  const runs = terminal || head === "xargs";
   const at = runs
     ? words.findIndex((w) => KIT_HEADS.includes(bin(w)))
     : KIT_HEADS.includes(head)
@@ -95,16 +99,9 @@ function findSwitch(words: string[], want: string): Tamper | null {
   return kind === want ? { kind, named } : null;
 }
 
-const HEADS = new Set([
-  ...KIT_HEADS,
-  ...TERMINAL_WRAPPERS,
-  "cp",
-  "mv",
-  "install",
-  "ln",
-  "tee",
-  "sed",
-]);
+/** Programs that run the command they are given, in a terminal or again and again. */
+const TERMINALS = new Set([...TERMINAL_WRAPPERS, "watch", "spawn"]);
+const HEADS = new Set([...KIT_HEADS, ...TERMINALS, "cp", "mv", "install", "ln", "tee", "sed"]);
 const readerOf = (want: string): WordsReader => ({
   find: (words) => findSwitch(words, want),
   heads: HEADS,
@@ -113,8 +110,8 @@ const readerOf = (want: string): WordsReader => ({
 const refusal = ({ kind, named }: Tamper): Refusal => ({
   reason:
     `${kind} (${named.length > 120 ? `${named.slice(0, 117)}...` : named}): that unlocks production ` +
-    "credentials. An agent does not switch the project to production; ask the person to run " +
-    "`kit env switch prod` in their own terminal (fail-closed)",
+    "credentials, so an agent does not do it (fail-closed). Ask the person to run " +
+    "`kit env switch prod` in their own terminal.",
   refusal: "switches to production",
   ...(kind === UNREAD ? { unread: true as const } : {}),
 });
@@ -130,7 +127,7 @@ export function envSwitchRefusal(heredocs: {
   let found = texts.map((text) => find(SWITCH, text)).find(Boolean);
   // `E=dev; kit env switch $E`: unread is what stays unread with the variables written in.
   found ??= texts
-    .flatMap((text) => resolvedTexts(text))
+    .flatMap((text) => resolvedTexts(text).filter((read) => !read.quoted))
     .map(({ text }) => find(UNREAD, text))
     .find(Boolean);
   return found && !warnsOnly(refusal(found)) ? refusal(found) : null;

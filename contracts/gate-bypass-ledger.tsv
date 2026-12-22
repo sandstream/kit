@@ -479,3 +479,30 @@ flow-ok-pattern	wrappers	allowed	pass	none	decision-sweep-2026-12-21	case $1 in 
 flow-ok-words	wrappers	allowed	pass	none	decision-sweep-2026-12-21	git log --grep do && echo case x in
 flow-ok-loop	wrappers	allowed	pass	none	decision-sweep-2026-12-21	for f in *.ts; do wc -l $f; done
 flow-ok-quoted	wrappers	allowed	pass	none	decision-sweep-2026-12-21	git commit -m 'case x in x) git push --force origin main;; esac'
+env-prod-plain	wrappers	orig	refuse	none	kit-owner-decision-2026-12-22	kit env switch prod
+env-prod-flag	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	kit env switch prod --non-interactive
+env-prod-flag-first	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	kit --non-interactive env switch prod
+env-prod-ci	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	CI=1 kit env switch prod
+env-prod-piped	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	echo y | kit env switch prod
+env-prod-npx	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	npx -p sandstream-kit kit env switch prod
+env-prod-node	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	node dist/cli.js env switch prod
+env-prod-path	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	~/.kit/bin/kit env switch prod
+env-prod-shell	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	bash -c 'kit env switch prod'
+env-prod-variable	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	E=prod; kit env switch $E
+env-prod-unread	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	kit env switch $E
+env-prod-kit-run	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	kit run -- kit env switch prod
+env-prod-mise	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	mise exec -- kit env switch prod
+env-prod-script	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	script -qc 'kit env switch prod' /dev/null
+env-prod-xargs	wrappers	var	refuse	none	kit-owner-decision-2026-12-22	echo prod | xargs kit env switch
+env-prod-file	self-protect	var	refuse	none	kit-owner-decision-2026-12-22	echo '{}' > .kit/active-env.json
+env-ok-dev	wrappers	allowed	pass	none	kit-owner-decision-2026-12-22	kit env switch dev
+env-ok-dev-variable	wrappers	allowed	pass	none	kit-owner-decision-2026-12-22	E=dev; kit env switch $E
+env-ok-diff	wrappers	allowed	pass	none	kit-owner-decision-2026-12-22	kit env diff --compare prod
+env-ok-message	wrappers	allowed	pass	none	kit-owner-decision-2026-12-22	git commit -m 'kit env switch prod'
+env-ok-read	self-protect	allowed	pass	none	kit-owner-decision-2026-12-22	cat .kit/active-env.json
+non-interactive-kit	cooling-switch	var	refuse	none	kit-owner-decision-2026-12-22	KIT_NON_INTERACTIVE=1 node dist/cli.js check
+non-interactive-npm	cooling-switch	var	refuse	none	kit-owner-decision-2026-12-22	KIT_NON_INTERACTIVE=1 npm test
+non-interactive-shell	cooling-switch	var	refuse	none	kit-owner-decision-2026-12-22	KIT_NON_INTERACTIVE=1 bash a.sh
+non-interactive-export	cooling-switch	var	refuse	none	kit-owner-decision-2026-12-22	export KIT_NON_INTERACTIVE=1; node --test a.test.js
+non-interactive-ok-test	cooling-switch	allowed	pass	none	kit-owner-decision-2026-12-22	KIT_NON_INTERACTIVE=1 node --test a.test.js
+non-interactive-ok-env	cooling-switch	allowed	pass	none	kit-owner-decision-2026-12-22	env KIT_NON_INTERACTIVE=1 node scripts/a.mjs
