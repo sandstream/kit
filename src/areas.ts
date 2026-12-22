@@ -20,9 +20,43 @@ export interface Area {
   owner: string;
   prefix: string[];
   exact: string[];
+  /** The owner agent, once the person names one (ADR-0014 section 3). */
+  agent?: OwnerAgent;
 }
 
-const AREA_KEYS = ["id", "key", "name", "adrs", "owner", "prefix", "exact"];
+/** An owner agent: who stands in for it, when the person last confirmed it, how often it reports. */
+export interface OwnerAgent {
+  deputy: string;
+  /** YYYY-MM-DD. */
+  confirmed: string;
+  /** A heartbeat older than this many hours is a finding. */
+  heartbeat_hours: number;
+}
+
+const AREA_KEYS = ["id", "key", "name", "adrs", "owner", "prefix", "exact", "agent"];
+const AGENT_KEYS = ["deputy", "confirmed", "heartbeat_hours"];
+
+function parseAgent(raw: unknown, where: string): OwnerAgent {
+  const agent = raw as Record<string, unknown> | null;
+  if (!agent || typeof agent !== "object" || Array.isArray(agent))
+    throw new Error(`${where}.agent must be an object`);
+  for (const field of Object.keys(agent)) {
+    if (!AGENT_KEYS.includes(field)) throw new Error(`${where}.agent: unknown field ${field}`);
+  }
+  if (typeof agent.deputy !== "string" || agent.deputy === "")
+    throw new Error(`${where}.agent: deputy is missing`);
+  const confirmed = agent.confirmed;
+  if (
+    typeof confirmed !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(confirmed) ||
+    Number.isNaN(Date.parse(`${confirmed}T00:00:00Z`))
+  )
+    throw new Error(`${where}.agent: confirmed must be a date as YYYY-MM-DD`);
+  const hours = agent.heartbeat_hours;
+  if (typeof hours !== "number" || !Number.isInteger(hours) || hours < 1)
+    throw new Error(`${where}.agent: heartbeat_hours must be a whole number of hours, 1 or more`);
+  return { deputy: agent.deputy, confirmed, heartbeat_hours: hours };
+}
 
 function stringList(value: unknown, where: string): string[] {
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) {
@@ -53,6 +87,7 @@ export function parseAreas(doc: unknown): Area[] {
       owner: raw.owner as string,
       prefix: stringList(raw.prefix, `${where}.prefix`),
       exact: stringList(raw.exact, `${where}.exact`),
+      ...(raw.agent === undefined ? {} : { agent: parseAgent(raw.agent, where) }),
     };
   });
 }

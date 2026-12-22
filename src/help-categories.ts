@@ -42,6 +42,7 @@ export const HELP_CATEGORIES: [string, string[]][] = [
       "self-audit",
       "map",
       "consult",
+      "owner",
       "browser",
     ],
   ],

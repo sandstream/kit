@@ -241,6 +241,7 @@ export const MUTATING_COMMANDS: readonly CommandCase[] = [
   mutation("agent-plugins --apply", "agent-plugins-apply", "agent-plugins", "--apply"),
   mutation("mod install", "mod-write", "mod", "install"),
   mutation("mod update", "mod-write", "mod", "update"),
+  mutation("owner heartbeat", "owner-heartbeat", "owner", "heartbeat", "example"),
   mutation("upgrade", "upgrade", "upgrade"),
 ];
 
@@ -292,6 +293,7 @@ export const READ_INVOCATIONS: readonly string[][] = [
   ["add", "--list"],
   ["adr"],
   ["adr", "check"],
+  ["owner", "status"],
   ["adr", "derive"],
   ["adr", "list"],
   ["analyze"],

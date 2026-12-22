@@ -434,6 +434,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--test-command",
   ],
   open: [],
+  owner: ["--json", "--trigger"],
   panic: ["--no-checklist", "--reason", "--resume", "--stop"],
   pkg: ["--agent", "--dry-run"],
   plugin: ["--installed", "--skip-install", "--tag"],
