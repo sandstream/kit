@@ -40,7 +40,8 @@ interface Cut {
 const KEYWORD = /^(?:if|then|else|elif|do|while|until|!|coproc|time)$/;
 /** Words that end a group. A redirect or a pipe after one takes the output of what is inside. */
 const CLOSER = /^(?:\}|fi|done|esac)$/;
-const DELIMITER = /[\s;|&()<>]/;
+/** What ends a word, unquoted. */
+const DELIMITERS = new Set(" \t\n\r\v\f;|&()<>");
 /** How far a `case` head, a pattern or an arithmetic command is looked for. */
 const MAX_AHEAD = 2_000;
 /** `((i + 1))`, and in a `for` also `((i = 0; i < 3; i++))`. */
@@ -68,9 +69,9 @@ function skippedEnd(text: string, i: number, quote: string, wordStart: boolean):
 
 /**
  * Call `visit` for each character that is not quoted, escaped or in a comment. It returns the index
- * to go on from, or -1 for the next one. Returns the quote left open at the end, or "".
+ * to go on from, or -1 for the next one.
  */
-export function walkUnquoted(text: string, visit: (i: number) => number): string {
+export function walkUnquoted(text: string, visit: (i: number) => number): void {
   let quote = "";
   let wordStart = true;
   for (let i = 0; i < text.length; i++) {
@@ -87,10 +88,9 @@ export function walkUnquoted(text: string, visit: (i: number) => number): string
       continue;
     }
     const next = visit(i);
-    wordStart = next >= 0 || DELIMITER.test(text[i]!);
+    wordStart = next >= 0 || DELIMITERS.has(text[i]!);
     if (next >= 0) i = next - 1;
   }
-  return quote;
 }
 
 const matchesAt = (pattern: RegExp, text: string, at: number): number => {
@@ -134,7 +134,7 @@ function wordEnd(text: string, from: number): number {
     else if (quote || char === "'" || char === '"') quote = quoteAfter(quote, char);
     else if (char === "(") depth++;
     else if (depth > 0) depth -= Number(char === ")");
-    else if (DELIMITER.test(char)) return i;
+    else if (DELIMITERS.has(char)) return i;
   }
   return -1;
 }
@@ -179,6 +179,8 @@ function clauseStart(text: string, from: number): number {
 class Scanner {
   /** No word of the current command has been read. */
   private fresh = true;
+  /** The first word of the current command. */
+  private head = "";
   /** Where the current word starts. */
   private word = 0;
   /** The delimiter after the `in` of a `case`, where its first pattern follows. */
@@ -193,7 +195,7 @@ class Scanner {
   at(i: number): Cut | null {
     const char = this.text[i]!;
     if (char === "{" && this.opensGroup(i)) return this.start(i + 1, !this.fresh);
-    if (!DELIMITER.test(char)) return null;
+    if (!DELIMITERS.has(char)) return null;
     const from = this.word;
     this.word = i + 1;
     const word = this.text.slice(from, i);
@@ -212,6 +214,7 @@ class Scanner {
       const start = KEYWORD.test(word) ? this.afterKeyword(word, i) : -1;
       if (start >= 0) return { ...this.start(start, true), end: from };
       this.fresh = false;
+      this.head = word;
       if (word === "case") this.patternAt = caseHead(this.text, i);
     }
     this.fresh ||= word === "]]"; // `if [[ … ]] then`
@@ -248,9 +251,16 @@ class Scanner {
     return start < 0 ? from : start;
   }
 
+  /** The end of the `((…))` command at `i`, or -1. Looked for once in a run of `(`. */
+  private arithmeticFrom(i: number, own: boolean): number {
+    if (this.text[i - 1] === "(" || this.text[i + 1] !== "(") return -1;
+    if (own) return matchesAt(ARITHMETIC, this.text, i);
+    return this.head === "for" ? matchesAt(FOR_ARITHMETIC, this.text, i) : -1;
+  }
+
   private opens(i: number, word: string): Cut | null {
     const own = this.fresh && word === "" && !/[$<>=]/.test(this.text[i - 1] ?? "");
-    const arithmetic = matchesAt(own ? ARITHMETIC : FOR_ARITHMETIC, this.text, i);
+    const arithmetic = this.arithmeticFrom(i, own);
     if (arithmetic > 0) this.arithmeticEnd = arithmetic - 1;
     const subshell = own && arithmetic < 0;
     const body = !own && opensFunction(this.text, i);
@@ -302,6 +312,11 @@ class Commands {
     return cut.next;
   }
 
+  /** The rest, when an open quote or a last `\\` took the newline that ends the text. */
+  finish(length: number): void {
+    if (this.start < length) this.cut({ keep: true, next: length }, length);
+  }
+
   private add(text: string, piped: boolean): void {
     const last = this.all.at(-1);
     if (this.tail && last) {
@@ -316,10 +331,10 @@ export function shellCommands(text: string): ShellCommand[] {
   const full = `${text}\n`; // the last command ends too
   const scanner = new Scanner(full);
   const commands = new Commands(full);
-  const quote = walkUnquoted(full, (i) => {
+  walkUnquoted(full, (i) => {
     const cut = scanner.at(i);
     return cut ? commands.cut(cut, i) : -1;
   });
-  if (quote) commands.cut({ keep: true, next: full.length }, text.length);
+  commands.finish(text.length);
   return commands.all;
 }
