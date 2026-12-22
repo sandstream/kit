@@ -11,7 +11,7 @@ import { agentProblem, wireGates } from "./pr-worker-ready.js";
 import { getKitVersionSync } from "./update-check.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
-it("an agent starts only where kit's gates for it are in force, and Codex only where it can push", async (t) => {
+it("an agent starts only where kit's gates for it are in force", async (t) => {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "kit-prw-ready-")));
   t.after(() => rmTemp(home));
   Object.assign(process.env, { HOME: home, USERPROFILE: home });
@@ -39,8 +39,6 @@ it("an agent starts only where kit's gates for it are in force, and Codex only w
   mkdirSync(join(home, ".codex"));
   const user = join(home, ".codex", "config.toml");
   writeFileSync(user, trusted);
-  assert.match(problem("codex")!, /^Codex's sandbox has no network/);
-  writeFileSync(user, `${trusted}[sandbox_workspace_write]\nnetwork_access = true\n`);
   assert.equal(problem("codex"), null);
   // A folder without its package.json is a program that kit cannot name: no answer is no yes.
   rmSync(join(kit, "package.json"));

@@ -20,6 +20,7 @@ import { personCanAnswer } from "../approval-tokens.js";
 import { parseGitRemote } from "../branch-protection-audit.js";
 import { isNonInteractive } from "../environment.js";
 import {
+  agentFolder,
   checkoutProblem,
   FOLLOW_UP,
   gatesReady,
@@ -203,8 +204,8 @@ what holds is the agent's own sandbox, kit's gates and the branch protection on 
 Everything merged into the default branch runs here at the next start, since the worker follows it.`);
   console.log(`
 ${c.yellow}!${c.reset} Nobody answers the agent's own questions, so it does only what its settings allow unasked.
-  Codex's default sandbox has no network, so it cannot push. Its worker then starts no repair, and
-  \`kit pr-worker status\` says why.`);
+  Codex gets no network and cannot write \`.git\`. kit's script checks what it wrote, commits and
+  pushes. It checks for secrets, builds, lints and runs the nearest tests. CI does the rest.`);
   if (agents.includes("claude"))
     console.log(`
 ${c.yellow}! claude:${c.reset} if a Claude cloud session already watches the same pull requests, two sessions
@@ -238,6 +239,8 @@ function shown(step: Step): string {
 function dryRun(plan: Plan, paths: WorkerPaths, state: WorkerState, url: string): void {
   console.log(`\n${c.bold}${state.agent}${c.reset} (${plan.scheduler})`);
   if (!existsSync(paths.checkout)) console.log(`git clone ${url} ${paths.checkout}`);
+  if (agentFolder(paths, state.agent) !== paths.checkout)
+    console.log(`git clone ${paths.checkout} ${paths.work}`);
   console.log(
     `wire kit's gates for ${state.agent} there (its hook file, .git/hooks/post-checkout, ~/.kit/bin/kit)`,
   );
@@ -289,7 +292,8 @@ async function installOne(plan: Plan, paths: WorkerPaths, state: WorkerState, ur
   if (problem) return fail(`${paths.checkout}: ${problem}. No schedule was written`);
   // The person just agreed to this agent, so its gates go in now; `run` refuses without them.
   const unwired =
-    (await wireGates(paths.checkout, state.agent)) ??
+    (await workFolder(paths, state, url, env)) ??
+    (await wireGates(agentFolder(paths, state.agent), state.agent)) ??
     (await checkoutProblem(paths.checkout, state, env));
   if (unwired) return fail(`kit's gates were not wired: ${unwired}. No schedule was written`);
   writePrivate(paths.state, `${JSON.stringify(state, null, 2)}\n`);
@@ -297,13 +301,31 @@ async function installOne(plan: Plan, paths: WorkerPaths, state: WorkerState, ur
   console.log(
     `\n${c.green}✓${c.reset} ${state.agent} runs every five minutes (${plan.scheduler}), log: ${paths.log}`,
   );
-  console.log(`  kit's gates for ${state.agent} are wired in ${paths.checkout}`);
+  console.log(`  kit's gates for ${state.agent} are wired in ${agentFolder(paths, state.agent)}`);
   const blocked = gatesReady(paths, state);
   if (blocked) console.log(`  ${c.yellow}! no run starts yet${c.reset}: ${blocked}`);
   if (state.agent === "agy") console.log(`  ${c.yellow}!${c.reset} ${AGY_NOTE}`);
   if (plan.scheduler === "systemd")
     console.log("  It runs while you are signed in; `loginctl enable-linger` keeps it running.");
   return true;
+}
+
+/** Codex's own clone, made from the checkout on this disk. Null, or why it could not be made. */
+async function workFolder(
+  paths: WorkerPaths,
+  state: WorkerState,
+  url: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
+  if (agentFolder(paths, state.agent) === paths.checkout || existsSync(paths.work)) return null;
+  for (const args of [
+    ["clone", "--quiet", paths.checkout, paths.work],
+    ["-C", paths.work, "remote", "set-url", "origin", url],
+  ]) {
+    const r = await execFileNoThrow("git", args, { env, timeout: 600_000 });
+    if (!r.ok) return `the work folder: ${r.stderr.trim()}`;
+  }
+  return null;
 }
 
 async function crontab(): Promise<string | null> {
