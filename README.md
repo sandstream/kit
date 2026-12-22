@@ -782,6 +782,7 @@ For Cline, add the same config to your `cline_mcp_settings.json`.
 | `kit_run`       | Run a command with the secret-loaded env — escape hatch for every other kit command             |
 | `kit_context`   | Gather project context (stack, services, env status)                                            |
 | `kit_map`       | Repo map: import-neighborhood slice around seed paths                                           |
+| `kit_consult` | The area that owns a file, its owner, binding ADRs and open items (read-only) |
 | `kit_init`      | Detect the stack and generate `.kit.toml` (dry-run supported)                                   |
 
 Full reference: [docs/MCP_TOOLS_REFERENCE.md](docs/MCP_TOOLS_REFERENCE.md) · usage guide: [docs/MCP_TOOLS_GUIDE.md](docs/MCP_TOOLS_GUIDE.md)

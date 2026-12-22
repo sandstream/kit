@@ -339,6 +339,7 @@ describe("kit profile — malformed .kit-profile.toml fails closed", () => {
 /** The set of verbs an agent may reach over MCP — kit's frozen public surface. */
 const EXPECTED_MCP_TOOLS = [
   "kit_check",
+  "kit_consult",
   "kit_context",
   "kit_fix",
   "kit_init",
