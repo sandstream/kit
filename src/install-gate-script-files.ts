@@ -43,7 +43,13 @@ import type { Refusal, RefusalClass } from "./install-gate-next-step.js";
 import { withRememberedStatus } from "./install-gate-rm-dirty.js";
 import type { Scope } from "./install-gate-script-paths.js";
 import { cutToSize, readScript, type ScriptRead } from "./install-gate-script-read.js";
-import { SCRIPT_NAME, scriptRefs, type ScriptRef } from "./install-gate-script-refs.js";
+import {
+  lastWrite,
+  SCRIPT_NAME,
+  scriptRefs,
+  type ScriptRef,
+  type Written,
+} from "./install-gate-script-refs.js";
 import { asScriptFile, readingScriptFile } from "./install-gate-script-rule.js";
 import { withVariables } from "./install-gate-shell-vars.js";
 import { markOwnTemp } from "./install-gate-script-temp.js";
@@ -157,9 +163,24 @@ function missingFile(ref: ScriptRef, command: string): string | null {
 /** The run of a script that is started, not sourced. */
 type Started = Extract<ScriptRun, { text: string }>;
 
+/** A script entered: what was written before it ran, and each script it led to. */
+interface Entry {
+  written: Written | null;
+  paths: string[];
+}
+
+/** Would reading the script again find the same text behind each script it leads to? */
+const sameTexts = (entry: Entry, written: Written | null): boolean =>
+  entry.written === written ||
+  entry.paths.every((p) => lastWrite(entry.written, p)?.body === lastWrite(written, p)?.body);
+
 class Collector {
   readonly runs: ScriptRun[] = [];
-  private readonly seen = new Set<string>();
+  /** The scripts entered, by path and directory. */
+  private readonly entered = new Map<string, Entry[]>();
+  private count = 0;
+  /** The path of each script reference, in order. */
+  private readonly paths: string[] = [];
   /** The scripts started, not sourced, and the sourced ones (null when kit cannot read one). */
   private readonly started: { run: Started; script: string; vars: Scope["vars"] }[] = [];
   private readonly sourced = new Map<string, string[] | null>();
@@ -167,10 +188,10 @@ class Collector {
   constructor(private readonly home: string) {}
 
   /** The scripts `text` runs, then the ones those run. */
-  collect(text: string, scope: Scope, depth: number): void {
+  collect(text: string, scope: Scope, depth: number, before: Written | null = null): void {
     const { text: own, written } = takeHeredocs(text);
     const { expansions, copies } = this.expansions(text, own, depth);
-    const refs = scriptRefs([own, ...expansions], scope, written, copies);
+    const refs = scriptRefs([own, ...expansions], scope, written, copies, before);
     const chmod = refs.length > 0 && /\b(?:chmod|install)\b/.test(text);
     for (const ref of refs) this.one(ref, { text, chmod }, depth);
   }
@@ -200,6 +221,7 @@ class Collector {
 
   private one(ref: ScriptRef, from: { text: string; chmod: boolean }, depth: number): void {
     if (ref.path === null) return this.unread(ref, "has a path kit cannot tell");
+    this.paths.push(ref.path);
     const read = textOf(ref, ref.path, from.chmod);
     if (read.kind === "skip") return; // not a shell script, so not this gate's, changed or not
     const change = changedFirst(ref, read.kind === "missing");
@@ -219,12 +241,16 @@ class Collector {
   ): void {
     const { scope } = ref;
     if (ref.use === "source") this.share(ref.word, read.text);
-    const key = `${read.real}\0${scope.dir ?? ""}`;
-    if (this.seen.has(key)) return;
-    this.seen.add(key);
+    // Text the command gave the script is part of the key: the file may be written and run again.
+    const key = `${read.real}\0${scope.dir ?? ""}\0${ref.changed?.body ?? ""}`;
+    const entries = this.entered.get(key) ?? [];
+    if (entries.some((entry) => sameTexts(entry, ref.written))) return;
+    const entry: Entry = { written: ref.written, paths: [] };
+    this.entered.set(key, [...entries, entry]);
+    this.count++;
     if (depth >= MAX_NESTING)
       return this.unread(ref, `is nested more than ${MAX_NESTING} scripts deep`);
-    if (this.seen.size > MAX_FILES)
+    if (this.count > MAX_FILES)
       return this.unread(ref, `is past the ${MAX_FILES} scripts kit reads`);
     const run = { name: ref.word, text: "", dir: scope.dir ?? undefined };
     this.runs.push(run);
@@ -234,7 +260,9 @@ class Collector {
     const vars = sourced ? new Map(scope.vars) : new Map<string, string[] | null>();
     const inside = { dir: scope.dir, home: this.home, vars, self: ref.path, zero };
     if (!sourced) this.started.push({ run, script: read.text, vars });
-    this.collect(read.text, inside, depth + 1);
+    const from = this.paths.length;
+    this.collect(read.text, inside, depth + 1, ref.written);
+    entry.paths = this.paths.slice(from);
     const { text, part } = readable(read.text, vars); // the walk above filled `vars`
     run.text = text;
     for (const why of [read.cut, part]) if (why) this.unread(ref, why);
