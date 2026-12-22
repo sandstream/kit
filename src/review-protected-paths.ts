@@ -18,6 +18,8 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
   github: {
     exact: [
       "scripts/agent-review-gate.mjs",
+      // Who owns each area of kit (ADR-0014): a person decides a change to it.
+      "contracts/areas.json",
       "scripts/agent-model-review.mjs",
       "scripts/github-app-token.mjs",
       // Holds the scanner-bump App's key and pushes as that App.
