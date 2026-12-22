@@ -25,6 +25,7 @@ import { framedRecall } from "./memory/hook-recall.js";
 import { getCurrentProjectRoot } from "./memory/project.js";
 import { existsSync } from "node:fs";
 import { redactSecrets } from "./utils/redactSecrets.js";
+import { register_kit_consult } from "./mcp-consult.js";
 
 const KIT_FILE = ".kit.toml";
 
@@ -37,7 +38,7 @@ const KIT_FILE = ".kit.toml";
 // THE ORDER HERE IS THE CONTRACT, not just the membership, and the guard compares
 // it unsorted. A client's prompt cache keys on the rendered prefix, and tool
 // definitions — names, descriptions, schemas, ordering — sit inside it and inside
-// the provider's cache-routing hash, so shipping the same ten tools in a different
+// the provider's cache-routing hash, so shipping the same tools in a different
 // order invalidates the cached prefix for every agent that loads this server.
 // Register below in exactly this order; `contracts/public-surface.json` stores
 // `mcpTools` alphabetically and is a SET, so it is not the place order is pinned.
@@ -54,6 +55,7 @@ export const KIT_MCP_TOOLS: readonly string[] = [
   "kit_map",
   "kit_triage",
   "kit_memory",
+  "kit_consult",
 ];
 
 /**
@@ -204,6 +206,7 @@ export function createMcpServer(): StdioMcpServer {
   register_kit_map(server);
   register_kit_triage(server);
   register_kit_memory(server);
+  register_kit_consult(server);
 
   return server;
 }

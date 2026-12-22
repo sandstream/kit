@@ -561,6 +561,18 @@ Deterministic, zero-LLM code map: load only the relevant slice of a growing repo
 
 Every slice file is attributed to its owner — CODEOWNERS (last-match-wins) or the git-blame top-author fallback; no CODEOWNERS and no git ⇒ no owner shown, never guessed.
 
+## Area owners (experimental)
+
+Which area of kit owns a file, and what binds it (ADR-0014). Read-only and zero-LLM. Also exposed to agents as the `kit_consult` MCP tool, from the same core.
+
+| Command | Purpose |
+| --- | --- |
+| `kit consult <path>` | The area that owns `<path>` in `contracts/areas.json`: its owner, its source files, the ADRs that bind it (its own, the ones the area list names, and the person's), and the open ledger items that name one of its files. |
+| `kit consult --area <key>` | The same for an area key. |
+| `kit consult <path> --json` | Print the answer as JSON. |
+
+A repository without `contracts/areas.json` gets an error, not an empty answer. The ledger is opened read-only; when it cannot be read, the answer says so instead of listing no items.
+
 ## Memory
 
 Local-first second brain — SQLite + FTS5, deterministic, zero model calls. Full guide: [kit memory](MEMORY.md). For session ownership, frontier receipts, handoff, conflicts and legacy claims, read [Session-owned claims](MEMORY_CLAIMS.md).

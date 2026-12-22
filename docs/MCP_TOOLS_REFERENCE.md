@@ -34,6 +34,7 @@ governance floor (revocation, budget, permissions, expired-secret block).
 | `kit_run` | write | Execute a child with the parent environment and optional `.env.local`. With `inject: true`, the declared `[secrets.keys]` are resolved into the child's environment only (recorded, redacted, fail-closed) and `.env.local` is neither read nor written. Apply project policy and audit the actual child outcome. Explicit URL hosts are checked against active resource rules. |
 | `kit_context` | read | Gather project context (stack, services, env status) for the agent. |
 | `kit_map` | read | Repo map: import-neighborhood slice around seed paths (`paths`, `depth?`, `budget?`, `co_change?`). |
+| `kit_consult` | read | The area that owns a file (`path`) or an area (`area`) in `contracts/areas.json` (ADR-0014): its owner, source files, binding ADRs and the open ledger items that name its files. Zero-LLM; the ledger is opened read-only. |
 | `kit_init` | write | Detect the stack and generate `.kit.toml` for a project that has none (`dryRun` to preview). |
 
 ## Server instructions

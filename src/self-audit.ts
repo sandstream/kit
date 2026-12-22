@@ -739,6 +739,7 @@ export const READ_ONLY_SAFE = new Set<string>([
   "kit_context",
   "kit_map",
   "kit_memory",
+  "kit_consult",
 ]);
 const GUARD_WINDOW = 12;
 // Real side-effects in an MCP handler body: filesystem writes, process exec, secret

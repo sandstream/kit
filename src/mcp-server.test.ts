@@ -66,7 +66,8 @@ describe("MCP server tool registration", () => {
       assert.ok(names.includes("kit_map"), "kit_map missing");
       assert.ok(names.includes("kit_triage"), "kit_triage missing");
       assert.ok(names.includes("kit_memory"), "kit_memory missing");
-      assert.equal(tools.length, 10);
+      assert.ok(names.includes("kit_consult"), "kit_consult missing");
+      assert.equal(tools.length, 11);
     } finally {
       await cleanup();
     }
