@@ -80,6 +80,6 @@ Navigation index for `docs/`. For quick start and overview, see the root [README
 
 ## Architecture Decisions, Plans & Specs
 
-- [adr/](./adr) — Architecture Decision Records (ADR-0001 through ADR-0013)
+- [adr/](./adr) — Architecture Decision Records (ADR-0001 through ADR-0014)
 - [plans/](./plans) — Active and completed implementation plans
 - [specs/](./specs) — Design specifications

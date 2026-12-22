@@ -1,0 +1,3 @@
+### Fixed
+
+- **Gemini CLI gate fails closed when kit cannot answer.** Gemini CLI treats a hook exit other than 0 and 2 as a warning and runs the tool call, so a missing kit binary (127) or a crash (1) left the command ungated. On macOS and Linux, `kit agent-config` now writes the Gemini `BeforeTool` line wrapped like Antigravity's: kit's own allow (exit 0) and deny (exit 2) pass through, and any other exit becomes `{"decision":"deny"}` on stdout, the reason on stderr and exit 2. Re-running `kit agent-config` upgrades an existing plain line in place. Windows keeps the plain line, as for Antigravity.

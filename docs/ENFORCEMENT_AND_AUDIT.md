@@ -181,6 +181,12 @@ Deterministic, fail-closed, zero-LLM:
   `gh repo deploy-key add|delete` and `gh ssh-key add|delete`. That the token allows an action does
   not make it the agent's decision: the refusal names the action and asks the agent to hand it to
   the person.
+  An agent does not approve a pull request either (`src/gh-token-actions-review.ts`):
+  `gh pr review --approve` / `-a` is refused, and so is a write to a pull request's `reviews` or
+  `reviews/<id>/events` with the event APPROVE, the GraphQL review mutations with that event, and a
+  review whose event kit cannot read (`--input <file>`, `event=@file`, a shell variable). It may
+  comment and request changes: `gh pr review --comment|--request-changes`, `gh pr comment`,
+  `gh issue comment`. The CI review gate approves as its own bot, outside any agent hook.
   Reads stay allowed (`gh api` GETs, `gh pr view|list|checks`, `gh run view`, `gh secret list`), and
   so does `gh pr create`. It reads through the same carriers as the nested-agent check
   (`src/gate-bash-carriers.ts`), so `command gh`, `exec gh`, an absolute path, `gh.exe`, a quoted
@@ -439,6 +445,25 @@ The `Claude Code sandbox network` row reports this in `kit check` and `kit agent
 It does not read server-managed or MDM settings or `--settings`, and it does not judge a custom proxy
 (`httpProxyPort`, `socksProxyPort`), which takes over the filtering. It covers Claude Code only. Codex
 network access is not covered.
+
+## A settings file that turns every hook off
+
+A harness can turn off all of its hooks from one settings key, and kit's gates then stay wired but
+never run, so `enforcement gate liveness` still passes. The `agent hooks disabled` row of `kit check`
+fails (high) when the effective value of such a key turns hooks off, and names the file:
+
+- **Claude Code:** `"disableAllHooks": true` in `~/.claude/settings.json` (or
+  `$CLAUDE_CONFIG_DIR/settings.json`), `.claude/settings.json`, `.claude/settings.local.json`, or
+  managed settings (`managed-settings.json` and `managed-settings.d/` in `/etc/claude-code`,
+  `/Library/Application Support/ClaudeCode` or `C:\Program Files\ClaudeCode`). The highest-precedence
+  file that sets the key wins, so a `false` in a higher file clears a `true` below it; the passing
+  detail names the overridden file.
+- **Gemini CLI:** `"hooksConfig": { "enabled": false }` in the system, user or workspace settings,
+  where a Gemini settings file wires kit's gate.
+
+The fix is a person's: remove the key and start a new session. kit does not edit the file. The row
+does not read `--settings` on a command line, server-managed or MDM settings, or Gemini's per-hook
+`hooksConfig.disabled` list. Other harnesses' hooks-off switches are not covered.
 
 ## Verify a Vercel token
 
