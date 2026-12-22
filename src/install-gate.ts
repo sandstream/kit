@@ -72,6 +72,7 @@ import { githubRepoRef, movingRefNote, notePipedPayloads } from "./install-gate-
 import { releaseChains, releaseRefusal, type ReleaseChain } from "./install-gate-release.js";
 import { skillFolderRefusal } from "./install-gate-skill-dirs.js";
 import { refusalOf, type Refusal, type RefusalClass } from "./install-gate-next-step.js";
+import { replacePackageFlags } from "./install-gate-runner-flags.js";
 import {
   shellWords,
   shellSegments,
@@ -158,32 +159,6 @@ const SHELL_KEYWORDS = new Set([
 /** A token is a flag (skip it) — `-g`, `--save-dev`, etc. */
 function isFlag(tok: string): boolean {
   return tok.startsWith("-");
-}
-
-/**
- * Package(s) that REPLACE a runner's positional-as-package: `-p`/`--package` (npx),
- * `--spec` (pipx), `--from` (uvx). For these the flag value is the FETCHED package and
- * the positional is the command to run — so `--package=evil somecmd` must gate `evil`,
- * not `somecmd`. Returns the values found (equals- and space-separated forms).
- */
-function replacePackageFlags(rest: string[]): string[] {
-  const out: string[] = [];
-  // uv's `-p` is `--python` (an interpreter), not npm's `--package`: `uvx -p 3.12 tool`.
-  const flags = /^(uv|uvx)$/.test(rest[0] ?? "")
-    ? /^(--package|--spec|--from)$/
-    : /^(-p|--package|--spec|--from)$/;
-  for (let i = 0; i < rest.length; i++) {
-    const [name, value] = rest[i].split(/=(.*)/s, 2);
-    if (flags.test(name) && value) {
-      out.push(value);
-      continue;
-    }
-    if (flags.test(rest[i])) {
-      if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("-")) out.push(rest[i + 1]);
-      i++;
-    }
-  }
-  return out;
 }
 
 /**
@@ -878,10 +853,10 @@ function isUvToolInstall(tokens: string[]): boolean {
   return a === "uv" && b === "tool" && c === "install";
 }
 
-function resolveTargets(m: Matcher, args: string[], tokens: string[]): string[] {
+function resolveTargets(m: Matcher, args: string[], tokens: string[], own: number): string[] {
   if (!m.single && !isUvToolInstall(tokens)) return args;
   const withFlags = withPackageFlags(tokens);
-  const replaceFlags = replacePackageFlags(tokens);
+  const replaceFlags = replacePackageFlags(tokens, own);
   if (m.pkgFlagOnly || hasExecCallFlag(tokens)) return [...replaceFlags, ...withFlags];
   return [...(replaceFlags.length ? replaceFlags : args.slice(0, 1)), ...withFlags];
 }
@@ -942,6 +917,11 @@ function noteBareInstall(
   }
 }
 
+/** Where a runner's own options end: the command it runs. The words after are that command's. */
+function runnerCommandAt(m: Matcher, tokens: string[], start: number): number {
+  return m.single ? (indexedPositionals(tokens).at[start] ?? tokens.length) : tokens.length;
+}
+
 /** Apply one matched matcher to `probe`. Returns true when the segment was consumed. */
 function applyMatcher(
   m: Matcher,
@@ -952,7 +932,8 @@ function applyMatcher(
 ): boolean {
   const start = m.argStart(pos);
   if (start < 0) return false;
-  const targets = resolveTargets(m, pos.slice(start), tokens);
+  const own = runnerCommandAt(m, tokens, start);
+  const targets = resolveTargets(m, pos.slice(start), tokens, own);
 
   if (targets.length === 0) {
     // A grant verb with no named operand approves whatever npm has pending — there is no
@@ -990,8 +971,7 @@ function applyMatcher(
   // Inspect that command's sources regardless of package order or additional packages.
   if (m.single && m.scheme === "npm" && targets.length > 0) {
     // Resolve the wrapper chain first, as applyNpmRunner does: the invoked command is the child.
-    const from = indexedPositionals(tokens).at[start] ?? tokens.length;
-    const child = unwrapCommandWrappers(tokens.slice(from));
+    const child = unwrapCommandWrappers(tokens.slice(own));
     probe.unverifiable.push(...child.unverifiable);
     repoFetcherSources(child.argv[0] ?? "", child.argv.slice(1), probe);
     const shell = shellChildRefusal(targets, child.argv);
@@ -1006,7 +986,7 @@ function applyMatcher(
     m.scheme === "npm" &&
     !m.pkgFlagOnly &&
     targets.length > 0 &&
-    replacePackageFlags(tokens).length === 0 &&
+    replacePackageFlags(tokens, own).length === 0 &&
     !hasExecCallFlag(tokens)
   ) {
     const bare = npmName(targets[0]);
