@@ -27,11 +27,14 @@ def _any(*parts):
     return re.compile("|".join(parts))
 
 
+_CHARS = r"\bfrom(?:Char" + r"Code|CodePoint)\b"
 _JS = (
     _any(r"\ba" + r"tob\s*\(", r"['\"`]base" + r"64(?:url)?['\"`]", r"\b(?:inflate(?:Raw)?|gunzip|unzip|brotliDecompress)(?:Sync)?\s*\(",
-         r"\bfromChar" + r"Code\b", r"\bfromCodePoint\b"),
+         # One character at a time is parsing (qs, ajv, tsx). A list, a `map` or an XOR builds a text.
+         _CHARS + r"\s*(?:\.(?:apply|call)\b|\(\s*\.\.\.|\((?:\s*(?:0x)?[0-9a-fA-F]+\s*,){3}|\([^()\n]{0,80}\^)",
+         r"\.map\s*\([^;\n]{0,80}" + _CHARS),
     _any(r"\brunIn(?:This|New)?Context\s*\(", r"\bnew\s+(?:\w+\.)?Script\s*\(", r"(?<![\w$.])(?:new\s+)?Func" + r"tion\s*\(" + _LITERAL,
-         r"(?<![\w$.])ev" + r"al\s*\(" + _LITERAL, r"\._comp" + r"ile\s*\(", r"\bimport\s*\(\s*['\"`]data:"),
+         r"(?<![\w$.])ev" + r"al\s*\(" + _LITERAL, r"\._comp" + r"ile\s*\([^()\n]{1,80},", r"\bimport\s*\(\s*['\"`]data:"),
 )
 _PYTHON = (
     _any(r"\b(?:urlsafe_|standard_)?[ab]\d\d?dec" + r"ode\s*\(", r"\b(?:zlib|gzip|bz2|lzma)\.decompress\s*\(", r"\bmarshal\.loads\s*\(", r"\bbytes\.fromhex\s*\(",
@@ -42,7 +45,7 @@ _POWERSHELL = (
     re.compile(r"FromBase" + r"64String|\bDeflateStream\b|\bGzipStream\b", _I),
     re.compile(r"\bInvoke-Expr" + r"ession\b|(?:^|[\s;|(&{])i" + r"ex\b|\[scriptblock\]::Create\b", _I | re.M),
 )
-_BY_NAME = ((re.compile(r"\.(?:[cm]?[jt]s|[jt]sx)$", _I), _JS), (re.compile(r"\.pyw?$", _I), _PYTHON),
+_BY_NAME = ((re.compile(r"(?<!\.d)\.(?:[cm]?[jt]s|[jt]sx)$", _I), _JS), (re.compile(r"\.pyw?$", _I), _PYTHON),
             (re.compile(r"\.psm?1$", _I), _POWERSHELL))
 _BY_SHEBANG = ((re.compile(r"^#!.*\b(?:node|bun|deno)\b"), _JS), (re.compile(r"^#!.*\bpython"), _PYTHON),
                (re.compile(r"^#!.*\bpwsh\b"), _POWERSHELL))

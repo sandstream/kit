@@ -55,6 +55,8 @@ const HIDDEN: Record<string, string> = {
   "pipe.sh": "echo $P | base64 -d | bash",
   "sub.sh": 'eval "$(echo $P | base64 --decode)"',
   "enc.bat": `powershell -NoP -enc ${BLOB}`,
+  "chars.js": "for (const c of P) s += String.fromCharCode(c ^ 7);\neval(s);",
+  "map.js": 'const s = P.map((c) => String.fromCharCode(c)).join("");\neval(s);',
   hook: "#!/usr/bin/env node\neval(atob(P))",
 };
 /** Decodes data, or runs text the reader sees. */
@@ -64,6 +66,9 @@ const PLAIN: Record<string, string> = {
   "comment.js": "// eval(atob(x))\natob(x);",
   "regex.js": "/a/.exec(x);\natob(x);",
   "template.js": "new Function('a', 'b', body);",
+  "parser.js": "out += String.fromCharCode(k);\nconst f = new Function('a', body);",
+  "method.js": "this._compile(schema);\natob(x);",
+  "types.d.ts": "declare function eval(x: string): any;\ndeclare function atob(x: string): string;",
   "model.py": "model.eval()\nbase64.b64decode(x)",
   "image.py": "open('a.png', 'wb').write(base64.b64decode(x))",
   "comment.py": "# exec(base64.b64decode(x))\nbase64.b64decode(x)",
