@@ -19,7 +19,8 @@
  *    `name@file`, `name=@file`, `name:=@file`. Refused for any harness, egress gate or not. And
  *    a shell redirect (`>`, `>>`, `>|`, `&>`, `n>`) or `tee` that writes into an env file, also
  *    whether or not `gate-egress` is wired: gate-env reads Write/Edit only, so the shell was the
- *    way around it (`printenv >> .env` puts every secret of the session in the file).
+ *    way around it (`printenv >> .env` puts every secret of the session in the file). In a script
+ *    file, one in the script's own `mktemp -d` only gets a notice (install-gate-script-temp).
  *
  * "Env file" is gate-env's own list (`isEnvFile`: `.env`, `.env.*`, `.envrc`, templates such as
  * `.env.example` exempt). A credential store sent the same way is refused too

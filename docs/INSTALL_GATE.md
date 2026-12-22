@@ -151,6 +151,12 @@ purpose (the owner's decision, 2026-12-22):
   holds the choice for every kind of refusal.
 - **What kit cannot read** is, for example, a copy to `"$2"` that may be a skills folder, a download from a URL in a
   variable, a script past 64 KiB (its first 64 KiB are read), a script that does not exist yet, or a path in a variable.
+- **A `.env` in the script's own temporary directory** (`d=$(mktemp -d); echo K=v > "$d/.env"`) is a notice, because
+  tests make fixtures that way. kit must be sure of the directory: the variable is set only from `mktemp -d`, that
+  assignment has run before the write, the directory is a system temporary directory, and the script makes no link. A
+  `cd` into it counts only when a failure stops the script (`set -e` at the top, `|| exit`, `&&`). A `source` or `eval`
+  that kit cannot read, and any other doubt, leaves the refusal. Every other rule is the same there: a push from such a
+  directory is refused.
 - **A package install** in a script is triaged as if typed. A package triage does not pass is refused. One kit cannot
   name, or a download with no triage receipt, gets the notice.
 - **A script the command writes first** (`sed -i … x.sh; bash x.sh`) is refused: kit would read the old text. Text that
@@ -162,7 +168,8 @@ The notice always goes to stderr. It reaches the agent in Claude Code and Codex 
 (`reason`). In Gemini CLI only the person sees it. Cursor's documentation does not say that it shows a message for an
 allowed command. Copilot CLI, Cline and the OpenCode plugin do not show it.
 
-Not covered: a script another program writes or changes while the command runs, a script found through PATH by a bare
+Not covered: a script another program writes or changes while the command runs, a `mktemp` that another
+file on PATH replaces, a script found through PATH by a bare
 name, scripts in other languages, `make` and `npm run`, `.ps1`, `.bat` and `.cmd` files, and the other gates
 (`gate-egress` does not read script files).
 
