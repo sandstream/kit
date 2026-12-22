@@ -55,9 +55,7 @@ it("Task Scheduler: Windows itself accepts the task (CI only, removed again)", (
   const run = (s: { file: string; args: string[] }) => execFileSync(s.file, s.args);
   writeFileSync(plan.files[0]!.path, plan.files[0]!.content, "utf16le");
   t.after(() => rmTemp(dir));
-  run(plan.start[0]!);
-  run(plan.query);
-  run(plan.stop.at(-1)!);
+  [plan.start[0]!, plan.query, plan.stop.at(-1)!].forEach(run);
   assert.throws(() => run(plan.query));
 });
 

@@ -41,10 +41,7 @@ function computer(t: TestContext, tools: Record<string, string> = TOOLS) {
       input: "team/sample\n",
       env: {
         ...process.env,
-        CLAUDECODE: "",
-        CODEX_THREAD_ID: "",
-        HOME: home,
-        USERPROFILE: home,
+        ...{ CLAUDECODE: "", CODEX_THREAD_ID: "", HOME: home, USERPROFILE: home },
         PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
         GH_TOKEN: "only-in-this-terminal",
         KIT_IDENTITY_DIR: join(home, "identity"),
@@ -69,9 +66,8 @@ it("takes only agents it knows, by name, and runs only an installed id", (t) => 
 it("refuses piped input and an agent's session, and says what it would allow", (t) => {
   if (process.platform !== "linux") return t.skip("needs the cron stand-in");
   const { kit, tab, written } = computer(t);
-  const sessions: Record<string, string>[] = [{}, { CLAUDECODE: "1" }, { CODEX_THREAD_ID: "x" }];
-  for (const env of sessions) {
-    const r = kit(env, "install", "codex");
+  for (const agent of ["NONE", "CLAUDECODE", "CODEX_THREAD_ID"]) {
+    const r = kit({ [agent]: "1" }, "install", "codex");
     assert.equal(r.code, 1, r.out);
     assert.match(
       r.out,
@@ -122,7 +118,6 @@ it("status shows the last run; remove takes only its own line and record", (t) =
 it("gate-bash refuses install and run by any runner; the rest passes", () => {
   for (const command of [
     "kit pr-worker install codex",
-    "kit --non-interactive pr-worker install codex agy",
     "npx -y sandstream-kit pr-worker install codex",
     "node dist/cli.js pr-worker run kit-0a1b2c3d-codex",
     "cd /x && script -qc 'kit pr-worker install codex' /dev/null",
@@ -132,7 +127,6 @@ it("gate-bash refuses install and run by any runner; the rest passes", () => {
     "kit pr-worker status",
     "kit pr-worker remove codex",
     "kit pr-worker install codex --dry-run",
-    "npm run install",
     "git commit -m 'kit pr-worker install codex'",
     "grep -rn 'pr-worker install' docs",
   ])

@@ -30,7 +30,6 @@ it("an agent starts only where kit's gates for it are in force, and Codex only w
   assert.equal(await wireGates(root, "codex"), null);
   assert.deepEqual([problem("claude"), problem("agy")], [null, null]);
   assert.match(problem("codex")!, /accept the trust prompt.*open \/hooks/);
-
   // The person answers Codex's two questions; Codex stores them like this.
   const trust = codexGateStatus(root, home, {})!.hooks.map((h) => {
     const key = `${join(root, ".codex", "config.toml")}:pre_tool_use:${h.groupIndex}:${h.handlerIndex}`;
@@ -43,7 +42,6 @@ it("an agent starts only where kit's gates for it are in force, and Codex only w
   assert.match(problem("codex")!, /^Codex's sandbox has no network/);
   writeFileSync(user, `${trusted}[sandbox_workspace_write]\nnetwork_access = true\n`);
   assert.equal(problem("codex"), null);
-
   // A folder without its package.json is a program that kit cannot name: no answer is no yes.
   rmSync(join(kit, "package.json"));
   for (const agent of WORKER_AGENTS) assert.match(problem(agent)!, /does not start kit/, agent);

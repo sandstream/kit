@@ -48,10 +48,7 @@ function worker(t: TestContext, script: string) {
   fs.writeFileSync(ssh, `require("child_process").spawnSync("git", ${serve});`);
   const quoted = [process.execPath, ssh].map((p) => `"${p.replaceAll("\\", "/")}"`).join(" ");
   const state: WorkerState = {
-    repo: "team/sample",
-    agent: "codex",
-    branch: "main",
-    scheduler: "cron",
+    ...{ repo: "team/sample", agent: "codex", branch: "main", scheduler: "cron" },
     path: process.env.PATH ?? process.env.Path ?? "",
     context: { ...PLAIN_GIT, GIT_SSH_COMMAND: quoted, GIT_SSH_VARIANT: "ssh" },
   };
