@@ -17,6 +17,7 @@ Navigation index for `docs/`. For quick start and overview, see the root [README
 - [MIGRATION_GUIDE.md](./MIGRATION_GUIDE.md) — Upgrading between major releases
 - [ENV_FUELING.md](./ENV_FUELING.md) — Zero-touch environment bootstrap for ephemeral/cloud workspaces
 - [SERVICES.md](./SERVICES.md) — Local service registry and lifecycle management
+- [PR_WORKER.md](./PR_WORKER.md) — Schedule the pull request worker on your computer
 
 ## Security, Governance & Verification
 

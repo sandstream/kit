@@ -1,5 +1,14 @@
 /** Parse and validate installed gate commands before reporting them live. */
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { WRAPPER_MARKER } from "./kit-wrapper.js";
@@ -102,14 +111,31 @@ export function kitVersionAt(cliPath: string): string | null {
   return null;
 }
 
-function managedWrapperProblems(path: string): string[] {
-  let body: string;
+/** Far above kit's wrapper script and far below node, which a Windows hook names directly. */
+const WRAPPER_READ_LIMIT = 64 * 1024;
+
+/**
+ * The text of a wrapper script, or null when `path` is not a regular file, is larger than a wrapper
+ * or cannot be read. Checked and read through one descriptor, so the file cannot be swapped in
+ * between; `O_NONBLOCK` keeps a named pipe from waiting for a writer (Windows has neither).
+ */
+export function readWrapperText(path: string): string | null {
+  let fd: number | undefined;
   try {
-    body = readFileSync(path, "utf-8");
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const st = fstatSync(fd);
+    return st.isFile() && st.size <= WRAPPER_READ_LIMIT ? readFileSync(fd, "utf-8") : null;
   } catch {
-    return [];
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
-  if (!body.includes(WRAPPER_MARKER)) return [];
+}
+
+/** What is wrong inside kit's own wrapper. Any other program has nothing here to check. */
+function managedWrapperProblems(path: string): string[] {
+  const body = readWrapperText(path);
+  if (!body?.includes(WRAPPER_MARKER)) return [];
   // The CLI line, at the start of a line: an indented gate.js line comes before it.
   const match = body.match(/^exec "([^"]+)" "([^"]+)" "\$@"$/m);
   if (!match) {

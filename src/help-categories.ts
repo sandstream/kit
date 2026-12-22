@@ -65,6 +65,7 @@ export const HELP_CATEGORIES: [string, string[]][] = [
       "ingest",
       "sentinel",
       "watch",
+      "pr-worker",
       "slopsquat",
       "airgap",
       "broker",

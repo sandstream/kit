@@ -162,7 +162,13 @@ async function cmdWatchInstall(): Promise<boolean> {
   const label = watchLaunchdLabel(cwd);
   const dest = resolve(homedir(), "Library/LaunchAgents", `${label}.plist`);
   const logPath = resolve(cwd, ".kit/watch.log");
-  if (!writeEntry(dest, launchdPlist({ label, command, cwd, hour, minute, logPath }))) return false;
+  if (
+    !writeEntry(
+      dest,
+      launchdPlist({ label, command: [...command, "watch", "run"], cwd, hour, minute, logPath }),
+    )
+  )
+    return false;
   console.log(`${c.green}✓${c.reset} wrote ${dest}`);
   console.log(`  load it once:   launchctl bootstrap gui/$(id -u) ${dest}`);
   console.log(`  remove it:      launchctl bootout gui/$(id -u) ${dest} && rm ${dest}`);
