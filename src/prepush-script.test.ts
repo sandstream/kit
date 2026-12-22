@@ -16,6 +16,7 @@ interface Lib {
   COMMAND_SURFACE: string[];
   SURFACE_SNAPSHOT_TESTS: { test: string; inputs?: string[]; fix?: string }[];
   surfaceFailureHints(changed: string[], output: string): string[];
+  failingTests(tap: string): string;
   failedChecks(
     report: {
       stages?: { stage: string; findings?: { name: string; status: string; detail?: string }[] }[];
@@ -194,6 +195,32 @@ describe("surfaceFailureHints", () => {
     assert.deepEqual(surfaceFailureHints(changed, "ok 1 - opencli.test.js passes\n"), []);
     assert.deepEqual(surfaceFailureHints(changed, "location: '/w/dist/x-opencli.test.js:1:1'"), []);
     assert.deepEqual(surfaceFailureHints(["README.md"], "/w/dist/opencli.test.js:35:3"), []);
+  });
+});
+
+describe("failingTests", () => {
+  it("names a failure that stands far above the end of the run, with its own error", async () => {
+    const { failingTests } = await lib();
+    const failed = [
+      "    not ok 2 - the inner test",
+      "      ---",
+      "      error: 'expected 1, got 2'",
+      "      ...",
+      "not ok 1 - the suite",
+      "  ---",
+      "  error: '1 subtest failed'",
+      "  ...",
+    ];
+    const passed = Array.from({ length: 60 }, (_, i) => `ok ${i + 2} - passes ${i}`);
+    const tap = [...failed, ...passed, "# pass 60", "# fail 1"].join("\n");
+    assert.equal(failingTests(tap), "  the suite\n    expected 1, got 2");
+    assert.equal(failingTests(passed.join("\n")), "");
+  });
+
+  it("names a test that timed out", async () => {
+    const { failingTests } = await lib();
+    const tap = "not ok 1 - slow\n  ---\n  failureType: 'testTimeoutFailure'\n  ...\n";
+    assert.equal(failingTests(tap), "  slow (timed out)");
   });
 });
 
