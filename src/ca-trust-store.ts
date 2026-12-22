@@ -16,7 +16,7 @@
  * (`sh -c '…'`, `$(…)`, `powershell -Command`), which is read again, to a bounded depth.
  */
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
-import { windowsShellBodies } from "./install-gate-shells.js";
+import { nestedBodies } from "./install-gate-shells.js";
 import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
 
 // Directories whose files become trusted roots at the next store refresh.
@@ -140,17 +140,14 @@ function segmentFound(segment: string, depth: number): string | null {
   return wordsFound(words, depth) ?? anchorRedirect(segment);
 }
 
-function commandFound(command: string, depth: number): string | null {
+function commandFound(command: string, depth: number, closed = false): string | null {
   for (const segment of shellSegments(command)) {
     const found = segmentFound(segment, depth);
     if (found) return found;
   }
-  if (depth >= MAX_DEPTH) return null;
-  const inner = [...command.matchAll(/\$\(([^()]{1,2000})\)|`([^`]{1,2000})`/g)].map(
-    (m) => m[1] ?? m[2]!,
-  );
-  for (const body of [...inner, ...windowsShellBodies(command)]) {
-    const found = commandFound(body, depth + 1);
+  if (closed) return null;
+  for (const body of nestedBodies(command)) {
+    const found = commandFound(body, depth + 1, true);
     if (found) return found;
   }
   return null;

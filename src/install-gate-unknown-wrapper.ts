@@ -10,6 +10,7 @@
  * Read without execution. Pure.
  */
 import { binBase } from "./install-gate-flags.js";
+import { MAX_DEPTH } from "./install-gate-hooks.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import {
   shellPipelines,
@@ -61,7 +62,6 @@ const NOT_WRAPPERS = new Set([
   ...Object.keys(INSTALLS),
 ]);
 const MAX_SHOWN = 80;
-const MAX_DEPTH = 3;
 
 /** A stage's argv after `NAME=value` assignments and the wrappers the gate knows. */
 function argvOf(stage: string): string[] {

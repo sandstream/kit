@@ -17,7 +17,8 @@
  *
  * The policy files are read from tracked files (`git ls-files`), the closest local fact to "on the
  * default branch", which is where the tools read them. Not parsed as YAML (kit has no YAML
- * dependency, ADR-0002): a line scan. A policy whose top-level `mode` is `observe` approves
+ * dependency, ADR-0002): a text scan that also reads a quoted key and a value on the next line, which
+ * YAML allows and an earlier version passed over. A policy whose top-level `mode` is `observe` approves
  * nothing and is not reported. A single rule in observe mode is still reported, which can warn
  * where the tool would not approve; the row names the lines so a person can check.
  */
@@ -45,21 +46,22 @@ const READERS: Reader[] = [
   {
     tool: "Claude Approvals",
     file: /(^|\/)\.claude\/approvals\.ya?ml$/,
-    approves: /\bclaude\s*:\s*["']?approves\b/,
-    observe: /^mode\s*:\s*["']?observe\b/,
+    approves: /\bclaude["']?\s*:\s*["']?approves\b/,
+    observe: /^["']?mode["']?\s*:\s*["']?observe\b/m,
   },
 ];
 
 const stripComment = (line: string): string => line.replace(/(^|\s)#.*$/, "");
 
-/** The approving lines of one policy text, or none when it is in observe mode. Pure. */
+/** The lines where one policy text lets the agent approve, or none when it is in observe mode. Pure. */
 export function approvingLines(
   text: string,
   reader: Pick<Reader, "approves" | "observe">,
 ): number[] {
-  const lines = text.split(/\r?\n/).map(stripComment);
-  if (lines.some((l) => reader.observe.test(l))) return [];
-  return lines.map((l, i) => (reader.approves.test(l) ? i + 1 : 0)).filter((n) => n > 0);
+  const code = text.split(/\r?\n/).map(stripComment).join("\n");
+  if (reader.observe.test(code)) return [];
+  const hits = code.matchAll(new RegExp(reader.approves.source, "g"));
+  return [...new Set([...hits].map((m) => code.slice(0, m.index).split("\n").length))];
 }
 
 /** Every tracked policy file that lets an agent approve. Never throws. */
