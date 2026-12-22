@@ -29,6 +29,7 @@ const REFUSED = [
   "npx -p sandstream-kit kit env switch prod",
   "npm exec -- sandstream-kit env switch prod",
   "node dist/cli.js env switch prod",
+  "kit.cmd env switch prod",
   "~/.kit/bin/kit env switch prod",
   '"$HOME/.kit/bin/kit" env switch prod',
   "bash -c 'kit env switch prod'",

@@ -511,6 +511,12 @@ function register_kit_init(server: StdioMcpServer): void {
   );
 }
 
+function runStatus(run: { timedOut?: boolean; truncated?: boolean; exitCode: number | null }) {
+  if (run.timedOut) return "timed_out";
+  if (run.truncated) return "truncated";
+  return run.exitCode === 0 ? "success" : "failed";
+}
+
 function register_kit_run(server: StdioMcpServer): void {
   // kit_run — execute a command with project env vars loaded
   server.registerTool(
@@ -551,13 +557,7 @@ function register_kit_run(server: StdioMcpServer): void {
         if (!gov.ok && !gov.result) return governanceRefusal(gov.reason ?? "denied");
         const result = gov.result!;
 
-        const status = result.timedOut
-          ? "timed_out"
-          : result.truncated
-            ? "truncated"
-            : result.exitCode === 0
-              ? "success"
-              : "failed";
+        const status = runStatus(result);
         const output = result.stdout
           ? `stdout:\n${result.stdout}${result.stderr ? `\n\nstderr:\n${result.stderr}` : ""}`
           : result.stderr

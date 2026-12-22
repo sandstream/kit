@@ -21,7 +21,7 @@
  */
 import { splitHeredocs } from "./install-gate-heredoc.js";
 import { bin, quoteWord } from "./install-gate-hooks.js";
-import { KIT_HEADS, kitArguments } from "./install-gate-kit-run.js";
+import { KIT_HEADS, kitArguments, program } from "./install-gate-kit-run.js";
 import type { Refusal } from "./install-gate-next-step.js";
 import { TERMINAL_WRAPPERS } from "./install-gate-persistence.js";
 import { warnsOnly } from "./install-gate-script-rule.js";
@@ -76,26 +76,28 @@ function switchOf(words: readonly string[], piped: boolean): string | null {
   return null;
 }
 
+/** Where kit's own words can start in `words`; past the end when nowhere. */
+function kitAt(words: readonly string[], head: string): number {
+  if (KIT_HEADS.includes(program(head))) return 0;
+  const named = (w: string) => KIT_HEADS.includes(program(w));
+  // `mise exec -- kit …`, `doppler run -- kit …`: any program that runs what follows `--`.
+  const at = TERMINALS.has(head) || head === "xargs" ? words.findIndex(named) : words.indexOf("--");
+  if (at < 0) return words.length;
+  return words[at] === "--" ? at + 1 : at;
+}
+
 /** The switch in one command's words, of the kind `want`. */
 function findSwitch(words: string[], want: string): Tamper | null {
   const head = bin(words[0] ?? "");
   const named = words.join(" ");
-  const terminal = TERMINALS.has(head);
   // `script -qc 'kit env switch prod'`: a text of its own. The words themselves are read below.
-  const texts = terminal ? words.slice(1).filter((w) => /\s/.test(w)) : [];
+  const texts = TERMINALS.has(head) ? words.slice(1).filter((w) => /\s/.test(w)) : [];
   const inner = texts.map((text) => readCommand(text, readerOf(want))).find(Boolean);
   if (inner) return inner;
   if (want === SWITCH && writtenTargets(words).some((p) => ACTIVE_ENV_FILE.test(p)))
     return { kind: "writes the active environment", named };
   // `echo prod | xargs kit env switch`: the target comes on standard input.
-  // `mise exec -- kit …`, `doppler run -- kit …`: any program that runs what follows `--`.
-  const runs = terminal || head === "xargs";
-  const at = runs
-    ? words.findIndex((w) => KIT_HEADS.includes(bin(w)))
-    : KIT_HEADS.includes(head)
-      ? 0
-      : words.indexOf("--") + 1;
-  const kind = at < 0 ? null : switchOf(words.slice(at), head === "xargs");
+  const kind = switchOf(words.slice(kitAt(words, head)), head === "xargs");
   return kind === want ? { kind, named } : null;
 }
 

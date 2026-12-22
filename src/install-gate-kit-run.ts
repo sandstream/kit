@@ -21,7 +21,7 @@ const KIT_ENTRY =
 export const KIT_HEADS = [...KIT_NAMES, ...PACKAGE_RUNNERS, ...NODE_LIKE];
 
 /** The program a word names: no folder, no `.exe`, `.cmd` or `.ps1`. */
-const program = (word: string): string => bin(word).replace(/\.(?:cmd|ps1|bat)$/, "");
+export const program = (word: string): string => bin(word).replace(/\.(?:cmd|ps1|bat)$/, "");
 
 /** The arguments after the last of the words at the start that `names` accepts, or null. */
 function after(args: readonly string[], names: (word: string) => boolean): string[] | null {
