@@ -192,10 +192,7 @@ export interface GovernanceAccessConfig {
   prod?: EnvironmentAccess;
 }
 
-/**
- * Agent identification and budget limits
- * Parsed from [governance.agent]
- */
+/** Agent identification and limits, parsed from [governance.agent] */
 export interface GovernanceAgentConfig {
   id?: string;
   name?: string;
@@ -207,8 +204,7 @@ export interface GovernanceAgentConfig {
   max_child_agents?: number;
   max_repeated_calls?: number;
   max_consecutive_denies?: number;
-  /** `kit check` warns when more finished pull requests wait (ready-pull-requests.ts); default 8. */
-  max_ready_prs?: number;
+  max_ready_prs?: number; // finished pull requests that may wait (ready-pull-requests.ts)
 }
 
 /**
@@ -736,6 +732,7 @@ const GovernanceConfigSchema = z
         max_child_agents: opLimit("agent"),
         max_repeated_calls: opLimit("repeat"),
         max_consecutive_denies: opLimit("deny-streak"),
+        max_ready_prs: opLimit("pull request"),
       })
       .passthrough()
       .optional(),

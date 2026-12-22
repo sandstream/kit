@@ -23,7 +23,7 @@
 import type { SecurityCheckResult } from "./security-types.js";
 
 export const READY_PRS_ROW = "finished pull requests waiting";
-export const DEFAULT_MAX_READY_PRS = 8;
+const DEFAULT_MAX_READY_PRS = 8;
 const MAX_READ = 30;
 const PARALLEL = 8;
 const BUDGET_MS = 20_000;

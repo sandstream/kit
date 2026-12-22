@@ -202,3 +202,16 @@ it("never invokes gh for GitLab or an unsupported host", async (t) => {
   }
   assert.equal(gh.calls.length, 0);
 });
+
+it("reads max_ready_prs from [governance.agent] for the pull request row", async (t) => {
+  const root = fixture(t);
+  writeFileSync(join(root, ".kit.toml"), `${config}[governance.agent]\nmax_ready_prs = 1\n`);
+  const gh = fakeGh((path) => {
+    if (path === pulls) return [1, 2].map((number) => ({ number, created_at: "2026-12-20" }));
+    if (/pulls\/\d$/.test(path)) return { mergeable: true, mergeable_state: "clean" };
+    return reply(path);
+  });
+  const row = (await checkForgeRows(root, undefined, gh.run))[1];
+  assert.equal(row?.status, "warn");
+  assert.match(row!.detail, /^2 wait for a person, and the limit is 1/);
+});
