@@ -284,6 +284,10 @@ export const NEXT_STEPS = {
     // The trail records what agents did; an agent changing it would edit its own record.
     person: "kit's trail records what agents did, and an agent may not edit its own record",
   },
+  "changes who must approve": {
+    // The refusal itself says how to hand the change over (gate-self-edit-approvals.ts).
+    person: "who must approve a pull request is not for the agent whose pull request it is",
+  },
   "changes the gate's own wiring": {
     // The settings and hook files decide what the gates let an agent do; an agent that changed
     // them would grant itself what the gate refuses.
