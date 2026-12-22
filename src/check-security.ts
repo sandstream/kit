@@ -526,10 +526,6 @@ export async function checkMemoryInjection(
     };
   }
   try {
-    // Never held a table: another kit process is creating it now. Dropped tables count up instead.
-    if (db.prepare("PRAGMA schema_version").get()?.schema_version === 0) {
-      return { category, name, status: "skip", detail: "memory store empty — nothing to scan" };
-    }
     const { replayableInjectionCount } = await import("./memory/scan.js");
     const inspection = replayableInjectionCount(db, options.detect);
     const { count, sample, scanned, scanIncomplete, findings } = inspection;
