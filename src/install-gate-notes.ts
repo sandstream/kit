@@ -15,15 +15,16 @@ import { installDirectory, type BareSegment } from "./install-gate-bare.js";
 import { unknownWrapperWarnings } from "./install-gate-unknown-wrapper.js";
 
 const SHELL = "(?:sh|bash|zsh|dash|ksh|ash|fish)";
-const URL = "(https?:\\/\\/[^\\s'\"`<>|;&)]+)";
-// `curl … <url> … | bash`, the pipe form.
-const PIPED = new RegExp(
-  `\\b(?:curl|wget)\\b[^\\n|;&]{0,2000}?${URL}[^\\n|;&]{0,2000}\\|\\s*(?:(?:sudo|doas|env|command)\\s+(?:[^\\s=]+=\\S+\\s+)*)?(?:\\S*\\/)?(${SHELL})\\b`,
-  "g",
+const URL = /https?:\/\/[^\s'"`<>|;&)]+/g;
+const FETCH = /\b(?:curl|wget)\b/;
+// What follows the pipe in `curl … <url> … | bash`.
+const INTO_SHELL = new RegExp(
+  `\\|\\s*(?:(?:sudo|doas|env|command)\\s+(?:[^\\s=]+=\\S+\\s+)*)?(?:[^\\s|;&]*\\/)?(${SHELL})\\b`,
+  "y",
 );
-// `bash -c "$(curl … <url>)"` and `bash <(curl … <url>)`, the substitution forms.
-const SUBSTITUTED = new RegExp(
-  `(?:^|[\\s;&|(])(?:\\S*\\/)?(${SHELL})\\s+(?:-\\w+\\s+)*["']?(?:\\$|<)\\(\\s*(?:curl|wget)\\b[^)]{0,2000}?${URL}`,
+// How `bash -c "$(curl … <url>)"` and `bash <(curl … <url>)` begin.
+const FROM_FETCH = new RegExp(
+  `(?<=^|[\\s;&|(/])(${SHELL})\\s+(?:-\\w+\\s+)*["']?(?:\\$|<)\\(\\s*(?:curl|wget)\\b`,
   "g",
 );
 
@@ -38,8 +39,33 @@ const MAX_FILE = 50 * 1024 * 1024;
 export function remoteScripts(command: string): string[] {
   if (!command || command.length > 100_000) return [];
   const found: string[] = [];
-  for (const m of command.matchAll(PIPED)) found.push(`${m[1]} (run by ${m[2]})`);
-  for (const m of command.matchAll(SUBSTITUTED)) found.push(`${m[2]} (run by ${m[1]})`);
+  // The pipe form: the first URL after `curl` or `wget` in the stage before the pipe.
+  let from = 0;
+  for (const m of command.matchAll(/[\n|;&]/g)) {
+    const stage = command.slice(from, m.index);
+    from = m.index + 1;
+    if (m[0] !== "|") continue;
+    INTO_SHELL.lastIndex = m.index;
+    const shell = INTO_SHELL.exec(command)?.[1];
+    const fetch = shell === undefined ? -1 : stage.search(FETCH);
+    const url = fetch < 0 ? undefined : stage.slice(fetch).match(URL)?.[0];
+    if (url) found.push(`${url} (run by ${shell})`);
+  }
+  // The substitution forms: the first URL before the `)`. Both only move forward.
+  URL.lastIndex = 0;
+  let url: RegExpExecArray | null = null;
+  let close = -1;
+  for (const m of command.matchAll(FROM_FETCH)) {
+    const start = m.index + m[0].length;
+    if (close < start) close = command.indexOf(")", start);
+    if (close < 0) close = command.length;
+    if (!url || url.index < start) {
+      URL.lastIndex = start;
+      url = URL.exec(command);
+    }
+    if (!url) break;
+    if (url.index < close) found.push(`${url[0]} (run by ${m[1]})`);
+  }
   return [...new Set(found)];
 }
 
