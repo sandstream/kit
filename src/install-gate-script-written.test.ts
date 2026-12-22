@@ -47,6 +47,13 @@ describe("a script that is written and run again is read again", () => {
 });
 
 describe("what kit does not know keeps its answer", () => {
+  it("an unknown write between two runs is no new text, so an uncalled function stays one", async () => {
+    const lib = write("lib", `deploy() {\n  ${PUSH}\n}`);
+    const uses = write("a", `. ${D}/lib\ncurl -o ${D}/x https://other.example/x\n. ${D}/lib`);
+    const v = await verdict(`${lib}${uses}bash ${D}/a`);
+    assert.equal(v.block, false, v.reason);
+    assert.match(v.notice ?? "", /a function that nothing kit read calls/);
+  });
   it("harmless text passes without a notice", async () => {
     for (const command of [
       `${write("a", `bash ${D}/b`)}${write("b", "ls")}bash ${D}/a`,

@@ -169,10 +169,14 @@ interface Entry {
   paths: string[];
 }
 
+/** The text the command gave `path`, or null: never written, or by something kit cannot read. */
+const knownText = (written: Written | null, path: string): string | null =>
+  lastWrite(written, path)?.body ?? null;
+
 /** Would reading the script again find the same text behind each script it leads to? */
 const sameTexts = (entry: Entry, written: Written | null): boolean =>
   entry.written === written ||
-  entry.paths.every((p) => lastWrite(entry.written, p)?.body === lastWrite(written, p)?.body);
+  entry.paths.every((p) => knownText(entry.written, p) === knownText(written, p));
 
 class Collector {
   readonly runs: ScriptRun[] = [];
