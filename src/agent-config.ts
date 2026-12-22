@@ -14,11 +14,10 @@ import { gateSettingsFile, preToolUseGateObservations } from "./gate-settings.js
 import {
   GATE_BASH_MATCHER,
   GATE_EGRESS_MATCHER,
-  addOrchestrationGateGroup,
   widenGateBashMatchers,
   widenGateEgressMatchers,
 } from "./gate-bash-matcher.js";
-
+import { addMcpGateGroups } from "./agent-config-mcp-gate.js";
 import { ensureKitWrapper, kitWrapperPath } from "./kit-wrapper.js";
 import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
 import {
@@ -906,7 +905,7 @@ export function replaceTomlGateCommand(content: string, sub: string, desired: st
   return content.replace(
     commandLine,
     (line, lead: string, _q: string, cmd: string, tail: string) =>
-      (sub === "gate-bash" || sub === "gate-egress") && !isKitGateCommand(cmd, sub)
+      ["gate-bash", "gate-egress", "gate-mcp"].includes(sub) && !isKitGateCommand(cmd, sub)
         ? line
         : `${lead}'${desired}'${tail}`,
   );
@@ -998,7 +997,7 @@ export function gateLiveness(
 
 /**
  * The install gate is already wired: add its group for the MCP tools that start or steer another
- * agent (gate-bash refuses them too) when it is missing, and write the file when anything changed.
+ * agent (gate-bash refuses them too) and gate-mcp's when missing, and write the file on any change.
  */
 async function rewriteWiredInstallGate(
   file: string,
@@ -1008,11 +1007,11 @@ async function rewriteWiredInstallGate(
   change: { refreshed: boolean; skill: SkillShellWiring },
 ): Promise<HookInstallResult> {
   const { refreshed, skill } = change;
-  const mcp = addOrchestrationGateGroup(settings.hooks?.PreToolUse ?? [], gateHook(desired));
+  const mcp = addMcpGateGroups(settings.hooks?.PreToolUse ?? [], gateHook(desired));
   if (!refreshed && !mcp && !skill.changed)
     return { file, action: "unchanged", detail: skill.note ?? "install-gate already wired" };
   const detail = mcp
-    ? "install-gate now also runs for MCP tools that start or steer an agent"
+    ? "gate-mcp runs for every MCP tool, install-gate for MCP tools that start or steer an agent"
     : skill.changed && !refreshed
       ? "install-gate now also runs for a skill's injected shell commands (PreSkillShellCommand)"
       : "install-gate hook command refreshed";
@@ -1092,7 +1091,7 @@ export async function installInstallGate(
   }
 
   pre.push({ matcher: GATE_BASH_MATCHER, hooks: [gateHook(desired)] });
-  addOrchestrationGateGroup(pre, gateHook(desired));
+  addMcpGateGroups(pre, gateHook(desired));
   try {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, JSON.stringify(settings, null, 2) + "\n", "utf-8");
@@ -1316,7 +1315,8 @@ export async function installBrokerGates(cwd: string = process.cwd()): Promise<H
 export async function installInstallGateCodex(
   cwd: string = process.cwd(),
 ): Promise<HookInstallResult> {
-  const result = await writeInstallGateCodex(cwd);
+  const { addCodexMcpGate } = await import("./agent-config-mcp-gate.js");
+  const result = await addCodexMcpGate(cwd, await writeInstallGateCodex(cwd));
   if (result.action === "skipped" || result.action === "failed") return result;
   const { codexGateStatus, codexActivationSteps, markCodexGateInstalled } =
     await import("./codex-hook-trust.js");

@@ -2,6 +2,7 @@
 id: ADR-0001
 title: Zero-LLM core — kit never calls a model
 status: accepted
+owner: person
 enforced_by: [src/zero-llm-boundary.test.ts, eslint.config.js]
 ---
 

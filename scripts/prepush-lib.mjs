@@ -1,4 +1,5 @@
 // Pure helpers for scripts/prepush.mjs, kept apart so they can be tested without running a build.
+import { classifyTap, failureReasons } from "./test-failure-kinds.mjs";
 
 /** Declared packages whose installed version differs from package-lock.json. */
 export function versionMismatches(pkg, lock, installed) {
@@ -132,6 +133,18 @@ export function surfaceFailureHints(changed, output) {
       return new RegExp(`[/\\\\]${name}:\\d+:\\d+`).test(output);
     })
     .map((entry) => `  ${entry.test}: ${entry.fix}`);
+}
+
+/**
+ * Each failing test in TAP output, by name with its own error, or "". The end of a long run is
+ * passing tests and a count, so a failure further up had no name.
+ */
+export function failingTests(tap) {
+  const { timeouts, failures } = classifyTap(tap);
+  const reasons = failureReasons(tap);
+  return [...failures, ...timeouts.map((name) => `${name} (timed out)`)]
+    .map((name) => `  ${name}${reasons[name] ? `\n${reasons[name].replace(/^/gm, "    ")}` : ""}`)
+    .join("\n");
 }
 
 /** Failing findings in a `kit review --json` report, minus the checks named as known. Exact names only. */

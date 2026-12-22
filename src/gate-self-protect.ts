@@ -12,9 +12,13 @@
  * deleting it, and so does a `.git/config` that sets `core.hooksPath`; both are refused here.
  * `.husky/` files are tracked and reviewed in the diff, so writing them stays allowed.
  *
+ * The files that say who must approve a pull request are the agent's own oversight in the same way;
+ * `gate-self-edit-approvals.ts` reads them.
+ *
  * Pure apart from the settings guard, which reads the settings files it protects.
  */
 import { basename, dirname, resolve } from "node:path";
+import { approvalCommandRefusal } from "./gate-self-edit-approvals-shell.js";
 import { gateSettingsCommandRefusal } from "./gate-self-edit.js";
 import { GIT_HOOK_FILES } from "./install-gate-hooks.js";
 import { UNREADABLE_NESTING, UnreadableNesting } from "./install-gate-nested-budget.js";
@@ -24,7 +28,11 @@ import { trailCommandRefusal } from "./trail-guard.js";
 /** A refusal and the class `gate-bash` prints its next step for. */
 export interface SelfProtectRefusal {
   reason: string;
-  refusal: "changes kit's trail" | "changes the gate's own wiring" | "unreadable nested command";
+  refusal:
+    | "changes kit's trail"
+    | "changes the gate's own wiring"
+    | "changes who must approve"
+    | "unreadable nested command";
 }
 
 /** The command and every command a shell runs inside it, or null when kit cannot read them all. */
@@ -54,7 +62,8 @@ export function selfProtectCommandRefusal(
     const wiring = gateSettingsCommandRefusal(text, cwd, home);
     if (wiring) return { reason: wiring, refusal: "changes the gate's own wiring" };
   }
-  return null;
+  const approval = approvalCommandRefusal(command, cwd);
+  return approval ? { reason: approval, refusal: "changes who must approve" } : null;
 }
 
 /**

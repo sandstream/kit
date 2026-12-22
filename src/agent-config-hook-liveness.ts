@@ -8,7 +8,14 @@ import { effectiveHookCommand } from "./portable-gate.js";
 import { reportedPositionOrLabels, type FindingSource } from "./reported-source-evidence.js";
 import { shellSplit } from "./utils/shellSplit.js";
 
-export const GATE_SUBCOMMANDS = ["gate-bash", "gate-env", "gate-egress", "gate-fs", "gate-limits"];
+export const GATE_SUBCOMMANDS = [
+  "gate-bash",
+  "gate-env",
+  "gate-egress",
+  "gate-fs",
+  "gate-limits",
+  "gate-mcp",
+];
 
 export interface GateCommandObservation {
   command: string;

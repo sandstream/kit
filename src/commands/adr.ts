@@ -38,6 +38,7 @@ import {
   type PackageResolver,
 } from "../adr.js";
 import { baselineSet, type Baseline } from "../baseline.js";
+import { ownerFindings } from "../adr-owner.js";
 
 const ADR_DIRS = ["docs/adr", "docs/decisions"];
 const CODE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".rs", ".java", ".rb", ".php"];
@@ -232,7 +233,7 @@ export function collectAdrFindings(cwd: string): AdrFindings {
     path: rel(cwd, f).replaceAll("\\", "/"),
     content: read(f, "utf-8"),
   }));
-  const violations: AdrViolation[] = [];
+  const violations: AdrViolation[] = ownerFindings(cwd, adrs);
   const gaps: AdrViolation[] = [];
   const invalidBlocks: AdrViolation[] = [];
   let enforcedCount = 0;
@@ -492,6 +493,8 @@ function adrList(cwd: string): boolean {
     console.log(
       `  ${adr.id}  ${adr.title}  [${c[tone]}${label}${c.reset}]  ${c.dim}${file}${c.reset}`,
     );
+    if (adr.owner.length > 0)
+      console.log(`      ${c.dim}└ owner: ${adr.owner.join(", ")}${c.reset}`);
     for (const error of adr.enforceErrors) {
       console.log(`      ${c.yellow}└ ${file}:${error.line} ${error.message}${c.reset}`);
     }

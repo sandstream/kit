@@ -65,12 +65,12 @@ function step(text: string, i: number, frame: Frame): number {
 
 /**
  * Take every substitution out of `text`. `openers` are the characters that open one before a
- * `(`, and `placeholder` is what the body with that index leaves behind.
+ * `(`, and `placeholder` is what the body with that index and opener leaves behind.
  */
 export function maskSubstitutions(
   text: string,
   openers: string,
-  placeholder: (index: number) => string,
+  placeholder: (index: number, opener: string) => string,
 ): MaskedText {
   const bodies: string[] = [];
   const root = newFrame(0);
@@ -81,7 +81,7 @@ export function maskSubstitutions(
     // `$((1 + 2))` is arithmetic: the shell runs no command for it.
     const arithmetic = text[frame.start] === "(" && frame.zero === end - 1;
     const outer = open[open.length - 1]!;
-    outer.parts.push(placeholder(bodies.length));
+    outer.parts.push(placeholder(bodies.length, text[frame.start - 2]!));
     outer.last = Math.min(end + 1, text.length);
     bodies.push(arithmetic ? "" : body);
   };
@@ -107,16 +107,23 @@ export function processSubstitutionBodies(text: string): string[] {
 }
 
 /**
- * The text between backticks, paired from the left. A backtick that is only a character (`'\`'`)
- * shifts the pairs, and a pair further apart than a command usually is may be such a shift, so the
- * pairs that follow from skipping it are read as well. No start reads past the next backtick, so
- * both patterns are linear.
+ * The text between backticks and where each opens, paired from the left. A backtick that is only a
+ * character (`'\`'`) shifts the pairs, and a pair further apart than a command usually is may be
+ * such a shift, so the pairs that follow from skipping it are read as well. No start reads past the
+ * next backtick, so both patterns are linear.
  */
+export function backtickSpans(text: string): { text: string; index: number }[] {
+  const spans = (pattern: RegExp) =>
+    [...text.matchAll(pattern)].map((m) => ({ text: m[1]!, index: m.index }));
+  const all = spans(/`([^`]+)`/g);
+  if (!all.some((span) => span.text.length > 2000)) return all;
+  const seen = new Set(all.map((span) => span.index));
+  return [...all, ...spans(/`([^`]{1,2000})`/g).filter((span) => !seen.has(span.index))];
+}
+
+/** The text of each span between backticks (`backtickSpans`), once. */
 export function backtickBodies(text: string): string[] {
-  const all = [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
-  if (!all.some((body) => body.length > 2000)) return all;
-  const near = [...text.matchAll(/`([^`]{1,2000})`/g)].map((m) => m[1]!);
-  return [...new Set([...all, ...near])];
+  return [...new Set(backtickSpans(text).map((span) => span.text))];
 }
 
 /** Backtick bodies that hold an escape, unescaped as the shell does before it runs them. */

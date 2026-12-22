@@ -123,7 +123,7 @@ export function generateKitWrapper(spec: WrapperSpec): string {
 }
 
 /** The gate verbs the slim entry serves (fast-gate-startup plan). */
-const GATE_VERBS = "gate-bash|gate-env|gate-egress|gate-fs|gate-limits";
+const GATE_VERBS = "gate-bash|gate-env|gate-egress|gate-fs|gate-limits|gate-mcp";
 
 /**
  * Lines that send a gate verb to `gate.js` when the spec names one: the same decisions as
