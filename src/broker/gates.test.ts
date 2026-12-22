@@ -74,6 +74,22 @@ describe("kit gate-egress (subprocess)", () => {
     assert.equal(runGate("gate-egress", bash("npm test")).status, 0);
   });
 
+  it("denies a database, cache or mail connection string to an off-scope host, as an http URL", () => {
+    for (const command of [
+      "psql 'postgres://u:p@db.other.example:5432/app'",
+      "redis-cli -u rediss://:p@cache.other.example:6379",
+      "mongosh mongodb://api.acme.com,db.other.example/app",
+      "psql postgres://u:p@localhost:5432/app",
+      "curl http://localhost:5432/app",
+    ]) {
+      const r = runGate("gate-egress", bash(command));
+      assert.equal(r.status, 2, command);
+      assert.match(r.stderr, /outside the signed egress scope/, command);
+    }
+    for (const command of ["psql 'postgres://u:p@api.acme.com:5432/app'", "psql app"])
+      assert.equal(runGate("gate-egress", bash(command)).status, 0, command);
+  });
+
   it("denies (exit 2) an off-scope host with an honest reason", () => {
     const r = runGate("gate-egress", bash("curl https://evil.example.com/x"));
     assert.equal(r.status, 2);

@@ -19,14 +19,19 @@
  *      (broker/bare-hosts.ts). curl's URL globbing (`10.0.0.[1-5]`, `h{a,b}.example`) is
  *      expanded into its targets there (broker/curl-glob.ts).
  *
+ *   4. The hosts of database, cache, queue and mail connection strings (`postgres://`, `mysql://`,
+ *      `mongodb+srv://`, `redis://`, `amqp://`, `smtp://`, …), several hosts included
+ *      (broker/dsn-hosts.ts).
+ *
  * Still an HONEST LIMITATION, not a complete boundary: implicit-registry tools (`git`, `npm`,
- * `pip`), non-http(s) schemes, and variable-expanded URLs (`curl $HOST`) remain out of reach —
+ * `pip`), schemes other than those above, and variable-expanded URLs (`curl $HOST`) remain out of reach —
  * command-string inspection is defense-in-depth, pair it with a network sandbox for a hard
  * boundary. Pure + deterministic: same command → same hosts (unique, sorted).
  */
 
 import { addBareToolHosts, addBareToolHostsFromArgs, fetchTakesValue } from "./bare-hosts.js";
 import { expandCurlGlob } from "./curl-glob.js";
+import { addDsnHosts } from "./dsn-hosts.js";
 
 const URL_RE = /https?:\/\/[^\s"'`<>\\)\];]+/gi;
 
@@ -131,6 +136,7 @@ export function extractHostsFromCommand(command: string): string[] {
   for (const match of command.match(URL_RE) ?? []) addUrlHosts(match, hosts);
   extractFetchHosts(command, hosts);
   addBareToolHosts(command, hosts);
+  addDsnHosts(command, hosts);
   return [...hosts].sort();
 }
 
@@ -147,7 +153,10 @@ function extractArgumentUrls(arg: string, hosts: Set<string>): void {
 /** Inspect the arguments that execute, independently of their display or shell quoting. */
 export function extractHostsFromArgs(args: readonly string[]): string[] {
   const hosts = new Set<string>();
-  for (const arg of args) extractArgumentUrls(arg, hosts);
+  for (const arg of args) {
+    extractArgumentUrls(arg, hosts);
+    addDsnHosts(arg, hosts);
+  }
   const tool = basename((args[0] ?? "").replaceAll("\\", "/")).replace(/\.exe$/i, "");
   if (FETCH_TOOLS.has(tool)) {
     let skipNext = false;
