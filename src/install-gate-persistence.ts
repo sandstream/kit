@@ -16,7 +16,9 @@
  *   - a macOS launch agent or daemon written (a redirect, `cp`, `mv`, `install`, `ln`, `rsync`,
  *     `tee` or `sed -i` into a `Library/LaunchAgents` or `Library/LaunchDaemons` folder), or
  *     `launchctl load` / `bootstrap` of a plist from anywhere else, which is one a session wrote.
- *     Reloading a plist already in a LaunchAgents folder (a `brew services` agent) passes.
+ *     Reloading a plist already in a LaunchAgents folder (a `brew services` agent) passes;
+ *   - `kit pr-worker install` and `run`, by any runner (`npx sandstream-kit`, `node dist/cli.js`):
+ *     it schedules an agent with the person's logins. `status`, `remove` and `--dry-run` pass.
  *
  * Allowed: read-only forms (`crontab -l`, `crontab -r`, `schtasks /query`, `reg query`,
  * `Get-ItemProperty`, `launchctl list`) and registry writes outside the start-up keys.
@@ -31,6 +33,7 @@ const SCHEDULED_TASK = "scheduled task created";
 const USER_CRONTAB = "user crontab installed";
 const LAUNCH_AGENT = "launch agent written";
 const LAUNCH_LOADED = "launch agent loaded";
+const PR_WORKER = "pull request worker scheduled or started";
 
 /**
  * `…\CurrentVersion\Run`, `RunOnce`, `RunOnceEx`, `RunServices[Once]` and
@@ -66,6 +69,26 @@ function launchLoaded(head: string, args: string[]): boolean {
   return args.slice(1).some((a) => /\.plist$/i.test(a) && !LAUNCH_DIR.test(a));
 }
 
+/** What can start kit: its own names, a package runner, or node with the path of its entry file. */
+const KIT_RUNNERS = [
+  ...["kit", "sandstream-kit", "npx", "pnpx", "bunx", "npm", "pnpm", "yarn", "bun"],
+  ...["node", "tsx"],
+];
+
+/** Programs that give a command a terminal of its own, so a person's prompt seems answerable. */
+const TERMINAL_WRAPPERS = ["script", "unbuffer", "expect", "tmux", "screen"];
+const PR_WORKER_START = /\bpr-worker\s+(?:-\S+\s+)*(?:install|run)\b/;
+
+/** `pr-worker install|run`, with any flags between; `--dry-run` writes nothing. */
+function prWorker(head: string, args: string[]): boolean {
+  if (args.includes("--dry-run")) return false;
+  if (TERMINAL_WRAPPERS.includes(head)) return PR_WORKER_START.test(args.join(" "));
+  if (!KIT_RUNNERS.includes(head)) return false;
+  const rest = args.slice(args.indexOf("pr-worker") + 1);
+  if (rest.length === args.length) return false;
+  return ["install", "run"].includes(rest.find((a) => !a.startsWith("-")) ?? "");
+}
+
 function persistence(words: string[]): Tamper | null {
   const head = bin(words[0] ?? "");
   const args = words.slice(1);
@@ -74,6 +97,7 @@ function persistence(words: string[]): Tamper | null {
   if (scheduledTask(head, args)) return { kind: SCHEDULED_TASK, named };
   if (crontabInstall(head, args)) return { kind: USER_CRONTAB, named };
   if (launchLoaded(head, args)) return { kind: LAUNCH_LOADED, named };
+  if (prWorker(head, args)) return { kind: PR_WORKER, named };
   if (writtenTargets(words).some((p) => LAUNCH_DIR.test(p))) return { kind: LAUNCH_AGENT, named };
   return null;
 }
@@ -87,6 +111,8 @@ const PERSISTENCE: WordsReader = {
     "register-scheduledtask",
     "crontab",
     "launchctl",
+    ...KIT_RUNNERS,
+    ...TERMINAL_WRAPPERS,
     "cp",
     "mv",
     "install",

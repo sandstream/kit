@@ -39,20 +39,30 @@ Preview the observer from the root of this repository. This command only reads G
 node .github/actions/pr-follow-up/follow-up.mjs preview sandstream/kit
 ```
 
-Schedule one command for each installed worker every five minutes.
-Set the checkout as the working directory. Allow one run at a time per worker.
-Keep its logs private. Each invocation starts at most one repair.
+Nothing runs a worker until a person schedules one. At the root of your clone, preview it, then install it:
+
+```sh
+kit pr-worker install codex agy --dry-run
+kit pr-worker install codex agy
+kit pr-worker status
+kit pr-worker remove codex agy
+```
+
+The command makes a separate checkout of the default branch for each worker and updates it before each run.
+It runs every five minutes, one run at a time, and keeps a private log. Each run starts at most one repair.
+Add `claude` only when no Claude cloud session watches the same pull requests. Otherwise both push to one branch.
+
+To schedule a worker another way, run this every five minutes, one run at a time per worker.
+Set the trusted checkout as the working directory and keep its logs private.
 
 ```sh
 node .github/actions/pr-follow-up/follow-up.mjs work sandstream/kit codex
-node .github/actions/pr-follow-up/follow-up.mjs work sandstream/kit claude
-node .github/actions/pr-follow-up/follow-up.mjs work sandstream/kit agy
 ```
 
 A worker checks the current PR, agent, head and base before it starts a new session.
 It checks the result on GitHub after the session ends.
 The first claim from the author wins. An abandoned claim expires after one hour.
-After an hour without a claim, check the worker schedule and account.
+After an hour without a claim, run `kit pr-worker status` and check the account.
 The observer counts claims across pushes. Three unsuccessful attempts require a human decision.
 Push a correction after that notice to start a new cycle. Green checks reset the count.
 A closed or merged PR leaves the queue.

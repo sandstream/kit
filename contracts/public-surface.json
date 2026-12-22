@@ -69,6 +69,7 @@
     "plugin": "stable",
     "policy": "experimental",
     "posture": "experimental",
+    "pr-worker": "experimental",
     "profile": "experimental",
     "prove-fix": "experimental",
     "review": "stable",
@@ -137,10 +138,7 @@
     ],
     "schemaVersion": 1
   },
-  "exitCodes": [
-    0,
-    1
-  ],
+  "exitCodes": [0, 1],
   "helpKeys": [
     "add",
     "adr",
@@ -296,6 +294,7 @@
     "plugin uninstall",
     "policy",
     "posture",
+    "pr-worker",
     "profile",
     "profile check",
     "profile export",

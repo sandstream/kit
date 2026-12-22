@@ -87,6 +87,7 @@ import { cmdGateMcp } from "./commands/gate-mcp.js";
 import { cmdGuard, cmdGuardObserve } from "./commands/guard.js";
 import { cmdCi } from "./commands/ci.js";
 import { cmdSentinel } from "./commands/sentinel.js";
+import { cmdPrWorker } from "./commands/pr-worker.js";
 import { cmdWatch } from "./commands/watch.js";
 import { cmdStandards, cmdBaseline } from "./commands/standards.js";
 import { cmdCheck } from "./commands/check.js";
@@ -603,6 +604,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     handler: cmdWatch,
     stability: "stable",
     help: "Daily watch: rank open security PRs by advisory severity and CI state, cache them for the status line (run|install|status)",
+  },
+  "pr-worker": {
+    handler: cmdPrWorker,
+    stability: "experimental",
+    help: "Schedule the pull request follow-up's worker on this computer: every five minutes codex, agy or claude repairs one waiting pull request. A person installs it; --dry-run shows what would be written (install <agent…>|status|remove <agent…>)",
   },
   scan: {
     handler: cmdScan,

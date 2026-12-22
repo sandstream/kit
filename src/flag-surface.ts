@@ -449,6 +449,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--ttl",
   ],
   posture: ["--json"],
+  "pr-worker": ["--dry-run", "--json"],
   profile: ["--gate", "--json", "--key", "--out"],
   "prove-fix": ["--base", "--cmd", "--json", "--test"],
   review: [
