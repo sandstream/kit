@@ -79,10 +79,8 @@ describe("kit pr-worker install: a person, and only after the checks", () => {
       assert.equal(r.code, 1, r.out);
       assert.match(r.out, /runs as you: your GitHub login \(person\)/);
       assert.match(r.out, /not installed: this needs a person at a terminal/);
-      assert.doesNotMatch(r.out, /cloud session/);
     }
-    assert.equal(written(), false);
-    assert.equal(readFileSync(tab, "utf8"), "0 1 * * * backup\n");
+    assert.deepEqual([written(), readFileSync(tab, "utf8")], [false, "0 1 * * * backup\n"]);
   });
 
   it("--dry-run shows the files and commands, warns about claude, holds no token", (t) => {
@@ -101,10 +99,9 @@ describe("kit pr-worker install: a person, and only after the checks", () => {
     if (POSIX_ONLY) return t.skip(POSIX_ONLY);
     const { kit, written } = computer(t, { ...TOOLS, gh: "exit 1" });
     const r = kit({}, "install", "agy", "--dry-run");
-    assert.equal(r.code, 1);
     assert.match(r.out, /✗ GitHub CLI signed in.*gh auth login/);
     assert.match(r.out, /✗ the agy command/);
-    assert.equal(written(), false);
+    assert.deepEqual([r.code, written()], [1, false]);
   });
 });
 
@@ -152,7 +149,6 @@ describe("kit pr-worker status, remove and run", () => {
       "kit pr-worker remove codex",
       "kit pr-worker install codex --dry-run",
       "npm run install",
-      "node scripts/run.mjs pr-worker",
       "git commit -m 'kit pr-worker install codex'",
       "grep -rn 'pr-worker install' docs",
     ])

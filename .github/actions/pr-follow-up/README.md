@@ -63,6 +63,7 @@ A worker checks the current PR, agent, head and base before it starts a new sess
 It checks the result on GitHub after the session ends.
 The first claim from the author wins. An abandoned claim expires after one hour.
 After an hour without a claim, run `kit pr-worker status` and check the account.
+`kit check` warns about unclaimed repairs in the row `pull request repairs without a worker`.
 The observer counts claims across pushes. Three unsuccessful attempts require a human decision.
 Push a correction after that notice to start a new cycle. Green checks reset the count.
 A closed or merged PR leaves the queue.

@@ -308,6 +308,7 @@
     "profile verify",
     "prove-fix",
     "review",
+    "review compare",
     "review gate",
     "rig",
     "rig adjudicate",

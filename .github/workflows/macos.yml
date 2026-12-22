@@ -83,7 +83,7 @@ jobs:
             dist/check-service-exposure.test.js \
             dist/commands/watch.test.js \
             dist/commands/pr-worker.test.js \
-            dist/pr-worker.test.js \
+            dist/pr-worker*.test.js \
             dist/utils/secure-perms.test.js \
             dist/utils/same-file.test.js \
             dist/open.test.js
