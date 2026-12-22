@@ -2268,6 +2268,20 @@
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
+    "owner": {
+      "kind": "command",
+      "summary": "Heartbeat receipts for owner agents (ADR-0014): heartbeat <area> records that the owner ran; status shows each owner and a missing or old heartbeat (--trigger <name>, --json)",
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--trigger","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "all",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "panic": {
       "kind": "command",
       "summary": "Compromise response: rotate identity + emit a signed revocation + audit it + print the platform-revocation checklist; --stop makes every gate refuse every tool call until --resume (experimental)",

@@ -2466,6 +2466,7 @@ async function appendHostSecurityChecks(
   results.push(await (await import("./check-deny-rules.js")).checkKitDenyRules(root));
   const { agentSettingsRows } = await import("./check-hooks-disabled.js");
   results.push(...agentSettingsRows(root));
+  results.push((await import("./owner-heartbeat.js")).checkOwnerHeartbeats(root));
   results.push(await checkDeviceIdOverride());
   results.push(await (await import("./check-docker-ioc.js")).checkDockerIocs());
 }

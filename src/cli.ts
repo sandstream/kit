@@ -48,6 +48,7 @@ import { cmdSkill } from "./commands/skill.js";
 import { cmdMonkeyTest } from "./commands/monkey-test.js";
 import { cmdMap } from "./commands/repomap.js";
 import { cmdConsult } from "./commands/consult.js";
+import { cmdOwner } from "./commands/owner.js";
 import { cmdBrowser } from "./commands/browser.js";
 import { cmdUsage } from "./commands/usage.js";
 import { cmdAgentPlugins } from "./commands/agent-plugins.js";
@@ -894,6 +895,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     stability: "experimental",
     help: "The area that owns a file (contracts/areas.json, ADR-0014): its owner, source files, the ADRs that bind it and the open items that name its files. Read-only, zero-LLM (--area <key>, --json)",
     mcp: true,
+  },
+  owner: {
+    handler: cmdOwner,
+    stability: "experimental",
+    help: "Heartbeat receipts for owner agents (ADR-0014): heartbeat <area> records that the owner ran; status shows each owner and a missing or old heartbeat (--trigger <name>, --json)",
   },
   profile: {
     handler: cmdProfile,
