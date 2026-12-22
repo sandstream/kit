@@ -313,8 +313,28 @@ export function skillsCliSourceWords(args: readonly string[]): string[] {
  */
 export function agentPluginInstall(tokens: readonly string[], probe: InstallProbe): boolean {
   const agent = tokens[0];
+  if (agent === "skills") return skillsCliInstall(tokens.slice(1), probe);
   if (agent === "gemini" || agent === "agy") return vendorAgentInstall(tokens, probe);
   return claudeCodexPluginInstall(tokens, probe);
+}
+
+const SKILLS_ADD = new Set(["add", "a", "install", "i"]);
+
+/**
+ * `skills add <source>` with the Skills CLI installed globally, the same install as `npx skills add`.
+ * It takes a GitHub repository or any website with a catalogue, which is how the LeaderboardCoup
+ * skills were served (kit-research `leaderboardcoup-skills-sh-vs-kit`).
+ */
+function skillsCliInstall(args: readonly string[], probe: InstallProbe): boolean {
+  const [verb, ...sources] = skillsCliSourceWords(args);
+  if (!SKILLS_ADD.has(verb ?? "")) return false;
+  probe.isInstall = true;
+  for (const word of sources) {
+    const source = repoSourceArg(word);
+    if (source && "ref" in source) probe.refs.push(source.ref);
+    if (source && "unverifiable" in source) probe.unverifiable.push(source.unverifiable);
+  }
+  return true;
 }
 
 function claudeCodexPluginInstall(tokens: readonly string[], probe: InstallProbe): boolean {
