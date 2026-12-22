@@ -10,15 +10,14 @@
  * Read without execution. Quoted text is data unless a shell runs it (`sh -c '…'`), which is
  * read again, to a bounded depth.
  */
-import { windowsShellBodies } from "./install-gate-shells.js";
-import {
-  shellSegments,
-  shellWords,
-  shellWordValue,
-  substitutionBodies,
-} from "./install-gate-words.js";
+import { nestedBodies } from "./install-gate-shells.js";
+import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
 
-export const MAX_DEPTH = 3;
+/**
+ * How many carriers inside carriers (`sh -c "sh -c …"`) the readers follow. A command that nests
+ * deeper is refused as unreadable (`nestingRefusal`), so no reader's stop here is a pass.
+ */
+export const MAX_DEPTH = 8;
 export const SHELLS = new Set([
   "sh",
   "bash",
@@ -217,15 +216,15 @@ export function quoteWord(word: string): string {
   return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`;
 }
 
-function commandBypass(command: string, depth: number): string | null {
+function commandBypass(command: string, depth: number, closed = false): string | null {
   for (const segment of shellSegments(command)) {
     const found = segmentBypass(segment, depth);
     if (found) return found;
   }
-  if (depth >= MAX_DEPTH) return null;
+  if (closed) return null;
   // `$(…)`, backticks and `cmd /c` run, even inside double quotes.
-  for (const inner of [...substitutionBodies(command), ...windowsShellBodies(command)]) {
-    const found = commandBypass(inner, depth + 1);
+  for (const inner of nestedBodies(command)) {
+    const found = commandBypass(inner, depth + 1, true);
     if (found) return found;
   }
   return null;

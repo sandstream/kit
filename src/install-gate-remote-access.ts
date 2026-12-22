@@ -17,8 +17,8 @@
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
 import { runOperand } from "./install-gate-release-uses.js";
-import { windowsShellBodies } from "./install-gate-shells.js";
-import { shellSegments, substitutionBodies } from "./install-gate-words.js";
+import { nestedBodies } from "./install-gate-shells.js";
+import { shellSegments } from "./install-gate-words.js";
 
 /**
  * The products, and the names their vendors publish their installers under, matched against a
@@ -134,14 +134,14 @@ function inSegment(words: string[], depth: number): Found | null {
   return next < 0 ? null : inSegment(words.slice(next), depth + 1);
 }
 
-function inText(text: string, depth: number): Found | null {
+function inText(text: string, depth: number, closed = false): Found | null {
   for (const segment of shellSegments(text)) {
     const found = inSegment(segmentWords(segment), depth);
     if (found) return found;
   }
-  if (depth >= MAX_DEPTH) return null;
-  for (const body of [...substitutionBodies(text), ...windowsShellBodies(text)]) {
-    const found = inText(body, depth + 1);
+  if (closed) return null;
+  for (const body of nestedBodies(text)) {
+    const found = inText(body, depth + 1, true);
     if (found) return found;
   }
   return null;
