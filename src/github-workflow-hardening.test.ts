@@ -229,11 +229,11 @@ describe("GitHub workflow hardening", () => {
     }
   });
 
-  it("makes a missing Snyk token visible in the dependency job", () => {
-    const deps = section(workflow("security.yml"), "deps", "supply-chain");
-    assert.match(deps, /- name: Snyk scan\n\s+if: env\.SNYK_TOKEN != ''/);
-    assert.match(deps, /- name: Note Snyk skip[^\n]*\n\s+if: env\.SNYK_TOKEN == ''/);
-    assert.match(deps, /::warning title=Snyk skipped::/);
+  it("makes a missing Snyk token visible in the nightly Snyk job", () => {
+    const snyk = section(workflow("security.yml"), "snyk-nightly", "sast");
+    assert.match(snyk, /- name: Snyk scan\n\s+if: env\.SNYK_TOKEN != ''/);
+    assert.match(snyk, /- name: Note Snyk skip[^\n]*\n\s+if: env\.SNYK_TOKEN == ''/);
+    assert.match(snyk, /::warning title=Snyk skipped::/);
   });
 
   it("downloads a fixed Trivy release and verifies its published digest before install", () => {
