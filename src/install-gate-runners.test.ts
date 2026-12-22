@@ -109,12 +109,15 @@ it("refuses unresolved npm runner calls before package triage", async () => {
       parsed.unverifiable.some((reason) => reason.startsWith("runner-command:")),
       command,
     );
+    assert.ok(
+      parseInstallCommand(command).unverifiable.some((u) => u.startsWith("runner-command:")),
+    );
     const verdict = await decideBashGate(command, {
       runTriage: async () => assert.fail("an unresolved call must not reach package triage"),
     });
     assert.equal(verdict.block, true, command);
     assert.deepEqual(verdict.checked, []);
-    assert.match(verdict.reason, /runner-command:/);
+    assert.match(verdict.reason, /unsupported repository source: https:\/\/foreign\.example/);
   }
 });
 

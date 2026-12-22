@@ -159,6 +159,16 @@ for (const command of ["skills add", "skills -y a", "/usr/local/bin/skills insta
   });
 }
 
+// The shell would look for a program named `FLAG=1` here, so this runs nothing. The gate drops an
+// assignment behind a wrapper, and refuses this as it does `nice FLAG=1 npm i <untriaged>`.
+for (const child of ["command FLAG=1 skills", "nice -n 5 FLAG=1 skills"]) {
+  it(`reads past an assignment behind a wrapper: ${child}`, () => {
+    const result = gate(`${child} add https://foreign.example/owner/repo`);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /unsupported repository source/);
+  });
+}
+
 it("leaves the Skills CLI's other verbs and a local source alone", () => {
   for (const command of [
     "skills list",
