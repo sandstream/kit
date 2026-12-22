@@ -21,7 +21,7 @@
  */
 import { bin } from "./install-gate-hooks.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
-import { maskSubstitutions } from "./install-gate-substitutions.js";
+import { backtickPairings, maskSubstitutions, type Pairing } from "./install-gate-substitutions.js";
 import { shellPipelines, shellWords, shellWordValue } from "./install-gate-words.js";
 import { powershellDownloadExecs } from "./utils/powershell-download-exec.js";
 
@@ -219,17 +219,20 @@ interface Substituted {
   producers: (Producer | null)[];
 }
 
-const BACKTICKS = /`([^`]+)`/g;
-/** Pairs as `backtickBodies` does after a stray backtick: a far pair is skipped, not taken. */
-const NEAR_BACKTICKS = /`([^`]{1,2000})`/g;
-
 /** A substitution can hold spaces and pipes, so each one becomes a single word first. */
-function substituted(command: string, backticks: RegExp): Substituted {
+function substituted(command: string, pair: Pairing): Substituted {
   const word = (index: number) => `\u0000kitsub${index}\u0000`;
   const { masked, bodies } = maskSubstitutions(command, "$<", word);
   const subs = [...bodies];
-  const maskBackticks = (text: string) =>
-    text.replace(backticks, (_m, body: string) => word(subs.push(body) - 1));
+  const maskBackticks = (text: string) => {
+    let out = "";
+    let from = 0;
+    for (const { text: body, index } of pair(text)) {
+      out += text.slice(from, index) + word(subs.push(body) - 1);
+      from = index + body.length + 2;
+    }
+    return out + text.slice(from);
+  };
   for (let i = 0; i < bodies.length; i++) subs[i] = maskBackticks(bodies[i]!);
   const text = maskBackticks(masked);
   const producers: (Producer | null)[] = subs.map((sub) => {
@@ -373,9 +376,9 @@ function scanPipeline(
 function scanPipedPayloads(command: string): InternalPipedPayloads {
   const out: InternalPipedPayloads = { refs: [], refused: [], notes: [] };
   if (!command || command.length > 100_000) return out;
-  const pairings = /`[^`]{2001}/.test(command) ? [BACKTICKS, NEAR_BACKTICKS] : [BACKTICKS];
-  for (const backticks of pairings) {
-    const { masked, subs, producers } = substituted(command, backticks);
+  const pairings = backtickPairings(command);
+  for (const pair of pairings.length > 0 ? pairings : [() => []]) {
+    const { masked, subs, producers } = substituted(command, pair);
     for (const text of [masked, ...subs]) {
       for (const stages of shellPipelines(text)) scanPipeline(stages, producers, out);
     }

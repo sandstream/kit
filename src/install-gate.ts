@@ -78,7 +78,7 @@ import {
   shellWordValue,
   stripRedirections,
 } from "./install-gate-words.js";
-import { processSubstitutionBodies, substitutionBodies } from "./install-gate-substitutions.js";
+import { substitutionBodies } from "./install-gate-substitutions.js";
 import { quotedCommandBodies, runnerManagerBodies } from "./install-gate-quoted.js";
 import { withinNestedBudget } from "./install-gate-nested-budget.js";
 import { nestingRefusal } from "./gate-bash-carriers.js";
@@ -267,8 +267,6 @@ function nestedCommands(command: string): string[] {
   return [
     ...substitutionBodies(command),
     ...quotedCommandBodies(command), // `sh -c '…'`, `eval '…'`, `<<< '…'`, `npm exec -c '…'`
-    // `cat <(npm install evil)`: the inner command runs, and the splitter never enters it.
-    ...processSubstitutionBodies(command),
     // A bare here-string word; the match takes the rest of its line, so no character is read twice.
     ...[...command.matchAll(/<<<\s*([^\s'"][^\n]*)/g)].map((m) => m[1]),
     ...runnerManagerBodies(command), // `npx npm i evil`
