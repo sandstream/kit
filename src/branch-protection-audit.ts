@@ -10,6 +10,7 @@ import type { execPinned } from "./vendor-cli-pin.js";
 import { loadConfig, type ContextConfig } from "./config.js";
 import { resolveAirGap } from "./airgap/config.js";
 import { readyLimit, readyPullRequests, readyUnverified } from "./ready-pull-requests.js";
+import { hasFollowUp, repairsUnverified, unclaimedRepairs } from "./unclaimed-repairs.js";
 import { readBy, resolveRecorded } from "./secrets-read-record.js";
 import {
   approvalsFromClassic,
@@ -477,8 +478,9 @@ export async function runBranchProtectionAudit(
 }
 
 /**
- * `kit check`'s two network rows, read at the same time over one login: the merge rule, and how
- * many finished pull requests wait for a person (src/ready-pull-requests.ts). No origin, or one that
+ * `kit check`'s network rows, read at the same time over one login: the merge rule, how many
+ * finished pull requests wait for a person (src/ready-pull-requests.ts) and, where the follow-up is
+ * installed, which queued repairs no worker claims (src/unclaimed-repairs.ts). No origin, or one that
  * is not GitHub or GitLab, gives no row (there is no forge to read). What cannot be read stays
  * unverified.
  */
@@ -496,15 +498,23 @@ export async function checkForgeRows(
       readyUnverified("pull requests are read for GitHub only"),
     ];
   const auth = await originAccess(root, remote, gh);
-  if (!auth.ok) return [mergeUnverified(auth.detail, auth.skip), readyUnverified(auth.detail)];
+  const followUp = hasFollowUp(root);
+  if (!auth.ok)
+    return [
+      mergeUnverified(auth.detail, auth.skip),
+      readyUnverified(auth.detail),
+      ...(followUp ? [repairsUnverified(auth.detail)] : []),
+    ];
   const config = await loadConfig(join(root, ".kit.toml")).catch(() => null);
-  const [merge, ready] = await Promise.all([
+  const read = (url: string) => jsonValue(url, auth.access, remote.host, fetcher);
+  const [merge, ready, repairs] = await Promise.all([
     auditRemoteMergeRule(origin, auth.access, fetcher),
     readyPullRequests(
       `https://api.github.com/repos/${remote.path}`,
       readyLimit(config?.governance?.agent?.max_ready_prs),
-      (url) => jsonValue(url, auth.access, remote.host, fetcher),
+      read,
     ),
+    followUp ? unclaimedRepairs(remote.path, read) : [],
   ]);
-  return [merge, ...ready];
+  return [merge, ...ready, ...repairs];
 }
