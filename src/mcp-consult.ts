@@ -6,6 +6,7 @@
 import { z } from "zod";
 import type { StdioMcpServer } from "./mcp-stdio.js";
 import { gatherConsultation } from "./commands/consult.js";
+import { framedConsultation, framedError } from "./areas-consult.js";
 
 export function register_kit_consult(server: StdioMcpServer): void {
   server.registerTool(
@@ -24,8 +25,9 @@ export function register_kit_consult(server: StdioMcpServer): void {
         const query = path !== undefined ? { path } : area !== undefined ? { area } : {};
         const answer = gatherConsultation(cwd ?? process.cwd(), query);
         const isError = "error" in answer;
+        const framed = isError ? framedError(answer.error) : framedConsultation(answer);
         return {
-          content: [{ type: "text" as const, text: JSON.stringify(answer, null, 2) }],
+          content: [{ type: "text" as const, text: JSON.stringify(framed, null, 2) }],
           ...(isError ? { isError: true } : {}),
         };
       } catch (err) {

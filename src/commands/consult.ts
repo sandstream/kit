@@ -13,10 +13,12 @@ import { hasFlag, flagValue } from "../utils/flags.js";
 import { listAreaSourceFiles, parseAreas } from "../areas.js";
 import {
   consult,
+  framedConsultation,
   type Consultation,
   type ConsultItem,
   type ConsultQuery,
 } from "../areas-consult.js";
+import { sanitizeDisplayText } from "../display-text.js";
 import { loadAdrs } from "./adr.js";
 import { getMemoryDbPath, openMemoryDbReadOnly } from "../memory/db.js";
 import { palList } from "../memory/pal.js";
@@ -59,25 +61,25 @@ export function gatherConsultation(
   );
 }
 
+/** The answer for a person. Every repository string is made safe for a terminal first. */
 function render(answer: Consultation): void {
+  const t = sanitizeDisplayText;
   const { area } = answer;
-  const where = answer.path ? `${answer.path} is in ` : "";
-  console.log(
-    `${where}${c.bold}area ${area.id} ${area.key}${c.reset} (${area.name}), owner: ${area.owner}`,
-  );
+  const where = answer.path ? `${t(answer.path)} is in ` : "";
+  const name = `area ${area.id} ${t(area.key)}`;
+  console.log(`${where}${c.bold}${name}${c.reset} (${t(area.name)}), owner: ${t(area.owner)}`);
   console.log(`  ${answer.files.length} source files`);
   console.log(`  ADRs:`);
   for (const adr of answer.adrs) {
-    console.log(
-      `    ${adr.id} ${adr.title} [${adr.status}, ${adr.via}] ${c.dim}${adr.file}${c.reset}`,
-    );
+    const label = `${t(adr.id)} ${t(adr.title)} [${t(adr.status)}, ${adr.via}]`;
+    console.log(`    ${label} ${c.dim}${t(adr.file)}${c.reset}`);
   }
   if (answer.openItems === null) {
     console.log(`  Open items: ${c.dim}the ledger could not be read${c.reset}`);
     return;
   }
   console.log(`  Open items that name a file of this area: ${answer.openItems.length}`);
-  for (const item of answer.openItems) console.log(`    ${item.id} ${item.title}`);
+  for (const item of answer.openItems) console.log(`    ${t(item.id)} ${t(item.title)}`);
 }
 
 export async function cmdConsult(): Promise<boolean> {
@@ -102,10 +104,10 @@ export async function cmdConsult(): Promise<boolean> {
   }
   const answer = gatherConsultation(process.cwd(), area === undefined ? { path } : { area });
   if ("error" in answer) {
-    console.error(`kit consult: ${answer.error}`);
+    console.error(`kit consult: ${sanitizeDisplayText(answer.error)}`);
     return false;
   }
-  if (hasFlag(args, "--json")) console.log(JSON.stringify(answer, null, 2));
+  if (hasFlag(args, "--json")) console.log(JSON.stringify(framedConsultation(answer), null, 2));
   else render(answer);
   return true;
 }

@@ -8,6 +8,8 @@
  */
 import { areaOf, type Area } from "./areas.js";
 import type { Adr } from "./adr.js";
+import { sanitizeForPrompt } from "./memory/injection.js";
+import { STORED_DATA_NOTICE } from "./memory/hook-recall.js";
 
 export interface ConsultQuery {
   /** A repository path, `/`-separated. Its area is the answer. */
@@ -96,4 +98,49 @@ export function consult(
     files,
     openItems,
   };
+}
+
+type Flagged<T> = T & { injection_flagged?: true };
+
+/** A sanitized string, and whether it held a high-confidence injection. */
+function cleanText(text: string, flag: { hit: boolean }): string {
+  const sanitized = sanitizeForPrompt(text);
+  flag.hit ||= sanitized.flagged;
+  return sanitized.text;
+}
+
+function cleanRow<T extends object>(row: T): Flagged<T> {
+  const flag = { hit: false };
+  const out = Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [
+      key,
+      typeof value === "string"
+        ? cleanText(value, flag)
+        : Array.isArray(value)
+          ? value.map((item) => (typeof item === "string" ? cleanText(item, flag) : item))
+          : value,
+    ]),
+  ) as T;
+  return flag.hit ? { ...out, injection_flagged: true } : out;
+}
+
+/**
+ * The answer for a machine reader (`kit_consult`, `kit consult --json`). ADR titles, ledger items
+ * and file names come from the repository and the ledger, so they are STORED DATA: the notice comes
+ * first, every string is sanitized as `kit_memory` does, and a row with an injection is flagged.
+ */
+export function framedConsultation(answer: Consultation) {
+  return {
+    notice: STORED_DATA_NOTICE,
+    area: cleanRow(answer.area),
+    ...(answer.path !== undefined ? { path: cleanText(answer.path, { hit: false }) } : {}),
+    adrs: answer.adrs.map(cleanRow),
+    files: answer.files.map((file) => cleanText(file, { hit: false })),
+    openItems: answer.openItems === null ? null : answer.openItems.map(cleanRow),
+  };
+}
+
+/** An error for a reader: it can name a path or an area key from the request. */
+export function framedError(error: string): { error: string } {
+  return { error: cleanText(error, { hit: false }) };
 }
