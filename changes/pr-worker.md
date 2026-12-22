@@ -17,3 +17,9 @@
 - **`gate-bash` refuses `kit pr-worker install` and `run`.** They start an agent that outlives the
   session with the person's logins, like the other schedule entries the gate refuses. `status`,
   `remove` and `--dry-run` pass.
+
+### Fixed
+
+- **The gate liveness check no longer reads all of `node.exe` on Windows.** A hook there names node
+  itself, and kit read that file, over 100 MB, as text once per hook command to look for its own
+  wrapper. It took about a second each time.

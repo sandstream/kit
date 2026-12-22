@@ -102,9 +102,14 @@ export function kitVersionAt(cliPath: string): string | null {
   return null;
 }
 
+/** Far above kit's wrapper script, far below node: a Windows hook names node.exe itself. */
+const WRAPPER_MAX_BYTES = 1_000_000;
+
 function managedWrapperProblems(path: string): string[] {
   let body: string;
   try {
+    // Reading a node binary of over 100 MB as text took about a second per hook command.
+    if (statSync(path).size > WRAPPER_MAX_BYTES) return [];
     body = readFileSync(path, "utf-8");
   } catch {
     return [];

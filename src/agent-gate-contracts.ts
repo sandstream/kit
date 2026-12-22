@@ -361,8 +361,10 @@ export function antigravityGateProblem(cwd: string): string | null {
     .flatMap((g) => g.hooks ?? [])
     .find((h) => isKitGateCommand(h.command))?.command;
   if (!command) return "kit's gate-bash is not wired in .agents/hooks.json";
-  // The POSIX line denies by itself when kit gives no answer (antigravityGateLine).
-  return command.startsWith("out=$(") ? null : (hookCommandProblems(command)[0] ?? null);
+  // The POSIX line wraps the plain one and denies when kit gives no answer (antigravityGateLine).
+  // Such an agent can do nothing, so a kit that cannot start is a problem there too.
+  const plain = /^out=\$\((.+?)\); case /.exec(command)?.[1] ?? command;
+  return hookCommandProblems(plain)[0] ?? null;
 }
 
 /**

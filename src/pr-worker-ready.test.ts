@@ -11,21 +11,23 @@ import { rmTemp } from "./temp-cleanup.test-support.js";
 
 it("an agent starts only where kit's gates for it are in force, and Codex only where it can push", async (t) => {
   const home = realpathSync.native(mkdtempSync(join(tmpdir(), "kit-prw-ready-")));
-  const { HOME, USERPROFILE } = process.env;
-  t.after(() => {
-    delete process.env.USERPROFILE;
-    Object.assign(process.env, HOME && { HOME }, USERPROFILE && { USERPROFILE });
-    rmTemp(home);
-  });
+  t.after(() => rmTemp(home));
+  // This file's process runs this test alone, so its environment is not put back.
   Object.assign(process.env, { HOME: home, USERPROFILE: home });
+  // The kit that the hooks start: Windows hooks name it, POSIX hooks reach it through ~/.kit/bin.
+  const kit = join(home, "kit");
+  mkdirSync(kit);
+  for (const file of ["cli.js", "gate.js"]) writeFileSync(join(kit, file), "");
+  process.argv[1] = join(kit, "cli.js");
   const root = join(home, "checkout");
   execFileSync("git", ["init", "-q", root]);
   const problem = (agent: (typeof WORKER_AGENTS)[number]) => agentProblem(root, agent, home, {});
   for (const agent of WORKER_AGENTS) {
     const again = new RegExp(`not in force.*not wired.*\`kit pr-worker install ${agent}\``);
     assert.match(problem(agent)!, again);
-    assert.equal(await wireGates(root, agent), null);
   }
+  for (const other of [".claude", ".agents"]) mkdirSync(join(root, other));
+  assert.equal(await wireGates(root, "codex"), null);
   assert.equal(problem("claude"), null);
   assert.equal(problem("agy"), null);
   assert.match(problem("codex")!, /accept the trust prompt.*open \/hooks/);
@@ -43,8 +45,8 @@ it("an agent starts only where kit's gates for it are in force, and Codex only w
   writeFileSync(user, `${trusted}[sandbox_workspace_write]\nnetwork_access = true\n`);
   assert.equal(problem("codex"), null);
 
+  rmSync(kit, { recursive: true });
+  for (const agent of WORKER_AGENTS) assert.match(problem(agent)!, /missing|not wired/, agent);
   writeFileSync(join(root, ".claude", "settings.local.json"), '{"disableAllHooks": true}');
   assert.match(problem("claude")!, /turns off every hook/);
-  rmSync(join(home, ".kit", "bin"), { recursive: true });
-  assert.match(problem("codex")!, /hook command target missing/);
 });
