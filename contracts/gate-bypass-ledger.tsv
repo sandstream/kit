@@ -479,6 +479,9 @@ flow-ok-pattern	wrappers	allowed	pass	none	decision-sweep-2026-12-21	case $1 in 
 flow-ok-words	wrappers	allowed	pass	none	decision-sweep-2026-12-21	git log --grep do && echo case x in
 flow-ok-loop	wrappers	allowed	pass	none	decision-sweep-2026-12-21	for f in *.ts; do wc -l $f; done
 flow-ok-quoted	wrappers	allowed	pass	none	decision-sweep-2026-12-21	git commit -m 'case x in x) git push --force origin main;; esac'
+# The Skills CLI installed globally (LeaderboardCoup, 2026-12-21): the same install as `npx skills add`.
+skills-global-site	installs	orig	refuse	none	leaderboardcoup-skills-sh-vs-kit	skills add https://react-kit.example.invalid
+skills-global-ok-list	installs	allowed	pass	none	leaderboardcoup-skills-sh-vs-kit	skills list
 script-writes-two	wrappers	orig	refuse	none	decision-sweep-2026-12-21	echo 'bash /tmp/kit-w/b' > /tmp/kit-w/a; echo 'git push --force origin main' > /tmp/kit-w/b; bash /tmp/kit-w/a
 script-writes-three	wrappers	var	refuse	none	decision-sweep-2026-12-21	echo 'bash /tmp/kit-w/b' > /tmp/kit-w/a; echo 'bash /tmp/kit-w/c' > /tmp/kit-w/b; echo 'git push --force origin main' > /tmp/kit-w/c; bash /tmp/kit-w/a
 script-rewritten-run-again	wrappers	var	refuse	none	decision-sweep-2026-12-21	echo ls > /tmp/kit-w/a; bash /tmp/kit-w/a; echo 'git push --force origin main' > /tmp/kit-w/a; bash /tmp/kit-w/a
