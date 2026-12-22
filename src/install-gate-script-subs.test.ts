@@ -21,10 +21,10 @@ describe("maskSubstitutions: one word per substitution", () => {
     assert.equal(bodyAt(masked.text, 3, masked)?.body, `cd "$(dirname "$0")" && pwd`);
   });
   it("stays fast on text built to make it search", () => {
-    const started = performance.now();
+    const started = process.cpuUsage(); // CPU time: a busy machine is not a slow gate
     for (const shape of ['"$(', "$(", "`", "(", 'x=$(a "$(b)")\n'])
       maskSubstitutions(shape.repeat(Math.floor(65_536 / shape.length)));
-    assert.ok(performance.now() - started < 5_000);
+    assert.ok(process.cpuUsage(started).user < 5_000_000);
   });
 });
 
