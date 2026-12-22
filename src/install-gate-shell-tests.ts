@@ -74,6 +74,15 @@ function outsideATest(test: string, i: number, to: number): boolean {
   return to > i + 1 && QUOTED_COMMAND.test(test.slice(i, to));
 }
 
+/** What stands at `i`: where it ends, and what it adds to the `operand` read so far, or null after it. */
+function pieceAt(test: string, i: number, operand: string): { to: number; adds: string | null } {
+  if (/^(?:&&|\|\|)/.test(test.slice(i, i + 2))) return { to: i + 2, adds: null };
+  if (test[i] === "(" && !/^[\s!(]*$/.test(operand)) return { to: afterGroup(test, i), adds: "()" };
+  const to = next(test, i);
+  if (outsideATest(test, i, to)) return { to: -1, adds: null };
+  return { to, adds: /[|\n]/.test(test[i]!) ? null : test.slice(i, to) };
+}
+
 /**
  * The operands between `&&`, `||` and new lines, or null when something stands there that a test
  * cannot hold. `^(a|b)$` and `@(a|b)` are part of a word, and no command to a shell without `[[`.
@@ -81,12 +90,10 @@ function outsideATest(test: string, i: number, to: number): boolean {
 function operands(test: string): string[] | null {
   const out = [""];
   for (let i = 0; i < test.length;) {
-    const joins = /^(?:&&|\|\|)/.test(test.slice(i, i + 2));
-    const inWord = test[i] === "(" && !/^[\s!(]*$/.test(out.at(-1)!);
-    const to = joins ? i + 2 : inWord ? afterGroup(test, i) : next(test, i);
-    if (to < 0 || (!joins && outsideATest(test, i, to))) return null;
-    if (joins || test[i] === "|" || test[i] === "\n") out.push("");
-    else out[out.length - 1] += inWord ? "()" : test.slice(i, to);
+    const { to, adds } = pieceAt(test, i, out.at(-1)!);
+    if (to < 0) return null;
+    if (adds === null) out.push("");
+    else out[out.length - 1] += adds;
     i = to;
   }
   return out.map((operand) => operand.replace(/^[\s!(]+|[\s)]+$/g, ""));
