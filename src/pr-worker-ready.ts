@@ -1,18 +1,17 @@
 /**
  * Whether an unattended agent may start in a worker's checkout: kit's gates for that agent are in
- * force there, and the agent can finish what it starts. `kit pr-worker run` asks before
- * `follow-up.mjs` starts, so a refusal claims no repair and uses up no attempt.
+ * force there. `kit pr-worker run` asks before `follow-up.mjs` starts, so a refusal claims no repair
+ * and uses up no attempt.
  *
  * Per agent, with the readers `kit check` and `kit posture` use:
  *   - claude: `gate-bash` and `gate-env` wired and able to start, hooks not turned off;
  *   - codex: `gate-bash` wired and able to start, the project and the hook trusted by the person
- *     (Codex stores both, so kit can see that it has not happened yet), and network access in the
- *     sandbox, without which a repair can never be pushed;
+ *     (Codex stores both, so kit can see that it has not happened yet). It needs no network: kit's
+ *     script pushes for it, and probes the sandbox before each repair (pr-follow-up/codex.mjs);
  *   - agy: kit's hook in `.agents/hooks.json`. kit reads no trust for it, and `status` says that.
  */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { codexLayers } from "./agent-codex-approvals.js";
 import { hookCommandProblems } from "./agent-config-hook-liveness.js";
 import { gateLiveness, installAllInstallGates } from "./agent-config.js";
 import { antigravityGate } from "./agent-gate-contracts.js";
@@ -91,19 +90,6 @@ const agyProblem: Reader = (root) => {
   return why && rewire(why, "agy");
 };
 
-/** Codex's `workspace-write` sandbox has no network unless its user or project config turns it on. */
-function codexCannotPush(root: string, home: string, env: NodeJS.ProcessEnv): string | null {
-  const values = codexLayers(root, home, env)
-    .filter((l, i) => i === 0 || l.project) // the worker names no profile
-    .map((l) => l.table.sandbox_workspace_write as { network_access?: unknown } | undefined)
-    .flatMap((t) => (t?.network_access === undefined ? [] : [t.network_access]));
-  if (values.length > 0 && values.every((v) => v === true)) return null;
-  return (
-    "Codex's sandbox has no network, so it cannot push a repair, and a run would only use up an " +
-    "attempt. Whether Codex gets network is your decision: see docs/PR_WORKER.md"
-  );
-}
-
 /** Why `agent` must not start in `checkout` now, with what to do about it, or null. */
 export function agentProblem(
   checkout: string,
@@ -127,9 +113,5 @@ function findProblem(
 ): string | null {
   const read = { claude: claudeProblem, codex: codexProblem, agy: agyProblem }[agent];
   const gate = read(checkout, home, env);
-  const why = [
-    gate && `kit's gates for ${agent} are not in force: ${gate}`,
-    agent === "codex" && codexCannotPush(checkout, home, env),
-  ].filter((x) => typeof x === "string");
-  return why.length > 0 ? why.join(" Also: ") : null;
+  return gate === null ? null : `kit's gates for ${agent} are not in force: ${gate}`;
 }

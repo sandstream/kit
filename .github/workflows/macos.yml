@@ -15,6 +15,8 @@ on:
       - "src/check-service-exposure*"
       - "src/commands/watch*"
       - "src/pr-worker*"
+      - "src/pr-follow-up*"
+      - ".github/actions/pr-follow-up/**"
       - "src/commands/pr-worker*"
       - "src/utils/secure-perms*"
       - "src/utils/same-file*"
@@ -31,6 +33,8 @@ on:
       - "src/check-service-exposure*"
       - "src/commands/watch*"
       - "src/pr-worker*"
+      - "src/pr-follow-up*"
+      - ".github/actions/pr-follow-up/**"
       - "src/commands/pr-worker*"
       - "src/utils/secure-perms*"
       - "src/utils/same-file*"
@@ -84,6 +88,7 @@ jobs:
             dist/commands/watch.test.js \
             dist/commands/pr-worker.test.js \
             dist/pr-worker*.test.js \
+            dist/pr-follow-up-codex.test.js \
             dist/utils/secure-perms.test.js \
             dist/utils/same-file.test.js \
             dist/open.test.js
