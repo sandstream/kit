@@ -309,7 +309,24 @@ export function watchLaunchdLabel(cwd: string): string {
   return `com.sandstream.kit-watch.${createHash("sha256").update(cwd).digest("hex").slice(0, 8)}`;
 }
 
-export function launchdPlist(o: ScheduleOptions & { label: string; logPath: string }): string {
+type LaunchdOptions = Pick<ScheduleOptions, "command" | "cwd"> & {
+  label: string;
+  logPath: string;
+} & ({ hour: number; minute: number } | { seconds: number });
+
+/** A launchd user agent that runs `command` once a day, or every `seconds`. */
+export function launchdPlist(o: LaunchdOptions): string {
+  const when =
+    "seconds" in o
+      ? `  <key>StartInterval</key>
+  <integer>${o.seconds}</integer>`
+      : `  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>${o.hour}</integer>
+    <key>Minute</key>
+    <integer>${o.minute}</integer>
+  </dict>`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -319,18 +336,10 @@ export function launchdPlist(o: ScheduleOptions & { label: string; logPath: stri
   <key>ProgramArguments</key>
   <array>
 ${o.command.map((a) => `    <string>${xml(a)}</string>`).join("\n")}
-    <string>watch</string>
-    <string>run</string>
   </array>
   <key>WorkingDirectory</key>
   <string>${xml(o.cwd)}</string>
-  <key>StartCalendarInterval</key>
-  <dict>
-    <key>Hour</key>
-    <integer>${o.hour}</integer>
-    <key>Minute</key>
-    <integer>${o.minute}</integer>
-  </dict>
+${when}
   <key>StandardOutPath</key>
   <string>${xml(o.logPath)}</string>
   <key>StandardErrorPath</key>

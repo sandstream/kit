@@ -180,7 +180,7 @@ function list(waiting: readonly Waiting[]): string {
   return `${shown.join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
-function warning(waiting: readonly Waiting[], bound: string, repo: string): SecurityCheckResult {
+function warning(waiting: readonly Waiting[], bound: string): SecurityCheckResult {
   const agents = ["codex", "claude", "agy"].filter((a) => waiting.some((w) => w.agent === a));
   const queued = waiting.filter((w) => w.agent !== "none");
   const unassigned = waiting.filter((w) => w.agent === "none");
@@ -193,10 +193,9 @@ function warning(waiting: readonly Waiting[], bound: string, repo: string): Secu
     });
     detail.push(`${queued.length} queued for over an hour and not claimed: ${each.join(", ")}`);
     suggestion.push(
-      `no worker runs for ${agents.join(", ")}: on the computer of the pull requests' author, ` +
-        `schedule \`node .github/actions/pr-follow-up/follow-up.mjs work ${repo} ${agents[0]}\` ` +
-        `every five minutes in a separate checkout of the default branch (${README}), or add the ` +
-        "label `kit:off` to a pull request you repair yourself",
+      `no worker runs for ${agents.join(", ")}: on the computer of the pull requests' author, run ` +
+        `\`kit pr-worker install ${agents.join(" ")}\` (${README}; \`kit pr-worker status\` shows ` +
+        "one that is installed), or add the label `kit:off` to a pull request you repair yourself",
     );
   }
   if (unassigned.length > 0) {
@@ -243,7 +242,7 @@ export async function unclaimedRepairs(
     const bound =
       (unread > 0 ? ` ${unread} pull request(s) were not read.` : "") +
       (found.full ? ` Only the newest ${PAGES * PER_PAGE} comments are read.` : "");
-    if (waiting.length > 0) return [warning(waiting, bound, repo)];
+    if (waiting.length > 0) return [warning(waiting, bound)];
     if (unread > 0) return [repairsUnverified(`${unread} pull request(s) with a queued repair`)];
     return [row("pass", `none has waited for over an hour.${bound}`)];
   } catch {
