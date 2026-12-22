@@ -154,6 +154,16 @@ export const NEXT_STEPS = {
       "Run the command that uses the key or credential directly (`ssh -i`, `git`, `aws`, " +
       "`gcloud`, `az`, `kubectl`); each reads it itself, so the agent never prints or copies it.",
   },
+  "reads wallet key material": {
+    agent:
+      'Test that the variable is set without printing it (`[ -n "$PRIVATE_KEY" ] && echo set`), or ' +
+      "read the public address (`cast wallet address`, `solana address`); the key stays out of the transcript.",
+  },
+  "moves value": {
+    // A test network counts too: kit cannot see which network a name or an alias reaches.
+    person:
+      "a transfer or a signature cannot be taken back; the spending limit belongs at the signer, not here",
+  },
   "changes a secret": {
     // An agent that writes a secret decides what every workflow run receives; reading it is refused too.
     person: "a secret reaches every workflow that runs, and kit cannot see what it replaced",

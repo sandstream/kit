@@ -64,6 +64,8 @@ const PROBES: Record<RefusalClass, Probe> = {
   "reads or replaces the GitHub token": { command: "gh auth token" },
   "reads a forge token": { command: "printenv GH_TOKEN" },
   "reads a credential store": { command: "cat ~/.ssh/id_ed25519" },
+  "reads wallet key material": { command: "echo $PRIVATE_KEY" },
+  "moves value": { command: "solana transfer 11111111111111111111111111111111 1" },
   "changes a secret": { command: "gh secret set TOKEN --body x" },
   "changes a configuration variable": { command: "gh variable set NAME --body x" },
   "runs or switches a workflow": { command: "gh workflow run ci.yml" },
