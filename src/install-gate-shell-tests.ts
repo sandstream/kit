@@ -66,26 +66,27 @@ function afterGroup(text: string, open: number): number {
 /** A quoted text that would be a command if its quotes were the other way around. */
 const QUOTED_COMMAND = /^['"][^]*[;&|\n`]\s*[^\s;&|][^]*['"]$/;
 
+/** Does something stand at `i`, up to `to`, that a test cannot hold? */
+function outsideATest(test: string, i: number, to: number): boolean {
+  if (/^(?:[;&`]|[<>]\()/.test(test.slice(i, i + 2))) return true;
+  // `^a|b$` is a word in bash, and two commands in dash.
+  if (test[i] === "|") return !/^\S\|\S$/.test(test.slice(i - 1, i + 2));
+  return to > i + 1 && QUOTED_COMMAND.test(test.slice(i, to));
+}
+
 /**
  * The operands between `&&`, `||` and new lines, or null when something stands there that a test
  * cannot hold. `^(a|b)$` and `@(a|b)` are part of a word, and no command to a shell without `[[`.
- * `^a|b$` is a word in bash, and two commands in dash.
  */
 function operands(test: string): string[] | null {
   const out = [""];
   for (let i = 0; i < test.length;) {
-    const two = test.slice(i, i + 2);
-    let to = next(test, i);
-    if (two === "&&" || two === "||") to = i + 2;
-    else if (/^(?:[;&`]|[<>]\()/.test(two)) return null;
-    else if (two[0] === "|" && !/^\S\|\S$/.test(test.slice(i - 1, i + 2))) return null;
-    else if (to > i + 1 && QUOTED_COMMAND.test(test.slice(i, to))) return null;
-    if (/^(?:&&|[|\n])/.test(two)) out.push("");
-    else if (two[0] === "(" && !/^[\s!(]*$/.test(out.at(-1)!)) {
-      to = afterGroup(test, i);
-      out[out.length - 1] += "()";
-    } else out[out.length - 1] += test.slice(i, to);
-    if (to < 0) return null;
+    const joins = /^(?:&&|\|\|)/.test(test.slice(i, i + 2));
+    const inWord = test[i] === "(" && !/^[\s!(]*$/.test(out.at(-1)!);
+    const to = joins ? i + 2 : inWord ? afterGroup(test, i) : next(test, i);
+    if (to < 0 || (!joins && outsideATest(test, i, to))) return null;
+    if (joins || test[i] === "|" || test[i] === "\n") out.push("");
+    else out[out.length - 1] += inWord ? "()" : test.slice(i, to);
     i = to;
   }
   return out.map((operand) => operand.replace(/^[\s!(]+|[\s)]+$/g, ""));
