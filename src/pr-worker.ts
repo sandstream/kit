@@ -26,8 +26,10 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { parseGitRemote } from "./branch-protection-audit.js";
+import { agentProblem } from "./pr-worker-ready.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 import { writeFileExclusiveSync } from "./utils/exclusive-file.js";
 import { secureDir, secureFile } from "./utils/secure-perms.js";
@@ -149,7 +151,7 @@ async function git(checkout: string, env: NodeJS.ProcessEnv, ...args: string[]) 
 }
 
 /** Why the checkout is not a clean checkout of the default branch of `repo`, or null. */
-async function checkoutProblem(
+export async function checkoutProblem(
   checkout: string,
   state: Pick<WorkerState, "repo" | "branch">,
   env: NodeJS.ProcessEnv,
@@ -260,10 +262,22 @@ function followUp(
   });
 }
 
-async function attempt(paths: WorkerPaths, state: WorkerState): Promise<Omit<LastRun, "at">> {
+/** Whether the agent may start; `agentProblem` for this computer's home unless a test says so. */
+export type Ready = (paths: WorkerPaths, state: WorkerState) => string | null;
+export const gatesReady: Ready = (paths, state) =>
+  agentProblem(paths.checkout, state.agent, homedir(), workerEnv(state));
+
+async function attempt(
+  paths: WorkerPaths,
+  state: WorkerState,
+  ready: Ready,
+): Promise<Omit<LastRun, "at">> {
   const env = workerEnv(state);
   const problem = await refreshCheckout(paths.checkout, state, env);
   if (problem) return { result: "refused", detail: `${problem} (${paths.checkout})` };
+  // Before follow-up.mjs: a refusal here claims no repair and uses up no attempt.
+  const blocked = ready(paths, state);
+  if (blocked) return { result: "refused", detail: blocked };
   const { code, bytes } = await followUp(paths, state, env);
   if (code !== 0)
     return { result: "failed", detail: `the worker ended with ${code ?? "a signal"}` };
@@ -272,12 +286,16 @@ async function attempt(paths: WorkerPaths, state: WorkerState): Promise<Omit<Las
 }
 
 /** One scheduled run. Null when another run holds the lock; otherwise what `status` shows. */
-export async function runWorker(paths: WorkerPaths, state: WorkerState): Promise<LastRun | null> {
+export async function runWorker(
+  paths: WorkerPaths,
+  state: WorkerState,
+  ready: Ready = gatesReady,
+): Promise<LastRun | null> {
   if (!takeLock(paths.lock)) return null;
   const at = new Date().toISOString();
   try {
     rotateLog(paths);
-    const last = { at, ...(await attempt(paths, state)) };
+    const last = { at, ...(await attempt(paths, state, ready)) };
     log(paths, `[kit] ${at} ${last.result}: ${last.detail}\n`);
     writePrivate(paths.last, `${JSON.stringify(last)}\n`);
     return last;

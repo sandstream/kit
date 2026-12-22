@@ -50,6 +50,8 @@ kit pr-worker remove codex agy
 
 The command makes a separate checkout of the default branch for each worker and updates it before each run.
 It runs every five minutes, one run at a time, and keeps a private log. Each run starts at most one repair.
+It wires kit's gates for the agent there, and a run without them starts nothing and claims nothing.
+A Codex worker also needs your trust answer in Codex and network in its sandbox. `status` says what is missing.
 Add `claude` only when no Claude cloud session watches the same pull requests. Otherwise both push to one branch.
 
 To schedule a worker another way, run this every five minutes, one run at a time per worker.

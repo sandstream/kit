@@ -230,6 +230,7 @@
         "src/posture-config-home.ts",
         "src/posture.ts",
         "src/pull-agent-files.ts",
+        "src/pr-worker-ready.ts",
         "src/pr-worker-schedule.ts",
         "src/pr-worker.ts",
         "src/pull-agent-runs.ts",

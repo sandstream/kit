@@ -7,6 +7,8 @@
   on Windows. A person at a terminal types the repository's name first, after kit has said what the
   worker can do; `--dry-run` shows every file and command. Each worker has its own clone, which is
   fast-forwarded before each run and refused when it is not a clean checkout of the default branch.
+  `install` wires kit's gates for the agent there. A run whose gates are not in force, or a Codex whose
+  sandbox cannot reach the network to push, starts nothing and claims no repair, and `status` says why.
   `status` shows the last run and its result, and `remove` takes the schedule away. The schedule
   holds no token.
 

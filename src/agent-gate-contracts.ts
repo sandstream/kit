@@ -5,7 +5,7 @@
  * An existing entry is kit's only on an exact `isKitGateCommand` match.
  */
 import { chmod, lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { constants, existsSync } from "node:fs";
+import { constants, existsSync, readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import {
@@ -20,6 +20,7 @@ import {
   openCodePluginApi,
   renderOpenCodeInstallGate,
 } from "./opencode-gate.js";
+import { hookCommandProblems } from "./agent-config-hook-liveness.js";
 import type { HookInstallResult } from "./agent-gate-installers.js";
 
 interface SettingsHookCmd {
@@ -339,6 +340,29 @@ function withKitAntigravityGate(
 function antigravityDesiredLine(): string {
   const plain = `${kitGateInvocation()} --format antigravity`;
   return process.platform === "win32" ? plain : antigravityGateLine(plain);
+}
+
+/**
+ * Why Antigravity would run without kit's gate in `cwd`, or null when its hook is there, enabled and
+ * able to start. Whether Antigravity asks a person to trust the hook is not something kit can read.
+ */
+export function antigravityGateProblem(cwd: string): string | null {
+  let hook: AntigravityHook | undefined;
+  try {
+    const config: unknown = JSON.parse(readFileSync(resolve(cwd, ".agents/hooks.json"), "utf-8"));
+    hook = (config as Record<string, AntigravityHook> | null)?.[ANTIGRAVITY_HOOK_NAME];
+  } catch {
+    return "kit's gate-bash is not wired in .agents/hooks.json";
+  }
+  if (hook?.enabled === false) return "kit's gate-bash is turned off in .agents/hooks.json";
+  const groups = Array.isArray(hook?.PreToolUse) ? (hook.PreToolUse as SettingsHookGroup[]) : [];
+  const command = groups
+    .filter((g) => g.matcher === "run_command")
+    .flatMap((g) => g.hooks ?? [])
+    .find((h) => isKitGateCommand(h.command))?.command;
+  if (!command) return "kit's gate-bash is not wired in .agents/hooks.json";
+  // The POSIX line denies by itself when kit gives no answer (antigravityGateLine).
+  return command.startsWith("out=$(") ? null : (hookCommandProblems(command)[0] ?? null);
 }
 
 /**

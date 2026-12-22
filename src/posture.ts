@@ -295,7 +295,8 @@ function strandedItems(
   }));
 }
 
-function gateItems(root: string, home: string, env: Record<string, unknown>): PostureItem[] {
+/** The installed gates of each harness kit reads, and whether that harness runs them. */
+export function gateItems(root: string, home: string, env: Record<string, unknown>): PostureItem[] {
   const items: PostureItem[] = [];
   const live = withUserGates(gateLiveness(root), home, env);
   const user = userGateCommands(home, env).length > 0;

@@ -20,7 +20,9 @@ import { personCanAnswer } from "../approval-tokens.js";
 import { parseGitRemote } from "../branch-protection-audit.js";
 import { isNonInteractive } from "../environment.js";
 import {
+  checkoutProblem,
   FOLLOW_UP,
+  gatesReady,
   isAgent,
   isBranch,
   privateDir,
@@ -46,6 +48,7 @@ import {
   type Scheduler,
   type Step,
 } from "../pr-worker-schedule.js";
+import { wireGates } from "../pr-worker-ready.js";
 import { askQuestion } from "../utils/askQuestion.js";
 import { c } from "../utils/colors.js";
 import { execFileNoThrow } from "../utils/execFileNoThrow.js";
@@ -55,6 +58,8 @@ import { isBatchFile } from "../utils/win-npm-shim.js";
 
 const USAGE =
   "usage: kit pr-worker <install <codex|agy|claude …> [--dry-run] | status [--json] | remove <codex|agy|claude …>>";
+const AGY_NOTE =
+  "kit cannot see whether Antigravity has asked you to trust that hook: start `agy` there once";
 const QUIET_MS = 75 * 60_000; // one repair can take an hour
 const README = ".github/actions/pr-follow-up/README.md";
 
@@ -198,8 +203,8 @@ what holds is the agent's own sandbox, kit's gates and the branch protection on 
 Everything merged into the default branch runs here at the next start, since the worker follows it.`);
   console.log(`
 ${c.yellow}!${c.reset} Nobody answers the agent's own questions, so it does only what its settings allow unasked.
-  Codex's default sandbox has no network and cannot write \`.git\`, so it cannot commit or push: such a
-  repair ends as failed, and the third one stops the pull request. Try one repair by hand first.`);
+  Codex's default sandbox has no network, so it cannot push. Its worker then starts no repair, and
+  \`kit pr-worker status\` says why.`);
   if (agents.includes("claude"))
     console.log(`
 ${c.yellow}! claude:${c.reset} if a Claude cloud session already watches the same pull requests, two sessions
@@ -233,6 +238,9 @@ function shown(step: Step): string {
 function dryRun(plan: Plan, paths: WorkerPaths, state: WorkerState, url: string): void {
   console.log(`\n${c.bold}${state.agent}${c.reset} (${plan.scheduler})`);
   if (!existsSync(paths.checkout)) console.log(`git clone ${url} ${paths.checkout}`);
+  console.log(
+    `wire kit's gates for ${state.agent} there (its hook file, .git/hooks/post-checkout, ~/.kit/bin/kit)`,
+  );
   console.log(`write ${paths.state}\n${JSON.stringify(state, null, 2)}`);
   for (const file of plan.files) console.log(`write ${file.path}\n${file.content}`);
   if (plan.scheduler === "cron") console.log("(your other crontab lines stay as they are)");
@@ -279,16 +287,20 @@ async function installOne(plan: Plan, paths: WorkerPaths, state: WorkerState, ur
   }
   const problem = await refreshCheckout(paths.checkout, state, env);
   if (problem) return fail(`${paths.checkout}: ${problem}. No schedule was written`);
+  // The person just agreed to this agent, so its gates go in now; `run` refuses without them.
+  const unwired =
+    (await wireGates(paths.checkout, state.agent)) ??
+    (await checkoutProblem(paths.checkout, state, env));
+  if (unwired) return fail(`kit's gates were not wired: ${unwired}. No schedule was written`);
   writePrivate(paths.state, `${JSON.stringify(state, null, 2)}\n`);
   if (!(await start(plan, basename(paths.dir)))) return false;
   console.log(
     `\n${c.green}✓${c.reset} ${state.agent} runs every five minutes (${plan.scheduler}), log: ${paths.log}`,
   );
-  console.log(
-    `  Sign in to ${state.agent}, then wire kit's gates in its checkout and answer its trust question once:\n` +
-      `    cd ${paths.checkout} && kit agent-config && git restore .\n` +
-      "  The gates stay: they are in untracked files. A changed tracked file stops the worker.",
-  );
+  console.log(`  kit's gates for ${state.agent} are wired in ${paths.checkout}`);
+  const blocked = gatesReady(paths, state);
+  if (blocked) console.log(`  ${c.yellow}! no run starts yet${c.reset}: ${blocked}`);
+  if (state.agent === "agy") console.log(`  ${c.yellow}!${c.reset} ${AGY_NOTE}`);
   if (plan.scheduler === "systemd")
     console.log("  It runs while you are signed in; `loginctl enable-linger` keeps it running.");
   return true;
@@ -374,6 +386,8 @@ interface StatusRow {
   scheduled: boolean;
   lastRun: string | null;
   lastResult: string | null;
+  /** Why the next run would be refused, read now; null when it may start. */
+  blocked: string | null;
   log: string;
 }
 
@@ -391,6 +405,8 @@ async function statusRow(id: string): Promise<StatusRow | null> {
     scheduled: r.ok && (system !== "cron" || editCrontab(r.stdout, id, null) !== r.stdout),
     lastRun: last?.at ?? null,
     lastResult: last ? `${last.result}: ${last.detail}` : null,
+    blocked:
+      (await checkoutProblem(paths.checkout, state, workerEnv(state))) ?? gatesReady(paths, state),
     log: paths.log,
   };
 }
@@ -408,8 +424,12 @@ async function status(): Promise<boolean> {
   for (const r of rows) {
     const mark = r.scheduled ? `${c.green}✓ installed${c.reset}` : `${c.red}✗ not loaded${c.reset}`;
     console.log(`${c.bold}${r.agent}${c.reset} ${r.repo}  ${mark} (${r.scheduler})`);
+    if (r.blocked) console.log(`  ${c.red}✗ does not start${c.reset}: ${r.blocked}`);
+    else console.log("  gates:       wired for this agent in its checkout");
+    if (r.agent === "agy") console.log(`  ${c.dim}${AGY_NOTE}${c.reset}`);
     console.log(`  last run:    ${r.lastRun ?? "none yet"}`);
-    console.log(`  last result: ${r.lastResult ?? "-"}`);
+    const same = r.blocked !== null && r.lastResult === `refused: ${r.blocked}`;
+    console.log(`  last result: ${same ? "refused, for that reason" : (r.lastResult ?? "-")}`);
     if (r.scheduled && r.lastRun && Date.now() - Date.parse(r.lastRun) > QUIET_MS)
       console.log(
         `  ${c.yellow}! no run has finished for over an hour: was the computer asleep, or did node or kit move? Installing again records where they are.${c.reset}`,
