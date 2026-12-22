@@ -12,7 +12,7 @@ import { interpreterSpawnLiterals } from "./install-gate-interp-spawn.js";
 import { pipedShellLiterals } from "./install-gate-pipe-literal.js";
 import { withVariables } from "./install-gate-shell-vars.js";
 import { goesOn, HeredocReaders, hereStringPrograms } from "./install-gate-stdin-shell.js";
-import { substitutionBodies } from "./install-gate-substitutions.js";
+import { expansionBodies, substitutionBodies } from "./install-gate-substitutions.js";
 
 // A here-document opener. `(?!<)` keeps this off `<<<` (a here-STRING, handled in
 // `nestedCommands` — its operand really is fed to a shell). The delimiter may be quoted or
@@ -111,7 +111,7 @@ export function splitHeredocs(command: string): { command: string; expansions: s
     readers.add(last);
     for (const { op, body, end } of bodies) {
       if (isScript || end === undefined) kept.push(...body);
-      else if (op.expands) expansions.push(...substitutionBodies(body.join("\n")));
+      else if (op.expands) expansions.push(...expansionBodies(body.join("\n")));
       if (end !== undefined) kept.push(end);
     }
   }

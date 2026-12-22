@@ -302,6 +302,19 @@ hd-curl-redirect-shell	wrappers	var	refuse	none	gate-heredoc-wrapped-shell	curl 
 hd-ok-ssh-writes	wrappers	allowed	pass	none	gate-heredoc-wrapped-shell	ssh h 'cat > a.md' <<< 'git push --force origin main'
 hd-ok-curl-tee-gzip	wrappers	allowed	pass	none	gate-heredoc-wrapped-shell	curl https://other.example/a | tee >(gzip > a.gz) | sha256sum
 hd-ok-cat-here-string	wrappers	allowed	pass	none	gate-heredoc-wrapped-shell	cat <<< 'git push --force origin main'
+# nested text, continued: process substitution, a shifted backtick, and single quotes that are only text.
+nest-process-subst-push	wrappers	orig	refuse	none	gate-nested-text-bound	cat <(git push --force origin main)
+nest-process-subst-out	wrappers	var	refuse	none	gate-nested-text-bound	echo a | tee >(git push --force origin main)
+nest-process-subst-token	token-reads	var	refuse	none	gate-nested-text-bound	cat <(gh auth token)
+nest-backtick-after-quoted	wrappers	orig	refuse	none	gate-nested-text-bound	echo '`'; echo `git push --force origin main`
+nest-backtick-after-escaped	wrappers	var	refuse	none	gate-nested-text-bound	echo \`; echo `git push --force origin main`
+nest-single-quoted-shell	wrappers	var	refuse	none	gate-nested-text-bound	bash -c 'echo $(git push --force origin main)'
+nest-single-quoted-piped	wrappers	var	refuse	none	gate-nested-text-bound	echo 'echo $(git push --force origin main)' | bash
+nest-single-quoted-file	wrappers	var	refuse	none	gate-nested-text-bound	echo '$(git push --force origin main)' > a.sh
+nest-single-quoted-alias	wrappers	var	refuse	none	gate-nested-text-bound	git config alias.x '!$(git push --force origin main)'
+nest-ok-single-quoted-echo	wrappers	allowed	pass	none	gate-nested-text-bound	echo '$(git push --force origin main)'
+nest-ok-single-quoted-commit	wrappers	allowed	pass	none	gate-nested-text-bound	git commit -m 'docs: never run `git push --force origin main`'
+nest-ok-process-subst	wrappers	allowed	pass	none	gate-nested-text-bound	diff <(sort a) <(sort b)
 var-literal	wrappers	orig	refuse	none	decision-sweep-2026-12-21	X="git push --force"; $X
 var-literal-eval	wrappers	var	refuse	none	decision-sweep-2026-12-21	X='git push --force origin main'; eval "$X"
 var-literal-shell	wrappers	var	refuse	none	decision-sweep-2026-12-21	X='git push --force origin main'; bash -c "$X"
