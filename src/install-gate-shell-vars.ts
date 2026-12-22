@@ -84,27 +84,36 @@ function commentEnd(text: string, i: number): number {
   return end < 0 ? text.length : end;
 }
 
-/** `text` with each known variable written in, outside single quotes. */
-function writeIn(text: string, vars: ShellVars, turn: number): string {
-  const parts: string[] = [];
+/** The quote that is open after `c`, when `quote` was open before it. */
+function quoteAfter(quote: string, c: string): string {
+  if (c === quote) return "";
+  return !quote && (c === "'" || c === '"') ? c : quote;
+}
+
+/** Where each `$` stands that the shell expands, and the quote it stands in. */
+function* dollars(text: string): Generator<[number, string]> {
   let quote = "";
-  let last = 0;
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     const comment = quote ? -1 : commentEnd(text, i);
     if (comment >= 0) i = comment;
     else if (c === "\\" && quote !== "'") i++;
-    else if (c === quote) quote = "";
-    else if (!quote && (c === "'" || c === '"')) quote = c;
-    else if (c === "$" && quote !== "'") {
-      REFERENCE.lastIndex = i;
-      const m = REFERENCE.exec(text);
-      const value = m ? valueOf(m, vars, turn, quote) : undefined;
-      if (!m || value === undefined) continue;
-      parts.push(text.slice(last, i), value);
-      last = i + m[0].length;
-      i = last - 1;
-    }
+    else if (c === "$" && quote !== "'") yield [i, quote];
+    else quote = quoteAfter(quote, c);
+  }
+}
+
+/** `text` with each known variable written in, outside single quotes. */
+function writeIn(text: string, vars: ShellVars, turn: number): string {
+  const parts: string[] = [];
+  let last = 0;
+  for (const [i, quote] of dollars(text)) {
+    REFERENCE.lastIndex = i;
+    const m = REFERENCE.exec(text);
+    const value = m ? valueOf(m, vars, turn, quote) : undefined;
+    if (!m || value === undefined) continue;
+    parts.push(text.slice(last, i), value);
+    last = i + m[0].length;
   }
   return parts.length === 0 ? text : parts.join("") + text.slice(last);
 }
@@ -141,9 +150,8 @@ function arrayEnd(text: string, open: number): number {
   for (let i = open + 1; i < text.length; i++) {
     const c = text[i]!;
     if (c === "\\" && quote !== "'") i++;
-    else if (c === quote) quote = "";
-    else if (!quote && (c === "'" || c === '"')) quote = c;
     else if (!quote && c === ")" && text[i - 1] !== "(") return i;
+    else quote = quoteAfter(quote, c);
   }
   return -1;
 }

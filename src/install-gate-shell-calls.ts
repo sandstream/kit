@@ -70,22 +70,29 @@ function handedOn(
   return shell.args.slice(shell.source + 2).map(quoteWord); // after the program and its `$0`
 }
 
+/** Which readings of a call's arguments `text` asks for: all of them from the nth on, and each one. */
+interface Readings {
+  whole: number;
+  each: boolean;
+}
+
+/** The command lines one call hands on. */
+function linesOf(args: readonly string[], readings: Readings): string[] {
+  const lines = args.slice(0, readings.whole).map((_arg, skip) => args.slice(skip).join(" "));
+  if (!readings.each) return lines;
+  const values = args.map(shellWordValue).filter((value) => /\s/.test(value));
+  return [...lines, ...values.map((value) => `sh -c ${quoteWord(value)}`)];
+}
+
 /** The arguments `text` hands to its own functions and `-c` programs, as command lines; or "". */
 export function calledText(text: string): string {
-  const [all, one] = [RUNS_ARGUMENTS.test(text), RUNS_ONE.test(text)];
-  if (!all && !one) return "";
-  const skips = SKIPS.test(text) ? 3 : 1;
+  const each = RUNS_ONE.test(text);
+  const whole = !RUNS_ARGUMENTS.test(text) ? 0 : SKIPS.test(text) ? 3 : 1;
+  if (!each && whole === 0) return "";
   const functions = new Set([...text.matchAll(DEFINES)].map((m) => m[1] ?? m[2]!));
-  const lines: string[] = [];
-  for (const segment of shellSegments(text)) {
-    const words = shellWords(segment);
-    const args = handedOn(words.slice(commandAt(words)), functions);
-    if (!args) continue;
-    for (let skip = 0; all && skip < Math.min(skips, args.length); skip++)
-      lines.push(args.slice(skip).join(" "));
-    if (!one) continue;
-    for (const value of args.map(shellWordValue))
-      if (/\s/.test(value)) lines.push(`sh -c ${quoteWord(value)}`);
-  }
-  return lines.join("\n");
+  return shellSegments(text)
+    .map(shellWords)
+    .map((words) => handedOn(words.slice(commandAt(words)), functions) ?? [])
+    .flatMap((args) => linesOf(args, { whole, each }))
+    .join("\n");
 }
