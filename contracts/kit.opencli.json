@@ -2521,6 +2521,15 @@
     },
     "review": {
       "commands": {
+        "compare": {
+          "kind": "command",
+          "summary": "Group external reviews for HEAD by file, line and pattern. Use kit review compare [--json] < reports.jsonl. Reports are unverified. See docs/review-compare.md",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "all",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "stable"
+        },
         "gate": {
           "kind": "command",
           "summary": "Read-only, deterministic verdict on one pull request: kit review gate --pr <n> [--repo owner/name] [--json]. Prints approve (exit 0), owner (3: protected path, wide module or over 1500 lines), hold (4: failed checks or red main), pending (5) or incomplete (6: a read failed; never approves), with the reasons and the exact head SHA; appends one audit row. Reads GitHub, not the agent, so it is harness-neutral. Never posts. Token: GITHUB_TOKEN or GH_TOKEN, none for public repos",
