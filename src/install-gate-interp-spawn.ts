@@ -56,8 +56,8 @@ export const CALLS: Record<Lang, RegExp> = {
   python:
     /(?<![\w.])(?:os\.(system|popen|exec[lv]p?e?|spawn[lv]p?e?)|subprocess\.(?:run|call|check_call|check_output|Popen|getoutput|getstatusoutput)|(system|popen))\s*\(/g,
   node: /(?<![\w$])(?:exec|execSync|spawn|spawnSync|execFile|execFileSync)\s*\(/g,
-  perl: /(?<![\w$>:])(?:system|exec)\b\s*(\(?)/g,
-  ruby: /(?<![\w$.:])(?:system|exec|spawn|IO\.popen|Open3\.(?:capture2e?|capture3|popen2e?|popen3))\b\s*(\(?)/g,
+  perl: /(?<![\w$>:])(?:CORE::(?:GLOBAL::)?)?(?:system|exec)\b\s*(\(?)/g,
+  ruby: /(?<![\w$.:])(?:(?:Kernel|Process|self)\s*(?:\.|::)\s*)?(?:system|exec|spawn|IO\.popen|Open3\.(?:capture2e?|capture3|popen2e?|popen3))\b\s*(\(?)/g,
   php: /(?<![\w$>:])(?:system|exec|shell_exec|passthru|popen|proc_open)\s*\(/g,
 };
 
@@ -81,7 +81,7 @@ export interface Argument {
 }
 
 /** The end of a quoted string that starts at `p` (its opening quote), or -1. */
-export function stringEnd(code: string, p: number): number {
+function stringEnd(code: string, p: number): number {
   const triple = code.startsWith(code[p]!.repeat(3), p) ? code[p]!.repeat(3) : "";
   const close = triple || code[p]!;
   for (let i = p + close.length; i < code.length; i++) {

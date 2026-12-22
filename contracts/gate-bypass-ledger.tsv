@@ -162,6 +162,10 @@ wrap-py-argv-system	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-
 wrap-py-from-import-run-var	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	python3 -c 'from subprocess import run; import sys; run(sys.argv[1:])' git push
 wrap-py-list-one-computed-word	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	python3 -c "import subprocess,sys; subprocess.run(['git','push',sys.argv[1]])" --force
 wrap-node-execsync-argv	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	node -e "require('child_process').execSync(process.argv[1])" 'git push --force'
+wrap-node-hidden-by-regexp-block-comment	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	node -e 'x=/[/*]/;require("child_process").execSync(process.argv[1])' x
+wrap-node-hidden-by-regexp-line-comment	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	node -e 'x=/[//]/;require("child_process").execSync(process.argv[1])' x
+wrap-node-hidden-by-template-comment	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	node -e 'x=`http://a/*`;require("child_process").execSync(process.argv[1])' x
+wrap-node-hidden-by-regexp-quote	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	node -e 'x=/"/;require("child_process").execSync(process.argv[1]);y=/"/' x
 wrap-perl-system-argv	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	perl -e 'system($ARGV[0])' 'git push --force'
 wrap-ruby-system-argv	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	ruby -e 'system(ARGV[0])' 'git push --force'
 wrap-bash-c-py-var-system	wrappers	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	bash -c "python3 -c 'import os,sys; os.system(sys.argv[1])' x"

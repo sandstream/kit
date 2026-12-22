@@ -9,13 +9,15 @@
  * is a list with one such word, since that word can be `--force`. The interpreter's own path
  * (`sys.executable`, `process.execPath`, `$^X`) and `'a b'.split()` count as literals.
  *
- * Inline code that starts no process passes. To tell a call from text that looks like one:
- *   - Python and Node: a match inside a string or a comment is text. An f-string and a template
- *     are read, because the code in their braces runs.
+ * Inline code that starts no process passes. Strings and comments are not told apart from code in
+ * Python and Node: `x=/[/*]/` opens no comment and `/"/` no string, so a reader short of the
+ * language's own would skip a real call, and text that spells out a computed process call is rare. To
+ * tell a call from other uses of its name:
  *   - Node: `exec` is also what a regular expression has (`/x/.exec(line)`), so it counts only on
  *     the `child_process` module or as a bare name, and only when the code names `child_process`.
- *   - Perl and Ruby: `system` and `exec` are also words in a regular expression (`s/system x/y/`),
- *     so a call without parentheses, and backticks, count only where an expression can start.
+ *   - Perl and Ruby: `system` and `exec` are also words in a pattern or a sentence
+ *     (`s/the system $x/y/`), so a call without parentheses, and backticks, count unless the same
+ *     statement opened a quote, a pattern or a comment before them (`mayBeCode`).
  *
  * Code past `MAX_CODE` characters or `MAX_CALLS` calls is refused unread: nothing passes because it
  * is long, and the hook stays inside its time limit. The names
@@ -36,51 +38,29 @@ import {
   inlinePrograms,
   INTERPOLATES,
   quotedCommands,
-  stringEnd,
   type Argument,
   type Lang,
 } from "./install-gate-interp-spawn.js";
 import { nodeModuleNames, nodeNames } from "./install-gate-interp-names.js";
 import type { Refusal } from "./install-gate-next-step.js";
 
-/** Is the string at `i` an f-string, whose braces hold code that runs? */
-const formatted = (code: string, i: number): boolean =>
-  /(?<!\w)[rRbB]?[fF][rRbB]?$/.test(code.slice(Math.max(0, i - 3), i));
-
-/** The end of the comment that starts at `i`, -1 without one, or the length when it is not closed. */
-function commentEnd(code: string, i: number, lang: Lang): number {
-  const line = lang === "python" ? code[i] === "#" : code.startsWith("//", i);
-  const close = line ? "\n" : lang === "node" && code.startsWith("/*", i) ? "*/" : null;
-  if (close === null) return -1;
-  const end = code.indexOf(close, line ? i : i + 2);
-  return end < 0 ? code.length : line ? end : end + 2;
-}
-
-/** The strings and comments of Python or Node code, as [start, end) pairs, in order. */
-function textRanges(code: string, lang: Lang): [number, number][] {
-  const out: [number, number][] = [];
-  for (let i = 0; i < code.length; i++) {
-    const quote = code[i] === "'" || code[i] === '"';
-    const end = quote ? quotedEnd(code, i, lang) : commentEnd(code, i, lang);
-    if (end <= i) continue;
-    if (!quote || lang !== "python" || !formatted(code, i)) out.push([i, end]);
-    i = end - 1;
-  }
-  return out;
-}
-
-/** The end of the string at `i`, or -1: a string in single quotes never spans a line. */
-function quotedEnd(code: string, i: number, lang: Lang): number {
-  const end = stringEnd(code, i);
-  const triple = lang === "python" && code.startsWith(code[i]!.repeat(3), i);
-  return triple || !/(?<!\\)\n/.test(code.slice(i, end)) ? end : -1;
-}
-
-/** Can a Perl or Ruby expression start here, given the text before it? */
+/** What a Perl or Ruby expression can follow: an operator, an opening bracket, or one of these words. */
 const EXPRESSION =
-  /(?:^|[\n;{}(,=!?:]|&&|\|\||\b(?:and|or|not|if|unless|while|until|return|do|then|else|begin|my|print|say|puts|p|chomp|die|split|join|in|scalar)\s)[ \t]*$/;
-const startsExpression = (code: string, at: number) =>
-  EXPRESSION.test(textBefore(code, at, /[ \t]/));
+  /(?:^|[\n;{}(,=!?:.+*%<>|&^~[\\-]|\b(?:and|or|not|xor|if|unless|while|until|return|do|then|else|begin|my|print|say|puts|p|chomp|warn|die|raise|exit|eval|defined|int|length|split|join|in|scalar|eq|ne|lt|gt|le|ge|cmp|x)\s)[ \t]*$/;
+/** Is a quote open at the end of `statement`, or did a pattern or a comment start in it? */
+const opensText = (statement: string): boolean =>
+  /[/#]/.test(statement) || ["'", '"', "`"].some((q) => statement.split(q).length % 2 === 0);
+
+/**
+ * Perl and Ruby: can the word at `at` be code? It is taken for text only when it cannot start an
+ * expression, and a quote is open before it or its statement holds a `/` or `#` (`s/a system $x/…/`).
+ */
+function mayBeCode(code: string, at: number): boolean {
+  if (EXPRESSION.test(textBefore(code, at, /[ \t]/))) return true;
+  let from = at;
+  while (from > 0 && !/[;\n{}]/.test(code[from - 1]!)) from--;
+  return !opensText(code.slice(from, at));
+}
 
 /** The 40 characters before `at`, any run of `blank` right before it read as one space. */
 function textBefore(code: string, at: number, blank = /\s/): string {
@@ -93,11 +73,17 @@ function textBefore(code: string, at: number, blank = /\s/): string {
 function perlRubyCall(code: string, m: Call): boolean {
   if (/(?:\bdef|\bsub) $/.test(textBefore(code, m.index))) return false;
   const after = code.slice(m.index + m[0].length);
-  if (m[0].trimEnd().endsWith("(")) return !/[/|^"'\\]/.test(code[m.index - 1] ?? "");
+  if (m[0].trimEnd().endsWith("(")) return !opensPattern(textBefore(code, m.index, /(?!)/));
   const argument =
     /^(?:["'$@{[`%]|(?!(?:if|unless|or|and|do|end|then|else)\b)\w+\s*(?:$|[\n;,)}]))/;
-  return startsExpression(code, m.index) && argument.test(after);
+  return mayBeCode(code, m.index) && argument.test(after);
 }
+
+/** Does `before` end where a pattern starts (`/system(a|b)/`, `s/^system(`)? `1/` is a division. */
+const opensPattern = (before: string): boolean =>
+  /[/|({]\^$/.test(before) ||
+  (/(?:^|[\s({,;=!~&|?:]|\b(?:s|m|y|tr|qr))\/$/.test(before) &&
+    !/(?:\$\w+|\b\d+|[)\]}])\s*\/$/.test(before));
 
 /** The name a method is called on: `cp` in `cp?.exec(`, `child_process` in `(child_process).exec(`. */
 function receiverName(code: string, at: number): string | undefined {
@@ -159,23 +145,13 @@ const unnamed = (code: string) => code.replace(/([(,]\s*)(?:args|cmd|command)\s*
 
 type Call = RegExpMatchArray & { index: number };
 
-/** What is read once per program: its strings and comments, and the names of its process module. */
-interface Program {
-  text: [number, number][];
-  modules: ReadonlySet<string>;
-}
-
-function programOf(code: string, lang: Lang): Program {
-  const text = lang === "python" || lang === "node" ? textRanges(code, lang) : [];
-  const names = lang === "node" && code.includes("child_process");
-  return { text, modules: names ? nodeModuleNames(code) : new Set() };
-}
-
-/** Is `m` a process call, and not text or another thing of that name? */
-function isCall(code: string, m: Call, lang: Lang, program: Program): boolean {
+/** Is `m` a process call, and not another thing of that name? `modules` name Node's process module. */
+function isCall(code: string, m: Call, lang: Lang, modules: ReadonlySet<string>): boolean {
   if (lang === "perl" || lang === "ruby") return perlRubyCall(code, m);
-  if (program.text.some(([from, to]) => m.index >= from && m.index < to)) return false;
-  return lang !== "node" || nodeCall(code, m, program.modules);
+  // A bare `system(` is a call only after `from os import *`: other imports are written back to
+  // `os.system(` by `install-gate-interp-names`.
+  if (lang === "python") return m[0].includes(".") || /\bimport\s*\*/.test(code);
+  return lang !== "node" || nodeCall(code, m, modules);
 }
 
 /** Is the command of this call computed? With no arguments (`platform.system()`) there is none. */
@@ -199,17 +175,15 @@ export function computedSpawn(source: string, lang: Lang): string | null {
   const code = lang === "python" ? unnamed(source) : lang === "node" ? nodeNames(source) : source;
   const quoted = quotedCommands(code, lang);
   if (quoted.length > MAX_CALLS) return TOO_MANY;
-  const run = quoted.some(
-    (c) => INTERPOLATES[lang]!.test(c.text) && startsExpression(code, c.index),
-  );
+  const run = quoted.some((c) => INTERPOLATES[lang]!.test(c.text) && mayBeCode(code, c.index));
   if (run) return "backticks";
-  let program: Program | undefined;
+  const modules =
+    lang === "node" && code.includes("child_process") ? nodeModuleNames(code) : new Set<string>();
   let count = 0;
   for (const m of code.matchAll(CALLS[lang])) {
     if (++count > MAX_CALLS) return TOO_MANY;
-    program ??= programOf(code, lang);
     const name = m[0].replace(/\s*\(?$/, "").trim();
-    if (isCall(code, m, lang, program) && isComputed(code, m, name, lang)) return name;
+    if (isCall(code, m, lang, modules) && isComputed(code, m, name, lang)) return name;
   }
   return null;
 }
