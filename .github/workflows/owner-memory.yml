@@ -44,10 +44,8 @@ jobs:
       # Pinned outside the 14-day cooling period. Install scripts stay off; the package's one
       # postinstall step, which copies the platform binary over the placeholder, runs by name.
       - name: Install the Claude CLI
-        env:
-          CLAUDE_CODE_VERSION: "2.1.339"
         run: |
-          npm install --global --ignore-scripts "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+          npm install --global --ignore-scripts @anthropic-ai/claude-code@2.1.339
           (cd "$(npm root --global)/@anthropic-ai/claude-code" && node install.cjs)
           claude --version
       - name: Judge open pull requests in area 6
