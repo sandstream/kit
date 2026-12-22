@@ -34,6 +34,8 @@ export interface OwnerAgent {
 }
 
 const AREA_KEYS = ["id", "key", "name", "adrs", "owner", "prefix", "exact", "agent"];
+/** An area key names a file (`.kit/owners/<key>.json`), so it is a short slug. */
+export const AREA_KEY = /^[a-z][a-z0-9-]{0,39}$/;
 const AGENT_KEYS = ["deputy", "confirmed", "heartbeat_hours"];
 
 function parseAgent(raw: unknown, where: string): OwnerAgent {
@@ -79,6 +81,8 @@ export function parseAreas(doc: unknown): Area[] {
         throw new Error(`${where}: ${field} is missing`);
     }
     if (typeof raw.id !== "number") throw new Error(`${where}: id is missing`);
+    if (!AREA_KEY.test(raw.key as string))
+      throw new Error(`${where}: key must be lower-case letters, digits and dashes`);
     return {
       id: raw.id,
       key: raw.key as string,

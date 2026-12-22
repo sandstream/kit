@@ -10,9 +10,19 @@
  * which git ignores, on the machine where the owner runs. It is not evidence for a merge: the review
  * receipt (`P1`) is. kit decides nothing here; it reads dates and compares them.
  */
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
-import { parseAreas, type Area } from "./areas.js";
+import { AREA_KEY, parseAreas, type Area } from "./areas.js";
+import { sanitizeDisplayText } from "./display-text.js";
 import type { SecurityCheckResult } from "./security-types.js";
 
 const NAME = "owner heartbeats";
@@ -31,7 +41,22 @@ export interface Heartbeat {
 }
 
 export function heartbeatPath(root: string, key: string): string {
+  if (!AREA_KEY.test(key)) throw new Error("an area key is lower-case letters, digits and dashes");
   return join(root, ".kit", "owners", `${key}.json`);
+}
+
+/** Create `dir` if it is missing; refuse it when it is a symbolic link or not a directory. */
+function ensureRealDir(dir: string): void {
+  try {
+    const stat = lstatSync(dir);
+    if (stat.isSymbolicLink() || !stat.isDirectory())
+      throw new Error(
+        `${dir} is a symbolic link or not a directory; kit will not write through it`,
+      );
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    mkdirSync(dir);
+  }
 }
 
 function readAreaList(root: string): Area[] | undefined {
@@ -46,9 +71,9 @@ export function readHeartbeat(root: string, key: string): Heartbeat | undefined 
     const raw = JSON.parse(readFileSync(heartbeatPath(root, key), "utf8")) as Partial<Heartbeat>;
     if (raw.area !== key || typeof raw.trigger !== "string" || typeof raw.at !== "string")
       return undefined;
-    return Number.isNaN(Date.parse(raw.at))
-      ? undefined
-      : { area: key, trigger: raw.trigger, at: raw.at };
+    const at = Date.parse(raw.at);
+    if (Number.isNaN(at) || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(raw.trigger)) return undefined;
+    return { area: key, trigger: raw.trigger, at: new Date(at).toISOString() };
   } catch {
     return undefined;
   }
@@ -68,10 +93,16 @@ export function writeHeartbeat(
   if (!area.agent) throw new Error(`area ${key} has no owner agent in contracts/areas.json`);
   const beat: Heartbeat = { area: key, trigger, at: now.toISOString() };
   const file = heartbeatPath(root, key);
-  mkdirSync(join(root, ".kit", "owners"), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  writeFileSync(temp, JSON.stringify(beat, null, 2) + "\n");
-  renameSync(temp, file);
+  ensureRealDir(join(root, ".kit"));
+  ensureRealDir(join(root, ".kit", "owners"));
+  const temp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  writeFileSync(temp, JSON.stringify(beat, null, 2) + "\n", { flag: "wx" });
+  try {
+    renameSync(temp, file);
+  } catch (err) {
+    rmSync(temp, { force: true });
+    throw err;
+  }
   return beat;
 }
 
@@ -116,7 +147,11 @@ export function checkOwnerHeartbeats(root: string, now = new Date()): SecurityCh
   try {
     areas = readAreaList(root);
   } catch (err) {
-    return { ...base, status: "warn", detail: `contracts/areas.json: ${(err as Error).message}` };
+    return {
+      ...base,
+      status: "warn",
+      detail: `contracts/areas.json: ${sanitizeDisplayText((err as Error).message)}`,
+    };
   }
   if (!areas) return { ...base, status: "skip", detail: "no contracts/areas.json (ADR-0014)" };
   const owned = areas.filter((area) => area.agent);
@@ -126,12 +161,16 @@ export function checkOwnerHeartbeats(root: string, now = new Date()): SecurityCh
   const problems = ownerProblems(areas, (key) => readHeartbeat(root, key), now);
   if (problems.length === 0) {
     const keys = owned.map((area) => area.key).join(", ");
-    return { ...base, status: "pass", detail: `owner agents report on time: ${keys}` };
+    return {
+      ...base,
+      status: "pass",
+      detail: `owner agents report on time: ${sanitizeDisplayText(keys)}`,
+    };
   }
   return {
     ...base,
     status: "warn",
-    detail: problems.join("; "),
+    detail: sanitizeDisplayText(problems.join("; ")),
     suggestion:
       "Start the owner agent, or have the person confirm it again (agent.confirmed in contracts/areas.json). " +
       "The owner records each run with `kit owner heartbeat <area>`.",

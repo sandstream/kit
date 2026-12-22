@@ -77,7 +77,7 @@ function status(args: string[]): boolean {
   const t = sanitizeDisplayText;
   for (const owner of owners) {
     const last = owner.heartbeat
-      ? `${owner.heartbeat.at} (${t(owner.heartbeat.trigger)})`
+      ? `${t(owner.heartbeat.at)} (${t(owner.heartbeat.trigger)})`
       : "never";
     console.log(`${c.bold}${t(owner.area)}${c.reset}  last heartbeat: ${last}`);
     console.log(`  deputy: ${t(owner.agent!.deputy)}, confirmed: ${owner.agent!.confirmed}`);

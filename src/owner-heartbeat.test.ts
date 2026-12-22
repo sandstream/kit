@@ -5,7 +5,7 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -173,4 +173,45 @@ describe("the owner heartbeats row of kit check", () => {
       rmTemp(root);
     }
   });
+});
+
+describe("what the security review asked for", () => {
+  it("refuses an area key that is not a slug, so it cannot name a path outside .kit/owners", () => {
+    for (const key of ["../escape", "a/b", "Memory", "x\u001b[31m"]) {
+      assert.throws(() => parseAreas({ areas: [area(key)] }), /key must be/);
+      assert.throws(() => heartbeatPath("/repo", key), /area key/);
+    }
+  });
+
+  it("returns a normalized time and drops a heartbeat with an unsafe trigger", () => {
+    const root = repo([area("memory", AGENT)]);
+    try {
+      mkdirSync(join(root, ".kit", "owners"), { recursive: true });
+      const write = (beat: object) =>
+        writeFileSync(heartbeatPath(root, "memory"), JSON.stringify(beat));
+      write({ area: "memory", trigger: "schedule", at: "2026-12-22T12:00:00+01:00" });
+      assert.equal(readHeartbeat(root, "memory")?.at, "2026-12-22T11:00:00.000Z");
+      write({ area: "memory", trigger: "\u001b[31mred", at: NOW.toISOString() });
+      assert.equal(readHeartbeat(root, "memory"), undefined);
+    } finally {
+      rmTemp(root);
+    }
+  });
+
+  it(
+    "refuses to write through a symbolic link",
+    { skip: process.platform === "win32" && "symlinks need privileges on Windows" },
+    () => {
+      const root = repo([area("memory", AGENT)]);
+      const elsewhere = mkdtempSync(join(tmpdir(), "kit-owner-elsewhere-"));
+      try {
+        symlinkSync(elsewhere, join(root, ".kit"));
+        assert.throws(() => writeHeartbeat(root, "memory", "schedule", NOW), /symbolic link/);
+        assert.deepEqual(readdirSync(elsewhere), []);
+      } finally {
+        rmTemp(root);
+        rmTemp(elsewhere);
+      }
+    },
+  );
 });
