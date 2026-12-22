@@ -44,6 +44,7 @@
  */
 import { readThroughCarriers } from "./gate-bash-carriers.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
+import { withoutQuietSearches } from "./install-gate-environ-quiet.js";
 import { homeCredentialStoreInCode, isHomeCredentialStore } from "./home-credential-stores.js";
 import { bin } from "./install-gate-hooks.js";
 import type { Refusal } from "./install-gate-next-step.js";
@@ -295,8 +296,9 @@ const TARGETS = new Set([
   ...INLINE.keys(),
 ]);
 
-/** The forge-token read in `command`, or null. Pure. */
-export function tokenRead(command: string | readonly string[]): TokenRead | null {
+/** The forge-token read in `asked`, or null. Pure. */
+export function tokenRead(asked: string | readonly string[]): TokenRead | null {
+  const command = typeof asked === "string" ? withoutQuietSearches(asked) : asked;
   if (typeof command === "string") {
     const redirected = redirectRead(command);
     if (redirected) return redirected;

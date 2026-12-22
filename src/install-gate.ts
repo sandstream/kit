@@ -48,6 +48,7 @@ import { explainUnverifiable, unverifiableRefusal } from "./install-gate-refusal
 import { warnsOnly } from "./install-gate-script-rule.js";
 import { computedSpawnRefusal } from "./install-gate-interp-computed.js";
 import { computedCommandRefusal } from "./install-gate-shell-computed.js";
+import { withoutTests } from "./install-gate-shell-tests.js";
 import { withVariables } from "./install-gate-shell-vars.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
@@ -601,7 +602,7 @@ export function parseInstallCommand(command: string): InstallProbe {
   for (const cmd of shellRunTexts(command)) {
     const lists = [probe.bareSegments, probe.requirementSegments];
     const from = lists.map((list) => list.length);
-    for (const segment of shellSegments(cmd)) scanSegment(segment, probe);
+    for (const segment of shellSegments(withoutTests(cmd))) scanSegment(segment, probe);
     if (variants.has(cmd)) lists.forEach((list, i) => dropRepeats(list, from[i]!));
     notePipedPayloads(cmd, probe);
     probe.releaseChains!.push(...releaseChains(cmd));

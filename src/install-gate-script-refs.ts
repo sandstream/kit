@@ -57,6 +57,8 @@ const KEYWORDS = new Set(["if", "then", "elif", "else", "while", "until", "do", 
 const DIRECTORY = new Set(["cd", "pushd", "popd"]);
 const TESTS = new Set(["[", "[[", "test"]);
 const DECLARE = new Set(["export", "local", "readonly", "declare", "typeset"]);
+/** Commands that give the variables they name a value kit does not see. */
+const SETS = new Set(["read", "mapfile", "readarray", "getopts", "printf", "unset", "let"]);
 const ASSIGNMENT = /^([A-Za-z_]\w*)(\+?)=([\s\S]*)$/;
 const MAX_WALK = 6;
 /** Commands that make no file, other than by a redirection, which is followed on its own. */
@@ -212,6 +214,12 @@ class Walk {
     return i;
   }
 
+  /** `read x`, `printf -v x`, `unset x`: from here on kit does not know `x`. */
+  private forget(word: string, scope: Scope): void {
+    const name = shellWordValue(word);
+    if (scope.vars.has(name)) scope.vars.set(name, null);
+  }
+
   private assign(name: string, next: string[] | null, scope: Scope): void {
     const old = scope.vars.get(name);
     const unknown = next === null || old === null;
@@ -231,6 +239,7 @@ class Walk {
     const head = shellWordValue(command.argv[0]!);
     const name = bin(head);
     const args = command.argv.slice(1);
+    if (SETS.has(name)) for (const word of args) this.forget(word, at.scope);
     if (DIRECTORY.has(name)) this.cd(name, args, at);
     else if (TESTS.has(name)) this.guard(args, at);
     else if (head === "source" || head === ".") this.sourced(args, at);

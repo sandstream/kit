@@ -337,38 +337,43 @@ function* readings(source: string, vars: ShellVars, turns: number): Generator<st
     yield writeIn(lines ? changedLines(lines, vars, turn) : source, vars, turn);
 }
 
+/** The readings of the command (the first of `sources`) and of what is quoted in it, once each. */
+function readAll(sources: readonly string[], vars: ShellVars, held: string[], turns: number) {
+  const budget = new NestedBudget();
+  const out = new Map<string, boolean>();
+  let room = MAX_WRITTEN_SCRIPT;
+  const take = (text: string, quoted: boolean): boolean => {
+    if (!out.has(text)) {
+      room -= text.length;
+      if (out.size > 0 && room < 0 && tooMany()) return false;
+      budget.spend(text.length);
+    }
+    out.set(text, (out.get(text) ?? true) && quoted);
+    return true;
+  };
+  for (const [i, source] of sources.entries())
+    for (const reading of readings(source, vars, turns))
+      if (!take(release(reading, held), i > 0)) break;
+  return [...out].map(([text, quoted]) => ({ text, quoted }));
+}
+
 /**
  * `command`, and each command string quoted in it, with its known variables written in; once for
  * each value of the variable that has the most. Text past the budget throws `UnreadableNesting`;
  * in a script file, as many values are read as fit.
  */
 export function resolvedTexts(command: string): { text: string; quoted: boolean }[] {
-  const budget = new NestedBudget();
   const joined = command.includes("$")
     ? joinArrays(command).replace(LOOKUP, (_m, name: string) => name)
     : command;
-  const bodies = quotedCommandBodies(joined);
+  const sources = [joined, ...quotedCommandBodies(joined)];
   const held: string[] = [];
-  const vars = shellVars([joined, ...bodies], held);
-  const turns = Math.max(1, ...[...vars.values()].map((v) => v.length));
+  const vars = shellVars(sources, held);
   for (const [name, values] of vars) if (values.every((v) => PLAIN.test(v ?? ""))) plain.add(name);
+  const turns = Math.max(1, ...[...vars.values()].map((v) => v.length));
   if (!inScriptFile() && turns > 1 && turns * joined.length > MAX_WRITTEN)
     throw new UnreadableNesting();
-  const out = new Map<string, boolean>();
-  let room = MAX_WRITTEN_SCRIPT;
-  for (const [i, source] of [joined, ...bodies].entries())
-    for (const reading of readings(source, vars, turns)) {
-      const text = release(reading, held);
-      if (out.has(text)) {
-        out.set(text, out.get(text)! && i > 0);
-        continue;
-      }
-      room -= text.length;
-      if (out.size > 0 && room < 0 && tooMany()) break;
-      budget.spend(text.length);
-      out.set(text, i > 0);
-    }
-  return [...out].map(([text, quoted]) => ({ text, quoted }));
+  return readAll(sources, vars, held, turns);
 }
 
 /**

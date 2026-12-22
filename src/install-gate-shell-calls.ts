@@ -98,30 +98,35 @@ function readingsOf(text: string): Readings {
   return { whole, each: RUNS_ONE.test(text) };
 }
 
-const runsSome = (r: Readings | undefined): boolean => r !== undefined && (r.whole > 0 || r.each);
+const runsSome = (r: Readings): boolean => r.whole > 0 || r.each;
+
+/** The names `text` defines more often than kit finds a body for: one stands in a quoted text. */
+function withoutBody(text: string, found: readonly { name: string }[]): string[] {
+  const names = [...text.matchAll(DEFINES)].map((m) => m[1] ?? m[2]!);
+  const count = (list: readonly string[], name: string) => list.filter((n) => n === name).length;
+  const bodies = found.map((f) => f.name);
+  return [...new Set(names)].filter((name) => count(names, name) > count(bodies, name));
+}
 
 /**
  * How each function of `text` reads its arguments. One that hands them to another that runs them
- * (`g(){ f "$@"; }`) runs them too. In a text whose functions kit cannot tell apart, each reads them
- * as the whole text does.
+ * (`g(){ f "$@"; }`) runs them too. One whose body kit does not find reads them as the whole text
+ * does.
  */
 function functionReadings(text: string, all: Readings): Map<string, Readings> {
-  const out = new Map<string, Readings>();
-  const names = new Set([...text.matchAll(DEFINES)].map((m) => m[1] ?? m[2]!));
-  const functions = scriptCommands(text)?.functions ?? [];
-  if (
-    functions.length > MAX_FUNCTIONS ||
-    [...names].some((n) => !functions.some((f) => f.name === n))
-  )
-    return new Map([...names].map((name) => [name, all]));
+  const read = scriptCommands(text)?.functions ?? [];
+  const functions = read.length > MAX_FUNCTIONS ? [] : read;
+  const out = new Map(withoutBody(text, functions).map((name) => [name, all]));
   const bodies = functions.map(({ name, from, to }) => ({ name, body: text.slice(from, to) }));
   for (const { name, body } of bodies)
-    if (runsSome(readingsOf(body)) && !runsSome(out.get(name))) out.set(name, readingsOf(body));
-  for (let size = -1; size !== out.size;) {
-    size = out.size;
-    for (const { name, body } of bodies)
-      if (!out.has(name) && HANDS_ON.test(body) && wordsIn(body).some((w) => out.has(w)))
-        out.set(name, all);
+    if (!out.has(name) && runsSome(readingsOf(body))) out.set(name, readingsOf(body));
+  const handsOn = bodies.filter(({ body }) => HANDS_ON.test(body));
+  for (let more = true; more;) {
+    const found = handsOn.filter(
+      (f) => !out.has(f.name) && wordsIn(f.body).some((w) => out.has(w)),
+    );
+    for (const { name } of found) out.set(name, all);
+    more = found.length > 0;
   }
   return out;
 }
