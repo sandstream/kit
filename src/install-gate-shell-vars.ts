@@ -19,7 +19,9 @@
  * Read without execution. Pure.
  */
 import { NestedBudget, UnreadableNesting } from "./install-gate-nested-budget.js";
+import type { Refusal } from "./install-gate-next-step.js";
 import { quotedCommandBodies } from "./install-gate-quoted.js";
+import { inScriptFile, warnsOnly } from "./install-gate-script-rule.js";
 import { calledText, commandAt } from "./install-gate-shell-calls.js";
 import { maskSubstitutions, substitutionBodies } from "./install-gate-substitutions.js";
 import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
@@ -45,6 +47,17 @@ const NAME_REFERENCE = /(?:^| )(?:declare|local|typeset)(?: -\w+)*? -\w*n\w*(?= 
 
 /** The text variables and calls add to one command; a command past it is refused as unreadable. */
 const MAX_WRITTEN = 60_000;
+
+/**
+ * The same in a script file, which is warned of (`install-gate-script-rule`). The script is still
+ * read, with fewer values or as it stands: a push in a long script must not hide behind a variable.
+ */
+const TOO_MANY_VALUES: Refusal = {
+  reason:
+    "UNREADABLE COMMAND: the values of its variables make more text than kit reads, so kit did " +
+    "not read every value",
+  refusal: "unreadable nested command",
+};
 
 /** What a variable holds by convention when the command does not set it. */
 const CONVENTION = new Map([
@@ -220,7 +233,8 @@ function shellVars(texts: readonly string[]): ShellVars {
 
 /**
  * `command`, and each command string quoted in it, with its known variables written in; once for
- * each value of the variable that has the most. Text past the budget throws `UnreadableNesting`.
+ * each value of the variable that has the most. Text past the budget throws `UnreadableNesting`;
+ * in a script file, as many values are read as fit.
  */
 export function resolvedTexts(command: string): { text: string; quoted: boolean }[] {
   const budget = new NestedBudget();
@@ -229,8 +243,11 @@ export function resolvedTexts(command: string): { text: string; quoted: boolean 
     : command;
   const bodies = quotedCommandBodies(plain);
   const vars = shellVars([plain, ...bodies]);
-  const turns = Math.max(1, ...[...vars.values()].map((v) => v.length));
-  if (turns > 1 && turns * plain.length > MAX_WRITTEN) throw new UnreadableNesting();
+  let turns = Math.max(1, ...[...vars.values()].map((v) => v.length));
+  if (turns > 1 && turns * plain.length > MAX_WRITTEN) {
+    if (!warnsOnly(TOO_MANY_VALUES)) throw new UnreadableNesting();
+    turns = Math.max(1, Math.floor(MAX_WRITTEN / plain.length));
+  }
   const out = new Map<string, boolean>();
   for (const [i, source] of [plain, ...bodies].entries())
     for (let turn = 0; turn < turns; turn++) {
@@ -241,18 +258,25 @@ export function resolvedTexts(command: string): { text: string; quoted: boolean 
   return [...out].map(([text, quoted]) => ({ text, quoted }));
 }
 
-/** The last answer: each of the gate's readers takes the same command apart again. */
-let last: { command: string; texts: string[] } = { command: "", texts: [] };
+/**
+ * The last answer: each of the gate's readers takes the same command apart again. The answer for a
+ * script file may hold fewer values, so it never stands for the same text typed.
+ */
+let last = { command: "", script: false, texts: [] as string[] };
 
 /** The texts of `resolvedTexts`, and what calls hand on, that the command as typed does not say. */
 export function withVariables(command: string): string[] {
   if (!command.includes("$")) return [];
-  if (last.command === command) return last.texts;
+  const script = inScriptFile();
+  if (last.command === command && last.script === script) return last.texts;
   const typed = new Set([command, ...quotedCommandBodies(command)]);
   const texts = resolvedTexts(command).map((r) => r.text);
   const called = texts.map(calledText).filter(Boolean);
   const all = [...new Set([...texts, ...called])].filter((text) => !typed.has(text));
-  if (all.reduce((sum, text) => sum + text.length, 0) > MAX_WRITTEN) throw new UnreadableNesting();
-  last = { command, texts: all };
+  if (all.reduce((sum, text) => sum + text.length, 0) > MAX_WRITTEN) {
+    if (warnsOnly(TOO_MANY_VALUES)) return [];
+    throw new UnreadableNesting();
+  }
+  last = { command, script, texts: all };
   return all;
 }

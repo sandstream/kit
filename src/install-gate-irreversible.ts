@@ -52,6 +52,7 @@ import {
 import { CLOUD_CLIS, cloudIrreversible } from "./install-gate-cloud.js";
 import { DATA_CLIS, dataIrreversible } from "./install-gate-data.js";
 import { installScriptBypass, installScriptBypassReason } from "./install-gate-scripts.js";
+import { warnsOnly } from "./install-gate-script-rule.js";
 import { sharedStash } from "./install-gate-stash.js";
 import { dirtyRemoval } from "./install-gate-rm-dirty.js";
 import { DEPLOYS, PREVIEW, previewReason } from "./install-gate-deploys.js";
@@ -70,6 +71,8 @@ export interface Irreversible {
   kind: RefusalClass;
   named: string;
   reason?: string;
+  /** Found by not knowing: what is deleted or reached could not be read. */
+  unread?: true;
 }
 
 type Check = (args: string[]) => Irreversible | null;
@@ -338,7 +341,8 @@ function removal(named: string, recursive: boolean, targets: string[]): Irrevers
 /** Protected targets first; then, given the command's directories, tracked files with changes. */
 function rmIrreversible(args: string[], fromStdin = false, dirs?: PushDirs): Irreversible | null {
   const recursive = options(args).some((a) => a === "--recursive" || clusterHas(a, "rR"));
-  if (recursive && fromStdin) return hit(DELETE, "xargs rm -r (stdin targets)");
+  if (recursive && fromStdin)
+    return { ...hit(DELETE, "xargs rm -r (stdin targets)"), unread: true };
   const found = removal("rm -r", recursive, positionals(args));
   return found ?? (recursive ? dirtyRemoval(positionals(args), dirs) : null);
 }
@@ -347,7 +351,8 @@ function rmIrreversible(args: string[], fromStdin = false, dirs?: PushDirs): Irr
 function windowsRemove(args: string[], fromStdin = false): Irreversible | null {
   const lower = args.map((a) => a.toLowerCase());
   const recursive = lower.some((a) => a === "/s" || (a.length >= 2 && "-recurse".startsWith(a)));
-  if (recursive && fromStdin) return hit(DELETE, "xargs Remove-Item -Recurse (stdin targets)");
+  if (recursive && fromStdin)
+    return { ...hit(DELETE, "xargs Remove-Item -Recurse (stdin targets)"), unread: true };
   const targets = args.filter((a) => !a.startsWith("-") && !/^\/[A-Za-z]$/.test(a));
   return removal("Remove-Item -Recurse", recursive, targets);
 }
@@ -486,7 +491,7 @@ function commandFound(
     const words = segmentWords(segment);
     followCd(dirs, words);
     const found = wordsFound(words, depth, dirs, dryOk && !NOT_PLAIN.test(segment));
-    if (found) return found;
+    if (found && !warnsOnly(asRefusal(found))) return found;
   }
   if (depth >= MAX_DEPTH) return null;
   // `$(…)` and backticks run, even inside double quotes.
@@ -528,6 +533,12 @@ export function irreversibleReason(found: Irreversible): string {
   );
 }
 
+const asRefusal = (found: Irreversible): Refusal => ({
+  reason: irreversibleReason(found),
+  refusal: found.kind,
+  ...(found.unread ? { unread: true } : {}),
+});
+
 /**
  * The refusals `decideBashGate` makes before any registry request: hook bypasses, then commands
  * that cannot be undone. `heredocs` is the command with data-only here-document bodies removed,
@@ -546,5 +557,5 @@ export function policyRefusal(
   const found = [heredocs.command, ...heredocs.expansions]
     .map((text) => irreversibleCommand(text, cwd, dryRunReadable(texts)))
     .find(Boolean);
-  return found ? { reason: irreversibleReason(found), refusal: found.kind } : null;
+  return found ? asRefusal(found) : null;
 }
