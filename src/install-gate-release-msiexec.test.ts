@@ -16,7 +16,8 @@ import { fileURLToPath } from "node:url";
 import { runOperand, selfFetchedPackage } from "./install-gate-release-uses.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
-const CLI = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
+/** The entry the hooks run: the same answer as cli.js (gate-run.test.ts), at under half its CPU time. */
+const GATE = join(dirname(fileURLToPath(import.meta.url)), "gate.js");
 const URL_ = "https://h.example.invalid/pkg.zip";
 const PKG = "C:\\pkg\\agent.msi";
 const CMD_FETCH = `curl -o C:\\pkg.zip ${URL_} && tar -xf C:\\pkg.zip -C C:\\pkg && `;
@@ -118,7 +119,7 @@ before(() => {
 after(() => rmTemp(dir));
 
 function gate(payload: unknown) {
-  return spawnSync(process.execPath, [CLI, "gate-bash"], {
+  return spawnSync(process.execPath, [GATE, "gate-bash"], {
     input: JSON.stringify(payload),
     cwd: dir,
     encoding: "utf-8",
