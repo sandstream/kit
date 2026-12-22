@@ -1,4 +1,5 @@
 /** Split literal shell text without expansion or execution. Keep quoted and escaped delimiters. */
+import { remembered } from "./install-gate-remembered.js";
 function splitUnquoted(text: string, boundary: (text: string, index: number) => boolean): string[] {
   const parts: string[] = [];
   let start = 0;
@@ -42,31 +43,6 @@ function commentEnd(text: string, i: number): number {
 function quoteAfter(quote: string, char: string): string {
   if (char === quote) return "";
   return !quote && (char === "'" || char === '"') ? char : quote;
-}
-
-/** Text kept by `remembered`, in characters, before it starts over. */
-const MAX_REMEMBERED = 4_000_000;
-
-/**
- * `split`, answering the same text from memory: each of the gate's readers splits the same command
- * or script again. Pure, so an answer never goes stale; a caller gets an array of its own.
- */
-function remembered<T>(split: (text: string) => T[]): (text: string) => T[] {
-  const known = new Map<string, T[]>();
-  let size = 0;
-  return (text) => {
-    let parts = known.get(text);
-    if (!parts) {
-      parts = split(text);
-      size += text.length;
-      if (size > MAX_REMEMBERED) {
-        known.clear();
-        size = text.length;
-      }
-      known.set(text, parts);
-    }
-    return [...parts];
-  };
 }
 
 /** Raw words retain quotes for redirection handling and preserve empty quoted arguments. */

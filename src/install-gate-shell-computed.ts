@@ -24,6 +24,7 @@ import { quoteWord } from "./install-gate-hooks.js";
 import type { Refusal } from "./install-gate-next-step.js";
 import { shellProgram } from "./install-gate-pipe-interp.js";
 import { commandAt } from "./install-gate-shell-calls.js";
+import { withoutTests } from "./install-gate-shell-tests.js";
 import { resolvedTexts } from "./install-gate-shell-vars.js";
 import { maskSubstitutions } from "./install-gate-substitutions.js";
 import {
@@ -104,7 +105,10 @@ function stageUnread(stages: readonly string[], k: number, line: Line): string |
 /** Every pipeline of `text` and of the substitutions in it, with what its placeholders stand for. */
 function pipelinesOf(text: string): { stages: string[]; bodies: string[] }[] {
   const { masked, bodies } = maskSubstitutions(text, "$", (i) => `\u0001${i}\u0001`);
-  return [masked, ...bodies].flatMap(shellPipelines).map((stages) => ({ stages, bodies }));
+  return [masked, ...bodies]
+    .map(withoutTests)
+    .flatMap(shellPipelines)
+    .map((stages) => ({ stages, bodies }));
 }
 
 /** The first command in `command` that kit cannot read, as typed, or null. */

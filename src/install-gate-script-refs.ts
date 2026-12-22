@@ -11,6 +11,7 @@
  * Only names a file; `install-gate-script-files` reads and gates it. Pure apart from the directory
  * names `install-gate-script-paths` reads.
  */
+import { existsSync } from "node:fs";
 import { bin, SHELLS } from "./install-gate-hooks.js";
 import { printedText } from "./install-gate-pipe-literal.js";
 import { findExecClauses } from "./install-gate-find-exec.js";
@@ -43,6 +44,8 @@ export interface ScriptRef {
   changed: FileChange | null;
   /** The text tests that the file exists before it uses it (`[ -f x ] && . x`). */
   guarded: boolean;
+  /** Nothing before it can have made a file outside the project (`QUIET`). */
+  first: boolean;
 }
 
 const POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh"]);
@@ -56,6 +59,17 @@ const TESTS = new Set(["[", "[[", "test"]);
 const DECLARE = new Set(["export", "local", "readonly", "declare", "typeset"]);
 const ASSIGNMENT = /^([A-Za-z_]\w*)(\+?)=([\s\S]*)$/;
 const MAX_WALK = 6;
+/** Commands that make no file, other than by a redirection, which is followed on its own. */
+const QUIET = new Set(
+  "set shopt cd pushd popd echo printf true : test [ [[ export local readonly declare typeset unset".split(
+    " ",
+  ),
+);
+/** The same for these with their first arguments. */
+const QUIET_CALL =
+  /^(?:conda (?:de)?activate|git (?:-c core\.fileMode=\w+ )?(?:status|show|diff|log|config|rev-parse|add|branch))(?: |$)/;
+/** Code that can run again or later than where it stands. */
+const RUNS_LATER = /\b(?:for|while|until|function|trap)\b|\(\s*\)\s*[{(]/;
 
 const copyScope = (scope: Scope): Scope => ({ ...scope, vars: new Map(scope.vars) });
 
@@ -79,7 +93,10 @@ class Walk {
   private readonly guards = new Set<string>();
   private readonly heredocs: string[];
 
-  constructor(heredocs: readonly string[]) {
+  constructor(
+    heredocs: readonly string[],
+    private first: boolean,
+  ) {
     this.heredocs = [...heredocs];
   }
 
@@ -118,13 +135,25 @@ class Walk {
     const { argv: words, inputs, outputs, appends } = redirections(raw.slice(i));
     const { length } = unwrapCommandWrappers(words.map(shellWordValue)).argv;
     const argv = words.slice(words.length - length);
-    if (argv.length > 0) this.run({ argv, inputs, before }, at);
+    if (argv.length > 0) {
+      this.run({ argv, inputs, before }, at);
+      this.first &&= this.quiet(argv, at);
+    }
     const writesText = raw.some((w) => /^<<(?!<)/.test(w)) && outputs.length > 0;
     const document = writesText ? (this.heredocs.shift() ?? null) : null;
     const body = document === null ? this.printed(argv, at) : plainScript(document, at.scope.vars);
     const paths = (w: string) => this.values(w, at)?.map((v) => resolvePath(v, at.scope)) ?? [null];
     for (const change of fileChanges(argv, outputs, paths, body))
       this.changes.push(appends ? this.added(change) : change);
+  }
+
+  /** Does `argv` make no file: a quiet command, or a `source` of a file that is not there? */
+  private quiet(argv: string[], at: Place): boolean {
+    const [head = "", ...args] = argv.map(shellWordValue);
+    if (head !== "source" && head !== ".")
+      return QUIET.has(head) || QUIET_CALL.test([head, ...args].join(" "));
+    const paths = this.values(argv[1], at)?.map((v) => resolvePath(v, at.scope)) ?? [null];
+    return paths.every((path) => path !== null && !existsSync(path));
   }
 
   /** What `echo` or `printf` writes, or null when a word of it is unknown. */
@@ -264,7 +293,15 @@ class Walk {
 
   private unknown(use: ScriptUse, word: string, scope: Scope): void {
     const at = copyScope(scope);
-    this.refs.push({ use, word, path: null, scope: at, changed: null, guarded: false });
+    this.refs.push({
+      use,
+      word,
+      path: null,
+      scope: at,
+      changed: null,
+      guarded: false,
+      first: false,
+    });
   }
 
   private ref(use: ScriptUse, raw: string, at: Place): void {
@@ -279,7 +316,15 @@ class Walk {
       }
       const changed = this.changes.filter((c) => c.path === path || c.path === null).pop() ?? null;
       const guarded = this.guards.has(path);
-      this.refs.push({ use, word, path, scope: copyScope(at.scope), changed, guarded });
+      this.refs.push({
+        use,
+        word,
+        path,
+        scope: copyScope(at.scope),
+        changed,
+        guarded,
+        first: this.first,
+      });
     }
   }
 }
@@ -402,14 +447,16 @@ function codeAfter(args: string[], at: number, startup: string[]): ShellInput {
 
 /**
  * Each script file `texts` run, in order. `texts` share one scope and are read one after the
- * other; `heredocs` are the bodies of the here-documents the first one writes to a file.
+ * other; `heredocs` are the bodies of the here-documents the first one writes to a file, and
+ * `first` says that nothing ran before them.
  */
 export function scriptRefs(
   texts: readonly string[],
   scope: Scope,
   heredocs: readonly string[] = [],
+  first = false,
 ): ScriptRef[] {
-  const walk = new Walk(heredocs);
+  const walk = new Walk(heredocs, first && !RUNS_LATER.test(texts[0] ?? ""));
   texts.forEach((text, i) => walk.text(text, i === 0 ? scope : copyScope(scope), 0));
   return walk.refs;
 }

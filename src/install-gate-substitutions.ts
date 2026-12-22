@@ -12,6 +12,7 @@
  * A quote decides only whether a `)` closes the body. It never hides a `$(`, and a body without a
  * close runs to the end of the text: reading more can only refuse more. Pure.
  */
+import { remembered } from "./install-gate-remembered.js";
 import {
   shellBackticks,
   substitutesNothing,
@@ -170,9 +171,9 @@ function bodiesOf(text: string, openers: string): string[] {
  * (`` echo `echo \`npm i x\`` ``), so such a body is also returned unescaped. Reading more can
  * only block more; the one text not read is what `substitutesNothing` shows to be data.
  */
-export function substitutionBodies(text: string): string[] {
-  return /[(`]/.test(text) && !substitutesNothing(text) ? bodiesOf(text, "$<>") : [];
-}
+export const substitutionBodies = remembered((text) =>
+  /[(`]/.test(text) && !substitutesNothing(text) ? bodiesOf(text, "$<>") : [],
+);
 
 /** The commands an expanding here-document runs: its quotes and `<(…)` are only characters. */
 export function expansionBodies(text: string): string[] {

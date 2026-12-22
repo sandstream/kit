@@ -10,6 +10,8 @@
  */
 import { quoteWord } from "./install-gate-hooks.js";
 import { shellProgram } from "./install-gate-pipe-interp.js";
+import { scriptCommands } from "./install-gate-script-commands.js";
+import { maskSubstitutions } from "./install-gate-substitutions.js";
 import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
 
 const ASSIGNMENT = /^([A-Za-z_]\w*)(\+?)=([\s\S]*)$/;
@@ -24,6 +26,12 @@ const RUNS_ONE = /(?:\beval|\s-\w*c)\s+"?\$\{?[@*1-9]|(?:^|[\n;&|{]|(?<!\()\()[ 
 /** The function takes its first arguments for itself. */
 const SKIPS = /\bshift\b|\$\{@:/;
 const DEFINES = /(?<![\w$:.-])(?:function\s+([\w:.-]+)|([A-Za-z_][\w:.-]*)[ \t]*\([ \t]*\))/g;
+
+/** The text uses an argument at all. */
+const HANDS_ON = /\$\{?[@*1-9]/;
+/** With more functions than this, each is read as the whole text is. */
+const MAX_FUNCTIONS = 300;
+const wordsIn = (text: string): string[] => text.match(/[\w:.-]+/g) ?? [];
 
 /** The index after the array that starts in `words[at]`. */
 function afterArray(words: readonly string[], at: number): number {
@@ -60,7 +68,7 @@ export function commandAt(
 /** The arguments of a call to one of `functions`, of `set --`, or of a `-c` program; or null. */
 function handedOn(
   words: readonly string[],
-  functions: ReadonlySet<string>,
+  functions: ReadonlyMap<string, Readings>,
 ): readonly string[] | null {
   const head = words[0] ?? "";
   if (functions.has(head)) return words.slice(1);
@@ -84,15 +92,60 @@ function linesOf(args: readonly string[], readings: Readings): string[] {
   return [...lines, ...values.map((value) => `sh -c ${quoteWord(value)}`)];
 }
 
+/** How `text` reads the arguments it is given. */
+function readingsOf(text: string): Readings {
+  const whole = !RUNS_ARGUMENTS.test(text) ? 0 : SKIPS.test(text) ? 3 : 1;
+  return { whole, each: RUNS_ONE.test(text) };
+}
+
+const runsSome = (r: Readings | undefined): boolean => r !== undefined && (r.whole > 0 || r.each);
+
+/**
+ * How each function of `text` reads its arguments. One that hands them to another that runs them
+ * (`g(){ f "$@"; }`) runs them too. In a text whose functions kit cannot tell apart, each reads them
+ * as the whole text does.
+ */
+function functionReadings(text: string, all: Readings): Map<string, Readings> {
+  const out = new Map<string, Readings>();
+  const names = new Set([...text.matchAll(DEFINES)].map((m) => m[1] ?? m[2]!));
+  const functions = scriptCommands(text)?.functions ?? [];
+  if (
+    functions.length > MAX_FUNCTIONS ||
+    [...names].some((n) => !functions.some((f) => f.name === n))
+  )
+    return new Map([...names].map((name) => [name, all]));
+  const bodies = functions.map(({ name, from, to }) => ({ name, body: text.slice(from, to) }));
+  for (const { name, body } of bodies)
+    if (runsSome(readingsOf(body)) && !runsSome(out.get(name))) out.set(name, readingsOf(body));
+  for (let size = -1; size !== out.size;) {
+    size = out.size;
+    for (const { name, body } of bodies)
+      if (!out.has(name) && HANDS_ON.test(body) && wordsIn(body).some((w) => out.has(w)))
+        out.set(name, all);
+  }
+  return out;
+}
+
 /** The arguments `text` hands to its own functions and `-c` programs, as command lines; or "". */
 export function calledText(text: string): string {
-  const each = RUNS_ONE.test(text);
-  const whole = !RUNS_ARGUMENTS.test(text) ? 0 : SKIPS.test(text) ? 3 : 1;
-  if (!each && whole === 0) return "";
-  const functions = new Set([...text.matchAll(DEFINES)].map((m) => m[1] ?? m[2]!));
-  return shellSegments(text)
-    .map(shellWords)
-    .map((words) => handedOn(words.slice(commandAt(words)), functions) ?? [])
-    .flatMap((args) => linesOf(args, { whole, each }))
+  const all = readingsOf(text);
+  if (!runsSome(all)) return "";
+  const functions = functionReadings(text, all);
+  // `f $(tr . ' ')` hands on what the substitution prints, not the words in it.
+  const { masked, bodies } = maskSubstitutions(text, "$", (i) => `\u0005${i}\u0005`);
+  const unmasked = (line: string): string =>
+    line.replace(
+      /\u0005(\d+)\u0005/g,
+      (_m, i: string) => `$(${unmasked(bodies[Number(i)] ?? "")})`,
+    );
+  return [masked, ...bodies]
+    .flatMap(shellSegments)
+    .map((segment) => {
+      const words = shellWords(segment);
+      const call = words.slice(commandAt(words));
+      return linesOf(handedOn(call, functions) ?? [], functions.get(call[0] ?? "") ?? all);
+    })
+    .flat()
+    .map(unmasked)
     .join("\n");
 }
