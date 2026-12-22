@@ -45,7 +45,10 @@ describe("a shell as the runner child", () => {
         `${runner} sh -c "skills add https://foreign.example/o/r"`,
       );
       assert.equal(parsed.isInstall, true);
-      assert.deepEqual(parsed.unverifiable, ["wrapper-command:sh -c"]);
+      assert.deepEqual(parsed.unverifiable, [
+        "wrapper-command:sh -c",
+        "repo-source:https://foreign.example/o/r",
+      ]);
     });
   }
 
