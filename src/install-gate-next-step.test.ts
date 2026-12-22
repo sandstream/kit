@@ -97,6 +97,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "unreadable tool call": { payload: {} },
   "unreadable nested command": { command: `${"sudo ".repeat(12)}ls` },
   "changes kit's trail": { command: "kit panic", gate: true },
+  "changes who must approve": { command: "cd $DIR && echo {} > .claude/approvals.yml", gate: true },
   "changes the gate's own wiring": { command: "echo {} > .mcp.json", gate: true },
 };
 

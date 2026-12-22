@@ -3,7 +3,7 @@
  * hook-free shallow clone, `kit scan --strict`, delete, receipt. The remote is a local bare repo;
  * nothing here touches the network.
  */
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -22,6 +22,26 @@ import { pathToFileURL } from "node:url";
 import { EMPTY_SARIF, tool, type Fixture } from "./commands/scan.test-support.js";
 import { githubRepo, triageRepoThenScan } from "./triage-then-scan.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
+
+/**
+ * This file's own temp directory. `cloneDirs` lists it, and in the shared one it also saw the clone
+ * of `triage-then-scan-clone.test.ts`, which runs at the same time.
+ */
+const TEMP_VARS = ["TMPDIR", "TEMP", "TMP"] as const;
+const shared = tmpdir();
+const saved = TEMP_VARS.map((name) => process.env[name]);
+let ownTemp = "";
+before(() => {
+  ownTemp = mkdtempSync(join(shared, "kit-ts-own-"));
+  for (const name of TEMP_VARS) process.env[name] = ownTemp;
+});
+after(() => {
+  TEMP_VARS.forEach((name, i) => {
+    if (saved[i] === undefined) delete process.env[name];
+    else process.env[name] = saved[i];
+  });
+  rmTemp(ownTemp);
+});
 
 const GIT_ENV = {
   ...process.env,
