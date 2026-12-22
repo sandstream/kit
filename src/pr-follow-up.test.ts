@@ -24,7 +24,7 @@ function fixture() {
     baseRefOid: base,
     headRefOid: first,
     headRepository: { nameWithOwner: repo },
-    headRefName: "codex/topic",
+    headRefName: "claude/topic",
     labels: { nodes: [] as { name: string }[], pageInfo: { hasNextPage: false } },
     mergeable: "MERGEABLE",
     mergeStateStatus: "BLOCKED",
@@ -72,8 +72,11 @@ interface Follow {
 const { observe, work } = (await import(
   pathToFileURL(join(action, "follow-up.mjs")).href
 )) as Follow;
-const attempt = (api: Api, run: Launch = () => assert.fail("unexpected launch"), agent = "codex") =>
-  work(api, 12, agent, run, () => true);
+const attempt = (
+  api: Api,
+  run: Launch = () => assert.fail("unexpected launch"),
+  agent = "claude",
+) => work(api, 12, agent, run, () => true);
 
 it("uses only the trusted workflow for observation and bounds each run", () => {
   const yaml = readFileSync(join(root, "workflows", "pr-follow-up.yml"), "utf8");
@@ -100,7 +103,7 @@ it("previews, issues one request, lets the author claim it, then reports green o
   assert.equal(comments.length, 1);
   assert.equal(
     attempt(api, (args) => {
-      assert.equal(args[0], "codex");
+      assert.equal(args[0], "ctx");
       assert.match(args.at(-1)!, /team\/project PR #12/);
       assert.ok(args.at(-1)!.includes(first));
       assert.ok(args.at(-1)!.includes(base));
@@ -128,7 +131,7 @@ it("routes labelled handoffs before branch prefixes and handles conflicts withou
     pr.mergeable = "CONFLICTING";
     status.state = "PENDING";
     assert.equal(observe(api, 12, true).agent, agent);
-    assert.equal(attempt(api), false);
+    assert.equal(attempt(api, undefined, agent === "agy" ? "claude" : "agy"), false);
     assert.equal(
       attempt(
         api,
