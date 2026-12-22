@@ -128,19 +128,30 @@ function cleanRow<T extends object>(row: T): Flagged<T> {
  * The answer for a machine reader (`kit_consult`, `kit consult --json`). ADR titles, ledger items
  * and file names come from the repository and the ledger, so they are STORED DATA: the notice comes
  * first, every string is sanitized as `kit_memory` does, and a row with an injection is flagged.
+ * A path or file name with one sets `files_injection_flagged`.
  */
 export function framedConsultation(answer: Consultation) {
+  const named = { hit: false };
+  const path = answer.path === undefined ? undefined : cleanText(answer.path, named);
+  const files = answer.files.map((file) => cleanText(file, named));
   return {
     notice: STORED_DATA_NOTICE,
     area: cleanRow(answer.area),
-    ...(answer.path !== undefined ? { path: cleanText(answer.path, { hit: false }) } : {}),
+    ...(path === undefined ? {} : { path }),
     adrs: answer.adrs.map(cleanRow),
-    files: answer.files.map((file) => cleanText(file, { hit: false })),
+    files,
+    ...(named.hit ? { files_injection_flagged: true as const } : {}),
     openItems: answer.openItems === null ? null : answer.openItems.map(cleanRow),
   };
 }
 
-/** An error for a reader: it can name a path or an area key from the request. */
-export function framedError(error: string): { error: string } {
-  return { error: cleanText(error, { hit: false }) };
+/** An error for a reader. It can repeat a path or an area key from the request, so it is framed too. */
+export function framedError(error: string) {
+  const flag = { hit: false };
+  const text = cleanText(error, flag);
+  return {
+    notice: STORED_DATA_NOTICE,
+    error: text,
+    ...(flag.hit ? { injection_flagged: true as const } : {}),
+  };
 }
