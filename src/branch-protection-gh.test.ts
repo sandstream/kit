@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it, type TestContext } from "node:test";
-import { checkMergeRule, runBranchProtectionAudit } from "./branch-protection-audit.js";
+import { checkForgeRows, runBranchProtectionAudit } from "./branch-protection-audit.js";
 import { gateStatus } from "./security-types.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 import type { execPinned } from "./vendor-cli-pin.js";
@@ -38,6 +38,8 @@ function fixture(t: TestContext) {
   delete process.env.KIT_AIRGAP;
   return root;
 }
+
+const pulls = base + "/pulls?state=open&sort=created&direction=asc&per_page=30";
 
 function reply(path: string): unknown {
   if (path === "user") return { login: "reader" };
@@ -74,11 +76,12 @@ it("uses the stored gh login, GET and the origin on github.com for both commands
   process.env.GITHUB_TOKEN = "ambient";
   process.env.GH_DEBUG = "api";
   const gh = fakeGh();
-  const [row] = await checkMergeRule(root, undefined, gh.run);
+  const [row] = await checkForgeRows(root, undefined, gh.run);
   assert.equal(row.status, "pass");
+  // The pull request row reads at the same time, over the same login (one `user` request).
   assert.deepEqual(
-    gh.calls.map((c) => c[1].at(-1)),
-    ["user", base, rules, branch + "/protection/required_status_checks"],
+    gh.calls.map((c) => c[1].at(-1)).sort(),
+    [base, branch + "/protection/required_status_checks", pulls, rules, "user"].sort(),
   );
   gh.calls.length = 0;
   const rows = await runBranchProtectionAudit(root, gh.run);
@@ -139,15 +142,16 @@ it("fails closed on missing login, an unexpected identity, redirects and unreada
     [rules, "[" + " ".repeat(1_000_000) + "]"],
   ] as const) {
     const gh = fakeGh((path) => (path === bad ? value : reply(path)));
-    const [row] = await checkMergeRule(root, undefined, gh.run);
+    const [row] = await checkForgeRows(root, undefined, gh.run);
     assert.equal(gateStatus(row), "fail");
     assert.equal(row.didNotRun, true);
-    assert.equal(gh.calls.at(-1)?.[1].at(-1), bad);
+    const asked = gh.calls.map((c) => c[1].at(-1)).filter((path) => path !== pulls);
+    assert.equal(asked.at(-1), bad);
   }
   const error = fakeGh(() => {
     throw new Error("private diagnostic");
   });
-  const [row] = await checkMergeRule(root, undefined, error.run);
+  const [row] = await checkForgeRows(root, undefined, error.run);
   assert.equal(gateStatus(row), "fail");
   assert.doesNotMatch(JSON.stringify(row), /private diagnostic/);
 });
@@ -157,22 +161,22 @@ it("requires a matching opt-in and never replaces an explicit credential or air 
   const gh = fakeGh();
   for (const selected of ["", "other/sample", "*", "team/sample/other"]) {
     process.env.KIT_GITHUB_CLI_REPO = selected;
-    assert.equal((await checkMergeRule(root, undefined, gh.run))[0].didNotRun, true);
+    assert.equal((await checkForgeRows(root, undefined, gh.run))[0].didNotRun, true);
   }
   process.env.KIT_GITHUB_CLI_REPO = repo;
   process.env.KIT_AIRGAP = "1";
-  assert.equal((await checkMergeRule(root, undefined, gh.run))[0].status, "skip");
+  assert.equal((await checkForgeRows(root, undefined, gh.run))[0].status, "skip");
   delete process.env.KIT_AIRGAP;
   for (const setting of ['org = "other"', 'remote = "github.com/team/other"']) {
     writeFileSync(join(root, ".kit.toml"), config + "[context.github]\n" + setting + "\n");
-    assert.equal((await checkMergeRule(root, undefined, gh.run))[0].didNotRun, true);
+    assert.equal((await checkForgeRows(root, undefined, gh.run))[0].didNotRun, true);
   }
   writeFileSync(join(root, ".kit.toml"), config + '[secrets.keys.GITHUB_TOKEN]\nsource = "env"\n');
   delete process.env.GITHUB_TOKEN;
-  assert.equal((await checkMergeRule(root, undefined, gh.run))[0].didNotRun, true);
+  assert.equal((await checkForgeRows(root, undefined, gh.run))[0].didNotRun, true);
   process.env.GITHUB_TOKEN = "declared";
   let reads = 0;
-  const denied = await checkMergeRule(
+  const denied = await checkForgeRows(
     root,
     async () => {
       reads++;
@@ -180,8 +184,11 @@ it("requires a matching opt-in and never replaces an explicit credential or air 
     },
     gh.run,
   );
-  assert.equal(denied[0].didNotRun, true);
-  assert.equal(reads, 1);
+  assert.deepEqual(
+    denied.map((r) => r.didNotRun),
+    [true, true],
+  );
+  assert.equal(reads, 2);
   assert.equal(gh.calls.length, 0);
 });
 
@@ -191,7 +198,20 @@ it("never invokes gh for GitLab or an unsupported host", async (t) => {
   for (const host of ["gitlab.com", "example.invalid"]) {
     execFileSync("git", ["-C", root, "remote", "set-url", "origin", `https://${host}/${repo}.git`]);
     await runBranchProtectionAudit(root, gh.run);
-    await checkMergeRule(root, undefined, gh.run);
+    await checkForgeRows(root, undefined, gh.run);
   }
   assert.equal(gh.calls.length, 0);
+});
+
+it("reads max_ready_prs from [governance.agent] for the pull request row", async (t) => {
+  const root = fixture(t);
+  writeFileSync(join(root, ".kit.toml"), `${config}[governance.agent]\nmax_ready_prs = 1\n`);
+  const gh = fakeGh((path) => {
+    if (path === pulls) return [1, 2].map((number) => ({ number, created_at: "2026-12-20" }));
+    if (/pulls\/\d$/.test(path)) return { mergeable: true, mergeable_state: "clean" };
+    return reply(path);
+  });
+  const row = (await checkForgeRows(root, undefined, gh.run))[1];
+  assert.equal(row?.status, "warn");
+  assert.match(row!.detail, /^2 wait for a person, and the limit is 1/);
 });

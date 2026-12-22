@@ -43,7 +43,7 @@ import {
   sourceConfigurationFlag,
 } from "./install-gate-flags.js";
 import { splitHeredocs } from "./install-gate-heredoc.js";
-
+import { computedSpawnRefusal } from "./install-gate-interp-computed.js";
 import { explainUnverifiable } from "./install-gate-refusals.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
@@ -1173,9 +1173,10 @@ function fetchedCodeRefusal(
   return releaseRefusal(probe.releaseChains ?? [], cwd) ?? skillFolderRefusal(heredocs, cwd);
 }
 
-/** Actions that leave the machine: forge tokens, secrets, wallet value, the metadata service, env files as data. */
-function leavingRefusal(heredocs: { command: string; expansions: string[] }): Refusal | null {
-  return tokenOrValueRefusal(heredocs) ?? exfilRefusal(heredocs);
+/** Actions that leave the machine: tokens, wallet value, secrets, env files; a computed command, which could be any. */
+function leavingRefusal(command: string, heredocs: ReturnType<typeof splitHeredocs>) {
+  const leaving = tokenOrValueRefusal(heredocs) ?? exfilRefusal(heredocs);
+  return leaving ?? computedSpawnRefusal(shellRunTexts(command), command);
 }
 
 /** The first refusal no package triage decides, or null. Text kit cannot read comes first. */
@@ -1189,7 +1190,7 @@ async function policyOf(
     policyRefusal(command, heredocs, cwd) ??
     machineRefusal(heredocs) ??
     refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
-    leavingRefusal(heredocs) ??
+    leavingRefusal(command, heredocs) ??
     (await remotePinRefusal(heredocs, cwd))
   );
 }

@@ -20,6 +20,7 @@ export const GATE_VERBS: ReadonlySet<string> = new Set([
   "gate-egress",
   "gate-fs",
   "gate-limits",
+  "gate-mcp",
 ]);
 
 /**

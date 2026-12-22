@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "smol-toml";
 import { describeUserCodexGate, installUserCodexGate } from "./agent-config-user-codex.js";
-import { codexGateHooks } from "./codex-hook-trust.js";
+import { codexGateHooks, codexKitHooks } from "./codex-hook-trust.js";
 import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
@@ -109,12 +109,12 @@ describe("installUserCodexGate: a second run", () => {
   );
 
   it(
-    "asks for no step once the user config trusts both hooks",
+    "asks for no step once the user config trusts every hook",
     withHome(async (home) => {
       const dir = join(home, ".codex");
       await installUserCodexGate(home, {});
       const text = readFileSync(configOf(dir), "utf-8");
-      const trust = codexGateHooks(text)
+      const trust = codexKitHooks(text)
         .map(
           (h) =>
             `\n[hooks.state.'${configOf(dir)}:pre_tool_use:${h.groupIndex}:${h.handlerIndex}']\ntrusted_hash = "${h.hash}"\n`,

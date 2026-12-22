@@ -83,6 +83,7 @@ import {
   runGateFailClosed,
   denyGateFault,
 } from "./commands/gate.js";
+import { cmdGateMcp } from "./commands/gate-mcp.js";
 import { cmdGuard, cmdGuardObserve } from "./commands/guard.js";
 import { cmdCi } from "./commands/ci.js";
 import { cmdSentinel } from "./commands/sentinel.js";
@@ -960,6 +961,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     stability: "experimental",
     help: "PreToolUse limits-gate: block (exit 2) a tool call once the session passes [governance.agent] max_session_minutes, max_tool_calls_per_session or max_child_agents",
   },
+  "gate-mcp": {
+    handler: cmdGateMcp,
+    stability: "experimental",
+    help: "PreToolUse MCP gate: block (exit 2) an MCP tool call whose arguments hold a private key or a provider token, and forge tools that merge or approve a pull request",
+  },
 };
 
 // Derived surfaces — DO NOT hand-edit; add commands to COMMAND_REGISTRY above.
@@ -999,6 +1005,7 @@ const AUDIENCE_OVERRIDES: Record<string, CommandAudience> = {
   "gate-env": "harness",
   "gate-fs": "harness",
   "gate-limits": "harness",
+  "gate-mcp": "harness",
   "worktree-gates": "harness",
   // Invoked by the ~/.kit/shims wrappers — a protocol surface like the gates,
   // never chosen by a human or an agent.
