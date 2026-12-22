@@ -39,15 +39,14 @@ before(() => {
   for (const d of ["sub", "lib", "t"]) fs.mkdirSync(join(dir, d));
   put("bad.sh", `${BASH}set -e\necho start\n${PUSH}\necho done\n`);
   put("ok.sh", `${BASH}# never run: ${PUSH}\nset -euo pipefail\nnpm test\necho "done"\n`);
-  put("bad", `${BASH}${PUSH}\n`);
-  put("sub/inner.sh", `${BASH}${PUSH}\n`);
+  for (const name of ["bad", "sub/inner.sh"]) put(name, `${BASH}${PUSH}\n`);
   put("calls.sh", `${BASH}cd "$(dirname "$0")"\n./sub/inner.sh\n`);
   put("lib/bad.sh", `f() {\n  ${PUSH}\n}\n`);
   put("evil.sh", `${BASH}npm test\nnpm install evil\n`);
   put("trail.sh", `${BASH}rm .kit-audit.jsonl\n`);
   put("big.sh", `# ${"x".repeat(MAX_SCRIPT_BYTES - 2)}\n`);
   put("array.sh", `${BASH}FILES=(\n  ./bad\n  sub/inner.sh\n)\nA=(./bad.sh ./bad)\necho ok\n`);
-  fs.writeFileSync(join(dir, "notes"), `${PUSH}\n`);
+  for (const name of ["notes", "t/b.sh"]) put(name, `${PUSH}\n`);
   fs.chmodSync(join(dir, "notes"), 0o644);
   const copies = `${BASH}set -e\ncp "$1" "$2"\n`;
   put("copies.sh", `${copies}cp "$2" "$3"\nmv "$3" "$4"\n`);
@@ -60,7 +59,7 @@ before(() => {
   put("grown.sh", `V=${"x".repeat(900)}\necho ${"$V ".repeat(200)}\n`);
   const counted = Array.from({ length: 90 }, (_, i) => `a=$(echo ${i})`).join("\n");
   put("many.sh", `${counted}\nb=$(npm i evil)\n`);
-  put("t/b.sh", `${PUSH}\n`);
+  put("values-push.sh", `V=a\nV=b\nV=c\n${"echo $V\n".repeat(4000)}${PUSH}\n`);
 });
 after(() => rmTemp(dir));
 
@@ -96,7 +95,7 @@ describe("gate-bash warns once of what it cannot read in a script, and passes", 
     ["bash copies.sh a", /: copies\.sh, line 3: skill install: .*\(and 2 more in copies\.sh\)/],
     ["source lib/bad.sh", /line 2: a function that nothing kit read calls cannot be undone: force/],
     ["bash deep.sh", /deep\.sh, line 2: UNREADABLE COMMAND/],
-    ["bash grown.sh", /over 100000 characters/],
+    ["bash grown.sh", /the values of its variables/],
   ];
   for (const [command, why] of cases)
     it(command, async () => {
@@ -119,6 +118,7 @@ describe("a dangerous action is refused whatever kit cannot read around it", () 
   const push: [string, RegExp][] = [
     ["bash copies-then-push.sh", /line 4: /], // after a copy kit cannot resolve
     ["bash deep-push.sh", /line 3: /], // after a line that nests past what kit reads
+    ["bash values-push.sh", /line 4004: /], // where variables make more text than kit reads
     ["bash big-push.sh", /line 1: /], // in the part of a long script that is read
     ["chmod +x notes && ./notes", /line 1: /],
     ['bash -c "cd sub && ./inner.sh"', /line 2: /],
