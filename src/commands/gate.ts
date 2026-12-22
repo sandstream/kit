@@ -132,9 +132,8 @@ function stdoutDeny(message: string): boolean {
 }
 
 /**
- * Allow. `notes` name what the allowed command runs untriaged (install-gate-notes.ts); they go to
- * stderr. `notices` say what kit could not read in the scripts it runs (install-gate-script-files.ts);
- * they go to stderr too, and to the agent where the harness has a channel for it (gate-notice.ts).
+ * Allow. `notes` (what runs untriaged) and `notices` (what kit could not read in a script) go to
+ * stderr; a notice also goes to the agent where the harness has a channel for it (gate-notice.ts).
  */
 function stdoutAllow(notes: readonly string[] = [], notices: readonly string[] = []): boolean {
   for (const note of notes) process.stderr.write(`kit install-gate: note: ${note}\n`);
@@ -559,7 +558,6 @@ async function denyCommand(
   payload: unknown,
 ): Promise<true> {
   await auditGateDeny("gate-bash", reason, payload);
-  // Cline reads stdout JSON and exits 0; Antigravity/Gemini get stdout JSON + exit 2.
   if (stdoutDeny(`kit install-gate: ${withNextStep(reason, refusal, ". ")}`)) return true;
   writeSync(2, `kit install-gate: BLOCKED: ${withNextStep(reason, refusal, "\n")}\n`);
   process.exit(2); // PreToolUse deny
