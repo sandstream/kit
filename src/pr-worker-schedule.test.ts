@@ -26,7 +26,7 @@ describe("pr-worker schedule entries", () => {
   it("launchd: every 300 seconds, in the user's domain, no log of its own", () => {
     const plan = schedulePlan("launchd", entry("/h"));
     const plist = plan.files[0]!.content;
-    assert.match(plan.files[0]!.path, /LaunchAgents.com\.sandstream\.kit-pr-worker\./);
+    assert.ok(plan.files[0]!.path.endsWith("kit-pr-worker.kit-0a1b2c3d-codex.plist"));
     assert.match(plist, /<key>StartInterval<\/key>\s*<integer>300<\/integer>/);
     assert.match(plist, /<string>\/opt\/k&amp;t\/cli\.js<\/string>\s*<string>pr-worker</);
     assert.deepEqual(plan.start.at(-1)!.args.slice(0, 2), ["bootstrap", "gui/501"]);
