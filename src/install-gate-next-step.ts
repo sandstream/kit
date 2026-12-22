@@ -245,6 +245,11 @@ export const NEXT_STEPS = {
   "piped payload": {
     agent: "Write it to a file and read it first, or install from a source kit can triage.",
   },
+  "computed command in inline code": {
+    agent:
+      "Write the command as a literal string in the code, or run it directly as its own shell " +
+      "command, so kit can read it.",
+  },
   "wrapper option": {
     agent: "Use explicit command arguments without this wrapper option.",
   },

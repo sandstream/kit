@@ -10,6 +10,7 @@
  */
 import { interpreterSpawnLiterals } from "./install-gate-interp-spawn.js";
 import { pipedShellLiterals } from "./install-gate-pipe-literal.js";
+import { withVariables } from "./install-gate-shell-vars.js";
 import { substitutionBodies } from "./install-gate-substitutions.js";
 
 // A here-document opener. `(?!<)` keeps this off `<<<` (a here-STRING, handled in
@@ -64,10 +65,7 @@ const HEREDOC_SCRIPT_TARGET = /(?:^|\s)>{1,2}\s*['"]?([^\s'"|;&]+\.(?:sh|bash|zs
  */
 export function splitHeredocs(command: string): { command: string; expansions: string[] } {
   if (!command.includes("<<")) {
-    return {
-      command,
-      expansions: [...pipedShellLiterals(command), ...interpreterSpawnLiterals(command)],
-    };
+    return { command, expansions: literalsIn(command, command) };
   }
   const lines = command.split("\n");
   const kept: string[] = [];
@@ -111,6 +109,18 @@ export function splitHeredocs(command: string): { command: string; expansions: s
     }
   }
   const script = kept.join("\n");
-  const literals = [...pipedShellLiterals(script), ...interpreterSpawnLiterals(script, command)];
-  return { command: script, expansions: [...expansions, ...literals] };
+  return { command: script, expansions: [...expansions, ...literalsIn(script, command)] };
+}
+
+/**
+ * The commands `script` holds as text: piped to a shell, handed to a process call, or in a variable.
+ * `command` is the script with its here-documents.
+ */
+function literalsIn(script: string, command: string): string[] {
+  const texts = [script, ...withVariables(script)];
+  return [
+    ...texts.slice(1),
+    ...texts.flatMap(pipedShellLiterals),
+    ...interpreterSpawnLiterals(script, command),
+  ];
 }
