@@ -34,6 +34,12 @@ const ENGINE_VALUE_OPTIONS = new Set(["-H", "--host", "-c", "--context", "--conf
 const COMPOSE_VALUE_OPTIONS = new Set(["-f", "--file", "-p", "--project-name", "--env-file"])
   .add("--profile")
   .add("--ansi");
+/** `exec` options before the container that take a separate value. */
+const EXEC_VALUE_OPTIONS = new Set(["-e", "--env", "--env-file", "-u", "--user"])
+  .add("-w")
+  .add("--workdir")
+  .add("--index")
+  .add("--detach-keys");
 /** ssh options that take a value (OpenSSH `ssh(1)` synopsis). */
 const SSH_VALUE_LETTERS = "BbcDEeFIiJLlmOoPpQRSWw";
 
@@ -50,20 +56,29 @@ function firstWord(args: readonly string[], valued: ReadonlySet<string>, from = 
   return -1;
 }
 
+/**
+ * The words after `exec|run` at `at`. After `exec` the container or service comes first and is no
+ * command: `docker compose exec agent rm -f x` runs `rm`, not an `agent` program with `-f`.
+ */
+function inside(args: readonly string[], at: number): string[] {
+  const container = args[at] === "exec" ? firstWord(args, EXEC_VALUE_OPTIONS, at + 1) : -1;
+  return args.filter((_, i) => i > at && i !== container);
+}
+
 /** `compose [opts] exec|run …`: the words after `exec|run`. */
 function compose(args: readonly string[]): RemoteCommand | null {
   const at = firstWord(args, COMPOSE_VALUE_OPTIONS);
-  return at >= 0 && RUNS.has(args[at]!) ? { words: args.slice(at + 1) } : null;
+  return at >= 0 && RUNS.has(args[at]!) ? { words: inside(args, at) } : null;
 }
 
 /** `docker [opts] exec|run …`, `docker container exec|run …` and `docker compose exec|run …`. */
 function engine(args: readonly string[]): RemoteCommand | null {
   const at = firstWord(args, ENGINE_VALUE_OPTIONS);
   const sub = at < 0 ? "" : args[at]!;
-  if (RUNS.has(sub)) return { words: args.slice(at + 1) };
+  if (RUNS.has(sub)) return { words: inside(args, at) };
   if (sub === "compose") return compose(args.slice(at + 1));
   const next = sub === "container" ? firstWord(args, ENGINE_VALUE_OPTIONS, at + 1) : -1;
-  return next >= 0 && RUNS.has(args[next]!) ? { words: args.slice(next + 1) } : null;
+  return next >= 0 && RUNS.has(args[next]!) ? { words: inside(args, next) } : null;
 }
 
 /** `kubectl … exec|run … -- <cmd …>`: without `--`, kubectl starts no command of the agent's. */

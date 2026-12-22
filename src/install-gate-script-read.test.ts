@@ -22,8 +22,9 @@ it("reads a script, and says why it cannot", () => {
     };
     assert.equal(readScript(put("a.sh", "echo\n"), "shell").kind, "text");
     assert.equal(readScript(put("full.sh", "#".repeat(MAX_SCRIPT_BYTES)), "shell").kind, "text");
-    const big = readScript(put("big.sh", "#".repeat(MAX_SCRIPT_BYTES + 1)), "shell");
-    assert.deepEqual(big, { kind: "unreadable", why: "is larger than 64 KiB" });
+    const long = readScript(put("big.sh", "echo a\n".repeat(20_000)), "shell");
+    assert.ok(long.kind === "text" && long.cut !== null);
+    assert.ok(long.text.length <= MAX_SCRIPT_BYTES && long.text.endsWith("\necho a"));
     assert.equal(readScript(put("nul", "a\0b"), "shell").kind, "unreadable");
     assert.equal(readScript(join(dir, "nul"), "direct").kind, "skip");
     assert.equal(readScript(put("x", "#!/usr/bin/env node\n"), "direct").kind, "skip");

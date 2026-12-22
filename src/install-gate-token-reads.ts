@@ -47,6 +47,8 @@ import { ghTokenRefusal } from "./gh-token-actions.js";
 import { homeCredentialStoreInCode, isHomeCredentialStore } from "./home-credential-stores.js";
 import { bin } from "./install-gate-hooks.js";
 import type { Refusal } from "./install-gate-next-step.js";
+import { inScriptFile, warnsOnly } from "./install-gate-script-rule.js";
+import { shellPipelines } from "./install-gate-words.js";
 
 /**
  * The forge and CI tokens a session may hold. kit had no list of secret environment names to
@@ -67,6 +69,8 @@ export interface TokenRead {
   named: string;
   /** A home credential store (a private key or cloud credential), not a forge token. */
   store?: boolean;
+  /** Only a filter's pattern names a token: what it reads on standard input is not known. */
+  guess?: true;
 }
 
 const NAMES = FORGE_TOKENS.join("|");
@@ -178,9 +182,14 @@ function filterPattern(head: string, args: string[]): { pattern: string; stdin: 
 /** A filter on standard input whose pattern names a forge token (`env | grep GH_TOKEN`). */
 function filterRead(head: string, args: string[]): TokenRead | null {
   const found = filterPattern(head, args);
-  if (!found?.stdin) return null;
+  // `grep -q` prints nothing: it only answers whether the name is there.
+  const quiet =
+    /^[ef]?grep$/.test(head) && args.some((a) => /^(-[A-Za-z]*q[A-Za-z]*|--quiet)$/.test(a));
+  if (!found?.stdin || quiet) return null;
   const pieces = found.pattern.split(/\\?\||\s+/);
-  return pieces.some(namesToken) ? hit(`${head} ${found.pattern} (on standard input)`) : null;
+  return pieces.some(namesToken)
+    ? { ...hit(`${head} ${found.pattern} (on standard input)`), guess: true }
+    : null;
 }
 
 const CONFIG_WRITES =
@@ -273,11 +282,24 @@ export function tokenRead(command: string | readonly string[]): TokenRead | null
     const redirected = redirectRead(command);
     if (redirected) return redirected;
   }
+  const known = typeof command !== "string" || !inScriptFile() || filtersEnvironment(command);
   return readThroughCarriers(command, {
     isTarget: (word) => TARGETS.has(bin(word)),
-    read: (head, args) => commandRead(bin(head), args),
+    read: (head, args) => {
+      const found = commandRead(bin(head), args);
+      const unread = !known && found?.guess === true;
+      return unread && warnsOnly({ ...tokenRefusal(found), unread }) ? null : found;
+    },
   });
 }
+
+/** `env | grep …`, `docker exec c env | sed …`, `cat /proc/1/environ | …`: a filter fed the environment. */
+const filtersEnvironment = (command: string): boolean =>
+  shellPipelines(command).some((stages) =>
+    stages
+      .slice(0, -1)
+      .some((stage) => /(?:^|[\s/"])(?:env|printenv|environ)["']?(?:\s|$)/.test(stage)),
+  );
 
 /** The gate's refusal for `decideBashGate`, read from the command with data-only here-documents removed. */
 export function tokenReadRefusal(heredocs: {
@@ -287,13 +309,15 @@ export function tokenReadRefusal(heredocs: {
   const found = [heredocs.command, ...heredocs.expansions].map((c) => tokenRead(c)).find(Boolean);
   if (!found) return null;
   if (found.store) return credentialStoreRefusal(found.named);
-  return {
-    reason:
-      `prints a forge token or the file that stores one (${found.named}); the token reaches the ` +
-      "transcript and every log of it, as with `gh auth token` (fail-closed)",
-    refusal: "reads a forge token",
-  };
+  return tokenRefusal(found);
 }
+
+const tokenRefusal = (found: TokenRead): Refusal => ({
+  reason:
+    `prints a forge token or the file that stores one (${found.named}); the token reaches the ` +
+    "transcript and every log of it, as with `gh auth token` (fail-closed)",
+  refusal: "reads a forge token",
+});
 
 /** The refusal for reading a home credential store (`what` names the command or the tool call). */
 export function credentialStoreRefusal(what: string): Refusal {

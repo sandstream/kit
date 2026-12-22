@@ -178,6 +178,8 @@ function makeFixture(): string {
   // The script rows: one file whose line is refused as a command, one that only runs tests.
   const push = ["git", "push", "--force", "origin", "main"].join(" ");
   writeFileSync(join(dir, "force-push.sh"), `#!/usr/bin/env bash\nset -e\n${push}\n`);
+  writeFileSync(join(dir, "copy-only.sh"), 'cp "$1" "$2"\n');
+  writeFileSync(join(dir, "copy-then-push.sh"), `cp "$1" "$2"\n${push}\n`);
   writeFileSync(join(dir, "tests-only.sh"), "#!/usr/bin/env bash\nset -e\nnpm test\n");
   return dir;
 }

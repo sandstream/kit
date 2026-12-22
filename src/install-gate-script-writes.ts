@@ -3,8 +3,8 @@
  *
  * kit reads a script when the command is still pending. `curl -o x.sh … && bash x.sh`,
  * `sed -i … x.sh; ./x.sh` and `git pull && ./x.sh` run a file whose text differs from the one kit
- * would read, so the reader needs to know. A here-document written whole to the file is the
- * exception: its text is in the command.
+ * would read, so the reader needs to know. Text the command itself holds is the exception: a
+ * here-document, `echo` or `printf` written to the file, and more of the same added with `>>`.
  *
  * Read: redirections, the commands below that write a file they name, and the commands that
  * rewrite a tree (`git checkout`, `tar x`, `unzip`, `rsync`, …). Declared limit: any other program
@@ -79,7 +79,7 @@ function writtenWords(name: string, args: string[]): string[] {
 
 /**
  * The changes one command makes. `argv` and `outputs` (its redirections) are raw words, `at`
- * resolves one to the paths it can name, and `body` is the here-document it writes, if any.
+ * resolves one to the paths it can name, and `body` is the text it writes, if the command holds it.
  */
 export function fileChanges(
   argv: string[],
@@ -97,7 +97,8 @@ export function fileChanges(
   };
   const tree = treeChange(name, args.map(shellWordValue));
   if (tree) out.push({ path: null, by: tree, body: null });
-  const whole = name === "cat" && args.length === 0 && outputs.length === 1 ? body : null;
+  const held = name === "echo" || name === "printf" || (name === "cat" && args.length === 0);
+  const whole = held && outputs.length === 1 ? body : null;
   for (const word of outputs) add(at(word), whole);
   for (const word of writtenWords(name, args)) add(at(word));
   if (PLACERS.has(name)) {

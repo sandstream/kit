@@ -62,13 +62,16 @@ function printfText(args: string[]): string | null {
   return unescape(out);
 }
 
+/** The text `echo` or `printf` writes for these argument values, or null for another command. */
+export function printedText(name: string, args: string[]): string | null {
+  if (name === "echo") return echoText(args);
+  return name === "printf" ? printfText(args) : null;
+}
+
 /** The text an `echo` or `printf` stage writes, or null for any other stage. */
 function literalOf(text: string): string | null {
   const [head, ...args] = stageWords(text);
-  if (head === undefined) return null;
-  const name = bin(head);
-  if (name === "echo") return echoText(args);
-  return name === "printf" ? printfText(args) : null;
+  return head === undefined ? null : printedText(bin(head), args);
 }
 
 const XARGS_VALUE = /^-[dEILnPsa]$/;

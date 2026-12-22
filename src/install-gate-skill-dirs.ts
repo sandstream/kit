@@ -22,6 +22,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
+import { warnsOnly } from "./install-gate-script-rule.js";
 import { ownerRepoArg } from "./install-gate-repos.js";
 import { windowsShellBodies } from "./install-gate-shells.js";
 import { shellSegments, substitutionBodies } from "./install-gate-words.js";
@@ -308,7 +309,9 @@ export function skillFolderRefusal(
     for (const copy of skillFolderCopies(text, cwd, home, env)) {
       const named = short(copy.named);
       if (copy.into === null) {
-        return `skill install: cannot resolve where \`${named}\` writes, so it may be a skills folder. Use a literal path (fail-closed)`;
+        const reason = `skill install: cannot resolve where \`${named}\` writes, so it may be a skills folder. Use a literal path (fail-closed)`;
+        if (warnsOnly({ reason, refusal: "untriaged code", unread: true })) continue;
+        return reason;
       }
       const ctx = { dirs: copy.dirs, home, env };
       const receipts = cwd ? skillReceipts(cwd) : [];

@@ -7,6 +7,7 @@
  * reader for the Cline stdout-JSON contract) is used only here, so it stays
  * module-private.
  */
+import { allowReply } from "../gate-notice.js";
 import { writeSync } from "node:fs";
 import type { BashGateVerdict } from "../install-gate.js";
 import { withNextStep, type RefusalClass } from "../install-gate-next-step.js";
@@ -75,12 +76,12 @@ export async function cmdGateBash(): Promise<boolean> {
   }
   const passed = await gateEachCommand(commands, payload);
   if (passed === true) return true;
-  const { checked, notes } = passed;
+  const { checked, notes, notices } = passed;
   const { writePassWarnings } = await import("../triage-warnings.js");
   // Low-signal warnings fold into one line per kind unless a person asks for every line.
   const fold = process.env.KIT_GATE_VERBOSE !== "1";
   await writePassWarnings("kit install-gate", checked, fold, runnerTools(commands));
-  return stdoutAllow(notes);
+  return stdoutAllow(notes, notices);
 }
 
 /**
@@ -131,17 +132,15 @@ function stdoutDeny(message: string): boolean {
 }
 
 /**
- * Allow. Antigravity requires a `decision` on every PreToolUse reply, and Cursor a `permission`.
- * `notes` name what the allowed command runs untriaged (install-gate-notes.ts); they go to stderr,
- * never to the stdout verdict.
+ * Allow. `notes` name what the allowed command runs untriaged (install-gate-notes.ts); they go to
+ * stderr. `notices` say what kit could not read in the scripts it runs (install-gate-script-files.ts);
+ * they go to stderr too, and to the agent where the harness has a channel for it (gate-notice.ts).
  */
-function stdoutAllow(notes: readonly string[] = []): boolean {
+function stdoutAllow(notes: readonly string[] = [], notices: readonly string[] = []): boolean {
   for (const note of notes) process.stderr.write(`kit install-gate: note: ${note}\n`);
-  const format = gateFormat();
-  if (format === "antigravity") console.log(JSON.stringify({ decision: "allow" }));
-  // Cursor with failClosed: true treats a hook with no output as failed and blocks the call
-  // (cursor.com/docs/agent/hooks), so its allow is an explicit verdict. Deny stays exit 2.
-  else if (format === "cursor") console.log(JSON.stringify({ permission: "allow" }));
+  for (const notice of notices) process.stderr.write(`kit install-gate: notice: ${notice}\n`);
+  const reply = allowReply(gateFormat(), notices.join("\n"));
+  if (reply) console.log(JSON.stringify(reply));
   return true;
 }
 
@@ -559,13 +558,14 @@ function gateFormat(): string {
 async function gateEachCommand(
   commands: string[],
   payload: unknown,
-): Promise<true | { checked: BashGateVerdict["checked"]; notes: string[] }> {
+): Promise<true | (Pick<BashGateVerdict, "checked"> & { notes: string[]; notices: string[] })> {
   const { decideBashGate } = await import("../install-gate.js");
   const { untriagedScriptsMode } = await import("../install-gate-untriaged.js");
   const untriaged = await untriagedScriptsMode(process.cwd()); // [policy].untriaged_scripts
   const { homedir } = await import("node:os");
   const { selfProtectCommandRefusal } = await import("../gate-self-protect.js");
   const notes: string[] = [];
+  const notices: string[] = [];
   const checked: Awaited<ReturnType<typeof decideBashGate>>["checked"] = [];
   // Each command alone, then the list as one script: a `cd` or an `export` in one command
   // changes what the next one does, and only the script form keeps that context.
@@ -589,8 +589,9 @@ async function gateEachCommand(
     if (i >= commands.length) break; // the script repeats the notes of its commands
     checked.push(...verdict.checked);
     notes.push(...(verdict.notes ?? []));
+    if (verdict.notice) notices.push(verdict.notice);
   }
   const { maybeAskGateBash } = await import("../gate-ask-policy.js");
   if (await maybeAskGateBash(commands, gateFormat(), sessionIdOf(payload))) return true;
-  return { checked, notes };
+  return { checked, notes, notices };
 }

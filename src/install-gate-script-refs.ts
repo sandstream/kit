@@ -12,6 +12,7 @@
  * names `install-gate-script-paths` reads.
  */
 import { bin, SHELLS } from "./install-gate-hooks.js";
+import { printedText } from "./install-gate-pipe-literal.js";
 import { findExecClauses } from "./install-gate-find-exec.js";
 import { expandWord, resolvePath, type Scope } from "./install-gate-script-paths.js";
 import {
@@ -22,6 +23,7 @@ import {
   withoutCasePatterns,
   type Masked,
 } from "./install-gate-script-subs.js";
+import { plainScript } from "./install-gate-script-text.js";
 import { fileChanges, type FileChange } from "./install-gate-script-writes.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import { shellPipelines, shellWords, shellWordValue } from "./install-gate-words.js";
@@ -113,14 +115,32 @@ class Walk {
     while (i < raw.length && KEYWORDS.has(raw[i]!)) i++;
     if (raw[i] === "for") return this.loop(raw.slice(i + 1), at);
     i = this.assignments(raw, i, at);
-    const { argv: words, inputs, outputs } = redirections(raw.slice(i));
+    const { argv: words, inputs, outputs, appends } = redirections(raw.slice(i));
     const { length } = unwrapCommandWrappers(words.map(shellWordValue)).argv;
     const argv = words.slice(words.length - length);
     if (argv.length > 0) this.run({ argv, inputs, before }, at);
     const writesText = raw.some((w) => /^<<(?!<)/.test(w)) && outputs.length > 0;
-    const body = writesText ? (this.heredocs.shift() ?? null) : null;
+    const document = writesText ? (this.heredocs.shift() ?? null) : null;
+    const body = document === null ? this.printed(argv, at) : plainScript(document, at.scope.vars);
     const paths = (w: string) => this.values(w, at)?.map((v) => resolvePath(v, at.scope)) ?? [null];
-    this.changes.push(...fileChanges(argv, outputs, paths, body));
+    for (const change of fileChanges(argv, outputs, paths, body))
+      this.changes.push(appends ? this.added(change) : change);
+  }
+
+  /** What `echo` or `printf` writes, or null when a word of it is unknown. */
+  private printed(argv: string[], at: Place): string | null {
+    const values = argv.slice(1).map((w) => this.values(w, at));
+    if (argv.length === 0 || !values.every((v) => v?.length === 1)) return null;
+    const args = values.map((v) => v![0]!);
+    const name = bin(shellWordValue(argv[0]!));
+    return printedText(name, args)?.concat(name === "echo" && args[0] !== "-n" ? "\n" : "") ?? null;
+  }
+
+  /** `>>`: the text goes after what the command wrote to the file before, when kit knows that. */
+  private added(change: FileChange): FileChange {
+    const before = this.changes.filter((c) => c.path === change.path).pop()?.body ?? null;
+    const known = change.path !== null && change.body !== null && before !== null;
+    return { ...change, body: known ? before + change.body : null };
   }
 
   private values(raw: string | undefined, at: Place): string[] | null {
@@ -293,10 +313,19 @@ function grouped(words: string[]): Grouped {
 }
 
 /** A command's words, and the files its redirections read and write, raw. */
-function redirections(raw: string[]): { argv: string[]; inputs: string[]; outputs: string[] } {
+interface Redirected {
+  argv: string[];
+  inputs: string[];
+  outputs: string[];
+  /** One of the writes is `>>`. */
+  appends: boolean;
+}
+
+function redirections(raw: string[]): Redirected {
   const argv: string[] = [];
   const inputs: string[] = [];
   const outputs: string[] = [];
+  let appends = false;
   for (let i = 0; i < raw.length; i++) {
     const m = /^(\d*|&)(<<<|<<-?|<>|<|>>|>\||>)(&?)([\s\S]*)$/.exec(raw[i]!);
     if (!m) {
@@ -308,8 +337,9 @@ function redirections(raw: string[]): { argv: string[]; inputs: string[]; output
     if (target === undefined || m[2]!.startsWith("<<")) continue;
     if (m[2] === "<" && (m[1] === "" || m[1] === "0")) inputs.push(target);
     else if (m[2] !== "<") outputs.push(target);
+    appends ||= m[2] === ">>";
   }
-  return { argv, inputs, outputs };
+  return { argv, inputs, outputs, appends };
 }
 
 /** The files a `cat a b` stage writes into the pipe. */

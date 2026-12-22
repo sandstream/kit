@@ -50,7 +50,7 @@ before(() => {
   put("calls.sh", `${BASH}cd "$(dirname "$0")"\n./sub/inner.sh\n`);
   put(
     "self-dir.sh",
-    `${BASH}D="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"\n. "$D/lib/bad.sh"\n`,
+    `${BASH}D="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"\n. "$D/lib/bad.sh"\nf\n`,
   );
   put("lib/bad.sh", `f() {\n  ${PUSH}\n}\n`);
   put("var.sh", `${BASH}F=--force\ngit push $F origin main\n`);
@@ -69,6 +69,15 @@ before(() => {
   put("array.sh", `${BASH}FILES=(\n  ./bad\n  sub/inner.sh\n)\nA=(./bad.sh ./bad)\necho ok\n`);
   writeFileSync(join(dir, "notes"), `${PUSH}\n`);
   chmodSync(join(dir, "notes"), 0o644);
+  const copies = `${BASH}set -e\ncp "$1" "$2"\n`;
+  put("copies.sh", `${copies}cp "$2" "$3"\nmv "$3" "$4"\n`);
+  put("copies-then-push.sh", `${copies}${PUSH}\n`);
+  put("writes.sh", `${BASH}sed -i s/a/b/ gen.sh\nbash gen.sh\n`);
+  put("big-push.sh", `${PUSH}\n${"echo a\n".repeat(MAX_SCRIPT_BYTES / 7)}`);
+  put("cds.sh", "cd a;".repeat(600));
+  put("grown.sh", `V=${"x".repeat(900)}\necho ${"$V ".repeat(200)}\n`);
+  const counted = Array.from({ length: 90 }, (_, i) => `a=$(echo ${i})`).join("\n");
+  put("many.sh", `${counted}\nb=$(npm i evil)\n`);
   put("t/b.sh", `${PUSH}\n`);
 });
 after(() => rmTemp(dir));
@@ -121,52 +130,68 @@ const posix = {
   skip: process.platform === "win32" && "file modes, FIFOs and unprivileged symlinks are POSIX",
 };
 
-describe("gate-bash refuses a script it cannot read", () => {
-  const cases: [string, RegExp][] = [
-    ["bash big.sh", /larger than 64 KiB/],
-    ["bash /dev/stdin", /not a regular file|cannot be opened|does not exist/],
-    ["ls *.sh | xargs -n1 bash", /path kit cannot read/],
-    ["find . -name '*.sh' -exec bash {} \\;", /path kit cannot read/],
-    ["git checkout topic && bash ok.sh", /changed by `git checkout` earlier/],
-    ["bash deep0.sh", /nested more than/],
-  ];
-  for (const [command, why] of cases) {
-    it(`refuses ${command}`, async () => {
-      const verdict = await decide(command);
-      assert.equal(verdict.block && verdict.refusal, "script kit cannot read", verdict.reason);
-      assert.match(verdict.reason, why);
-    });
-  }
+/** The one notice of an allowed command, or why it was refused. */
+const notice = async (command: string) => {
+  const verdict = await decide(command);
+  return verdict.block ? `refused: ${verdict.reason}` : (verdict.notice ?? "");
+};
 
-  it("reads a file without the mode bit only when the command sets it", posix, async () => {
-    assert.equal((await decide("./notes")).block, false); // the shell answers "Permission denied"
-    assert.match((await decide("chmod +x notes && ./notes")).reason, /notes, line 1/);
-  });
+describe("gate-bash warns once of what it cannot read in a script, and passes", () => {
+  const cases: [string, RegExp][] = [
+    ["bash big.sh", /big\.sh is larger than 64 KiB/],
+    ["bash /dev/stdin", /not a regular file|cannot be opened|does not exist/],
+    ["bash absent.sh", /absent\.sh does not exist yet/],
+    ["ls *.sh | xargs -n1 bash", /path kit cannot tell/],
+    ["git checkout topic && bash ok.sh", /changed by `git checkout`/],
+    ["bash deep0.sh", /nested more than/],
+    ["bash copies.sh a", /: copies\.sh, line 3: skill install: .*\(and 2 more in copies\.sh\)/],
+    ["source lib/bad.sh", /line 2: a function that nothing kit read calls cannot be undone: force/],
+    ["bash cds.sh", /changes directory more than/],
+    ["bash grown.sh", /over 100000 characters/],
+  ];
+  for (const [command, why] of cases)
+    it(command, async () => {
+      const said = await notice(command);
+      assert.match(said, /^kit did not refuse this command/);
+      assert.match(said, why);
+    });
 
   it("follows a symlink, and never waits on a FIFO", posix, async () => {
     assert.equal(spawnSync("mkfifo", [join(dir, "pipe.sh")]).status, 0);
-    assert.match((await decide("./pipe.sh")).reason, /not a regular file/);
     symlinkSync(join(dir, "bad.sh"), join(dir, "link.sh"));
     symlinkSync("/dev/zero", join(dir, "zero.sh"));
     assert.match((await decide("bash link.sh")).reason, /link\.sh, line 4/);
-    assert.match((await decide("bash zero.sh")).reason, /not a regular file/);
+    for (const name of ["pipe.sh", "zero.sh"])
+      assert.match(await notice(`./${name}`), /not a regular file/);
   });
 });
 
-it("refuses a script that would be read only in part, and reads past any count", async () => {
-  const wide = "x".repeat(900);
-  put("grown.sh", `V=${wide}\necho ${"$V ".repeat(200)}\n${PUSH}\n`);
-  put("cds.sh", "cd a;".repeat(600));
-  put("line.sh", `cmd /c "echo ${"x".repeat(5_000)} & ${PUSH}"\n`);
-  put(
-    "many.sh",
-    `${Array.from({ length: 90 }, (_, i) => `a=$(echo ${i})`).join("\n")}\nb=$(npm i evil)\n`,
-  );
-  assert.match((await decide("bash grown.sh")).reason, /over 100000 characters/);
-  assert.match((await decide("bash line.sh")).reason, /too long to read/);
-  assert.match((await decide("bash cds.sh")).reason, /changes directory more than/);
-  assert.match((await decide("bash many.sh")).reason, /^many\.sh, line 91: /);
-  assert.match((await decide(`bash ok.sh #${wide.repeat(120)}`)).reason, /over 100000/);
+describe("a dangerous action is refused whatever kit cannot read around it", () => {
+  const push: [string, RegExp][] = [
+    ["bash copies-then-push.sh", /line 4: /], // after a copy kit cannot resolve
+    ["bash big-push.sh", /line 1: /], // in the part of a long script that is read
+    ["chmod +x notes && ./notes", /line 1: /],
+    [`echo '${PUSH}' > ok.sh; bash ok.sh`, /ok\.sh, line 1: /],
+    [`printf '#!/bin/sh\n' > n.sh; echo "${PUSH}" >> n.sh; sh n.sh`, /n\.sh, line 2: /],
+  ];
+  for (const [command, where] of push)
+    it(command, async () => {
+      const verdict = await decide(command);
+      assert.equal(verdict.block && verdict.refusal, "force push", verdict.reason);
+      assert.match(verdict.reason, where);
+    });
+
+  it("reads past any number of nested commands", async () => {
+    assert.match((await decide("bash many.sh")).reason, /^many\.sh, line 91: /);
+  });
+
+  it("refuses a script the typed command writes first, and warns of it inside a script", async () => {
+    for (const write of ["sed -i s/a/b/ ok.sh", "cp t/b.sh ok.sh", 'echo "$X" > ok.sh']) {
+      const verdict = await decide(`${write}; bash ok.sh`);
+      assert.equal(verdict.block && verdict.refusal, "script the command writes first", write);
+    }
+    assert.match(await notice("bash writes.sh"), /changed by `sed` before it runs/);
+  });
 });
 
 describe("what gate-bash still passes", () => {
@@ -190,6 +215,10 @@ describe("what gate-bash still passes", () => {
       assert.equal(verdict.block, false, verdict.reason);
     });
   }
+
+  it("says nothing of a missing file the text tests for", async () => {
+    assert.equal(await notice("[ -f absent.sh ] && . ./absent.sh"), "");
+  });
 
   it("reads no file without a directory to read it from", async () => {
     assert.equal((await decideBashGate("bash bad.sh", deps)).block, false);

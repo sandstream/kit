@@ -106,3 +106,34 @@ class Copy {
 export function plainScript(text: string, vars: ReadonlyMap<string, string[] | null>): string {
   return new Copy(text, vars).run();
 }
+
+/** A function on lines of its own: its indent, its name, and its body up to the `}` at that indent. */
+const FUNCTION = /^([ \t]*)(?:function[ \t]+)?([\w:.-]+)[ \t]*\(\)[ \t]*\{[^\n]*\n[\s\S]*?\n\1\}/gm;
+
+/**
+ * `text` with the functions blanked that nothing calls: no other word in `all`, the typed command
+ * and every script it runs, is the function's name. A function only an uncalled one names goes too.
+ * Lines keep their numbers.
+ */
+export function withoutUncalled(text: string, all: readonly string[]): string {
+  const functions = [...text.matchAll(FUNCTION)].map((m) => ({ body: m[0], name: m[2]! }));
+  const words = new Map<string, number>();
+  const count = (part: string, by: number) => {
+    for (const [word] of part.matchAll(/[\w:.-]+/g)) words.set(word, (words.get(word) ?? 0) + by);
+  };
+  for (const part of all) count(part, 1);
+  let left = text;
+  for (let gone = true; gone;) {
+    gone = false;
+    for (const { body, name } of functions.splice(0)) {
+      const own = [...body.matchAll(/[\w:.-]+/g)].filter(([word]) => word === name).length;
+      if ((words.get(name) ?? 0) > own) functions.push({ body, name });
+      else {
+        gone = true;
+        count(body, -1);
+        left = left.replace(body, () => body.replace(/[^\n]/g, " "));
+      }
+    }
+  }
+  return left;
+}

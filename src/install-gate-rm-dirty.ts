@@ -122,13 +122,18 @@ export function dirtyRemoval(
 ): Irreversible | null {
   if (!dirs) return null;
   const known = [...new Set(dirs.filter((d): d is string => d !== null).map((d) => resolve(d)))];
+  // Changes git names come before a path it could not answer for.
+  let unread: Irreversible | null = null;
   for (const target of targets.slice(0, MAX_PATHS)) {
     for (const dir of known) {
       const files = changedUnder(dir, target);
       const named = `rm -r ${target}`;
-      if (files === null) return refusal(named, UNREAD);
+      if (files === null) {
+        unread ??= { ...refusal(named, UNREAD), unread: true };
+        continue;
+      }
       if (files.length > 0) return refusal(named, changedDetail(files));
     }
   }
-  return null;
+  return unread;
 }

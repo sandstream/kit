@@ -30,6 +30,7 @@
  *
  * Read without execution, through the carriers in `gate-bash-carriers`.
  */
+import { warnsOnly } from "./install-gate-script-rule.js";
 import { readThroughCarriers } from "./gate-bash-carriers.js";
 import { bin } from "./install-gate-hooks.js";
 import {
@@ -307,12 +308,18 @@ export function remotePinFinding(
       for (const claim of claims)
         for (const dir of where) {
           const found = foreignHost(claim, dir, allowed);
-          if (found) return found;
+          if (found && !warnsOnly(asRefusal(found))) return found;
         }
       return null;
     },
   });
 }
+
+const asRefusal = (found: RemotePinFinding): Refusal => ({
+  reason: remotePinReason(found),
+  refusal: "reaches a host other than origin's",
+  ...(found.host === UNREAD_HOST ? { unread: true } : {}),
+});
 
 /** The hosts the project's signed `[scope].egress` allows; [] without a verified scope. */
 async function signedEgressAllow(cwd: string): Promise<string[]> {
@@ -351,7 +358,5 @@ export async function remotePinRefusal(
   const inScope = (host: string) => host !== UNREAD_HOST && checkEgress(host, { allow }).ok;
   const found =
     allow.length === 0 ? first : texts.map((t) => remotePinFinding(t, cwd, inScope)).find(Boolean);
-  return found
-    ? { reason: remotePinReason(found), refusal: "reaches a host other than origin's" }
-    : null;
+  return found ? asRefusal(found) : null;
 }

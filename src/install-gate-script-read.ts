@@ -3,7 +3,7 @@
  *
  * The file is read the way the shell would open it (a symlink is followed to its target), with
  * three bounds: it is opened without blocking and must be a regular file, so a FIFO or a device
- * never hangs the hook; at most `MAX_SCRIPT_BYTES` are read (the owner, 2026-12-21); and a NUL
+ * never hangs the hook; at most `MAX_SCRIPT_BYTES` are read (the owner, 2026-12-21), and a longer one is cut there; and a NUL
  * byte means it is not text.
  */
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
@@ -14,10 +14,22 @@ export const MAX_SCRIPT_BYTES = 64 * 1024;
 
 /** `text`: the script. `skip`: not a shell script, so not this gate's. `why`: cannot be read. */
 export type ScriptRead =
-  | { kind: "text"; text: string; real: string }
+  | { kind: "text"; text: string; real: string; cut: string | null }
   | { kind: "skip" }
   | { kind: "missing" }
   | { kind: "unreadable"; why: string };
+
+/** The first `MAX_SCRIPT_BYTES` of a script, up to its last whole line, and what was left out. */
+export function cutToSize(script: Buffer | string): { text: string; cut: string | null } {
+  const bytes = Buffer.from(script);
+  if (bytes.length <= MAX_SCRIPT_BYTES) return { text: bytes.toString("utf8"), cut: null };
+  const end = bytes.lastIndexOf("\n", MAX_SCRIPT_BYTES - 1);
+  const text = bytes.subarray(0, end < 0 ? MAX_SCRIPT_BYTES : end).toString("utf8");
+  return {
+    text,
+    cut: `is larger than ${MAX_SCRIPT_BYTES / 1024} KiB, and only its start was read`,
+  };
+}
 
 const unreadable = (why: string): ScriptRead => ({ kind: "unreadable", why });
 
@@ -67,10 +79,8 @@ function readOpened(path: string, use: ScriptUse, chmod: boolean): ScriptRead {
     const bytes = readBounded(fd);
     if (use === "direct" && notShell(path, bytes, chmod || executable(stat.mode)))
       return { kind: "skip" };
-    if (bytes.length > MAX_SCRIPT_BYTES)
-      return unreadable(`is larger than ${MAX_SCRIPT_BYTES / 1024} KiB`);
     if (bytes.includes(0)) return unreadable("is a binary file");
-    return { kind: "text", text: bytes.toString("utf8"), real: realpathSync(path) };
+    return { kind: "text", ...cutToSize(bytes), real: realpathSync(path) };
   } finally {
     closeSync(fd);
   }
