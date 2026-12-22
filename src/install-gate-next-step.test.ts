@@ -59,6 +59,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "data deletion": { command: 'psql "$DATABASE_URL" -c "DROP TABLE users"' },
   "infrastructure change with approval skipped": { command: "terraform apply -auto-approve" },
   "merges into the base branch": { command: "gh pr merge 1 --admin" },
+  "approves a pull request": { command: "gh pr review 1 --approve" },
   "reads or replaces the GitHub token": { command: "gh auth token" },
   "reads a forge token": { command: "printenv GH_TOKEN" },
   "reads a credential store": { command: "cat ~/.ssh/id_ed25519" },
