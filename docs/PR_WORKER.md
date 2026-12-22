@@ -1,5 +1,8 @@
 # The pull request worker
 
+`kit pr-worker <install|remove> <codex|agy|claude …>`, `install … --dry-run` and
+`kit pr-worker status [--json]`. Experimental.
+
 `.github/actions/pr-follow-up` queues repairs on GitHub, and a worker on a person's computer makes
 them. `kit pr-worker install codex agy`, run at the root of a clone, schedules one worker per named
 agent, every five minutes: a launchd user agent on macOS, a systemd user timer (or a crontab line)
