@@ -12,6 +12,11 @@
  * A quote decides only whether a `)` closes the body. It never hides a `$(`, and a body without a
  * close runs to the end of the text: reading more can only refuse more. Pure.
  */
+import {
+  shellBackticks,
+  substitutesNothing,
+  type BacktickSpan,
+} from "./install-gate-shell-text.js";
 
 /** One open substitution while scanning. */
 interface Frame {
@@ -101,24 +106,37 @@ export function maskSubstitutions(
   return { masked: root.parts.join("") + text.slice(root.last), bodies };
 }
 
-/** The commands `<(…)` and `>(…)` run. */
-export function processSubstitutionBodies(text: string): string[] {
-  return maskSubstitutions(text, "<>", () => "<()").bodies.filter(Boolean);
-}
+/** One way to pair the backticks of a text, without overlap. */
+export type Pairing = (text: string) => BacktickSpan[];
+
+const spans = (text: string, pattern: RegExp): BacktickSpan[] =>
+  [...text.matchAll(pattern)].map((m) => ({ text: m[1]!, index: m.index }));
+
+const fromTheLeft: Pairing = (text) => spans(text, /`([^`]+)`/g);
+const nearOnly: Pairing = (text) => spans(text, /`([^`]{1,2000})`/g);
 
 /**
- * The text between backticks and where each opens, paired from the left. A backtick that is only a
- * character (`'\`'`) shifts the pairs, and a pair further apart than a command usually is may be
- * such a shift, so the pairs that follow from skipping it are read as well. No start reads past the
- * next backtick, so both patterns are linear.
+ * The ways to pair the backticks of `text`. Pairing from the left is right until a backtick is only
+ * a character (`'\`'`, `` \` ``, one in a comment), which shifts every pair after it. So the pairs
+ * that follow the shell's quotes are read as well, and those that skip a pair further apart than a
+ * command usually is, for text whose quotes mislead (prose, another language). No start reads past
+ * the next backtick, so each is linear.
  */
-export function backtickSpans(text: string): { text: string; index: number }[] {
-  const spans = (pattern: RegExp) =>
-    [...text.matchAll(pattern)].map((m) => ({ text: m[1]!, index: m.index }));
-  const all = spans(/`([^`]+)`/g);
-  if (!all.some((span) => span.text.length > 2000)) return all;
-  const seen = new Set(all.map((span) => span.index));
-  return [...all, ...spans(/`([^`]{1,2000})`/g).filter((span) => !seen.has(span.index))];
+export function backtickPairings(text: string): Pairing[] {
+  if (!text.includes("`")) return [];
+  const all = fromTheLeft(text);
+  const out = [fromTheLeft];
+  if (all.some((span) => span.text.length > 2000)) out.push(nearOnly);
+  const quoted = shellBackticks(text);
+  if (quoted.length !== all.length || quoted.some((span, i) => span.index !== all[i]!.index))
+    out.push(shellBackticks);
+  return out;
+}
+
+/** The text between backticks and where each opens, in every pairing (`backtickPairings`), once each. */
+export function backtickSpans(text: string): BacktickSpan[] {
+  const spans = backtickPairings(text).flatMap((pair) => pair(text));
+  return [...new Map(spans.map((span) => [`${span.index}:${span.text}`, span])).values()];
 }
 
 /** The text of each span between backticks (`backtickSpans`), once. */
@@ -140,14 +158,23 @@ function unescapedBacktickBodies(text: string): string[] {
   return out;
 }
 
-/**
- * The commands a shell runs inside `$(…)` and backticks in `text`. Inside backticks the shell
- * unescapes `` \` ``, `\$` and `\\` first, which is how a nested substitution is written
- * (`` echo `echo \`npm i x\`` ``), so such a body is also returned unescaped. Reading more can
- * only block more.
- */
-export function substitutionBodies(text: string): string[] {
-  const out = text.includes("$(") ? maskSubstitutions(text, "$", () => "$()").bodies : [];
+function bodiesOf(text: string, openers: string): string[] {
+  const out = text.includes("(") ? maskSubstitutions(text, openers, () => "$()").bodies : [];
   if (text.includes("`")) out.push(...backtickBodies(text), ...unescapedBacktickBodies(text));
   return [...new Set(out)].filter(Boolean); // the same body twice says nothing new
+}
+
+/**
+ * The commands a shell runs inside `$(…)`, `<(…)`, `>(…)` and backticks in `text`. Inside backticks
+ * the shell unescapes `` \` ``, `\$` and `\\` first, which is how a nested substitution is written
+ * (`` echo `echo \`npm i x\`` ``), so such a body is also returned unescaped. Reading more can
+ * only block more; the one text not read is what `substitutesNothing` shows to be data.
+ */
+export function substitutionBodies(text: string): string[] {
+  return /[(`]/.test(text) && !substitutesNothing(text) ? bodiesOf(text, "$<>") : [];
+}
+
+/** The commands an expanding here-document runs: its quotes and `<(…)` are only characters. */
+export function expansionBodies(text: string): string[] {
+  return bodiesOf(text, "$");
 }
