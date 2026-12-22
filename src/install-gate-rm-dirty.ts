@@ -20,8 +20,9 @@
  * `GIT_OPTIONAL_LOCKS=0` so the gate never takes the index lock.
  *
  * Not covered: PowerShell `Remove-Item -Recurse` and `rmdir /s` (read for protected targets only),
- * `find -delete`, a non-recursive `rm` of one changed file, and paths past the first
- * `MAX_PATHS`.
+ * `find -delete`, and a non-recursive `rm` of one changed file. Each path costs one `git status`, so
+ * past `MAX_PATHS` the rest are not asked about one by one: they pass only when the whole work tree
+ * holds no uncommitted change.
  */
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -135,5 +136,19 @@ export function dirtyRemoval(
       if (files.length > 0) return refusal(named, changedDetail(files));
     }
   }
-  return unread;
+  if (unread || targets.length <= MAX_PATHS) return unread;
+  return unaskedRemoval(targets.length, known);
+}
+
+/** The refusal for the paths past `MAX_PATHS`, when a work tree they may stand in has changes. */
+function unaskedRemoval(count: number, dirs: string[]): Irreversible | null {
+  for (const dir of dirs) {
+    const files = changedUnder(dir, ":/");
+    if (files !== null && files.length === 0) continue;
+    const detail = files === null ? UNREAD : `the work tree has ${changedDetail(files)}`;
+    const named = `rm -r with ${count} paths`;
+    const why = `kit checks the first ${MAX_PATHS}, and ${detail}; remove fewer paths per command`;
+    return { ...refusal(named, why), unread: true };
+  }
+  return null;
 }
