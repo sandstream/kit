@@ -2446,6 +2446,22 @@
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
+    "pr-worker": {
+      "kind": "command",
+      "summary": "Schedule the pull request follow-up's worker on this computer: every five minutes codex, agy or claude repairs one waiting pull request. A person installs it; --dry-run shows what would be written (install <agent…>|status|remove <agent…>)",
+      "x-kit-accepted-flags": ["--dry-run","--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "all",
+      "x-kit-flags-without-values": [
+        "--dry-run",
+        "--help",
+        "--json",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "profile": {
       "commands": {
         "check": {

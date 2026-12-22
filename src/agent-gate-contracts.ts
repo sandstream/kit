@@ -5,7 +5,7 @@
  * An existing entry is kit's only on an exact `isKitGateCommand` match.
  */
 import { chmod, lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { constants, existsSync } from "node:fs";
+import { constants, existsSync, readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
 import {
@@ -339,6 +339,28 @@ function withKitAntigravityGate(
 function antigravityDesiredLine(): string {
   const plain = `${kitGateInvocation()} --format antigravity`;
   return process.platform === "win32" ? plain : antigravityGateLine(plain);
+}
+
+/** The gate command Antigravity runs in `cwd` (`kit gate-bash`), or why it runs none. */
+export function antigravityGate(cwd: string): { command: string } | { problem: string } {
+  const problem = "kit's gate-bash is not wired in .agents/hooks.json";
+  let hook: AntigravityHook | undefined;
+  try {
+    const config: unknown = JSON.parse(readFileSync(resolve(cwd, ".agents/hooks.json"), "utf-8"));
+    hook = (config as Record<string, AntigravityHook> | null)?.[ANTIGRAVITY_HOOK_NAME];
+  } catch {
+    return { problem };
+  }
+  if (hook?.enabled === false) return { problem: `${problem}: it is turned off` };
+  const groups = Array.isArray(hook?.PreToolUse) ? (hook.PreToolUse as SettingsHookGroup[]) : [];
+  const command = groups
+    .filter((g) => g.matcher === "run_command")
+    .flatMap((g) => g.hooks ?? [])
+    .find((h) => isKitGateCommand(h.command))?.command;
+  // The POSIX line wraps the plain one and denies when kit gives no answer (antigravityGateLine).
+  return command
+    ? { command: /^out=\$\((.+?)\); case /.exec(command)?.[1] ?? command }
+    : { problem };
 }
 
 /**
