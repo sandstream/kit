@@ -78,6 +78,8 @@ function wrapperOption(wrapper: string, token: string): Option {
   return { width: 1, reason: `wrapper-option:${wrapper} --${name}` };
 }
 
+export const isWrapper = (name: string): boolean => Object.hasOwn(BOOLEAN_FLAGS, name);
+
 /** Return the actual command index or record why Kit cannot determine it. */
 function wrapperOptionsEnd(
   tokens: readonly string[],
@@ -122,7 +124,7 @@ export function unwrapCommandWrappers(tokens: readonly string[]): {
   let i = 0;
   while (i < tokens.length) {
     const wrapper = tokens[i].replace(/^\\+/, "").split("/").pop() ?? "";
-    if (!Object.hasOwn(BOOLEAN_FLAGS, wrapper)) break;
+    if (!isWrapper(wrapper)) break;
     i = wrapperCommandStart(tokens, i + 1, wrapper, unverifiable);
     // env and sudo accept assignments after options. Other children keep their own argv.
     if (ASSIGNMENT_PREFIX.has(wrapper)) {

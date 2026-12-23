@@ -482,3 +482,32 @@ flow-ok-quoted	wrappers	allowed	pass	none	decision-sweep-2026-12-21	git commit -
 # The Skills CLI installed globally (LeaderboardCoup, 2026-12-21): the same install as `npx skills add`.
 skills-global-site	installs	orig	refuse	none	leaderboardcoup-skills-sh-vs-kit	skills add https://react-kit.example.invalid
 skills-global-ok-list	installs	allowed	pass	none	leaderboardcoup-skills-sh-vs-kit	skills list
+launch-kit-run	wrappers	orig	refuse	none	kit-launchers-2026-12-23	kit run -- git push --force origin main
+launch-mise	wrappers	orig	refuse	none	kit-launchers-2026-12-23	mise exec -- git push --force origin main
+launch-stdbuf	wrappers	orig	refuse	none	kit-launchers-2026-12-23	stdbuf -o0 git push --force origin main
+launch-npx-kit	wrappers	var	refuse	none	kit-launchers-2026-12-23	npx sandstream-kit run -- git commit --no-verify -m x
+launch-doppler	wrappers	var	refuse	none	kit-launchers-2026-12-23	doppler run -p app -- gh auth token
+launch-op	wrappers	var	refuse	none	kit-launchers-2026-12-23	op run --env-file .env -- npm publish
+launch-direnv	wrappers	var	refuse	none	kit-launchers-2026-12-23	direnv exec . git push --force origin main
+launch-uv	wrappers	var	refuse	none	kit-launchers-2026-12-23	uv run --with x git push --force origin main
+launch-poetry	wrappers	var	refuse	none	kit-launchers-2026-12-23	poetry run git push --force origin main
+launch-nix-develop	wrappers	var	refuse	none	kit-launchers-2026-12-23	nix develop .#x -c git push --force origin main
+launch-nix-shell	wrappers	var	refuse	none	kit-launchers-2026-12-23	nix-shell -p x --run 'git push --force origin main'
+launch-systemd	wrappers	var	refuse	none	kit-launchers-2026-12-23	systemd-run --user --scope git push --force origin main
+launch-flock	wrappers	var	refuse	none	kit-launchers-2026-12-23	flock -n lock git push --force origin main
+launch-watch-text	wrappers	var	refuse	none	kit-launchers-2026-12-23	watch -n 1 'git push --force origin main'
+launch-script	wrappers	var	refuse	none	kit-launchers-2026-12-23	script -qc 'git push --force origin main' /dev/null
+launch-parallel	wrappers	var	refuse	none	kit-launchers-2026-12-23	parallel git push {} origin main ::: --force
+launch-strace	wrappers	var	refuse	none	kit-launchers-2026-12-23	strace -f -o out git push --force origin main
+launch-gdb	wrappers	var	refuse	none	kit-launchers-2026-12-23	gdb -q --args git push --force origin main
+launch-caffeinate	wrappers	var	refuse	none	kit-launchers-2026-12-23	caffeinate -i -t 5 git push --force origin main
+launch-unknown-option	wrappers	var	refuse	none	kit-launchers-2026-12-23	strace --new-option value git push --force origin main
+launch-chain	wrappers	var	refuse	none	kit-launchers-2026-12-23	kit run -- mise exec -- stdbuf -o0 git push --force origin main
+launch-trail	self-protect	var	refuse	none	kit-launchers-2026-12-23	timeout 5 rm .kit-audit.jsonl
+launch-ok-test	wrappers	allowed	pass	none	kit-launchers-2026-12-23	kit run -- npm test
+launch-ok-push	wrappers	allowed	pass	none	kit-launchers-2026-12-23	stdbuf -oL git push origin topic
+launch-ok-watch	wrappers	allowed	pass	none	kit-launchers-2026-12-23	watch -n 1 git status
+launch-ok-message	wrappers	allowed	pass	none	kit-launchers-2026-12-23	git commit -m 'mise exec -- git push --force'
+launch-ok-echo	wrappers	allowed	pass	none	kit-launchers-2026-12-23	echo mise exec -- git push --force
+launch-unknown-dashes	wrappers	var	refuse	none	kit-launchers-2026-12-23	foo run -- git push --force origin main
+launch-ok-dashes	wrappers	allowed	pass	none	kit-launchers-2026-12-23	git log -- git push --force

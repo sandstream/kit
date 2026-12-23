@@ -9,8 +9,8 @@
  * call (`python3 -c "import os; os.system('…')"`, `install-gate-interp-spawn`).
  */
 import { interpreterSpawnLiterals } from "./install-gate-interp-spawn.js";
+import { copiesOf } from "./install-gate-launchers.js";
 import { pipedShellLiterals } from "./install-gate-pipe-literal.js";
-import { withVariables } from "./install-gate-shell-vars.js";
 import { goesOn, HeredocReaders, hereStringPrograms } from "./install-gate-stdin-shell.js";
 import { expansionBodies, substitutionBodies } from "./install-gate-substitutions.js";
 
@@ -124,7 +124,7 @@ export function splitHeredocs(command: string): { command: string; expansions: s
  * `command` is the script with its here-documents.
  */
 function literalsIn(script: string, command: string): string[] {
-  const texts = [script, ...withVariables(script)];
+  const texts = [script, ...copiesOf(script)];
   return [
     ...texts.slice(1),
     ...texts.flatMap((text) => [text, ...substitutionBodies(text)]).flatMap(hereStringPrograms),

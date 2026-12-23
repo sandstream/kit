@@ -48,7 +48,7 @@ import { explainUnverifiable, unverifiableRefusal } from "./install-gate-refusal
 import { warnsOnly } from "./install-gate-script-rule.js";
 import { computedSpawnRefusal } from "./install-gate-interp-computed.js";
 import { computedCommandRefusal } from "./install-gate-shell-computed.js";
-import { withVariables } from "./install-gate-shell-vars.js";
+import { copiesOf } from "./install-gate-launchers.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
 import { tamperRefusal } from "./install-gate-tamper.js";
@@ -65,7 +65,7 @@ import { installNotes, withNotes } from "./install-gate-notes.js";
 import { untriagedRefusal, type UntriagedScriptsMode } from "./install-gate-untriaged.js";
 import { gemInstall } from "./install-gate-gem.js";
 import { mcpAddLaunch } from "./install-gate-mcp-add.js";
-import { launchedCommand } from "./install-gate-launcher-argv.js";
+import { launchedCommand, MAX_LAUNCHES } from "./install-gate-launcher-argv.js";
 import { cargoInstall } from "./install-gate-cargo.js";
 import { goInstall } from "./install-gate-go.js";
 import { nixInstall, nixShellCommand } from "./install-gate-nix.js";
@@ -85,7 +85,11 @@ import {
 } from "./install-gate-words.js";
 import { substitutionBodies } from "./install-gate-substitutions.js";
 import { quotedCommandBodies, runnerManagerBodies } from "./install-gate-quoted.js";
-import { withinNestedBudget } from "./install-gate-nested-budget.js";
+import {
+  UNREADABLE_NESTING,
+  UnreadableNesting,
+  withinNestedBudget,
+} from "./install-gate-nested-budget.js";
 import { nestingRefusal } from "./gate-bash-carriers.js";
 
 export { ownerRepoArg, explainUnverifiable };
@@ -596,7 +600,7 @@ export function parseInstallCommand(command: string): InstallProbe {
   }
   probe.notes.push(...fetchedScripts.notes);
 
-  const varied = command.includes("$") ? withVariables(splitHeredocs(command).command) : [];
+  const varied = copiesOf(splitHeredocs(command).command);
   const variants = new Set(varied.map(normalizeShellWhitespace));
   for (const cmd of shellRunTexts(command)) {
     const lists = [probe.bareSegments, probe.requirementSegments];
@@ -1036,9 +1040,15 @@ function noteRequirementFiles(pos: string[], tokens: string[], raw: string[], p:
  * argv its program launches after `--` or `--command` (install-gate-launcher-argv.ts).
  */
 function scanSegment(segment: string, probe: InstallProbe): void {
-  const tokens = scanOwnSegment(segment, probe);
-  const launched = tokens && (nixShellCommand(tokens) ?? launchedCommand(tokens));
-  if (launched) scanSegment(launched, probe);
+  let launched: string | null | undefined = segment;
+  for (let depth = 0; launched; depth++) {
+    if (depth > MAX_LAUNCHES) {
+      if (warnsOnly(UNREADABLE_NESTING)) return;
+      throw new UnreadableNesting();
+    }
+    const tokens = scanOwnSegment(launched, probe);
+    launched = tokens && (nixShellCommand(tokens) ?? launchedCommand(tokens));
+  }
 }
 
 /**
