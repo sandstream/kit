@@ -4,13 +4,15 @@ name: Owner of area 6 (memory), shadow mode
 # changes a file of the area. Its verdict is shadow: it lands in the job summary and an artifact,
 # and changes nothing. The person merges.
 #
-# It runs on the self-hosted runner registered to this repository only (label sandstream-1). This
-# repository is public, so the workflow never runs on pull_request: code from a fork must not
-# reach that machine. It checks out main, reads pull requests through the API with a read-only
-# token, and the model reads the diff only as data, with no tools.
+# It runs on a GitHub-hosted runner, never a self-hosted one. This repository is public: once any
+# self-hosted runner is registered to it, a pull request from a fork can add its own workflow that
+# runs on that machine, whatever this file says. Hosted minutes are free for a public repository.
+# The workflow runs only on schedule and workflow_dispatch, so a fork never sees its secret. It
+# checks out main, reads pull requests with a read-only token, and the model reads the diff only as
+# data, with no tools.
 #
-# CLAUDE_CODE_OAUTH_TOKEN is a repository secret made with `claude setup-token`. Without it, or
-# without the runner, the job fails and the heartbeat row of `kit check` says the owner stopped.
+# CLAUDE_CODE_OAUTH_TOKEN is a repository secret made with `claude setup-token`. Without it the
+# job fails and the heartbeat row of `kit check` says the owner stopped.
 
 on:
   schedule:
@@ -27,7 +29,7 @@ concurrency:
 
 jobs:
   shadow:
-    runs-on: [self-hosted, Linux, sandstream-1]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,6 +41,13 @@ jobs:
           node-version: "26"
       - run: npm ci --ignore-scripts
       - run: npm run build
+      # Pinned outside the 14-day cooling period. Install scripts stay off; the package's one
+      # postinstall step, which copies the platform binary over the placeholder, runs by name.
+      - name: Install the Claude CLI
+        run: |
+          npm install --global --ignore-scripts @anthropic-ai/claude-code@2.1.339
+          (cd "$(npm root --global)/@anthropic-ai/claude-code" && node install.cjs)
+          claude --version
       - name: Judge open pull requests in area 6
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
