@@ -51,6 +51,7 @@ import { computedCommandRefusal } from "./install-gate-shell-computed.js";
 import { copiesOf } from "./install-gate-launchers.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
+import { envSwitchRefusal } from "./install-gate-env-switch.js";
 import { tamperRefusal } from "./install-gate-tamper.js";
 import { persistenceRefusal } from "./install-gate-persistence.js";
 import { remoteAccessRefusal } from "./install-gate-remote-access.js";
@@ -1187,6 +1188,7 @@ function machineRefusal(heredocs: { command: string; expansions: string[] }): Re
   return (
     refusalOf(remoteAccessRefusal(heredocs), "installs a remote-access agent") ??
     refusalOf(caTrustRefusal(heredocs), "changes trusted root certificates") ??
+    envSwitchRefusal(heredocs) ?? // before the switches that skip its question
     refusalOf(tamperRefusal(heredocs), "weakens a security control") ??
     refusalOf(persistenceRefusal(heredocs), "installs persistence")
   );

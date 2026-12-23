@@ -76,7 +76,7 @@ const KIT_RUNNERS = [
 ];
 
 /** Programs that give a command a terminal of its own, so a person's prompt seems answerable. */
-const TERMINAL_WRAPPERS = ["script", "unbuffer", "expect", "tmux", "screen"];
+export const TERMINAL_WRAPPERS = ["script", "unbuffer", "expect", "tmux", "screen"];
 const PR_WORKER_START = /\bpr-worker((?:\s+-\S+)*\s+(?:install|run)(?!\S)[^;&|\n()`#<>]*)/g;
 
 /** Whether kit itself reads `--dry-run` among the words after `pr-worker`. */

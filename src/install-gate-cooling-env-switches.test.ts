@@ -49,6 +49,46 @@ const ALLOWED = [
   "$env:KIT_ADVISORIES = '1'",
 ];
 
+/** Owner decision 2026-12-22: allowed before one program that is not kit; refused on main. */
+const BEFORE_ANOTHER_PROGRAM = [
+  "KIT_NON_INTERACTIVE=1 node --test dist/a.test.js",
+  "env KIT_NON_INTERACTIVE=1 node --test dist/a.test.js",
+  "A=1 KIT_NON_INTERACTIVE=true B=2 node scripts/prepush.mjs --allow x",
+  "timeout 60 env KIT_NON_INTERACTIVE=1 node --test dist/a.test.js",
+  "KIT_NON_INTERACTIVE=1 python3 -m pytest",
+  "if KIT_NON_INTERACTIVE=1 node --test a.test.js; then ls; fi",
+];
+
+const STILL_REFUSED = [
+  "KIT_NON_INTERACTIVE=1 kit check",
+  "KIT_NON_INTERACTIVE=1 node dist/cli.js check",
+  "KIT_NON_INTERACTIVE=1 npx sandstream-kit check",
+  "KIT_NON_INTERACTIVE=1 npm test",
+  "KIT_NON_INTERACTIVE=1 npx vitest",
+  "KIT_NON_INTERACTIVE=1 sh -c 'node --test'",
+  "KIT_NON_INTERACTIVE=1 bash a.sh",
+  "KIT_NON_INTERACTIVE=1 ./a.sh",
+  "KIT_NON_INTERACTIVE=1 eval x",
+  "KIT_NON_INTERACTIVE=1 unknown",
+  "KIT_NON_INTERACTIVE=1 $CMD",
+  "KIT_NON_INTERACTIVE=1 node $CLI",
+  "KIT_NON_INTERACTIVE=1 node -e code",
+  "KIT_NON_INTERACTIVE=$X node --test a.test.js",
+  "KIT_NON_INTERACTIVE=1",
+  "export KIT_NON_INTERACTIVE=1; node --test a.test.js",
+  "sudo KIT_NON_INTERACTIVE=1 node --test a.test.js",
+  "KIT_NON_INTERACTIVE=1 node --test a.test.js; KIT_NON_INTERACTIVE=1 kit check",
+  // The other switches are read by programs beside kit, or lift a gate: no exception.
+  "KIT_NON_INTERACTIVE=1 KIT_ADVISORIES=0 node --test a.test.js",
+];
+
+describe("gate-bash: KIT_NON_INTERACTIVE before one program that is not kit", () => {
+  for (const command of BEFORE_ANOTHER_PROGRAM)
+    it(`allows ${command}`, () => assert.equal(coolingSwitch(command), null));
+  for (const command of STILL_REFUSED)
+    it(`refuses ${command}`, () => assert.notEqual(coolingSwitch(command), null));
+});
+
 describe("gate-bash: kit's switches weakened through the environment", () => {
   for (const command of REFUSED) {
     it(`refuses ${command.slice(0, 70)}`, () => assert.notEqual(coolingSwitch(command), null));
