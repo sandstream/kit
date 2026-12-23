@@ -517,9 +517,6 @@ function runStatus(run: { timedOut?: boolean; truncated?: boolean; exitCode: num
   return run.exitCode === 0 ? "success" : "failed";
 }
 
-const INJECT_DESCRIPTION =
-  "Resolve [secrets.keys] and pass them only in the command's environment; .env.local is neither read nor written. If a key does not resolve, the command does not start (default: false)";
-
 function register_kit_run(server: StdioMcpServer): void {
   // kit_run — execute a command with project env vars loaded
   server.registerTool(
@@ -532,7 +529,12 @@ function register_kit_run(server: StdioMcpServer): void {
           .string()
           .describe("Command to execute (with arguments, e.g., 'pnpm test --watch')"),
         cwd: z.string().optional().describe("Working directory (defaults to process.cwd())"),
-        inject: z.boolean().optional().describe(INJECT_DESCRIPTION),
+        inject: z
+          .boolean()
+          .optional()
+          .describe(
+            "Resolve [secrets.keys] and pass them only in the command's environment; .env.local is neither read nor written. If a key does not resolve, the command does not start (default: false)",
+          ),
       },
     },
     async ({ command, cwd, inject }) => {
