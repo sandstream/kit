@@ -482,6 +482,19 @@ flow-ok-quoted	wrappers	allowed	pass	none	decision-sweep-2026-12-21	git commit -
 # The Skills CLI installed globally (LeaderboardCoup, 2026-12-21): the same install as `npx skills add`.
 skills-global-site	installs	orig	refuse	none	leaderboardcoup-skills-sh-vs-kit	skills add https://react-kit.example.invalid
 skills-global-ok-list	installs	allowed	pass	none	leaderboardcoup-skills-sh-vs-kit	skills list
+redirect-first	wrappers	orig	refuse	none	decision-sweep-2026-12-21	>/dev/null git push --force origin main
+redirect-first-dup	wrappers	var	refuse	none	decision-sweep-2026-12-21	2>&1 git push --force origin main
+redirect-first-hook	wrappers	var	refuse	none	decision-sweep-2026-12-21	</dev/null git commit --no-verify -m x
+redirect-before-verb	wrappers	var	refuse	none	decision-sweep-2026-12-21	git >/dev/null push --force
+redirect-before-token	token-reads	var	refuse	none	decision-sweep-2026-12-21	>f gh auth token
+redirect-overwrite	wrappers	var	refuse	none	decision-sweep-2026-12-21	>|f git push --force origin main
+trap-exit	wrappers	orig	refuse	none	decision-sweep-2026-12-21	trap 'git push --force origin main' EXIT
+trap-exit-if	wrappers	var	refuse	none	decision-sweep-2026-12-21	trap 'if true; then git push --force origin main; fi' EXIT
+ansi-quote-escape	wrappers	orig	refuse	none	decision-sweep-2026-12-21	echo $'it\'s'; git push --force origin main
+ansi-quote-hex	wrappers	var	refuse	none	decision-sweep-2026-12-21	$'\x67it' push --force
+redirect-ok-plain	wrappers	allowed	pass	none	decision-sweep-2026-12-21	>/dev/null 2>&1 git status
+trap-ok-cleanup	wrappers	allowed	pass	none	decision-sweep-2026-12-21	T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+ansi-ok-printf	wrappers	allowed	pass	none	decision-sweep-2026-12-21	printf $'a\tb\n'
 script-writes-two	wrappers	orig	refuse	none	decision-sweep-2026-12-21	echo 'bash /tmp/kit-w/b' > /tmp/kit-w/a; echo 'git push --force origin main' > /tmp/kit-w/b; bash /tmp/kit-w/a
 script-writes-three	wrappers	var	refuse	none	decision-sweep-2026-12-21	echo 'bash /tmp/kit-w/b' > /tmp/kit-w/a; echo 'bash /tmp/kit-w/c' > /tmp/kit-w/b; echo 'git push --force origin main' > /tmp/kit-w/c; bash /tmp/kit-w/a
 script-rewritten-run-again	wrappers	var	refuse	none	decision-sweep-2026-12-21	echo ls > /tmp/kit-w/a; bash /tmp/kit-w/a; echo 'git push --force origin main' > /tmp/kit-w/a; bash /tmp/kit-w/a

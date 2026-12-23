@@ -10,6 +10,7 @@
  */
 import { interpreterSpawnLiterals } from "./install-gate-interp-spawn.js";
 import { pipedShellLiterals } from "./install-gate-pipe-literal.js";
+import { trapPrograms } from "./install-gate-trap.js";
 import { withVariables } from "./install-gate-shell-vars.js";
 import { goesOn, HeredocReaders, hereStringPrograms } from "./install-gate-stdin-shell.js";
 import { expansionBodies, substitutionBodies } from "./install-gate-substitutions.js";
@@ -129,6 +130,7 @@ function literalsIn(script: string, command: string): string[] {
     ...texts.slice(1),
     ...texts.flatMap((text) => [text, ...substitutionBodies(text)]).flatMap(hereStringPrograms),
     ...texts.flatMap(pipedShellLiterals),
+    ...texts.flatMap(trapPrograms),
     ...interpreterSpawnLiterals(script, command),
   ];
 }

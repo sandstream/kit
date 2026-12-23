@@ -20,6 +20,7 @@
  */
 import { NestedBudget, UnreadableNesting } from "./install-gate-nested-budget.js";
 import type { Refusal } from "./install-gate-next-step.js";
+import { quoteAfter } from "./install-gate-shell-chars.js";
 import { quotedCommandBodies } from "./install-gate-quoted.js";
 import { inScriptFile, warnsOnly } from "./install-gate-script-rule.js";
 import { calledText, commandAt } from "./install-gate-shell-calls.js";
@@ -107,12 +108,6 @@ function commentEnd(text: string, i: number): number {
   return end < 0 ? text.length : end;
 }
 
-/** The quote that is open after `c`, when `quote` was open before it. */
-function quoteAfter(quote: string, c: string): string {
-  if (c === quote) return "";
-  return !quote && (c === "'" || c === '"') ? c : quote;
-}
-
 /** Where each `$` stands that the shell expands, and the quote it stands in. */
 function* dollars(text: string): Generator<[number, string]> {
   let quote = "";
@@ -122,7 +117,7 @@ function* dollars(text: string): Generator<[number, string]> {
     if (comment >= 0) i = comment;
     else if (c === "\\" && quote !== "'") i++;
     else if (c === "$" && quote !== "'") yield [i, quote];
-    else quote = quoteAfter(quote, c);
+    else quote = quoteAfter(quote, text, i);
   }
 }
 
@@ -176,7 +171,7 @@ function arrayEnd(text: string, open: number): number {
     const c = text[i]!;
     if (c === "\\" && quote !== "'") i++;
     else if (!quote && c === ")" && text[i - 1] !== "(") return i;
-    else quote = quoteAfter(quote, c);
+    else quote = quoteAfter(quote, text, i);
   }
   return -1;
 }
