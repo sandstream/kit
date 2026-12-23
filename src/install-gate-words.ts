@@ -1,9 +1,5 @@
-import {
-  quoteAfter,
-  shellCommandPipelines,
-  shellCommands,
-  walkUnquoted,
-} from "./install-gate-shell-commands.js";
+import { quoteAfter, walkUnquoted } from "./install-gate-shell-chars.js";
+import { shellCommandPipelines, shellCommands } from "./install-gate-shell-commands.js";
 
 /** Text kept by `remembered`, in characters, before it starts over. */
 const MAX_REMEMBERED = 4_000_000;
@@ -71,32 +67,52 @@ export function stripRedirections(tokens: string[]): string[] {
   return out;
 }
 
-/** Apply literal shell quote removal. Single quotes preserve every character inside them. */
+/** `\n`, `\x67` and the like in `$'…'`. */
+const ANSI_ESCAPE = /^\\(?:x([\da-f]{1,2})|u([\da-f]{1,4})|U([\da-f]{1,8})|([0-7]{1,3})|([\s\S]))/i;
+const ANSI_LETTERS: Record<string, string> = {
+  ...{ n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v" },
+};
+
+/** What the escape at `i` of a `$'…'` stands for, and its length. */
+function ansiEscape(word: string, i: number): [string, number] {
+  const m = ANSI_ESCAPE.exec(word.slice(i, i + 10));
+  if (!m) return ["\\", 1];
+  const code = Number.parseInt(m[1] ?? m[2] ?? m[3] ?? "", 16);
+  const point = m[4] === undefined ? code : Number.parseInt(m[4], 8) & 0xff;
+  if (Number.isNaN(point)) return [ANSI_LETTERS[m[5]!] ?? m[5]!, m[0].length];
+  return [point > 0x10ffff ? "" : String.fromCodePoint(point), m[0].length];
+}
+
+/** What stands for the backslash at `i` in `quote`, and how many characters it takes. */
+function escapeAt(word: string, i: number, quote: string): [string, number] {
+  if (quote === "$'") return ansiEscape(word, i);
+  const next = word[i + 1];
+  if (next === undefined || quote === "'") return ["\\", 1];
+  if (quote && !'\\$"`\n'.includes(next)) return ["\\", 1];
+  return [next === "\n" ? "" : next, 2];
+}
+
+/**
+ * Apply literal shell quote removal. Single quotes preserve every character inside them; in
+ * `$'…'` escapes are read, so `$'\x67it'` is `git`.
+ */
 export function shellWordValue(word: string): string {
   let value = "";
   let quote = "";
   for (let i = 0; i < word.length; i++) {
-    const char = word[i];
-    if (char === quote) {
-      quote = "";
+    const char = word[i]!;
+    if (char === "\\") {
+      const [text, length] = escapeAt(word, i, quote);
+      value += text;
+      i += length - 1;
       continue;
     }
-    if (!quote && (char === "'" || char === '"')) {
-      quote = char;
-      continue;
-    }
-    const next = word[i + 1];
-    if (removesEscape(char, next, quote)) {
-      if (next !== "\n") value += next;
-      i++;
-    } else value += char;
+    const after = quoteAfter(quote, word, i);
+    const opensDollar = char === "$" && !quote && /['"]/.test(word[i + 1] ?? "");
+    if (after === quote && !opensDollar) value += char;
+    quote = after;
   }
   return value;
-}
-
-function removesEscape(char: string, next: string | undefined, quote: string): boolean {
-  if (char !== "\\" || next === undefined || quote === "'") return false;
-  return !quote || '\\$"`\n'.includes(next);
 }
 
 const pipelines = remembered((text) =>

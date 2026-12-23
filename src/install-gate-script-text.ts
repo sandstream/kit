@@ -12,6 +12,7 @@
  *
  * Read without execution. Pure.
  */
+import { quoteAfter } from "./install-gate-shell-chars.js";
 import { scriptCommands } from "./install-gate-script-commands.js";
 
 const HEREDOC = /<<(?!<)-?\s*(?:'([^']*)'|"([^"]*)"|\\?([A-Za-z_]\w*))/g;
@@ -97,8 +98,7 @@ class Copy {
   private character(): void {
     const c = this.text[this.i]!;
     if (c === "\\" && this.quote !== "'") return this.take(this.i + 2);
-    if (c === this.quote) this.quote = "";
-    else if (!this.quote && (c === "'" || c === '"')) this.quote = c;
+    this.quote = quoteAfter(this.quote, this.text, this.i);
     this.take(this.i + 1);
   }
 }
