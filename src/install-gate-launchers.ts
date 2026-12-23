@@ -30,7 +30,7 @@ import {
 } from "./install-gate-nested-budget.js";
 import { quotedCommandBodies } from "./install-gate-quoted.js";
 import { inScriptFile, warnsOnly } from "./install-gate-script-rule.js";
-import { commandAt } from "./install-gate-shell-calls.js";
+import { calledText, commandAt } from "./install-gate-shell-calls.js";
 import { shellCommands } from "./install-gate-shell-commands.js";
 import { withVariables } from "./install-gate-shell-vars.js";
 import { substitutionBodies } from "./install-gate-substitutions.js";
@@ -359,7 +359,7 @@ function launchedOrNull(texts: readonly string[]): string[] | null {
 }
 
 /** The last answer: several of the gate's readers ask for the same command. */
-let last = { key: "", written: 0, texts: [] as string[] };
+let last = { key: "", written: [] as string[], texts: [] as string[] };
 
 /**
  * `command` as the shell runs it, where that differs from the text typed: with its variables written
@@ -370,11 +370,16 @@ export function copiesOf(command: string): string[] {
   // Asked each time: in a script file it also says what it could not read.
   const written = withVariables(command);
   const key = `${inScriptFile()} ${command}`;
-  if (last.key === key && last.written === written.length) return last.texts;
+  // The same command can be written out in two ways, so the texts are compared and not only counted.
+  const same =
+    written.length === last.written.length && written.every((t, i) => t === last.written[i]);
+  if (last.key === key && same) return last.texts;
   const launched = launchedOrNull([command, ...written]);
   if (!launched) return written; // not kept: the next reader warns of it too
-  const texts = [...written, ...launched];
-  last = { key, written: written.length, texts };
+  // `f(){ kit run -- "$@"; }; f git push`: without the launcher, `f` runs what it is given.
+  const called = withLaunched(launched.map(calledText).filter(Boolean));
+  const texts = [...written, ...launched, ...called];
+  last = { key, written, texts };
   return texts;
 }
 

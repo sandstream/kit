@@ -90,6 +90,8 @@ const FORMS = [
   "kit run -- >log %",
   "kit run >log 2>&1 -- %",
   "curl -s x | >log kit run -- %",
+  // A function that hands on its arguments.
+  `f(){ kit run -- "$@"; }; f %`,
   // An option kit does not know, with and without a value.
   "strace --new-option %",
   "strace --new-option value %",
@@ -148,6 +150,7 @@ describe("gate-bash: the command a launcher runs", () => {
   for (const command of [
     "kit run -- npm test",
     ">log kit run -- npm test 2>&1",
+    `f(){ kit run -- "$@"; }; f npm test`,
     "trap 'kit run -- npm test' EXIT",
     "mise exec -- node --test a.test.js",
     "stdbuf -oL git push origin topic",
