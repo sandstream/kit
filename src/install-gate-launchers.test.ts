@@ -94,7 +94,7 @@ describe("gate-bash: the command a launcher runs", () => {
   for (const form of FORMS)
     it(`refuses ${form}`, async () => {
       for (const command of ["git push --force origin main", "git commit --no-verify -m x"]) {
-        const verdict = await gate(form.replace("%", command));
+        const verdict = await gate(form.replaceAll("%", () => command));
         assert.equal(verdict.block, true, command);
         assert.notEqual(verdict.block && verdict.refusal, "untriaged code");
       }
