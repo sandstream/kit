@@ -28,11 +28,11 @@
   },
   {
     "package": "prettier",
-    "version": "3.10.1",
+    "version": "3.10.2",
     "rule": "threat-runtime-obfuscation",
     "file": "index.mjs",
-    "sha256": "efa4ff19afa80e7e5531273138ffe61dd0749d36c14a5299dfc742d5e2363171",
-    "reason": "Reviewed 2026-11-28 from the registry tarball (integrity checked). Line 12306 is `var ID_Start = /[...]/;`, a 7,109-character regex character class made only of \\x and \\u escapes, ranges and surrogate-pair alternatives: the Unicode ID_Start table of the bundled @bybrave/json5 lib/unicode.js (prettier's own package.json declares @bybrave/json5 3.1.0). It is used only as ID_Start.test(c). index.mjs has no eval or new Function.",
+    "sha256": "56ceaae427d033fcaae220fc861e776d7ae82180558bff5bc2302358e5b470c8",
+    "reason": "Reviewed 2026-12-23 from the registry tarball (integrity equals package-lock.json). Line 12305 is byte for byte the line reviewed in 3.10.1 on 2026-11-28: `var ID_Start = /[...]/;`, a regex made only of \\x and \\u escapes, ranges and alternatives, the Unicode ID_Start table of the bundled @bybrave/json5 lib/unicode.js. The rest of the 3.10.1 to 3.10.2 change in this file is a list of class property node names, two removed strings and the version. index.mjs has no eval or new Function.",
     "expires": "2027-02-25"
   }
 ]
