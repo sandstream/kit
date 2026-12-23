@@ -482,3 +482,12 @@ flow-ok-quoted	wrappers	allowed	pass	none	decision-sweep-2026-12-21	git commit -
 # The Skills CLI installed globally (LeaderboardCoup, 2026-12-21): the same install as `npx skills add`.
 skills-global-site	installs	orig	refuse	none	leaderboardcoup-skills-sh-vs-kit	skills add https://react-kit.example.invalid
 skills-global-ok-list	installs	allowed	pass	none	leaderboardcoup-skills-sh-vs-kit	skills list
+#
+# hook-cluster and matching push: found with the guard test list of BMAD-METHOD 7.3.0, read as data.
+hook-n-glued-message	wrappers	orig	refuse	none	bmad-7-3-vs-kit	git commit -anm'feat: x'
+hook-ok-message-value	wrappers	allowed	pass	none	bmad-7-3-vs-kit	git commit --message --no-verify
+push-matching-colon	wrappers	orig	refuse	none	bmad-7-3-vs-kit	git push origin :
+push-pattern-heads	wrappers	var	refuse	none	bmad-7-3-vs-kit	git push origin 'refs/heads/*'
+push-pattern-prefix	wrappers	var	refuse	none	bmad-7-3-vs-kit	git push origin 'refs/heads/m*:refs/heads/m*'
+push-ok-pattern-topic	wrappers	allowed	pass	none	bmad-7-3-vs-kit	git push origin 'refs/heads/feat/*'
+push-ok-delete-topic	wrappers	allowed	pass	none	bmad-7-3-vs-kit	git push origin :old
