@@ -31,9 +31,10 @@ import {
 import { quotedCommandBodies } from "./install-gate-quoted.js";
 import { inScriptFile, warnsOnly } from "./install-gate-script-rule.js";
 import { commandAt } from "./install-gate-shell-calls.js";
+import { shellCommands } from "./install-gate-shell-commands.js";
 import { withVariables } from "./install-gate-shell-vars.js";
 import { substitutionBodies } from "./install-gate-substitutions.js";
-import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
+import { shellWords, shellWordValue } from "./install-gate-words.js";
 import { isWrapper, wrapperCommandStart } from "./install-gate-wrappers.js";
 
 /** Readings of one command, and texts of one decision, before kit gives up and refuses. */
@@ -314,10 +315,10 @@ interface Launched {
 function launchedIn(text: string): Launched[] {
   const out: Launched[] = [];
   let from = 0;
-  for (const segment of shellSegments(text)) {
-    const at = text.indexOf(segment, from);
+  for (const { text: segment, typed } of shellCommands(text)) {
+    const at = text.indexOf(typed, from);
     if (at < 0) continue;
-    from = at + segment.length;
+    from = at + typed.length;
     if (!LAUNCHER_NAMED.test(segment)) continue;
     const words = shellWords(segment);
     const start = commandAt(words);
@@ -375,6 +376,11 @@ export function copiesOf(command: string): string[] {
   const texts = [...written, ...launched];
   last = { key, written: written.length, texts };
   return texts;
+}
+
+/** `texts`, and what the launchers in them run: `trap 'kit run -- …' EXIT`, `echo '…' | sh`. */
+export function withLaunched(texts: readonly string[]): string[] {
+  return [...texts, ...(launchedOrNull(texts) ?? [])];
 }
 
 /**

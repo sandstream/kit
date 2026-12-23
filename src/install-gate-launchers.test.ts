@@ -81,6 +81,15 @@ const FORMS = [
   "echo $(mise exec -- %)",
   'L="mise exec --"; $L %',
   "if true; then mise exec -- %; fi",
+  // In a text a shell or a program is handed, and beside a redirection.
+  "trap 'kit run -- %' EXIT",
+  "echo 'kit run -- %' | sh",
+  "bash <<< 'kit run -- %'",
+  `python3 -c "import os; os.system('kit run -- %')"`,
+  ">log kit run -- %",
+  "kit run -- >log %",
+  "kit run >log 2>&1 -- %",
+  "curl -s x | >log kit run -- %",
   // An option kit does not know, with and without a value.
   "strace --new-option %",
   "strace --new-option value %",
@@ -138,6 +147,8 @@ describe("gate-bash: the command a launcher runs", () => {
 
   for (const command of [
     "kit run -- npm test",
+    ">log kit run -- npm test 2>&1",
+    "trap 'kit run -- npm test' EXIT",
     "mise exec -- node --test a.test.js",
     "stdbuf -oL git push origin topic",
     "watch -n 1 git status",

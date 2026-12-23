@@ -12,6 +12,7 @@
  * A quote decides only whether a `)` closes the body. It never hides a `$(`, and a body without a
  * close runs to the end of the text: reading more can only refuse more. Pure.
  */
+import { quoteAfter } from "./install-gate-shell-chars.js";
 import {
   shellBackticks,
   substitutesNothing,
@@ -82,13 +83,13 @@ function step(text: string, i: number, frame: Frame): number {
   const c = text[i]!;
   if (c === "\\" && frame.quote !== "'") return /[()'"\\]/.test(text[i + 1] ?? "") ? i + 2 : i + 1;
   if (frame.quote) {
-    if (c === frame.quote) frame.quote = "";
+    frame.quote = quoteAfter(frame.quote, text, i);
     return i + 1;
   }
   followCase(text, i, frame);
   if (c === ")") return closesParenthesis(frame, i) ? i + 1 : -1;
   if (c === "(") frame.depth++;
-  if (c === "'" || c === '"') frame.quote = c;
+  frame.quote = quoteAfter("", text, i);
   return i + 1;
 }
 
