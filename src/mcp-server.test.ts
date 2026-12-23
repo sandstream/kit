@@ -354,6 +354,25 @@ describe("kit_review", () => {
     }
   });
 
+  it("names every stage it runs in its description, and accepts each one in `stages`", async () => {
+    const { REVIEW_STAGES } = await import("./commands/review.js");
+    const { client, cleanup } = await createTestClient();
+    try {
+      const { tools } = await client.listTools();
+      const tool = tools.find((t) => t.name === "kit_review");
+      const properties = tool?.inputSchema.properties as Record<
+        string,
+        { items?: { enum?: string[] } }
+      >;
+      assert.deepEqual(properties.stages?.items?.enum, [...REVIEW_STAGES]);
+      for (const stage of REVIEW_STAGES) {
+        assert.match(tool?.description ?? "", new RegExp(`\\b${stage}\\b`, "i"));
+      }
+    } finally {
+      await cleanup();
+    }
+  });
+
   it('stages: ["standards"] runs ONLY that gate — the fast read-only lint loop', async () => {
     const { client, cleanup } = await createTestClient();
     try {

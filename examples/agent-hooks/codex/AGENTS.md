@@ -1,6 +1,8 @@
 # Codex CLI — kit integration
 
-Codex doesn't have a `PostToolUse` hook system. Three options:
+Codex runs command hooks. `kit agent-config` writes kit's install gate to `.codex/config.toml`;
+review and trust it with `/hooks` in Codex, or Codex skips it. The three options below run the
+security check, with or without that gate.
 
 ## 1. Project AGENTS.md (recommended)
 
@@ -15,7 +17,7 @@ After any sequence of file edits, run:
     kit check --category security
 
 If it reports `fail`, halt and surface findings before continuing.
-Available via the `kit` MCP server registered in `~/.codex/mcp.json`.
+Available via the `kit` MCP server registered in `~/.codex/config.toml`.
 ```
 
 ## 2. Pre-commit (catches all providers — Claude, Codex, Cursor, Cline, ...)
@@ -31,10 +33,10 @@ Any agent that calls `git commit` triggers the check.
 
 ## 3. MCP
 
-Codex 0.36+ supports MCP. Register kit:
+Register kit's MCP server:
 
 ```bash
-codex mcp add kit --command node --args dist/cli.js --args mcp
+codex mcp add kit -- npx sandstream-kit mcp
 ```
 
 Then the agent can call `kit_check`, `kit_fix`, etc. by tool name
