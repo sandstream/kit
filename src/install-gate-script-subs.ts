@@ -7,6 +7,7 @@
  *
  * Read without execution. Pure.
  */
+import { quoteAfter } from "./install-gate-shell-chars.js";
 
 /** What stands between two placeholders' marks: the index of the body in `bodies`. */
 const MARK = "\u0001";
@@ -25,12 +26,13 @@ const MAX_NESTED = 32;
 
 /** The index after the quoted string that starts at `i` (`"` strings may hold substitutions). */
 function skipQuoted(text: string, i: number, nested = 0): number {
-  const quote = text[i]!;
+  const quote = quoteAfter("", text, i);
   for (let k = i + 1; k < text.length; k++) {
-    if (text[k] === quote) return k + 1;
+    if (text[k] === text[i]) return k + 1;
     if (quote === "'") continue;
     if (text[k] === "\\") k++;
-    else if (text[k] === "$" && text[k + 1] === "(") k = closing(text, k + 1, nested + 1) - 1;
+    else if (quote === '"' && text[k] === "$" && text[k + 1] === "(")
+      k = closing(text, k + 1, nested + 1) - 1;
   }
   return text.length;
 }
