@@ -297,9 +297,12 @@ class Follower {
   }
 }
 
+/** The command lines that launchers at the start of `words` run; none when no launcher stands there. */
+export const launchedLines = (words: readonly string[]): string[] =>
+  new Follower(words.map(quoteWord)).follow(0);
+
 /** Whether `words` start with a launcher whose command is read. */
-export const launches = (words: readonly string[]): boolean =>
-  new Follower(words.map(quoteWord)).follow(0).length > 0;
+export const launches = (words: readonly string[]): boolean => launchedLines(words).length > 0;
 
 /** One command of a text whose launchers were read: where it stands and what it can be. */
 interface Launched {

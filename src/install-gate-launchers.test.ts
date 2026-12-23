@@ -21,6 +21,9 @@ const gate = (command: string) =>
 const FORMS = [
   "kit run -- %",
   "kit run --env dev -- %",
+  "kit run -- bash <<'X'\n%\nX",
+  "uv run bash -s <<'X'\n%\nX",
+  "parallel <<'X'\n%\nX",
   "npx sandstream-kit run -- %",
   "node dist/cli.js run -- %",
   "mise exec node@20 -- %",
@@ -139,6 +142,8 @@ describe("gate-bash: the command a launcher runs", () => {
     "stdbuf -oL git push origin topic",
     "watch -n 1 git status",
     "uv run pytest -q",
+    "kit run -- tee notes.md <<'X'\ngit push --force\nX",
+    "mise exec -- psql <<'X'\ngit push --force\nX",
     "strace -f -o out ls",
     "eval $(ssh-agent -s)",
     "ls | ts '%H:%M:%S'",
