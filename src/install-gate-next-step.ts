@@ -197,6 +197,10 @@ export const NEXT_STEPS = {
     person:
       "the control protects the whole machine, and the agent's task does not need it weakened",
   },
+  "switches to production": {
+    // The switch is the person's own decision (owner, 2026-12-22): no other command reaches it.
+    person: "production credentials are unlocked by the person, in their own terminal",
+  },
   "installs persistence": {
     agent:
       "If a scheduled or start-up job is needed, propose it to the person with the exact " +

@@ -26,6 +26,7 @@ import { UNREADABLE_NESTING, UnreadableNesting } from "./install-gate-nested-bud
 import { commandScripts } from "./install-gate-script-files.js";
 import { asScriptFile } from "./install-gate-script-rule.js";
 import { shellRunTexts } from "./install-gate.js";
+import { ACTIVE_ENV_FILE } from "./install-gate-env-switch.js";
 import { trailCommandRefusal } from "./trail-guard.js";
 
 /** A refusal and the class `gate-bash` prints its next step for. */
@@ -96,4 +97,12 @@ export function hookWriteRefusal(filePath: string, text: string, cwd: string): s
     return "a write that sets core.hooksPath in .git/config skips the repository's git hooks, where kit's commit checks run";
   }
   return null;
+}
+
+/** Why a Write/Edit is refused because it sets the active environment kit's own switch writes. */
+export function activeEnvWriteRefusal(filePath: string): string | null {
+  return ACTIVE_ENV_FILE.test(filePath)
+    ? "a write to .kit/active-env.json switches the active environment; an agent uses `kit env switch " +
+        "dev` or `staging`, and the person switches to prod in their own terminal"
+    : null;
 }

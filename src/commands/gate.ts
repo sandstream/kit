@@ -138,11 +138,7 @@ function stdoutAllow(notes: readonly string[] = [], notices: readonly string[] =
   return true;
 }
 
-/**
- * PreToolUse hook body for the env-write-gate: block a Write/Edit that puts a
- * plaintext secret into a real `.env*` file, BEFORE it lands. Mirrors gate-bash:
- * fail-open on unparseable payloads (never break the agent), exit-2 deny on block.
- */
+/** The env-write-gate: block a Write/Edit that puts a plaintext secret into a real `.env*` file. */
 export async function cmdGateEnv(): Promise<boolean> {
   const payload = await readHookPayload(true);
   if (payload === null) return true; // no stdin or empty body → allow
@@ -154,7 +150,9 @@ export async function cmdGateEnv(): Promise<boolean> {
   const { homedir } = await import("node:os");
   const trail = trailWriteRefusal(write.filePath, process.cwd(), homedir());
   if (await refuseTrail("gate-env", trail, payload)) return true;
-  const { hookWriteRefusal } = await import("../gate-self-protect.js");
+  const { activeEnvWriteRefusal, hookWriteRefusal } = await import("../gate-self-protect.js");
+  const env = activeEnvWriteRefusal(write.filePath);
+  if (await refuseTrail("gate-env", env, payload, "switches to production")) return true;
   const hook = hookWriteRefusal(write.filePath, write.text, process.cwd());
   if (await refuseTrail("gate-env", hook, payload, "git hook bypass")) return true;
   const { approvalWriteRefusal } = await import("../gate-self-edit-approvals.js");
