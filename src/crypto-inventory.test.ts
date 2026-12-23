@@ -69,6 +69,24 @@ describe("crypto inventory: Node", () => {
     assert.equal(uses[1]?.primitive, "ae");
   });
 
+  it("reads the other name of Node's Diffie-Hellman groups", () => {
+    const uses = scanCryptoText(`crypto.createDiffieHellmanGroup("modp2");\n`, "d.js");
+    assert.deepEqual(brief(uses), ["1 DH-1024 broken"]);
+  });
+
+  it("names post-quantum algorithms, and does not take ML-DSA for DSA", () => {
+    const js = `generateKeyPairSync("ml-kem-768");\ngenerateKeyPairSync("slh-dsa-shake-128s");\nsubtle.generateKey({ name: "ML-DSA-65" });\n`;
+    const uses = scanCryptoText(js, "q.ts");
+    assert.deepEqual(brief(uses), ["1 ML-KEM-768 ok", "2 SLH-DSA-SHAKE-128S ok", "3 ML-DSA-65 ok"]);
+    assert.deepEqual(
+      uses.map((u) => u.primitive),
+      ["kem", "signature", "signature"],
+    );
+    const java = `Signature.getInstance("ML-DSA");\nKeyPairGenerator.getInstance("ML-KEM-1024");\n`;
+    assert.deepEqual(brief(scanCryptoText(java, "Q.java")), ["1 ML-DSA ok", "2 ML-KEM-1024 ok"]);
+    assert.deepEqual(brief(scanCryptoText(`import "crypto/mlkem"\n`, "q.go")), ["1 ML-KEM ok"]);
+  });
+
   it("skips comment lines and algorithms passed in a variable", () => {
     const text = `// createHash("md5") is what we used to do\n * createHash("md5")\ncreateHash(algo);\n`;
     assert.deepEqual(scanCryptoText(text, "x.ts"), []);

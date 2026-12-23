@@ -15,7 +15,8 @@
  *    Systems, known from secondary sources); also quantum-vulnerable;
  *  - `quantum-vulnerable`: RSA, DSA, DH, ECDSA/ECDH and other elliptic curves, Ed25519/Ed448,
  *    X25519/X448, and any signature (NIST IR 8547 deprecates them after 2030);
- *  - `ok`: everything else that was recognised (SHA-2, SHA-3, AES, ChaCha20, HMAC-SHA-1, …).
+ *  - `ok`: everything else that was recognised (SHA-2, SHA-3, AES, ChaCha20, HMAC-SHA-1, …), and
+ *    the post-quantum ML-KEM, ML-DSA and SLH-DSA, so a project that has begun to move shows it.
  */
 
 export type CryptoStatus = "broken" | "under-floor" | "quantum-vulnerable" | "ok";
@@ -32,6 +33,7 @@ export type CryptoPrimitive =
   | "signature"
   | "pke"
   | "key-agree"
+  | "kem"
   | "kdf"
   | "other";
 
@@ -111,11 +113,16 @@ const JS_PATTERNS: Pattern[] = [
     fixed: "dh",
     size: /^\s*(\d+)/,
   }),
-  p(JS, `\\bgetDiffieHellman\\(\\s*${NAME}`, "getDiffieHellman", "keyagree"),
+  p(
+    JS,
+    `\\b(?:getDiffieHellman|createDiffieHellmanGroup)\\(\\s*${NAME}`,
+    "getDiffieHellman",
+    "keyagree",
+  ),
   p(JS, `\\bsubtle\\.digest\\(\\s*${NAME}`, "subtle.digest", "hash"),
   p(
     JS,
-    `\\bname\\s*:\\s*${Q}(RSA-OAEP|RSASSA-PKCS1-v1_5|RSA-PSS|ECDSA|ECDH|Ed25519|X25519)${Q}`,
+    `\\bname\\s*:\\s*${Q}(RSA-OAEP|RSASSA-PKCS1-v1_5|RSA-PSS|ECDSA|ECDH|Ed25519|X25519|ML-KEM-\\d+|ML-DSA-\\d+)${Q}`,
     "WebCrypto",
     "keygen",
     { size: /modulusLength\s*:\s*(\d+)/, curveAfter: /namedCurve\s*:\s*['"`]([\w-]+)['"`]/ },
@@ -159,7 +166,7 @@ const PY_PATTERNS: Pattern[] = [
 
 // The last path segment of a standard or x/crypto package import names the algorithm.
 const GO_PKG =
-  "md5|sha1|sha256|sha512|des|rc4|aes|rsa|ecdsa|ecdh|ed25519|dsa|curve25519|md4|blowfish|chacha20poly1305|sha3|ripemd160";
+  "md5|sha1|sha256|sha512|des|rc4|aes|rsa|ecdsa|ecdh|ed25519|dsa|curve25519|md4|blowfish|chacha20poly1305|sha3|ripemd160|mlkem";
 const GO_PATTERNS: Pattern[] = [
   p(GO, `"(?:golang\\.org\\/x\\/)?crypto\\/(${GO_PKG})"`, "import", "name"),
   p(GO, `\\brsa\\.GenerateKey\\([^,()]+,(\\s*)`, "rsa.GenerateKey", "keygen", {
@@ -216,6 +223,9 @@ export function isCryptoSource(name: string): boolean {
 
 // Ordered: the first match names the family. Tested against the lower-cased name.
 const FAMILIES: [RegExp, string][] = [
+  [/^ml-?kem/, "ml-kem"], // before `dsa` and `shake`, which the names of these hold
+  [/^ml-?dsa/, "ml-dsa"],
+  [/^slh-?dsa/, "slh-dsa"],
   [/md2/, "md2"],
   [/md4/, "md4"],
   [/md5/, "md5"],
@@ -279,6 +289,9 @@ const LABEL: Record<string, string> = {
   dh: "DH",
   ecc: "EC",
   hkdf: "HKDF",
+  "ml-kem": "ML-KEM",
+  "ml-dsa": "ML-DSA",
+  "slh-dsa": "SLH-DSA",
 };
 
 const BROKEN: Record<string, string> = {
@@ -356,12 +369,23 @@ const PRIMITIVE: Record<string, CryptoPrimitive> = {
   x448: "key-agree",
   hkdf: "kdf",
   ecc: "other",
+  "ml-kem": "kem",
+  "ml-dsa": "signature",
+  "slh-dsa": "signature",
 };
+const POST_QUANTUM = new Set(["ml-kem", "ml-dsa", "slh-dsa"]);
 const HASHES = new Set(["md2", "md4", "md5", "sha1", "sha2", "sha3", "blake2", "ripemd160"]);
 
 function defaultPrimitive(family: string): CryptoPrimitive {
   if (HASHES.has(family)) return "hash";
   return PRIMITIVE[family] ?? "block-cipher";
+}
+
+/** `ML-KEM-768`, `SLH-DSA-SHA2-128S`: the name holds the parameter set, as it was written. */
+function postQuantumAlgo(name: string, family: string): Algo {
+  const set = name.replace(/^(?:ml|slh)-?(?:kem|dsa)-?/i, "").toUpperCase();
+  const label = set ? `${LABEL[family]}-${set}` : undefined;
+  return { family, primitive: defaultPrimitive(family), ...(label ? { label } : {}) };
 }
 
 /** `SHA-256`, `SHA3-512`; undefined for a hash whose name carries no size. */
@@ -408,6 +432,8 @@ const KIND_PRIMITIVE: Partial<Record<Kind, CryptoPrimitive>> = {
 
 /** Read a captured name as an algorithm; undefined when no family is recognised. */
 function algoOf(name: string, kind: Kind, api: string): Algo | undefined {
+  const named = familyOf(name);
+  if (named && POST_QUANTUM.has(named)) return postQuantumAlgo(name, named);
   const k: Kind = /^hmac/i.test(name) ? "mac" : kind;
   if (k === "sign") return signAlgo(name);
   const bare = k === "mac" ? name.replace(/^hmac[-_]?/i, "") : name;
