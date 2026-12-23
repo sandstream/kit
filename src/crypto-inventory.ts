@@ -433,7 +433,12 @@ const KIND_PRIMITIVE: Partial<Record<Kind, CryptoPrimitive>> = {
 /** Read a captured name as an algorithm; undefined when no family is recognised. */
 function algoOf(name: string, kind: Kind, api: string): Algo | undefined {
   const named = familyOf(name);
-  if (named && POST_QUANTUM.has(named)) return postQuantumAlgo(name, named);
+  return named && POST_QUANTUM.has(named)
+    ? postQuantumAlgo(name, named)
+    : classicalAlgo(name, kind, api);
+}
+
+function classicalAlgo(name: string, kind: Kind, api: string): Algo | undefined {
   const k: Kind = /^hmac/i.test(name) ? "mac" : kind;
   if (k === "sign") return signAlgo(name);
   const bare = k === "mac" ? name.replace(/^hmac[-_]?/i, "") : name;
