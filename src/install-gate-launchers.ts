@@ -33,7 +33,7 @@ import { inScriptFile, warnsOnly } from "./install-gate-script-rule.js";
 import { calledText, commandAt } from "./install-gate-shell-calls.js";
 import { shellCommands } from "./install-gate-shell-commands.js";
 import { withVariables } from "./install-gate-shell-vars.js";
-import { substitutionBodies } from "./install-gate-substitutions.js";
+import { maskSubstitutions, substitutionBodies } from "./install-gate-substitutions.js";
 import { shellWords, shellWordValue } from "./install-gate-words.js";
 import { isWrapper, wrapperCommandStart } from "./install-gate-wrappers.js";
 
@@ -206,7 +206,9 @@ const NOT_LAUNCHERS = new Set([
 function afterDashes(head: string, values: readonly string[], i: number): Found | null {
   if (NOT_LAUNCHERS.has(head)) return null;
   const at = values.indexOf("--", i + 1);
-  return at < 0 || at + 1 >= values.length ? null : { commands: [at + 1], lines: [] };
+  // `task nudge -- --json`: options for the program, and no command starts with a dash.
+  const next = at < 0 ? -1 : values.findIndex((v, k) => k > at && v !== "--");
+  return next < 0 || values[next]!.startsWith("-") ? null : { commands: [next], lines: [] };
 }
 
 const KIT_ENTRY = /(?:^|[\\/])cli\.[cm]?js$/;
@@ -329,9 +331,15 @@ function launchedIn(text: string): Launched[] {
   return out;
 }
 
-/** `text` without its launchers, once for each way to read them. */
-function withoutLaunchers(text: string): string[] {
-  if (!LAUNCHER_NAMED.test(text)) return [];
+/**
+ * `text` without its launchers, once for each way to read them. Its substitutions are one word each
+ * meanwhile: a quote in `"$(cd "$d" && pwd)/x.sh"` does not end the word around it.
+ */
+function withoutLaunchers(full: string): string[] {
+  if (!LAUNCHER_NAMED.test(full)) return [];
+  const { masked: text, bodies } = maskSubstitutions(full, "$", (i) => `\u0006${i}\u0006`);
+  const unmasked = (part: string): string =>
+    part.replace(/\u0006(\d+)\u0006/g, (_m, i: string) => `$(${unmasked(bodies[+i] ?? "")})`);
   const launched = launchedIn(text);
   const readings = Math.max(0, ...launched.map((l) => l.lines.length));
   return Array.from({ length: readings }, (_, reading) => {
@@ -341,7 +349,7 @@ function withoutLaunchers(text: string): string[] {
       last = to;
       return before + lines[Math.min(reading, lines.length - 1)]!;
     });
-    return parts.join("") + text.slice(last);
+    return unmasked(parts.join("") + text.slice(last));
   });
 }
 

@@ -95,7 +95,7 @@ describe("gate-bash warns once of what it cannot read in a script, and passes", 
     ["bash copies.sh a", /: copies\.sh, line 3: skill install: .*\(and 2 more in copies\.sh\)/],
     ["source lib/bad.sh", /line 2: a function that nothing kit read calls cannot be undone: force/],
     ["bash deep.sh", /deep\.sh, line 2: UNREADABLE COMMAND/],
-    ["bash grown.sh", /the values of its variables/],
+    ["bash grown.sh", /over 100000 characters/],
   ];
   for (const [command, why] of cases)
     it(command, async () => {
@@ -175,4 +175,33 @@ describe("a here-document written to a path in a variable is the text that runs"
     const verdict = await decide(`S=/tmp/x\n${write("a", "echo a")}sed -i s/a/b/ $S/a; bash $S/a`);
     assert.equal(verdict.block && verdict.refusal, "script the command writes first");
   });
+});
+
+describe("a notice is left only for what kit did not read", () => {
+  const away = "/opt/kit-none/activate";
+  const long = 'echo "some text"\n'.repeat(3_000);
+  const cases: [name: string, script: string, says: RegExp][] = [
+    [
+      "a value of several",
+      `for c in ls "${PUSH}"; do $c; done\n${long}`,
+      /line 1: cannot be undone/,
+    ],
+    ["the last of many values", `F=-v\nF=--force\n${long}git push $F origin main`, /cannot be un/],
+    ["a target with known values", "f=a\nf=b\ncp -r x $f", /^$/],
+    ["a target with one unknown value", "f=a\nf=$1\ncp -r x $f", /skills folder/],
+    ["a file renamed beside itself", 'mv "$1.new" "$1"; cp "$1" "$1.bak"', /^$/],
+    ["a name that ends in a variable", "cp -r x x$V", /skills folder/],
+    ["a script beside this one", 'D=$(cd "$(dirname "$0")" && pwd)\n. "$D/ok.sh"', /^$/],
+    ["a script kit cannot place", 'D=$(foo)\n. "$D/ok.sh"', /path kit cannot tell/],
+    ["an absent file, first", `source ${away}\nconda activate x\nsource ${away}`, /^$/],
+    ["an absent file, after a program", `make\nsource ${away}`, /does not exist yet/],
+    ["an absent file in a loop", `for i in 1 2; do . ${away}; make; done`, /does not exist yet/],
+    ["an absent file in the project", "source ./absent", /does not exist yet/],
+    ["a variable read again", "F=-v\nread F\ngit push $F origin main", /cannot be un|kit cannot/],
+  ];
+  for (const [name, script, says] of cases)
+    it(name, async () => {
+      put("now.sh", `${script}\n`);
+      assert.match(await notice("bash now.sh"), says);
+    });
 });

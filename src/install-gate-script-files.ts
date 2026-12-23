@@ -32,7 +32,7 @@
  */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join, relative } from "node:path";
 import { HEREDOC_SHELL_CONSUMER, splitHeredocs } from "./install-gate-heredoc.js";
 import {
   UNREADABLE_NESTING,
@@ -52,6 +52,7 @@ import {
 } from "./install-gate-script-refs.js";
 import { asScriptFile, readingScriptFile } from "./install-gate-script-rule.js";
 import { copiesOf } from "./install-gate-launchers.js";
+import { withWholeValues } from "./install-gate-shell-vars.js";
 import { markOwnTemp } from "./install-gate-script-temp.js";
 import { plainScript, withoutUncalled } from "./install-gate-script-text.js";
 import type { FileChange } from "./install-gate-script-writes.js";
@@ -159,10 +160,23 @@ const venvActivate = (ref: ScriptRef, command: string): boolean =>
   ref.changed === null &&
   /(?:-m\s+venv|\bvirtualenv|\buv\s+venv)\b/.test(command);
 
+/** The text that runs a script, how deep it stands, and the directory of the typed command. */
+interface From {
+  text: string;
+  chmod: boolean;
+  depth: number;
+  cwd: string;
+}
+
 /** What a missing file means: null when nothing runs, else what kit says of it. */
-function missingFile(ref: ScriptRef, command: string): string | null {
-  if (ref.guarded || venvActivate(ref, command)) return null;
+function missingFile(ref: ScriptRef, from: From): string | null {
+  if (ref.guarded || venvActivate(ref, from.text)) return null;
   if (ref.use === "direct" && !SCRIPT_NAME.test(ref.path!)) return null;
+  // The shell finds no file and runs nothing: `source /opt/tool/activate` first in a script. A path
+  // in the project is not judged so, because another tool call may be writing it at this moment.
+  const project = relative(from.cwd, ref.path!);
+  const outside = project.startsWith("..") || isAbsolute(project);
+  if (ref.first && outside && from.depth > 0) return null;
   return "does not exist yet";
 }
 
@@ -187,6 +201,9 @@ const sameTexts = (entry: Entry, written: Written | null): boolean =>
   entry.written === written ||
   entry.paths.every((p) => effect(lastWrite(entry.written, p)) === effect(lastWrite(written, p)));
 
+/** What ran before a script: whether it can have made a file, and what it wrote. */
+type Led = Pick<ScriptRef, "first" | "written">;
+
 class Collector {
   readonly runs: ScriptRun[] = [];
   /** The scripts entered, by path and directory. */
@@ -198,15 +215,19 @@ class Collector {
   private readonly started: { run: Started; script: string; vars: Scope["vars"] }[] = [];
   private readonly sourced = new Map<string, string[] | null>();
 
-  constructor(private readonly home: string) {}
+  constructor(
+    private readonly home: string,
+    private readonly cwd: string,
+  ) {}
 
-  /** The scripts `text` runs, then the ones those run. */
-  collect(text: string, scope: Scope, depth: number, before: Written | null = null): void {
+  /** The scripts `text` runs, then the ones those run; `led` is what the text that ran it left. */
+  collect(text: string, scope: Scope, depth: number, led: Led = { first: true, written: null }) {
     const { text: own, written } = takeHeredocs(text);
     const { expansions, copies } = this.expansions(text, own, depth);
-    const refs = scriptRefs([own, ...expansions], scope, written, copies, before);
+    const given = { heredocs: written, copies, first: led.first, before: led.written };
+    const refs = scriptRefs([own, ...expansions], scope, given);
     const chmod = refs.length > 0 && /\b(?:chmod|install)\b/.test(text);
-    for (const ref of refs) this.one(ref, { text, chmod }, depth);
+    for (const ref of refs) this.one(ref, { text, chmod, depth, cwd: this.cwd });
   }
 
   /**
@@ -220,7 +241,8 @@ class Collector {
       return { expansions: expansions.filter((e) => !whole.has(e)), copies: copiesOf(own) };
     };
     try {
-      return depth === 0 ? read() : asScriptFile(read);
+      const all = () => withWholeValues(read);
+      return depth === 0 ? all() : asScriptFile(all);
     } catch (error) {
       if (depth === 0 || !(error instanceof UnreadableNesting)) throw error;
       return { expansions: [], copies: [] }; // the gate meets the same nesting in this script, and warns of it
@@ -232,7 +254,8 @@ class Collector {
     if (ref.use === "source") this.sourced.set(ref.word, null);
   }
 
-  private one(ref: ScriptRef, from: { text: string; chmod: boolean }, depth: number): void {
+  private one(ref: ScriptRef, from: From): void {
+    const { depth } = from;
     if (ref.path === null) return this.unread(ref, "has a path kit cannot tell");
     this.paths.push(ref.path);
     const read = textOf(ref, ref.path, from.chmod);
@@ -245,7 +268,7 @@ class Collector {
     if (change?.path && !ref.earlier) return;
     if (read.kind === "text") return this.enter(ref, read, depth);
     if (read.kind === "unreadable") return this.unread(ref, read.why);
-    const why = change ? null : missingFile(ref, from.text);
+    const why = change ? null : missingFile(ref, from);
     if (why) this.unread(ref, why);
   }
 
@@ -276,7 +299,7 @@ class Collector {
     const inside = { dir: scope.dir, home: this.home, vars, self: ref.path, zero };
     if (!sourced) this.started.push({ run, script: read.text, vars });
     const from = this.paths.length;
-    this.collect(read.text, inside, depth + 1, ref.written);
+    this.collect(read.text, inside, depth + 1, ref);
     entry.paths = this.paths.slice(from);
     const { text, part } = readable(read.text, vars); // the walk above filled `vars`
     run.text = text;
@@ -315,7 +338,7 @@ export function commandScripts(command: string, cwd: string, home = homedir()): 
     const reason = `the command is over ${MAX_TEXT} characters, too long for kit to read (fail-closed)`;
     return [{ name: "the command", refused: { reason, refusal: "unreadable tool call" } }];
   }
-  const collector = new Collector(home);
+  const collector = new Collector(home, cwd);
   collector.collect(command, { dir: cwd, home, vars: new Map(), self: null, zero: null }, 0);
   collector.markTemp(command);
   return collector.runs;

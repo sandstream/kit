@@ -12,10 +12,12 @@ import { selfProtectCommandRefusal } from "./gate-self-protect.js";
 import { decideBashGate } from "./install-gate.js";
 import { launchedTexts, launches } from "./install-gate-launchers.js";
 
-const gate = (command: string) =>
-  decideBashGate(command, {
-    runTriage: async (type, target) => ({ type, target, passed: true, output: "" }),
-  });
+const gate = (command: string, dir?: string) =>
+  decideBashGate(
+    command,
+    { runTriage: async (type, target) => ({ type, target, passed: true, output: "" }) },
+    dir,
+  );
 
 /** `%` is the command, `"%"` the command in quotes. */
 const FORMS = [
@@ -92,6 +94,7 @@ const FORMS = [
   "curl -s x | >log kit run -- %",
   // A function that hands on its arguments.
   `f(){ kit run -- "$@"; }; f %`,
+  `f(){ kit run -- "$@"; }; f <in %`,
   // An option kit does not know, with and without a value.
   "strace --new-option %",
   "strace --new-option value %",
@@ -151,6 +154,7 @@ describe("gate-bash: the command a launcher runs", () => {
     "kit run -- npm test",
     ">log kit run -- npm test 2>&1",
     `f(){ kit run -- "$@"; }; f npm test`,
+    "task nudge -- --json 'git push --force'",
     "trap 'kit run -- npm test' EXIT",
     "mise exec -- node --test a.test.js",
     "stdbuf -oL git push origin topic",
@@ -186,6 +190,25 @@ describe("launchedTexts", () => {
     const text = "cd a && mise exec -- curl x | stdbuf -o0 sh; ls";
     const [found] = launchedTexts([text]);
     assert.equal(found!.replace(/\s+/g, " "), "cd a && curl x | sh ; ls");
+  });
+
+  it("reads a substitution with quotes and `&&` in it as part of its word", () => {
+    const path = '"$(cd "$(dirname "$0")/.." && pwd)/x.sh"';
+    const texts = launchedTexts([`stdbuf -o0 bash ${path}`]).map((text) => text.trim());
+    assert.deepEqual(texts, [`bash ${path}`]);
+  });
+
+  it("gives a script no notice for a file that is changed only after it was sourced", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-launchers-order-"));
+    try {
+      const absent = "/opt/kit-test-absent/activate";
+      writeFileSync(join(dir, "a.sh"), `. ${absent}\nnice stdbuf -o0 ls\ngit checkout topic\n`);
+      const verdict = await gate("bash a.sh", dir);
+      assert.equal(verdict.block, false);
+      assert.equal(verdict.block ? "" : verdict.notice, undefined);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("keeps what env and sudo set", () => {
