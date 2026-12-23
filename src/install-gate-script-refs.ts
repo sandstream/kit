@@ -11,6 +11,7 @@
  * Only names a file; `install-gate-script-files` reads and gates it. Pure apart from the directory
  * names `install-gate-script-paths` reads.
  */
+import { existsSync } from "node:fs";
 import { shellCommandPipelines, type ShellCommand } from "./install-gate-shell-commands.js";
 import { bin, SHELLS } from "./install-gate-hooks.js";
 import { printedText } from "./install-gate-pipe-literal.js";
@@ -32,6 +33,22 @@ import { shellWords, shellWordValue } from "./install-gate-words.js";
 /** How a file is run: by a shell, in the current shell, by its own path, or on a shell's stdin. */
 export type ScriptUse = "shell" | "source" | "direct" | "stdin";
 
+/**
+ * The files written up to a point, the last one first. A script that is started from there finds
+ * them, so a script it runs in turn is read from the text the command gave it, not from the disk.
+ */
+export interface Written {
+  change: FileChange;
+  before: Written | null;
+}
+
+/** The last write to `path`, or to any file when kit cannot tell which, after `until`. */
+export function lastWrite(written: Written | null, path: string, until: Written | null = null) {
+  for (let w = written; w !== until && w !== null; w = w.before)
+    if (w.change.path === path || w.change.path === null) return w.change;
+  return null;
+}
+
 export interface ScriptRef {
   use: ScriptUse;
   /** The word as written, for the message. */
@@ -42,8 +59,14 @@ export interface ScriptRef {
   scope: Scope;
   /** What the same text did to this path, or to the whole tree, before running it. */
   changed: FileChange | null;
+  /** `changed` is a write of an earlier text, one that led to this script. */
+  earlier: boolean;
+  /** Every file written before it runs, by this text and by the ones that led to it. */
+  written: Written | null;
   /** The text tests that the file exists before it uses it (`[ -f x ] && . x`). */
   guarded: boolean;
+  /** Nothing before it can have made a file outside the project (`QUIET`). */
+  first: boolean;
 }
 
 const POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh"]);
@@ -55,8 +78,21 @@ const KEYWORDS = new Set(["if", "then", "elif", "else", "while", "until", "do", 
 const DIRECTORY = new Set(["cd", "pushd", "popd"]);
 const TESTS = new Set(["[", "[[", "test"]);
 const DECLARE = new Set(["export", "local", "readonly", "declare", "typeset"]);
+/** Commands that give the variables they name a value kit does not see. */
+const SETS = new Set(["read", "mapfile", "readarray", "getopts", "printf", "unset", "let"]);
 const ASSIGNMENT = /^([A-Za-z_]\w*)(\+?)=([\s\S]*)$/;
 const MAX_WALK = 6;
+/** Commands that make no file, other than by a redirection, which is followed on its own. */
+const QUIET = new Set(
+  "set shopt cd pushd popd echo printf true : test [ [[ export local readonly declare typeset unset".split(
+    " ",
+  ),
+);
+/** The same for these with their first arguments. */
+const QUIET_CALL =
+  /^(?:conda (?:de)?activate|git (?:-c core\.fileMode=\w+ )?(?:status|show|diff|log|config|rev-parse|add|branch))(?: |$)/;
+/** Code that can run again or later than where it stands. */
+const RUNS_LATER = /\b(?:for|while|until|function|trap)\b|\(\s*\)\s*[{(]/;
 
 const copyScope = (scope: Scope): Scope => ({ ...scope, vars: new Map(scope.vars) });
 
@@ -76,13 +112,20 @@ interface Command {
 
 class Walk {
   readonly refs: ScriptRef[] = [];
-  private readonly changes: FileChange[] = [];
   private readonly guards = new Set<string>();
   private heredocs: string[];
   /** A command wrote a here-document that was not in the list. */
   private missed = false;
 
-  constructor(heredocs: readonly string[]) {
+  /** What this text and the ones that led to it wrote; `inherited` is the part it did not write. */
+  private written: Written | null;
+
+  constructor(
+    heredocs: readonly string[],
+    private readonly inherited: Written | null,
+    private first: boolean,
+  ) {
+    this.written = inherited;
     this.heredocs = [...heredocs];
   }
 
@@ -91,15 +134,17 @@ class Walk {
    * the same order. When it does not write exactly those, kit does not know which is which, and
    * what it writes stays unknown.
    */
-  copy(text: string, scope: Scope, heredocs: readonly string[]): void {
-    const [refs, changes] = [this.refs.length, this.changes.length];
+  copy(text: string, scope: Scope, heredocs: readonly string[], first: boolean): void {
+    this.first = first;
+    const [refs, written] = [this.refs.length, this.written];
     this.heredocs = [...heredocs];
     this.missed = false;
     this.text(text, copyScope(scope), 0);
     if (!this.missed && this.heredocs.length === 0) return;
     this.refs.length = refs;
-    this.changes.length = changes;
+    this.written = written;
     this.heredocs = [];
+    this.first = false;
     this.text(text, copyScope(scope), 0);
   }
 
@@ -134,14 +179,45 @@ class Walk {
     const { argv: words, inputs, outputs, appends } = redirections(raw.slice(i));
     const { length } = unwrapCommandWrappers(words.map(shellWordValue)).argv;
     const argv = words.slice(words.length - length);
-    if (argv.length > 0) this.run({ argv, inputs, before }, at);
+    if (argv.length > 0) {
+      this.run({ argv, inputs, before }, at);
+      this.first &&= this.quiet(argv, at);
+    }
     const writesText = raw.some((w) => /^<<(?!<)/.test(w)) && outputs.length > 0;
     const document = writesText ? (this.heredocs.shift() ?? null) : null;
     this.missed ||= writesText && document === null;
     const body = document === null ? this.printed(argv, at) : plainScript(document, at.scope.vars);
     const paths = (w: string) => this.values(w, at)?.map((v) => resolvePath(v, at.scope)) ?? [null];
     for (const change of fileChanges(argv, outputs, paths, body))
-      this.changes.push(appends ? this.added(change) : change);
+      this.write(appends ? this.added(change) : change);
+  }
+
+  /** Writing the same text again changes nothing: a script read before need not be read again. */
+  private write(change: FileChange): void {
+    const last = change.path === null ? null : lastWrite(this.written, change.path, this.inherited);
+    const same = last?.path === change.path && last.body === change.body;
+    if (same && last.added === change.added) return;
+    this.written = { change, before: this.written };
+  }
+
+  /**
+   * What changed `path` before this point. A write of an earlier text counts when it names the file:
+   * after `git pull` or `tar x`, which may change any file, the file is read as it is.
+   */
+  private changed(path: string): Pick<ScriptRef, "changed" | "earlier"> {
+    const own = lastWrite(this.written, path, this.inherited);
+    if (own) return { changed: own, earlier: false };
+    const change = lastWrite(this.inherited, path);
+    return { changed: change?.path ? change : null, earlier: true };
+  }
+
+  /** Does `argv` make no file: a quiet command, or a `source` of a file that is not there? */
+  private quiet(argv: string[], at: Place): boolean {
+    const [head = "", ...args] = argv.map(shellWordValue);
+    if (head !== "source" && head !== ".")
+      return QUIET.has(head) || QUIET_CALL.test([head, ...args].join(" "));
+    const paths = this.values(argv[1], at)?.map((v) => resolvePath(v, at.scope)) ?? [null];
+    return paths.every((path) => path !== null && !existsSync(path));
   }
 
   /** What `echo` or `printf` writes, or null when a word of it is unknown. */
@@ -155,9 +231,12 @@ class Walk {
 
   /** `>>`: the text goes after what the command wrote to the file before, when kit knows that. */
   private added(change: FileChange): FileChange {
-    const before = this.changes.filter((c) => c.path === change.path).pop()?.body ?? null;
-    const known = change.path !== null && change.body !== null && before !== null;
-    return { ...change, body: known ? before + change.body : null };
+    const last = change.path === null ? null : lastWrite(this.written, change.path);
+    if (change.path === null || change.body === null) return { ...change, body: null };
+    if (typeof last?.body === "string") return { ...change, body: last.body + change.body };
+    // The file as it was, and what is added to it; unknown once something else wrote it.
+    const added = last === null ? "" : last.added;
+    return { ...change, body: null, added: added === undefined ? added : added + change.body };
   }
 
   private values(raw: string | undefined, at: Place): string[] | null {
@@ -176,6 +255,12 @@ class Walk {
       else if (name === "BASH_ENV" || name === "ENV") this.ref("source", value!, at);
     }
     return i;
+  }
+
+  /** `read x`, `printf -v x`, `unset x`: from here on kit does not know `x`. */
+  private forget(word: string, scope: Scope): void {
+    const name = shellWordValue(word);
+    if (scope.vars.has(name)) scope.vars.set(name, null);
   }
 
   private assign(name: string, next: string[] | null, scope: Scope): void {
@@ -197,6 +282,7 @@ class Walk {
     const head = shellWordValue(command.argv[0]!);
     const name = bin(head);
     const args = command.argv.slice(1);
+    if (SETS.has(name)) for (const word of args) this.forget(word, at.scope);
     if (DIRECTORY.has(name)) this.cd(name, args, at);
     else if (TESTS.has(name)) this.guard(args, at);
     else if (head === "source" || head === ".") this.sourced(args, at);
@@ -281,7 +367,9 @@ class Walk {
 
   private unknown(use: ScriptUse, word: string, scope: Scope): void {
     const at = copyScope(scope);
-    this.refs.push({ use, word, path: null, scope: at, changed: null, guarded: false });
+    const { written } = this;
+    const none = { changed: null, earlier: false, guarded: false, first: false };
+    this.refs.push({ use, word, path: null, scope: at, written, ...none });
   }
 
   private ref(use: ScriptUse, raw: string, at: Place): void {
@@ -294,9 +382,10 @@ class Walk {
         this.unknown(use, word, at.scope);
         continue;
       }
-      const changed = this.changes.filter((c) => c.path === path || c.path === null).pop() ?? null;
       const guarded = this.guards.has(path);
-      this.refs.push({ use, word, path, scope: copyScope(at.scope), changed, guarded });
+      const scope = copyScope(at.scope);
+      const { written, first } = this;
+      this.refs.push({ use, word, path, scope, ...this.changed(path), written, guarded, first });
     }
   }
 }
@@ -404,19 +493,30 @@ function codeAfter(args: string[], at: number, startup: string[]): ShellInput {
   return word === undefined ? { kind: "none", startup } : { kind: "code", word, startup };
 }
 
-/**
- * Each script file `texts` run, in order. `texts` share one scope and are read one after the
- * other; `heredocs` are the bodies of the here-documents the first one writes to a file, and
- * `copies` the first one with its variables written in (`install-gate-shell-vars`).
- */
+/** What the first of the texts comes with. */
+interface Given {
+  /** The bodies of the here-documents it writes to a file, in order. */
+  heredocs?: readonly string[];
+  /** The same text with its variables written in (`install-gate-shell-vars`). */
+  copies?: readonly string[];
+  /** Nothing ran before it. */
+  first?: boolean;
+  /** What the texts that led here wrote. */
+  before?: Written | null;
+}
+
+/** Each script file `texts` run, in order. `texts` share one scope and are read one after the other. */
 export function scriptRefs(
   texts: readonly string[],
   scope: Scope,
-  heredocs: readonly string[] = [],
-  copies: readonly string[] = [],
+  { heredocs = [], copies = [], first = false, before = null }: Given = {},
 ): ScriptRef[] {
-  const walk = new Walk(heredocs);
+  const begins = first && !RUNS_LATER.test(texts[0] ?? "");
+  const walk = new Walk(heredocs, before, begins);
   texts.forEach((text, i) => walk.text(text, i === 0 ? scope : copyScope(scope), 0));
-  for (const text of copies) walk.copy(text, scope, heredocs);
+  const lines = (text = "") => text.split("\n").length;
+  // A copy can hold only some of the lines, and then what ran before a command is not in it.
+  for (const text of copies)
+    walk.copy(text, scope, heredocs, begins && lines(text) >= lines(texts[0]));
   return walk.refs;
 }

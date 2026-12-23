@@ -571,7 +571,7 @@ export function policyRefusal(
   const texts = [command, ...heredocs.expansions];
   const grant = texts.map(installScriptBypass).find(Boolean);
   if (grant) return { reason: installScriptBypassReason(grant), refusal: "install-script grant" };
-  const bypass = texts.map(gitHookBypass).find(Boolean);
+  const bypass = [heredocs.command, ...heredocs.expansions].map(gitHookBypass).find(Boolean);
   if (bypass) return { reason: hookBypassReason(bypass), refusal: "git hook bypass" };
   const found = [heredocs.command, ...heredocs.expansions]
     .map((text) => irreversibleCommand(text, cwd, dryRunReadable(texts)))

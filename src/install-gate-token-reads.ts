@@ -44,6 +44,7 @@
  */
 import { readThroughCarriers } from "./gate-bash-carriers.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
+import { withoutQuietSearches } from "./install-gate-environ-quiet.js";
 import { homeCredentialStoreInCode, isHomeCredentialStore } from "./home-credential-stores.js";
 import { bin } from "./install-gate-hooks.js";
 import type { Refusal } from "./install-gate-next-step.js";
@@ -256,7 +257,7 @@ function inlineRead(head: string, args: string[]): TokenRead | null {
 
 /** `< file` input from a token file, wherever it stands (`while read l; do …; done < ~/.git-credentials`). */
 function redirectRead(command: string): TokenRead | null {
-  for (const m of command.matchAll(/(?<![<])<(?![<(&])\s*["']?([^\s;&|<>"']+)/g))
+  for (const m of command.matchAll(/(?<![<])<(?![<(&])\s*["']?([^\s;&|<>"')]+)/g))
     if (readable(m[1]!)) return storeHit(`< ${m[1]!}`, m[1]!);
   return null;
 }
@@ -295,8 +296,9 @@ const TARGETS = new Set([
   ...INLINE.keys(),
 ]);
 
-/** The forge-token read in `command`, or null. Pure. */
-export function tokenRead(command: string | readonly string[]): TokenRead | null {
+/** The forge-token read in `asked`, or null. Pure. */
+export function tokenRead(asked: string | readonly string[]): TokenRead | null {
+  const command = typeof asked === "string" ? withoutQuietSearches(asked) : asked;
   if (typeof command === "string") {
     const redirected = redirectRead(command);
     if (redirected) return redirected;
