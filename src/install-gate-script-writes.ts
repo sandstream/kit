@@ -24,6 +24,8 @@ export interface FileChange {
   by: string;
   /** The file's new text when the command itself holds it. */
   body: string | null;
+  /** With no known `body`: what the command added to the end of the file as it was. */
+  added?: string;
 }
 
 const GIT_TREE = new Set(

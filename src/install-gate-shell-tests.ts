@@ -19,7 +19,7 @@
  * quoted text with a separator and a word in it (`' ; npm i x ; '`) keeps the test in the text: with
  * one quote miscounted before it, such as in a here-document, it is a command and not a quote. Pure.
  */
-import { quoteAfter, walkUnquoted } from "./install-gate-shell-commands.js";
+import { quoteAfter, walkUnquoted } from "./install-gate-shell-chars.js";
 
 /** What stands before a command: a separator, a brace, or a keyword. */
 const STARTS = /(?:^|[\n;&|({]|(?:^|[\s;&|({])(?:if|elif|while|until|then|else|do|!))[ \t]*$/;

@@ -250,10 +250,10 @@ def _unpinned_runners(rep, where, code):
 
 
 def _scan_script(rep, rel, text):
-    """Line-scan one script or command. Returns the kinds it found that a caller combines with other
-    evidence ({"credential-payload"}); every finding is also reported here."""
+    """Report each finding in one script or command; return the kinds a caller combines with others."""
     hits, rules = set(), _sibling("script_rules.py")
     prose = rules.runner_prose(rep, rel, text, RUNNER)
+    _sibling("hidden_code.py").judge(rep, rel, text)
     for n, line in enumerate(text.splitlines(), 1):
         # A shell comment starts a word; `github:o/r#<commit>` keeps its ref.
         code = re.split(r"(?:^|\s)#", line, maxsplit=1)[0] if not line.lstrip().startswith("#!") else ""
