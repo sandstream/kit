@@ -97,8 +97,10 @@ describe("owner-review", () => {
 describe("the owner workflow", () => {
   const yml = readFileSync(join(ROOT, ".github", "workflows", "owner-memory.yml"), "utf8");
 
-  it("never runs on a pull request, because its runner is self-hosted and the repository public", () => {
-    assert.match(yml, /runs-on: \[self-hosted, Linux, sandstream-1\]/);
+  it("runs on a GitHub-hosted runner and never on a pull request, because the repository is public", () => {
+    assert.match(yml, /runs-on: ubuntu-latest/);
+    assert.doesNotMatch(yml, /runs-on:.*self-hosted/);
+    assert.doesNotMatch(yml, /sandstream-1/);
     assert.doesNotMatch(yml, /^\s*pull_request/m);
     assert.doesNotMatch(yml, /pull_request_target/);
   });
