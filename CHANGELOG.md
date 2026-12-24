@@ -229,6 +229,8 @@
 
 - The `owner heartbeats` row of `kit check` checks heartbeats only on a machine where an owner agent runs (`.kit/owners/` exists). Elsewhere it checks the person's confirmation date.
 
+- The `kit_run` MCP tool's description says what it returns, that policy can refuse a command, and what `inject` does. The `triage` skill's description names the kinds of target it reads and when to use it.
+
 - **The read-only dispatch matrix now names the command that lost its refusal record, with its stderr.**
   It used to compare the whole audit log once, at the end. When Windows shard 7/8 lost
   `agent-config`'s `read-only-mode-refusal` record, the child had printed
@@ -443,6 +445,8 @@
 
 - Report evidence for missing memory lifecycle hooks and flag incomplete settings checks without exposing private paths or hook commands.
 
+- `kit memory` no longer stores a turn Claude Code starts itself, such as a scheduled wake-up of a `/loop`, as the person's own words. `kit memory learn` counted each wake-up as an instruction the person repeated, and the session pickup showed it as "you". Rows already in the store stay. Claude Code only: the other harnesses' transcripts were not checked for this.
+
 - `kit check` and `kit ci` no longer report "memory injection scan failed: no such table" when another kit process is creating the memory store at that moment. A store that never held a table counts as empty. One whose tables are gone still fails the scan.
 
 - Check an explicitly configured memory database path as well as the memory directory. Report the setting without printing private paths.
@@ -468,7 +472,17 @@
   flag surface, `contracts/*.json`, their generators) now runs them, from one table in
   `scripts/prepush-lib.mjs`, and a stale contract's failure names its regenerate command.
 
+- The `kit_review` MCP tool said it runs four gates. It runs five: `skill` is now named and can be chosen in `stages`.
+- `examples/agent-hooks/codex/AGENTS.md` said Codex has no hooks, named the wrong MCP config file and showed a `codex mcp add` command with options kit does not know. It now shows `codex mcp add kit -- npx sandstream-kit mcp`.
+
+- `kit prove-fix` no longer calls a fix proved when the test never ran on the base. A timeout, a program or build output the base does not have, or an import of a file or name the fix adds now gives "NOT proved: the test(s) could not run", and `--json` has `baseNotRun` with the reason. It read every non-zero exit as a test that caught the bug.
+
 - **`kit triage skill` no longer reads the `!` that closes an inline code span as a render-time command.** `` `println!` needs `#[unconfined]` `` in anthropics/rattle's `SKILL.md` was reported as a command `needs` that "runs when Claude Code loads the skill". Claude Code 2.1.353 matches `` (?<=^|\s)!`[^`]+` ``, so only a `!` at the start of a line or after whitespace starts one; `skills/triage/scripts/skill_scan.py` now requires the same.
+
+- `kit agent-config` no longer deletes a project's own rules after its block in `CLAUDE.md`, `AGENTS.md` or another rules file lost its end marker. The first run added a second block, and the next one replaced everything between them. With another marker lost or reworded, each run added one more copy. A damaged or doubled block now becomes one whole block again, and every line kit did not write stays. `kit check` (`agent block liveness`) warns about such a block.
+- `kit agent-config` no longer hides `AGENTS.md` from Claude Code. Claude Code reads `AGENTS.md` only while there is no `CLAUDE.md`, and kit created one with only its own block. It now creates `CLAUDE.md` with `@AGENTS.md`, and repairs a `CLAUDE.md` that holds nothing but kit's block.
+- `kit check` no longer reports kit's block in `CLAUDE.md` as stale right after the first `kit agent-config` or `kit setup`.
+- `kit guard` keeps your own lines in a shell startup file when the end marker of its block was removed.
 
 - **`kit triage skill` no longer reads the last word of a sentence as an unpinned package.** A Python docstring that said "in the npx cache:" or "sat in the npx cache." gave a warning that `npx cache:` runs the newest published version. A word that ends in `.`, `:`, `;`, `!` or `?` is now prose, as a word that ends in a comma already was: no npm or PyPI name ends in one of them.
 
@@ -574,6 +588,8 @@
 
 - `gate-bash` refuses inline interpreter code that hands a process call a command kit cannot read: `python3 -c 'import os,sys; os.system(sys.argv[1])' …`, `subprocess.run([...])` with one computed word, `node -e "…execSync(cmd)"`, `perl -e 'system($x)'`, `ruby -e`, `php -r`, and the same code in a here-document. These passed as a declared limit. The refusal tells the agent to write the command as a literal or run it directly. Inline code that starts no process still passes, and so does a call whose words are all literals, `sys.executable` included. `import subprocess as sp`, `from subprocess import run` and a renamed `child_process` import are now read too, for literals as well.
 - `gate-bash` answers in about a second on inline code built to be slow to read: 99,000 characters of `x.exec(1);`, of `import os as o;` or of backticks took 5 to 16 seconds, and a harness may let a command through when its hook runs out of time. A program with more than 256 process calls is refused as unreadable.
+
+- `kit gate-bash` refuses a command that removes or moves away the `.claude` or `.codex` folder while it holds kit's gate hooks (`rm -rf .claude`, `mv .claude old`, `git rm -r .claude`, `find .claude -delete`). It refused `rm .claude/settings.json` only. The same settings file changed through `timeout` or `nice` is refused too, and reading it that way is allowed. A person can still remove the folder.
 
 - `gate-bash` reads a script file before a shell runs it, and refuses the dangerous actions it can name there: a force push or a push to the default branch, a publish, a deploy, a merge, a secret or token read, an upload of credentials, a destructive removal, a package its triage does not pass. It reads `bash x.sh`, `sh x.sh`, `source x.sh`, `. x.sh`, `./x.sh`, `bash < x.sh` and `cat x.sh | bash`, and the scripts those run. A `git push --force` in the file passed before. The refusal names the script and the line. What kit cannot read in a script file is not refused: the command runs, and one notice names the script, the line and the reason. A `.env` that a script writes in a directory it made with `mktemp -d` gets the notice too, when kit is sure of the directory. A command typed directly is refused as before when kit cannot read it, and so is one that writes a script and runs it, unless the new text is in the command.
 
