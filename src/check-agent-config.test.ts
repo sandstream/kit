@@ -25,6 +25,21 @@ function dirs(t: { after(fn: () => void): void }): { root: string; home: string 
 }
 
 describe("kit check runs the agent-config audit", () => {
+  it("marks rows about the home directory as machine findings, and project rows not", async (t) => {
+    // Filed per worktree, one machine setting was one open action in each of 155 worktrees.
+    const { root, home } = dirs(t);
+    mkdirSync(join(home, ".t3", "userdata"), { recursive: true });
+    writeFileSync(join(home, ".t3", "userdata", "settings.json"), "{}");
+    writeFileSync(join(root, ".claude", "settings.json"), HOOK);
+    const rows = await checkAgentConfig(root, home, {});
+    const t3 = rows.find((r) => r.name === "T3 Code starts agents with approvals off");
+    assert.equal(t3?.outsideRepository, true);
+    const project = rows.find(
+      (r) => r.status === "fail" && /\.claude\/settings\.json/.test(r.name),
+    );
+    assert.ok(project && !project.outsideRepository);
+  });
+
   it("fails a planted hook in the project's .claude/settings.json", async (t) => {
     const { root, home } = dirs(t);
     writeFileSync(join(root, ".claude", "settings.json"), HOOK);

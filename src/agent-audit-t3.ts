@@ -236,5 +236,10 @@ export function runT3Audit(
   env: Record<string, unknown> = process.env,
 ): SecurityCheckResult[] {
   const project = readText(join(root, "t3.json"));
-  return [...runtimeModeRows(home, env), ...(project === null ? [] : t3ProjectFileRows(project))];
+  // The runtime mode is a setting of this machine, the same in every worktree; t3.json is the repo's.
+  const machine = runtimeModeRows(home, env).map((r) => ({
+    ...r,
+    outsideRepository: true as const,
+  }));
+  return [...machine, ...(project === null ? [] : t3ProjectFileRows(project))];
 }
