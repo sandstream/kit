@@ -87,12 +87,12 @@ async function refuseTrail(
   gate: string,
   found: string | null,
   payload: unknown,
-  refusal: RefusalClass = "changes kit's trail",
+  refusal: RefusalClass | "says its own next step" = "changes kit's trail",
 ): Promise<boolean> {
   if (!found) return false;
   // Both classes ask for the person ("run it yourself"), so this adds nothing today; it keeps the
   // choice in `install-gate-next-step` with every other refusal.
-  const reason = withNextStep(found, refusal, ". ");
+  const reason = refusal === "says its own next step" ? found : withNextStep(found, refusal, ". ");
   await auditGateDeny(gate, `trail-guard: ${reason}`, payload);
   const message = `kit trail-guard: ${reason}. If this is intended, run it yourself (in Claude Code, prefix it with !).`;
   if (stdoutDeny(message)) return true;
@@ -162,6 +162,9 @@ export async function cmdGateEnv(): Promise<boolean> {
   const selfEdit = gateSettingsWriteRefusal(payload, process.cwd(), homedir());
   if (await refuseTrail("gate-env", selfEdit, payload, "changes the gate's own wiring"))
     return true;
+  const { invisibleRuleWriteRefusal } = await import("../instruction-invisible.js");
+  const invisible = invisibleRuleWriteRefusal(write.filePath, write.text, process.cwd());
+  if (await refuseTrail("gate-env", invisible, payload, "says its own next step")) return true;
   const verdict = decideEnvWriteGate(write.filePath, write.text);
   if (verdict.block) {
     await auditGateDeny("gate-env", verdict.reason ?? "secret write", payload);

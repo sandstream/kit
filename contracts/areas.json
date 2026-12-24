@@ -216,6 +216,7 @@
         "src/check-hooks.ts",
         "src/check-hooks-disabled.ts",
         "src/check-instruction-constraints.ts",
+        "src/check-instruction-invisible.ts",
         "src/check-instruction-read-limits.ts",
         "src/check-mcp-loopback-token.ts",
         "src/check-mcp-summary.ts",
