@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const ENV_PROSE_FULL =
-  "- Secrets: `kit secrets` (vault-backed); placeholders go in `.env.example`, never plaintext in `.env*`.";
+  "- Secrets: `kit secrets` (vault-backed); placeholders go in `.env.example`, never write a secret value into `.env*` yourself.";
 const ENV_PROSE_GATED =
   "- Secrets: `kit secrets` (vault-backed); placeholders go in `.env.example`.";
 
