@@ -149,12 +149,21 @@ function depPolicyItem(cwd: string): StatusItem {
 }
 
 function agentConfigItem(cwd: string): StatusItem {
-  const wired = fileIncludes(join(cwd, "CLAUDE.md"), KIT_BLOCK_BEGIN);
+  const own = fileIncludes(join(cwd, "CLAUDE.md"), KIT_BLOCK_BEGIN);
+  // `CLAUDE.md` = `@AGENTS.md`: Claude Code loads the block through the import.
+  const wired =
+    own ||
+    (fileIncludes(join(cwd, "CLAUDE.md"), "@AGENTS.md") &&
+      fileIncludes(join(cwd, "AGENTS.md"), KIT_BLOCK_BEGIN));
   return {
     key: "agent-config",
     label: "agent wired",
     ok: wired,
-    detail: wired ? "CLAUDE.md kit block present" : "not wired",
+    detail: own
+      ? "CLAUDE.md kit block present"
+      : wired
+        ? "kit block in AGENTS.md, imported by CLAUDE.md"
+        : "not wired",
     hint: hint(wired, "run `kit agent-config`"),
   };
 }
