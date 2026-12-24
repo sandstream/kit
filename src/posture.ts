@@ -22,6 +22,7 @@
  * Read-only: it reads files and runs nothing, uses no model and no network. Deterministic: the
  * same files give the same JSON, with no timestamp and no absolute path in it.
  */
+import { claudeMcpGateWired } from "./agent-config-mcp-gate.js";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -271,6 +272,8 @@ const GATE_FORBIDS: Record<string, string> = {
   "gate-bash":
     "Untriaged package installs, forge merges and the other shell commands kit's install gate refuses are blocked before they run.",
   "gate-env": "Plaintext secret writes to .env files are blocked before they run.",
+  "gate-mcp":
+    "MCP tool calls that carry a private key or a provider token, or that merge or approve a pull request, are blocked before they run.",
   "gate-egress": "Network egress outside the signed profile scope is blocked before it runs.",
 };
 
@@ -292,7 +295,8 @@ function strandedItems(
   }));
 }
 
-function gateItems(root: string, home: string, env: Record<string, unknown>): PostureItem[] {
+/** The installed gates of each harness kit reads, and whether that harness runs them. */
+export function gateItems(root: string, home: string, env: Record<string, unknown>): PostureItem[] {
   const items: PostureItem[] = [];
   const live = withUserGates(gateLiveness(root), home, env);
   const user = userGateCommands(home, env).length > 0;
@@ -303,6 +307,7 @@ function gateItems(root: string, home: string, env: Record<string, unknown>): Po
   const claude: [string, boolean][] = [
     ["gate-bash", live.installGate],
     ["gate-env", live.envGate],
+    ["gate-mcp", claudeMcpGateWired(root, home, env)],
     ["gate-egress", live.egressGate],
   ];
   const wiredGate = (g: string) => claude.some(([gate, wired]) => gate === g && wired);

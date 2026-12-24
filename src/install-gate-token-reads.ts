@@ -30,8 +30,8 @@
  *     (`console.log(process.env.GH_TOKEN)`) or names a token file; and `~/.netrc` and
  *     `/proc/<pid>/environ` as token files.
  *   - the same readers, `<` input and inline code on a home credential store (`home-credential-stores`:
- *     SSH private keys, `~/.aws/credentials`, GnuPG, gcloud, Azure and `~/.kube/config`), refused as
- *     "reads a credential store" (kit-research `ai-security-fundamentals-vs-kit`). Using the key
+ *     SSH private keys, `~/.aws/credentials`, GnuPG, gcloud, Azure, `~/.kube/config` and wallet key
+ *     files), refused as "reads a credential store" (kit-research `ai-security-fundamentals-vs-kit`). Using the key
  *     (`ssh -i ~/.ssh/id_ed25519 host`) passes.
  *
  * Not refused, on purpose: a bare `env`, `printenv` or `set`, which print every variable (too
@@ -44,9 +44,12 @@
  */
 import { readThroughCarriers } from "./gate-bash-carriers.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
+import { withoutQuietSearches } from "./install-gate-environ-quiet.js";
 import { homeCredentialStoreInCode, isHomeCredentialStore } from "./home-credential-stores.js";
 import { bin } from "./install-gate-hooks.js";
 import type { Refusal } from "./install-gate-next-step.js";
+import { inScriptFile, warnsOnly } from "./install-gate-script-rule.js";
+import { shellPipelines } from "./install-gate-words.js";
 
 /**
  * The forge and CI tokens a session may hold. kit had no list of secret environment names to
@@ -67,6 +70,8 @@ export interface TokenRead {
   named: string;
   /** A home credential store (a private key or cloud credential), not a forge token. */
   store?: boolean;
+  /** Only a filter's pattern names a token: what it reads on standard input is not known. */
+  guess?: true;
 }
 
 const NAMES = FORGE_TOKENS.join("|");
@@ -74,13 +79,29 @@ const NAMES = FORGE_TOKENS.join("|");
 const EXPANDS = new RegExp(`\\$\\{?!?(?:env:)?(?:${NAMES})(?![A-Za-z0-9_])|%(?:${NAMES})%`, "i");
 const ENV_DRIVE = new RegExp(`^env:(?:${NAMES})$`, "i");
 
-const OUTPUT = new Set(["echo", "printf", "print", "cat", "tee", "write-output", "write-host"])
+export const OUTPUT = new Set([
+  "echo",
+  "printf",
+  "print",
+  "cat",
+  "tee",
+  "write-output",
+  "write-host",
+])
   .add("write-error")
   .add("out-file")
   .add("set-content")
   .add("add-content");
-const ENV_ITEM = new Set(["get-item", "gi", "get-childitem", "gci", "dir", "ls", "get-content"]);
-const FILTERS = new Set([
+export const ENV_ITEM = new Set([
+  "get-item",
+  "gi",
+  "get-childitem",
+  "gci",
+  "dir",
+  "ls",
+  "get-content",
+]);
+export const FILTERS = new Set([
   "grep",
   "egrep",
   "fgrep",
@@ -140,7 +161,7 @@ export const INLINE = new Map<string, RegExp>([
   ["php", /^-r$/],
 ]);
 /** A call that writes to standard output or error in one of those languages. */
-const PRINTS =
+export const PRINTS =
   /\b(?:console\.(?:log|error|info|warn|debug|dir)|process\.std(?:out|err)\.write|sys\.std(?:out|err)|print|println|printf|puts|say|echo|var_dump|print_r|pp|p)\b/;
 const NAMED = new RegExp(String.raw`(?<![A-Za-z0-9_])(?:${NAMES})(?![A-Za-z0-9_])`, "i");
 
@@ -159,7 +180,10 @@ function namesToken(piece: string): boolean {
 }
 
 /** The pattern of a grep-like filter and whether it reads standard input. */
-function filterPattern(head: string, args: string[]): { pattern: string; stdin: boolean } | null {
+export function filterPattern(
+  head: string,
+  args: string[],
+): { pattern: string; stdin: boolean } | null {
   const explicit: string[] = [];
   const rest: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -178,9 +202,14 @@ function filterPattern(head: string, args: string[]): { pattern: string; stdin: 
 /** A filter on standard input whose pattern names a forge token (`env | grep GH_TOKEN`). */
 function filterRead(head: string, args: string[]): TokenRead | null {
   const found = filterPattern(head, args);
-  if (!found?.stdin) return null;
+  // `grep -q` prints nothing: it only answers whether the name is there.
+  const quiet =
+    /^[ef]?grep$/.test(head) && args.some((a) => /^(-[A-Za-z]*q[A-Za-z]*|--quiet)$/.test(a));
+  if (!found?.stdin || quiet) return null;
   const pieces = found.pattern.split(/\\?\||\s+/);
-  return pieces.some(namesToken) ? hit(`${head} ${found.pattern} (on standard input)`) : null;
+  return pieces.some(namesToken)
+    ? { ...hit(`${head} ${found.pattern} (on standard input)`), guess: true }
+    : null;
 }
 
 const CONFIG_WRITES =
@@ -228,7 +257,7 @@ function inlineRead(head: string, args: string[]): TokenRead | null {
 
 /** `< file` input from a token file, wherever it stands (`while read l; do …; done < ~/.git-credentials`). */
 function redirectRead(command: string): TokenRead | null {
-  for (const m of command.matchAll(/(?<![<])<(?![<(&])\s*["']?([^\s;&|<>"']+)/g))
+  for (const m of command.matchAll(/(?<![<])<(?![<(&])\s*["']?([^\s;&|<>"')]+)/g))
     if (readable(m[1]!)) return storeHit(`< ${m[1]!}`, m[1]!);
   return null;
 }
@@ -267,17 +296,31 @@ const TARGETS = new Set([
   ...INLINE.keys(),
 ]);
 
-/** The forge-token read in `command`, or null. Pure. */
-export function tokenRead(command: string | readonly string[]): TokenRead | null {
+/** The forge-token read in `asked`, or null. Pure. */
+export function tokenRead(asked: string | readonly string[]): TokenRead | null {
+  const command = typeof asked === "string" ? withoutQuietSearches(asked) : asked;
   if (typeof command === "string") {
     const redirected = redirectRead(command);
     if (redirected) return redirected;
   }
+  const known = typeof command !== "string" || !inScriptFile() || filtersEnvironment(command);
   return readThroughCarriers(command, {
     isTarget: (word) => TARGETS.has(bin(word)),
-    read: (head, args) => commandRead(bin(head), args),
+    read: (head, args) => {
+      const found = commandRead(bin(head), args);
+      const unread = !known && found?.guess === true;
+      return unread && warnsOnly({ ...tokenRefusal(found), unread }) ? null : found;
+    },
   });
 }
+
+/** `env | grep …`, `docker exec c env | sed …`, `cat /proc/1/environ | …`: a filter fed the environment. */
+const filtersEnvironment = (command: string): boolean =>
+  shellPipelines(command).some((stages) =>
+    stages
+      .slice(0, -1)
+      .some((stage) => /(?:^|[\s/"])(?:env|printenv|environ)["']?(?:\s|$)/.test(stage)),
+  );
 
 /** The gate's refusal for `decideBashGate`, read from the command with data-only here-documents removed. */
 export function tokenReadRefusal(heredocs: {
@@ -287,19 +330,21 @@ export function tokenReadRefusal(heredocs: {
   const found = [heredocs.command, ...heredocs.expansions].map((c) => tokenRead(c)).find(Boolean);
   if (!found) return null;
   if (found.store) return credentialStoreRefusal(found.named);
-  return {
-    reason:
-      `prints a forge token or the file that stores one (${found.named}); the token reaches the ` +
-      "transcript and every log of it, as with `gh auth token` (fail-closed)",
-    refusal: "reads a forge token",
-  };
+  return tokenRefusal(found);
 }
+
+const tokenRefusal = (found: TokenRead): Refusal => ({
+  reason:
+    `prints a forge token or the file that stores one (${found.named}); the token reaches the ` +
+    "transcript and every log of it, as with `gh auth token` (fail-closed)",
+  refusal: "reads a forge token",
+});
 
 /** The refusal for reading a home credential store (`what` names the command or the tool call). */
 export function credentialStoreRefusal(what: string): Refusal {
   return {
     reason:
-      `prints or copies a credential store (${what}): a private key or cloud credential reaches ` +
+      `prints or copies a credential store (${what}): a private key, wallet key or cloud credential reaches ` +
       "the transcript and every log of it (fail-closed)",
     refusal: "reads a credential store",
   };

@@ -30,8 +30,8 @@ import { coolingSwitchRefusal } from "./install-gate-cooling-env.js";
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
 import { cdTarget, LINUX_TAMPER_HEADS, linuxTamper } from "./install-gate-tamper-linux.js";
-import { windowsShellBodies } from "./install-gate-shells.js";
-import { shellSegments, substitutionBodies } from "./install-gate-words.js";
+import { nestedBodies } from "./install-gate-shells.js";
+import { shellSegments } from "./install-gate-words.js";
 
 /** What was caught: the class of control, and the command as the refusal names it. */
 export interface Tamper {
@@ -163,6 +163,7 @@ function inText(
   depth: number,
   cwd: string | null,
   reader: WordsReader,
+  closed = false,
 ): Tamper | null {
   for (const segment of shellSegments(text)) {
     const words = segmentWords(segment);
@@ -171,9 +172,9 @@ function inText(
     const found = inWords(words, depth, cwd, reader);
     if (found) return found;
   }
-  if (depth >= MAX_DEPTH) return null;
-  for (const body of [...substitutionBodies(text), ...windowsShellBodies(text)]) {
-    const found = inText(body, depth + 1, cwd, reader);
+  if (closed) return null;
+  for (const body of nestedBodies(text)) {
+    const found = inText(body, depth + 1, cwd, reader, true);
     if (found) return found;
   }
   return null;
@@ -181,11 +182,16 @@ function inText(
 
 /**
  * The first command `reader` finds in `command`, read through the same carriers as tampering:
- * shells that run their text, `eval`/`iex`, substitutions and wrappers. Pure.
+ * shells that run their text, `eval`/`iex`, substitutions and wrappers. `cwd` is where the command
+ * starts, when the reader needs relative paths. Pure.
  */
-export function readCommand(command: string, reader: WordsReader): Tamper | null {
+export function readCommand(
+  command: string,
+  reader: WordsReader,
+  cwd: string | null = null,
+): Tamper | null {
   if (!command || command.length > 100_000) return null;
-  return inText(command, 0, null, reader);
+  return inText(command, 0, cwd, reader);
 }
 
 /** The security-control change in `command`, with its class, or null. Pure. */

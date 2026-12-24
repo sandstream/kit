@@ -147,8 +147,9 @@ The 7.x line starts with one breaking change to the skill fingerprint.
   secret sent to an outside host. New worktrees get the deny floor and the gates, including sparse
   ones. Trivy findings in an ordinary git clone are no longer hidden, a committed Python lockfile
   counts for pinned versions, AWS's documented example keys no longer fail the secrets scan,
-  CLI `kit check` saves its runs, and `kit coverage` no longer counts a scan that skipped the repository. Proposed ADR-0012
-  (leaving the box is a gated action) and ADR-0013 (a terminal-borne answer is not a person's).
+  CLI `kit check` saves its runs, and `kit coverage` no longer counts a scan that skipped the repository. New ADR-0012
+  (leaving the box is a gated action; proposed then, accepted since) and proposed ADR-0013 (a
+  terminal-borne answer is not a person's).
   Things to know before you update: agents can no longer merge, set secrets or run workflows
   through `gh`, and new warning rows (plugin hooks, foreign Codex trust, unread skill folders) have
   no accept step yet. macOS is unverified in CI. Full list in the [CHANGELOG](CHANGELOG.md).
@@ -668,7 +669,7 @@ This repo is managed by [kit](https://github.com/sandstream/kit) (env, secrets, 
 - If `kit` is missing (fresh clone/machine): `npm i -g sandstream-kit`, then continue below.
 - Start: `kit check` — on `fail`, run `kit fix`, then re-check.
 - Prior decisions: `kit memory search "<query>"` (cross-session, cross-agent).
-- Secrets: `kit secrets` (vault-backed); placeholders go in `.env.example`, never plaintext in `.env*`.
+- Secrets: `kit secrets` (vault-backed); placeholders go in `.env.example`, never write a secret value into `.env*` yourself.
 - Deploy env: `[deploy]` declares required platform key names; `kit check --category deploy` diffs remote names without reading values.
 - Deps the install gate hasn't covered (git repos, URLs, vendored code): `kit triage repo <target>` first.
 - After a batch of edits: `kit check --category security`; halt and surface findings on `fail`.
@@ -781,6 +782,7 @@ For Cline, add the same config to your `cline_mcp_settings.json`.
 | `kit_run`       | Run a command with the secret-loaded env — escape hatch for every other kit command             |
 | `kit_context`   | Gather project context (stack, services, env status)                                            |
 | `kit_map`       | Repo map: import-neighborhood slice around seed paths                                           |
+| `kit_consult` | The area that owns a file, its owner, binding ADRs and open items (read-only) |
 | `kit_init`      | Detect the stack and generate `.kit.toml` (dry-run supported)                                   |
 
 Full reference: [docs/MCP_TOOLS_REFERENCE.md](docs/MCP_TOOLS_REFERENCE.md) · usage guide: [docs/MCP_TOOLS_GUIDE.md](docs/MCP_TOOLS_GUIDE.md)

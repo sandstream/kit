@@ -10,6 +10,8 @@
  * Read without execution. Pure.
  */
 import { binBase } from "./install-gate-flags.js";
+import { MAX_DEPTH } from "./install-gate-hooks.js";
+import { launches } from "./install-gate-launchers.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import {
   shellPipelines,
@@ -61,7 +63,6 @@ const NOT_WRAPPERS = new Set([
   ...Object.keys(INSTALLS),
 ]);
 const MAX_SHOWN = 80;
-const MAX_DEPTH = 3;
 
 /** A stage's argv after `NAME=value` assignments and the wrappers the gate knows. */
 function argvOf(stage: string): string[] {
@@ -86,7 +87,7 @@ function wordAt(argv: readonly string[], names: ReadonlySet<string>): number {
 }
 
 const unknownHead = (argv: readonly string[]) =>
-  argv.length > 1 && !NOT_WRAPPERS.has(binBase(argv[0]!));
+  argv.length > 1 && !NOT_WRAPPERS.has(binBase(argv[0]!)) && !launches(argv);
 
 function shown(words: readonly string[]): string {
   const text = words.join(" ");

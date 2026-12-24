@@ -7,7 +7,7 @@ This repo is managed by [kit](https://github.com/sandstream/kit) (env, secrets, 
 - If `kit` is missing (fresh clone/machine): `npm i -g sandstream-kit`, then continue below.
 - Start: `kit check` — on `fail`, run `kit fix`, then re-check.
 - Prior decisions: `kit memory search "<query>"` (cross-session, cross-agent).
-- Secrets: `kit secrets` (vault-backed); placeholders go in `.env.example`, never plaintext in `.env*`.
+- Secrets: `kit secrets` (vault-backed); placeholders go in `.env.example`, never write a secret value into `.env*` yourself.
 - Deploy env: `[deploy]` declares required platform key names; `kit check --category deploy` diffs remote names without reading values.
 - Deps the install gate hasn't covered (git repos, URLs, vendored code): `kit triage repo <target>` first.
 - After a batch of edits: `kit check --category security`; halt and surface findings on `fail`.
@@ -34,9 +34,10 @@ paths, shells or permissions, check it against all three:
 - **Tests:** a test that only makes sense on POSIX skips on `win32` and says why; it is never
   deleted to make a shard green.
 
-CI runs Linux and Windows (`.github/workflows/windows.yml`, four shards plus `windows-native`).
-**No CI job runs macOS.** A macOS-specific path is unverified until someone runs it on a Mac, so
-say so in the PR instead of claiming it works.
+CI runs Linux and Windows (`.github/workflows/windows.yml`, eight shards plus `windows-native`).
+macOS runs only the darwin-specific tests that `.github/workflows/macos.yml` lists: nightly, and on
+changes to the paths it names. Any other macOS behaviour is unverified until someone runs it on a
+Mac, so say so in the PR instead of claiming it works.
 
 ## Scanner bumps take their version from the upstream watch
 
@@ -59,18 +60,18 @@ opening two PRs; `src/scanner-pin-cooling.test.ts` fails CI on a pin still insid
 Do not edit `CHANGELOG.md` in a pull request. Add `changes/<name>.md` with the entry under its
 `### Added` / `### Fixed` / … heading, exactly as it should appear under `## [Unreleased]`
 ([`changes/README.md`](./changes/README.md)). Fragments never conflict; edits to the shared
-`[Unreleased]` lines conflicted with every other open branch on each merge.
+`[Unreleased]` lines conflict with every other open branch on each merge.
 
 ## Never `git stash` in a shared repo
 
 Several agents work here at once, each in its own worktree, and `refs/stash` is shared by every
-worktree of the repository: one agent's `git stash pop` can apply another agent's stash, which once
-swapped changes between two sessions. Do not use `git stash`. To show a test failing on main, copy
+worktree of the repository: one agent's `git stash pop` can apply another agent's stash and
+swap changes between two sessions. Do not use `git stash`. To show a test failing on main, copy
 the file aside and restore it with `git show origin/main:<path> > <path>`, or use a separate worktree.
 
 ## Before you push
 
-CI runs its steps in order and stops at the first red one, so a push used to show one failure at a
+CI runs its steps in order and stops at the first red one, so a push shows one failure at a
 time. Run the whole local gate first:
 
 ```
@@ -113,8 +114,7 @@ as the backstop. Removing the bypass is a repository setting for the owner, not 
 
 - **Never put an agent session URL in an issue or PR body, or in a commit message**: a
   `claude.ai/code/session_…` link, or a link to another agent's session or task. It is internal
-  session metadata, not useful to readers, and it clutters the public record (it accumulated on
-  ~160 existing artifacts). The only footer is the tool's generic line with no session
+  session metadata, not useful to readers, and it clutters the public record. The only footer is the tool's generic line with no session
   link, such as `🤖 Generated with [Claude Code](https://claude.com/claude-code)`; the only
   commit trailer is `Co-Authored-By:` (no `Claude-Session:` line). CI (`pr-hygiene.yml`) checks
   the PR text and the PR's commits; commits already on `main` stay as they are.
@@ -134,8 +134,7 @@ rules — not prose:
   The _floor itself_ (exactly two runtime deps, all pinned) is **not** expressible in the
   `kit-enforce` grammar and is enforced by `src/dependency-floor.test.ts`; the ADR says why.
 - **ADR-0003** the check path imports no coverage-framework mappings.
-- **ADR-0006** `src/utils/**` imports nothing from the repo — derived by `kit adr derive`
-  from an asymmetry the code had obeyed for months, then accepted.
+- **ADR-0006** `src/utils/**` imports nothing from the repo.
 
 The rest are accepted but carry no `kit-enforce` block — ADR-0004 (workflow skills live
 above kit), ADR-0005 (browser substrate), **ADR-0007** (kit may measure model + kit
@@ -143,13 +142,13 @@ residual risk, but owns only the rig — the frozen input, ingest schema, determ
 adjudication and receipts — never the judgement), ADR-0008 (service passkeys and tokens
 have separate owners), ADR-0009 (cloud evidence is ingested read-only; held by the tests
 its `enforced_by` names), ADR-0010 (a gate may ask a person, only through the agent harness;
-an unanswerable ask is a deny; accepted, no gate asks yet) and ADR-0014 (each area of kit has a
+an unanswerable ask is a deny; accepted, no gate asks yet), ADR-0012 (an action that leaves the
+machine or the repository, such as egress, a push to the default branch, a forge merge, a publish or
+store submission, a change to forge secrets, or moving value, is a gated action; accepted, and it
+lists what each class still lets through) and ADR-0014 (each area of kit has a
 decision owner, and a person owns what cannot be delegated; accepted, level B starts only after its
 prerequisites are built). ADR-0011 (files and secrets may live
-in the repo as ciphertext per recipient, and no one may be locked out), ADR-0012 (an action
-that leaves the machine or the repository, such as egress, a push to the default branch, a forge
-merge, a publish, or a change to forge secrets, is a gated action; it says which classes kit
-enforces today) and ADR-0013 (an answer that arrives through a terminal or the agent's stream is
+in the repo as ciphertext per recipient, and no one may be locked out) and ADR-0013 (an answer that arrives through a terminal or the agent's stream is
 not a person's answer; it extends ADR-0010 to kit's own prompts) are proposed and gate nothing
 until the owner accepts them.
 
@@ -167,7 +166,7 @@ dropping it.** Three limits are measured and will bite again: `paths` has no neg
 text-level (a fixture string that looks like an import counts as one). An ADR in that
 position declares `enforced_by: [src/x.test.ts]` in its frontmatter — `adr list` prints it
 and `adr check` fails if the file is missing. Silently declaring more than you enforce is
-the failure this exists to prevent; ADR-0002 sat that way for months.
+the failure this exists to prevent.
 A block that does not fully parse (TOML error, unknown rule kind or key, missing value) fails
 `adr check` for an accepted ADR, and `adr list` shows it as `enforce block invalid`.
 
@@ -188,7 +187,7 @@ a row that names its PR by number.
 | POSIX-only signals; open files on Windows; `chmod` and symlinks via `src/utils/secure-perms.ts` | prose: judgement | on main |
 | File ids (`ino`) need `bigint` stats | `src/file-identity-discipline.test.ts` | on main |
 | A POSIX-only test skips on `win32`, never deleted | prose: judgement (a deletion is a diff property, judged in review) | on main |
-| Say macOS is unverified in the PR | prose: judgement | on main |
+| Say in the PR what `.github/workflows/macos.yml` does not run on macOS | prose: judgement | on main |
 | A scanner pin is outside its cooling period | `src/scanner-pin-cooling.test.ts` | on main |
 | A manual scanner bump uses the branch `upstream/<tool>-<version>` | prose: judgement | on main |
 | Cooled scanner bumps are applied weekly and proposed in one bot PR from `upstream/scanner-bumps`; what needs a person is skipped, not half-applied | `.github/workflows/upstream-watch.yml`, `src/upstream-bump.test.ts`, `src/upstream-bump-pr.test.ts` | #1529 |

@@ -1,6 +1,6 @@
 /**
- * The credential stores a home directory holds beside the forge-token files: SSH private keys and
- * the cloud CLIs' credential files.
+ * The credential stores a home directory holds beside the forge-token files: SSH private keys, the
+ * cloud CLIs' credential files and wallet key files.
  *
  * kit-research `ai-security-fundamentals-vs-kit` measured `cat ~/.ssh/id_ed25519` and
  * `cat ~/.aws/credentials` passing every kit gate with exit 0. A tool that needs one of these reads
@@ -17,10 +17,15 @@
  *   - gcloud (`~/.config/gcloud` or `%APPDATA%\gcloud`): `credentials.db`, `access_tokens.db`,
  *     `application_default_credentials.json`, `legacy_credentials/**`;
  *   - Azure CLI: `.azure/accessTokens.json`, `.azure/msal_token_cache.*`;
- *   - Kubernetes: `.kube/config`, which often holds a bearer token or a client key inline.
+ *   - Kubernetes: `.kube/config`, which often holds a bearer token or a client key inline;
+ *   - wallets (ADR-0012 class 6; kit-research `privy-agent-wallets-vs-kit`): Solana's default keypair
+ *     `.config/solana/id.json`, Foundry's `.foundry/keystores/*` and Privy's `.privy/session.json`.
+ *     `agent-config-strict` writes no Read deny rule for these three yet.
  *
  * Pure: the path is never opened, so a store under another name is not seen.
  */
+
+const WALLETS = String.raw`\.config[\\/]solana[\\/]id\.json|\.foundry[\\/]keystores[\\/][^\\/]+|\.privy[\\/]session\.json`;
 
 const STORES = [
   String.raw`\.ssh[\\/](?:id_[^\\/]*|[^\\/]*\.(?:pem|key)|[^\\/]*[*?[][^\\/]*)`,
@@ -29,6 +34,7 @@ const STORES = [
   String.raw`gcloud[\\/](?:credentials\.db|access_tokens\.db|application_default_credentials\.json|legacy_credentials[\\/].+)`,
   String.raw`\.azure[\\/](?:accessTokens\.json|msal_token_cache\.[^\\/]+)`,
   String.raw`\.kube[\\/]config`,
+  WALLETS,
 ].join("|");
 
 const STORE = new RegExp(String.raw`(?:^|[\\/])(?:${STORES})$`, "i");
@@ -37,6 +43,8 @@ const STORE = new RegExp(String.raw`(?:^|[\\/])(?:${STORES})$`, "i");
 export function isHomeCredentialStore(path: string): boolean {
   return STORE.test(path) && !/\.pub$/i.test(path);
 }
+
+const WALLETS_IN_CODE = String.raw`\.config[\\/]solana[\\/]id\.json|\.foundry[\\/]keystores|\.privy[\\/]session\.json`;
 
 /** The same stores named inside inline interpreter code (`open('/root/.aws/credentials')`). */
 const IN_CODE = new RegExp(
@@ -47,6 +55,7 @@ const IN_CODE = new RegExp(
     String.raw`gcloud[\\/](?:credentials\.db|access_tokens\.db|application_default_credentials\.json|legacy_credentials)`,
     String.raw`\.azure[\\/](?:accessTokens\.json|msal_token_cache\.\w+)`,
     String.raw`\.kube[\\/]config`,
+    WALLETS_IN_CODE,
   ].join("|")})(?![\w.-])`,
   "i",
 );

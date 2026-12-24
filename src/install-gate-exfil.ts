@@ -19,7 +19,8 @@
  *    `name@file`, `name=@file`, `name:=@file`. Refused for any harness, egress gate or not. And
  *    a shell redirect (`>`, `>>`, `>|`, `&>`, `n>`) or `tee` that writes into an env file, also
  *    whether or not `gate-egress` is wired: gate-env reads Write/Edit only, so the shell was the
- *    way around it (`printenv >> .env` puts every secret of the session in the file).
+ *    way around it (`printenv >> .env` puts every secret of the session in the file). In a script
+ *    file, one in the script's own `mktemp -d` only gets a notice (install-gate-script-temp).
  *
  * "Env file" is gate-env's own list (`isEnvFile`: `.env`, `.env.*`, `.envrc`, templates such as
  * `.env.example` exempt). A credential store sent the same way is refused too
@@ -33,6 +34,8 @@ import { isEnvFile } from "./env-write-gate.js";
 import { isCredentialFile } from "./install-gate-credential-files.js";
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
+import { warnsOnly } from "./install-gate-script-rule.js";
+import { OWN_TEMP } from "./install-gate-script-temp.js";
 import { shellSegments, shellWords, substitutionBodies } from "./install-gate-words.js";
 
 const METADATA_HOSTS = new Set([
@@ -193,18 +196,32 @@ function redirectTarget(raw: string, next: string | undefined): string | null {
   return null;
 }
 
+const writtenRefusal = (path: string): Refusal => ({
+  // The Write/Edit tools and `kit secrets` are the class's next step (install-gate-next-step).
+  reason: `writes into ${path} through the shell, where gate-env cannot read what is written (fail-closed)`,
+  refusal: "env file written through the shell",
+});
+
+/** A script's `.env` in a temporary directory of its own: a notice (install-gate-script-temp). */
+function inOwnTemp(target: string): boolean {
+  if (!target.startsWith(`${OWN_TEMP}/`)) return false;
+  return warnsOnly({ ...writtenRefusal(target.replace(OWN_TEMP, "$(mktemp -d)")), unread: true });
+}
+
 /** The env file a shell command writes through a redirect or `tee`, or null. */
 function envWrite(text: string, depth: number): string | null {
   for (const segment of shellSegments(text)) {
     const raw = shellWords(segment);
     for (let i = 0; i < raw.length; i++) {
       const target = redirectTarget(raw[i]!, raw[i + 1]);
-      if (target && isEnvFile(target)) return target;
+      if (target && isEnvFile(target) && !inOwnTemp(target)) return target;
     }
     const words = segmentWords(segment);
     const tee = words.findIndex((w) => bin(w) === "tee");
     const teed =
-      tee < 0 ? undefined : words.slice(tee + 1).find((w) => !w.startsWith("-") && isEnvFile(w));
+      tee < 0
+        ? undefined
+        : words.slice(tee + 1).find((w) => !w.startsWith("-") && isEnvFile(w) && !inOwnTemp(w));
     if (teed) return teed;
     if (depth < MAX_DEPTH && words.some((w) => SHELLS.has(bin(w)) || bin(w) === "eval")) {
       for (const arg of words.filter((w) => /\s|>/.test(w) && !SHELLS.has(bin(w)))) {
@@ -241,12 +258,5 @@ export function exfilRefusal(heredocs: { command: string; expansions: string[] }
     }
   }
   const written = texts.map((t) => envWrite(t, 0)).find(Boolean);
-  if (written) {
-    return {
-      // The Write/Edit tools and `kit secrets` are the class's next step (install-gate-next-step).
-      reason: `writes into ${written} through the shell, where gate-env cannot read what is written (fail-closed)`,
-      refusal: "env file written through the shell",
-    };
-  }
-  return null;
+  return written ? writtenRefusal(written) : null;
 }

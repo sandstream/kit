@@ -114,7 +114,10 @@ it("refuses unresolved npm runner calls before package triage", async () => {
     });
     assert.equal(verdict.block, true, command);
     assert.deepEqual(verdict.checked, []);
-    assert.match(verdict.reason, /runner-command:/);
+    assert.match(
+      verdict.reason,
+      /unsupported repository source: https:\/\/foreign\.example|runner-command:/,
+    );
   }
 });
 

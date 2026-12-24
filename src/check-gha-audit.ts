@@ -5,15 +5,16 @@
  * `kit check` never ran them, so a workflow that `kit gha-audit` warned on showed nothing in
  * `kit check --category security`. Only the local workflow scan runs here: it reads
  * `.github/workflows/*` and makes no network call. The branch-protection half of `kit gha-audit`
- * needs the GitHub API and stays out of `kit check`, except one row: whether a GitHub default
- * branch requires a merge queue or up-to-date branches (src/branch-protection-audit.ts
- * `checkMergeRule`). It uses a declared token or the GitHub CLI login selected for this repository.
- * If neither is available, the row says "could not read".
+ * needs the GitHub API and stays out of `kit check`, except three rows (src/branch-protection-audit.ts
+ * `checkForgeRows`): whether a GitHub default branch requires a merge queue or up-to-date branches,
+ * whether too many finished pull requests wait for a person (src/ready-pull-requests.ts), and which
+ * queued repairs no worker claims (src/unclaimed-repairs.ts, only with the follow-up files). They use a declared token or the GitHub CLI login selected for this repository. If neither is
+ * available, the rows say "could not read".
  */
 import type { SecurityCheckResult } from "./security-types.js";
 
 export async function checkGhaWorkflows(root: string): Promise<SecurityCheckResult[]> {
   const { runGhaAudit } = await import("./gha-audit.js");
-  const { checkMergeRule } = await import("./branch-protection-audit.js");
-  return [...runGhaAudit(root), ...(await checkMergeRule(root))];
+  const { checkForgeRows } = await import("./branch-protection-audit.js");
+  return [...runGhaAudit(root), ...(await checkForgeRows(root))];
 }

@@ -187,12 +187,15 @@ store = "1password"
 
 Whether agent operations are audited, under which environment, and the access/approval rules around them.
 
-**What it buys.** Agent actions produce a hash-chained evidence trail, and destructive ones can require approval — the difference between trusting an agent and being able to show what it did.
+**What it buys.** Agent actions produce a hash-chained evidence trail, and destructive ones can require approval — the difference between trusting an agent and being able to show what it did. `[governance.agent] max_ready_prs` (default 8) is how many finished pull requests (not a draft, no conflict, every check green, neutral or skipped) may wait for a person before `kit check` warns. The row refuses nothing, reads GitHub with the login of the merge-rule row (at most the oldest 30), and says `could not read` when it cannot look.
 
 ```toml
 [governance]
 enabled = true
 environment = "dev"
+
+[governance.agent]
+max_ready_prs = 8
 ```
 
 Set up with `kit governance`. Fuller treatment: [`docs/ENFORCEMENT_AND_AUDIT.md`](ENFORCEMENT_AND_AUDIT.md).

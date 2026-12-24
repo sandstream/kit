@@ -56,6 +56,12 @@
       "tests": ["src/command-owned-flags.test.ts"],
       "bareFlags": []
     },
+    "pr-worker": {
+      "flags": ["--dry-run", "--json"],
+      "reason": "Install previews with --dry-run and status prints JSON. The other flags in the module belong to git, gh and systemctl.",
+      "tests": ["src/commands/pr-worker.test.ts"],
+      "bareFlags": ["--dry-run", "--json"]
+    },
     "run": {
       "flags": ["--consumer", "--inject"],
       "reason": "Run uses global Kit options. With --inject, --consumer selects one destination from the declared keys. Arguments after the separator belong to the child command.",

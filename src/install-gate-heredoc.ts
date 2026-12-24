@@ -9,7 +9,11 @@
  * call (`python3 -c "import os; os.system('…')"`, `install-gate-interp-spawn`).
  */
 import { interpreterSpawnLiterals } from "./install-gate-interp-spawn.js";
+import { copiesOf, withLaunched } from "./install-gate-launchers.js";
 import { pipedShellLiterals } from "./install-gate-pipe-literal.js";
+import { trapPrograms } from "./install-gate-trap.js";
+import { goesOn, HeredocReaders, hereStringPrograms } from "./install-gate-stdin-shell.js";
+import { expansionBodies, substitutionBodies } from "./install-gate-substitutions.js";
 
 // A here-document opener. `(?!<)` keeps this off `<<<` (a here-STRING, handled in
 // `nestedCommands` — its operand really is fed to a shell). The delimiter may be quoted or
@@ -19,7 +23,7 @@ const HEREDOC_OPENER = /<<(?!<)(-?)\s*(?:'([^']*)'|"([^"]*)"|(\\?)([A-Za-z_][A-Z
 // Does this line feed the here-document to something that EXECUTES it? Anchored to command
 // heads (line start, or after a pipe / `;` / `&&` / `||` / `(`) so `bash <<EOF` and
 // `cat <<EOF | bash` match while the `cat` inside `$(cat <<EOF` does not.
-const HEREDOC_SHELL_CONSUMER =
+export const HEREDOC_SHELL_CONSUMER =
   /(?:^|[|;&(]|&&|\|\|)\s*(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|ash|fish|eval)\b/;
 
 // `cat > deploy.sh <<'EOF'` — the body is not executed by THIS command, but writing a shell
@@ -42,8 +46,8 @@ const HEREDOC_SCRIPT_TARGET = /(?:^|\s)>{1,2}\s*['"]?([^\s'"|;&]+\.(?:sh|bash|zs
  *
  * The rule, which follows what the shell actually does:
  *
- * - **Fed to a shell** (`bash <<EOF`, `cat <<EOF | bash`) → the body IS a script. Scanned, as
- *   before.
+ * - **Fed to a shell** (`bash <<EOF`, `cat <<EOF | bash`), also one behind a wrapper, a container
+ *   or `ssh` (`install-gate-stdin-shell`) → the body IS a script. Scanned.
  * - **Written to a `*.sh`-shaped file** → not executed now, but authored to run later. Scanned.
  * - **Otherwise data.** Not scanned as commands — with one exception that matters: if the
  *   delimiter is UNQUOTED (`<<EOF`, not `<<'EOF'`), the shell performs command substitution
@@ -63,14 +67,13 @@ const HEREDOC_SCRIPT_TARGET = /(?:^|\s)>{1,2}\s*['"]?([^\s'"|;&]+\.(?:sh|bash|zs
  */
 export function splitHeredocs(command: string): { command: string; expansions: string[] } {
   if (!command.includes("<<")) {
-    return {
-      command,
-      expansions: [...pipedShellLiterals(command), ...interpreterSpawnLiterals(command)],
-    };
+    return { command, expansions: literalsIn(command, command) };
   }
   const lines = command.split("\n");
   const kept: string[] = [];
   const expansions: string[] = [];
+
+  const readers = new HeredocReaders();
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -80,37 +83,54 @@ export function splitHeredocs(command: string): { command: string; expansions: s
       // `<<'EOF'`, `<<"EOF"` and `<<\EOF` all suppress expansion inside the body.
       expands: m[2] === undefined && m[3] === undefined && m[4] !== "\\",
     }));
-    if (openers.length === 0) continue;
-    const isScript = HEREDOC_SHELL_CONSUMER.test(line) || HEREDOC_SCRIPT_TARGET.test(line);
-
+    if (openers.length === 0) {
+      readers.add(line);
+      continue;
+    }
+    // A line that ends with a backslash goes on before the bodies start.
+    let last = line;
+    while (goesOn(lines[i]!) && i + 1 < lines.length) {
+      kept.push(lines[++i]!);
+      last = last.slice(0, -1) + lines[i]!;
+    }
     // Bodies follow the opener line in the order their openers appeared (`cmd <<A <<B`).
-    for (const op of openers) {
+    const bodies = openers.map((op) => {
       const body: string[] = [];
-      let terminated = false;
       while (++i < lines.length) {
         // Lenient terminator match (trimmed, not column-exact). Being generous here is the safe
         // direction: failing to FIND the terminator would absorb the commands after the
         // here-document into the body.
-        if (lines[i]!.trim() === op.delim) {
-          terminated = true;
-          break;
-        }
+        if (lines[i]!.trim() === op.delim) return { op, body, end: lines[i] };
         body.push(lines[i]!);
       }
-      if (isScript || !terminated) {
-        kept.push(...body);
-        if (terminated) kept.push(lines[i]!);
-        continue;
-      }
-      if (op.expands) {
-        const text = body.join("\n");
-        for (const m of text.matchAll(/\$\(([^()]{1,2000})\)/g)) expansions.push(m[1]!);
-        for (const m of text.matchAll(/`([^`]{1,2000})`/g)) expansions.push(m[1]!);
-      }
-      kept.push(lines[i] ?? "");
+      return { op, body, end: undefined };
+    });
+    const isScript =
+      HEREDOC_SHELL_CONSUMER.test(last) ||
+      HEREDOC_SCRIPT_TARGET.test(last) ||
+      readers.runs(last, lines[i + 1] ?? "");
+    readers.add(last);
+    for (const { op, body, end } of bodies) {
+      if (isScript || end === undefined) kept.push(...body);
+      else if (op.expands) expansions.push(...expansionBodies(body.join("\n")));
+      if (end !== undefined) kept.push(end);
     }
   }
   const script = kept.join("\n");
-  const literals = [...pipedShellLiterals(script), ...interpreterSpawnLiterals(script, command)];
-  return { command: script, expansions: [...expansions, ...literals] };
+  return { command: script, expansions: [...expansions, ...literalsIn(script, command)] };
+}
+
+/**
+ * The commands `script` holds as text: fed to a shell, handed to a process call, or in a variable.
+ * `command` is the script with its here-documents.
+ */
+function literalsIn(script: string, command: string): string[] {
+  const texts = [script, ...copiesOf(script)];
+  const held = [
+    ...texts.flatMap((text) => [text, ...substitutionBodies(text)]).flatMap(hereStringPrograms),
+    ...texts.flatMap(pipedShellLiterals),
+    ...texts.flatMap(trapPrograms),
+    ...interpreterSpawnLiterals(script, command),
+  ];
+  return [...texts.slice(1), ...withLaunched(held)];
 }

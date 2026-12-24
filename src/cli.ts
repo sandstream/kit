@@ -47,6 +47,8 @@ import { cmdBootstrap } from "./commands/bootstrap.js";
 import { cmdSkill } from "./commands/skill.js";
 import { cmdMonkeyTest } from "./commands/monkey-test.js";
 import { cmdMap } from "./commands/repomap.js";
+import { cmdConsult } from "./commands/consult.js";
+import { cmdOwner } from "./commands/owner.js";
 import { cmdBrowser } from "./commands/browser.js";
 import { cmdUsage } from "./commands/usage.js";
 import { cmdAgentPlugins } from "./commands/agent-plugins.js";
@@ -83,9 +85,11 @@ import {
   runGateFailClosed,
   denyGateFault,
 } from "./commands/gate.js";
+import { cmdGateMcp } from "./commands/gate-mcp.js";
 import { cmdGuard, cmdGuardObserve } from "./commands/guard.js";
 import { cmdCi } from "./commands/ci.js";
 import { cmdSentinel } from "./commands/sentinel.js";
+import { cmdPrWorker } from "./commands/pr-worker.js";
 import { cmdWatch } from "./commands/watch.js";
 import { cmdStandards, cmdBaseline } from "./commands/standards.js";
 import { cmdCheck } from "./commands/check.js";
@@ -603,6 +607,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     stability: "stable",
     help: "Daily watch: rank open security PRs by advisory severity and CI state, cache them for the status line (run|install|status)",
   },
+  "pr-worker": {
+    handler: cmdPrWorker,
+    stability: "experimental",
+    help: "Schedule the pull request follow-up's worker on this computer: every five minutes codex, agy or claude repairs one waiting pull request. A person installs it; --dry-run shows what would be written (install <agent…>|status|remove <agent…>)",
+  },
   scan: {
     handler: cmdScan,
     stability: "stable",
@@ -887,6 +896,17 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     help: "Deterministic repo-map: the relevant slice of files around a seed (import graph, --depth, --budget, --co-change, --json) — load part of a growing repo, not all of it (experimental)",
     mcp: true,
   },
+  consult: {
+    handler: cmdConsult,
+    stability: "experimental",
+    help: "The area that owns a file (contracts/areas.json, ADR-0014): its owner, source files, the ADRs that bind it and the open items that name its files. Read-only, zero-LLM (--area <key>, --json)",
+    mcp: true,
+  },
+  owner: {
+    handler: cmdOwner,
+    stability: "experimental",
+    help: "Heartbeat receipts for owner agents (ADR-0014): heartbeat <area> records that the owner ran; status shows each owner and a missing or old heartbeat (--trigger <name>, --json)",
+  },
   profile: {
     handler: cmdProfile,
     stability: "experimental",
@@ -960,6 +980,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     stability: "experimental",
     help: "PreToolUse limits-gate: block (exit 2) a tool call once the session passes [governance.agent] max_session_minutes, max_tool_calls_per_session or max_child_agents",
   },
+  "gate-mcp": {
+    handler: cmdGateMcp,
+    stability: "experimental",
+    help: "PreToolUse MCP gate: block (exit 2) an MCP tool call whose arguments hold a private key or a provider token, and forge tools that merge or approve a pull request",
+  },
 };
 
 // Derived surfaces — DO NOT hand-edit; add commands to COMMAND_REGISTRY above.
@@ -999,6 +1024,7 @@ const AUDIENCE_OVERRIDES: Record<string, CommandAudience> = {
   "gate-env": "harness",
   "gate-fs": "harness",
   "gate-limits": "harness",
+  "gate-mcp": "harness",
   "worktree-gates": "harness",
   // Invoked by the ~/.kit/shims wrappers — a protocol surface like the gates,
   // never chosen by a human or an agent.

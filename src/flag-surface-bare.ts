@@ -12,6 +12,7 @@ export const COMMAND_BARE_FLAGS: Record<string, readonly string[]> = {
   "guard-observe": [],
   ingest: ["--json"],
   open: [],
+  "pr-worker": ["--dry-run", "--json"],
   run: ["--inject"],
   whoami: ["--json"],
 };

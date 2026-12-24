@@ -11,7 +11,7 @@
  * The entrypoint counts as kit when the nearest `package.json` above it is named `sandstream-kit`.
  * Nothing the settings file names is executed: the file is repository content.
  */
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
@@ -21,6 +21,7 @@ import {
   expandHomePath,
   kitVersionAt,
   parseHookCommand,
+  readWrapperText,
 } from "./agent-config-hook-liveness.js";
 import { gateCommandsIn } from "./gate-settings.js";
 import { WRAPPER_MARKER } from "./kit-wrapper.js";
@@ -28,8 +29,6 @@ import { WRAPPER_MARKER } from "./kit-wrapper.js";
 export type GateIdentity =
   | { command: string; kit: true; version: string; cliPath: string }
   | { command: string; kit: false; target: string; why: string };
-
-const WRAPPER_READ_LIMIT = 64 * 1024;
 
 function realOrSelf(path: string): string {
   try {
@@ -39,23 +38,9 @@ function realOrSelf(path: string): string {
   }
 }
 
-/** A small file's text, read through one descriptor (size and content from the same file), or null. */
-function readSmall(path: string): string | null {
-  let fd: number | undefined;
-  try {
-    fd = openSync(path, "r");
-    if (fstatSync(fd).size > WRAPPER_READ_LIMIT) return null;
-    return readFileSync(fd, "utf-8");
-  } catch {
-    return null;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-}
-
 /** The node + cli.js a kit-managed wrapper runs, or null when `path` is not one. */
 function wrapperEntry(path: string): string | null {
-  const body = readSmall(path);
+  const body = readWrapperText(path);
   if (body === null || !body.includes(WRAPPER_MARKER)) return null;
   // The wrapper's last line runs the CLI; an indented gate line before it runs gate.js.
   const posix = body.match(/^exec "[^"]+" "([^"]+)" "\$@"$/m);
@@ -67,7 +52,7 @@ function wrapperEntry(path: string): string | null {
 /** The cli.js an npm `.cmd` shim runs (`"%dp0%\…\cli.js"`), resolved against the shim's folder. */
 function npmCmdShimEntry(path: string): string | null {
   if (!/\.cmd$/i.test(path)) return null;
-  const body = readSmall(path);
+  const body = readWrapperText(path);
   const m = body?.match(/"%~?dp0%?\\?([^"]*?cli\.js)"/i);
   return m ? resolve(dirname(path), m[1].replace(/\\/g, "/")) : null;
 }

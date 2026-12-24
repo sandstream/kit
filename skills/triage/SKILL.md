@@ -1,6 +1,6 @@
 ---
 name: triage
-description: "Security-triage a dependency before installing it."
+description: "Security-triage a dependency before installing it: an npm or PyPI package, a Docker Hub image, a GitHub repository or an agent skill. Use before adding, installing or cloning one that has not been triaged. Prints TRIAGE PASSED, or the critical issues that withhold it."
 allowed-tools: Bash
 ---
 

@@ -14,6 +14,7 @@ sandstream-kit-*.tgz
 
 # Internal runtime state — never publish
 .kit/elevation.json
+.kit/owners/
 .kit-audit.jsonl
 .kit-audit.jsonl.lock.sqlite*
 .kit-triage.jsonl
@@ -30,6 +31,10 @@ mise.local.toml
 # floor check (#671), so a fresh clone is told when its declared git hooks do not run.
 .claude/*
 !.claude/settings.json
+# Owner agents (ADR-0014) are shared; other local agents stay out.
+!.claude/agents/
+.claude/agents/*
+!.claude/agents/*-owner.md
 .cursor/
 .codex/
 .opencode/

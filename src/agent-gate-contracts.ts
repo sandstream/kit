@@ -5,10 +5,15 @@
  * An existing entry is kit's only on an exact `isKitGateCommand` match.
  */
 import { chmod, lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { constants, existsSync } from "node:fs";
+import { constants, existsSync, readFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname, resolve } from "node:path";
-import { antigravityGateLine, isKitGateCommand, kitGateInvocation } from "./kit-gate-command.js";
+import {
+  antigravityGateLine,
+  geminiGateLine,
+  isKitGateCommand,
+  kitGateInvocation,
+} from "./kit-gate-command.js";
 import {
   detectOpenCodeVersion,
   isV1OnlyPlugin,
@@ -41,8 +46,10 @@ export const GEMINI_TRUST_NOTICE =
  * nested hooks > Event > matcher > hooks[] shape as Claude Code). Gemini passes
  * the command in tool_input.command. When a hook prints JSON, the JSON decides and the
  * exit code is ignored (`packages/core/src/hooks/hookRunner.ts:451-489`), so the gate runs
- * with `--format gemini`: a stdout `{"decision":"deny"}` plus stderr and exit 2. An older kit
- * hook line is refreshed in place. Idempotent; preserves other settings/hooks.
+ * with `--format gemini`: a stdout `{"decision":"deny"}` plus stderr and exit 2. Any other exit is
+ * only a warning to Gemini, so on POSIX the line is wrapped to deny when kit cannot answer
+ * (`geminiGateLine`). An older kit hook line, wrapped or not, is refreshed in place. Idempotent;
+ * preserves other settings/hooks.
  */
 export async function installInstallGateGemini(
   cwd: string = process.cwd(),
@@ -65,7 +72,8 @@ export async function installInstallGateGemini(
   }
   const hooks = (settings.hooks ??= {});
   const pre = (hooks.BeforeTool ??= []);
-  const desired = `${kitGateInvocation()} --format gemini`;
+  const plain = `${kitGateInvocation()} --format gemini`;
+  const desired = process.platform === "win32" ? plain : geminiGateLine(plain);
   const kitHook = pre.flatMap((g) => g.hooks ?? []).find((h) => isKitGateCommand(h.command));
   if (kitHook?.command === desired) {
     return { file, action: "unchanged", detail: "install-gate already wired", next };
@@ -331,6 +339,28 @@ function withKitAntigravityGate(
 function antigravityDesiredLine(): string {
   const plain = `${kitGateInvocation()} --format antigravity`;
   return process.platform === "win32" ? plain : antigravityGateLine(plain);
+}
+
+/** The gate command Antigravity runs in `cwd` (`kit gate-bash`), or why it runs none. */
+export function antigravityGate(cwd: string): { command: string } | { problem: string } {
+  const problem = "kit's gate-bash is not wired in .agents/hooks.json";
+  let hook: AntigravityHook | undefined;
+  try {
+    const config: unknown = JSON.parse(readFileSync(resolve(cwd, ".agents/hooks.json"), "utf-8"));
+    hook = (config as Record<string, AntigravityHook> | null)?.[ANTIGRAVITY_HOOK_NAME];
+  } catch {
+    return { problem };
+  }
+  if (hook?.enabled === false) return { problem: `${problem}: it is turned off` };
+  const groups = Array.isArray(hook?.PreToolUse) ? (hook.PreToolUse as SettingsHookGroup[]) : [];
+  const command = groups
+    .filter((g) => g.matcher === "run_command")
+    .flatMap((g) => g.hooks ?? [])
+    .find((h) => isKitGateCommand(h.command))?.command;
+  // The POSIX line wraps the plain one and denies when kit gives no answer (antigravityGateLine).
+  return command
+    ? { command: /^out=\$\((.+?)\); case /.exec(command)?.[1] ?? command }
+    : { problem };
 }
 
 /**

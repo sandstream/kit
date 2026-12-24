@@ -21,7 +21,7 @@
  */
 import { refIsBareName, shadowedBins } from "./install-gate-cwd.js";
 import { npxBinRefusal } from "./install-gate-npx-bin.js";
-import { checkBareInstall, type BareSegment } from "./install-gate-bare.js";
+import { checkBareInstall, dropRepeats, type BareSegment } from "./install-gate-bare.js";
 import * as requirements from "./install-gate-requirements.js";
 import { gateInstall, type GateVerdict, type GateDeps } from "./triage-gate.js";
 import {
@@ -43,25 +43,31 @@ import {
   sourceConfigurationFlag,
 } from "./install-gate-flags.js";
 import { splitHeredocs } from "./install-gate-heredoc.js";
-
-import { explainUnverifiable } from "./install-gate-refusals.js";
+import { withScripts } from "./install-gate-script-files.js";
+import { explainUnverifiable, unverifiableRefusal } from "./install-gate-refusals.js";
+import { warnsOnly } from "./install-gate-script-rule.js";
+import { computedSpawnRefusal } from "./install-gate-interp-computed.js";
+import { computedCommandRefusal } from "./install-gate-shell-computed.js";
+import { copiesOf } from "./install-gate-launchers.js";
+import { withoutTests } from "./install-gate-shell-tests.js";
 import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
+import { envSwitchRefusal } from "./install-gate-env-switch.js";
 import { tamperRefusal } from "./install-gate-tamper.js";
 import { persistenceRefusal } from "./install-gate-persistence.js";
 import { remoteAccessRefusal } from "./install-gate-remote-access.js";
 import { exfilRefusal } from "./install-gate-exfil.js";
 import { nestedAgentRefusal } from "./nested-agent-bypass.js";
-import { forgeTokenRefusal } from "./install-gate-token-reads.js";
+import { tokenOrValueRefusal } from "./install-gate-value.js";
 import { remotePinRefusal } from "./install-gate-remote-pin.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import { withFindExec } from "./install-gate-find-exec.js";
-import { windowsShellBodies } from "./install-gate-shells.js";
+import { expandNested } from "./install-gate-shells.js";
 import { installNotes, withNotes } from "./install-gate-notes.js";
 import { untriagedRefusal, type UntriagedScriptsMode } from "./install-gate-untriaged.js";
 import { gemInstall } from "./install-gate-gem.js";
 import { mcpAddLaunch } from "./install-gate-mcp-add.js";
-import { launchedCommand } from "./install-gate-launcher-argv.js";
+import { launchedCommand, MAX_LAUNCHES } from "./install-gate-launcher-argv.js";
 import { cargoInstall } from "./install-gate-cargo.js";
 import { goInstall } from "./install-gate-go.js";
 import { nixInstall, nixShellCommand } from "./install-gate-nix.js";
@@ -72,14 +78,21 @@ import { githubRepoRef, movingRefNote, notePipedPayloads } from "./install-gate-
 import { releaseChains, releaseRefusal, type ReleaseChain } from "./install-gate-release.js";
 import { skillFolderRefusal } from "./install-gate-skill-dirs.js";
 import { refusalOf, type Refusal, type RefusalClass } from "./install-gate-next-step.js";
+import { replacePackageFlags } from "./install-gate-runner-flags.js";
 import {
   shellWords,
   shellSegments,
   shellWordValue,
   stripRedirections,
-  substitutionBodies,
-  wordValueAt,
 } from "./install-gate-words.js";
+import { substitutionBodies } from "./install-gate-substitutions.js";
+import { quotedCommandBodies, runnerManagerBodies } from "./install-gate-quoted.js";
+import {
+  UNREADABLE_NESTING,
+  UnreadableNesting,
+  withinNestedBudget,
+} from "./install-gate-nested-budget.js";
+import { nestingRefusal } from "./gate-bash-carriers.js";
 
 export { ownerRepoArg, explainUnverifiable };
 
@@ -159,32 +172,6 @@ function isFlag(tok: string): boolean {
 }
 
 /**
- * Package(s) that REPLACE a runner's positional-as-package: `-p`/`--package` (npx),
- * `--spec` (pipx), `--from` (uvx). For these the flag value is the FETCHED package and
- * the positional is the command to run — so `--package=evil somecmd` must gate `evil`,
- * not `somecmd`. Returns the values found (equals- and space-separated forms).
- */
-function replacePackageFlags(rest: string[]): string[] {
-  const out: string[] = [];
-  // uv's `-p` is `--python` (an interpreter), not npm's `--package`: `uvx -p 3.12 tool`.
-  const flags = /^(uv|uvx)$/.test(rest[0] ?? "")
-    ? /^(--package|--spec|--from)$/
-    : /^(-p|--package|--spec|--from)$/;
-  for (let i = 0; i < rest.length; i++) {
-    const [name, value] = rest[i].split(/=(.*)/s, 2);
-    if (flags.test(name) && value) {
-      out.push(value);
-      continue;
-    }
-    if (flags.test(rest[i])) {
-      if (rest[i + 1] !== undefined && !rest[i + 1].startsWith("-")) out.push(rest[i + 1]);
-      i++;
-    }
-  }
-  return out;
-}
-
-/**
  * ADDITIONAL packages a runner fetches via `--with` (`uv run --with evil script`,
  * `uvx --with evil tool`): these install alongside the primary package/positional, so
  * they are ALWAYS gated and never replace it. Returns the values found.
@@ -259,94 +246,16 @@ function stripCommandPrefix(tokens: string[], unverifiable?: string[]): string[]
  * Commands hidden inside a subshell (`$(…)`, backticks) or a shell `-c` argument
  * (`sh -c 'npm i evil'`). The segment splitter doesn't recurse into these, so an
  * install smuggled through a wrapper would slip past. We extract the inner command
- * text (bounded, to stay linear-time on hostile input) and gate it like a
- * top-level one. Fail-closed.
+ * text, all of it, and gate it like a top-level one. Fail-closed.
  */
-// A quoted body that does NOT stop at a backslash-ESCAPED quote: a `\"` inside a
-// double-quoted arg is a literal quote, not the closer (`sh -c "sh -c \"npm i evil\""`).
-// The two alternatives are mutually exclusive (a char is either a backslash — first alt,
-// consuming it plus the next char — or a non-backslash), so there is no quantifier
-// ambiguity and no catastrophic backtracking. Bounded to stay linear on hostile input.
-const QUOTED_BODY = /(['"])((?:\\[\s\S]|[^\\]){1,2000}?)\1/;
-
-/** Unescape a double-quoted shell body (`\"`→`"`, `\\`→`\`, `\$`→`$`) so an install hidden
- *  behind escaped quotes is re-scannable after extraction. Single-quoted bodies keep
- *  backslashes literal (shell semantics), so only unescape when the delimiter was `"`.
- *  The quoted body can end before the shell word does (`'a '\''npm i x'\'''`, the POSIX
- *  single-quote escape), so the whole word's value is scanned too. */
-function pushQuoted(out: string[], m: RegExpMatchArray, command: string): void {
-  const quote = m[1]!;
-  const body = m[2]!;
-  out.push(quote === '"' ? body.replace(/\\([\s\S])/g, "$1") : body);
-  const word = wordValueAt(command, m.index! + m[0].length - body.length - 2);
-  if (word !== out[out.length - 1]) out.push(word);
-}
-
 function nestedCommands(command: string): string[] {
-  const out: string[] = windowsShellBodies(command); // `cmd /c …`, `powershell -c …`
-  out.push(...substitutionBodies(command));
-  // `sh -c '…'` / `bash -lc "…"` / `bash -euo pipefail -c $'…'` — the quoted arg to a SHELL's
-  // `-c` is executed, so recurse into it. Anchored to a shell binary (optionally path-qualified,
-  // with flags between) rather than any `-c` anywhere: a bare `-c` in an unrelated command's
-  // quoted argument (`git commit -m "…-c…"`) isn't a shell invocation and must not be gated.
-  // `-[A-Za-z]*c[A-Za-z]*` matches `-c` glued into a short-flag cluster (`-lc`/`-xc`/`-cl`,
-  // the common cron/CI form); `\$?` accepts an ANSI-C/locale `$'…'`/`$"…"` command arg.
-  for (const m of command.matchAll(
-    new RegExp(
-      /(?:^|\s)(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|ash|fish)(?:\s+\S+)*?\s+-[A-Za-z]*c[A-Za-z]*\s+\$?/
-        .source + QUOTED_BODY.source,
-      "g",
-    ),
-  )) {
-    pushQuoted(out, m, command);
-  }
-  // `eval '…'` / `xargs "…"` — the QUOTED script arg (the unquoted form is handled
-  // by SHELL_KEYWORDS stripping). Recurse so a quoted install can't hide behind eval.
-  for (const m of command.matchAll(
-    new RegExp(/\b(?:eval|xargs)\s+/.source + QUOTED_BODY.source, "g"),
-  )) {
-    pushQuoted(out, m, command);
-  }
-  // Process substitution `<(…)` / `>(…)` — the inner command RUNS, so
-  // `cat <(npm install evil)` must be gated. The splitter never enters these.
-  for (const m of command.matchAll(/[<>]\(([^()]{1,2000})\)/g)) out.push(m[1]);
-  // Here-string `<<< "npm i evil"` (quoted or bare word) — the operand is fed to a
-  // shell (`bash <<< "npm i evil"`); recurse into it.
-  for (const m of command.matchAll(new RegExp(/<<<\s*/.source + QUOTED_BODY.source, "g"))) {
-    pushQuoted(out, m, command);
-  }
-  for (const m of command.matchAll(/<<<\s*([^\s'"][^\n]{0,2000})/g)) out.push(m[1]);
-  // `npm|pnpm|yarn|bun exec|dlx|x  -c/--call '<shell string>'` runs the string in a shell
-  // (with node_modules/.bin on PATH), so an install inside it really executes — recurse.
-  // The runner path itself gates nothing positional here (hasExecCallFlag), so the package
-  // is only seen via this recursion. `(?:@\S+)?` allows corepack's version-pinned dispatch
-  // (`corepack pnpm@9 exec -c …`) — binBase strips the @version for the segment matcher, so
-  // this recursion must match it too or the string is neither gated nor re-scanned.
-  for (const m of command.matchAll(
-    new RegExp(
-      /(?:npm|pnpm|yarn|bun)(?:@\S+)?\s+(?:exec|dlx|x)\b[^\n]*?\s(?:--call|-c)(?:=|\s)\s*/.source +
-        QUOTED_BODY.source,
-      "g",
-    ),
-  )) {
-    pushQuoted(out, m, command);
-  }
-  // A package runner whose FIRST positional is itself a package manager
-  // (`npx npm i evil`, `pnpm exec npm i evil`, `corepack pnpm@9 exec yarn add evil`) runs that
-  // manager's install for real, but the runner path would gate only the manager name (npm:npm,
-  // reputable → PASS) and miss the real package. Recurse from the inner manager so its args are
-  // scanned as a command. Contrived but a genuine bypass; fail-closed.
-  // Tolerate flags between the runner and the inner manager (`npx -y npm i evil`,
-  // `npm exec -- npm i evil`). The two flag alternatives MUST be mutually exclusive — a
-  // dash-led token (`-\S*`, covering `--`/`-x`/`-x=y`) vs a non-dash `key=value` env
-  // assignment (`[^-\s=][^\s=]*=\S+`, key `=`-free so `a==b` splits one way, CodeQL 88), or a
-  // token matches both and the group blows up into 2^N parse paths (ReDoS on this hot path).
-  for (const m of command.matchAll(
-    /(?:npx|bunx|(?:npm|pnpm|yarn|bun)(?:@\S+)?\s+(?:exec|dlx|x))\s+(?:(?:-\S*|[^-\s=][^\s=]*=\S+)\s+)*((?:npm|pnpm|yarn|bun|pip|pip3|pipx|uv|uvx|python|python3|poetry|pdm)(?:@\S+)?\s[^\n]{1,2000})/g,
-  )) {
-    out.push(m[1]);
-  }
-  return out;
+  return [
+    ...substitutionBodies(command),
+    ...quotedCommandBodies(command), // `sh -c '…'`, `eval '…'`, `<<< '…'`, `npm exec -c '…'`
+    // A bare here-string word; the match takes the rest of its line, so no character is read twice.
+    ...[...command.matchAll(/<<<\s*([^\s'"][^\n]*)/g)].map((m) => m[1]),
+    ...runnerManagerBodies(command), // `npx npm i evil`
+  ];
 }
 
 /**
@@ -657,27 +566,17 @@ export function runnerTools(commands: readonly string[]): Set<string> {
 
 /**
  * The command and every command hidden in it that a shell runs (`$(…)`, backticks, `sh -c '…'`,
- * `eval '…'`, `<<<`), whitespace-normalized, bounded so a wrapper cannot smuggle a command past
- * the splitter. Here-document bodies are data unless a shell eats them; an unquoted delimiter's
+ * `eval '…'`, `<<<`), whitespace-normalized. Text past the budget throws `UnreadableNesting`: it
+ * was a count of 64, after which the rest passed unread. Here-document bodies are data unless a shell eats them; an unquoted delimiter's
  * command substitutions come back as separate commands (`splitHeredocs`). Pure.
  */
 export function shellRunTexts(command: string): string[] {
   const seen = new Set<string>();
   const { command: kept, expansions } = splitHeredocs(command);
-  const queue = [kept, ...expansions];
-  // A head cursor, NOT queue.shift() (O(N) per dequeue), and each distinct nested command is
-  // enqueued once: `$(npm i evil)` repeated must stay linear on the PreToolUse hot path.
-  const queued = new Set<string>(queue);
-  let head = 0;
-  while (head < queue.length && seen.size < 64) {
-    const cmd = normalizeShellWhitespace(queue[head++]);
-    if (seen.has(cmd)) continue;
-    seen.add(cmd);
-    for (const nested of nestedCommands(cmd)) {
-      if (queued.has(nested)) continue;
-      queued.add(nested);
-      queue.push(nested);
-    }
+  for (const text of new Set([kept, ...expansions].map(normalizeShellWhitespace))) {
+    seen.add(text);
+    const nested = expandNested(text, nestedCommands, normalizeShellWhitespace);
+    for (const body of nested) seen.add(body);
   }
   return [...seen];
 }
@@ -703,8 +602,13 @@ export function parseInstallCommand(command: string): InstallProbe {
   }
   probe.notes.push(...fetchedScripts.notes);
 
+  const varied = copiesOf(splitHeredocs(command).command);
+  const variants = new Set(varied.map(normalizeShellWhitespace));
   for (const cmd of shellRunTexts(command)) {
-    for (const segment of shellSegments(cmd)) scanSegment(segment, probe);
+    const lists = [probe.bareSegments, probe.requirementSegments];
+    const from = lists.map((list) => list.length);
+    for (const segment of shellSegments(withoutTests(cmd))) scanSegment(segment, probe);
+    if (variants.has(cmd)) lists.forEach((list, i) => dropRepeats(list, from[i]!));
     notePipedPayloads(cmd, probe);
     probe.releaseChains!.push(...releaseChains(cmd));
   }
@@ -962,10 +866,10 @@ function isUvToolInstall(tokens: string[]): boolean {
   return a === "uv" && b === "tool" && c === "install";
 }
 
-function resolveTargets(m: Matcher, args: string[], tokens: string[]): string[] {
+function resolveTargets(m: Matcher, args: string[], tokens: string[], own: number): string[] {
   if (!m.single && !isUvToolInstall(tokens)) return args;
   const withFlags = withPackageFlags(tokens);
-  const replaceFlags = replacePackageFlags(tokens);
+  const replaceFlags = replacePackageFlags(tokens, own);
   if (m.pkgFlagOnly || hasExecCallFlag(tokens)) return [...replaceFlags, ...withFlags];
   return [...(replaceFlags.length ? replaceFlags : args.slice(0, 1)), ...withFlags];
 }
@@ -1026,6 +930,11 @@ function noteBareInstall(
   }
 }
 
+/** Where a runner's own options end: the command it runs. The words after are that command's. */
+function runnerCommandAt(m: Matcher, tokens: string[], start: number): number {
+  return m.single ? (indexedPositionals(tokens).at[start] ?? tokens.length) : tokens.length;
+}
+
 /** Apply one matched matcher to `probe`. Returns true when the segment was consumed. */
 function applyMatcher(
   m: Matcher,
@@ -1036,7 +945,8 @@ function applyMatcher(
 ): boolean {
   const start = m.argStart(pos);
   if (start < 0) return false;
-  const targets = resolveTargets(m, pos.slice(start), tokens);
+  const own = runnerCommandAt(m, tokens, start);
+  const targets = resolveTargets(m, pos.slice(start), tokens, own);
 
   if (targets.length === 0) {
     // A grant verb with no named operand approves whatever npm has pending — there is no
@@ -1074,8 +984,7 @@ function applyMatcher(
   // Inspect that command's sources regardless of package order or additional packages.
   if (m.single && m.scheme === "npm" && targets.length > 0) {
     // Resolve the wrapper chain first, as applyNpmRunner does: the invoked command is the child.
-    const from = indexedPositionals(tokens).at[start] ?? tokens.length;
-    const child = unwrapCommandWrappers(tokens.slice(from));
+    const child = unwrapCommandWrappers(tokens.slice(own));
     probe.unverifiable.push(...child.unverifiable);
     repoFetcherSources(child.argv[0] ?? "", child.argv.slice(1), probe);
     const shell = shellChildRefusal(targets, child.argv);
@@ -1090,7 +999,7 @@ function applyMatcher(
     m.scheme === "npm" &&
     !m.pkgFlagOnly &&
     targets.length > 0 &&
-    replacePackageFlags(tokens).length === 0 &&
+    replacePackageFlags(tokens, own).length === 0 &&
     !hasExecCallFlag(tokens)
   ) {
     const bare = npmName(targets[0]);
@@ -1133,9 +1042,15 @@ function noteRequirementFiles(pos: string[], tokens: string[], raw: string[], p:
  * argv its program launches after `--` or `--command` (install-gate-launcher-argv.ts).
  */
 function scanSegment(segment: string, probe: InstallProbe): void {
-  const tokens = scanOwnSegment(segment, probe);
-  const launched = tokens && (nixShellCommand(tokens) ?? launchedCommand(tokens));
-  if (launched) scanSegment(launched, probe);
+  let launched: string | null | undefined = segment;
+  for (let depth = 0; launched; depth++) {
+    if (depth > MAX_LAUNCHES) {
+      if (warnsOnly(UNREADABLE_NESTING)) return;
+      throw new UnreadableNesting();
+    }
+    const tokens = scanOwnSegment(launched, probe);
+    launched = tokens && (nixShellCommand(tokens) ?? launchedCommand(tokens));
+  }
 }
 
 /**
@@ -1194,6 +1109,7 @@ interface VerdictFields {
   reason: string;
   checked: GateVerdict[];
   notes?: string[]; // what an allowed command runs untriaged: install-gate-notes.ts
+  notice?: string; // what kit could not read in the scripts it runs: install-gate-script-files.ts
 }
 
 /**
@@ -1216,17 +1132,33 @@ function untriaged(reason: string, checked: GateVerdict[] = []): BashGateVerdict
   return refused({ reason, refusal: "untriaged code" }, checked);
 }
 
+/** In a script file: code kit could not triage, which it warns of (`install-gate-script-rule`). */
+const unread = (reason: string) => warnsOnly({ reason, refusal: "untriaged code", unread: true });
+
 /**
  * Decide whether a Bash command is blocked: triage every in-scope install target (`gateInstall`),
- * fail-closed, and gate each command a `find -exec` runs (`install-gate-find-exec`). `cwd` drops a
- * plain `npx <name>` that a local `node_modules/.bin/<name>` shadows (npx runs that local binary).
+ * fail-closed, and gate each command a `find -exec` runs (`install-gate-find-exec`) and each script
+ * file it runs, read in `cwd` (`install-gate-script-files`). `cwd` also drops a plain `npx <name>` that a local `node_modules/.bin/<name>` shadows (npx runs that local binary).
  */
 
-export async function decideBashGate(
+export function decideBashGate(
   command: string,
   deps?: GateDeps,
   cwd?: string,
   untriagedScripts: UntriagedScriptsMode = "notice",
+): Promise<BashGateVerdict> {
+  const scripts = () =>
+    withScripts(command, cwd, (text, dir, known = deps) =>
+      decide(text, known, dir, untriagedScripts),
+    );
+  return withinNestedBudget(scripts, refused);
+}
+
+async function decide(
+  command: string,
+  deps: GateDeps | undefined,
+  cwd: string | undefined,
+  untriagedScripts: UntriagedScriptsMode,
 ): Promise<BashGateVerdict> {
   const verdict = await withFindExec(command, (c) => gateVerdict(c, deps, cwd));
   const parsed = parseInstallCommand(command);
@@ -1235,6 +1167,9 @@ export async function decideBashGate(
   if (!verdict.block && scripts) {
     return refused({ reason: scripts, refusal: "untriaged install scripts" }, verdict.checked);
   }
+  // Last, so a danger kit can name is refused by its name.
+  const computed = verdict.block ? null : computedCommandRefusal(splitHeredocs(command));
+  if (computed && !warnsOnly(computed)) return refused(computed, verdict.checked);
   return withNotes(verdict, notes);
 }
 
@@ -1254,6 +1189,7 @@ function machineRefusal(heredocs: { command: string; expansions: string[] }): Re
   return (
     refusalOf(remoteAccessRefusal(heredocs), "installs a remote-access agent") ??
     refusalOf(caTrustRefusal(heredocs), "changes trusted root certificates") ??
+    envSwitchRefusal(heredocs) ?? // before the switches that skip its question
     refusalOf(tamperRefusal(heredocs), "weakens a security control") ??
     refusalOf(persistenceRefusal(heredocs), "installs persistence")
   );
@@ -1265,12 +1201,32 @@ function fetchedCodeRefusal(
   heredocs: { command: string; expansions: string[] },
   cwd?: string,
 ): string | null | undefined {
-  return releaseRefusal(probe.releaseChains ?? [], cwd) ?? skillFolderRefusal(heredocs, cwd);
+  const release = releaseRefusal(probe.releaseChains ?? [], cwd);
+  return release && !unread(release) ? release : skillFolderRefusal(heredocs, cwd);
 }
 
-/** Actions that leave the machine: forge tokens and secrets, the metadata service, env files as data. */
-function leavingRefusal(heredocs: { command: string; expansions: string[] }): Refusal | null {
-  return forgeTokenRefusal(heredocs) ?? exfilRefusal(heredocs);
+/** Actions that leave the machine: tokens, wallet value, secrets, env files; a computed command, which could be any. */
+function leavingRefusal(command: string, heredocs: ReturnType<typeof splitHeredocs>) {
+  const leaving = tokenOrValueRefusal(heredocs) ?? exfilRefusal(heredocs);
+  if (leaving) return leaving;
+  const computed = computedSpawnRefusal(shellRunTexts(command), command);
+  return computed && warnsOnly(computed) ? null : computed;
+}
+
+/** The first refusal no package triage decides, or null. Text kit cannot read comes first. */
+async function policyOf(
+  command: string,
+  heredocs: { command: string; expansions: string[] },
+  cwd?: string,
+): Promise<Refusal | null> {
+  return (
+    nestingRefusal(heredocs) ??
+    policyRefusal(command, heredocs, cwd) ??
+    machineRefusal(heredocs) ??
+    refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
+    leavingRefusal(command, heredocs) ??
+    (await remotePinRefusal(heredocs, cwd))
+  );
 }
 
 async function gateVerdict(
@@ -1279,12 +1235,7 @@ async function gateVerdict(
   cwd?: string,
 ): Promise<BashGateVerdict> {
   const heredocs = splitHeredocs(command);
-  const policy =
-    policyRefusal(command, heredocs, cwd) ??
-    machineRefusal(heredocs) ??
-    refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
-    leavingRefusal(heredocs) ??
-    (await remotePinRefusal(heredocs, cwd));
+  const policy = await policyOf(command, heredocs, cwd);
   if (policy) return refused(policy);
   const probe = parseInstallCommand(command);
   const release = fetchedCodeRefusal(probe, heredocs, cwd);
@@ -1292,18 +1243,10 @@ async function gateVerdict(
   if (!probe.isInstall && !probe.bareInstall && probe.requirementSegments.length === 0) {
     return { block: false, reason: "no in-scope package install detected", checked: [] };
   }
-  if (probe.unverifiable.length > 0) {
-    // A refusal that misdescribes what it caught trains people to route around the gate, so
-    // the substitution case says what the shell would actually do (#501). Everything else
-    // keeps the generic wording, which is correct for a genuinely unresolvable install target.
-    const hazard = explainUnverifiable(probe.unverifiable);
-    if (hazard) return refused(hazard); // shell semantics, no package
-    return untriaged(
-      `cannot reduce to a triage target: ${probe.unverifiable.join(", ")} — run \`kit triage\` manually, or install via \`kit pkg\` (fail-closed)`,
-    );
-  }
+  const hazard = unverifiableRefusal(probe.unverifiable);
+  if (hazard) return refused(hazard);
   const bare = cwd ? bareRefusal(command, cwd, probe) : undefined;
-  if (bare) return untriaged(bare);
+  if (bare && !unread(bare)) return untriaged(bare);
   const shadowed = shadowedBins(command, probe.runnerBinCandidates, cwd);
   const binRefused = npxBinRefusal(probe, shadowed, cwd); // a bin named after another package
   if (binRefused) return untriaged(binRefused);
@@ -1320,7 +1263,9 @@ async function triageRefs(
   for (const ref of new Set(refs)) {
     const v = deps ? await gateInstall(ref, deps) : await gateInstall(ref);
     checked.push(v);
-    if (v.decision === "blocked") return untriaged(v.reason, checked);
+    // No triage type: kit has no way to triage this target, so nothing said no to it.
+    if (v.decision === "blocked" && !(v.triageType === undefined && unread(v.reason)))
+      return untriaged(v.reason, checked);
   }
   return {
     block: false,

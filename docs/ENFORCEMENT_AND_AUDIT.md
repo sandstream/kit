@@ -81,6 +81,10 @@ Deterministic, fail-closed, zero-LLM:
   the body really runs and is still gated — a quoted delimiter expands nothing, so the identical
   body is inert.
 
+  It also reads the script files a command runs (`bash x.sh`, `source x.sh`, `./x.sh`). There it
+  refuses the dangerous actions it can name and only gives a notice of what it cannot read:
+  [Install gate boundaries](INSTALL_GATE.md#script-files-a-command-runs).
+
   A command that arrives as a list of words (`["bash", "-lc", "curl … | sh"]`) is read as the
   same argv a shell would build: each word is quoted before the gate parses it, so the `-c`/`-lc`
   script stays one word and is followed like the string form, and a word such as `"x; npm i y"`
@@ -162,6 +166,15 @@ Deterministic, fail-closed, zero-LLM:
   file or `-c` override rather than on the command line, and launchers that set the mode in their
   own settings (Orca, Paseo, T3 Code).
 
+  `gate-mcp` (`src/gate-mcp.ts`) reads every MCP tool call the model makes, in Claude Code and Codex.
+  It refuses arguments that hold a private key or a provider's token, with the detectors `kit check`
+  runs over tracked files, and names the kind of secret, never the value. It refuses a forge tool
+  that merges, arms auto-merge or approves, by the tool's name after the server's. Not covered: an
+  opaque bearer token or password, a JWT or a Google `AIza` key (public by design in client code),
+  an encoded or split secret, a forge tool of another name, a merge through a generic GraphQL or
+  HTTP tool, a call a widget makes itself (Codex's MCP Apps), what a server returns, and every other
+  harness.
+
   It refuses the GitHub actions a scoped token reaches, as it refuses a push to the default branch
   (`src/gh-token-actions.ts`): every `gh pr merge` (plain, `--auto` and `--admin` all land or queue
   a change on the base branch), `gh secret set|delete`, `gh variable set|delete`,
@@ -181,6 +194,12 @@ Deterministic, fail-closed, zero-LLM:
   `gh repo deploy-key add|delete` and `gh ssh-key add|delete`. That the token allows an action does
   not make it the agent's decision: the refusal names the action and asks the agent to hand it to
   the person.
+  An agent does not approve a pull request either (`src/gh-token-actions-review.ts`):
+  `gh pr review --approve` / `-a` is refused, and so is a write to a pull request's `reviews` or
+  `reviews/<id>/events` with the event APPROVE, the GraphQL review mutations with that event, and a
+  review whose event kit cannot read (`--input <file>`, `event=@file`, a shell variable). It may
+  comment and request changes: `gh pr review --comment|--request-changes`, `gh pr comment`,
+  `gh issue comment`. The CI review gate approves as its own bot, outside any agent hook.
   Reads stay allowed (`gh api` GETs, `gh pr view|list|checks`, `gh run view`, `gh secret list`), and
   so does `gh pr create`. It reads through the same carriers as the nested-agent check
   (`src/gate-bash-carriers.ts`), so `command gh`, `exec gh`, an absolute path, `gh.exe`, a quoted
@@ -228,8 +247,8 @@ Deterministic, fail-closed, zero-LLM:
   command (`git commit -m`, `grep`, `echo`). There is no agent-side allow: the refusal asks the
   person to run it. Copied "improved" skills ran these through a side-loaded DLL (kit-research
   `trojanpony-fake-improved-skills-vs-kit`); the same list is a critical finding in a skill's
-  scripts under `kit triage skill`. Not covered: the same change made through a script file the
-  agent writes and then runs (the gate reads the command line, not the file), Group Policy
+  scripts under `kit triage skill`. A shell script the command runs is
+  read too. Not covered: the same change made through a script in another language, Group Policy
   editors, and third-party antivirus products' own CLIs.
   On Linux it also refuses host tampering (`src/install-gate-tamper-linux.ts`, kit-research
   `weak-password-honeypot-xorddos-vs-kit`): a system service stopped, disabled or masked, the
@@ -281,6 +300,7 @@ Most gates and limits exist but stay off until you turn them on. Measured on 7.6
 |---|---|---|---|
 | `gate-bash` (install gate, nested-agent and orchestration MCP tools) | **on** (`Bash\|PowerShell`) | **on** (`^Bash$`, once you trust the hook in Codex) | — |
 | `gate-env` (plaintext secrets into `.env*`) | **on** (`Write\|Edit\|NotebookEdit`) | not wired | Claude Code only |
+| `gate-mcp` (a secret in MCP tool arguments, a merge or approval through a forge's MCP tools) | **on** (`^mcp__.*`) | **on** (`^mcp__.*`, once you trust the hook in Codex) | — |
 | `gate-egress` (network outside the signed `[scope].egress`, shell commands and `WebFetch`) | off | off (`^Bash$` shell commands; `WebSearch` is hosted and cannot be hooked) | `kit agent-config --broker-gate`; for every project, `--user --broker-gate` (Codex: once you trust the hook in `/hooks`) |
 | `gate-fs` (writes outside the signed `[scope].fs`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
 | `gate-limits` (`max_session_minutes`, `max_tool_calls_per_session`, `max_child_agents`) | off, and no limit set | not wired | `kit agent-config --limits-gate` plus the limits under `[governance.agent]`, Claude Code only |
@@ -439,6 +459,25 @@ The `Claude Code sandbox network` row reports this in `kit check` and `kit agent
 It does not read server-managed or MDM settings or `--settings`, and it does not judge a custom proxy
 (`httpProxyPort`, `socksProxyPort`), which takes over the filtering. It covers Claude Code only. Codex
 network access is not covered.
+
+## A settings file that turns every hook off
+
+A harness can turn off all of its hooks from one settings key, and kit's gates then stay wired but
+never run, so `enforcement gate liveness` still passes. The `agent hooks disabled` row of `kit check`
+fails (high) when the effective value of such a key turns hooks off, and names the file:
+
+- **Claude Code:** `"disableAllHooks": true` in `~/.claude/settings.json` (or
+  `$CLAUDE_CONFIG_DIR/settings.json`), `.claude/settings.json`, `.claude/settings.local.json`, or
+  managed settings (`managed-settings.json` and `managed-settings.d/` in `/etc/claude-code`,
+  `/Library/Application Support/ClaudeCode` or `C:\Program Files\ClaudeCode`). The highest-precedence
+  file that sets the key wins, so a `false` in a higher file clears a `true` below it; the passing
+  detail names the overridden file.
+- **Gemini CLI:** `"hooksConfig": { "enabled": false }` in the system, user or workspace settings,
+  where a Gemini settings file wires kit's gate.
+
+The fix is a person's: remove the key and start a new session. kit does not edit the file. The row
+does not read `--settings` on a command line, server-managed or MDM settings, or Gemini's per-hook
+`hooksConfig.disabled` list. Other harnesses' hooks-off switches are not covered.
 
 ## Verify a Vercel token
 

@@ -23,6 +23,7 @@ const GATE_SUBCOMMANDS = new Set([
   "gate-egress",
   "gate-fs",
   "gate-limits",
+  "gate-mcp",
 ]);
 
 /**
@@ -72,6 +73,24 @@ export function antigravityGateLine(gate: string): string {
   return `out=$(${gate}); case "$out" in *'"decision"'*) printf '%s\\n' "$out" ;; *) printf '%s\\n' '${ANTIGRAVITY_UNAVAILABLE_DENY}' ;; esac`;
 }
 
+/** The reason Gemini CLI shows when kit gave no answer. */
+export const GEMINI_UNAVAILABLE_REASON =
+  "kit gate unavailable: the kit command failed or is missing, so the tool call is refused";
+
+/**
+ * kit's Gemini CLI gate line around `gate` (the plain `... gate-bash --format gemini`). Gemini
+ * treats a hook exit other than 0 and 2 as "Warning. A non-fatal failure occurred; the CLI
+ * continues with a warning" (geminicli.com/docs/hooks/reference, read 2026-12-21), so a missing kit
+ * binary (127) or a crash (1) ran the tool call ungated. kit's own answers are exit 0 (allow, or a
+ * JSON decision) and exit 2 (block, with its JSON deny and stderr): the line passes those through,
+ * and turns every other exit into a deny: a `decision: deny` on stdout, the reason on stderr and
+ * exit 2. POSIX sh only: on Windows the plain line stays, as for Antigravity.
+ */
+export function geminiGateLine(gate: string): string {
+  const deny = JSON.stringify({ decision: "deny", reason: GEMINI_UNAVAILABLE_REASON });
+  return `out=$(${gate}); rc=$?; case $rc in 0|2) [ -z "$out" ] || printf '%s\\n' "$out"; exit $rc ;; esac; printf '%s\\n' '${deny}'; printf '%s\\n' '${GEMINI_UNAVAILABLE_REASON} (exit '"$rc"')' >&2; exit 2`;
+}
+
 /** `--format` values kit writes for agents with a stdout-JSON contract. */
 const FORMATS = ["cursor", "antigravity", "cline", "gemini", "copilot"];
 
@@ -99,6 +118,7 @@ export function kitGateCommandForms(sub: string): string[] {
     base,
     ...FORMATS.map((f) => `${base} --format ${f}`),
     antigravityGateLine(`${base} --format antigravity`),
+    geminiGateLine(`${base} --format gemini`),
   ]);
 }
 

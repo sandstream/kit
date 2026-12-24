@@ -18,7 +18,8 @@ import {
 } from "./install-gate-remote-access.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
-const CLI = join(dirname(fileURLToPath(import.meta.url)), "cli.js");
+/** The entry the hooks run: the same answer as cli.js (gate-run.test.ts), at under half its CPU time. */
+const GATE = join(dirname(fileURLToPath(import.meta.url)), "gate.js");
 
 const REFUSED: [command: string, product: string][] = [
   ["winget install AnyDeskSoftwareGmbH.AnyDesk", "AnyDesk"],
@@ -117,7 +118,7 @@ type GateResult = { status: number | null; stderr: string };
 /** One compiled `gate-bash` run, asynchronous so several can run at once. */
 function gate(payload: unknown): Promise<GateResult> {
   return new Promise((resolveRun) => {
-    const child = spawn(process.execPath, [CLI, "gate-bash"], { cwd: dir, env: GATE_ENV() });
+    const child = spawn(process.execPath, [GATE, "gate-bash"], { cwd: dir, env: GATE_ENV() });
     let stderr = "";
     child.stderr.setEncoding("utf-8").on("data", (chunk: string) => (stderr += chunk));
     child.stdout.resume();
@@ -131,7 +132,7 @@ function gate(payload: unknown): Promise<GateResult> {
 }
 
 /**
- * Every command under every harness: 184 runs of the compiled CLI. Run one after another they took
+ * Every command under every harness: 184 runs of the compiled gate. Run one after another they took
  * ~70 s locally and passed the file's 180 s limit on loaded CI shards (kit#1545, kit#1547), so they
  * run a few at a time and the tests below read the results.
  */
@@ -159,7 +160,7 @@ function resultOf(command: string, harness: string): GateResult {
   return r;
 }
 
-describe("remote-access agent gate, every harness (compiled CLI)", () => {
+describe("remote-access agent gate, every harness (compiled gate)", () => {
   for (const [command, product] of REFUSED) {
     it(`refuses: ${command}`, () => {
       for (const harness of Object.keys(HARNESSES)) {

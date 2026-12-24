@@ -22,9 +22,11 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
+import { inScriptFile, warnsOnly } from "./install-gate-script-rule.js";
+import { valuesRead } from "./install-gate-shell-vars.js";
 import { ownerRepoArg } from "./install-gate-repos.js";
-import { windowsShellBodies } from "./install-gate-shells.js";
-import { shellSegments, substitutionBodies } from "./install-gate-words.js";
+import { nestedBodies } from "./install-gate-shells.js";
+import { shellSegments } from "./install-gate-words.js";
 import { readSkillDir, skillDigest } from "./skill-triage-binding.js";
 import { TRIAGE_LOG_FILE, TRIAGE_MAX_AGE_DAYS } from "./triage-receipt.js";
 import { harnessPaths } from "./utils/harness-paths.js";
@@ -65,6 +67,11 @@ export interface SkillCopy {
   into: string | null;
   /** Each source, as typed. */
   sources: string[];
+  dest: string;
+  /** A file goes to a name beside it (`mv "$f.new" "$f"`), so no folder gets anything from outside. */
+  beside: boolean;
+  /** Every value of the variables in the target is known, and the command is read with each. */
+  read?: boolean;
   /** The directories a relative source is read from, after any `cd`. */
   dirs: (string | null)[];
 }
@@ -246,6 +253,17 @@ function followCd(words: readonly string[], ctx: Context): void {
   ctx.dirs = arg === undefined ? [ctx.home] : places(arg, ctx);
 }
 
+/**
+ * `mv $f.new $f`, `cp $f $f.bak`: one name is the other with a literal ending, so both stand in one
+ * directory, whatever `$f` is. `$$` is only a number.
+ */
+function isBeside({ sources, dest }: { sources: string[]; dest: string }): boolean {
+  const [short, long] = [sources[0] ?? "", dest].sort((a, b) => a.length - b.length) as string[];
+  if (sources.length !== 1 || !short || short.endsWith("/") || !long!.startsWith(short))
+    return false;
+  return /^(?:[\w.-]|\$\$)+$/.test(long!.slice(short.length)) && !/[\s`*?[]|\$\(/.test(short);
+}
+
 function inWords(words: string[], depth: number, ctx: Context, out: SkillCopy[]): void {
   const head = bin(words[0] ?? "");
   const shape = copyShape(words);
@@ -257,7 +275,8 @@ function inWords(words: string[], depth: number, ctx: Context, out: SkillCopy[])
     const folder = into.find((f) => typeof f === "string");
     if (unknown || folder) {
       const named = words.join(" ");
-      out.push({ named, into: unknown ? null : folder!, sources: shape.sources, dirs: ctx.dirs });
+      const beside = isBeside(shape);
+      out.push({ ...shape, named, into: unknown ? null : folder!, beside, dirs: ctx.dirs });
     }
     return;
   }
@@ -270,16 +289,14 @@ function inWords(words: string[], depth: number, ctx: Context, out: SkillCopy[])
     inWords(words.slice(next), depth + 1, ctx, out);
 }
 
-function inText(text: string, depth: number, ctx: Context, out: SkillCopy[]): void {
+function inText(text: string, depth: number, ctx: Context, out: SkillCopy[], closed = false): void {
   for (const segment of shellSegments(text)) {
     const words = segmentWords(segment);
     followCd(words, ctx);
     inWords(words, depth, ctx, out);
   }
-  if (depth >= MAX_DEPTH) return;
-  for (const body of [...substitutionBodies(text), ...windowsShellBodies(text)]) {
-    inText(body, depth + 1, ctx, out);
-  }
+  if (closed) return;
+  for (const body of nestedBodies(text)) inText(body, depth + 1, ctx, out, true);
 }
 
 /** Every clone or copy in `command` whose destination is, or may be, a skills folder. */
@@ -297,6 +314,24 @@ export function skillFolderCopies(
 
 const short = (text: string) => (text.length > 120 ? `${text.slice(0, 117)}...` : text);
 
+/** Why one copy into a skills folder is refused, or null when receipts cover its sources. */
+function copyRefusal(copy: SkillCopy, cwd: string | undefined, ctx: Context): string | null {
+  const named = short(copy.named);
+  if (copy.into === null) {
+    if (inScriptFile() && (copy.beside || copy.read)) return null;
+    const reason = `skill install: cannot resolve where \`${named}\` writes, so it may be a skills folder. Use a literal path (fail-closed)`;
+    return warnsOnly({ reason, refusal: "untriaged code", unread: true }) ? null : reason;
+  }
+  const receipts = cwd ? skillReceipts(cwd) : [];
+  for (const source of copy.sources) {
+    const gap = sourceGap(source, ctx, receipts);
+    if (!gap) continue;
+    const where = cwd ? ` in ${cwd}` : "";
+    return `skill install: \`${named}\` puts ${source} into ${copy.into}, and the source ${gap}${where}. Run \`kit triage skill ${source}\` first; a skills folder is loaded by the agent like \`npx skills add\` (fail-closed)`;
+  }
+  return null;
+}
+
 /** The gate's refusal for a skills-folder install with no fresh `kit triage skill` receipt. */
 export function skillFolderRefusal(
   heredocs: { command: string; expansions: string[] },
@@ -306,18 +341,9 @@ export function skillFolderRefusal(
 ): string | null {
   for (const text of [heredocs.command, ...heredocs.expansions]) {
     for (const copy of skillFolderCopies(text, cwd, home, env)) {
-      const named = short(copy.named);
-      if (copy.into === null) {
-        return `skill install: cannot resolve where \`${named}\` writes, so it may be a skills folder. Use a literal path (fail-closed)`;
-      }
-      const ctx = { dirs: copy.dirs, home, env };
-      const receipts = cwd ? skillReceipts(cwd) : [];
-      for (const source of copy.sources) {
-        const gap = sourceGap(source, ctx, receipts);
-        if (!gap) continue;
-        const where = cwd ? ` in ${cwd}` : "";
-        return `skill install: \`${named}\` puts ${source} into ${copy.into}, and the source ${gap}${where}. Run \`kit triage skill ${source}\` first; a skills folder is loaded by the agent like \`npx skills add\` (fail-closed)`;
-      }
+      const read = text === heredocs.command && valuesRead(text, copy.dest);
+      const found = copyRefusal({ ...copy, read }, cwd, { dirs: copy.dirs, home, env });
+      if (found) return found;
     }
   }
   return null;

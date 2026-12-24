@@ -59,6 +59,7 @@ export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
   { command: "analyze", anyFlags: ["--write"], operation: "analyze-write" },
   { command: "agent-plugins", anyFlags: ["--apply"], operation: "agent-plugins-apply" },
   { command: "mod", subcommands: ["install", "update"], operation: "mod-write" },
+  { command: "owner", subcommand: "heartbeat", operation: "owner-heartbeat" },
   { command: "audit", subcommand: "anchor", operation: "audit-anchor" },
   {
     command: "auth",
@@ -334,6 +335,12 @@ export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
     operation: "security-policy-update",
   },
   { command: "sentinel", subcommand: "install", operation: "sentinel-install" },
+  {
+    command: "pr-worker",
+    subcommands: ["install", "remove", "run"],
+    unlessFlags: ["--dry-run"],
+    operation: "pr-worker-write",
+  },
   { command: "watch", subcommand: "install", operation: "watch-install" },
   { command: "worktree-gates", operation: "worktree-gates" },
   {

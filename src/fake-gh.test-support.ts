@@ -34,7 +34,9 @@ export function installFakeGh(): { calls: () => string[]; restore: () => void } 
     restore: () => {
       if (priorPath === undefined) delete process.env.PATH;
       else process.env.PATH = priorPath;
-      rmSync(dir, { recursive: true, force: true });
+      // Windows refuses to delete gh.exe until the process that ran it has let go of the file, which
+      // can be a moment after its exit event.
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     },
   };
 }

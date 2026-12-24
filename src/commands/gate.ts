@@ -1,12 +1,10 @@
 /**
  * PreToolUse hook gates, extracted from cli.ts (5.0-alpha god-module split).
  * `kit gate-bash` blocks un-triaged package installs; `kit gate-env` blocks
- * plaintext secrets written to a real `.env*`. Both are fail-open on unparseable
- * payloads (never break the agent) and exit-2 deny on block. The pure decisions
- * live in install-gate.ts / env-write-gate.ts; `gateFormat` (the `--format`
- * reader for the Cline stdout-JSON contract) is used only here, so it stays
- * module-private.
+ * plaintext secrets written to a real `.env*`. Deny is exit 2. The pure decisions
+ * live in install-gate.ts / env-write-gate.ts.
  */
+import { allowReply } from "../gate-notice.js";
 import { writeSync } from "node:fs";
 import type { BashGateVerdict } from "../install-gate.js";
 import { withNextStep, type RefusalClass } from "../install-gate-next-step.js";
@@ -53,7 +51,7 @@ export async function cmdGateBash(): Promise<boolean> {
   if (early) {
     const said = withNextStep(early.reason, early.refusal, "\n");
     const reason = `kit install-gate: BLOCKED: ${said}`;
-    await auditGateDeny("gate-bash", early.reason, sessionIdOf(payload));
+    await auditGateDeny("gate-bash", early.reason, payload);
     if (stdoutDeny(reason)) return true;
     writeSync(2, `${reason}\n`);
     process.exit(2); // PreToolUse deny
@@ -64,23 +62,21 @@ export async function cmdGateBash(): Promise<boolean> {
   const unreadable = emptyPayloadReason(payload) ?? unreadableCommandReason(payload);
   if (unreadable) {
     const reason = `kit install-gate: ${withNextStep(unreadable, "unreadable tool call", ". ")}`;
-    await auditGateDeny("gate-bash", reason, sessionIdOf(payload));
+    await auditGateDeny("gate-bash", reason, payload);
     if (stdoutDeny(reason)) return true;
     writeSync(2, `${reason}\n`);
     process.exit(2); // PreToolUse deny
   }
   const commands = extractCommandsFromHookPayload(payload);
-  if (commands.length === 0) {
-    return stdoutAllow(); // no shell command in this tool call → allow
-  }
+  if (commands.length === 0) return stdoutAllow(); // no shell command in this tool call
   const passed = await gateEachCommand(commands, payload);
   if (passed === true) return true;
-  const { checked, notes } = passed;
+  const { checked, notes, notices } = passed;
   const { writePassWarnings } = await import("../triage-warnings.js");
   // Low-signal warnings fold into one line per kind unless a person asks for every line.
   const fold = process.env.KIT_GATE_VERBOSE !== "1";
   await writePassWarnings("kit install-gate", checked, fold, runnerTools(commands));
-  return stdoutAllow(notes);
+  return stdoutAllow(notes, notices);
 }
 
 /**
@@ -97,7 +93,7 @@ async function refuseTrail(
   // Both classes ask for the person ("run it yourself"), so this adds nothing today; it keeps the
   // choice in `install-gate-next-step` with every other refusal.
   const reason = withNextStep(found, refusal, ". ");
-  await auditGateDeny(gate, `trail-guard: ${reason}`, sessionIdOf(payload));
+  await auditGateDeny(gate, `trail-guard: ${reason}`, payload);
   const message = `kit trail-guard: ${reason}. If this is intended, run it yourself (in Claude Code, prefix it with !).`;
   if (stdoutDeny(message)) return true;
   writeSync(
@@ -131,25 +127,18 @@ function stdoutDeny(message: string): boolean {
 }
 
 /**
- * Allow. Antigravity requires a `decision` on every PreToolUse reply, and Cursor a `permission`.
- * `notes` name what the allowed command runs untriaged (install-gate-notes.ts); they go to stderr,
- * never to the stdout verdict.
+ * Allow. `notes` (what runs untriaged) and `notices` (what kit could not read in a script) go to
+ * stderr; a notice also goes to the agent where the harness has a channel for it (gate-notice.ts).
  */
-function stdoutAllow(notes: readonly string[] = []): boolean {
+function stdoutAllow(notes: readonly string[] = [], notices: readonly string[] = []): boolean {
   for (const note of notes) process.stderr.write(`kit install-gate: note: ${note}\n`);
-  const format = gateFormat();
-  if (format === "antigravity") console.log(JSON.stringify({ decision: "allow" }));
-  // Cursor with failClosed: true treats a hook with no output as failed and blocks the call
-  // (cursor.com/docs/agent/hooks), so its allow is an explicit verdict. Deny stays exit 2.
-  else if (format === "cursor") console.log(JSON.stringify({ permission: "allow" }));
+  for (const notice of notices) process.stderr.write(`kit install-gate: notice: ${notice}\n`);
+  const reply = allowReply(gateFormat(), notices.join("\n"));
+  if (reply) console.log(JSON.stringify(reply));
   return true;
 }
 
-/**
- * PreToolUse hook body for the env-write-gate: block a Write/Edit that puts a
- * plaintext secret into a real `.env*` file, BEFORE it lands. Mirrors gate-bash:
- * fail-open on unparseable payloads (never break the agent), exit-2 deny on block.
- */
+/** The env-write-gate: block a Write/Edit that puts a plaintext secret into a real `.env*` file. */
 export async function cmdGateEnv(): Promise<boolean> {
   const payload = await readHookPayload(true);
   if (payload === null) return true; // no stdin or empty body → allow
@@ -161,16 +150,21 @@ export async function cmdGateEnv(): Promise<boolean> {
   const { homedir } = await import("node:os");
   const trail = trailWriteRefusal(write.filePath, process.cwd(), homedir());
   if (await refuseTrail("gate-env", trail, payload)) return true;
-  const { hookWriteRefusal } = await import("../gate-self-protect.js");
+  const { activeEnvWriteRefusal, hookWriteRefusal } = await import("../gate-self-protect.js");
+  const env = activeEnvWriteRefusal(write.filePath);
+  if (await refuseTrail("gate-env", env, payload, "switches to production")) return true;
   const hook = hookWriteRefusal(write.filePath, write.text, process.cwd());
   if (await refuseTrail("gate-env", hook, payload, "git hook bypass")) return true;
+  const { approvalWriteRefusal } = await import("../gate-self-edit-approvals.js");
+  const approval = approvalWriteRefusal(write.filePath, process.cwd());
+  if (await refuseTrail("gate-env", approval, payload, "changes who must approve")) return true;
   const { gateSettingsWriteRefusal } = await import("../gate-self-edit.js");
   const selfEdit = gateSettingsWriteRefusal(payload, process.cwd(), homedir());
   if (await refuseTrail("gate-env", selfEdit, payload, "changes the gate's own wiring"))
     return true;
   const verdict = decideEnvWriteGate(write.filePath, write.text);
   if (verdict.block) {
-    await auditGateDeny("gate-env", verdict.reason ?? "secret write", sessionIdOf(payload));
+    await auditGateDeny("gate-env", verdict.reason ?? "secret write", payload);
     if (gateFormat() === "cline") {
       console.log(
         JSON.stringify({
@@ -319,11 +313,12 @@ export function denyGateFault(label: string, err: unknown, io: GateDenyIo = GATE
  * Wrapped: a missing/unreadable .kit.toml or audit backend must never change the verdict —
  * the deny already happened, and deny is the safe outcome.
  */
-async function auditGateDeny(gate: string, reason: string, sessionId?: string): Promise<void> {
+async function auditGateDeny(gate: string, reason: string, payload?: unknown): Promise<void> {
+  const sessionId = sessionIdOf(payload);
   if (sessionId) {
     const { homedir } = await import("node:os");
-    const { recordSessionDeny } = await import("../session-limits.js");
-    recordSessionDeny(homedir(), sessionId);
+    const { recordSessionDeny, toolCallKey } = await import("../session-limits.js");
+    recordSessionDeny(homedir(), sessionId, toolCallKey(payload));
   }
   try {
     const { loadConfig } = await import("../config.js");
@@ -384,7 +379,7 @@ async function gateFetchEgress(payload: unknown, url: unknown): Promise<boolean>
   const { policy } = await profileBrokerPolicy(process.cwd());
   const why = fetchEgressDenial(url, policy ? policy.egress.allow : null);
   if (why === null) return true;
-  await auditGateDeny("gate-egress", why, sessionIdOf(payload));
+  await auditGateDeny("gate-egress", why, payload);
   return await gateDeny(
     "egress-gate",
     `${why}\nDeclare the host in .kit-profile.toml [scope].egress and re-sign: \`kit profile sign\`.`,
@@ -414,7 +409,7 @@ export async function cmdGateEgress(): Promise<boolean> {
   const { unreadableCommandReason } = await import("../install-gate-payload.js");
   const unreadable = unreadableCommandReason(payload);
   if (unreadable) {
-    await auditGateDeny("gate-egress", unreadable, sessionIdOf(payload));
+    await auditGateDeny("gate-egress", unreadable, payload);
     return await gateDeny("egress-gate", unreadable);
   }
   const { extractCommandFromHookPayload } = await import("../install-gate.js");
@@ -451,7 +446,7 @@ export async function cmdGateEgress(): Promise<boolean> {
     why = `host(s) outside the signed egress scope: ${denied.join(", ")}`;
   }
   if (denied.length === 0) return true;
-  await auditGateDeny("gate-egress", why, sessionIdOf(payload));
+  await auditGateDeny("gate-egress", why, payload);
   return await gateDeny(
     "egress-gate",
     `${why}\nDeclare the host in .kit-profile.toml [scope].egress and re-sign: \`kit profile sign\`.`,
@@ -482,7 +477,7 @@ export async function cmdGateFs(): Promise<boolean> {
   const { policy } = await profileBrokerPolicy(process.cwd());
   if (!policy) {
     const why = `write to ${write.filePath} denied — no verified scope/RoE (unsigned, tampered, or missing); a wired fs-gate grants nothing`;
-    await auditGateDeny("gate-fs", why, sessionIdOf(payload));
+    await auditGateDeny("gate-fs", why, payload);
     return await gateDeny("fs-gate", `${why}\nSign the profile scope: \`kit profile sign\`.`);
   }
   // Resolve the hook's path against the agent cwd, then require BOTH gates per root — the pure
@@ -498,7 +493,7 @@ export async function cmdGateFs(): Promise<boolean> {
   )
     return true;
   const why = `write outside the signed fs scope: ${write.filePath}`;
-  await auditGateDeny("gate-fs", why, sessionIdOf(payload));
+  await auditGateDeny("gate-fs", why, payload);
   return await gateDeny(
     "fs-gate",
     `${why}\nDeclare the path in .kit-profile.toml [scope].fs and re-sign: \`kit profile sign\`.`,
@@ -518,19 +513,20 @@ export async function cmdGateLimits(): Promise<boolean> {
   const tool = (payload as { tool_name?: unknown }).tool_name;
   if (!sessionId || typeof tool !== "string") return true;
   const limits = await configuredSessionLimits();
-  const { hasLimits, decideSessionLimits, sessionStatePath, readSessionState, writeSessionState } =
-    await import("../session-limits.js");
-  if (!hasLimits(limits)) return true;
+  const sl = await import("../session-limits.js");
+  if (!sl.hasLimits(limits)) return true;
   const { homedir } = await import("node:os");
-  const path = sessionStatePath(homedir(), sessionId);
+  const path = sl.sessionStatePath(homedir(), sessionId);
   const input = (payload as { tool_input?: unknown }).tool_input;
-  const verdict = decideSessionLimits(limits, readSessionState(path), tool, new Date(), input);
+  const now = new Date();
+  const state = sl.openToolCall(sl.readSessionState(path), sl.toolCallKey(payload), now);
+  const verdict = sl.decideSessionLimits(limits, state, tool, now, input);
   if ("next" in verdict) {
-    writeSessionState(path, verdict.next);
+    sl.writeSessionState(path, verdict.next);
     return true;
   }
   const why = `${verdict.refuse}; stop and hand the remaining work to a person`;
-  await auditGateDeny("gate-limits", why, sessionId);
+  await auditGateDeny("gate-limits", why, payload);
   return await gateDeny("limits-gate", why);
 }
 
@@ -552,6 +548,17 @@ function gateFormat(): string {
   return i !== -1 && i + 1 < argv.length ? argv[i + 1] : "";
 }
 
+/** Refuse on the harness's channel: true when the refusal is JSON on stdout, else exits 2. */
+async function denyCommand(
+  { reason, refusal }: Extract<BashGateVerdict, { block: true }>,
+  payload: unknown,
+): Promise<true> {
+  await auditGateDeny("gate-bash", reason, payload);
+  if (stdoutDeny(`kit install-gate: ${withNextStep(reason, refusal, ". ")}`)) return true;
+  writeSync(2, `kit install-gate: BLOCKED: ${withNextStep(reason, refusal, "\n")}\n`);
+  process.exit(2); // PreToolUse deny
+}
+
 /**
  * Gate each command of a tool call, then the list as one script (see cmdGateBash). Returns true
  * when a refusal was written on stdout; exits 2 on any other refusal; else what passed.
@@ -559,13 +566,14 @@ function gateFormat(): string {
 async function gateEachCommand(
   commands: string[],
   payload: unknown,
-): Promise<true | { checked: BashGateVerdict["checked"]; notes: string[] }> {
+): Promise<true | (Pick<BashGateVerdict, "checked"> & { notes: string[]; notices: string[] })> {
   const { decideBashGate } = await import("../install-gate.js");
   const { untriagedScriptsMode } = await import("../install-gate-untriaged.js");
   const untriaged = await untriagedScriptsMode(process.cwd()); // [policy].untriaged_scripts
   const { homedir } = await import("node:os");
   const { selfProtectCommandRefusal } = await import("../gate-self-protect.js");
   const notes: string[] = [];
+  const notices: string[] = [];
   const checked: Awaited<ReturnType<typeof decideBashGate>>["checked"] = [];
   // Each command alone, then the list as one script: a `cd` or an `export` in one command
   // changes what the next one does, and only the script form keeps that context.
@@ -575,22 +583,15 @@ async function gateEachCommand(
     const self = selfProtectCommandRefusal(command, process.cwd(), homedir());
     if (self && (await refuseTrail("gate-bash", self.reason, payload, self.refusal))) return true;
     const verdict = await decideBashGate(command, undefined, process.cwd(), untriaged);
-    if (verdict.block) {
-      await auditGateDeny("gate-bash", verdict.reason, sessionIdOf(payload));
-      // Cline reads stdout JSON and exits 0; Antigravity/Gemini get stdout JSON + exit 2.
-      const line = withNextStep(verdict.reason, verdict.refusal, ". ");
-      if (stdoutDeny(`kit install-gate: ${line}`)) return true;
-      writeSync(
-        2,
-        `kit install-gate: BLOCKED: ${withNextStep(verdict.reason, verdict.refusal, "\n")}\n`,
-      );
-      process.exit(2); // PreToolUse deny
-    }
+    if (verdict.block) return denyCommand(verdict, payload);
     if (i >= commands.length) break; // the script repeats the notes of its commands
     checked.push(...verdict.checked);
     notes.push(...(verdict.notes ?? []));
+    if (verdict.notice) notices.push(verdict.notice);
   }
   const { maybeAskGateBash } = await import("../gate-ask-policy.js");
   if (await maybeAskGateBash(commands, gateFormat(), sessionIdOf(payload))) return true;
-  return { checked, notes };
+  return { checked, notes, notices };
 }
+
+export { auditGateDeny, gateDeny, readHookPayload };

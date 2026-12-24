@@ -10,15 +10,14 @@
  * Read without execution. Quoted text is data unless a shell runs it (`sh -c '…'`), which is
  * read again, to a bounded depth.
  */
-import { windowsShellBodies } from "./install-gate-shells.js";
-import {
-  shellSegments,
-  shellWords,
-  shellWordValue,
-  substitutionBodies,
-} from "./install-gate-words.js";
+import { nestedBodies } from "./install-gate-shells.js";
+import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
 
-export const MAX_DEPTH = 3;
+/**
+ * How many carriers inside carriers (`sh -c "sh -c …"`) the readers follow. A command that nests
+ * deeper is refused as unreadable (`nestingRefusal`), so no reader's stop here is a pass.
+ */
+export const MAX_DEPTH = 8;
 export const SHELLS = new Set([
   "sh",
   "bash",
@@ -52,8 +51,16 @@ export const GIT_VALUE_OPTIONS = new Set([
   "--exec-path",
   "--config-env",
 ]);
-// commit's short options that take a value, so a later letter in the cluster is that value.
-const COMMIT_VALUE_SHORTS = new Set(["m", "F", "c", "C", "t", "S", "u"]);
+// commit's short options that take a value, so a later letter in the cluster is that value. `S` and
+// `u` take one only in the same word.
+const COMMIT_VALUE_SHORTS = new Set(["m", "F", "c", "C", "t"]);
+const COMMIT_GLUED_SHORTS = new Set(["S", "u"]);
+// Options whose next word is their value: a `--no-verify` there is text, not the option.
+const VALUE_OPTIONS: Record<string, ReadonlySet<string>> = {
+  commit: new Set(["--message", "--file", "--author", "--date", "--template", "--trailer"]),
+  merge: new Set(["-m", "-F", "--file"]),
+  push: new Set(["-o", "--push-option"]),
+};
 const HOOK_FILES = /(^|[\\/])(\.git[\\/]hooks|\.husky)([\\/]|$)/;
 const FILE_EDITORS = new Set(["rm", "unlink", "mv", "chmod", "truncate", "shred"]);
 /** A path in `.git/hooks`, untracked and unreviewed. `.husky` files are tracked, so writes there pass. */
@@ -72,14 +79,20 @@ function isNoVerify(token: string): boolean {
   return token.length >= 6 && "--no-verify".startsWith(token);
 }
 
-/** `-n` in a commit short-option cluster, before any letter that takes a value. */
-function commitShortNoVerify(token: string): boolean {
-  if (!/^-[A-Za-z]+$/.test(token)) return false;
-  for (const letter of token.slice(1)) {
-    if (letter === "n") return true;
-    if (COMMIT_VALUE_SHORTS.has(letter)) return false;
+/**
+ * What a cluster of commit's short options does: skips the hooks, or takes the next word as its
+ * value. Read letter by letter up to the first that takes a value; what is glued after that letter
+ * is the value, whatever it holds (`-anm'feat: x'`).
+ */
+function commitCluster(token: string): "skips" | "value" | null {
+  if (!/^-[A-Za-z]/.test(token)) return null;
+  for (let i = 1; i < token.length; i++) {
+    const letter = token[i]!;
+    if (letter === "n") return "skips";
+    if (COMMIT_VALUE_SHORTS.has(letter)) return i === token.length - 1 ? "value" : null;
+    if (COMMIT_GLUED_SHORTS.has(letter)) return null;
   }
-  return false;
+  return null;
 }
 
 /** A `core.hooksPath` override among one global option and its value, or null. */
@@ -97,9 +110,9 @@ function noVerifyBypass(sub: string, rest: string[]): string | null {
   for (let j = 0; j < rest.length && rest[j] !== "--"; j++) {
     const a = rest[j]!;
     if (isNoVerify(a)) return `git ${sub} --no-verify`;
-    if (sub !== "commit") continue;
-    if (commitShortNoVerify(a)) return "git commit -n (--no-verify)";
-    if (/^-[mFcCt]$/.test(a)) j++; // skip the option's value
+    const cluster = sub === "commit" ? commitCluster(a) : null;
+    if (cluster === "skips") return "git commit -n (--no-verify)";
+    if (cluster === "value" || VALUE_OPTIONS[sub]?.has(a)) j++; // skip the option's value
   }
   return null;
 }
@@ -217,15 +230,15 @@ export function quoteWord(word: string): string {
   return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`;
 }
 
-function commandBypass(command: string, depth: number): string | null {
+function commandBypass(command: string, depth: number, closed = false): string | null {
   for (const segment of shellSegments(command)) {
     const found = segmentBypass(segment, depth);
     if (found) return found;
   }
-  if (depth >= MAX_DEPTH) return null;
+  if (closed) return null;
   // `$(…)`, backticks and `cmd /c` run, even inside double quotes.
-  for (const inner of [...substitutionBodies(command), ...windowsShellBodies(command)]) {
-    const found = commandBypass(inner, depth + 1);
+  for (const inner of nestedBodies(command)) {
+    const found = commandBypass(inner, depth + 1, true);
     if (found) return found;
   }
   return null;

@@ -101,6 +101,11 @@ export const NEXT_STEPS = {
     // the machine like a production deploy (ADR-0012), so it is the person's to run.
     person: "a preview deploy publishes the build at a URL outside the machine",
   },
+  "app store submission": {
+    // ADR-0012 class 4 (the owner, 2026-12-21): a validate-only run is no smaller form of it.
+    person:
+      "a submitted build goes to a store's review or its testers, and only the store account can stop it",
+  },
   "package publish": {
     // A dry run checks the package but publishes nothing, so it is not the step that was asked for.
     person: "a published version is public at once, and a registry may refuse to take it back",
@@ -127,6 +132,12 @@ export const NEXT_STEPS = {
       "Leave the pull request open and report that it is ready (`gh pr checks <n>`, " +
       "`gh api repos/<owner>/<repo>/pulls/<n>`); the person merges it.",
   },
+  "approves a pull request": {
+    agent:
+      "Say what you found in a comment (`gh pr review <n> --comment --body-file <file>`, or " +
+      "`--request-changes`; through `gh api`, name the event with `-f event=COMMENT`); the " +
+      "approval is the person's.",
+  },
   "reads or replaces the GitHub token": {
     agent:
       "Run the `gh` or `gh api` call you need directly; gh sends the session's token " +
@@ -142,6 +153,16 @@ export const NEXT_STEPS = {
     agent:
       "Run the command that uses the key or credential directly (`ssh -i`, `git`, `aws`, " +
       "`gcloud`, `az`, `kubectl`); each reads it itself, so the agent never prints or copies it.",
+  },
+  "reads wallet key material": {
+    agent:
+      'Test that the variable is set without printing it (`[ -n "$PRIVATE_KEY" ] && echo set`), or ' +
+      "read the public address (`cast wallet address`, `solana address`); the key stays out of the transcript.",
+  },
+  "moves value": {
+    // A test network counts too: kit cannot see which network a name or an alias reaches.
+    person:
+      "a transfer or a signature cannot be taken back; the spending limit belongs at the signer, not here",
   },
   "changes a secret": {
     // An agent that writes a secret decides what every workflow run receives; reading it is refused too.
@@ -175,6 +196,10 @@ export const NEXT_STEPS = {
     // Antivirus, firewall, OS security settings, services and boot files protect the whole machine.
     person:
       "the control protects the whole machine, and the agent's task does not need it weakened",
+  },
+  "switches to production": {
+    // The switch is the person's own decision (owner, 2026-12-22): no other command reaches it.
+    person: "production credentials are unlocked by the person, in their own terminal",
   },
   "installs persistence": {
     agent:
@@ -224,8 +249,18 @@ export const NEXT_STEPS = {
   "piped payload": {
     agent: "Write it to a file and read it first, or install from a source kit can triage.",
   },
+  "computed command in inline code": {
+    agent:
+      "Write the command as a literal string in the code, or run it directly as its own shell " +
+      "command, so kit can read it.",
+  },
   "wrapper option": {
     agent: "Use explicit command arguments without this wrapper option.",
+  },
+  "script the command writes first": {
+    agent:
+      "Write the script in one command (or with the Write tool) and run it in the next, so kit reads " +
+      "the text that runs; or run its commands directly.",
   },
   "source configuration": {
     agent: "Remove the source configuration to use the default registry, which the gate triages.",
@@ -254,9 +289,18 @@ export const NEXT_STEPS = {
     person:
       "kit cannot read what this call would run, so no rewrite by the agent is known to be safe",
   },
+  "unreadable nested command": {
+    agent:
+      "Run the inner commands on their own, one per call, or write them to a script file the " +
+      "person can read and run that file.",
+  },
   "changes kit's trail": {
     // The trail records what agents did; an agent changing it would edit its own record.
     person: "kit's trail records what agents did, and an agent may not edit its own record",
+  },
+  "changes who must approve": {
+    // The refusal itself says how to hand the change over (gate-self-edit-approvals.ts).
+    person: "who must approve a pull request is not for the agent whose pull request it is",
   },
   "changes the gate's own wiring": {
     // The settings and hook files decide what the gates let an agent do; an agent that changed
@@ -272,6 +316,11 @@ export type RefusalClass = keyof typeof NEXT_STEPS;
 export interface Refusal {
   reason: string;
   refusal: RefusalClass;
+  /**
+   * kit reached this class by not knowing something, not by finding the action. A typed command is
+   * refused all the same; a script file is warned about (`install-gate-script-rule`).
+   */
+  unread?: true;
 }
 
 /** `reason` as a refusal of `refusal`, or null when there is no reason. */

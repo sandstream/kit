@@ -15,7 +15,7 @@
 import { binBase } from "./install-gate-flags.js";
 
 /** Programs whose operands after `--` are data (paths, patterns, text), never an argv to run. */
-const DATA_OPERANDS = new Set([
+export const DATA_OPERANDS = new Set([
   "git",
   "grep",
   "egrep",
@@ -53,6 +53,12 @@ const DATA_OPERANDS = new Set([
   "readlink",
 ]);
 
+/**
+ * Launchers one inside the other (`a -- b -- c`) that one command may hold. Each is read with all
+ * the words after it, so past this the command is refused as unreadable, never passed.
+ */
+export const MAX_LAUNCHES = 32;
+
 /** Options whose value, and every word after it, is the argv the program launches. */
 const COMMAND_OPTION = /^--(?:command|cmd|exec)(?:=(.*))?$/s;
 
@@ -61,13 +67,19 @@ function shellQuote(words: readonly string[]): string {
   return words.map((w) => `'${w.replace(/'/g, `'\\''`)}'`).join(" ");
 }
 
+/** The words after `--`; a second `--` is no program. */
+function afterDashes(args: readonly string[]): string | undefined {
+  const at = args.findIndex((w) => w !== "--");
+  return at < 0 ? undefined : shellQuote(args.slice(at));
+}
+
 /**
  * The argv after `--` or a command option. A lone value with a space (`--exec "npx -y x"`) is a
  * command string the launcher hands to a shell, so it is returned as written.
  */
 function launchedTail(args: readonly string[]): string | undefined {
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--") return args.length > i + 1 ? shellQuote(args.slice(i + 1)) : undefined;
+    if (args[i] === "--") return afterDashes(args.slice(i));
     const option = COMMAND_OPTION.exec(args[i]);
     if (!option) continue;
     const words = option[1] === undefined ? args.slice(i + 1) : [option[1], ...args.slice(i + 1)];

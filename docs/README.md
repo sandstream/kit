@@ -17,6 +17,7 @@ Navigation index for `docs/`. For quick start and overview, see the root [README
 - [MIGRATION_GUIDE.md](./MIGRATION_GUIDE.md) — Upgrading between major releases
 - [ENV_FUELING.md](./ENV_FUELING.md) — Zero-touch environment bootstrap for ephemeral/cloud workspaces
 - [SERVICES.md](./SERVICES.md) — Local service registry and lifecycle management
+- [PR_WORKER.md](./PR_WORKER.md) — Schedule the pull request worker on your computer
 
 ## Security, Governance & Verification
 
@@ -80,6 +81,6 @@ Navigation index for `docs/`. For quick start and overview, see the root [README
 
 ## Architecture Decisions, Plans & Specs
 
-- [adr/](./adr) — Architecture Decision Records (ADR-0001 through ADR-0013)
+- [adr/](./adr) — Architecture Decision Records (ADR-0001 through ADR-0014)
 - [plans/](./plans) — Active and completed implementation plans
 - [specs/](./specs) — Design specifications

@@ -66,7 +66,8 @@ describe("MCP server tool registration", () => {
       assert.ok(names.includes("kit_map"), "kit_map missing");
       assert.ok(names.includes("kit_triage"), "kit_triage missing");
       assert.ok(names.includes("kit_memory"), "kit_memory missing");
-      assert.equal(tools.length, 10);
+      assert.ok(names.includes("kit_consult"), "kit_consult missing");
+      assert.equal(tools.length, 11);
     } finally {
       await cleanup();
     }
@@ -308,6 +309,27 @@ describe("kit_check", () => {
 });
 
 // ─── kit_review ──────────────────────────────────────────────────────────────
+
+describe("kit_review tool text", () => {
+  it("names every stage it runs in its description, and accepts each one in `stages`", async () => {
+    const { REVIEW_STAGES } = await import("./commands/review.js");
+    const { client, cleanup } = await createTestClient();
+    try {
+      const { tools } = await client.listTools();
+      const tool = tools.find((t) => t.name === "kit_review");
+      const properties = tool?.inputSchema.properties as Record<
+        string,
+        { items?: { enum?: string[] } }
+      >;
+      assert.deepEqual(properties.stages?.items?.enum, [...REVIEW_STAGES]);
+      for (const stage of REVIEW_STAGES) {
+        assert.match(tool?.description ?? "", new RegExp(`\\b${stage}\\b`, "i"));
+      }
+    } finally {
+      await cleanup();
+    }
+  });
+});
 
 describe("kit_review", () => {
   let tempDir: string;

@@ -362,7 +362,7 @@ function missingGateSource(pattern: string, file?: string): FindingSource {
  */
 /**
  * A hole in gates that are wired: a shell-gate matcher that misses a tool, gate-bash missing on the
- * skill shell event, or Codex's egress gate missing or off Bash (src/agent-config-codex-egress.ts).
+ * skill shell event, gate-mcp missing or off an MCP tool, or Codex's egress gate missing or off Bash (src/agent-config-codex-egress.ts).
  */
 async function wiredGateHoleDetail(
   root: string,
@@ -370,11 +370,13 @@ async function wiredGateHoleDetail(
 ): Promise<string | null> {
   const { staleShellGateDetail } = await import("./gate-bash-matcher.js");
   const { missingSkillShellGateDetail } = await import("./skill-shell-gate.js");
+  const { mcpGateLivenessDetail } = await import("./agent-config-mcp-gate.js");
   const { codexEgressLivenessDetail } = await import("./agent-config-codex-egress.js");
   return (
     staleShellGateDetail(root, live) ??
     missingSkillShellGateDetail(root, live.installGate) ??
-    codexEgressLivenessDetail(root, live.egressGate)
+    codexEgressLivenessDetail(root, live.egressGate) ??
+    mcpGateLivenessDetail(root, live.installGate)
   );
 }
 
@@ -2462,8 +2464,9 @@ async function appendHostSecurityChecks(
   results.push(await checkTranscriptSecrets(undefined, root));
   results.push(await checkGateLiveness(root), await checkGitHookFloor(root));
   results.push(await (await import("./check-deny-rules.js")).checkKitDenyRules(root));
-  const { claudeSandboxNetworkRow } = await import("./claude-sandbox-network.js");
-  results.push(claudeSandboxNetworkRow(root));
+  const { agentSettingsRows } = await import("./check-hooks-disabled.js");
+  results.push(...agentSettingsRows(root));
+  results.push((await import("./owner-heartbeat.js")).checkOwnerHeartbeats(root));
   results.push(await checkDeviceIdOverride());
   results.push(await (await import("./check-docker-ioc.js")).checkDockerIocs());
 }

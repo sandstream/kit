@@ -156,6 +156,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--yes",
   ],
   config: ["--allow-comment-loss", "--check", "--dry-run", "--force", "--json"],
+  consult: ["--area", "--json"],
   context: ["--json", "--prompt", "--require-declaration"],
   coverage: [
     "--attest",
@@ -296,6 +297,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--output-document",
     "--with",
   ],
+  "gate-mcp": ["--format"],
   "gha-audit": ["--json"],
   governance: [],
   guard: [],
@@ -432,6 +434,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--test-command",
   ],
   open: [],
+  owner: ["--json", "--trigger"],
   panic: ["--no-checklist", "--reason", "--resume", "--stop"],
   pkg: ["--agent", "--dry-run"],
   plugin: ["--installed", "--skip-install", "--tag"],
@@ -448,6 +451,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--ttl",
   ],
   posture: ["--json"],
+  "pr-worker": ["--dry-run", "--json"],
   profile: ["--gate", "--json", "--key", "--out"],
   "prove-fix": ["--base", "--cmd", "--json", "--test"],
   review: [

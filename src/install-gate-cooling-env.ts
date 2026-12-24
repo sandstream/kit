@@ -18,6 +18,11 @@
  * `setx X 0`, PowerShell's `$env:X = 0`, `Set-Item env:X 0` and
  * `[Environment]::SetEnvironmentVariable('X', '0')`, through `sh -c`, `$(…)` and
  * `powershell -Command`. A value the gate cannot read (`$Y`, a substitution) is refused.
+ * `KIT_NON_INTERACTIVE=1` alone is allowed as a prefix of one command (`X=1 cmd`, `env X=1 cmd`) whose
+ * program kit can read and that is not kit: `node --test`, `node x.js`, `pytest` (owner decision
+ * 2026-12-22, `install-gate-kit-run`). It changes nothing in such a program, and one that starts kit
+ * itself can set the variable itself.
+ *
  * Allowed: a stricter value (`KIT_COOLING_ENFORCE=1`, `KIT_MIN_RELEASE_AGE_DAYS=30`,
  * `KIT_ELEVATED=0`), reading a variable (`echo $KIT_COOLING_ENFORCE`) and `unset`, which puts the
  * default back.
@@ -28,13 +33,9 @@
  * CI system and many test commands set, so it is not refused here.
  */
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
-import { windowsShellBodies } from "./install-gate-shells.js";
-import {
-  shellSegments,
-  shellWords,
-  shellWordValue,
-  substitutionBodies,
-} from "./install-gate-words.js";
+import { runsNoKit } from "./install-gate-kit-run.js";
+import { nestedBodies } from "./install-gate-shells.js";
+import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
 
 /** The cooling period's default, as `triage-cooling.ts` and `update-check.ts` set it. */
 const DEFAULT_DAYS = 14;
@@ -47,6 +48,8 @@ interface KitSwitch {
   name: string;
   weakens: (value: string) => boolean;
   what: string;
+  /** Read by kit alone, so it may stand before one program that is not kit (`runsNoKit`). */
+  onlyKit?: true;
 }
 
 const oneOf =
@@ -79,6 +82,7 @@ export const SWITCHES: readonly KitSwitch[] = [
     name: "KIT_NON_INTERACTIVE",
     weakens: oneOf("1", "true"),
     what: "kit's confirmation prompts skipped",
+    onlyKit: true,
   },
   // env-switch.ts prodReadAllowed: exactly "1" reads prod-scoped secrets without a switch.
   {
@@ -132,16 +136,18 @@ export function weakensCooling(name: string, value: string): boolean {
   return weakensKitControl(upper, value);
 }
 
-function assignmentWeakens(word: string): string | null {
+/** `noKit`: the assignment stands before one program that is not kit. */
+function assignmentWeakens(word: string, noKit = false): string | null {
   const m = ASSIGNMENT.exec(word);
-  return m && weakensKitControl(m[1]!, m[2]!) ? word : null;
+  if (!m || !weakensKitControl(m[1]!, m[2]!)) return null;
+  return noKit && kitSwitch(m[1]!)?.onlyKit && !/[$`]/.test(m[2]!) ? null : word;
 }
 
 /** A weakening assignment among the prefix words, and where the command head is. */
-function prefix(words: string[]): { found: string | null; at: number } {
+function prefix(words: string[], noKit: boolean): { found: string | null; at: number } {
   let i = 0;
   while (i < words.length && (ASSIGNMENT.test(words[i]!) || KEYWORDS.has(words[i]!))) {
-    const found = assignmentWeakens(words[i]!);
+    const found = assignmentWeakens(words[i]!, noKit);
     if (found) return { found, at: i };
     i++;
   }
@@ -149,9 +155,9 @@ function prefix(words: string[]): { found: string | null; at: number } {
 }
 
 /** What `head` itself sets: `export X=0`, `env X=0`, `setx X 0`. */
-function setByHead(head: string, args: string[]): string | null {
+function setByHead(head: string, args: string[], noKit: boolean): string | null {
   if (DECLARERS.has(head) || WRAPPERS.has(head))
-    return args.map(assignmentWeakens).find(Boolean) ?? null;
+    return args.map((a) => assignmentWeakens(a, noKit)).find(Boolean) ?? null;
   if (head !== "setx") return null;
   const operands = args.filter((a) => !a.startsWith("/"));
   return weakensKitControl(operands[0] ?? "", operands[1] ?? "")
@@ -174,11 +180,13 @@ function nested(head: string, args: string[], depth: number): string | null {
 
 /** The assignment in one command's words that turns cooling off, or null. */
 function inWords(words: string[], depth: number): string | null {
-  const { found, at } = prefix(words);
+  const first = words.findIndex((w) => !KEYWORDS.has(w));
+  const noKit = !words.includes("sudo") && runsNoKit(words.slice(Math.max(0, first)));
+  const { found, at } = prefix(words, noKit);
   if (found) return found;
   const head = bin(words[at] ?? "");
   const args = words.slice(at + 1);
-  return setByHead(head, args) ?? (depth >= MAX_DEPTH ? null : nested(head, args, depth));
+  return setByHead(head, args, noKit) ?? (depth >= MAX_DEPTH ? null : nested(head, args, depth));
 }
 
 function powershellAssignment(text: string): string | null {
@@ -190,7 +198,7 @@ function powershellAssignment(text: string): string | null {
   return null;
 }
 
-function inText(text: string, depth: number): string | null {
+function inText(text: string, depth: number, closed = false): string | null {
   const ps = powershellAssignment(text);
   if (ps) return ps;
   for (const segment of shellSegments(text)) {
@@ -200,9 +208,9 @@ function inText(text: string, depth: number): string | null {
     const found = inWords(words, depth);
     if (found) return found;
   }
-  if (depth >= MAX_DEPTH) return null;
-  for (const body of [...substitutionBodies(text), ...windowsShellBodies(text)]) {
-    const found = inText(body, depth + 1);
+  if (closed) return null;
+  for (const body of nestedBodies(text)) {
+    const found = inText(body, depth + 1, true);
     if (found) return found;
   }
   return null;
