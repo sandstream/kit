@@ -29,7 +29,7 @@ const NAME = "workflow guard hooks";
 const BASE = { category: "governance", name: NAME } as const;
 
 /** The harnesses whose project hook files kit can read, in the table's order. */
-export const HOOK_HARNESSES: readonly string[] = [
+const HOOK_HARNESSES: readonly string[] = [
   ...new Set(harnessPaths({ surface: "hooks", base: "project" }).map((h) => h.harness)),
 ];
 

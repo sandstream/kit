@@ -70,7 +70,9 @@ describe("workflow guard hooks row", () => {
     });
     assert.equal((await checkWorkflowHooks(root, FLOW)).status, "fail");
   });
+});
 
+describe("workflow guard hooks per harness", () => {
   it("asks every named harness for every hook", async (t) => {
     const root = project(t, {
       ".claude/settings.json": hooks(GUARD),

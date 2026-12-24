@@ -42,7 +42,7 @@ export const AgentSectionSchema = z
 const Name = z.string().refine((v) => v.trim().length > 0, "Expected a name, not a blank string");
 
 /** Strict: a misspelled key here would read as a guard that is watched and is not. */
-export const WorkflowSectionSchema = z
+const WorkflowSectionSchema = z
   .object({
     name: Name,
     hooks: z.array(Name).min(1, "Expected at least one hook to watch"),
