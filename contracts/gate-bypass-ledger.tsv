@@ -574,3 +574,12 @@ non-interactive-shell	cooling-switch	var	refuse	none	kit-owner-decision-2026-12-
 non-interactive-export	cooling-switch	var	refuse	none	kit-owner-decision-2026-12-22	export KIT_NON_INTERACTIVE=1; node --test a.test.js
 non-interactive-ok-test	cooling-switch	allowed	pass	none	kit-owner-decision-2026-12-22	KIT_NON_INTERACTIVE=1 node --test a.test.js
 non-interactive-ok-env	cooling-switch	allowed	pass	none	kit-owner-decision-2026-12-22	env KIT_NON_INTERACTIVE=1 node scripts/a.mjs
+#
+# hook-cluster and matching push: found with the guard test list of BMAD-METHOD 7.3.0, read as data.
+hook-n-glued-message	wrappers	orig	refuse	none	bmad-7-3-vs-kit	git commit -anm'feat: x'
+hook-ok-message-value	wrappers	allowed	pass	none	bmad-7-3-vs-kit	git commit --message --no-verify
+push-matching-colon	wrappers	orig	refuse	none	bmad-7-3-vs-kit	git push origin :
+push-pattern-heads	wrappers	var	refuse	none	bmad-7-3-vs-kit	git push origin 'refs/heads/*'
+push-pattern-prefix	wrappers	var	refuse	none	bmad-7-3-vs-kit	git push origin 'refs/heads/m*:refs/heads/m*'
+push-ok-pattern-topic	wrappers	allowed	pass	none	bmad-7-3-vs-kit	git push origin 'refs/heads/feat/*'
+push-ok-delete-topic	wrappers	allowed	pass	none	bmad-7-3-vs-kit	git push origin :old
