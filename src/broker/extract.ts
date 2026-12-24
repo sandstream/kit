@@ -69,6 +69,10 @@ function hostOf(token: string): string | null {
   }
 }
 
+/** Whether the word after `tok` belongs to it: a redirect's file or an option's value. */
+const takesNext = (tool: string, tok: string): boolean =>
+  REDIRECT_ALONE.test(tok) || fetchTakesValue(tool, tok);
+
 /** Scheme-less hosts that are positional args to a curl/wget in the command (pass 2). */
 function extractFetchHosts(command: string, hosts: Set<string>): void {
   // Split into command segments on shell separators so `curl a.com;echo` doesn't bleed.
@@ -85,13 +89,9 @@ function extractFetchHosts(command: string, hosts: Set<string>): void {
         skipNext = false;
         continue; // this is a value-flag's argument — not a host
       }
-      if (REDIRECT_ALONE.test(tok)) {
-        skipNext = true; // `> out.txt`: a file, not a host
-        continue;
-      }
-      if (tok.startsWith("-")) {
-        // `--flag=value` carries its value inline (one token) — nothing to skip after it.
-        if (fetchTakesValue(fetchTool, tok)) skipNext = true;
+      if (REDIRECT_ALONE.test(tok) || tok.startsWith("-")) {
+        // The file of `> out.txt`, or an option's value; `--flag=value` carries its own (one token).
+        skipNext = takesNext(fetchTool, tok);
         continue;
       }
       const h = hostOf(tok);

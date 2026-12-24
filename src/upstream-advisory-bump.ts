@@ -91,6 +91,24 @@ async function fixFor(
   return { ...toBump(entry, from, first, published[first]), fixes: derived.waiver.fixes };
 }
 
+/** What to do about the advisories OSV lists against one pin. */
+async function planRow(
+  input: AdvisoryInput,
+  entry: WaivableEntry,
+  asked: { from: string; pkg: OsvPackage; vulns: OsvVuln[] },
+): Promise<{ row: AdvisoryRow; bump?: Bump }> {
+  const { from, pkg, vulns } = asked;
+  const published = input.results.find((r) => r.id === entry.id)?.observed?.published ?? {};
+  const first = firstFix(vulns, pkg, from, Object.keys(published));
+  const fix = await fixFor(input, entry, from, first);
+  // An id in no known format is not repeated into an issue or a pull request.
+  const advisories = vulns.map((v) => (ADVISORY_ID.test(v.id) ? v.id : "(unrecognised id)"));
+  const row = { id: entry.id, pinned: from, advisories };
+  if (typeof fix === "string") return { row: { ...row, outcome: fix } };
+  const outcome = `${fix.to} is the first fix; the bot proposes it now`;
+  return { row: { ...row, outcome }, bump: fix };
+}
+
 /** Ask OSV about every scanner pin, and plan the first fixes that need not wait. */
 export async function planAdvisoryBumps(input: AdvisoryInput): Promise<AdvisoryPlan> {
   const plan: AdvisoryPlan = { rows: [], bumps: [], unchecked: [] };
@@ -102,18 +120,11 @@ export async function planAdvisoryBumps(input: AdvisoryInput): Promise<AdvisoryP
     if (!pkg || !vulns) {
       const reason = pkg ? "OSV could not be asked" : "no OSV package is known for it";
       plan.unchecked.push({ id: entry.id, reason });
-      continue;
+    } else if (vulns.length > 0) {
+      const { row, bump } = await planRow(input, entry, { from, pkg, vulns });
+      plan.rows.push(row);
+      if (bump) plan.bumps.push(bump);
     }
-    if (vulns.length === 0) continue;
-    const published = input.results.find((r) => r.id === entry.id)?.observed?.published ?? {};
-    const first = firstFix(vulns, pkg, from, Object.keys(published));
-    const fix = await fixFor(input, entry, from, first);
-    const waived = typeof fix !== "string";
-    if (waived) plan.bumps.push(fix);
-    // An id in no known format is not repeated into an issue or a pull request.
-    const advisories = vulns.map((v) => (ADVISORY_ID.test(v.id) ? v.id : "(unrecognised id)"));
-    const outcome = waived ? `${fix.to} is the first fix; the bot proposes it now` : fix;
-    plan.rows.push({ id: entry.id, pinned: from, advisories, outcome });
   }
   return plan;
 }
