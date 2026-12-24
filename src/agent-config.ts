@@ -29,7 +29,7 @@ import { portableGateCommand, portableGatesMode } from "./portable-gate.js";
 import { IMPORT_DEPTH, resolveImports } from "./utils/instruction-imports.js";
 import { gateAwareInstruction } from "./agent-instruction-block.js";
 import { replaceBlock } from "./agent-block-segments.js";
-import { AGENTS_IMPORT, needsAgentsImport } from "./agent-block-agents-import.js";
+import { writeAgentsImport } from "./agent-block-agents-import.js";
 import {
   GATE_SUBCOMMANDS,
   commandIncludesSubcommand,
@@ -433,6 +433,17 @@ const BLOCK_DETAIL: Record<"created" | "appended" | "updated", (file: string) =>
   updated: (file) => `updated kit block in ${file}`,
 };
 
+/** The result for a rules file that loads the block through an import. `imported`: kit wrote the import now. */
+function importedResult(t: AgentTarget, via: string, imported: boolean): AgentConfigResult {
+  const created = imported && t.file === "CLAUDE.md";
+  const detail = `${t.file} imports ${via}, which carries the kit block`;
+  return {
+    ...t,
+    action: created ? "created" : "unchanged",
+    detail: created ? detail : `${detail}; ${t.file} left as is`,
+  };
+}
+
 /**
  * Write the managed kit block into each detected agent's rules file.
  * Read-only mode refuses + audits before any write.
@@ -451,18 +462,12 @@ export async function writeAgentConfig(
   const chosen = targets ?? detectAgentTargets(cwd);
   const results: AgentConfigResult[] = [];
   // Before the carriers are read: with the import, AGENTS.md carries the block for Claude Code.
-  const imported = needsAgentsImport(cwd, chosen, KIT_INSTRUCTION);
-  if (imported) await writeFile(resolve(cwd, "CLAUDE.md"), AGENTS_IMPORT, "utf-8");
+  const imported = await writeAgentsImport(cwd, chosen, KIT_INSTRUCTION);
 
   for (const carrier of blockCarriers(cwd, chosen)) {
     const t = { agent: carrier.agent, file: carrier.file };
     if (carrier.via !== undefined) {
-      results.push({
-        agent: t.agent,
-        file: t.file,
-        action: imported && t.file === "CLAUDE.md" ? "created" : "unchanged",
-        detail: `${t.file} imports ${carrier.via}, which carries the kit block${imported ? "" : `; ${t.file} left as is`}`,
-      });
+      results.push(importedResult(t, carrier.via, imported));
       continue;
     }
     const path = resolve(cwd, t.file);

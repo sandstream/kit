@@ -8,11 +8,12 @@
  * `CLAUDE.md` that imports it, which also works in versions that never read `AGENTS.md`.
  */
 import { existsSync, readFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { withoutBlock } from "./agent-block-segments.js";
 import type { AgentTarget } from "./agent-config.js";
 
-export const AGENTS_IMPORT = "@AGENTS.md\n";
+const AGENTS_IMPORT = "@AGENTS.md\n";
 
 function textOf(cwd: string, file: string): string | null {
   try {
@@ -41,4 +42,15 @@ export function needsAgentsImport(
   if (agents === null || isBlank(agents)) return false;
   const claude = textOf(cwd, "CLAUDE.md");
   return claude === null ? !existsSync(resolve(cwd, "CLAUDE.md")) : isBlank(claude);
+}
+
+/** Write the import where it is needed; true when it was written. */
+export async function writeAgentsImport(
+  cwd: string,
+  targets: readonly AgentTarget[],
+  kitText: string,
+): Promise<boolean> {
+  if (!needsAgentsImport(cwd, targets, kitText)) return false;
+  await writeFile(resolve(cwd, "CLAUDE.md"), AGENTS_IMPORT, "utf-8");
+  return true;
 }
