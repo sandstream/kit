@@ -16,7 +16,8 @@
  *     used to stay allowed). A person adds the hook, or an installer run as a process does.
  *   - **Shell:** a segment that names the settings file and starts with a command that changes
  *     files (`sed`, `mv`, `rm`, `tee`, …) or redirects into it is refused, because its effect
- *     cannot be computed here.
+ *     cannot be computed here. So is one that removes or moves away the folder that holds it
+ *     (`gate-self-edit-folder.ts`).
  * Permission rules (`gate-self-edit-rules.ts`, kit-research `prismor-always-allowed-rules-vs-kit`):
  * a write that removes one of kit's deny rules, or adds an allow that matches one, is refused the
  * same way, and so is a write that adds an allow rule to a Codex `.codex/rules/*.rules` file.
@@ -42,6 +43,7 @@ import {
   codexHookWriteRefusal,
   holdsCodexGate,
 } from "./gate-self-edit-codex.js";
+import { removedWithFolder, unwrappedWords } from "./gate-self-edit-folder.js";
 import {
   type LaunchWriteContext,
   launchCommandRefusal,
@@ -53,7 +55,6 @@ import {
   isCodexRulesPath,
 } from "./gate-self-edit-rules.js";
 import { heldKitDenyRules, permissionListsOf } from "./kit-deny-rules.js";
-import { shellSplit } from "./utils/shellSplit.js";
 
 const KIT_GATES = GATE_SUBCOMMANDS;
 
@@ -339,6 +340,8 @@ function cmdBase(word: string): string {
 }
 
 function commandWord(segment: string): string {
+  const [first] = unwrappedWords(segment) ?? [];
+  if (first !== undefined && !WRAPPER_WORDS.has(cmdBase(first))) return cmdBase(first);
   for (const word of segment.trim().split(/\s+/)) {
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
     const name = cmdBase(word);
@@ -423,12 +426,8 @@ function collectReadOnlySedExprs(args: readonly string[]): string[] | null {
  * `s`, unparseable quoting) is treated as mutating.
  */
 function sedMayWrite(segment: string): boolean {
-  let tokens: string[];
-  try {
-    tokens = shellSplit(segment);
-  } catch {
-    return true;
-  }
+  const tokens = unwrappedWords(segment);
+  if (tokens === null) return true;
   const idx = tokens.findIndex(
     (t) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) && !WRAPPER_WORDS.has(cmdBase(t)),
   );
@@ -538,6 +537,14 @@ export function gateSettingsCommandRefusal(
   if (launch) return launch;
   if (codexHookCommandWrites(command, cwd, home, read, codexHome)) {
     return "the command changes a Codex hook config file that holds kit's gate hook; run `kit agent-config` to change it";
+  }
+  const held = [
+    ...settingsTargets(cwd, home).filter((t) => guarded(read(t))),
+    ...codexHookTargets(cwd, home, codexHome).filter((t) => holdsCodexGate(t, read(t))),
+  ];
+  const lost = removedWithFolder(splitShellSegments(command), held, { cwd, home });
+  if (lost) {
+    return `the command removes ${basename(dirname(lost))}/${basename(lost)}, which holds kit's gate hooks or deny rules; a person removes it, not the agent`;
   }
   if (CODEX_RULES_NAME.test(command) && segmentWritesInto(command, CODEX_RULES_NAME)) {
     return "the command changes a Codex rules file, where an allow rule runs commands without a prompt; a person edits it, not the agent";
