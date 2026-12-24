@@ -498,7 +498,7 @@ export function registrySource(
 
 /**
  * The version in use, in the order of trust: npm's lockfile, then its global install, then
- * `node_modules`; pip's installed dist-info. Installed copies count only when `published` has them.
+ * `node_modules`; pip's exact pin in the project, then its installed dist-info. Installed copies count only when `published` has them.
  */
 export function currentVersion(
   cwd: string,
@@ -514,11 +514,7 @@ export function currentVersion(
     return resolveCurrent(locked, npmProbes(cwd, pkg, deps.env, loc), published);
   }
   const name = pipName(target) ?? target;
-  return resolveCurrent(
-    { label: "a lockfile (pip has none kit reads)" },
-    pipProbes(cwd, name, loc),
-    published,
-  );
+  return resolveCurrent(null, pipProbes(cwd, name, loc), published);
 }
 
 /** Run the cooling check for an npm or pip triage and fold it into the result. Other ecosystems pass through. */
