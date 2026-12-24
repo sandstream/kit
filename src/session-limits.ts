@@ -10,6 +10,7 @@
  *   max_session_minutes = 120
  *   max_tool_calls_per_session = 500
  *   max_child_agents = 4
+ *   max_child_agents_per_hour = 100   # this one holds without being set
  *
  * What counts as starting a child agent (`childAgentStarts`), from the PreToolUse payload:
  * - the `Task` and `Agent` tools: one agent each;
@@ -34,6 +35,14 @@
  * which a retried call repeats, so each gate-limits run opens a new call: that case assumes
  * gate-limits runs before the other gates of the call.
  *
+ * `max_child_agents_per_hour` is the one limit with a default (`DEFAULT_CHILD_AGENTS_PER_HOUR`): a
+ * loop that starts agents is stopped in a project that set nothing (kit-research
+ * `decision-sweep-2026-12-21`, B346). It is a rate, not a total: a measured session started 329
+ * agents in 29 days and never more than 17 in an hour, so a total low enough to stop a loop would
+ * have stopped that work. `kit agent-config` wires gate-limits on the agent tools for it, and
+ * `gate-bash` counts agent CLIs itself (src/agent-start-rate.ts). A call both gates see counts once,
+ * by its tool_use_id.
+ *
  * The decision is pure (`decideSessionLimits`); the state file is best-effort. Two tool calls of
  * one session running at the same moment can both be counted from the same state, so a limit can
  * be passed by the number of parallel calls. A payload without a session id is not counted.
@@ -49,16 +58,25 @@ export interface SessionLimits {
   maxSessionMinutes?: number;
   maxToolCalls?: number;
   maxChildAgents?: number;
+  /** Refuse to start another agent once this many started within the last hour. */
+  maxChildAgentsPerHour?: number;
   /** Refuse once the exact same (tool, input) call is made this many times in a row. */
   maxRepeatedCalls?: number;
   /** Refuse once the session hits this many consecutive gate denials without a passing call. */
   maxConsecutiveDenies?: number;
 }
 
+export interface AgentStart {
+  at: number;
+  call: string;
+}
+
 export interface SessionState {
   start: string;
   calls: number;
   agents: number;
+  /** The agent starts of the last hour: when (epoch ms) and in which tool call. */
+  agentStarts?: AgentStart[];
   lastCallHash?: string;
   repeatStreak?: number;
   /** Denied calls in a row, among calls already closed. */
@@ -172,9 +190,39 @@ export function hasLimits(limits: SessionLimits): boolean {
     limits.maxSessionMinutes !== undefined ||
     limits.maxToolCalls !== undefined ||
     limits.maxChildAgents !== undefined ||
+    limits.maxChildAgentsPerHour !== undefined ||
     limits.maxRepeatedCalls !== undefined ||
     limits.maxConsecutiveDenies !== undefined
   );
+}
+
+/** Agent starts per hour a session gets when `.kit.toml` says nothing. */
+export const DEFAULT_CHILD_AGENTS_PER_HOUR = 100;
+const HOUR_MS = 3_600_000;
+
+/**
+ * Count `spawns` agent starts in the tool call `call` against the hourly limit: the refusal, or the
+ * starts of the last hour with these added. A call already counted (another gate saw it first) is
+ * not counted or refused again. A key without a tool_use_id is a fingerprint a loop repeats, so it
+ * always counts. Pure.
+ */
+export function decideAgentRate(
+  limit: number | undefined,
+  starts: readonly AgentStart[],
+  call: string,
+  spawns: number,
+  now: Date,
+): { refuse: string } | { starts: AgentStart[] } {
+  const at = now.getTime();
+  const recent = starts.filter((s) => at - s.at < HOUR_MS);
+  if (spawns === 0) return { starts: recent };
+  if (call.startsWith("id:") && recent.some((s) => s.call === call)) return { starts: recent };
+  if (limit !== undefined && recent.length >= limit) {
+    return {
+      refuse: `the session has started ${recent.length} agents in the last hour (limit ${limit}, max_child_agents_per_hour in .kit.toml [governance.agent])`,
+    };
+  }
+  return { starts: [...recent, ...Array.from({ length: spawns }, () => ({ at, call }))] };
 }
 
 /** Map `.kit.toml [governance.agent]` fields to `SessionLimits`. Pure. */
@@ -182,6 +230,7 @@ export function sessionLimitsFromConfig(agent?: {
   max_session_minutes?: number;
   max_tool_calls_per_session?: number;
   max_child_agents?: number;
+  max_child_agents_per_hour?: number;
   max_repeated_calls?: number;
   max_consecutive_denies?: number;
 }): SessionLimits {
@@ -189,6 +238,7 @@ export function sessionLimitsFromConfig(agent?: {
     maxSessionMinutes: agent?.max_session_minutes,
     maxToolCalls: agent?.max_tool_calls_per_session,
     maxChildAgents: agent?.max_child_agents,
+    maxChildAgentsPerHour: agent?.max_child_agents_per_hour ?? DEFAULT_CHILD_AGENTS_PER_HOUR,
     maxRepeatedCalls: agent?.max_repeated_calls,
     maxConsecutiveDenies: agent?.max_consecutive_denies,
   };
@@ -280,6 +330,14 @@ export function decideSessionLimits(
   const spawns = childAgentStarts(tool, input);
   const quota = quotaRefusal(limits, current, spawns, now);
   if (quota) return { refuse: quota };
+  const rate = decideAgentRate(
+    limits.maxChildAgentsPerHour,
+    current.agentStarts ?? [],
+    current.lastCall?.id ?? "",
+    spawns,
+    now,
+  );
+  if ("refuse" in rate) return rate;
   const next: SessionState = {
     start: current.start,
     calls: current.calls + 1,
@@ -289,6 +347,8 @@ export function decideSessionLimits(
   if (repeat) return { refuse: repeat };
   if (current.denyStreak !== undefined) next.denyStreak = current.denyStreak;
   if (current.lastCall) next.lastCall = current.lastCall;
+  if (limits.maxChildAgentsPerHour !== undefined && rate.starts.length > 0)
+    next.agentStarts = rate.starts;
   return { next };
 }
 
@@ -339,6 +399,9 @@ export function readSessionState(path: string): SessionState | null {
     if (Number.isSafeInteger(parsed.denyStreak) && (parsed.denyStreak as number) >= 0) {
       state.denyStreak = parsed.denyStreak;
     }
+    const starts = Array.isArray(parsed.agentStarts) ? parsed.agentStarts : [];
+    const valid = starts.filter((s) => Number.isFinite(s?.at) && typeof s?.call === "string");
+    if (valid.length > 0) state.agentStarts = valid.map(({ at, call }) => ({ at, call }));
     const last = parsed.lastCall as { id?: unknown; denied?: unknown } | undefined;
     if (last && typeof last.id === "string" && typeof last.denied === "boolean") {
       state.lastCall = { id: last.id, denied: last.denied };

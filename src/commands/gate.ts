@@ -71,6 +71,12 @@ export async function cmdGateBash(): Promise<boolean> {
   if (commands.length === 0) return stdoutAllow(); // no shell command in this tool call
   const passed = await gateEachCommand(commands, payload);
   if (passed === true) return true;
+  const { agentRateRefusal } = await import("../agent-start-rate.js");
+  const tooMany = await agentRateRefusal(payload, commands);
+  if (tooMany) {
+    await auditGateDeny("gate-bash", tooMany, payload);
+    return await gateDeny("limits-gate", tooMany);
+  }
   const { checked, notes, notices } = passed;
   const { writePassWarnings } = await import("../triage-warnings.js");
   // Low-signal warnings fold into one line per kind unless a person asks for every line.

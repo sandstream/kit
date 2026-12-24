@@ -605,6 +605,7 @@ max_operations_per_hour = 100
 max_session_minutes = 120
 max_tool_calls_per_session = 500
 max_child_agents = 4
+max_child_agents_per_hour = 100 # the default; the only limit that holds without being set
 
 [governance.audit]
 enabled = true

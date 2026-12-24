@@ -244,7 +244,7 @@ async function runProjectWriters(copy: string, opts: PlanOptions): Promise<void>
     await installSessionStartCheck(copy);
   }
   if (opts.brokerGate) await installBrokerGates(copy);
-  if (opts.limitsGate) await installLimitsGate(copy);
+  if (opts.limitsGate) await installLimitsGate(copy, { all: true });
 }
 
 /**
