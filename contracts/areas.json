@@ -224,6 +224,7 @@
         "src/check-pretrusted.ts",
         "src/check-skills.ts",
         "src/check-web-search.ts",
+        "src/check-workflow-hooks.ts",
         "src/command-validation.ts",
         "src/cost-monitor.ts",
         "src/post-pull-audit.ts",
