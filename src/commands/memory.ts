@@ -405,10 +405,7 @@ async function memHelp(): Promise<boolean> {
     "  kit memory search <query>   Search memory + curated shared decisions (current project; --global for all; --fresh recency-aware; --brief progressive-disclosure; --exact the text as written, every match counted; --include-quarantined to show flagged rows)",
   );
   console.log(
-    "  kit memory receipts [<uuid>] Which sessions stored messages were shown to, and how many were left out (--json)",
-  );
-  console.log(
-    "  kit memory stats            Show what the memory store contains (alias: kit memory status)",
+    "  kit memory receipts [<uuid>] Which sessions stored messages were shown to, and how many were left out (--json)\n  kit memory stats            Show what the memory store contains (alias: kit memory status)",
   );
   console.log(
     "  kit memory learn            Surface recurring instructions you keep re-typing (candidates for a memory rule)",

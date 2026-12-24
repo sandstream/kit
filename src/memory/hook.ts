@@ -297,20 +297,13 @@ function recoveryDataLines(
     const titles = items.slice(0, 3).map(actionLabel).join("; ");
     lines.push(`${label}: ${titles}${items.length > 3 ? " …" : ""}.`);
   }
-  const atMost3 = (items: unknown[]) => Math.min(3, items.length);
+  const shownItems = Math.min(3, open.length) + Math.min(3, claimed.length);
   const kinds: [string, number, number][] = [
     ["messages", recent.length, messages.recallable],
     ["decisions", decisions.length, allDecisions.length],
-    ["action items", atMost3(open) + atMost3(claimed), openItems.length],
+    ["action items", shownItems, openItems.length],
   ];
   lines.push(briefAccount(kinds, lines.join("\n").length));
-  const limit = messages.recallable - recent.length;
-  writeReceipt(
-    "session-start",
-    recent,
-    { limit, quarantined: messages.quarantined },
-    { project: root },
-  );
   lines.push("Run `kit memory search <terms>` to pull more of what was actually said.");
   return lines;
 }
@@ -355,6 +348,9 @@ export function recoverSessionStart(opts: { limit?: number; root?: string } = {}
       for (const l of workerLog) lines.push(`  · ${safeCell(l)}`);
     }
     lines.push(...recoveryDataLines(root, recent, openItems, decisions, messages));
+    const { recallable, quarantined } = messages;
+    const leftOut = { limit: recallable - recent.length, quarantined };
+    if (recent.length) writeReceipt("session-start", recent, leftOut, { project: root });
   } catch {
     warn(
       "memory recovery unavailable: session context could not be recovered; run `kit memory stats` for diagnostics.",
