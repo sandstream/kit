@@ -37,6 +37,16 @@ Deterministic, fail-closed, zero-LLM:
   reads hosts from the command text, so a tool that picks its own host (`terraform init`,
   `npm install`) is not held by it: pair it with a network sandbox for that.
 
+  A target whose host the shell computes (`curl "$URL"`) is denied: write the host out.
+
+  `kit agent-config --broker-gate` also writes the verified scope's hosts to Claude Code's own
+  sandbox, `sandbox.network.allowedDomains` in the project `.claude/settings.json` (not on native
+  Windows, where that sandbox does not run). The sandbox holds programs that open their own sockets,
+  which the gate cannot read. It blocks the other hosts only with `strictAllowlist` on in user or
+  managed settings; the output says when it is not. An entry the scope does not cover is named and
+  kept. For Codex nothing is written: its workspace-write sandbox has no network by default. No
+  other harness gets network settings from kit.
+
   In Codex, `--broker-gate` appends a `[[hooks.PreToolUse]]` group of its own, matcher `^Bash$`,
   running `gate-egress` to `.codex/config.toml`, and with `--user` to `$CODEX_HOME/config.toml`.
   Codex sends every shell call, `exec_command` included, as the `Bash` tool with the command at
