@@ -42,6 +42,7 @@ export async function checkAgentConfig(
   const { checkGitEmail } = await import("./check-git-email.js");
   const { checkUnpublishedCommits } = await import("./check-unpublished-commits.js");
   const { checkInstructionSecrets } = await import("./check-instruction-secrets.js");
+  const { checkInstructionInvisible } = await import("./check-instruction-invisible.js");
   const { checkInstructionConstraints } = await import("./check-instruction-constraints.js");
   const { checkInstructionReadLimits } = await import("./check-instruction-read-limits.js");
   const { checkAgentBlock } = await import("./check-agent-block.js");
@@ -64,6 +65,7 @@ export async function checkAgentConfig(
     // A .vscode/tasks.json task with runOn folderOpen: the editor starts it, no gate sees it.
     ...runFolderOpenAudit(root),
     ...checkInstructionSecrets(root),
+    checkInstructionInvisible(root),
     ...checkInstructionConstraints(root),
     // Instruction text past a limit the harness documents (Codex AGENTS.md chain, Claude Code).
     checkInstructionReadLimits(root),
