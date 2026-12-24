@@ -1,0 +1,37 @@
+name: PR decision lines
+
+# A pull request that changes a protected path opens with the four lines the owner decides from, and
+# one that changes a gate-bash module adds a ledger row or says why not (scripts/pr-decision-lines.mjs).
+# Apart from pr-hygiene.yml, which checks out no code. The text is read from the API as it is now and
+# reaches the script through the environment, never interpolated. A lookup that fails fails the step.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  decision-lines:
+    name: Decision lines and gate ledger
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Let a just-opened PR's text settle
+        if: github.event.action == 'opened'
+        run: sleep 30
+      - name: Check the PR description against the files it changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          PR_BODY="$(gh api "repos/$REPO/pulls/$PR" --jq '.body // ""')"
+          PR_AUTHOR_TYPE="$(gh api "repos/$REPO/pulls/$PR" --jq '.user.type')"
+          PR_FILES="$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | "\(.additions)\t\(.filename)"')"
+          export PR_BODY PR_AUTHOR_TYPE PR_FILES
+          node scripts/pr-decision-lines.mjs
