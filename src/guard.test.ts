@@ -191,6 +191,17 @@ describe("shim + rc file handling", () => {
 });
 
 describe("rc file handling", () => {
+  it("upsertRcBlock keeps the person's lines when an end marker was removed", () => {
+    const block = rcBlock("/x/shims");
+    const damaged = `${block.replace(RC_END, "")}export EDITOR=vim\n`;
+    let rc = damaged;
+    for (let run = 1; run <= 3; run++) {
+      rc = upsertRcBlock(rc, block);
+      assert.equal(rc.split("export EDITOR=vim").length - 1, 1, `run ${run}`);
+    }
+    assert.ok(stripRcBlock(rc).includes("export EDITOR=vim"));
+  });
+
   it("upsertRcBlock appends once and replaces in place on re-run", () => {
     const block = rcBlock("/x/shims");
     const first = upsertRcBlock("# my rc\n", block);

@@ -306,6 +306,8 @@ async function cmdAgentConfig(): Promise<boolean> {
     console.log(
       `    ${c.dim}· Claude Code SessionStart: missing git hooks reported at session start (${shown})${c.reset}`,
     );
+    // The block leaves out what a gate enforces, and the gates were wired after it was written.
+    await writeAgentConfig(process.cwd(), targets, { userRules: userRules.profile });
   }
   // Opt-in: the exec-broker gates (Pillar 3). NOT default — a wired egress-gate is fail-closed
   // (no verified [scope] ⇒ deny all network), so it's only wanted once the operator has declared
