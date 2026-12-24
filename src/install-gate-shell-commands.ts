@@ -28,7 +28,10 @@ import { redirectsLast } from "./install-gate-redirects.js";
 
 /** One command, and whether its output is piped into the next. */
 export interface ShellCommand {
+  /** The command with its redirections last. */
   text: string;
+  /** The command as it stands in the text. */
+  typed: string;
   piped: boolean;
   /** The subshells that open before it and close after it: a `cd` in one ends with it. */
   opens: number;
@@ -315,7 +318,7 @@ class Commands {
     if (last && !text.trim()) return;
     if (!text) return;
     const own = last ? this.text.slice(this.closer, this.start) + text : text;
-    this.all.push({ text: redirectsLast(own), piped, opens: this.opened, closes: 0 });
+    this.all.push({ text: redirectsLast(own), typed: own, piped, opens: this.opened, closes: 0 });
     this.opened = 0;
   }
 }
