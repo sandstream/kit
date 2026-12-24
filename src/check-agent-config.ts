@@ -46,6 +46,7 @@ export async function checkAgentConfig(
   const { checkInstructionReadLimits } = await import("./check-instruction-read-limits.js");
   const { checkAgentBlock } = await import("./check-agent-block.js");
   const { checkAgentOwner } = await import("./check-agent-owner.js");
+  const { checkWorkflowHooks } = await import("./check-workflow-hooks.js");
   const { checkPlaintextCredentials } = await import("./check-plaintext-credentials.js");
   const { checkSshKeySizes } = await import("./check-ssh-key-sizes.js");
   const { userSurfaceDriftRows } = await import("./user-surface-drift.js");
@@ -71,6 +72,8 @@ export async function checkAgentConfig(
     await checkAgentBlock(root),
     // Who answers for the agent workflow: [agent] owner, or CODEOWNERS over the agent config files.
     await checkAgentOwner(root),
+    // The hooks the project's own workflow depends on, as [workflow] in .kit.toml names them.
+    await checkWorkflowHooks(root),
     ...runUserAgentAudit(root, home, env),
     ...userSurfaceDriftRows(home, env, !isReadOnlyMode()),
     ...checkMcpLoopbackToken(root),
