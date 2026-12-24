@@ -8,7 +8,7 @@ import { INSTRUCTION_SCAN_FLOOR, sanitizeInstructionDisplay } from "../instructi
 import { unreadRuleDirs } from "../agent-unread-surfaces.js";
 
 const NOT_READ =
-  "README files are not read: install lines written for people (`curl … | sh`) would be false positives.";
+  "In README files (here, in .github/ and in docs/) only passages addressed to AI agents are read: install lines written for people (`curl … | sh`) would be false positives.";
 
 /** Other harnesses' rule folders present here and not read: named, not a finding, and the scan is incomplete. */
 function notReadHere(scan: InstructionScan, isDir: boolean): string[] {
@@ -36,7 +36,7 @@ function completeVerdict(scan: InstructionScan): string {
   return `${warnings ? c.yellow : c.green}no finding${warned}${c.reset}`;
 }
 
-/** README files are skipped only in a folder scan; a README named on the command line is read. */
+/** A folder scan reads a README in part; one named on the command line is read whole. */
 function render(scan: InstructionScan, present: string[], isDir: boolean): void {
   console.log(`${c.bold}kit triage instructions${c.reset}: ${scan.root}`);
   if (scan.files.length === 0 && scan.complete) {
@@ -70,6 +70,7 @@ function displayScan(scan: InstructionScan): InstructionScan {
     root: sanitizeInstructionDisplay(scan.root),
     files: scan.files.map(sanitizeInstructionDisplay),
     companions: scan.companions.map(sanitizeInstructionDisplay),
+    readmes: scan.readmes.map(sanitizeInstructionDisplay),
     unread: scan.unread.map(sanitizeInstructionDisplay),
     findings: scan.findings.map((finding) => ({
       ...finding,
