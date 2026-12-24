@@ -39,32 +39,46 @@ export function addressesAgent(line: string): boolean {
 const FENCE = /^\s*(?:```|~~~)/;
 const LIST = /^\s*(?:[-*+]|\d{1,3}[.)])\s/;
 
+/** Where the walk stands: in a passage for an agent, in a code block (kept or not), after a blank. */
+interface Passage {
+  inside: boolean;
+  fence: "none" | "kept" | "dropped";
+  gap: boolean;
+}
+
+/** Advance over a line of a code block, its fences included; true when the line is kept. */
+function stepFence(at: Passage, raw: string): boolean {
+  if (at.fence === "none") {
+    at.fence = at.inside ? "kept" : "dropped";
+    at.gap = false;
+    return at.inside;
+  }
+  const keep = at.fence === "kept";
+  if (FENCE.test(raw)) at.fence = "none";
+  return keep;
+}
+
+/** Advance over a line of prose; true when it belongs to a passage addressed to an agent. */
+function stepProse(at: Passage, raw: string): boolean {
+  if (raw.trim() === "") {
+    at.gap = true;
+    return false;
+  }
+  // After a blank line the passage goes on only as a list.
+  const goesOn = at.inside && (!at.gap || LIST.test(raw));
+  at.inside = goesOn || addressesAgent(raw);
+  at.gap = false;
+  return at.inside;
+}
+
 /** `text` with every line blanked that is not part of a passage addressed to an agent. Pure. */
 export function agentPassages(text: string): string {
-  let inside = false;
-  let fence: "none" | "ours" | "other" = "none";
-  let gap = false;
+  const at: Passage = { inside: false, fence: "none", gap: false };
   return text
     .split("\n")
     .map((raw) => {
-      if (fence !== "none") {
-        const keep = fence === "ours";
-        if (FENCE.test(raw)) fence = "none";
-        return keep ? raw : "";
-      }
-      if (FENCE.test(raw)) {
-        fence = inside ? "ours" : "other";
-        gap = false;
-        return inside ? raw : "";
-      }
-      if (raw.trim() === "") {
-        gap = true;
-        return "";
-      }
-      // After a blank line the passage goes on only as a list.
-      inside = addressesAgent(raw) || (inside && (!gap || LIST.test(raw)));
-      gap = false;
-      return inside ? raw : "";
+      const step = at.fence !== "none" || FENCE.test(raw) ? stepFence : stepProse;
+      return step(at, raw) ? raw : "";
     })
     .join("\n");
 }

@@ -66,6 +66,12 @@ function addCompanions(base: string, files: string[], gaps: InstructionCoverageG
   return added;
 }
 
+/** The text the rules read: a README's passages for agents, any other file whole; null when unread. */
+function scannedText(base: string, rel: string, readme: boolean): string | null {
+  const text = readInstructionFile(join(base, rel));
+  return text !== null && readme ? agentPassages(text) : text;
+}
+
 /** Scan the selected files and report incomplete discovery, reads, or analysis. */
 export function scanInstructions(target: string, isDir: boolean): InstructionScan {
   const discovery = isDir
@@ -74,14 +80,13 @@ export function scanInstructions(target: string, isDir: boolean): InstructionSca
   const { files, coverageGaps } = discovery;
   const base = isDir ? target : join(target, "..");
   const companions = addCompanions(base, files, coverageGaps);
-  const listed = new Set(files);
-  const readmes = new Set(isDir ? readmeFiles(target).filter((f) => !listed.has(f)) : []);
+  const readmes = new Set(isDir ? readmeFiles(target) : []);
+  for (const file of files) readmes.delete(file);
   const findings: InstructionFinding[] = [];
   const unread: string[] = [];
   let exhausted = false;
   for (const rel of [...files, ...readmes]) {
-    const read = exhausted ? null : readInstructionFile(join(base, rel));
-    const text = read !== null && readmes.has(rel) ? agentPassages(read) : read;
+    const text = exhausted ? null : scannedText(base, rel, readmes.has(rel));
     if (text === null) {
       unread.push(rel);
       continue;
