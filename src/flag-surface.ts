@@ -369,6 +369,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--command",
     "--confidence",
     "--conflicts",
+    "--exact",
     "--expect",
     "--force",
     "--fresh",

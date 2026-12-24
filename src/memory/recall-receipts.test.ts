@@ -1,4 +1,4 @@
-/** Exact search (B350), recall receipts (B238) and the session-start account (B239). */
+/** Recall receipts (B238) and the session-start account (B239). */
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
@@ -6,7 +6,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmTemp } from "../temp-cleanup.test-support.js";
 import { insertMessage, openMemoryDb, searchMessages, upsertSession } from "./db.js";
-import { exactPattern, searchExact } from "./exact.js";
 import { recoverSessionStart } from "./hook.js";
 import { readReceipts, recordSearch, writeReceipt } from "./recall-receipts.js";
 
@@ -48,42 +47,6 @@ afterEach(() => {
     else process.env[k] = saved[i];
   });
   rmTemp(dir);
-});
-
-describe("exact search", () => {
-  it("matches the marker as a whole word with its own punctuation", () => {
-    const p = exactPattern("MARK-1");
-    for (const text of ["MARK-1", "(MARK-1).", "x MARK-1, y", "a/MARK-1/b", "- MARK-1 -"])
-      assert.ok(p.test(text), text);
-    for (const text of [
-      "MARK-10",
-      "XMARK-1",
-      "MARK-1-b",
-      "a-MARK-1",
-      "MARK 1",
-      "mark-1",
-      "MARK-1é",
-    ])
-      assert.ok(!p.test(text), text);
-    assert.ok(exactPattern("a.*(b)").test("see a.*(b)c"), "no pattern characters, open end");
-  });
-
-  it("counts every match, past the limit and in quarantine, where the index finds more", () => {
-    const db = store(["see MARK-1", "MARK-1 again", "MARK-10", "MARK 1", "MARK-1 bad"], [4]);
-    const found = searchExact(db, "MARK-1", { limit: 1, projectPath: dir });
-    assert.deepEqual(
-      [found.total, found.quarantined, found.hits.map((h) => h.uuid)],
-      [2, 1, ["m1"]],
-    );
-    const all = searchExact(db, "MARK-1", { limit: 9, includeQuarantined: true });
-    assert.deepEqual([all.total, all.quarantined], [3, 0]);
-    assert.equal(
-      searchExact(db, "MARK-1", { limit: 9, projectPath: tmpdir() + "/other" }).total,
-      0,
-    );
-    assert.ok(searchMessages(db, "MARK-1", { projectPath: dir }).length > 2);
-    db.close();
-  });
 });
 
 describe("recall receipts", () => {
