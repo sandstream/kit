@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, posix } from "node:path";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 import { shellSplit } from "./utils/shellSplit.js";
+import { notRunReason } from "./prove-fix-not-run.js";
 
 const TEST_FILE_RE =
   /(?:\.(?:test|spec)\.[^./]+$|(?:^|\/)(?:test_[^/]+\.py|[^/]+_test\.(?:go|rs))$)/i;
@@ -33,6 +34,8 @@ export interface ProveFixReport {
   baseFailed: boolean;
   headExitCode: number | null;
   baseExitCode: number | null;
+  /** Why no test ran on the base, so the failure there proves nothing. */
+  baseNotRun?: string;
   reason: string;
 }
 
@@ -104,7 +107,7 @@ async function runOnDetachedBase(
   testFiles: readonly string[],
   argv: readonly string[],
   timeoutMs: number,
-): Promise<{ ok: boolean; exitCode: number | null; error?: string }> {
+): Promise<{ ok: boolean; exitCode: number | null; error?: string; notRun?: string }> {
   const parent = await mkdtemp(join(tmpdir(), "kit-prove-fix-"));
   const worktreeDir = join(parent, "base");
   let added = false;
@@ -124,7 +127,7 @@ async function runOnDetachedBase(
       timeout: timeoutMs,
       env: cleanTestEnv(),
     });
-    return { ok: run.ok, exitCode: run.exitCode };
+    return { ok: run.ok, exitCode: run.exitCode, notRun: notRunReason(run) ?? undefined };
   } finally {
     if (added) {
       await execFileNoThrow(
@@ -193,6 +196,17 @@ export async function proveFix(opts: ProveFixOptions): Promise<ProveFixReport> {
     return failReport(baseRef, testFiles, argv, base.error, {
       headPassed: true,
       headExitCode: head.exitCode,
+    });
+  }
+  if (base.notRun) {
+    const reason =
+      `NOT proved: the test(s) could not run on ${baseRef} (${base.notRun}), so nothing shows that they catch the bug. ` +
+      "Test through code the base already has, or pass a --cmd that also builds";
+    return failReport(baseRef, testFiles, argv, reason, {
+      headPassed: true,
+      headExitCode: head.exitCode,
+      baseExitCode: base.exitCode,
+      baseNotRun: base.notRun,
     });
   }
   const baseFailed = !base.ok;
