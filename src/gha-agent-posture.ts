@@ -16,7 +16,13 @@
  * Action inputs that set the mode directly: Codex `sandbox: danger-full-access` and
  * `safety-strategy: unsafe`, Claude Code `settings` with `bypassPermissions`, and `run_shell_command`
  * in the core or allowed tools of run-gemini-cli's `settings` (the action always runs `gemini --yolo`,
- * so every allowed tool runs unasked). Pure.
+ * so every allowed tool runs unasked).
+ *
+ * On any other trigger, an agent with approvals off is reported (medium) when a secret is in its
+ * reach (owner decision B333): a push, a schedule or a maintainer's own pull request still feeds it
+ * text from dependencies, files and the web. In reach is a `secrets.*` in the agent step, in the
+ * job outside its steps, or above `jobs:`. The agent's own model key is not counted: it cannot run
+ * without one. A secret that only another step holds is not counted either. Pure.
  */
 import type { SecurityCheckResult } from "./security-types.js";
 import {
@@ -28,7 +34,8 @@ import {
   type StepInput,
   type WorkflowStep,
 } from "./gha-agent-steps.js";
-import { workflowTriggers } from "./gha-pwn.js";
+import { stripComments, workflowTriggers } from "./gha-pwn.js";
+import { parseJobs } from "./gha-skip-gate.js";
 import { nestedAgentBypass } from "./nested-agent-bypass.js";
 
 const APPROVALS_RULE = {
@@ -166,10 +173,50 @@ function tokenRows(steps: WorkflowStep[], on: string, file: string): SecurityChe
   return rows;
 }
 
-/** Agent steps on outsider-started triggers with approvals off, or beside a stored token. */
+/** The key an agent signs in to its own model with; it needs one to run at all. */
+const MODEL_KEY =
+  /^(?:\w*_)?(?:ANTHROPIC|CLAUDE|OPENAI|CODEX|GEMINI|GOOGLE_AI|CURSOR|COPILOT)(?:_\w+)?_(?:KEY|TOKEN)$/i;
+
+/** The secrets named in `text`, without the agent's own model key. */
+const secretsIn = (text: string): string[] =>
+  [...text.matchAll(/\bsecrets\.([A-Za-z0-9_-]+)/g)]
+    .map((m) => m[1])
+    .filter((name) => !MODEL_KEY.test(name));
+
+const stepText = (step: WorkflowStep): string =>
+  [...step.env, ...step.with]
+    .map((i) => i.value)
+    .concat(step.run.map((r) => r.text))
+    .join("\n");
+
+/** Agent steps with approvals off and a secret in reach, on triggers only writers start. */
+function secretRows(content: string, file: string): SecurityCheckResult[] {
+  const body = stripComments(content.replace(/\r\n/g, "\n"));
+  const shared = secretsIn(body.slice(0, Math.max(0, body.search(/^jobs\s*:/m))));
+  const jobs = new Map(parseJobs(body).map((j) => [j.id, j.body.split(/^\s*steps\s*:/m)[0]]));
+  return parseSteps(body).flatMap((step) => {
+    const reach = [...shared, ...secretsIn(jobs.get(step.job) ?? ""), ...secretsIn(stepText(step))];
+    const names = [...new Set(reach)].join(", ");
+    if (!names) return [];
+    return approvalsOff(step).map((off) => ({
+      category: "exposure" as const,
+      name: `agent with approvals off can reach secrets: ${off.agent} ${off.flag}, job ${step.job} (${file})`,
+      status: "warn" as const,
+      severity: "medium" as const,
+      detail:
+        `${file}:${off.line}: job ${step.job} runs the ${off.agent} agent with approvals off ` +
+        `(${off.flag}) and these secrets in its reach: ${names}. Text it reads in a dependency, a ` +
+        "file or a web page can talk it into using them, and nobody is asked",
+      suggestion: `${off.approvalsOn} Otherwise move the secrets to a job or step the agent does not run in`,
+      rule: APPROVALS_RULE,
+    }));
+  });
+}
+
+/** Agent steps with approvals off where an outsider or a secret is in reach, or beside a stored token. */
 export function auditAgentPosture(content: string, file: string): SecurityCheckResult[] {
   const on = workflowTriggers(content).filter((t) => OUTSIDER_TRIGGERS.includes(t));
-  if (on.length === 0) return [];
+  if (on.length === 0) return secretRows(content, file);
   const steps = parseSteps(content);
   const triggers = on.join(", ");
   return [...approvalRows(steps, triggers, file), ...tokenRows(steps, triggers, file)];

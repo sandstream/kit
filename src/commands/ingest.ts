@@ -154,6 +154,8 @@ export async function cmdIngest(): Promise<boolean> {
   console.error("External scanner report. Findings do not verify the current account state.");
   if (gap) console.error(`${c.red}${gap}${c.reset}\n${FLOOR}`);
   for (const note of outcome.notes ?? []) console.error(note);
+  if (outcome.informational)
+    console.error(`${outcome.informational} informational SARIF result(s) (level none, unrated).`);
   reportSuppressionCounts(
     outcome.suppressed,
     outcome.unjustifiedSuppressions,
@@ -185,6 +187,7 @@ function jsonReport(
     findings,
     coverage: outcome.coverage,
     reportGap: outcome.reportGap,
+    informational: outcome.informational,
     suppressed: outcome.suppressed,
     inSourceSuppressions: outcome.inSourceSuppressions,
     unjustifiedSuppressions: outcome.unjustifiedSuppressions,

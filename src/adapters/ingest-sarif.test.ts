@@ -20,6 +20,25 @@ describe("parseSarif: result kind", () => {
     assert.ok(strict.ok && strict.findings.length === 0);
   });
 
+  it("counts an unrated level none result as information, and keeps every rated one", () => {
+    const rated = { properties: { "security-severity": "1" } };
+    const results = [
+      { ruleId: "tech", kind: "open", level: "none" },
+      { ruleId: "tech2", level: "none" },
+      { ruleId: "rated", kind: "open", level: "none", ...rated },
+      { ruleId: "failed", kind: "fail", level: "none" },
+      { ruleId: "no-level", kind: "open" },
+    ];
+    const outcome = ingestStrict("sarif", log(results));
+    assert.ok(outcome.ok);
+    assert.equal(outcome.informational, 2);
+    const names = ["dast: rated", "dast: failed", "dast: no-level"];
+    assert.deepEqual(
+      outcome.findings.map((f) => f.name),
+      names,
+    );
+  });
+
   it("keeps failures and records review as a warning", () => {
     const out = parseSarif(
       log([
