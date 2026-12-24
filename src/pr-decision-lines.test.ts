@@ -30,7 +30,8 @@ describe("the four decision lines", () => {
       /line 1 must start with "\*\*For users/,
     );
     assert.deepEqual(check(CARD, ["src/config.ts"]), []);
-    assert.deepEqual(check(`<!-- kit-agent: claude -->\r\n${CARD}`, ["src/config.ts"]), []);
+    const template = "<!-- Agents: identify the worker\r\n     on a line of its own. -->\r\n";
+    assert.deepEqual(check(`${template}<!-- kit-agent: x -->\r\n${CARD}`, ["src/config.ts"]), []);
     assert.deepEqual(check("Bumps a scanner.", [".github/workflows/ci.yml"], "Bot"), []);
   });
 

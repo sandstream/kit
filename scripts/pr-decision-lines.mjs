@@ -45,13 +45,20 @@ export function protectedPaths(files, rules) {
     );
 }
 
+/** The lines a reader sees: no blanks, and no HTML comment that opens a line, however many it spans. */
+function visibleLines(body) {
+  let inComment = false;
+  return body.split("\n").flatMap((raw) => {
+    const line = raw.trim();
+    if (!inComment && !line.startsWith("<!--")) return line === "" ? [] : [line];
+    inComment = !line.endsWith("-->");
+    return [];
+  });
+}
+
 /** What is wrong with the first four lines of `body`, or null. HTML comments and blanks are skipped. */
 export function decisionLinesProblem(body) {
-  const lines = body
-    .replace(/\r/g, "")
-    .split("\n")
-    .map((l) => l.trim())
-    .filter((l) => l !== "" && !/^<!--.*-->$/.test(l));
+  const lines = visibleLines(body);
   for (const [i, name] of DECISION_LINES.entries()) {
     const start = `**${name}:**`;
     const line = lines[i] ?? "";
