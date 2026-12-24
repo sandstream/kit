@@ -116,6 +116,8 @@ class Walk {
   private heredocs: string[];
   /** A command wrote a here-document that was not in the list. */
   private missed = false;
+  /** Nothing before this point can have made a file outside the project. */
+  private first: boolean;
 
   /** What this text and the ones that led to it wrote; `inherited` is the part it did not write. */
   private written: Written | null;
@@ -123,8 +125,9 @@ class Walk {
   constructor(
     heredocs: readonly string[],
     private readonly inherited: Written | null,
-    private first: boolean,
+    private readonly begins: boolean,
   ) {
+    this.first = begins;
     this.written = inherited;
     this.heredocs = [...heredocs];
   }
@@ -132,10 +135,12 @@ class Walk {
   /**
    * The first text again with its variables written in, so its here-documents are the same ones in
    * the same order. When it does not write exactly those, kit does not know which is which, and
-   * what it writes stays unknown.
+   * what it writes stays unknown. A copy with every line (`complete`) starts from what was written
+   * before the text; one with only some of them comes after all that the text wrote.
    */
-  copy(text: string, scope: Scope, heredocs: readonly string[], first: boolean): void {
-    this.first = first;
+  copy(text: string, scope: Scope, heredocs: readonly string[], complete: boolean): void {
+    this.first = complete && this.begins;
+    if (complete) this.written = this.inherited;
     const [refs, written] = [this.refs.length, this.written];
     this.heredocs = [...heredocs];
     this.missed = false;
@@ -516,7 +521,6 @@ export function scriptRefs(
   texts.forEach((text, i) => walk.text(text, i === 0 ? scope : copyScope(scope), 0));
   const lines = (text = "") => text.split("\n").length;
   // A copy can hold only some of the lines, and then what ran before a command is not in it.
-  for (const text of copies)
-    walk.copy(text, scope, heredocs, begins && lines(text) >= lines(texts[0]));
+  for (const text of copies) walk.copy(text, scope, heredocs, lines(text) >= lines(texts[0]));
   return walk.refs;
 }

@@ -5,19 +5,22 @@
  * `docker exec -i c sh <<EOF` were not: only a shell at the head of the command counted, so the
  * body was taken for data and the gate passed it. Here the stage is read through the wrappers
  * (`install-gate-wrappers`) and the container and remote carriers (`gate-bash-remote`) kit already
- * knows, and through `su`, `xargs`, `eval` and a shell's own `-c` string.
+ * knows, and through `su`, `xargs`, `eval`, a shell's own `-c` string and the launchers of
+ * `install-gate-launchers` (`kit run -- bash <<EOF`).
  *
  * A head kit cannot name (`$SHELL <<EOF`) counts as a shell. That does not refuse the command: the
  * text is then read like any other command, and refused only for what it holds. A command that is
  * no shell (`cat`, `psql`, `python3`, `git commit -F -`) leaves the text as data.
  *
- * Not covered: a program that runs its input in its own way (`parallel`, `at`, `crontab -`,
+ * Not covered: a program that runs its input in its own way (`at`, `crontab -`,
  * `xargs -I{} sh -c '{}'`), an unknown wrapper, and a container whose image starts a shell.
  *
  * Read without execution. Pure.
  */
 import { REMOTE_CARRIERS, remoteCommand } from "./gate-bash-remote.js";
 import { bin, MAX_DEPTH, quoteWord } from "./install-gate-hooks.js";
+import { launchedLines } from "./install-gate-launchers.js";
+import { UnreadableNesting } from "./install-gate-nested-budget.js";
 import { commandWords, isShellName, shellProgram } from "./install-gate-pipe-interp.js";
 import { maskSubstitutions } from "./install-gate-substitutions.js";
 import { shellPipelines, shellWords, shellWordValue } from "./install-gate-words.js";
@@ -89,7 +92,19 @@ function argvRuns(argv: readonly string[], depth: number): boolean {
   if (head === "source" || head === ".") return STDIN_FILE.test(args[0] ?? "");
   if (head === "xargs") return xargsRuns(args);
   if (USER_SWITCHES.has(head)) return userSwitchRuns(args, depth);
-  return REMOTE_CARRIERS.has(head) && remoteRuns(head, args, depth);
+  if (REMOTE_CARRIERS.has(head)) return remoteRuns(head, args, depth);
+  return launcherRuns(argv, depth);
+}
+
+/** `kit run -- bash`: does the command behind the launchers run its stdin? */
+function launcherRuns(argv: readonly string[], depth: number): boolean {
+  try {
+    return launchedLines(argv).some((line) => anyStageRuns(line, depth + 1));
+  } catch (error) {
+    // Too many launchers to follow: the text is read as commands.
+    if (error instanceof UnreadableNesting) return true;
+    throw error;
+  }
 }
 
 /** Does a shell run what this pipeline stage reads on stdin, itself or through `>(…)`? */

@@ -51,7 +51,8 @@ import {
   type Written,
 } from "./install-gate-script-refs.js";
 import { asScriptFile, readingScriptFile } from "./install-gate-script-rule.js";
-import { withVariables, withWholeValues } from "./install-gate-shell-vars.js";
+import { copiesOf } from "./install-gate-launchers.js";
+import { withWholeValues } from "./install-gate-shell-vars.js";
 import { markOwnTemp } from "./install-gate-script-temp.js";
 import { plainScript, withoutUncalled } from "./install-gate-script-text.js";
 import type { FileChange } from "./install-gate-script-writes.js";
@@ -236,8 +237,8 @@ class Collector {
   private expansions(text: string, own: string, depth: number) {
     const read = () => {
       const { command, expansions } = splitHeredocs(text);
-      const whole = new Set(withVariables(command));
-      return { expansions: expansions.filter((e) => !whole.has(e)), copies: withVariables(own) };
+      const whole = new Set(copiesOf(command));
+      return { expansions: expansions.filter((e) => !whole.has(e)), copies: copiesOf(own) };
     };
     try {
       const all = () => withWholeValues(read);
