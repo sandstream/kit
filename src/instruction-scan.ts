@@ -6,6 +6,7 @@ import {
   type InstructionCoverageGap,
 } from "./instruction-scan-files.js";
 import { instructionFindings, type InstructionFinding } from "./instruction-scan-text.js";
+import { agentPassages, readmeFiles } from "./instruction-readme-agents.js";
 import { companionPath, skillCompanions, skillFiles } from "./instruction-scan-companions.js";
 
 export {
@@ -29,6 +30,8 @@ export interface InstructionScan {
   unread: string[];
   findings: InstructionFinding[];
   coverageGaps: InstructionCoverageGap[];
+  /** README files read only where they address an AI agent; not counted in `files`. */
+  readmes: string[];
   /** Read files whose real path is outside the scanned folder, reached through a symlink. */
   outsideRoot: { file: string; target: string }[];
   complete: boolean;
@@ -37,7 +40,7 @@ export interface InstructionScan {
 /** "N file(s) read", saying how many of them a SKILL.md pointed to, so the count says what was read. */
 export function filesReadPhrase(scan: InstructionScan, noun = "file(s)"): string {
   const unread = new Set(scan.unread);
-  const read = scan.files.length - scan.unread.length;
+  const read = scan.files.filter((f) => !unread.has(f)).length;
   const linked = scan.companions.filter((f) => !unread.has(f)).length;
   const via = linked > 0 ? ` (${linked} linked from a SKILL.md or in its references/)` : "";
   return `${read} ${noun} read${via}`;
@@ -63,6 +66,17 @@ function addCompanions(base: string, files: string[], gaps: InstructionCoverageG
   return added;
 }
 
+/** The README files of a folder scan, without one that is already read whole. */
+function extraReadmes(target: string, isDir: boolean, files: readonly string[]): Set<string> {
+  return new Set(isDir ? readmeFiles(target).filter((f) => !files.includes(f)) : []);
+}
+
+/** The text the rules read: a README's passages for agents, any other file whole; null when unread. */
+function scannedText(base: string, rel: string, readme: boolean): string | null {
+  const text = readInstructionFile(join(base, rel));
+  return text !== null && readme ? agentPassages(text) : text;
+}
+
 /** Scan the selected files and report incomplete discovery, reads, or analysis. */
 export function scanInstructions(target: string, isDir: boolean): InstructionScan {
   const discovery = isDir
@@ -71,11 +85,12 @@ export function scanInstructions(target: string, isDir: boolean): InstructionSca
   const { files, coverageGaps } = discovery;
   const base = isDir ? target : join(target, "..");
   const companions = addCompanions(base, files, coverageGaps);
+  const readmes = extraReadmes(target, isDir, files);
   const findings: InstructionFinding[] = [];
   const unread: string[] = [];
   let exhausted = false;
-  for (const rel of files) {
-    const text = exhausted ? null : readInstructionFile(join(base, rel));
+  for (const rel of [...files, ...readmes]) {
+    const text = exhausted ? null : scannedText(base, rel, readmes.has(rel));
     if (text === null) {
       unread.push(rel);
       continue;
@@ -93,6 +108,7 @@ export function scanInstructions(target: string, isDir: boolean): InstructionSca
     root: target,
     files,
     companions,
+    readmes: [...readmes],
     unread,
     findings,
     coverageGaps,
