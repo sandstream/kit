@@ -3,7 +3,7 @@ import { parse } from "smol-toml";
 import { z } from "zod";
 import { warnUnknownConfigKeys } from "./config-unknown-keys.js";
 import { ContextSchema } from "./config-context-schema.js";
-import { AgentConfigSchema, AgentSectionSchema } from "./config-agent-schema.js";
+import { AGENT_SECTIONS, type WorkflowSection } from "./config-agent-schema.js";
 import { ReviewSchema, type ReviewConfig } from "./config-review.js";
 import { ProjectsSchema, type ProjectsConfig } from "./projects-config.js";
 import { resolveActiveEnvironment } from "./config-environment.js";
@@ -476,6 +476,7 @@ export interface kitConfig {
   /** Rules-file generation options for `kit agent-config`. */
   agent_config?: AgentConfigConfig;
   agent?: { owner?: string }; // [agent]: who answers for the agent workflow (kit check row)
+  workflow?: WorkflowSection; // [workflow]: the hooks the project's own workflow depends on
   /** Per-project CLI context lock (account+project per tool). */
   context?: ContextConfig;
   projects?: ProjectsConfig;
@@ -832,8 +833,7 @@ const DeployConfigSchema = z
   .passthrough()
   .optional();
 
-// Known top-level section names — used to detect typos
-// Exported as part of kit's frozen config surface (contracts/public-surface.json).
+// Known section names, to detect typos; kit's frozen config surface (contracts/public-surface.json).
 // The breaking-change detector snapshots these section names; adding/removing one
 // is a config-schema change that must be reflected in the committed snapshot.
 export const KNOWN_SECTIONS = new Set([
@@ -848,6 +848,7 @@ export const KNOWN_SECTIONS = new Set([
   "browser", // [browser] — browser-verification app/server/browser declaration
   "agent_config",
   "agent", // [agent] — owner = the person or team who answers for the agent workflow
+  "workflow", // [workflow] — hooks the project's own workflow depends on
   "web",
   "setup",
   "licenses", // [licenses.allow] — accepted copyleft packages, each with a reason
@@ -905,8 +906,7 @@ export const kitConfigSchema = z
       })
       .passthrough()
       .optional(),
-    agent_config: AgentConfigSchema,
-    agent: AgentSectionSchema,
+    ...AGENT_SECTIONS,
     context: ContextSchema,
     projects: ProjectsSchema.optional(),
     licenses: z
