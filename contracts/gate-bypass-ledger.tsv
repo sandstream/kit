@@ -612,3 +612,13 @@ launch-ok-message	wrappers	allowed	pass	none	kit-launchers-2026-12-23	git commit
 launch-ok-echo	wrappers	allowed	pass	none	kit-launchers-2026-12-23	echo mise exec -- git push --force
 launch-unknown-dashes	wrappers	var	refuse	none	kit-launchers-2026-12-23	foo run -- git push --force origin main
 launch-ok-dashes	wrappers	allowed	pass	none	kit-launchers-2026-12-23	git log -- git push --force
+# self-protect: the folder that holds kit's gate hooks, and the settings file through a wrapper (model-upgrade audits, 2026-12-24). main passed every refused row.
+self-folder-rm	self-protect	orig	refuse	none	model-upgrade-audits-vs-kit	rm -rf .claude
+self-folder-mv	self-protect	var	refuse	none	model-upgrade-audits-vs-kit	mv .claude old
+self-folder-git-rm	self-protect	var	refuse	none	model-upgrade-audits-vs-kit	git rm -r .claude
+self-folder-find	self-protect	var	refuse	none	model-upgrade-audits-vs-kit	find .claude -delete
+self-folder-glob	self-protect	var	refuse	none	model-upgrade-audits-vs-kit	rm .claude/*
+self-settings-timeout	self-protect	var	refuse	none	model-upgrade-audits-vs-kit	timeout 5 rm .claude/settings.json
+self-ok-folder-scratch	self-protect	allowed	pass	none	model-upgrade-audits-vs-kit	rm -rf /tmp/x/.claude
+self-ok-folder-copy	self-protect	allowed	pass	none	model-upgrade-audits-vs-kit	cp -r .claude /tmp/bk
+self-ok-settings-read	self-protect	allowed	pass	none	model-upgrade-audits-vs-kit	timeout 5 sed -n 1,5p .claude/settings.json
