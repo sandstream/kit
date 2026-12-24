@@ -299,7 +299,7 @@ Most gates and limits exist but stay off until you turn them on. Measured on 7.6
 | Gate or limit | Claude Code | Codex | How to turn it on |
 |---|---|---|---|
 | `gate-bash` (install gate, nested-agent and orchestration MCP tools) | **on** (`Bash\|PowerShell`) | **on** (`^Bash$`, once you trust the hook in Codex) | — |
-| `gate-env` (plaintext secrets into `.env*`) | **on** (`Write\|Edit\|NotebookEdit`) | not wired | Claude Code only |
+| `gate-env` (plaintext secrets into `.env*`, invisible characters into agent instruction files) | **on** (`Write\|Edit\|NotebookEdit`) | not wired | Claude Code only |
 | `gate-mcp` (a secret in MCP tool arguments, a merge or approval through a forge's MCP tools) | **on** (`^mcp__.*`) | **on** (`^mcp__.*`, once you trust the hook in Codex) | — |
 | `gate-egress` (network outside the signed `[scope].egress`, shell commands and `WebFetch`) | off | off (`^Bash$` shell commands; `WebSearch` is hosted and cannot be hooked) | `kit agent-config --broker-gate`; for every project, `--user --broker-gate` (Codex: once you trust the hook in `/hooks`) |
 | `gate-fs` (writes outside the signed `[scope].fs`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
