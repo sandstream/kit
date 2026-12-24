@@ -278,7 +278,7 @@ function register_kit_review(server: StdioMcpServer): void {
     "kit_review",
     {
       description:
-        'Full repo audit in one shot — runs the check, design, standards, and ADR gates and returns one structured report ({ ok, failed, stages }). The same core `kit review` renders, so the surfaces cannot disagree. Read-only. Use stages to scope (e.g. ["standards"] for a fast lint loop — no full security scan), category to scope the standards stage, and concise:true to omit pass/skip rows (per-stage counts stay).',
+        'Full repo audit in one shot — runs the check, design, standards, ADR, and skill gates and returns one structured report ({ ok, failed, stages }). The same core `kit review` renders, so the surfaces cannot disagree. Read-only. Use stages to scope (e.g. ["standards"] for a fast lint loop — no full security scan), category to scope the standards stage, and concise:true to omit pass/skip rows (per-stage counts stay).',
       inputSchema: {
         cwd: z.string().optional().describe("Working directory (defaults to process.cwd())"),
         enforce: z
@@ -286,7 +286,7 @@ function register_kit_review(server: StdioMcpServer): void {
           .optional()
           .describe("Fail on net-new design/standards findings AND setup gaps (CI posture)"),
         stages: z
-          .array(z.enum(["check", "design", "standards", "adr"]))
+          .array(z.enum(["check", "design", "standards", "adr", "skill"]))
           .nonempty()
           .optional()
           .describe(
@@ -523,13 +523,18 @@ function register_kit_run(server: StdioMcpServer): void {
     "kit_run",
     {
       description:
-        "Run a command with env from .env.local, or with inject: true, [secrets.keys] in its env only.",
+        "Run a command in the project with the server's environment plus .env.local, under the project's kit policy. Returns the exit code, stdout and stderr, with secrets redacted; a non-zero exit is an error result. With inject: true the command gets the keys declared in [secrets.keys] of .kit.toml instead of .env.local. A command that policy denies does not start.",
       inputSchema: {
         command: z
           .string()
           .describe("Command to execute (with arguments, e.g., 'pnpm test --watch')"),
         cwd: z.string().optional().describe("Working directory (defaults to process.cwd())"),
-        inject: z.boolean().optional().describe("Fail-closed, no file"),
+        inject: z
+          .boolean()
+          .optional()
+          .describe(
+            "Resolve [secrets.keys] and pass them only in the command's environment; .env.local is neither read nor written. If a key does not resolve, the command does not start (default: false)",
+          ),
       },
     },
     async ({ command, cwd, inject }) => {

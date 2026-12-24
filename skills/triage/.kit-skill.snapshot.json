@@ -1,8 +1,8 @@
 {
   "name": "triage",
-  "triggerKey": "security triage a dependency before installing it",
+  "triggerKey": "security triage a dependency before installing it an npm or pypi package a docker hub image a github repository or an agent skill use before adding installing or cloning one that has not been triaged prints triage passed or the critical issues that withhold it",
   "scope": [
     "Bash"
   ],
-  "fingerprint": "sha256:7f93c2b680ac1e3505c23362f0dae8f432cd144080c569700f4a5713f8030f01"
+  "fingerprint": "sha256:f9e82b05e37574fc6405c83d3d088e183e3fd4815383f7156ff53c4b21532b0a"
 }
