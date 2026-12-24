@@ -19,7 +19,8 @@ import { runGovernedBrokered } from "./governance-middleware.js";
 import { runTriage, type TriageType } from "./triage.js";
 import { recordTriageRun } from "./commands/triage.js";
 import { recordNpxBins } from "./triage-npm-bins.js";
-import { openMemoryDb, searchMessages, getMemoryDbPath, recordQuery } from "./memory/db.js";
+import { recordSearch } from "./memory/recall-receipts.js";
+import { openMemoryDb, searchMessages, getMemoryDbPath } from "./memory/db.js";
 import { searchShared, type SharedEntry } from "./memory/shared.js";
 import { framedRecall } from "./memory/hook-recall.js";
 import { getCurrentProjectRoot } from "./memory/project.js";
@@ -803,15 +804,9 @@ function register_kit_memory(server: StdioMcpServer): void {
           // Same best-effort recall logging as the CLI (adoption metrics read
           // it); skipped in read-only mode so the tool stays a pure read there.
           if (!isReadOnlyMode()) {
-            try {
-              recordQuery(db, {
-                query,
-                hitCount: hits.length,
-                projectPath: searchGlobal ? undefined : root,
-              });
-            } catch {
-              // logging is non-critical
-            }
+            recordSearch(db, "mcp", query, hits, {
+              projectPath: searchGlobal ? undefined : root,
+            });
           }
         } finally {
           db.close();

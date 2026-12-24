@@ -1982,6 +1982,15 @@
           "x-kit-mcp": false,
           "x-kit-stability": "stable"
         },
+        "receipts": {
+          "kind": "command",
+          "summary": "Which sessions stored messages were shown to, and how many were left out (optional uuid; --json)",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "all",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "stable"
+        },
         "restore": {
           "kind": "command",
           "summary": "Restore an encrypted memory backup (e.g. on a new machine)",
@@ -2020,7 +2029,7 @@
         },
         "search": {
           "kind": "command",
-          "summary": "Full-text search memory (current project; --global for all; --fresh = recency-aware ranking)",
+          "summary": "Full-text search memory (current project; --global for all; --fresh = recency-aware ranking; --exact = the text as written, every match counted)",
           "x-kit-args-modeled": true,
           "x-kit-audience": "all",
           "x-kit-flags-inherited": true,

@@ -30,6 +30,7 @@ import { clustersForPaths, decisionsForPaths, changedPaths, readClusters } from 
 import { getCurrentProjectRoot } from "./project.js";
 import { readCachedUpdateSync, getKitVersionSync } from "../update-check.js";
 import { safeCell, actionLabel, recoveredMessageLines, STORED_DATA_NOTICE } from "./hook-recall.js";
+import { briefAccount, countRecallable, writeReceipt } from "./recall-receipts.js";
 import type { SearchHit } from "./types.js";
 
 function taskConflictNotice(actions: PendingAction[]): string {
@@ -235,9 +236,11 @@ export function consumeSessionEndLog(max = 5): string[] {
 function readPrivateRecovery(root: string, limit: number) {
   let recent: SearchHit[] = [];
   let openItems: PendingAction[] = [];
+  let messages = { recallable: 0, quarantined: 0 };
   try {
     const db = openMemoryDb();
     try {
+      messages = countRecallable(db, root);
       recent = recentMessages(db, { projectPath: root, limit });
       openItems = palList(db, { scope: root });
       const claimed = palList(db, { scope: root, status: "claimed", readOnly: true });
@@ -247,11 +250,12 @@ function readPrivateRecovery(root: string, limit: number) {
     } finally {
       db.close();
     }
-    return { recent, openItems };
+    return { recent, openItems, messages };
   } catch {
     return {
       recent,
       openItems,
+      messages,
       warning:
         "memory recovery unavailable: private history or pending work could not be read; continuity is incomplete. Run `kit memory stats` for diagnostics.",
     };
@@ -262,8 +266,10 @@ function recoveryDataLines(
   root: string,
   recent: SearchHit[],
   openItems: PendingAction[],
-  decisions: SharedEntry[],
+  allDecisions: SharedEntry[],
+  messages: { recallable: number; quarantined: number },
 ): string[] {
+  const decisions = allDecisions.slice(0, 3);
   if (!recent.length && !openItems.length && !decisions.length) return [];
   const lines = [
     `Picking up in ${safeCell(basename(root))} — ${STORED_DATA_NOTICE} (newest first):`,
@@ -291,6 +297,20 @@ function recoveryDataLines(
     const titles = items.slice(0, 3).map(actionLabel).join("; ");
     lines.push(`${label}: ${titles}${items.length > 3 ? " …" : ""}.`);
   }
+  const atMost3 = (items: unknown[]) => Math.min(3, items.length);
+  const kinds: [string, number, number][] = [
+    ["messages", recent.length, messages.recallable],
+    ["decisions", decisions.length, allDecisions.length],
+    ["action items", atMost3(open) + atMost3(claimed), openItems.length],
+  ];
+  lines.push(briefAccount(kinds, lines.join("\n").length));
+  const limit = messages.recallable - recent.length;
+  writeReceipt(
+    "session-start",
+    recent,
+    { limit, quarantined: messages.quarantined },
+    { project: root },
+  );
   lines.push("Run `kit memory search <terms>` to pull more of what was actually said.");
   return lines;
 }
@@ -313,14 +333,14 @@ export function recoverSessionStart(opts: { limit?: number; root?: string } = {}
       );
     }
     const root = opts.root ?? getCurrentProjectRoot();
-    const { recent, openItems, warning } = readPrivateRecovery(root, opts.limit ?? 6);
+    const { recent, openItems, messages, warning } = readPrivateRecovery(root, opts.limit ?? 6);
     if (warning) warn(warning);
     const conflicts = taskConflictNotice(openItems);
     if (conflicts) warn(conflicts);
     const claims = taskClaimNotice(openItems);
     if (claims) warn(claims);
     // Shared decisions do not depend on successful private-store recovery.
-    const decisions = recentDecisions(root, 3);
+    const decisions = recentDecisions(root, Infinity);
     const stale = staleKitNotice();
     const workerLog = consumeSessionEndLog();
     if (stale) {
@@ -334,7 +354,7 @@ export function recoverSessionStart(opts: { limit?: number; root?: string } = {}
       notices.push("kit background capture reported problems; run `kit memory index`.");
       for (const l of workerLog) lines.push(`  · ${safeCell(l)}`);
     }
-    lines.push(...recoveryDataLines(root, recent, openItems, decisions));
+    lines.push(...recoveryDataLines(root, recent, openItems, decisions, messages));
   } catch {
     warn(
       "memory recovery unavailable: session context could not be recovered; run `kit memory stats` for diagnostics.",

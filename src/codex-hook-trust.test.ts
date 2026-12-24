@@ -147,6 +147,11 @@ describe("checkCodexHookTrust", () => {
       const hash = codexGateStatus(root, home, {})!.hooks[0].hash;
       writeFileSync(join(codexHomeDir, "config.toml"), userConfig(root, hash));
       assert.equal(checkCodexHookTrust(root, home, { CODEX_HOME: codexHomeDir })[0].status, "pass");
+      const shown = codexGateStatus(root, home, { CODEX_HOME: codexHomeDir })!.shown;
+      assert.ok(
+        shown.startsWith(codexHomeDir),
+        `the folder itself, not only the variable: ${shown}`,
+      );
       assert.equal(checkCodexHookTrust(root, home, {})[0].status, "warn");
     } finally {
       rmTemp(root);
