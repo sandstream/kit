@@ -75,6 +75,8 @@ interface TranscriptRecord {
   isSidechain?: boolean;
   isMeta?: boolean;
   isCompactSummary?: boolean;
+  promptSource?: string;
+  turnOrigin?: string;
   message?: {
     role?: string;
     content?: Content;
@@ -107,6 +109,15 @@ function indexFile(
   return captureTranscript(db, (tools) => indexRecords(db, raw, sessionId, project, tools));
 }
 
+/** `turnOrigin` values of a turn nobody typed. */
+const HOST_TURN_ORIGINS: ReadonlySet<string> = new Set([
+  "scheduled",
+  "task_notification",
+  "peer",
+  "system",
+  "auto_continuation",
+]);
+
 /**
  * Claude Code writes text the person did not type as user-role records: messages from other
  * agent sessions and environment notices (`isMeta`), the summary that continues a compacted
@@ -114,12 +125,25 @@ function indexFile(
  * they showed in recall and in the session pickup as the person's own words ("you: Another
  * Claude session sent a message: …"). The match is strict, so a prompt that only quotes a
  * marker is still indexed. Codex has the same rule (`isCodexInjectedUserText`).
+ *
+ * A turn Claude Code starts itself, such as a scheduled wake-up (a `/loop` tick), carries the
+ * prompt's plain text and no `isMeta`. Only its own marks tell it apart: `promptSource: "system"`
+ * and a `turnOrigin` that is not a person's. Counted as typed, each tick would be an
+ * instruction the person repeated in `kit memory learn`. A mark kit does not know leaves the
+ * record the person's, so no typed word is lost (kit-research aidlc-workflows-vs-kit).
  */
 export function isClaudeInjectedUserRecord(
-  rec: { isMeta?: boolean; isCompactSummary?: boolean },
+  rec: {
+    isMeta?: boolean;
+    isCompactSummary?: boolean;
+    promptSource?: string;
+    turnOrigin?: string;
+  },
   text: string,
 ): boolean {
   if (rec.isMeta === true || rec.isCompactSummary === true) return true;
+  if (rec.promptSource === "system") return true;
+  if (rec.turnOrigin !== undefined && HOST_TURN_ORIGINS.has(rec.turnOrigin)) return true;
   const t = text.trim();
   return t.startsWith("<task-notification>") && t.endsWith("</task-notification>");
 }
