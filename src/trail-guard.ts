@@ -27,6 +27,7 @@
  * That boundary is external anchoring (`kit audit anchor --external`).
  */
 import { basename, isAbsolute, relative, resolve } from "node:path";
+import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 
 /** Trail files in a project root. */
 const TRAIL_FILES = [".kit-audit.jsonl", ".kit-approvals.jsonl"];
@@ -97,7 +98,12 @@ function namesTrail(segment: string, home: string): boolean {
 /** The first command word of a segment, past variable assignments and wrappers, lower-cased. */
 function commandWord(segment: string): string {
   const words = segment.trim().split(/\s+/);
-  for (const word of words) {
+  const start = words.findIndex((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
+  const { argv, unverifiable } = unwrapCommandWrappers(words.slice(Math.max(0, start)));
+  // `xargs rm`: the options of `xargs` are not placed, so any changing word after it counts.
+  const changes = /(?:^|[\\/])xargs$/.test(argv[0] ?? "") && argv.find((w) => MUTATING.has(w));
+  if (changes) return changes;
+  for (const word of unverifiable.length > 0 ? words : argv) {
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
     const name = basename(word.replace(/^["']|["']$/g, ""))
       .toLowerCase()
