@@ -173,6 +173,7 @@ const LIMITS = [
   "max_session_minutes",
   "max_tool_calls_per_session",
   "max_child_agents",
+  "max_child_agents_per_hour",
   "max_repeated_calls",
   "max_consecutive_denies",
 ] as const;

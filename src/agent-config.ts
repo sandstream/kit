@@ -1167,12 +1167,35 @@ export async function installEnvWriteGate(
 }
 
 /**
- * Install the PreToolUse per-session limits gate (`kit gate-limits`, matcher `*`). Opt-in
- * (`kit agent-config --limits-gate`); it allows everything until `.kit.toml [governance.agent]`
- * sets a limit. Idempotent; preserves other hooks. Claude Code only.
+ * Install the PreToolUse per-session limits gate (`kit gate-limits`). `kit agent-config` wires it on
+ * the tools that start an agent, for the hourly cap every project has (src/session-limits.ts);
+ * `--limits-gate` wires it on every tool (`all`), which the other limits need, and widens an entry
+ * that is there. Idempotent; preserves other hooks. Claude Code only.
  */
-export async function installLimitsGate(cwd: string = process.cwd()): Promise<HookInstallResult> {
-  return installOneSettingsGate(cwd, "gate-limits", "*", "limits gate");
+export async function installLimitsGate(
+  cwd: string = process.cwd(),
+  opts: { all?: boolean } = {},
+): Promise<HookInstallResult> {
+  const matcher = opts.all ? "*" : AGENT_TOOLS_MATCHER;
+  return installOneSettingsGate(cwd, "gate-limits", matcher, "limits gate", {
+    widen: opts.all ? widenLimitsMatcher : undefined,
+  });
+}
+
+const AGENT_TOOLS_MATCHER = "Task|Agent|Workflow";
+
+/** Point a gate-limits entry kit wrote for the agent tools at every tool. */
+function widenLimitsMatcher(groups: SettingsHookGroup[]): boolean {
+  let widened = false;
+  for (const group of groups) {
+    const own = (group.hooks ?? []).some(
+      (h) => typeof h.command === "string" && commandIncludesSubcommand(h.command, "gate-limits"),
+    );
+    if (!own || group.matcher !== AGENT_TOOLS_MATCHER) continue;
+    group.matcher = "*";
+    widened = true;
+  }
+  return widened;
 }
 
 /**
@@ -1485,6 +1508,7 @@ export interface GateInstallEntry {
   agent:
     | "Claude Code"
     | "Claude Code (env-write)"
+    | "Claude Code (agent cap)"
     | "Codex"
     | "Amazon Q"
     | "Kiro"
@@ -1543,6 +1567,7 @@ export async function installAllInstallGates(
     // Env-write-gate (block plaintext secrets aimed at .env* BEFORE they land) —
     // Claude Code only today; other agents keep the after-the-fact plaintext scan.
     { agent: "Claude Code (env-write)", result: await installEnvWriteGate(cwd) },
+    { agent: "Claude Code (agent cap)", result: await installLimitsGate(cwd) },
   ];
   // Git post-checkout: a new worktree starts without the per-checkout gates above. The hook belongs
   // to the shared repository, so installing the gates in a worktree (worktreeHook: false) leaves it.

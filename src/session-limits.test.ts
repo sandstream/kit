@@ -357,7 +357,7 @@ describe("installLimitsGate", () => {
     t.after(() => rmTemp(dir));
     spawnSync("git", ["init", "-q", dir]);
     mkdirSync(join(dir, ".claude"));
-    const first = await installLimitsGate(dir);
+    const first = await installLimitsGate(dir, { all: true });
     assert.equal(first.action, "created");
     const settings = JSON.parse(readFileSync(join(dir, first.file), "utf8")) as {
       hooks: { PreToolUse: { matcher: string; hooks: { command: string }[] }[] };
@@ -366,6 +366,6 @@ describe("installLimitsGate", () => {
       g.hooks[0]?.command.endsWith("gate-limits"),
     );
     assert.equal(group?.matcher, "*");
-    assert.equal((await installLimitsGate(dir)).action, "unchanged");
+    assert.equal((await installLimitsGate(dir, { all: true })).action, "unchanged");
   });
 });

@@ -119,6 +119,14 @@ as the backstop. Removing the bypass is a repository setting for the owner, not 
   link, such as `🤖 Generated with [Claude Code](https://claude.com/claude-code)`; the only
   commit trailer is `Co-Authored-By:` (no `Claude-Session:` line). CI (`pr-hygiene.yml`) checks
   the PR text and the PR's commits; commits already on `main` stay as they are.
+- **A pull request that changes a protected path opens with four lines**, before anything else:
+  `**For users:**`, `**Risk:**`, `**Not verified:**`, `**Judgement call:**`. The owner decides from
+  them. One that changes a `gate-bash` module (`src/install-gate*`, `src/gate-self-*`,
+  `src/gate-bash-*`) also adds a row to `contracts/gate-bypass-ledger.tsv`, or says why not on a
+  line `**No ledger row:** <why>`.
+- **A gap in one of kit's own gates is fixed first and described after the merge.** Until the fix
+  is merged, no issue, comment or research note names the command that gets through. The fixing
+  pull request is the first public text about it.
 - No internal session IDs, private dashboard/console links, or paths under
   another customer's project in public bodies.
 - Findings that could be a real security leak in a named third-party repo go to
@@ -198,6 +206,8 @@ a row that names its PR by number.
 | Run `node scripts/prepush.mjs` before you push | prose, backstopped: `.github/workflows/ci.yml` repeats each step | on main |
 | Every new source file has a test | `.github/workflows/ci.yml` (test-coverage gate), `scripts/prepush.mjs` | on main |
 | No session URL in a PR body or commit message | `.github/workflows/pr-hygiene.yml`, `scripts/prepush.mjs` | on main |
+| A protected pull request opens with the four decision lines; a gate change adds a ledger row or says why not | `scripts/pr-decision-lines.mjs`, `.github/workflows/pr-decision-lines.yml`, `src/pr-decision-lines.test.ts` | #1782 |
+| A gap in kit's own gates is described after the fix is merged | prose: judgement | #1782 |
 | No session URL in an issue; no internal IDs or private links; leaks go to a private channel | prose: judgement | on main |
 | Accepted ADRs with a `kit-enforce` block or `enforced_by` | `node dist/cli.js adr check` in `.github/workflows/ci.yml`, `src/dependency-floor.test.ts` | on main |
 | A new suppression comment (`nosemgrep`, `eslint-disable`, `kit-allowlist`) is counted | `src/standards-suppressions.ts` (frozen in `.kit-baseline.json` `suppression_metrics`), `src/standards-suppressions.test.ts` | #1291 |

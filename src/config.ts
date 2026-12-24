@@ -202,15 +202,13 @@ export interface GovernanceAgentConfig {
   max_session_minutes?: number;
   max_tool_calls_per_session?: number;
   max_child_agents?: number;
+  max_child_agents_per_hour?: number;
   max_repeated_calls?: number;
   max_consecutive_denies?: number;
   max_ready_prs?: number; // finished pull requests that may wait (ready-pull-requests.ts)
 }
 
-/**
- * Audit logging configuration
- * Parsed from [governance.audit]
- */
+/** Audit logging configuration, parsed from [governance.audit] */
 /**
  * Per-MCP-server configuration declared in `.kit.toml [mcp.<name>]`.
  * Each block describes one MCP kit may auth against + the scopes the
@@ -731,6 +729,7 @@ const GovernanceConfigSchema = z
         max_session_minutes: opLimit("minute"),
         max_tool_calls_per_session: opLimit("call"),
         max_child_agents: opLimit("agent"),
+        max_child_agents_per_hour: opLimit("agent"),
         max_repeated_calls: opLimit("repeat"),
         max_consecutive_denies: opLimit("deny-streak"),
         max_ready_prs: opLimit("pull request"),
