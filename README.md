@@ -675,6 +675,7 @@ This repo is managed by [kit](https://github.com/sandstream/kit) (env, secrets, 
 - After a batch of edits: `kit check --category security`; halt and surface findings on `fail`.
 - Local services you start (containers, Supabase, dev servers): `kit services add <name> --kind <k> --ref <r>` right after, `kit services stop <name>` when done.
 - Everything else: `kit --help` — the commands are self-documenting.
+- This block is kit's text, and `kit agent-config` writes it back. Put the project's own rules outside it.
 <!-- END kit -->
 ```
 

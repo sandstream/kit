@@ -92,6 +92,11 @@ describe("upsertKitBlock", () => {
     assert.ok(next.includes(KIT_BLOCK_BEGIN));
   });
 
+  it("says whose text it is outside the markers, which Claude Code strips", () => {
+    const visible = upsertKitBlock("").next.replace(/<!--[\s\S]*?-->/g, "");
+    assert.match(visible, /This block is kit's text, and `kit agent-config` writes it back/);
+  });
+
   it("is idempotent — re-running an unchanged block is a no-op", () => {
     const once = upsertKitBlock("# Doc\n").next;
     const twice = upsertKitBlock(once);
