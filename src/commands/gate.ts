@@ -518,6 +518,7 @@ export async function cmdGateLimits(): Promise<boolean> {
   const sessionId = sessionIdOf(payload);
   const tool = (payload as { tool_name?: unknown }).tool_name;
   if (!sessionId || typeof tool !== "string") return true;
+  const { configuredSessionLimits } = await import("../agent-start-rate.js");
   const limits = await configuredSessionLimits();
   const sl = await import("../session-limits.js");
   if (!sl.hasLimits(limits)) return true;
@@ -534,15 +535,6 @@ export async function cmdGateLimits(): Promise<boolean> {
   const why = `${verdict.refuse}; stop and hand the remaining work to a person`;
   await auditGateDeny("gate-limits", why, payload);
   return await gateDeny("limits-gate", why);
-}
-
-/** The per-session limits in `.kit.toml [governance.agent]`; none when there is no config. */
-async function configuredSessionLimits(): Promise<import("../session-limits.js").SessionLimits> {
-  const { loadConfig } = await import("../config.js");
-  const { resolve } = await import("node:path");
-  const { sessionLimitsFromConfig } = await import("../session-limits.js");
-  const cfg = await loadConfig(resolve(process.cwd(), ".kit.toml")).catch(() => undefined);
-  return sessionLimitsFromConfig(cfg?.governance?.agent);
 }
 
 /** The `--format <fmt>` value for gate-bash (`--format cline` | `--format=cline`). */

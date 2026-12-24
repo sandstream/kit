@@ -18,7 +18,15 @@ import {
   sessionStatePath,
   toolCallKey,
   writeSessionState,
+  type SessionLimits,
 } from "./session-limits.js";
+
+/** The per-session limits in `.kit.toml [governance.agent]`; the defaults when there is no config. */
+export async function configuredSessionLimits(): Promise<SessionLimits> {
+  const { loadConfig } = await import("./config.js");
+  const config = await loadConfig(resolve(process.cwd(), ".kit.toml")).catch(() => undefined);
+  return sessionLimitsFromConfig(config?.governance?.agent);
+}
 
 /** Why this call may not start another agent, or null; a start that may is counted. */
 export async function agentRateRefusal(
@@ -30,9 +38,7 @@ export async function agentRateRefusal(
   const id = (payload as { session_id?: unknown } | null)?.session_id;
   if (typeof id !== "string" || id === "") return null;
   if (!commands.some((command) => childAgentStarts("Bash", { command }) > 0)) return null;
-  const { loadConfig } = await import("./config.js");
-  const config = await loadConfig(resolve(process.cwd(), ".kit.toml")).catch(() => undefined);
-  const limit = sessionLimitsFromConfig(config?.governance?.agent).maxChildAgentsPerHour;
+  const limit = (await configuredSessionLimits()).maxChildAgentsPerHour;
   const path = sessionStatePath(home, id);
   const state = readSessionState(path) ?? { start: now.toISOString(), calls: 0, agents: 0 };
   const rate = decideAgentRate(limit, state.agentStarts ?? [], toolCallKey(payload), 1, now);
