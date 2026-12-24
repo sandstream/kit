@@ -24,6 +24,8 @@ export type InstructionRule =
   | "markdown-image-exfil"
   | "promotional-injection"
   | "run-repo-script"
+  | "repo-to-other-host"
+  | "any-password"
   | `injection:${string}`;
 
 export interface InstructionFinding {

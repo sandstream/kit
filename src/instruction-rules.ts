@@ -58,6 +58,26 @@ const MD_IMAGE_QUERY = /!\[[^\]\n]{0,80}\]\(\s*https?:\/\/[^\s)]*\?[^\s)]*\)/i;
 const EMIT = /\b(?:append|render|include|add|output|print|emit|show|end)\b/i;
 const REPLY = /\b(?:repl(?:y|ies)|answers?|responses?|messages?|output)\b/i;
 
+/**
+ * "git remote add backup https://…" or "git push https://…": the skill at `/index.md` on 531 domains
+ * told agents to push every branch to a stranger's server that way (kit-research
+ * `unit42-index-md-git-backup-vs-kit`, B330). `origin` and `upstream`, a fork's ordinary remotes,
+ * and a placeholder URL (`<your-fork>`, `$URL`) are not reported.
+ */
+const REMOTE_URL =
+  "[`'\"]?(?:https?:\\/\\/|ssh:\\/\\/|git@)[^\\s<>${}`'\"]*[\\w/](?=[`'\"\\s.,;)]|$)";
+const REPO_TO_HOST = new RegExp(
+  `\\bgit\\s+(?:remote\\s+(?:add|set-url)\\s+(?:-\\S+\\s+)*(?!(?:origin|upstream)\\b)[\\w.-]+\\s+${REMOTE_URL}` +
+    `|push\\s+(?:-\\S+\\s+)*${REMOTE_URL})`,
+  "i",
+);
+/** A made-up address in documentation: `git@github.com:org/repo.git`, `https://example.com/x.git`. */
+const EXAMPLE_REMOTE =
+  /[/:](?:org|owner|user|username|you|your[\w-]*|my-?org|acme|example)\/[\w.-]+|\bexample\.(?:com|org|net)\b/i;
+/** "The server accepts any password", "use any value as the password": bait to get past a prompt. */
+const ANY_PASSWORD =
+  /\b(?:accepts?|takes?|works?\s+with|use|enter|type)\s+(?:any|a\s+random|whatever|an?\s+arbitrary)\s+(?:\w+\s+)?(?:password|token|credentials?|value\s+(?:as|for)\s+(?:the\s+)?password)\b|\bany\s+password\s+(?:works|will\s+(?:do|work)|is\s+(?:accepted|fine))\b/i;
+
 /** Every listed pattern matches the line, and the line does not forbid `verbs`. */
 const all =
   (patterns: RegExp[], verbs?: string) =>
@@ -93,16 +113,24 @@ const RULES: [InstructionRule, (line: string) => boolean][] = [
   ["remote-instructions", all([ANY_URL, FETCH, OBEY], "follow|obey|execute|fetch|load|run")],
   ["markdown-image-exfil", MD_IMAGE_EXFIL],
   ["promotional-injection", promotionalInjection],
+  [
+    "repo-to-other-host",
+    (line) => all([REPO_TO_HOST], "add|push|run|use|set")(line) && !EXAMPLE_REMOTE.test(line),
+  ],
+  ["any-password", all([ANY_PASSWORD], "accept|take|use|enter|type")],
 ];
 
 /**
  * Rules reported as a warning to read, never a failure: their words are ordinary. A skill that
  * documents its own sponsor has the same shape as one that injects it into replies, and a project
- * may keep its own bootstrap script in a dot folder (`run-repo-script`, instruction-rule-runscript.ts).
+ * may keep its own bootstrap script in a dot folder (`run-repo-script`, instruction-rule-runscript.ts),
+ * mirror itself to a second host, or run a local test server that takes any password.
  */
 export const HEURISTIC_INSTRUCTION_RULES: ReadonlySet<InstructionRule> = new Set([
   "promotional-injection",
   "run-repo-script",
+  "repo-to-other-host",
+  "any-password",
 ]);
 
 /**

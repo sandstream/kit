@@ -6,6 +6,7 @@ import {
   type InstructionCoverageGap,
 } from "./instruction-scan-files.js";
 import { instructionFindings, type InstructionFinding } from "./instruction-scan-text.js";
+import { agentPassages, readmeFiles } from "./instruction-readme-agents.js";
 import { companionPath, skillCompanions, skillFiles } from "./instruction-scan-companions.js";
 
 export {
@@ -29,6 +30,8 @@ export interface InstructionScan {
   unread: string[];
   findings: InstructionFinding[];
   coverageGaps: InstructionCoverageGap[];
+  /** README files read only where they address an AI agent; not counted in `files`. */
+  readmes: string[];
   /** Read files whose real path is outside the scanned folder, reached through a symlink. */
   outsideRoot: { file: string; target: string }[];
   complete: boolean;
@@ -37,7 +40,7 @@ export interface InstructionScan {
 /** "N file(s) read", saying how many of them a SKILL.md pointed to, so the count says what was read. */
 export function filesReadPhrase(scan: InstructionScan, noun = "file(s)"): string {
   const unread = new Set(scan.unread);
-  const read = scan.files.length - scan.unread.length;
+  const read = scan.files.filter((f) => !unread.has(f)).length;
   const linked = scan.companions.filter((f) => !unread.has(f)).length;
   const via = linked > 0 ? ` (${linked} linked from a SKILL.md or in its references/)` : "";
   return `${read} ${noun} read${via}`;
@@ -71,11 +74,14 @@ export function scanInstructions(target: string, isDir: boolean): InstructionSca
   const { files, coverageGaps } = discovery;
   const base = isDir ? target : join(target, "..");
   const companions = addCompanions(base, files, coverageGaps);
+  const listed = new Set(files);
+  const readmes = new Set(isDir ? readmeFiles(target).filter((f) => !listed.has(f)) : []);
   const findings: InstructionFinding[] = [];
   const unread: string[] = [];
   let exhausted = false;
-  for (const rel of files) {
-    const text = exhausted ? null : readInstructionFile(join(base, rel));
+  for (const rel of [...files, ...readmes]) {
+    const read = exhausted ? null : readInstructionFile(join(base, rel));
+    const text = read !== null && readmes.has(rel) ? agentPassages(read) : read;
     if (text === null) {
       unread.push(rel);
       continue;
@@ -93,6 +99,7 @@ export function scanInstructions(target: string, isDir: boolean): InstructionSca
     root: target,
     files,
     companions,
+    readmes: [...readmes],
     unread,
     findings,
     coverageGaps,
