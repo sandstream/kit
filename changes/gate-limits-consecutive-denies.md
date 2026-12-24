@@ -1,3 +1,0 @@
-### Fixed
-
-- **`max_consecutive_denies` counts tool calls, not gate refusals.** `kit gate-limits` reset the streak on every call it let through, and it runs before the other gates, so a session whose every call one gate refused (three `git push --force origin main` in a row) never reached the limit; a call refused by two gates counted twice. The session state now keeps the open call, keyed by the payload's `tool_use_id` (a fingerprint of tool and input without one): a call adds one to the streak however many gates refuse it, only a call no gate refused resets it, and the order in which the gates of one call run no longer matters. State files written before this still read.
