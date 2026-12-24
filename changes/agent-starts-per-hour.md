@@ -1,0 +1,3 @@
+### Added
+
+- A session may start at most 100 agents an hour, also in a project that set no limit, so a loop that keeps starting agents is stopped. `kit agent-config` wires `gate-limits` on Claude Code's agent tools (`Task`, `Agent`, `Workflow`), and `kit gate-bash` counts agent CLIs in shell commands (`claude -p`, `codex exec` and the rest kit knows) in Claude Code and Codex. Change it with `max_child_agents_per_hour` under `[governance.agent]` in `.kit.toml`. It is a rate because long sessions legitimately start hundreds of agents over weeks. `--limits-gate` still wires every tool for the other limits. A `Workflow` call counts as one agent, however many it starts.

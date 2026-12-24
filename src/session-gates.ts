@@ -19,6 +19,7 @@ import {
   gateLiveness,
   installEnvWriteGate,
   installInstallGate,
+  installLimitsGate,
   type HookInstallResult,
 } from "./agent-config.js";
 import { claudeMcpGateWired } from "./agent-config-mcp-gate.js";
@@ -35,6 +36,8 @@ export interface SessionGatesDeps {
   wired: (root: string) => boolean;
   installBash: (root: string) => Promise<HookInstallResult>;
   installEnv: (root: string) => Promise<HookInstallResult>;
+  /** The hourly cap on agent starts. */
+  installCap?: (root: string) => Promise<HookInstallResult>;
 }
 
 function wiredHere(root: string): boolean {
@@ -50,6 +53,7 @@ const REAL: SessionGatesDeps = {
   wired: wiredHere,
   installBash: installInstallGate,
   installEnv: installEnvWriteGate,
+  installCap: (root) => installLimitsGate(root),
 };
 
 /** Wire the gates here when this checkout is kit-managed and ungated. */
@@ -63,6 +67,7 @@ export async function ensureSessionGates(
   if (deps.readOnly()) return { outcome: "read-only" };
   try {
     const results = [await deps.installBash(root), await deps.installEnv(root)];
+    if (deps.installCap) results.push(await deps.installCap(root));
     const failed = results.find((r) => r.action === "failed");
     if (failed) throw new Error(failed.detail ?? `could not update ${failed.file}`);
   } catch (err) {

@@ -198,7 +198,7 @@ async function reportPortableGates(): Promise<void> {
 
 /** Install `kit gate-limits` (`--limits-gate`) and print a line for it. */
 async function reportLimitsGate(): Promise<void> {
-  const r = await installLimitsGate();
+  const r = await installLimitsGate(process.cwd(), { all: true });
   const shown =
     r.action === "created" || r.action === "updated"
       ? `${c.green}✓${c.reset} Claude Code ${c.dim}→ ${r.file} (gate-limits)${c.reset}`
