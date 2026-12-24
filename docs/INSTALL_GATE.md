@@ -345,7 +345,7 @@ The receipt binds the URL; the digest of the file `kit triage release` checked i
 download receives. A download in one tool call and its execution in a later one are separate commands, so the gate does not chain them.
 A `releases/latest/download` URL never passes triage: triage the tag's URL. The same reading applies when the command arrives through
 the `PowerShell` tool name; in Claude Code the `gate-bash` hook is registered for the `Bash` and `PowerShell` tools. Tested on Linux; the
-PowerShell and Windows-path cases are tests that also run on the Windows CI shards. No CI job runs macOS, so macOS is unverified.
+PowerShell and Windows-path cases are tests that also run on the Windows CI shards. The macOS job (`.github/workflows/macos.yml`) does not run these tests, so macOS is unverified.
 
 ## A bin named after another package
 
