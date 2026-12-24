@@ -129,35 +129,37 @@ function suspectRows(body: string, suspects: Suspect[], file: string): SecurityC
   );
 }
 
+/** Jobs on an outsider trigger that check out pull-request code or run an agent, and their caches. */
+function outsiderSuspects(body: string, shared: string, on: string): Suspect[] {
+  const agentSteps = parseSteps(body).filter(stepAgent);
+  const agentJobs = new Set(agentSteps.map((s) => s.job));
+  return parseJobs(body).flatMap((job): Suspect[] => {
+    const code = bringsPullRequestCode(job);
+    if (!code && !agentJobs.has(job.id)) return [];
+    const runs = code ? "checks out pull-request code" : "runs an agent that reads outside text";
+    const caches = writable(`${shared}\n${job.body}`, REMOTE_CACHES);
+    return [{ job, caches, why: `${runs} on ${on}`, severity: "medium" }];
+  });
+}
+
+/** `pull_request` jobs whose Bazel cache asks for no secret, so a fork's run can write it. */
+function forkSuspects(body: string, shared: string): Suspect[] {
+  const why = "runs a pull request's code, a fork's included, and its cache asks for no secret";
+  return parseJobs(body)
+    .filter((job) => !/\bsecrets\./.test(`${shared}\n${job.body}`))
+    .map((job) => ({ job, caches: writable(job.body, [BAZEL]), why, severity: "low" }));
+}
+
 /** Jobs that run outside text or code and can write a cache trusted jobs read. */
 export function auditSharedCache(content: string, file: string): SecurityCheckResult[] {
   const triggers = workflowTriggers(content);
-  const outsider = triggers.filter((t) => OUTSIDER_TRIGGERS.includes(t));
+  const on = triggers.filter((t) => OUTSIDER_TRIGGERS.includes(t)).join(", ");
   const body = stripComments(content.replace(/\r\n/g, "\n"));
   const shared = body.slice(0, Math.max(0, body.search(/^jobs\s*:/m)));
-  const jobs = parseJobs(body);
-  if (outsider.length > 0) {
-    const on = outsider.join(", ");
-    const agentJobs = new Set(
-      parseSteps(body)
-        .filter(stepAgent)
-        .map((s) => s.job),
-    );
-    const suspects = jobs.flatMap((job): Suspect[] => {
-      const code = bringsPullRequestCode(job);
-      if (!code && !agentJobs.has(job.id)) return [];
-      const runs = code ? "checks out pull-request code" : "runs an agent that reads outside text";
-      const why = `${runs} on ${on}`;
-      const caches = writable(`${shared}\n${job.body}`, REMOTE_CACHES);
-      return [{ job, caches, why, severity: "medium" }];
-    });
+  if (on) {
+    const suspects = outsiderSuspects(body, shared, on);
     return [...cacheModeRow(body, on, file), ...suspectRows(body, suspects, file)];
   }
   if (!triggers.includes("pull_request")) return [];
-  const open = jobs.filter((job) => !/\bsecrets\./.test(`${shared}\n${job.body}`));
-  const suspects = open.map((job): Suspect => {
-    const why = "runs a pull request's code, a fork's included, and its cache asks for no secret";
-    return { job, caches: writable(job.body, [BAZEL]), why, severity: "low" };
-  });
-  return suspectRows(body, suspects, file);
+  return suspectRows(body, forkSuspects(body, shared), file);
 }
