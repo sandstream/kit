@@ -271,6 +271,7 @@
         "src/check-standards.ts",
         "src/check-tests.ts",
         "src/check-unpublished-commits.ts",
+        "src/prove-fix-not-run.ts",
         "src/prove-fix.ts",
         "src/public-surface.ts"
       ]
