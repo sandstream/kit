@@ -81,7 +81,7 @@ function literal(text: string): string {
 }
 
 /** The lowest published `x.y.z` at or above `floor`. */
-function firstPublishedFrom(versions: string[], floor: Triple): string | null {
+export function firstPublishedFrom(versions: string[], floor: Triple): string | null {
   const at = versions
     .map((v) => ({ v, t: triple(v) }))
     .filter((x): x is { v: string; t: Triple } => x.t !== null && cmp(x.t, floor) >= 0)

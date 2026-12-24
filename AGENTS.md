@@ -51,6 +51,10 @@ The owner merges it. Do not push to that branch: it is rebuilt from `main` every
 checksum, vendored rule data, a major step, a re-measurement; `NOT_AUTOMATIC` in `src/upstream-bump.ts`) is listed in
 its output and left to a person.
 
+The same workflow runs on the other days for advisories only: it asks OSV about each pinned scanner. When OSV lists one
+and the first release that fixes it is still cooling, that release goes into the same bot pull request with an OSV
+waiver (`src/upstream-advisory-bump.ts`); a fix the bot cannot make blind is named in the `upstream-drift` issue.
+
 A manual bump takes its version from the same report (`node scripts/upstream-watch.mjs`, the row's
 `newest outside the 14-day cooling period`), records its publish time with `--record-pins`, and is pushed on the
 predictable branch `upstream/<tool>-<version>`, so two sessions bumping the same tool meet on one branch instead of

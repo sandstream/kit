@@ -13,9 +13,15 @@ name: Upstream watch
 # Nothing merges it: the owner does. Without the App secrets the issue is still updated, and the
 # job fails at the end with that reason when there is a bump to propose.
 
+#
+# Daily, the same observation asks OSV about the scanner versions pinned now. Those runs touch the
+# issue only when OSV lists an advisory against a pin, and the pull request only when its first fix
+# may move in before the cooling period ends (src/upstream-advisory-bump.ts); otherwise they do nothing.
+
 on:
   schedule:
-    - cron: "23 5 * * 1" # Mondays 05:23 UTC
+    - cron: "23 5 * * 1" # Mondays 05:23 UTC: the full run
+    - cron: "23 5 * * 0,2-6" # the other days: advisories against the pinned scanners only
   workflow_dispatch:
 
 permissions:
@@ -31,6 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
+      DAILY: ${{ github.event.schedule == '23 5 * * 0,2-6' }}
       # Only whether the App secrets exist; the values reach the pull-request step alone.
       HAS_BUMP_APP: ${{ secrets.UPSTREAM_BUMP_APP_ID != '' && secrets.UPSTREAM_BUMP_APP_PRIVATE_KEY != '' }}
     steps:
@@ -49,6 +56,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/upstream-watch.mjs > upstream-watch.md
       - name: Open, update or close the upstream-drift issue
+        if: env.DAILY != 'true' || steps.watch.outputs.advisories != '0'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ATTENTION: ${{ steps.watch.outputs.attention }}
@@ -61,7 +69,7 @@ jobs:
           if [ "${ATTENTION:-0}" -gt 0 ]; then
             if [ -n "$open" ]; then
               gh issue edit "$open" --title "$title" --body-file upstream-watch.md
-              gh issue comment "$open" --body "Re-observed $(date -u +%F): ${ATTENTION} need a look. Report above is current."
+              [ "$DAILY" = "true" ] || gh issue comment "$open" --body "Re-observed $(date -u +%F): ${ATTENTION} need a look. Report above is current."
             else
               gh issue create --title "$title" --label "$label" --body-file upstream-watch.md
             fi
@@ -71,18 +79,19 @@ jobs:
       # After the issue, so a failure here never keeps the report from being filed.
       - name: Apply cooled scanner bumps
         id: bump
+        if: env.DAILY != 'true' || steps.watch.outputs.urgent != '0'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/upstream-watch.mjs --apply=upstream-bumps.json > upstream-apply.md
       - name: Open, update or close the scanner-bump pull request
-        if: env.HAS_BUMP_APP == 'true' && github.ref == 'refs/heads/main'
+        if: steps.bump.outcome == 'success' && env.HAS_BUMP_APP == 'true' && github.ref == 'refs/heads/main'
         env:
           UPSTREAM_BUMP_APP_ID: ${{ secrets.UPSTREAM_BUMP_APP_ID }}
           UPSTREAM_BUMP_APP_PRIVATE_KEY: ${{ secrets.UPSTREAM_BUMP_APP_PRIVATE_KEY }}
           BASE_SHA: ${{ github.sha }}
         run: node scripts/upstream-bump-pr.mjs upstream-bumps.json
       - name: Say that the scanner-bump pull request needs the App
-        if: env.HAS_BUMP_APP != 'true'
+        if: steps.bump.outcome == 'success' && env.HAS_BUMP_APP != 'true'
         env:
           BUMPED: ${{ steps.bump.outputs.bumped }}
         run: |
