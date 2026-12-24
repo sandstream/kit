@@ -206,8 +206,8 @@ a row that names its PR by number.
 | Run `node scripts/prepush.mjs` before you push | prose, backstopped: `.github/workflows/ci.yml` repeats each step | on main |
 | Every new source file has a test | `.github/workflows/ci.yml` (test-coverage gate), `scripts/prepush.mjs` | on main |
 | No session URL in a PR body or commit message | `.github/workflows/pr-hygiene.yml`, `scripts/prepush.mjs` | on main |
-| A protected pull request opens with the four decision lines; a gate change adds a ledger row or says why not | `scripts/pr-decision-lines.mjs`, `.github/workflows/pr-decision-lines.yml`, `src/pr-decision-lines.test.ts` | #1778 |
-| A gap in kit's own gates is described after the fix is merged | prose: judgement | #1778 |
+| A protected pull request opens with the four decision lines; a gate change adds a ledger row or says why not | `scripts/pr-decision-lines.mjs`, `.github/workflows/pr-decision-lines.yml`, `src/pr-decision-lines.test.ts` | #1782 |
+| A gap in kit's own gates is described after the fix is merged | prose: judgement | #1782 |
 | No session URL in an issue; no internal IDs or private links; leaks go to a private channel | prose: judgement | on main |
 | Accepted ADRs with a `kit-enforce` block or `enforced_by` | `node dist/cli.js adr check` in `.github/workflows/ci.yml`, `src/dependency-floor.test.ts` | on main |
 | A new suppression comment (`nosemgrep`, `eslint-disable`, `kit-allowlist`) is counted | `src/standards-suppressions.ts` (frozen in `.kit-baseline.json` `suppression_metrics`), `src/standards-suppressions.test.ts` | #1291 |
