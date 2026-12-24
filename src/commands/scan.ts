@@ -416,8 +416,9 @@ async function withExploitIntel(
   const { resolveAirGap } = await import("../airgap/config.js");
   const offline = resolveAirGap(config.air_gap, process.env).enabled;
   const intel = await loadExploitIntel(findings.flatMap(cveIdsOf), defaultIntelDeps(offline));
+  const { withFirstFixes } = await import("../osv-kev-fix.js");
   return {
-    findings: applyIntel(findings, intel),
+    findings: await withFirstFixes(applyIntel(findings, intel), offline),
     intel: {
       enabled: true,
       kevChecked: intel.kevChecked,
@@ -565,6 +566,7 @@ function printFindings(
     console.log(
       `  ${color}${sev.toUpperCase().padEnd(8)}${c.reset}${kev} ${m.name}${epss}  ${c.dim}${reportedBy(m, dedupKey(m))}${c.reset}`,
     );
+    for (const fix of m.firstFixes ?? []) console.log(`           fix: ${fix}`);
   }
 }
 

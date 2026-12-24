@@ -177,7 +177,7 @@ The 7.x line starts with one breaking change to the skill fingerprint.
   Semgrep, GuardDog, Bumblebee, Alpine apk floors (with signed APKINDEX data), CISA KEV and FIRST
   EPSS, and the AISLE, Sentrux, Snyk and Wiz plugins. Readable findings from an incomplete report are
   kept. The audit log fails the command that lost an event, and an empty log is no longer an intact
-  chain. `kit scan` marks findings with KEV and EPSS, and `kit ingest osv` says whether the project's
+  chain. `kit scan` marks findings with KEV and EPSS and names the first fixed release of a KEV one, and `kit ingest osv` says whether the project's
   own source imports each vulnerable package. New `kit check` rows: plaintext credentials in the
   home directory, a redirected model endpoint, required checks that accept any source, a stopped
   `kit watch`, and a hidden file run by the repository's own lifecycle script. `kit triage` reads
