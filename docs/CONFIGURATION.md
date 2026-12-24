@@ -8,7 +8,7 @@ code in either direction.
 Everything below lives in `.kit.toml` at the project root. `kit config sections` prints the same
 list in the terminal, marking which ones this repo already declares.
 
-kit accepts **31 sections**.
+kit accepts **32 sections**.
 
 | Section | What it configures | Set up with |
 | --- | --- | --- |
@@ -43,6 +43,7 @@ kit accepts **31 sections**.
 | [`[upstream]`](#upstream) | Adds or overrides the release sources kit upstream watches: npm packages and GitHub repos per service, or disables a built-in one. | `kit upstream check` |
 | [`[version]`](#version) | Schema version of this file, as a top-level integer. | `kit config migrate` |
 | [`[web]`](#web) | Web-search provider used by the features that need one. | [docs](PERFORMANCE_AND_DIAGNOSTICS.md) |
+| [`[workflow]`](#workflow) | The hooks this project's own workflow (AI-DLC, BMad, your own) depends on, by name. kit does not run or judge the workflow. | `kit check` |
 
 ## agent
 
@@ -483,3 +484,18 @@ provider = "brave"
 ```
 
 Fuller treatment: [`docs/PERFORMANCE_AND_DIAGNOSTICS.md`](PERFORMANCE_AND_DIAGNOSTICS.md).
+
+## workflow
+
+The hooks this project's own workflow (AI-DLC, BMad, your own) depends on, by name. kit does not run or judge the workflow.
+
+**What it buys.** `kit check` fails (row `workflow guard hooks`) when one is no longer registered in the project's agent settings, so a guard cannot disappear unnoticed. `harnesses` names the agents that must each run them all.
+
+```toml
+[workflow]
+name = "ai-dlc"
+hooks = ["guard-tool-call", "record-human-turn"]
+harnesses = ["Claude Code"]
+```
+
+Set up with `kit check`.
