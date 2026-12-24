@@ -1085,6 +1085,12 @@ async function memReceipts(): Promise<boolean> {
   return true;
 }
 
+/** The project a search is scoped to; undefined under `--global`. */
+const searchScope = (): string | undefined =>
+  hasFlag(process.argv, "--global")
+    ? undefined
+    : (flagValue(process.argv, "--project") ?? getCurrentProjectRoot());
+
 async function memSearch(): Promise<boolean> {
   const jsonMode = hasFlag(process.argv, "--json");
   const brief = hasFlag(process.argv, "--brief");
@@ -1095,9 +1101,7 @@ async function memSearch(): Promise<boolean> {
     );
     return false;
   }
-  const projectPath = hasFlag(process.argv, "--global")
-    ? undefined
-    : (flagValue(process.argv, "--project") ?? getCurrentProjectRoot());
+  const projectPath = searchScope();
   if (hasFlag(process.argv, "--exact")) return memSearchExact(query, projectPath, jsonMode);
   const hits = searchRawMessages(query, projectPath);
   const sharedRoot = flagValue(process.argv, "--project") ?? getCurrentProjectRoot();

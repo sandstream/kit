@@ -64,7 +64,10 @@ function reportSuppressionCounts(
   suppressed?: number,
   unjustified?: number,
   inSource?: number,
+  informational?: number,
 ): void {
+  if (informational)
+    console.error(`${informational} informational SARIF result(s) (level none, unrated).`);
   if (suppressed) console.error(`${suppressed} suppressed SARIF result(s) are not counted.`);
   if (inSource)
     console.error(
@@ -154,12 +157,11 @@ export async function cmdIngest(): Promise<boolean> {
   console.error("External scanner report. Findings do not verify the current account state.");
   if (gap) console.error(`${c.red}${gap}${c.reset}\n${FLOOR}`);
   for (const note of outcome.notes ?? []) console.error(note);
-  if (outcome.informational)
-    console.error(`${outcome.informational} informational SARIF result(s) (level none, unrated).`);
   reportSuppressionCounts(
     outcome.suppressed,
     outcome.unjustifiedSuppressions,
     outcome.inSourceSuppressions,
+    outcome.informational,
   );
 
   if (jsonMode)
