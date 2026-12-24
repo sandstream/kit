@@ -364,6 +364,8 @@ async function agentConfigStep(): Promise<void> {
       console.log(`  ${c.green}✓${c.reset} ${agent} gate ${c.dim}→ ${result.file}${c.reset}`);
     }
   }
+  // The block leaves out what a gate enforces, and the gates were wired after it was written.
+  await writeAgentConfig();
   console.log();
 }
 

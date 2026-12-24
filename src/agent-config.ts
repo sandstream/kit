@@ -28,6 +28,8 @@ import {
 import { portableGateCommand, portableGatesMode } from "./portable-gate.js";
 import { IMPORT_DEPTH, resolveImports } from "./utils/instruction-imports.js";
 import { gateAwareInstruction } from "./agent-instruction-block.js";
+import { replaceBlock } from "./agent-block-segments.js";
+import { AGENTS_IMPORT, needsAgentsImport } from "./agent-block-agents-import.js";
 import {
   GATE_SUBCOMMANDS,
   commandIncludesSubcommand,
@@ -314,7 +316,8 @@ export function detectAgentTargets(cwd: string = process.cwd()): AgentTarget[] {
  *
  * - No existing block → append (with a blank-line separator if the file is non-empty):
  *   `created` for an empty file, `appended` when the file already had content of its own.
- * - Existing block → replace just the marker-delimited region, preserving everything else.
+ * - Existing block → replace just kit's own text, preserving everything else. A block with a lost
+ *   marker, or a second copy, becomes one whole block again (`agent-block-segments.ts`).
  */
 export function upsertKitBlock(
   content: string,
@@ -328,15 +331,8 @@ export function upsertKitBlock(
   const instr = buildKitInstruction(userRules, baseInstruction);
   const body = agentNote ? `${instr}\n\n${agentNote}` : instr;
   const block = `${KIT_BLOCK_BEGIN}\n\n${body}\n\n${KIT_BLOCK_END}`;
-  const begin = content.indexOf(KIT_BLOCK_BEGIN);
-  const end = content.indexOf(KIT_BLOCK_END);
-
-  if (begin !== -1 && end !== -1 && end > begin) {
-    const before = content.slice(0, begin);
-    const after = content.slice(end + KIT_BLOCK_END.length);
-    const next = before + block + after;
-    return { next, action: next === content ? "unchanged" : "updated" };
-  }
+  const next = replaceBlock(content, block, [body, KIT_INSTRUCTION]);
+  if (next !== null) return { next, action: next === content ? "unchanged" : "updated" };
 
   const sep =
     content.length === 0
@@ -454,6 +450,9 @@ export async function writeAgentConfig(
 
   const chosen = targets ?? detectAgentTargets(cwd);
   const results: AgentConfigResult[] = [];
+  // Before the carriers are read: with the import, AGENTS.md carries the block for Claude Code.
+  const imported = needsAgentsImport(cwd, chosen, KIT_INSTRUCTION);
+  if (imported) await writeFile(resolve(cwd, "CLAUDE.md"), AGENTS_IMPORT, "utf-8");
 
   for (const carrier of blockCarriers(cwd, chosen)) {
     const t = { agent: carrier.agent, file: carrier.file };
@@ -461,8 +460,8 @@ export async function writeAgentConfig(
       results.push({
         agent: t.agent,
         file: t.file,
-        action: "unchanged",
-        detail: `${t.file} imports ${carrier.via}, which carries the kit block; ${t.file} left as is`,
+        action: imported && t.file === "CLAUDE.md" ? "created" : "unchanged",
+        detail: `${t.file} imports ${carrier.via}, which carries the kit block${imported ? "" : `; ${t.file} left as is`}`,
       });
       continue;
     }
