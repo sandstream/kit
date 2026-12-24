@@ -78,6 +78,24 @@ recall — with zero manual steps. See [docs/ENV_FUELING.md](docs/ENV_FUELING.md
 
 The 7.x line starts with one breaking change to the skill fingerprint.
 
+- **7.12.0: ADR-0014 decision areas, stricter `gate-bash`, MCP gating, and richer review/evidence.**
+  `contracts/areas.json` maps every file under `src/` to one of the eight ADR-0014 areas, accepted
+  ADRs name their owner (`kit adr check` and `kit adr new`), `kit consult` / `kit_consult` let an
+  agent ask an area's owner, and the memory owner agent runs in shadow mode with heartbeat receipts.
+  `kit review` compares external reports for the same commit and focus and adds `--pr-blockers`;
+  `kit agent-config` gates MCP tool calls in Claude Code and Codex; `kit check` adds the
+  `agent hooks disabled` row, check attestation v2 with Ed25519 mode, and `fix-age` advisories;
+  `kit insight wait` separates agent time from time waiting on the person, and `kit prove-fix`
+  proves a bug fix by running regression tests on `HEAD` and against a temporary worktree at
+  `--base`. Scanner and audit
+  evidence now locate verified physical positions for Gitleaks comparable history, Semgrep
+  suppression marks and retained reasons, `npm audit`, and Grype lockfile rows. `gate-bash` reads
+  more script/launcher/shell forms, refuses switching to production, refuses computed commands in
+  inline interpreters, and refuses an agent approving a pull request. `pr-worker` checks, commits
+  and pushes Codex repairs outside its sandbox on a schedule. Things to know before you update:
+  `kit adr check` fails accepted ADRs with no owner when `contracts/areas.json` is present, and
+  `gate-bash` refuses more indirect shell and script invocations. Full list in the
+  [CHANGELOG](CHANGELOG.md).
 - **7.11.0: kit checks a cloned repository before anything opens it, and its gates got stricter.**
   `kit triage clone` lists every surface that runs when an editor or agent opens a working tree
   (hooks, folder-open tasks, always-on rules, MCP servers, unpinned actions) with the file each one
