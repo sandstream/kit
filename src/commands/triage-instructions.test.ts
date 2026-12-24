@@ -32,7 +32,7 @@ describe("kit triage instructions", () => {
     assert.equal(await cmdTriageInstructions([dir]), true);
     const text = out.join("\n");
     assert.match(text, /1 instruction file\(s\) read/);
-    assert.match(text, /README files are not read/);
+    assert.match(text, /only passages addressed to AI agents are read/);
   });
 
   it("fails on a finding and names file, line and rule", async () => {
@@ -69,7 +69,7 @@ describe("kit triage instructions", () => {
     assert.equal(await cmdTriageInstructions([readme]), false);
     const text = out.join("\n");
     assert.match(text, /README\.md:1 \[conceal-from-user\]/);
-    assert.doesNotMatch(text, /README files are not read/);
+    assert.doesNotMatch(text, /only passages addressed to AI agents are read/);
     out.length = 0;
     assert.equal(await cmdTriageInstructions([readme, "--json"]), false);
     assert.equal(JSON.parse(out.join("\n")).notRead, undefined);
