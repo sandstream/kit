@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { openMemoryDb, recentMessages } from "./db.js";
 import { indexClaudeTranscripts, isClaudeInjectedUserRecord } from "./parser.js";
 import { recoveredMessageLines } from "./hook-recall.js";
+import { learnRecurring } from "./learn.js";
 import { rmTemp } from "../temp-cleanup.test-support.js";
 
 // Claude Code writes text a person did not type as user-role records: messages from other
@@ -93,5 +94,54 @@ describe("Claude Code injected user records", () => {
       false,
     );
     assert.equal(isClaudeInjectedUserRecord({}, "<task-notification> is not closed"), false);
+  });
+});
+
+describe("turns Claude Code starts itself", () => {
+  const TICK = "check the deploy and tell me when it is done";
+  const scheduled = { turnOrigin: "scheduled", promptSource: "system", scheduledTaskId: "t1" };
+
+  it("does not count a scheduled wake-up as an instruction the person repeated", (t) => {
+    const tmp = mkdtempSync(join(tmpdir(), "kit-claude-host-"));
+    const prev = process.env.KIT_CLAUDE_DIR;
+    t.after(() => {
+      if (prev === undefined) delete process.env.KIT_CLAUDE_DIR;
+      else process.env.KIT_CLAUDE_DIR = prev;
+      rmTemp(tmp);
+    });
+    const dir = join(tmp, "projects", "-repo");
+    mkdirSync(dir, { recursive: true });
+    const typed = user("p1", "2026-12-15T09:00:00Z", TICK, {
+      turnOrigin: "human",
+      promptSource: "typed",
+    });
+    const ticks = [1, 2, 3, 4].map((n) =>
+      user(`s${n}`, `2026-12-15T1${n}:00:00Z`, TICK, scheduled),
+    );
+    writeFileSync(join(dir, "sess-inj.jsonl"), [typed, ...ticks].join("\n"));
+    process.env.KIT_CLAUDE_DIR = tmp;
+    const db = openMemoryDb(":memory:");
+    assert.equal(indexClaudeTranscripts(db).messages, 1);
+    assert.deepEqual(learnRecurring(db), []);
+    db.close();
+  });
+
+  it("reads each mark on its own, and keeps what a person sent", () => {
+    for (const rec of [
+      { turnOrigin: "scheduled" },
+      { promptSource: "system" },
+      { turnOrigin: "peer" },
+      { turnOrigin: "auto_continuation" },
+    ])
+      assert.equal(isClaudeInjectedUserRecord(rec, TICK), true, JSON.stringify(rec));
+    for (const rec of [
+      {},
+      { turnOrigin: "human", promptSource: "typed" },
+      { turnOrigin: "human", promptSource: "queued" },
+      { turnOrigin: "human", promptSource: "sdk" },
+      { turnOrigin: "sdk", promptSource: "sdk" },
+      { turnOrigin: "something_new" },
+    ])
+      assert.equal(isClaudeInjectedUserRecord(rec, TICK), false, JSON.stringify(rec));
   });
 });
