@@ -138,7 +138,7 @@
     {
       "id": "scanner/trivy",
       "owner": ".kit.toml",
-      "pinned": "0.76.2",
+      "pinned": "0.77.0",
       "track": "minor",
       "source": { "kind": "github-release", "repo": "aquasecurity/trivy" },
       "osv": { "ecosystem": "Go", "package": "github.com/aquasecurity/trivy" },

@@ -1,5 +1,5 @@
 [tools]
-"aqua:aquasecurity/trivy" = "0.76.2"
+"aqua:aquasecurity/trivy" = "0.77.0"
 "aqua:boyter/scc" = "4.1.0"
 "aqua:hadolint/hadolint" = "2.16.1"
 "aqua:trufflesecurity/trufflehog" = "3.100.1"
