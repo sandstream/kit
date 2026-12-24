@@ -383,6 +383,12 @@ export function sessionStatePath(home: string, sessionId: string): string {
   return join(home, ".kit", "sessions", `${name}.json`);
 }
 
+function validStarts(stored: unknown): AgentStart[] {
+  return (Array.isArray(stored) ? (stored as Partial<AgentStart>[]) : []).flatMap((s) =>
+    Number.isFinite(s?.at) && typeof s.call === "string" ? [{ at: s.at!, call: s.call }] : [],
+  );
+}
+
 export function readSessionState(path: string): SessionState | null {
   try {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<SessionState>;
@@ -399,9 +405,8 @@ export function readSessionState(path: string): SessionState | null {
     if (Number.isSafeInteger(parsed.denyStreak) && (parsed.denyStreak as number) >= 0) {
       state.denyStreak = parsed.denyStreak;
     }
-    const starts = Array.isArray(parsed.agentStarts) ? parsed.agentStarts : [];
-    const valid = starts.filter((s) => Number.isFinite(s?.at) && typeof s?.call === "string");
-    if (valid.length > 0) state.agentStarts = valid.map(({ at, call }) => ({ at, call }));
+    const starts = validStarts(parsed.agentStarts);
+    if (starts.length > 0) state.agentStarts = starts;
     const last = parsed.lastCall as { id?: unknown; denied?: unknown } | undefined;
     if (last && typeof last.id === "string" && typeof last.denied === "boolean") {
       state.lastCall = { id: last.id, denied: last.denied };
