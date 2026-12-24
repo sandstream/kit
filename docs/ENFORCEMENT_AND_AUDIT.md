@@ -311,6 +311,10 @@ Most gates and limits exist but stay off until you turn them on. Measured on 7.6
 | GuardDog malware heuristics | off | off | `guarddog = true` under `[scan]` |
 | Semgrep SAST | off | off | `KIT_SEMGREP_CONFIG` |
 
+`gate-bash` also records, without stopping anything, a shell command that names another session's
+transcript: audit event `transcript-read`, with the harness and never the path
+(`src/gate-transcript-reads.ts`).
+
 Cooling is enforced by `gate-bash` and `kit triage`, so it holds wherever the install gate is
 wired. `gate-egress` and `gate-fs` deny everything until a scope is signed, which is why they
 are opt-in. The other harnesses kit wires (Amazon Q, Kiro, Factory Droid, Augment, Antigravity,
