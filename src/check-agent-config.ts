@@ -28,6 +28,11 @@
 import { homedir } from "node:os";
 import type { SecurityCheckResult } from "./security-types.js";
 
+/** Rows that read only the home directory describe the machine, the same in every worktree. */
+function aboutMachine(rows: SecurityCheckResult[]): SecurityCheckResult[] {
+  return rows.map((r) => ({ ...r, outsideRepository: true as const }));
+}
+
 export async function checkAgentConfig(
   root: string,
   home = homedir(),
@@ -77,14 +82,14 @@ export async function checkAgentConfig(
     // The hooks the project's own workflow depends on, as [workflow] in .kit.toml names them.
     await checkWorkflowHooks(root),
     ...runUserAgentAudit(root, home, env),
-    ...userSurfaceDriftRows(home, env, !isReadOnlyMode()),
+    ...aboutMachine(userSurfaceDriftRows(home, env, !isReadOnlyMode())),
     ...checkMcpLoopbackToken(root),
     ...checkPreTrusted(root, home, env),
     ...checkWorktreeInclude(root),
     ...(await checkGitEmail(root)),
     // Agent work that never reaches a remote has no CI, no review and one copy.
     ...(await checkUnpublishedCommits(root)),
-    ...checkPlaintextCredentials(home),
+    ...aboutMachine(checkPlaintextCredentials(home)),
     // RSA keys under the 3072-bit floor, with or without a passphrase: a warning, not a failure.
     ...checkSshKeySizes(home),
     ...runAgentPreload(root, home, env),
@@ -97,7 +102,7 @@ export async function checkAgentConfig(
     // T3 Code starts agents in Full access by default; a repo's t3.json scripts run on their own.
     ...runT3Audit(root, home, env),
     // Cline's auto-approve runs every command without asking, as Claude Code's bypassPermissions.
-    ...checkClineAutoApprove(home, env),
+    ...aboutMachine(checkClineAutoApprove(home, env)),
     // Other harnesses' rule folders and user MCP configs kit does not read: named, not failed.
     ...unreadSurfaceRows(root, home, env),
     // Plugins on that the project does not use: their hooks run and their rows land here for nothing.
