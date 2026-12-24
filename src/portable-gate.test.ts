@@ -176,6 +176,7 @@ describe(
         portableGateCommand("gate-bash"),
         portableGateCommand("gate-mcp"),
         portableGateCommand("gate-env"),
+        portableGateCommand("gate-limits"),
         portableGateCommand("gate-bash"), // PreSkillShellCommand
       ]);
       assert.equal(existsSync(join(dir, ".claude", "settings.local.json")), false);
@@ -186,6 +187,7 @@ describe(
         portableGateCommand("gate-bash"),
         portableGateCommand("gate-mcp"),
         portableGateCommand("gate-env"),
+        portableGateCommand("gate-limits"),
         portableGateCommand("gate-bash"), // PreSkillShellCommand
       ]);
       assert.equal(existsSync(join(dir, ".claude", "settings.local.json")), false);
