@@ -305,8 +305,10 @@ ${RC_END}`;
 
 /** Insert/replace the managed block in an rc file's content. Pure. */
 export function upsertRcBlock(content: string, block: string): string {
-  const begin = content.indexOf(RC_BEGIN);
+  // The begin marker nearest above the end: a begin marker whose end was lost further up is not
+  // this block's, and the person's own lines are between them.
   const end = content.indexOf(RC_END);
+  const begin = end === -1 ? -1 : content.lastIndexOf(RC_BEGIN, end);
   if (begin !== -1 && end !== -1 && end > begin) {
     return content.slice(0, begin) + block + content.slice(end + RC_END.length);
   }
@@ -316,8 +318,8 @@ export function upsertRcBlock(content: string, block: string): string {
 
 /** Remove the managed block (and its trailing newline) from rc content. Pure. */
 export function stripRcBlock(content: string): string {
-  const begin = content.indexOf(RC_BEGIN);
   const end = content.indexOf(RC_END);
+  const begin = end === -1 ? -1 : content.lastIndexOf(RC_BEGIN, end);
   if (begin === -1 || end === -1 || end < begin) return content;
   let tail = content.slice(end + RC_END.length);
   if (tail.startsWith("\n")) tail = tail.slice(1);
