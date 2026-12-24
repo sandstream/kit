@@ -136,7 +136,8 @@
       "update",
       "upstream",
       "version",
-      "web"
+      "web",
+      "workflow"
     ],
     "schemaVersion": 1
   },

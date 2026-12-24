@@ -6,6 +6,8 @@
  * - `[agent]`: `owner`, the person or team who answers for this repo's agent workflow
  *   (`kit check` row `agent workflow owner`, `src/check-agent-owner.ts`). A blank or non-string
  *   owner is a config error, not an unset one.
+ * - `[workflow]`: the hooks the project's own workflow depends on (`kit check` row
+ *   `workflow guard hooks`, `src/check-workflow-hooks.ts`).
  */
 import { z } from "zod";
 
@@ -36,3 +38,25 @@ export const AgentSectionSchema = z
   })
   .passthrough()
   .optional();
+
+const Name = z.string().refine((v) => v.trim().length > 0, "Expected a name, not a blank string");
+
+/** Strict: a misspelled key here would read as a guard that is watched and is not. */
+const WorkflowSectionSchema = z
+  .object({
+    name: Name,
+    hooks: z.array(Name).min(1, "Expected at least one hook to watch"),
+    harnesses: z
+      .array(Name)
+      .min(1, "Expected at least one harness, or no `harnesses` key")
+      .optional(),
+  })
+  .strict();
+export type WorkflowSection = z.infer<typeof WorkflowSectionSchema>;
+
+/** The sections above, as `kitConfigSchema` spreads them. */
+export const AGENT_SECTIONS = {
+  agent_config: AgentConfigSchema,
+  agent: AgentSectionSchema,
+  workflow: WorkflowSectionSchema.optional(),
+};
