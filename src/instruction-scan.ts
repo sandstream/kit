@@ -66,6 +66,11 @@ function addCompanions(base: string, files: string[], gaps: InstructionCoverageG
   return added;
 }
 
+/** The README files of a folder scan, without one that is already read whole. */
+function extraReadmes(target: string, isDir: boolean, files: readonly string[]): Set<string> {
+  return new Set(isDir ? readmeFiles(target).filter((f) => !files.includes(f)) : []);
+}
+
 /** The text the rules read: a README's passages for agents, any other file whole; null when unread. */
 function scannedText(base: string, rel: string, readme: boolean): string | null {
   const text = readInstructionFile(join(base, rel));
@@ -80,8 +85,7 @@ export function scanInstructions(target: string, isDir: boolean): InstructionSca
   const { files, coverageGaps } = discovery;
   const base = isDir ? target : join(target, "..");
   const companions = addCompanions(base, files, coverageGaps);
-  const readmes = new Set(isDir ? readmeFiles(target) : []);
-  for (const file of files) readmes.delete(file);
+  const readmes = extraReadmes(target, isDir, files);
   const findings: InstructionFinding[] = [];
   const unread: string[] = [];
   let exhausted = false;
