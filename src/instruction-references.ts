@@ -40,7 +40,7 @@ const ON_DEMAND = /(^|\/)(skills|commands|agents|prompts)\/|(^|\/)SKILL\.md$/i;
 const EXPANDS_IMPORTS = /(^|\/)(CLAUDE(\.local)?|GEMINI)\.md$/i;
 /** A line about a file that need not exist yet: written, generated, optional, or an example. */
 const NOT_YET =
-  /\b(creat\w*|writ(?:e|es|ing|ten)|generat\w*|output\w*|produc\w*|sav(?:e|es|ed)|add(?:s|ed|ing)?|new|optional\w*|if (?:it |they )?(?:exists?|present)|when present|gitignored|ignored|mounted|e\.g\.|for example|example|such as|like|deleted|removed|renamed|moved|legacy|formerly|no longer|(?:does|do) not exist|doesn't exist)\b/i;
+  /\b(creat\w*|writ(?:e|es|ing|ten)|generat\w*|output\w*|produc\w*|sav(?:e|es|ed)|add(?:s|ed|ing)?|new|optional\w*|if (?:it |they )?(?:exists?|present)|when present|gitignored|ignored|mounted|e\.g\.|for example|example|such as|like|deleted|removed|renamed|moved|legacy|formerly|no longer|(?:does|do) not exist|there (?:is|are) no|doesn't exist)\b/i;
 const RUN_SCRIPT = /\b(?:npm|pnpm|yarn|bun) run ([\w.-]+(?::[\w.-]+)*)(?![\w:*<{[-])/g;
 /** `internal/termsafe.CellText` is a symbol in a package; `src/thing.ts` is a made-up name. */
 const NOT_A_FILE = /\.[A-Z][a-z]\w*$|(^|\/)(foo|bar|baz|thing)\b/;
@@ -61,9 +61,18 @@ function linesOf(file: string, text: string): Line[] {
   });
 }
 
+/** The line, with the one above when its sentence runs on: "there is no" often ends a line. */
+function sentenceAt(lines: Line[], i: number): string {
+  const above = lines[i - 1];
+  const runsOn =
+    above?.file === lines[i]!.file && above.text.trim() !== "" && !/[.!?:|]\s*$/.test(above.text);
+  const starts = /^\s*(?:[-*+]|\d+[.)]|#+|\|)\s/.test(lines[i]!.text);
+  return runsOn && !starts ? `${above.text} ${lines[i]!.text}` : lines[i]!.text;
+}
+
 function pathRefs(lines: Line[]): ConstraintRef[] {
   return lines
-    .filter((l) => !l.fenced && !isConstraintLine(l.text) && !NOT_YET.test(l.text))
+    .filter((l, i) => !l.fenced && !isConstraintLine(l.text) && !NOT_YET.test(sentenceAt(lines, i)))
     .flatMap((l) =>
       [...l.text.matchAll(CODE_TOKEN)].flatMap((m) => {
         const t = classifyToken(m[1]!);

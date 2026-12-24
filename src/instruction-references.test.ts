@@ -70,6 +70,8 @@ describe("dead references in instruction files", () => {
         "Run `npm run <script>` or `npm run test:*`.",
         "Ask @someone about @acme/ui.",
         "`src/router.ts` was removed.",
+        "The entry point is `src/real.ts`; there is no",
+        "`src/main.ts`.",
       ].join("\n"),
       "CLAUDE.md": "Ask @someone about @acme/ui, or read `@docs/none.md`.\n",
       ".claude/skills/x/SKILL.md": "See `src/other.ts`.\n",
