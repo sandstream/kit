@@ -69,13 +69,26 @@ export function commandAt(
   return i;
 }
 
+const REDIRECTION = /^(?:\d+|&|\{\w+\})?(?:<<<|<<-?|<>|>>|>\||<|>)(?!\()&?([\s\S]*)$/;
+
+/** `words` without the redirections of the call: `f > "$out"` hands on nothing. */
+function withoutRedirections(words: readonly string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const redirection = REDIRECTION.exec(words[i]!);
+    if (!redirection) out.push(words[i]!);
+    else if (redirection[1] === "") i++; // the target is the next word
+  }
+  return out;
+}
+
 /** The arguments of a call to one of `functions`, of `set --`, or of a `-c` program; or null. */
 function handedOn(
   words: readonly string[],
   functions: ReadonlyMap<string, Readings>,
 ): readonly string[] | null {
   const head = words[0] ?? "";
-  if (functions.has(head)) return words.slice(1);
+  if (functions.has(head)) return withoutRedirections(words.slice(1));
   if (head === "set") return words[1] === "--" ? words.slice(2) : null;
   const shell = /\s-\w*c\s/.test(words.join(" ")) ? shellProgram(words.join(" ")) : null;
   if (typeof shell?.source !== "number") return null;
