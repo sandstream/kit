@@ -3,20 +3,25 @@
  *   - `instruction rules naming missing code`: a rule line ("never", "do not", "always", "only", …)
  *     in an agent instruction file names a path, function or env var in backticks that the tree
  *     no longer has;
+ *   - `instruction files naming missing files`: any other line names a file, a folder, an
+ *     `npm run` script or an `@import` that does not exist (`src/instruction-references.ts`);
  *   - `instruction rules removed since HEAD`: a committed rule line the working tree dropped, or
  *     softened from "never" to "avoid" or "prefer not".
  *
- * Both read kit's one instruction-file list, so they cover Claude Code, Codex, Cursor, Gemini CLI,
- * Copilot and Windsurf alike. Both are warnings: a text diff and a lookup, not a judgement of
+ * All three read kit's one instruction-file list, so they cover Claude Code, Codex, Cursor, Gemini CLI,
+ * Copilot and Windsurf alike. All are warnings: a text diff and a lookup, not a judgement of
  * whether the change was right (kit-research shrink-anything-vs-kit). No model (ADR-0001).
  */
 import type { SecurityCheckResult } from "./security-types.js";
 import {
   compareWithHead,
+  openLookup,
   scanConstraints,
+  type Lookup,
   type DanglingRef,
 } from "./instruction-constraints-repo.js";
 import type { RuleChange } from "./instruction-constraints.js";
+import { scanReferences, type DeadReference } from "./instruction-references.js";
 
 const HARNESSES = "Claude Code, Codex, Cursor, Gemini CLI, Copilot, Windsurf";
 const SHOWN = 10;
@@ -30,9 +35,9 @@ const EVIDENCE: Record<DanglingRef["evidence"], string> = {
 
 const plural = (n: number, noun: string): string => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
-function danglingRow(root: string): SecurityCheckResult {
+function danglingRow(root: string, tree: Lookup): SecurityCheckResult {
   const NAME = "instruction rules naming missing code";
-  const scan = scanConstraints(root);
+  const scan = scanConstraints(root, tree);
   if (scan.files === 0 && scan.incomplete.length === 0) {
     return {
       ...BASE,
@@ -117,7 +122,43 @@ function headRow(root: string): SecurityCheckResult {
   };
 }
 
-/** Both rows for the project at `root`. */
+const WHY_DEAD: Record<DeadReference["why"], string> = {
+  ...EVIDENCE,
+  import: "no such file to import",
+  script: "no package.json has this script",
+};
+
+function referencesRow(root: string, tree: Lookup): SecurityCheckResult {
+  const NAME = "instruction files naming missing files";
+  const scan = scanReferences(root, tree);
+  if (scan.files === 0 && scan.incomplete.length === 0) {
+    return { ...BASE, name: NAME, status: "skip", detail: "no agent instruction files to read" };
+  }
+  const scope = `${plural(scan.checked, "reference")} in ${plural(scan.files, "instruction file")}`;
+  const note = scan.incomplete.length ? `; scan incomplete: ${scan.incomplete.join(", ")}` : "";
+  const partial = scan.incomplete.length ? { scanIncomplete: true as const } : {};
+  if (scan.dead.length) {
+    return {
+      ...BASE,
+      ...partial,
+      name: NAME,
+      status: "warn",
+      severity: "low",
+      hasFindings: true,
+      detail: `${scan.dead.length} of ${scope} lead nowhere${note}`,
+      files: scan.dead
+        .slice(0, SHOWN)
+        .map((d) => `${d.file}:${d.line} \`${d.token}\` (${WHY_DEAD[d.why]})`),
+      suggestion:
+        "Correct or delete each listed reference: an agent that follows it finds nothing, and searches or guesses instead.",
+    };
+  }
+  const status = scan.incomplete.length ? "warn" : "pass";
+  return { ...BASE, ...partial, name: NAME, status, detail: `${scope}: none dead${note}` };
+}
+
+/** The three rows for the project at `root`; the tree is listed once. */
 export function checkInstructionConstraints(root: string): SecurityCheckResult[] {
-  return [danglingRow(root), headRow(root)];
+  const tree = openLookup(root);
+  return [danglingRow(root, tree), referencesRow(root, tree), headRow(root)];
 }
