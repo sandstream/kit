@@ -299,7 +299,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--with",
   ],
   "gate-mcp": ["--format"],
-  "gha-audit": ["--json"],
+  "gha-audit": ["--json", "--never-failed"],
   governance: [],
   guard: [],
   "guard-observe": [],

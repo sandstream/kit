@@ -42,6 +42,7 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   "cloud resource deletion": "refuse",
   "data deletion": "refuse",
   "stash shared by worktrees": "refuse",
+  "unread skill files": "refuse",
   // Secrets, credentials, money and access.
   "reads or replaces the GitHub token": "refuse",
   "reads a forge token": "refuse",

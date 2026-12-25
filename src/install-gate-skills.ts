@@ -1,11 +1,57 @@
 /**
- * The gate's second look at a Skills CLI install: once the repositories passed triage, the skills in
- * them are read before the command runs.
+ * The gate for the Skills CLI: which repositories a command fetches skills from, and the reading of
+ * those skills once the repositories themselves passed triage. `skills update` counts as an install,
+ * since it puts new files where the agent loads them; it passed the gate unread before.
  */
+import { installDirectory } from "./install-gate-bare.js";
+import { lockSources } from "./skill-lock-sources.js";
 import { triageSkillSource } from "./skill-source-triage.js";
-import { sourceLabel, type SkillSource } from "./skill-sources.js";
+import {
+  mergeSources,
+  sourceLabel,
+  type SkillsCommand,
+  type SkillSource,
+} from "./skill-sources.js";
 import type { GateDeps, GateVerdict } from "./triage-gate.js";
 import { runTriage } from "./triage.js";
+
+/** Each repository costs a fetch and a triage while the agent waits. */
+const MAX_REPOS = 10;
+/** An assignment that moves the user's lock file to a place this gate does not see. */
+const MOVES_LOCK = /(?:^|[\s;&|(])(?:HOME|USERPROFILE|XDG_STATE_HOME)=/;
+
+export type SkillsPlan = { sources: SkillSource[] } | { refused: string };
+
+const refuse = (command: SkillsCommand, why: string): SkillsPlan => ({
+  refused: `skills ${command.kind === "restore" ? "install" : command.kind}: ${why}, so kit cannot read the skills it fetches (fail-closed)`,
+});
+
+/** Every repository the commands fetch skills from, or why kit cannot tell. */
+export function skillsPlan(
+  commands: readonly SkillsCommand[],
+  text: string,
+  cwd: string | undefined,
+  globalLock?: string,
+): SkillsPlan {
+  const sources: SkillSource[] = [];
+  for (const command of commands) {
+    if (command.kind === "add") {
+      sources.push(...command.sources);
+      continue;
+    }
+    if (cwd === undefined || MOVES_LOCK.test(text))
+      return refuse(command, "its folder is not known");
+    const where = installDirectory(text, cwd, []);
+    if ("unresolved" in where)
+      return refuse(command, `its folder is not known (${where.unresolved})`);
+    const locked = lockSources(command, where.dir, globalLock);
+    if ("refused" in locked) return refuse(command, locked.refused);
+    sources.push(...locked.sources);
+  }
+  const merged = mergeSources(sources);
+  if (merged.length <= MAX_REPOS) return { sources: merged };
+  return refuse(commands[0]!, `it fetches ${merged.length} repositories, more than ${MAX_REPOS}`);
+}
 
 /** Reads the skills of each source; stops at the first that does not pass. */
 export async function readSkills(

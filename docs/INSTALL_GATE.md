@@ -51,8 +51,15 @@ skills are read; a name that matches none makes it all of them. Refused: a skill
 repository that cannot be fetched within 45 seconds, one with no `SKILL.md` or more than 600, and a link
 that leads out of the repository. Measured on 15 much-used skill repositories: 1 to 11 seconds each.
 
-Not covered: the Skills CLI fetches again after the gate, so a push in between is not read, a version
-of the CLI that ignores a name installs more than kit read, and `skills update` is not gated yet.
+`skills update`, `skills upgrade` and a restore (`skills install` without a source,
+`skills experimental_install`) fetch too, so they are gated the same way. The sources come from
+`skills-lock.json` in the project and from the user's lock file (`-p` or `-g` picks one), at most 10
+repositories. A skill from a website or another host, a lock entry whose two source fields disagree,
+and a lock file that is missing or cannot be read are refused; name the skills to update to leave the
+others out. `skills check` writes nothing and passes.
+
+Not covered: the Skills CLI fetches again after the gate, so a push in between is not read, and a
+version of the CLI that ignores a name installs more than kit read.
 
 ## Cloning or copying into a skills folder
 
