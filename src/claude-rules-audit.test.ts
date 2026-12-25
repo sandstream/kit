@@ -18,6 +18,9 @@ describe("Claude Code rules files are instruction files", () => {
     assert.equal(isInstructionFile(".claude/rules/testing.md"), true);
     assert.equal(isInstructionFile(".claude/rules/frontend/react.md"), true);
     assert.equal(isInstructionFile("pkg/.claude/rules/x.md"), true);
+    // BMad puts the text of its override files into the prompt.
+    assert.equal(isInstructionFile("_bmad/custom/bmad-agent-dev.toml"), true);
+    assert.equal(isInstructionFile("_bmad/config.toml"), false);
     assert.equal(isInstructionFile(".claude/rules/notes.txt"), false);
     assert.equal(isInstructionFile(".claude/settings.md"), false);
     assert.equal(isInstructionFile("docs/rules/x.md"), false);

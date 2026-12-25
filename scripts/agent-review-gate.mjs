@@ -300,13 +300,7 @@ async function withModel(repo, pull, decision, token) {
   try {
     const diff = await getText(`/repos/${repo}/pulls/${pull.number}`, token);
     const model = process.env.REVIEWER_MODEL || undefined;
-    const review = runModelReview({
-      title: pull.title,
-      body: pull.body,
-      diff,
-      token: oauth,
-      model,
-    });
+    const review = runModelReview({ diff, token: oauth, model });
     return withModelVerdict(decision, review);
   } catch (err) {
     const head = decision.body.split(":")[0];

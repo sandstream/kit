@@ -17,6 +17,7 @@
         "src/check-secrets",
         "src/check-ssh-key-sizes",
         "src/crypto",
+        "src/tls-settings",
         "src/identity",
         "src/infisical",
         "src/keyless/",

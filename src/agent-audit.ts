@@ -38,6 +38,7 @@ import {
 import { resolve, join, posix, relative, extname, sep } from "node:path";
 import { agentConfigSecretRow } from "./check-finding-evidence.js";
 import type { SecurityCheckResult } from "./security-types.js";
+import { skillLockRows } from "./agent-skill-lock.js";
 import { findSecrets } from "./utils/redactSecrets.js";
 import { agentAuditEvidence, cleartextMcpRows } from "./agent-audit-findings.js";
 import { mcpLaunchRows } from "./agent-audit-mcp-launch.js";
@@ -520,6 +521,7 @@ export function runAgentAudit(cwd: string): SecurityCheckResult[] {
 
   // Plugins and marketplaces the committed .claude/settings.json turns on for everyone.
   out.push(...projectPluginRows(cwd, nested));
+  out.push(...skillLockRows(cwd));
 
   if (out.length === 0) {
     const total = configs.scanned + hooks.scanned + agent.scanned;

@@ -98,12 +98,19 @@ function holds(parts: string[], dir: string[]): boolean {
   return false;
 }
 
+/**
+ * BMad reads `_bmad/custom/*.toml` over its own agents and workflows, and the text of the values goes
+ * into the prompt (kit-research `bmad-7-3-vs-kit`).
+ */
+const BMAD_OVERRIDES = ["_bmad", "custom"];
+
 export function isInstructionFile(relPath: string): boolean {
   const parts = relPath.split(/[\\/]+/);
   const name = parts.at(-1) ?? "";
   if (INSTRUCTION_NAMES_LOWER.has(name.toLowerCase())) return true;
   const dirs = parts.slice(0, -1).map((s) => s.toLowerCase());
   const lower = name.toLowerCase();
+  if (lower.endsWith(".toml") && holds(dirs, BMAD_OVERRIDES)) return true;
   return INSTRUCTION_DIRS.some((d) => lower.endsWith(d.suffix) && holds(dirs, d.parts));
 }
 
