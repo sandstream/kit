@@ -1,5 +1,6 @@
 // kit memory commands — extracted from cli.ts (split step 7). The large
 // subcommand dispatcher; restructured to a handler table in a follow-up.
+import { protectionDriftLines } from "../protection-drift.js";
 import { exactPattern, searchExact } from "../memory/exact.js";
 import {
   describeLeftOut,
@@ -1190,9 +1191,10 @@ async function memHook(): Promise<boolean> {
     }
     const recovery = recoverSessionStart({ session: await hookSessionId() });
     if (recovery.context) contextLines.push(recovery.context);
+    const driftLines = await protectionDriftLines(getCurrentProjectRoot());
     const serviceLines = await servicesStartLines();
-    contextLines.push(...serviceLines);
-    recovery.notices.push(...serviceLines);
+    contextLines.push(...driftLines, ...serviceLines);
+    recovery.notices.push(...driftLines, ...serviceLines);
     const context = contextLines.join("\n");
     if (context) {
       if (process.env.KIT_HOOK_JSON === "claude")
