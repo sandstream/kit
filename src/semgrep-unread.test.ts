@@ -32,7 +32,16 @@ describe("Semgrep's unread source files", () => {
   });
 
   it("splits files that were not read from files without a rule for their language", () => {
-    const tracked = ["a.py", "big.py", "m.dart", "README.md", "test/x.py", "b.spec.ts", "c.mts"];
+    const tracked = [
+      "a.py",
+      "big.py",
+      "m.dart",
+      "README.md",
+      "test/x.py",
+      "b.spec.ts",
+      "c.mts",
+      "jq.min.js",
+    ];
     const found = unreadSource(tracked, ["./a.py", "m.dart", "c.mts"], semgrepRuleLanguages(TABLE));
     assert.deepEqual(found, { notRead: ["big.py"], noRules: ["m.dart"] });
     assert.match(describeUnread(found), /not read: 1 \.py .*general text rules: 1 \.dart$/);

@@ -5,7 +5,8 @@
  *
  * Two groups, because Semgrep's own list hides the second:
  *   - **not read:** tracked by git, absent from `paths.scanned` (over the size limit, or matched by
- *     `.semgrepignore`). The folders and test files kit itself excludes are left out.
+ *     `.semgrepignore`). The folders and test files kit itself excludes are left out,
+ *     and so are minified files: in 202 real apps they were most of the list, and nobody edits them.
  *   - **no rule for the language:** Semgrep lists a file as scanned when any general text rule ran on
  *     it. Its status table on stderr says how many rules each language had. With `p/default` on
  *     1.187.0, Dart, Vue and PowerShell files get text rules only, and still count as scanned.
@@ -79,7 +80,8 @@ export function unreadSource(
 ): UnreadSource {
   const read = new Set(scanned.map((p) => p.replaceAll("\\", "/").replace(/^(?:\.\/)+/, "")));
   const source = tracked.filter(
-    (p) => LANGUAGES[extension(p)] && !excluded.some((glob) => glob.test(p)),
+    (p) =>
+      LANGUAGES[extension(p)] && !/[.-]min\.\w+$/.test(p) && !excluded.some((glob) => glob.test(p)),
   );
   return {
     notRead: source.filter((p) => !read.has(p)),
