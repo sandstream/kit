@@ -39,6 +39,11 @@ _SPEC_START = re.compile(r"[\w@.~/]")
 # sentence's (kit-research `100x-engineer-skill-vs-kit`). Nor in `.`, `:`, `;`, `!` or `?`: "sat in
 # the npx cache." and "in the npx cache:" are a sentence (kit-research `trail-of-bits-skills-vs-kit`).
 _NOT_A_SPEC = re.compile(r"[,.:;!?]$")
+# "npx is not installed", "npx not found", "npx output": the word after the runner is the sentence's
+# next word (kit-research `ui-ux-pro-max-vs-kit`). None of these is a tool people run.
+_NEXT_WORD = frozenset(
+    "is are was were not and or to for with when if then can cannot must will should has does "
+    "available missing found output failed command binary".split())
 _SHELL = r"(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da|k)?sh(?![\w.-])"
 PIPE_TO_SHELL = (
     # curl ... | sh, wget -qO- ... | sudo bash  (stops at the first pipe, so `||` never matches)
@@ -241,7 +246,7 @@ def _unpinned_runners(rep, where, code):
     for m in RUNNER.finditer(code):
         runner = " ".join(m.group(1).split())
         spec = _runner_spec(runner, code[m.end(1):])
-        if not spec or spec.startswith("$") or not _SPEC_START.match(spec) or _NOT_A_SPEC.search(spec):
+        if not spec or spec.startswith("$") or not _SPEC_START.match(spec) or _NOT_A_SPEC.search(spec) or spec in _NEXT_WORD:
             continue
         pypi = runner in _PYPI_RUNNERS
         if not _pinned(spec, pypi):

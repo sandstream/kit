@@ -58,8 +58,8 @@ export function runClaudeDesktopAudit(
   const { path, shown } = claudeDesktopConfig(home, env, platform);
   const body = readInstructionFile(path);
   if (body === null) return [];
-  const unpinned = mcpLaunchRows(body, dirname(path), shown).filter((r) =>
-    r.name.startsWith("unpinned MCP runner"),
+  const launch = mcpLaunchRows(body, dirname(path), shown).filter((r) =>
+    /^(?:unpinned MCP runner|confirmations off)/.test(r.name),
   );
-  return [...surfaceRows(shown, "Claude Desktop config", body), ...unpinned];
+  return [...surfaceRows(shown, "Claude Desktop config", body), ...launch];
 }

@@ -55,6 +55,7 @@ import { cmdAgentPlugins } from "./commands/agent-plugins.js";
 import { cmdMod } from "./commands/mod.js";
 import { cmdAgentText } from "./commands/agent-text.js";
 import { cmdScope } from "./commands/scope.js";
+import { cmdAccess } from "./commands/access.js";
 import { cmdPosture } from "./commands/posture.js";
 import {
   cmdStatus,
@@ -854,6 +855,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     help: "Full repo audit: check + design + standards + adr + skill. --receipt writes signed PR evidence; verify-receipt checks it. recover-receipt restores a stopped transaction. resolve-interruption records a review of an unknown result. gate --pr <n> gives a read-only approve/owner/hold/pending/incomplete verdict on a pull request. --json emits a report; --stages and --category scope runs.",
     // MCP-exposed: THE one-shot audit for shell-less agents (kit_review).
     mcp: true,
+  },
+  access: {
+    handler: cmdAccess,
+    stability: "experimental",
+    help: "Who and what has privileged access, from what kit can read here: agents that act without asking, MCP servers with a credential or with confirmations off, a live approval, workflow jobs with secrets or write tokens, and with --github the repository's admins. Always ends with what was not read. Names only, no model (--github, --json)",
   },
   posture: {
     handler: cmdPosture,

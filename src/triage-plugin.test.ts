@@ -164,6 +164,20 @@ describe("kit triage skill: prose that names a package runner", () => {
     );
   });
 
+  it("does not read the next word of a sentence, or a line of a CSV file, as a package", async (t) => {
+    // kit-research ui-ux-pro-max-vs-kit: "npx not found" and `npx shadcn@latest add` in a table of
+    // advice were 20 of the 27 warnings on a design skill.
+    const out = await triagePlugin(t, {
+      "SKILL.md": SKILL,
+      "scripts/add.py": 'err = "npx not found. npx is part of Node"\nrun("npx real-tool go")\n',
+      "data/advice.csv": "topic,do\ninstall,npx shadcn@latest add button\n",
+    });
+    if (out === null) return;
+    assert.doesNotMatch(out, /`npx (?:not|is)`|WARNING: data\/advice\.csv/, out);
+    assert.match(out, /scripts\/add\.py:2: `npx real-tool` runs the newest/);
+    assert.match(out, /data\/advice\.csv: names a package runner, read as prose/);
+  });
+
   it("does not read a word that ends a sentence or a clause as a package", async (t) => {
     // kit-research trail-of-bits-skills-vs-kit: a Python docstring said "in the npx cache:" and
     // "sat in the npx cache." No npm or PyPI name ends in `.`, `:`, `;`, `!` or `?`.

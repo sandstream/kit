@@ -1,5 +1,19 @@
 {
   "commands": {
+    "access": {
+      "kind": "command",
+      "summary": "Who and what has privileged access, from what kit can read here: agents that act without asking, MCP servers with a credential or with confirmations off, a live approval, workflow jobs with secrets or write tokens, and with --github the repository's admins. Always ends with what was not read. Names only, no model (--github, --json)",
+      "x-kit-accepted-flags": ["--env","--github","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "all",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "add": {
       "kind": "command",
       "summary": "Provision a service (kit add --list to see all adapters)",

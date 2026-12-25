@@ -64,6 +64,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "approves a pull request": { command: "gh pr review 1 --approve" },
   "reads or replaces the GitHub token": { command: "gh auth token" },
   "reads a forge token": { command: "printenv GH_TOKEN" },
+  "prints a vault secret": { command: "op read op://dev/key/password" },
   "reads a credential store": { command: "cat ~/.ssh/id_ed25519" },
   "reads wallet key material": { command: "echo $PRIVATE_KEY" },
   "moves value": { command: "solana transfer 11111111111111111111111111111111 1" },

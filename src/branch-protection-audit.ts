@@ -477,6 +477,24 @@ export async function runBranchProtectionAudit(
   }
 }
 
+/** The logins with admin rights on origin's GitHub repository, or why they could not be read. */
+export async function repositoryAdmins(
+  root: string,
+  gh?: typeof execPinned,
+  fetcher: Fetcher = fetch,
+): Promise<string[] | string> {
+  const remote = parseGitRemote(originOf(root) ?? "");
+  if (remote?.host !== "github.com") return "origin is not a GitHub repository";
+  const auth = await originAccess(root, remote, gh);
+  if (!auth.ok) return auth.detail;
+  const url = `https://api.github.com/repos/${remote.path}/collaborators?permission=admin&per_page=100`;
+  const people = await jsonValue(url, auth.access, remote.host, fetcher).catch(() => null);
+  if (!Array.isArray(people)) return "GitHub did not answer, or the token may not list them";
+  const logins = people.map((p: { login?: unknown } | null) => p?.login);
+  if (logins.length >= 100) return "over 100 admins, more than kit reads";
+  return logins.filter((login): login is string => typeof login === "string");
+}
+
 /**
  * `kit check`'s network rows, read at the same time over one login: the merge rule, how many
  * finished pull requests wait for a person (src/ready-pull-requests.ts) and, where the follow-up is
