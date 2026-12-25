@@ -477,18 +477,32 @@ export async function runBranchProtectionAudit(
   }
 }
 
+/** A reader for origin's GitHub repository and its API address, or why there is none. */
+export async function originReader(
+  root: string,
+  gh?: typeof execPinned,
+  fetcher: Fetcher = fetch,
+): Promise<{ base: string; read: (url: string) => Promise<unknown> } | string> {
+  const remote = parseGitRemote(originOf(root) ?? "");
+  if (remote?.host !== "github.com") return "origin is not a GitHub repository";
+  const auth = await originAccess(root, remote, gh);
+  if (!auth.ok) return auth.detail;
+  return {
+    base: `https://api.github.com/repos/${remote.path}`,
+    read: (url) => jsonValue(url, auth.access, remote.host, fetcher),
+  };
+}
+
 /** The logins with admin rights on origin's GitHub repository, or why they could not be read. */
 export async function repositoryAdmins(
   root: string,
   gh?: typeof execPinned,
   fetcher: Fetcher = fetch,
 ): Promise<string[] | string> {
-  const remote = parseGitRemote(originOf(root) ?? "");
-  if (remote?.host !== "github.com") return "origin is not a GitHub repository";
-  const auth = await originAccess(root, remote, gh);
-  if (!auth.ok) return auth.detail;
-  const url = `https://api.github.com/repos/${remote.path}/collaborators?permission=admin&per_page=100`;
-  const people = await jsonValue(url, auth.access, remote.host, fetcher).catch(() => null);
+  const origin = await originReader(root, gh, fetcher);
+  if (typeof origin === "string") return origin;
+  const url = `${origin.base}/collaborators?permission=admin&per_page=100`;
+  const people = await origin.read(url).catch(() => null);
   if (!Array.isArray(people)) return "GitHub did not answer, or the token may not list them";
   const logins = people.map((p: { login?: unknown } | null) => p?.login);
   if (logins.length >= 100) return "over 100 admins, more than kit reads";

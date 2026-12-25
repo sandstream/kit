@@ -30,6 +30,12 @@ export const NEXT_STEPS = {
       "Triage it first (`kit triage npm <name>` for each package it names; download a " +
       "remote script, read it, then run the file), or run the install with `--ignore-scripts`.",
   },
+  // A Skills CLI source whose skills failed `kit triage skill`, or that kit could not fetch or name.
+  "unread skill files": {
+    agent:
+      "Read what kit found. Pick only the skills you need with `--skill <name>` (or name them after " +
+      "`skills update`), and run it from the project folder; kit reads just those.",
+  },
   "install-script grant": {
     agent:
       "Approve one package at a time with `npm approve-scripts <pkg>`, which the gate triages.",

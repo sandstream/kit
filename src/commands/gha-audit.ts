@@ -2,8 +2,32 @@
 import { c } from "../utils/colors.js";
 import { hasFlag } from "../utils/flags.js";
 
+const FAILED_RUNS = 100;
+
+/** `--never-failed`: a list for a person, so only a missing answer gives a failing exit code. */
+async function neverFailed(jsonMode: boolean): Promise<boolean> {
+  const { originReader } = await import("../branch-protection-audit.js");
+  const { neverFailedChecks, neverFailedLines } = await import("../ci-never-failed.js");
+  let error: string;
+  try {
+    const origin = await originReader(process.cwd());
+    if (typeof origin !== "string") {
+      const found = await neverFailedChecks(origin.base, origin.read, FAILED_RUNS);
+      console.log(jsonMode ? JSON.stringify(found, null, 2) : neverFailedLines(found).join("\n"));
+      return true;
+    }
+    error = origin;
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e);
+  }
+  if (jsonMode) console.log(JSON.stringify({ error }, null, 2));
+  else console.error(`kit gha-audit --never-failed: could not read the runs: ${error}`);
+  return false;
+}
+
 export async function cmdGhaAudit(): Promise<boolean> {
   const jsonMode = hasFlag(process.argv, "--json");
+  if (hasFlag(process.argv, "--never-failed")) return neverFailed(jsonMode);
   const { runPipelineAudit } = await import("../ci-audit.js");
   const { runBranchProtectionAudit } = await import("../branch-protection-audit.js");
   const { runActionAdvisories } = await import("../gha-action-advisories.js");

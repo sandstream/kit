@@ -30,13 +30,12 @@ import {
   ownerRepoArg,
   runnerPluginInstall,
 } from "./install-gate-repos.js";
-import { readSkills } from "./install-gate-skills.js";
+import { readSkills, skillsPlan } from "./install-gate-skills.js";
 import {
-  mergeSources,
   noteSkillsCommand,
   noteSkillsWords,
   skillsCliInstall,
-  type SkillSource,
+  type SkillsCommand,
 } from "./skill-sources.js";
 import {
   binBase,
@@ -140,8 +139,8 @@ export interface InstallProbe {
   requirementSegments: BareSegment[];
   /** Fetches chained into an extract, chmod, run or PATH move: install-gate-release.ts. */
   releaseChains?: ReleaseChain[];
-  /** What a Skills CLI command installs, whose files are read: install-gate-skills.ts. */
-  skills?: SkillSource[];
+  /** Skills CLI commands that fetch skills, whose files are read: install-gate-skills.ts. */
+  skills?: SkillsCommand[];
   /** What a segment fetches that no triage reads (nixpkgs, an image by tag): a note, never a refusal. */
   notes: string[];
 }
@@ -1260,21 +1259,28 @@ async function gateVerdict(
   const binRefused = npxBinRefusal(probe, shadowed, cwd); // a bin named after another package
   if (binRefused) return untriaged(binRefused);
   const refs = probe.refs.filter((ref) => !shadowed.some((name) => refIsBareName(ref, name)));
-  return triageWithSkills(refs, mergeSources(probe.skills ?? []), deps);
+  return triageWithSkills(refs, probe.skills ?? [], command, deps, cwd);
 }
 
 /** Triage the registry targets and repositories, then read the skills a Skills CLI command fetches. */
 async function triageWithSkills(
   refs: string[],
-  sources: SkillSource[],
+  skills: SkillsCommand[],
+  command: string,
   deps?: GateDeps,
+  cwd?: string,
 ): Promise<BashGateVerdict> {
-  const verdict = await triageRefs(refs, deps);
+  const plan = skillsPlan(skills, command, cwd);
+  if ("refused" in plan) return refused({ reason: plan.refused, refusal: "unread skill files" });
+  const { sources } = plan;
+  const verdict = await triageRefs([...refs, ...sources.map((s) => `github:${s.repo}`)], deps);
   if (verdict.block || sources.length === 0) return verdict;
   const read = await readSkills(sources, deps);
   const checked = [...verdict.checked, ...read];
   const bad = read.find((v) => v.decision === "blocked");
-  return bad ? untriaged(bad.reason, checked) : { ...verdict, checked };
+  return bad
+    ? refused({ reason: bad.reason, refusal: "unread skill files" }, checked)
+    : { ...verdict, checked };
 }
 
 /** Triage each registry target in turn; the first blocked one blocks the command. */

@@ -1,34 +1,39 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mergeSources, installedSources, skillSource, sourceLabel } from "./skill-sources.js";
+import { mergeSources, skillsCommand, skillSource, sourceLabel } from "./skill-sources.js";
 
-const read = (line: string) => installedSources(line.split(" "));
+const read = (line: string) => skillsCommand(line.split(" "));
 
-describe("installedSources", () => {
+describe("skillsCommand", () => {
   it("reads the sources and the picked skills of an add", () => {
-    assert.deepEqual(read("add owner/repo"), [{ repo: "owner/repo" }]);
+    assert.deepEqual(read("add owner/repo")?.sources, [{ repo: "owner/repo" }]);
     for (const line of [
       "add owner/repo --skill one two -y",
       "add owner/repo -gs one two",
       "a --skill=one --skill=two owner/repo",
     ])
-      assert.deepEqual(read(line), [{ repo: "owner/repo", names: ["one", "two"] }], line);
-    assert.deepEqual(read("use https://github.com/owner/repo/tree/v1/skills/x%20y"), [
+      assert.deepEqual(read(line)?.sources, [{ repo: "owner/repo", names: ["one", "two"] }], line);
+    assert.deepEqual(read("use https://github.com/owner/repo/tree/v1/skills/x%20y")?.sources, [
       { repo: "owner/repo", ref: "v1", path: "skills/x y" },
     ]);
   });
 
-  it("leaves commands that install no source", () => {
-    for (const line of [
-      "check",
-      "update one",
-      "list",
-      "remove one",
-      "find owner/repo",
-      "init",
-      "sync",
-      "",
-    ])
+  it("reads an update, its names and its scope", () => {
+    const update = read("update one two -g --source owner/repo");
+    assert.equal(update?.kind, "update");
+    assert.deepEqual(update?.names, ["one", "two"]);
+    assert.deepEqual([update?.global, update?.project], [true, false]);
+    assert.equal(read("upgrade --discover -yp")?.discover, true);
+    assert.equal(read("upgrade --discover -yp")?.project, true);
+  });
+
+  it("reads an install without a source as a restore", () => {
+    for (const line of ["install", "i -y", "experimental_install"])
+      assert.equal(read(line)?.kind, "restore", line);
+  });
+
+  it("leaves commands that fetch nothing", () => {
+    for (const line of ["check", "list", "remove one", "find owner/repo", "init", "sync", ""])
       assert.equal(read(line), null, line);
   });
 });
