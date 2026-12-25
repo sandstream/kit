@@ -66,12 +66,12 @@ describe("recall receipts", () => {
 
   it("skip a broken line, keep one older file, and write none in read-only mode", () => {
     writeFileSync(file(), `{"cut\n${"x".repeat(1_000_001)}\n`);
-    writeReceipt("exact", [], { limit: 0, quarantined: 0 });
-    assert.equal(readReceipts().length, 1);
+    for (const _ of [1, 2]) writeReceipt("exact", [], { limit: 0, quarantined: 0 });
+    assert.equal(readReceipts().length, 2, "one in the older file, one in the new");
     assert.ok(readFileSync(file(), "utf8").length < 1000);
     process.env.KIT_READ_ONLY = "1";
     writeReceipt("exact", [], { limit: 0, quarantined: 0 });
-    assert.equal(readReceipts().length, 1);
+    assert.equal(readReceipts().length, 2);
   });
 });
 

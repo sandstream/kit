@@ -89,20 +89,18 @@ export function briefAccount(kinds: [string, number, number][], characters: numb
   return `Shown: ${parts.join(", ")} (${characters} characters).`;
 }
 
-/** Append through one open file, so the size checked is the size of the file written to. */
+/** Append one line; a file that is then past the limit becomes `.1`, and the next line starts anew. */
 function appendLine(path: string, line: string): void {
-  let fd = openSync(path, "a", 0o600);
+  const fd = openSync(path, "a", 0o600);
+  let size = 0;
   try {
-    if (fstatSync(fd).size > MAX_BYTES) {
-      closeSync(fd); // Windows does not rename an open file
-      renameSync(path, `${path}.1`);
-      fd = openSync(path, "a", 0o600);
-    }
     if (fstatSync(fd).size === 0) secureFile(path);
     writeSync(fd, line);
+    size = fstatSync(fd).size;
   } finally {
-    closeSync(fd);
+    closeSync(fd); // before the rename: Windows does not rename an open file
   }
+  if (size > MAX_BYTES) renameSync(path, `${path}.1`);
 }
 
 /** Append one receipt. Never throws. */
