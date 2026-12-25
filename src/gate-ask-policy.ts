@@ -16,13 +16,13 @@ import { matchesCommandRule, projectRefusal, type RefusalRule } from "./project-
 
 const KEY_SET = /\b(?:ask_commands|refuse_commands)\b/;
 
-export interface LoadedRules {
+interface LoadedRules {
   ask: readonly string[];
   refuse: readonly RefusalRule[];
 }
 
 /** Load the project's command rules from `.kit.toml`. `"config-error"` fails closed on a parse error. */
-export async function loadCommandRules(dir: string): Promise<LoadedRules | "config-error"> {
+async function loadCommandRules(dir: string): Promise<LoadedRules | "config-error"> {
   const path = join(dir, ".kit.toml");
   const text = await readFile(path, "utf8").catch(() => "");
   if (!KEY_SET.test(text)) return { ask: [], refuse: [] };
@@ -69,6 +69,34 @@ function emitAskReply(reply: ReturnType<typeof resolveGateAskReply>): true {
   return true;
 }
 
+/** Refuse the first command one of the project's rules names, with the project's message. */
+async function refuseByProjectRule(
+  commands: readonly string[],
+  rules: readonly RefusalRule[],
+  call: { format: string; sessionId: string | undefined; cwd: string },
+): Promise<boolean> {
+  const hit = commands
+    .map((command) => ({ command, rule: projectRefusal(command, rules) }))
+    .find((c) => c.rule);
+  if (!hit?.rule) return false;
+  const { command, rule } = hit;
+  const reason = `kit gate-bash: BLOCKED by this project's rule "${rule.command}": ${rule.message}`;
+  const reply = resolveGateAskReply({
+    command,
+    reason,
+    format: call.format,
+    baseOutcome: "deny",
+  });
+  await auditAskDecision(call.cwd, "gate-ask-denied", {
+    command_hash: reply.commandHash,
+    channel: null,
+    matched_pattern: rule.command,
+    reason: "project-rule",
+    ...(call.sessionId ? { session_id: call.sessionId } : {}),
+  });
+  return emitAskReply(reply);
+}
+
 /**
  * Evaluate `[policy].ask_commands` after hard deny rules have passed.
  * Returns `false` when no rule matched; returns `true` (or exits 2) when an ask/deny was emitted.
@@ -96,20 +124,7 @@ export async function maybeAskGateBash(
     });
     return emitAskReply(reply);
   }
-  for (const command of commands) {
-    const rule = projectRefusal(command, rules.refuse);
-    if (!rule) continue;
-    const reason = `kit gate-bash: BLOCKED by this project's rule "${rule.command}": ${rule.message}`;
-    const reply = resolveGateAskReply({ command, reason, format, baseOutcome: "deny" });
-    await auditAskDecision(cwd, "gate-ask-denied", {
-      command_hash: reply.commandHash,
-      channel: null,
-      matched_pattern: rule.command,
-      reason: "project-rule",
-      ...(sessionId ? { session_id: sessionId } : {}),
-    });
-    return emitAskReply(reply);
-  }
+  if (await refuseByProjectRule(commands, rules.refuse, { format, sessionId, cwd })) return true;
   for (const command of commands) {
     const matched = matchAskCommand(command, rules.ask);
     if (!matched) continue;
