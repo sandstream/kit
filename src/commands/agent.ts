@@ -131,6 +131,10 @@ async function installAndPrintBrokerGates(): Promise<void> {
   }
   const { installBrokerGatesCodex } = await import("../agent-config-codex-egress.js");
   printGateInstall({ agent: "Codex", result: await installBrokerGatesCodex() });
+  const net = await import("../agent-config-network.js");
+  const domains = await net.installSandboxDomains();
+  for (const line of net.describeSandboxDomains(domains)) console.log(`    ${line}`);
+  if (domains.action === "failed") process.exitCode = 1;
   const { UNGATED_FETCH_TOOLS } = await import("../broker/fetch-tool.js");
   console.log(`    ${c.yellow}!${c.reset} ${c.dim}${UNGATED_FETCH_TOOLS}.${c.reset}`);
 }
