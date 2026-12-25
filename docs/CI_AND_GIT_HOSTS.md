@@ -80,3 +80,11 @@ When running kit inside an ephemeral Linux container (for example a Claude Code 
 
 [push rule]: https://docs.gitlab.com/ee/user/project/repository/push_rules.html
 [pre-receive hook]: https://docs.gitlab.com/ee/administration/server_hooks.html
+
+## Checks that never failed
+
+`kit gha-audit --never-failed` lists the GitHub Actions checks on the newest pull request that failed in none of the last 100 failed workflow runs.
+Such a check may guard something nobody has broken, or it may be unable to fail; a green tick looks the same for both.
+It is a list to read, not a verdict, and it does not change the exit code. Exit 1 means GitHub could not be read.
+It uses the same [GitHub access](./COMMANDS.md#branch-protection-access-for-kit-gha-audit) as the rest of `kit gha-audit`. `--json` prints the names, the number of runs and their dates.
+Not counted: a run that failed and then passed on a re-run, and checks from apps other than GitHub Actions.
