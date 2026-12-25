@@ -183,6 +183,11 @@ export const NEXT_STEPS = {
     person: "who can access or change the repository is the owner's decision",
   },
 
+  "deletes or hands over a repository or release": {
+    // Issues, stars and forks go with a repository, and a published release has users.
+    person: "a deleted repository or release cannot be put back as it was",
+  },
+
   // Changes to the machine's own security (ca-trust-store, install-gate-tamper, install-gate-persistence).
   "installs a remote-access agent": {
     // Remote access hands control of the machine to someone outside the session (install-gate-remote-access).

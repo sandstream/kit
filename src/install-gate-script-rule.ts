@@ -52,6 +52,7 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   "changes a configuration variable": "refuse",
   "runs or switches a workflow": "refuse",
   "changes who can access or change the repository": "refuse",
+  "deletes or hands over a repository or release": "refuse",
   "cloud metadata service": "refuse",
   "env file sent as data": "refuse",
   "credential store sent as data": "refuse",

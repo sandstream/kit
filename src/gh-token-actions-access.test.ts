@@ -161,3 +161,30 @@ describe("GitHub token actions: access changes through the compiled gate, per ha
     });
   }
 });
+
+describe("gate-bash: removing a repository or a release", () => {
+  const REMOVE = "deletes or hands over a repository or release";
+  it("refuses each way to do it, and leaves reads and topic branches alone", () => {
+    for (const command of [
+      "gh repo delete o/r --yes",
+      "gh -R o/r repo delete",
+      "gh repo archive o/r",
+      "gh release delete v1 --cleanup-tag",
+      "gh release delete-asset v1 a.zip",
+      "gh api -X DELETE repos/o/r",
+      "gh api -X DELETE repos/o/r/releases/12",
+      "gh api -X DELETE repos/o/r/git/refs/heads/main",
+      "gh api repos/o/r/transfer -f new_owner=x",
+    ])
+      assert.equal(ghTokenAction(command)?.kind, REMOVE, command);
+    for (const command of [
+      "gh repo view o/r",
+      "gh repo clone o/delete",
+      "gh release list",
+      "gh api repos/o/r",
+      "gh api -X DELETE repos/o/r/git/refs/heads/topic",
+      "gh api -X DELETE repos/o/r/issues/comments/1",
+    ])
+      assert.equal(ghTokenAction(command), null, command);
+  });
+});
