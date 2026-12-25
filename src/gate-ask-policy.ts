@@ -1,5 +1,6 @@
 /**
- * Project-configured `[policy].ask_commands` wiring for `kit gate-bash` (ADR-0010).
+ * Project-configured `[policy].ask_commands` (ADR-0010) and `[policy].refuse_commands` for
+ * `kit gate-bash`. A refusal is checked first, so a command in both lists is refused.
  *
  * Runs strictly AFTER all hard deny rules (`refuseTrail`, `gateSettingsCommandRefusal`,
  * `decideBashGate`), so configuration can only tighten `allow -> ask` and can never loosen a
@@ -11,54 +12,38 @@ import { writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveGateAskReply } from "./gate-ask.js";
-import { shellPipelines, shellWords, shellWordValue } from "./install-gate-words.js";
+import { matchesCommandRule, projectRefusal, type RefusalRule } from "./project-command-rules.js";
 
-const KEY_SET = /^\s*ask_commands\s*=/m;
-const ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const KEY_SET = /\b(?:ask_commands|refuse_commands)\b/;
 
-/** Load `[policy].ask_commands` from `.kit.toml`. Returns `"config-error"` fail-closed on parse error. */
-export async function loadAskCommands(dir: string): Promise<readonly string[] | "config-error"> {
+export interface LoadedRules {
+  ask: readonly string[];
+  refuse: readonly RefusalRule[];
+}
+
+/** Load the project's command rules from `.kit.toml`. `"config-error"` fails closed on a parse error. */
+export async function loadCommandRules(dir: string): Promise<LoadedRules | "config-error"> {
   const path = join(dir, ".kit.toml");
   const text = await readFile(path, "utf8").catch(() => "");
-  if (!KEY_SET.test(text)) return [];
+  if (!KEY_SET.test(text)) return { ask: [], refuse: [] };
   const { loadConfig } = await import("./config.js");
   try {
-    const raw = (await loadConfig(path)).policy?.ask_commands ?? [];
-    return raw.map((entry) => entry.trim()).filter(Boolean);
+    const { ask_commands = [], refuse_commands = [] } = (await loadConfig(path)).policy ?? {};
+    return { ask: ask_commands.map((e) => e.trim()).filter(Boolean), refuse: refuse_commands };
   } catch {
     return "config-error";
   }
 }
 
-function stageTokens(stage: string): string[] {
-  const words = shellWords(stage);
-  let start = 0;
-  while (start < words.length && ENV_ASSIGN_RE.test(words[start]!)) start++;
-  return words.slice(start).map((w) => shellWordValue(w).toLowerCase());
+/** The `ask_commands` half of {@link loadCommandRules}. */
+export async function loadAskCommands(dir: string): Promise<readonly string[] | "config-error"> {
+  const rules = await loadCommandRules(dir);
+  return rules === "config-error" ? rules : rules.ask;
 }
 
-function tokensMatchPrefix(tokens: readonly string[], prefix: readonly string[]): boolean {
-  if (prefix.length === 0 || tokens.length < prefix.length) return false;
-  for (let i = 0; i < prefix.length; i++) {
-    if (tokens[i] !== prefix[i]) return false;
-  }
-  return true;
-}
-
-/** First configured `[policy].ask_commands` prefix matched by any pipeline stage, or null. Pure. */
+/** First configured `[policy].ask_commands` entry the command runs, through any carrier, or null. Pure. */
 export function matchAskCommand(command: string, patterns: readonly string[]): string | null {
-  const parsed = patterns
-    .map((raw) => ({ raw, tokens: raw.trim().toLowerCase().split(/\s+/).filter(Boolean) }))
-    .filter((entry) => entry.tokens.length > 0);
-  if (parsed.length === 0) return null;
-  for (const stages of shellPipelines(command)) {
-    for (const stage of stages) {
-      const tokens = stageTokens(stage);
-      const hit = parsed.find((p) => tokensMatchPrefix(tokens, p.tokens));
-      if (hit) return hit.raw;
-    }
-  }
-  return null;
+  return patterns.find((pattern) => matchesCommandRule(command, pattern)) ?? null;
 }
 
 async function auditAskDecision(
@@ -94,11 +79,12 @@ export async function maybeAskGateBash(
   sessionId: string | undefined,
   cwd = process.cwd(),
 ): Promise<boolean> {
-  const patterns = await loadAskCommands(cwd);
-  if (patterns === "config-error") {
+  const rules = await loadCommandRules(cwd);
+  if (rules === "config-error") {
     const reply = resolveGateAskReply({
       command: commands[0] ?? "",
-      reason: "kit gate-bash: .kit.toml sets [policy].ask_commands but failed to parse",
+      reason:
+        "kit gate-bash: .kit.toml sets [policy].ask_commands or refuse_commands but failed to parse",
       format,
       baseOutcome: "deny",
     });
@@ -111,7 +97,21 @@ export async function maybeAskGateBash(
     return emitAskReply(reply);
   }
   for (const command of commands) {
-    const matched = matchAskCommand(command, patterns);
+    const rule = projectRefusal(command, rules.refuse);
+    if (!rule) continue;
+    const reason = `kit gate-bash: BLOCKED by this project's rule "${rule.command}": ${rule.message}`;
+    const reply = resolveGateAskReply({ command, reason, format, baseOutcome: "deny" });
+    await auditAskDecision(cwd, "gate-ask-denied", {
+      command_hash: reply.commandHash,
+      channel: null,
+      matched_pattern: rule.command,
+      reason: "project-rule",
+      ...(sessionId ? { session_id: sessionId } : {}),
+    });
+    return emitAskReply(reply);
+  }
+  for (const command of commands) {
+    const matched = matchAskCommand(command, rules.ask);
     if (!matched) continue;
     const reply = resolveGateAskReply({
       command,

@@ -193,6 +193,7 @@
         "src/policy",
         "src/portable",
         "src/profile/",
+        "src/project-command-rules.ts",
         "src/rbac/",
         "src/read-only",
         "src/refusal",

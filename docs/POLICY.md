@@ -139,3 +139,22 @@ Signed org **bundles** (packaging the policy + signer manifest for drop-in) are
 Phase 2 depth. RBAC keyed to identity ships as the `[rbac]` table in the signed policy
 (see [CONTROL_PLANE.md](./CONTROL_PLANE.md)); it is validated and distributed, not yet enforced by
 any command.
+
+## Commands your project refuses: `[[policy.refuse_commands]]`
+
+```toml
+[[policy.refuse_commands]]
+command = "terraform apply"
+message = "Open a pull request; the pipeline applies it."
+refused = ["terraform -chdir=prod apply"]
+allowed = ["terraform plan"]
+```
+
+`kit gate-bash` refuses the command and gives the agent your message. The first word is the program; the
+next words must follow in order, and options may stand between them. Wrappers such as `bash -c` and `sudo`
+are read through. A rule needs at least one case on each side, or `.kit.toml` does not load, and a
+`.kit.toml` that sets the key and does not load refuses every command. `kit check` runs the cases and fails
+when one no longer holds. `[policy].ask_commands` uses the same matching and asks a person instead.
+
+Limits: a word held in a shell variable (`make $x`) is not matched, and `.kit.toml` is unsigned, so an
+agent that can edit it can remove a rule. The change shows in the diff.

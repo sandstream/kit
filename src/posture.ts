@@ -118,6 +118,16 @@ const SWITCHES: [string, (c: Config) => boolean, string][] = [
   ],
 ];
 
+function refusedCommandItems(config: Config): PostureItem[] {
+  return (config.policy?.refuse_commands ?? []).map((rule) =>
+    configItem(
+      `policy.refuse_commands.${rule.command}`,
+      `An agent does not run \`${rule.command}\`.`,
+      "policy.refuse_commands",
+    ),
+  );
+}
+
 function agentWriteItems(config: Config): PostureItem[] {
   const writes = Object.entries(config.policy?.agent_writes ?? {});
   return writes
@@ -209,6 +219,7 @@ function configRules(config: Config): PostureItem[] {
   return [
     ...switches,
     ...agentWriteItems(config),
+    ...refusedCommandItems(config),
     ...coolingItems(config),
     ...accessItems(config),
     ...limitItems(config),
