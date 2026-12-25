@@ -11,8 +11,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isDirectoryValueFlag } from "./install-gate-flags.js";
+import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
 import { TRIAGE_LOG_FILE, TRIAGE_MAX_AGE_DAYS } from "./triage-receipt.js";
 
 export interface BareVerdict {
@@ -95,6 +96,64 @@ export function installDirectory(command: string, cwd: string, segments: BareSeg
     return next ? { dir: next } : { unresolved: `directory flag ${value ?? "without a value"}` };
   }
   return { dir };
+}
+
+const NAMES_CD = /(?:^|[\s;&|(])(?:cd|pushd|popd)(?:\s|$)/;
+/** Runs a `cd` more than once, or somewhere else than where it stands. */
+const REPEATS = /\b(?:for|while|until|function|eval|xargs|trap)\b|\(\s*\)/;
+const MAX_DIRECTORIES = 8;
+
+/** The one literal directory a `cd` in `segment` goes to, null for no `cd`, undefined when unread. */
+function cdIn(segment: string): string | null | undefined {
+  if (!NAMES_CD.test(segment)) return null;
+  const words = shellWords(segment.replace(/^[\s({!]+|[\s)}]+$/g, "")).map(shellWordValue);
+  const path = words[1] ?? "";
+  return words[0] === "cd" && words.length === 2 && !path.startsWith("-") ? path : undefined;
+}
+
+/**
+ * Every directory a package-less install can run in when a `cd` stands after other commands
+ * (`ls && cd app && npm ci`). A `cd` can fail, and a subshell ends, so the directory before it counts
+ * as well as the one after it, and each of them has to pass.
+ */
+function reachedDirectories(command: string, cwd: string): string[] | null {
+  const found = new Set([cwd]);
+  for (const segment of shellSegments(command)) {
+    const path = cdIn(segment);
+    if (path === null) continue;
+    if (path === undefined || (REPEATS.test(command) && !isAbsolute(path))) return null;
+    for (const from of [...found]) {
+      const to = literalPath(path, from);
+      if (!to) return null;
+      found.add(to);
+    }
+    if (found.size > MAX_DIRECTORIES) return null;
+  }
+  return [...found];
+}
+
+/** Does `command` make `dir` with `git worktree add`? It then holds this repository's own files. */
+function isNewWorktree(command: string, dir: string, cwd: string): boolean {
+  return shellSegments(command).some((segment) => {
+    const words = shellWords(segment).map(shellWordValue);
+    const at = words.indexOf("worktree");
+    if (words[0] !== "git" || at < 0 || words[at + 1] !== "add") return false;
+    return words.slice(at + 2).some((word) => literalPath(word, cwd) === dir);
+  });
+}
+
+/** `checkBareInstall` for a command whose `cd` does not lead: in every directory it can reach. */
+function checkReached(command: string, cwd: string, segments: BareSegment[]): BareVerdict | null {
+  const dirs = MOVES_NPM.test(command) ? null : reachedDirectories(command, cwd);
+  if (!dirs || dirs.length < 2) return null;
+  for (const dir of dirs) {
+    if (isNewWorktree(command, dir, cwd)) continue;
+    if (!existsSync(dir))
+      return refusal(dir, "the folder does not exist yet, so it cannot be read");
+    const verdict = checkBareInstall("", dir, segments);
+    if (verdict.block) return verdict;
+  }
+  return { block: false, reason: "every folder the command can reach passes" };
 }
 
 function isTracked(dir: string): boolean {
@@ -268,6 +327,8 @@ export function checkBareInstall(
 ): BareVerdict {
   const where = installDirectory(command, cwd, segments);
   if ("unresolved" in where) {
+    const reached = NAMES_CD.test(command) ? checkReached(command, cwd, segments) : null;
+    if (reached) return reached;
     return refusal(cwd, `cannot tell which directory is installed (${where.unresolved})`);
   }
   const { dir } = where;

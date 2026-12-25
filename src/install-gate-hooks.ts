@@ -95,6 +95,17 @@ function commitCluster(token: string): "skips" | "value" | null {
   return null;
 }
 
+/**
+ * Subcommands no commit check of kit's hangs on. With the hooks turned off they do less, which is how
+ * a repository nobody has read should be cloned. A folder of hooks is still refused: git would run it.
+ */
+const RUNS_NO_CHECK = new Set(
+  "blame cat-file clone diff fetch init log ls-files ls-remote rev-parse show sparse-checkout status".split(
+    " ",
+  ),
+);
+const HOOKS_OFF = /^core\.hookspath=(?:\/dev\/null|nul)?$/i;
+
 /** A `core.hooksPath` override among one global option and its value, or null. */
 function globalOptionBypass(option: string, value: string): string | null {
   if (option === "-c" && isHooksPathKey(value.split("=")[0]!)) return "git -c core.hooksPath";
@@ -117,15 +128,26 @@ function noVerifyBypass(sub: string, rest: string[]): string | null {
   return null;
 }
 
-function gitBypass(args: string[]): string | null {
-  let i = 0;
-  for (; i < args.length && args[i]!.startsWith("-"); i++) {
-    const found = globalOptionBypass(args[i]!, args[i + 1] ?? "");
-    if (found) return found;
-    if (GIT_VALUE_OPTIONS.has(args[i]!)) i++;
+/** The global options before git's subcommand: where it stands, and a hooks override it may not have. */
+function readGlobals(args: string[]): { at: number; override: string | null } {
+  let at = 0;
+  let override: string | null = null;
+  let off = true;
+  for (; at < args.length && args[at]!.startsWith("-"); at++) {
+    const [option, value] = [args[at]!, args[at + 1] ?? ""];
+    const found = globalOptionBypass(option, value);
+    if (found) off &&= HOOKS_OFF.test(option === "-c" ? value : option.slice(2));
+    override ??= found;
+    if (GIT_VALUE_OPTIONS.has(option)) at++;
   }
-  const sub = args[i] ?? "";
-  const rest = args.slice(i + 1);
+  return { at, override: off && RUNS_NO_CHECK.has(args[at] ?? "") ? null : override };
+}
+
+function gitBypass(args: string[]): string | null {
+  const { at, override } = readGlobals(args);
+  if (override) return override;
+  const sub = args[at] ?? "";
+  const rest = args.slice(at + 1);
   if (sub === "config") {
     const reads = rest.some((a) => /^(--get|--get-all|--get-regexp|-l|--list|get|list)$/.test(a));
     return !reads && rest.some(isHooksPathKey) ? "git config core.hooksPath" : null;

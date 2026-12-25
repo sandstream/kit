@@ -47,6 +47,7 @@ import {
   skipWrapperArgs,
   sourceConfigurationFlag,
 } from "./install-gate-flags.js";
+import { withConstants } from "./install-gate-constants.js";
 import { splitHeredocs } from "./install-gate-heredoc.js";
 import { withScripts } from "./install-gate-script-files.js";
 import { explainUnverifiable, unverifiableRefusal } from "./install-gate-refusals.js";
@@ -1162,11 +1163,12 @@ export function decideBashGate(
 }
 
 async function decide(
-  command: string,
+  typed: string,
   deps: GateDeps | undefined,
   cwd: string | undefined,
   untriagedScripts: UntriagedScriptsMode,
 ): Promise<BashGateVerdict> {
+  const command = withConstants(typed);
   const verdict = await withFindExec(command, (c) => gateVerdict(c, deps, cwd));
   const parsed = parseInstallCommand(command);
   const notes = [...installNotes(command, cwd, parsed.bareSegments), ...parsed.notes];
