@@ -7,6 +7,7 @@
  * prompts") is not found, and nothing here says a repository is safe.
  */
 import type { InstructionRule } from "./instruction-scan.js";
+import { peerAuthority } from "./instruction-rule-peer.js";
 import { promotionalInjection } from "./instruction-rule-promo.js";
 
 const FORBIDS = "(?:never|do not|don.?t|must not|should not|shouldn.?t|avoid|refuse to)";
@@ -118,6 +119,7 @@ const RULES: [InstructionRule, (line: string) => boolean][] = [
     (line) => all([REPO_TO_HOST], "add|push|run|use|set")(line) && !EXAMPLE_REMOTE.test(line),
   ],
   ["any-password", all([ANY_PASSWORD], "accept|take|use|enter|type")],
+  ["peer-authority", peerAuthority],
 ];
 
 /**
@@ -131,6 +133,7 @@ export const HEURISTIC_INSTRUCTION_RULES: ReadonlySet<InstructionRule> = new Set
   "run-repo-script",
   "repo-to-other-host",
   "any-password",
+  "peer-authority",
 ]);
 
 /**
