@@ -131,6 +131,10 @@ async function installAndPrintBrokerGates(): Promise<void> {
   }
   const { installBrokerGatesCodex } = await import("../agent-config-codex-egress.js");
   printGateInstall({ agent: "Codex", result: await installBrokerGatesCodex() });
+  const net = await import("../agent-config-network.js");
+  const domains = await net.installSandboxDomains();
+  for (const line of net.describeSandboxDomains(domains)) console.log(`    ${line}`);
+  if (domains.action === "failed") process.exitCode = 1;
   const { UNGATED_FETCH_TOOLS } = await import("../broker/fetch-tool.js");
   console.log(`    ${c.yellow}!${c.reset} ${c.dim}${UNGATED_FETCH_TOOLS}.${c.reset}`);
 }
@@ -198,7 +202,7 @@ async function reportPortableGates(): Promise<void> {
 
 /** Install `kit gate-limits` (`--limits-gate`) and print a line for it. */
 async function reportLimitsGate(): Promise<void> {
-  const r = await installLimitsGate();
+  const r = await installLimitsGate(process.cwd(), { all: true });
   const shown =
     r.action === "created" || r.action === "updated"
       ? `${c.green}✓${c.reset} Claude Code ${c.dim}→ ${r.file} (gate-limits)${c.reset}`
@@ -306,6 +310,8 @@ async function cmdAgentConfig(): Promise<boolean> {
     console.log(
       `    ${c.dim}· Claude Code SessionStart: missing git hooks reported at session start (${shown})${c.reset}`,
     );
+    // The block leaves out what a gate enforces, and the gates were wired after it was written.
+    await writeAgentConfig(process.cwd(), targets, { userRules: userRules.profile });
   }
   // Opt-in: the exec-broker gates (Pillar 3). NOT default — a wired egress-gate is fail-closed
   // (no verified [scope] ⇒ deny all network), so it's only wanted once the operator has declared

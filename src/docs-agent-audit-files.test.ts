@@ -15,9 +15,35 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { userMcpRows } from "./agent-audit-user-mcp.js";
 import { unreadUserMcpConfigs } from "./agent-unread-surfaces.js";
-import { pathsReadBy, projectRel } from "./utils/harness-paths.js";
+import { pathsReadBy, projectRel, shownPath } from "./utils/harness-paths.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+it("lists each skill folder under its agent and scope in the feature reference", () => {
+  const features = readFileSync(resolve(root, "docs", "FEATURES.md"), "utf8");
+  const section = features.split("### Skill folders in the audit")[1]?.split(/^#/m)[0] ?? "";
+  const documented = section.split("\n").flatMap((line) => {
+    const [, agent, project, user] = line.split("|").map((cell) => cell.trim());
+    if (!agent || !project || !user) return [];
+    return [project, user].flatMap((cell, index) =>
+      [...cell.matchAll(/`([^`]+)`/g)].map(([, path]) => [
+        agent,
+        index === 0 ? "project" : "user",
+        path,
+      ]),
+    );
+  });
+  const expected = pathsReadBy("skill-posture", { surface: "skills" }).map((entry) => [
+    entry.harness,
+    entry.base === "project" ? "project" : "user",
+    shownPath(entry, "$CODEX_HOME"),
+  ]);
+  assert.deepEqual(documented.sort(), expected.sort());
+  assert.doesNotMatch(
+    features,
+    /Project skill folders other harnesses load and the audit does not read/,
+  );
+});
 
 /** The config files `kit agent-audit` reads: the table's project MCP and hook files. */
 function auditedConfigFiles(): string[] {

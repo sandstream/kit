@@ -83,7 +83,28 @@ export function parseResult(stdout) {
   const out = result.structured_output;
   if (!out || !["pass", "block"].includes(out.verdict) || !Array.isArray(out.findings))
     throw new Error("model review returned no valid verdict");
-  return { verdict: out.verdict, summary: String(out.summary ?? ""), findings: out.findings };
+  return {
+    verdict: out.verdict,
+    summary: String(out.summary ?? ""),
+    findings: out.findings,
+    served: Object.keys(result.modelUsage ?? {}),
+  };
+}
+
+/**
+ * Which model the review may be attributed to. A safety classifier can hand the request to an
+ * earlier model, and the CLI then still reports success, so the requested name alone can be false.
+ * `modelUsage` names every model that was called. Names match exactly or as the dated snapshot of
+ * the requested alias. Pure.
+ */
+export function modelLabel(requested, served) {
+  if (served.length === 0)
+    return `${requested} requested; the CLI did not say which model answered`;
+  const isRequested = (name) =>
+    name === requested ||
+    (name.startsWith(`${requested}-`) && /^\d{8}$/.test(name.slice(requested.length + 1)));
+  if (served.every(isRequested)) return requested;
+  return `${requested} requested; models called: ${served.join(", ")}`;
 }
 
 /** Run the review. Only PATH, an empty HOME and the subscription token reach the CLI. */
@@ -110,7 +131,8 @@ export function runModelReview({
       maxBuffer: 20 * 1024 * 1024,
     });
     if (run.error) throw new Error(`model review could not run: ${run.error.message}`);
-    return { model, ...parseResult(run.stdout) };
+    const { served, ...review } = parseResult(run.stdout);
+    return { model: modelLabel(model, served), ...review };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

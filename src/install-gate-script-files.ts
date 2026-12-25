@@ -32,7 +32,7 @@
  */
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, isAbsolute, join, relative } from "node:path";
 import { HEREDOC_SHELL_CONSUMER, splitHeredocs } from "./install-gate-heredoc.js";
 import {
   UNREADABLE_NESTING,
@@ -43,9 +43,16 @@ import type { Refusal, RefusalClass } from "./install-gate-next-step.js";
 import { withRememberedStatus } from "./install-gate-rm-dirty.js";
 import type { Scope } from "./install-gate-script-paths.js";
 import { cutToSize, readScript, type ScriptRead } from "./install-gate-script-read.js";
-import { SCRIPT_NAME, scriptRefs, type ScriptRef } from "./install-gate-script-refs.js";
+import {
+  lastWrite,
+  SCRIPT_NAME,
+  scriptRefs,
+  type ScriptRef,
+  type Written,
+} from "./install-gate-script-refs.js";
 import { asScriptFile, readingScriptFile } from "./install-gate-script-rule.js";
-import { withVariables } from "./install-gate-shell-vars.js";
+import { copiesOf } from "./install-gate-launchers.js";
+import { withWholeValues } from "./install-gate-shell-vars.js";
 import { markOwnTemp } from "./install-gate-script-temp.js";
 import { plainScript, withoutUncalled } from "./install-gate-script-text.js";
 import type { FileChange } from "./install-gate-script-writes.js";
@@ -115,13 +122,16 @@ export function takeHeredocs(command: string): { text: string; written: string[]
 }
 
 /** What changes the file before the shell runs it, when kit does not know its new text, or null. */
-function changedFirst(ref: ScriptRef, missing: boolean): FileChange | null {
+function changedFirst(ref: ScriptRef, depth: number, read: ScriptRead["kind"]): FileChange | null {
   const change = ref.changed;
   if (!change || change.body !== null) return null;
+  // `echo … >> x`: kit has read the file and what is added. Typed, that stays a refusal.
+  if (depth > 0 && change.added !== undefined && read === "text") return null;
   // `tar xzf t.tgz && ./tool`, `curl -o tool … && ./tool`: a program from an archive or a download,
   // which needs a triage receipt of its own (install-gate-release).
   const fetched = change.path === null || change.by === "curl" || change.by === "wget";
-  if (missing && fetched && ref.use === "direct" && !SCRIPT_NAME.test(ref.path!)) return null;
+  if (read === "missing" && fetched && ref.use === "direct" && !SCRIPT_NAME.test(ref.path!))
+    return null;
   return change;
 }
 
@@ -134,11 +144,14 @@ function onPath(ref: ScriptRef): string {
   return dirs.map((d) => join(d, ref.word)).find((p) => existsSync(p)) ?? path;
 }
 
-/** The text the command itself writes to the script, or the file as it is. */
+/** The text the command itself writes to the script, or the file as it is, with what it adds. */
 function textOf(ref: ScriptRef, path: string, chmod: boolean): ScriptRead {
-  const body = ref.changed?.body ?? null;
-  if (body === null) return readScript(onPath(ref), ref.use, chmod);
-  return { kind: "text", ...cutToSize(body), real: path };
+  const { body = null, added } = ref.changed ?? {};
+  if (body !== null) return { kind: "text", ...cutToSize(body), real: path };
+  const read = readScript(onPath(ref), ref.use, chmod);
+  if (added === undefined) return read;
+  if (read.kind === "missing") return { kind: "text", ...cutToSize(added), real: path };
+  return read.kind === "text" ? { ...read, text: read.text + added } : read;
 }
 
 /** `python3 -m venv .venv && . .venv/bin/activate`: a file venv writes from its own template. */
@@ -147,32 +160,74 @@ const venvActivate = (ref: ScriptRef, command: string): boolean =>
   ref.changed === null &&
   /(?:-m\s+venv|\bvirtualenv|\buv\s+venv)\b/.test(command);
 
+/** The text that runs a script, how deep it stands, and the directory of the typed command. */
+interface From {
+  text: string;
+  chmod: boolean;
+  depth: number;
+  cwd: string;
+}
+
 /** What a missing file means: null when nothing runs, else what kit says of it. */
-function missingFile(ref: ScriptRef, command: string): string | null {
-  if (ref.guarded || venvActivate(ref, command)) return null;
+function missingFile(ref: ScriptRef, from: From): string | null {
+  if (ref.guarded || venvActivate(ref, from.text)) return null;
   if (ref.use === "direct" && !SCRIPT_NAME.test(ref.path!)) return null;
+  // The shell finds no file and runs nothing: `source /opt/tool/activate` first in a script. A path
+  // in the project is not judged so, because another tool call may be writing it at this moment.
+  const project = relative(from.cwd, ref.path!);
+  const outside = project.startsWith("..") || isAbsolute(project);
+  if (ref.first && outside && from.depth > 0) return null;
   return "does not exist yet";
 }
 
 /** The run of a script that is started, not sourced. */
 type Started = Extract<ScriptRun, { text: string }>;
 
+/** A script entered: what was written before it ran, and each script it led to. */
+interface Entry {
+  written: Written | null;
+  paths: string[];
+}
+
+/** What the command did to the file: gave it a text, added one, or something kit cannot read. */
+function effect(change: FileChange | null): string {
+  if (!change?.path) return "";
+  if (change.body !== null) return `=${change.body}`;
+  return change.added === undefined ? "?" : `+${change.added}`;
+}
+
+/** Would reading the script again find the same text behind each script it leads to? */
+const sameTexts = (entry: Entry, written: Written | null): boolean =>
+  entry.written === written ||
+  entry.paths.every((p) => effect(lastWrite(entry.written, p)) === effect(lastWrite(written, p)));
+
+/** What ran before a script: whether it can have made a file, and what it wrote. */
+type Led = Pick<ScriptRef, "first" | "written">;
+
 class Collector {
   readonly runs: ScriptRun[] = [];
-  private readonly seen = new Set<string>();
+  /** The scripts entered, by path and directory. */
+  private readonly entered = new Map<string, Entry[]>();
+  private count = 0;
+  /** The path of each script reference, in order. */
+  private readonly paths: string[] = [];
   /** The scripts started, not sourced, and the sourced ones (null when kit cannot read one). */
   private readonly started: { run: Started; script: string; vars: Scope["vars"] }[] = [];
   private readonly sourced = new Map<string, string[] | null>();
 
-  constructor(private readonly home: string) {}
+  constructor(
+    private readonly home: string,
+    private readonly cwd: string,
+  ) {}
 
-  /** The scripts `text` runs, then the ones those run. */
-  collect(text: string, scope: Scope, depth: number): void {
+  /** The scripts `text` runs, then the ones those run; `led` is what the text that ran it left. */
+  collect(text: string, scope: Scope, depth: number, led: Led = { first: true, written: null }) {
     const { text: own, written } = takeHeredocs(text);
     const { expansions, copies } = this.expansions(text, own, depth);
-    const refs = scriptRefs([own, ...expansions], scope, written, copies);
+    const given = { heredocs: written, copies, first: led.first, before: led.written };
+    const refs = scriptRefs([own, ...expansions], scope, given);
     const chmod = refs.length > 0 && /\b(?:chmod|install)\b/.test(text);
-    for (const ref of refs) this.one(ref, { text, chmod }, depth);
+    for (const ref of refs) this.one(ref, { text, chmod, depth, cwd: this.cwd });
   }
 
   /**
@@ -182,11 +237,12 @@ class Collector {
   private expansions(text: string, own: string, depth: number) {
     const read = () => {
       const { command, expansions } = splitHeredocs(text);
-      const whole = new Set(withVariables(command));
-      return { expansions: expansions.filter((e) => !whole.has(e)), copies: withVariables(own) };
+      const whole = new Set(copiesOf(command));
+      return { expansions: expansions.filter((e) => !whole.has(e)), copies: copiesOf(own) };
     };
     try {
-      return depth === 0 ? read() : asScriptFile(read);
+      const all = () => withWholeValues(read);
+      return depth === 0 ? all() : asScriptFile(all);
     } catch (error) {
       if (depth === 0 || !(error instanceof UnreadableNesting)) throw error;
       return { expansions: [], copies: [] }; // the gate meets the same nesting in this script, and warns of it
@@ -198,17 +254,21 @@ class Collector {
     if (ref.use === "source") this.sourced.set(ref.word, null);
   }
 
-  private one(ref: ScriptRef, from: { text: string; chmod: boolean }, depth: number): void {
+  private one(ref: ScriptRef, from: From): void {
+    const { depth } = from;
     if (ref.path === null) return this.unread(ref, "has a path kit cannot tell");
+    this.paths.push(ref.path);
     const read = textOf(ref, ref.path, from.chmod);
     if (read.kind === "skip") return; // not a shell script, so not this gate's, changed or not
-    const change = changedFirst(ref, read.kind === "missing");
+    const change = changedFirst(ref, depth, read.kind);
     if (change?.path && depth === 0) return void this.runs.push(writtenFirst(ref.word, change.by));
     if (change) this.unread(ref, `is or may be changed by \`${change.by}\` before it runs`);
-    if (change?.path) return; // the text on disk is not the text that runs
+    // The text on disk is not the text that runs. After a write of the typed command it is read all
+    // the same: a danger in it is refused, as it is without that write.
+    if (change?.path && !ref.earlier) return;
     if (read.kind === "text") return this.enter(ref, read, depth);
     if (read.kind === "unreadable") return this.unread(ref, read.why);
-    const why = change ? null : missingFile(ref, from.text);
+    const why = change ? null : missingFile(ref, from);
     if (why) this.unread(ref, why);
   }
 
@@ -219,12 +279,16 @@ class Collector {
   ): void {
     const { scope } = ref;
     if (ref.use === "source") this.share(ref.word, read.text);
-    const key = `${read.real}\0${scope.dir ?? ""}`;
-    if (this.seen.has(key)) return;
-    this.seen.add(key);
+    // Text the command gave the script is part of the key: the file may be written and run again.
+    const key = `${read.real}\0${scope.dir ?? ""}\0${effect(ref.changed)}`;
+    const entries = this.entered.get(key) ?? [];
+    if (entries.some((entry) => sameTexts(entry, ref.written))) return;
+    const entry: Entry = { written: ref.written, paths: [] };
+    this.entered.set(key, [...entries, entry]);
+    this.count++;
     if (depth >= MAX_NESTING)
       return this.unread(ref, `is nested more than ${MAX_NESTING} scripts deep`);
-    if (this.seen.size > MAX_FILES)
+    if (this.count > MAX_FILES)
       return this.unread(ref, `is past the ${MAX_FILES} scripts kit reads`);
     const run = { name: ref.word, text: "", dir: scope.dir ?? undefined };
     this.runs.push(run);
@@ -234,7 +298,9 @@ class Collector {
     const vars = sourced ? new Map(scope.vars) : new Map<string, string[] | null>();
     const inside = { dir: scope.dir, home: this.home, vars, self: ref.path, zero };
     if (!sourced) this.started.push({ run, script: read.text, vars });
-    this.collect(read.text, inside, depth + 1);
+    const from = this.paths.length;
+    this.collect(read.text, inside, depth + 1, ref);
+    entry.paths = this.paths.slice(from);
     const { text, part } = readable(read.text, vars); // the walk above filled `vars`
     run.text = text;
     for (const why of [read.cut, part]) if (why) this.unread(ref, why);
@@ -272,7 +338,7 @@ export function commandScripts(command: string, cwd: string, home = homedir()): 
     const reason = `the command is over ${MAX_TEXT} characters, too long for kit to read (fail-closed)`;
     return [{ name: "the command", refused: { reason, refusal: "unreadable tool call" } }];
   }
-  const collector = new Collector(home);
+  const collector = new Collector(home, cwd);
   collector.collect(command, { dir: cwd, home, vars: new Map(), self: null, zero: null }, 0);
   collector.markTemp(command);
   return collector.runs;
@@ -472,7 +538,8 @@ async function gateScripts<V extends Verdict>(
   const notes = [...(verdict.notes ?? [])];
   const unread: Unread[] = [];
   const runs = commandScripts(command, cwd);
-  const all = [command, ...runs.flatMap((run) => ("text" in run ? [run.text] : []))];
+  // A script read twice names its functions once.
+  const all = [...new Set([command, ...runs.flatMap((run) => ("text" in run ? [run.text] : []))])];
   for (const run of runs) {
     if ("refused" in run) return { ...verdict, ...run.refused, block: true };
     if ("unread" in run) {

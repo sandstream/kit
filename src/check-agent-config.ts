@@ -28,6 +28,11 @@
 import { homedir } from "node:os";
 import type { SecurityCheckResult } from "./security-types.js";
 
+/** Rows that read only the home directory describe the machine, the same in every worktree. */
+function aboutMachine(rows: SecurityCheckResult[]): SecurityCheckResult[] {
+  return rows.map((r) => ({ ...r, outsideRepository: true as const }));
+}
+
 export async function checkAgentConfig(
   root: string,
   home = homedir(),
@@ -42,10 +47,12 @@ export async function checkAgentConfig(
   const { checkGitEmail } = await import("./check-git-email.js");
   const { checkUnpublishedCommits } = await import("./check-unpublished-commits.js");
   const { checkInstructionSecrets } = await import("./check-instruction-secrets.js");
+  const { checkInstructionInvisible } = await import("./check-instruction-invisible.js");
   const { checkInstructionConstraints } = await import("./check-instruction-constraints.js");
   const { checkInstructionReadLimits } = await import("./check-instruction-read-limits.js");
   const { checkAgentBlock } = await import("./check-agent-block.js");
   const { checkAgentOwner } = await import("./check-agent-owner.js");
+  const { checkWorkflowHooks } = await import("./check-workflow-hooks.js");
   const { checkPlaintextCredentials } = await import("./check-plaintext-credentials.js");
   const { checkSshKeySizes } = await import("./check-ssh-key-sizes.js");
   const { userSurfaceDriftRows } = await import("./user-surface-drift.js");
@@ -64,6 +71,7 @@ export async function checkAgentConfig(
     // A .vscode/tasks.json task with runOn folderOpen: the editor starts it, no gate sees it.
     ...runFolderOpenAudit(root),
     ...checkInstructionSecrets(root),
+    checkInstructionInvisible(root),
     ...checkInstructionConstraints(root),
     // Instruction text past a limit the harness documents (Codex AGENTS.md chain, Claude Code).
     checkInstructionReadLimits(root),
@@ -71,15 +79,17 @@ export async function checkAgentConfig(
     await checkAgentBlock(root),
     // Who answers for the agent workflow: [agent] owner, or CODEOWNERS over the agent config files.
     await checkAgentOwner(root),
+    // The hooks the project's own workflow depends on, as [workflow] in .kit.toml names them.
+    await checkWorkflowHooks(root),
     ...runUserAgentAudit(root, home, env),
-    ...userSurfaceDriftRows(home, env, !isReadOnlyMode()),
+    ...aboutMachine(userSurfaceDriftRows(home, env, !isReadOnlyMode())),
     ...checkMcpLoopbackToken(root),
     ...checkPreTrusted(root, home, env),
     ...checkWorktreeInclude(root),
     ...(await checkGitEmail(root)),
     // Agent work that never reaches a remote has no CI, no review and one copy.
     ...(await checkUnpublishedCommits(root)),
-    ...checkPlaintextCredentials(home),
+    ...aboutMachine(checkPlaintextCredentials(home)),
     // RSA keys under the 3072-bit floor, with or without a passphrase: a warning, not a failure.
     ...checkSshKeySizes(home),
     ...runAgentPreload(root, home, env),
@@ -92,7 +102,7 @@ export async function checkAgentConfig(
     // T3 Code starts agents in Full access by default; a repo's t3.json scripts run on their own.
     ...runT3Audit(root, home, env),
     // Cline's auto-approve runs every command without asking, as Claude Code's bypassPermissions.
-    ...checkClineAutoApprove(home, env),
+    ...aboutMachine(checkClineAutoApprove(home, env)),
     // Other harnesses' rule folders and user MCP configs kit does not read: named, not failed.
     ...unreadSurfaceRows(root, home, env),
     // Plugins on that the project does not use: their hooks run and their rows land here for nothing.

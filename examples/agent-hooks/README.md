@@ -27,7 +27,7 @@ Copy `codex/AGENTS.md` content into your project's `AGENTS.md`. Register
 the MCP server:
 
 ```bash
-codex mcp add kit --command node --args dist/cli.js --args mcp
+codex mcp add kit -- npx sandstream-kit mcp
 ```
 
 ### Cursor

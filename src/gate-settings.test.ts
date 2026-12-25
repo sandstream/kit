@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -6,6 +6,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 import { gateLiveness, installEnvWriteGate, installInstallGate } from "./agent-config.js";
+
+// The gate command names ~/.kit/bin/kit once that file exists, and another test file, running at the
+// same moment, may write it. A home of its own keeps two installs in one test comparable.
+const realHome = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+let home = "";
+before(() => {
+  home = mkdtempSync(join(tmpdir(), "kit-gate-home-"));
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+});
+after(() => {
+  for (const [name, value] of Object.entries(realHome)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  rmTemp(home);
+});
 
 const SHARED = ".claude/settings.json";
 const LOCAL = ".claude/settings.local.json";

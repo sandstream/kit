@@ -11,6 +11,10 @@
 // cannot bump blind (a checksum, vendored rule data, a major step, no publish time) is skipped and
 // named. The manifest (default upstream-bumps.json, never committed) lists the changed files and the
 // pull request text for scripts/upstream-bump-pr.mjs; `bumped=<n>` goes to $GITHUB_OUTPUT.
+// Every run also asks OSV about each pinned scanner version (src/upstream-advisory-bump.ts): the report
+// ends with what it lists and with the pins it could not check. A first fix inside the cooling period
+// that OSV gives a waiver for goes into --apply before the ordinary bumps. `advisories=<n>` and
+// `urgent=<n>` (waived first fixes) go to $GITHUB_OUTPUT; the daily run acts only on those.
 // --record-pins writes each pinned version's publish time to contracts/upstream-pin-published.json,
 // keyed `<id>@<pinned>`, and touches no baseline. Run it in the PR that moves a pin: src/scanner-pin-cooling.test.ts fails
 // while the pinned version is inside the cooling period, unless OSV shows the pin is the first release
@@ -31,6 +35,11 @@
 import { appendFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { limitFrom, supplyChainConfig } from "../dist/triage-cooling.js";
+import {
+  planAdvisoryBumps,
+  renderAdvisories,
+  withAdvisoryBumps,
+} from "../dist/upstream-advisory-bump.js";
 import {
   applyBump,
   pinTimes,
@@ -114,13 +123,27 @@ async function observeEntry(entry) {
 const results = [];
 for (const entry of contract.entries) results.push(await observeEntry(entry));
 
-const report = asJson ? renderJson(results, today) : renderReport(results, today);
+const advisoryPlan = await planAdvisoryBumps({
+  entries: contract.entries,
+  results,
+  limit,
+  now: cooling.now,
+  query: osvQuery(postJson),
+});
+const report = asJson
+  ? renderJson(results, today)
+  : `${renderReport(results, today)}\n${renderAdvisories(advisoryPlan)}`;
 process.stdout.write(report);
 
-const attention = needsAttention(results).length;
+const advisories = advisoryPlan.rows.length;
+const attention = needsAttention(results).length + advisories;
+process.stderr.write(`${advisories} pinned scanner(s) with an advisory\n`);
 process.stderr.write(`${attention} of ${results.length} upstream(s) need a look\n`);
 if (process.env.GITHUB_OUTPUT)
-  appendFileSync(process.env.GITHUB_OUTPUT, `attention=${attention}\n`);
+  appendFileSync(
+    process.env.GITHUB_OUTPUT,
+    `attention=${attention}\nadvisories=${advisories}\nurgent=${advisoryPlan.bumps.length}\n`,
+  );
 
 function writeBaselines() {
   for (const entry of contract.entries) {
@@ -197,7 +220,10 @@ function applyAll(bumps, skipped) {
 
 /** Write the bumps to the working tree and the manifest scripts/upstream-bump-pr.mjs reads. */
 async function applyBumps() {
-  const planned = planBumps(contract.entries, results, limit, cooling.now);
+  const planned = withAdvisoryBumps(
+    planBumps(contract.entries, results, limit, cooling.now),
+    advisoryPlan.bumps,
+  );
   const skipped = [...planned.skipped];
   const { applied, files, entries, changed } = applyAll(planned.bumps, skipped);
   const written = [];

@@ -10,7 +10,7 @@
  *   2. npm's global install: `<prefix>/lib/node_modules/<pkg>` (POSIX) or `<prefix>\node_modules\<pkg>`
  *      (Windows), the prefix taken from npm's own settings without running npm;
  *   3. the project's `node_modules/<pkg>`;
- *   pip: the `.dist-info/METADATA` in the site-packages of the `python3` kit runs triage.py with;
+ *   pip: an exact pin in the project (`python-pinned-version.ts`), then the `.dist-info/METADATA` in the site-packages of the `python3` kit runs triage.py with;
  *   gem: the gemspec file names under GEM_HOME and GEM_PATH.
  *
  * Trust no one: an installed copy is a file anyone could have written. A version read from one counts
@@ -22,6 +22,7 @@
 import { readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { PYTHON_PIN_FILES, pythonPin } from "./python-pinned-version.js";
 import { readRegularFileIfPresent } from "./upstream-safe-read.js";
 
 /** Where installed copies live on this machine. Injected, so both platform layouts test on one OS. */
@@ -70,15 +71,15 @@ async function safely(probe: Probe): Promise<string | undefined> {
 
 /**
  * The first source in the order of trust that has the package. `locked` is the lockfile's pin,
- * already read; an installed source counts only when `published` lists its version.
+ * already read (null where no lockfile is trusted that far, as for pip); an installed source counts only when `published` lists its version.
  */
 export async function resolveCurrent(
-  locked: { label: string; version?: string },
+  locked: { label: string; version?: string } | null,
   probes: Probe[],
   published: readonly string[],
 ): Promise<CurrentVersion> {
-  if (locked.version) return { version: locked.version, from: locked.label };
-  const checked = [locked.label];
+  if (locked?.version) return { version: locked.version, from: locked.label };
+  const checked = locked ? [locked.label] : [];
   for (const probe of probes) {
     checked.push(probe.checked);
     const version = await safely(probe);
@@ -197,9 +198,14 @@ export function distInfoVersion(dirs: readonly string[], name: string): string |
   return undefined;
 }
 
-/** The pip source: the installed metadata of the interpreter kit runs. */
+/**
+ * The pip sources: what the project pins, then the installed metadata of the interpreter kit runs.
+ * Both are read as an installed copy is: published by the registry, and for the waiver only.
+ */
 export function pipProbes(cwd: string, name: string, loc: InstallLocator): Probe[] {
+  const pin = pythonPin(cwd, name);
   return [
+    { label: pin?.file ?? "the project", checked: PYTHON_PIN_FILES, read: () => pin?.version },
     {
       label: "the installed dist-info",
       checked: "the dist-info in python3's site-packages",

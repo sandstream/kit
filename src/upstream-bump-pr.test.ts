@@ -180,8 +180,21 @@ describe("upstream-watch.yml", () => {
     const apply = text.indexOf("--apply=upstream-bumps.json");
     assert.ok(issue > 0 && apply > issue, "the issue step runs first");
     const missing = steps.find((s) => s.includes("needs the App"));
-    assert.match(missing ?? "", /if: env\.HAS_BUMP_APP != 'true'/);
+    assert.match(missing ?? "", /if: .*env\.HAS_BUMP_APP != 'true'/);
     assert.match(missing ?? "", /::error title=Scanner bumps not proposed::/);
     assert.match(missing ?? "", /exit 1/);
+  });
+
+  it("on the daily run touches the issue only for an advisory and the bumps only for a waived fix", () => {
+    const daily = /- cron: "(23 5 \* \* 0,2-6)"/.exec(text)?.[1];
+    assert.ok(daily && text.includes(`DAILY: \${{ github.event.schedule == '${daily}' }}`));
+    const gate = (name: string) =>
+      /\n {8}if: (.*)/.exec(steps.find((s) => s.startsWith(`name: ${name}`)) ?? "")?.[1] ?? "";
+    const only = (output: string) => `env.DAILY != 'true' || steps.watch.outputs.${output} != '0'`;
+    assert.equal(gate("Open, update or close the upstream-drift issue"), only("advisories"));
+    assert.equal(gate("Apply cooled scanner bumps"), only("urgent"));
+    // Without the bump step there is no manifest, so neither step after it may run.
+    for (const after of ["Open, update or close the scanner-bump", "Say that the scanner-bump"])
+      assert.match(gate(after), /^steps\.bump\.outcome == 'success' && /);
   });
 });

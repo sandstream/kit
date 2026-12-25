@@ -11,7 +11,7 @@ import { gateAwareInstruction, hasClaudeEnvWriteGate } from "./agent-instruction
 describe("gate-aware KIT_INSTRUCTION rendering", () => {
   it("drops the redundant .env* prose on CLAUDE.md when gate-env is wired, and keeps it elsewhere", () => {
     const gated = gateAwareInstruction(KIT_INSTRUCTION, "CLAUDE.md", { envGateWired: true });
-    assert.ok(!gated.includes("never plaintext in `.env*`"));
+    assert.ok(!gated.includes("never write a secret value into `.env*` yourself"));
     assert.ok(gated.includes("placeholders go in `.env.example`."));
 
     const ungated = gateAwareInstruction(KIT_INSTRUCTION, "CLAUDE.md", { envGateWired: false });
@@ -43,8 +43,8 @@ describe("gate-aware KIT_INSTRUCTION rendering", () => {
     ]);
     const claude = readFileSync(join(dir, "CLAUDE.md"), "utf8");
     const agents = readFileSync(join(dir, "AGENTS.md"), "utf8");
-    assert.ok(!claude.includes("never plaintext in `.env*`"));
-    assert.ok(agents.includes("never plaintext in `.env*`"));
+    assert.ok(!claude.includes("never write a secret value into `.env*` yourself"));
+    assert.ok(agents.includes("never write a secret value into `.env*` yourself"));
 
     const check = await checkAgentBlock(dir, null);
     assert.equal(check.status, "pass", check.detail);

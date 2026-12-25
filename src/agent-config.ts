@@ -28,6 +28,8 @@ import {
 import { portableGateCommand, portableGatesMode } from "./portable-gate.js";
 import { IMPORT_DEPTH, resolveImports } from "./utils/instruction-imports.js";
 import { gateAwareInstruction } from "./agent-instruction-block.js";
+import { replaceBlock } from "./agent-block-segments.js";
+import { writeAgentsImport } from "./agent-block-agents-import.js";
 import {
   GATE_SUBCOMMANDS,
   commandIncludesSubcommand,
@@ -122,12 +124,13 @@ This repo is managed by [kit](https://github.com/sandstream/kit) (env, secrets, 
 - If \`kit\` is missing (fresh clone/machine): \`npm i -g sandstream-kit\`, then continue below.
 - Start: \`kit check\` — on \`fail\`, run \`kit fix\`, then re-check.
 - Prior decisions: \`kit memory search "<query>"\` (cross-session, cross-agent).
-- Secrets: \`kit secrets\` (vault-backed); placeholders go in \`.env.example\`, never plaintext in \`.env*\`.
+- Secrets: \`kit secrets\` (vault-backed); placeholders go in \`.env.example\`, never write a secret value into \`.env*\` yourself.
 - Deploy env: \`[deploy]\` declares required platform key names; \`kit check --category deploy\` diffs remote names without reading values.
 - Deps the install gate hasn't covered (git repos, URLs, vendored code): \`kit triage repo <target>\` first.
 - After a batch of edits: \`kit check --category security\`; halt and surface findings on \`fail\`.
 - Local services you start (containers, Supabase, dev servers): \`kit services add <name> --kind <k> --ref <r>\` right after, \`kit services stop <name>\` when done.
-- Everything else: \`kit --help\` — the commands are self-documenting.`;
+- Everything else: \`kit --help\` — the commands are self-documenting.
+- This block is kit's text, and \`kit agent-config\` writes it back. Put the project's own rules outside it.`;
 
 export interface UserRulesProfile {
   source: string;
@@ -314,7 +317,8 @@ export function detectAgentTargets(cwd: string = process.cwd()): AgentTarget[] {
  *
  * - No existing block → append (with a blank-line separator if the file is non-empty):
  *   `created` for an empty file, `appended` when the file already had content of its own.
- * - Existing block → replace just the marker-delimited region, preserving everything else.
+ * - Existing block → replace just kit's own text, preserving everything else. A block with a lost
+ *   marker, or a second copy, becomes one whole block again (`agent-block-segments.ts`).
  */
 export function upsertKitBlock(
   content: string,
@@ -328,15 +332,8 @@ export function upsertKitBlock(
   const instr = buildKitInstruction(userRules, baseInstruction);
   const body = agentNote ? `${instr}\n\n${agentNote}` : instr;
   const block = `${KIT_BLOCK_BEGIN}\n\n${body}\n\n${KIT_BLOCK_END}`;
-  const begin = content.indexOf(KIT_BLOCK_BEGIN);
-  const end = content.indexOf(KIT_BLOCK_END);
-
-  if (begin !== -1 && end !== -1 && end > begin) {
-    const before = content.slice(0, begin);
-    const after = content.slice(end + KIT_BLOCK_END.length);
-    const next = before + block + after;
-    return { next, action: next === content ? "unchanged" : "updated" };
-  }
+  const next = replaceBlock(content, block, [body, KIT_INSTRUCTION]);
+  if (next !== null) return { next, action: next === content ? "unchanged" : "updated" };
 
   const sep =
     content.length === 0
@@ -437,6 +434,17 @@ const BLOCK_DETAIL: Record<"created" | "appended" | "updated", (file: string) =>
   updated: (file) => `updated kit block in ${file}`,
 };
 
+/** The result for a rules file that loads the block through an import. `imported`: kit wrote the import now. */
+function importedResult(t: AgentTarget, via: string, imported: boolean): AgentConfigResult {
+  const created = imported && t.file === "CLAUDE.md";
+  const detail = `${t.file} imports ${via}, which carries the kit block`;
+  return {
+    ...t,
+    action: created ? "created" : "unchanged",
+    detail: created ? detail : `${detail}; ${t.file} left as is`,
+  };
+}
+
 /**
  * Write the managed kit block into each detected agent's rules file.
  * Read-only mode refuses + audits before any write.
@@ -454,16 +462,13 @@ export async function writeAgentConfig(
 
   const chosen = targets ?? detectAgentTargets(cwd);
   const results: AgentConfigResult[] = [];
+  // Before the carriers are read: with the import, AGENTS.md carries the block for Claude Code.
+  const imported = await writeAgentsImport(cwd, chosen, KIT_INSTRUCTION);
 
   for (const carrier of blockCarriers(cwd, chosen)) {
     const t = { agent: carrier.agent, file: carrier.file };
     if (carrier.via !== undefined) {
-      results.push({
-        agent: t.agent,
-        file: t.file,
-        action: "unchanged",
-        detail: `${t.file} imports ${carrier.via}, which carries the kit block; ${t.file} left as is`,
-      });
+      results.push(importedResult(t, carrier.via, imported));
       continue;
     }
     const path = resolve(cwd, t.file);
@@ -1162,12 +1167,35 @@ export async function installEnvWriteGate(
 }
 
 /**
- * Install the PreToolUse per-session limits gate (`kit gate-limits`, matcher `*`). Opt-in
- * (`kit agent-config --limits-gate`); it allows everything until `.kit.toml [governance.agent]`
- * sets a limit. Idempotent; preserves other hooks. Claude Code only.
+ * Install the PreToolUse per-session limits gate (`kit gate-limits`). `kit agent-config` wires it on
+ * the tools that start an agent, for the hourly cap every project has (src/session-limits.ts);
+ * `--limits-gate` wires it on every tool (`all`), which the other limits need, and widens an entry
+ * that is there. Idempotent; preserves other hooks. Claude Code only.
  */
-export async function installLimitsGate(cwd: string = process.cwd()): Promise<HookInstallResult> {
-  return installOneSettingsGate(cwd, "gate-limits", "*", "limits gate");
+export async function installLimitsGate(
+  cwd: string = process.cwd(),
+  opts: { all?: boolean } = {},
+): Promise<HookInstallResult> {
+  const matcher = opts.all ? "*" : AGENT_TOOLS_MATCHER;
+  return installOneSettingsGate(cwd, "gate-limits", matcher, "limits gate", {
+    widen: opts.all ? widenLimitsMatcher : undefined,
+  });
+}
+
+const AGENT_TOOLS_MATCHER = "Task|Agent|Workflow";
+
+/** Point a gate-limits entry kit wrote for the agent tools at every tool. */
+function widenLimitsMatcher(groups: SettingsHookGroup[]): boolean {
+  let widened = false;
+  for (const group of groups) {
+    const own = (group.hooks ?? []).some(
+      (h) => typeof h.command === "string" && commandIncludesSubcommand(h.command, "gate-limits"),
+    );
+    if (!own || group.matcher !== AGENT_TOOLS_MATCHER) continue;
+    group.matcher = "*";
+    widened = true;
+  }
+  return widened;
 }
 
 /**
@@ -1480,6 +1508,7 @@ export interface GateInstallEntry {
   agent:
     | "Claude Code"
     | "Claude Code (env-write)"
+    | "Claude Code (agent cap)"
     | "Codex"
     | "Amazon Q"
     | "Kiro"
@@ -1538,6 +1567,7 @@ export async function installAllInstallGates(
     // Env-write-gate (block plaintext secrets aimed at .env* BEFORE they land) —
     // Claude Code only today; other agents keep the after-the-fact plaintext scan.
     { agent: "Claude Code (env-write)", result: await installEnvWriteGate(cwd) },
+    { agent: "Claude Code (agent cap)", result: await installLimitsGate(cwd) },
   ];
   // Git post-checkout: a new worktree starts without the per-checkout gates above. The hook belongs
   // to the shared repository, so installing the gates in a worktree (worktreeHook: false) leaves it.

@@ -24,6 +24,8 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
       "scripts/github-app-token.mjs",
       // Holds the scanner-bump App's key and pushes as that App.
       "scripts/upstream-bump-pr.mjs",
+      // Decides which pull requests must open with the four lines the owner reads.
+      "scripts/pr-decision-lines.mjs",
       // What the gates measure against: the frozen baseline, lint and scan exclusions, and the
       // test that enforces ADR-0002's dependency floor.
       ".kit-baseline.json",

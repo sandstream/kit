@@ -151,6 +151,9 @@ purpose (the owner's decision, 2026-12-22):
   holds the choice for every kind of refusal.
 - **What kit cannot read** is, for example, a copy to `"$2"` that may be a skills folder, a download from a URL in a
   variable, a script past 64 KiB (its first 64 KiB are read), a script that does not exist yet, or a path in a variable.
+- **No notice** is given where kit knows the answer without reading: a file renamed beside itself (`mv "$f.new" "$f"`),
+  a target whose variables have only known values, and `source` of a file outside the project that does not exist, when
+  nothing before it in the script can have made it. A program from the environment (`"$TOOL" build`) always gets one.
 - **A `.env` in the script's own temporary directory** (`d=$(mktemp -d); echo K=v > "$d/.env"`) is a notice, because
   tests make fixtures that way. kit must be sure of the directory: the variable is set only from `mktemp -d`, that
   assignment has run before the write, the directory is a system temporary directory, and the script makes no link, sets no `PATH`, and copies or moves nothing that may be the file out of the directory. A
@@ -342,7 +345,7 @@ The receipt binds the URL; the digest of the file `kit triage release` checked i
 download receives. A download in one tool call and its execution in a later one are separate commands, so the gate does not chain them.
 A `releases/latest/download` URL never passes triage: triage the tag's URL. The same reading applies when the command arrives through
 the `PowerShell` tool name; in Claude Code the `gate-bash` hook is registered for the `Bash` and `PowerShell` tools. Tested on Linux; the
-PowerShell and Windows-path cases are tests that also run on the Windows CI shards. No CI job runs macOS, so macOS is unverified.
+PowerShell and Windows-path cases are tests that also run on the Windows CI shards. The macOS job (`.github/workflows/macos.yml`) does not run these tests, so macOS is unverified.
 
 ## A bin named after another package
 

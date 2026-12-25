@@ -195,9 +195,28 @@ function pushOption(token: string): Irreversible | null {
   return null;
 }
 
-/** `+ref` forces; `src:main`, `HEAD:refs/heads/main` and `main` target the default branch. */
+/** `refs/heads/*`, `refs/heads/m*`, `*`: a pattern that a default branch matches. */
+function patternTakesDefault(target: string): boolean {
+  const [before, after, ...more] = target.split("*");
+  if (after === undefined || more.length > 0) return false; // git takes one `*`
+  return [...DEFAULT_BRANCHES].some((branch) =>
+    [branch, `refs/heads/${branch}`].some(
+      (ref) =>
+        ref.length >= before!.length + after.length &&
+        ref.startsWith(before!) &&
+        ref.endsWith(after),
+    ),
+  );
+}
+
+/**
+ * `+ref` forces; `src:main`, `HEAD:refs/heads/main` and `main` target the default branch. `:` alone
+ * pushes every branch that the remote also has, and a pattern every branch that matches it.
+ */
 function pushRefspec(spec: string): Irreversible | null {
   if (spec.startsWith("+")) return hit(FORCE_PUSH, `git push +${spec.slice(1)}`);
+  if (spec === ":" || patternTakesDefault(spec.slice(spec.lastIndexOf(":") + 1)))
+    return hit(DEFAULT_PUSH, `git push ${spec} (includes the default branch)`);
   const target = spec.slice(spec.lastIndexOf(":") + 1).replace(/^refs\/heads\//, "");
   return DEFAULT_BRANCHES.has(target) ? hit(DEFAULT_PUSH, `git push to ${target}`) : null;
 }
@@ -552,7 +571,7 @@ export function policyRefusal(
   const texts = [command, ...heredocs.expansions];
   const grant = texts.map(installScriptBypass).find(Boolean);
   if (grant) return { reason: installScriptBypassReason(grant), refusal: "install-script grant" };
-  const bypass = texts.map(gitHookBypass).find(Boolean);
+  const bypass = [heredocs.command, ...heredocs.expansions].map(gitHookBypass).find(Boolean);
   if (bypass) return { reason: hookBypassReason(bypass), refusal: "git hook bypass" };
   const found = [heredocs.command, ...heredocs.expansions]
     .map((text) => irreversibleCommand(text, cwd, dryRunReadable(texts)))

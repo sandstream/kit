@@ -5,7 +5,8 @@ import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { syncSecurityFindings } from "./findings-track.js";
+import { securityFindingToSync, syncSecurityFindings } from "./findings-track.js";
+import { palSyncFindings } from "./memory/pal.js";
 import { openMemoryDb } from "./memory/db.js";
 import type { SecurityCheckResult } from "./security-types.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -121,5 +122,20 @@ describe("syncSecurityFindings across worktrees (PAL-WT-2)", () => {
     process.chdir(wtA);
     await syncSecurityFindings([]);
     assert.equal(openIds("secmachine").length, 0);
+  });
+
+  it("closes the per-file copies an older kit filed in another worktree", async () => {
+    // kit before this fix filed each machine finding under the code tag in each worktree.
+    const db = openMemoryDb(dbPath);
+    palSyncFindings(db, "sec", [MACHINE_FINDING, CODE_FINDING].map(securityFindingToSync), {
+      scope: wtB,
+    });
+    db.close();
+    assert.equal(openIds("sec").length, 2);
+    process.chdir(wtA);
+    await syncSecurityFindings([MACHINE_FINDING]);
+    // B's copy of the machine finding closed. B's code finding is B's own, so it stays.
+    assert.equal(openIds("sec").length, 1, "only worktree B's code finding is left");
+    assert.equal(openIds("secmachine").length, 1);
   });
 });

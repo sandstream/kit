@@ -278,7 +278,7 @@ function register_kit_review(server: StdioMcpServer): void {
     "kit_review",
     {
       description:
-        'Full repo audit in one shot — runs the check, design, standards, and ADR gates and returns one structured report ({ ok, failed, stages }). The same core `kit review` renders, so the surfaces cannot disagree. Read-only. Use stages to scope (e.g. ["standards"] for a fast lint loop — no full security scan), category to scope the standards stage, and concise:true to omit pass/skip rows (per-stage counts stay).',
+        'Full repo audit in one shot — runs the check, design, standards, ADR, and skill gates and returns one structured report ({ ok, failed, stages }). The same core `kit review` renders, so the surfaces cannot disagree. Read-only. Use stages to scope (e.g. ["standards"] for a fast lint loop — no full security scan), category to scope the standards stage, and concise:true to omit pass/skip rows (per-stage counts stay).',
       inputSchema: {
         cwd: z.string().optional().describe("Working directory (defaults to process.cwd())"),
         enforce: z
@@ -286,7 +286,7 @@ function register_kit_review(server: StdioMcpServer): void {
           .optional()
           .describe("Fail on net-new design/standards findings AND setup gaps (CI posture)"),
         stages: z
-          .array(z.enum(["check", "design", "standards", "adr"]))
+          .array(z.enum(["check", "design", "standards", "adr", "skill"]))
           .nonempty()
           .optional()
           .describe(
@@ -511,19 +511,30 @@ function register_kit_init(server: StdioMcpServer): void {
   );
 }
 
+function runStatus(run: { timedOut?: boolean; truncated?: boolean; exitCode: number | null }) {
+  if (run.timedOut) return "timed_out";
+  if (run.truncated) return "truncated";
+  return run.exitCode === 0 ? "success" : "failed";
+}
+
 function register_kit_run(server: StdioMcpServer): void {
   // kit_run — execute a command with project env vars loaded
   server.registerTool(
     "kit_run",
     {
       description:
-        "Run a command with env from .env.local, or with inject: true, [secrets.keys] in its env only.",
+        "Run a command in the project with the server's environment plus .env.local, under the project's kit policy. Returns the exit code, stdout and stderr, with secrets redacted; a non-zero exit is an error result. With inject: true the command gets the keys declared in [secrets.keys] of .kit.toml instead of .env.local. A command that policy denies does not start.",
       inputSchema: {
         command: z
           .string()
           .describe("Command to execute (with arguments, e.g., 'pnpm test --watch')"),
         cwd: z.string().optional().describe("Working directory (defaults to process.cwd())"),
-        inject: z.boolean().optional().describe("Fail-closed, no file"),
+        inject: z
+          .boolean()
+          .optional()
+          .describe(
+            "Resolve [secrets.keys] and pass them only in the command's environment; .env.local is neither read nor written. If a key does not resolve, the command does not start (default: false)",
+          ),
       },
     },
     async ({ command, cwd, inject }) => {
@@ -534,6 +545,9 @@ function register_kit_run(server: StdioMcpServer): void {
         // command. An unterminated quote throws → we refuse rather than mis-split.
         const { shellSplit } = await import("./utils/shellSplit.js");
         const commandArgs = shellSplit(command);
+        const { argvSwitchRefusal } = await import("./install-gate-env-switch.js");
+        const switches = argvSwitchRefusal(commandArgs);
+        if (switches) return governanceRefusal(switches);
         const displayArgs = await redactArgumentsForEnvironment(commandArgs, workDir);
         const displayCommand = displayArgs.map((arg) => JSON.stringify(arg)).join(" ");
 
@@ -548,13 +562,7 @@ function register_kit_run(server: StdioMcpServer): void {
         if (!gov.ok && !gov.result) return governanceRefusal(gov.reason ?? "denied");
         const result = gov.result!;
 
-        const status = result.timedOut
-          ? "timed_out"
-          : result.truncated
-            ? "truncated"
-            : result.exitCode === 0
-              ? "success"
-              : "failed";
+        const status = runStatus(result);
         const output = result.stdout
           ? `stdout:\n${result.stdout}${result.stderr ? `\n\nstderr:\n${result.stderr}` : ""}`
           : result.stderr

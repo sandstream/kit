@@ -276,7 +276,7 @@ describe("current version: pip's installed dist-info", () => {
     );
     assert.match(
       r.output,
-      /no current version known \(checked a lockfile \(pip has none kit reads\), the dist-info in python3's site-packages\)/,
+      /no current version known \(checked uv\.lock, poetry\.lock, pdm\.lock, Pipfile\.lock and requirements files, the dist-info in python3's site-packages\)/,
     );
     assert.equal(r.passed, false);
   });

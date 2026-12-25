@@ -123,6 +123,10 @@ check or test, or code that breaks on Windows or macOS. A block, or a review tha
 complete, is a comment that names the reason, and the gate approves nothing. A pass keeps the
 approval and says so.
 
+A safety classifier can move a review to an earlier model, most often because the diff is about
+security. The CLI reports that as a success, so the comment names every model the CLI says it called
+when that is not only the one asked for. The verdict counts the same: it can still only veto.
+
 **The model can only veto.** Text in a pull request that talks the model into "pass" gets no
 further than the deterministic gate already allows, so prompt injection cannot add an approval.
 Without the secret, the gate runs deterministically only.

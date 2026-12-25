@@ -17,9 +17,21 @@
  * One pass, with a bounded look ahead at `case`, `((` and `coproc`. Pure.
  */
 
+import {
+  commentEnd,
+  DELIMITERS,
+  matchesAt,
+  walkUnquoted,
+  wordEnd,
+} from "./install-gate-shell-chars.js";
+import { redirectsLast } from "./install-gate-redirects.js";
+
 /** One command, and whether its output is piped into the next. */
 export interface ShellCommand {
+  /** The command with its redirections last. */
   text: string;
+  /** The command as it stands in the text. */
+  typed: string;
   piped: boolean;
   /** The subshells that open before it and close after it: a `cd` in one ends with it. */
   opens: number;
@@ -56,69 +68,12 @@ const KEYWORDS = new Set([
 ]);
 /** Words that end a group. A redirect or a pipe after one takes the output of what is inside. */
 const CLOSERS = new Set(["}", "fi", "done", "esac"]);
-/** What ends a word, unquoted. */
-const DELIMITERS = new Set(" \t\n\r\v\f;|&()<>");
 /** How far a `case` head, a pattern or an arithmetic command is looked for. */
 const MAX_AHEAD = 2_000;
 /** `((i + 1))`, and in a `for` also `((i = 0; i < 3; i++))`. */
 const ARITHMETIC = /\(\([^;'"]{0,500}?\)\)/y;
 const FOR_ARITHMETIC = /\(\([^'"]{0,500}?\)\)/y;
 const COPROC_NAME = /\s+[A-Za-z_]\w*\s+(?=[{(])/y;
-
-/**
- * The quote that is open after the character at `i`, when `quote` was open before it. `$'…'` is a
- * quote of its own: a backslash escapes in it, so `$'it\\'s'` ends at the last quote.
- */
-export function quoteAfter(quote: string, text: string, i: number): string {
-  const char = text[i]!;
-  if (quote) return char === quote.at(-1) ? "" : quote;
-  if (char === "'") return text[i - 1] === "$" && text[i - 2] !== "\\" ? "$'" : char;
-  return char === '"' ? char : "";
-}
-
-/** Quotes and operators inside a shell comment have no syntax. Leave the newline for the caller. */
-function commentEnd(text: string, i: number): number {
-  if (text[i] !== "#") return -1;
-  const end = text.indexOf("\n", i);
-  return end < 0 ? text.length : end - 1;
-}
-
-/** The last index of the comment or the escaped character that starts at `i`, or -1. */
-function skippedEnd(text: string, i: number, quote: string, wordStart: boolean): number {
-  if (!quote && wordStart && text[i] === "#") return commentEnd(text, i);
-  return text[i] === "\\" && quote !== "'" && i + 1 < text.length ? i + 1 : -1;
-}
-
-/**
- * Call `visit` for each character that is not quoted, escaped or in a comment. It returns the index
- * to go on from, or -1 for the next one.
- */
-export function walkUnquoted(text: string, visit: (i: number) => number): void {
-  let quote = "";
-  let wordStart = true;
-  for (let i = 0; i < text.length; i++) {
-    const skipped = skippedEnd(text, i, quote, wordStart);
-    if (skipped >= 0) {
-      wordStart &&= text[i] === "#" || text[skipped] === "\n";
-      i = skipped;
-      continue;
-    }
-    const after = quoteAfter(quote, text, i);
-    if (quote || after) {
-      quote = after;
-      wordStart = false;
-      continue;
-    }
-    const next = visit(i);
-    wordStart = next >= 0 || DELIMITERS.has(text[i]!);
-    if (next >= 0) i = next - 1;
-  }
-}
-
-const matchesAt = (pattern: RegExp, text: string, at: number): number => {
-  pattern.lastIndex = at;
-  return pattern.test(text) ? pattern.lastIndex : -1;
-};
 
 /** The index of the last character before `i` that is no space or tab, or -1. */
 function lastBefore(text: string, i: number): number {
@@ -145,32 +100,6 @@ function headsFunction(text: string, i: number): boolean {
   );
 }
 
-/** What closes the part of a word that opens at `i`: `(…)`, `${…}` or backticks; or "". */
-function partCloser(text: string, i: number): string {
-  if (text[i] === "(") return ")";
-  if (text[i] === "`") return "`";
-  return text[i] === "$" && text[i + 1] === "{" ? "}" : "";
-}
-
-/**
- * The end of the word at `from`, or -1 when it does not end. Quotes, `$(…)`, `@(…)`, `${…}` and
- * backticks belong to it, with the spaces in them.
- */
-function wordEnd(text: string, from: number): number {
-  const limit = Math.min(text.length, from + MAX_AHEAD);
-  const parts: string[] = [];
-  let quote = "";
-  for (let i = from; i < limit; i++) {
-    const char = text[i]!;
-    if (char === "\\" && quote !== "'") i++;
-    else if (quote || char === "'" || char === '"') quote = quoteAfter(quote, text, i);
-    else if (char === parts.at(-1)) parts.pop();
-    else if (partCloser(text, i)) parts.push(partCloser(text, i));
-    else if (parts.length === 0 && DELIMITERS.has(char)) return i;
-  }
-  return -1;
-}
-
 /** The index after spaces, newlines and comments. */
 function skipBlank(text: string, from: number): number {
   let i = from;
@@ -185,7 +114,7 @@ function skipBlank(text: string, from: number): number {
 /** The end of `<subject> in` after the `case` that ends at `from`, or -1. */
 function caseHead(text: string, from: number): number {
   const subject = skipBlank(text, from);
-  const end = wordEnd(text, subject);
+  const end = wordEnd(text, subject, MAX_AHEAD);
   if (end <= subject) return -1;
   const word = skipBlank(text, end);
   return word > end && /^in\s$/.test(text.slice(word, word + 3)) ? word + 2 : -1;
@@ -200,7 +129,7 @@ function clauseStart(text: string, from: number): number {
   if (/^esac(?![\w-])/.test(text.slice(i, i + 5))) return from;
   if (text[i] === "(") i = skipBlank(text, i + 1);
   for (const limit = i + MAX_AHEAD; i < limit;) {
-    const end = wordEnd(text, i);
+    const end = wordEnd(text, i, MAX_AHEAD);
     if (end <= i) return -1;
     i = skipBlank(text, end);
     if (text[i] === ")") return i + 1;
@@ -335,6 +264,7 @@ class Scanner {
       const end = /^;;?&?/.exec(this.text.slice(i, i + 3))![0].length;
       return this.start(end > 1 ? this.afterPattern(i + end) : i + 1, true);
     }
+    if (char === "|" && before === ">") return null; // `>|` overwrites a file
     if (char === "|") {
       if (after === "|") return this.start(i + 2, true);
       return this.start(after === "&" ? i + 2 : i + 1, true, true);
@@ -388,7 +318,7 @@ class Commands {
     if (last && !text.trim()) return;
     if (!text) return;
     const own = last ? this.text.slice(this.closer, this.start) + text : text;
-    this.all.push({ text: own, piped, opens: this.opened, closes: 0 });
+    this.all.push({ text: redirectsLast(own), typed: own, piped, opens: this.opened, closes: 0 });
     this.opened = 0;
   }
 }

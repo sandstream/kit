@@ -111,6 +111,14 @@ export const CONFIG_SECTIONS: Record<string, ConfigSection> = {
     example: '[agent]\nowner = "@acme/platform"',
     command: "kit check",
   },
+  workflow: {
+    purpose:
+      "The hooks this project's own workflow (AI-DLC, BMad, your own) depends on, by name. kit does not run or judge the workflow.",
+    buys: "`kit check` fails (row `workflow guard hooks`) when one is no longer registered in the project's agent settings, so a guard cannot disappear unnoticed. `harnesses` names the agents that must each run them all.",
+    example:
+      '[workflow]\nname = "ai-dlc"\nhooks = ["guard-tool-call", "record-human-turn"]\nharnesses = ["Claude Code"]',
+    command: "kit check",
+  },
   agent_config: {
     purpose:
       "How `kit agent-config` generates the rules files agents read (CLAUDE.md, AGENTS.md, …).",

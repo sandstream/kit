@@ -75,7 +75,7 @@ function hasHead(root: string): boolean {
 
 // --- The tree ---------------------------------------------------------------------------------
 
-interface TreeIndex {
+export interface TreeIndex {
   /** Repository-relative paths with `/`, files only. */
   files: string[];
   complete: boolean;
@@ -217,7 +217,7 @@ export interface ConstraintScan {
   incomplete: string[];
 }
 
-interface Lookup {
+export interface Lookup {
   root: string;
   index: TreeIndex;
   git: boolean;
@@ -262,7 +262,7 @@ function pathEvidence(r: ConstraintRef, ctx: Lookup, budget: PathBudget): Dangli
   return required && parentExists(ctx.root, paths) ? { ...r, evidence: "missing" } : null;
 }
 
-function danglingPaths(refs: ConstraintRef[], ctx: Lookup): DanglingRef[] {
+export function danglingPaths(refs: ConstraintRef[], ctx: Lookup): DanglingRef[] {
   const missing = refs.filter(
     (r) =>
       !PLACEHOLDER.test(r.probe) &&
@@ -296,10 +296,18 @@ function danglingNames(refs: ConstraintRef[], ctx: Lookup, exclude: Set<string>)
   );
 }
 
+/** The tree and git state both scans of one `kit check` read, listed once. */
+export function openLookup(root: string): Lookup {
+  const index = listTree(root);
+  const incomplete = index.complete ? [] : [`tree listing over ${MAX_ENTRIES} entries`];
+  return { root, index, git: hasHead(root), incomplete };
+}
+
 /** Part a over kit's instruction-file list under `root`. */
-export function scanConstraints(root: string): ConstraintScan {
+export function scanConstraints(root: string, tree: Lookup = openLookup(root)): ConstraintScan {
   const discovery = discoverInstructionFiles(root);
   const incomplete = discovery.coverageGaps.map((g) => `${g.path} (${g.reason})`);
+  incomplete.push(...tree.incomplete);
   const refs: ConstraintRef[] = [];
   let ruleLines = 0;
   for (const file of discovery.files) {
@@ -311,8 +319,7 @@ export function scanConstraints(root: string): ConstraintScan {
     ruleLines += text.split(/\r?\n/).filter(isConstraintLine).length;
     refs.push(...constraintRefs(file, text));
   }
-  const ctx: Lookup = { root, index: listTree(root), git: hasHead(root), incomplete };
-  if (!ctx.index.complete) incomplete.push(`tree listing over ${MAX_ENTRIES} entries`);
+  const ctx: Lookup = { ...tree, incomplete };
   const paths = refs.filter((r) => r.kind === "path");
   const names = refs.filter((r) => r.kind !== "path");
   const dangling = [

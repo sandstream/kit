@@ -7,12 +7,13 @@ This repo is managed by [kit](https://github.com/sandstream/kit) (env, secrets, 
 - If `kit` is missing (fresh clone/machine): `npm i -g sandstream-kit`, then continue below.
 - Start: `kit check` — on `fail`, run `kit fix`, then re-check.
 - Prior decisions: `kit memory search "<query>"` (cross-session, cross-agent).
-- Secrets: `kit secrets` (vault-backed); placeholders go in `.env.example`, never plaintext in `.env*`.
+- Secrets: `kit secrets` (vault-backed); placeholders go in `.env.example`, never write a secret value into `.env*` yourself.
 - Deploy env: `[deploy]` declares required platform key names; `kit check --category deploy` diffs remote names without reading values.
 - Deps the install gate hasn't covered (git repos, URLs, vendored code): `kit triage repo <target>` first.
 - After a batch of edits: `kit check --category security`; halt and surface findings on `fail`.
 - Local services you start (containers, Supabase, dev servers): `kit services add <name> --kind <k> --ref <r>` right after, `kit services stop <name>` when done.
 - Everything else: `kit --help` — the commands are self-documenting.
+- This block is kit's text, and `kit agent-config` writes it back. Put the project's own rules outside it.
 
 <!-- END kit -->
 
@@ -34,9 +35,10 @@ paths, shells or permissions, check it against all three:
 - **Tests:** a test that only makes sense on POSIX skips on `win32` and says why; it is never
   deleted to make a shard green.
 
-CI runs Linux and Windows (`.github/workflows/windows.yml`, four shards plus `windows-native`).
-**No CI job runs macOS.** A macOS-specific path is unverified until someone runs it on a Mac, so
-say so in the PR instead of claiming it works.
+CI runs Linux and Windows (`.github/workflows/windows.yml`, eight shards plus `windows-native`).
+macOS runs only the darwin-specific tests that `.github/workflows/macos.yml` lists: nightly, and on
+changes to the paths it names. Any other macOS behaviour is unverified until someone runs it on a
+Mac, so say so in the PR instead of claiming it works.
 
 ## Scanner bumps take their version from the upstream watch
 
@@ -49,6 +51,10 @@ The owner merges it. Do not push to that branch: it is rebuilt from `main` every
 checksum, vendored rule data, a major step, a re-measurement; `NOT_AUTOMATIC` in `src/upstream-bump.ts`) is listed in
 its output and left to a person.
 
+The same workflow runs on the other days for advisories only: it asks OSV about each pinned scanner. When OSV lists one
+and the first release that fixes it is still cooling, that release goes into the same bot pull request with an OSV
+waiver (`src/upstream-advisory-bump.ts`); a fix the bot cannot make blind is named in the `upstream-drift` issue.
+
 A manual bump takes its version from the same report (`node scripts/upstream-watch.mjs`, the row's
 `newest outside the 14-day cooling period`), records its publish time with `--record-pins`, and is pushed on the
 predictable branch `upstream/<tool>-<version>`, so two sessions bumping the same tool meet on one branch instead of
@@ -59,18 +65,18 @@ opening two PRs; `src/scanner-pin-cooling.test.ts` fails CI on a pin still insid
 Do not edit `CHANGELOG.md` in a pull request. Add `changes/<name>.md` with the entry under its
 `### Added` / `### Fixed` / … heading, exactly as it should appear under `## [Unreleased]`
 ([`changes/README.md`](./changes/README.md)). Fragments never conflict; edits to the shared
-`[Unreleased]` lines conflicted with every other open branch on each merge.
+`[Unreleased]` lines conflict with every other open branch on each merge.
 
 ## Never `git stash` in a shared repo
 
 Several agents work here at once, each in its own worktree, and `refs/stash` is shared by every
-worktree of the repository: one agent's `git stash pop` can apply another agent's stash, which once
-swapped changes between two sessions. Do not use `git stash`. To show a test failing on main, copy
+worktree of the repository: one agent's `git stash pop` can apply another agent's stash and
+swap changes between two sessions. Do not use `git stash`. To show a test failing on main, copy
 the file aside and restore it with `git show origin/main:<path> > <path>`, or use a separate worktree.
 
 ## Before you push
 
-CI runs its steps in order and stops at the first red one, so a push used to show one failure at a
+CI runs its steps in order and stops at the first red one, so a push shows one failure at a
 time. Run the whole local gate first:
 
 ```
@@ -113,11 +119,18 @@ as the backstop. Removing the bypass is a repository setting for the owner, not 
 
 - **Never put an agent session URL in an issue or PR body, or in a commit message**: a
   `claude.ai/code/session_…` link, or a link to another agent's session or task. It is internal
-  session metadata, not useful to readers, and it clutters the public record (it accumulated on
-  ~160 existing artifacts). The only footer is the tool's generic line with no session
+  session metadata, not useful to readers, and it clutters the public record. The only footer is the tool's generic line with no session
   link, such as `🤖 Generated with [Claude Code](https://claude.com/claude-code)`; the only
   commit trailer is `Co-Authored-By:` (no `Claude-Session:` line). CI (`pr-hygiene.yml`) checks
   the PR text and the PR's commits; commits already on `main` stay as they are.
+- **A pull request that changes a protected path opens with four lines**, before anything else:
+  `**For users:**`, `**Risk:**`, `**Not verified:**`, `**Judgement call:**`. The owner decides from
+  them. One that changes a `gate-bash` module (`src/install-gate*`, `src/gate-self-*`,
+  `src/gate-bash-*`) also adds a row to `contracts/gate-bypass-ledger.tsv`, or says why not on a
+  line `**No ledger row:** <why>`.
+- **A gap in one of kit's own gates is fixed first and described after the merge.** Until the fix
+  is merged, no issue, comment or research note names the command that gets through. The fixing
+  pull request is the first public text about it.
 - No internal session IDs, private dashboard/console links, or paths under
   another customer's project in public bodies.
 - Findings that could be a real security leak in a named third-party repo go to
@@ -134,8 +147,7 @@ rules — not prose:
   The _floor itself_ (exactly two runtime deps, all pinned) is **not** expressible in the
   `kit-enforce` grammar and is enforced by `src/dependency-floor.test.ts`; the ADR says why.
 - **ADR-0003** the check path imports no coverage-framework mappings.
-- **ADR-0006** `src/utils/**` imports nothing from the repo — derived by `kit adr derive`
-  from an asymmetry the code had obeyed for months, then accepted.
+- **ADR-0006** `src/utils/**` imports nothing from the repo.
 
 The rest are accepted but carry no `kit-enforce` block — ADR-0004 (workflow skills live
 above kit), ADR-0005 (browser substrate), **ADR-0007** (kit may measure model + kit
@@ -167,7 +179,7 @@ dropping it.** Three limits are measured and will bite again: `paths` has no neg
 text-level (a fixture string that looks like an import counts as one). An ADR in that
 position declares `enforced_by: [src/x.test.ts]` in its frontmatter — `adr list` prints it
 and `adr check` fails if the file is missing. Silently declaring more than you enforce is
-the failure this exists to prevent; ADR-0002 sat that way for months.
+the failure this exists to prevent.
 A block that does not fully parse (TOML error, unknown rule kind or key, missing value) fails
 `adr check` for an accepted ADR, and `adr list` shows it as `enforce block invalid`.
 
@@ -188,16 +200,19 @@ a row that names its PR by number.
 | POSIX-only signals; open files on Windows; `chmod` and symlinks via `src/utils/secure-perms.ts` | prose: judgement | on main |
 | File ids (`ino`) need `bigint` stats | `src/file-identity-discipline.test.ts` | on main |
 | A POSIX-only test skips on `win32`, never deleted | prose: judgement (a deletion is a diff property, judged in review) | on main |
-| Say macOS is unverified in the PR | prose: judgement | on main |
+| Say in the PR what `.github/workflows/macos.yml` does not run on macOS | prose: judgement | on main |
 | A scanner pin is outside its cooling period | `src/scanner-pin-cooling.test.ts` | on main |
 | A manual scanner bump uses the branch `upstream/<tool>-<version>` | prose: judgement | on main |
 | Cooled scanner bumps are applied weekly and proposed in one bot PR from `upstream/scanner-bumps`; what needs a person is skipped, not half-applied | `.github/workflows/upstream-watch.yml`, `src/upstream-bump.test.ts`, `src/upstream-bump-pr.test.ts` | #1529 |
+| A pinned scanner with an advisory gets its first fix proposed the same day, only with an OSV waiver | `.github/workflows/upstream-watch.yml`, `src/upstream-advisory-bump.test.ts` | #1786 |
 | Do not edit `CHANGELOG.md` in a pull request | `src/changelog-fragments.test.ts` (suite "CHANGELOG.md [Unreleased] stays empty") | #1290 |
 | A changelog fragment is well-formed | `src/changelog-fragments.test.ts` | on main |
 | Never `git stash` in a shared repo | `src/install-gate-stash.ts` (gate-bash refuses writing and applying forms with more than one worktree), `src/install-gate-stash.test.ts`; `src/install-gate-irreversible.ts` refuses `drop` and `clear` | #1289 |
 | Run `node scripts/prepush.mjs` before you push | prose, backstopped: `.github/workflows/ci.yml` repeats each step | on main |
 | Every new source file has a test | `.github/workflows/ci.yml` (test-coverage gate), `scripts/prepush.mjs` | on main |
 | No session URL in a PR body or commit message | `.github/workflows/pr-hygiene.yml`, `scripts/prepush.mjs` | on main |
+| A protected pull request opens with the four decision lines; a gate change adds a ledger row or says why not | `scripts/pr-decision-lines.mjs`, `.github/workflows/pr-decision-lines.yml`, `src/pr-decision-lines.test.ts` | #1782 |
+| A gap in kit's own gates is described after the fix is merged | prose: judgement | #1782 |
 | No session URL in an issue; no internal IDs or private links; leaks go to a private channel | prose: judgement | on main |
 | Accepted ADRs with a `kit-enforce` block or `enforced_by` | `node dist/cli.js adr check` in `.github/workflows/ci.yml`, `src/dependency-floor.test.ts` | on main |
 | A new suppression comment (`nosemgrep`, `eslint-disable`, `kit-allowlist`) is counted | `src/standards-suppressions.ts` (frozen in `.kit-baseline.json` `suppression_metrics`), `src/standards-suppressions.test.ts` | #1291 |

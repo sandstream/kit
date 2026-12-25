@@ -33,11 +33,15 @@
  * Mail tools (`mail`, `mailx`, `s-nail`, `mutt`, `sendmail`, `msmtp`, `swaks`) name their target
  * as a recipient address; `mail-hosts.ts` reads the address's domain.
  *
- * Still not a boundary: a host in a variable, a file of targets (`nmap -iL hosts.txt`), a tool
+ * A target whose host the shell computes (`curl "$URL"`, `nc $(cat h) 443`) is reported apart, by
+ * `computedToolHosts`, and `gate-egress` denies it (broker/computed-hosts.ts).
+ *
+ * Still not a boundary: a file of targets (`nmap -iL hosts.txt`), a tool
  * not listed here, or a program that opens its own sockets passes. Pure and deterministic.
  */
 import { unwrapCommandWrappers } from "../install-gate-wrappers.js";
 import { shellPipelines, shellWords, shellWordValue } from "../install-gate-words.js";
+import { computedHost, hostBesideComputed, isComputedHost } from "./computed-hosts.js";
 import { expandCurlGlob } from "./curl-glob.js";
 import { addMailHosts } from "./mail-hosts.js";
 
@@ -272,7 +276,8 @@ function readOption(spec: ToolSpec, flag: string): { kind: OptionKind; rest: str
 function consumesNext(spec: ToolSpec, flag: string, next: string | undefined): boolean {
   const { kind, rest } = readOption(spec, flag);
   if (rest || kind === "" || kind === "inline") return false;
-  if (kind === "either") return next !== undefined && bareTargetHost(next) === null;
+  if (kind === "either")
+    return next !== undefined && bareTargetHost(next) === null && computedHost(next) === null;
   return true;
 }
 
@@ -356,14 +361,31 @@ function targetWords(tool: string, spec: ToolSpec, args: readonly string[]): str
   return out;
 }
 
+/** Add the targets whose host the shell computes, by the name `isComputedHost` knows. */
+function addComputedTargets(
+  tool: string,
+  spec: ToolSpec,
+  args: readonly string[],
+  hosts: Set<string>,
+) {
+  const words = targetWords(tool, spec, args).filter((w) => w !== "");
+  // nc's words after its host are ports: `nc h.example $PORT` names a host that can be read.
+  for (const word of spec === NC ? words.slice(0, 1) : words) {
+    const computed = computedHost(word);
+    if (computed) hosts.add(computed);
+  }
+}
+
 function addTargets(tool: string, spec: ToolSpec, args: readonly string[], hosts: Set<string>) {
   const globs = tool === "curl" && curlGlobs(args);
+  addComputedTargets(tool, spec, args, hosts);
   for (const word of targetWords(tool, spec, args)) {
+    if (computedHost(word)) continue;
     if (globs && /[[{]/.test(word)) {
       addCurlGlobHosts(word, hosts);
       continue;
     }
-    const host = bareTargetHost(word, spec.take !== "url");
+    const host = bareTargetHost(hostBesideComputed(word) || word, spec.take !== "url");
     if (host) hosts.add(host);
   }
 }
@@ -383,6 +405,21 @@ function splitHereStrings(raw: readonly string[]): string[] {
   });
 }
 
+/** A redirect with its file still to come (`>`, `2>>`, `&>`). */
+export const REDIRECT_ALONE = /^(?:\d*(?:>>?|<)|&>>?)$/;
+
+/**
+ * Raw words without redirects: the file in `> out.txt`, `>$OUT` or `2> err.log` is not a target.
+ * Read before quotes are removed, so a quoted `'>'` stays an argument and hides nothing after it.
+ */
+function withoutRedirects(raw: readonly string[]): string[] {
+  const attached = /^(?:\d*(?:>>?|<)|&>>?)[^<>(&]/;
+  return raw.filter(
+    (w, i) =>
+      !REDIRECT_ALONE.test(w) && !attached.test(w) && !REDIRECT_ALONE.test(raw[i - 1] ?? ""),
+  );
+}
+
 interface Stage {
   tool: string;
   args: string[];
@@ -394,7 +431,8 @@ function parseStage(segment: string): Stage {
   const raw = splitHereStrings(shellWords(segment));
   const at = raw.indexOf("<<<");
   const hereString = at >= 0 && at + 1 < raw.length ? shellWordValue(raw[at + 1]!) : null;
-  const words = (at >= 0 ? [...raw.slice(0, at), ...raw.slice(at + 2)] : raw).map(shellWordValue);
+  const rest = at >= 0 ? [...raw.slice(0, at), ...raw.slice(at + 2)] : raw;
+  const words = withoutRedirects(rest).map(shellWordValue);
   let start = 0;
   while (start < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[start]!)) start++;
   const { argv } = unwrapCommandWrappers(words.slice(start));
@@ -465,10 +503,20 @@ function commandHosts(command: string, hosts: Set<string>, depth: number): void 
   }
 }
 
+function toolTargets(command: string): Set<string> {
+  const found = new Set<string>();
+  if (command.length <= 100_000) commandHosts(command, found, 0);
+  return found;
+}
+
 /** Add the bare-host targets of the network tools in `command` to `hosts`. */
 export function addBareToolHosts(command: string, hosts: Set<string>): void {
-  if (command.length > 100_000) return;
-  commandHosts(command, hosts, 0);
+  for (const host of toolTargets(command)) if (!isComputedHost(host)) hosts.add(host);
+}
+
+/** The targets whose host the shell computes, so no reading of the command can name it. */
+export function computedToolHosts(command: string): string[] {
+  return [...toolTargets(command)].filter(isComputedHost).sort();
 }
 
 /** The same, for an argv that runs without a shell (`kit run -- nc h.example 443`). */

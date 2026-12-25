@@ -78,6 +78,24 @@ recall — with zero manual steps. See [docs/ENV_FUELING.md](docs/ENV_FUELING.md
 
 The 7.x line starts with one breaking change to the skill fingerprint.
 
+- **7.12.0: ADR-0014 decision areas, stricter `gate-bash`, MCP gating, and richer review/evidence.**
+  `contracts/areas.json` maps every file under `src/` to one of the eight ADR-0014 areas, accepted
+  ADRs name their owner (`kit adr check` and `kit adr new`), `kit consult` / `kit_consult` let an
+  agent ask an area's owner, and the memory owner agent runs in shadow mode with heartbeat receipts.
+  `kit review` compares external reports for the same commit and focus and adds `--pr-blockers`;
+  `kit agent-config` gates MCP tool calls in Claude Code and Codex; `kit check` adds the
+  `agent hooks disabled` row, check attestation v2 with Ed25519 mode, and `fix-age` advisories;
+  `kit insight wait` separates agent time from time waiting on the person, and `kit prove-fix`
+  proves a bug fix by running regression tests on `HEAD` and against a temporary worktree at
+  `--base`. Scanner and audit
+  evidence now locate verified physical positions for Gitleaks comparable history, Semgrep
+  suppression marks and retained reasons, `npm audit`, and Grype lockfile rows. `gate-bash` reads
+  more script/launcher/shell forms, refuses switching to production, refuses computed commands in
+  inline interpreters, and refuses an agent approving a pull request. `pr-worker` checks, commits
+  and pushes Codex repairs outside its sandbox on a schedule. Things to know before you update:
+  `kit adr check` fails accepted ADRs with no owner when `contracts/areas.json` is present, and
+  `gate-bash` refuses more indirect shell and script invocations. Full list in the
+  [CHANGELOG](CHANGELOG.md).
 - **7.11.0: kit checks a cloned repository before anything opens it, and its gates got stricter.**
   `kit triage clone` lists every surface that runs when an editor or agent opens a working tree
   (hooks, folder-open tasks, always-on rules, MCP servers, unpinned actions) with the file each one
@@ -127,7 +145,7 @@ The 7.x line starts with one breaking change to the skill fingerprint.
   and MCP skills per file. `kit triage skill` names native executables and fails a script that
   tampers with a security control. `kit panic` lists the project's own secrets and the accounts
   behind its agent harnesses. Findings about the machine no longer flood the action list: they are
-  filed once per repository, one action per plugin or file. Semgrep 1.188.0, Trivy 0.76.2 and TruffleHog 3.100.1 are the pinned
+  filed once per repository, one action per plugin or file. Semgrep 1.188.0, Trivy 0.77.0 and TruffleHog 3.100.1 are the pinned
   scanners, and `cross-spawn` is overridden to 7.1.0 (GHSA-ghv9-86vm-4v8m). Things to know before you
   update: `gate-bash` now refuses commands that turn off or weaken a security control, reads a
   command sent as a list of words as a shell would, and blocks a shell command it cannot read in
@@ -159,7 +177,7 @@ The 7.x line starts with one breaking change to the skill fingerprint.
   Semgrep, GuardDog, Bumblebee, Alpine apk floors (with signed APKINDEX data), CISA KEV and FIRST
   EPSS, and the AISLE, Sentrux, Snyk and Wiz plugins. Readable findings from an incomplete report are
   kept. The audit log fails the command that lost an event, and an empty log is no longer an intact
-  chain. `kit scan` marks findings with KEV and EPSS, and `kit ingest osv` says whether the project's
+  chain. `kit scan` marks findings with KEV and EPSS and names the first fixed release of a KEV one, and `kit ingest osv` says whether the project's
   own source imports each vulnerable package. New `kit check` rows: plaintext credentials in the
   home directory, a redirected model endpoint, required checks that accept any source, a stopped
   `kit watch`, and a hidden file run by the repository's own lifecycle script. `kit triage` reads
@@ -587,6 +605,7 @@ max_operations_per_hour = 100
 max_session_minutes = 120
 max_tool_calls_per_session = 500
 max_child_agents = 4
+max_child_agents_per_hour = 100 # the default; the only limit that holds without being set
 
 [governance.audit]
 enabled = true
@@ -669,12 +688,13 @@ This repo is managed by [kit](https://github.com/sandstream/kit) (env, secrets, 
 - If `kit` is missing (fresh clone/machine): `npm i -g sandstream-kit`, then continue below.
 - Start: `kit check` — on `fail`, run `kit fix`, then re-check.
 - Prior decisions: `kit memory search "<query>"` (cross-session, cross-agent).
-- Secrets: `kit secrets` (vault-backed); placeholders go in `.env.example`, never plaintext in `.env*`.
+- Secrets: `kit secrets` (vault-backed); placeholders go in `.env.example`, never write a secret value into `.env*` yourself.
 - Deploy env: `[deploy]` declares required platform key names; `kit check --category deploy` diffs remote names without reading values.
 - Deps the install gate hasn't covered (git repos, URLs, vendored code): `kit triage repo <target>` first.
 - After a batch of edits: `kit check --category security`; halt and surface findings on `fail`.
 - Local services you start (containers, Supabase, dev servers): `kit services add <name> --kind <k> --ref <r>` right after, `kit services stop <name>` when done.
 - Everything else: `kit --help` — the commands are self-documenting.
+- This block is kit's text, and `kit agent-config` writes it back. Put the project's own rules outside it.
 <!-- END kit -->
 ```
 

@@ -68,9 +68,17 @@ export async function cmdGateBash(): Promise<boolean> {
     process.exit(2); // PreToolUse deny
   }
   const commands = extractCommandsFromHookPayload(payload);
+  const { recordTranscriptReads } = await import("../gate-transcript-reads.js");
+  await recordTranscriptReads(payload, commands);
   if (commands.length === 0) return stdoutAllow(); // no shell command in this tool call
   const passed = await gateEachCommand(commands, payload);
   if (passed === true) return true;
+  const { agentRateRefusal } = await import("../agent-start-rate.js");
+  const tooMany = await agentRateRefusal(payload, commands);
+  if (tooMany) {
+    await auditGateDeny("gate-bash", tooMany, payload);
+    return await gateDeny("limits-gate", tooMany);
+  }
   const { checked, notes, notices } = passed;
   const { writePassWarnings } = await import("../triage-warnings.js");
   // Low-signal warnings fold into one line per kind unless a person asks for every line.
@@ -87,12 +95,12 @@ async function refuseTrail(
   gate: string,
   found: string | null,
   payload: unknown,
-  refusal: RefusalClass = "changes kit's trail",
+  refusal: RefusalClass | "says its own next step" = "changes kit's trail",
 ): Promise<boolean> {
   if (!found) return false;
   // Both classes ask for the person ("run it yourself"), so this adds nothing today; it keeps the
   // choice in `install-gate-next-step` with every other refusal.
-  const reason = withNextStep(found, refusal, ". ");
+  const reason = refusal === "says its own next step" ? found : withNextStep(found, refusal, ". ");
   await auditGateDeny(gate, `trail-guard: ${reason}`, payload);
   const message = `kit trail-guard: ${reason}. If this is intended, run it yourself (in Claude Code, prefix it with !).`;
   if (stdoutDeny(message)) return true;
@@ -138,11 +146,7 @@ function stdoutAllow(notes: readonly string[] = [], notices: readonly string[] =
   return true;
 }
 
-/**
- * PreToolUse hook body for the env-write-gate: block a Write/Edit that puts a
- * plaintext secret into a real `.env*` file, BEFORE it lands. Mirrors gate-bash:
- * fail-open on unparseable payloads (never break the agent), exit-2 deny on block.
- */
+/** The env-write-gate: block a Write/Edit that puts a plaintext secret into a real `.env*` file. */
 export async function cmdGateEnv(): Promise<boolean> {
   const payload = await readHookPayload(true);
   if (payload === null) return true; // no stdin or empty body → allow
@@ -154,7 +158,9 @@ export async function cmdGateEnv(): Promise<boolean> {
   const { homedir } = await import("node:os");
   const trail = trailWriteRefusal(write.filePath, process.cwd(), homedir());
   if (await refuseTrail("gate-env", trail, payload)) return true;
-  const { hookWriteRefusal } = await import("../gate-self-protect.js");
+  const { activeEnvWriteRefusal, hookWriteRefusal } = await import("../gate-self-protect.js");
+  const env = activeEnvWriteRefusal(write.filePath);
+  if (await refuseTrail("gate-env", env, payload, "switches to production")) return true;
   const hook = hookWriteRefusal(write.filePath, write.text, process.cwd());
   if (await refuseTrail("gate-env", hook, payload, "git hook bypass")) return true;
   const { approvalWriteRefusal } = await import("../gate-self-edit-approvals.js");
@@ -164,6 +170,9 @@ export async function cmdGateEnv(): Promise<boolean> {
   const selfEdit = gateSettingsWriteRefusal(payload, process.cwd(), homedir());
   if (await refuseTrail("gate-env", selfEdit, payload, "changes the gate's own wiring"))
     return true;
+  const { invisibleRuleWriteRefusal } = await import("../instruction-invisible.js");
+  const invisible = invisibleRuleWriteRefusal(write.filePath, write.text, process.cwd());
+  if (await refuseTrail("gate-env", invisible, payload, "says its own next step")) return true;
   const verdict = decideEnvWriteGate(write.filePath, write.text);
   if (verdict.block) {
     await auditGateDeny("gate-env", verdict.reason ?? "secret write", payload);
@@ -417,9 +426,9 @@ export async function cmdGateEgress(): Promise<boolean> {
   const { extractCommandFromHookPayload } = await import("../install-gate.js");
   const command = extractCommandFromHookPayload(payload);
   if (!command) return true; // not a shell command → allow
-  const { extractHostsFromCommand } = await import("../broker/extract.js");
+  const { gateTargets } = await import("../broker/extract.js");
   const { findGitNetworkCommands } = await import("../broker/git-remote-hosts.js");
-  const hosts = extractHostsFromCommand(command);
+  const hosts = gateTargets(command);
   const hasGit = findGitNetworkCommands(command, process.cwd()).length > 0;
   if (hosts.length === 0 && !hasGit) return true; // no network target → allow
 
@@ -514,6 +523,7 @@ export async function cmdGateLimits(): Promise<boolean> {
   const sessionId = sessionIdOf(payload);
   const tool = (payload as { tool_name?: unknown }).tool_name;
   if (!sessionId || typeof tool !== "string") return true;
+  const { configuredSessionLimits } = await import("../agent-start-rate.js");
   const limits = await configuredSessionLimits();
   const sl = await import("../session-limits.js");
   if (!sl.hasLimits(limits)) return true;
@@ -530,15 +540,6 @@ export async function cmdGateLimits(): Promise<boolean> {
   const why = `${verdict.refuse}; stop and hand the remaining work to a person`;
   await auditGateDeny("gate-limits", why, payload);
   return await gateDeny("limits-gate", why);
-}
-
-/** The per-session limits in `.kit.toml [governance.agent]`; none when there is no config. */
-async function configuredSessionLimits(): Promise<import("../session-limits.js").SessionLimits> {
-  const { loadConfig } = await import("../config.js");
-  const { resolve } = await import("node:path");
-  const { sessionLimitsFromConfig } = await import("../session-limits.js");
-  const cfg = await loadConfig(resolve(process.cwd(), ".kit.toml")).catch(() => undefined);
-  return sessionLimitsFromConfig(cfg?.governance?.agent);
 }
 
 /** The `--format <fmt>` value for gate-bash (`--format cline` | `--format=cline`). */

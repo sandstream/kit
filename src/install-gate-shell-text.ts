@@ -6,6 +6,7 @@
  * substitution, so its answer can be wrong after one. `shellBackticks` only adds text to read, and
  * `substitutesNothing` answers yes only when nothing outside single quotes could mislead it. Pure.
  */
+import { quoteAfter } from "./install-gate-shell-chars.js";
 
 /** Text between two backticks, and where the first one stands. */
 export interface BacktickSpan {
@@ -16,6 +17,14 @@ export interface BacktickSpan {
 /** Does a `#` at `i` start a comment: is it the first character of a word? */
 const startsComment = (text: string, i: number): boolean =>
   text[i] === "#" && (i === 0 || /[\s;|&()]/.test(text[i - 1]!));
+
+/** The end of the `'…'` or `$'…'` that opens at `open`, or of the text. */
+function singleQuoteEnd(text: string, open: number): number {
+  let end = indexOrEnd(text, "'", open + 1);
+  if (quoteAfter("", text, open) === "'") return end;
+  for (end = open + 1; end < text.length && text[end] !== "'"; end++) if (text[end] === "\\") end++;
+  return Math.min(end, text.length);
+}
 
 /** The index of `mark` at or after `from`, or the end of the text. */
 function indexOrEnd(text: string, mark: string, from: number): number {
@@ -38,7 +47,7 @@ function scanText(text: string, visit: (i: number, quoted: boolean) => number | 
       continue;
     }
     if (!quoted && text[i] === "'") {
-      const end = indexOrEnd(text, "'", i + 1);
+      const end = singleQuoteEnd(text, i);
       closed = end < text.length;
       i = end + 1;
       continue;

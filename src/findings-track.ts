@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { relative } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
+import type { DatabaseSync } from "node:sqlite";
 import type { SyncFinding } from "./memory/pal.js";
 import { resolveLocalProjectPath } from "./memory/project.js";
 
@@ -86,6 +87,36 @@ export function machineFindingsToSync(results: SecurityCheckResult[]): SyncFindi
 }
 
 /**
+ * Before machine findings had one scope, each worktree filed its own copy of each one, per
+ * file, under the code tag. A copy closes only when a check runs in its own worktree, so a
+ * worktree nobody checks again kept hundreds of open actions. This closes the copy of each
+ * machine finding in every registered worktree of the repository. A copy of a finding that
+ * this run did not report stays open until its worktree runs a check.
+ */
+async function closeWorktreeCopies(
+  db: DatabaseSync,
+  machine: SecurityCheckResult[],
+  scope: string,
+): Promise<string[]> {
+  if (machine.length === 0) return [];
+  const { deviceId, findingPalId, palDone } = await import("./memory/pal.js");
+  const { getProjectRecallRoots } = await import("./memory/project.js");
+  const device = deviceId();
+  const row = db.prepare(
+    "SELECT id FROM pending_actions WHERE id = ? AND kind = 'finding' AND status IN ('open','snoozed') AND state_conflict = 0 AND import_state IS NULL AND (origin_device = ? OR origin_device IS NULL)",
+  );
+  const closed: string[] = [];
+  for (const root of getProjectRecallRoots(scope, db)) {
+    const tag = securitySourceTag(root, root);
+    for (const r of machine) {
+      const id = findingPalId(tag, `${root}\x1f${securityFindingToSync(r).dedupKey}`);
+      if (row.get(id, device) && palDone(db, id)) closed.push(id);
+    }
+  }
+  return closed;
+}
+
+/**
  * Out-of-verdict advisories carried by results of ANY status — including `pass`, which
  * is where they mostly live, since an advisory that moved the verdict would make the
  * gate depend on the wall clock or on someone else's release schedule. That is exactly
@@ -142,12 +173,11 @@ export async function syncSecurityFindings(
       // plugin) is the same in every worktree and every subproject. Filed per worktree, one
       // plugin with 300 findings became 300 actions in each live worktree. They share the main
       // checkout's scope, under their own tag so the code sync above cannot close them.
-      const m = palSyncFindings(
-        db,
-        MACHINE_SOURCE_TAG,
-        machineFindingsToSync(actionable.filter((f) => f.outsideRepository)),
-        { scope: getCanonicalProjectRoot() },
-      );
+      const machine = actionable.filter((f) => f.outsideRepository);
+      const m = palSyncFindings(db, MACHINE_SOURCE_TAG, machineFindingsToSync(machine), {
+        scope: getCanonicalProjectRoot(),
+      });
+      const copies = await closeWorktreeCopies(db, machine, scope);
       // Advisories reconcile under their OWN source tag. palSyncFindings closes every
       // row of its tag that is absent from the batch, so folding advisories into "sec"
       // would make each sync close the other's items on every run.
@@ -164,7 +194,7 @@ export async function syncSecurityFindings(
       return {
         added: r.added + m.added + a.added,
         reopened: r.reopened + m.reopened + a.reopened,
-        closed: [...r.closed, ...m.closed, ...a.closed],
+        closed: [...r.closed, ...m.closed, ...copies, ...a.closed],
       };
     } finally {
       db.close();

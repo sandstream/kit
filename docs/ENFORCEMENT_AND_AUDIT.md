@@ -37,6 +37,16 @@ Deterministic, fail-closed, zero-LLM:
   reads hosts from the command text, so a tool that picks its own host (`terraform init`,
   `npm install`) is not held by it: pair it with a network sandbox for that.
 
+  A target whose host the shell computes (`curl "$URL"`) is denied: write the host out.
+
+  `kit agent-config --broker-gate` also writes the verified scope's hosts to Claude Code's own
+  sandbox, `sandbox.network.allowedDomains` in the project `.claude/settings.json` (not on native
+  Windows, where that sandbox does not run). The sandbox holds programs that open their own sockets,
+  which the gate cannot read. It blocks the other hosts only with `strictAllowlist` on in user or
+  managed settings; the output says when it is not. An entry the scope does not cover is named and
+  kept. For Codex nothing is written: its workspace-write sandbox has no network by default. No
+  other harness gets network settings from kit.
+
   In Codex, `--broker-gate` appends a `[[hooks.PreToolUse]]` group of its own, matcher `^Bash$`,
   running `gate-egress` to `.codex/config.toml`, and with `--user` to `$CODEX_HOME/config.toml`.
   Codex sends every shell call, `exec_command` included, as the `Bash` tool with the command at
@@ -299,17 +309,22 @@ Most gates and limits exist but stay off until you turn them on. Measured on 7.6
 | Gate or limit | Claude Code | Codex | How to turn it on |
 |---|---|---|---|
 | `gate-bash` (install gate, nested-agent and orchestration MCP tools) | **on** (`Bash\|PowerShell`) | **on** (`^Bash$`, once you trust the hook in Codex) | — |
-| `gate-env` (plaintext secrets into `.env*`) | **on** (`Write\|Edit\|NotebookEdit`) | not wired | Claude Code only |
+| `gate-env` (plaintext secrets into `.env*`, invisible characters into agent instruction files) | **on** (`Write\|Edit\|NotebookEdit`) | not wired | Claude Code only |
 | `gate-mcp` (a secret in MCP tool arguments, a merge or approval through a forge's MCP tools) | **on** (`^mcp__.*`) | **on** (`^mcp__.*`, once you trust the hook in Codex) | — |
 | `gate-egress` (network outside the signed `[scope].egress`, shell commands and `WebFetch`) | off | off (`^Bash$` shell commands; `WebSearch` is hosted and cannot be hooked) | `kit agent-config --broker-gate`; for every project, `--user --broker-gate` (Codex: once you trust the hook in `/hooks`) |
 | `gate-fs` (writes outside the signed `[scope].fs`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
-| `gate-limits` (`max_session_minutes`, `max_tool_calls_per_session`, `max_child_agents`) | off, and no limit set | not wired | `kit agent-config --limits-gate` plus the limits under `[governance.agent]`, Claude Code only |
+| `gate-limits` on the agent tools (`max_child_agents_per_hour`, 100 when unset) | **on** (`Task\|Agent\|Workflow`); `gate-bash` counts agent CLIs in shell commands | agent CLIs in shell commands, through `gate-bash` | — |
+| `gate-limits` on every tool (`max_session_minutes`, `max_tool_calls_per_session`, `max_child_agents`) | off, and no limit set | not wired | `kit agent-config --limits-gate` plus the limits under `[governance.agent]`, Claude Code only |
 | Cooling for new releases (`[supply_chain] min_release_age_days`) | **14 days, enforced** | **14 days, enforced** | on; `min_release_age_enforce = false` makes it a warning |
 | `[governance] enabled` (access rules, approvals, operation budget) | off | off | `enabled = true` |
 | `max_operations_per_hour` | 100 once governance is on | same | counts governed kit CLI and MCP operations, whatever the harness |
 | `max_tokens_per_day` | 1,000,000 once governance is on, **counts nothing** | same | no harness or kit command reports tokens to it; see below |
 | GuardDog malware heuristics | off | off | `guarddog = true` under `[scan]` |
 | Semgrep SAST | off | off | `KIT_SEMGREP_CONFIG` |
+
+`gate-bash` also records, without stopping anything, a shell command that names another session's
+transcript: audit event `transcript-read`, with the harness and never the path
+(`src/gate-transcript-reads.ts`).
 
 Cooling is enforced by `gate-bash` and `kit triage`, so it holds wherever the install gate is
 wired. `gate-egress` and `gate-fs` deny everything until a scope is signed, which is why they
