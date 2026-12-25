@@ -3,7 +3,7 @@
  * admin pages and missing rate limits, the holes that cannot be decided statically.
  *
  * Lists each route whose path has an id parameter, names admin or an auth flow (login, signin,
- * signup, register, reset, password), or whose handler file imports an AI SDK. Two columns say
+ * signup, register, reset, password, one-time codes, MFA), or whose handler file imports an AI SDK. Two columns say
  * what was seen: an auth guard name or session call, and a rate limiter. Nothing here decides
  * that a route is safe or unsafe; an empty column means "no known name seen", not "unguarded".
  *

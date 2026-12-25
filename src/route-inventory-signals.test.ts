@@ -17,6 +17,20 @@ describe("route inventory signals", () => {
     for (const p of ["/login", "/api/signin", "/sign-up", "/register", "/forgot-password"]) {
       assert.deepEqual(pathClasses(p), ["auth-flow"], p);
     }
+    // A sign-in code is guessed where tries are not limited per code.
+    for (const p of [
+      "/api/verify-code",
+      "/auth/otp",
+      "/2fa/check",
+      "/mfa",
+      "/magic-link",
+      "/verify",
+    ])
+      assert.deepEqual(pathClasses(p), ["auth-flow"], p);
+    for (const p of ["/resend-code", "/api/confirm-email", "/totp/enroll"])
+      assert.deepEqual(pathClasses(p), ["auth-flow"], p);
+    for (const p of ["/products/verify-address", "/verify/receipt", "/adopt", "/code", "/hotpot"])
+      assert.deepEqual(pathClasses(p), [], p);
     assert.deepEqual(pathClasses("/paid/:slug"), []);
     assert.deepEqual(pathClasses("/badminton"), []);
   });
