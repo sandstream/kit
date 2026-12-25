@@ -20,7 +20,7 @@ const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 
 /** Every server entry of a config view, local or remote. */
-export function mcpEntries(view: string): [name: string, entry: Entry][] {
+function mcpEntries(view: string): [name: string, entry: Entry][] {
   let config: Entry | null;
   try {
     config = JSON.parse(view) as Entry | null;
