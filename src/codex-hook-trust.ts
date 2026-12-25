@@ -306,7 +306,7 @@ export interface CodexGateStatus {
   /** Handlers that mention gate-bash but are not kit's: never to be trusted as kit's gate. */
   lookalikes: number;
   hooks: (CodexGateHook & { trust: CodexHookTrust })[];
-  /** How the user config was named in output (`~/.codex` or `$CODEX_HOME`). */
+  /** The user config directory as shown: `~/.codex`, or the folder `$CODEX_HOME` names. */
   shown: string;
 }
 
@@ -327,7 +327,7 @@ export function codexGateStatus(
     projectTrusted: codexTrusts(user, rootKeys(root)),
     lookalikes,
     hooks: hooks.map((h) => ({ ...h, trust: codexHookTrust(h, user, keys) })),
-    shown: codex.shown,
+    shown: codex.shown === "$CODEX_HOME" ? `${codex.dir} ($CODEX_HOME)` : codex.shown,
   };
 }
 
@@ -341,7 +341,7 @@ export function codexActivationSteps(root: string, status: CodexGateStatus): str
   }
   if (!status.projectTrusted) {
     steps.push(
-      `Codex ignores .codex/config.toml until you trust this project: start \`codex\` in ${root} and accept the trust prompt (Codex stores it in ${status.shown}/config.toml).`,
+      `Codex ignores .codex/config.toml until you trust this project: start \`codex\` in ${root} and accept the trust prompt (Codex stores it in config.toml in ${status.shown}).`,
     );
   }
   const pending = status.hooks.filter((h) => h.trust !== "trusted");
@@ -425,7 +425,7 @@ export function checkCodexHookTrust(
         category: "exposure",
         name: "codex install-gate trust",
         status: "pass",
-        detail: `${status.shown}/config.toml trusts this project and a trust record matches kit's ${gatesNamed(status)} (kit cannot tell whether a person or a program wrote it)`,
+        detail: `config.toml in ${status.shown} trusts this project and a trust record matches kit's ${gatesNamed(status)} (kit cannot tell whether a person or a program wrote it)`,
       },
       ...foreign,
     ];

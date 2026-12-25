@@ -17,9 +17,13 @@
  *     skill's (`skills/triage/scripts/plugin_scan.py`, `RUNNER`, `_runner_spec` and `_pinned`);
  *     `src/mcp-runner-pins.test-support.ts` holds the launches both are tested on.
  *
- * Read as data: nothing is resolved or run. Pure, except the directory check behind `python -m`.
+ *     A package the project's own `package.json` names is told apart: `npx nx` then runs the version
+ *     the project installs, and fetches the newest one only when it is not installed.
+ *
+ * Read as data: nothing is resolved or run. Pure, except the directory check behind `python -m` and
+ * the read of `package.json`.
  */
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { shown } from "./agent-trifecta.js";
@@ -215,7 +219,7 @@ function pinAdvice(spec: string, pypi: boolean): string {
 }
 
 /** An unpinned runner launch: what it shows (`runner spec`) and how to pin it, or null. */
-function unpinned(l: McpLaunch): { shown: string; advice: string } | null {
+function unpinned(l: McpLaunch): { shown: string; advice: string; local?: string } | null {
   const cmd = bin(l.command);
   const sub = SUBCOMMAND_RUNNERS.find(
     ([c, words]) => c === cmd && words.every((w, i) => l.argv[i] === w),
@@ -226,7 +230,43 @@ function unpinned(l: McpLaunch): { shown: string; advice: string } | null {
   const spec = runnerSpec(runner, rest);
   const pypi = PYPI_RUNNERS.has(runner);
   if (!spec || spec.startsWith("$") || pinned(spec, pypi)) return null;
-  return { shown: `${runner} ${spec}`, advice: pinAdvice(spec, pypi) };
+  const local = LOCAL_FIRST.has(runner) && BARE_NPM_NAME.test(spec) ? spec : undefined;
+  return { shown: `${runner} ${spec}`, advice: pinAdvice(spec, pypi), local };
+}
+
+/** Runners that use the project's installed copy of a package named without a version. */
+const LOCAL_FIRST = new Set(["npx", "npm exec", "npm x", "bunx"]);
+const BARE_NPM_NAME = /^(?:@[\w.-]+\/)?[\w.-]+$/;
+
+/** Whether the project's `package.json` names `pkg` as a dependency it installs. */
+function projectDependency(root: string, pkg: string): boolean {
+  try {
+    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    return ["dependencies", "devDependencies", "optionalDependencies"].some((key) => {
+      const deps = manifest?.[key];
+      return typeof deps === "object" && deps !== null && Object.hasOwn(deps, pkg);
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** What an unpinned runner starts. A project dependency is said to be one; the level is the same. */
+function runnerWords(runner: { shown: string; advice: string; local?: string }, root: string) {
+  if (runner.local && projectDependency(root, runner.local)) {
+    return {
+      detail: `\`${shown(runner.shown)}\` runs the version this project installs (package.json names it); where it is not installed yet, it fetches the newest published version`,
+      suggestion:
+        "install the project's dependencies first, or let the runner refuse a download (npx --no)",
+    };
+  }
+  return {
+    detail: `\`${shown(runner.shown)}\` runs the newest published version at every session start (unpinned), as \`kit triage skill\` reports it`,
+    suggestion: `${runner.advice} so a new release is a change you make, not one that arrives`,
+  };
 }
 
 /** `npx -y pkg`, `uvx pkg`, `pnpm dlx pkg` without a pin: the runner and the package. */
@@ -258,8 +298,7 @@ export function mcpLaunchRows(view: string, root: string, rel: string): Security
         name: `unpinned MCP runner "${name}" in ${rel}`,
         status: "warn",
         severity: "low",
-        detail: `\`${shown(runner.shown)}\` runs the newest published version at every session start (unpinned), as \`kit triage skill\` reports it`,
-        suggestion: `${runner.advice} so a new release is a change you make, not one that arrives`,
+        ...runnerWords(runner, root),
       });
     }
   }

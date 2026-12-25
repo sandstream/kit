@@ -186,6 +186,7 @@ export type IngestOutcome = (
       notes?: string[];
       coverage?: "partial";
       reportGap?: IngestGap;
+      informational?: number; // SARIF `level: none`, unrated: counted, not findings
       /** SARIF results left out because each accepted suppression has a reason. */
       suppressed?: number;
       /** SARIF results left out by a source comment (`inSource`) that records no reason. */
@@ -529,6 +530,7 @@ export function ingestSarifReport(parsed: unknown): IngestOutcome {
   const readable = runs.map(readableSarifRun).filter(isRecord);
   const normalized = readable as SarifRun[];
   const tally = {
+    informational: 0,
     suppressed: 0,
     inSourceSuppressions: 0,
     unjustifiedSuppressions: 0,
@@ -547,9 +549,10 @@ export function ingestSarifReport(parsed: unknown): IngestOutcome {
 
 function withSarifSuppressions(outcome: IngestOutcome, tally: SuppressionTally): IngestOutcome {
   if (!outcome.ok) return outcome;
-  const { suppressed, inSourceSuppressions, unjustifiedSuppressions } = tally;
+  const { informational, suppressed, inSourceSuppressions, unjustifiedSuppressions } = tally;
   return {
     ...outcome,
+    ...(informational ? { informational } : {}),
     ...(suppressed ? { suppressed } : {}),
     ...(inSourceSuppressions ? { inSourceSuppressions } : {}),
     ...(unjustifiedSuppressions ? { unjustifiedSuppressions } : {}),

@@ -69,6 +69,34 @@ describe("gha-audit: agent with approvals off on an outsider trigger (D2)", () =
   });
 });
 
+describe("gha-audit: agent with approvals off that can reach a secret, on any trigger (B333)", () => {
+  const RUN = "      - run: claude -p 'fix' --dangerously-skip-permissions\n";
+  const reach = (steps: string, job = "", top = "", on = "push") =>
+    auditWorkflow(`on: ${on}\n${top}jobs:\n  a:\n${job}    steps:\n${steps}`, "wf.yml")
+      .filter((r) => r.name.startsWith("agent with approvals off can reach secrets"))
+      .map((r) => /in its reach: ([^.]+)\./.exec(r.detail)?.[1]);
+  const env = (indent: string, name: string) =>
+    `${indent}env:\n${indent}  X: \${{ secrets.${name} }}\n`;
+
+  it("names a secret in the agent's step, its job or the workflow", () => {
+    assert.deepEqual(reach(RUN + env("        ", "DEPLOY_KEY")), ["DEPLOY_KEY"]);
+    assert.deepEqual(reach(RUN, env("    ", "NPM_TOKEN"), env("", "DEPLOY_KEY")), [
+      "DEPLOY_KEY, NPM_TOKEN",
+    ]);
+    assert.equal(reach(RUN, env("    ", "NPM_TOKEN"), "", "schedule").length, 1);
+  });
+
+  it("does not count the agent's model key, another step's secret, or approvals kept on", () => {
+    for (const key of ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CI_OPENAI_API_KEY"])
+      assert.deepEqual(reach(RUN + env("        ", key)), [], key);
+    const other = `      - run: ./deploy\n${env("        ", "DEPLOY_KEY")}`;
+    assert.deepEqual(reach(RUN + other), []);
+    assert.deepEqual(reach("      - run: claude -p 'fix'\n", env("    ", "DEPLOY_KEY")), []);
+    // On an outsider trigger the high row already covers the job.
+    assert.deepEqual(reach(RUN, env("    ", "DEPLOY_KEY"), "", "issues"), []);
+  });
+});
+
 describe("gha-audit: checkout token beside an agent on an outsider trigger (D3)", () => {
   it("flags a default checkout in a job that runs an agent, medium, CWE-522", () => {
     assert.deepEqual(token(S2_GEMINI_TAG), [

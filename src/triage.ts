@@ -57,6 +57,7 @@ export const TRIAGE_SCRIPTS = [
   "scripts/license_signal.py",
   "scripts/image_ledger.py",
   "scripts/repo_signals.py",
+  "scripts/warning_groups.py",
 ] as const;
 /** Stamp of the kit version that produced the installed skill copy. Used to refresh a STALE
  *  copy after a kit upgrade — otherwise an improved `triage.py` (e.g. a fixed version resolver

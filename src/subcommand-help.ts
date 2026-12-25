@@ -50,7 +50,9 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "Print shell exports for browser test runners (--json emits the same env object)",
   "memory index": "Index every supported agent transcript into the SQLite memory store",
   "memory search":
-    "Full-text search memory (current project; --global for all; --fresh = recency-aware ranking)",
+    "Full-text search memory (current project; --global for all; --fresh = recency-aware ranking; --exact = the text as written, every match counted)",
+  "memory receipts":
+    "Which sessions stored messages were shown to, and how many were left out (optional uuid; --json)",
   "memory stats": "Show what the local memory store contains",
   "memory project":
     "Show or initialize the checked-in project identity used for cross-clone recall",
