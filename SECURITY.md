@@ -15,8 +15,8 @@ Coordinated disclosure: we'll publish a CVE + advisory after the fix is released
 
 | Version  | Supported                                   |
 | -------- | ------------------------------------------- |
-| 7.12.x   | Yes, receives security fixes                |
-| < 7.12   | No, upgrade to the latest 7.12.x release    |
+| 7.13.x   | Yes, receives security fixes                |
+| < 7.13   | No, upgrade to the latest 7.13.x release    |
 
 ## Threat model + data flow
 
