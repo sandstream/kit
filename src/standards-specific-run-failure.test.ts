@@ -34,6 +34,11 @@ describe("linterRunFailure", () => {
     assert.doesNotMatch(issue ?? "", /not installed|\n/);
   });
 
+  it("says that a linter ran out of time, not that it exited", () => {
+    const res = { stdout: "", stderr: "", exitCode: 1, ok: false, timedOut: true };
+    assert.equal(linterRunFailure("eslint", res), "eslint did not finish within the time limit");
+  });
+
   it("leaves a process that never started to the not-installed wording", () => {
     const res = {
       stdout: "",

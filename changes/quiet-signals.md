@@ -12,3 +12,8 @@
   constant, and changes no decision (`src/review-unreadable-constants.ts`).
 - **`kit triage npm` warns when a version names no source repository.** Nobody can then compare the package
   with its code. A low warning: it does not fail the triage.
+
+### Fixed
+
+- **`kit standards` says when a linter ran out of time.** The row read "ran and exited 1 without a report",
+  which looks like a broken setup; it now says that it did not finish within the time limit.
