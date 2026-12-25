@@ -28,6 +28,7 @@ interface ModelReview {
   MAX_DIFF_BYTES: number;
   buildPrompt(pr: { title: string; body: string; diff: string }): string;
   parseResult(stdout: string): Review;
+  modelLabel(requested: string, served: string[]): string;
   runModelReview(input: Record<string, string>): Review;
   withModelVerdict(decision: Decision, review: Review): Decision;
 }
@@ -121,6 +122,54 @@ describe("agent model review: input and output", () => {
       () => parseResult(result({ verdict: "maybe", findings: [] })),
       /no valid verdict/,
     );
+  });
+});
+
+describe("agent model review: which model answered", () => {
+  const posix = {
+    skip: process.platform === "win32" ? "the fake CLI is a POSIX shell script" : false,
+  };
+  const reviewServedBy = async (modelUsage: Record<string, unknown> | undefined) => {
+    const { runModelReview } = await load();
+    const dir = mkdtempSync(join(tmpdir(), "kit-fake-claude-"));
+    try {
+      const claude = join(dir, "claude");
+      const out = result(
+        { verdict: "pass", summary: "Fine.", findings: [] },
+        modelUsage ? { modelUsage } : {},
+      );
+      writeFileSync(claude, `#!/bin/sh\ncat >/dev/null\nprintf '%s' '${out}'\n`);
+      chmodSync(claude, 0o755);
+      return runModelReview({
+        title: "t",
+        body: "b",
+        diff: "+x",
+        token: "o",
+        claude,
+        model: "model-new",
+      });
+    } finally {
+      rmTemp(dir);
+    }
+  };
+
+  it("names the fallback model when a classifier moved the request", posix, async () => {
+    const { withModelVerdict } = await load();
+    const review = await reviewServedBy({ "model-new": {}, "model-old": {} });
+    assert.equal(review.model, "model-new requested; models called: model-new, model-old");
+    assert.match(withModelVerdict(APPROVE, review).body, /models called: model-new, model-old/);
+  });
+
+  it("does not claim a model when the CLI names none", posix, async () => {
+    const review = await reviewServedBy(undefined);
+    assert.match(review.model ?? "", /did not say which model answered/);
+  });
+
+  it("keeps the plain name when the requested model answered", async () => {
+    const { modelLabel } = await load();
+    assert.equal(modelLabel("model-new", ["model-new"]), "model-new");
+    assert.equal(modelLabel("model-new", ["model-new-20261221"]), "model-new");
+    assert.match(modelLabel("model-new", ["model-new-lite"]), /models called: model-new-lite/);
   });
 });
 
