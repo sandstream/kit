@@ -108,7 +108,9 @@ Deterministic, fail-closed, zero-LLM:
   `gate-bash` also refuses a command that skips the repository's git hooks: `--no-verify` (or
   `git commit -n`) on a hook-running subcommand, a `core.hooksPath` override or change, `HUSKY=0`,
   and deleting or disabling a hook file. kit's commit checks run in those hooks, and skipping them
-  is a person's decision. Reading `core.hooksPath` is allowed.
+  is a person's decision. Reading `core.hooksPath` is allowed, and so is turning the hooks
+  off (`-c core.hooksPath=/dev/null`) for `clone`, `fetch`, `status` and other commands no commit check
+  hangs on.
 
   A command it cannot read in full is blocked, not gated as the part it can read: a command sent as
   a list whose items are not all strings (`["bash", "-lc", {…}]`), and in the generated OpenCode

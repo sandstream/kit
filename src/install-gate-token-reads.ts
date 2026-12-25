@@ -15,7 +15,8 @@
  *   - a filter that reads standard input (`grep`, `egrep`, `fgrep`, `findstr`, `Select-String`,
  *     with no file operand) whose pattern names a token: a pattern of 4 or more characters that is
  *     part of a name, or one that holds `token` (`env | grep GH_TOKEN`, `printenv | grep -i token`).
- *     What feeds the filter is not read, so the filter alone decides;
+ *     What feeds the filter is not read, so the filter alone decides, unless it is plainly the text
+ *     of files or of the forge (`ls src | grep token`, `install-gate-text-search`);
  *   - a reader (`cat`, `less`, `head`, `tail`, `grep`, `cp`, `base64`, …, or `<` input) of git's
  *     credential store (`.git-credentials`, `$XDG_CONFIG_HOME/git/credentials`, `~/.config/git/credentials`)
  *     or of the GitHub and GitLab CLIs' token files (`gh/hosts.yml`, `glab-cli/config.yml`);
@@ -45,6 +46,7 @@
 import { readThroughCarriers } from "./gate-bash-carriers.js";
 import { ghTokenRefusal } from "./gh-token-actions.js";
 import { withoutQuietSearches } from "./install-gate-environ-quiet.js";
+import { withoutTextSearches } from "./install-gate-text-search.js";
 import { homeCredentialStoreInCode, isHomeCredentialStore } from "./home-credential-stores.js";
 import { bin } from "./install-gate-hooks.js";
 import type { Refusal } from "./install-gate-next-step.js";
@@ -298,7 +300,8 @@ const TARGETS = new Set([
 
 /** The forge-token read in `asked`, or null. Pure. */
 export function tokenRead(asked: string | readonly string[]): TokenRead | null {
-  const command = typeof asked === "string" ? withoutQuietSearches(asked) : asked;
+  const command =
+    typeof asked === "string" ? withoutTextSearches(withoutQuietSearches(asked)) : asked;
   if (typeof command === "string") {
     const redirected = redirectRead(command);
     if (redirected) return redirected;

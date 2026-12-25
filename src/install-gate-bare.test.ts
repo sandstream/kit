@@ -145,6 +145,33 @@ describe("a bare install: which directory it installs", () => {
   });
 });
 
+describe("a bare install after a cd that does not lead the command", () => {
+  const gate = async (command: string, dir: string) =>
+    (await decideBashGate(command, undefined, dir)).block;
+
+  it("checks every folder the command can reach", async () => {
+    const empty = realpathSync(mkdtempSync(join(tmpdir(), "kit-bare-")));
+    const bad = project(skill);
+    const good = project({});
+    made.push(empty);
+    assert.equal(await gate(`ls && cd ${fwd(good)} && npm ci`, empty), false);
+    assert.equal(await gate(`ls && cd ${fwd(bad)} && npm ci`, empty), true);
+    // The cd can fail, and the install then runs where the command started.
+    assert.equal(await gate(`ls; cd ${fwd(good)}; npm ci`, bad), true);
+  });
+
+  it("refuses a folder that is not there yet, unless git worktree makes it", async () => {
+    const dir = project({});
+    for (const command of [
+      "git clone https://github.com/o/r new && cd new && npm ci",
+      "ls && for d in a b; do cd ..; npm ci; done",
+      "ls && cd - && npm ci",
+    ])
+      assert.equal(await gate(command, dir), true, command);
+    assert.equal(await gate("git worktree add ../w origin/main && cd ../w && npm ci", dir), false);
+  });
+});
+
 describe("a bare install: what the manifest declares", () => {
   it("refuses a manifest it cannot read", async () => {
     const dir = project("{ not json");

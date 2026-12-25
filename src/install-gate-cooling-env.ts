@@ -18,9 +18,9 @@
  * `setx X 0`, PowerShell's `$env:X = 0`, `Set-Item env:X 0` and
  * `[Environment]::SetEnvironmentVariable('X', '0')`, through `sh -c`, `$(…)` and
  * `powershell -Command`. A value the gate cannot read (`$Y`, a substitution) is refused.
- * `KIT_NON_INTERACTIVE=1` alone is allowed as a prefix of one command (`X=1 cmd`, `env X=1 cmd`) whose
- * program kit can read and that is not kit: `node --test`, `node x.js`, `pytest` (owner decision
- * 2026-12-22, `install-gate-kit-run`). It changes nothing in such a program, and one that starts kit
+ * `KIT_NON_INTERACTIVE=1` and `KIT_ADVISORIES=0` are allowed as a prefix of one command (`X=1 cmd`,
+ * `env X=1 cmd`) whose program kit can read and that is not kit: `node --test`, `node x.js`, `pytest`
+ * (owner decisions 2026-12-22 and 2026-12-25, `install-gate-kit-run`). It changes nothing in such a program, and one that starts kit
  * itself can set the variable itself.
  *
  * Allowed: a stricter value (`KIT_COOLING_ENFORCE=1`, `KIT_MIN_RELEASE_AGE_DAYS=30`,
@@ -105,7 +105,12 @@ export const SWITCHES: readonly KitSwitch[] = [
     what: "a check that could not run passed as a warning",
   },
   // gha-action-advisories.ts, check-dependency-surface.ts: "0" wins over `advisories = true`.
-  { name: "KIT_ADVISORIES", weakens: (v) => v === "0", what: "kit's advisory lookups turned off" },
+  {
+    name: "KIT_ADVISORIES",
+    weakens: (v) => v === "0",
+    what: "kit's advisory lookups turned off",
+    onlyKit: true,
+  },
 ];
 
 /** The switch `name` names, or undefined. Pure. */
