@@ -159,6 +159,7 @@
     "audit anchor",
     "audit export",
     "audit secrets",
+    "audit session",
     "audit transcripts",
     "audit verify",
     "auth",

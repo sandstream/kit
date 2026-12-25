@@ -129,6 +129,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   "audit anchor":
     "Seal the audit log with the machine-local HMAC key. --external requires KIT_EXTERNAL_ANCHOR_CMD and KIT_EXTERNAL_ANCHOR_VERIFY_CMD before publication.",
   "audit export": "Emit the audit log for a SIEM (--format cef|syslog|json)",
+  "audit session":
+    "What kit's gates recorded for one session and each agent in it, to set beside the agent's own summary: refusals, pushes let through, hosts reached under a signed scope. [<session id>] [--json]; the newest session by default. It says when there is no record",
   "audit transcripts":
     "Experimental. Count agent tool calls in ~/.claude/projects transcripts that carried your git or Claude account identity, and which were network-shaped (--identity, --json, --fail-on-network); offline, never prints a value",
   "auth elevate":

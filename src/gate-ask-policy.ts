@@ -11,6 +11,7 @@
 import { writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { GateActor } from "./gate-actor.js";
 import { resolveGateAskReply } from "./gate-ask.js";
 import { matchesCommandRule, projectRefusal, type RefusalRule } from "./project-command-rules.js";
 
@@ -73,7 +74,7 @@ function emitAskReply(reply: ReturnType<typeof resolveGateAskReply>): true {
 async function refuseByProjectRule(
   commands: readonly string[],
   rules: readonly RefusalRule[],
-  call: { format: string; sessionId: string | undefined; cwd: string },
+  call: { format: string; actor: GateActor; cwd: string },
 ): Promise<boolean> {
   const hit = commands
     .map((command) => ({ command, rule: projectRefusal(command, rules) }))
@@ -92,7 +93,7 @@ async function refuseByProjectRule(
     channel: null,
     matched_pattern: rule.command,
     reason: "project-rule",
-    ...(call.sessionId ? { session_id: call.sessionId } : {}),
+    ...call.actor,
   });
   return emitAskReply(reply);
 }
@@ -104,7 +105,7 @@ async function refuseByProjectRule(
 export async function maybeAskGateBash(
   commands: readonly string[],
   format: string,
-  sessionId: string | undefined,
+  actor: GateActor,
   cwd = process.cwd(),
 ): Promise<boolean> {
   const rules = await loadCommandRules(cwd);
@@ -120,11 +121,11 @@ export async function maybeAskGateBash(
       command_hash: reply.commandHash,
       channel: null,
       reason: "config-error",
-      ...(sessionId ? { session_id: sessionId } : {}),
+      ...actor,
     });
     return emitAskReply(reply);
   }
-  if (await refuseByProjectRule(commands, rules.refuse, { format, sessionId, cwd })) return true;
+  if (await refuseByProjectRule(commands, rules.refuse, { format, actor, cwd })) return true;
   for (const command of commands) {
     const matched = matchAskCommand(command, rules.ask);
     if (!matched) continue;
@@ -139,7 +140,7 @@ export async function maybeAskGateBash(
       command_hash: reply.commandHash,
       channel: reply.channel,
       matched_pattern: matched,
-      ...(sessionId ? { session_id: sessionId } : {}),
+      ...actor,
     });
     return emitAskReply(reply);
   }

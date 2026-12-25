@@ -4,6 +4,8 @@
  * plaintext secrets written to a real `.env*`. Deny is exit 2. The pure decisions
  * live in install-gate.ts / env-write-gate.ts.
  */
+import { gateActor } from "../gate-actor.js";
+import { recordGatePassed } from "../gate-passed-record.js";
 import { allowReply } from "../gate-notice.js";
 import { writeSync } from "node:fs";
 import type { BashGateVerdict } from "../install-gate.js";
@@ -79,6 +81,7 @@ export async function cmdGateBash(): Promise<boolean> {
     await auditGateDeny("gate-bash", tooMany, payload);
     return await gateDeny("limits-gate", tooMany);
   }
+  await recordGatePassed("gate-bash", payload, { commands });
   const { checked, notes, notices } = passed;
   const { writePassWarnings } = await import("../triage-warnings.js");
   // Low-signal warnings fold into one line per kind unless a person asks for every line.
@@ -345,8 +348,8 @@ async function auditGateDeny(gate: string, reason: string, payload?: unknown): P
     // The session_id join key lets `kit skill test --runtime` attribute this deny to the
     // skill run that was active when it fired (negative-control HELD evidence) — session-bounded,
     // not a global timestamp guess. Omitted from metadata when the harness gave no session.
-    const metadata: Record<string, unknown> = { phase: "pretooluse-deny" };
-    if (sessionId) metadata.session_id = sessionId;
+    // A subagent's deny also names the agent (gate-actor.ts).
+    const metadata = { phase: "pretooluse-deny", ...gateActor(payload) };
     await logAuditEvent(gov, {
       operation: gate,
       environment: gov.environment,
@@ -359,14 +362,8 @@ async function auditGateDeny(gate: string, reason: string, payload?: unknown): P
   }
 }
 
-/** Read the harness-supplied `session_id` off a PreToolUse payload; "" when absent. */
-function sessionIdOf(payload: unknown): string {
-  if (payload && typeof payload === "object") {
-    const s = (payload as { session_id?: unknown }).session_id;
-    if (typeof s === "string") return s;
-  }
-  return "";
-}
+/** The harness-supplied `session_id` of a PreToolUse payload; "" when absent. */
+const sessionIdOf = (payload: unknown): string => gateActor(payload).session_id ?? "";
 
 /**
  * Under a verified scope, add the hosts git would contact for `git push|fetch|pull|ls-remote|
@@ -389,7 +386,8 @@ async function gateFetchEgress(payload: unknown, url: unknown): Promise<boolean>
   const { profileBrokerPolicy } = await import("../exec-broker/profile-policy.js");
   const { policy } = await profileBrokerPolicy(process.cwd());
   const why = fetchEgressDenial(url, policy ? policy.egress.allow : null);
-  if (why === null) return true;
+  const host = () => new URL(String(url)).hostname;
+  if (why === null) return recordGatePassed("gate-egress", payload, { hosts: [host()] });
   await auditGateDeny("gate-egress", why, payload);
   return await gateDeny(
     "egress-gate",
@@ -456,7 +454,7 @@ export async function cmdGateEgress(): Promise<boolean> {
     ];
     why = `host(s) outside the signed egress scope: ${denied.join(", ")}`;
   }
-  if (denied.length === 0) return true;
+  if (denied.length === 0) return recordGatePassed("gate-egress", payload, { hosts });
   await auditGateDeny("gate-egress", why, payload);
   return await gateDeny(
     "egress-gate",
@@ -593,7 +591,7 @@ async function gateEachCommand(
     if (verdict.notice) notices.push(verdict.notice);
   }
   const { maybeAskGateBash } = await import("../gate-ask-policy.js");
-  if (await maybeAskGateBash(commands, gateFormat(), sessionIdOf(payload))) return true;
+  if (await maybeAskGateBash(commands, gateFormat(), gateActor(payload))) return true;
   return { checked, notes, notices };
 }
 

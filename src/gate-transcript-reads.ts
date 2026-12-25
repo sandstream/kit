@@ -18,6 +18,7 @@
  * Nothing here changes a verdict, and a call the gate then refuses is recorded too: a failed write is
  * dropped.
  */
+import { gateActor } from "./gate-actor.js";
 import { resolve } from "node:path";
 import { readToolPaths } from "./install-gate-read-tools.js";
 
@@ -65,7 +66,7 @@ export async function recordTranscriptReads(
       metadata: {
         phase: "pretooluse",
         stores: stores.join(","),
-        ...(own ? { session_id: own } : {}),
+        ...gateActor(payload),
       },
     });
   } catch {
