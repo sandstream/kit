@@ -163,6 +163,32 @@ isolation checks.
 Allowed routes must render successfully. Discovered same-origin links still
 receive UX, runtime, and isolation checks.
 
+## Project Rules
+
+`.kit/monkey-test/rules.json` is optional. It holds the project's own rules for text on the page:
+
+```json
+{
+  "rules": [
+    { "id": "total-is-positive", "selector": "[data-total]", "text": "^\\d+ kr$", "plant": "-1 kr" },
+    { "id": "no-nan", "selector": "body", "forbid": "NaN kr", "plant": "NaN kr" },
+    { "id": "to-pay", "selector": "[data-pay]", "text": "^\\d+ kr$", "plant": "-1 kr", "flow": "money" }
+  ]
+}
+```
+
+- Every visible element that `selector` finds must match `text`, or must not match `forbid`. For a form
+  field, its value is read. The rules run on each page the crawl opens and after each step of the money flow.
+- `plant` is a text the rule must reject. kit puts it into the page for one check and takes it out again. A
+  rule that does not notice it fails the run with `Planted fault not found`.
+- `roles` lists the role ids that see the element; without it, every crawled role must. `"flow": "money"` is
+  for what only the money flow shows. A rule whose selector is never found fails with `Project rule never ran`.
+- With a rules file and a spec generated before this feature, the run stops and asks for
+  `kit monkey-test init --force`.
+
+Not covered: a rule across two elements (a total and its lines), text inside frames and shadow roots, and what
+the server stored.
+
 ## Runner Inputs
 
 The runner uses a free local port unless `--base-url` points at an existing test

@@ -11,7 +11,8 @@ import {
   type MonkeyRunOptions,
   type MonkeyRunResult,
 } from "./monkey-test-contract.js";
-import { runnerRoleMatrixFinding, validatePlaywrightEvidence } from "./monkey-test-evidence.js";
+import { validatePlaywrightEvidence } from "./monkey-test-evidence.js";
+import { validateRunnerInputs } from "./monkey-test-runner-inputs.js";
 import {
   livePaymentEnvironmentFindings,
   monkeyEnvironmentFindings,
@@ -236,16 +237,6 @@ function stopBeforeSideEffects(context: RunContext, detail: string): MonkeyRunRe
     context.steps.push({ name: "browser", status: "skip", detail });
   }
   return resultFromContext(context);
-}
-
-async function validateRunnerRoleMatrix(context: RunContext): Promise<boolean> {
-  const roleMatrixFinding = await runnerRoleMatrixFinding(
-    context.root,
-    context.env,
-    context.plan.requirements.roles.required,
-  );
-  if (roleMatrixFinding) context.findings.push(roleMatrixFinding);
-  return !roleMatrixFinding;
 }
 
 async function runSeed(context: RunContext): Promise<void> {
@@ -560,11 +551,11 @@ async function executeRun(context: RunContext): Promise<MonkeyRunResult> {
   const envReady = await loadTemporaryEnvironment(context);
   restoreRunnerEnvironment(context);
   const environmentSafe = await environmentIsSafe(context);
-  const roleMatrixReady = await validateRunnerRoleMatrix(context);
+  const inputsReady = await validateRunnerInputs(context);
   if (!envReady) return stopBeforeSideEffects(context, "temporary env command failed");
   if (!environmentSafe) return stopBeforeSideEffects(context, "unsafe application environment");
-  if (!options.skipBrowser && !roleMatrixReady) {
-    return stopBeforeSideEffects(context, "role matrix prerequisite failed");
+  if (!options.skipBrowser && !inputsReady) {
+    return stopBeforeSideEffects(context, "role matrix or project rules prerequisite failed");
   }
   if (!options.skipBrowser && !(await configuredBaseUrlReady(context))) {
     return stopBeforeSideEffects(context, "base URL prerequisite failed");
