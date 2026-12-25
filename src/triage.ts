@@ -50,6 +50,7 @@ export const TRIAGE_SCRIPTS = [
   "scripts/skill_name.py",
   "scripts/script_rules.py",
   "scripts/hidden_code.py",
+  "scripts/approvals_off.py",
   "scripts/docker_scan.py",
   "scripts/docker_label.py",
   "scripts/npm_hooks.py",

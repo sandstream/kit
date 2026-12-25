@@ -55,14 +55,16 @@ export const SYSTEM_PROMPT = [
 
 const escape = (text) => String(text ?? "").replaceAll("</pull_request>", "<\\/pull_request>");
 
-/** The review request, with the untrusted pull request wrapped as data. Pure. */
-export function buildPrompt({ title, body, diff }) {
+/**
+ * The review request, with the untrusted pull request wrapped as data. The title and description are
+ * left out: the reviewer judges what the code does, and the description is the part an author can use
+ * to talk to it (kit-research `bmad-7-3-vs-kit`). Pure.
+ */
+export function buildPrompt({ diff }) {
   if (Buffer.byteLength(diff ?? "") > MAX_DIFF_BYTES)
     throw new Error("diff too large for model review");
   return [
     "<pull_request>",
-    `<title>${escape(title)}</title>`,
-    `<description>${escape(body)}</description>`,
     `<diff>\n${escape(diff)}\n</diff>`,
     "</pull_request>",
     "",
@@ -108,15 +110,8 @@ export function modelLabel(requested, served) {
 }
 
 /** Run the review. Only PATH, an empty HOME and the subscription token reach the CLI. */
-export function runModelReview({
-  title,
-  body,
-  diff,
-  token,
-  model = REVIEW_MODEL,
-  claude = "claude",
-}) {
-  const prompt = buildPrompt({ title, body, diff });
+export function runModelReview({ diff, token, model = REVIEW_MODEL, claude = "claude" }) {
+  const prompt = buildPrompt({ diff });
   const dir = mkdtempSync(join(tmpdir(), "kit-model-review-"));
   try {
     const args = ["-p", "--tools", "", "--strict-mcp-config", "--disable-slash-commands"];

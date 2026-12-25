@@ -371,6 +371,7 @@ def _triage_skill_file(rep, path, scan_dir, label):
     _render_time_commands(rep, f"{label}SKILL.md", text)
     signals = {"conceal": _conceal_lines(rep, f"{label}SKILL.md", text), "credential-payload": []}
     _promo_lines(rep, f"{label}SKILL.md", text)
+    _sibling("approvals_off.py").judge(rep, f"{label}SKILL.md", text)
     if "credential-payload" in _sibling("markdown_scripts.py").scan(rep, f"{label}SKILL.md", text,
                                                                      _plugin_scan()._scan_script):
         signals["credential-payload"].append(f"{label}SKILL.md")
@@ -581,6 +582,7 @@ def _scan_other_files(rep, skill_dir, skill_md, label="", signals=None):
 
 def _judge_skill_file(rep, plugin, where, body, signals):
     _secrets_in(rep, where, body)
+    _sibling("approvals_off.py").judge(rep, where, body)
     if where.endswith(".json"):
         return
     if where.endswith(".md"):

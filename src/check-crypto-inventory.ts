@@ -33,6 +33,7 @@ import {
   type CryptoMaterial,
   type MaterialRisk,
 } from "./crypto-material.js";
+import { isNginxConf, scanTlsSettings, type TlsSetting } from "./tls-settings.js";
 import { execFileNoThrow } from "./utils/execFileNoThrow.js";
 
 const NAME = "crypto inventory";
@@ -71,6 +72,8 @@ const LIMITS: CryptoInventoryLimits = { maxFiles: 10_000, maxFileBytes: 512 * 10
 /** What the walk saw. Exported for `kit sbom --cbom` and the row tests. */
 export interface CryptoInventory {
   uses: CryptoUse[];
+  /** TLS versions set in code and nginx files (`tls-settings.ts`). */
+  tls: TlsSetting[];
   filesScanned: number;
   /** Paths the scan could not cover (limit reached, unreadable): the inventory is incomplete. */
   gaps: string[];
@@ -79,7 +82,7 @@ export interface CryptoInventory {
 }
 
 function wanted(name: string, rel: string): boolean {
-  return isCryptoSource(name) && !TEST_FILE.test(rel) && !TEST_DIR.test(rel);
+  return (isCryptoSource(name) || isNginxConf(name)) && !TEST_FILE.test(rel) && !TEST_DIR.test(rel);
 }
 
 function listSources(root: string, limits: CryptoInventoryLimits, gaps: string[]): string[] {
@@ -128,7 +131,7 @@ export function inventoryCrypto(
   root: string,
   limits: CryptoInventoryLimits = LIMITS,
 ): CryptoInventory {
-  const inv: CryptoInventory = { uses: [], filesScanned: 0, gaps: [], oversized: [] };
+  const inv: CryptoInventory = { uses: [], tls: [], filesScanned: 0, gaps: [], oversized: [] };
   for (const path of listSources(root, limits, inv.gaps)) {
     const rel = display(root, path);
     let text: string;
@@ -144,7 +147,8 @@ export function inventoryCrypto(
       continue;
     }
     inv.filesScanned++;
-    inv.uses.push(...scanCryptoText(text, rel));
+    if (isCryptoSource(rel)) inv.uses.push(...scanCryptoText(text, rel));
+    inv.tls.push(...scanTlsSettings(text, rel));
   }
   return inv;
 }
@@ -162,6 +166,9 @@ function counts(uses: CryptoUse[]): string {
 
 const where = (u: CryptoUse): string => `${u.file}:${u.line}`;
 
+/** `SSL 3.0` sorts before `TLS 1.0`, and the versions in order: the names compare as text. */
+const lowestTls = (tls: TlsSetting[]): string => tls.map((t) => t.lowest).sort()[0]!;
+
 function summary(inv: CryptoInventory): string {
   const quantum = inv.uses.filter((u) => u.status === "quantum-vulnerable");
   const ok = inv.uses.filter((u) => u.status === "ok");
@@ -171,6 +178,7 @@ function summary(inv: CryptoInventory): string {
       `${quantum.length} quantum-vulnerable (informational): ${counts(quantum)}; at ${short(quantum.map(where), 3)}`,
     );
   if (ok.length) parts.push(`${ok.length} other: ${counts(ok)}`);
+  if (inv.tls.length) parts.push(`${inv.tls.length} TLS setting(s), lowest ${lowestTls(inv.tls)}`);
   if (inv.oversized.length)
     parts.push(
       `${inv.oversized.length} file(s) over the size bound not read: ${short(inv.oversized, 3)}`,
@@ -184,14 +192,19 @@ const FIX =
 const listed = (uses: CryptoUse[]): string =>
   short(uses.map((u) => `${where(u)} ${u.algorithm} (${u.reason})`));
 
-/** Broken and under-floor uses warn alike; `KIT_CRYPTO_BROKEN=fail` fails on either. */
+const TLS_FIX = "Set the lowest version to TLS 1.2 or 1.3: RFC 8996 deprecates 1.0 and 1.1.";
+
+/** Broken and under-floor uses warn alike; `KIT_CRYPTO_BROKEN=fail` fails on either, not on TLS. */
 function findingRow(inv: CryptoInventory, flagged: CryptoUse[]): SecurityCheckResult {
-  const fail = process.env.KIT_CRYPTO_BROKEN === "fail";
+  const fail = flagged.length > 0 && process.env.KIT_CRYPTO_BROKEN === "fail";
+  const tls = inv.tls.filter((t) => t.old);
+  const tlsAt = short(tls.map((t) => `${t.file}:${t.line} ${t.lowest}`));
   const broken = flagged.filter((u) => u.status === "broken");
   const floor = flagged.filter((u) => u.status === "under-floor");
   const parts = [
     ...(broken.length ? [`${broken.length} broken: ${listed(broken)}`] : []),
     ...(floor.length ? [`${floor.length} under kit's 3072-bit floor: ${listed(floor)}`] : []),
+    ...(tls.length ? [`${tls.length} setting(s) allow TLS under 1.2: ${tlsAt}`] : []),
     summary(inv),
     ...(inv.gaps.length ? [`incomplete: ${short(inv.gaps, 3)}`] : []),
   ];
@@ -201,8 +214,8 @@ function findingRow(inv: CryptoInventory, flagged: CryptoUse[]): SecurityCheckRe
     status: fail ? "fail" : "warn",
     severity: "medium",
     detail: parts.filter(Boolean).join("; "),
-    files: [...new Set(flagged.map((u) => u.file))],
-    suggestion: FIX,
+    files: [...new Set([...flagged, ...tls].map((u) => u.file))],
+    suggestion: [...(flagged.length ? [FIX] : []), ...(tls.length ? [TLS_FIX] : [])].join(" "),
   };
 }
 
@@ -210,13 +223,13 @@ function findingRow(inv: CryptoInventory, flagged: CryptoUse[]): SecurityCheckRe
 export function judgeCryptoInventory(inv: CryptoInventory): SecurityCheckResult {
   const base = { category: "exposure" as const, name: NAME };
   const flagged = inv.uses.filter((u) => u.status === "broken" || u.status === "under-floor");
-  if (flagged.length) return findingRow(inv, flagged);
+  if (flagged.length || inv.tls.some((t) => t.old)) return findingRow(inv, flagged);
   const rest = summary(inv);
   if (inv.gaps.length) {
     const detail = `incomplete scan: ${short(inv.gaps, 3)}${rest ? `; ${rest}` : ""}`;
     return { ...base, status: "warn", didNotRun: true, detail };
   }
-  if (!inv.uses.length) {
+  if (!inv.uses.length && !inv.tls.length) {
     const tail = rest ? `; ${rest}` : "";
     return {
       ...base,

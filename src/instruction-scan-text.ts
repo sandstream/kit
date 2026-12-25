@@ -26,6 +26,7 @@ export type InstructionRule =
   | "run-repo-script"
   | "repo-to-other-host"
   | "any-password"
+  | "peer-authority"
   | `injection:${string}`;
 
 export interface InstructionFinding {
