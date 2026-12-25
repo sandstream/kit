@@ -9,8 +9,9 @@
  *
  * Read: source files from kit's walker (`walkSourceFiles`), text and regular expressions only.
  * Frameworks: Express, Fastify and Hono by call (route-inventory-calls.ts); Next.js app and pages
- * routers and SvelteKit by file place (route-inventory-files.ts). The limits of each are in those
- * files and in docs/FEATURES.md.
+ * routers and SvelteKit by file place (route-inventory-files.ts); NestJS by decorator
+ * (route-inventory-nest.ts); Remix and React Router by file name or `app/routes.ts`
+ * (route-inventory-remix.ts). The limits of each are in those files and in docs/FEATURES.md.
  */
 
 import { dirname, join, relative, sep } from "node:path";
@@ -19,6 +20,8 @@ import { walkSourceFiles } from "./source-walk.js";
 import { readRegularFileBytesIfPresent } from "./upstream-safe-read.js";
 import { callRoutes, type RawRoute } from "./route-inventory-calls.js";
 import { fileRoute, guardFileCandidates, type FileRoute } from "./route-inventory-files.js";
+import { nestRoutes } from "./route-inventory-nest.js";
+import { remixRoutes } from "./route-inventory-remix.js";
 import {
   aiSdkImports,
   guardsIn,
@@ -58,7 +61,8 @@ const NOT_COVERED = [
   "handlers imported from another file (only the registering call or route file is read)",
   "which routes a use()/register() call, Next.js middleware matcher or SvelteKit hook covers",
   "Next.js server actions, rewrites and intercepting routes",
-  "Koa, NestJS decorators, tRPC procedures, Remix/React Router, Nuxt, Astro and non-JS servers",
+  "NestJS global prefixes and global guards, and checks in a Remix parent layout",
+  "Koa, tRPC procedures, Nuxt, Astro and non-JS servers",
 ];
 
 const EXTS = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".svelte"];
@@ -99,9 +103,12 @@ function makeReader(root: string, notRead: string[]): Reader {
 interface Frameworks {
   next: boolean;
   sveltekit: boolean;
+  remix: boolean;
 }
 
-/** Whether a package.json from the file's directory up to the root declares Next.js or SvelteKit. */
+const NONE: Frameworks = { next: false, sveltekit: false, remix: false };
+
+/** The file routers a package.json from the file's directory up to the root declares. */
 function makeFrameworkLookup(read: Reader): (rel: string) => Frameworks {
   const byDir = new Map<string, Frameworks>();
   const lookup = (dir: string): Frameworks => {
@@ -112,6 +119,7 @@ function makeFrameworkLookup(read: Reader): (rel: string) => Frameworks {
     const result = {
       next: own.next || !!parent?.next,
       sveltekit: own.sveltekit || !!parent?.sveltekit,
+      remix: own.remix || !!parent?.remix,
     };
     byDir.set(dir, result);
     return result;
@@ -120,13 +128,17 @@ function makeFrameworkLookup(read: Reader): (rel: string) => Frameworks {
 }
 
 function declared(pkgText: string | null): Frameworks {
-  if (!pkgText) return { next: false, sveltekit: false };
+  if (!pkgText) return NONE;
   try {
     const pkg = JSON.parse(pkgText) as Record<string, Record<string, string> | undefined>;
     const deps = { ...pkg.dependencies, ...pkg.devDependencies };
-    return { next: "next" in deps, sveltekit: "@sveltejs/kit" in deps };
+    return {
+      next: "next" in deps,
+      sveltekit: "@sveltejs/kit" in deps,
+      remix: "@remix-run/dev" in deps || "@react-router/dev" in deps,
+    };
   } catch {
-    return { next: false, sveltekit: false };
+    return NONE;
   }
 }
 
@@ -185,10 +197,14 @@ function toEntry(raw: RawRoute, fileText: string): RouteEntry {
   };
 }
 
-/** Raw routes from one file: by call for server frameworks, by place for file routers. */
+/** Raw routes from one file: by call or decorator for servers, by place for file routers. */
 function routesOf(rel: string, text: string, read: Reader, fw: Frameworks): RawRoute[] {
   const byCall = callRoutes(rel, text);
   if (byCall.length) return byCall;
+  const byDecorator = nestRoutes(rel, text);
+  if (byDecorator.length) return byDecorator;
+  const remix = fw.remix ? remixRoutes(rel, text, read) : [];
+  if (remix.length) return remix;
   const r = fileRoute(rel, text, fw);
   return r ? fromFileRoute(rel, text, r, read) : [];
 }

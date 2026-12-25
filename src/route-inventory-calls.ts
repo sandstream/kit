@@ -62,7 +62,7 @@ export function blankJsComments(text: string): string {
 }
 
 /** Offset just after the bracket that closes the one at `open`, strings skipped. */
-function closeOf(text: string, open: number): number {
+export function closeOf(text: string, open: number): number {
   let depth = 0;
   let i = open;
   while (i < text.length) {
