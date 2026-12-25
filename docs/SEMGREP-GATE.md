@@ -18,6 +18,13 @@ entirely. Individual rules can also exclude paths without reporting a skip. A
 green result does not prove coverage for those files or unsupported languages.
 Inline `nosemgrep` comments can suppress findings as well. `kit ingest` counts them and warns,
 because Semgrep records no reason for them.
+
+**What it finds, measured.** On 203 vulnerable open-source applications (RealVuln 3.1.1, Semgrep 1.187.0,
+2026-12-25) these four packs found 513 of 7,115 known vulnerabilities, 7%. `p/default`, the pack `kit check`
+uses, found 9%. Neither found any of the more than 1,100 access-control faults, such as a user who can read
+another user's data. A pass here is evidence about injection patterns, not that an application is safe.
+Test access control on the running application with two roles (`kit monkey-test`).
+
 Run the scan from the Git repository root with `.` as its target. Before Semgrep
 starts, the job checks every tracked file and each parent path without following
 symbolic links. It checks again after the scan. Missing tracked regular files and

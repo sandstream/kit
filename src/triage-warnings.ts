@@ -37,14 +37,15 @@ export interface WarnedVerdict {
 }
 
 /**
- * Warnings that rarely change what a person does about an install: no declared licence and no
- * recent release. With `fold`, they become one line that still names each package, so the lines
+ * Warnings that rarely change what a person does about an install: no declared licence, no
+ * named source repository and no recent release. With `fold`, they become one line that still names each package, so the lines
  * that do matter (cooling, a single maintainer, a very new package, an unclaimed npx name) are not
  * lost among them (kit-research `agentic-coding-attention-cost-vs-kit`: 3 of 5 notices in one batch
  * were these). A very new package is kept: it is a sign of a lookalike or slopsquatted name.
  */
 const LOW_SIGNAL: readonly [string, RegExp][] = [
   ["no declared license", /^no declared license\b/],
+  ["no source repository named", /^no source repository named\b/],
   ["possibly abandoned", /\bpossibly abandoned$/],
 ];
 

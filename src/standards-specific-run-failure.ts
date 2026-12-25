@@ -32,7 +32,10 @@ function firstLines(text: string): string {
 export function linterRunFailure(label: string, res: ExecResult): string | undefined {
   if (res.didNotStart) return undefined;
   const said = firstLines(res.stderr);
-  const base = `${label} ran and exited ${res.exitCode} without a report`;
+  // A stopped child has no exit status of its own; "exited 1" sent readers looking for a lint error.
+  const base = res.timedOut
+    ? `${label} did not finish within the time limit`
+    : `${label} ran and exited ${res.exitCode} without a report`;
   return said ? `${base}: ${said}` : base;
 }
 

@@ -77,7 +77,17 @@ def check_npm_provenance_and_binaries(rep):
         _report_platform_binaries(rep, bins, has_prov)
 
 
+def check_npm_source(rep):
+    """Warn when the version names no source repository: nobody can compare the package with its code."""
+    meta = getattr(rep, "npm_meta", None) or {}
+    repo = meta.get("repository") if isinstance(meta, dict) else None
+    url = repo.get("url") if isinstance(repo, dict) else repo
+    if meta and not (isinstance(url, str) and url.strip()):
+        rep.warn("no source repository named -- the package cannot be compared with its code")
+
+
 def check_npm_install_hooks(rep):
+    check_npm_source(rep)
     scripts = (getattr(rep, "npm_meta", None) or {}).get("scripts") or {}
     hooks = [h for h in NPM_INSTALL_HOOKS if h in scripts]
     if hooks:

@@ -2174,13 +2174,15 @@ async function checkSemgrep(projectRoot: string): Promise<SecurityCheckResult> {
     (args, root) => heavyExec("semgrep", semgrepBin, args, { timeout: 120_000, cwd: root }),
   );
   const { count, blocking, scanned } = report;
+  const { unreadSentence } = await import("./semgrep-unread.js");
+  const unread = await unreadSentence(projectRoot, result);
   const row: SecurityCheckResult =
     count > 0
       ? {
           category: "supply-chain",
           name: SEMGREP_NAME,
           status: blocking ? "fail" : "warn",
-          detail: `${count} security finding(s). Run semgrep scan --config ${config}`,
+          detail: `${count} security finding(s). Run semgrep scan --config ${config}${unread}`,
           severity: blocking ? "high" : "medium",
           hasFindings: true,
         }
@@ -2188,7 +2190,7 @@ async function checkSemgrep(projectRoot: string): Promise<SecurityCheckResult> {
           category: "supply-chain",
           name: SEMGREP_NAME,
           status: "pass",
-          detail: `Semgrep reported ${scanned} scanned file(s) and no findings at warning severity or higher`,
+          detail: `Semgrep reported ${scanned} scanned file(s) and no findings at warning severity or higher${unread}. Semgrep does not test access control`,
         };
   // This command omits --error, so only exit zero can establish coverage.
   const checked = scannerReportEvidence(row, report, { ...result, exitCode: result.exitCode ?? 1 });
@@ -2431,13 +2433,14 @@ async function runPrimarySecurityChecks(
           import("./check-crypto-inventory.js").then((m) => m.checkCryptoInventory(root)),
           import("./check-crypto-inventory.js").then((m) => m.checkCryptoMaterial(root)),
         ];
-  // Go reachability and pnpm GVS check: no row when not applicable, beside single-row checks.
+  // Go reachability, pnpm GVS and role tests: no row when not applicable, beside single-row checks.
   const extra =
     level === "repo"
       ? Promise.resolve([])
       : checkGovulncheck(root).then(async (go) => [
           ...go,
           ...(await import("./check-pnpm-gvs.js")).checkPnpmGvs(root),
+          ...(await (await import("./check-role-tests.js")).checkRoleTests(root)),
         ]);
   const lockfileResults = level === "repo" ? [] : await checkLockfilesCommitted(root);
   const codeResults = level === "repo" ? [] : await checkCodeGuardrails(root);
