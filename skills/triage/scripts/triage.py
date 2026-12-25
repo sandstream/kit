@@ -150,6 +150,7 @@ class Report:
         self.notrun.append((probe, why, transient))
 
     def emit(self):
+        self.warnings = _sibling("warning_groups.py").grouped(self.warnings)
         score = max(0, 100 - 45 * len(self.criticals) - 12 * len(self.warnings))
         # Remove line breaks and URL credentials before printing the target.
         safe_target = _strip_userinfo(str(self.target).replace("\n", " ").replace("\r", " "))

@@ -64,7 +64,10 @@ function reportSuppressionCounts(
   suppressed?: number,
   unjustified?: number,
   inSource?: number,
+  informational?: number,
 ): void {
+  if (informational)
+    console.error(`${informational} informational SARIF result(s) (level none, unrated).`);
   if (suppressed) console.error(`${suppressed} suppressed SARIF result(s) are not counted.`);
   if (inSource)
     console.error(
@@ -158,6 +161,7 @@ export async function cmdIngest(): Promise<boolean> {
     outcome.suppressed,
     outcome.unjustifiedSuppressions,
     outcome.inSourceSuppressions,
+    outcome.informational,
   );
 
   if (jsonMode)
@@ -185,6 +189,7 @@ function jsonReport(
     findings,
     coverage: outcome.coverage,
     reportGap: outcome.reportGap,
+    informational: outcome.informational,
     suppressed: outcome.suppressed,
     inSourceSuppressions: outcome.inSourceSuppressions,
     unjustifiedSuppressions: outcome.unjustifiedSuppressions,

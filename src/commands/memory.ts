@@ -1,5 +1,12 @@
 // kit memory commands — extracted from cli.ts (split step 7). The large
 // subcommand dispatcher; restructured to a handler table in a follow-up.
+import { exactPattern, searchExact } from "../memory/exact.js";
+import {
+  describeLeftOut,
+  readReceipts,
+  recordSearch,
+  writeReceipt,
+} from "../memory/recall-receipts.js";
 import { c } from "../utils/colors.js";
 import { hasFlag, flagValue } from "../utils/flags.js";
 import { promptFromUser, readHookPayload } from "../utils/hook-payload.js";
@@ -22,12 +29,12 @@ import {
   getMemoryDbPath,
   searchMessages,
   progressiveDisclose,
-  recordQuery,
   dailyActivity,
   quarantineInjectedMessages,
   countQuarantined,
   forgetMemory,
 } from "../memory/db.js";
+import { hookSessionId } from "../services/hook.js";
 import { openMemoryDbForRead } from "../memory/db-read.js";
 import { effectiveMemoryClass, formatClassResolution } from "../memory/effective-class.js";
 import { sparkline, fmtTokens } from "../memory/stats.js";
@@ -163,6 +170,7 @@ export async function cmdMemory(): Promise<boolean> {
     suggest: memSuggest,
     learn: memLearn,
     search: memSearch,
+    receipts: memReceipts,
     hook: memHook,
     install: memInstall,
     uninstall: memUninstall,
@@ -395,10 +403,10 @@ async function memHelp(): Promise<boolean> {
     "  kit memory index            Index all agent transcripts (Claude Code, Codex, Gemini, Cursor, …) into the store",
   );
   console.log(
-    "  kit memory search <query>   Search memory + curated shared decisions (current project; --global for all; --fresh recency-aware; --brief progressive-disclosure; --include-quarantined to show flagged rows)",
+    "  kit memory search <query>   Search memory + curated shared decisions (current project; --global for all; --fresh recency-aware; --brief progressive-disclosure; --exact the text as written, every match counted; --include-quarantined to show flagged rows)",
   );
   console.log(
-    "  kit memory stats            Show what the memory store contains (alias: kit memory status)",
+    "  kit memory receipts [<uuid>] Which sessions stored messages were shown to, and how many were left out (--json)\n  kit memory stats            Show what the memory store contains (alias: kit memory status)",
   );
   console.log(
     "  kit memory learn            Surface recurring instructions you keep re-typing (candidates for a memory rule)",
@@ -957,11 +965,7 @@ function searchRawMessages(query: string, projectPath: string | undefined): Sear
   const recencyBoost = hasFlag(process.argv, "--fresh");
   const { db, writable } = openMemoryDbForRead();
   const hits = searchMessages(db, query, { limit, projectPath, includeQuarantined, recencyBoost });
-  try {
-    if (writable) recordQuery(db, { query, hitCount: hits.length, projectPath });
-  } catch {
-    // logging is non-critical
-  }
+  if (writable) recordSearch(db, "search", query, hits, { projectPath, includeQuarantined });
   db.close();
   return hits;
 }
@@ -1033,19 +1037,70 @@ function printFullHits(hits: SearchHit[], scope: string): void {
   for (const h of hits) printRecallLine(h, h.content ?? "", 120);
 }
 
+/** `--exact`: every message that holds the text as written, with a complete count. */
+function memSearchExact(query: string, projectPath: string | undefined, json: boolean): boolean {
+  const limit = Number(flagValue(process.argv, "--limit") ?? "20") || 20;
+  const includeQuarantined = hasFlag(process.argv, "--include-quarantined");
+  const { db } = openMemoryDbForRead();
+  const found = searchExact(db, query, { limit, projectPath, includeQuarantined });
+  db.close();
+  const leftOut = { limit: found.total - found.hits.length, quarantined: found.quarantined };
+  writeReceipt("exact", found.hits, leftOut, { project: projectPath, query });
+  const root = flagValue(process.argv, "--project") ?? getCurrentProjectRoot();
+  const pattern = exactPattern(query);
+  const shared = readShared(root).filter((e) => pattern.test(e.title) || pattern.test(e.body));
+  if (json) {
+    const { hits, total, quarantined } = found;
+    console.log(JSON.stringify({ messages: hits, total, quarantined, shared }));
+    return true;
+  }
+  if (shared.length) printSharedMatches(shared, root);
+  const scope = projectPath ? `in ${projectPath}` : "(global)";
+  console.log(
+    `${c.bold}${found.total}${c.reset} exact match(es) ${c.dim}${scope}; ${found.hits.length} shown, ${describeLeftOut(leftOut)}${c.reset}`,
+  );
+  for (const h of found.hits) printRecallLine(h, h.content ?? "", 120);
+  return true;
+}
+
+/** Which recalls put stored messages in front of a session; with a uuid, only that message's. */
+async function memReceipts(): Promise<boolean> {
+  const uuid = process.argv.slice(4).find((a) => !a.startsWith("--"));
+  const receipts = readReceipts(uuid);
+  if (hasFlag(process.argv, "--json")) {
+    console.log(JSON.stringify(receipts));
+    return true;
+  }
+  const about = uuid ? ` that showed ${uuid}` : "";
+  console.log(`${c.bold}${receipts.length}${c.reset} recall receipt(s)${about}`);
+  for (const r of receipts.slice(0, 20)) {
+    console.log(
+      `  ${c.dim}${r.at}${c.reset} ${r.surface} ${c.dim}session ${r.session ?? "unknown"}${c.reset}  ${r.shown.length} shown, ${describeLeftOut(r.leftOut)}`,
+    );
+  }
+  if (receipts.length > 20)
+    console.log(`${c.dim}  … ${receipts.length - 20} older (--json)${c.reset}`);
+  return true;
+}
+
+/** The project a search is scoped to; undefined under `--global`. */
+const searchScope = (): string | undefined =>
+  hasFlag(process.argv, "--global")
+    ? undefined
+    : (flagValue(process.argv, "--project") ?? getCurrentProjectRoot());
+
 async function memSearch(): Promise<boolean> {
   const jsonMode = hasFlag(process.argv, "--json");
   const brief = hasFlag(process.argv, "--brief");
   const query = searchQueryFromArgs(process.argv);
   if (!query) {
     console.error(
-      `${c.red}usage: kit memory search <query> [--global] [--project=<path>] [--limit=N] [--fresh] [--brief]${c.reset}`,
+      `${c.red}usage: kit memory search <query> [--global] [--project=<path>] [--limit=N] [--fresh] [--brief] [--exact]${c.reset}`,
     );
     return false;
   }
-  const projectPath = hasFlag(process.argv, "--global")
-    ? undefined
-    : (flagValue(process.argv, "--project") ?? getCurrentProjectRoot());
+  const projectPath = searchScope();
+  if (hasFlag(process.argv, "--exact")) return memSearchExact(query, projectPath, jsonMode);
   const hits = searchRawMessages(query, projectPath);
   const sharedRoot = flagValue(process.argv, "--project") ?? getCurrentProjectRoot();
   const shared = searchSharedTier(sharedRoot, query);
@@ -1133,7 +1188,7 @@ async function memHook(): Promise<boolean> {
     } catch {
       /* statusline must never break session start */
     }
-    const recovery = recoverSessionStart();
+    const recovery = recoverSessionStart({ session: await hookSessionId() });
     if (recovery.context) contextLines.push(recovery.context);
     const serviceLines = await servicesStartLines();
     contextLines.push(...serviceLines);

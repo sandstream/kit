@@ -99,6 +99,19 @@ function sarifSeverity(res: SarifResult, rule: SarifRule | undefined): Severity 
   return cvssToSeverity(cvss) ?? levelToSeverity(res.level ?? rule?.defaultConfiguration?.level);
 }
 
+/**
+ * `level: none` says that severity does not apply to the result (SARIF 2.1.0 §3.27.10). With no
+ * `security-severity` either, nothing rates the result, so it is information and not a LOW failure
+ * (owner decision B289). An absent level is `warning` by the standard and stays a finding, and so
+ * does a result that says `fail` or `review`.
+ */
+function isInformation(res: SarifResult, rule: SarifRule | undefined): boolean {
+  if (res.kind === "fail" || res.kind === "review") return false;
+  const rated = res.properties?.["security-severity"] ?? rule?.properties?.["security-severity"];
+  const level = res.level ?? rule?.defaultConfiguration?.level;
+  return rated === undefined && String(level).toLowerCase() === "none";
+}
+
 function sarifFinding(
   tool: string,
   res: SarifResult,
@@ -161,6 +174,8 @@ function suppressionState(list: unknown): "active" | "accepted" | "inSource" | "
 }
 
 export interface SuppressionTally {
+  /** Results with `level: none` and no other rating: information, not findings. */
+  informational: number;
   suppressed: number;
   inSourceSuppressions: number;
   unjustifiedSuppressions: number;
@@ -250,6 +265,10 @@ function readSarifFinding(
   if (SARIF_NOT_FAILED.has(String(res.kind)) || leftOutBySuppression(res.suppressions, tally))
     return undefined;
   const rule = ruleId === undefined ? undefined : rulesById.get(ruleId);
+  if (isInformation(res, rule)) {
+    tally.informational++;
+    return undefined;
+  }
   const finding = sarifFinding(tool, res, ruleId, rule, evidence);
   if (sources.length) finding.findingSources = sources;
   return requireFindingEvidence ? verifySarifSources(finding, malformedSource) : finding;
@@ -258,6 +277,7 @@ function readSarifFinding(
 export function sarifFindings(
   log: SarifLog,
   tally: SarifReadTally = {
+    informational: 0,
     suppressed: 0,
     inSourceSuppressions: 0,
     unjustifiedSuppressions: 0,

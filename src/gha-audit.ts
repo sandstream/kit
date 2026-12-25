@@ -23,8 +23,10 @@
  *     `${{ }}` in `run:`, in an agent step's `env:` or in an agent action's inputs
  *     (src/gha-untrusted-text.ts).
  *   - on a trigger an outsider can start, an agent step with approvals off, and `actions/checkout`
- *     leaving the job token on disk beside an agent (src/gha-agent-posture.ts).
- *
+ *     leaving the job token on disk beside an agent; on any other trigger, an agent step with
+ *     approvals off that can reach a secret (src/gha-agent-posture.ts).
+ *   - a job that runs outside text or code and can write a build cache trusted jobs read
+ *     (src/gha-shared-cache.ts).
  *   - a self-hosted runner that runs a pull request's code (src/gha-self-hosted.ts).
  *
  * Every row's detail starts with `file:line` (src/gha-lines.ts); the name keeps only the file,
@@ -46,6 +48,7 @@ import { auditSecretsDump } from "./gha-secrets-dump.js";
 import { auditSecretEgress } from "./gha-secret-egress.js";
 import { auditUntrustedText } from "./gha-untrusted-text.js";
 import { auditSelfHosted } from "./gha-self-hosted.js";
+import { auditSharedCache } from "./gha-shared-cache.js";
 import { auditAgentPosture } from "./gha-agent-posture.js";
 import { auditUnpinnedInstalls } from "./gha-unpinned-install.js";
 import { auditFrozenLockfile } from "./gha-frozen-lockfile.js";
@@ -165,6 +168,7 @@ export function auditWorkflow(content: string, file: string): SecurityCheckResul
   out.push(...auditUntrustedText(content, file));
   out.push(...auditAgentPosture(content, file));
   out.push(...auditSelfHosted(content, file));
+  out.push(...auditSharedCache(content, file));
   return out;
 }
 
