@@ -51,6 +51,10 @@ The owner merges it. Do not push to that branch: it is rebuilt from `main` every
 checksum, vendored rule data, a major step, a re-measurement; `NOT_AUTOMATIC` in `src/upstream-bump.ts`) is listed in
 its output and left to a person.
 
+The same workflow runs on the other days for advisories only: it asks OSV about each pinned scanner. When OSV lists one
+and the first release that fixes it is still cooling, that release goes into the same bot pull request with an OSV
+waiver (`src/upstream-advisory-bump.ts`); a fix the bot cannot make blind is named in the `upstream-drift` issue.
+
 A manual bump takes its version from the same report (`node scripts/upstream-watch.mjs`, the row's
 `newest outside the 14-day cooling period`), records its publish time with `--record-pins`, and is pushed on the
 predictable branch `upstream/<tool>-<version>`, so two sessions bumping the same tool meet on one branch instead of
@@ -200,6 +204,7 @@ a row that names its PR by number.
 | A scanner pin is outside its cooling period | `src/scanner-pin-cooling.test.ts` | on main |
 | A manual scanner bump uses the branch `upstream/<tool>-<version>` | prose: judgement | on main |
 | Cooled scanner bumps are applied weekly and proposed in one bot PR from `upstream/scanner-bumps`; what needs a person is skipped, not half-applied | `.github/workflows/upstream-watch.yml`, `src/upstream-bump.test.ts`, `src/upstream-bump-pr.test.ts` | #1529 |
+| A pinned scanner with an advisory gets its first fix proposed the same day, only with an OSV waiver | `.github/workflows/upstream-watch.yml`, `src/upstream-advisory-bump.test.ts` | #1786 |
 | Do not edit `CHANGELOG.md` in a pull request | `src/changelog-fragments.test.ts` (suite "CHANGELOG.md [Unreleased] stays empty") | #1290 |
 | A changelog fragment is well-formed | `src/changelog-fragments.test.ts` | on main |
 | Never `git stash` in a shared repo | `src/install-gate-stash.ts` (gate-bash refuses writing and applying forms with more than one worktree), `src/install-gate-stash.test.ts`; `src/install-gate-irreversible.ts` refuses `drop` and `clear` | #1289 |

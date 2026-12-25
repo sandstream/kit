@@ -128,6 +128,8 @@ export interface Bump {
   /** The feed's own publish time of `to`. */
   publishedAt: string;
   feed: string;
+  /** The advisories an OSV waiver lets it move for, inside the cooling period. */
+  fixes?: string[];
 }
 
 export interface Skip {
@@ -151,6 +153,13 @@ function isMajorStep(from: string, to: string): boolean {
   return x[0] !== y[0] || (x[0] === 0 && x[1] !== y[1]);
 }
 
+/** Why a move needs a person whatever the version's age, or null when it does not. */
+export function personReason(id: string, from: string, to: string): string | null {
+  const blocked = NOT_AUTOMATIC.get(id);
+  if (blocked) return `${from} → ${to} needs a person: ${blocked}`;
+  return isMajorStep(from, to) ? `${from} → ${to} is a major step and needs a person` : null;
+}
+
 /** Why a newer cooled version cannot move blind, or null when it can. */
 function holdReason(
   id: string,
@@ -159,9 +168,8 @@ function holdReason(
   now: number,
 ): string | null {
   const { from, to, publishedAt } = move;
-  const blocked = NOT_AUTOMATIC.get(id);
-  if (blocked) return `${from} → ${to} needs a person: ${blocked}`;
-  if (isMajorStep(from, to)) return `${from} → ${to} is a major step and needs a person`;
+  const person = personReason(id, from, to);
+  if (person) return person;
   const age = ageDays(publishedAt, now);
   if (age === undefined || age < limit) {
     return `${from} → ${to}: the feed gave no publish time outside the cooling period`;
@@ -170,12 +178,12 @@ function holdReason(
 }
 
 /** The version a scanner row pins, without a leading `v`; null for any other row. */
-function scannerPin(entry: WatchEntry): string | null {
+export function scannerPin(entry: WatchEntry): string | null {
   const from = entry.pinned?.replace(/^v/, "");
   return entry.id.startsWith("scanner/") && from && from !== "latest" ? from : null;
 }
 
-function toBump(entry: WatchEntry, from: string, to: string, publishedAt: string): Bump {
+export function toBump(entry: WatchEntry, from: string, to: string, publishedAt: string): Bump {
   const tool = entry.id.slice("scanner/".length);
   const feed = FEED_NAMES[entry.source.kind] ?? entry.source.kind;
   return { id: entry.id, tool, from, to, publishedAt, feed };
@@ -301,16 +309,21 @@ export function pinTimes(
   return { published: Object.fromEntries(sorted), missing };
 }
 
+/** What a waived bump says after its publish time; nothing for an ordinary one. */
+const waivedNote = (b: Bump) =>
+  b.fixes ? `; first fix of ${b.fixes.join(", ")}, let through by an OSV waiver` : "";
+
 /** The changelog fragment of one run: one line per bump, old → new, with the recorded time. */
 export function renderFragment(bumps: Bump[], limit: number, date: string): string {
   const lines = bumps.map(
-    (b) => `  - ${b.tool} ${b.from} → ${b.to} (${b.feed}, published ${b.publishedAt})`,
+    (b) =>
+      `  - ${b.tool} ${b.from} → ${b.to} (${b.feed}, published ${b.publishedAt}${waivedNote(b)})`,
   );
   return [
     "### Changed",
     "",
     `- **Scanner pins moved to the newest releases outside the ${limit}-day cooling period** by the`,
-    `  weekly upstream watch on ${date} (\`node scripts/upstream-watch.mjs --apply\`); each publish`,
+    `  upstream watch on ${date} (\`node scripts/upstream-watch.mjs --apply\`); each publish`,
     "  time is the feed's own, recorded in `contracts/upstream-pin-published.json`:",
     ...lines,
     "",
@@ -320,19 +333,20 @@ export function renderFragment(bumps: Bump[], limit: number, date: string): stri
 /** The pull request's text: what moved, what waits for a person, and how the branch behaves. */
 export function renderSummary(bumps: Bump[], skipped: Skip[], limit: number, date: string): string {
   const moved = bumps.map(
-    (b) => `| \`${b.id}\` | ${b.from} | ${b.to} | ${b.publishedAt} (${b.feed}) |`,
+    (b) => `| \`${b.id}\` | ${b.from} | ${b.to} | ${b.publishedAt} (${b.feed})${waivedNote(b)} |`,
   );
   const waiting = skipped.map((s) => `- \`${s.id}\`: ${s.reason}`);
   return [
-    `Scanner bumps applied by the weekly upstream watch on ${date}: each pin moves to the newest`,
-    `release outside the ${limit}-day cooling period, the version \`kit triage\` accepts today.`,
+    `Scanner bumps applied by the upstream watch on ${date}: each pin moves to the newest release`,
+    `outside the ${limit}-day cooling period, or, where the row says so, to the first release that fixes`,
+    "an advisory OSV lists against the version pinned now.",
     "",
     "| scanner | pinned | moves to | published |",
     "|---|---|---|---|",
     ...moved,
     "",
     ...(waiting.length ? ["Not applied, a person bumps these:", "", ...waiting, ""] : []),
-    "The workflow rebuilds this branch from `main` every week and updates this pull request; do not",
+    "The workflow rebuilds this branch from `main` when it runs and updates this pull request; do not",
     "push to it. Nothing merges it automatically: the owner merges after CI is green.",
     "",
   ].join("\n");

@@ -24,12 +24,19 @@
  *      (broker/dsn-hosts.ts).
  *
  * Still an HONEST LIMITATION, not a complete boundary: implicit-registry tools (`git`, `npm`,
- * `pip`), schemes other than those above, and variable-expanded URLs (`curl $HOST`) remain out of reach —
+ * `pip`) and schemes other than those above remain out of reach (a host the shell computes, `curl $HOST`,
+ * is named by `computedToolHosts` in broker/bare-hosts.ts, and gate-egress denies it) —
  * command-string inspection is defense-in-depth, pair it with a network sandbox for a hard
  * boundary. Pure + deterministic: same command → same hosts (unique, sorted).
  */
 
-import { addBareToolHosts, addBareToolHostsFromArgs, fetchTakesValue } from "./bare-hosts.js";
+import {
+  addBareToolHosts,
+  addBareToolHostsFromArgs,
+  computedToolHosts,
+  fetchTakesValue,
+  REDIRECT_ALONE,
+} from "./bare-hosts.js";
 import { expandCurlGlob } from "./curl-glob.js";
 import { addDsnHosts } from "./dsn-hosts.js";
 
@@ -62,6 +69,10 @@ function hostOf(token: string): string | null {
   }
 }
 
+/** Whether the word after `tok` belongs to it: a redirect's file or an option's value. */
+const takesNext = (tool: string, tok: string): boolean =>
+  REDIRECT_ALONE.test(tok) || fetchTakesValue(tool, tok);
+
 /** Scheme-less hosts that are positional args to a curl/wget in the command (pass 2). */
 function extractFetchHosts(command: string, hosts: Set<string>): void {
   // Split into command segments on shell separators so `curl a.com;echo` doesn't bleed.
@@ -78,9 +89,9 @@ function extractFetchHosts(command: string, hosts: Set<string>): void {
         skipNext = false;
         continue; // this is a value-flag's argument — not a host
       }
-      if (tok.startsWith("-")) {
-        // `--flag=value` carries its value inline (one token) — nothing to skip after it.
-        if (fetchTakesValue(fetchTool, tok)) skipNext = true;
+      if (REDIRECT_ALONE.test(tok) || tok.startsWith("-")) {
+        // The file of `> out.txt`, or an option's value; `--flag=value` carries its own (one token).
+        skipNext = takesNext(fetchTool, tok);
         continue;
       }
       const h = hostOf(tok);
@@ -138,6 +149,11 @@ export function extractHostsFromCommand(command: string): string[] {
   addBareToolHosts(command, hosts);
   addDsnHosts(command, hosts);
   return [...hosts].sort();
+}
+
+/** What gate-egress checks: every host, and each target whose host the shell computes. */
+export function gateTargets(command: string): string[] {
+  return [...extractHostsFromCommand(command), ...computedToolHosts(command)];
 }
 
 /** Parse complete argument URLs before the fallback for embedded text. */

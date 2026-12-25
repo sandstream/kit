@@ -42,6 +42,8 @@ describe("agent-audit: T3 Code's runtime mode", () => {
     const rows = runT3Audit(root, home, {});
     assert.deepEqual(names(rows), ["T3 Code starts agents with approvals off"]);
     assert.equal(rows[0]!.severity, "medium");
+    // A setting of this machine: one action per repository, not one per worktree.
+    assert.equal(rows[0]!.outsideRepository, true);
     assert.match(rows[0]!.detail, /defaultRuntimeMode in ~\/\.t3\/userdata\/settings\.json/);
     t3Settings({});
     assert.match(runT3Audit(root, home, {})[0]!.detail, /T3 Code's default/);
