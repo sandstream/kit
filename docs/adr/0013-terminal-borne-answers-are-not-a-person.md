@@ -1,7 +1,7 @@
 ---
 id: ADR-0013
 title: An answer that arrives through a terminal or the agent's stream is not a person's answer
-status: proposed
+status: accepted
 owner: gates
 ---
 
@@ -18,6 +18,11 @@ process that can write to that terminal or stream could have typed it:
 - a terminal multiplexer (`tmux send-keys`, `screen -X stuff`, `herdr pane send-keys`);
 - a pseudo-terminal wrapper (`script`, `expect`);
 - a write to the terminal device.
+
+An answer that arrives at a **local port or HTTP endpoint** is the same: a web page kit or a harness
+serves on `localhost`, a callback address, a local socket. Any process in the agent's session can send
+that request too, so it is not a person's answer either. (Added when the owner accepted this ADR on
+2026-12-25.)
 
 The rules:
 
@@ -56,6 +61,13 @@ This ADR keeps that decision and extends it in three ways:
 
 If this ADR and ADR-0010 ever conflict, the stricter rule holds.
 
+## Status
+
+Accepted by the owner on 2026-12-25. The decision holds from then on; the code does not follow it yet.
+"What kit does not do" below still describes `main`, and the pull requests listed under Consequences
+come after. Until their tests exist, this ADR names no `enforced_by:` file, and `kit adr list` shows it
+as held by nothing.
+
 ## What kit does today
 
 Read in the code, and measured on `main` on 2026-11-28. The measurement ran a short script that
@@ -90,7 +102,7 @@ names no `enforced_by:` file.
 
 ## First concrete mechanism: the signed `Test-Growth:` reason
 
-Added on 2026-12-05 while this ADR is proposed; its status does not change. kit's own repository
+Added on 2026-12-05, while this ADR was proposed. kit's own repository
 caps test growth at 400 net new lines (`scripts/test-growth.mjs`), and a `Test-Growth: <reason>`
 commit trailer lifts the cap. Any agent could write that trailer itself (measured: exit 0). Every
 commit, PR, label and review on the repository comes from the same GitHub account, and GitHub's
@@ -121,7 +133,7 @@ an `enforced_by:` entry for this ADR, which would need the tests listed under Co
 
 ## Consequences
 
-- **`requestApproval` loses its terminal fallback as proof.** Once this ADR is accepted, the yes/no
+- **`requestApproval` loses its terminal fallback as proof.** The yes/no
   prompt cannot approve an operation that needs a person. It either becomes a deny with the reason
   "no channel a person alone can answer", or it stays only for a declared human-run mode that no
   agent session can set. The pull request that implements this chooses between the two, with a
@@ -143,7 +155,7 @@ an `enforced_by:` entry for this ADR, which would need the tests listed under Co
   (a compiled helper, or `ioctl(TIOCSTI)` from a script). A command-text gate does not bound this.
   Only an operating-system boundary between the sessions does.
 - **Enforcement.** No `kit-enforce` block fits, because the rules are behavioural. When this ADR is
-  accepted and implemented, `enforced_by:` must name tests for at least:
+  implemented, `enforced_by:` must name tests for at least:
   - a `yes` sent through a pseudo-terminal does not approve `requestApproval`;
   - `kit policy approve` without a hardware key mints no token that an ADR-0012 gate accepts;
   - `gate-bash` refuses `tmux send-keys`, `screen -X stuff` and `herdr pane send-keys`;

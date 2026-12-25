@@ -158,12 +158,12 @@ its `enforced_by` names), ADR-0010 (a gate may ask a person, only through the ag
 an unanswerable ask is a deny; accepted, no gate asks yet), ADR-0012 (an action that leaves the
 machine or the repository, such as egress, a push to the default branch, a forge merge, a publish or
 store submission, a change to forge secrets, or moving value, is a gated action; accepted, and it
-lists what each class still lets through) and ADR-0014 (each area of kit has a
+lists what each class still lets through), ADR-0014 (each area of kit has a
 decision owner, and a person owns what cannot be delegated; accepted, level B starts only after its
-prerequisites are built). ADR-0011 (files and secrets may live
-in the repo as ciphertext per recipient, and no one may be locked out) and ADR-0013 (an answer that arrives through a terminal or the agent's stream is
-not a person's answer; it extends ADR-0010 to kit's own prompts) are proposed and gate nothing
-until the owner accepts them.
+prerequisites are built) and ADR-0013 (an answer that arrives through a terminal, the agent's stream
+or a local port is not a person's answer; it extends ADR-0010 to kit's own prompts; accepted, its
+enforcement is not built yet). ADR-0011 (files and secrets may live in the repo as ciphertext per
+recipient, and no one may be locked out) is proposed and gates nothing until the owner accepts it.
 
 `node dist/cli.js adr check` runs them and **fails CI hard** on a violation. `kit check`
 does **not** include the ADR stage — only `kit review` (check + design + standards + adr + skill)
