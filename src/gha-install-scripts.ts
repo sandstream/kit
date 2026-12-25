@@ -71,13 +71,40 @@ function workflowCredentials(lines: string[]): WorkflowCredentials {
   };
 }
 
+/** The scopes a `permissions:` block (from keyBlock) grants for writing, or `write-all`. */
+function writeScopes(block: string[] | null): string[] {
+  const text = (block ?? []).map(stripComment).join("\n");
+  if (/^\s*permissions\s*:\s*["']?write-all\b/.test(text)) return ["write-all"];
+  const scopes = text.matchAll(/\b([a-z][a-z-]*)\s*:\s*["']?write\b/g);
+  return [...scopes].map((m) => m[1]!).filter((scope) => scope !== "id-token");
+}
+
+/** Each job that holds a credential or can write with its token, for `kit access`. Pure. */
+export function jobAccess(content: string): { job: string; held: string[] }[] {
+  const lines = content.split(/\r?\n/);
+  const top = workflowCredentials(lines);
+  const inherited = keyBlock(lines, 0, "permissions");
+  return parseJobs(content).flatMap((job) => {
+    const body = job.body.split("\n");
+    const own = keyBlock(body, indentOf(body.find(isContent) ?? ""), "permissions");
+    const scopes = writeScopes(own ?? inherited);
+    const held = jobCredentials(job, top, OWN_TOKEN);
+    if (scopes.length) held.push(`token can write: ${scopes.join(", ")}`);
+    return held.length ? [{ job: job.id, held }] : [];
+  });
+}
+
+/** Every job has this one; what it may do is in the token's write scopes. */
+const OWN_TOKEN = "GITHUB_TOKEN";
+
 /** The credentials one job holds, in words, or [] when it holds none kit can see. */
-function jobCredentials(job: WorkflowJob, top: WorkflowCredentials): string[] {
+function jobCredentials(job: WorkflowJob, top: WorkflowCredentials, leaveOut = ""): string[] {
   const body = job.body.split("\n");
   const keyIndent = indentOf(body.find(isContent) ?? "");
   const own = keyBlock(body, keyIndent, "permissions");
   const held: string[] = [];
-  const secrets = [...new Set([...top.envSecrets, ...secretNames(body)])];
+  const named = new Set([...top.envSecrets, ...secretNames(body)]);
+  const secrets = [...named].filter((name) => name !== leaveOut);
   if (secrets.length > 0) held.push(`secrets ${secrets.join(", ")}`);
   if (grantsIdTokenWrite(own)) held.push("id-token: write");
   else if (own === null && top.idToken) held.push("id-token: write (inherited from the workflow)");

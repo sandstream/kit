@@ -59,6 +59,7 @@ import { remoteAccessRefusal } from "./install-gate-remote-access.js";
 import { exfilRefusal } from "./install-gate-exfil.js";
 import { nestedAgentRefusal } from "./nested-agent-bypass.js";
 import { tokenOrValueRefusal } from "./install-gate-value.js";
+import { vaultReadRefusal } from "./install-gate-vault-reads.js";
 import { remotePinRefusal } from "./install-gate-remote-pin.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import { withFindExec } from "./install-gate-find-exec.js";
@@ -1207,7 +1208,8 @@ function fetchedCodeRefusal(
 
 /** Actions that leave the machine: tokens, wallet value, secrets, env files; a computed command, which could be any. */
 function leavingRefusal(command: string, heredocs: ReturnType<typeof splitHeredocs>) {
-  const leaving = tokenOrValueRefusal(heredocs) ?? exfilRefusal(heredocs);
+  const leaving =
+    tokenOrValueRefusal(heredocs) ?? vaultReadRefusal(heredocs) ?? exfilRefusal(heredocs);
   if (leaving) return leaving;
   const computed = computedSpawnRefusal(shellRunTexts(command), command);
   return computed && warnsOnly(computed) ? null : computed;

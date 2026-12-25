@@ -27,6 +27,7 @@ import {
   located,
 } from "./gate-self-edit-approvals.js";
 import { splitHeredocs } from "./install-gate-heredoc.js";
+import { linkSpellings } from "./gate-self-edit-alias.js";
 import { bin } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
 import { writtenTargets } from "./install-gate-tamper-linux.js";
@@ -228,7 +229,9 @@ function codeChange(code: string, cwd: string | null): string | null {
 function operandChange(head: string, args: readonly string[], cwd: string | null): string | null {
   if (CHANGES_OPERANDS.has(head)) return first(operands(args), (w) => removed(w, cwd));
   if (MOVES.has(head)) return movedFile(args, cwd);
-  if (COPIES.has(head)) return landsOn(args, cwd);
+  // A link is a second name to write through, so its source counts as well.
+  const source = head === "ln" ? first(operands(args), (w) => named(w, cwd)) : null;
+  if (COPIES.has(head)) return source ?? landsOn(args, cwd);
   if (EDITS_IN_PLACE.has(head) && args.some((a) => IN_PLACE.test(a))) {
     return first(operands(args), (w) => named(w, cwd));
   }
@@ -329,7 +332,10 @@ const plainSpelling = (command: string): string =>
     .replace(/\$\(git rev-parse --show-toplevel\)|`git rev-parse --show-toplevel`/g, "$ROOT");
 
 /** Why a shell command is refused because it changes a file that decides who must approve, or null. */
-export function approvalCommandRefusal(command: string, cwd: string): string | null {
+export const approvalCommandRefusal = (command: string, cwd: string): string | null =>
+  first(linkSpellings(command), (spelled) => refusalOf(spelled, cwd));
+
+function refusalOf(command: string, cwd: string): string | null {
   const heredocs = splitHeredocs(plainSpelling(command));
   const at = cwd.replace(/\\/g, "/");
   const texts = [heredocs.command, ...heredocs.expansions];

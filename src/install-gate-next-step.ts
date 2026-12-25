@@ -149,6 +149,12 @@ export const NEXT_STEPS = {
       "`$GH_TOKEN` inside the command that sends it; each reads the token itself, so the agent " +
       "never prints it.",
   },
+  "prints a vault secret": {
+    agent:
+      "Give the value to the program that needs it without printing it: `op run -- <command>`, " +
+      "`doppler run`, `infisical run` or `ksm exec`, a pipe into a flag such as `--password-stdin`, " +
+      "or `NAME=$(<the read>) <command>`. To test that it exists, send the output to /dev/null.",
+  },
   "reads a credential store": {
     agent:
       "Run the command that uses the key or credential directly (`ssh -i`, `git`, `aws`, " +

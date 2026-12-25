@@ -81,7 +81,7 @@ def judge(rep, where, code):
 # unpinned-runner warnings were prose such as "as npx lays them out" in such files (kit-research
 # `100x-engineer-skill-vs-kit`). One with a shebang, or under a scripts-like folder, is still read
 # as commands. Only the runner rule is held back; the other rules read every line.
-_DATA_TEXT = re.compile(r"\.(?:txt|tsv)$", _I)
+_DATA_TEXT = re.compile(r"\.(?:txt|tsv|csv)$", _I)
 _SCRIPT_DIRS = {"scripts", "script", "bin", "hooks", ".githooks", ".husky"}
 
 
@@ -92,6 +92,6 @@ def runner_prose(rep, rel, text, runner):
     if not _DATA_TEXT.search(path) or text.startswith("#!") or _SCRIPT_DIRS & set(path.split("/")[:-1]):
         return False
     if runner.search(text):
-        rep.fact(f"{rel}: names a package runner, read as prose: a .txt/.tsv file with no shebang, "
+        rep.fact(f"{rel}: names a package runner, read as prose: a .txt/.tsv/.csv file with no shebang, "
                  "not under a scripts folder, is data, not commands")
     return True

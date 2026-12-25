@@ -12,6 +12,7 @@
     "version": "1.0.1"
   },
   "commands": {
+    "access": "experimental",
     "add": "stable",
     "adr": "experimental",
     "agent-audit": "stable",
@@ -146,6 +147,7 @@
     1
   ],
   "helpKeys": [
+    "access",
     "add",
     "adr",
     "agent-audit",

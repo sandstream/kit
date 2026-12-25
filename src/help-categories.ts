@@ -30,6 +30,7 @@ export const HELP_CATEGORIES: [string, string[]][] = [
       "review",
       "scope",
       "posture",
+      "access",
       "design",
       "standards",
       "coverage",

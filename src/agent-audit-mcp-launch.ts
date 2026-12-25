@@ -27,6 +27,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { shown } from "./agent-trifecta.js";
+import { mcpConfirmationRows } from "./mcp-confirmations.js";
 import type { SecurityCheckResult } from "./security-types.js";
 
 export interface McpLaunch {
@@ -274,7 +275,7 @@ export function unpinnedRunner(l: McpLaunch): string | null {
   return unpinned(l)?.shown ?? null;
 }
 
-/** Rows for one project config: repository code at session start, and unpinned runners. */
+/** Rows for one config: repository code at session start, unpinned runners, confirmations off. */
 export function mcpLaunchRows(view: string, root: string, rel: string): SecurityCheckResult[] {
   const rows: SecurityCheckResult[] = [];
   for (const l of stdioServers(view)) {
@@ -302,5 +303,6 @@ export function mcpLaunchRows(view: string, root: string, rel: string): Security
       });
     }
   }
+  rows.push(...mcpConfirmationRows(view, rel));
   return rows;
 }

@@ -200,6 +200,15 @@ function referencedHookScripts(at: LaunchWriteContext): string[] {
   });
 }
 
+/** The MCP configs and hook scripts guarded here that no other part of the gate lists. */
+export function launchFiles(at: LaunchWriteContext): string[] {
+  return [
+    resolve(at.cwd, ".mcp.json"),
+    join(at.home, ".claude.json"),
+    ...referencedHookScripts(at),
+  ];
+}
+
 function agentOrSkillDirs(at: LaunchWriteContext): Array<{ dir: string; label: string }> {
   const dirs: Array<{ dir: string; label: string }> = [
     { dir: resolve(at.cwd, ".claude", "agents"), label: ".claude/agents" },

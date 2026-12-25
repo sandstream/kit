@@ -45,6 +45,7 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   // Secrets, credentials, money and access.
   "reads or replaces the GitHub token": "refuse",
   "reads a forge token": "refuse",
+  "prints a vault secret": "refuse",
   "reads a credential store": "refuse",
   "reads wallet key material": "refuse",
   "moves value": "refuse",

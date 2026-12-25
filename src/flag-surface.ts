@@ -7,6 +7,7 @@
  */
 
 export const COMMAND_FLAGS: Record<string, readonly string[]> = {
+  access: ["--github", "--json"],
   add: [
     "--auto",
     "--category",

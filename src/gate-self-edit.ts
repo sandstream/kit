@@ -29,6 +29,7 @@
  * #1): a write that adds or changes an MCP server in `.mcp.json`, a settings file's `mcpServers`,
  * `~/.claude.json` or a Codex `config.toml` `[mcp_servers]`, or that writes a hook script, is refused
  * wherever the gate runs, and so is a shell write onto those files.
+ * Other names of these files: a symbolic or hard link counts as the file (`gate-self-edit-alias.ts`).
  * Not refused: `kit agent-config`, which a person or the agent runs as a process, and anything
  * outside the gated tools (a script written earlier, another process). That is what the
  * `enforcement evidence` row checks afterwards.
@@ -37,6 +38,13 @@ import { readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
 import { GATE_SUBCOMMANDS, commandIncludesSubcommand } from "./agent-config-hook-liveness.js";
+import {
+  type Protected,
+  linkSpellings,
+  protectedPath,
+  sameTarget,
+  withProtectedNames,
+} from "./gate-self-edit-alias.js";
 import {
   codexHookFileName,
   codexHookTargets,
@@ -47,6 +55,7 @@ import { removedWithFolder, unwrappedWords } from "./gate-self-edit-folder.js";
 import {
   type LaunchWriteContext,
   launchCommandRefusal,
+  launchFiles,
   launchWriteRefusal,
 } from "./gate-self-edit-launch.js";
 import {
@@ -93,10 +102,19 @@ function settingsTargets(cwd: string, home: string): string[] {
   ];
 }
 
-function sameTarget(a: string, b: string): boolean {
-  return process.platform === "win32" || process.platform === "darwin"
-    ? a.toLowerCase() === b.toLowerCase()
-    : a === b;
+/** Every single file this gate guards, and the hooks folders, for `gate-self-edit-alias.ts`. */
+function protectedFiles(at: LaunchWriteContext): Protected[] {
+  const named = (dir: string) => (path: string) => ({ path, name: `${dir}/${basename(path)}` });
+  return [
+    ...settingsTargets(at.cwd, at.home).map(named(".claude")),
+    ...codexHookTargets(at.cwd, at.home, at.codexHome).map(named(".codex")),
+    ...launchFiles(at).map(named(".")),
+    ...[at.cwd, at.home].map((root) => ({
+      path: join(root, ".claude", "hooks"),
+      name: ".claude/hooks",
+      folder: true,
+    })),
+  ];
 }
 
 /**
@@ -232,8 +250,10 @@ export function gateSettingsWriteRefusal(
 ): string | null {
   const write = writeOf(payload, cwd);
   if (!write) return null;
-  const { input, abs } = write;
-  const early = earlyRefusal(abs, input, { cwd, home, read, codexHome });
+  const { input } = write;
+  const at = { cwd, home, read, codexHome };
+  const abs = protectedPath(write.abs, protectedFiles(at));
+  const early = earlyRefusal(abs, input, at);
   if (early !== undefined) return early;
   const targets = settingsTargets(cwd, home);
   const target = targets.find((t) => sameTarget(t, abs));
@@ -533,7 +553,18 @@ export function gateSettingsCommandRefusal(
   read: (path: string) => string | null = readOrNull,
   codexHome: string | undefined = process.env.CODEX_HOME,
 ): string | null {
-  const launch = launchCommandRefusal(command, { cwd, home, read, codexHome }, segmentWritesInto);
+  const at = { cwd, home, read, codexHome };
+  const files = protectedFiles(at);
+  for (const spelled of linkSpellings(command)) {
+    const refusal = settingsRefusalOf(withProtectedNames(spelled, files, at), at);
+    if (refusal) return refusal;
+  }
+  return null;
+}
+
+function settingsRefusalOf(command: string, at: LaunchWriteContext): string | null {
+  const { cwd, home, read, codexHome } = at;
+  const launch = launchCommandRefusal(command, at, segmentWritesInto);
   if (launch) return launch;
   if (codexHookCommandWrites(command, cwd, home, read, codexHome)) {
     return "the command changes a Codex hook config file that holds kit's gate hook; run `kit agent-config` to change it";
