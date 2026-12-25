@@ -497,7 +497,7 @@ export function focusableIsOffscreen(geometry: MonkeyFocusableGeometry): boolean
 
 type NamedMoneyFlowValue = [string, string | undefined];
 
-function validateMoneyFlowFields(required: NamedMoneyFlowValue[]): void {
+export function validateMoneyFlowFields(required: NamedMoneyFlowValue[]): void {
   const missing = required.filter(([, value]) => !value?.trim()).map(([name]) => name);
   if (missing.length > 0) throw new Error(`Money flow requires ${missing.join(", ")}.`);
   const broadSelectors = required

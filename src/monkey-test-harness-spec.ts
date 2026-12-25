@@ -17,9 +17,11 @@ import {
   unexpectedMonkeyFindings,
   validateExpectedFindings,
   validateMoneyFlowConfig,
+  validateMoneyFlowFields,
   validateRoleExpectation,
   validateRoleMatrix,
 } from "./monkey-test-contract.js";
+import { PROJECT_RULES_SPEC, projectRulesSource } from "./monkey-test-rules.js";
 
 const SPEC_PREAMBLE = `import { existsSync, readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
@@ -131,6 +133,7 @@ const controlHasAccessibleName: (control: ControlName) => boolean = ${controlHas
 const focusableIsOffscreen: (geometry: FocusableGeometry) => boolean = ${focusableIsOffscreen.toString()};
 const monkeyRoutePath: (urlOrPath: string) => string = ${monkeyRoutePath.toString()};
 const monkeyRouteIsDenied: (page: Page, status: number, requestedRoute: string) => boolean = ${monkeyRouteIsDenied.toString()};
+const validateMoneyFlowFields: (required: [string, string | undefined][]) => void = ${validateMoneyFlowFields.toString()};
 const validateMoneyFlowConfig: (env: Record<string, string | undefined>) => MoneyFlowConfig = ${validateMoneyFlowConfig.toString()};
 `;
 }
@@ -363,6 +366,7 @@ for (const role of activeRoles) {
         });
       }
 
+      const projectRules = projectRuleTracker(role.id, "crawl");
       const responses: Finding[] = [];
       const consoleErrors: Finding[] = [];
       let crawlingDeniedRoute = false;
@@ -510,6 +514,7 @@ for (const role of activeRoles) {
             continue;
           }
           findings.push(...(await inspectPage(page, role.id, route)));
+          findings.push(...(await projectRules.check(page, route)));
           findings.push(...(await isolationFindings(page, role.id, route, expectation.forbiddenText)));
           const pageText = await page.locator("body").innerText({ timeout: 5_000 }).catch(() => "");
           for (const marker of expectation.requiredText) {
@@ -533,7 +538,7 @@ for (const role of activeRoles) {
         });
       }
 
-      findings.push(...responses, ...consoleErrors);
+      findings.push(...projectRules.neverRan(), ...responses, ...consoleErrors);
       const open = unexpectedMonkeyFindings(findings, loadExpected());
       await testInfo.attach("monkey-findings.json", {
         body: JSON.stringify(open, null, 2),
@@ -563,17 +568,30 @@ if (moneyRequired) test.describe("customer payment", () => {
 
     expect(customerState, "Money flow requires deterministic customer storage state.").toBeTruthy();
     const flow = validateMoneyFlowConfig(process.env);
+    const projectRules = projectRuleTracker("customer", "money");
+    const broken: Finding[] = [];
+    const afterStep = async (step: string) => {
+      await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
+      broken.push(...(await projectRules.check(page, step)));
+    };
     await page.goto(flow.route);
+    await afterStep("money: start");
     await page.locator(flow.addToCart).first().click();
+    await afterStep("money: add to cart");
     await page.locator(flow.checkout).first().click();
     await expect(page.locator(flow.paymentShell).first()).toBeVisible();
     await expect(page.locator(flow.sandboxIndicator).first()).toBeVisible();
+    await afterStep("money: checkout");
     await page.locator(flow.actionControl).first().click();
     await expect(page.locator(flow.finalState).first()).toBeVisible({ timeout: 20_000 });
+    await afterStep("money: final state");
+    broken.push(...projectRules.neverRan());
+    const open = unexpectedMonkeyFindings(broken, loadExpected());
+    expect(open, summarize(open)).toEqual([]);
   });
 });
 `;
 
 export function monkeySpec(header: string): string {
-  return `${header}${SPEC_PREAMBLE}${embeddedContractSource()}${SPEC_BODY}`;
+  return `${header}${SPEC_PREAMBLE}${embeddedContractSource()}${projectRulesSource()}${PROJECT_RULES_SPEC}${SPEC_BODY}`;
 }

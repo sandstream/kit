@@ -188,6 +188,23 @@ afterEach(() => {
   while (roots.length) rmTemp(roots.pop()!);
 });
 
+it("names nothing the generated spec does not define", () => {
+  // The spec holds copies of kit's functions. A helper that one calls and nobody copied is an
+  // undefined name at run time: the money flow failed that way for every project.
+  const name = "monkey.spec.ts";
+  const source = ts.createSourceFile(name, monkeySpec("//\n"), ts.ScriptTarget.ES2022, true);
+  const options = { target: ts.ScriptTarget.ES2022, types: ["node"], noResolve: false };
+  const host = ts.createCompilerHost(options);
+  const read = host.getSourceFile.bind(host);
+  host.getSourceFile = (file, ...rest) => (file === name ? source : read(file, ...rest));
+  const missing = ts
+    .createProgram([name], options, host)
+    .getSemanticDiagnostics(source)
+    .filter((d) => [2304, 2552].includes(d.code))
+    .map((d) => ts.flattenDiagnosticMessageText(d.messageText, " "));
+  assert.deepEqual(missing, []);
+});
+
 for (const force of [false, true]) {
   it(`preserves operator settings after init${force ? " --force" : ""}`, () => {
     const dir = tempDir();

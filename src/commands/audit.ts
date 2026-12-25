@@ -10,6 +10,7 @@ import { resolveConfigPath } from "../cli-shared.js";
 import { c } from "../utils/colors.js";
 import { hasFlag, flagValue, flagInt } from "../utils/flags.js";
 import { sanitizeDisplayText } from "../display-text.js";
+import { cmdAuditSession } from "./audit-session.js";
 import { cmdAuditTranscripts } from "./audit-transcripts.js";
 import { CONTAIN_BEFORE_REVOKE } from "../contain-before-revoke.js";
 
@@ -512,6 +513,7 @@ async function cmdAuditAnchor(): Promise<boolean> {
 const AUDIT_SUBCOMMANDS = new Map<string, () => Promise<boolean>>([
   ["secrets", cmdAuditSecretsOrQuery],
   ["transcripts", () => cmdAuditTranscripts()],
+  ["session", async () => cmdAuditSession(process.argv.slice(4), await resolveAuditLogPath())],
 ]);
 
 export async function cmdAudit(): Promise<boolean> {
@@ -563,12 +565,7 @@ export async function cmdAudit(): Promise<boolean> {
   const parsedLimit = flagInt(args, "--limit", 20);
   const limit = parsedLimit > 0 ? parsedLimit : 20;
 
-  // Parse --operation <name>
-  let operationFilter: string | undefined;
-  const opValue = flagValue(args, "--operation");
-  if (opValue) {
-    operationFilter = opValue;
-  }
+  const operationFilter = flagValue(args, "--operation");
 
   // Determine log file path (use config if available, else default)
   let logFile = ".kit-audit.jsonl";
@@ -583,7 +580,7 @@ export async function cmdAudit(): Promise<boolean> {
   let events = await readAuditLog(logFile, limit * 5); // read extra to allow filtering
 
   if (operationFilter) {
-    events = events.filter((e) => e.operation.includes(operationFilter!));
+    events = events.filter((e) => e.operation.includes(operationFilter));
   }
 
   // Apply limit after filter
