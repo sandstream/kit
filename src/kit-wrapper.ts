@@ -320,7 +320,6 @@ function wrapperTarget(body: string): { node: string; cli: string } | null {
   return m ? { node: m[1], cli: m[2] } : null;
 }
 
-/** A file's text, or null when there is none (read directly, not checked first). */
 /**
  * The file's text, or null when it is missing or empty. An empty wrapper is a write that was cut off:
  * it exits 0 for every gate, so it is written again.
