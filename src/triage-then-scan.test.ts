@@ -103,6 +103,20 @@ describe("kit triage repo --then-scan", () => {
     assert.equal(githubRepo("acme/.."), null);
   });
 
+  it("scans the target when a git hook exports GIT_DIR", async (t) => {
+    const r = remote(t);
+    git(["init", "-q"], r.caller);
+    git(["commit", "-q", "--allow-empty", "-m", "own"], r.caller);
+    const { receipt } = await triageRepoThenScan("acme/tool", {
+      cwd: r.caller,
+      cloneUrl: r.url,
+      env: { ...process.env, GIT_DIR: join(r.caller, ".git") },
+      metadata: async () => true,
+      scan: () => ({ exitCode: 0 }),
+    });
+    assert.equal(receipt.commit, r.commit);
+  });
+
   it("stops after a failed metadata triage and fetches nothing", async (t) => {
     const r = remote(t);
     let scanned = false;

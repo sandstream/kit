@@ -28,10 +28,16 @@ import {
   agentPluginInstall,
   npmRunnerInvocation,
   ownerRepoArg,
-  repoSourceArg,
-  skillsCliSourceWords,
   runnerPluginInstall,
 } from "./install-gate-repos.js";
+import { readSkills } from "./install-gate-skills.js";
+import {
+  mergeSources,
+  noteSkillsCommand,
+  noteSkillsWords,
+  skillsCliInstall,
+  type SkillSource,
+} from "./skill-sources.js";
 import {
   binBase,
   hiddenVerb,
@@ -134,6 +140,8 @@ export interface InstallProbe {
   requirementSegments: BareSegment[];
   /** Fetches chained into an extract, chmod, run or PATH move: install-gate-release.ts. */
   releaseChains?: ReleaseChain[];
+  /** What a Skills CLI command installs, whose files are read: install-gate-skills.ts. */
+  skills?: SkillSource[];
   /** What a segment fetches that no triage reads (nixpkgs, an image by tag): a note, never a refusal. */
   notes: string[];
 }
@@ -854,11 +862,7 @@ function repoFetcherSources(command: string, throughArgs: string[], probe: Insta
   runnerPluginInstall([command, ...throughArgs], probe); // `npx @openai/codex plugin marketplace add`
   const bare = npmName(binBase(command));
   if (!bare || !REPO_FETCHER_PACKAGES.has(bare)) return;
-  for (const tok of skillsCliSourceWords(throughArgs)) {
-    const source = repoSourceArg(tok);
-    if (source && "ref" in source) probe.refs.push(source.ref);
-    if (source && "unverifiable" in source) probe.unverifiable.push(source.unverifiable);
-  }
+  if (!noteSkillsCommand(throughArgs, probe)) noteSkillsWords(throughArgs, probe);
 }
 
 /** `uv tool install` fetches like `uvx`: `--from` names the package, `--with` adds more. */
@@ -1054,6 +1058,9 @@ function scanSegment(segment: string, probe: InstallProbe): void {
   }
 }
 
+const agentInstall = (tokens: string[], probe: InstallProbe) =>
+  skillsCliInstall(tokens, probe) || agentPluginInstall(tokens, probe);
+
 /**
  * The segment's own matchers. Returns its argv after shell prefixes, or null when nothing more
  * may be read from it: a prefix kit cannot resolve, or an `mcp add` whose launch is scanned.
@@ -1073,7 +1080,7 @@ function scanOwnSegment(segment: string, probe: InstallProbe): string[] | null {
   const start = raw.length - tokens.length;
   const cmdRaw = raw.filter((t, i) => i >= start || !t.startsWith("-"));
 
-  if (indirectInstall(tokens, probe) || agentPluginInstall(tokens, probe)) return tokens;
+  if (indirectInstall(tokens, probe) || agentInstall(tokens, probe)) return tokens;
   if (mcpAddLaunch(tokens, probe, (launch) => scanSegment(launch, probe))) return null;
   if (gemInstall(tokens, probe)) return tokens;
   probe.notes.push(...unpinnedImageNotes(tokens)); // a note only: the segment is still read below
@@ -1253,7 +1260,21 @@ async function gateVerdict(
   const binRefused = npxBinRefusal(probe, shadowed, cwd); // a bin named after another package
   if (binRefused) return untriaged(binRefused);
   const refs = probe.refs.filter((ref) => !shadowed.some((name) => refIsBareName(ref, name)));
-  return triageRefs(refs, deps);
+  return triageWithSkills(refs, mergeSources(probe.skills ?? []), deps);
+}
+
+/** Triage the registry targets and repositories, then read the skills a Skills CLI command fetches. */
+async function triageWithSkills(
+  refs: string[],
+  sources: SkillSource[],
+  deps?: GateDeps,
+): Promise<BashGateVerdict> {
+  const verdict = await triageRefs(refs, deps);
+  if (verdict.block || sources.length === 0) return verdict;
+  const read = await readSkills(sources, deps);
+  const checked = [...verdict.checked, ...read];
+  const bad = read.find((v) => v.decision === "blocked");
+  return bad ? untriaged(bad.reason, checked) : { ...verdict, checked };
 }
 
 /** Triage each registry target in turn; the first blocked one blocks the command. */

@@ -181,6 +181,18 @@ describe("kit triage skill: a blanked-out key in a doc", () => {
     assert.doesNotMatch(out, /CRITICAL/, out);
   });
 
+  it("warns of a key that says it is an example", async (t) => {
+    const out = await triageSkill(t, {
+      "SKILL.md": `${FRONTMATTER}Body.\n`,
+      "references/aws.md": `key=AKIA${"IOSFODNN7"}EXAMPLE\n`,
+      "references/check.py": `KEY = "sk-ant-${"placeholder"}-not-a-real-key"\n`,
+      "references/slack.md": `token xoxb-${"your"}-token-here\n`,
+    });
+    if (out === null) return;
+    assert.equal(out.match(/WARNING: example secret in/g)?.length, 3, out);
+    assert.doesNotMatch(out, /CRITICAL/, out);
+  });
+
   it("still fails a key with no blanked run", async (t) => {
     const out = await triageSkill(t, {
       "SKILL.md": `${FRONTMATTER}Body.\n`,

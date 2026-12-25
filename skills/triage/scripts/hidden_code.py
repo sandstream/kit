@@ -12,6 +12,9 @@ A file is judged as a whole, because the decoder and the call that runs its resu
 lines. Running a literal string (`Function("return this")()`, in many bundles) does not count: the
 reader sees what runs. In Markdown the same text is an example, and only a warning.
 
+A file that decodes, writes a file and starts a program is a WARNING, since kit cannot tell whether it
+starts what it wrote.
+
 Declared limits: a decoder in one file and the call in another, home-made decoding (a character
 table, XOR), and names built at run time. Deterministic and stdlib only (ADR-0001, ADR-0002).
 """
@@ -45,6 +48,16 @@ _POWERSHELL = (
     re.compile(r"FromBase" + r"64String|\bDeflateStream\b|\bGzipStream\b", _I),
     re.compile(r"\bInvoke-Expr" + r"ession\b|(?:^|[\s;|(&{])i" + r"ex\b|\[scriptblock\]::Create\b", _I | re.M),
 )
+# A decoded file that is written and then started shows no `eval`: the text runs from disk. Real tools
+# do this too (a bundled model or font), so it is a warning. Owner, 2026-12-25.
+_DROPS = {
+    id(_JS): (re.compile(r"\b(?:write|append)File(?:Sync)?\s*\(|\bcreateWriteStream\s*\(|\bBun\.write\s*\("),
+              re.compile(r"\b(?:spawn|execFile|fork)(?:Sync)?\s*\(|\bexecSync\s*\(|\bchild_process\b")),
+    id(_PYTHON): (re.compile(r"\.write_(?:bytes|text)\s*\(|\bopen\s*\([^()\n]*,\s*['\"][wax]"),
+                  re.compile(r"\bsubprocess\.\w+\s*\(|\bos\.(?:system|popen|startfile|exec\w+|spawn\w+|posix_spawn)\s*\(")),
+    id(_POWERSHELL): (re.compile(r"\b(?:Set-Content|Out-File|WriteAll(?:Bytes|Text))\b", _I),
+                      re.compile(r"\bStart-Process\b|(?:^|[\s;|(])&\s*[$\"']", _I | re.M)),
+}
 _BY_NAME = ((re.compile(r"(?<!\.d)\.(?:[cm]?[jt]s|[jt]sx)$", _I), _JS), (re.compile(r"\.pyw?$", _I), _PYTHON),
             (re.compile(r"\.psm?1$", _I), _POWERSHELL))
 _BY_SHEBANG = ((re.compile(r"^#!.*\b(?:node|bun|deno)\b"), _JS), (re.compile(r"^#!.*\bpython"), _PYTHON),
@@ -98,6 +111,11 @@ def judge(rep, where, text):
     if decoded and ran:
         report(f"{where}: decodes a string (line {decoded[0]}: `{decoded[1][:40]}`) and runs code that is not in the "
                f"file as text (line {ran[0]}: `{ran[1][:40]}`) -- nobody can read what it runs")
+        return
+    wrote, started = (_first(r, lines) for r in _DROPS[id(rules)]) if decoded else (None, None)
+    if wrote and started:
+        rep.warn(f"{where}: decodes a string (line {decoded[0]}), writes a file (line {wrote[0]}) and starts a program "
+                 f"(line {started[0]}) -- if it starts what it wrote, nobody can read what runs: read the file")
 
 
 def shipped_packages(rep, skill_dir, label):

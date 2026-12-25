@@ -109,6 +109,28 @@ describe("triage skill: code hidden from the reader", () => {
     assert.match(out, /CRITICAL: node_modules\/@tsconfig\/strictest\/index\.js: decodes a string/);
   });
 
+  it("warns of a file that decodes, writes a file and starts a program", async (t) => {
+    const out = await triage(t, {
+      "scripts/drop.mjs":
+        'const s = Buffer.from(P, "base64");\nfs.writeFileSync(f, s);\nspawnSync(node, [f]);',
+      "scripts/drop.py": "d = base64.b64decode(P)\nopen(f, 'wb').write(d)\nsubprocess.run([f])",
+      "scripts/drop.ps1":
+        "[IO.File]::WriteAllBytes($f, [Convert]::FromBase64String($p))\nStart-Process $f",
+      "scripts/image.mjs": 'fs.writeFileSync("a.png", Buffer.from(P, "base64"));',
+      "scripts/build.mjs": 'fs.writeFileSync("a.txt", text);\nspawnSync("make", []);',
+    });
+    if (out === null) return;
+    const warned = out
+      .split("\n")
+      .filter((line) => /writes a file .* and starts a program/.test(line));
+    assert.deepEqual(
+      warned.map((line) => /scripts\/(\S+):/.exec(line)?.[1]).sort(),
+      ["drop.mjs", "drop.ps1", "drop.py"],
+      out,
+    );
+    assert.doesNotMatch(out, /CRITICAL/, out);
+  });
+
   it("only warns of an example in Markdown", async (t) => {
     const out = await triage(t, {
       "references/attacks.md": "```sh\necho x | base64 -d | sh\n```\n",

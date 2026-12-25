@@ -157,7 +157,11 @@ it("does not approve a foreign HTTPS source with the same GitHub owner/repo", as
   };
   const github = await decideBashGate("npx skills add https://github.com/owner/repo", deps);
   assert.equal(github.block, false);
-  assert.deepEqual(checked, ["npm:skills", "repo:https://github.com/owner/repo"]);
+  assert.deepEqual(checked, [
+    "npm:skills",
+    "repo:https://github.com/owner/repo",
+    "skill:owner/repo",
+  ]);
   checked.length = 0;
 
   const command = "npx skills add https://other.example/owner/repo";

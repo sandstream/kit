@@ -43,6 +43,17 @@ every bare word after a list option as one more name; a later word that could be
 a shell expansion is still read as a source, so a parser that takes only one value cannot slip a
 source past the gate.
 
+When the repository passes, kit reads the skills themselves before the command runs: it fetches the one
+commit the command would install (`/tree/<ref>` in the URL is honoured) into a temporary folder, with
+git hooks, symbolic links, submodules and password prompts off, runs `kit triage skill` on the skill
+folders, and deletes the copy. Nothing from the repository is run. With `--skill <name>` only those
+skills are read; a name that matches none makes it all of them. Refused: a skill that fails triage, a
+repository that cannot be fetched within 45 seconds, one with no `SKILL.md` or more than 600, and a link
+that leads out of the repository. Measured on 15 much-used skill repositories: 1 to 11 seconds each.
+
+Not covered: the Skills CLI fetches again after the gate, so a push in between is not read, a version
+of the CLI that ignores a name installs more than kit read, and `skills update` is not gated yet.
+
 ## Cloning or copying into a skills folder
 
 An agent loads whatever sits in a skills folder at its next start, so `git clone <url> <dir>`,

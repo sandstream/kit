@@ -40,6 +40,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { governedGitEnv } from "./git-config-source.js";
 import { triageClone, type CloneReport } from "./triage-clone.js";
 
 const NAME = /^[A-Za-z0-9._-]+$/;
@@ -234,8 +235,8 @@ export async function triageRepoThenScan(
   const now = opts.now ?? (() => new Date());
   const started = now().toISOString();
   const env: NodeJS.ProcessEnv = {
-    ...(opts.env ?? process.env),
-    GIT_TERMINAL_PROMPT: "0",
+    // A git hook exports GIT_DIR: the checkout below would then be of the caller's repository.
+    ...governedGitEnv(opts.env),
     GIT_LFS_SKIP_SMUDGE: "1",
   };
   const id = githubRepo(target);
