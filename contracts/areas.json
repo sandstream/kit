@@ -108,6 +108,7 @@
         "src/check-advisory-baseline.ts",
         "src/check-ai-devservers.ts",
         "src/check-anon-access.ts",
+        "src/check-role-tests.ts",
         "src/check-supabase-otp.ts",
         "src/check-apk-fetch.ts",
         "src/check-apk-floors.ts",
