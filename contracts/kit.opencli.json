@@ -3510,6 +3510,7 @@
         "--portable-gates",
         "--read-only",
         "--readonly",
+        "--remove",
         "--user",
         "--version"
       ],
@@ -3663,6 +3664,7 @@
         "--portable-gates",
         "--read-only",
         "--readonly",
+        "--remove",
         "--role",
         "--user",
         "--version"
