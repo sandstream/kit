@@ -32,7 +32,7 @@
  *     `/proc/<pid>/environ` as token files.
  *   - the same readers, `<` input and inline code on a home credential store (`home-credential-stores`:
  *     SSH private keys, `~/.aws/credentials`, GnuPG, gcloud, Azure, `~/.kube/config` and wallet key
- *     files), refused as "reads a credential store" (kit-research `ai-security-fundamentals-vs-kit`). Using the key
+ *     files, the sign-ins of Claude Code and Codex), refused as "reads a credential store" (kit-research `ai-security-fundamentals-vs-kit`). Using the key
  *     (`ssh -i ~/.ssh/id_ed25519 host`) passes.
  *
  * Not refused, on purpose: a bare `env`, `printenv` or `set`, which print every variable (too
@@ -128,6 +128,7 @@ const READERS = new Set(["cat", "less", "more", "head", "tail", "tac", "nl", "ba
   .add("od")
   .add("hexdump")
   .add("base64")
+  .add("jq")
   .add("cp")
   .add("scp")
   .add("rsync")
@@ -347,7 +348,7 @@ const tokenRefusal = (found: TokenRead): Refusal => ({
 export function credentialStoreRefusal(what: string): Refusal {
   return {
     reason:
-      `prints or copies a credential store (${what}): a private key, wallet key or cloud credential reaches ` +
+      `prints or copies a credential store (${what}): a private key, sign-in or cloud credential reaches ` +
       "the transcript and every log of it (fail-closed)",
     refusal: "reads a credential store",
   };

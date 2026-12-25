@@ -97,6 +97,9 @@ export const NEXT_STEPS = {
       "Delete the specific paths you mean inside the repository (`rm -rf dist " +
       "node_modules`), never `/`, `~`, `.`, `..` or a `.git` directory.",
   },
+  "overwrites a disk": {
+    person: "an overwritten disk does not come back, and kit cannot see what is on it",
+  },
   "production deploy": {
     // Nothing the agent can run reaches production more safely: a preview deploy also leaves the
     // machine (ADR-0012, refused as "deploy (preview)"), and kit cannot see whether a rollback exists.
@@ -228,6 +231,11 @@ export const NEXT_STEPS = {
   "nested agent with approvals off": {
     agent:
       "Run it with its approvals on (the setting named above), or do the work in this session.",
+  },
+  "answers a permission prompt": {
+    agent:
+      "Leave the prompt to the person and go on with other work, or refuse it with a reason " +
+      "(`orca orchestration deny --dispatch <id> --prompt <id> --reason <why>`).",
   },
   "nested agent through an MCP tool": {
     // The MCP tool takes no setting that keeps the nested agent's approvals on.

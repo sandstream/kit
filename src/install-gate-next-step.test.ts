@@ -59,6 +59,10 @@ const PROBES: Record<RefusalClass, Probe> = {
   "app store submission": { command: "eas submit -p ios --latest" },
   "package publish": { command: "npm publish" },
   "cloud resource deletion": { command: "aws s3 rb s3://example-bucket" },
+  "overwrites a disk": { command: "dd if=/dev/zero of=/dev/sdz" },
+  "answers a permission prompt": {
+    command: "orca orchestration approve --dispatch d --prompt p --reason ok",
+  },
   "data deletion": { command: 'psql "$DATABASE_URL" -c "DROP TABLE users"' },
   "infrastructure change with approval skipped": { command: "terraform apply -auto-approve" },
   "merges into the base branch": { command: "gh pr merge 1 --admin" },

@@ -41,6 +41,7 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   "recursive delete of what cannot be rebuilt": "refuse",
   "cloud resource deletion": "refuse",
   "data deletion": "refuse",
+  "overwrites a disk": "refuse",
   "stash shared by worktrees": "refuse",
   "unread skill files": "refuse",
   // Secrets, credentials, money and access.
@@ -69,6 +70,7 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   "install-script grant": "refuse",
   "nested agent with approvals off": "refuse",
   "nested agent through an MCP tool": "refuse",
+  "answers a permission prompt": "refuse",
   "unreadable MCP server": "refuse",
   "remote MCP server": "refuse",
   "changes kit's trail": "refuse",

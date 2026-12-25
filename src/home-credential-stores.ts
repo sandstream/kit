@@ -20,12 +20,17 @@
  *   - Kubernetes: `.kube/config`, which often holds a bearer token or a client key inline;
  *   - wallets (ADR-0012 class 6; kit-research `privy-agent-wallets-vs-kit`): Solana's default keypair
  *     `.config/solana/id.json`, Foundry's `.foundry/keystores/*` and Privy's `.privy/session.json`.
- *     `agent-config-strict` writes no Read deny rule for these three yet.
+ *     `agent-config-strict` writes no Read deny rule for these three yet;
+ *   - the agents' own sign-ins (kit-research `t3os-vs-kit`): `.codex/auth.json` and
+ *     `.claude/.credentials.json`, also under `$CODEX_HOME` and `$CLAUDE_CONFIG_DIR`. No Read deny
+ *     rule: Claude Code applies those in its sandbox too, where a nested `codex` needs its sign-in.
  *
  * Pure: the path is never opened, so a store under another name is not seen.
  */
 
 const WALLETS = String.raw`\.config[\\/]solana[\\/]id\.json|\.foundry[\\/]keystores[\\/][^\\/]+|\.privy[\\/]session\.json`;
+
+const AGENT_SIGN_INS = String.raw`(?:\.codex|\$\{?CODEX_HOME\}?)[\\/]auth\.json|(?:\.claude|\$\{?CLAUDE_CONFIG_DIR\}?)[\\/]\.credentials\.json`;
 
 const STORES = [
   String.raw`\.ssh[\\/](?:id_[^\\/]*|[^\\/]*\.(?:pem|key)|[^\\/]*[*?[][^\\/]*)`,
@@ -35,6 +40,7 @@ const STORES = [
   String.raw`\.azure[\\/](?:accessTokens\.json|msal_token_cache\.[^\\/]+)`,
   String.raw`\.kube[\\/]config`,
   WALLETS,
+  AGENT_SIGN_INS,
 ].join("|");
 
 const STORE = new RegExp(String.raw`(?:^|[\\/])(?:${STORES})$`, "i");
@@ -56,6 +62,7 @@ const IN_CODE = new RegExp(
     String.raw`\.azure[\\/](?:accessTokens\.json|msal_token_cache\.\w+)`,
     String.raw`\.kube[\\/]config`,
     WALLETS_IN_CODE,
+    AGENT_SIGN_INS,
   ].join("|")})(?![\w.-])`,
   "i",
 );

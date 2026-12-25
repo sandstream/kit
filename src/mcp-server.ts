@@ -21,6 +21,7 @@ import { recordTriageRun } from "./commands/triage.js";
 import { recordNpxBins } from "./triage-npm-bins.js";
 import { recordSearch } from "./memory/recall-receipts.js";
 import { openMemoryDb, searchMessages, getMemoryDbPath } from "./memory/db.js";
+import { unmatchedWords } from "./memory/unmatched.js";
 import { searchShared, type SharedEntry } from "./memory/shared.js";
 import { framedRecall } from "./memory/hook-recall.js";
 import { getCurrentProjectRoot } from "./memory/project.js";
@@ -796,9 +797,13 @@ function register_kit_memory(server: StdioMcpServer): void {
         }
         const db = openMemoryDb();
         let hits;
+        let unmatched: string[];
         try {
           hits = searchMessages(db, query, {
             limit: limit ?? 20,
+            projectPath: searchGlobal ? undefined : root,
+          });
+          unmatched = unmatchedWords(db, query, hits, {
             projectPath: searchGlobal ? undefined : root,
           });
           // Same best-effort recall logging as the CLI (adoption metrics read
@@ -822,7 +827,7 @@ function register_kit_memory(server: StdioMcpServer): void {
           content: [
             {
               type: "text" as const,
-              text: JSON.stringify(framedRecall(hits, shared), null, 2),
+              text: JSON.stringify({ ...framedRecall(hits, shared), unmatched }, null, 2),
             },
           ],
         };

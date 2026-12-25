@@ -29,6 +29,7 @@
  * #1): a write that adds or changes an MCP server in `.mcp.json`, a settings file's `mcpServers`,
  * `~/.claude.json` or a Codex `config.toml` `[mcp_servers]`, or that writes a hook script, is refused
  * wherever the gate runs, and so is a shell write onto those files.
+ * The settings for every session on the computer (`/etc/claude-code`, …): `gate-self-edit-system.ts`.
  * Other names of these files: a symbolic or hard link counts as the file (`gate-self-edit-alias.ts`).
  * Not refused: `kit agent-config`, which a person or the agent runs as a process, and anything
  * outside the gated tools (a script written earlier, another process). That is what the
@@ -51,6 +52,10 @@ import {
   codexHookWriteRefusal,
   holdsCodexGate,
 } from "./gate-self-edit-codex.js";
+import {
+  systemSettingsCommandRefusal,
+  systemSettingsWriteRefusal,
+} from "./gate-self-edit-system.js";
 import { removedWithFolder, unwrappedWords } from "./gate-self-edit-folder.js";
 import {
   type LaunchWriteContext,
@@ -253,7 +258,7 @@ export function gateSettingsWriteRefusal(
   const { input } = write;
   const at = { cwd, home, read, codexHome };
   const abs = protectedPath(write.abs, protectedFiles(at));
-  const early = earlyRefusal(abs, input, at);
+  const early = systemSettingsWriteRefusal(abs) ?? earlyRefusal(abs, input, at);
   if (early !== undefined) return early;
   const targets = settingsTargets(cwd, home);
   const target = targets.find((t) => sameTarget(t, abs));
@@ -564,7 +569,9 @@ export function gateSettingsCommandRefusal(
 
 function settingsRefusalOf(command: string, at: LaunchWriteContext): string | null {
   const { cwd, home, read, codexHome } = at;
-  const launch = launchCommandRefusal(command, at, segmentWritesInto);
+  const launch =
+    systemSettingsCommandRefusal(command, segmentWritesInto) ??
+    launchCommandRefusal(command, at, segmentWritesInto);
   if (launch) return launch;
   if (codexHookCommandWrites(command, cwd, home, read, codexHome)) {
     return "the command changes a Codex hook config file that holds kit's gate hook; run `kit agent-config` to change it";
