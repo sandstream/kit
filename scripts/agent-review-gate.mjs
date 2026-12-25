@@ -16,6 +16,8 @@
  *   what main becomes after the merge, so it is approved like any other (`repairsMain`; #1645, #1654
  *   and #1658 waited for a person only because main was red). With `[review] max_behind = N` in the default
  *   branch's .kit.toml, it approves nothing whose head is more than N commits behind main.
+ * Either way the comment lists new constants no reader can check (src/review-unreadable-constants.ts);
+ * that changes no decision.
  * The approval says what it is: the gates passed. It is not a review of the code's intent.
  *
  *   node scripts/agent-review-gate.mjs ready <sha>   → prints ready=true|false (no App token)
@@ -377,6 +379,9 @@ async function decideAll(sha) {
     pathToFileURL(`${process.cwd()}/dist/review-protected-paths-wide.js`).href
   );
   const importers = importerCounts(process.cwd());
+  const { unreadableConstantsNote } = await import(
+    pathToFileURL(`${process.cwd()}/dist/review-unreadable-constants.js`).href
+  );
   const runs = (await paged(`/repos/${repo}/commits/${sha40(sha)}/check-runs`, token, "check_runs"))
     .items;
   const checks = checksState(runs);
@@ -422,7 +427,8 @@ async function decideAll(sha) {
       continue;
     }
     appToken ??= await installationToken();
-    await post(repo, pull.number, sha, { ...final, body: `${final.body}\n${key}` }, appToken);
+    const body = `${final.body}${unreadableConstantsNote(files.items)}\n${key}`;
+    await post(repo, pull.number, sha, { ...final, body }, appToken);
     console.log(`#${pull.number}: ${final.event}`);
   }
 }

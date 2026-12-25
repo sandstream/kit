@@ -2174,13 +2174,15 @@ async function checkSemgrep(projectRoot: string): Promise<SecurityCheckResult> {
     (args, root) => heavyExec("semgrep", semgrepBin, args, { timeout: 120_000, cwd: root }),
   );
   const { count, blocking, scanned } = report;
+  const { unreadSentence } = await import("./semgrep-unread.js");
+  const unread = await unreadSentence(projectRoot, result);
   const row: SecurityCheckResult =
     count > 0
       ? {
           category: "supply-chain",
           name: SEMGREP_NAME,
           status: blocking ? "fail" : "warn",
-          detail: `${count} security finding(s). Run semgrep scan --config ${config}`,
+          detail: `${count} security finding(s). Run semgrep scan --config ${config}${unread}`,
           severity: blocking ? "high" : "medium",
           hasFindings: true,
         }
@@ -2188,7 +2190,7 @@ async function checkSemgrep(projectRoot: string): Promise<SecurityCheckResult> {
           category: "supply-chain",
           name: SEMGREP_NAME,
           status: "pass",
-          detail: `Semgrep reported ${scanned} scanned file(s) and no findings at warning severity or higher`,
+          detail: `Semgrep reported ${scanned} scanned file(s) and no findings at warning severity or higher${unread}`,
         };
   // This command omits --error, so only exit zero can establish coverage.
   const checked = scannerReportEvidence(row, report, { ...result, exitCode: result.exitCode ?? 1 });

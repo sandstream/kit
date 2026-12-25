@@ -82,9 +82,9 @@ export function isLocalSemgrepConfig(config: string): boolean {
  * Check mode keeps original rule ids and relies on the caller's positional target.
  */
 export function buildSemgrepArgs(opts: { mode: "delegate" | "json"; config: string }): string[] {
-  const args = ["scan", "--config", opts.config, "--metrics", "off", "--quiet"];
-  args.push("--json");
-  if (opts.mode === "json") args.push("--no-rewrite-rule-ids");
+  const args = ["scan", "--config", opts.config, "--metrics", "off", "--json"];
+  // Check mode reads the rules-per-language table that --quiet hides (semgrep-unread.ts).
+  args.push(opts.mode === "json" ? "--no-rewrite-rule-ids" : "--quiet");
   for (const glob of SEMGREP_EXCLUDES) {
     args.push("--exclude", glob);
   }

@@ -89,6 +89,7 @@ function npmPackument(opts: {
   publishedDaysAgo: number;
   maintainers: number;
   license?: string | null;
+  repository?: null;
 }): unknown {
   return {
     "dist-tags": { latest: opts.version },
@@ -96,6 +97,7 @@ function npmPackument(opts: {
       [opts.version]: {
         name: "fixture",
         version: opts.version,
+        ...(opts.repository === null ? {} : { repository: { url: "https://example.invalid/f" } }),
         ...(opts.license === null ? {} : { license: opts.license ?? "Apache-2.0" }),
       },
     },
@@ -261,6 +263,23 @@ function npmMatchesPip(): void {
     // the reader can now see WHY two 88s are not the same 88.
     assert.match(npmOut, /Probes declared unavailable: 0/);
     assert.doesNotMatch(npmOut, /Coverage: PARTIAL/);
+  });
+
+  it("npm warns on a version that names no source repository", async (t) => {
+    routes.set(
+      "/no-repository",
+      npmPackument({
+        version: "1.0.0",
+        createdDaysAgo: 900,
+        publishedDaysAgo: 40,
+        maintainers: 3,
+        repository: null,
+      }),
+    );
+    const out = await runTriage("npm", "no-repository", t);
+    if (out === null) return;
+    assert.match(out, /WARNING: no source repository named/);
+    assert.match(out, /TRIAGE PASSED/);
   });
 
   it("npm no longer prints a clean score for a package with no declared license", async (t) => {
