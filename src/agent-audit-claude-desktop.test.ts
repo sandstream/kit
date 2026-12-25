@@ -34,6 +34,25 @@ function plant(path: string, body: string): void {
   writeFileSync(path, body);
 }
 
+describe("claude desktop: a Keeper Secrets Manager config", () => {
+  // The documented setup pastes a permanent device config, base64 of JSON with a private key.
+  const value = Buffer.from(JSON.stringify({ clientId: "x".repeat(40) })).toString("base64");
+  for (const [form, server] of [
+    ["env block", { command: "docker", env: { KSM_CONFIG_BASE64: value } }],
+    ["argument", { command: "docker", args: ["-e", `KSM_CONFIG_BASE64=${value}`] }],
+  ] as const) {
+    it(`is found in the ${form} and not printed`, (t) => {
+      const dir = home(t);
+      const { path } = claudeDesktopConfig(dir, {}, "linux");
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, JSON.stringify({ mcpServers: { ksm: server } }));
+      const rows = runClaudeDesktopAudit(dir, {}, "linux");
+      assert.ok(rows.some((r) => r.name.startsWith("secret in") && r.status === "fail"));
+      assert.ok(!JSON.stringify(rows).includes(value));
+    });
+  }
+});
+
 describe("claudeDesktopConfig", () => {
   it("resolves the documented path on each OS", () => {
     const h = join("h");

@@ -78,7 +78,7 @@ const KV_SECRET_RE = new RegExp(
 // Key names are bounded; the value alternatives cannot overlap, so even a
 // long malformed value is scanned linearly rather than backtracked quadratically.
 const KEYED_SECRET_NAME =
-  "(?:(?:[A-Za-z0-9_]{0,63}_)?(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|CREDENTIALS?)|PGPASSWORD|MYSQLPASSWORD|AUTH_HEADER)";
+  "(?:(?:[A-Za-z0-9_]{0,63}_)?(?:KEY|TOKEN|SECRET|PASSWORD|PASS|PWD|CREDENTIALS?)|PGPASSWORD|MYSQLPASSWORD|AUTH_HEADER|KSM_CONFIG(?:_BASE64)?)";
 const KEYED_QUOTED_RE = new RegExp(
   String.raw`(?<![A-Za-z0-9_])((?:\\?["'])?${KEYED_SECRET_NAME}(?:\\?["'])?[ \t]*[:=][ \t]*)(\\?["'])((?:\\.|[^"'\\\r\n]){8,})\2`,
   "gi",
@@ -280,7 +280,7 @@ const MIN_KNOWN_SECRET_LENGTH = 8;
 // onto a prefix with no separator (PGPASSWORD, MYSQLPASSWORD) and there's no legitimate name
 // that merely ends in "...password" without meaning one.
 const SECRET_ENV_NAME =
-  /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE|CREDENTIALS?|DSN|DATABASE_URL|REDIS_URL|MONGODB_URI|PASS|PWD|AUTH|HEADER|URL)(?:_|$)|PASSWORD$/i;
+  /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE|CREDENTIALS?|DSN|DATABASE_URL|REDIS_URL|MONGODB_URI|PASS|PWD|AUTH|HEADER|URL|KSM_CONFIG)(?:_|$)|PASSWORD$/i;
 
 export function secretValuesFromEnv(env: Readonly<Record<string, string | undefined>>): string[] {
   return Object.entries(env)
