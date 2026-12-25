@@ -89,18 +89,16 @@ export function briefAccount(kinds: [string, number, number][], characters: numb
   return `Shown: ${parts.join(", ")} (${characters} characters).`;
 }
 
-/** Append one line; a file that is then past the limit becomes `.1`, and the next line starts anew. */
-function appendLine(path: string, line: string): void {
+/** Append one line and return the file's size after it. */
+function appendLine(path: string, line: string): number {
   const fd = openSync(path, "a", 0o600);
-  let size = 0;
   try {
     if (fstatSync(fd).size === 0) secureFile(path);
     writeSync(fd, line);
-    size = fstatSync(fd).size;
+    return fstatSync(fd).size;
   } finally {
-    closeSync(fd); // before the rename: Windows does not rename an open file
+    closeSync(fd);
   }
-  if (size > MAX_BYTES) renameSync(path, `${path}.1`);
 }
 
 /** Append one receipt. Never throws. */
@@ -120,7 +118,10 @@ export function writeReceipt(
     leftOut,
   };
   try {
-    appendLine(path, JSON.stringify(receipt) + "\n");
+    // Past the limit the file becomes `.1` and the next receipt starts a new one. The rename comes
+    // after the close: Windows does not rename an open file.
+    const size = appendLine(path, JSON.stringify(receipt) + "\n");
+    if (size > MAX_BYTES) renameSync(path, `${path}.1`);
   } catch {
     // A receipt is a record, not a gate: the recall it describes goes on.
   }
