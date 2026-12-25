@@ -2,6 +2,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { generateToml, parseEnvTemplateKeys, type InitGap } from "./toml-generator.js";
 import type { DetectedStack } from "./stack-detector.js";
+import { triageTargetFor } from "./triage-gate.js";
+import { VAULT_META } from "./vault-meta.js";
 import { parse as parseTOML } from "smol-toml";
 
 function stack(overrides: Partial<DetectedStack> = {}): DetectedStack {
@@ -110,21 +112,15 @@ describe("generateToml", () => {
     assert.ok(toml.includes("CONVEX_DEPLOYMENT"), `missing convex secret key: ${toml}`);
   });
 
-  it("provisions the chosen vault's CLI into [tools] (mise-installable backends)", () => {
-    const infisical = parseTOML(
-      gen(stack({ services: ["supabase"] }), { secretsStore: "infisical" }),
-    ) as { tools: Record<string, string> };
-    assert.equal(infisical.tools.infisical, "latest", "infisical CLI should be provisioned");
-
-    const doppler = parseTOML(
-      gen(stack({ services: ["supabase"] }), { secretsStore: "doppler" }),
-    ) as { tools: Record<string, string> };
-    assert.equal(doppler.tools.doppler, "latest", "doppler CLI should be provisioned");
-
-    const vault = parseTOML(gen(stack({ services: ["supabase"] }), { secretsStore: "vault" })) as {
-      tools: Record<string, string>;
-    };
-    assert.equal(vault.tools.vault, "latest", "vault CLI should be provisioned");
+  it("does not put the chosen vault's CLI in [tools], which kit's own gate would refuse", () => {
+    for (const secretsStore of ["1password", "infisical", "doppler", "vault"] as const) {
+      const { tools } = parseTOML(gen(stack(), { secretsStore })) as {
+        tools: Record<string, string>;
+      };
+      for (const name of Object.keys(tools))
+        assert.notEqual(triageTargetFor(name).kind, "untriageable", `${secretsStore}: ${name}`);
+      assert.ok(VAULT_META[secretsStore].installDocs, secretsStore);
+    }
   });
 
   it("does not provision a CLI for env or cloud-managed backends (aws/gcp/azure)", () => {

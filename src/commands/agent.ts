@@ -177,11 +177,17 @@ async function cmdAgentConfigUser(): Promise<boolean> {
  * is frozen in the baseline (one more line there measured CCN 32 and 136 lines, a fresh finding).
  */
 export async function cmdAgentConfigEntry(): Promise<boolean> {
+  // Before the plan step: that one prints what would be wired, the opposite of what was asked.
+  if (hasFlag(process.argv, "--remove"))
+    return (await import("./agent-config-remove.js")).cmdAgentConfigRemove();
   // `--plan` / `--apply <hash>`: show (or check) the settings diff before anything is written.
   const step = await agentConfigPlanStep(process.argv);
   if (step !== "continue") return step === "done";
   if (hasFlag(process.argv, "--user")) return cmdAgentConfigUser();
   const ok = await cmdAgentConfig();
+  const { excludeAuditLog } = await import("../audit-log-exclude.js");
+  if (!isReadOnlyMode() && (await excludeAuditLog(process.cwd())))
+    console.log(`${c.dim}kit's audit log is kept out of commits (.git/info/exclude).${c.reset}`);
   // Opt-in gates, after the defaults; here so cmdAgentConfig keeps its frozen size.
   if (hasFlag(process.argv, "--limits-gate")) await reportLimitsGate();
   if (hasFlag(process.argv, "--portable-gates")) await reportPortableGates();

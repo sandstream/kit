@@ -371,7 +371,7 @@ export function codexActivationSteps(root: string, status: CodexGateStatus): str
 }
 
 /** Machine-local marker that `kit agent-config` wired kit's Codex gate here (beside the config). */
-function codexGateMarkerPath(root: string): string {
+export function codexGateMarkerPath(root: string): string {
   return join(root, ".codex", ".kit-gate-installed");
 }
 

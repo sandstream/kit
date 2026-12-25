@@ -19,7 +19,8 @@
  *     - `kit mcp callback`, which carries an OAuth authorization code a model should not see;
  *     - `kit agent-audit --accept-user-surfaces`, which accepts changed user-level skills as read
  *       (an acceptance the audited party can give itself is not one), and
- *       `kit agent-audit --accept-rules`, which accepts changed allow, ask and deny rules.
+ *       `kit agent-audit --accept-rules`, which accepts changed allow, ask and deny rules;
+ *     - `kit agent-config --remove`, which takes the gates out.
  *
  * Reading the log (`cat`, `kit audit verify`) and running the `~/.kit/bin/kit` wrapper stay
  * allowed. A person runs the refused commands themselves (with `!` in Claude Code). Out of
@@ -132,6 +133,9 @@ export function trailCommandRefusal(command: string, home: string): string | nul
   }
   if (/--accept-rules\b/.test(command) && /(^|[\s/\\"'])kit(?:\.cmd)?["']?\s/i.test(command)) {
     return "`kit agent-audit --accept-rules` accepts added allow rules and removed deny or ask rules; a person does that, not the agent whose permissions changed";
+  }
+  if (/\bagent-config\b[^;&|\n]*--remove\b/.test(command)) {
+    return "`kit agent-config --remove` takes kit's gates out of this checkout; a person does that, not the agent they gate";
   }
   if (
     /--accept-user-surfaces\b/.test(command) &&

@@ -269,7 +269,7 @@ export async function cmdSecrets(): Promise<boolean> {
         );
         if (meta.miseTool && !installed) {
           console.log(
-            `  ${c.dim}The ${meta.label} CLI isn't installed yet — run ${c.reset}${c.bold}kit setup${c.reset}${c.dim} (installs it via mise).${c.reset}`,
+            `  ${c.dim}The ${meta.label} CLI isn't installed yet. Install it: ${c.reset}${c.bold}${meta.installDocs}${c.reset}`,
           );
         } else if (meta.loginCmd) {
           console.log(
