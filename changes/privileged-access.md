@@ -19,3 +19,8 @@
 
 - **`kit triage` no longer warns on "npx not found".** The word after `npx` in a sentence was read as a
   package, and so was advice in a `.csv` table. The table is now a fact, as `.txt` and `.tsv` are.
+- **A link to a protected file is now protected too.** `kit gate-env` and `kit gate-bash` compared paths, so
+  a write to a symbolic or hard link to `.claude/settings.json`, `.mcp.json`, a Codex hook file or a hook
+  script passed and could take kit's hooks out. The same held for a settings file kept in a dotfiles
+  repository and linked into `~/.claude`. A hard link to `.claude/approvals.yml` or `CODEOWNERS` passed
+  as well (`src/gate-self-edit-alias.ts`). Skill and subagent folders that are links are not followed.

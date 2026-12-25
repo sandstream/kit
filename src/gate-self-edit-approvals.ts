@@ -27,7 +27,9 @@
  */
 import { existsSync, realpathSync } from "node:fs";
 import { posix } from "node:path";
+import { identity } from "./gate-self-edit-alias.js";
 import { CODEOWNERS_PATHS } from "./repomap/ownership.js";
+import { sameIdentity } from "./utils/same-file.js";
 
 const POLICY = /(?:^|\/)\.claude\/(?:approvals\.ya?ml|classifiers(?:\/.*)?)$/i;
 const OWNERS_DIRS = CODEOWNERS_PATHS.map((p) => posix.dirname(p)).filter((d) => d !== ".");
@@ -85,12 +87,31 @@ function linked(path: string): string | null {
   }
 }
 
+const ROOT_FILES = [".claude/approvals.yml", ".claude/approvals.yaml", ...CODEOWNERS_PATHS];
+
+/** Whether `path` is a hard link to a protected file of the repository it, or `cwd`, lies in. */
+function hardLinked(path: string, cwd: string | null): boolean {
+  if (!isAbsolute(path)) return false;
+  const id = identity(path);
+  if (!id || !id.isFile() || id.nlink < 2n) return false;
+  return [posix.dirname(path), ...(cwd === null ? [] : [slashed(cwd)])].some((from) => {
+    for (let dir = from; dir !== "."; dir = posix.dirname(dir)) {
+      if (existsSync(posix.join(dir, ".git")))
+        return ROOT_FILES.some((f) => sameIdentity(id, identity(posix.join(dir, f))));
+      if (posix.dirname(dir) === dir) return false;
+    }
+    return false;
+  });
+}
+
 /** Whether `path` is a file, or the classifiers folder, that decides who must approve. */
 export function isApprovalFile(path: string, cwd: string | null): boolean {
   const at = located(path, cwd);
   const real = linked(at);
-  return [at, ...(real ? [real] : [])].some(
-    (p) => (POLICY.test(p) && inRepository(p)) || isGithubOwners(p),
+  return (
+    [at, ...(real ? [real] : [])].some(
+      (p) => (POLICY.test(p) && inRepository(p)) || isGithubOwners(p),
+    ) || hardLinked(at, cwd)
   );
 }
 
