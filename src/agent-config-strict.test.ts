@@ -1,4 +1,4 @@
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -113,6 +113,20 @@ describe("mergeDenyRules", () => {
 });
 
 describe("gate hooks fail closed", () => {
+  // The hook command depends on ~/.kit/bin/kit, which another test file may write at the same time.
+  const real = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  let home = "";
+  before(() => {
+    home = mkdtempSync(join(tmpdir(), "kit-strict-home-"));
+    Object.assign(process.env, { HOME: home, USERPROFILE: home });
+  });
+  after(() => {
+    for (const [name, value] of Object.entries(real))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    rmSync(home, { recursive: true, force: true });
+  });
+
   it("writes onFailure: block on the gate-bash, gate-mcp and gate-env hooks", async (t) => {
     const dir = project(t);
     await installInstallGate(dir);

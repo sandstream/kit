@@ -15,5 +15,7 @@
   `~/.claude/.credentials.json`), as it does an SSH key. `jq` counts as a reader.
 - **An agent cannot change the agent settings that hold for the whole computer** (`/etc/claude-code`,
   `/etc/codex`, and Claude Code's folders on macOS and Windows), where one line turns every hook off.
+- **`~/.kit/bin/kit` is replaced in one step.** Kit rewrote it in place, so it was empty for a moment, and
+  an empty script lets every tool call through. A wrapper left empty by a cut-off write is written again.
 - **Four kinds of text are no longer reported as secrets:** a public key, a Python type that starts with
   an acronym, a file path, and `user:password@host`.

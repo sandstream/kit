@@ -1,6 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, statSync, mkdirSync, existsSync } from "node:fs";
+import {
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  readdirSync,
+  linkSync,
+  statSync,
+  mkdirSync,
+  existsSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -280,5 +289,34 @@ describe("the wrapper sends gate verbs to the slim gate.js", () => {
     assert.deepEqual(hookCommandProblems(`"${wrapper}" gate-bash`), []);
     rmTemp(spec.gatePath);
     assert.equal(run("gate-bash"), "cli.js gate-bash");
+  });
+});
+
+describe("the wrapper is never empty while it is rewritten", () => {
+  const made = (t: { after: (fn: () => void) => void }) => {
+    const home = mkdtempSync(join(tmpdir(), "kit-wrapper-swap-"));
+    t.after(() => rmTemp(home));
+    ensureKitWrapper({ home, cliPath: "/x/old/cli.js" });
+    return { home, path: kitWrapperPath(home) };
+  };
+
+  it("replaces the file in one step, so a hook reads the old one or the new one", (t) => {
+    const { home, path } = made(t);
+    const held = join(home, "held"); // the file a hook opened before the rewrite
+    linkSync(path, held);
+    assert.equal(ensureKitWrapper({ home, cliPath: "/x/new/cli.js" }).action, "updated");
+    assert.match(readFileSync(held, "utf-8"), /old/);
+    assert.match(readFileSync(path, "utf-8"), /new/);
+    assert.deepEqual(
+      readdirSync(dirname(path)).filter((name) => name.endsWith(".tmp")),
+      [],
+    );
+  });
+
+  it("writes an empty wrapper again: it would pass every gate", (t) => {
+    const { home, path } = made(t);
+    writeFileSync(path, "");
+    assert.equal(ensureKitWrapper({ home, cliPath: "/x/new/cli.js" }).action, "written");
+    assert.ok(readFileSync(path, "utf-8").includes(WRAPPER_MARKER));
   });
 });

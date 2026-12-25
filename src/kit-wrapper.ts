@@ -27,6 +27,8 @@ import {
   writeFileSync,
   chmodSync,
   mkdirSync,
+  renameSync,
+  rmSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -328,6 +330,22 @@ function readIfPresent(path: string): string | null {
   }
 }
 
+/**
+ * Put `text` at `path` in one step. Every gate runs through this file. A write in place empties it
+ * first, and an empty `sh` script exits 0: a hook that ran at that moment let its tool call through.
+ */
+function replaceWrapper(path: string, text: string): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const next = `${path}.${process.pid}.tmp`;
+  try {
+    writeFileSync(next, text, { encoding: "utf-8", mode: 0o755 });
+    chmodSync(next, 0o755); // the umask may have taken bits from `mode`
+    renameSync(next, path);
+  } finally {
+    rmSync(next, { force: true });
+  }
+}
+
 function sameFile(a: string, b: string): boolean {
   try {
     return realpathSync.native(a) === realpathSync.native(b);
@@ -365,7 +383,8 @@ function wrapperSpec(opts: EnsureWrapperOpts, home: string, cliEntry: string): W
 export function ensureKitWrapper(opts: EnsureWrapperOpts = {}): EnsureWrapperResult {
   const home = opts.home ?? homedir();
   const path = kitWrapperPath(home);
-  const existing = readIfPresent(path);
+  // An empty wrapper is a write that was cut off: it exits 0 for every gate, so it is written again.
+  const existing = readIfPresent(path) || null;
 
   // An explicit cliPath (tests, callers that know better) wins. Otherwise prefer an INSTALLED
   // kit over the running entrypoint — see chooseWrapperEntry and #509.
@@ -412,9 +431,7 @@ export function ensureKitWrapper(opts: EnsureWrapperOpts = {}): EnsureWrapperRes
       ensureCmdShim(home, spec);
       return { path, action: "unchanged", detail: "already up to date" };
     }
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, desired, "utf-8");
-    chmodSync(path, 0o755);
+    replaceWrapper(path, desired);
     ensureCmdShim(home, spec);
     return {
       path,
@@ -423,9 +440,7 @@ export function ensureKitWrapper(opts: EnsureWrapperOpts = {}): EnsureWrapperRes
     };
   }
 
-  mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, desired, "utf-8");
-  chmodSync(path, 0o755);
+  replaceWrapper(path, desired);
   ensureCmdShim(home, spec);
   return {
     path,
