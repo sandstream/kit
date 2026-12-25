@@ -35,10 +35,9 @@ _JS_COMMENT = re.compile(r"^\s*(?://|/\*|\*)")
 # A package name starts with a word character, `@` (a scope) or a path. Prose after a runner,
 # such as "uvx (pinned, nothing installed)" in a log line, does not.
 _SPEC_START = re.compile(r"[\w@.~/]")
-# No npm or PyPI name ends in a comma: "npm's npx cache, which" is prose, the comma is the
-# sentence's (kit-research `100x-engineer-skill-vs-kit`). Nor in `.`, `:`, `;`, `!` or `?`: "sat in
-# the npx cache." and "in the npx cache:" are a sentence (kit-research `trail-of-bits-skills-vs-kit`).
-# "npx is not installed", "npx not found": the sentence's next word (kit-research `ui-ux-pro-max-vs-kit`).
+# No npm or PyPI name ends in `,`, `.`, `:`, `;`, `!` or `?`: "npm's npx cache, which" is prose (kit-research
+# `100x-engineer-skill-vs-kit`, `trail-of-bits-skills-vs-kit`). In "npx is not installed" and "npx not found"
+# the word is the sentence's next one (kit-research `ui-ux-pro-max-vs-kit`).
 _NOT_A_SPEC = re.compile(r"[,.:;!?]$|^(?:is|are|was|were|not|and|or|to|with|when|if|can|cannot|must|should|has|missing|found|output|failed|command)$")
 _SHELL = r"(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da|k)?sh(?![\w.-])"
 PIPE_TO_SHELL = (
