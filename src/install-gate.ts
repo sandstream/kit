@@ -64,6 +64,8 @@ import { persistenceRefusal } from "./install-gate-persistence.js";
 import { remoteAccessRefusal } from "./install-gate-remote-access.js";
 import { exfilRefusal } from "./install-gate-exfil.js";
 import { nestedAgentRefusal } from "./nested-agent-bypass.js";
+import { orcaApprovalRefusal } from "./gate-bash-orca.js";
+import { diskRefusal } from "./install-gate-disk.js";
 import { tokenOrValueRefusal } from "./install-gate-value.js";
 import { vaultReadRefusal } from "./install-gate-vault-reads.js";
 import { remotePinRefusal } from "./install-gate-remote-pin.js";
@@ -1200,7 +1202,8 @@ function machineRefusal(heredocs: { command: string; expansions: string[] }): Re
     refusalOf(caTrustRefusal(heredocs), "changes trusted root certificates") ??
     envSwitchRefusal(heredocs) ?? // before the switches that skip its question
     refusalOf(tamperRefusal(heredocs), "weakens a security control") ??
-    refusalOf(persistenceRefusal(heredocs), "installs persistence")
+    refusalOf(persistenceRefusal(heredocs), "installs persistence") ??
+    diskRefusal([heredocs.command, ...shellRunTexts(heredocs.command), ...heredocs.expansions])
   );
 }
 
@@ -1234,6 +1237,7 @@ async function policyOf(
     policyRefusal(command, heredocs, cwd) ??
     machineRefusal(heredocs) ??
     refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
+    orcaApprovalRefusal(heredocs) ??
     leavingRefusal(command, heredocs) ??
     (await remotePinRefusal(heredocs, cwd))
   );

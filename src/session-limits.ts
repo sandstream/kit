@@ -21,7 +21,8 @@
  *   included, as `gate-bash` (`sh -c`, `npx`, `$(...)`, `ssh host ...`, `docker exec ...`). Only
  *   each CLI's own management forms are left out (`nonRun`). One per call, even when the command
  *   line starts several. A command line kit cannot read counts: too long, an unclosed quote, or
- *   carriers nested past the walk's depth limit.
+ *   carriers nested past the walk's depth limit. Orca's commands that start an agent count too
+ *   (`gate-bash-orca`).
  * Not counted: `SendMessage`, which resumes or steers an agent that already exists and was counted
  * when it started; any other tool call; `claude --version`, `codex login` or `gemini --help` in
  * Bash. Codex's own sub-agent tools are not seen: kit installs this gate for Claude Code only.
@@ -53,6 +54,7 @@ import { dirname, join } from "node:path";
 
 import { walkCarriers, type CommandReader } from "./gate-bash-carriers.js";
 import { nestedAgentCli } from "./nested-agent-bypass.js";
+import { isOrca, orcaStartsAgent } from "./gate-bash-orca.js";
 
 export interface SessionLimits {
   maxSessionMinutes?: number;
@@ -151,8 +153,12 @@ function nonRun(agent: string, args: readonly string[]): boolean {
 }
 
 const SPAWN_READER: CommandReader<true> = {
-  isTarget: (word) => nestedAgentCli(word) !== null,
-  read: (head, args) => (nonRun(nestedAgentCli(head)!, args) ? null : true),
+  isTarget: (word) => nestedAgentCli(word) !== null || isOrca(word),
+  read: (head, args) => {
+    const agent = nestedAgentCli(head);
+    const starts = agent === null ? orcaStartsAgent(args) : !nonRun(agent, args);
+    return starts ? true : null;
+  },
   // An agent started inside a container or on another host is still a child of this session.
   remote: true,
 };

@@ -64,7 +64,7 @@ cross-device sync is your own git remote or command — see below, still no serv
 milliseconds and the agent reads the **raw text — zero loss, zero guessing**.
 Embeddings are lossy, need a model call (which would break kit's deterministic,
 zero-LLM core), and most setups never prove keyword search actually failed first.
-Keyword search is the default; embeddings remain an explicit, opt-in escalation.
+Keyword search is the default; embeddings remain an explicit, opt-in escalation. A word no message contains is named above the hits.
 
 The search operation reads the local SQLite store and does not start memory
 sync. `kit memory` commands also skip the post-command version notices, so a

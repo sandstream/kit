@@ -216,19 +216,19 @@ describe("kit memory search: scope", { skip: POSIX_ONLY }, () => {
 describe("kit memory search: JSON output", { skip: POSIX_ONLY }, () => {
   const fx = useFixture();
 
-  it("returns messages and shared keys", () => {
+  it("returns messages, shared and unmatched keys", () => {
     const r = run(fx(), ["uniquetoken", "--json"]);
     const parsed = JSON.parse(r.out) as Record<string, unknown>;
-    assert.deepEqual(Object.keys(parsed).sort(), ["messages", "shared"]);
+    assert.deepEqual(Object.keys(parsed).sort(), ["messages", "shared", "unmatched"]);
     assert.deepEqual(parsed.shared, []);
   });
 
-  it("returns disclosure and shared keys with --brief", () => {
+  it("returns disclosure, shared and unmatched keys with --brief", () => {
     const r = run(fx(), ["uniquetoken", "--brief", "--json"]);
     const parsed = JSON.parse(r.out) as {
       disclosure: { shown: number; withheld: number; budgetChars: number };
     };
-    assert.deepEqual(Object.keys(parsed).sort(), ["disclosure", "shared"]);
+    assert.deepEqual(Object.keys(parsed).sort(), ["disclosure", "shared", "unmatched"]);
     assert.equal(parsed.disclosure.shown, 3);
     assert.equal(parsed.disclosure.withheld, 0);
     assert.equal(parsed.disclosure.budgetChars, 1200);

@@ -29,6 +29,7 @@
  * #1): a write that adds or changes an MCP server in `.mcp.json`, a settings file's `mcpServers`,
  * `~/.claude.json` or a Codex `config.toml` `[mcp_servers]`, or that writes a hook script, is refused
  * wherever the gate runs, and so is a shell write onto those files.
+ * The settings for every session on the computer (`/etc/claude-code`, …): `gate-self-edit-system.ts`.
  * Other names of these files: a symbolic or hard link counts as the file (`gate-self-edit-alias.ts`).
  * Not refused: `kit agent-config`, which a person or the agent runs as a process, and anything
  * outside the gated tools (a script written earlier, another process). That is what the
@@ -51,6 +52,10 @@ import {
   codexHookWriteRefusal,
   holdsCodexGate,
 } from "./gate-self-edit-codex.js";
+import {
+  systemSettingsCommandRefusal,
+  systemSettingsWriteRefusal,
+} from "./gate-self-edit-system.js";
 import { removedWithFolder, unwrappedWords } from "./gate-self-edit-folder.js";
 import {
   type LaunchWriteContext,
@@ -271,7 +276,7 @@ export function gateSettingsWriteRefusal(
 }
 
 /**
- * An MCP server or hook script refusal (`gate-self-edit-launch.ts`), else a Codex rules or hook
+ * A refusal for the whole computer's settings, an MCP server or a hook script, else a Codex rules or hook
  * file's own verdict; undefined when the file is neither of those.
  */
 function earlyRefusal(
@@ -280,7 +285,11 @@ function earlyRefusal(
   at: LaunchWriteContext,
 ): string | null | undefined {
   const compute = (current: string | null) => resultingText(current ?? "", input);
-  return launchWriteRefusal(abs, input, compute, at) || codexFileRefusal(abs, input, at);
+  return (
+    systemSettingsWriteRefusal(abs) ||
+    launchWriteRefusal(abs, input, compute, at) ||
+    codexFileRefusal(abs, input, at)
+  );
 }
 
 /** The tool input and the absolute path it writes, or null when it names no file. */
@@ -564,7 +573,9 @@ export function gateSettingsCommandRefusal(
 
 function settingsRefusalOf(command: string, at: LaunchWriteContext): string | null {
   const { cwd, home, read, codexHome } = at;
-  const launch = launchCommandRefusal(command, at, segmentWritesInto);
+  const launch =
+    systemSettingsCommandRefusal(command, segmentWritesInto) ??
+    launchCommandRefusal(command, at, segmentWritesInto);
   if (launch) return launch;
   if (codexHookCommandWrites(command, cwd, home, read, codexHome)) {
     return "the command changes a Codex hook config file that holds kit's gate hook; run `kit agent-config` to change it";

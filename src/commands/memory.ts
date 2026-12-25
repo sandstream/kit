@@ -130,6 +130,7 @@ import {
   resolveThread,
   resumeCommandsForThread,
 } from "../memory/threads.js";
+import { unmatchedWords } from "../memory/unmatched.js";
 
 /** Badge appended to a recalled cell that matches a high-confidence injection
  *  pattern, so the agent reads it as suspect data rather than an instruction (R2). */
@@ -960,15 +961,19 @@ function searchQueryFromArgs(argv: string[]): string {
 
 // Raw recall. Quarantined rows (high-confidence injection) stay out unless
 // --include-quarantined asks for them. --fresh adds recency-aware ranking.
-function searchRawMessages(query: string, projectPath: string | undefined): SearchHit[] {
+function searchRawMessages(
+  query: string,
+  projectPath: string | undefined,
+): { hits: SearchHit[]; unmatched: string[] } {
   const limit = Number(flagValue(process.argv, "--limit") ?? "20") || 20;
   const includeQuarantined = hasFlag(process.argv, "--include-quarantined");
   const recencyBoost = hasFlag(process.argv, "--fresh");
   const { db, writable } = openMemoryDbForRead();
   const hits = searchMessages(db, query, { limit, projectPath, includeQuarantined, recencyBoost });
+  const unmatched = unmatchedWords(db, query, hits, { projectPath, includeQuarantined });
   if (writable) recordSearch(db, "search", query, hits, { projectPath, includeQuarantined });
   db.close();
-  return hits;
+  return { hits, unmatched };
 }
 
 // The curated tier is always project-local, also under --global. A missing or broken file never breaks search.
@@ -1102,14 +1107,14 @@ async function memSearch(): Promise<boolean> {
   }
   const projectPath = searchScope();
   if (hasFlag(process.argv, "--exact")) return memSearchExact(query, projectPath, jsonMode);
-  const hits = searchRawMessages(query, projectPath);
+  const { hits, unmatched } = searchRawMessages(query, projectPath);
   const sharedRoot = flagValue(process.argv, "--project") ?? getCurrentProjectRoot();
   const shared = searchSharedTier(sharedRoot, query);
 
   if (jsonMode) {
     const body = brief
-      ? { disclosure: progressiveDisclose(hits), shared }
-      : { messages: hits, shared };
+      ? { disclosure: progressiveDisclose(hits), shared, unmatched }
+      : { messages: hits, shared, unmatched };
     console.log(JSON.stringify(body));
     return true;
   }
@@ -1121,6 +1126,10 @@ async function memSearch(): Promise<boolean> {
     return true;
   }
   const scope = projectPath ? `${c.dim}in ${projectPath}${c.reset}` : `${c.dim}(global)${c.reset}`;
+  if (unmatched.length)
+    console.log(
+      `${c.yellow}no message contains: ${unmatched.map((w) => sanitizeForPrompt(w).text).join(", ")}${c.reset} ${c.dim}— the hits match the other words; try another word for it${c.reset}`,
+    );
   if (brief) printBriefHits(hits, scope);
   else printFullHits(hits, scope);
   return true;

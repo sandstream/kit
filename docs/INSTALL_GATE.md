@@ -164,7 +164,7 @@ purpose (the owner's decision, 2026-12-22):
 - **Named actions** are force pushes and pushes to the default branch, publishes, deploys, store
   submissions, merges, approvals of pull requests, reads of tokens, wallet keys and credential stores, moves of
   value, secrets and access changes, uploads of env files or credentials, `.env` files written through the
-  shell, destructive removals, cloud and data deletion, agents started with approvals off, changes to kit's trail or
+  shell, destructive removals, disk overwrites, cloud and data deletion, agents started with approvals off, changes to kit's trail or
   wiring, to git hooks or to the CA store, and a package that triage does not pass. `src/install-gate-script-rule.ts`
   holds the choice for every kind of refusal.
 - **What kit cannot read** is, for example, a copy to `"$2"` that may be a skills folder, a download from a URL in a
@@ -220,6 +220,13 @@ worktree that still holds uncommitted changes or untracked files. The refusal as
 Plain `git worktree remove <path>` stays allowed, because git itself refuses a worktree with uncommitted
 or untracked work. `git worktree prune` stays allowed too: it only drops git's records of worktrees whose
 directories are already gone. A plain `rm -rf <worktree>` of a sibling directory is not covered.
+
+## Overwriting a disk
+
+`gate-bash` refuses commands that write a whole disk or partition, and asks the person to run them
+(`src/install-gate-disk.ts`): `dd of=`, `cp`, `tee`, `shred` and `>` onto a device such as `/dev/sdb`,
+`mkfs*`, `wipefs` and `blkdiscard` on a device or a variable, `diskutil erase…`, `Clear-Disk`,
+`Format-Volume` and `format D:`. Image files, loop devices, `/dev/null` and reading a disk pass.
 
 ## Cloud deletions and skipped infrastructure approval
 
