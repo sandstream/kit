@@ -20,7 +20,7 @@ import { monkeyFinding, type MonkeyFinding } from "./monkey-test-contract.js";
 export const PROJECT_RULES_FILE = ".kit/monkey-test/rules.json";
 const SPEC_FILE = "tests/monkey/monkey.spec.ts";
 
-export interface ProjectRule {
+interface ProjectRule {
   id: string;
   selector: string;
   /** A regular expression every match must fit, or one that none may fit. Exactly one is set. */
@@ -34,11 +34,29 @@ export interface ProjectRule {
   flow?: "crawl" | "money";
 }
 
-export interface RuleProbe {
+interface RuleProbe {
   /** Visible elements the selector found. */
   seen: number;
   broken: string[];
   plantCaught: boolean;
+}
+
+/** What is wrong with one rule, or null. */
+function projectRuleProblem(rule: Record<string, unknown>): string | null {
+  const filled = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+  if (!filled(rule.id) || !filled(rule.selector)) return "needs an id and a selector";
+  if (filled(rule.text) === filled(rule.forbid)) return "needs exactly one of text and forbid";
+  if (typeof rule.plant !== "string") return "needs plant, a text the rule must reject";
+  if (filled(rule.text) && /^\s*(?:body|html|:root|\*)\s*$/i.test(rule.selector))
+    return "text needs a specific selector, not the whole page";
+  if (!["crawl", "money", undefined].includes(rule.flow as string | undefined))
+    return 'flow must be "crawl" or "money"';
+  if (rule.roles !== undefined && !(Array.isArray(rule.roles) && rule.roles.every(filled)))
+    return "roles must be a list of role ids";
+  const matches = new RegExp(String(rule.text ?? rule.forbid)).test(rule.plant.trim());
+  return matches === filled(rule.forbid)
+    ? null
+    : "the rule accepts its own plant, so it could never fail";
 }
 
 /** The rules in a parsed file. Throws with the rule's id or number and what is wrong. */
@@ -46,28 +64,12 @@ export function validateProjectRules(value: unknown): ProjectRule[] {
   const rules = (value as { rules?: unknown } | null)?.rules;
   if (!Array.isArray(rules) || rules.length === 0)
     throw new Error("rules must be a non-empty list");
-  const ids = new Set<string>();
-  const filled = (v: unknown): v is string => typeof v === "string" && v.trim() !== "";
+  const ids = new Set<unknown>();
   rules.forEach((entry: unknown, i) => {
     const rule = (entry ?? {}) as Record<string, unknown>;
-    const name = filled(rule.id) ? rule.id : `rule ${i + 1}`;
-    const fail = (why: string): never => {
-      throw new Error(`${name}: ${why}`);
-    };
-    if (!filled(rule.id) || !filled(rule.selector)) fail("needs an id and a selector");
-    if (ids.has(name)) fail("the id is used twice");
-    ids.add(name);
-    if (filled(rule.text) === filled(rule.forbid)) fail("needs exactly one of text and forbid");
-    if (typeof rule.plant !== "string") fail("needs plant, a text the rule must reject");
-    if (filled(rule.text) && /^\s*(?:body|html|:root|\*)\s*$/i.test(String(rule.selector)))
-      fail("text needs a specific selector, not the whole page");
-    const pattern = new RegExp(String(rule.text ?? rule.forbid));
-    if (pattern.test(String(rule.plant).trim()) !== filled(rule.forbid))
-      fail("the rule accepts its own plant, so it could never fail");
-    if (rule.flow !== undefined && rule.flow !== "crawl" && rule.flow !== "money")
-      fail('flow must be "crawl" or "money"');
-    if (rule.roles !== undefined && !(Array.isArray(rule.roles) && rule.roles.every(filled)))
-      fail("roles must be a list of role ids");
+    const problem = ids.has(rule.id) ? "the id is used twice" : projectRuleProblem(rule);
+    if (problem) throw new Error(`${rule.id || `rule ${i + 1}`}: ${problem}`);
+    ids.add(rule.id);
   });
   return rules as ProjectRule[];
 }
@@ -76,7 +78,7 @@ export function validateProjectRules(value: unknown): ProjectRule[] {
  * Runs in the page: check every visible match, then plant the fault in the first one, check again, and
  * put the page back. All of it is one synchronous call, so the app never runs with the fault in place.
  */
-export function probeProjectRule(rule: ProjectRule): RuleProbe {
+function probeProjectRule(rule: ProjectRule): RuleProbe {
   const pattern = new RegExp(rule.text ?? rule.forbid ?? "");
   const nodes = Array.from(document.querySelectorAll<HTMLElement>(rule.selector)).filter(
     (node) => node.getClientRects().length > 0,
@@ -142,3 +144,58 @@ export async function projectRulesReady(
     "Run `kit monkey-test init --force` and commit the refreshed spec.",
   );
 }
+
+/** The two shared functions as spec source. */
+export function projectRulesSource(): string {
+  return `type ProjectRule = { id: string; selector: string; text?: string; forbid?: string; plant: string; roles?: string[]; flow?: "crawl" | "money" };
+const projectRuleProblem: (rule: Record<string, unknown>) => string | null = ${projectRuleProblem.toString()};
+const validateProjectRules: (value: unknown) => ProjectRule[] = ${validateProjectRules.toString()};
+const probeProjectRule: (rule: ProjectRule) => { seen: number; broken: string[]; plantCaught: boolean } = ${probeProjectRule.toString()};
+`;
+}
+
+/** The part of the generated spec that runs the rules. */
+export const PROJECT_RULES_SPEC = `
+const projectRulesFile = ${JSON.stringify(PROJECT_RULES_FILE)};
+const allProjectRules = existsSync(projectRulesFile)
+  ? validateProjectRules(JSON.parse(readFileSync(projectRulesFile, "utf-8")))
+  : [];
+
+// Checks the rules of one role after each step. A crawl rule is checked in the money flow too, but
+// only the flow it is written for has to reach it.
+function projectRuleTracker(role: string, flow: "crawl" | "money") {
+  const mine = allProjectRules.filter(
+    (rule) => (rule.roles ?? [role]).includes(role) && (flow === "money" || rule.flow !== "money"),
+  );
+  const pending = new Set(mine.filter((rule) => (rule.flow ?? "crawl") === flow).map((rule) => rule.id));
+  const finding = (title: string, route: string, repro: string, fix: string): Finding => ({
+    severity: "critical", area: "ux", title, role, route, repro, fix, file: projectRulesFile,
+  });
+  return {
+    async check(page: Page, route: string): Promise<Finding[]> {
+      const out: Finding[] = [];
+      for (const rule of mine) {
+        const probe = await page.evaluate(probeProjectRule, rule);
+        if (probe.seen === 0) continue;
+        pending.delete(rule.id);
+        if (probe.broken.length > 0) {
+          out.push(finding(\`Project rule broken: \${rule.id}\`, route,
+            \`\${rule.selector}: \${JSON.stringify(probe.broken[0].slice(0, 160))}\`,
+            "Fix the page, or correct the rule if it is wrong."));
+        }
+        if (!probe.plantCaught) {
+          out.push(finding(\`Planted fault not found: \${rule.id}\`, route,
+            \`\${rule.selector} with the text \${JSON.stringify(rule.plant)}\`,
+            "The rule cannot go red on this page. Point the selector at the element that shows the text."));
+        }
+      }
+      return out;
+    },
+    neverRan(): Finding[] {
+      return [...pending].map((id) => finding(\`Project rule never ran: \${id}\`, "*",
+        "No visited page had a visible element for its selector",
+        'Correct the selector, name the roles that see it in "roles", or set "flow" to "money".'));
+    },
+  };
+}
+`;

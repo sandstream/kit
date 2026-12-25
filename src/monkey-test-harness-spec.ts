@@ -21,7 +21,7 @@ import {
   validateRoleExpectation,
   validateRoleMatrix,
 } from "./monkey-test-contract.js";
-import { PROJECT_RULES_SPEC, projectRulesSource } from "./monkey-test-rules-spec.js";
+import { PROJECT_RULES_SPEC, projectRulesSource } from "./monkey-test-rules.js";
 
 const SPEC_PREAMBLE = `import { existsSync, readFileSync } from "node:fs";
 import { test, expect, type Page } from "@playwright/test";
