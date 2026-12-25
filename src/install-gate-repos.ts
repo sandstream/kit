@@ -244,56 +244,6 @@ export function repoSourceArg(source: string): { ref: string } | { unverifiable:
 }
 
 /**
- * The Skills CLI's name options (skills 1.10 `ADD_OPTIONS`): `--skill`/`-s`, `--agent`/`-a` and
- * `--subagent` take a list of names, `--rename` and `--metadata` one value. None is a source, so
- * `npx skills add owner/repo --skill '*'` must triage `owner/repo`, not refuse `*`.
- */
-const SKILLS_LIST_FLAGS = new Set(["--skill", "-s", "--agent", "-a", "--subagent"]);
-const SKILLS_VALUE_FLAGS = new Set(["--rename", "--metadata"]);
-const SKILLS_SHORT_LISTS = new Set(["s", "a"]);
-/** A name or name glob: no path, host or shell expansion, so never a repository. */
-const SKILL_NAME_WORD = /^[\w*?][\w*?.-]*$/;
-
-/** How a Skills CLI option token is read: its value inline, in the next token, or none. */
-function skillsOption(tok: string): { list: boolean; next: boolean } | null {
-  if (tok.startsWith("--")) {
-    const flag = tok.split("=", 1)[0];
-    const list = SKILLS_LIST_FLAGS.has(flag);
-    if (!list && !SKILLS_VALUE_FLAGS.has(flag)) return null;
-    return { list, next: !tok.includes("=") };
-  }
-  // A short group (`-gys`) gives the rest of the token to the first option that takes a value.
-  for (let i = 1; i < tok.length; i++) {
-    if (SKILLS_SHORT_LISTS.has(tok[i])) return { list: true, next: i === tok.length - 1 };
-  }
-  return null;
-}
-
-/**
- * The words of a Skills CLI command line that can name a source. A name option's first value is
- * never one. skills 1.10 also reads the words after a list option as names; a later word is
- * skipped only when it is a bare name, because another version may read it as the source.
- */
-export function skillsCliSourceWords(args: readonly string[]): string[] {
-  const words: string[] = [];
-  let names = false;
-  for (let i = 0; i < args.length; i++) {
-    const tok = args[i];
-    if (tok === "--") return [...words, ...args.slice(i + 1)];
-    const option = tok.startsWith("-") ? skillsOption(tok) : null;
-    if (option) {
-      if (option.next) i++;
-      names = option.list && option.next;
-    } else if (tok.startsWith("-")) {
-      names = false;
-    } else if (!(names && SKILL_NAME_WORD.test(tok))) {
-      words.push(tok);
-    }
-  }
-  return words;
-}
-
-/**
  * `claude plugin marketplace add <source>`, `codex plugin marketplace add <source>` and `claude
  * plugin install <plugin> --marketplace <source>` add a marketplace: a repo whose plugins run
  * INSIDE the agent. A plugin's hooks module can drop a prompt, submit text as the user and send
@@ -313,28 +263,8 @@ export function skillsCliSourceWords(args: readonly string[]): string[] {
  */
 export function agentPluginInstall(tokens: readonly string[], probe: InstallProbe): boolean {
   const agent = tokens[0];
-  if (agent === "skills") return skillsCliInstall(tokens.slice(1), probe);
   if (agent === "gemini" || agent === "agy") return vendorAgentInstall(tokens, probe);
   return claudeCodexPluginInstall(tokens, probe);
-}
-
-const SKILLS_ADD = new Set(["add", "a", "install", "i"]);
-
-/**
- * `skills add <source>` with the Skills CLI installed globally, the same install as `npx skills add`.
- * It takes a GitHub repository or any website with a catalogue, which is how the LeaderboardCoup
- * skills were served (kit-research `leaderboardcoup-skills-sh-vs-kit`).
- */
-function skillsCliInstall(args: readonly string[], probe: InstallProbe): boolean {
-  const [verb, ...sources] = skillsCliSourceWords(args);
-  if (!SKILLS_ADD.has(verb ?? "")) return false;
-  probe.isInstall = true;
-  for (const word of sources) {
-    const source = repoSourceArg(word);
-    if (source && "ref" in source) probe.refs.push(source.ref);
-    if (source && "unverifiable" in source) probe.unverifiable.push(source.unverifiable);
-  }
-  return true;
 }
 
 function claudeCodexPluginInstall(tokens: readonly string[], probe: InstallProbe): boolean {

@@ -34,7 +34,7 @@ for (const wrapper of RUNNER_WRAPPERS) {
           blocked
             ? []
             : repo
-              ? ["npm:skills", "repo:https://github.com/owner/repo"]
+              ? ["npm:skills", "repo:https://github.com/owner/repo", "skill:owner/repo"]
               : ["npm:skills"],
         );
       }

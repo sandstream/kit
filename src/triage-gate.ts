@@ -137,7 +137,7 @@ function receiptTarget(type: TriageType, target: string): string {
  * Prefer the first CRITICAL, then the first WARNING, then any line that is not the header or
  * a rule; fall back to the first non-empty line so this can never return less than before.
  */
-function firstLine(output: string): string {
+export function firstLine(output: string): string {
   const lines = output
     .split("\n")
     .map((l) => l.trim())

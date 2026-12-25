@@ -28,7 +28,11 @@ for (const subpath of [
       },
     });
     assert.equal(verdict.block, false, command);
-    assert.deepEqual(checked, ["npm:skills", "repo:https://github.com/owner/repo"]);
+    assert.deepEqual(checked, [
+      "npm:skills",
+      "repo:https://github.com/owner/repo",
+      `skill:owner/repo#main (${decodeURIComponent(`skills/${subpath}`)})`,
+    ]);
     assert.deepEqual(probe(command), {
       isInstall: true,
       refs: ["npm:skills", "github:owner/repo"],
@@ -48,7 +52,11 @@ it("triages skills repositories whose names end in .json", async () => {
       },
     });
     assert.equal(verdict.block, false, command);
-    assert.deepEqual(checked, ["npm:skills", "repo:https://github.com/owner/schema.json"]);
+    assert.deepEqual(checked, [
+      "npm:skills",
+      "repo:https://github.com/owner/schema.json",
+      "skill:owner/schema.json",
+    ]);
     assert.deepEqual(probe(command), {
       isInstall: true,
       refs: ["npm:skills", "github:owner/schema.json"],
@@ -89,6 +97,7 @@ for (const source of [
   "git://github.com/owner/repo.git",
 ]) {
   it(`triages the correct repository for supported source ${source}`, async () => {
+    const tree = source.includes("/tree/") ? "#main (skills/example)" : "";
     for (const installer of ["npx skills add", "claude plugin marketplace add"]) {
       const command = `${installer} '${source}'`;
       const checked: string[] = [];
@@ -102,7 +111,7 @@ for (const source of [
       assert.deepEqual(
         checked,
         installer.startsWith("npx")
-          ? ["npm:skills", "repo:https://github.com/owner/repo"]
+          ? ["npm:skills", "repo:https://github.com/owner/repo", `skill:owner/repo${tree}`]
           : ["repo:https://github.com/owner/repo"],
         command,
       );

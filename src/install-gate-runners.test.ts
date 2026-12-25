@@ -33,7 +33,7 @@ it("respects known global option arities around npm exec", async () => {
         assert.equal(verdict.block, blocked, command);
         assert.deepEqual(
           checked,
-          blocked ? [] : ["npm:skills", "repo:https://github.com/owner/repo"],
+          blocked ? [] : ["npm:skills", "repo:https://github.com/owner/repo", "skill:owner/repo"],
         );
       }
     }
@@ -70,7 +70,7 @@ it("uses the executable basename without changing package identity", async () =>
           blocked
             ? []
             : expectedRepo
-              ? [packageRef, "repo:https://github.com/owner/repo"]
+              ? [packageRef, "repo:https://github.com/owner/repo", "skill:owner/repo"]
               : [packageRef],
         );
       }
@@ -243,7 +243,10 @@ for (const [child, blocked] of [
 
 it("retains GitHub and local source controls behind env", async () => {
   for (const [source, targets] of [
-    ["https://github.com/owner/repo", ["npm:skills", "repo:https://github.com/owner/repo"]],
+    [
+      "https://github.com/owner/repo",
+      ["npm:skills", "repo:https://github.com/owner/repo", "skill:owner/repo"],
+    ],
     ["./local/repo", ["npm:skills"]],
   ] as const) {
     const checked: string[] = [];

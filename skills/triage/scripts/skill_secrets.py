@@ -30,7 +30,9 @@ _TEST_PATH = re.compile(r"(?:^|/)(?:tests?|__tests__|__mocks__|fixtures?|testdat
 # How docs blank a key (kit-research `trail-of-bits-skills-vs-kit`): `AIza` and 35 `X`, or
 # `AIzaSyA1B2C3D4E5…`. Eight X in a row, or an ascending run of eight, almost never occurs in a random
 # key, and every match in the file must have one.
-_BLANKED = re.compile(r"[Xx*]{8,}|A1B2C3D4|ABCDEFGH|12345678", re.IGNORECASE)
+# A key can also say what it is: AWS's documentation key ends in `EXAMPLE`, and docs write
+# `sk-ant-placeholder-…` or `xoxb-your-token` (anthropics/skills and getsentry/skills, 2026-12-25).
+_BLANKED = re.compile(r"[Xx*]{8,}|A1B2C3D4|ABCDEFGH|12345678|EXAMPLE$|-(?:placeholder|example|your)-", re.IGNORECASE)
 
 
 def secrets_in(rep, label, text):
@@ -43,7 +45,7 @@ def secrets_in(rep, label, text):
         if not found:
             continue
         if all(_BLANKED.search(key) for key in found):
-            rep.warn(f"example secret in {label}: {kind} -- a placeholder (a run of X or an ascending run), as docs "
+            rep.warn(f"example secret in {label}: {kind} -- a placeholder (a run of X, an ascending run or the word itself), as docs "
                      "blank a key; read the line, and if it is a real credential rotate it")
         elif example:
             rep.warn(f"example secret in {label}: {kind} -- a test or fixture file, where placeholder keys "

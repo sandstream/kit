@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const cli = fileURLToPath(new URL("./cli.js", import.meta.url));
 const triage = new URL("./triage.js", import.meta.url).href;
+const skills = new URL("./skill-source-triage.js", import.meta.url).href;
 
 /** Isolate CLI state and replace only external triage. Submitted commands remain input data. */
 export function repositoryGateFixture() {
@@ -30,6 +31,15 @@ mock.module(${JSON.stringify(triage)}, {
     runTriage: async (type, target) => {
       process.stderr.write("FIXTURE_TRIAGE " + type + ":" + target + "\\n");
       return { type, target, passed: true, output: "TRIAGE PASSED" };
+    },
+  },
+});
+// Reading a repository's skills fetches it, so the fixture answers for that too.
+mock.module(${JSON.stringify(skills)}, {
+  namedExports: {
+    triageSkillSource: async ({ repo }) => {
+      process.stderr.write("FIXTURE_TRIAGE skill:" + repo + "\\n");
+      return { tool: "skills:" + repo, decision: "pass", reason: "fixture" };
     },
   },
 });
