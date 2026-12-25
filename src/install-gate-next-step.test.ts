@@ -73,6 +73,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "changes who can access or change the repository": {
     command: "gh repo edit --visibility public",
   },
+  "deletes or hands over a repository or release": { command: "gh repo delete o/r --yes" },
   "installs a remote-access agent": { command: "winget install AnyDeskSoftwareGmbH.AnyDesk" },
   "changes trusted root certificates": { command: "sudo update-ca-certificates" },
   "weakens a security control": { command: "systemctl stop firewalld" },

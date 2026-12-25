@@ -115,11 +115,20 @@ const ADMIN = /(?:^|[/_-])admin(?:$|[/_-]|istrator)/i;
 const AUTH_FLOW =
   /(?:^|[/_-])(login|log-in|signin|sign-in|signup|sign-up|register|reset|password|forgot-password)(?:$|[/_.-])/i;
 
+/**
+ * Where a sign-in code or link is asked for or checked. A six-digit code falls to guessing unless
+ * tries are limited per code or account, so its route needs a limiter as much as `/login` does
+ * (kit-research `otp-guessing-swarm-vs-kit`). A bare `verify` counts only as the last segment:
+ * `/orders/verify-address` is no sign-in.
+ */
+const AUTH_CODE =
+  /(?:^|[/_-])(?:otp|totp|2fa|mfa|passcode|magic-?link|one-time-(?:code|password)|(?:verify|check|confirm|send|resend|login|signin)-(?:code|otp|token|email))(?:$|[/_.-])|\/verify\/?$/i;
+
 /** The sensitive classes a route path falls in, from the path text alone. */
 export function pathClasses(path: string): RouteClass[] {
   const out: RouteClass[] = [];
   if (ID_PARAM.test(path)) out.push("id-param");
   if (ADMIN.test(path)) out.push("admin");
-  if (AUTH_FLOW.test(path)) out.push("auth-flow");
+  if (AUTH_FLOW.test(path) || AUTH_CODE.test(path)) out.push("auth-flow");
   return out;
 }

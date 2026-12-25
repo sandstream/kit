@@ -109,6 +109,11 @@ export const KNOBS: KnobGroup[] = [
         desc: '"deny" refuses the bare installs and remote scripts gate-bash only names (default "notice")',
       },
       {
+        name: "[[policy.refuse_commands]]",
+        kind: "config",
+        desc: "the project's own refused commands: command, message, and cases it must refuse and allow",
+      },
+      {
         name: "[policy.agent_writes]",
         kind: "config",
         desc: 'pre-authorize specific agent vendor ops (e.g. sentry = ["resolve_issue"])',

@@ -92,6 +92,9 @@ payload on stdin.
     deploy keys, `user/keys`, team repositories or org members, a `PATCH repos/o/r` that sets
     visibility, the default branch or security settings, and `gh repo deploy-key` / `gh ssh-key`
     `add|delete`;
+  - class 5, removing it: `gh repo delete|archive`, `gh release delete|delete-asset`, and `gh api`
+    requests that delete a repository, a release or the `main`/`master` ref, or transfer a repository
+    (measured on 2026-12-25: `gh repo delete o/r --yes` passed before);
   - the token itself: `gh auth token|refresh|login|switch` and `gh auth status --show-token`.
 
   It reads `gh` through the carriers in `src/gate-bash-carriers.ts` and follows a `gh` alias. Reads

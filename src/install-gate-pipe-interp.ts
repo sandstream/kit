@@ -20,6 +20,7 @@
  * Read without execution. Pure.
  */
 import { bin, MAX_DEPTH } from "./install-gate-hooks.js";
+import { deviceRedirect, socketReader, socketShell } from "./install-gate-net-shell.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import { backtickPairings, maskSubstitutions, type Pairing } from "./install-gate-substitutions.js";
 import { shellPipelines, shellWords, shellWordValue } from "./install-gate-words.js";
@@ -78,6 +79,8 @@ interface Stage {
   head: string;
   args: string[];
   raw: string[];
+  /** `/dev/tcp` or `/dev/udp` when a redirect ties the stage to a network peer. */
+  device: string | null;
 }
 
 const REDIRECT = /^(\d*(>>?|<<?<?)|&>>?|>&)(.*)$/;
@@ -86,26 +89,32 @@ const REDIRECT = /^(\d*(>>?|<<?<?)|&>>?|>&)(.*)$/;
 export const isShellName = (name: string): boolean => SHELL_NAMES.has(name);
 
 /** The raw words of a stage's command: redirects and leading assignments removed. */
-export function commandWords(text: string): string[] {
+export const commandWords = (text: string): string[] => splitRedirects(text).words;
+
+/** A stage's raw words without its redirects, and what the redirects name. */
+function splitRedirects(text: string): { words: string[]; targets: string[] } {
   const raw: string[] = [];
+  const targets: string[] = [];
   const words = shellWords(text);
   for (let i = 0; i < words.length; i++) {
     const w = words[i]!;
     const r = REDIRECT.exec(w);
-    if (r && !r[3]) i++; // `> file`: the target is the next word
     if (!r) raw.push(w);
+    // `> file`, `>& file`, `5<> file`: the target is the next word.
+    else targets.push(/^[&>]?$/.test(r[3]!) ? (words[++i] ?? "") : r[3]!.replace(/^[&>]/, ""));
   }
   let start = 0;
   while (start < raw.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(raw[start]!)) start++;
-  return raw.slice(start);
+  return { words: raw.slice(start), targets };
 }
 
 function stageOf(text: string): Stage | null {
-  const raw = commandWords(text);
+  const { words: raw, targets } = splitRedirects(text);
   const { argv } = unwrapCommandWrappers(raw.map(shellWordValue));
   if (argv.length === 0) return null;
   const from = raw.length - argv.length;
-  return { head: bin(argv[0]!), args: argv.slice(1), raw: raw.slice(from + 1) };
+  const device = deviceRedirect(targets.map(shellWordValue));
+  return { head: bin(argv[0]!), args: argv.slice(1), raw: raw.slice(from + 1), device };
 }
 
 /** curl writes to stdout unless `-o <file>` / `-O` names a file. */
@@ -150,6 +159,8 @@ function producerOf(stage: Stage): { name: string; urls: string[] } | null {
   if (head === "base64" && args.some((a) => a === "--decode" || /^-[A-Za-z]*[dD]/.test(a))) {
     return { name: args.includes("--decode") ? "base64 --decode" : "base64 -d", urls: [] };
   }
+  const socket = socketReader(head, args) ?? stage.device;
+  if (socket) return { name: socket, urls: [] };
   const fetch = (head === "curl" && curlToStdout(args)) || (head === "wget" && wgetToStdout(args));
   return fetch ? { name: head, urls: args.filter((a) => URL_RE.test(a)) } : null;
 }
@@ -211,6 +222,8 @@ export function shellProgram(
   if (!stage || !SHELL_NAMES.has(stage.head)) return null;
   return { args: stage.args, source: programSource(stage, SHELL) };
 }
+
+const readsProgramFromStdin = (text: string): boolean => shellProgram(text)?.source === "stdin";
 
 const PLACEHOLDER = /\u0000kitsub(\d+)\u0000/g;
 
@@ -397,7 +410,10 @@ function runStage(
 ): void {
   const spec = specOf(stage.head);
   const program = spec ? programSource(stage, spec) : null;
-  if (program === "stdin" && upstream) record(out, upstream, stage.head);
+  const input = stage.device ? { name: stage.device, urls: [] } : upstream;
+  if (program === "stdin" && input) record(out, input, stage.head);
+  const socket = socketShell(stage.head, stage.args, readsProgramFromStdin);
+  if (socket) record(out, { name: socket.tool, urls: [] }, socket.shell);
   if (typeof program === "number" && program < stage.raw.length) {
     const producer = substitutedProducer(stage.raw[program]!, producers);
     if (producer) record(out, producer, stage.head);

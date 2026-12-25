@@ -44,6 +44,7 @@ import { shellPipelines, shellWords, shellWordValue } from "../install-gate-word
 import { computedHost, hostBesideComputed, isComputedHost } from "./computed-hosts.js";
 import { expandCurlGlob } from "./curl-glob.js";
 import { addMailHosts } from "./mail-hosts.js";
+import { sshOptionTargets } from "./ssh-options.js";
 
 /** How a tool names its target: every positional, every positional as a URL (no address
  *  ranges), the first one, `[user@]host:path` words (scp), socat address specs, or only through
@@ -343,7 +344,7 @@ function splitInline(word: string, ps: boolean): [string, string | undefined] {
 
 /** The words a tool's spec reads as targets, from its arguments. */
 function targetWords(tool: string, spec: ToolSpec, args: readonly string[]): string[] {
-  const out: string[] = [];
+  const out: string[] = sshOptionTargets(tool, args).hosts;
   const ps = POWERSHELL_TOOLS.has(tool);
   if (tool === "openssl" && !args.includes("s_client")) return out;
   let positional = 0;
@@ -376,7 +377,17 @@ function addComputedTargets(
   }
 }
 
-function addTargets(tool: string, spec: ToolSpec, args: readonly string[], hosts: Set<string>) {
+function addTargets(
+  tool: string,
+  spec: ToolSpec,
+  args: readonly string[],
+  hosts: Set<string>,
+  depth = 0,
+) {
+  if (depth < 2) {
+    for (const program of sshOptionTargets(tool, args).programs)
+      commandHosts(program, hosts, depth + 1);
+  }
   const globs = tool === "curl" && curlGlobs(args);
   addComputedTargets(tool, spec, args, hosts);
   for (const word of targetWords(tool, spec, args)) {
@@ -485,7 +496,7 @@ function stageHosts(
   }
   const spec = Object.hasOwn(TOOLS, tool) ? TOOLS[tool] : undefined;
   if (!spec) return;
-  addTargets(tool, spec, args, hosts);
+  addTargets(tool, spec, args, hosts, depth);
 }
 
 /** A here-document (`<<EOF`) in a stage: its text is in `command`, so a mail tool reads all of it. */

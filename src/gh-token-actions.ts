@@ -25,6 +25,12 @@
  * `--visibility`, `--default-branch` or a security setting, `gh repo deploy-key add|delete` and
  * `gh ssh-key add|delete`.
  *
+ * Removing what others depend on is refused as well (kit-research `sonnet-builder-flow-vs-kit`:
+ * `gh repo delete --yes` passed with exit 0): `gh repo delete|archive`, `gh release
+ * delete|delete-asset`, and through `gh api` a `DELETE` of a repository, a release, a release asset or
+ * the `main`/`master` ref, and a repository `transfer`. A topic branch's ref stays the agent's to delete.
+ * Not read: other forges' CLIs (`glab`, `tea`) and the same requests sent with curl.
+ *
  * An approval of a pull request is refused as well (`gh-token-actions-review`): `gh pr review
  * --approve`, and the same through `gh api`, also when kit cannot read the review's event.
  *
@@ -56,6 +62,7 @@ const VARIABLE = "changes a configuration variable";
 const WORKFLOW = "runs or switches a workflow";
 const TOKEN = "reads or replaces the GitHub token";
 const ACCESS = "changes who can access or change the repository";
+const REMOVE = "deletes or hands over a repository or release";
 
 const SUBCOMMANDS = new Map<string, Map<string, RefusalClass>>([
   [
@@ -89,6 +96,13 @@ const SUBCOMMANDS = new Map<string, Map<string, RefusalClass>>([
       ["refresh", TOKEN],
       ["login", TOKEN],
       ["switch", TOKEN],
+    ]),
+  ],
+  [
+    "release",
+    new Map([
+      ["delete", REMOVE],
+      ["delete-asset", REMOVE],
     ]),
   ],
   [
@@ -147,6 +161,10 @@ const REPO_ACCESS_FIELD = /^(visibility|private|default_branch|security_and_anal
 // `gh repo edit` flags that change visibility, the default branch or security settings.
 const REPO_EDIT_ACCESS =
   /^--(visibility|default-branch|enable-advanced-security|enable-secret-scanning|enable-secret-scanning-push-protection)(=|$)/;
+// What removes a repository, a release or its main branch, or gives the repository away.
+const API_DELETES =
+  /^repos\/[^/]+\/[^/]+(\/(releases\/(assets\/)?[^/]+|git\/refs\/heads\/(main|master)))?$/;
+const API_TRANSFER = /^repos\/[^/]+\/[^/]+\/transfer$/;
 const GRAPHQL_MERGE = /\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch)\b/;
 
 const hit = (kind: RefusalClass, named: string): GhTokenAction => ({ kind, named });
@@ -206,6 +224,9 @@ function repoSettingsPatch(endpoint: string, method: string, args: string[]): bo
   return unread || apiFields(args).some((f) => REPO_ACCESS_FIELD.test(f));
 }
 
+const removes = (endpoint: string, method: string): boolean =>
+  method === "DELETE" ? API_DELETES.test(endpoint) : API_TRANSFER.test(endpoint);
+
 function apiAction(args: string[]): GhTokenAction | null {
   const endpoint = apiEndpoint(args);
   const request = { endpoint, fields: apiFields(args), args };
@@ -217,14 +238,16 @@ function apiAction(args: string[]): GhTokenAction | null {
   if (method === "GET" || method === "HEAD") return null;
   const kind =
     API_WRITES.find(([path]) => path.test(endpoint))?.[1] ??
+    (removes(endpoint, method) ? REMOVE : undefined) ??
     (repoSettingsPatch(endpoint, method, args) ? ACCESS : undefined) ??
     (apiReviewApproves(request) ? APPROVE : undefined);
   return kind ? hit(kind, `gh api -X ${method} ${endpoint}`) : null;
 }
 
-/** `gh repo edit` with an access flag, and `gh repo deploy-key add|delete`. */
+/** `gh repo delete|archive`, `gh repo edit` with an access flag, and `gh repo deploy-key add|delete`. */
 function repoAction(words: string[], args: string[]): GhTokenAction | null {
   const [, sub = "", action = ""] = words;
+  if (sub === "delete" || sub === "archive") return hit(REMOVE, `gh repo ${sub}`);
   if (sub === "deploy-key" && (action === "add" || action === "delete"))
     return hit(ACCESS, `gh repo deploy-key ${action}`);
   const flag = sub === "edit" ? args.find((a) => REPO_EDIT_ACCESS.test(a)) : undefined;

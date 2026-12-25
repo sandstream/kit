@@ -87,8 +87,13 @@ export function hashAskCommand(command: string): string {
   return `sha256:${createHash("sha256").update(command, "utf-8").digest("hex")}`;
 }
 
-function denyFallbackReply(reason: string, format: string, commandHash: string): GateAskReply {
-  const fullReason = `${reason} — no person can be asked here`;
+function denyFallbackReply(
+  reason: string,
+  format: string,
+  commandHash: string,
+  asked = true,
+): GateAskReply {
+  const fullReason = asked ? `${reason} — no person can be asked here` : reason;
   const normalized = format.trim().toLowerCase();
   if (normalized === "cline") {
     return {
@@ -147,7 +152,8 @@ export function resolveGateAskReply(input: {
   const commandHash = hashAskCommand(input.command);
   const effective = enforceTightenOnly(input.baseOutcome ?? "ask", input.configuredOutcome);
   if (effective === "deny") {
-    return denyFallbackReply(input.reason, input.format, commandHash);
+    // A plain refusal was never a question, so it does not say that nobody could be asked.
+    return denyFallbackReply(input.reason, input.format, commandHash, false);
   }
   const channel = supportsNativeAsk(input.format, input.env);
   if (!channel) {
