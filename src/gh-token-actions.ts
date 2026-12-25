@@ -31,6 +31,8 @@
  * the `main`/`master` ref, and a repository `transfer`. A topic branch's ref stays the agent's to delete.
  * Not read: other forges' CLIs (`glab`, `tea`) and the same requests sent with curl.
  *
+ * So is a push to the default branch sent as an API request (`gh-token-actions-push`).
+ *
  * An approval of a pull request is refused as well (`gh-token-actions-review`): `gh pr review
  * --approve`, and the same through `gh api`, also when kit cannot read the review's event.
  *
@@ -40,6 +42,7 @@
  * Read without execution, through the carriers in `gate-bash-carriers`.
  */
 import { readThroughCarriers } from "./gate-bash-carriers.js";
+import { apiPushesDefault, graphqlPushesDefault } from "./gh-token-actions-push.js";
 import {
   apiReviewApproves,
   graphqlReviewApproves,
@@ -57,6 +60,7 @@ export interface GhTokenAction {
 
 const MERGE = "merges into the base branch";
 const APPROVE = "approves a pull request";
+const PUSH = "push to the default branch";
 const SECRET = "changes a secret";
 const VARIABLE = "changes a configuration variable";
 const WORKFLOW = "runs or switches a workflow";
@@ -232,6 +236,7 @@ function apiAction(args: string[]): GhTokenAction | null {
   const request = { endpoint, fields: apiFields(args), args };
   if (endpoint === "graphql") {
     if (args.some((a) => GRAPHQL_MERGE.test(a))) return hit(MERGE, "gh api graphql (merge)");
+    if (graphqlPushesDefault(args)) return hit(PUSH, "gh api graphql (a commit or a moved branch)");
     return graphqlReviewApproves(request) ? hit(APPROVE, "gh api graphql (review)") : null;
   }
   const method = apiMethod(args);
@@ -240,6 +245,7 @@ function apiAction(args: string[]): GhTokenAction | null {
     API_WRITES.find(([path]) => path.test(endpoint))?.[1] ??
     (removes(endpoint, method) ? REMOVE : undefined) ??
     (repoSettingsPatch(endpoint, method, args) ? ACCESS : undefined) ??
+    (apiPushesDefault({ ...request, method }) ? PUSH : undefined) ??
     (apiReviewApproves(request) ? APPROVE : undefined);
   return kind ? hit(kind, `gh api -X ${method} ${endpoint}`) : null;
 }
@@ -300,6 +306,7 @@ export function ghTokenAction(command: string | readonly string[]): GhTokenActio
  */
 function ghTokenActionReason(found: GhTokenAction): string {
   const caught = `acts on GitHub with the session's token: ${found.kind} (${found.named})`;
+  if (found.kind === PUSH) return `${caught} (fail-closed)`;
   if ("agent" in NEXT_STEPS[found.kind]) {
     return (
       `${caught}; that the token allows it does not make it the agent's decision, as with a push ` +
