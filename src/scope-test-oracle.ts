@@ -76,39 +76,37 @@ function fromTestFile(path: string, removed: string[], added: string[]): TestOra
   return found;
 }
 
+/** The kinds a test-runner config can hold. */
+function fromConfig(path: string, file: FileHunks): TestOracleChange[] {
+  const lines = file.hunks
+    .flatMap((h) => [...h.removed.map((l) => `- ${l}`), ...h.added.map((l) => `+ ${l}`)])
+    .filter((l) => COLLECTION.test(l));
+  const lower = file.hunks.flatMap((h) => loweredCoverage(h.removed, h.added));
+  return [
+    { path, kind: "collection-changed" as const, lines: trimmed(lines) },
+    { path, kind: "coverage-lowered" as const, lines: trimmed(lower) },
+  ].filter((c) => c.lines.length > 0);
+}
+
+function changesInFile(file: FileHunks, test: boolean): TestOracleChange[] {
+  const { path } = file;
+  const config = RUNNER_CONFIG.test(path);
+  if (!test && !config) return [];
+  const removed = file.hunks.flatMap((h) => h.removed);
+  const added = file.hunks.flatMap((h) => h.added);
+  const found = test ? fromTestFile(path, removed, added) : [];
+  const loose = test ? file.hunks.flatMap((h) => loosenedAssertions(h.removed, h.added)) : [];
+  if (loose.length > 0) found.push({ path, kind: "assertion-loosened", lines: trimmed(loose) });
+  const skips = added.filter((l) => SKIP_MARKER.test(l));
+  if (skips.length > 0) found.push({ path, kind: "skip-added", lines: trimmed(skips) });
+  return config ? [...found, ...fromConfig(path, file)] : found;
+}
+
 /** The signal over parsed hunks. Pure, so tests need no repository. */
-export function oracleChangesInDiff(
+export const oracleChangesInDiff = (
   files: FileHunks[],
   isTest: (path: string) => boolean,
-): TestOracleChange[] {
-  const found: TestOracleChange[] = [];
-  for (const file of files) {
-    const removed = file.hunks.flatMap((h) => h.removed);
-    const added = file.hunks.flatMap((h) => h.added);
-    const test = isTest(file.path);
-    const config = RUNNER_CONFIG.test(file.path);
-    if (test) found.push(...fromTestFile(file.path, removed, added));
-    const easier = (kind: TestOracleKind, pick: typeof loosenedAssertions) => {
-      const lines = file.hunks.flatMap((h) => pick(h.removed, h.added));
-      if (lines.length > 0) found.push({ path: file.path, kind, lines: trimmed(lines) });
-    };
-    if (test) easier("assertion-loosened", loosenedAssertions);
-    if (config) easier("coverage-lowered", loweredCoverage);
-    if (test || config) {
-      const skips = added.filter((l) => SKIP_MARKER.test(l));
-      if (skips.length > 0)
-        found.push({ path: file.path, kind: "skip-added", lines: trimmed(skips) });
-    }
-    if (config) {
-      const changed = [...removed.map((l) => `- ${l}`), ...added.map((l) => `+ ${l}`)].filter((l) =>
-        COLLECTION.test(l),
-      );
-      if (changed.length > 0)
-        found.push({ path: file.path, kind: "collection-changed", lines: trimmed(changed) });
-    }
-  }
-  return found;
-}
+): TestOracleChange[] => files.flatMap((file) => changesInFile(file, isTest(file.path)));
 
 /** The signal for base..head. `isTest` is `kit scope`'s TEST_PATH. */
 export async function testOracleChanges(

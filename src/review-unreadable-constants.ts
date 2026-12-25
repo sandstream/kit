@@ -31,21 +31,28 @@ function unreadable(run: string): boolean {
   return words.join("").length < run.length / 2;
 }
 
+/** The added lines of one file's patch with their line numbers in the new file. */
+function addedLines(patch: string): Array<{ line: number; text: string }> {
+  const out: Array<{ line: number; text: string }> = [];
+  let line = 0;
+  for (const text of patch.split("\n")) {
+    const hunk = /^@@ -\S+ \+(\d+)/.exec(text);
+    if (hunk) line = Number(hunk[1]) - 1;
+    else if (!/^[-\\]/.test(text)) line++;
+    if (!hunk && text.startsWith("+")) out.push({ line, text: text.slice(1) });
+  }
+  return out;
+}
+
 export function unreadableConstants(files: readonly ChangedFile[]): UnreadableConstant[] {
-  return files.flatMap(({ filename: path, patch }) => {
-    if (!patch || SKIPPED.test(path)) return [];
-    const found: UnreadableConstant[] = [];
-    let line = 0;
-    for (const text of patch.split("\n")) {
-      const hunk = /^@@ -\S+ \+(\d+)/.exec(text);
-      if (hunk) line = Number(hunk[1]) - 1;
-      else if (!text.startsWith("-") && !text.startsWith("\\")) line++;
-      if (hunk || !text.startsWith("+")) continue;
-      const run = (text.slice(1).match(RUN) ?? []).find(unreadable);
-      if (run) found.push({ path, line, length: run.length });
-    }
-    return found;
-  });
+  return files
+    .filter((f) => f.patch && !SKIPPED.test(f.filename))
+    .flatMap(({ filename: path, patch }) =>
+      addedLines(patch!).flatMap(({ line, text }) => {
+        const run = text.match(RUN)?.find(unreadable);
+        return run ? [{ path, line, length: run.length }] : [];
+      }),
+    );
 }
 
 const MOST = 10;
