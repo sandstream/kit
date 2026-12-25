@@ -774,6 +774,7 @@ function register_kit_memory(server: StdioMcpServer): void {
     async ({ query, limit, global: searchGlobal, cwd }) => {
       try {
         const root = getCurrentProjectRoot(cwd ?? process.cwd());
+        const projectPath = searchGlobal ? undefined : root;
         // No store on this machine → empty result, NOT a freshly-created store:
         // openMemoryDb would otherwise migrate a new db into existence as a
         // side effect of a read — wrong for a search tool.
@@ -799,19 +800,12 @@ function register_kit_memory(server: StdioMcpServer): void {
         let hits;
         let unmatched: string[];
         try {
-          hits = searchMessages(db, query, {
-            limit: limit ?? 20,
-            projectPath: searchGlobal ? undefined : root,
-          });
-          unmatched = unmatchedWords(db, query, hits, {
-            projectPath: searchGlobal ? undefined : root,
-          });
+          hits = searchMessages(db, query, { limit: limit ?? 20, projectPath });
+          unmatched = unmatchedWords(db, query, hits, { projectPath });
           // Same best-effort recall logging as the CLI (adoption metrics read
           // it); skipped in read-only mode so the tool stays a pure read there.
           if (!isReadOnlyMode()) {
-            recordSearch(db, "mcp", query, hits, {
-              projectPath: searchGlobal ? undefined : root,
-            });
+            recordSearch(db, "mcp", query, hits, { projectPath });
           }
         } finally {
           db.close();

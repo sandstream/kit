@@ -258,7 +258,7 @@ export function gateSettingsWriteRefusal(
   const { input } = write;
   const at = { cwd, home, read, codexHome };
   const abs = protectedPath(write.abs, protectedFiles(at));
-  const early = systemSettingsWriteRefusal(abs) ?? earlyRefusal(abs, input, at);
+  const early = earlyRefusal(abs, input, at);
   if (early !== undefined) return early;
   const targets = settingsTargets(cwd, home);
   const target = targets.find((t) => sameTarget(t, abs));
@@ -276,7 +276,7 @@ export function gateSettingsWriteRefusal(
 }
 
 /**
- * An MCP server or hook script refusal (`gate-self-edit-launch.ts`), else a Codex rules or hook
+ * A refusal for the whole computer's settings, an MCP server or a hook script, else a Codex rules or hook
  * file's own verdict; undefined when the file is neither of those.
  */
 function earlyRefusal(
@@ -285,7 +285,11 @@ function earlyRefusal(
   at: LaunchWriteContext,
 ): string | null | undefined {
   const compute = (current: string | null) => resultingText(current ?? "", input);
-  return launchWriteRefusal(abs, input, compute, at) || codexFileRefusal(abs, input, at);
+  return (
+    systemSettingsWriteRefusal(abs) ||
+    launchWriteRefusal(abs, input, compute, at) ||
+    codexFileRefusal(abs, input, at)
+  );
 }
 
 /** The tool input and the absolute path it writes, or null when it names no file. */
