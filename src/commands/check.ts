@@ -174,6 +174,12 @@ function parseRunOptions(): RunOptions | undefined {
   return {
     categories: parsed.categories,
     verifyVercelToken: false,
+    ...strictness(),
+  };
+}
+
+function strictness(): Pick<RunOptions, "lenient" | "failOnWarning"> {
+  return {
     lenient: hasFlag(process.argv, "--lenient") || envTruthy(process.env.KIT_CI_LENIENT),
     failOnWarning:
       hasFlag(process.argv, "--fail-on-warning") ||
@@ -187,7 +193,18 @@ export async function cmdCheck(): Promise<boolean> {
   const routed = await routeSubcommand();
   if (routed !== undefined) return routed;
   const options = parseRunOptions();
-  if (!options) return false;
+  return options ? runCheck(options, jsonMode) : false;
+}
+
+/**
+ * The default check, for a command that ends with it. `kit setup --mode agent` has flags of its own,
+ * and the flag guard above would refuse them as unknown to `kit check`.
+ */
+export function checkAfterSetup(): Promise<boolean> {
+  return runCheck({ categories: undefined, verifyVercelToken: false, ...strictness() }, false);
+}
+
+async function runCheck(options: RunOptions, jsonMode: boolean): Promise<boolean> {
   const config = await loadConfig(resolveConfigPath());
   if (options.verifyVercelToken && config.secrets?.keys?.VERCEL_TOKEN?.source !== "env") {
     console.error('verify-vercel-token requires VERCEL_TOKEN with source = "env".');

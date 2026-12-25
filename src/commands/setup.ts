@@ -55,7 +55,7 @@ import { resolveInitSecretStore, resolveInitServices, userDefaultsPath } from ".
 import { cmdInstall } from "./install.js";
 import { cmdLogin } from "./login.js";
 import { cmdSecrets } from "./secrets.js";
-import { cmdCheck } from "./check.js";
+import { checkAfterSetup } from "./check.js";
 import { cmdHooks } from "./hooks.js";
 import { recordFirstInstallPrompt } from "./setup-marker.js";
 import { initGitStep } from "./init-git.js";
@@ -261,9 +261,9 @@ async function installStep(config: SetupConfig, profile: SetupProfile): Promise<
   console.log(`${c.bold}[1/6] Install${c.reset}`);
   const installOk = await cmdInstall();
   if (!installOk) {
-    console.log(`${c.red}Install failed — stopping setup.${c.reset}`);
+    // The agent gates need none of these tools, so the steps after this one still run.
     console.log(
-      `${c.dim}Fix the issues above and run ${c.reset}${c.bold}kit setup${c.reset}${c.dim} again.${c.reset}`,
+      `${c.yellow}!${c.reset} Some tools are not installed. Setup goes on: the agent gates do not need them. Install them later with ${c.bold}kit setup${c.reset}.\n`,
     );
     return false;
   }
@@ -420,7 +420,6 @@ export async function cmdSetup(): Promise<boolean> {
   const recommended = await chooseRecommended(config, profile);
 
   const installOk = await installStep(config, profile);
-  if (!installOk) return false;
   await gitHooksStep(config, profile);
   const loginOk = await loginStep(profile);
   const secretsOk = await secretsStep(profile);
@@ -428,9 +427,10 @@ export async function cmdSetup(): Promise<boolean> {
   await agentConfigStep();
 
   console.log(`${c.bold}[6/6] Verify${c.reset}`);
-  const verifyOk = await cmdCheck();
+  const verifyOk = await checkAfterSetup();
   if (recommended) await recommendedHardeningStep(config);
-  const setupVerifyOk = await projectVerifyStep(config);
+  // Without the tools the project's own build says nothing about the project.
+  const setupVerifyOk = !installOk || (await projectVerifyStep(config));
 
   const allOk = installOk && loginOk && secretsOk && verifyOk && setupVerifyOk;
   printSetupVerdict(allOk);
@@ -643,9 +643,9 @@ function printVaultNote(chosenStore: SecretsStore | undefined): void {
   const meta = vaultMeta(chosenStore);
   if (!meta) return;
   console.log(`  ${c.dim}Secret backend: ${c.reset}${c.bold}${meta.label}${c.reset}`);
-  if (meta.miseTool) {
+  if (meta.installDocs) {
     console.log(
-      `    ${c.green}✓${c.reset} ${c.dim}${c.reset}${c.bold}kit setup${c.reset}${c.dim} will install its CLI via mise${c.reset}`,
+      `    ${c.yellow}!${c.reset} ${c.dim}install its CLI yourself: ${c.reset}${c.bold}${meta.installDocs}${c.reset}`,
     );
   }
   if (meta.loginCmd) {

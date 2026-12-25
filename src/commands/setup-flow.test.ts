@@ -4,11 +4,6 @@
  * the .gitignore hardening, migrate/seed gating, the recommended hardening block and the
  * final verdict.
  *
- * Known defects the tests do not pin (a refactor must not change behavior): `kit setup`
- * passes its own flags on to `kit check`, which rejects them, so a run with --mode=, --minimal,
- * --recommended or --with-migrate ends with "unknown flag for kit check" and exit 1. The tests
- * that use those flags therefore check the printed steps only, not the exit code.
- *
  * Each run uses a disposable HOME and a disposable git repo, so no real ~/.claude file changes.
  * The suite skips on win32: the configured commands are `true` and `false` from a POSIX shell.
  */
@@ -84,6 +79,22 @@ function useFixture(): void {
 
 describe("kit setup: modes", { skip }, () => {
   useFixture();
+
+  it("does not pass its own flags on to kit check", async () => {
+    for (const flag of ["--mode=agent", "--no-recommended", "--recommended"]) {
+      const r = await setup(f, [flag]);
+      assert.doesNotMatch(plain(r.stdout + r.stderr), /unknown flag/, flag);
+    }
+  });
+
+  it("wires the gates when a tool cannot be installed, and still reports the failure", async () => {
+    toml(f, '\n[tools]\n1password = "latest"\n');
+    const r = await setup(f, ["--mode=local"]);
+    assert.match(plain(r.stdout), /Some tools are not installed\. Setup goes on/);
+    assert.ok(stepIds(r.stdout).includes("[5/6]"));
+    assert.match(readFileSync(join(f.dir, ".claude/settings.json"), "utf8"), /gate-bash/);
+    assert.notEqual(r.exitCode, 0);
+  });
 
   it("an unknown --mode warns and falls back to full", async () => {
     const r = await setup(f, ["--mode=bogus"]);

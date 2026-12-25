@@ -506,6 +506,7 @@ _use_ kit, it writes a small managed "run kit check / triage before install /
 vault your secrets" block into the agent's rules file (`CLAUDE.md`, `AGENTS.md`,
 `.cursorrules`, `.clinerules`). Run it standalone any time with `kit agent-config`.
 The block is regenerated in place on re-run; edit outside its markers freely.
+`kit agent-config --remove` takes the block, the gates and kit's permission lines out again.
 
 ## Agent support
 
