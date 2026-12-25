@@ -231,14 +231,17 @@ function repoSettingsPatch(endpoint: string, method: string, args: string[]): bo
 const removes = (endpoint: string, method: string): boolean =>
   method === "DELETE" ? API_DELETES.test(endpoint) : API_TRANSFER.test(endpoint);
 
+function graphqlAction(request: Parameters<typeof graphqlReviewApproves>[0]): GhTokenAction | null {
+  const { args } = request;
+  if (args.some((a) => GRAPHQL_MERGE.test(a))) return hit(MERGE, "gh api graphql (merge)");
+  if (graphqlPushesDefault(args)) return hit(PUSH, "gh api graphql (a commit or a moved branch)");
+  return graphqlReviewApproves(request) ? hit(APPROVE, "gh api graphql (review)") : null;
+}
+
 function apiAction(args: string[]): GhTokenAction | null {
   const endpoint = apiEndpoint(args);
   const request = { endpoint, fields: apiFields(args), args };
-  if (endpoint === "graphql") {
-    if (args.some((a) => GRAPHQL_MERGE.test(a))) return hit(MERGE, "gh api graphql (merge)");
-    if (graphqlPushesDefault(args)) return hit(PUSH, "gh api graphql (a commit or a moved branch)");
-    return graphqlReviewApproves(request) ? hit(APPROVE, "gh api graphql (review)") : null;
-  }
+  if (endpoint === "graphql") return graphqlAction(request);
   const method = apiMethod(args);
   if (method === "GET" || method === "HEAD") return null;
   const kind =
