@@ -25,6 +25,8 @@
  *   - on a trigger an outsider can start, an agent step with approvals off, and `actions/checkout`
  *     leaving the job token on disk beside an agent (src/gha-agent-posture.ts).
  *
+ *   - a self-hosted runner that runs a pull request's code (src/gha-self-hosted.ts).
+ *
  * Every row's detail starts with `file:line` (src/gha-lines.ts); the name keeps only the file,
  * because kit's findings ledger keys a finding by its name.
  *
@@ -43,6 +45,7 @@ import { auditWriteAll } from "./gha-write-all.js";
 import { auditSecretsDump } from "./gha-secrets-dump.js";
 import { auditSecretEgress } from "./gha-secret-egress.js";
 import { auditUntrustedText } from "./gha-untrusted-text.js";
+import { auditSelfHosted } from "./gha-self-hosted.js";
 import { auditAgentPosture } from "./gha-agent-posture.js";
 import { auditUnpinnedInstalls } from "./gha-unpinned-install.js";
 import { auditFrozenLockfile } from "./gha-frozen-lockfile.js";
@@ -161,6 +164,7 @@ export function auditWorkflow(content: string, file: string): SecurityCheckResul
   out.push(...auditSecretEgress(content, file));
   out.push(...auditUntrustedText(content, file));
   out.push(...auditAgentPosture(content, file));
+  out.push(...auditSelfHosted(content, file));
   return out;
 }
 

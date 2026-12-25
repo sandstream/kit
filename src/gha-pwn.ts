@@ -116,6 +116,12 @@ const TRIGGERING_ARTIFACT =
   /\bactions\/download-artifact@[^\n]*(?:\n[^\n]*){0,6}?\n\s*run-id:\s*.*github\.event\.workflow_run\.id|\bdawidd6\/action-download-artifact@|\bgh\s+run\s+download\b[^\n]*github\.event\.workflow_run\.id/;
 const RUN_STEP = /^\s*-?\s*run:/m;
 
+/** Whether one job (its comments removed) brings pull-request code in, by the shapes above. */
+export function bringsPullRequestCode(job: { cond: string; body: string }): boolean {
+  const guarded = pushGuarded(job.cond);
+  return PR_CODE_SHAPES.some(({ re, wfRun }) => !(wfRun && guarded) && re.test(job.body));
+}
+
 type LocatedShape = { shape: string; lines: number[] };
 
 function lineOfMatch(text: string, match: RegExpExecArray, start = 0): number {
