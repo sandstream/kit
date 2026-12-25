@@ -16,4 +16,4 @@
 - **An agent cannot change the agent settings that hold for the whole computer** (`/etc/claude-code`,
   `/etc/codex`, and Claude Code's folders on macOS and Windows), where one line turns every hook off.
 - **Four kinds of text are no longer reported as secrets:** a public key, a Python type that starts with
-  an acronym, a file path under `key`, and `user:password@host`.
+  an acronym, a file path, and `user:password@host`.

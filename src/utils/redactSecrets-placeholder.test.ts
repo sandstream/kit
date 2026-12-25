@@ -40,6 +40,7 @@ describe("text of a published agent collection that is no secret", () => {
     '"public_key": "MCowBQYDK2VwAyEA...",',
     "async def verify(credentials: HTTPAuthorizationCredentials = Depends(security)):",
     'key    = "infrastructure/terraform.tfstate"',
+    'ENCRYPTION_KEY="/etc/backup/backup.key"',
     "mongodb://user:password@host",
     "redis://:password@host",
   ])
@@ -49,6 +50,7 @@ describe("text of a published agent collection that is no secret", () => {
     '"private_key": "MCowBQYDK2VwAyEA...",',
     'key = "infrastructure/a8Kd92LsPq.tfstate"',
     'api_key = "infrastructure/terraform.tfstate"',
+    'ENCRYPTION_KEY="/etc/a8Kd92LsPq/x.key"',
     "postgres://app:password@db.internal:5432/app",
     `mongodb://user:${["hunter2", "hunter2"].join("-")}@host`,
   ])

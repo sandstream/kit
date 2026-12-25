@@ -22,7 +22,8 @@ export function unmatchedWords(
   const words = new Map<string, string>();
   for (const raw of query.split(/\s+/)) {
     const word = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
-    if (word) words.set(word.toLowerCase(), word);
+    // `didn't` and `what's` tell nothing about the subject.
+    if (word && !/['’]/.test(word)) words.set(word.toLowerCase(), word);
   }
   // A word in a hit needs no search of its own; the common words are nearly always in one.
   const shown = hits.map((h) => (h.content ?? "").toLowerCase()).join("\n");

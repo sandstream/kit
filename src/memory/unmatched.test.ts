@@ -20,7 +20,7 @@ describe("the words of a search that no message holds", () => {
 
   it("names nothing when every word is somewhere, in any case or with punctuation", () => {
     assert.deepEqual(missing('why "kafka"?'), []);
-    assert.deepEqual(missing("??"), []);
+    assert.deepEqual(missing("why didn't we use kafka ??"), ["we", "use"]);
   });
 
   it("does not name a word that is in the store but not in the hits shown", () => {

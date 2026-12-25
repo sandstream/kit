@@ -543,13 +543,15 @@ function isTypeNameKeyedValue(keyAndSeparator: string, value: string): boolean {
 /**
  * A quoted value that is no secret by its key or shape (kit-research
  * `claude-playbook-newsletter-vs-kit`): a public key (`"public_key": "MCow…"`), or a path of
- * lower-case words with a file extension under a bare `key` (Terraform's
- * `key = "infrastructure/terraform.tfstate"`). A digit or a capital in the path still counts.
+ * lower-case words with a file extension, absolute (`ENCRYPTION_KEY="/etc/backup/backup.key"`) or
+ * under a bare `key` (Terraform's `key = "infrastructure/terraform.tfstate"`). A digit or a capital
+ * in the path still counts.
  */
 function isPublicKeyOrPath(keyAndSeparator: string, value: string): boolean {
   const key = /([A-Za-z][\w-]*)["']?\s*[:=]\s*$/.exec(keyAndSeparator)?.[1] ?? "";
-  if (/^(?:[a-z\d]+[_-])*public[_-]?key$/i.test(key)) return true;
-  return key === "key" && /^[a-z]+(?:[-_/][a-z]+)*\/[a-z]+(?:[-_][a-z]+)*\.[a-z]{2,8}$/.test(value);
+  if (/(?:^|[_-])public[_-]?key$/i.test(key)) return true;
+  if (key !== "key" && !/^~?\//.test(value)) return false;
+  return /^(?:~?\/)?(?:[a-z]+(?:[-_][a-z]+)*\/)+[a-z]+(?:[-_][a-z]+)*\.[a-z]{2,8}$/.test(value);
 }
 
 const PLACEHOLDER = /^(?:\$\{[^{}]*\}|\{\{[^{}]*\}\}|<[a-z][a-z_ -]*>|(\.{3}|…)[a-z][a-z -]*\1)$/i;
