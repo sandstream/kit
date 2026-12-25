@@ -12,6 +12,10 @@
   constant, and changes no decision (`src/review-unreadable-constants.ts`).
 - **`kit triage npm` warns when a version names no source repository.** Nobody can then compare the package
   with its code. A low warning: it does not fail the triage.
+- **`kit check` warns, low, when an app has sign-in and routes with an id or for admins, but no test that
+  anyone is refused.** Code scanners do not find this kind of fault. It points to `kit monkey-test`, and is
+  quiet when a reviewed role matrix or a test that expects 401 or 403 exists (`src/check-role-tests.ts`).
+  A clean Semgrep row now says that Semgrep does not test access control.
 
 ### Fixed
 
