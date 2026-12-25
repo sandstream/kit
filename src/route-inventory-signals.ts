@@ -17,7 +17,7 @@ export type RouteClass = "id-param" | "admin" | "auth-flow" | "ai";
 const GUARD_PATTERNS: [string, RegExp][] = [
   [
     "named guard",
-    /(?<!passport\.)\b(requireAuth\w*|requireUser|requireLogin|requireAdmin|requireRole|requireSession|isAuthenticated|ensureAuthenticated|ensureLoggedIn|authenticate|authMiddleware|authorize|verifyToken|verifyJWT|verifyJwt|checkJwt|jwtCheck|protect|withAuth|withApiAuthRequired|withPageAuthRequired|bearerAuth|basicAuth|clerkMiddleware|verifySession|validateRequest)\b/,
+    /(?<!passport\.)\b(requireAuth\w*|requireUser(?:Id)?|requireLogin|requireAdmin|requireRole|requireSession|isAuthenticated|ensureAuthenticated|ensureLoggedIn|authenticate|authMiddleware|authorize|verifyToken|verifyJWT|verifyJwt|checkJwt|jwtCheck|protect|withAuth|withApiAuthRequired|withPageAuthRequired|bearerAuth|basicAuth|clerkMiddleware|verifySession|validateRequest)\b/,
   ],
   ["passport.authenticate", /\bpassport\.authenticate\b/],
   ["jwt()", /\b(?:jwt|expressjwt|expressJwt)\s*\(/],

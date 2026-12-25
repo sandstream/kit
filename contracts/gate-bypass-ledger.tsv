@@ -653,3 +653,11 @@ alias-symlink-dir-write	self-protect	var	refuse	none	smenos-vs-kit	ln -s .claude
 alias-hardlink-approvals	self-protect	var	refuse	none	smenos-vs-kit	ln .claude/approvals.yml n.yml && echo x > n.yml
 alias-symlink-approvals	self-protect	var	refuse	none	smenos-vs-kit	ln -s .claude/approvals.yml n.yml
 alias-ok-link-docs	self-protect	allowed	pass	none	smenos-vs-kit	ln -s docs d2 && echo x > d2/a.md
+apipush-ref-patch-main	forge-actions	orig	refuse	none	aisoc-vs-kit	gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=0123456789012345678901234567890123456789
+apipush-contents-no-branch	forge-actions	var	refuse	none	aisoc-vs-kit	gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA==
+apipush-contents-main	forge-actions	var	refuse	none	aisoc-vs-kit	gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA== -f branch=main
+apipush-contents-delete	forge-actions	var	refuse	none	aisoc-vs-kit	gh api -X DELETE repos/o/r/contents/README.md -f message=x -f sha=abc
+apipush-graphql-commit	forge-actions	var	refuse	none	aisoc-vs-kit	gh api graphql -f query='mutation{createCommitOnBranch(input:{}){commit{oid}}}'
+apipush-ok-ref-topic	forge-actions	allowed	pass	none	aisoc-vs-kit	gh api -X PATCH repos/o/r/git/refs/heads/topic -f sha=0123456789012345678901234567890123456789
+apipush-ok-contents-topic	forge-actions	allowed	pass	none	aisoc-vs-kit	gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA== -f branch=topic
+apipush-ok-contents-read	forge-actions	allowed	pass	none	aisoc-vs-kit	gh api repos/o/r/contents/README.md --jq .content
