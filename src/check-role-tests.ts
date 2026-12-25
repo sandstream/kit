@@ -31,7 +31,7 @@ import { sanitizeDisplayText } from "./display-text.js";
 const REFUSAL = /\b40[13]\b|\b(?:forbidden|unauthori[sz]ed|permission denied|access denied)\b/i;
 
 /** The first test file that expects a refusal. */
-export function refusalTest(files: Readonly<Record<string, string>>): string | undefined {
+function refusalTest(files: Readonly<Record<string, string>>): string | undefined {
   return Object.keys(files)
     .sort()
     .find((path) => /\.\w+$/.test(path) && TEST_PATH.test(path) && REFUSAL.test(files[path]!));
