@@ -18,7 +18,7 @@
  * the other commands that print stored text (`resume`, `area`, `context`).
  */
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync, renameSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isReadOnlyMode } from "../read-only-mode.js";
@@ -89,6 +89,22 @@ export function briefAccount(kinds: [string, number, number][], characters: numb
   return `Shown: ${parts.join(", ")} (${characters} characters).`;
 }
 
+/** Append through one open file, so the size checked is the size of the file written to. */
+function appendLine(path: string, line: string): void {
+  let fd = openSync(path, "a", 0o600);
+  try {
+    if (fstatSync(fd).size > MAX_BYTES) {
+      closeSync(fd); // Windows does not rename an open file
+      renameSync(path, `${path}.1`);
+      fd = openSync(path, "a", 0o600);
+    }
+    if (fstatSync(fd).size === 0) secureFile(path);
+    writeSync(fd, line);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** Append one receipt. Never throws. */
 export function writeReceipt(
   surface: RecallSurface,
@@ -106,10 +122,7 @@ export function writeReceipt(
     leftOut,
   };
   try {
-    const size = statSync(path, { throwIfNoEntry: false })?.size;
-    if (size !== undefined && size > MAX_BYTES) renameSync(path, `${path}.1`);
-    appendFileSync(path, JSON.stringify(receipt) + "\n", { mode: 0o600 });
-    if (size === undefined || size > MAX_BYTES) secureFile(path);
+    appendLine(path, JSON.stringify(receipt) + "\n");
   } catch {
     // A receipt is a record, not a gate: the recall it describes goes on.
   }
