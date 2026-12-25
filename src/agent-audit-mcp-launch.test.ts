@@ -128,4 +128,35 @@ describe("runAgentAudit: MCP server launches", () => {
       names.join("\n"),
     );
   });
+
+  it("says a project dependency runs from the project, and keeps the warning", (t) => {
+    const root = checkout(t, {
+      "package.json": JSON.stringify({ devDependencies: { nx: "^22.4.5", "@acme/mcp": "1.0.0" } }),
+      ".mcp.json": JSON.stringify({
+        mcpServers: {
+          nx: { command: "npx", args: ["nx", "mcp"] },
+          scoped: { command: "npm", args: ["exec", "@acme/mcp"] },
+          latest: { command: "npx", args: ["nx@latest", "mcp"] },
+          dlx: { command: "pnpm", args: ["dlx", "nx", "mcp"] },
+          other: { command: "npx", args: ["not-a-dependency"] },
+        },
+      }),
+    });
+    const rows = runAgentAudit(root).filter((r) => r.name.startsWith("unpinned MCP runner"));
+    const newest = rows.filter((r) => /^`[^`]+` runs the newest published/.test(r.detail ?? ""));
+    const local = rows.filter((r) => /runs the version this project installs/.test(r.detail ?? ""));
+    const server = (r: { name: string }) => r.name.split('"')[1];
+    assert.deepEqual(local.map(server), ["nx", "scoped"]);
+    assert.deepEqual(newest.map(server), ["latest", "dlx", "other"]);
+    assert.ok(rows.every((r) => r.status === "warn" && r.severity === "low"));
+  });
+
+  it("claims nothing about a package.json it cannot read", (t) => {
+    const root = checkout(t, {
+      "package.json": "{",
+      ".mcp.json": JSON.stringify({ mcpServers: { nx: { command: "npx", args: ["nx"] } } }),
+    });
+    const row = runAgentAudit(root).find((r) => r.name.startsWith("unpinned MCP runner"));
+    assert.match(row?.detail ?? "", /runs the newest published version/);
+  });
 });
