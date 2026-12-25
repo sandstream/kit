@@ -1,3 +1,0 @@
-### Added
-
-- Invisible characters in agent instruction files (`CLAUDE.md`, `AGENTS.md`, `.cursor/rules/`, skills and the rest of kit's list): `kit gate-env` refuses an agent's Write or Edit that adds a zero-width, bidirectional or tag character, and `kit check` has a row, `instruction-file invisible characters`, that warns (medium) about the lines that already hold one. An agent reads such text and a person reviewing the file does not see it. Ordinary emoji and scripts that need joiners are not affected. The refusal works in Claude Code, the only harness `gate-env` is wired in; the row covers every harness's files.

@@ -78,6 +78,22 @@ recall — with zero manual steps. See [docs/ENV_FUELING.md](docs/ENV_FUELING.md
 
 The 7.x line starts with one breaking change to the skill fingerprint.
 
+- **7.13.0: `kit access`, `kit audit session`, stronger gates, and quieter signals.**
+  `kit access` and `kit audit session` are new, `kit memory` adds exact search and recall receipts,
+  and `kit triage` reads README passages for agents and Python lockfile versions in use.
+  `kit agent-config --broker-gate` writes verified `[scope].egress` hosts into Claude Code's
+  sandbox; a session may start at most 100 agents an hour by default (`max_child_agents_per_hour`).
+  `kit check` fails when a declared workflow guard hook is gone, reports protections that weakened
+  since the last session, closes legacy machine-finding copies across worktrees, and adds daily
+  scanner advisories. `gate-bash` protects agent sign-ins, computer-wide settings and disks, gates
+  `skills update` and reads a repository's skills before install, refuses a network connection run
+  as a program, refuses pushes to `main` through the GitHub API, and stops fewer harmless
+  commands; `gate-env` refuses invisible characters in agent instruction files. NestJS and Remix
+  routes are now inventoried, and `kit setup` wires gates on first run with one command to remove
+  kit again. `docs/FEATURES.md` lists the skill folders `kit agent-audit` reads, and
+  `review-gate` names the model that actually answered. Things to know before you update: ADR-0013
+  is accepted, `gate-bash` enforces the 100-agent/hour default cap and refuses more indirect
+  network-to-shell and skill-update commands. Full list in the [CHANGELOG](CHANGELOG.md).
 - **7.12.0: ADR-0014 decision areas, stricter `gate-bash`, MCP gating, and richer review/evidence.**
   `contracts/areas.json` maps every file under `src/` to one of the eight ADR-0014 areas, accepted
   ADRs name their owner (`kit adr check` and `kit adr new`), `kit consult` / `kit_consult` let an
