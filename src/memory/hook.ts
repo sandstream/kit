@@ -309,7 +309,9 @@ function recoveryDataLines(
 }
 
 /** Keep trusted notices separate from recalled data, even after rendering context. */
-export function recoverSessionStart(opts: { limit?: number; root?: string } = {}): {
+export function recoverSessionStart(
+  opts: { limit?: number; root?: string; session?: string } = {},
+): {
   context: string;
   notices: string[];
 } {
@@ -350,7 +352,8 @@ export function recoverSessionStart(opts: { limit?: number; root?: string } = {}
     lines.push(...recoveryDataLines(root, recent, openItems, decisions, messages));
     const { recallable, quarantined } = messages;
     const leftOut = { limit: recallable - recent.length, quarantined };
-    if (recent.length) writeReceipt("session-start", recent, leftOut, { project: root });
+    if (recent.length)
+      writeReceipt("session-start", recent, leftOut, { project: root, session: opts.session });
   } catch {
     warn(
       "memory recovery unavailable: session context could not be recovered; run `kit memory stats` for diagnostics.",

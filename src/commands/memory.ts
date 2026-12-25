@@ -34,6 +34,7 @@ import {
   countQuarantined,
   forgetMemory,
 } from "../memory/db.js";
+import { hookSessionId } from "../services/hook.js";
 import { openMemoryDbForRead } from "../memory/db-read.js";
 import { effectiveMemoryClass, formatClassResolution } from "../memory/effective-class.js";
 import { sparkline, fmtTokens } from "../memory/stats.js";
@@ -1187,7 +1188,7 @@ async function memHook(): Promise<boolean> {
     } catch {
       /* statusline must never break session start */
     }
-    const recovery = recoverSessionStart();
+    const recovery = recoverSessionStart({ session: await hookSessionId() });
     if (recovery.context) contextLines.push(recovery.context);
     const serviceLines = await servicesStartLines();
     contextLines.push(...serviceLines);

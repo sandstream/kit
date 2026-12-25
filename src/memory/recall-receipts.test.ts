@@ -77,9 +77,9 @@ describe("recall receipts", () => {
 
 it("the session-start brief says how much it shows and leaves a receipt", () => {
   store(["one", "two", "three", "four"], [0]).close();
-  const { context } = recoverSessionStart({ root: dir, limit: 2 });
+  const { context } = recoverSessionStart({ root: dir, limit: 2, session: "from-hook" });
   assert.match(context, /^Shown: 2 of 3 messages \(\d+ characters\)\.$/m);
   const [receipt] = readReceipts();
-  assert.equal(receipt.surface, "session-start");
+  assert.deepEqual([receipt.surface, receipt.session], ["session-start", "from-hook"]);
   assert.deepEqual(receipt.leftOut, { limit: 1, quarantined: 1 });
 });

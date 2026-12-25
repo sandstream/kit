@@ -12,6 +12,8 @@
  *     none, so an absent receipt does not prove that a row was not shown.
  *   - At 1 MB the file becomes `.1`, replacing the last one: about two files are kept.
  *
+ * The session is the one the hook payload names (Claude Code and Codex), else the environment's.
+ *
  * Covered: `kit memory search`, the MCP `kit_memory` tool and the session-start brief. Not covered:
  * the other commands that print stored text (`resume`, `area`, `context`).
  */
@@ -92,12 +94,12 @@ export function writeReceipt(
   surface: RecallSurface,
   hits: readonly SearchHit[],
   leftOut: LeftOut,
-  about: { project?: string; query?: string } = {},
+  about: { project?: string; query?: string; session?: string } = {},
 ): void {
   const path = receiptsPath();
   if (!path || isReadOnlyMode()) return;
   const receipt: RecallReceipt = {
-    ...{ at: new Date().toISOString(), surface, session: sessionId(process.env) },
+    ...{ at: new Date().toISOString(), surface, session: about.session ?? sessionId(process.env) },
     project: about.project ?? null,
     query: about.query === undefined ? null : sha256(about.query),
     shown: hits.map((h) => ({ uuid: h.uuid, sha256: sha256(h.content ?? "") })),
