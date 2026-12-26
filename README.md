@@ -78,6 +78,20 @@ recall — with zero manual steps. See [docs/ENV_FUELING.md](docs/ENV_FUELING.md
 
 The 7.x line starts with one breaking change to the skill fingerprint.
 
+- **7.14.0: editor extensions, ENISA EU KEV, `kit waiting`, MCP shell gating, and wrapped commands.**
+  `kit check` adds an `editor extensions` row that checks installed VS Code, Cursor, VSCodium and
+  fork extensions against OSV's full daily list (so no extension name leaves the computer), and
+  `kit standards` adds an advisory `hotspots` row naming the five complex or long files changed most
+  in six months. `kit scan`, `kit watch`, `kit gha-audit` and the Go check now read ENISA's EU KEV
+  list alongside CISA KEV (failing on either; `--strict` also fails when ENISA's list cannot be
+  read), and OSV lookups report split/paginated answers as incomplete while still failing on known
+  malicious packages. `kit waiting` shows which Claude Code or Codex window waits for you, what it
+  asks and how to return to it (enable with `kit waiting on`). `gate-mcp` now applies every rule of
+  `gate-bash` to shell commands sent through MCP tools (and refuses merging PRs, approving
+  deployments and arming automatic ones through Agentic Crafting Table); `gate-bash` refuses
+  commands that disable macOS protections or write `/etc/sudoers(.d)` and keeps refused commands
+  refused inside subshells, blocks, `trap`, `eval` and nested `sh -c`, while fixing two needless
+  stops. Full list in the [CHANGELOG](CHANGELOG.md).
 - **7.13.0: `kit access`, `kit audit session`, stronger gates, and quieter signals.**
   `kit access` and `kit audit session` are new, `kit memory` adds exact search and recall receipts,
   and `kit triage` reads README passages for agents and Python lockfile versions in use.
@@ -221,66 +235,11 @@ The 7.x line starts with one breaking change to the skill fingerprint.
   or pipes a download into an interpreter now exits 2 under `kit gate-bash`; an agent session in a
   kit-managed checkout that never installed the gates now fails `kit check`; and `kit mcp web`
   exposes kit read-only. macOS is unverified in CI. Full list in the [CHANGELOG](CHANGELOG.md).
-- **7.4.0: record accepted licenses and public tables, with a reason.** `[licenses.allow]` accepts a
-  reviewed copyleft package (exact license and a reason), and `[anon_access.public]` declares tables
-  that anon reads on purpose. A committed, in-sync lockfile makes `^` and `~` ranges count as pinned.
-  `kit audit secrets --target <platform>` lists the keys kit pushed to a platform, and `kit triage gem`
-  checks a RubyGems release before install. `kit gha-audit` reads triggers and steps for pwn
-  requests. No breaking change.
-- **7.3.0: memory keeps tool evidence, and commands refuse what they cannot honor.** Memory schema 18
-  records native tool requests and reported responses for Claude Code and Codex
-  ([tool evidence](docs/MEMORY_TOOL_EVIDENCE.md)). `kit agent-audit` reads the user-level agent
-  surfaces, Codex included, and names a redirected model endpoint. Unknown flags and malformed
-  arguments are refused before dispatch, so `kit secrets --dry-run` can no longer write `.env.local`.
-  Approval, revocation, budget and audit-receipt checks fail closed on invalid state. Three things
-  to know before you update: schema 18 is a one-way upgrade (7.2.2 and older refuse the store), TOTP
-  approval needs an interactive terminal, and a script that passed an ignored flag now gets a
-  non-zero exit. macOS is unverified in CI. Full list in the [CHANGELOG](CHANGELOG.md).
-- **7.2.2: `kit triage pkg`, and more of what `kit triage instructions` finds.** `kit triage pkg
-  <file.pkg>` checks a macOS installer before it is opened: its SHA-256 against the publisher's list,
-  the signing Team ID against the publisher you expect (the Node.js Foundation is built in), and
-  Apple's notarization. A package with no expected publisher never passes. `kit triage instructions`
-  gets rules for secrets sent to a URL, requests for the system prompt and hidden activity, and says
-  how little a pattern scan finds: a floor, not a guard. No breaking change. macOS is unverified in
-  CI. Full list in the [CHANGELOG](CHANGELOG.md).
-- **7.2.1: the release SBOMs list the dependencies, and `kit triage instructions`.** The SBOMs attached
-  to the 7.2.0 release held only the root component, because the scan ran on a tarball without
-  `node_modules`. The publish job now scans the installed package and fails when an SBOM lists fewer
-  than 10 dependencies. `kit triage instructions [path]` reads `CLAUDE.md`, `AGENTS.md`, `SKILL.md` and
-  other agent instruction files for injection patterns, secret paths with outbound targets, and fresh
-  downloads. No breaking change. Full list in the [CHANGELOG](CHANGELOG.md).
-- **7.2.0: proof that the gates work, a cooling period for new releases, and every Node install.**
-  `kit check` gets an `enforcement evidence` row that runs negative controls against the gates on every
-  check and counts commits that skipped the hook, `runtime installs: node` that judges every Node install
-  and the one PATH runs, and `anonymous database access` that lists the tables anon can read. `kit triage
-  npm` warns about a release younger than 14 days and waives a security patch that OSV lists as the first
-  fix. A new worktree gets the gates and deny rules from a `post-checkout` hook. `kit watch` ranks open
-  security pull requests, `[deploy.health]` tags findings `deployed` or `branch only`, `kit services`
-  keeps leases for the local services agents start, and `[[scan.allow]]` records reviewed exceptions. The
-  Semgrep gate fails closed. No breaking change. Windows is not verified for the new hook. Full list in
-  the [CHANGELOG](CHANGELOG.md).
-- **7.1.0: several projects in one repository, failure feeds, and a stricter agent audit.**
-  `[projects] paths` in `.kit.toml` lets `kit check` run the repo level once in the root and the
-  project level once per directory, so a root without a manifest no longer reports "looked in the
-  wrong place". `kit escalate feed github` and `kit escalate feed vercel` turn failed workflows,
-  Dependabot alerts and failed production deploys into action items that close when the source is
-  green again. `kit agent-audit` checks the lethal trifecta and names code-loading environment
-  variables. `kit scan` scans container images and runs trivy on Terraform and Dockerfiles. An
-  agent can no longer approve its own `kit policy approve` operation. `kit rig` (experimental)
-  measures model and kit residual risk. No breaking change. Full list in the
-  [CHANGELOG](CHANGELOG.md).
-- **7.0.1: release and image build fixes.** A rerun of the publish workflow no longer stops
-  in the npm dry run when the version is already published. The Docker image no longer
-  fails to build when Alpine updates a package. No change to the CLI.
-- **7.0.0: skill fingerprints that cover the body, and desktop apps in the Monkey test.**
-  The skill fingerprint now hashes the whole `SKILL.md` as a full SHA-256, so a changed
-  payload under a pinned name no longer reports "matches committed snapshot". Re-pin each
-  skill once with `kit skill test <SKILL.md> --update-snapshot`. `kit check` prints English
-  only. `kit monkey-test desktop` drives a real Tauri or Electron debug build with seeded
-  clicks and interruptions (close, quit, kill, reload, restart). The role and money-flow
-  gate applies only to apps that have roles or payments. `kit init` creates the git
-  repository it needs. Read the Breaking section in the
-  [CHANGELOG](CHANGELOG.md) before you upgrade.
+- **7.0.0 to 7.4.0:** skill fingerprints cover the whole `SKILL.md` (breaking in 7.0.0),
+  `kit monkey-test desktop`, multi-project `[projects] paths`, `kit escalate feed`,
+  `enforcement evidence`, `runtime installs: node`, `anonymous database access`, cooling period,
+  `kit triage instructions` and `pkg`, memory schema 18 (one-way upgrade), strict flag parsing,
+  `[licenses.allow]` and `[anon_access.public]`. Full entries in the [CHANGELOG](CHANGELOG.md).
 
 ## What's new in 6.x
 
