@@ -3,19 +3,14 @@
     "access": {
       "kind": "command",
       "summary": "Who and what has privileged access, from what kit can read here: agents that act without asking, MCP servers with a credential or with confirmations off, a live approval, workflow jobs with secrets or write tokens, and with --github the repository's admins. Always ends with what was not read. Names only, no model (--github, --json)",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--github",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--github","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -74,7 +69,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -95,7 +94,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -149,44 +152,39 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
     "agent-plugins": {
       "kind": "command",
       "summary": "Claude Code plugins for this project: which to turn off (nothing here uses them) and which from the installed catalogs are worth a look, from files and dependencies; --apply turns the first off in .claude/settings.local.json; never turns one on (--json)",
-      "x-kit-accepted-flags": [
-        "--apply",
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--apply","--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
     "agent-text": {
       "kind": "command",
       "summary": "Inventory of the agent-facing text in this repo: each instructions, rules, skill, command and prompt file per harness (Claude Code, Codex, Cursor, Copilot, Gemini CLI, Cline and more), with bytes and the bytes repeated across files; no model, no judgement (--json)",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -204,18 +202,14 @@
       },
       "kind": "group",
       "summary": "Air-gap posture tools (verify)",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -243,7 +237,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -331,7 +329,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -367,17 +369,14 @@
         "revoke": {
           "kind": "command",
           "summary": "Remove this project's approval marker; a failed removal returns an error",
-          "x-kit-accepted-flags": [
-            "--env",
-            "--help",
-            "--non-interactive",
-            "--read-only",
-            "--readonly",
-            "--version"
-          ],
+          "x-kit-accepted-flags": ["--env","--help","--non-interactive","--read-only","--readonly","--version"],
           "x-kit-args-modeled": true,
           "x-kit-audience": "human",
-          "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+          "x-kit-flags-without-values": [
+            "--help",
+            "--non-interactive",
+            "--version"
+          ],
           "x-kit-mcp": false,
           "x-kit-stability": "stable"
         },
@@ -397,25 +396,27 @@
           ],
           "x-kit-args-modeled": true,
           "x-kit-audience": "human",
-          "x-kit-flags-without-values": ["--help", "--non-interactive", "--overwrite", "--version"],
+          "x-kit-flags-without-values": [
+            "--help",
+            "--non-interactive",
+            "--overwrite",
+            "--version"
+          ],
           "x-kit-mcp": false,
           "x-kit-stability": "stable"
         },
         "status": {
           "kind": "command",
           "summary": "Show this project's local approval marker (--json for structured output)",
-          "x-kit-accepted-flags": [
-            "--env",
+          "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "human",
+          "x-kit-flags-without-values": [
             "--help",
             "--json",
             "--non-interactive",
-            "--read-only",
-            "--readonly",
             "--version"
           ],
-          "x-kit-args-modeled": true,
-          "x-kit-audience": "human",
-          "x-kit-flags-without-values": ["--help", "--json", "--non-interactive", "--version"],
           "x-kit-mcp": false,
           "x-kit-stability": "stable"
         }
@@ -439,7 +440,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -459,7 +464,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -481,7 +490,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -521,7 +534,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -566,18 +583,14 @@
       },
       "kind": "group",
       "summary": "Browser-verification diagnostics: select Playwright/system Chrome/CDP strategy from [browser] without guessing (doctor|status|cdp-url|playwright-env; --json)",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -637,7 +650,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": true,
       "x-kit-stability": "stable"
     },
@@ -663,7 +680,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -694,7 +715,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -754,26 +779,25 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
     "consult": {
       "kind": "command",
       "summary": "The area that owns a file (contracts/areas.json, ADR-0014): its owner, source files, the ADRs that bind it and the open items that name its files. Read-only, zero-LLM (--area <key>, --json)",
-      "x-kit-accepted-flags": [
-        "--area",
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--area","--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": true,
       "x-kit-stability": "experimental"
     },
@@ -822,7 +846,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": true,
       "x-kit-stability": "stable"
     },
@@ -851,25 +879,26 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
     "create-plugin": {
       "kind": "command",
       "summary": "Scaffold a new kit plugin package",
-      "x-kit-accepted-flags": [
-        "--env",
+      "x-kit-accepted-flags": ["--env","--help","--non-interactive","--read-only","--readonly","--skip-install","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "human",
+      "x-kit-flags-without-values": [
         "--help",
         "--non-interactive",
-        "--read-only",
-        "--readonly",
         "--skip-install",
         "--version"
       ],
-      "x-kit-args-modeled": true,
-      "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--skip-install", "--version"],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -921,26 +950,25 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
     "design": {
       "kind": "command",
       "summary": "Check design quality (a11y, design tokens) against the baseline",
-      "x-kit-accepted-flags": [
-        "--enforce",
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--enforce","--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -999,7 +1027,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -1058,7 +1090,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -1100,7 +1136,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -1127,7 +1167,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": true,
       "x-kit-stability": "stable"
     },
@@ -1153,7 +1197,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "harness",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -1179,7 +1227,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "harness",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -1205,7 +1257,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "harness",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -1231,7 +1287,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "harness",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -1257,25 +1317,25 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "harness",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
     "gate-mcp": {
       "kind": "command",
       "summary": "PreToolUse MCP gate: block (exit 2) an MCP tool call whose arguments hold a private key or a provider token, and forge tools that merge or approve a pull request",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--format",
-        "--help",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--format","--help","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "harness",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -1294,7 +1354,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -1312,70 +1376,56 @@
       },
       "kind": "group",
       "summary": "View governance status and agent access controls",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
     "guard": {
       "kind": "command",
       "summary": "Install gate for YOUR terminal (observe mode): PATH shims for npm/npx/brew/pip/bun/… log what the gate would decide — install | status | uninstall",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
     "guard-observe": {
       "kind": "command",
       "summary": "Shim protocol: guard-observe [Kit options] [--] <tool> [args...]. Record the install gate decision without executing or blocking the observed tool",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "harness",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
     "heal": {
       "kind": "command",
       "summary": "Loop: auto-fix safe findings, re-scan until green; gate destructive, fail-closed on tamper (--dry-run, --agent)",
-      "x-kit-accepted-flags": [
-        "--agent",
-        "--dry-run",
-        "--env",
-        "--help",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--agent","--dry-run","--env","--help","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -1397,7 +1447,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -1460,54 +1514,43 @@
       },
       "kind": "group",
       "summary": "Manage git hooks",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--force",
-        "--help",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--force","--help","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
     "identity": {
       "kind": "command",
       "summary": "Manage this machine/agent's Ed25519 identity (init/show/rotate) — asymmetric, attributable signing for audit/policy (experimental)",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--non-interactive",
-        "--public",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--non-interactive","--public","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
     "ingest": {
       "kind": "command",
       "summary": "Validate a local SARIF / OSV / Cloudflare audit report and print normalized findings (kit ingest <sarif|osv|cloudflare-audit> <file>)",
-      "x-kit-accepted-flags": [
-        "--env",
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "all",
+      "x-kit-flags-without-values": [
         "--help",
         "--json",
         "--non-interactive",
-        "--read-only",
-        "--readonly",
         "--version"
       ],
-      "x-kit-args-modeled": true,
-      "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--json", "--non-interactive", "--version"],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -1566,7 +1609,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": true,
       "x-kit-stability": "stable"
     },
@@ -1584,36 +1631,28 @@
       },
       "kind": "group",
       "summary": "Deterministic lifecycle insight from the transcript index (unused: loaded-but-never-called MCP servers; wait: agent time vs time waiting on you; --json)",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
     "install": {
       "kind": "command",
       "summary": "Install missing tools via mise",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--no-triage",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--no-triage","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -1645,7 +1684,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -1668,7 +1711,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": true,
       "x-kit-stability": "experimental"
     },
@@ -1754,7 +1801,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -2141,25 +2192,25 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": true,
       "x-kit-stability": "stable"
     },
     "mod": {
       "kind": "command",
       "summary": "kit's Claude Code mod, kit-health, shipped in this kit: what is installed (kit mod [--json]); install installs it from this kit's plugins/ folder, update brings an installed one to this kit's version (kit upgrade --self runs it); never installs it unasked",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -2232,43 +2283,39 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
     "open": {
       "kind": "command",
       "summary": "Open service dashboard in browser (stripe, vercel, railway, etc.)",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
     "owner": {
       "kind": "command",
       "summary": "Heartbeat receipts for owner agents (ADR-0014): heartbeat <area> records that the owner ran; status shows each owner and a missing or old heartbeat (--trigger <name>, --json)",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--trigger",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--trigger","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -2289,26 +2336,25 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
     "pkg": {
       "kind": "command",
       "summary": "Install package with mandatory triage (kit pkg npm:express)",
-      "x-kit-accepted-flags": [
-        "--agent",
-        "--dry-run",
-        "--env",
-        "--help",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--agent","--dry-run","--env","--help","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -2384,7 +2430,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -2411,41 +2461,32 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
     "posture": {
       "kind": "command",
       "summary": "What this repository forbids today, for a person signing off risk: .kit.toml policy, the signed profile scope (egress, secrets), the gates each harness runs (Claude Code, Codex, Copilot) and protected paths, each with its source, file and whether it is in force. Read-only, deterministic, no model (--json)",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
     "pr-worker": {
       "kind": "command",
       "summary": "Schedule the pull request follow-up's worker on this computer: every five minutes codex, agy or claude repairs one waiting pull request. A person installs it; --dry-run shows what would be written (install <agent…>|status|remove <agent…>)",
-      "x-kit-accepted-flags": [
-        "--dry-run",
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--dry-run","--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
       "x-kit-flags-without-values": [
@@ -2540,7 +2581,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -2561,7 +2606,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -2615,7 +2664,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": true,
       "x-kit-stability": "stable"
     },
@@ -2688,7 +2741,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -2707,7 +2764,12 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--inject", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--inject",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": true,
       "x-kit-stability": "stable"
     },
@@ -2727,7 +2789,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -2750,7 +2816,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -2772,7 +2842,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -2949,7 +3023,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": true,
       "x-kit-stability": "stable"
     },
@@ -3125,7 +3203,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -3154,7 +3236,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -3177,7 +3263,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -3277,7 +3367,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -3347,7 +3441,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -3380,7 +3478,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -3406,25 +3508,25 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
     "slopsquat": {
       "kind": "command",
       "summary": "Score npm/PyPI packages for hallucination/slopsquat risk (registry metadata)",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--fail-on",
-        "--help",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--fail-on","--help","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -3464,7 +3566,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -3486,26 +3592,25 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
     "statusline": {
       "kind": "command",
       "summary": "Compact one-line status (mode score · update · open PAL) for Claude Code statusLine / a shell PS1; Codex gets it via SessionStart context",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--json",
-        "--mode",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--json","--mode","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "harness",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -3527,7 +3632,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -3554,7 +3663,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -3595,7 +3708,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -3838,25 +3955,25 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": true,
       "x-kit-stability": "stable"
     },
     "upgrade": {
       "kind": "command",
       "summary": "Update lock files from .kit.toml",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--self",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--non-interactive","--read-only","--readonly","--self","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -3874,19 +3991,14 @@
       },
       "kind": "group",
       "summary": "Latest versions and release notes of the services and the Node, PHP and Python runtimes this project uses (npm + GitHub): what upgrade or security release is due (kit upstream check [--json] [--enforce]; skipped in air gap)",
-      "x-kit-accepted-flags": [
-        "--enforce",
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--enforce","--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -3908,7 +4020,11 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
@@ -3930,26 +4046,25 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
     "waiting": {
       "kind": "command",
       "summary": "Which agent sessions wait for you, what each one asks and how to get back to it (on | off | done <n>, --all, --json)",
-      "x-kit-accepted-flags": [
-        "--all",
-        "--env",
-        "--help",
-        "--json",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--all","--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
@@ -3972,42 +4087,40 @@
       ],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
     "whoami": {
       "kind": "command",
       "summary": "Show configured agent, access environment, and budget usage",
-      "x-kit-accepted-flags": [
-        "--env",
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "human",
+      "x-kit-flags-without-values": [
         "--help",
         "--json",
         "--non-interactive",
-        "--read-only",
-        "--readonly",
         "--version"
       ],
-      "x-kit-args-modeled": true,
-      "x-kit-audience": "human",
-      "x-kit-flags-without-values": ["--help", "--json", "--non-interactive", "--version"],
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
     "worktree-gates": {
       "kind": "command",
       "summary": "Run by the post-checkout hook: install the PreToolUse gates in a new git worktree of a gated checkout",
-      "x-kit-accepted-flags": [
-        "--env",
-        "--help",
-        "--non-interactive",
-        "--read-only",
-        "--readonly",
-        "--version"
-      ],
+      "x-kit-accepted-flags": ["--env","--help","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "harness",
-      "x-kit-flags-without-values": ["--help", "--non-interactive", "--version"],
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     }
