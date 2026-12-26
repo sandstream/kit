@@ -506,7 +506,7 @@ export interface kitConfig {
     delegates?: string[];
     images?: string[]; // container images `kit scan` also scans (osv-scanner + trivy)
     images_from_dockerfiles?: boolean; // also scan the images of the Dockerfiles' FROM lines
-    /** `kit scan` marks findings with CISA KEV and FIRST EPSS (network, cached 24 h). Default on. */
+    /** `kit scan` marks findings with CISA KEV, ENISA EU KEV and FIRST EPSS (network, cached 24 h). Default on. */
     exploit_intel?: boolean;
     /** Ask OSV for advisories per direct dependency in `kit check`. Sends package names and versions. */
     advisories?: boolean;

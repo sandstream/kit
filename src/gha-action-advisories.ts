@@ -46,7 +46,7 @@ type Severity = NonNullable<SecurityCheckResult["severity"]>;
 export interface ActionAdvisoryDeps {
   /** POST a JSON body and return the response body, or throw. */
   post: (url: string, body: string) => Promise<string>;
-  /** CISA KEV: which of these CVEs are listed, or a note saying why that is unknown. */
+  /** CISA KEV and ENISA EU KEV: which of these CVEs are listed, or a note saying why that is unknown. */
   kev: (cves: string[]) => Promise<{ listed: Set<string>; note?: string }>;
   /** Air gap: no request at all. */
   offline: boolean;
@@ -206,8 +206,8 @@ function findingRow(m: Match, kev: Set<string>, kevNote?: string): SecurityCheck
   const aliases = cvesOf(vuln);
   const marks = [
     aliases.length ? aliases.join(", ") : "",
-    listed ? "CISA KEV: exploited in the wild" : "",
-    kevNote ? `CISA KEV not checked: ${clean(kevNote, 120)}` : "",
+    listed ? "CISA KEV or ENISA EU KEV: exploited in the wild" : "",
+    kevNote ? `known-exploited lists not checked: ${clean(kevNote, 120)}` : "",
   ].filter(Boolean);
   const summary = clean(vuln.summary, 160);
   return {
@@ -368,7 +368,9 @@ async function defaultDeps(cwd: string, env: NodeJS.ProcessEnv): Promise<ActionA
       const intel = await loadExploitIntel(cves, defaultIntelDeps(offline));
       return {
         listed: new Set(intel.kev.keys()),
-        ...(!intel.kevChecked && { note: intel.notes.join("; ") || "feed not read" }),
+        ...(!(intel.kevChecked && intel.euKevChecked) && {
+          note: intel.notes.join("; ") || "feed not read",
+        }),
       };
     },
   };

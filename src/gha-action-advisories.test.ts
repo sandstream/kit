@@ -186,7 +186,7 @@ describe("auditActionAdvisories requests and KEV", () => {
     assert.deepEqual(calls.kev, [["CVE-0000-00001"]]);
     assert.equal(rows[0]?.severity, "high");
     assert.equal(rows[0]?.status, "fail");
-    assert.match(rows[0].detail, /CISA KEV: exploited in the wild/);
+    assert.match(rows[0].detail, /CISA KEV or ENISA EU KEV: exploited in the wild/);
   });
 
   it("keeps the advisory's severity and says so when KEV cannot be read", async () => {
@@ -197,7 +197,7 @@ describe("auditActionAdvisories requests and KEV", () => {
     });
     const rows = await auditActionAdvisories(workflow(`${ACTION}@v45.0.7`), deps);
     assert.equal(rows[0]?.severity, "medium");
-    assert.match(rows[0].detail, /CISA KEV not checked: offline/);
+    assert.match(rows[0].detail, /known-exploited lists not checked: offline/);
   });
 });
 

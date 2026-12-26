@@ -2472,6 +2472,8 @@ async function appendHostSecurityChecks(
   results.push((await import("./owner-heartbeat.js")).checkOwnerHeartbeats(root));
   results.push(await checkDeviceIdOverride());
   results.push(await (await import("./check-docker-ioc.js")).checkDockerIocs());
+  const { editorExtensionRows } = await import("./check-editor-extensions.js");
+  results.push(...(await editorExtensionRows(root)));
 }
 
 async function loadGovernedConfig(root: string): Promise<import("./config.js").kitConfig | null> {

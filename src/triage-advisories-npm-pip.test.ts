@@ -81,6 +81,7 @@ const PIP_VULN = {
 const REGISTRY: Record<string, unknown> = {
   "/react-server-dom-webpack": npmDoc(["19.0.0", "19.0.1", "19.1.2"]),
   "/clean-npm": npmDoc(["1.0.0"]),
+  "/split-npm": npmDoc(["1.0.0"]),
   "/evil-npm": npmDoc(["1.0.0"]),
   "/pypi/vuln-lib/json": pypiDoc(["2.0.0", "2.0.1"]),
 };
@@ -88,7 +89,8 @@ const REGISTRY: Record<string, unknown> = {
 /** OSV answers keyed by `ecosystem:name@version`; anything else has no advisories. */
 const OSV: Record<string, unknown> = {
   "npm:react-server-dom-webpack@19.0.0": { vulns: [REACT2SHELL] },
-  "npm:evil-npm@1.0.0": { vulns: [{ id: "MAL-2099-7" }] },
+  "npm:evil-npm@1.0.0": { vulns: [{ id: "MAL-2099-7" }], next_page_token: "t" },
+  "npm:split-npm@1.0.0": { vulns: [], next_page_token: "t" },
   "PyPI:vuln-lib@2.0.0": { vulns: [PIP_VULN] },
 };
 
@@ -200,6 +202,12 @@ describe("kit triage npm|pip: known advisories for the triaged version (OSV)", (
     const out = await triage(t, "npm", "clean-npm");
     if (out === null) return;
     assert.match(out, /\. advisories: none known to OSV for 1\.0\.0/);
+    const split = await triage(t, "npm", "split-npm");
+    assert.match(
+      split ?? "",
+      /~ NOT CHECKED: advisories -- unknown/,
+      "a split answer is not whole",
+    );
   });
 
   it("an unreachable OSV is advisories: unknown, never none", async (t) => {

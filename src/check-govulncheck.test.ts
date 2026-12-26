@@ -134,7 +134,7 @@ it("reports a called advisory as a high warning and the rest as not reachable", 
   assert.match(row.detail, /^1 Go vulnerability called from your code/);
   assert.match(
     row.detail,
-    /GO-2099-0001 \(example\.test\/dep v1\.0\.0, fixed in v1\.0\.1, CVE-2099-0001 in CISA KEV\)/,
+    /GO-2099-0001 \(example\.test\/dep v1\.0\.0, fixed in v1\.0\.1, CVE-2099-0001 in CISA KEV or ENISA EU KEV\)/,
   );
   assert.match(
     row.detail,

@@ -227,7 +227,7 @@ function describe(vuln: GoVuln, cves: string[], kev: Set<string>): string {
   const parts = [`${vuln.module ?? "?"} ${vuln.version ?? "?"}`];
   parts.push(vuln.fixed ? `fixed in ${vuln.fixed}` : "no fixed version");
   const listed = cves.filter((cve) => kev.has(cve));
-  if (listed.length) parts.push(`${listed.join(", ")} in CISA KEV`);
+  if (listed.length) parts.push(`${listed.join(", ")} in CISA KEV or ENISA EU KEV`);
   return `${vuln.id} (${parts.join(", ")})`;
 }
 
@@ -322,16 +322,16 @@ function runGap(report: GovulncheckReport, run: ExecResult): ScannerGap | undefi
   return said ? { ...gap, reason: `${gap.reason}: ${said}` } : gap;
 }
 
-/** CISA KEV marks from kit's exploit-intel cache only: `kit check` fetches no feed for this. */
+/** CISA KEV and ENISA EU KEV marks from kit's exploit-intel cache only: `kit check` fetches no feed for this. */
 async function cachedKev(cves: string[]): Promise<KevResult> {
   if (cves.length === 0 || process.env.KIT_EXPLOIT_INTEL === "0") return { kev: new Set() };
   const { defaultIntelDeps, loadExploitIntel } = await import("./exploit-intel.js");
   const intel = await loadExploitIntel(cves, defaultIntelDeps(true));
   const kev = new Set(intel.kev.keys());
-  if (intel.kevChecked) return { kev };
+  if (intel.kevChecked && intel.euKevChecked) return { kev };
   return {
     kev,
-    note: "CISA KEV read from cache only and the cache is not current (kit scan refreshes it)",
+    note: "CISA KEV and ENISA EU KEV read from cache only and the cache is not current (kit scan refreshes it)",
   };
 }
 

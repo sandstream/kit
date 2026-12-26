@@ -178,8 +178,9 @@ export function waiverProblem(
 export function osvQuery(postJson: PostJson): OsvQuery {
   return async (pkg, version) => {
     const body = { package: { name: pkg.name, ecosystem: pkg.ecosystem }, version };
-    const answer = (await postJson(OSV_QUERY, body)) as { vulns?: unknown } | null;
+    const answer = (await postJson(OSV_QUERY, body)) as Record<string, unknown> | null;
     if (!answer || typeof answer !== "object") return null;
+    if (answer.next_page_token) return null; // a split answer: part of a list is not the list
     if (answer.vulns === undefined) return [];
     if (!Array.isArray(answer.vulns)) return null;
     return (answer.vulns as OsvVuln[]).filter((v) => typeof v?.id === "string");

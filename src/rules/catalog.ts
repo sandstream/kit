@@ -80,6 +80,8 @@ export const SECURITY_RULES: Record<string, RuleRef> = {
   ),
   // An image a published analysis names as backdoored (check-docker-ioc.ts).
   "local docker image IOCs": cwe(506, "Embedded Malicious Code"),
+  // An installed extension on OSV's list of malicious ones (check-editor-extensions.ts).
+  "editor extensions": cwe(506, "Embedded Malicious Code"),
   "pinned versions": cwe(1104, "Use of Unmaintained Third Party Components"),
   // npm v12's `allowScripts` records which dependencies may run install scripts; an
   // unreviewed or outlived grant is exactly functionality pulled in from a sphere the

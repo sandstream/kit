@@ -184,7 +184,10 @@ def _query_osv(tri, base, name, ecosystem, version):
     vulns = answer.get("vulns", []) if isinstance(answer, dict) else None
     if not isinstance(vulns, list):
         return None
-    return [v for v in vulns if isinstance(v, dict) and isinstance(v.get("id"), str)]
+    records = [v for v in vulns if isinstance(v, dict) and isinstance(v.get("id"), str)]
+    if answer.get("next_page_token"):  # OSV split the answer: part of a list is not the list
+        return [v for v in records if v["id"].startswith("MAL-")] or None
+    return records
 
 
 def _report_advisories(rep, vulns, name, version):

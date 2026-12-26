@@ -17,7 +17,7 @@
  * `Set-NetFirewallProfile -Enabled False`), Gatekeeper disabled (`spctl --master-disable`,
  * `--global-disable`), SELinux set permissive (`setenforce 0`) and the Linux host tampering in
  * `install-gate-tamper-linux.ts` (services stopped, `ufw disable`, `chattr +i`, boot and cron paths
- * written, system binaries replaced) and kit's cooling period turned off through the environment
+ * written, system binaries replaced), the macOS protections in `install-gate-tamper-macos.ts` and kit's cooling period turned off through the environment
  * and kit's other switches (`install-gate-cooling-env.ts`). Allowed: read-only queries
  * (`Get-MpPreference`, `Get-MpComputerStatus`, `sc query`, `spctl --status`) and a control turned
  * back on. The twin rules for skill scripts are `skills/triage/scripts/script_rules.py`.
@@ -30,6 +30,7 @@ import { coolingSwitchRefusal } from "./install-gate-cooling-env.js";
 import { bin, MAX_DEPTH, SHELLS, WRAPPERS } from "./install-gate-hooks.js";
 import { segmentWords } from "./install-gate-irreversible.js";
 import { cdTarget, LINUX_TAMPER_HEADS, linuxTamper } from "./install-gate-tamper-linux.js";
+import { MACOS_TAMPER_HEADS, macosTamper } from "./install-gate-tamper-macos.js";
 import { nestedBodies } from "./install-gate-shells.js";
 import { shellSegments } from "./install-gate-words.js";
 
@@ -124,13 +125,13 @@ export interface WordsReader {
 
 const CONTROLS: WordsReader = {
   find(words, cwd) {
-    const linux = linuxTamper(words, cwd);
-    if (linux) return linux;
+    const host = linuxTamper(words, cwd) ?? macosTamper(words);
+    if (host) return host;
     const args = words.slice(1).join(" ");
     const hit = RULES.get(bin(words[0] ?? ""))?.find(([, test]) => test.test(args));
     return hit ? { kind: hit[0], named: `${words[0]} ${args}` } : null;
   },
-  heads: new Set([...RULES.keys(), ...LINUX_TAMPER_HEADS]),
+  heads: new Set([...RULES.keys(), ...LINUX_TAMPER_HEADS, ...MACOS_TAMPER_HEADS]),
 };
 
 /** `cwd` is where a literal `cd` left the command, for relative paths; null before any. */

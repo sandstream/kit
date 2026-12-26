@@ -27,11 +27,11 @@ export interface WatchCache {
   repo: string;
   ranked: RankedPr[];
   unverified?: string;
-  /** Why CISA KEV did not mark the ranking this run (the ranking itself still holds). */
+  /** Why CISA KEV or ENISA EU KEV did not mark the ranking this run (the ranking itself still holds). */
   kevNote?: string;
 }
 
-/** CVE ids → the ones in CISA KEV, plus a note when KEV could not be checked. */
+/** CVE ids → the ones in CISA KEV or ENISA EU KEV, plus a note when KEV could not be checked. */
 export type KevLookup = (cves: string[]) => Promise<{ kev: Set<string>; note?: string }>;
 
 export type GhRunner = (args: string[]) => Promise<{ ok: boolean; stdout: string }>;
@@ -231,7 +231,7 @@ export interface KevSettings {
 }
 
 /**
- * The real lookup: CISA KEV through the shared exploit-intel cache. Off with
+ * The real lookup: CISA KEV and ENISA EU KEV through the shared exploit-intel cache. Off with
  * `[scan] exploit_intel = false` or KIT_EXPLOIT_INTEL=0; air gap (config or env) reads only the cache.
  */
 export function kevLookupFor(settings: KevSettings): KevLookup {
@@ -243,7 +243,8 @@ export function kevLookupFor(settings: KevSettings): KevLookup {
     const { resolveAirGap } = await import("./airgap/config.js");
     const offline = resolveAirGap(settings.air_gap, process.env).enabled;
     const intel = await loadExploitIntel(cves, defaultIntelDeps(offline));
-    const note = intel.kevChecked ? undefined : intel.notes.find((n) => n.includes("KEV"));
+    const read = intel.kevChecked && intel.euKevChecked;
+    const note = read ? undefined : intel.notes.find((n) => n.includes("KEV"));
     return { kev: new Set(intel.kev.keys()), ...(note ? { note } : {}) };
   };
 }
