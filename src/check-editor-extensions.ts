@@ -211,7 +211,7 @@ export async function checkEditorExtensions(
 
 /** `kit check`: the real lookup. A config that cannot be read counts as an air gap. */
 export async function editorExtensionRows(root: string): Promise<SecurityCheckResult[]> {
-  let offline = true;
+  let offline: boolean;
   try {
     const { loadConfig } = await import("./config.js");
     const { resolveAirGap } = await import("./airgap/config.js");
