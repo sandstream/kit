@@ -34,7 +34,7 @@ function homePath(path: string): string {
 }
 
 /** The lines for one session: what it asks, then where it is. Pure but for the home folder. */
-export function waitingLines(e: WaitingSession, n: number, now: number): string[] {
+function waitingLines(e: WaitingSession, n: number, now: number): string[] {
   const project = sanitizeDisplayText(basename(e.cwd));
   const app = e.app ? ` in ${sanitizeDisplayText(e.app)}` : "";
   const head = `${n}  ${c.bold}${LABEL[e.kind]}${c.reset}  ${project}  ${NAME[e.harness]}${app}  ${waitedFor(e.since, now)}`;

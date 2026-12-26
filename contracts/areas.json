@@ -398,6 +398,7 @@
         "src/setup",
         "src/status",
         "src/statusline",
+        "src/waiting",
         "src/subcommand",
         "src/update"
       ],
