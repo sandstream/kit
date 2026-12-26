@@ -1,9 +1,9 @@
-import { describe, it } from "node:test";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { mayChangeDirectory } from "./install-gate-cwd.js";
+import { mayChangeDirectory, shadowedBins } from "./install-gate-cwd.js";
 import { decideBashGate } from "./install-gate.js";
 import type { GateDeps } from "./triage-gate.js";
 
@@ -50,5 +50,43 @@ describe("decideBashGate: the npx shadow check reads the directory npx runs in",
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("shadowedBins: a command that starts with its only cd", () => {
+  const root = mkdtempSync(join(tmpdir(), "kit-npx-start-"));
+  const here = join(root, "here");
+  mkdirSync(join(here, "node_modules", ".bin"), { recursive: true });
+  mkdirSync(join(root, "bare"));
+  writeFileSync(join(here, "node_modules", ".bin", "tool"), "#!/bin/sh\n");
+  after(() => rmSync(root, { recursive: true, force: true }));
+  const shadowed = (command: string, cwd = root) => shadowedBins(command, ["tool"], cwd);
+
+  it("finds the local binary in the folder the command names", () => {
+    for (const command of [
+      "cd here && npx tool",
+      "cd ./here; npx tool src | head",
+      "cd 'here'\nnpx tool",
+      "S=/tmp/x; cd here && npx tool",
+    ])
+      assert.deepEqual(shadowed(command), ["tool"], command);
+  });
+
+  it("still triages when the folder has no such binary or cannot be told", () => {
+    for (const command of [
+      "cd bare && npx tool",
+      "cd here && cd ../bare && npx tool",
+      "cd here || npx tool",
+      "cd here & npx tool",
+      "cd here && npx --prefix ../bare tool",
+      "cd $D && npx tool",
+      "cd here/$D && npx tool",
+      "cd - && npx tool",
+      "true; cd here && npx tool",
+      "CDPATH=/tmp; cd here && npx tool",
+      "(cd here); npx tool",
+    ])
+      assert.deepEqual(shadowed(command), [], command);
+    assert.deepEqual(shadowed("cd ../bare && npx tool", here), []);
   });
 });

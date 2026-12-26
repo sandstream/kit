@@ -7,10 +7,12 @@
  * the check read the wrong directory and let it through untriaged (kit-research
  * claude-code-code-mode-vs-kit). When the directory can change, the shadow does not apply.
  *
- * Read without execution, conservatively: any directory change anywhere in the command counts.
+ * Read without execution, conservatively: any directory change anywhere in the command counts, but one.
+ * `cd <written path> && npx <name>` says where it runs, so the local binary is read there: an agent
+ * writes that for a project it is not started in, and `npx prettier` was triaged as a new download.
  */
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { shellSegments, shellWords, shellWordValue } from "./install-gate-words.js";
 
 const DIR_CHANGERS = new Set(["cd", "pushd", "chdir", "set-location", "sl"]);
@@ -25,6 +27,30 @@ export function mayChangeDirectory(command: string): boolean {
   return false;
 }
 
+/** Plain `NAME=value` steps, then `cd <written path>`, then `&&`, `;` or a new line. */
+const STARTS_WITH_CD =
+  /^\s*(?:[A-Z][A-Z0-9_]*=[\w./:@+-]*\s*(?:&&|;|\n)\s*)*cd[ \t]+("[\w ./:@+-]+"|'[\w ./:@+-]+'|[\w./:@+-]+)[ \t]*(?:&&|;|\n)/;
+/** Settings that change which program, or which folder, a later word means. */
+const STEERS = /^\s*(?:\S+\s+)*?\w*(?:PATH|NODE|NPM)\w*=/;
+
+/**
+ * The directory a command's runner works in: `cwd` when nothing changes it, the written path when the
+ * command starts with its only `cd`, and undefined when it cannot be told. Nothing runs before that
+ * `cd`, so a local binary found there means the folder exists and the `cd` works.
+ */
+function runnerDirectory(command: string, cwd: string): string | undefined {
+  if (!mayChangeDirectory(command)) return cwd;
+  const start = STARTS_WITH_CD.exec(command);
+  if (!start || STEERS.test(start[0]) || mayChangeDirectory(command.slice(start[0].length))) {
+    return undefined;
+  }
+  const path = shellWordValue(start[1]!);
+  if (path.startsWith("-")) return undefined;
+  // `CDPATH` sends a bare relative name to another folder.
+  if (!isAbsolute(path) && !path.startsWith(".") && process.env.CDPATH) return undefined;
+  return resolve(cwd, path);
+}
+
 /** Does `<cwd>/node_modules/.bin/<name>` exist? Exactly what a plain `npx <name>`
  *  resolves to before ever touching the registry. */
 function hasLocalBin(cwd: string, name: string): boolean {
@@ -34,11 +60,11 @@ function hasLocalBin(cwd: string, name: string): boolean {
   );
 }
 
-/** Runner names a local `.bin` shadows, read in the directory npx runs in: none when the command
- *  may change directory first, because the hook's cwd is then not that directory. */
+/** Runner names a local `.bin` shadows, read in the directory npx runs in: none when that directory
+ *  cannot be told from the command. */
 export function shadowedBins(command: string, names: string[], cwd?: string): string[] {
-  if (!cwd || mayChangeDirectory(command)) return [];
-  return names.filter((name) => hasLocalBin(cwd, name));
+  const directory = cwd ? runnerDirectory(command, cwd) : undefined;
+  return directory ? names.filter((name) => hasLocalBin(directory, name)) : [];
 }
 
 /** True when `ref` (`npm:<name>[@version]`) names exactly `bare` — not merely a prefix

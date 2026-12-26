@@ -57,6 +57,7 @@ import {
   systemSettingsWriteRefusal,
 } from "./gate-self-edit-system.js";
 import { withoutBlockWords } from "./install-gate-block-words.js";
+import { copiesOut } from "./gate-self-edit-copy.js";
 import { removedWithFolder, unwrappedWords } from "./gate-self-edit-folder.js";
 import {
   type LaunchWriteContext,
@@ -73,32 +74,12 @@ import { heldKitDenyRules, permissionListsOf } from "./kit-deny-rules.js";
 
 const KIT_GATES = GATE_SUBCOMMANDS;
 
-const MUTATING = new Set([
-  "rm",
-  "mv",
-  "cp",
-  "ln",
-  "truncate",
-  "shred",
-  "dd",
-  "tee",
-  "perl",
-  "install",
-  "rsync",
-  "del",
-  "erase",
-  "move",
-  "copy",
-  "ren",
-  "remove-item",
-  "set-content",
-  "add-content",
-  "out-file",
-  "move-item",
-  "copy-item",
-  "rename-item",
-  "clear-content",
-]);
+const MUTATING = new Set(
+  (
+    "rm mv cp ln truncate shred dd tee perl install rsync del erase move copy ren remove-item " +
+    "set-content add-content out-file move-item copy-item rename-item clear-content"
+  ).split(" "),
+);
 
 function settingsTargets(cwd: string, home: string): string[] {
   return [
@@ -521,7 +502,9 @@ function segmentWritesInto(command: string, name: RegExp): boolean {
     const redirect = /\d?>{1,2}\|?\s*("[^"]*"|'[^']*'|\S+)/g;
     const into = [...segment.matchAll(redirect)].some((m) => name.test(m[1] ?? ""));
     const word = commandWord(segment);
-    if (into || (word === "sed" ? sedMayWrite(segment) : MUTATING.has(word))) return true;
+    if (into) return true;
+    const changes = word === "sed" ? sedMayWrite(segment) : MUTATING.has(word);
+    if (changes && !copiesOut(segment, (path) => name.test(path))) return true;
   }
   return false;
 }
