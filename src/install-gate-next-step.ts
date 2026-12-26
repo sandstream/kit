@@ -107,7 +107,8 @@ export const NEXT_STEPS = {
   },
   "deploy (preview)": {
     // The owner's choice (2026-12-13, kit-research `100x-engineer-skill-vs-kit`): a preview leaves
-    // the machine like a production deploy (ADR-0012), so it is the person's to run.
+    // the machine like a production deploy (ADR-0012), so it is the person's decision. The hook asks
+    // them (2026-12-26, `gate-ask-policy`); this is the refusal everywhere else.
     person: "a preview deploy publishes the build at a URL outside the machine",
   },
   "app store submission": {
@@ -214,6 +215,11 @@ export const NEXT_STEPS = {
   "installs a remote-access agent": {
     // Remote access hands control of the machine to someone outside the session (install-gate-remote-access).
     person: "a remote-access agent gives someone outside the session control of the machine",
+  },
+  "container with full access to the machine": {
+    agent:
+      'Run it without that option and mount only the project folder (`-v "$PWD":/work`). If the ' +
+      "task cannot be done that way, give the person the command and say why it needs the machine.",
   },
   "changes trusted root certificates": {
     // A trusted root intercepts TLS for every program on the machine; no project needs it changed.

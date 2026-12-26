@@ -60,7 +60,7 @@ describe("ADR-0010: native ask wire envelopes and command hashing", () => {
     const claude = resolveGateAskReply({
       command: "deploy prod",
       reason: "production deploy",
-      format: "",
+      format: "claude",
       env: {},
     });
     assert.equal(claude.outcome, "ask");

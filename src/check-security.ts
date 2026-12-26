@@ -632,31 +632,21 @@ export async function checkNpmAudit(root: string): Promise<SecurityCheckResult> 
 
   // npm audit REQUIRES an npm lockfile. On a pnpm/yarn/bun repo it errors out,
   // which previously surfaced as a high-severity FAIL on a perfectly healthy repo
-  // (#353). Skip honestly instead — it is not-applicable, not a failure. This row
-  // does not know whether osv-scanner ran, so it points at the osv-scanner (deps)
-  // row, which warns with didNotRun when osv-scanner is missing.
+  // (#353). The project's own manager answers there (check-manager-audit.ts); with no
+  // lockfile at all, the row points at osv-scanner, which warns when it is missing.
+  const timeout = Number(process.env.KIT_NPM_AUDIT_TIMEOUT_MS ?? "") || 300_000;
   const hasNpmLock = npmAuditLockfile(root) !== undefined;
   if (!hasNpmLock) {
-    const other = (
-      await Promise.all(
-        (["pnpm-lock.yaml", "yarn.lock", "bun.lockb", "bun.lock"] as const).map((f) =>
-          access(resolve(root, f))
-            .then(() => f)
-            .catch(() => null),
-        ),
-      )
-    ).find(Boolean);
+    const other = await (await import("./check-manager-audit.js")).checkManagerAudit(root, timeout);
+    if (other) return other;
     return {
       category: "dependency",
       name: "npm audit",
       status: "skip",
-      detail: other
-        ? `no package-lock.json — repo uses ${other}; npm audit not applicable (see the osv-scanner (deps) row)`
-        : "no package-lock.json — npm audit not applicable (see the osv-scanner (deps) row)",
+      detail: "no package-lock.json — npm audit not applicable (see the osv-scanner (deps) row)",
     };
   }
 
-  const timeout = Number(process.env.KIT_NPM_AUDIT_TIMEOUT_MS ?? "") || 300_000;
   const { report, gap, findingSources } = await runNpmAudit(root, timeout);
   const { high, critical } = report.metadata.vulnerabilities;
   const row: SecurityCheckResult =

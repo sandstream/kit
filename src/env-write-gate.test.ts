@@ -41,8 +41,25 @@ describe("env-write-gate — decideEnvWriteGate", () => {
     );
     assert.equal(v.block, false);
   });
-  it("allows secrets aimed at template files (placeholders belong there)", () => {
-    assert.equal(decideEnvWriteGate("/repo/.env.example", AWS_LINE).block, false);
+  it("BLOCKS a real key in a template, and allows what people write for one", () => {
+    const template = (text: string) => decideEnvWriteGate("/repo/.env.example", text).block;
+    assert.equal(template(GH_LINE), true);
+    const key = "Zk3".repeat(3) + "Qw7Rt5Yp9Ls2";
+    assert.equal(template(`STRIPE_KEY="sk_live_${key}"`), true);
+    const pem = (body: string) =>
+      `KEY="-----BEGIN ${"PRIVATE"} KEY-----\\n${body}\\n-----END PRIVATE KEY-----"`;
+    assert.equal(template(pem("MIIEvQIBADANBgkqhkiG9w0BAQEF".repeat(3))), true);
+    for (const text of [
+      pem("your-private-key"),
+      `STRIPE_PUBLIC_KEY=pk_live_${key}`,
+      "OPENAI_API_KEY=sk-proj-your-key-goes-here-please",
+      `STRIPE_KEY=sk_test_${"x".repeat(24)}`,
+      `AWS_ACCESS_KEY_ID=${"AKIA"}IOSFODNN7EXAMPLE`,
+      "DATABASE_URL=postgres://app:password@localhost:5432/app",
+      "JWT_SECRET=super-secret-jwt-token-with-at-least-32-characters-long",
+      "SESSION_KEY=9f86d081884c7d659a2feaa0c55ad015",
+    ])
+      assert.equal(template(text), false, text);
   });
   it("never blocks non-env files even with secret-shaped content", () => {
     assert.equal(decideEnvWriteGate("/repo/src/fixture.test.ts", AWS_LINE).block, false);

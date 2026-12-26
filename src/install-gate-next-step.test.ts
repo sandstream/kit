@@ -60,6 +60,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "package publish": { command: "npm publish" },
   "cloud resource deletion": { command: "aws s3 rb s3://example-bucket" },
   "creates a long-lived cloud key": { command: "aws iam create-access-key --user-name ci" },
+  "container with full access to the machine": { command: "docker run --privileged alpine" },
   "changes who can access the cloud account": { command: "aws iam create-user --user-name x" },
   "overwrites a disk": { command: "dd if=/dev/zero of=/dev/sdz" },
   "answers a permission prompt": {

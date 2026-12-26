@@ -569,12 +569,14 @@ async function gateEachCommand(
   payload: unknown,
 ): Promise<true | (Pick<BashGateVerdict, "checked"> & { notes: string[]; notices: string[] })> {
   const { decideBashGate } = await import("../install-gate.js");
+  const { maybeAskGateBash, notingPreviews } = await import("../gate-ask-policy.js");
   const { untriagedScriptsMode } = await import("../install-gate-untriaged.js");
   const untriaged = await untriagedScriptsMode(process.cwd()); // [policy].untriaged_scripts
   const { homedir } = await import("node:os");
   const { selfProtectCommandRefusal } = await import("../gate-self-protect.js");
   const notes: string[] = [];
   const notices: string[] = [];
+  const previews: string[] = []; // asked about below, once nothing else refuses
   const checked: Awaited<ReturnType<typeof decideBashGate>>["checked"] = [];
   // Each command alone, then the list as one script: a `cd` or an `export` in one command
   // changes what the next one does, and only the script form keeps that context.
@@ -583,15 +585,20 @@ async function gateEachCommand(
     // kit's trail and the gate's wiring, also inside `bash -c '…'`, `eval '…'` and `$(…)`.
     const self = selfProtectCommandRefusal(command, process.cwd(), homedir());
     if (self && (await refuseTrail("gate-bash", self.reason, payload, self.refusal))) return true;
-    const verdict = await decideBashGate(command, undefined, process.cwd(), untriaged);
+    const read = await notingPreviews(() =>
+      decideBashGate(command, undefined, process.cwd(), untriaged),
+    );
+    const verdict = read.result;
     if (verdict.block) return denyCommand(verdict, payload);
+    previews.push(...read.previews);
     if (i >= commands.length) break; // the script repeats the notes of its commands
     checked.push(...verdict.checked);
     notes.push(...(verdict.notes ?? []));
     if (verdict.notice) notices.push(verdict.notice);
   }
-  const { maybeAskGateBash } = await import("../gate-ask-policy.js");
-  if (await maybeAskGateBash(commands, gateFormat(), gateActor(payload))) return true;
+  const { askFormat } = await import("../gate-ask.js");
+  const format = askFormat(gateFormat(), payload);
+  if (await maybeAskGateBash(commands, format, gateActor(payload), previews)) return true;
   return { checked, notes, notices };
 }
 

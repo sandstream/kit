@@ -12,8 +12,10 @@
  * without it pre-approves nothing. `disallowed-tools` (Claude Code) removes tools while the skill is
  * active. A skill without `disable-model-invocation` may be invoked by the model on its own, the
  * default. Each row says which values were declared and which are defaults. Read-only; nothing is
- * run. Only a wildcard pre-approval warns; how to score other pre-approvals is an owner decision
- * (kit-research `redamon-vs-kit`, O1).
+ * run. A wildcard pre-approval warns, and so, at low severity, does Bash with no command named
+ * (`Bash`, `Bash(*)`; the owner, 2026-12-26, kit-research `skill-grants-by-folder-vs-kit`). Named
+ * commands, Write and WebFetch do not. A folder with a `skill.toml` and no SKILL.md is named as not
+ * read: kit does not know whether Codex loads it (`metaharness-artex-defense-vs-kit`).
  *
  * The folders come from the harness table (src/utils/harness-paths.ts): Claude Code's and Codex's,
  * and since decision-sweep Wave 2 item 2.2 Cursor's, OpenCode's, Gemini CLI's, Copilot's and Grok's
@@ -65,6 +67,17 @@ function isFile(path: string): boolean {
     return statSync(path).isFile();
   } catch {
     return false;
+  }
+}
+
+/** Skill folders under `base` with a `skill.toml` and no SKILL.md, sorted. */
+function tomlOnlyDirs(base: string): string[] {
+  try {
+    return readdirSync(base)
+      .filter((n) => isFile(join(base, n, "skill.toml")) && !isFile(join(base, n, "SKILL.md")))
+      .sort();
+  } catch {
+    return [];
   }
 }
 
@@ -241,6 +254,11 @@ function checkedSkillPostures(
   return out;
 }
 
+/** Bash pre-approved for any command: `Bash`, `Bash()`, `Bash(*)` or `Bash(:*)`. */
+function anyBash(m: SkillManifest): boolean {
+  return (m.allowedTools ?? []).some((t) => /^Bash(?:\(\s*:?\**\s*\))?$/i.test(t));
+}
+
 /** `allowed-tools` (pre-approved) and `disallowed-tools` (removed) as one phrase; wildcard warns. */
 export function toolsPhrase(m: SkillManifest): { text: string; wildcard: boolean } {
   const tools = m.allowedTools;
@@ -290,7 +308,11 @@ function postureFinding(
   const file = validatedFindingFile(p.file);
   const line = p.source.allowedToolsLine;
   const pattern =
-    line === undefined ? "skill-allowed-tools-default" : "skill-allowed-tools-wildcard";
+    line === undefined
+      ? "skill-allowed-tools-default"
+      : toolsPhrase(p.manifest!).wildcard
+        ? "skill-allowed-tools-wildcard"
+        : "skill-allowed-tools-bash";
   const evidence = reportedPositionOrLabels(file, file === undefined ? undefined : line, pattern);
   return {
     ...row("warn", label, detail),
@@ -320,7 +342,13 @@ function postureRow(p: CheckedSkillPosture): SecurityCheckResult {
   }
   const tools = toolsPhrase(p.manifest);
   const detail = `${tools.text}; ${skillInvocationPosture(p.manifest)}`;
-  return tools.wildcard ? postureFinding(p, label, detail) : row("pass", label, detail);
+  if (tools.wildcard) return postureFinding(p, label, detail);
+  if (!anyBash(p.manifest)) return row("pass", label, detail);
+  return {
+    ...postureFinding(p, label, `${detail}; Bash is pre-approved for any command`),
+    severity: "low",
+    suggestion: "name the commands the skill needs, for example Bash(git status:*)",
+  };
 }
 
 /** The posture row, then a row naming any native executable in the skill's folder. */
@@ -340,7 +368,13 @@ export function runAgentSkillPosture(
   env: Record<string, unknown> = {},
 ): SecurityCheckResult[] {
   const postures = checkedSkillPostures(cwd, home, env);
-  const unread = unreadSkillFolders(cwd);
+  const toml = skillBases(cwd, home, env).flatMap(([, abs, base]) =>
+    tomlOnlyDirs(abs).map((dir) => shown(`${base}/${dir}`)),
+  );
+  const unread = [
+    ...unreadSkillFolders(cwd),
+    ...(toml.length ? [`${toml.join(", ")} (skill.toml without SKILL.md)`] : []),
+  ];
   const unreadRows = unread.length
     ? [
         row(

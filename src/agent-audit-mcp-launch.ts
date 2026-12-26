@@ -17,6 +17,10 @@
  *     skill's (`skills/triage/scripts/plugin_scan.py`, `RUNNER`, `_runner_spec` and `_pinned`);
  *     `src/mcp-runner-pins.test-support.ts` holds the launches both are tested on.
  *
+ *   - **A container image without a digest**, and **extra packages for `uv`** (the owner, 2026-12-26):
+ *     `docker run ghcr.io/x/y:latest`, `uv run --with pkg server.py` and `--with-requirements` on a
+ *     list that is not locked fetch what is newest at each start too, and get the same low warning.
+ *
  *     A package the project's own `package.json` names is told apart: `npx nx` then runs the version
  *     the project installs, and fetches the newest one only when it is not installed.
  *
@@ -24,9 +28,10 @@
  * the read of `package.json`.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import { shown } from "./agent-trifecta.js";
+import { unpinnedImageNote } from "./install-gate-images.js";
 import { mcpConfirmationRows } from "./mcp-confirmations.js";
 import type { SecurityCheckResult } from "./security-types.js";
 
@@ -275,6 +280,57 @@ export function unpinnedRunner(l: McpLaunch): string | null {
   return unpinned(l)?.shown ?? null;
 }
 
+/** `--with a,b` and `--with-requirements f` values before the program `uv run` or `uvx` starts. */
+function uvExtras(l: McpLaunch): { packages: string[]; files: string[] } {
+  const cmd = bin(l.command);
+  const packages: string[] = [];
+  const files: string[] = [];
+  if (cmd !== "uv" && cmd !== "uvx") return { packages, files };
+  for (const [i, arg] of l.argv.entries()) {
+    const [, name, joined] = /^(--with|--with-requirements)(?:=(.*))?$/.exec(arg) ?? [];
+    const value = joined ?? l.argv[i + 1];
+    if (!name || !value) continue;
+    if (name === "--with") packages.push(...value.split(",").map((p) => p.trim()));
+    else files.push(value);
+  }
+  return { packages, files };
+}
+
+/** True when each requirement in `file` names one version; a file kit cannot read is not locked. */
+function lockedRequirements(root: string, file: string): boolean {
+  try {
+    const path = isAbsolute(file) ? file : join(root, file.replace(PROJECT_VARS, ""));
+    const lines = readFileSync(path, "utf8")
+      .replace(/\\\r?\n/g, " ")
+      .split(/\r?\n/);
+    const specs = lines.map((l) => l.replace(/(^|\s)#.*$|\s+--hash=\S+|\s*;.*$/g, "").trim());
+    return specs.every((s) => s === "" || pinned(s.replace(/\s+/g, ""), true));
+  } catch {
+    return false;
+  }
+}
+
+/** What else a launch fetches unpinned: a container image, or packages added to a `uv` run. */
+function unpinnedFetches(l: McpLaunch, root: string): { shown: string; advice: string }[] {
+  const image = unpinnedImageNote([bin(l.command), ...l.argv]);
+  const named = image ? /by digest: (\S+) \(via ([^)]+)\)/.exec(image) : null;
+  const { packages, files } = uvExtras(l);
+  return [
+    ...(named
+      ? [{ shown: `${named[2]} ${named[1]}`, advice: "pin the image as <image>@sha256:<digest>" }]
+      : []),
+    ...packages
+      .filter((p) => p && !p.startsWith("$") && !relativePath(p) && !pinned(p, true))
+      .map((p) => ({ shown: `--with ${p}`, advice: pinAdvice(p, true) })),
+    ...files
+      .filter((f) => !lockedRequirements(root, f))
+      .map((f) => ({
+        shown: `--with-requirements ${f}`,
+        advice: "give every line one version (name==1.2.3), for example with `uv pip compile`",
+      })),
+  ];
+}
+
 /** Rows for one config: repository code at session start, unpinned runners, confirmations off. */
 export function mcpLaunchRows(view: string, root: string, rel: string): SecurityCheckResult[] {
   const rows: SecurityCheckResult[] = [];
@@ -300,6 +356,16 @@ export function mcpLaunchRows(view: string, root: string, rel: string): Security
         status: "warn",
         severity: "low",
         ...runnerWords(runner, root),
+      });
+    }
+    for (const fetched of unpinnedFetches(l, root)) {
+      rows.push({
+        category: "exposure",
+        name: `unpinned MCP launch "${name}" in ${rel}: ${shown(fetched.shown)}`,
+        status: "warn",
+        severity: "low",
+        detail: `\`${shown(fetched.shown)}\` can bring other code at each session start without a change in this repository`,
+        suggestion: `${fetched.advice} so a new release is a change you make`,
       });
     }
   }

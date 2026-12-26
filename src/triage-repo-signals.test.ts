@@ -26,8 +26,8 @@ class Rep:
     def info(self, m): self.infos.append(m)
     def notchecked(self, k, why, transient=False): self.notchecked_list.append([k, why])
 def fake_get_json(url, headers=None):
-    key = "advisories" if "security-advisories" in url else "releases"
-    val = cfg[key]
+    key = "advisories" if "security-advisories" in url else "releases" if "releases" in url else "gomod"
+    val = cfg.get(key, {"http": 404})
     if isinstance(val, dict) and "http" in val:
         raise urllib.error.HTTPError(url, val["http"], "err", {}, None)
     return val, {}
@@ -80,5 +80,16 @@ describe("triage repo_signals sibling script", () => {
     assert.equal(err.notchecked.length, 2);
     assert.equal(err.notchecked[0][0], "repo-advisories");
     assert.equal(err.notchecked[1][0], "repo-releases");
+  });
+
+  it("says when go.mod names another project than the one triaged", () => {
+    const infos = (module: string) => {
+      const content = Buffer.from(`module ${module}\n\ngo 1.24\n`).toString("base64");
+      return runRepoSignalsHarness({ advisories: [], releases: [], gomod: { content } }).infos;
+    };
+    const names = (module: string) => infos(module).some((m) => /names another project/.test(m));
+    assert.equal(names("github.com/someone/else/v2"), true);
+    assert.equal(names("github.com/Org/pkg/v2"), false);
+    assert.equal(names("example.com/vanity"), false);
   });
 });

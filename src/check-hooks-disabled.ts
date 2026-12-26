@@ -30,6 +30,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { claudeManagedDir, geminiSystemFiles } from "./agent-rule-sources.js";
 import { claudeConfigHome } from "./claude-config-home.js";
+import { claudeMcpTrustRow } from "./claude-mcp-trust.js";
 import { claudeSandboxNetworkRow } from "./claude-sandbox-network.js";
 import type { SecurityCheckResult } from "./security-types.js";
 
@@ -81,7 +82,7 @@ function present(layers: (Layer | null)[]): Layer[] {
 }
 
 /** Claude Code's settings files, lowest precedence first. */
-function claudeLayers(root: string, opts: Required<Omit<HooksDisabledOpts, "geminiSystem">>) {
+function claudeLayers(root: string, opts: ClaudeOpts) {
   const home = claudeConfigHome(opts.home, opts.env);
   const out = [
     readLayer(join(home.dir, "settings.json"), `${home.shown}/settings.json`),
@@ -164,17 +165,26 @@ function geminiFinding(layers: Layer[]): Finding | null {
 const SUGGESTION =
   'A person decides: remove "disableAllHooks" (Claude Code) or "hooksConfig.enabled": false (Gemini CLI) from the file named, then start a new agent session. kit does not edit it.';
 
-/** The row: `fail` (high) when a harness's effective setting turns every hook off. */
-export function checkHooksDisabled(root: string, o: HooksDisabledOpts = {}): SecurityCheckResult {
+type ClaudeOpts = Required<Omit<HooksDisabledOpts, "geminiSystem">>;
+
+/** `o` with this process's home, environment and managed settings where it names none. */
+function claudeOpts(o: HooksDisabledOpts): ClaudeOpts {
   const platform = o.platform ?? process.platform;
   const env = o.env ?? process.env;
-  const opts = {
-    home: o.home ?? homedir(),
-    env,
-    platform,
-    managedDirs: o.managedDirs ?? [claudeManagedDir(platform, env)],
-  };
-  const system = o.geminiSystem ?? (geminiSystemFiles(platform) as [string, string]);
+  const managedDirs = o.managedDirs ?? [claudeManagedDir(platform, env)];
+  return { home: o.home ?? homedir(), env, platform, managedDirs };
+}
+
+/** Whether Claude Code trusts every server a project names (`claude-mcp-trust.ts`). */
+export function checkClaudeMcpTrust(root: string, o: HooksDisabledOpts = {}): SecurityCheckResult {
+  const layers = claudeLayers(root, claudeOpts(o));
+  return claudeMcpTrustRow(winner(layers, (l) => l.value.enableAllProjectMcpServers));
+}
+
+/** The row: `fail` (high) when a harness's effective setting turns every hook off. */
+export function checkHooksDisabled(root: string, o: HooksDisabledOpts = {}): SecurityCheckResult {
+  const opts = claudeOpts(o);
+  const system = o.geminiSystem ?? (geminiSystemFiles(opts.platform) as [string, string]);
   const found = [
     claudeFinding(claudeLayers(root, opts)),
     geminiFinding(geminiLayers(root, opts.home, system)),
@@ -200,5 +210,5 @@ export function checkHooksDisabled(root: string, o: HooksDisabledOpts = {}): Sec
 
 /** The host rows read from agent settings files, in `kit check` order. */
 export function agentSettingsRows(root: string): SecurityCheckResult[] {
-  return [claudeSandboxNetworkRow(root), checkHooksDisabled(root)];
+  return [claudeSandboxNetworkRow(root), checkHooksDisabled(root), checkClaudeMcpTrust(root)];
 }

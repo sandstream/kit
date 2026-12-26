@@ -106,6 +106,7 @@
       "exact": [
         "src/browser-scripts-parse.ts",
         "src/check-advisory-baseline.ts",
+        "src/check-manager-audit.ts",
         "src/check-ai-devservers.ts",
         "src/check-anon-access.ts",
         "src/check-role-tests.ts",

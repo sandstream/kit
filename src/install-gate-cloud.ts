@@ -14,13 +14,20 @@
  *
  * Allowed on purpose: every read (`aws s3 ls`, `terraform plan`), a single-object `aws s3 rm`, and
  * dry runs (`--dryrun`, `--dry-run`). Cloud keys and administrator grants, also by `gcloud` and
- * `az`, are read in `install-gate-cloud-access`. Not covered: deletions by `gcloud` and `az`, which
- * were not measured, OpenTofu (`tofu`), and approval skipped another way (`TF_CLI_ARGS`, `yes |`,
+ * `az`, are read in `install-gate-cloud-access`. `gcloud projects delete` and `az group delete` are
+ * refused since 2026-12-26 (the owner's decision): each takes everything in the project or the resource
+ * group with it. Not covered: other deletions by `gcloud` and `az`, OpenTofu (`tofu`), and approval skipped another way (`TF_CLI_ARGS`, `yes |`,
  * applying a saved plan file). Database drops, resets and flushes given to a database client (`psql -c`,
  * `dropdb`, `redis-cli FLUSHALL`, `prisma migrate reset`, …), `neonctl branches delete` and
  * `kubectl delete namespace` are read in `install-gate-data`.
  */
-import { AWS_VALUE_OPTIONS, cloudAccess, leadingWords } from "./install-gate-cloud-access.js";
+import {
+  AWS_VALUE_OPTIONS,
+  AZ_VALUE_OPTIONS,
+  cloudAccess,
+  GCLOUD_VALUE_OPTIONS,
+  leadingWords,
+} from "./install-gate-cloud-access.js";
 import type { Irreversible } from "./install-gate-irreversible.js";
 import type { RefusalClass } from "./install-gate-next-step.js";
 
@@ -37,6 +44,19 @@ const AWS_DELETES = new Map<string, Set<string>>([
   ["cloudformation", new Set(["delete-stack"])],
   ["rds", new Set(["delete-db-instance", "delete-db-cluster"])],
 ]);
+
+/** A whole Google Cloud project or Azure resource group. Other deletions there pass. */
+function wholeAccount(head: "gcloud" | "az", args: string[]): Irreversible | null {
+  if (args.some((a) => a === "--help" || a === "-h")) return null;
+  const words =
+    head === "gcloud"
+      ? leadingWords(args, 3, GCLOUD_VALUE_OPTIONS).filter((w) => !/^(alpha|beta)$/.test(w))
+      : leadingWords(args, 2, AZ_VALUE_OPTIONS);
+  const named = `${words[0]} ${words[1]}`;
+  return named === (head === "gcloud" ? "projects delete" : "group delete")
+    ? hit(CLOUD_DELETE, `${head} ${named}`)
+    : null;
+}
 
 /** Go's `strconv.ParseBool` true spellings, which terraform's flag parser accepts. */
 const GO_TRUE = new Set(["1", "t", "T", "TRUE", "true", "True"]);
@@ -79,5 +99,6 @@ export function cloudIrreversible(head: string, args: string[]): Irreversible | 
   if (access) return access;
   if (head === "aws") return aws(args);
   if (head === "sam") return sam(args);
+  if (head === "gcloud" || head === "az") return wholeAccount(head, args);
   return head === "terraform" ? terraform(args) : null;
 }

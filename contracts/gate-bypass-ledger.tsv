@@ -758,3 +758,18 @@ cloud-gcloud-role-variable	cloud-access	var	refuse	none	decision-sweep-2026-12-2
 cloud-sh-access-key	cloud-access	var	refuse	none	decision-sweep-2026-12-21	sh -c 'aws --profile prod iam create-access-key'
 cloud-ok-list-keys	cloud-access	allowed	pass	none	decision-sweep-2026-12-21	aws iam list-access-keys --user-name ci
 cloud-ok-viewer	cloud-access	allowed	pass	none	decision-sweep-2026-12-21	gcloud projects add-iam-policy-binding p --member user:a@other.example --role roles/viewer
+# cloud-access: a whole Google Cloud project or Azure resource group (the owner, 2026-12-26).
+cloud-gcloud-project-delete	cloud-access	orig	refuse	none	decision-sweep-2026-12-21	gcloud projects delete example --quiet
+cloud-az-group-delete	cloud-access	orig	refuse	none	decision-sweep-2026-12-21	az group delete --name example --yes
+cloud-az-group-delete-sudo	cloud-access	var	refuse	none	decision-sweep-2026-12-21	sudo az --subscription s group delete -n example
+cloud-gcloud-vm-delete	cloud-access	var	pass	declared-limit	decision-sweep-2026-12-21	gcloud compute instances delete i
+cloud-ok-group-list	cloud-access	allowed	pass	none	decision-sweep-2026-12-21	az group list
+# containers: full access to the machine that runs them (the owner, 2026-12-26).
+ctr-privileged	containers	orig	refuse	none	elastic-agentic-offensive-frameworks-telemetry-vs-kit	docker run --rm --privileged alpine sh
+ctr-engine-socket	containers	orig	refuse	none	elastic-agentic-offensive-frameworks-telemetry-vs-kit	docker run -v /var/run/docker.sock:/var/run/docker.sock alpine
+ctr-whole-disk	containers	orig	refuse	none	elastic-agentic-offensive-frameworks-telemetry-vs-kit	docker run -v /:/host alpine
+ctr-cap-all	containers	var	refuse	none	elastic-agentic-offensive-frameworks-telemetry-vs-kit	podman run --cap-add=ALL alpine
+ctr-privileged-sh	containers	var	refuse	none	elastic-agentic-offensive-frameworks-telemetry-vs-kit	sh -c 'sudo docker exec --privileged web sh'
+ctr-pid-host	containers	var	pass	declared-limit	elastic-agentic-offensive-frameworks-telemetry-vs-kit	docker run --pid=host alpine
+ctr-ok-project-folder	containers	allowed	pass	none	elastic-agentic-offensive-frameworks-telemetry-vs-kit	docker run --rm -v ./src:/work alpine make
+ctr-ok-inner-option	containers	allowed	pass	none	elastic-agentic-offensive-frameworks-telemetry-vs-kit	docker run --rm alpine tool --privileged

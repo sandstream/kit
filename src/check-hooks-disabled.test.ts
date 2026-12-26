@@ -130,6 +130,10 @@ describe("checkHooksDisabled for Gemini CLI", () => {
 
   it("is one of kit check's host rows, after the sandbox network row", () => {
     const names = agentSettingsRows(process.cwd()).map((r) => r.name);
-    assert.deepEqual(names, ["Claude Code sandbox network", "agent hooks disabled"]);
+    assert.deepEqual(names, [
+      "Claude Code sandbox network",
+      "agent hooks disabled",
+      "project MCP servers trusted unseen",
+    ]);
   });
 });

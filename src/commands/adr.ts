@@ -39,6 +39,7 @@ import {
 } from "../adr.js";
 import { baselineSet, type Baseline } from "../baseline.js";
 import { ownerFindings } from "../adr-owner.js";
+import { adrDrift } from "../adr-drift.js";
 
 const ADR_DIRS = ["docs/adr", "docs/decisions"];
 const CODE_EXTS = [".ts", ".tsx", ".js", ".jsx", ".py", ".go", ".rs", ".java", ".rb", ".php"];
@@ -414,6 +415,12 @@ export async function adrCheck(cwd = process.cwd()): Promise<boolean> {
   for (const v of liveGaps) {
     console.log(
       `${c.yellow}?${c.reset} ${v.file}:${v.line}  ${v.message}  ${c.dim}(${v.adrId})${c.reset}`,
+    );
+  }
+
+  for (const d of adrDrift(cwd, loadAdrs(cwd))) {
+    console.log(
+      `${c.yellow}!${c.reset} ${d.file}:${d.line}  names \`${d.path}\`, which was deleted; update the ADR or supersede it  ${c.dim}(${d.adrId}, warning)${c.reset}`,
     );
   }
 

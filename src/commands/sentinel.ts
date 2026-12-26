@@ -78,7 +78,10 @@ export async function cmdSentinel(): Promise<boolean> {
     try {
       const cachePath = resolve(process.cwd(), SENTINEL_CACHE);
       await mkdir(dirname(cachePath), { recursive: true });
-      writeFileSync(cachePath, JSON.stringify(proposalSummary(report.proposals), null, 2) + "\n");
+      writeFileSync(
+        cachePath,
+        JSON.stringify(proposalSummary(report.proposals, new Date()), null, 2) + "\n",
+      );
     } catch {
       // no cache → status surface simply stays quiet
     }
@@ -179,7 +182,11 @@ async function cmdSentinelStatus(): Promise<boolean> {
   }
   if (hasFlag(process.argv, "--json")) {
     console.log(
-      JSON.stringify(summary ?? { total: 0, fresh: 0, byClass: { code: 0, human: 0, noise: 0 } }),
+      // `at` is null when no finished run is on record: zero counts alone also mean "never ran".
+      JSON.stringify({
+        ...(summary ?? { total: 0, fresh: 0, byClass: { code: 0, human: 0, noise: 0 } }),
+        at: summary?.at ?? null,
+      }),
     );
     return true;
   }

@@ -48,7 +48,14 @@ describe("kit sentinel run (compiled CLI): read-only mode (RO-5)", () => {
         env,
         timeout: 30_000,
       });
-      assert.equal(existsSync(join(cwd, ".kit", "sentinel.json")), true);
+      const status = async () => {
+        const args = [CLI_PATH, "sentinel", "status", "--json"];
+        const { stdout } = await exec(process.execPath, args, { cwd, env, timeout: 30_000 });
+        return (JSON.parse(stdout) as { at: string | null }).at;
+      };
+      assert.ok(Date.now() - Date.parse((await status()) ?? "") < 60_000);
+      rmTemp(join(cwd, ".kit"));
+      assert.equal(await status(), null, "no run on record is not the same as an empty one");
     } finally {
       rmTemp(cwd);
     }

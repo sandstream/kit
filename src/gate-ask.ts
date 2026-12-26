@@ -53,6 +53,29 @@ function isHeadlessEnv(env: NodeJS.ProcessEnv): boolean {
 }
 
 /**
+ * The format an ask is answered in. `--format` says it for the harnesses kit wires that way. Claude
+ * Code, Codex, OpenCode and others all call the gate without it, and only Claude Code has the ask:
+ * Codex "marks the hook run as failed, reports the error, and continues the tool call"
+ * (developers.openai.com/codex/hooks, read 2026-12-26), and kit's OpenCode plugin reads only the
+ * exit code. So a call is Claude Code's when it carries what Claude Code documents and Codex does
+ * not; anything else is `unknown`, where an ask is a refusal. Pure.
+ */
+export function askFormat(
+  format: string,
+  payload: unknown,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  if (format !== "") return format;
+  const call = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
+  const claude =
+    call.hook_event_name === "PreToolUse" &&
+    typeof call.permission_mode === "string" &&
+    call.turn_id === undefined &&
+    Boolean(env.CLAUDE_PROJECT_DIR);
+  return claude ? "claude" : "unknown";
+}
+
+/**
  * Which native harness `ask` channel can reach a person for `format`, or `null` when no ask
  * channel exists (fail-closed to `deny` per ADR-0010). Pure.
  */
@@ -62,7 +85,7 @@ export function supportsNativeAsk(
 ): AskHarnessChannel | null {
   if (isHeadlessEnv(env)) return null;
   const normalized = format.trim().toLowerCase();
-  if (normalized === "" || normalized === "claude") return "claude";
+  if (normalized === "claude") return "claude";
   if (normalized === "copilot") return "copilot";
   if (normalized === "antigravity") return "antigravity";
   return null;

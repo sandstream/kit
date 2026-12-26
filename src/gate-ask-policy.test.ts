@@ -13,8 +13,9 @@ function runGateBash(
   command: string,
   extraArgs: string[] = [],
   extraEnv: Record<string, string | undefined> = {},
+  call: Record<string, unknown> = {},
 ) {
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_PROJECT_DIR: cwd };
   for (const k of [
     "CI",
     "KIT_NON_INTERACTIVE",
@@ -23,6 +24,7 @@ function runGateBash(
     "GITLAB_CI",
     "BUILDKITE",
     "CIRCLECI",
+    "CLAUDE_CODE_REMOTE",
   ]) {
     delete env[k];
   }
@@ -33,7 +35,13 @@ function runGateBash(
   return spawnSync(process.execPath, [CLI, "gate-bash", ...extraArgs], {
     cwd,
     env,
-    input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
+    input: JSON.stringify({
+      hook_event_name: "PreToolUse",
+      permission_mode: "default",
+      tool_name: "Bash",
+      tool_input: { command },
+      ...call,
+    }),
     encoding: "utf8",
   });
 }
@@ -122,5 +130,56 @@ describe("gate-bash live ADR-0010 ask wiring", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("gate-bash asks about a preview deploy (the owner, 2026-12-26)", () => {
+  const dir = () => mkdtempSync(join(tmpdir(), "kit-ask-preview-"));
+  const decision = (stdout: string) =>
+    (JSON.parse(stdout) as { hookSpecificOutput: Record<string, string> }).hookSpecificOutput;
+
+  it("asks in Claude Code, and refuses the same command anywhere nobody is asked", (t) => {
+    const cwd = dir();
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const asked = runGateBash(cwd, "netlify deploy");
+    assert.equal(asked.status, 0, asked.stderr);
+    assert.equal(decision(asked.stdout).permissionDecision, "ask");
+    assert.match(decision(asked.stdout).permissionDecisionReason!, /netlify deploy/);
+    // Codex continues a call its hook asks about, and OpenCode reads only the exit code.
+    const refused = [
+      runGateBash(cwd, "netlify deploy", [], {}, { turn_id: "t1", model: "m" }),
+      runGateBash(cwd, "netlify deploy", [], {}, { hook_event_name: undefined }),
+      runGateBash(cwd, "netlify deploy", [], { CLAUDE_CODE_REMOTE: "true" }),
+      runGateBash(cwd, "netlify deploy", [], { CI: "1" }),
+    ];
+    for (const r of refused) {
+      assert.equal(r.status, 2, r.stdout);
+      assert.match(r.stderr, /Ask the person to run it themselves/);
+    }
+  });
+
+  it("still refuses what else the command does, and what the project refuses", (t) => {
+    const cwd = dir();
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const pushes = runGateBash(cwd, "vercel && git push --force origin topic");
+    assert.equal(pushes.status, 2);
+    assert.match(pushes.stderr, /force push/);
+    assert.equal(runGateBash(cwd, "vercel; vercel --prod").status, 2);
+    writeFileSync(
+      join(cwd, ".kit.toml"),
+      '[[policy.refuse_commands]]\ncommand = "vercel"\nmessage = "The person deploys here."\nrefused = ["vercel"]\nallowed = ["vercel ls"]\n',
+    );
+    const project = runGateBash(cwd, "vercel");
+    assert.equal(project.status, 2);
+    assert.match(project.stderr, /The person deploys here/);
+  });
+
+  it("refuses a project's ask_commands in Codex too, instead of letting them run", (t) => {
+    const cwd = dir();
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    writeFileSync(join(cwd, ".kit.toml"), '[policy]\nask_commands = ["make release"]\n');
+    const r = runGateBash(cwd, "make release", [], {}, { turn_id: "t1" });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /no person can be asked here/);
   });
 });
