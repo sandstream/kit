@@ -29,9 +29,9 @@ export function mayChangeDirectory(command: string): boolean {
 
 /** Plain `NAME=value` steps, then `cd <written path>`, then `&&`, `;` or a new line. */
 const STARTS_WITH_CD =
-  /^\s*(?:[A-Z][A-Z0-9_]*=[\w./:@+-]*\s*(?:&&|;|\n)\s*)*cd[ \t]+("[\w ./:@+-]+"|'[\w ./:@+-]+'|[\w./:@+-]+)[ \t]*(?:&&|;|\n)/;
-/** Settings that change which program, or which folder, a later word means. */
-const STEERS = /^\s*(?:\S+\s+)*?\w*(?:PATH|NODE|NPM)\w*=/;
+  /^\s*((?:[A-Z][A-Z0-9_]*=[\w./:@+-]*[ \t]*(?:&&|;|\n)\s*)*)cd[ \t]+("[\w ./:@+-]+"|'[\w ./:@+-]+'|[\w./:@+-]+)[ \t]*(?:&&|;|\n)/;
+/** Settings before the `cd` that change which program, or which folder, a later word means. */
+const STEERS = /PATH|NODE|NPM/;
 
 /**
  * The directory a command's runner works in: `cwd` when nothing changes it, the written path when the
@@ -41,10 +41,9 @@ const STEERS = /^\s*(?:\S+\s+)*?\w*(?:PATH|NODE|NPM)\w*=/;
 function runnerDirectory(command: string, cwd: string): string | undefined {
   if (!mayChangeDirectory(command)) return cwd;
   const start = STARTS_WITH_CD.exec(command);
-  if (!start || STEERS.test(start[0]) || mayChangeDirectory(command.slice(start[0].length))) {
-    return undefined;
-  }
-  const path = shellWordValue(start[1]!);
+  if (!start || STEERS.test(start[1]!)) return undefined;
+  if (mayChangeDirectory(command.slice(start[0].length))) return undefined;
+  const path = shellWordValue(start[2]!);
   if (path.startsWith("-")) return undefined;
   // `CDPATH` sends a bare relative name to another folder.
   if (!isAbsolute(path) && !path.startsWith(".") && process.env.CDPATH) return undefined;

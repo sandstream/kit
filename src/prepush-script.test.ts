@@ -13,6 +13,8 @@ interface Lib {
     installed: (name: string) => string | undefined,
   ): { name: string; installed: string | undefined; locked: string }[];
   testsForChanged(changed: string[], exists: (path: string) => boolean): string[];
+  testsToRun(changed: string[], exists: (path: string) => boolean): string[];
+  LIST_TESTS: string[];
   COMMAND_SURFACE: string[];
   SURFACE_SNAPSHOT_TESTS: { test: string; inputs?: string[]; fix?: string }[];
   surfaceFailureHints(changed: string[], output: string): string[];
@@ -174,6 +176,25 @@ describe("testsForChanged runs the command-surface snapshot tests a change feeds
       ),
     ];
     for (const path of paths) assert.ok(existsSync(join(root, path)), path);
+  });
+});
+
+describe("testsToRun", () => {
+  it("adds the list tests to every run, once, and each of them exists", async () => {
+    const { testsToRun, LIST_TESTS } = await lib();
+    const lists = LIST_TESTS.map((t) => t.replace(/^src/, "dist").replace(/ts$/, "js"));
+    assert.deepEqual(
+      testsToRun(["README.md"], () => true),
+      lists,
+    );
+    const run = testsToRun(["src/areas.ts", "src/a.ts"], () => true);
+    assert.deepEqual(run.slice(0, 2), ["dist/areas.test.js", "dist/a.test.js"]);
+    assert.equal(new Set(run).size, run.length);
+    for (const test of LIST_TESTS) assert.ok(existsSync(join(root, test)), test);
+    assert.match(
+      readFileSync(join(root, "scripts", "prepush.mjs"), "utf8"),
+      /testsToRun\(changed,/,
+    );
   });
 });
 

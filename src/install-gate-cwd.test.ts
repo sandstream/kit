@@ -89,4 +89,11 @@ describe("shadowedBins: a command that starts with its only cd", () => {
       assert.deepEqual(shadowed(command), [], command);
     assert.deepEqual(shadowed("cd ../bare && npx tool", here), []);
   });
+
+  it("reads a long run of settings that never reaches a cd in linear time", () => {
+    const command = `${"A=\n\n".repeat(5_000)}true; cd here; npx tool`;
+    const start = process.cpuUsage();
+    assert.deepEqual(shadowed(command), []);
+    assert.ok(process.cpuUsage(start).user < 5_000_000, "possible exponential backtracking");
+  });
 });
