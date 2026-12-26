@@ -1,6 +1,6 @@
 /**
  * What `kit gate-mcp` refuses: an MCP tool call that carries a secret out, or that merges or
- * approves a pull request.
+ * approves a pull request. The commands such a call carries are read by `gate-mcp-commands.ts`.
  *
  * An MCP call goes through no shell, so `gate-bash` never read it: a private key in a tool argument
  * and `mcp__github__merge_pull_request` both passed (kit-research `ai-security-fundamentals-vs-kit`,
@@ -28,6 +28,7 @@
  * Pure.
  */
 import { scanCryptoMaterial } from "./crypto-material.js";
+import { tableDecision } from "./gate-mcp-commands.js";
 import { providerSecretLabels } from "./tracked-secret-shapes.js";
 
 const PR_REVIEW_OK = new Set(["COMMENT", "REQUEST_CHANGES", "PENDING"]);
@@ -169,7 +170,7 @@ export function mcpGateRefusal(payload: unknown): string | null {
     return "kit cannot read this tool call (no tool name), so it is refused (fail-closed)";
   if (!tool.startsWith("mcp__")) return null;
   const input = p?.tool_input;
-  const action = forgeAction(tool, input);
+  const action = forgeAction(tool, input) ?? tableDecision(tool, input);
   if (action) {
     return (
       `${shown(tool)} ${action}. That is the person's decision, not the agent's, as with ` +

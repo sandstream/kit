@@ -108,6 +108,7 @@ export const DEFAULT_PROTECTED_PATH_RULES: ProtectedPathRules = {
       "src/session-limits.ts",
       "src/orchestration-mcp-tools.ts",
       "src/gate-mcp.ts",
+      "src/gate-mcp-commands.ts",
       "src/commands/gate-mcp.ts",
       "src/agent-config-mcp-gate.ts",
       "src/release-url.ts",
