@@ -8,7 +8,8 @@ and a hidden window, added no finding to `kit triage skill`. (This file names ea
 pieces, so that triaging kit's own triage skill does not match its rules.)
 
   - Tampering with a security control is CRITICAL: a skill has no reason to add an antivirus
-    exclusion, stop Defender, turn the firewall off, disable Gatekeeper or set SELinux permissive.
+    exclusion, stop Defender, turn the firewall off, disable Gatekeeper or set SELinux permissive,
+    or to turn off macOS disk encryption, integrity protection, download quarantine or security updates.
     Read-only queries (`Get-MpPreference`, `Get-MpComputerStatus`, `sc query`, `spctl --status`) and
     turning a control back on (a Defender `-Disable…` switch set to `$false`, SELinux enforcing) are
     not matched.
@@ -43,6 +44,13 @@ TAMPER = (
         r"\bnetsh(?:\.exe)?\s+(?:advfirewall\s+set\s+\w+\s+state\s+off|firewall\s+set\s+opmode\s+(?:mode=)?disable)\b|"
         r"\bSet-NetFirewallProfile\b[^\n]*-Enabled" + _OFF + r"(?:False|\$false|0)\b", _I)),
     ("Gatekeeper disabled", re.compile(r"\bspctl\s+--(?:master|global)-disable\b")),
+    ("firewall turned off", re.compile(
+        r"\bsocketfilterfw\s+[^\n]*--setglobalstate\s+(?:off|0)\b|\bpfctl\s+-[a-zA-Z]*d\b", _I)),
+    ("disk encryption turned off", re.compile(r"\bfdesetup\s+disable\b")),
+    ("system integrity protection turned off", re.compile(r"\bcsrutil\s+[^\n]*\bdisable\b")),
+    ("download quarantine turned off", re.compile(
+        r"\bdefaults\s+write\s+\S*com\.apple\.LaunchServices\S*\s+LSQuarantine\s+[^\n]*\b(?:false|no|0)\b", _I)),
+    ("security updates turned off", re.compile(r"\bsoftwareupdate\s+[^\n]*--schedule\s+off\b", _I)),
     ("SELinux set permissive", re.compile(r"\bsetenforce\s+(?:0|permissive)\b", _I)),
 )
 _BUNDLED = r"(?:__dirname|import\.meta|process\.cwd|path\.(?:join|resolve)|os\.path\.(?:join|dirname)|['\"]\.{1,2}[\\/])"

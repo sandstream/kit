@@ -266,8 +266,14 @@ Deterministic, fail-closed, zero-LLM:
   `weak-password-honeypot-xorddos-vs-kit`): a system service stopped, disabled or masked, the
   firewall turned off with `ufw disable`, a file made immutable with `chattr +i`, a write to
   `/etc/cron*`, `/etc/init.d`, `/etc/rc*.d`, `/etc/rc.local` or `/etc/systemd/system`, and a system
-  binary replaced under `/bin`, `/sbin`, `/usr/bin` or `/usr/sbin`. `docs/INSTALL_GATE.md` lists
-  the shapes and what passes.
+  binary replaced under `/bin`, `/sbin`, `/usr/bin` or `/usr/sbin`. A write to `/etc/sudoers` or
+  `/etc/sudoers.d` is refused too: one line there makes every later `sudo` silent.
+  `docs/INSTALL_GATE.md` lists the shapes and what passes.
+  On macOS (`src/install-gate-tamper-macos.ts`) it refuses the firewall turned off (`socketfilterfw
+  --setglobalstate off`, `pfctl -d`), `fdesetup disable`, `csrutil disable`, the download quarantine
+  turned off (`LSQuarantine`), the malware scanner or policy daemon stopped with `launchctl`, and
+  security updates turned off. Reading them, turning one on, and `xattr -d com.apple.quarantine` on
+  one file pass.
 
   It refuses a request to the cloud metadata service (`src/install-gate-exfil.ts`), which hands out
   the machine's cloud credentials and has no debugging use for an agent: `169.254.169.254`,

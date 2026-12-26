@@ -45,6 +45,7 @@ const LEDGER = resolve(
 const HEADER = ["id", "gate", "kind", "expect", "assumes", "source", "command"];
 const GATES = new Set([
   "token-reads",
+  "tamper",
   "data-irreversible",
   "remote-pin",
   "installs",

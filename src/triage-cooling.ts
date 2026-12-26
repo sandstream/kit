@@ -33,6 +33,7 @@ import {
   triple,
   type OsvVuln,
   type Triple,
+  osvRecords,
 } from "./osv-first-fixed.js";
 import {
   npmAdvisoryLookup,
@@ -413,9 +414,7 @@ function osvFor(
   const base = (mirror || "https://api.osv.dev").replace(/\/+$/, "");
   return async (pkg, version) => {
     const body = { package: { name: pkg, ecosystem }, version };
-    const answer = (await deps.postJson(`${base}/v1/query`, body)) as { vulns?: OsvVuln[] } | null;
-    if (!answer || typeof answer !== "object") return null;
-    return Array.isArray(answer.vulns) ? answer.vulns.filter((v) => typeof v?.id === "string") : [];
+    return osvRecords(await deps.postJson(`${base}/v1/query`, body));
   };
 }
 

@@ -52,8 +52,9 @@ async function lookUp(pkg: Pkg, cve: string, deps: FirstFixDeps): Promise<string
   const answer = (await deps.postJson(`${base}/v1/query`, {
     package: { name: pkg.name, ecosystem: pkg.ecosystem },
     version: pkg.version,
-  })) as { vulns?: Vuln[] } | null;
+  })) as { vulns?: Vuln[]; next_page_token?: unknown } | null;
   if (!answer || typeof answer !== "object") return `${at}: OSV did not answer`;
+  if (answer.next_page_token) return `${at}: OSV split its answer, so no fixed release is named`;
   const hits = (Array.isArray(answer.vulns) ? answer.vulns : []).filter((v) => names(v, cve));
   // The row can list packages this CVE is not about: another one of them is.
   if (hits.length === 0) return null;

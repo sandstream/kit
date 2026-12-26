@@ -136,6 +136,16 @@ describe("loadAdvisories when it cannot ask", () => {
     assert.equal(got.found.get("lodash@4.17.20")?.length, 2);
   });
 
+  it("keeps what a split answer named, says it is not whole, and does not cache it", async () => {
+    const results = [{ vulns: KNOWN.lodash, next_page_token: "t" }, {}, {}];
+    const deps = fakeDeps({ post: async () => JSON.stringify({ results }) });
+    const got = await loadAdvisories(PKGS, deps);
+    assert.equal(got.found.get("lodash@4.17.20")?.length, 2);
+    assert.match(got.note ?? "", /split its answer for 1 package/);
+    assert.equal(got.checked, false);
+    assert.doesNotMatch(deps.cache.raw ?? "", /lodash/);
+  });
+
   it("refuses an answer that is not the shape OSV documents", async () => {
     const deps = fakeDeps({ post: async () => '{"results": "no"}' });
     const got = await loadAdvisories(PKGS, deps);

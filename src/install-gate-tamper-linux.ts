@@ -14,6 +14,8 @@
  *   - a write to the boot and schedule paths: `/etc/cron*`, `/etc/crontab`, `/etc/init.d`,
  *     `/etc/rc*.d`, `/etc/rc.local` and `/etc/systemd/system`, by a redirect, `tee`, `sed -i`,
  *     `cp`, `mv`, `install`, `ln` or `rsync`;
+ *   - a write to `/etc/sudoers` or `/etc/sudoers.d` (also under macOS's `/private`): one line there
+ *     lets every later command run as root with no password;
  *   - a system binary replaced: any `mv` operand, or a `cp`/`install`/`ln`/`rsync`/`tee`/redirect
  *     destination, under `/bin`, `/sbin`, `/usr/bin` or `/usr/sbin`. `/usr/local/bin` is where a
  *     user installs their own tools, and passes.
@@ -34,9 +36,11 @@ interface LinuxTamper {
 const SERVICE_STOPPED = "system service stopped";
 const BOOT_PATH = "boot or schedule path written";
 const SYSTEM_BIN = "system binary replaced";
+const SUDO_RULE = "sudo rule written";
 
 const STOP_VERBS = new Set(["stop", "disable", "mask", "kill"]);
 const BOOT_PATHS = /^\/etc\/(?:cron[^/]*|init\.d|rc[0-6s]?\.d|rc\.local|systemd\/system)(?:\/|$)/;
+const SUDO_PATHS = /^(?:\/private)?\/etc\/sudoers(?:\.d)?(?:\/|$)/;
 const BIN_PATHS = /^\/(?:usr\/)?s?bin(?:\/|$)/;
 const COPIERS = new Set(["cp", "install", "ln", "rsync", "tee", "mv"]);
 /** Options of the copiers that take the next word as a value and name no path. */
@@ -62,6 +66,7 @@ function hostPath(word: string, cwd: string | null): string | null {
 function pathKind(path: string | null, binToo: boolean): string | null {
   if (path === null) return null;
   if (BOOT_PATHS.test(path)) return BOOT_PATH;
+  if (SUDO_PATHS.test(path)) return SUDO_RULE;
   return binToo && BIN_PATHS.test(path) ? SYSTEM_BIN : null;
 }
 

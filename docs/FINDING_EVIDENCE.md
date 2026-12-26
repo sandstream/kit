@@ -349,7 +349,8 @@ Read the flagged file in the registry tarball before you add an entry, and write
 
 ## Exploit intelligence in scan results
 
-The JSON result shows separate coverage for CISA KEV and FIRST EPSS.
+The JSON result shows separate coverage for CISA KEV, ENISA EU KEV and FIRST EPSS.
+A CVE that only ENISA lists counts like one from CISA, and its mark has `list: "ENISA"`.
 A complete empty response confirms that the feed returned no matches for the request.
 Kit keeps readable marks from partial replies. Those replies cannot clear the strict check or refresh the cache.
 A verified EPSS response can cache the absence of a score for each requested CVE.

@@ -166,6 +166,7 @@ describe("osvQuery", () => {
     ]);
     assert.equal(await answer(null)(pkg, "1.0.0"), null);
     assert.equal(await answer({ vulns: "many" })(pkg, "1.0.0"), null);
+    assert.equal(await answer({ vulns: [], next_page_token: "t" })(pkg, "1.0.0"), null);
     assert.deepEqual(await answer({ vulns: [{ id: GHSA }, { id: 7 }] })(pkg, "1.0.0"), [
       { id: GHSA },
     ]);
