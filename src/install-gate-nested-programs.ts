@@ -23,11 +23,14 @@ import { quotedCommandBodies } from "./install-gate-quoted.js";
 import { windowsShellBodies } from "./install-gate-shells.js";
 import { substitutionBodies } from "./install-gate-substitutions.js";
 
-/** What `text` gives a shell to run: `sh -c '…'`, `eval '…'`, `cmd /c …`. */
-function programsIn(text: string): string[] {
-  const windows = windowsShellBodies(text);
-  return [...quotedCommandBodies(text, false), ...windows.opened, ...windows.plain];
-}
+/**
+ * What `text` gives a shell to run: `sh -c '…'`, `eval '…'`, `cmd /c "…"`. The rest of a line after
+ * a Windows shell (`WindowsBodies.plain`) stands in `text` as written and was read with it.
+ */
+const programsIn = (text: string): string[] => [
+  ...quotedCommandBodies(text, false),
+  ...windowsShellBodies(text).opened,
+];
 
 /**
  * The programs inside `command`, and inside those, each once. A `$(…)` is opened but is no program
