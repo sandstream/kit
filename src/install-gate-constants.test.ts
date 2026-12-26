@@ -26,6 +26,17 @@ describe("withConstants", () => {
       assert.equal(read(command), expected);
   });
 
+  it("reads assignments after a cd or set -e only when they run for certain", () => {
+    const rest = "S=/tmp/x; cp a $S/b";
+    const folder = JSON.stringify(process.cwd()).slice(1, -1);
+    const sure = ["cd nope; ", "set -e\n", "set -euo pipefail; cd ~/a\n"];
+    if (process.platform !== "win32") sure.push(`cd ${folder} && `); // no `\\` or `C:` in a plain path
+    for (const before of sure)
+      assert.equal(read(before + rest), `${before}S=/tmp/x; cp a /tmp/x/b`);
+    for (const before of ["cd nope && ", "cd /no/such/folder && ", "false && ", "cd $X; "])
+      assert.equal(read(before + rest), before + rest, before);
+  });
+
   it("leaves the text another shell reads", () => {
     for (const rest of [
       "bash -c 'rm -rf $S/*'",

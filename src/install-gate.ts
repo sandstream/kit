@@ -19,6 +19,7 @@
  * command strings are refused before ecosystem detection. Within scope it is FAIL-CLOSED: an
  * install whose target we cannot reduce to a clean registry name is blocked.
  */
+import { insideRefusal } from "./install-gate-nested-programs.js";
 import { refIsBareName, shadowedBins } from "./install-gate-cwd.js";
 import { npxBinRefusal } from "./install-gate-npx-bin.js";
 import { checkBareInstall, dropRepeats, type BareSegment } from "./install-gate-bare.js";
@@ -1171,7 +1172,10 @@ async function decide(
   untriagedScripts: UntriagedScriptsMode,
 ): Promise<BashGateVerdict> {
   const command = withConstants(typed);
-  const verdict = await withFindExec(command, (c) => gateVerdict(c, deps, cwd));
+  const outer = await withFindExec(command, (c) => gateVerdict(c, deps, cwd));
+  const policy = (program: string) => policyOf(program, splitHeredocs(program), cwd);
+  const inside = outer.block ? null : await insideRefusal(command, policy);
+  const verdict = inside ? refused(inside, outer.checked) : outer;
   const parsed = parseInstallCommand(command);
   const notes = [...installNotes(command, cwd, parsed.bareSegments), ...parsed.notes];
   const scripts = untriagedScripts === "deny" && untriagedRefusal(command, notes);

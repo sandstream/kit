@@ -9,7 +9,8 @@
  * the shell does the same. All of this has to hold, or the variable stays as it is:
  *
  *   - it is set in the assignments the command starts with (`S=/tmp/x`, `export S=/tmp/x`), which
- *     always run and always succeed;
+ *     always run and always succeed; only `set -e` or a `cd` that cannot keep them from running may
+ *     stand before them (`cd /work; S=/tmp/x`, `cd /work && S=/tmp/x` when `/work` exists);
  *   - its value is one plain word: no space, quote, glob or substitution;
  *   - its name stands nowhere else in the text except as `$S` or `${S}`: not set again, read, unset
  *     or named to `printf -v`;
@@ -17,15 +18,25 @@
  *   - the gate's own environment does not hold it.
  *
  * Only what this shell expands is replaced. In single quotes and in a here-document `$S` stays, since
- * another shell reads it there and may not know it. Read without execution. Pure but for `env`.
+ * another shell reads it there and may not know it. Read without execution. Pure but for `env`
+ * and the look at that folder.
  */
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import { commentEnd, DELIMITERS, quoteAfter } from "./install-gate-shell-chars.js";
 
 /** One assignment at the start of the text, with what separates it from the next command. */
 const LEADING =
   /^\s*(?:export\s+)?([A-Za-z_]\w*)=("[^"\n]*"|'[^'\n]*'|[^\s;&|<>()"'`\\]*)[ \t]*(?:;(?!;)|&&|\n)/;
+/**
+ * What may stand before the assignments: `cd` to a plain path and `set -e`. After `&&` the
+ * assignment runs only when the `cd` works, so there the folder has to exist.
+ */
+const BEFORE =
+  /^\s*(?:cd[ \t]+([\w./@%+=:,~-]+)|set[ \t]+-[a-z]+(?:[ \t]+pipefail)?)[ \t]*(;(?!;)|&&|\n)/;
 const PLAIN = /^[\w./@%+=:,-]+$/;
+const STARTS = /^\s*(?:export\s+)?(?:\w+=|cd\s|set\s)/;
 /** What can set a variable without naming it, here or in what the command reads. */
 const UNSEEN =
   /\beval\b|(?:^|[;&|({`\n]|\b(?:then|do|else|if|time|command|builtin)\s|!\s)\s*(?:source|\.)(?=\s)/;
@@ -64,6 +75,21 @@ function setOnce(text: string): Set<string> {
   return new Set([...others].filter(([, count]) => count === 1).map(([name]) => name));
 }
 
+/** Whether the assignment after `m`, a match of `BEFORE`, runs for certain. */
+const surelyFollows = ([, folder, joined]: RegExpExecArray): boolean =>
+  joined !== "&&" || folder === undefined || (isAbsolute(folder) && existsSync(join(folder, ".")));
+
+/** Where the assignments of `text` begin: after each `BEFORE` that lets them run for certain. */
+function assignmentsAt(text: string): number {
+  let at = 0;
+  for (let n = 0; n < MAX_SET; n++) {
+    const m = BEFORE.exec(text.slice(at));
+    if (!m || !surelyFollows(m)) break;
+    at += m[0].length;
+  }
+  return at;
+}
+
 /** The variables `text` starts by setting, and where the commands after them begin. */
 function constants(
   text: string,
@@ -71,7 +97,7 @@ function constants(
 ): { known: Map<string, string>; at: number } {
   const known = new Map<string, string>();
   const once = setOnce(text);
-  let at = 0;
+  let at = assignmentsAt(text);
   for (let n = 0; n < MAX_SET; n++) {
     const m = LEADING.exec(at === 0 ? text : text.slice(at));
     if (!m) break;
@@ -159,7 +185,7 @@ function parts(text: string): string[] {
 
 /** `command` with each path it sets once, at its start, written in where the shell expands it. */
 export function withConstants(command: string, env: NodeJS.ProcessEnv = process.env): string {
-  if (command.length > MAX_TEXT || !/^\s*(?:export\s+)?\w+=/.test(command)) return command;
+  if (command.length > MAX_TEXT || !STARTS.test(command)) return command;
   if (!command.includes("$") || UNSEEN.test(command)) return command;
   const { known, at } = constants(command, env);
   if (known.size === 0) return command;
