@@ -19,6 +19,7 @@ import { loadConfig, type kitConfig } from "./config.js";
 import { resolveConfigPath } from "./cli-shared.js";
 import { resolveMode, modeScore, type SubsystemStatus } from "./setup-modes.js";
 import { readWatchCache, watchSegment } from "./watch.js";
+import { countWaiting } from "./waiting.js";
 import { readCachedUpdateSync, getKitVersionSync } from "./update-check.js";
 
 export interface StatuslineParts {
@@ -28,6 +29,8 @@ export interface StatuslineParts {
   update?: string | null;
   /** open PAL ("blocked on you") count */
   pal?: number;
+  /** agent sessions that wait for the person (`kit waiting`) */
+  waiting?: number;
   /** ranked open security PRs from the daily watch cache, e.g. "sec-prs:2 critical #3 ci:failing" */
   secPrs?: string | null;
   /** The ONE next setup command when adoption is incomplete (e.g. "kit init").
@@ -59,6 +62,7 @@ export function formatStatusline(p: StatuslineParts): string {
     seg.push(`setup next:${p.next}`);
   }
   if (p.update) seg.push(`update:${p.update}`);
+  if (p.waiting) seg.push(`waiting:${p.waiting}`);
   if (typeof p.pal === "number" && p.pal > 0) seg.push(`actions:${p.pal}`);
   if (p.secPrs) seg.push(p.secPrs);
   return seg.join(" · ");
@@ -171,6 +175,7 @@ export async function buildStatuslineParts(
     score: { done, total },
     update: update?.latest ?? null,
     pal: await quickPalCount(cwd),
+    waiting: countWaiting(),
     secPrs: watchSegment(readWatchCache(cwd), Date.now()),
     // First gap in subsystem order = the natural next step (config → "kit init"
     // first, so a repo with no .kit.toml is told how to START, not just scored).

@@ -94,6 +94,18 @@ const CODEX_RETIRED_MEMORY_HOOKS: MemoryHookDef[] = [
 // liveness marker: it is a format nudge, and its absence degrades nothing.
 const TURN_END_HOOKS: MemoryHookDef[] = [{ event: "Stop", sub: "turn-end" }];
 
+// Opt-in (`kit waiting on`): what keeps the list of sessions that wait for a person
+// (src/waiting.ts). The handler prints nothing, so Codex shows nothing for a prompt.
+const waitingHooks = (sub: string, events: string[]): MemoryHookDef[] =>
+  events.map((event) => ({ event, sub, ...(event === "SessionEnd" && { timeout: 3 }) }));
+const CLAUDE_WAITING_HOOKS = waitingHooks("waiting", [
+  "Stop",
+  "Notification",
+  "UserPromptSubmit",
+  "SessionEnd",
+]);
+const CODEX_WAITING_HOOKS = waitingHooks("waiting-codex", ["Stop", "UserPromptSubmit"]);
+
 export function getClaudeSettingsPath(): string {
   return process.env.KIT_CLAUDE_SETTINGS ?? join(homedir(), ".claude", "settings.json");
 }
@@ -526,4 +538,27 @@ export function uninstallTurnEndHooks(
     claude: uninstallHooksAtPath(claudePath, undefined, TURN_END_HOOKS).removed,
     codex: uninstallHooksAtPath(codexPath, undefined, TURN_END_HOOKS).removed,
   };
+}
+
+/** Wire the hooks of `kit waiting`, with the turn-end line that makes the list say what is asked. */
+export function installWaitingHooks(
+  claudePath: string = getClaudeSettingsPath(),
+  codexPath: string = getCodexHooksPath(),
+): TurnEndInstall {
+  installTurnEndHooks(claudePath, codexPath);
+  return {
+    claude: installHooksAtPath(claudePath, undefined, CLAUDE_WAITING_HOOKS),
+    codex: installHooksAtPath(codexPath, undefined, CODEX_WAITING_HOOKS),
+  };
+}
+
+/** Remove them again, the turn-end line included. Every other hook stays. */
+export function uninstallWaitingHooks(
+  claudePath: string = getClaudeSettingsPath(),
+  codexPath: string = getCodexHooksPath(),
+): { claude: string[]; codex: string[] } {
+  const turnEnd = uninstallTurnEndHooks(claudePath, codexPath);
+  const claude = uninstallHooksAtPath(claudePath, undefined, CLAUDE_WAITING_HOOKS).removed;
+  const codex = uninstallHooksAtPath(codexPath, undefined, CODEX_WAITING_HOOKS).removed;
+  return { claude: [...turnEnd.claude, ...claude], codex: [...turnEnd.codex, ...codex] };
 }

@@ -101,6 +101,7 @@
     "upstream": "experimental",
     "usage": "stable",
     "verify-provenance": "stable",
+    "waiting": "experimental",
     "watch": "stable",
     "whoami": "stable",
     "worktree-gates": "experimental"
@@ -142,10 +143,7 @@
     ],
     "schemaVersion": 1
   },
-  "exitCodes": [
-    0,
-    1
-  ],
+  "exitCodes": [0, 1],
   "helpKeys": [
     "access",
     "add",
@@ -415,6 +413,7 @@
     "usage",
     "verify-provenance",
     "version",
+    "waiting",
     "watch",
     "whoami",
     "worktree-gates"

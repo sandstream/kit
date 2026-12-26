@@ -87,6 +87,7 @@ import {
   denyGateFault,
 } from "./commands/gate.js";
 import { cmdGateMcp } from "./commands/gate-mcp.js";
+import { cmdWaiting } from "./commands/waiting.js";
 import { cmdGuard, cmdGuardObserve } from "./commands/guard.js";
 import { cmdCi } from "./commands/ci.js";
 import { cmdSentinel } from "./commands/sentinel.js";
@@ -549,6 +550,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     handler: cmdStatusline,
     stability: "stable",
     help: "Compact one-line status (mode score · update · open PAL) for Claude Code statusLine / a shell PS1; Codex gets it via SessionStart context",
+  },
+  waiting: {
+    handler: cmdWaiting,
+    stability: "experimental",
+    help: "Which agent sessions wait for you, what each one asks and how to get back to it (on | off | done <n>, --all, --json)",
   },
   whoami: {
     handler: cmdWhoami,
@@ -1064,6 +1070,7 @@ const AUDIENCE_OVERRIDES: Record<string, CommandAudience> = {
   status: "human",
   team: "human",
   upgrade: "human",
+  waiting: "human",
   whoami: "human",
   "agent-config": "human",
 };
