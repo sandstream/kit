@@ -18,6 +18,7 @@ import {
   type OsvLookup,
   type OsvVuln,
 } from "./triage-cooling.js";
+import { osvRecords } from "./osv-first-fixed.js";
 
 export interface ReleaseTriageResult {
   passed: boolean;
@@ -61,9 +62,7 @@ export function osvLookup(deps: CoolingDeps, airGap: boolean, ecosystem: string)
   if (!base) return { skipped: "air-gap is on and no KIT_OSV_API mirror is named" };
   return async (pkg, version) => {
     const body = { package: { name: pkg, ecosystem }, version };
-    const answer = (await deps.postJson(`${base}/v1/query`, body)) as { vulns?: OsvVuln[] } | null;
-    if (!answer || typeof answer !== "object") return null;
-    return Array.isArray(answer.vulns) ? answer.vulns.filter((v) => typeof v?.id === "string") : [];
+    return osvRecords(await deps.postJson(`${base}/v1/query`, body));
   };
 }
 
@@ -107,10 +106,8 @@ export async function maliciousByName(
 ): Promise<string[]> {
   const base = osvBase(deps, airGap);
   if (!base) return [];
-  const answer = (await deps.postJson(`${base}/v1/query`, {
-    package: { name, ecosystem },
-  })) as { vulns?: OsvVuln[] } | null;
-  const ids = (answer?.vulns ?? []).map((v) => v?.id).filter((id) => id?.startsWith("MAL-"));
+  const answer = await deps.postJson(`${base}/v1/query`, { package: { name, ecosystem } });
+  const ids = (osvRecords(answer) ?? []).map((v) => v.id).filter((id) => id.startsWith("MAL-"));
   return ids.length
     ? [`  x CRITICAL: malicious package: ${ids.map((id) => plain(id)).join(", ")} (OSV)`]
     : [];

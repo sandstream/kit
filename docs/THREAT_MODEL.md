@@ -268,7 +268,8 @@ Those are a separate supply chain worth understanding:
   `net stop`, `Stop-Service` or a disabled `Set-Service` on a Defender service,
   `reg add` under a `Windows Defender` policy key, `netsh advfirewall set … state off`,
   `Set-NetFirewallProfile -Enabled False`, `spctl --master-disable` and
-  `setenforce 0`. Read-only queries (`Get-MpPreference`, `Get-MpComputerStatus`,
+  `setenforce 0`, and the macOS commands that turn off the firewall, disk encryption, integrity
+  protection, download quarantine or security updates. Read-only queries (`Get-MpPreference`, `Get-MpComputerStatus`,
   `sc query`) pass. It warns on a program started elevated or hidden:
   `Start-Process -Verb RunAs`, `-WindowStyle Hidden`, `runas /user:`, a `runas` verb
   given to ShellExecute, and Node (`windowsHide`/`detached`) or Python

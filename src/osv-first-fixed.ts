@@ -26,6 +26,22 @@ export interface OsvVuln {
   }[];
 }
 
+/**
+ * The records in one OSV `/v1/query` answer, or null when the answer does not say. OSV splits a long
+ * answer and names the rest with `next_page_token`: part of a list is not the list, so that is null
+ * too, unless the part already names a malicious package, which no later page can take back.
+ */
+export function osvRecords(answer: unknown): OsvVuln[] | null {
+  if (!answer || typeof answer !== "object") return null;
+  const { vulns, next_page_token: more } = answer as { vulns?: unknown; next_page_token?: unknown };
+  const records = (Array.isArray(vulns) ? (vulns as OsvVuln[]) : []).filter(
+    (v) => typeof v?.id === "string",
+  );
+  if (!more) return records;
+  const malicious = records.filter((v) => v.id.startsWith("MAL-"));
+  return malicious.length > 0 ? malicious : null;
+}
+
 /** A package as OSV files it. `ecosystem` is OSV's name for it ("PyPI", "npm", "Go", …). */
 export interface OsvPackageName {
   ecosystem?: string;

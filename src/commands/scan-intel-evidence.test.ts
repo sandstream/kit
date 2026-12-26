@@ -58,6 +58,11 @@ function scenario(
       '  if (target.startsWith("https://api.first.org/")) return new Response(' +
         JSON.stringify(JSON.stringify(epss)) +
         ");",
+      '  if (target.endsWith("/eukev.json")) return new Response(' +
+        JSON.stringify(
+          '[{"cveID":"CVE-2000-0002","dateReported":"2000/01/01","exploitationType":["unknown"]}]',
+        ) +
+        ");",
       '  throw new Error("Unexpected network request in the fixture");',
       "};",
     ].join("\n"),

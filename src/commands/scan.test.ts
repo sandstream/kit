@@ -451,7 +451,7 @@ const osvMedium = JSON.stringify({
   ],
 });
 
-function seedCache(kev: boolean): string {
+function seedCache(kev: boolean, eu = "CVE-2000-0002"): string {
   const path = join(f.dir, ".intel.json");
   const at = new Date().toISOString();
   writeFileSync(
@@ -466,6 +466,10 @@ function seedCache(kev: boolean): string {
         entries: kev
           ? { "CVE-2021-44228": { dateAdded: "2021-12-10", ransomware: true } }
           : { "CVE-2000-0001": { dateAdded: "2000-01-01", ransomware: false } },
+      },
+      euKev: {
+        fetchedAt: at,
+        entries: { [eu]: { dateAdded: "2000-01-01", ransomware: false } },
       },
       epss: {
         "CVE-2021-44228": {
@@ -496,7 +500,14 @@ describe("kit scan: CISA KEV and FIRST EPSS", { skip }, () => {
       out,
       /MEDIUM {3}KEV\+ransomware log4js@1\.0\.0: GHSA-aaaa-bbbb-cccc {2}EPSS 0\.97/,
     );
-    assert.match(out, /1 high\/critical \(1 in CISA KEV: exploited in the wild\)/);
+    assert.match(out, /1 high\/critical \(1 in CISA KEV or ENISA EU KEV: exploited in the wild\)/);
+    const env = {
+      KIT_EXPLOIT_INTEL: "1",
+      KIT_EXPLOIT_INTEL_CACHE: seedCache(false, "CVE-2021-44228"),
+    };
+    const eu = await scan(f, [], env);
+    assert.equal(eu.exitCode, 1, "a CVE only ENISA lists fails the scan too");
+    assert.match(plain(eu.stdout), /MEDIUM {3}EU KEV log4js/);
   });
 
   it("the same finding outside KEV keeps its EPSS mark and passes", async () => {
@@ -517,8 +528,10 @@ describe("kit scan: CISA KEV and FIRST EPSS", { skip }, () => {
     assert.deepEqual(j.exploitIntel, {
       enabled: true,
       kevChecked: true,
+      euKevChecked: true,
       epssChecked: true,
       kevStatus: "complete-empty",
+      euKevStatus: "complete-empty",
       epssStatus: "complete",
       notes: [],
     });

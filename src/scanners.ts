@@ -392,8 +392,8 @@ export interface MergedFinding extends SecurityCheckResult {
    * Scanners that reported the same finding. Advisory scanners can read the same shared record.
    */
   scanners: string[];
-  /** CISA KEV: the CVE is exploited in the wild (set by `kit scan`, see exploit-intel.ts). */
-  kev?: { cve: string; dateAdded: string; ransomware: boolean };
+  /** CISA KEV or ENISA EU KEV: the CVE is exploited in the wild (set by `kit scan`, see exploit-intel.ts). */
+  kev?: { cve: string; dateAdded: string; ransomware: boolean; list?: "ENISA" };
   /** Per package of a KEV finding: the first release that fixes it, or why none is named. */
   firstFixes?: string[];
   /** FIRST EPSS: the highest exploitation probability among the finding's CVEs. */

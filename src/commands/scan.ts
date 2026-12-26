@@ -18,7 +18,7 @@ import {
   scanScopeMessage,
   type ScanScopeGap,
 } from "../scan-plan.js";
-import type { IntelStatus } from "../exploit-intel.js";
+import type { ExploitIntel } from "../exploit-intel.js";
 import {
   dedupKey,
   scanHealthGate,
@@ -30,15 +30,10 @@ import {
   type ScannerRun,
 } from "../scanners.js";
 
-/** Whether CISA KEV and FIRST EPSS answered this run, and why not. */
-interface IntelSummary {
-  enabled: boolean;
-  kevChecked: boolean;
-  epssChecked: boolean;
-  kevStatus?: IntelStatus;
-  epssStatus?: IntelStatus;
-  notes: string[];
-}
+/** Whether CISA KEV, ENISA EU KEV and FIRST EPSS answered this run, and why not. */
+type IntelSummary = { enabled: boolean } & Omit<ExploitIntel, "kev" | "epss" | IntelStatusKey> &
+  Partial<Pick<ExploitIntel, IntelStatusKey>>;
+type IntelStatusKey = "kevStatus" | "euKevStatus" | "epssStatus";
 
 /** What the findings and the scanner-health gate add up to, before it is printed. */
 interface ScanVerdict {
@@ -350,7 +345,7 @@ async function judgeScan(
   const { merged, runs, scopeGaps } = evidence;
   const { kept, suppressed } = suppressBaselined(merged, accepted);
   const { findings, intel } = await withExploitIntel(kept, config);
-  // A CVE in CISA KEV is exploited in the wild: it fails the scan whatever its severity label says.
+  // A CVE in CISA KEV or ENISA EU KEV is exploited in the wild: it fails the scan whatever its severity label says.
   const bad = findings.filter(
     (m) => m.kev || m.severity === "critical" || m.severity === "high",
   ).length;
@@ -363,8 +358,9 @@ async function judgeScan(
   const gate = assessScanHealth(runs, scopeGaps, policy);
   if (gate.ok && !hasCompletedScan(runs)) noScannerCompleted(gate, policy);
   // A feed that did not answer is a scanner that did not run: a warning, and a failure in strict.
+  const feedsRead = intel.kevChecked && intel.euKevChecked && intel.epssChecked;
   for (const note of intel.notes) {
-    if (strict && !(intel.kevChecked && intel.epssChecked)) gate.failures.push(note);
+    if (strict && !feedsRead) gate.failures.push(note);
     else gate.warnings.push(note);
   }
   if (gate.failures.length > 0) gate.ok = false;
@@ -397,7 +393,7 @@ function noScannerCompleted(gate: ScanGate, policy: ReturnType<typeof scanPolicy
 }
 
 /**
- * Mark findings with CISA KEV and FIRST EPSS and order them KEV first. Off with
+ * Mark findings with CISA KEV, ENISA EU KEV and FIRST EPSS and order them KEV first. Off with
  * `[scan] exploit_intel = false` or KIT_EXPLOIT_INTEL=0; air gap reads only the cache.
  */
 async function withExploitIntel(
@@ -408,7 +404,13 @@ async function withExploitIntel(
   if (off) {
     return {
       findings,
-      intel: { enabled: false, kevChecked: false, epssChecked: false, notes: [] },
+      intel: {
+        enabled: false,
+        kevChecked: false,
+        euKevChecked: false,
+        epssChecked: false,
+        notes: [],
+      },
     };
   }
   const { applyIntel, cveIdsOf, defaultIntelDeps, loadExploitIntel } =
@@ -422,8 +424,10 @@ async function withExploitIntel(
     intel: {
       enabled: true,
       kevChecked: intel.kevChecked,
+      euKevChecked: intel.euKevChecked,
       epssChecked: intel.epssChecked,
       kevStatus: intel.kevStatus,
+      euKevStatus: intel.euKevStatus,
       epssStatus: intel.epssStatus,
       notes: intel.notes,
     },
@@ -485,7 +489,7 @@ async function printVerdict(v: ScanVerdict): Promise<void> {
   const kev = v.findings.filter((f) => f.kev).length;
   if (v.bad > 0) {
     console.log(
-      `${c.red}${v.bad} high/critical${kev > 0 ? ` (${kev} in CISA KEV: exploited in the wild)` : ""}${c.reset}`,
+      `${c.red}${v.bad} high/critical${kev > 0 ? ` (${kev} in CISA KEV or ENISA EU KEV: exploited in the wild)` : ""}${c.reset}`,
     );
   }
   printGate(v.gate);
@@ -546,6 +550,13 @@ function printEmptyFindings(
   );
 }
 
+/** The mark before a finding on CISA's list (`KEV`) or only on ENISA's (`EU KEV`). */
+function kevTag(kev: MergedFinding["kev"]): string {
+  if (!kev) return "";
+  const list = `${kev.list === "ENISA" ? "EU " : ""}KEV`;
+  return ` ${c.red}${c.bold}${list}${kev.ransomware ? "+ransomware" : ""}${c.reset}`;
+}
+
 function printFindings(
   findings: MergedFinding[],
   suppressed: number,
@@ -559,9 +570,7 @@ function printFindings(
     const sev = m.severity ?? "low";
     const color =
       sev === "critical" || sev === "high" ? c.red : sev === "medium" ? c.yellow : c.dim;
-    const kev = m.kev
-      ? ` ${c.red}${c.bold}KEV${m.kev.ransomware ? "+ransomware" : ""}${c.reset}`
-      : "";
+    const kev = kevTag(m.kev);
     const epss = m.epss ? `  ${c.dim}EPSS ${m.epss.score.toFixed(2)}${c.reset}` : "";
     console.log(
       `  ${color}${sev.toUpperCase().padEnd(8)}${c.reset}${kev} ${m.name}${epss}  ${c.dim}${reportedBy(m, dedupKey(m))}${c.reset}`,

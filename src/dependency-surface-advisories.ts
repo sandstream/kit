@@ -94,8 +94,14 @@ function reason(e: unknown): string {
   return msg.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 160);
 }
 
-/** One request. Returns the advisory ids per package in order, or null for a malformed answer. */
-async function askBatch(batch: PackageRef[], deps: AdvisoryDeps): Promise<string[][] | null> {
+interface BatchAnswer {
+  ids: string[];
+  /** OSV split this package's answer: `ids` holds only the first part. */
+  split: boolean;
+}
+
+/** One request. Returns the answer per package in order, or null for a malformed answer. */
+async function askBatch(batch: PackageRef[], deps: AdvisoryDeps): Promise<BatchAnswer[] | null> {
   const body = JSON.stringify({
     queries: batch.map((p) => ({
       package: { name: p.name, ecosystem: "npm" },
@@ -106,8 +112,9 @@ async function askBatch(batch: PackageRef[], deps: AdvisoryDeps): Promise<string
   const results = (doc as { results?: unknown } | null)?.results;
   if (!Array.isArray(results) || results.length !== batch.length) return null;
   return results.map((r) => {
-    const vulns = (r as { vulns?: unknown } | null)?.vulns;
-    return cleanIds(Array.isArray(vulns) ? vulns.map((v) => (v as { id?: unknown })?.id) : []);
+    const { vulns, next_page_token: more } = (r ?? {}) as Record<string, unknown>;
+    const ids = Array.isArray(vulns) ? vulns.map((v) => (v as { id?: unknown })?.id) : [];
+    return { ids: cleanIds(ids), split: Boolean(more) };
   });
 }
 
@@ -146,14 +153,18 @@ export async function loadAdvisories(
     };
   }
   let dirty = false;
+  let split = 0;
   try {
     for (let i = 0; i < missing.length; i += BATCH) {
       const batch = missing.slice(i, i + BATCH);
       const answers = await askBatch(batch, deps);
       if (answers === null) throw new Error("OSV answered in a shape this check does not read");
       batch.forEach((p, n) => {
-        collect(keyOf(p), answers[n]);
-        cache.entries[keyOf(p)] = { ids: answers[n], fetchedAt: new Date(now).toISOString() };
+        const { ids, split: cut } = answers[n];
+        collect(keyOf(p), ids);
+        // A split answer is not kept, so the next run asks again.
+        if (cut) split++;
+        else cache.entries[keyOf(p)] = { ids, fetchedAt: new Date(now).toISOString() };
       });
       dirty = true;
     }
@@ -163,7 +174,12 @@ export async function loadAdvisories(
     return { found, checked: false, note: `OSV lookup failed: ${reason(e)}` };
   }
   writeIfDirty(cache, dirty, deps);
-  return { found, checked: true };
+  if (split === 0) return { found, checked: true };
+  return {
+    found,
+    checked: false,
+    note: `OSV split its answer for ${split} package(s): more advisories may apply`,
+  };
 }
 
 function writeIfDirty(cache: CacheFile, dirty: boolean, deps: AdvisoryDeps): void {

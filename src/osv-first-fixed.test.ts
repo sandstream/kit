@@ -1,7 +1,13 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { firstFixedAbove, sameOsvName, triple, type OsvVuln } from "./osv-first-fixed.js";
+import {
+  firstFixedAbove,
+  osvRecords,
+  sameOsvName,
+  triple,
+  type OsvVuln,
+} from "./osv-first-fixed.js";
 
 const record = (name: string, type: string, events: Record<string, string>[]): OsvVuln => ({
   id: "GHSA-2222-3333-4444",
@@ -39,6 +45,17 @@ describe("firstFixedAbove", () => {
     );
     const later: Record<string, string>[] = [{ introduced: "3.0.0" }, { fixed: "3.0.1" }];
     assert.equal(firstFixedAbove(record("example-pkg", "SEMVER", later), pkg, [2, 0, 0]), null);
+  });
+});
+
+describe("osvRecords", () => {
+  it("calls a split answer unknown, unless the part it has names a malicious package", () => {
+    const vulns = [{ id: "MAL-1" }, { id: "GHSA-x" }, { bad: 1 }];
+    assert.deepEqual(osvRecords({ vulns }), vulns.slice(0, 2));
+    assert.deepEqual(osvRecords({}), []);
+    assert.equal(osvRecords(null), null);
+    assert.equal(osvRecords({ vulns: [{ id: "GHSA-x" }], next_page_token: "t" }), null);
+    assert.deepEqual(osvRecords({ vulns, next_page_token: "t" }), [{ id: "MAL-1" }]);
   });
 });
 
