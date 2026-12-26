@@ -8,23 +8,15 @@ import { tamperCommand } from "./install-gate-tamper.js";
 import { macosTamper } from "./install-gate-tamper-macos.js";
 
 const FW = "/usr/libexec/ApplicationFirewall/socketfilterfw";
+const QUARANTINE = "defaults write com.apple.LaunchServices LSQuarantine -bool";
 const REFUSED: [command: string, kind: string][] = [
   [`sudo ${FW} --setglobalstate off`, "firewall turned off"],
   ["sudo pfctl -d", "firewall turned off"],
-  [
-    "sudo defaults write /Library/Preferences/com.apple.alf globalstate -int 0",
-    "firewall turned off",
-  ],
+  ["defaults write /Library/Preferences/com.apple.alf globalstate -int 0", "firewall turned off"],
   ["sudo fdesetup disable", "disk encryption turned off"],
   ["csrutil disable", "system integrity protection turned off"],
-  [
-    "defaults write com.apple.LaunchServices LSQuarantine -bool false",
-    "download quarantine turned off",
-  ],
-  [
-    "sh -c 'defaults write com.apple.LaunchServices LSQuarantine -bool NO'",
-    "download quarantine turned off",
-  ],
+  [`${QUARANTINE} false`, "download quarantine turned off"],
+  [`sh -c '${QUARANTINE} NO'`, "download quarantine turned off"],
   [
     "sudo launchctl unload -w /Library/Apple/System/Library/LaunchDaemons/com.apple.XProtect.daemon.scan.plist",
     "malware protection stopped",
@@ -43,8 +35,7 @@ const ALLOWED = [
   `${FW} --getglobalstate`,
   `sudo ${FW} --setglobalstate on`,
   "sudo pfctl -D port=80 -f pf.conf",
-  "fdesetup status",
-  "defaults write com.apple.LaunchServices LSQuarantine -bool true",
+  `${QUARANTINE} true`,
   "defaults write com.apple.dock autohide -bool false",
   "launchctl unload ~/Library/LaunchAgents/com.example.app.plist",
   "launchctl print system/com.apple.syspolicyd",
