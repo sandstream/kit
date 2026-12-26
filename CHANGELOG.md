@@ -1,5 +1,51 @@
 ## [Unreleased]
 
+## [7.14.0] - 2026-12-26
+
+### Added
+
+- **`kit check` says when an installed editor extension is a known malicious one.** The new row
+  `editor extensions` reads what VS Code, Cursor, VSCodium and their forks have installed and compares
+  it with OSV's list. A listed release fails. The list is downloaded whole once a day, so no extension
+  name leaves the computer. In an air gap only the saved list is read.
+- **A vulnerability that ENISA lists as exploited counts like one CISA lists.** `kit scan`, `kit watch`,
+  `kit gha-audit` and the Go check read ENISA's EU KEV beside CISA KEV. A finding on either list fails
+  the scan. `--strict` also fails when ENISA's list could not be read.
+- **`gate-bash` refuses commands that turn off macOS's own protections**: the firewall, disk
+  encryption, integrity protection, the download quarantine, the malware scanner and security updates.
+  It also refuses a write to `/etc/sudoers` or `/etc/sudoers.d`. `kit triage skill` reports the macOS
+  commands in a skill's scripts.
+
+- **`kit waiting` shows which agent waits for you, what it asks and how to get back to it.** With several
+  Claude Code and Codex windows open it is easy to forget one. Turn it on with `kit waiting on`. The list
+  puts what needs an answer first, a line goes away when you answer in that session, and the count is in
+  kit's status line and above the PAL list. Secrets are masked. Cloud sessions are not in it yet.
+
+- **`kit standards` says where to start.** A new `hotspots` row lists the five files that are both over a
+  complexity or length limit and often changed, from six months of git. It is advice: it does not count in
+  the score and fails nothing.
+
+### Fixed
+
+- **A split answer from OSV no longer reads as a whole one.** OSV divides a very long answer into
+  pages. Triage and the dependency check now say that the lookup was incomplete, and still fail on a
+  malicious package in the part they got.
+
+- **`gate-mcp` judges a shell command sent through an MCP tool as `gate-bash` does.** An agent could run
+  `git push --force` through an MCP server that runs commands, or type it into another terminal through
+  Agentic Crafting Table, and kit let it pass. Every rule of the shell gate now reads those commands.
+  Merging a pull request, approving a deployment and arming an automatic one through that app are
+  refused too: they are the person's decision.
+
+- **A refused command stays refused when it is wrapped.** Some commands that kit's gate refuses
+  passed inside brackets, a block, `trap '…' EXIT`, `eval` or a second `sh -c`:
+  `( sudo rm -rf /etc/claude-code )`, `if true; then rm .kit-audit.jsonl; fi`,
+  `sh -c "echo 'git push --force' | sh"`. kit now decides every program a command runs as if it had
+  been typed on its own, and a test wraps every refused command of the bypass ledger. Found by
+  running that ledger in 28 ordinary wrappings (kit-research `implicit-invariants-prompt-vs-kit`).
+- **Two needless stops are gone.** `cd /work && S=/tmp/x; cp a.txt $S/b.txt` is no longer refused as
+  a path kit cannot read, and neither is ``git add -A && git commit -m 'never run `git push --force`'``.
+
 ## [7.13.0] - 2026-12-25
 
 ### Added
