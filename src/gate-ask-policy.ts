@@ -1,6 +1,7 @@
 /**
  * Project-configured `[policy].ask_commands` (ADR-0010) and `[policy].refuse_commands` for
- * `kit gate-bash`. A refusal is checked first, so a command in both lists is refused.
+ * `kit gate-bash`. A refusal is checked first, so a command in both lists is refused. A write to a
+ * host in `[policy].admin_hosts` (gate-admin-hosts.ts) is asked the same way.
  *
  * Runs strictly AFTER all hard deny rules (`refuseTrail`, `gateSettingsCommandRefusal`,
  * `decideBashGate`), so configuration can only tighten `allow -> ask` and can never loosen a
@@ -11,13 +12,15 @@
 import { writeSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { adminHostWrite } from "./gate-admin-hosts.js";
 import type { GateActor } from "./gate-actor.js";
 import { resolveGateAskReply } from "./gate-ask.js";
 import { matchesCommandRule, projectRefusal, type RefusalRule } from "./project-command-rules.js";
 
-const KEY_SET = /\b(?:ask_commands|refuse_commands)\b/;
+const KEY_SET = /\b(?:ask_commands|refuse_commands|admin_hosts)\b/;
 
 interface LoadedRules {
+  adminHosts: readonly string[];
   ask: readonly string[];
   refuse: readonly RefusalRule[];
 }
@@ -26,11 +29,13 @@ interface LoadedRules {
 async function loadCommandRules(dir: string): Promise<LoadedRules | "config-error"> {
   const path = join(dir, ".kit.toml");
   const text = await readFile(path, "utf8").catch(() => "");
-  if (!KEY_SET.test(text)) return { ask: [], refuse: [] };
+  if (!KEY_SET.test(text)) return { adminHosts: [], ask: [], refuse: [] };
   const { loadConfig } = await import("./config.js");
   try {
-    const { ask_commands = [], refuse_commands = [] } = (await loadConfig(path)).policy ?? {};
-    return { ask: ask_commands.map((e) => e.trim()).filter(Boolean), refuse: refuse_commands };
+    const policy = (await loadConfig(path)).policy ?? {};
+    const { admin_hosts: adminHosts = [], ask_commands = [], refuse_commands = [] } = policy;
+    const ask = ask_commands.map((e) => e.trim()).filter(Boolean);
+    return { adminHosts, ask, refuse: refuse_commands };
   } catch {
     return "config-error";
   }
@@ -98,8 +103,20 @@ async function refuseByProjectRule(
   return emitAskReply(reply);
 }
 
+/** What a person is asked about `command`, and the rule that asks; null when no rule does. */
+function askFor(command: string, rules: LoadedRules): { rule: string; reason: string } | null {
+  const asked = matchAskCommand(command, rules.ask);
+  if (asked) {
+    return { rule: asked, reason: `command matches [policy].ask_commands ("${asked}")` };
+  }
+  const write = adminHostWrite(command, rules.adminHosts);
+  if (!write) return null;
+  const reason = `writes to an administrative web service this project names in [policy].admin_hosts (${write})`;
+  return { rule: `admin_hosts: ${write}`, reason };
+}
+
 /**
- * Evaluate `[policy].ask_commands` after hard deny rules have passed.
+ * Evaluate `[policy].ask_commands` and `[policy].admin_hosts` after hard deny rules have passed.
  * Returns `false` when no rule matched; returns `true` (or exits 2) when an ask/deny was emitted.
  */
 export async function maybeAskGateBash(
@@ -113,7 +130,7 @@ export async function maybeAskGateBash(
     const reply = resolveGateAskReply({
       command: commands[0] ?? "",
       reason:
-        "kit gate-bash: .kit.toml sets [policy].ask_commands or refuse_commands but failed to parse",
+        "kit gate-bash: .kit.toml sets [policy].ask_commands, refuse_commands or admin_hosts but failed to parse",
       format,
       baseOutcome: "deny",
     });
@@ -127,11 +144,11 @@ export async function maybeAskGateBash(
   }
   if (await refuseByProjectRule(commands, rules.refuse, { format, actor, cwd })) return true;
   for (const command of commands) {
-    const matched = matchAskCommand(command, rules.ask);
-    if (!matched) continue;
+    const ask = askFor(command, rules);
+    if (!ask) continue;
     const reply = resolveGateAskReply({
       command,
-      reason: `kit gate-bash: command matches [policy].ask_commands ("${matched}")`,
+      reason: `kit gate-bash: ${ask.reason}`,
       format,
       baseOutcome: "allow",
       configuredOutcome: "ask",
@@ -139,7 +156,7 @@ export async function maybeAskGateBash(
     await auditAskDecision(cwd, reply.outcome === "ask" ? "gate-ask" : "gate-ask-denied", {
       command_hash: reply.commandHash,
       channel: reply.channel,
-      matched_pattern: matched,
+      matched_pattern: ask.rule,
       ...actor,
     });
     return emitAskReply(reply);

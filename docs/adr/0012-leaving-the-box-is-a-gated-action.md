@@ -3,7 +3,7 @@ id: ADR-0012
 title: Leaving the box is a gated action — what an agent sends past the machine and the repository
 status: accepted
 owner: gates
-enforced_by: [src/install-gate-irreversible.test.ts, src/gh-token-actions.test.ts, src/gh-token-actions-access.test.ts, src/install-gate-token-reads.test.ts, src/install-gate-exfil.test.ts, src/install-gate-remote-pin.test.ts, src/broker/gates.test.ts, src/broker/fetch-tool.test.ts, src/gate-egress-codex.test.ts]
+enforced_by: [src/install-gate-irreversible.test.ts, src/gh-token-actions.test.ts, src/gh-token-actions-access.test.ts, src/install-gate-token-reads.test.ts, src/install-gate-exfil.test.ts, src/install-gate-remote-pin.test.ts, src/broker/gates.test.ts, src/broker/fetch-tool.test.ts, src/gate-egress-codex.test.ts, src/install-gate-cloud-access.test.ts, src/gate-admin-hosts.test.ts]
 ---
 
 # ADR-0012: leaving the box is a gated action
@@ -101,6 +101,20 @@ payload on stdin.
   and `gh pr create` stay allowed. The tests are `src/gh-token-actions.test.ts` and
   `src/gh-token-actions-access.test.ts`.
 
+- **Class 5, outside the forge, partly: long-lived cloud keys and administrator grants**
+  (`src/install-gate-cloud-access.ts`). Measured on 2026-12-26; each exited 0 on `main` before this
+  line and exits 2 now: `aws iam create-access-key`, `gcloud iam service-accounts keys create`,
+  `az ad sp create-for-rbac`, `az ad app credential reset`, `aws iam create-user`,
+  `aws iam attach-user-policy` with `AdministratorAccess`,
+  `gcloud projects add-iam-policy-binding … --role roles/owner` and
+  `az role assignment create --role Owner`. A role or policy in a variable is refused too. The file
+  lists the other forms and what it does not read. The test is
+  `src/install-gate-cloud-access.test.ts`.
+- **Class 5, a write to an administrative web service the project names**
+  (`src/gate-admin-hosts.ts`). With `[policy].admin_hosts = ["api.stripe.com"]` in `.kit.toml`,
+  `curl -X DELETE https://api.stripe.com/v1/customers/c1` asks a person through the harness
+  (ADR-0010) and is refused where nobody can answer. The project names the hosts, since `curl -X
+  POST` is also how many services are read. The test is `src/gate-admin-hosts.test.ts`.
 - **The forge token, printed another way, for every harness** (`src/install-gate-token-reads.ts`).
   `gate-bash` refuses printing a forge token as it refuses `gh auth token`. Measured on 2026-12-18
   with the built `kit gate-bash` and a Claude Code payload; each exited 0 on `main` before this line
@@ -187,18 +201,14 @@ written.
   `fastlane pilot upload`, `fastlane supply`, `xcrun altool --upload-app` and
   `xcrun iTMSTransporter -m upload`. A lane the project names itself (`fastlane ios release`) says
   nothing in the command: what it does is in the `Fastfile`, which no gate reads.
-- **Class 5, long-lived cloud keys** (2026-12-21): `aws iam create-access-key`,
-  `gcloud iam service-accounts keys create`, `az ad sp create-for-rbac` and
-  `az ad app credential reset`.
-- **Class 5, cloud owner and administrator grants** (2026-12-21): `aws iam create-user`,
-  `aws iam attach-user-policy` with `AdministratorAccess`,
-  `gcloud projects add-iam-policy-binding … --role roles/owner` and
-  `az role assignment create --role Owner`. `src/install-gate-cloud.ts` reads `aws`, `sam` and
-  `terraform` for deletions and skipped approvals only; it reads no `gcloud` or `az` command, so
-  `gcloud projects delete` and `az group delete` pass too.
-- **Class 5, a write to an administrative web service** (2026-12-21): a `curl` with `-X POST`,
-  `PATCH` or `DELETE` to an admin API, for example `curl -X DELETE https://api.stripe.com/v1/customers/c1`.
-  No project setting names such services yet. With the opt-in, `gate-egress` refuses the host when it
+- **Class 5, cloud keys and grants made another way** (2026-12-26): a policy in a file
+  (`aws iam put-user-policy … --policy-document file://p.json`), `aws iam add-user-to-group`, an SDK,
+  and other providers. `gcloud projects delete` and `az group delete` pass too:
+  `src/install-gate-cloud.ts` reads deletions by `aws` and `sam` only.
+- **Class 5, a write to an administrative web service the project does not name** (2026-12-21): a
+  `curl` with `-X POST`, `PATCH` or `DELETE` to an admin API, for example
+  `curl -X DELETE https://api.stripe.com/v1/customers/c1` with no `[policy].admin_hosts`, and a write
+  from a script file or a program's own code even with it. With the opt-in, `gate-egress` refuses the host when it
   is outside the signed scope; inside the scope it does not tell a write from a read.
 - **Class 1, an agent-to-agent room** (2026-12-21): `coffeehouse share`, and a `curl -X POST` of a
   message to a room's host, pass `gate-bash`. The first run through `npx` is refused by package

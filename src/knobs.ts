@@ -114,6 +114,11 @@ export const KNOBS: KnobGroup[] = [
         desc: "the project's own refused commands: command, message, and cases it must refuse and allow",
       },
       {
+        name: "[policy].admin_hosts",
+        kind: "config",
+        desc: 'administrative web services; an agent\'s write to one asks a person (e.g. ["api.stripe.com"])',
+      },
+      {
         name: "[policy.agent_writes]",
         kind: "config",
         desc: 'pre-authorize specific agent vendor ops (e.g. sentry = ["resolve_issue"])',

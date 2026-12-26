@@ -128,6 +128,16 @@ function refusedCommandItems(config: Config): PostureItem[] {
   );
 }
 
+function adminHostItems(config: Config): PostureItem[] {
+  return (config.policy?.admin_hosts ?? []).map((host) =>
+    configItem(
+      `policy.admin_hosts.${host}`,
+      `A write to ${host} from an agent's shell command does not run without a person's approval.`,
+      "policy.admin_hosts",
+    ),
+  );
+}
+
 function agentWriteItems(config: Config): PostureItem[] {
   const writes = Object.entries(config.policy?.agent_writes ?? {});
   return writes
@@ -220,6 +230,7 @@ function configRules(config: Config): PostureItem[] {
     ...switches,
     ...agentWriteItems(config),
     ...refusedCommandItems(config),
+    ...adminHostItems(config),
     ...coolingItems(config),
     ...accessItems(config),
     ...limitItems(config),

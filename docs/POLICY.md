@@ -156,5 +156,20 @@ are read through. A rule needs at least one case on each side, or `.kit.toml` do
 `.kit.toml` that sets the key and does not load refuses every command. `kit check` runs the cases and fails
 when one no longer holds. `[policy].ask_commands` uses the same matching and asks a person instead.
 
-Limits: a word held in a shell variable (`make $x`) is not matched, and `.kit.toml` is unsigned, so an
+### Administrative web services: `[policy].admin_hosts`
+
+```toml
+[policy]
+admin_hosts = ["api.stripe.com", "*.admin.example"]
+```
+
+When an agent's shell command writes to a named host, `kit gate-bash` asks a person, and refuses where nobody
+can answer (CI, a headless session, an agent without a permission prompt). A write is any method but `GET`,
+`HEAD` and `OPTIONS`, or a request with a body. kit reads `curl`, `wget`, httpie and PowerShell's web cmdlets.
+It does not see a URL in a variable, a script file, a program's own requests or a service's own CLI; name that
+CLI in `ask_commands`.
+
+### Limits
+
+A word held in a shell variable (`make $x`) is not matched, and `.kit.toml` is unsigned, so an
 agent that can edit it can remove a rule. The change shows in the diff.
