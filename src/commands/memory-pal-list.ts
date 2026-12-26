@@ -28,6 +28,13 @@ function openListDb(): { db: ReturnType<typeof openMemoryDb>; readOnly: boolean 
   }
 }
 
+/** Above the open list: sessions that wait for the person now (src/waiting.ts). */
+function printWaiting(status: string): void {
+  const waiting = status === "open" ? countWaiting() : 0;
+  if (waiting > 0)
+    console.log(`${c.bold}${waiting}${c.reset} agent session(s) wait for your answer: kit waiting`);
+}
+
 function renderItems(
   items: PendingAction[],
   status: string,
@@ -38,9 +45,7 @@ function renderItems(
     console.log(JSON.stringify(items));
     return true;
   }
-  const waiting = status === "open" ? countWaiting() : 0;
-  if (waiting > 0)
-    console.log(`${c.bold}${waiting}${c.reset} agent session(s) wait for your answer: kit waiting`);
+  printWaiting(status);
   if (!items.length) {
     console.log(`${c.dim}no ${status} action items${c.reset}`);
     return true;
