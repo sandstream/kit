@@ -299,6 +299,7 @@ export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
     operation: "security-advisories-accept",
   },
   { command: "security", subcommand: "clear-cache", operation: "security-clear-cache" },
+  { command: "waiting", subcommands: ["on", "off", "done"], operation: "waiting-write" },
   {
     command: "security",
     subcommand: "incoming",

@@ -210,6 +210,9 @@ export const MUTATING_COMMANDS: readonly CommandCase[] = [
   mutation("pr-worker install", "pr-worker-write", "pr-worker", "install", "codex"),
   mutation("pr-worker remove", "pr-worker-write", "pr-worker", "remove", "codex"),
   mutation("pr-worker run", "pr-worker-write", "pr-worker", "run", "x-codex"),
+  mutation("waiting on", "waiting-write", "waiting", "on"),
+  mutation("waiting off", "waiting-write", "waiting", "off"),
+  mutation("waiting done", "waiting-write", "waiting", "done", "1"),
   mutation("watch install", "watch-install", "watch", "install"),
   mutation("worktree-gates", "worktree-gates", "worktree-gates"),
   mutation("setup", "setup", "setup"),
@@ -293,6 +296,8 @@ export const PURE_READ_COMMANDS = [
 export const READ_INVOCATIONS: readonly string[][] = [
   ["review"],
   ["review", "--json"],
+  ["waiting"],
+  ["waiting", "--all"],
   ["review", "verify-receipt"],
   ["add", "--list"],
   ["adr"],
