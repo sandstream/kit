@@ -85,7 +85,7 @@ describe("install gate: cloud deletions and skipped infrastructure approval", ()
     });
   }
 
-  it("reads only aws, sam and terraform", () => {
+  it("reads no gcloud or az deletion", () => {
     assert.equal(cloudIrreversible("gcloud", ["projects", "delete", "p"]), null);
     assert.equal(cloudIrreversible("az", ["group", "delete", "-n", "g"]), null);
   });

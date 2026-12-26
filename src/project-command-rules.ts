@@ -22,6 +22,7 @@
  * can edit it can remove a rule; the change shows in the diff. Pure, except `checkRefusalRules`'s read.
  */
 import { z } from "zod";
+import { adminHostsShape } from "./gate-admin-hosts.js";
 import { readThroughCarriers } from "./gate-bash-carriers.js";
 import { bin } from "./install-gate-hooks.js";
 import type { SecurityCheckResult } from "./security-types.js";
@@ -30,6 +31,7 @@ const text = z.string().trim().min(1);
 
 /** The `[policy]` keys this module reads, for the config schema. */
 export const projectCommandShape = {
+  ...adminHostsShape,
   ask_commands: z.array(z.string()).optional(),
   refuse_commands: z
     .array(
@@ -53,6 +55,7 @@ export interface RefusalRule {
 }
 
 export interface ProjectCommandRules {
+  admin_hosts?: string[];
   ask_commands?: string[];
   refuse_commands?: RefusalRule[];
 }

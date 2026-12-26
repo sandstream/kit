@@ -69,7 +69,7 @@ const NETWORK_TOOLS = new Set([
 const HTTPIE = new Set(["http", "https", "xh", "xhs", "httpie"]);
 
 /** The normalised host a word names, read as a URL or a bare host; null when it names none. */
-function hostOf(word: string): string | null {
+export function hostOf(word: string): string | null {
   const bare = word
     .replace(/^tcp[46]?(?:-connect)?:/i, "")
     .replace(/^\[?([^\]]*:[^\]]*:[^\]]*)\]?$/, "[$1]");

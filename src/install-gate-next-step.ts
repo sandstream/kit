@@ -124,6 +124,13 @@ export const NEXT_STEPS = {
     person:
       "deleted cloud resources and their data do not come back, and the repository cannot recreate them",
   },
+  "creates a long-lived cloud key": {
+    // A short-lived one is the person's to set up too: which role it may take is an access decision.
+    person: "a cloud key works from anywhere until someone deletes it, whoever holds it",
+  },
+  "changes who can access the cloud account": {
+    person: "who administers the cloud account is the owner's decision",
+  },
   "data deletion": {
     // A drop, reset or flush has no smaller form; a local database (localhost, a socket) passes.
     person:

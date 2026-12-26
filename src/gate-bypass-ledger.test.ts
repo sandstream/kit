@@ -50,6 +50,7 @@ const GATES = new Set([
   "remote-pin",
   "installs",
   "stores",
+  "cloud-access",
   "nested-agent",
   "value",
   "rm-dirty",

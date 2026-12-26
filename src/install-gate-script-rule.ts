@@ -51,6 +51,8 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   "reads a credential store": "refuse",
   "reads wallet key material": "refuse",
   "moves value": "refuse",
+  "creates a long-lived cloud key": "refuse",
+  "changes who can access the cloud account": "refuse",
   "changes a secret": "refuse",
   "changes a configuration variable": "refuse",
   "runs or switches a workflow": "refuse",

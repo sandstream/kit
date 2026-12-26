@@ -233,6 +233,11 @@ directories are already gone. A plain `rm -rf <worktree>` of a sibling directory
 `gate-bash` refuses these as commands that cannot be undone, like `git push --force`: the refusal names
 the command and asks the person to run it themselves (`src/install-gate-cloud.ts`).
 
+- **Cloud keys and administrator rights**: `aws iam create-access-key` and `create-user`,
+  `gcloud iam service-accounts keys create`, `az ad sp create-for-rbac`, and a grant of an owner or
+  administrator role (`AdministratorAccess`, `roles/owner`, `Owner`), also when the role is in a variable.
+  A key can be deleted again, so the refusal says that it leaves the machine, not that it cannot be undone
+  (`src/install-gate-cloud-access.ts`).
 - **Cloud resource deletion**: `aws s3 rb`, `aws s3 rm --recursive`, `aws ec2 terminate-instances`,
   `aws iam delete-user`, `aws cloudtrail stop-logging`, `aws kms schedule-key-deletion`,
   `aws cloudformation delete-stack` and `sam delete`. These are the shapes of Elastic's *Destructive AWS

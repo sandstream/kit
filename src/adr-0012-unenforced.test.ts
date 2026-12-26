@@ -59,14 +59,13 @@ describe("ADR-0012: what kit does not enforce", () => {
     );
   });
 
-  it("names the cloud keys, cloud grants, admin writes, rooms and custom lanes that pass", () => {
+  it("names the grants in a file, unnamed admin services, rooms and custom lanes that pass", () => {
     const open: Array<[string, RegExp]> = [
-      ["aws iam create-access-key --user-name ci", /long-lived cloud keys[^]*create-access-key/],
       [
-        "gcloud projects add-iam-policy-binding p --member user:a@other.example --role roles/owner",
-        /administrator grants[^]*add-iam-policy-binding/,
+        "aws iam put-user-policy --user-name x --policy-name p --policy-document file://p.json",
+        /made another way[^]*file:\/\/p\.json/,
       ],
-      ["az role assignment create --assignee x --role Owner", /administrator grants[^]*az role/],
+      ["aws iam add-user-to-group --user-name x --group-name g", /made another way[^]*add-user/],
       [
         "curl -X DELETE https://api.stripe.com/v1/customers/c1",
         /administrative web service[^]*api\.stripe\.com/,

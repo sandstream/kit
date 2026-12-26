@@ -59,6 +59,8 @@ const PROBES: Record<RefusalClass, Probe> = {
   "app store submission": { command: "eas submit -p ios --latest" },
   "package publish": { command: "npm publish" },
   "cloud resource deletion": { command: "aws s3 rb s3://example-bucket" },
+  "creates a long-lived cloud key": { command: "aws iam create-access-key --user-name ci" },
+  "changes who can access the cloud account": { command: "aws iam create-user --user-name x" },
   "overwrites a disk": { command: "dd if=/dev/zero of=/dev/sdz" },
   "answers a permission prompt": {
     command: "orca orchestration approve --dispatch d --prompt p --reason ok",

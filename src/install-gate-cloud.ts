@@ -13,31 +13,19 @@
  * terraform's own "Enter a value: yes" question; without it terraform asks the person itself.
  *
  * Allowed on purpose: every read (`aws s3 ls`, `terraform plan`), a single-object `aws s3 rm`, and
- * dry runs (`--dryrun`, `--dry-run`). Not covered: `gcloud` and `az` deletions, which were not
- * measured, OpenTofu (`tofu`), and approval skipped another way (`TF_CLI_ARGS`, `yes |`, applying
- * a saved plan file). Database drops, resets and flushes given to a database client (`psql -c`,
+ * dry runs (`--dryrun`, `--dry-run`). Cloud keys and administrator grants, also by `gcloud` and
+ * `az`, are read in `install-gate-cloud-access`. Not covered: deletions by `gcloud` and `az`, which
+ * were not measured, OpenTofu (`tofu`), and approval skipped another way (`TF_CLI_ARGS`, `yes |`,
+ * applying a saved plan file). Database drops, resets and flushes given to a database client (`psql -c`,
  * `dropdb`, `redis-cli FLUSHALL`, `prisma migrate reset`, …), `neonctl branches delete` and
  * `kubectl delete namespace` are read in `install-gate-data`.
  */
+import { AWS_VALUE_OPTIONS, cloudAccess, leadingWords } from "./install-gate-cloud-access.js";
 import type { Irreversible } from "./install-gate-irreversible.js";
 import type { RefusalClass } from "./install-gate-next-step.js";
 
 const CLOUD_DELETE = "cloud resource deletion";
 const IAC_APPROVE = "infrastructure change with approval skipped";
-
-/** AWS CLI global options that take a value, so their value is not read as the service. */
-const AWS_VALUE_OPTIONS = new Set([
-  "--profile",
-  "--region",
-  "--output",
-  "--endpoint-url",
-  "--query",
-  "--color",
-  "--ca-bundle",
-  "--cli-read-timeout",
-  "--cli-connect-timeout",
-  "--cli-binary-format",
-]);
 
 /** The measured AWS deletions, by service. `s3 rm` counts only with `--recursive`. */
 const AWS_DELETES = new Map<string, Set<string>>([
@@ -54,20 +42,9 @@ const AWS_DELETES = new Map<string, Set<string>>([
 const GO_TRUE = new Set(["1", "t", "T", "TRUE", "true", "True"]);
 
 /** The CLIs this module reads; `install-gate-irreversible` routes their words here. */
-export const CLOUD_CLIS = new Set(["aws", "sam", "terraform"]);
+export const CLOUD_CLIS = new Set(["aws", "sam", "terraform", "gcloud", "az"]);
 
 const hit = (kind: RefusalClass, named: string): Irreversible => ({ kind, named });
-
-/** The first `n` words that are not options, skipping the values of `valueOptions`. */
-function leadingWords(args: string[], n: number, valueOptions = new Set<string>()): string[] {
-  const words: string[] = [];
-  for (let i = 0; i < args.length && words.length < n; i++) {
-    const a = args[i]!;
-    if (!a.startsWith("-")) words.push(a);
-    else if (valueOptions.has(a)) i++;
-  }
-  return words;
-}
 
 function aws(args: string[]): Irreversible | null {
   const [service = "", operation = ""] = leadingWords(args, 2, AWS_VALUE_OPTIONS);
@@ -96,8 +73,10 @@ function terraform(args: string[]): Irreversible | null {
   return args.some(autoApprove) ? hit(IAC_APPROVE, `terraform ${sub} -auto-approve`) : null;
 }
 
-/** The cloud command in `head args` that cannot be undone, or null. */
+/** The cloud command in `head args` that cannot be undone or that hands out access, or null. */
 export function cloudIrreversible(head: string, args: string[]): Irreversible | null {
+  const access = cloudAccess(head, args);
+  if (access) return access;
   if (head === "aws") return aws(args);
   if (head === "sam") return sam(args);
   return head === "terraform" ? terraform(args) : null;
