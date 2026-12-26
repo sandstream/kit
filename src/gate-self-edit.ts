@@ -56,6 +56,7 @@ import {
   systemSettingsCommandRefusal,
   systemSettingsWriteRefusal,
 } from "./gate-self-edit-system.js";
+import { withoutBlockWords } from "./install-gate-block-words.js";
 import { removedWithFolder, unwrappedWords } from "./gate-self-edit-folder.js";
 import {
   type LaunchWriteContext,
@@ -371,7 +372,7 @@ function cmdBase(word: string): string {
 function commandWord(segment: string): string {
   const [first] = unwrappedWords(segment) ?? [];
   if (first !== undefined && !WRAPPER_WORDS.has(cmdBase(first))) return cmdBase(first);
-  for (const word of segment.trim().split(/\s+/)) {
+  for (const word of withoutBlockWords(segment).split(/\s+/)) {
     if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(word)) continue;
     const name = cmdBase(word);
     if (WRAPPER_WORDS.has(name)) continue;
@@ -450,9 +451,8 @@ function collectReadOnlySedExprs(args: readonly string[]): string[] | null {
 }
 
 /**
- * True when a `sed` segment may mutate a file or execute commands. Fail-closed: only allow known
- * read-only flags and print/quit/delete-from-stdout commands; anything else (`-i`, `-f`, `w`, `e`,
- * `s`, unparseable quoting) is treated as mutating.
+ * True when a `sed` segment may change a file or run commands. Fail-closed: only known read-only
+ * flags and print/quit/delete-from-stdout commands pass; `-i`, `-f`, `w`, `e`, `s`, … do not.
  */
 function sedMayWrite(segment: string): boolean {
   const tokens = unwrappedWords(segment);

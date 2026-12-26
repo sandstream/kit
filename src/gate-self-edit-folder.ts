@@ -11,6 +11,7 @@
  * and passes.
  */
 import { basename, dirname, resolve } from "node:path";
+import { withoutBlockWords } from "./install-gate-block-words.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import { shellSplit } from "./utils/shellSplit.js";
 
@@ -57,7 +58,7 @@ function takes(path: string, file: string): boolean {
  */
 export function unwrappedWords(segment: string): string[] | null {
   try {
-    const all = shellSplit(segment.trim());
+    const all = shellSplit(withoutBlockWords(segment));
     const start = all.findIndex((w) => !/^[A-Za-z_]\w*=/.test(w));
     return start < 0 ? [] : [...unwrapCommandWrappers(all.slice(start)).argv];
   } catch {

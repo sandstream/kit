@@ -76,6 +76,12 @@ export function shellBackticks(text: string): BacktickSpan[] {
 /** Commands that print, search or send their arguments, and run and store none of them. */
 const DATA_COMMAND =
   /^(?:echo|printf(?!\s+-)|grep|rg|cat|head|tail|wc|jq|cd|true|git\s+(?:commit|tag)|gh\s+(?:api|pr|issue|release))(?=\s|$)/;
+/**
+ * Commands that may stand beside those: `git add -A && git commit -m '…'`. Without a quote such a
+ * stage holds none of the text, and one that no pipe feeds is not given it.
+ */
+const BESIDE =
+  /^(?:git|npm|pnpm|yarn|node|ls|mkdir|touch|false|set|pwd|sleep|date|test|\[|kit)(?=\s|$)[^'"]*$/;
 const DISCARDS = /(?:[12&]?>\s*\/dev\/null|2>&1)(?=[\s;|&]|$)/y;
 
 /**
@@ -84,14 +90,18 @@ const DISCARDS = /(?:[12&]?>\s*\/dev\/null|2>&1)(?=[\s;|&]|$)/y;
  *
  * Single quotes alone do not say so: `bash -c '…'`, `eval`, `trap`, a git alias or a file written
  * now and run later all run such text. So the answer is no as soon as any stage is not one of
- * `DATA_COMMAND`, a file is written or read by a redirect, or an unquoted character could make this
+ * `DATA_COMMAND` or `BESIDE`, a file is written or read by a redirect, or an unquoted character could make this
  * scan lose track: a substitution or `${`, `$'…'`, grouping, a comment, or a quote left open.
  */
 export function substitutesNothing(text: string): boolean {
   if (!text.includes("'")) return false;
-  const stages: string[] = [];
   let from = 0;
+  let fed = false;
   let plain = true;
+  const stage = (end: number) => {
+    const own = text.slice(from, end).trim();
+    plain &&= !own || DATA_COMMAND.test(own) || (!fed && BESIDE.test(own));
+  };
   const closed = scanText(text, (i, quoted) => {
     const c = text[i]!;
     if (c === "`" || (c === "$" && /[({'"]/.test(text[i + 1] ?? ""))) plain = false;
@@ -100,11 +110,14 @@ export function substitutesNothing(text: string): boolean {
     if (DISCARDS.test(text)) return DISCARDS.lastIndex;
     if (/[<>(){}#]/.test(c)) plain = false;
     if (/[;|&\n]/.test(c)) {
-      stages.push(text.slice(from, i));
+      // `|&` and a pipe that ends its line still feed what comes after them.
+      const goesOn = fed && !text.slice(from, i).trim();
+      stage(i);
+      fed = goesOn || (c === "|" && text[i - 1] !== "|" && text[i + 1] !== "|");
       from = i + 1;
     }
     return undefined;
   });
-  stages.push(text.slice(from));
-  return plain && closed && stages.every((s) => !s.trim() || DATA_COMMAND.test(s.trim()));
+  stage(text.length);
+  return plain && closed;
 }

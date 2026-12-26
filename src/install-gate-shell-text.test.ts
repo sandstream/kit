@@ -26,6 +26,10 @@ describe("shellBackticks", () => {
 const RUN: string[] = [
   `bash -c 'echo $(${PUSH})'`,
   `eval 'echo $(${PUSH})'`,
+  `echo '\`${PUSH}\`' | node`,
+  `echo '\`${PUSH}\`' |& node`,
+  `echo '\`${PUSH}\`' |\nnode`,
+  `git push --receive-pack='\`${PUSH}\`' origin x`,
   `X='$(${PUSH})'; eval "$X"`,
   `echo 'echo $(${PUSH})' | bash`,
   `echo 'echo $(${PUSH})' | $SHELL`,
@@ -53,6 +57,8 @@ const RUN: string[] = [
 ];
 
 const TEXT: string[] = [
+  `git add -A && git commit -m 'never \`${PUSH}\`' && git push -u origin x`,
+  `npm test; git commit -m 'never \`${PUSH}\`'`,
   `echo '$(${PUSH})'`,
   `echo '$(${PUSH})' >/dev/null 2>&1`,
   `printf '%s\\n' 'never \`${PUSH}\`'`,

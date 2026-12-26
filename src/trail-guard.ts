@@ -28,6 +28,7 @@
  * That boundary is external anchoring (`kit audit anchor --external`).
  */
 import { basename, isAbsolute, relative, resolve } from "node:path";
+import { withoutBlockWords } from "./install-gate-block-words.js";
 import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 
 /** Trail files in a project root. */
@@ -98,7 +99,7 @@ function namesTrail(segment: string, home: string): boolean {
 
 /** The first command word of a segment, past variable assignments and wrappers, lower-cased. */
 function commandWord(segment: string): string {
-  const words = segment.trim().split(/\s+/);
+  const words = withoutBlockWords(segment).split(/\s+/);
   const start = words.findIndex((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
   const { argv, unverifiable } = unwrapCommandWrappers(words.slice(Math.max(0, start)));
   // `xargs rm`: the options of `xargs` are not placed, so any changing word after it counts.

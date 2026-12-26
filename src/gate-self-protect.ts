@@ -23,6 +23,7 @@ import { approvalCommandRefusal } from "./gate-self-edit-approvals-shell.js";
 import { gateSettingsCommandRefusal } from "./gate-self-edit.js";
 import { GIT_HOOK_FILES } from "./install-gate-hooks.js";
 import { UNREADABLE_NESTING, UnreadableNesting } from "./install-gate-nested-budget.js";
+import { nestedPrograms } from "./install-gate-nested-programs.js";
 import { commandScripts } from "./install-gate-script-files.js";
 import { asScriptFile } from "./install-gate-script-rule.js";
 import { shellRunTexts } from "./install-gate.js";
@@ -42,7 +43,7 @@ export interface SelfProtectRefusal {
 /** The command and every command a shell runs inside it, or null when kit cannot read them all. */
 function runTexts(command: string): string[] | null {
   try {
-    return [command, ...shellRunTexts(command)];
+    return [...new Set([command, ...shellRunTexts(command), ...nestedPrograms(command)])];
   } catch (err) {
     if (err instanceof UnreadableNesting) return null;
     throw err;
@@ -79,9 +80,10 @@ function textRefusal(command: string, cwd: string, home: string): SelfProtectRef
     if (trail) return { reason: trail, refusal: "changes kit's trail" };
     const wiring = gateSettingsCommandRefusal(text, cwd, home);
     if (wiring) return { reason: wiring, refusal: "changes the gate's own wiring" };
+    const approval = approvalCommandRefusal(text, cwd);
+    if (approval) return { reason: approval, refusal: "changes who must approve" };
   }
-  const approval = approvalCommandRefusal(command, cwd);
-  return approval ? { reason: approval, refusal: "changes who must approve" } : null;
+  return null;
 }
 
 /**

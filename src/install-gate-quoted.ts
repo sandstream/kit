@@ -112,8 +112,11 @@ function runnerEnds(text: string): number[] {
   return ends;
 }
 
-/** Each quoted command string that `command` hands to a shell. */
-export function quotedCommandBodies(command: string): string[] {
+/**
+ * Each quoted command string that `command` hands to a shell. Without `hereStrings`, the operand of
+ * `<<<` is left out: it is a program only where a shell reads it (`hereStringPrograms`).
+ */
+export function quotedCommandBodies(command: string, hereStrings = true): string[] {
   const reader = new QuotedReader(command);
   // `sh -c '…'` / `bash -lc "…"` / `bash -euo pipefail -c $'…'`. Tied to a shell name, not to any
   // `-c`: a bare `-c` in another command's quoted argument (`git commit -m "…-c…"`) is not a shell.
@@ -126,7 +129,7 @@ export function quotedCommandBodies(command: string): string[] {
   // `eval '…'` / `xargs "…"`; the unquoted form is handled by SHELL_KEYWORDS stripping.
   reader.after(/\b(?:eval|xargs)\s+['"]/g);
   // A here-string: `bash <<< "npm i evil"`.
-  reader.after(/<<<\s*['"]/g);
+  if (hereStrings) reader.after(/<<<\s*['"]/g);
   // `npm exec -c '…'`, `pnpm dlx --call="…"`: the runner path itself gates nothing positional here
   // (hasExecCallFlag), so the package is seen only through this string.
   const ends = runnerEnds(command);
