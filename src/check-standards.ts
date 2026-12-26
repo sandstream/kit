@@ -1,6 +1,7 @@
 /** Evaluate standards measurements against thresholds and accepted baseline magnitudes. */
 import { BASELINE_FILE } from "./baseline.js";
 import { scanGeneral, type GeneralScan } from "./standards-general-scan.js";
+import { describeHotspots, rankHotspots, readHistory, type History } from "./standards-hotspots.js";
 import type { SuppressionFinding } from "./standards-suppressions.js";
 import {
   freshStructure,
@@ -218,6 +219,28 @@ export interface CheckStandardsOptions {
   };
   /** Injected pre-computed scan (tests / reuse). Falls back to running the tools. */
   scan?: GeneralScan;
+  /** Injected git history for the hotspots row. An injected scan without it gives no such row. */
+  history?: History;
+}
+
+/** Where to start: hard files that change often (standards-hotspots.ts). Never a finding. */
+async function hotspotResults(
+  scan: GeneralScan["complexity"],
+  cwd: string,
+  limits: StandardsThresholds,
+  given: CheckStandardsOptions,
+): Promise<StandardsCheckResult[]> {
+  if (scan.didNotRun) return [];
+  const history = given.history ?? (given.scan ? null : await readHistory(cwd));
+  if (!history) return [];
+  const code = scan.findings
+    .map((finding) => ({ ...finding, file: REL(cwd, finding.file).replaceAll("\\", "/") }))
+    .filter((finding) => !TEST_FILE.test(finding.file));
+  const row = describeHotspots(rankHotspots(code, history.commits, limits), history.shallow);
+  if (!row) return [];
+  return [
+    { category: "standards", dimension: "general", name: "hotspots", status: "skip", ...row },
+  ];
 }
 
 function complexityResult(
@@ -410,6 +433,7 @@ export async function checkStandards(
     duplicationResult(scan.duplication, t, opts.baseline, enforce),
     sizeResult(scan.size, cwd, t, opts.baseline, enforce),
     suppressionResult(scan.suppressions, opts.baseline, enforce),
+    ...(await hotspotResults(scan.complexity, cwd, t, opts)),
   ];
 }
 
