@@ -8,6 +8,7 @@ import { getCanonicalProjectRoot } from "../memory/canonical-root.js";
 import { scanPlanFiles, syncPlanFiles } from "../memory/plan-track.js";
 import { palList, pendingActionOrigin, type PendingAction } from "../memory/pal.js";
 import { sanitizeForPrompt } from "../memory/injection.js";
+import { countWaiting } from "../waiting.js";
 import { palByPriority } from "../memory/pal-priority.js";
 
 function openListDb(): { db: ReturnType<typeof openMemoryDb>; readOnly: boolean } | null {
@@ -27,6 +28,13 @@ function openListDb(): { db: ReturnType<typeof openMemoryDb>; readOnly: boolean 
   }
 }
 
+/** Above the open list: sessions that wait for the person now (src/waiting.ts). */
+function printWaiting(status: string): void {
+  const waiting = status === "open" ? countWaiting() : 0;
+  if (waiting > 0)
+    console.log(`${c.bold}${waiting}${c.reset} agent session(s) wait for your answer: kit waiting`);
+}
+
 function renderItems(
   items: PendingAction[],
   status: string,
@@ -37,6 +45,7 @@ function renderItems(
     console.log(JSON.stringify(items));
     return true;
   }
+  printWaiting(status);
   if (!items.length) {
     console.log(`${c.dim}no ${status} action items${c.reset}`);
     return true;

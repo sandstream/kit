@@ -691,6 +691,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
   upstream: ["--enforce", "--json"],
   usage: ["--deep", "--json", "--markdown", "--prove", "--tab"],
   "verify-provenance": ["--bundle", "--identity", "--issuer", "--offline", "--trusted-root"],
+  waiting: ["--all", "--json"],
   watch: ["--force", "--hour", "--json", "--minute", "--no-pal", "--target"],
   whoami: ["--json"],
   "worktree-gates": [],

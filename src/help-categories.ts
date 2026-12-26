@@ -76,6 +76,7 @@ export const HELP_CATEGORIES: [string, string[]][] = [
     "Agents & memory",
     [
       "memory",
+      "waiting",
       "agent-config",
       "agent-text",
       "mcp",

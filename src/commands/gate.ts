@@ -595,4 +595,4 @@ async function gateEachCommand(
   return { checked, notes, notices };
 }
 
-export { auditGateDeny, gateDeny, readHookPayload };
+export { auditGateDeny, gateDeny, gateEachCommand, readHookPayload };

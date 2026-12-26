@@ -23,7 +23,15 @@ type Group = { matcher?: string; hooks: { command: string; onFailure?: string }[
 function project(t: TestContext, folder: ".claude" | ".codex"): { dir: string; home: string } {
   const dir = mkdtempSync(join(tmpdir(), "kit-mcp-gate-"));
   const home = mkdtempSync(join(tmpdir(), "kit-mcp-gate-home-"));
-  t.after(() => [dir, home].forEach((d) => rmTemp(d)));
+  // The hook command depends on ~/.kit/bin/kit, which another test file may write at the same time.
+  const real = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  Object.assign(process.env, { HOME: home, USERPROFILE: home });
+  t.after(() => {
+    for (const [name, value] of Object.entries(real))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    [dir, home].forEach((d) => rmTemp(d));
+  });
   mkdirSync(join(dir, folder));
   return { dir, home };
 }

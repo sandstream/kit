@@ -15,6 +15,9 @@ Nesting depth is the deepest level an `if`, loop, `switch`, `catch` or `?:` sits
 Each over-limit body is frozen like CCN, in `standards.nesting_metrics` and `standards.cognitive_metrics`, and may fall but not rise.
 Set project limits in `[standards.general]`.
 
+The `hotspots` row says where to start: the five files with the highest product of commits (six months of git, without merges and commits over 50 files) and weight of functions over a limit.
+It is advice. It is never a finding, does not count in the score and fails nothing. A shallow clone is named, because older commits are missing there.
+
 Without `--enforce`, new findings and incomplete analysis produce warnings.
 With `--enforce`, either condition fails the command.
 The JSON field `didNotRun` identifies incomplete evidence, including a tool that started but failed to complete.

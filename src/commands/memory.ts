@@ -1145,10 +1145,18 @@ async function promptHook(): Promise<boolean> {
   return true;
 }
 
+/** `kit waiting on`: which session waits for the person. Prints nothing. */
+async function waitingHook(harness: "claude" | "codex"): Promise<boolean> {
+  (await import("../waiting.js")).recordWaiting(harness, await readHookPayload());
+  return true;
+}
+
 /** Hook events whose handler needs nothing from memHook's own state. */
 const DIRECT_HOOKS = new Map<string, () => Promise<boolean>>([
   ["user-prompt-submit", promptHook],
   ["turn-end", async () => (await import("../memory/turn-end-needs.js")).runTurnEndHook()],
+  ["waiting", () => waitingHook("claude")],
+  ["waiting-codex", () => waitingHook("codex")],
 ]);
 
 async function memHook(): Promise<boolean> {

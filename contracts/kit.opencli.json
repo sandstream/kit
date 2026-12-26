@@ -4054,6 +4054,20 @@
       "x-kit-mcp": false,
       "x-kit-stability": "stable"
     },
+    "waiting": {
+      "kind": "command",
+      "summary": "Which agent sessions wait for you, what each one asks and how to get back to it (on | off | done <n>, --all, --json)",
+      "x-kit-accepted-flags": ["--all","--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "human",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "watch": {
       "kind": "command",
       "summary": "Daily watch: rank open security PRs by advisory severity and CI state, cache them for the status line (run|install|status)",

@@ -101,6 +101,7 @@
     "upstream": "experimental",
     "usage": "stable",
     "verify-provenance": "stable",
+    "waiting": "experimental",
     "watch": "stable",
     "whoami": "stable",
     "worktree-gates": "experimental"
@@ -415,6 +416,7 @@
     "usage",
     "verify-provenance",
     "version",
+    "waiting",
     "watch",
     "whoami",
     "worktree-gates"
