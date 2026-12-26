@@ -181,7 +181,11 @@ Deterministic, fail-closed, zero-LLM:
   `gate-mcp` (`src/gate-mcp.ts`) reads every MCP tool call the model makes, in Claude Code and Codex.
   It refuses arguments that hold a private key or a provider's token, with the detectors `kit check`
   runs over tracked files, and names the kind of secret, never the value. It refuses a forge tool
-  that merges, arms auto-merge or approves, by the tool's name after the server's. Not covered: an
+  that merges, arms auto-merge or approves, by the tool's name after the server's. A shell command in
+  the arguments (`command`, `cmd`, `commands` and their spellings, at any depth, and what Agentic
+  Crafting Table types into a terminal) goes through every rule of `gate-bash`
+  (`src/gate-mcp-commands.ts`). Not covered: a command under another name or typed a few characters
+  per call, an
   opaque bearer token or password, a JWT or a Google `AIza` key (public by design in client code),
   an encoded or split secret, a forge tool of another name, a merge through a generic GraphQL or
   HTTP tool, a call a widget makes itself (Codex's MCP Apps), what a server returns, and every other
