@@ -41,6 +41,24 @@ export function testsForChanged(changed, exists) {
   return out;
 }
 
+/**
+ * Tests of a list that must follow the tree: a new file, fragment or text anywhere can make one stale,
+ * and no changed file maps to them. From 2026-12-10 to 2026-12-22 they stopped over thirty pull request
+ * branches in CI. Together they take about a second, so every run has them.
+ */
+export const LIST_TESTS = [
+  "src/changelog-fragments.test.ts",
+  "src/areas.test.ts",
+  "src/review-protected-paths.test.ts",
+  "src/english-only.test.ts",
+];
+
+/** Everything the pre-push test step runs: the changed files' tests, then LIST_TESTS. */
+export function testsToRun(changed, exists) {
+  const lists = LIST_TESTS.map(compiledTestFor).filter((test) => exists(test));
+  return [...new Set([...testsForChanged(changed, exists), ...lists])];
+}
+
 // What the command surface is built from. #1652 added `kit insight wait` (src/commands/insight.ts,
 // src/cli.ts, docs/COMMANDS.md) and changed none of the tests below, so the changed-file mapping ran
 // none of them and main went red on three. Each path is one these tests import or read, or one the
@@ -100,6 +118,8 @@ export const SURFACE_SNAPSHOT_TESTS = [
   },
   { test: "src/flag-surface.test.ts" },
   { test: "src/flag-contracts.test.ts" },
+  { test: "src/help-categories.test.ts" },
+  { test: "src/read-only-surface-matrix.test.ts" },
   {
     test: "src/command-surface.test.ts",
     inputs: ["docs/CLI_STABILITY.md", "docs/MCP_TOOLS_GUIDE.md"],

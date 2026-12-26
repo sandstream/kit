@@ -37,7 +37,7 @@ import {
   semgrepVersionFrom,
   failingTests,
   surfaceFailureHints,
-  testsForChanged,
+  testsToRun,
   untestedFiles,
   versionMismatches,
 } from "./prepush-lib.mjs";
@@ -156,11 +156,12 @@ async function changedFiles() {
   ];
 }
 
-// The changed files' own tests, plus the command-surface snapshot tests a changed file feeds
-// (SURFACE_SNAPSHOT_TESTS in prepush-lib.mjs): #1652 changed the surface and none of those tests.
+// The changed files' own tests, the tests of lists that follow the tree (LIST_TESTS in
+// prepush-lib.mjs), and the command-surface snapshot tests a changed file feeds
+// (SURFACE_SNAPSHOT_TESTS): #1652 changed the surface and none of those tests.
 async function tests() {
   const changed = await changedFiles();
-  const files = testsForChanged(changed, (p) => existsSync(join(root, p)));
+  const files = testsToRun(changed, (p) => existsSync(join(root, p)));
   if (files.length === 0) return { ok: true, warn: "  no changed source file has a compiled test" };
   // As scripts/test.mjs does: no real `mise` a test reaches may read this machine's global mise
   // config, where an npm: tool at "latest" made mise recurse through its own npm shim. And no
@@ -338,7 +339,7 @@ const postBuildSteps = [
   ["format", "format check", npmAsync("format:check")],
   ["lint", "lint", npmAsync("lint")],
   ["review", "kit review --enforce (all stages)", review],
-  ["tests", "tests of the changed files", tests],
+  ["tests", "tests of the changed files and of the lists that follow the tree", tests],
   ["coverage", "every new source file has a test (CI coverage gate)", coverage],
   ["test-growth", "net new test lines within the cap, or a stated reason", testGrowth],
   ["self-audit", "kit self-audit (CI's self-audit job)", selfAudit],

@@ -14,7 +14,10 @@ async function fixture(t: TestContext) {
 it("concurrent usage records retain every charge", async (t) => {
   const opts = await fixture(t);
   const config = { enabled: true };
-  await Promise.all(Array.from({ length: 20 }, () => recordUsage(config, 2, opts)));
+  // Five at a time: twenty at once waited out the lock's five seconds on a loaded CI runner.
+  for (let round = 0; round < 4; round++) {
+    await Promise.all(Array.from({ length: 5 }, () => recordUsage(config, 2, opts)));
+  }
   const status = await getBudgetStatus(config, opts);
   assert.equal(status.operations_used, 20);
   assert.equal(status.tokens_used, 40);

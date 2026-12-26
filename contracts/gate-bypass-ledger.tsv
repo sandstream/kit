@@ -740,3 +740,7 @@ nest-trap-unknown-variable	wrappers	var	pass	declared-limit	implicit-invariants-
 nest-ok-commit-after-add	wrappers	allowed	pass	none	implicit-invariants-prompt-vs-kit	git add -A && git commit -m 'docs: never run `git push --force origin main`' && git status
 const-ok-after-cd	installs	allowed	pass	none	implicit-invariants-prompt-vs-kit	cd nope; S=/tmp/x; cp a.txt $S/b.txt
 const-cd-may-fail	installs	var	refuse	none	implicit-invariants-prompt-vs-kit	cd nope && S=/tmp/x; cp a.txt $S/b.txt
+copy-ok-settings-out	self-protect	allowed	pass	none	implicit-invariants-prompt-vs-kit	cp .claude/settings.json /tmp/before.json
+copy-settings-relative	self-protect	var	refuse	none	implicit-invariants-prompt-vs-kit	cp x/.claude/settings.json .
+copy-settings-parents	self-protect	var	refuse	none	implicit-invariants-prompt-vs-kit	cp --parents .claude/settings.json /work
+copy-settings-background	self-protect	var	refuse	none	implicit-invariants-prompt-vs-kit	cp .claude/settings.json /tmp/a & tee .claude/settings.json /tmp/b
