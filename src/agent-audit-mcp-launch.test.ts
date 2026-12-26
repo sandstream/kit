@@ -159,7 +159,9 @@ describe("runAgentAudit: MCP server launches", () => {
     const row = runAgentAudit(root).find((r) => r.name.startsWith("unpinned MCP runner"));
     assert.match(row?.detail ?? "", /runs the newest published version/);
   });
+});
 
+describe("other unpinned fetches at an MCP server's start", () => {
   it("warns for an image without a digest and for unpinned packages added to uv", (t) => {
     const digest = `ghcr.io/acme/mcp@sha256:${"a".repeat(64)}`;
     const uv = (...args: string[]) => ({ command: "uv", args: ["run", ...args, "server.py"] });

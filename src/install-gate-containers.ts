@@ -16,6 +16,7 @@
  * `--device`, a path or option the shell fills in later, and a remote engine (`docker -H`), which is
  * read as this machine. Read without execution. Pure.
  */
+import { posix } from "node:path";
 import type { DeployHit } from "./install-gate-deploys.js";
 
 export const CONTAINER_ENGINES = new Set(["docker", "podman", "nerdctl"]);
@@ -44,7 +45,8 @@ function verbArgs(args: string[]): { verb: string; rest: string[] } | null {
 
 /** The machine's side of a volume that gives the container the whole disk or the engine. */
 function hostPath(source: string): string | null {
-  const path = source.replace(/\/+(\.?\/*)*$/, "") || (source.startsWith("/") ? "/" : "");
+  // normalize, not a pattern: `/./` and `/x/..` are the whole disk too, and it takes linear time.
+  const path = posix.normalize(source).replace(/(.)\/$/, "$1");
   return path === "/" || ENGINE_SOCKET.test(path) ? path : null;
 }
 

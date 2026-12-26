@@ -11,6 +11,7 @@ const REFUSED: Array<[string, string]> = [
   ["docker run -v /:/host alpine", "docker run -v /"],
   ["docker run -v/:/host:ro alpine", "docker run -v /"],
   ["docker run --volume=//./:/host alpine", "docker run --volume /"],
+  ["docker run -v /srv/..:/host alpine", "docker run -v /"],
   ["docker run --mount type=bind,source=/,target=/host alpine", "docker run --mount /"],
   [
     "docker run -v /var/run/docker.sock:/var/run/docker.sock alpine",
@@ -44,4 +45,9 @@ describe("install gate: containers with full access to the machine", () => {
   for (const command of ALLOWED) {
     it(`allows: ${command}`, () => assert.equal(irreversibleCommand(command), null));
   }
+  it("reads a long run of `./` in a volume in linear time", () => {
+    const started = Date.now();
+    irreversibleCommand(`docker run -v /${"./".repeat(5000)}a:/x alpine`);
+    assert.ok(Date.now() - started < 5000); // 28 repeats took 18 s with a nested pattern
+  });
 });

@@ -21,6 +21,7 @@ import { PREVIEW, previewQuestion, previewReason } from "./install-gate-deploys.
 import { matchesCommandRule, projectRefusal, type RefusalRule } from "./project-command-rules.js";
 
 /** Here so that `kit gate-bash` reads one module for the question and what it is about. */
+export { askFormat } from "./gate-ask.js";
 export { notingPreviews } from "./install-gate-deploys.js";
 
 const KEY_SET = /\b(?:ask_commands|refuse_commands|admin_hosts)\b/;

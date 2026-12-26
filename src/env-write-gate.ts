@@ -44,7 +44,7 @@ const VENDOR_KEY =
   /^(stripe-key|stripe-webhook-secret|github-.*|aws-access-key|aws-secret-key|gcp-private-key|pem-private-key|google-api-key|slack-token|slack-app-token|ai-api-key|openai-key|resend-key|azure-account-key|sendgrid-key|npm-token)$/;
 /** Publishable Stripe keys, the storage emulator's public key, and what people write for "your key". */
 const NOT_A_REAL_KEY =
-  /^pk_|Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1|x{4}|0{6}|12345|abcdef|your|example|change.?me|replace|placeholder|dummy|fake|\.\.\.|[<>]/i;
+  /(?:^pk_)|Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1|x{4}|0{6}|12345|abcdef|your|example|change.?me|replace|placeholder|dummy|fake|\.\.\.|[<>]/i;
 
 /** The labels of the real keys in a template's text. */
 function realKeys(text: string): { label: string }[] {
