@@ -78,6 +78,20 @@ recall — with zero manual steps. See [docs/ENV_FUELING.md](docs/ENV_FUELING.md
 
 The 7.x line starts with one breaking change to the skill fingerprint.
 
+- **7.15.0: stricter pnpm/Yarn/Bun audits, cloud keys & admin hosts, privileged containers, and preview asks.**
+  Projects on pnpm, Yarn or Bun with a high or critical advisory now fail `kit check`, where they got
+  a warning before; a time-limited exception in `audit-exceptions.json` covers it. `gate-bash` now
+  refuses long-lived cloud keys and administrator grants (`aws iam create-access-key`/`create-user`,
+  `gcloud iam service-accounts keys create`, `az ad sp create-for-rbac`, `AdministratorAccess`,
+  `roles/owner`, `Owner`), `gcloud projects delete`, `az group delete`, privileged/host-socket
+  containers in `docker`, `podman` and `nerdctl`, and real vendor keys in `.env.example`.
+  `[policy].admin_hosts` asks a person before a write to a named admin service, and preview deploys
+  ask instead of refusing in local Claude Code (`[policy].ask_commands` now refuses outside a
+  harness proven to ask, fixing Codex letting asked commands run). `kit check` warns on
+  `enableAllProjectMcpServers`, `kit agent-audit` adds low warnings for wildcard Bash skills and
+  unpinned MCP images/`uv --with`, `kit adr check` warns on deleted files, `kit triage npm` compares
+  provenance, `kit sentinel status --json` includes `at`, and two needless `gate-bash` stops are
+  fixed. Full list in the [CHANGELOG](CHANGELOG.md).
 - **7.14.0: editor extensions, ENISA EU KEV, `kit waiting`, MCP shell gating, and wrapped commands.**
   `kit check` adds an `editor extensions` row that checks installed VS Code, Cursor, VSCodium and
   fork extensions against OSV's full daily list (so no extension name leaves the computer), and

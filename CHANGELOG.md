@@ -1,5 +1,57 @@
 ## [Unreleased]
 
+## [7.15.0] - 2026-12-27
+
+Projects on pnpm, Yarn or Bun with a high or critical advisory now fail `kit check`, where they got
+a warning before; a time-limited exception in `audit-exceptions.json` covers it.
+
+### Added
+
+- **An agent no longer makes a long-lived cloud key or hands out administrator rights.** `gate-bash`
+  refuses `aws iam create-access-key` and `create-user`, `gcloud iam service-accounts keys create`,
+  `az ad sp create-for-rbac`, and a grant of `AdministratorAccess`, `roles/owner` or `Owner`, also when
+  the role is in a variable. Reads and narrower roles pass (ADR-0012 class 5).
+- **`[policy].admin_hosts` names your administrative web services.** An agent's write to one, such as
+  `curl -X DELETE https://api.stripe.com/…`, asks a person, and is refused where nobody can answer.
+  Nothing changes for a project that does not set it.
+
+- **An agent can no longer delete a whole Google Cloud project or Azure resource group, or start a
+  container with full access to the machine.** `gate-bash` refuses `gcloud projects delete`,
+  `az group delete`, `docker run --privileged`, the whole disk or the engine's socket as a volume, and
+  the same in `podman` and `nerdctl`.
+- **A real key in `.env.example` is refused.** Only a key in a vendor's own format counts, and only when it
+  does not look like a placeholder; 21 public projects' templates all pass.
+- **`kit check` warns when Claude Code trusts every MCP server a project names**
+  (`enableAllProjectMcpServers`), servers added later included.
+- **`kit agent-audit` warns, low, in three more cases:** a skill that pre-approves Bash for any command, an
+  MCP server started from a container image without a digest, and one started with unpinned
+  `uv --with` packages. A skill folder with only a `skill.toml` is named as not read.
+- **`kit adr check` warns when an accepted decision names a file that was deleted.** The exit code does
+  not change.
+- **`kit triage npm` compares provenance with the package's own repository** and warns when they differ.
+  `kit triage repo` says when `go.mod` names another project.
+- **`kit sentinel status --json` says when the last run finished** (`at`), and the session line says so
+  when that is more than a week ago.
+
+### Changed
+
+- **A preview deploy asks instead of being refused** in Claude Code on your own machine. Cloud sessions,
+  CI and other harnesses still refuse it, and a production deploy is refused everywhere.
+- **A high or critical advisory in a pnpm, Yarn or Bun project fails `kit check`,** as it did for npm. A
+  time-limited exception in `audit-exceptions.json` covers it.
+
+### Fixed
+
+- **Two needless stops in `gate-bash`.** An agent may copy its settings file to another place
+  (`cp ~/.claude/settings.json /tmp/before.json`), as it already could read it; a copy onto a guarded
+  file, into an agent's folder, or through a link, a variable or a relative target is refused as
+  before. And `cd <project> && npx <tool>` runs the tool installed in that project instead of being
+  triaged as a new download; a folder without the tool, or one kit cannot read from the command, is
+  triaged as before.
+
+- **`[policy].ask_commands` let the command run in Codex.** Codex continues a command its hook asks about.
+  kit now asks only where the call is known to come from a harness that can ask, and refuses elsewhere.
+
 ## [7.14.0] - 2026-12-26
 
 ### Added
