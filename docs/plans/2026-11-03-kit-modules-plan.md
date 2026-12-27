@@ -12,7 +12,8 @@ Status: open. Phases 0, 1a, 1b, 2a, 2b, 2c, 3a, 3b and 4a are merged (or in prog
 | 2c    | #1815        | Remaining 18 non-memory callers migrated, `src/memory/module-boundary.test.ts`                                                                        |
 | 3a    | #1816        | `src/memory/import-contract.ts`, `src/memory/claude-import-adapter.ts`, `src/memory/import-contract.test.ts`, `src/memory/claude-import-adapter.test.ts` |
 | 3b    | #1817        | `src/memory/codex-import-adapter.ts`, `src/memory/codex-import-adapter.test.ts`                                                                       |
-| 4a    | open         | `docs/AGENT_ADAPTERS_CAPABILITY_MAP.md`                                                                                                               |
+| 4a    | #1818        | `docs/AGENT_ADAPTERS_CAPABILITY_MAP.md`                                                                                                               |
+| 4b    | open         | `src/memory/gemini-import-adapter.ts`, `src/memory/gemini-import-adapter.test.ts`                                                                     |
 
 The phase 1b launch tests run only on macOS arm64 with the native image tool, and no CI job
 runs macOS. They passed on a Mac on 2026-12-09: 24 tests in the 1a and 1b files above and
