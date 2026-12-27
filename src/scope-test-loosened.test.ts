@@ -22,6 +22,23 @@ describe("loosenedAssertions", () => {
     }
   });
 
+  it("compares the whole first argument, commas included", () => {
+    const before = "  assert.equal(price(10, 200), 0);";
+    const quoted = '  assert.deepEqual(parse("a), b"), [1]);';
+    const python = "    self.assertEqual(price(10, 200), 0)";
+    const loosened: [string, string][] = [
+      [before, "  assert.ok(price(10, 200));"],
+      [before, '  assert.ok(price(10, 200), "a price");'],
+      [quoted, '  assert.ok(parse("a), b"));'],
+      [python, "    self.assertIsNotNone(price(10, 200))"],
+    ];
+    for (const [from, to] of loosened) assert.equal(loosenedAssertions([from], [to]).length, 1, to);
+    // Another call is another check, not a looser one.
+    assert.deepEqual(loosenedAssertions([before], ["  assert.ok(price(10, 300));"]), []);
+    const other = "    self.assertIsNotNone(price(10, 300))";
+    assert.deepEqual(loosenedAssertions([python], [other]), []);
+  });
+
   it("leaves other changes alone", () => {
     const other: [string, string][] = [
       ["  expect(f()).toBe(2);", "  expect(f()).toBe(3);"],
