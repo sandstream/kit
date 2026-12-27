@@ -20,8 +20,7 @@ import {
 } from "../areas-consult.js";
 import { sanitizeDisplayText } from "../display-text.js";
 import { loadAdrs } from "./adr.js";
-import { getMemoryDbPath, openMemoryDbReadOnly } from "../memory/db.js";
-import { palList } from "../memory/pal.js";
+import { getMemoryDbPath, openMemoryDbReadOnly, palList } from "../memory/module.js";
 
 /** The open ledger items of the project at `root`, or `undefined` when the ledger cannot be read. */
 function readOpenItems(root: string): ConsultItem[] | undefined {

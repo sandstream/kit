@@ -8,7 +8,7 @@
  * opt-in and AROUND the core — never here. Output is a `.draft.md` (never a live
  * skill) so nothing is auto-installed.
  */
-import type { LearnCandidate } from "../memory/learn.js";
+import type { LearnCandidate } from "../memory/module.js";
 
 export interface SkillScaffold {
   /** Suggested draft filename, e.g. "run-tests-before-committing.skill.draft.md". */

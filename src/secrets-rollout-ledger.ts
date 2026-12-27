@@ -1,9 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import { existsSync } from "node:fs";
-import { getCanonicalProjectRoot } from "./memory/canonical-root.js";
-import { getMemoryDbPath, openMemoryDb, openMemoryDbReadOnly } from "./memory/db.js";
-import { palAdd, palDone, palList } from "./memory/pal.js";
-import { revisionTransaction } from "./memory/pal-revisions.js";
+import {
+  getCanonicalProjectRoot,
+  getMemoryDbPath,
+  openMemoryDb,
+  openMemoryDbReadOnly,
+  palAdd,
+  palDone,
+  palList,
+  revisionTransaction,
+} from "./memory/module.js";
 import { securitySourceTag } from "./findings-track.js";
 import { isReadOnlyMode } from "./read-only-mode.js";
 import { loadConfig } from "./config.js";

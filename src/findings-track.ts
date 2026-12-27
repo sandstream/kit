@@ -8,8 +8,7 @@ import { createHash } from "node:crypto";
 import { relative } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 import type { DatabaseSync } from "node:sqlite";
-import type { SyncFinding } from "./memory/pal.js";
-import { resolveLocalProjectPath } from "./memory/project.js";
+import { resolveLocalProjectPath, type SyncFinding } from "./memory/module.js";
 
 const TRACK_WARN = new Set(["secrets", "exposure", "supply-chain"]);
 

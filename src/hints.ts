@@ -15,8 +15,7 @@
  */
 import { existsSync, statSync, writeFileSync, mkdirSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { getMemoryDir, getMemoryDbPath } from "./memory/db.js";
-import { getClaudeProjectsDir } from "./memory/parser.js";
+import { getClaudeProjectsDir, getMemoryDbPath, getMemoryDir } from "./memory/module.js";
 import { resolveToolBin } from "./utils/resolveTool.js";
 import { loadPolicy, verifyPolicy } from "./policy-doc.js";
 import { tryLoadIdentity } from "./identity.js";

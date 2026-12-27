@@ -92,7 +92,7 @@ import {
   type ProviderSecretHit,
   type TrackedSecretScan,
 } from "./tracked-secret-shapes.js";
-import type { ReplayableInjectionDetector, ReplayableInjectionFinding } from "./memory/scan.js";
+import type { ReplayableInjectionDetector, ReplayableInjectionFinding } from "./memory/module.js";
 
 export { parseSecretsIgnore, type SecretsIgnoreEntry } from "./history-secret-evidence.js";
 

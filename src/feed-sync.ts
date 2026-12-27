@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { GithubFeed } from "./feed-github.js";
 import type { VercelFeed } from "./feed-vercel.js";
-import { palSyncFindings, type SyncFindingsResult } from "./memory/pal.js";
+import { palSyncFindings, type SyncFindingsResult } from "./memory/module.js";
 
 export interface FeedSyncResult {
   /** Null when the source could not be read, so nothing was reconciled. */

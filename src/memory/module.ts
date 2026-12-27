@@ -35,11 +35,36 @@ import type { PalForgetResult } from "./pal-forget.js";
 import type { MemoryStats, SearchHit } from "./types.js";
 import type { PalClaimOwner } from "./pal-state-codec.js";
 
-// Narrow public facades for non-memory callers (modules plan, phase 2b).
+// Narrow public facades for non-memory callers (modules plan, phases 2b–2c).
 export { findInjection, sanitizeForPrompt, type InjectionConfidence } from "./injection.js";
-export { STORED_DATA_NOTICE } from "./hook-recall.js";
+export { STORED_DATA_NOTICE, framedRecall } from "./hook-recall.js";
 export { getCurrentProjectRoot, resolveLocalProjectPath } from "./project.js";
 export { getCanonicalProjectRoot } from "./canonical-root.js";
+export {
+  getMemoryDir,
+  getMemoryDbPath,
+  openMemoryDb,
+  openMemoryDbReadOnly,
+  searchMessages,
+  getStats,
+} from "./db.js";
+export {
+  palAdd,
+  palDone,
+  palList,
+  palSyncFindings,
+  type SyncFinding,
+  type SyncFindingsResult,
+} from "./pal.js";
+export { revisionTransaction } from "./pal-revisions.js";
+export { recordSearch } from "./recall-receipts.js";
+export { unmatchedWords } from "./unmatched.js";
+export { searchShared, type SharedEntry } from "./shared.js";
+export { installMemoryHooks, installCodexMemoryHooks, allMemoryHooksLiveness } from "./install.js";
+export { getClaudeProjectsDir } from "./parser.js";
+export type { LearnCandidate } from "./learn.js";
+export type { ReplayableInjectionDetector, ReplayableInjectionFinding } from "./scan.js";
+export { mergeToolOutcome, toolOutcome, type ToolOutcome } from "./tool-events.js";
 
 export type MemoryModuleOpenResult =
   | { state: "missing"; path: string }
