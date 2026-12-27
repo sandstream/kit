@@ -1,6 +1,6 @@
 /** Secret and terminal-control protection for diagnostic text. */
 import { stripVTControlCharacters } from "node:util";
-import { stripUnsafeChars } from "./memory/injection.js";
+import { stripUnsafeChars } from "./memory/module.js";
 import { redactSecrets, SECRET_PATTERNS } from "./utils/redactSecrets.js";
 
 // These patterns start with fixed provider prefixes and have no unbounded failing suffix.

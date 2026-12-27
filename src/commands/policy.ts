@@ -11,7 +11,7 @@ import * as readline from "node:readline/promises";
 import { c } from "../utils/colors.js";
 import { writeFileExclusiveSync } from "../utils/exclusive-file.js";
 import { hasFlag, flagValue } from "../utils/flags.js";
-import { getCurrentProjectRoot } from "../memory/project.js";
+import { getCurrentProjectRoot } from "../memory/module.js";
 import {
   addPolicySigner,
   loadPolicySigners,

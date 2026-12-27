@@ -26,8 +26,7 @@ import { resolve } from "node:path";
 import { gateLiveness, gateMarkerPath, installAllInstallGates } from "./agent-config.js";
 import { denyRulesMarkerPath, installStrictSettings } from "./agent-config-strict.js";
 import { heldKitDenyRules, missingKitDenyRules, permissionListsOf } from "./kit-deny-rules.js";
-import { getCanonicalProjectRoot } from "./memory/canonical-root.js";
-import { getCurrentProjectRoot } from "./memory/project.js";
+import { getCanonicalProjectRoot, getCurrentProjectRoot } from "./memory/module.js";
 import { isReadOnlyMode } from "./read-only-mode.js";
 
 export type WorktreeGatesOutcome =

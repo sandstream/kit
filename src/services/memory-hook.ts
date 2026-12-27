@@ -1,5 +1,5 @@
 /** The `kit services` parts of `kit memory hook`, kept out of commands/memory.ts. */
-import { getCurrentProjectRoot } from "../memory/project.js";
+import { getCurrentProjectRoot } from "../memory/module.js";
 import {
   hookSessionId,
   servicesPromptNotice,

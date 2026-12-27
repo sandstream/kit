@@ -14,7 +14,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 import { scannerObject, type ScannerReportGap } from "./check-scanner-evidence.js";
 import { sanitizeDisplayText } from "./display-text.js";
-import { getCurrentProjectRoot, resolveLocalProjectPath } from "./memory/project.js";
+import { getCurrentProjectRoot, resolveLocalProjectPath } from "./memory/module.js";
 import { SCANNERS, isScannerEnabled, type ScannerDef } from "./scanners.js";
 import { identityOf, sameIdentity } from "./utils/same-file.js";
 
