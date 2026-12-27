@@ -9,7 +9,7 @@
  * nothing about today.
  */
 import { cleanText, FeedAuthError } from "./feed-github.js";
-import type { SyncFinding } from "./memory/pal.js";
+import type { SyncFinding } from "./memory/module.js";
 import type { ReadCommand } from "./review-receipt-io.js";
 import { redactSecrets } from "./utils/redactSecrets.js";
 

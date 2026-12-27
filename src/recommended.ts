@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import type { kitConfig, HooksConfig } from "./config.js";
-import { installMemoryHooks, installCodexMemoryHooks } from "./memory/install.js";
+import { installMemoryHooks, installCodexMemoryHooks } from "./memory/module.js";
 import { installHooks, type HookInstallResult } from "./hooks.js";
 import { ensureKitWrapper } from "./kit-wrapper.js";
 import { isReadOnlyMode } from "./read-only-mode.js";

@@ -19,12 +19,17 @@ import { runGovernedBrokered } from "./governance-middleware.js";
 import { runTriage, type TriageType } from "./triage.js";
 import { recordTriageRun } from "./commands/triage.js";
 import { recordNpxBins } from "./triage-npm-bins.js";
-import { recordSearch } from "./memory/recall-receipts.js";
-import { openMemoryDb, searchMessages, getMemoryDbPath } from "./memory/db.js";
-import { unmatchedWords } from "./memory/unmatched.js";
-import { searchShared, type SharedEntry } from "./memory/shared.js";
-import { framedRecall } from "./memory/hook-recall.js";
-import { getCurrentProjectRoot } from "./memory/project.js";
+import {
+  framedRecall,
+  getCurrentProjectRoot,
+  getMemoryDbPath,
+  openMemoryDb,
+  recordSearch,
+  searchMessages,
+  searchShared,
+  unmatchedWords,
+  type SharedEntry,
+} from "./memory/module.js";
 import { existsSync } from "node:fs";
 import { redactSecrets } from "./utils/redactSecrets.js";
 import { register_kit_consult } from "./mcp-consult.js";

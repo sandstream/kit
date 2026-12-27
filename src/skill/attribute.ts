@@ -10,7 +10,7 @@
  */
 import type { DatabaseSync } from "node:sqlite";
 import type { ObservedAction, RuntimeEvidence } from "./adherence.js";
-import { toolOutcome, type ToolOutcome } from "../memory/tool-events.js";
+import { toolOutcome, type ToolOutcome } from "../memory/module.js";
 import { checkEgress, checkFsWrite } from "../exec-broker/decisions.js";
 import { policyFsRoots, type BrokerPolicy } from "../exec-broker/policy.js";
 import { extractHostsFromCommand } from "../broker/extract.js";

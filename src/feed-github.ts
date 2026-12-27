@@ -10,7 +10,7 @@
  * the ledger sync closes every open item that is absent from it, so a rate limit would otherwise
  * clear real blockers.
  */
-import type { SyncFinding } from "./memory/pal.js";
+import type { SyncFinding } from "./memory/module.js";
 import type { ReadCommand } from "./review-receipt-io.js";
 import { redactSecrets } from "./utils/redactSecrets.js";
 

@@ -1,7 +1,7 @@
 /** Feed what outside services report as broken into the pending action ledger. */
 import { FeedAuthError, fetchGithubFeed, parseRepo, type GithubFeed } from "../feed-github.js";
 import { syncFeedAuth, syncGithubFeed, type FeedSyncResult } from "../feed-sync.js";
-import { openMemoryDb } from "../memory/db.js";
+import { openMemoryDb } from "../memory/module.js";
 import { defaultReadCommand } from "../review-receipt-io.js";
 import { flagValue, hasFlag } from "../utils/flags.js";
 import { runVercel } from "./feed-vercel.js";

@@ -2,7 +2,7 @@
 import { FeedAuthError } from "../feed-github.js";
 import { syncFeedAuth, syncVercelFeed } from "../feed-sync.js";
 import { fetchVercelFeed, type VercelFeed } from "../feed-vercel.js";
-import type { SyncFindingsResult } from "../memory/pal.js";
+import type { SyncFindingsResult } from "../memory/module.js";
 import { flagValue, hasFlag } from "../utils/flags.js";
 import { trackAuthFailure, type FeedDeps } from "./feed-shared.js";
 

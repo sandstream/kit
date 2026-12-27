@@ -5,7 +5,7 @@
  * Only structured denials establish that a gate blocked a request.
  */
 import type { CheckStatus } from "./test.js";
-import { mergeToolOutcome, toolOutcome, type ToolOutcome } from "../memory/tool-events.js";
+import { mergeToolOutcome, toolOutcome, type ToolOutcome } from "../memory/module.js";
 
 /** One tool call attributed to the skill from a recorded run. */
 export interface ObservedAction {

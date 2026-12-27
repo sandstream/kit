@@ -1,5 +1,5 @@
 import type { HealthFinding } from "./health.js";
-import type { SyncFinding } from "./memory/pal.js";
+import type { SyncFinding } from "./memory/module.js";
 
 export function actionableHealth(findings: HealthFinding[]): HealthFinding[] {
   return findings.filter((f) => f.status !== "green");

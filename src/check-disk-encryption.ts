@@ -18,7 +18,7 @@ import { promisify } from "node:util";
 import { resolve, relative, isAbsolute, sep } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 import { readGovernedWorktreeRoot } from "./git-config-source.js";
-import { getMemoryDir } from "./memory/db.js";
+import { getMemoryDir } from "./memory/module.js";
 
 const exec = promisify(execFile);
 

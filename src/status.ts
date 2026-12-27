@@ -12,8 +12,7 @@ import { loadConfig, type HooksConfig } from "./config.js";
 import { checkHooks, hookCheckStatus } from "./check-hooks.js";
 import { KIT_BLOCK_BEGIN } from "./agent-config.js";
 import { checkGitignore } from "./check-gitignore.js";
-import { openMemoryDb, getStats } from "./memory/db.js";
-import { allMemoryHooksLiveness } from "./memory/install.js";
+import { allMemoryHooksLiveness, getStats, openMemoryDb } from "./memory/module.js";
 
 // Dependency allowlist file (kept as a literal here, matching security-policy.ts
 // + post-pull-audit.ts — the convention isn't exported).
