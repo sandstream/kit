@@ -11,7 +11,7 @@ It lists every agent environment present under `src/memory/` and marks four capa
 | --- | --- | --- | --- | --- | --- |
 | Claude Code | `built` (`ImportAdapter`) | `built` | `built` | `built` | `src/memory/claude-import-adapter.ts`, `src/memory/parser.ts`, `src/memory/install.ts`, `src/agent-config*.ts`. Supports tool capture. |
 | Codex CLI | `partial` (`ImportAdapter`, no tool capture) | `built` | `built` | `built` | `src/memory/codex-import-adapter.ts`, `src/memory/codex.ts`, `src/memory/codex-tools.ts`, `src/memory/install.ts`, `src/agent-config-codex-egress.ts`. Message turns are behind `ImportAdapter`; wrapper/nested tool capture stays marked `supportsToolCapture: false`. |
-| Gemini CLI | `partial` (legacy parser) | `missing` | `partial` | `missing` | `src/memory/gemini.ts` (direct DB parser, not yet an `ImportAdapter`). |
+| Gemini CLI | `partial` (`ImportAdapter`, no tool capture) | `missing` | `partial` | `missing` | `src/memory/gemini-import-adapter.ts`, `src/memory/gemini.ts`. Reuses `getGeminiTmpDir` and `isGeminiSessionContext`; `supportsToolCapture: false`. |
 | Cursor | `partial` (legacy parser) | `missing` | `partial` | `missing` | `src/memory/cursor.ts` (direct DB parser, not yet an `ImportAdapter`). |
 | Cline | `partial` (legacy parser) | `missing` | `partial` | `missing` | `src/memory/cline.ts` (direct DB parser, not yet an `ImportAdapter`). |
 | OpenCode | `partial` (legacy parser) | `missing` | `partial` | `missing` | `src/memory/opencode.ts` (direct DB parser, not yet an `ImportAdapter`). |
