@@ -24,7 +24,7 @@ function fixture(): { cwd: string; home: string; cleanup: () => void } {
   skill(
     home,
     "fixture-lint",
-    "description: Use when linting.\nallowed-tools: Read, Grep, Bash\ndisable-model-invocation: true\n",
+    "description: Use when linting.\nallowed-tools: Read, Grep, Bash(git log:*)\ndisable-model-invocation: true\n",
   );
   skill(home, "fixture-notes", "description: Use for notes.\nallowed-tools: []\n");
   skill(home, "fixture-any", "description: Use for all.\nallowed-tools: '*'\n");
@@ -73,7 +73,7 @@ describe("runAgentSkillPosture", () => {
     assert.equal(byName.get("skill fixture-lint (user)")?.status, "pass");
     assert.equal(
       byName.get("skill fixture-lint (user)")?.detail,
-      "allowed-tools (pre-approved): Read, Grep, Bash; model-invocation disabled, user-invokable (default)",
+      "allowed-tools (pre-approved): Read, Grep, Bash(git log:*); model-invocation disabled, user-invokable (default)",
     );
     assert.match(byName.get("skill fixture-notes (user)")?.detail ?? "", /^allowed-tools: none;/);
     assert.equal(byName.get("skill fixture-any (user)")?.status, "warn");
@@ -260,7 +260,7 @@ describe("kit agent-audit prints the skill posture", () => {
     );
     assert.match(
       r.stdout,
-      /✓ skill fixture-lint \(user\) {2}allowed-tools \(pre-approved\): Read, Grep, Bash/,
+      /✓ skill fixture-lint \(user\) {2}allowed-tools \(pre-approved\): Read, Grep, Bash\(git log:\*\)/,
     );
   });
 });
@@ -309,4 +309,18 @@ describe("skill posture reads Codex's skill directories", () => {
     assert.equal(linked.length, 1);
     assert.equal(linked[0].base, "~/.claude/skills");
   });
+});
+
+it("warns low for Bash with no command named, and names folders with only a skill.toml", (t) => {
+  const f = fixture();
+  t.after(f.cleanup);
+  skill(f.cwd, "any-bash", "allowed-tools: Read, Bash(*)\n");
+  skill(f.cwd, "named-bash", "allowed-tools: Bash(git status:*), Write\n");
+  mkdirSync(join(f.cwd, ".codex", "skills", "toml-only"), { recursive: true });
+  writeFileSync(join(f.cwd, ".codex", "skills", "toml-only", "skill.toml"), 'name = "x"\n');
+  const rows = runAgentSkillPosture(f.cwd, f.home, {});
+  const find = (name: string) => rows.find((r) => r.name.includes(name));
+  assert.deepEqual([find("any-bash")?.status, find("any-bash")?.severity], ["warn", "low"]);
+  assert.equal(find("named-bash")?.status, "pass");
+  assert.match(find("folders not read")?.detail ?? "", /\.codex\/skills\/toml-only \(skill\.toml/);
 });

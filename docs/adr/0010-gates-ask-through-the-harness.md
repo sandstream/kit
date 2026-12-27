@@ -77,6 +77,15 @@ The owner accepted this ADR on 2026-11-25. Accepting it changes no gate: today e
 class is still `allow` or `deny`. The `ask` outcome, its tests (named in `enforced_by:` above when
 they exist) and each class that moves to `ask` come in their own pull requests.
 
+**The first class that asks (the owner, 2026-12-26, on trial): a preview deploy.** Measured or read for it:
+
+- Claude Code prompts on `ask`, in auto mode too, and `claude -p` with nobody to answer denies.
+- Codex parses `ask` as "not supported yet", marks the hook run as failed and **runs the command**. A
+  call without `--format` therefore gets the question only when its payload is provably Claude Code's
+  (`askFormat` in `src/gate-ask.ts`); every other call is refused. Before this, `[policy].ask_commands`
+  let the command run in Codex.
+- Claude Code on the web is not measured, so it is refused there.
+
 ## Sources
 
 - kit-research: `escalation-is-the-missing-primitive.md` and `craft-anything-vs-kit.md`,

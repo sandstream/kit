@@ -4,6 +4,8 @@ Extracted into a sibling module because `triage.py` is held at a frozen length.
 Stdlib only, deterministic, no model (ADR-0001, ADR-0002).
 """
 
+import base64
+import re
 import urllib.error
 
 
@@ -79,7 +81,26 @@ def _check_releases(rep, api_base, owner_repo, headers, get_json, days_since):
     rep.info(f"latest stable release: {tag}{age_note}")
 
 
+def _check_module_path(rep, api_base, owner_repo, headers, get_json):
+    """Say when go.mod names another GitHub repository: what Go fetches is then not this code.
+
+    A fact, not a warning: every fork that keeps its parent's module path looks the same.
+    """
+    try:
+        data, _ = get_json(f"{api_base}/repos/{owner_repo}/contents/go.mod", headers=headers)
+        text = base64.b64decode(data["content"]).decode("utf-8", "replace")
+    except (OSError, ValueError, KeyError, TypeError):
+        return  # most repositories have no go.mod, and this is only a fact
+    m = re.search(r"^\s*module\s+\"?github\.com/([\w.-]+/[\w.-]+)", text, re.MULTILINE)
+    if m and m.group(1).lower() != owner_repo.lower():
+        rep.info(
+            f"go.mod names another project: github.com/{m.group(1)}, so `go get` of this module "
+            f"fetches that code, not {owner_repo}"
+        )
+
+
 def judge_repo_security(rep, api_base, owner_repo, headers, get_json, days_since):
     """Query published repository advisories and release state for `kit triage repo`."""
     _check_advisories(rep, api_base, owner_repo, headers, get_json)
     _check_releases(rep, api_base, owner_repo, headers, get_json, days_since)
+    _check_module_path(rep, api_base, owner_repo, headers, get_json)

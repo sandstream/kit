@@ -180,12 +180,8 @@ export async function cmdGateEnv(): Promise<boolean> {
   if (verdict.block) {
     await auditGateDeny("gate-env", verdict.reason ?? "secret write", payload);
     if (gateFormat() === "cline") {
-      console.log(
-        JSON.stringify({
-          cancel: true,
-          errorMessage: `kit env-gate: ${verdict.reason} — resolve secrets with \`kit secrets\` (vault-backed) instead of plaintext .env`,
-        }),
-      );
+      const errorMessage = `kit env-gate: ${verdict.reason} — resolve secrets with \`kit secrets\` (vault-backed) instead of plaintext .env`;
+      console.log(JSON.stringify({ cancel: true, errorMessage }));
       return true;
     }
     writeSync(
@@ -569,12 +565,14 @@ async function gateEachCommand(
   payload: unknown,
 ): Promise<true | (Pick<BashGateVerdict, "checked"> & { notes: string[]; notices: string[] })> {
   const { decideBashGate } = await import("../install-gate.js");
+  const { askFormat, maybeAskGateBash, notingPreviews } = await import("../gate-ask-policy.js");
   const { untriagedScriptsMode } = await import("../install-gate-untriaged.js");
   const untriaged = await untriagedScriptsMode(process.cwd()); // [policy].untriaged_scripts
   const { homedir } = await import("node:os");
   const { selfProtectCommandRefusal } = await import("../gate-self-protect.js");
   const notes: string[] = [];
   const notices: string[] = [];
+  const previews: string[] = []; // asked about below, once nothing else refuses
   const checked: Awaited<ReturnType<typeof decideBashGate>>["checked"] = [];
   // Each command alone, then the list as one script: a `cd` or an `export` in one command
   // changes what the next one does, and only the script form keeps that context.
@@ -583,15 +581,17 @@ async function gateEachCommand(
     // kit's trail and the gate's wiring, also inside `bash -c '…'`, `eval '…'` and `$(…)`.
     const self = selfProtectCommandRefusal(command, process.cwd(), homedir());
     if (self && (await refuseTrail("gate-bash", self.reason, payload, self.refusal))) return true;
-    const verdict = await decideBashGate(command, undefined, process.cwd(), untriaged);
+    const read = () => decideBashGate(command, undefined, process.cwd(), untriaged);
+    const { result: verdict, previews: found } = await notingPreviews(read);
     if (verdict.block) return denyCommand(verdict, payload);
+    previews.push(...found);
     if (i >= commands.length) break; // the script repeats the notes of its commands
     checked.push(...verdict.checked);
     notes.push(...(verdict.notes ?? []));
     if (verdict.notice) notices.push(verdict.notice);
   }
-  const { maybeAskGateBash } = await import("../gate-ask-policy.js");
-  if (await maybeAskGateBash(commands, gateFormat(), gateActor(payload))) return true;
+  const format = askFormat(gateFormat(), payload);
+  if (await maybeAskGateBash(commands, format, gateActor(payload), previews)) return true;
   return { checked, notes, notices };
 }
 

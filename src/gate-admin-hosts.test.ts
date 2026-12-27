@@ -47,14 +47,24 @@ function gate(policy: string, command: string, ci: boolean) {
   const cwd = mkdtempSync(join(tmpdir(), "kit-admin-hosts-"));
   try {
     writeFileSync(join(cwd, ".kit.toml"), `[policy]\n${policy}\n`);
-    const env: NodeJS.ProcessEnv = { ...process.env, HOME: cwd, USERPROFILE: cwd };
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: cwd,
+      USERPROFILE: cwd,
+      CLAUDE_PROJECT_DIR: cwd,
+    };
     for (const k of ["CI", "KIT_NON_INTERACTIVE", "CLAUDE_CODE_HEADLESS", "GITHUB_ACTIONS"])
       delete env[k];
     if (ci) env.CI = "1";
     return spawnSync(process.execPath, [resolve(import.meta.dirname, "cli.js"), "gate-bash"], {
       cwd,
       env,
-      input: JSON.stringify({ tool_name: "Bash", tool_input: { command } }),
+      input: JSON.stringify({
+        hook_event_name: "PreToolUse",
+        permission_mode: "default",
+        tool_name: "Bash",
+        tool_input: { command },
+      }),
       encoding: "utf8",
     });
   } finally {

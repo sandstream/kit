@@ -64,6 +64,7 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   "env file written through the shell": "refuse",
   // The machine, the gates and other agents.
   "installs a remote-access agent": "refuse",
+  "container with full access to the machine": "refuse",
   "changes trusted root certificates": "refuse",
   "weakens a security control": "refuse",
   "switches to production": "refuse",

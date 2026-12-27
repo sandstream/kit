@@ -1,7 +1,9 @@
 /**
  * Project-configured `[policy].ask_commands` (ADR-0010) and `[policy].refuse_commands` for
  * `kit gate-bash`. A refusal is checked first, so a command in both lists is refused. A write to a
- * host in `[policy].admin_hosts` (gate-admin-hosts.ts) is asked the same way.
+ * host in `[policy].admin_hosts` (gate-admin-hosts.ts) is asked the same way, and so is a preview
+ * deploy, which needs no configuration: the first class kit asks about by itself (the owner,
+ * 2026-12-26, as a trial). A project tightens that to a refusal with `refuse_commands`.
  *
  * Runs strictly AFTER all hard deny rules (`refuseTrail`, `gateSettingsCommandRefusal`,
  * `decideBashGate`), so configuration can only tighten `allow -> ask` and can never loosen a
@@ -14,8 +16,13 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { adminHostWrite } from "./gate-admin-hosts.js";
 import type { GateActor } from "./gate-actor.js";
-import { resolveGateAskReply } from "./gate-ask.js";
+import { resolveGateAskReply, supportsNativeAsk } from "./gate-ask.js";
+import { PREVIEW, previewQuestion, previewReason } from "./install-gate-deploys.js";
 import { matchesCommandRule, projectRefusal, type RefusalRule } from "./project-command-rules.js";
+
+/** Here so that `kit gate-bash` reads one module for the question and what it is about. */
+export { askFormat } from "./gate-ask.js";
+export { notingPreviews } from "./install-gate-deploys.js";
 
 const KEY_SET = /\b(?:ask_commands|refuse_commands|admin_hosts)\b/;
 
@@ -103,8 +110,26 @@ async function refuseByProjectRule(
   return emitAskReply(reply);
 }
 
+interface Ask {
+  rule: string;
+  reason: string;
+  /** Nobody can be asked here, so the reason is the refusal's own. */
+  refused?: boolean;
+}
+
+/**
+ * A preview deploy: the question, or the refusal it always was where no person can be asked. A
+ * cloud session counts as that until its ask is measured (ADR-0010, Consequences).
+ */
+function askAboutPreview(previews: readonly string[], format: string): Ask {
+  const named = previews.join(", ");
+  const refused = !supportsNativeAsk(format) || process.env.CLAUDE_CODE_REMOTE === "true";
+  const reason = refused ? previewReason(named) : previewQuestion(named);
+  return { rule: PREVIEW, reason, refused };
+}
+
 /** What a person is asked about `command`, and the rule that asks; null when no rule does. */
-function askFor(command: string, rules: LoadedRules): { rule: string; reason: string } | null {
+function askFor(command: string, rules: LoadedRules): Ask | null {
   const asked = matchAskCommand(command, rules.ask);
   if (asked) {
     return { rule: asked, reason: `command matches [policy].ask_commands ("${asked}")` };
@@ -116,13 +141,14 @@ function askFor(command: string, rules: LoadedRules): { rule: string; reason: st
 }
 
 /**
- * Evaluate `[policy].ask_commands` and `[policy].admin_hosts` after hard deny rules have passed.
+ * Ask about `previews`, `[policy].ask_commands` and `[policy].admin_hosts`, after the hard deny rules.
  * Returns `false` when no rule matched; returns `true` (or exits 2) when an ask/deny was emitted.
  */
 export async function maybeAskGateBash(
   commands: readonly string[],
   format: string,
   actor: GateActor,
+  previews: readonly string[] = [],
   cwd = process.cwd(),
 ): Promise<boolean> {
   const rules = await loadCommandRules(cwd);
@@ -143,15 +169,17 @@ export async function maybeAskGateBash(
     return emitAskReply(reply);
   }
   if (await refuseByProjectRule(commands, rules.refuse, { format, actor, cwd })) return true;
-  for (const command of commands) {
-    const ask = askFor(command, rules);
+  const asks = commands.map((command) => ({ command, ask: askFor(command, rules) }));
+  if (previews.length > 0) {
+    asks.unshift({ command: commands.join("\n"), ask: askAboutPreview(previews, format) });
+  }
+  for (const { command, ask } of asks) {
     if (!ask) continue;
     const reply = resolveGateAskReply({
       command,
       reason: `kit gate-bash: ${ask.reason}`,
       format,
-      baseOutcome: "allow",
-      configuredOutcome: "ask",
+      baseOutcome: ask.refused ? "deny" : "ask",
     });
     await auditAskDecision(cwd, reply.outcome === "ask" ? "gate-ask" : "gate-ask-denied", {
       command_hash: reply.commandHash,

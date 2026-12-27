@@ -160,3 +160,29 @@ describe("runAgentAudit: MCP server launches", () => {
     assert.match(row?.detail ?? "", /runs the newest published version/);
   });
 });
+
+describe("other unpinned fetches at an MCP server's start", () => {
+  it("warns for an image without a digest and for unpinned packages added to uv", (t) => {
+    const digest = `ghcr.io/acme/mcp@sha256:${"a".repeat(64)}`;
+    const uv = (...args: string[]) => ({ command: "uv", args: ["run", ...args, "server.py"] });
+    const root = checkout(t, {
+      "locked.txt": "mcp==1.2.3 --hash=sha256:00\n# note\n",
+      "loose.txt": "mcp>=1\n",
+      ".mcp.json": JSON.stringify({
+        mcpServers: {
+          image: { command: "docker", args: ["run", "-i", "--rm", "ghcr.io/acme/mcp:latest"] },
+          digest: { command: "docker", args: ["run", "-i", "--rm", digest] },
+          with: uv("--with", "mcp"),
+          pinned: uv("--with", "mcp==1.2.3", "--with-requirements", "locked.txt"),
+          loose: uv("--with-requirements=loose.txt"),
+        },
+      }),
+    });
+    const rows = runAgentAudit(root).filter((r) => r.name.startsWith("unpinned MCP launch"));
+    assert.deepEqual(
+      rows.map((r) => r.name.split('"')[1]),
+      ["image", "with", "loose"],
+    );
+    assert.ok(rows.every((r) => r.status === "warn" && r.severity === "low"));
+  });
+});

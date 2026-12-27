@@ -6,10 +6,13 @@
  * kit-research `100x-engineer-skill-vs-kit` measured `wrangler pages deploy --branch preview`
  * refused as a "production deploy" while `vercel` and `netlify deploy` previews passed. The owner
  * chose (2026-12-13, the ADR-0012 direction) to hold previews too: a preview publishes the build at
- * a URL outside the machine. Its refusal names it a preview, never production.
+ * a URL outside the machine. Its refusal names it a preview, never production. Since 2026-12-26, as
+ * a trial, the hook asks the person about a preview instead (ADR-0010): it reads the command with
+ * `notingPreviews`, so every other refusal in the same command still comes first.
  *
  * Read without execution. Pure.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { RefusalClass } from "./install-gate-next-step.js";
 import { STORES } from "./install-gate-stores.js";
 import { flagValue } from "./utils/flags.js";
@@ -28,6 +31,32 @@ const DEPLOY = "production deploy";
 export const PREVIEW = "deploy (preview)";
 
 const hit = (kind: RefusalClass, named: string): DeployHit => ({ kind, named });
+
+const noting = new AsyncLocalStorage<Set<string>>();
+
+/** Run `work` with previews noted instead of refused; `previews` names each one, in order. */
+export async function notingPreviews<T>(
+  work: () => Promise<T>,
+): Promise<{ result: T; previews: string[] }> {
+  const previews = new Set<string>();
+  return { result: await noting.run(previews, work), previews: [...previews] };
+}
+
+/** A preview deploy: a hit, or a note where the person is asked about it. */
+function preview(named: string): DeployHit | null {
+  const notes = noting.getStore();
+  if (!notes) return hit(PREVIEW, named);
+  notes.add(named);
+  return null;
+}
+
+/** What the person is asked. Where nobody can answer, the refusal is `previewReason`. */
+export function previewQuestion(named: string): string {
+  return (
+    `${PREVIEW} (${named}) publishes the build at a URL outside the machine, where others can open ` +
+    "it. Approve it only if you want that build online now"
+  );
+}
 
 /** A preview can be deleted, so its refusal says it leaves the machine, not that it is final. */
 export function previewReason(named: string): string {
@@ -96,7 +125,7 @@ function vercelDeploy(args: string[]): DeployHit | null {
   const prod =
     args.some((x) => /^--prod(uction)?(=true)?$/.test(x)) ||
     flagValue(args, "--target") === "production";
-  return prod ? hit(DEPLOY, "vercel --prod") : hit(PREVIEW, "vercel");
+  return prod ? hit(DEPLOY, "vercel --prod") : preview("vercel");
 }
 
 /** `netlify deploy` is a draft (preview) deploy unless `--prod` says otherwise. */
@@ -104,7 +133,7 @@ function netlifyDeploy(args: string[]): DeployHit | null {
   if (first(args) !== "deploy" || args.some((a) => HELP.test(a))) return null;
   return args.some((x) => /^(--prod(=true)?|-p|--prod-if-unlocked)$/.test(x))
     ? hit(DEPLOY, "netlify deploy --prod")
-    : hit(PREVIEW, "netlify deploy");
+    : preview("netlify deploy");
 }
 
 // Pages deploys a branch other than the project's production branch as a preview. kit cannot read
@@ -119,7 +148,7 @@ function wranglerDeploy(args: string[]): DeployHit | null {
   const named = `wrangler ${words.slice(0, pages ? 2 : 1).join(" ")}`;
   const branch = pages ? flagValue(args, "--branch") : undefined;
   if (branch !== undefined && !PRODUCTION_BRANCHES.has(branch)) {
-    return hit(PREVIEW, `${named} --branch ${branch}`);
+    return preview(`${named} --branch ${branch}`);
   }
   return hit(DEPLOY, named);
 }

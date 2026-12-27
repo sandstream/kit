@@ -11,10 +11,12 @@ KIT_OSV_API mirror is asked. A MAL- record is a CRITICAL, any other record is on
 that names each advisory and its first fixed version. OSV that cannot be asked is "unknown", never
 "none".
 """
+import base64
 import http.client
 import json
 import os
 import re
+import urllib.parse
 
 # Registry-installed packages run these on `npm install` unless scripts are ignored.
 NPM_INSTALL_HOOKS = ("preinstall", "install", "postinstall")
@@ -41,6 +43,64 @@ def _npm_provenance(meta):
     pred = (_dict_at(att, "provenance") or {}).get("predicateType")
     declared = bool(pred or (att or {}).get("url"))
     return declared, (_plain(pred) if pred else "attestation url")
+
+
+def _repo_name(url):
+    """`owner/repo` in lower case from a GitHub or GitLab address or shorthand, else None."""
+    m = re.search(
+        r"(?:^|[/@.])(github|gitlab)(?:\.com)?[/:]([\w.-]+/[\w.-]+?)(?:\.git)?(?:[#@/?].*)?$",
+        url if isinstance(url, str) else "",
+        re.IGNORECASE,
+    )
+    if m:
+        return f"{m.group(1)}:{m.group(2)}".lower()
+    short = re.fullmatch(r"[\w.-]+/[\w.-]+", url) if isinstance(url, str) else None
+    return f"github:{url}".lower() if short else None
+
+
+def _built_from(statement):
+    """(repository, ref, commit, workflow) of a SLSA v1 or v0.2 provenance statement."""
+    pred = _dict_at(statement, "predicate") or {}
+    build = _dict_at(pred, "buildDefinition")
+    if build:
+        flow = _dict_at(_dict_at(build, "externalParameters"), "workflow") or {}
+        deps = build.get("resolvedDependencies")
+        first = deps[0] if isinstance(deps, list) and deps else {}
+        commit = (_dict_at(first, "digest") or {}).get("gitCommit")
+        return flow.get("repository"), flow.get("ref"), commit, flow.get("path")
+    src = _dict_at(_dict_at(pred, "invocation"), "configSource") or {}
+    uri, _, ref = str(src.get("uri") or "").rpartition("@")
+    return uri or None, ref, (_dict_at(src, "digest") or {}).get("sha1"), src.get("entryPoint")
+
+
+def check_npm_provenance_source(rep, triage):
+    """Compare the project the package says it comes from with the one its provenance was built in.
+
+    The statement is read, not verified: npm checks the signature at publish and `npm audit
+    signatures` checks it again. A package that names one repository and was built in another is a
+    WARNING, since a renamed repository looks the same.
+    """
+    meta = getattr(rep, "npm_meta", None) or {}
+    if not isinstance(meta, dict) or not _npm_provenance(meta)[0]:
+        return
+    name = urllib.parse.quote(str(meta.get("name") or rep.target.rpartition("@")[0] or rep.target), safe="@/")
+    try:
+        data, _ = triage._get_json(f"{triage.NPM_REGISTRY}/-/npm/v1/attestations/{name}@{rep.npm_ver}")
+        rows = [a for a in data["attestations"] if "slsa.dev/provenance" in a["predicateType"]]
+        payload = base64.b64decode(rows[0]["bundle"]["dsseEnvelope"]["payload"])
+        built, ref, commit, flow = _built_from(json.loads(payload))
+    except (OSError, ValueError, KeyError, IndexError, TypeError, http.client.HTTPException):
+        rep.fact("provenance: the statement could not be read, so its project was not compared")
+        return
+    rep.fact(f"provenance: built from {_plain(built)} {_plain(ref)} at {_plain(commit)} by {_plain(flow)}")
+    repo = meta.get("repository")
+    said = _repo_name(repo.get("url") if isinstance(repo, dict) else repo)
+    made = _repo_name(built)
+    if said and made and said != made:
+        rep.warn(
+            f"provenance does not match: the package names {_plain(said)}, but it was built from "
+            f"{_plain(made)} (a renamed repository looks the same)"
+        )
 
 
 def _platform_binaries(meta):
@@ -209,6 +269,8 @@ def check_advisories(rep, tri, ecosystem):
     version = getattr(rep, "npm_ver" if ecosystem == "npm" else "pip_ver", None)
     if not version:
         return  # nothing resolved: triage already reported a CRITICAL for this target
+    if ecosystem == "npm":
+        check_npm_provenance_source(rep, tri)
     split = tri._split_npm_spec if ecosystem == "npm" else tri._split_pip_spec
     name = split(rep.target)[0]
     base, why = _osv_base()

@@ -301,24 +301,40 @@ export interface SentinelSummary {
   total: number;
   fresh: number;
   byClass: Record<FindingClass, number>;
+  /** When the run that wrote this finished (ISO time). Absent in a file from kit 7.14 or earlier. */
+  at?: string;
 }
 
 /** Digest proposals for caching/surfacing (pure). `fresh` = not already open. */
-export function proposalSummary(proposals: Proposal[]): SentinelSummary {
+export function proposalSummary(proposals: Proposal[], now?: Date): SentinelSummary {
   const byClass: Record<FindingClass, number> = { code: 0, human: 0, noise: 0 };
   let fresh = 0;
   for (const p of proposals) {
     byClass[p.class]++;
     if (p.alreadyOpen !== true) fresh++;
   }
-  return { total: proposals.length, fresh, byClass };
+  return { total: proposals.length, fresh, byClass, ...(now && { at: now.toISOString() }) };
 }
 
-/** One-line SessionStart surface, e.g. `[sentinel · 3 fresh, 1 need you]`. null = stay quiet. */
-export function sentinelStatusLine(s: SentinelSummary | null | undefined): string | null {
+/** Whole days since the last run that finished, or null when the file does not say. */
+function sentinelAgeDays(s: SentinelSummary | null | undefined, now: Date): number | null {
+  const at = Date.parse(s?.at ?? "");
+  return Number.isNaN(at) ? null : Math.max(0, Math.floor((now.getTime() - at) / 86_400_000));
+}
+
+/**
+ * One-line SessionStart surface, e.g. `[sentinel · 3 fresh, 1 need you]`; null = stay quiet. A result
+ * more than a week old says so, since the schedule kit writes is weekly.
+ */
+export function sentinelStatusLine(
+  s: SentinelSummary | null | undefined,
+  now: Date = new Date(),
+): string | null {
   if (!s || s.fresh === 0) return null;
   const human = s.byClass.human > 0 ? `, ${s.byClass.human} need you` : "";
-  return `[sentinel · ${s.fresh} fresh${human}]`;
+  const days = sentinelAgeDays(s, now) ?? 0;
+  const age = days > 7 ? `, last run ${days} days ago` : "";
+  return `[sentinel · ${s.fresh} fresh${human}${age}]`;
 }
 
 /**

@@ -51,6 +51,7 @@ const GATES = new Set([
   "installs",
   "stores",
   "cloud-access",
+  "containers",
   "nested-agent",
   "value",
   "rm-dirty",

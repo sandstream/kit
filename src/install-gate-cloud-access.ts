@@ -46,13 +46,13 @@ export const AWS_VALUE_OPTIONS = new Set([
   "--cli-connect-timeout",
   "--cli-binary-format",
 ]);
-const GCLOUD_VALUE_OPTIONS = new Set(
+export const GCLOUD_VALUE_OPTIONS = new Set(
   (
     "--project --account --configuration --format --verbosity --billing-project " +
     "--impersonate-service-account --flags-file --access-token-file --iam-account"
   ).split(" "),
 );
-const AZ_VALUE_OPTIONS = new Set(["--subscription", "--output", "-o", "--query"]);
+export const AZ_VALUE_OPTIONS = new Set(["--subscription", "--output", "-o", "--query"]);
 
 /** The first `n` words that are not options, skipping the values of `valueOptions`. */
 export function leadingWords(

@@ -243,16 +243,34 @@ the command and asks the person to run it themselves (`src/install-gate-cloud.ts
   `aws cloudformation delete-stack` and `sam delete`. These are the shapes of Elastic's *Destructive AWS
   CLI* rule, each measured at exit 0 before. AWS global options before the service (`--profile`,
   `--region`, …) are skipped.
+- **A whole project or resource group**: `gcloud projects delete` and `az group delete`, which take
+  everything in them along.
 - **Infrastructure change with approval skipped**: `terraform apply` and `terraform destroy` with
   `-auto-approve` (also `--auto-approve` and `-auto-approve=true`), after `-chdir=…` too.
 
 They are read through the same carriers as the rest of the class (`sudo`, `env`, `sh -c`, `$(…)`, …).
 Allowed: reads (`aws s3 ls`, `terraform plan`), a single-object `aws s3 rm`, dry runs (`--dryrun`,
 `--dry-run`), and `terraform apply` or `destroy` without `-auto-approve`, which stops at terraform's own
-"Enter a value: yes" question after the harness has asked about the command. Not covered: `gcloud` and
-`az` deletions (not measured yet), cloud IAM grants, OpenTofu (`tofu`), and approval skipped another way
+"Enter a value: yes" question after the harness has asked about the command. Not covered: other `gcloud` and
+`az` deletions, such as one virtual machine, OpenTofu (`tofu`), and approval skipped another way
 (`TF_CLI_ARGS`, `yes | terraform apply`, or applying a saved plan file, which terraform does not ask
 about).
+
+## Containers with full access to the machine
+
+`gate-bash` refuses `docker`, `podman` and `nerdctl` `run`, `create` and `exec` that give the container
+the machine it runs on (`src/install-gate-containers.ts`): `--privileged`, `--cap-add ALL` or
+`SYS_ADMIN`, the whole disk (`-v /:/host`), and the engine's own socket (`docker.sock`). A project folder
+as a volume passes, and so does the same word as an argument to the program inside. Not covered: Compose,
+devcontainer and pod files, `--pid=host`, `--device`, an option in a variable, and an engine on another
+machine.
+
+## Preview deploys ask
+
+A preview deploy (`vercel`, `netlify deploy`, …) puts code on a public address but not in production. In
+Claude Code on the person's own machine `gate-bash` asks (ADR-0010). Everywhere else it refuses as before:
+a cloud session, CI, `kit` run by Codex (which runs a command its hook asks about) and any harness whose
+call kit does not recognise. A production deploy is always refused.
 
 ## Stashing in a repository with more than one worktree
 

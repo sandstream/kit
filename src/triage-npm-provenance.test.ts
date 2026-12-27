@@ -55,6 +55,30 @@ const PACKAGES: Record<string, unknown> = {
   "plain-no-provenance": pkg({ dist: {} }),
 };
 
+/** A SLSA v1 statement that says `repo` built the package. */
+const builtFrom = (repo: string) => {
+  const workflow = {
+    repository: `https://github.com/${repo}`,
+    ref: "refs/heads/main",
+    path: "r.yml",
+  };
+  const predicate = { buildDefinition: { externalParameters: { workflow } } };
+  const payload = Buffer.from(JSON.stringify({ predicate })).toString("base64");
+  const predicateType = "https://slsa.dev/provenance/v1";
+  return { attestations: [{ predicateType, bundle: { dsseEnvelope: { payload } } }] };
+};
+for (const [name, repo] of [
+  ["same-project", "acme/tool"],
+  ["other-project", "someone/else"],
+] as const) {
+  PACKAGES[name] = pkg({
+    name,
+    repository: { type: "git", url: "git+https://github.com/Acme/tool.git" },
+    dist: { attestations: { provenance: { predicateType: "https://slsa.dev/provenance/v1" } } },
+  });
+  PACKAGES[`-/npm/v1/attestations/${name}@1.0.0`] = builtFrom(repo);
+}
+
 let server: Server;
 let base = "";
 before(async () => {
@@ -113,5 +137,17 @@ describe("kit triage npm: provenance and optionalDependencies binaries", () => {
     assert.match(out, /provenance: none declared in npm registry metadata/);
     assert.doesNotMatch(out, /optionalDependencies/);
     assert.doesNotMatch(out, /without npm provenance attestation/);
+  });
+
+  it("warns when the provenance was built in another project than the package names", async (t) => {
+    const other = await triage(t, "other-project");
+    const same = await triage(t, "same-project");
+    if (other === null || same === null) return;
+    assert.match(other, /names github:acme\/tool, but it was built from github:someone\/else/);
+    assert.match(
+      same,
+      /provenance: built from https:\/\/github\.com\/acme\/tool refs\/heads\/main/,
+    );
+    assert.doesNotMatch(same, /provenance does not match/);
   });
 });

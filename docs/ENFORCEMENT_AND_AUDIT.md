@@ -296,7 +296,8 @@ Deterministic, fail-closed, zero-LLM:
   refuses a shell redirect (`>`, `>>`, `>|`, `&>`, `2>`) or `tee` that writes into an env file
   (`printenv >> .env`), with or without `gate-egress`: `gate-env` reads only the Write and Edit
   tools, so the shell was the way around its plaintext-secret check. "Env file" is gate-env's list (`.env`, `.env.*`,
-  `.envrc`; templates such as `.env.example` are exempt). `cp` and `mv` into an env file are not
+  `.envrc`; in a template such as `.env.example` only a real vendor key is
+  refused, not a placeholder). `cp` and `mv` into an env file are not
   refused.
 
   This is a correction, not a design note. Every line of a here-document used to be scanned as its

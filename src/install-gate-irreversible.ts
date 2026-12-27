@@ -50,6 +50,7 @@ import {
   UNREADABLE,
 } from "./install-gate-push-target.js";
 import { CLOUD_CLIS, cloudIrreversible } from "./install-gate-cloud.js";
+import { CONTAINER_ENGINES, containerHostAccess } from "./install-gate-containers.js";
 import { DATA_CLIS, dataIrreversible } from "./install-gate-data.js";
 import { installScriptBypass, installScriptBypassReason } from "./install-gate-scripts.js";
 import { warnsOnly } from "./install-gate-script-rule.js";
@@ -417,6 +418,7 @@ function knownHead(head: string): boolean {
     CARRIERS.has(head) ||
     PACKAGE_MANAGERS.has(head) ||
     CLOUD_CLIS.has(head) ||
+    CONTAINER_ENGINES.has(head) ||
     DATA_CLIS.has(head) ||
     SHELLS.has(head)
   );
@@ -434,7 +436,9 @@ function wrapped(
     if (!knownHead(head)) continue;
     const found = wordsFound(args.slice(k), depth + 1, dirs, false, fromStdin);
     // `sudo -u fastlane git push --force`: a store tool's name may be another option's value.
-    if (found || !(STORE_CLIS.has(head) || CARRIERS.has(head))) return found;
+    // A container command is read for its options only; what runs inside is read as before.
+    const readOn = STORE_CLIS.has(head) || CARRIERS.has(head) || CONTAINER_ENGINES.has(head);
+    if (found || !readOn) return found;
   }
   return null;
 }
@@ -465,6 +469,8 @@ function wordsFound(
   if (deploy) return deploy(args);
   if (PACKAGE_MANAGERS.has(head)) return packageManager(head, args, depth, dirs);
   if (CLOUD_CLIS.has(head)) return cloudIrreversible(head, args);
+  const opened = CONTAINER_ENGINES.has(head) ? containerHostAccess(head, args) : null;
+  if (opened) return opened;
   // `bundle` is both: `bundle exec rails db:drop` is a data command, `bundle exec fastlane` is not.
   const data = DATA_CLIS.has(head) ? dataIrreversible(head, args) : null;
   return data ?? nestedFound(head, args, depth, dirs, fromStdin);

@@ -38,6 +38,11 @@ const BLOCKED: Array<[string, string, string]> = [
   ["terraform apply -auto-approve=true", APPROVE, "terraform apply -auto-approve"],
   ["terraform destroy --auto-approve", APPROVE, "terraform destroy -auto-approve"],
   ["terraform -chdir=infra apply -auto-approve", APPROVE, "terraform apply -auto-approve"],
+  // a whole Google Cloud project or Azure resource group (the owner's decision of 2026-12-26)
+  ["gcloud projects delete example --quiet", DELETE, "gcloud projects delete"],
+  ["gcloud --account a beta projects delete example", DELETE, "gcloud projects delete"],
+  ["az group delete --name example --yes", DELETE, "az group delete"],
+  ["sudo az --subscription s group delete -n example", DELETE, "az group delete"],
   // global options before the service, and the usual carriers
   ["aws --profile prod --region eu-north-1 s3 rb s3://b", DELETE, "aws s3 rb"],
   ["aws --region=eu-north-1 iam delete-user --user-name x", DELETE, "aws iam delete-user"],
@@ -60,6 +65,9 @@ const ALLOWED = [
   "aws iam list-users",
   "aws rds describe-db-instances",
   "aws --profile s3 sts get-caller-identity",
+  "gcloud projects delete --help",
+  "gcloud projects describe example",
+  "az group list",
   "sam build",
   "sam deploy --guided",
   "terraform plan",
@@ -85,9 +93,9 @@ describe("install gate: cloud deletions and skipped infrastructure approval", ()
     });
   }
 
-  it("reads no gcloud or az deletion", () => {
-    assert.equal(cloudIrreversible("gcloud", ["projects", "delete", "p"]), null);
-    assert.equal(cloudIrreversible("az", ["group", "delete", "-n", "g"]), null);
+  it("reads no other gcloud or az deletion", () => {
+    assert.equal(cloudIrreversible("gcloud", ["compute", "instances", "delete", "i"]), null);
+    assert.equal(cloudIrreversible("az", ["vm", "delete", "-n", "v"]), null);
   });
 
   it("refuses in the gate itself; a deletion goes to the person, a plan is the agent's", async () => {

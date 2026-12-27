@@ -71,8 +71,9 @@ payload on stdin.
   - Classes 2 and 4 (measured): a force push, `git push origin HEAD:main`, `npm publish` and
     `vercel --prod`.
   - Also refused: the `pnpm`, `yarn` and `bun` publish commands (not dry runs), `fly deploy`,
-    `netlify deploy --prod`, `railway up`, `firebase deploy` and `wrangler deploy`, and previews of
-    Vercel, Netlify and Cloudflare Pages.
+    `netlify deploy --prod`, `railway up`, `firebase deploy` and `wrangler deploy`. Previews of
+    Vercel, Netlify and Cloudflare Pages ask in Claude Code on the person's own machine and are refused
+    elsewhere (2026-12-26, ADR-0010).
   - Also refused, as deletions that do not come back rather than as class 5: some AWS deletions
     (`aws iam delete-user`, measured exit 2 on 2026-12-21; `src/install-gate-cloud.ts` lists them).
 
@@ -203,8 +204,8 @@ written.
   nothing in the command: what it does is in the `Fastfile`, which no gate reads.
 - **Class 5, cloud keys and grants made another way** (2026-12-26): a policy in a file
   (`aws iam put-user-policy … --policy-document file://p.json`), `aws iam add-user-to-group`, an SDK,
-  and other providers. `gcloud projects delete` and `az group delete` pass too:
-  `src/install-gate-cloud.ts` reads deletions by `aws` and `sam` only.
+  and other providers. Of deletions by `gcloud` and `az`, `src/install-gate-cloud.ts` reads a whole
+  project and a whole resource group only.
 - **Class 5, a write to an administrative web service the project does not name** (2026-12-21): a
   `curl` with `-X POST`, `PATCH` or `DELETE` to an admin API, for example
   `curl -X DELETE https://api.stripe.com/v1/customers/c1` with no `[policy].admin_hosts`, and a write

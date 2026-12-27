@@ -280,6 +280,20 @@ describe("proposalSummary (#53 L3)", () => {
 });
 
 describe("sentinelStatusLine (#53 surface)", () => {
+  it("carries when the run finished, and says so once it is over a week old", () => {
+    const red = healthToRedFindings([]);
+    const at = new Date("2026-12-01T06:00:00Z");
+    assert.equal(proposalSummary(buildProposals(red), at).at, "2026-12-01T06:00:00.000Z");
+    const s = {
+      total: 1,
+      fresh: 1,
+      byClass: { code: 1, human: 0, noise: 0 },
+      at: at.toISOString(),
+    };
+    const line = (day: string) => sentinelStatusLine(s, new Date(`${day}T06:00:00Z`));
+    assert.equal(line("2026-12-08"), "[sentinel · 1 fresh]");
+    assert.equal(line("2026-12-26"), "[sentinel · 1 fresh, last run 25 days ago]");
+  });
   it("is null when nothing fresh (or no cache)", () => {
     assert.equal(sentinelStatusLine(null), null);
     assert.equal(
