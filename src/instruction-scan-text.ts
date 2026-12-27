@@ -1,5 +1,5 @@
 /** Instruction text rules and display text. File discovery belongs to the caller. */
-import { findInjection } from "./memory/injection.js";
+import { findInjection } from "./memory/module.js";
 import {
   extraInstructionRules,
   HEURISTIC_INSTRUCTION_RULES,

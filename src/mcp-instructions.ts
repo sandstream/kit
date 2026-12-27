@@ -11,7 +11,7 @@
  * unchanged. Pure; the caller reads the files and the pin.
  */
 import { createHash } from "node:crypto";
-import { findInjection } from "./memory/injection.js";
+import { findInjection } from "./memory/module.js";
 import { markdownImageExfil } from "./instruction-rules.js";
 import type { McpToolFinding } from "./mcp-triage.js";
 

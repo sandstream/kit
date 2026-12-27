@@ -11,7 +11,7 @@
  */
 import { resolve } from "node:path";
 import { isInstructionFile } from "./instruction-scan-files.js";
-import { findInjection } from "./memory/injection.js";
+import { findInjection } from "./memory/module.js";
 
 export interface InvisibleLine {
   line: number;

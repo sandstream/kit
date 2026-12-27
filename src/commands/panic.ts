@@ -20,7 +20,7 @@ import { flagValue, hasFlag } from "../utils/flags.js";
 import { tryLoadIdentity, rotateIdentity } from "../identity.js";
 import { keystoreRecordRevocation } from "../keystore/revoke.js";
 import { hardwareRequired } from "../keystore/index.js";
-import { getCurrentProjectRoot } from "../memory/project.js";
+import { getCurrentProjectRoot } from "../memory/module.js";
 import { appendAuditEventDirect } from "../audit.js";
 import { CONTAIN_BEFORE_REVOKE } from "../contain-before-revoke.js";
 

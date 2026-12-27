@@ -24,7 +24,7 @@ import {
 } from "./agent-config.js";
 import { claudeMcpGateWired } from "./agent-config-mcp-gate.js";
 import { staleGateBashMatchersFor } from "./gate-bash-matcher.js";
-import { getCurrentProjectRoot } from "./memory/project.js";
+import { getCurrentProjectRoot } from "./memory/module.js";
 import { isReadOnlyMode } from "./read-only-mode.js";
 
 export type SessionGatesOutcome =

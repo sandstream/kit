@@ -18,7 +18,7 @@
  */
 
 import { resolve } from "node:path";
-import { getCurrentProjectRoot } from "../memory/project.js";
+import { getCurrentProjectRoot } from "../memory/module.js";
 import { c } from "../utils/colors.js";
 import { flagValue, hasFlag, rejectUnknownFlags, GLOBAL_FLAGS } from "../utils/flags.js";
 import {

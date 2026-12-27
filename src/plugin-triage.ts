@@ -17,8 +17,7 @@
  * audits declared-vs-installed plugin versions. This module is the pure, unit-testable piece;
  * only the command reads package.json off disk.
  */
-import { findInjection } from "./memory/injection.js";
-import type { InjectionConfidence } from "./memory/injection.js";
+import { findInjection, type InjectionConfidence } from "./memory/module.js";
 
 export interface PluginManifestFinding {
   /** Which manifest field carried the pattern: "description" or "keywords". */

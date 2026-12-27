@@ -10,7 +10,7 @@
  * A list that was not supplied is "not read", never "unchanged". Pure; the caller reads files.
  */
 import { createHash } from "node:crypto";
-import { findInjection } from "./memory/injection.js";
+import { findInjection } from "./memory/module.js";
 import { markdownImageExfil } from "./instruction-rules.js";
 import { stableStringify, type McpToolFinding } from "./mcp-triage.js";
 

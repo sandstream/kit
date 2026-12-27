@@ -16,7 +16,7 @@
  * The analysis + hash are pure and unit-testable; only pin read/write touches disk.
  */
 import { createHash } from "node:crypto";
-import { findInjection } from "./memory/injection.js";
+import { findInjection } from "./memory/module.js";
 import { markdownImageExfil } from "./instruction-rules.js";
 import { instructionFindings } from "./instruction-scan-text.js";
 

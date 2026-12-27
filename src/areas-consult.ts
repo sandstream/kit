@@ -8,8 +8,7 @@
  */
 import { areaOf, type Area } from "./areas.js";
 import type { Adr } from "./adr.js";
-import { sanitizeForPrompt } from "./memory/injection.js";
-import { STORED_DATA_NOTICE } from "./memory/hook-recall.js";
+import { sanitizeForPrompt, STORED_DATA_NOTICE } from "./memory/module.js";
 
 export interface ConsultQuery {
   /** A repository path, `/`-separated. Its area is the answer. */
