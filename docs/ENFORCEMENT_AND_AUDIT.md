@@ -327,7 +327,7 @@ Most gates and limits exist but stay off until you turn them on. Measured on 7.6
 | `gate-egress` (network outside the signed `[scope].egress`, shell commands and `WebFetch`) | off | off (`^Bash$` shell commands; `WebSearch` is hosted and cannot be hooked) | `kit agent-config --broker-gate`; for every project, `--user --broker-gate` (Codex: once you trust the hook in `/hooks`) |
 | `gate-fs` (writes outside the signed `[scope].fs`) | off | not wired | `kit agent-config --broker-gate`, Claude Code only |
 | `gate-limits` on the agent tools (`max_child_agents_per_hour`, 100 when unset) | **on** (`Task\|Agent\|Workflow`); `gate-bash` counts agent CLIs in shell commands | agent CLIs in shell commands, through `gate-bash` | — |
-| `gate-limits` on every tool (`max_session_minutes`, `max_tool_calls_per_session`, `max_child_agents`) | off, and no limit set | not wired | `kit agent-config --limits-gate` plus the limits under `[governance.agent]`, Claude Code only |
+| `gate-limits` on every tool (`max_session_minutes`, `max_tool_calls_per_session`, `max_repeated_calls`, `max_consecutive_denies`; `max_child_agents` needs only the agent tools) | off, and no limit set | not wired | set a limit under `[governance.agent]` and run `kit agent-config`, Claude Code only |
 | Cooling for new releases (`[supply_chain] min_release_age_days`) | **14 days, enforced** | **14 days, enforced** | on; `min_release_age_enforce = false` makes it a warning |
 | `[governance] enabled` (access rules, approvals, operation budget) | off | off | `enabled = true` |
 | `max_operations_per_hour` | 100 once governance is on | same | counts governed kit CLI and MCP operations, whatever the harness |
