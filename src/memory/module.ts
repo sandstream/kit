@@ -36,12 +36,7 @@ import type { MemoryStats, SearchHit } from "./types.js";
 import type { PalClaimOwner } from "./pal-state-codec.js";
 
 // Narrow public facades for non-memory callers (modules plan, phase 2b).
-export {
-  findInjection,
-  sanitizeForPrompt,
-  stripUnsafeChars,
-  type InjectionConfidence,
-} from "./injection.js";
+export { findInjection, sanitizeForPrompt, type InjectionConfidence } from "./injection.js";
 export { STORED_DATA_NOTICE } from "./hook-recall.js";
 export { getCurrentProjectRoot, resolveLocalProjectPath } from "./project.js";
 export { getCanonicalProjectRoot } from "./canonical-root.js";
