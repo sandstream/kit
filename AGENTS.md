@@ -155,7 +155,7 @@ residual risk, but owns only the rig — the frozen input, ingest schema, determ
 adjudication and receipts — never the judgement), ADR-0008 (service passkeys and tokens
 have separate owners), ADR-0009 (cloud evidence is ingested read-only; held by the tests
 its `enforced_by` names), ADR-0010 (a gate may ask a person, only through the agent harness;
-an unanswerable ask is a deny; accepted, no gate asks yet), ADR-0012 (an action that leaves the
+an unanswerable ask is a deny; preview deploys ask), ADR-0012 (an action that leaves the
 machine or the repository, such as egress, a push to the default branch, a forge merge, a publish or
 store submission, a change to forge secrets, or moving value, is a gated action; accepted, and it
 lists what each class still lets through), ADR-0014 (each area of kit has a

@@ -531,7 +531,7 @@ export async function cmdGateLimits(): Promise<boolean> {
     sl.writeSessionState(path, verdict.next);
     return true;
   }
-  const why = `${verdict.refuse}; stop and hand the remaining work to a person`;
+  const why = `${verdict.refuse}; ${sl.LIMIT_NEXT_STEP}`;
   await auditGateDeny("gate-limits", why, payload);
   return await gateDeny("limits-gate", why);
 }

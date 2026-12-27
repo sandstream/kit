@@ -18,13 +18,14 @@ import {
   sessionStatePath,
   toolCallKey,
   writeSessionState,
+  LIMIT_NEXT_STEP,
   type SessionLimits,
 } from "./session-limits.js";
 
 /** The per-session limits in `.kit.toml [governance.agent]`; the defaults when there is no config. */
-export async function configuredSessionLimits(): Promise<SessionLimits> {
+export async function configuredSessionLimits(cwd: string = process.cwd()): Promise<SessionLimits> {
   const { loadConfig } = await import("./config.js");
-  const config = await loadConfig(resolve(process.cwd(), ".kit.toml")).catch(() => undefined);
+  const config = await loadConfig(resolve(cwd, ".kit.toml")).catch(() => undefined);
   return sessionLimitsFromConfig(config?.governance?.agent);
 }
 
@@ -42,7 +43,7 @@ export async function agentRateRefusal(
   const path = sessionStatePath(home, id);
   const state = readSessionState(path) ?? { start: now.toISOString(), calls: 0, agents: 0 };
   const rate = decideAgentRate(limit, state.agentStarts ?? [], toolCallKey(payload), 1, now);
-  if ("refuse" in rate) return `${rate.refuse}; stop and hand the remaining work to a person`;
+  if ("refuse" in rate) return `${rate.refuse}; ${LIMIT_NEXT_STEP}`;
   try {
     writeSessionState(path, { ...state, agentStarts: rate.starts });
   } catch {

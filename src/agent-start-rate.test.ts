@@ -5,7 +5,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -113,5 +113,28 @@ describe("installing the cap", () => {
     assert.deepEqual(matchers(file), ["*"]);
     await installLimitsGate(cwd); // a plain run never narrows it again
     assert.deepEqual(matchers(file), ["*"]);
+  });
+
+  it("wires every tool without a flag when .kit.toml sets a limit that needs it", async (t) => {
+    const wiredFor = async (limit: string) => {
+      const cwd = temp(t);
+      mkdirSync(join(cwd, ".claude"));
+      writeFileSync(join(cwd, ".kit.toml"), `[governance.agent]\n${limit}\n`);
+      const { file } = await installLimitsGate(cwd);
+      const settings = JSON.parse(readFileSync(join(cwd, file), "utf8")) as {
+        hooks: { PreToolUse: { matcher: string }[] };
+      };
+      return settings.hooks.PreToolUse.map((g) => g.matcher);
+    };
+    for (const limit of [
+      "max_consecutive_denies = 3",
+      "max_repeated_calls = 5",
+      "max_session_minutes = 120",
+      "max_tool_calls_per_session = 500",
+    ])
+      assert.deepEqual(await wiredFor(limit), ["*"], limit);
+    // The agent limits need only the agent tools.
+    for (const limit of ["max_child_agents = 4", "max_child_agents_per_hour = 50"])
+      assert.deepEqual(await wiredFor(limit), ["Task|Agent|Workflow"], limit);
   });
 });

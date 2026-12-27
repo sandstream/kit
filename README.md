@@ -591,10 +591,12 @@ id = "agent-123"
 name = "Founding Engineer"
 max_tokens_per_day = 1000000  # counts nothing yet: no harness reports tokens to it
 max_operations_per_hour = 100
-# Per-session limits, enforced by `kit gate-limits` (opt in: kit agent-config --limits-gate)
+# Per-session limits, held by `kit gate-limits` in Claude Code once `kit agent-config` has run
 max_session_minutes = 120
 max_tool_calls_per_session = 500
 max_child_agents = 4
+max_repeated_calls = 5          # the same call this many times in a row
+max_consecutive_denies = 3      # this many refused calls in a row: the agent is stuck, a person takes over
 max_child_agents_per_hour = 100 # the default; the only limit that holds without being set
 
 [governance.audit]
