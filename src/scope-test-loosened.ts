@@ -44,25 +44,46 @@ const CHECKS = /\bassert|\bexpect\(|\.should\b|(?:tol(?:erance)?|eps(?:ilon)?)\s
 /** `assert not x > 3` and `.not.toBeLessThan(3)` turn the direction around. */
 const NEGATED = /\bnot\b|\.not\./;
 
-/** What an exact comparison compares: `f()` in `assert f() == 2` and in `expect(f()).toBe(2)`. */
+/**
+ * What an exact comparison compares: `f()` in `assert f() == 2` and in `expect(f()).toBe(2)`. A form
+ * without a capture ends at the call's opening bracket, and the call's first argument is compared.
+ */
 const EXACT = [
   /^\s*assert\s+(.+?)\s*==\s*(?!.*\bapprox\()/,
-  /\bassertEqual\(\s*([^,]+),(?!.*\bapprox\()/,
+  /\bassertEqual\((?!.*\bapprox\()/,
   /\bexpect\((.+)\)\.(?:toBe|toEqual|toStrictEqual)\(/,
-  /\bassert\.(?:strictEqual|equal|deepEqual|deepStrictEqual)\(\s*([^,]+),/,
+  /\bassert\.(?:strictEqual|equal|deepEqual|deepStrictEqual)\(/,
 ];
 const VAGUE = [
   /^\s*assert\s+(.+?)\s*==\s*.*\bapprox\(/,
   /^\s*assert\s+(.+?)\s+is\s+not\s+None\b/,
-  /\bassert(?:AlmostEqual|IsNotNone)\(\s*([^,)]+(?:\(\))?)/,
+  /\bassert(?:AlmostEqual|IsNotNone)\(/,
   /\bexpect\((.+)\)\.(?:toBeCloseTo|toBeDefined|toBeTruthy|not\.toBeNull|not\.toBeUndefined)\(/,
-  /\bassert\.ok\(\s*(.+?)\s*\)\s*;?\s*$/,
+  /\bassert\.ok\(/,
 ];
+
+/** The first argument that starts at `from`: `f(1, 2)` in `f(1, 2), 3)`. A comma in quotes is text. */
+function firstArgument(line: string, from: number): string {
+  let depth = 0;
+  let quote = "";
+  for (let i = from; i < line.length; i++) {
+    const ch = line[i]!;
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = "";
+    } else if ("\"'`".includes(ch)) quote = ch;
+    else if ("([{".includes(ch)) depth++;
+    else if (depth === 0 && ",)".includes(ch)) return line.slice(from, i);
+    else if (")]}".includes(ch)) depth--;
+  }
+  return line.slice(from);
+}
 
 const subject = (forms: readonly RegExp[], line: string): string | undefined => {
   for (const form of forms) {
-    const hit = form.exec(line)?.[1];
-    if (hit) return hit.trim();
+    const hit = form.exec(line);
+    const compared = hit && (hit[1] ?? firstArgument(line, hit.index + hit[0].length)).trim();
+    if (compared) return compared;
   }
   return undefined;
 };
