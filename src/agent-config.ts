@@ -1169,16 +1169,20 @@ export async function installEnvWriteGate(
 /**
  * Install the PreToolUse per-session limits gate (`kit gate-limits`). `kit agent-config` wires it on
  * the tools that start an agent, for the hourly cap every project has (src/session-limits.ts);
- * `--limits-gate` wires it on every tool (`all`), which the other limits need, and widens an entry
+ * `--limits-gate` wires it on every tool (`all`), which the other limits need, and so does a project
+ * whose `.kit.toml` sets one of them: a limit a person wrote is held, not ignored. Widens an entry
  * that is there. Idempotent; preserves other hooks. Claude Code only.
  */
 export async function installLimitsGate(
   cwd: string = process.cwd(),
   opts: { all?: boolean } = {},
 ): Promise<HookInstallResult> {
-  const matcher = opts.all ? "*" : AGENT_TOOLS_MATCHER;
+  const { configuredSessionLimits } = await import("./agent-start-rate.js");
+  const { needsEveryTool } = await import("./session-limits.js");
+  const all = opts.all ?? needsEveryTool(await configuredSessionLimits(cwd));
+  const matcher = all ? "*" : AGENT_TOOLS_MATCHER;
   return installOneSettingsGate(cwd, "gate-limits", matcher, "limits gate", {
-    widen: opts.all ? widenLimitsMatcher : undefined,
+    widen: all ? widenLimitsMatcher : undefined,
   });
 }
 

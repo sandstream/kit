@@ -250,6 +250,16 @@ export function sessionLimitsFromConfig(agent?: {
   };
 }
 
+/** True when a limit is set that only a gate on every tool can hold, not one on the agent tools. */
+export function needsEveryTool(l: SessionLimits): boolean {
+  const limits = [l.maxSessionMinutes, l.maxToolCalls, l.maxRepeatedCalls, l.maxConsecutiveDenies];
+  return limits.some((limit) => limit !== undefined);
+}
+
+/** What the agent does next, and what the person can: nothing else ends a limit that is reached. */
+export const LIMIT_NEXT_STEP =
+  "stop and hand the remaining work to a person, who can start a new session or change the limit under [governance.agent] in .kit.toml";
+
 /** Deterministic canonical JSON so equivalent objects hash identically regardless of key order. */
 function canonicalValue(v: unknown, depth = 0): string {
   if (depth > 8 || v === undefined) return "null";
