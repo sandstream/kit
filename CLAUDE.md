@@ -200,6 +200,7 @@ a row that names its PR by number.
 
 | Rule | What holds it | PR |
 |---|---|---|
+| Weigh an idea against `GOALS.md`; only the owner changes a goal | prose: judgement | #1845 |
 | Build paths with `node:path`, never with `/` | `eslint.config.js` (lint `kit-portability/slash-path`), `src/eslint-portability.test.ts` | #1294 |
 | Compare paths as `realpath`s, not strings | prose: judgement (measured too imprecise to lint, #1294) | #1294 |
 | No `bash`, `grep -P` or `sed -i` in user-run code | `eslint.config.js` (lint `kit-portability/posix-shell`, exact-count allowlist), `src/eslint-portability.test.ts` | #1294 |
