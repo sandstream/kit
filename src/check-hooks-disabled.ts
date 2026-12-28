@@ -32,6 +32,7 @@ import { claudeManagedDir, geminiSystemFiles } from "./agent-rule-sources.js";
 import { claudeConfigHome } from "./claude-config-home.js";
 import { claudeMcpTrustRow } from "./claude-mcp-trust.js";
 import { claudeSandboxNetworkRow } from "./claude-sandbox-network.js";
+import { antigravityGateLiveness } from "./gate-liveness-antigravity.js";
 import type { SecurityCheckResult } from "./security-types.js";
 
 const NAME = "agent hooks disabled";
@@ -210,5 +211,12 @@ export function checkHooksDisabled(root: string, o: HooksDisabledOpts = {}): Sec
 
 /** The host rows read from agent settings files, in `kit check` order. */
 export function agentSettingsRows(root: string): SecurityCheckResult[] {
-  return [claudeSandboxNetworkRow(root), checkHooksDisabled(root), checkClaudeMcpTrust(root)];
+  const rows: SecurityCheckResult[] = [
+    claudeSandboxNetworkRow(root),
+    checkHooksDisabled(root),
+    checkClaudeMcpTrust(root),
+  ];
+  const agy = antigravityGateLiveness(root);
+  if (agy) rows.push(agy);
+  return rows;
 }

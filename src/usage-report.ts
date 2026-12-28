@@ -32,6 +32,7 @@ import { createRequire } from "node:module";
 
 import { groupRefusals, type ReasonGroup } from "./refusal-reasons.js";
 import { NEGATIVE_CONTROL_SESSION } from "./usage-prove-env.js";
+import { openCoverageModule, type CoverageModuleResult } from "./coverage/module.js";
 import { openSqlite } from "./utils/sqlite.js";
 
 export interface CoverageFacts {
@@ -126,6 +127,8 @@ export interface StandardsFacts {
     manual: number;
     na: number;
   }>;
+  /** Present when the coverage-mapping module could not be loaded. */
+  missing?: string;
 }
 
 export interface KeysFacts {
@@ -434,46 +437,37 @@ function securityRowsFromRuns(cwd: string): { at: string | null; rows: unknown[]
  * evidence. Reporting only the first is how a coverage map becomes marketing. Nothing here scans,
  * so the tab is honest about being as old as the run it read.
  */
-export function standardsFromRuns(cwd: string): StandardsFacts {
+export function standardsFromRuns(
+  cwd: string,
+  options?: { coverageModule?: CoverageModuleResult },
+): StandardsFacts {
   const { at, rows } = securityRowsFromRuns(cwd);
   const facts: StandardsFacts = { at, standards: [] };
   if (rows.length === 0) return facts;
 
-  try {
-    // Synchronous require: this module is imported by one command and must not pull the coverage
-    // engine into every kit invocation.
-    const req = createRequire(import.meta.url);
-    const { COVERAGE_STANDARDS } = req(
-      "./coverage/registry.js",
-    ) as typeof import("./coverage/registry.js");
-    const { buildStandardReport } = req(
-      "./coverage/standard.js",
-    ) as typeof import("./coverage/standard.js");
-    const { buildCoverageReport } = req(
-      "./coverage/coverage.js",
-    ) as typeof import("./coverage/coverage.js");
+  const coverageMod = options?.coverageModule ?? openCoverageModule();
+  if (coverageMod.status === "missing") {
+    facts.missing = coverageMod.reason;
+    return facts;
+  }
 
-    for (const std of COVERAGE_STANDARDS) {
-      const summary =
-        std.kind === "asvs"
-          ? buildCoverageReport(rows as never).summary
-          : buildStandardReport(std.descriptor!, rows as never).summary;
-      facts.standards.push({
-        key: std.key,
-        label: std.label,
-        version: std.version,
-        total: summary.total,
-        auto: summary.auto,
-        verified: summary.autoVerified ?? 0,
-        failing: summary.autoFailing ?? 0,
-        unrun: summary.autoUnrun ?? 0,
-        gap: summary.gap,
-        manual: summary.manual,
-        na: summary.na,
-      });
-    }
-  } catch {
-    /* coverage engine unavailable — an empty list, never invented numbers */
+  for (const std of coverageMod.standards) {
+    const evaluated = coverageMod.evaluate(std.key, rows as never);
+    if (!evaluated) continue;
+    const summary = evaluated.summary;
+    facts.standards.push({
+      key: std.key,
+      label: std.label,
+      version: std.version,
+      total: summary.total,
+      auto: summary.auto,
+      verified: summary.autoVerified ?? 0,
+      failing: summary.autoFailing ?? 0,
+      unrun: summary.autoUnrun ?? 0,
+      gap: summary.gap,
+      manual: summary.manual,
+      na: summary.na,
+    });
   }
   return facts;
 }
