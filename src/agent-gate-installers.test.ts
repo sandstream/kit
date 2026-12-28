@@ -148,7 +148,7 @@ describe("row 3: Cursor and Droid fail closed", () => {
     assert.match(r.detail ?? "", /fails closed.*look-alike/);
     assert.deepEqual(read(dir, ".cursor/hooks.json").hooks.beforeShellExecution, [
       { command: "./mine.sh" },
-      { command: `${KIT} --format cursor`, failClosed: true },
+      { command: `${KIT} --format cursor`, failClosed: true, timeout: 120 },
       { command: EVIL },
     ]);
     assert.equal((await installInstallGateCursor(dir)).action, "unchanged");
