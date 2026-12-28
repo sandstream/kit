@@ -12,16 +12,7 @@ import { checkSecurity, type SecurityCheckResult } from "../check-security.js";
 import { securityCheckToJson } from "../check-run.js";
 import { analyzeRepo, renderClaudeMd, renderRulesMd } from "../analyze.js";
 import { resolveKitRoot, runSelfAudit, SELF_AUDIT_RULES } from "../self-audit.js";
-import { buildCoverageReport, formatCoverageText, type Bucket } from "../coverage/coverage.js";
-import { buildStandardReport, formatStandardText } from "../coverage/standard.js";
-import {
-  COVERAGE_STANDARDS,
-  COVERAGE_STANDARD_KEYS,
-  getCoverageStandard,
-  enabledCoverageStandards,
-  isCoverageStandardEnabled,
-  type CoverageStandard,
-} from "../coverage/registry.js";
+import { openCoverageModule, type Bucket, type CoverageModuleResult } from "../coverage/module.js";
 import { loadConfig } from "../config.js";
 import { resolveConfigPath } from "../cli-shared.js";
 import {
@@ -175,11 +166,26 @@ export async function cmdSelfAudit(): Promise<boolean> {
  * source a GRC tool (Vanta, Drata, ...) consumes — not a replacement for one.
  * Output is fully deterministic (the report is pure), so it is safe to diff in CI.
  */
-export async function cmdCoverage(): Promise<boolean> {
+export async function cmdCoverage(options?: {
+  coverageModule?: CoverageModuleResult;
+}): Promise<boolean> {
   const args = process.argv.slice(2);
   const formatArg = flagValue(args, "--format");
   const jsonMode = hasFlag(args, "--json") || formatArg === "json";
   const verify = hasFlag(args, "--verify");
+
+  const coverageMod = options?.coverageModule ?? openCoverageModule();
+  if (coverageMod.status === "missing") {
+    if (jsonMode) {
+      console.log(
+        JSON.stringify({ status: "missing", reason: coverageMod.reason, standards: [] }, null, 2),
+      );
+    } else {
+      console.error(`${c.red}coverage mappings unavailable: ${coverageMod.reason}${c.reset}`);
+    }
+    process.exitCode = 1;
+    return false;
+  }
 
   // --verify binds AUTO controls to the ACTUAL latest backing-check results, so
   // "auto" reads as verified/failing/not-run instead of merely "a check is mapped".
@@ -232,49 +238,39 @@ export async function cmdCoverage(): Promise<boolean> {
 
   // --list-standards: enumerate the registry (with on/off per the toggle) and exit.
   if (hasFlag(args, "--list-standards")) {
-    for (const s of COVERAGE_STANDARDS) {
-      const on = isCoverageStandardEnabled(s.key, configStandards);
+    for (const s of coverageMod.standards) {
+      const on = coverageMod.isStandardEnabled(s.key, configStandards);
       const tag = on ? `${c.green}on ${c.reset}` : `${c.dim}off${c.reset}`;
       console.log(`${tag} ${s.key.padEnd(14)} ${s.label} (${s.version})`);
     }
     return true;
   }
 
-  // Render one standard: asvs uses the legacy report; descriptors use the engine.
-  const renderOne = (std: CoverageStandard): { text: string; json: unknown } => {
-    if (std.kind === "asvs") {
-      const report = buildCoverageReport(results);
-      return { text: formatCoverageText(report, colorBucket), json: report };
-    }
-    const report = buildStandardReport(std.descriptor!, results);
-    return { text: formatStandardText(report, colorBucket), json: report };
-  };
-
   // --standard selects the pinned standard (default asvs). "all" runs every
   // standard enabled by [coverage].standards.
   const standard = args.find((a) => a.startsWith("--standard="))?.split("=")[1] ?? "asvs";
 
   if (standard === "all") {
-    const enabled = enabledCoverageStandards(configStandards);
+    const evaluations = coverageMod.evaluateAll(configStandards, results, colorBucket);
     if (jsonMode) {
       const out: Record<string, unknown> = {};
-      for (const s of enabled) out[s.key] = renderOne(s).json;
+      for (const ev of evaluations) out[ev.key] = ev.json;
       console.log(JSON.stringify(out, null, 2));
     } else {
-      console.log(enabled.map((s) => renderOne(s).text).join("\n\n"));
+      console.log(evaluations.map((ev) => ev.text).join("\n\n"));
     }
     return true;
   }
 
-  const std = getCoverageStandard(standard);
+  const std = coverageMod.getStandard(standard);
   if (!std) {
     console.error(
-      `${c.red}unknown --standard '${standard}' (use: ${COVERAGE_STANDARD_KEYS.join(" | ")} | all)${c.reset}`,
+      `${c.red}unknown --standard '${standard}' (use: ${coverageMod.standardKeys.join(" | ")} | all)${c.reset}`,
     );
     process.exitCode = 1;
     return false;
   }
-  if (!isCoverageStandardEnabled(standard, configStandards)) {
+  if (!coverageMod.isStandardEnabled(standard, configStandards)) {
     console.error(
       `${c.red}--standard '${standard}' is disabled in [coverage].standards (enable it there or drop the allow-list)${c.reset}`,
     );
@@ -282,7 +278,12 @@ export async function cmdCoverage(): Promise<boolean> {
     return false;
   }
 
-  const one = renderOne(std);
+  const one = coverageMod.evaluate(std.key, results, colorBucket);
+  if (!one) {
+    console.error(`${c.red}coverage mappings unavailable for '${standard}'${c.reset}`);
+    process.exitCode = 1;
+    return false;
+  }
   console.log(jsonMode ? JSON.stringify(one.json, null, 2) : one.text);
   return true;
 }
