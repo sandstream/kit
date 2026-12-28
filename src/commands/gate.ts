@@ -388,7 +388,7 @@ async function gateFetchEgress(payload: unknown, url: unknown): Promise<boolean>
   await auditGateDeny("gate-egress", why, payload);
   return await gateDeny(
     "egress-gate",
-    `${why}\nDeclare the host in .kit-profile.toml [scope].egress and re-sign: \`kit profile sign\`.`,
+    `${why}\nDeclare the host in .kit-profile.toml [scope].egress and ask the person to re-sign it in their own terminal (\`kit profile sign\`).`,
   );
 }
 
@@ -455,7 +455,7 @@ export async function cmdGateEgress(): Promise<boolean> {
   await auditGateDeny("gate-egress", why, payload);
   return await gateDeny(
     "egress-gate",
-    `${why}\nDeclare the host in .kit-profile.toml [scope].egress and re-sign: \`kit profile sign\`.`,
+    `${why}\nDeclare the host in .kit-profile.toml [scope].egress and ask the person to re-sign it in their own terminal (\`kit profile sign\`).`,
   );
 }
 
@@ -484,7 +484,10 @@ export async function cmdGateFs(): Promise<boolean> {
   if (!policy) {
     const why = `write to ${write.filePath} denied — no verified scope/RoE (unsigned, tampered, or missing); a wired fs-gate grants nothing`;
     await auditGateDeny("gate-fs", why, payload);
-    return await gateDeny("fs-gate", `${why}\nSign the profile scope: \`kit profile sign\`.`);
+    return await gateDeny(
+      "fs-gate",
+      `${why}\nAsk the person to sign the profile scope in their own terminal (\`kit profile sign\`).`,
+    );
   }
   // Resolve the hook's path against the agent cwd, then require BOTH gates per root — the pure
   // string/traversal check AND the symlink-aware realpath check — exactly as the canonical broker
@@ -502,7 +505,7 @@ export async function cmdGateFs(): Promise<boolean> {
   await auditGateDeny("gate-fs", why, payload);
   return await gateDeny(
     "fs-gate",
-    `${why}\nDeclare the path in .kit-profile.toml [scope].fs and re-sign: \`kit profile sign\`.`,
+    `${why}\nDeclare the path in .kit-profile.toml [scope].fs and ask the person to re-sign it in their own terminal (\`kit profile sign\`).`,
   );
 }
 

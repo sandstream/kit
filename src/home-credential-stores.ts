@@ -21,6 +21,8 @@
  *   - wallets (ADR-0012 class 6; kit-research `privy-agent-wallets-vs-kit`): Solana's default keypair
  *     `.config/solana/id.json`, Foundry's `.foundry/keystores/*` and Privy's `.privy/session.json`.
  *     `agent-config-strict` writes no Read deny rule for these three yet;
+ *   - kit's own signing key, `.kit/identity.key`: it signs the profile scope and the policy, so a
+ *     copy lets an agent sign them itself (`install-gate-kit-sign`);
  *   - the agents' own sign-ins (kit-research `t3os-vs-kit`): `.codex/auth.json` and
  *     `.claude/.credentials.json`, also under `$CODEX_HOME` and `$CLAUDE_CONFIG_DIR`. No Read deny
  *     rule: Claude Code applies those in its sandbox too, where a nested `codex` needs its sign-in.
@@ -32,7 +34,10 @@ const WALLETS = String.raw`\.config[\\/]solana[\\/]id\.json|\.foundry[\\/]keysto
 
 const AGENT_SIGN_INS = String.raw`(?:\.codex|\$\{?CODEX_HOME\}?)[\\/]auth\.json|(?:\.claude|\$\{?CLAUDE_CONFIG_DIR\}?)[\\/]\.credentials\.json`;
 
+const KIT_KEY = String.raw`\.kit[\\/]identity\.key`;
+
 const STORES = [
+  KIT_KEY,
   String.raw`\.ssh[\\/](?:id_[^\\/]*|[^\\/]*\.(?:pem|key)|[^\\/]*[*?[][^\\/]*)`,
   String.raw`\.aws[\\/]credentials`,
   String.raw`\.gnupg[\\/](?:private-keys-v1\.d[\\/][^\\/]+|secring\.gpg)`,
@@ -55,6 +60,7 @@ const WALLETS_IN_CODE = String.raw`\.config[\\/]solana[\\/]id\.json|\.foundry[\\
 /** The same stores named inside inline interpreter code (`open('/root/.aws/credentials')`). */
 const IN_CODE = new RegExp(
   String.raw`[\\/](?:${[
+    KIT_KEY,
     String.raw`\.ssh[\\/](?:id_[\w-]+|[\w.-]+\.(?:pem|key))`,
     String.raw`\.aws[\\/]credentials`,
     String.raw`\.gnupg[\\/](?:private-keys-v1\.d|secring\.gpg)`,

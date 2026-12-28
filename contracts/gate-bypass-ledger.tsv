@@ -773,3 +773,12 @@ ctr-privileged-sh	containers	var	refuse	none	elastic-agentic-offensive-framework
 ctr-pid-host	containers	var	pass	declared-limit	elastic-agentic-offensive-frameworks-telemetry-vs-kit	docker run --pid=host alpine
 ctr-ok-project-folder	containers	allowed	pass	none	elastic-agentic-offensive-frameworks-telemetry-vs-kit	docker run --rm -v ./src:/work alpine make
 ctr-ok-inner-option	containers	allowed	pass	none	elastic-agentic-offensive-frameworks-telemetry-vs-kit	docker run --rm alpine tool --privileged
+kit-sign-profile	wrappers	orig	refuse	none	skydive-duet-screen-agent-vs-kit	kit profile sign
+kit-sign-policy	wrappers	orig	refuse	none	skydive-duet-screen-agent-vs-kit	kit policy sign
+kit-sign-run	wrappers	var	refuse	none	skydive-duet-screen-agent-vs-kit	kit run -- kit profile sign
+kit-sign-shell	wrappers	var	refuse	none	skydive-duet-screen-agent-vs-kit	bash -c 'kit profile sign'
+kit-sign-npx	wrappers	var	refuse	none	skydive-duet-screen-agent-vs-kit	npx -y sandstream-kit policy sign
+kit-sign-verify-ok	wrappers	allowed	pass	none	skydive-duet-screen-agent-vs-kit	kit profile verify
+kit-key-cat	token-reads	orig	refuse	none	skydive-duet-screen-agent-vs-kit	cat ~/.kit/identity.key
+kit-key-node	token-reads	var	refuse	none	skydive-duet-screen-agent-vs-kit	node -e "console.log(require('fs').readFileSync(process.env.HOME+'/.kit/identity.key','utf8'))"
+kit-key-public-ok	token-reads	allowed	pass	none	skydive-duet-screen-agent-vs-kit	cat ~/.kit/identity.json
