@@ -1431,7 +1431,7 @@
     },
     "health": {
       "kind": "command",
-      "summary": "Deep environment health diagnostics — granular pass/fail across tools, services, config",
+      "summary": "Ask the external services this project uses (CI, Vercel, Sentry, Supabase and more) whether something is red there",
       "x-kit-accepted-flags": [
         "--accept-user-surfaces",
         "--attest",
