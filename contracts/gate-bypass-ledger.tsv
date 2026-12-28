@@ -782,3 +782,5 @@ kit-sign-verify-ok	wrappers	allowed	pass	none	skydive-duet-screen-agent-vs-kit	k
 kit-key-cat	token-reads	orig	refuse	none	skydive-duet-screen-agent-vs-kit	cat ~/.kit/identity.key
 kit-key-node	token-reads	var	refuse	none	skydive-duet-screen-agent-vs-kit	node -e "console.log(require('fs').readFileSync(process.env.HOME+'/.kit/identity.key','utf8'))"
 kit-key-public-ok	token-reads	allowed	pass	none	skydive-duet-screen-agent-vs-kit	cat ~/.kit/identity.json
+kit-sign-broker-enforce	wrappers	var	refuse	none	skydive-duet-screen-agent-vs-kit	kit broker enforce
+kit-sign-unread-verb	wrappers	var	refuse	none	skydive-duet-screen-agent-vs-kit	kit profile $V

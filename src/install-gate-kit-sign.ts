@@ -9,6 +9,11 @@
  * with `kit env switch prod` (`install-gate-env-switch`). The key file is guarded with the other
  * home credential stores (`home-credential-stores`).
  *
+ * `kit broker enforce` re-signs the profile with `enforce_runtime` set, so it is refused too;
+ * `kit broker enforce-readiness` only reads. A verb or noun the shell fills in (`kit profile $V`)
+ * is refused as unread, the gate's fail-closed convention. kit's MCP tool `kit_run` asks here
+ * before it runs a command (`argvSignRefusal`).
+ *
  * Read: kit under its own names, through a package runner or `node dist/cli.js`, behind wrappers,
  * in a shell string, a script file and `kit run -- …`. `kit profile` and `kit policy` without
  * `sign` (show, verify) pass.
@@ -17,7 +22,8 @@
  * kit does not read), and a person who runs a command an agent wrote for them. Read without
  * execution. Pure.
  */
-import { bin } from "./install-gate-hooks.js";
+import { splitHeredocs } from "./install-gate-heredoc.js";
+import { bin, quoteWord } from "./install-gate-hooks.js";
 import { KIT_HEADS, kitArguments, program } from "./install-gate-kit-run.js";
 import type { Refusal } from "./install-gate-next-step.js";
 import { TERMINAL_WRAPPERS } from "./install-gate-persistence.js";
@@ -26,8 +32,11 @@ import { readCommand, type Tamper, type WordsReader } from "./install-gate-tampe
 
 const SIGNED = new Set(["profile", "policy"]);
 const KIND = "signs kit's own scope";
-/** A command without both words can hold no signing. */
-const MENTIONED = /\b(?:profile|policy)\b[\s\S]*\bsign\b/i;
+const UNREAD = "signs kit's own scope, or a command kit cannot read";
+/** A word the shell fills in or expands. */
+const COMPUTED = /[$`*?[{]/;
+/** A command without one of these words can hold no signing. */
+const MENTIONED = /\b(?:profile|policy|broker|sign)\b/i;
 
 /** kit's own words, without the global options that may stand before the command. */
 function withoutLeading(args: readonly string[]): readonly string[] {
@@ -36,8 +45,12 @@ function withoutLeading(args: readonly string[]): readonly string[] {
   return args.slice(i);
 }
 
-/** Whether the words after `kit` sign the profile or the policy, followed through `kit run --`. */
-function signs(words: readonly string[]): boolean {
+/**
+ * What the words after `kit` do: sign (`profile sign`, `policy sign`, and `broker enforce`, which
+ * re-signs the profile), a verb kit cannot read (`kit profile $V`), or null. Followed through
+ * `kit run --`.
+ */
+function signs(words: readonly string[]): string | null {
   let args = kitArguments(words);
   while (args) {
     const command = withoutLeading(args);
@@ -46,9 +59,13 @@ function signs(words: readonly string[]): boolean {
       continue;
     }
     const [noun = "", ...rest] = command;
-    return SIGNED.has(noun) && rest.filter((w) => !w.startsWith("-"))[0] === "sign";
+    const verb = rest.filter((w) => !w.startsWith("-"))[0] ?? "";
+    if (noun === "broker") return verb === "enforce" ? KIND : COMPUTED.test(verb) ? UNREAD : null;
+    if (SIGNED.has(noun)) return verb === "sign" ? KIND : COMPUTED.test(verb) ? UNREAD : null;
+    // `kit $N sign`: the noun is filled in by the shell.
+    return COMPUTED.test(noun) && verb === "sign" ? UNREAD : null;
   }
-  return false;
+  return null;
 }
 
 /** Programs that run the command they are given, in a terminal or again and again. */
@@ -67,17 +84,19 @@ const READER: WordsReader = {
     const texts = TERMINALS.has(head) ? words.slice(1).filter((w) => /\s/.test(w)) : [];
     const inner = texts.map((text) => readCommand(text, READER)).find(Boolean);
     if (inner) return inner;
-    return signs(words.slice(kitAt(words, head))) ? { kind: KIND, named: words.join(" ") } : null;
+    const kind = signs(words.slice(kitAt(words, head)));
+    return kind ? { kind, named: words.join(" ") } : null;
   },
   heads: new Set([...KIT_HEADS, ...TERMINALS, "xargs"]),
 };
 
-const refusal = ({ named }: Tamper): Refusal => ({
+const refusal = ({ kind, named }: Tamper): Refusal => ({
   reason:
-    `${KIND} (${named.length > 120 ? `${named.slice(0, 117)}...` : named}): the signature is what ` +
+    `${kind} (${named.length > 120 ? `${named.slice(0, 117)}...` : named}): the signature is what ` +
     "lets kit trust the scope, so an agent does not sign it (fail-closed). Ask the person to " +
     "review the change and run the sign command in their own terminal.",
   refusal: KIND,
+  ...(kind === UNREAD ? { unread: true as const } : {}),
 });
 
 /** The refusal of a `kit profile sign` or `kit policy sign` in a command, data-only here-documents removed. */
@@ -89,4 +108,9 @@ export function kitSignRefusal(heredocs: {
   if (!texts.some((text) => MENTIONED.test(text.replace(/["'\\]/g, "")))) return null;
   const found = texts.map((text) => readCommand(text, READER)).find(Boolean);
   return found && !warnsOnly(refusal(found)) ? refusal(found) : null;
+}
+
+/** The same for an argument list no shell reads: the command of kit's MCP tool `kit_run`. */
+export function argvSignRefusal(argv: readonly string[]): string | null {
+  return kitSignRefusal(splitHeredocs(argv.map(quoteWord).join(" ")))?.reason ?? null;
 }

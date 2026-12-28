@@ -47,9 +47,17 @@ const GIT_DENY_RULES = [
   "Bash(git reset *--hard*)",
 ];
 
+/**
+ * kit's own signing key. Read tool only: it is not in `CREDENTIAL_PATHS`, because the sandbox
+ * applies those to every process, and a kit command the agent runs signs its audit rows with it.
+ * `gate-bash` refuses printing it (`home-credential-stores`).
+ */
+export const KIT_KEY_FILE = "~/.kit/identity.key";
+
 export const KIT_DENY_RULES: string[] = [
   ...CREDENTIAL_DIRS.map((dir) => `Read(${dir}/**)`),
   ...CREDENTIAL_FILES.map((file) => `Read(${file})`),
+  `Read(${KIT_KEY_FILE})`,
   ...ENV_DENY_RULES,
   ENV_EXAMPLE_CARVE_OUT,
   ...GIT_DENY_RULES,

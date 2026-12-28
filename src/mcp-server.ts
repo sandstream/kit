@@ -555,6 +555,9 @@ function register_kit_run(server: StdioMcpServer): void {
         const { argvSwitchRefusal } = await import("./install-gate-env-switch.js");
         const switches = argvSwitchRefusal(commandArgs);
         if (switches) return governanceRefusal(switches);
+        const { argvSignRefusal } = await import("./install-gate-kit-sign.js");
+        const signsScope = argvSignRefusal(commandArgs);
+        if (signsScope) return governanceRefusal(signsScope);
         const displayArgs = await redactArgumentsForEnvironment(commandArgs, workDir);
         const displayCommand = displayArgs.map((arg) => JSON.stringify(arg)).join(" ");
 
