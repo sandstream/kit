@@ -1,17 +1,14 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SUBCOMMAND_HELP } from "./subcommand-help.js";
 import { COMMANDS, COMMAND_HELP } from "./cli.js";
-
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+import { commandDocs } from "./command-docs.test-support.js";
 
 /** Every `kit <cmd> <sub>` that docs/COMMANDS.md documents as a table row, for a dispatched <cmd>. */
 function documentedSubcommands(): string[] {
-  const md = readFileSync(resolve(root, "docs", "COMMANDS.md"), "utf8");
+  const md = commandDocs();
   const keys = new Set<string>();
   for (const line of md.split("\n")) {
     const m = /^\|\s*`kit ([a-z][a-z0-9-]*) ([a-z][a-z0-9-]*)/.exec(line);

@@ -64,7 +64,7 @@ export function testsToRun(changed, exists) {
 // none of them and main went red on three. Each path is one these tests import or read, or one the
 // generators read: cli.ts holds COMMANDS, COMMAND_HELP and the tiers; derive-command-flags.mjs scans
 // cli.ts, src/commands/, utils/flags.ts and contracts/command-flags.json into flag-surface*.ts; opencli.ts
-// adds auth-arguments.ts and mcp-server.ts. A path ending in `/` is a directory prefix.
+// adds auth-arguments.ts and mcp-server.ts. A path ending in `/` is a directory prefix, one ending in `_` a file name prefix.
 export const COMMAND_SURFACE = [
   "src/cli.ts",
   "src/subcommand-help.ts",
@@ -75,6 +75,7 @@ export const COMMAND_SURFACE = [
   "src/mcp-server.ts",
   "src/commands/",
   "docs/COMMANDS.md",
+  "docs/COMMANDS_",
   "contracts/command-flags.json",
   "scripts/derive-command-flags.mjs",
   "scripts/command-flag-contracts.mjs",
@@ -89,7 +90,7 @@ export const COMMAND_SURFACE = [
 export const SURFACE_SNAPSHOT_TESTS = [
   {
     test: "src/subcommand-help.test.ts",
-    fix: "every `kit <cmd> <sub>` row in docs/COMMANDS.md needs a SUBCOMMAND_HELP entry in src/subcommand-help.ts",
+    fix: "every `kit <cmd> <sub>` row in docs/COMMANDS*.md needs a SUBCOMMAND_HELP entry in src/subcommand-help.ts",
   },
   {
     test: "src/opencli.test.ts",
@@ -128,7 +129,7 @@ export const SURFACE_SNAPSHOT_TESTS = [
   { test: "src/docs-verbs.test.ts" },
 ];
 
-const feeds = (file, input) => (input.endsWith("/") ? file.startsWith(input) : file === input);
+const feeds = (file, input) => (/[/_]$/.test(input) ? file.startsWith(input) : file === input);
 
 /** The SURFACE_SNAPSHOT_TESTS entries that a changed `/` path feeds. */
 export function surfaceTestsFor(changed) {

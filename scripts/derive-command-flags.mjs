@@ -158,7 +158,7 @@ export function verbToModule() {
 }
 
 /**
- * Flags `docs/COMMANDS.md` documents, per verb.
+ * Flags `docs/COMMANDS.md` and its `COMMANDS_<AREA>.md` pages document, per verb.
  *
  * Scoped per INVOCATION, not per line, and cut at a `--` separator. A line-wide scan
  * attributed every flag on the line to every verb on it, so documenting
@@ -167,7 +167,11 @@ export function verbToModule() {
  * to the wrapped command, and kit never sees it.
  */
 export function docFlagsByVerb() {
-  const text = readFile(join(ROOT, "docs", "COMMANDS.md")) ?? "";
+  const text = readdirSync(join(ROOT, "docs"))
+    .filter((name) => /^COMMANDS(?:_[A-Z_]+)?\.md$/.test(name))
+    .sort()
+    .map((name) => readFile(join(ROOT, "docs", name)) ?? "")
+    .join("\n");
   const byVerb = new Map();
   for (const line of text.split("\n")) {
     const hits = [...line.matchAll(/`?kit\s+([a-z][a-z0-9-]*)/g)];

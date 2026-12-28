@@ -28,4 +28,4 @@ it yet**: a role does not currently allow or deny anything kit does.
   `kit policy verify`.
 - See [CONTROL_PLANE.md](./CONTROL_PLANE.md) for the control-plane artefacts and how
   `kit doctor` reports RBAC posture.
-- For the local audit trail use `kit audit` (see [COMMANDS.md](./COMMANDS.md#governance)).
+- For the local audit trail use `kit audit` (see [COMMANDS_AGENTS.md](./COMMANDS_AGENTS.md#governance)).

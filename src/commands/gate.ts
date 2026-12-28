@@ -7,6 +7,7 @@
 import { gateActor } from "../gate-actor.js";
 import { recordGatePassed } from "../gate-passed-record.js";
 import { allowReply } from "../gate-notice.js";
+import { normalizeHookEnvelope } from "../hook-envelope.js";
 import { writeSync } from "node:fs";
 import type { BashGateVerdict } from "../install-gate.js";
 import { withNextStep, type RefusalClass } from "../install-gate-next-step.js";
@@ -37,7 +38,7 @@ export async function cmdGateBash(): Promise<boolean> {
   };
   try {
     // An empty body reads as `{}`, which emptyPayloadReason refuses below.
-    payload = raw ? JSON.parse(raw) : {};
+    payload = raw ? (normalizeHookEnvelope(JSON.parse(raw)) as typeof payload) : {};
   } catch {
     // Not JSON: no harness kit wires sends that, so it is an unrecognised payload, refused and
     // audited below (unreadableCommandReason → install-gate-payload-shape.ts), not allowed.
@@ -211,7 +212,7 @@ async function readHookPayload(keepText = false): Promise<unknown | null> {
     return null;
   }
   try {
-    const parsed = raw ? (JSON.parse(raw) as unknown) : null;
+    const parsed = raw ? normalizeHookEnvelope(JSON.parse(raw)) : null;
     return parsed === null && keepText && raw ? raw : parsed;
   } catch {
     return keepText ? raw : null;
