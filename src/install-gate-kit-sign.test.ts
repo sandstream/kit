@@ -93,7 +93,7 @@ describe("install gate: an agent signing kit's profile or policy", () => {
     assert.equal(found?.unread, undefined);
   });
 
-  it("allows other kit commands and plain programs under xargs", () => {
+  it("allows plain programs and other kit commands under xargs", () => {
     assert.equal(read("ls | xargs kit check"), null);
     assert.equal(read("echo dev | xargs -I% kit env switch dev"), null);
     assert.equal(read("ls | xargs -I% cat %"), null);
@@ -111,6 +111,7 @@ describe("install gate: an agent signing kit's profile or policy", () => {
       "echo x | xargs -I $T kit profile verify",
       "echo 'kit profile sign' | xargs setsid sh -c",
       "echo . | xargs kit profile verify",
+      "printf 'kit profile\\nsign\\n' | xargs env",
     ]) {
       assert.equal(read(command)?.refusal, KIND, command);
     }

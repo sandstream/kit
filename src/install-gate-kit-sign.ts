@@ -86,25 +86,20 @@ function kitAt(words: readonly string[], head: string): number {
   return at < 0 ? words.length : at;
 }
 
-/** A signing word: under `xargs` its place may be taken by an input line or a replace token. */
-const SIGNING_WORD = /\b(?:profile|policy|broker|sign|enforce)\b/i;
-/** A word kit can read as a command name. */
-const LITERAL = /^[a-z][a-z-]*$/;
+/** A signing word inside any text, no word boundaries: `kit profile\nsign` holds `sign` too. */
+const SIGNING_TEXT = /profile|policy|broker|sign|enforce/i;
 
 /**
  * Under `xargs`, standard input adds words and a replace token can stand for any word, so xargs's
- * options are not parsed. A signing word anywhere in the command, quotes removed and here-document
- * bodies included, refuses it as unread; so does a kit command whose noun is not a literal. That
- * also refuses `xargs kit profile verify` (fail-closed). Declared limit: input from a file kit
- * does not open (`xargs sh -c < cmds.txt`), as for a script kit does not read.
+ * options are not parsed: a command whose text holds a signing word anywhere, as written or with
+ * quotes and backslashes removed, is refused as unread. Fail-closed: that also refuses
+ * `xargs kit profile verify` and `xargs grep design`. Declared limits: words that come only from
+ * input kit does not see (a file, another program's output: `rev | xargs -J x kit x`), and words
+ * spelled with escapes a program decodes (`$'\x70…'`, `printf '\x70…'`), as for a script kit does
+ * not read.
  */
-function pipedVerdict(words: readonly string[], head: string, full: string): string | null {
-  if (SIGNING_WORD.test(full)) return UNREAD;
-  const at = kitAt(words, head);
-  if (at >= words.length) return null;
-  const args = kitArguments(words.slice(at));
-  const noun = args ? (withoutLeading(args)[0] ?? "") : "";
-  return LITERAL.test(noun) && noun !== "run" ? null : UNREAD;
+function pipedVerdict(words: readonly string[], full: string): string | null {
+  return SIGNING_TEXT.test(full) || SIGNING_TEXT.test(words.join(" ")) ? UNREAD : null;
 }
 
 /**
@@ -121,7 +116,7 @@ const readerOf = (want: string, full: string, piped = false): WordsReader => {
       const inner = texts.map((text) => readCommand(text, nested)).find(Boolean);
       if (inner) return inner;
       const at = kitAt(words, head);
-      const kind = xargs || piped ? pipedVerdict(words, head, full) : signs(words.slice(at));
+      const kind = xargs || piped ? pipedVerdict(words, full) : signs(words.slice(at));
       return kind === want ? { kind, named: words.join(" ") } : null;
     },
     heads: new Set([...KIT_HEADS, ...TERMINALS, "xargs"]),
@@ -152,7 +147,8 @@ export function kitSignRefusal(
       .map((r) => r.text),
   );
   // Everything the command holds, here-document bodies and variables included, quotes removed.
-  const full = [raw, ...texts, ...resolved].join("\n").replace(/["'\\]/g, "");
+  const joined = [raw, ...texts, ...resolved].join("\n");
+  const full = `${joined}\n${joined.replace(/["'\\]/g, "")}`;
   const signed = [...texts, ...resolved]
     .map((text) => readCommand(text, readerOf(KIND, full)))
     .find(Boolean);
