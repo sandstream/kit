@@ -2,6 +2,7 @@
 
 Date: 2026-11-21
 Status: proposed. Nothing here is decided until Peter accepts it.
+Current goals: [`GOALS.md`](../../GOALS.md). Where the two differ, that page holds.
 Requested by Peter: "take all plans and make a new one from here".
 
 ## What this file is

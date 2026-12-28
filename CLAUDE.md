@@ -17,6 +17,12 @@ This repo is managed by [kit](https://github.com/sandstream/kit) (env, secrets, 
 
 <!-- END kit -->
 
+## Goals: read `GOALS.md` before you choose work
+
+[`GOALS.md`](GOALS.md) says what success is for kit now, how it is measured, and what waits until the
+trial ends. Weigh an idea against it before you build. The goals are the owner's: propose a change to
+them, never make one as part of other work.
+
 ## You are on Linux; kit also runs on macOS and Windows
 
 Agent sessions on this repo usually run in a Linux container, so local tests prove Linux only.
