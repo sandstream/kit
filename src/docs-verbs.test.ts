@@ -5,18 +5,31 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { securityFindings } from "./monkey-test-security.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
+import { commandDocPages, commandDocs } from "./command-docs.test-support.js";
 
 const root = join(import.meta.dirname, "..");
 
 /** Verbs docs/COMMANDS.md documents as `kit <group> <verb>` inside backticks. */
 function documentedVerbs(group: string): string[] {
-  const text = readFileSync(join(root, "docs", "COMMANDS.md"), "utf8");
+  const text = commandDocs();
   const found = new Set<string>();
   for (const m of text.matchAll(new RegExp(`\`kit ${group} ([a-z][a-z-]*)`, "g"))) {
     found.add(m[1]);
   }
   return [...found];
 }
+
+describe("the command reference", () => {
+  it("has a link from the start page to every area page", () => {
+    const start = readFileSync(join(root, "docs", "COMMANDS.md"), "utf8");
+    const pages = commandDocPages().filter((name) => name !== "COMMANDS.md");
+    assert.ok(pages.length > 1);
+    assert.deepEqual(
+      pages.filter((name) => !start.includes(`](${name})`)),
+      [],
+    );
+  });
+});
 
 describe("docs/COMMANDS.md only documents verbs the command handles", () => {
   it("kit hooks", () => {

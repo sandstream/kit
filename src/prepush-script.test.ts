@@ -144,9 +144,12 @@ describe("testsForChanged runs the command-surface snapshot tests a change feeds
 
   it("runs them for a docs/COMMANDS.md row alone", async () => {
     const { testsForChanged } = await lib();
-    const run = testsForChanged(["docs/COMMANDS.md"], all);
-    for (const test of [...surface, "dist/docs-verbs.test.js", "dist/triage-help-coverage.test.js"])
-      assert.ok(run.includes(test), test);
+    for (const page of ["docs/COMMANDS.md", "docs/COMMANDS_MEMORY.md"]) {
+      const run = testsForChanged([page], all);
+      const readers = ["dist/docs-verbs.test.js", "dist/triage-help-coverage.test.js"];
+      for (const test of [...surface, ...readers])
+        assert.ok(run.includes(test), `${page}: ${test}`);
+    }
   });
 
   it("runs them for #1652's files, beside the changed source's own test", async () => {
@@ -175,7 +178,10 @@ describe("testsForChanged runs the command-surface snapshot tests a change feeds
         [...(e.fix ?? "").matchAll(/node (scripts\/\S+\.mjs)/g)].map((m) => m[1]!),
       ),
     ];
-    for (const path of paths) assert.ok(existsSync(join(root, path)), path);
+    const docs = readdirSync(join(root, "docs")).map((name) => `docs/${name}`);
+    const found = (path: string) =>
+      path.endsWith("_") ? docs.some((d) => d.startsWith(path)) : existsSync(join(root, path));
+    for (const path of paths) assert.ok(found(path), path);
   });
 });
 

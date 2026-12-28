@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { evaluatePluginFindings, loadStandardPlugins } from "./standards-plugins.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
+import { commandDocs } from "./command-docs.test-support.js";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -49,7 +50,7 @@ describe("declarative standards rules are line-based", () => {
   });
 
   it("the command reference and the README say rules match one line at a time", () => {
-    const commands = readFileSync(resolve(root, "docs", "COMMANDS.md"), "utf8");
+    const commands = commandDocs();
     const readme = readFileSync(resolve(root, "README.md"), "utf8");
     assert.match(commands, /`match` is tested one line at a time/);
     assert.match(readme, /plugins match one line at a time/);
