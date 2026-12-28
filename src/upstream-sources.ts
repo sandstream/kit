@@ -122,7 +122,7 @@ export function createNpmLatestFetcher(
 
 export type GhRun = (command: string, args: string[]) => Promise<string>;
 
-const runGh: GhRun = async (command, args) => {
+export const runGh: GhRun = async (command, args) => {
   const { stdout } = await execFileAsync(command, args, {
     timeout: GH_TIMEOUT_MS,
     maxBuffer: 8 * 1024 * 1024,

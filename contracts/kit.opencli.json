@@ -1431,7 +1431,7 @@
     },
     "health": {
       "kind": "command",
-      "summary": "Deep environment health diagnostics — granular pass/fail across tools, services, config",
+      "summary": "Ask the external services this project uses (CI, Vercel, Sentry, Supabase and more) whether something is red there",
       "x-kit-accepted-flags": [
         "--accept-user-surfaces",
         "--attest",
@@ -3981,7 +3981,7 @@
       "commands": {
         "check": {
           "kind": "command",
-          "summary": "Latest versions and release notes of the services this project uses (npm + GitHub releases), compared with the installed version: what upgrade is due",
+          "summary": "Latest versions and release notes of the services this project uses (npm + GitHub releases), compared with the installed version: what upgrade is due. Also which package files Dependabot or Renovate covers, which nobody covers, and their open pull requests",
           "x-kit-args-modeled": true,
           "x-kit-audience": "all",
           "x-kit-flags-inherited": true,
@@ -3990,7 +3990,7 @@
         }
       },
       "kind": "group",
-      "summary": "Latest versions and release notes of the services and the Node, PHP and Python runtimes this project uses (npm + GitHub): what upgrade or security release is due (kit upstream check [--json] [--enforce]; skipped in air gap)",
+      "summary": "Latest versions and release notes of the services and the Node, PHP and Python runtimes this project uses (npm + GitHub): what upgrade or security release is due, and what Dependabot or Renovate covers and has open (kit upstream check [--json] [--enforce]; skipped in air gap)",
       "x-kit-accepted-flags": ["--enforce","--env","--help","--json","--non-interactive","--read-only","--readonly","--version"],
       "x-kit-args-modeled": true,
       "x-kit-audience": "all",
