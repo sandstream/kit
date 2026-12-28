@@ -12,7 +12,12 @@ import { checkSecurity, type SecurityCheckResult } from "../check-security.js";
 import { securityCheckToJson } from "../check-run.js";
 import { analyzeRepo, renderClaudeMd, renderRulesMd } from "../analyze.js";
 import { resolveKitRoot, runSelfAudit, SELF_AUDIT_RULES } from "../self-audit.js";
-import { openCoverageModule, type Bucket, type CoverageModuleResult } from "../coverage/module.js";
+import {
+  openCoverageModule,
+  type Bucket,
+  type CoverageModule,
+  type CoverageModuleResult,
+} from "../coverage/module.js";
 import { loadConfig } from "../config.js";
 import { resolveConfigPath } from "../cli-shared.js";
 import {
@@ -166,102 +171,77 @@ export async function cmdSelfAudit(): Promise<boolean> {
  * source a GRC tool (Vanta, Drata, ...) consumes — not a replacement for one.
  * Output is fully deterministic (the report is pure), so it is safe to diff in CI.
  */
-export async function cmdCoverage(options?: {
-  coverageModule?: CoverageModuleResult;
-}): Promise<boolean> {
-  const args = process.argv.slice(2);
-  const formatArg = flagValue(args, "--format");
-  const jsonMode = hasFlag(args, "--json") || formatArg === "json";
-  const verify = hasFlag(args, "--verify");
+async function collectCoverageVerifyResults(): Promise<SecurityCheckResult[]> {
+  const security = await checkSecurity();
+  // self-audit only binds when kit's own source tree is reachable (it scans kit,
+  // not the user's project); skip it cleanly otherwise — the security results
+  // still bind. runSelfAudit is only meaningful on kit's own checkout.
+  const root = resolveKitRoot();
+  const selfAudit = root ? runSelfAudit(root) : [];
+  // Bind the separate CI hardening lint. The security results already include
+  // the transcript scan.
+  const { runGhaAudit } = await import("../gha-audit.js");
+  const { runCiAudit } = await import("../ci-audit.js");
+  const ciResults = [...runGhaAudit(process.cwd()), ...runCiAudit(process.cwd())];
+  const ciFails = ciResults.filter((r) => r.status === "fail").length;
+  const commandEvidence: SecurityCheckResult[] = [
+    {
+      category: "supply-chain",
+      name: "gha-audit",
+      status: ciResults.length === 0 ? "skip" : ciFails > 0 ? "fail" : "pass",
+      detail:
+        ciResults.length === 0
+          ? "no CI workflows to lint"
+          : `${ciResults.length} CI hardening check(s), ${ciFails} failing`,
+    },
+  ];
+  return [...security, ...selfAudit, ...commandEvidence];
+}
 
-  const coverageMod = options?.coverageModule ?? openCoverageModule();
-  if (coverageMod.status === "missing") {
-    if (jsonMode) {
-      console.log(
-        JSON.stringify({ status: "missing", reason: coverageMod.reason, standards: [] }, null, 2),
-      );
-    } else {
-      console.error(`${c.red}coverage mappings unavailable: ${coverageMod.reason}${c.reset}`);
-    }
-    process.exitCode = 1;
-    return false;
-  }
-
-  // --verify binds AUTO controls to the ACTUAL latest backing-check results, so
-  // "auto" reads as verified/failing/not-run instead of merely "a check is mapped".
-  // Match is by concrete check/rule name; unmatched backing checks stay "not-run".
-  let results: Awaited<ReturnType<typeof checkSecurity>> | undefined;
-  if (verify) {
-    const security = await checkSecurity();
-    // self-audit only binds when kit's own source tree is reachable (it scans kit,
-    // not the user's project); skip it cleanly otherwise — the security results
-    // still bind. runSelfAudit is only meaningful on kit's own checkout.
-    const root = resolveKitRoot();
-    const selfAudit = root ? runSelfAudit(root) : [];
-    // Bind the separate CI hardening lint. The security results already include
-    // the transcript scan.
-    const { runGhaAudit } = await import("../gha-audit.js");
-    const { runCiAudit } = await import("../ci-audit.js");
-    const ciResults = [...runGhaAudit(process.cwd()), ...runCiAudit(process.cwd())];
-    const ciFails = ciResults.filter((r) => r.status === "fail").length;
-    const commandEvidence: SecurityCheckResult[] = [
-      {
-        category: "supply-chain",
-        name: "gha-audit",
-        status: ciResults.length === 0 ? "skip" : ciFails > 0 ? "fail" : "pass",
-        detail:
-          ciResults.length === 0
-            ? "no CI workflows to lint"
-            : `${ciResults.length} CI hardening check(s), ${ciFails} failing`,
-      },
-    ];
-    results = [...security, ...selfAudit, ...commandEvidence];
-  }
-
-  const colorBucket = (bucket: Bucket, label: string): string => {
-    const tint =
-      bucket === "auto"
-        ? c.green
-        : bucket === "gap"
-          ? c.yellow
-          : bucket === "manual"
-            ? c.cyan
-            : c.dim;
-    return `${tint}${label}${c.reset}`;
+function colorCoverageBucket(bucket: Bucket, label: string): string {
+  const tints: Record<Bucket, string> = {
+    auto: c.green,
+    gap: c.yellow,
+    manual: c.cyan,
+    na: c.dim,
   };
+  return `${tints[bucket]}${label}${c.reset}`;
+}
 
-  // Standards come from the registry (single source of truth). The optional
-  // [coverage].standards allow-list in .kit.toml toggles which are enabled;
-  // absent/empty ⇒ all on (backwards-compatible).
-  const config = await loadConfig(resolveConfigPath()).catch(() => undefined);
-  const configStandards = config?.coverage?.standards;
-
-  // --list-standards: enumerate the registry (with on/off per the toggle) and exit.
-  if (hasFlag(args, "--list-standards")) {
-    for (const s of coverageMod.standards) {
-      const on = coverageMod.isStandardEnabled(s.key, configStandards);
-      const tag = on ? `${c.green}on ${c.reset}` : `${c.dim}off${c.reset}`;
-      console.log(`${tag} ${s.key.padEnd(14)} ${s.label} (${s.version})`);
-    }
-    return true;
+function reportMissingCoverage(reason: string, jsonMode: boolean): false {
+  if (jsonMode) {
+    console.log(JSON.stringify({ status: "missing", reason, standards: [] }, null, 2));
+  } else {
+    console.error(`${c.red}coverage mappings unavailable: ${reason}${c.reset}`);
   }
+  process.exitCode = 1;
+  return false;
+}
 
-  // --standard selects the pinned standard (default asvs). "all" runs every
-  // standard enabled by [coverage].standards.
-  const standard = args.find((a) => a.startsWith("--standard="))?.split("=")[1] ?? "asvs";
-
-  if (standard === "all") {
-    const evaluations = coverageMod.evaluateAll(configStandards, results, colorBucket);
-    if (jsonMode) {
-      const out: Record<string, unknown> = {};
-      for (const ev of evaluations) out[ev.key] = ev.json;
-      console.log(JSON.stringify(out, null, 2));
-    } else {
-      console.log(evaluations.map((ev) => ev.text).join("\n\n"));
-    }
-    return true;
+function printAllCoverageStandards(
+  coverageMod: CoverageModule,
+  configStandards: readonly string[] | undefined,
+  results: readonly SecurityCheckResult[] | undefined,
+  jsonMode: boolean,
+): true {
+  const evaluations = coverageMod.evaluateAll(configStandards, results, colorCoverageBucket);
+  if (jsonMode) {
+    const out: Record<string, unknown> = {};
+    for (const ev of evaluations) out[ev.key] = ev.json;
+    console.log(JSON.stringify(out, null, 2));
+  } else {
+    console.log(evaluations.map((ev) => ev.text).join("\n\n"));
   }
+  return true;
+}
 
+function printSingleCoverageStandard(
+  coverageMod: CoverageModule,
+  standard: string,
+  configStandards: readonly string[] | undefined,
+  results: readonly SecurityCheckResult[] | undefined,
+  jsonMode: boolean,
+): boolean {
   const std = coverageMod.getStandard(standard);
   if (!std) {
     console.error(
@@ -277,8 +257,7 @@ export async function cmdCoverage(options?: {
     process.exitCode = 1;
     return false;
   }
-
-  const one = coverageMod.evaluate(std.key, results, colorBucket);
+  const one = coverageMod.evaluate(std.key, results, colorCoverageBucket);
   if (!one) {
     console.error(`${c.red}coverage mappings unavailable for '${standard}'${c.reset}`);
     process.exitCode = 1;
@@ -286,6 +265,37 @@ export async function cmdCoverage(options?: {
   }
   console.log(jsonMode ? JSON.stringify(one.json, null, 2) : one.text);
   return true;
+}
+
+export async function cmdCoverage(options?: {
+  coverageModule?: CoverageModuleResult;
+}): Promise<boolean> {
+  const args = process.argv.slice(2);
+  const jsonMode = hasFlag(args, "--json") || flagValue(args, "--format") === "json";
+  const coverageMod = options?.coverageModule ?? openCoverageModule();
+  if (coverageMod.status === "missing") return reportMissingCoverage(coverageMod.reason, jsonMode);
+
+  // --verify binds AUTO controls to actual latest backing-check results.
+  const results = hasFlag(args, "--verify") ? await collectCoverageVerifyResults() : undefined;
+
+  // Standards come from the registry; [coverage].standards in .kit.toml toggles them.
+  const config = await loadConfig(resolveConfigPath()).catch(() => undefined);
+  const configStandards = config?.coverage?.standards;
+
+  if (hasFlag(args, "--list-standards")) {
+    for (const s of coverageMod.standards) {
+      const on = coverageMod.isStandardEnabled(s.key, configStandards);
+      const tag = on ? `${c.green}on ${c.reset}` : `${c.dim}off${c.reset}`;
+      console.log(`${tag} ${s.key.padEnd(14)} ${s.label} (${s.version})`);
+    }
+    return true;
+  }
+
+  const standard = args.find((a) => a.startsWith("--standard="))?.split("=")[1] ?? "asvs";
+  if (standard === "all") {
+    return printAllCoverageStandards(coverageMod, configStandards, results, jsonMode);
+  }
+  return printSingleCoverageStandard(coverageMod, standard, configStandards, results, jsonMode);
 }
 
 /**
