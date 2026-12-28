@@ -577,7 +577,7 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
   health: {
     handler: cmdHealth,
     stability: "stable",
-    help: "Deep environment health diagnostics — granular pass/fail across tools, services, config",
+    help: "Ask the external services this project uses (CI, Vercel, Sentry, Supabase and more) whether something is red there",
   },
   ingest: {
     handler: cmdIngest,

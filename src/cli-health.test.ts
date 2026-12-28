@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { formatHealth, type HealthFinding } from "./health.js";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { formatHealth, HEALTH_SENSORS, type HealthFinding } from "./health.js";
 
 const findings: HealthFinding[] = [
   {
@@ -28,5 +30,21 @@ describe("formatHealth", () => {
     const out = formatHealth([{ sensor: "a", source: "s", status: "green", title: "ok" }]);
     assert.equal(out.redCount, 0);
     assert.equal(out.nonGreenCount, 0);
+  });
+});
+
+describe("kit health in docs/COMMANDS.md", () => {
+  it("names every external service that a sensor asks", () => {
+    const doc = readFileSync(
+      fileURLToPath(new URL("../docs/COMMANDS.md", import.meta.url)),
+      "utf8",
+    );
+    const row = doc.split(/\r?\n/).find((line) => line.startsWith("| `kit health"));
+    assert.ok(row, "docs/COMMANDS.md has a row for kit health");
+    const text = row.toLowerCase();
+    const missing = HEALTH_SENSORS.map((s) => s.id).filter(
+      (id) => !id.split("-").every((word) => text.includes(word)),
+    );
+    assert.deepEqual(missing, []);
   });
 });
