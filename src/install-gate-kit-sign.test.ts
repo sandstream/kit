@@ -23,6 +23,7 @@ describe("install gate: an agent signing kit's profile or policy", () => {
     "script -qc 'kit profile sign' /dev/null",
     "kit broker enforce",
     "kit broker enforce --force",
+    "echo 'kit profile sign' | xargs sh -c",
   ]) {
     it(`refuses: ${command}`, () => {
       assert.equal(read(command)?.refusal, KIND, command);
@@ -67,6 +68,11 @@ describe("install gate: an agent signing kit's profile or policy", () => {
     "echo kit | xargs -I% % profile sign",
     "echo kit | xargs -I% sh -c '% profile sign'",
     "echo x | xargs -n1 -I% kit profile %",
+    "echo sign | xargs -I verify kit profile verify",
+    "echo policy | xargs -I check kit check sign",
+    "echo sign | xargs -I verify sh -c 'kit profile verify'",
+    "echo x | xargs -0I verify kit profile verify",
+    "printf 'kit policy sign' | xargs env",
   ]) {
     it(`refuses as unread: ${command}`, () => {
       const found = read(command);
@@ -91,6 +97,8 @@ describe("install gate: an agent signing kit's profile or policy", () => {
     assert.equal(read("echo . | xargs kit profile verify"), null);
     assert.equal(read("ls | xargs kit check"), null);
     assert.equal(read("ls | xargs -I% cat %"), null);
+    assert.equal(read("ls | xargs cat"), null);
+    assert.equal(read("ls | xargs sh -c 'wc -l'"), null);
   });
 
   it("refuses the argument list of kit's MCP tool kit_run", () => {

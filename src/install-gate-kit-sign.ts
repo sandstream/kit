@@ -90,6 +90,44 @@ function kitAt(words: readonly string[], head: string): number {
 
 /** A signing word: under `xargs` its place may be taken by an input line or a replace token. */
 const SIGNING_WORD = /\b(?:profile|policy|broker|sign|enforce)\b/i;
+/**
+ * The replace tokens xargs's options set: `-I X`, `-IX`, `-J X`, `-iX`, `--replace=X`, and `{}` for
+ * `-i` and `--replace`. null for a cluster with I or J (`-0I`) whose value kit cannot place.
+ */
+function replaceTokens(options: readonly string[]): Array<string | null> {
+  const out: Array<string | null> = [];
+  options.forEach((w, k) => {
+    if (w === "-i" || w === "--replace") out.push("{}");
+    else if (w.startsWith("--replace=")) out.push(w.slice("--replace=".length) || "{}");
+    else if (/^-[IJ]$/.test(w)) out.push(options[k + 1] ?? null);
+    else if (/^-[IJ]./.test(w)) out.push(w.slice(2));
+    else if (/^-i./.test(w)) out.push(w.slice(2));
+    else if (/^-[A-Za-z0-9]+[IJi]/.test(w)) out.push(null);
+  });
+  return out;
+}
+
+/** Programs that run the words they get as a command: under xargs, those words come on standard input. */
+const CARRIERS = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "ksh",
+  "fish",
+  "env",
+  "sudo",
+  "doas",
+  "nice",
+  "nohup",
+  "timeout",
+  "command",
+  "exec",
+  "eval",
+  "stdbuf",
+  "xargs",
+  "time",
+]);
 /** A word kit can read as a command name. */
 const LITERAL = /^[a-z][a-z-]*$/;
 
@@ -100,9 +138,20 @@ const LITERAL = /^[a-z][a-z-]*$/;
  * not a signing one, or `profile`/`policy`/`broker` with a read-only verb. Without a kit word,
  * a signing word refuses (`xargs -I% % profile sign`). Fail-closed.
  */
-function pipedVerdict(words: readonly string[], head: string): string | null {
+function pipedVerdict(words: readonly string[], head: string, full: string): string | null {
   const at = kitAt(words, head);
-  if (at >= words.length) return SIGNING_WORD.test(words.slice(1).join(" ")) ? UNREAD : null;
+  const tokens = replaceTokens(words.slice(1, at));
+  // A token kit cannot see (`{}` is dropped by the word reader) or one in kit's words: unread.
+  const hidden = tokens.some((t) => t === null || t === "{}");
+  const inKit = tokens.some((t) => t !== null && words.slice(at).some((w) => w.includes(t)));
+  if (hidden && (at < words.length || SIGNING_WORD.test(words.join(" ")))) return UNREAD;
+  if (inKit) return UNREAD;
+  if (at >= words.length) {
+    if (SIGNING_WORD.test(words.slice(1).join(" "))) return UNREAD;
+    // `echo 'kit profile sign' | xargs sh -c`: the command comes on standard input.
+    const carrier = words.slice(1).some((w) => CARRIERS.has(program(w)));
+    return carrier && SIGNING_WORD.test(full) ? UNREAD : null;
+  }
   const args = kitArguments(words.slice(at));
   if (!args) return UNREAD;
   const [noun = "", ...rest] = withoutLeading(args);
@@ -118,17 +167,17 @@ function pipedVerdict(words: readonly string[], head: string): string | null {
  * A reader that finds only the kind `want`, so a refused signing is never hidden by an unread one.
  * Under `xargs` (`piped`), also inside a shell string it runs, `pipedVerdict` decides.
  */
-const readerOf = (want: string, piped = false): WordsReader => {
+const readerOf = (want: string, full: string, piped = false): WordsReader => {
   const reader: WordsReader = {
     find(words) {
       const head = bin(words[0] ?? "");
       const xargs = head === "xargs";
-      const nested = xargs || piped ? readerOf(want, true) : reader;
+      const nested = xargs || piped ? readerOf(want, full, true) : reader;
       const texts = TERMINALS.has(head) || xargs ? words.slice(1).filter((w) => /\s/.test(w)) : [];
       const inner = texts.map((text) => readCommand(text, nested)).find(Boolean);
       if (inner) return inner;
       const at = kitAt(words, head);
-      const kind = xargs || piped ? pipedVerdict(words, head) : signs(words.slice(at));
+      const kind = xargs || piped ? pipedVerdict(words, head, full) : signs(words.slice(at));
       return kind === want ? { kind, named: words.join(" ") } : null;
     },
     heads: new Set([...KIT_HEADS, ...TERMINALS, "xargs"]),
@@ -158,11 +207,12 @@ export function kitSignRefusal(heredocs: {
       .filter((r) => !r.quoted)
       .map((r) => r.text),
   );
+  const full = texts.join("\n");
   const signed = [...texts, ...resolved]
-    .map((text) => readCommand(text, readerOf(KIND)))
+    .map((text) => readCommand(text, readerOf(KIND, full)))
     .find(Boolean);
   if (signed) return refusal(signed);
-  const unread = resolved.map((text) => readCommand(text, readerOf(UNREAD))).find(Boolean);
+  const unread = resolved.map((text) => readCommand(text, readerOf(UNREAD, full))).find(Boolean);
   return unread && !warnsOnly(refusal(unread)) ? refusal(unread) : null;
 }
 
