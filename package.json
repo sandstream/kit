@@ -50,7 +50,7 @@
   "overrides": {
     "@hono/node-server": "2.1.6",
     "cross-spawn": "7.1.1",
-    "hono": "4.13.16",
+    "hono": "4.13.26",
     "minimatch": "11.0.8"
   },
   "devDependencies": {
