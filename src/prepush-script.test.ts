@@ -178,7 +178,10 @@ describe("testsForChanged runs the command-surface snapshot tests a change feeds
         [...(e.fix ?? "").matchAll(/node (scripts\/\S+\.mjs)/g)].map((m) => m[1]!),
       ),
     ];
-    for (const path of paths) assert.ok(existsSync(join(root, path)), path);
+    const docs = readdirSync(join(root, "docs")).map((name) => `docs/${name}`);
+    const found = (path: string) =>
+      path.endsWith("_") ? docs.some((d) => d.startsWith(path)) : existsSync(join(root, path));
+    for (const path of paths) assert.ok(found(path), path);
   });
 });
 
