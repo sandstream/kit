@@ -9,17 +9,13 @@
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { COMMAND_HELP } from "./cli.js";
 import { TRIAGE_TYPES } from "./commands/triage.js";
-
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+import { commandDocs } from "./command-docs.test-support.js";
 
 /** The `kit triage <type>` names in the first cell of each docs/COMMANDS.md table row. */
 function documentedTriageTypes(): Set<string> {
-  const md = readFileSync(resolve(root, "docs", "COMMANDS.md"), "utf8");
+  const md = commandDocs();
   const types = new Set<string>();
   for (const line of md.split("\n")) {
     if (!line.startsWith("|")) continue;
@@ -38,7 +34,7 @@ describe("dispatched subcommands have their own help", () => {
   it("every type kit triage runs has a row in docs/COMMANDS.md", () => {
     const documented = documentedTriageTypes();
     const missing = TRIAGE_TYPES.filter((type) => !documented.has(type));
-    assert.deepEqual(missing, [], "add a row to the Triage table in docs/COMMANDS.md");
+    assert.deepEqual(missing, [], "add a row to the Triage table in docs/COMMANDS_SUPPLY_CHAIN.md");
   });
 
   it("kit escalate pr has its own help entry", () => {

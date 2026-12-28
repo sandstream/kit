@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cmdMonkeyTest } from "./monkey-test.js";
 import { rmTemp } from "../temp-cleanup.test-support.js";
+import { commandDocs } from "../command-docs.test-support.js";
 
 let dir: string;
 let cwd: string;
@@ -121,7 +122,7 @@ describe("cmdMonkeyTest", () => {
 
     await cmdMonkeyTest();
     assert.doesNotMatch(logs.join("\n"), /experimental/i);
-    const doc = readFileSync(join(import.meta.dirname, "..", "..", "docs", "COMMANDS.md"), "utf8");
+    const doc = commandDocs();
     const row = doc.split("\n").find((line) => line.includes("kit monkey-test plan"));
     assert.ok(row, "COMMANDS.md documents the plan command");
     assert.doesNotMatch(row, /experimental/i);

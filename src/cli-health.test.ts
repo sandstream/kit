@@ -1,8 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { formatHealth, HEALTH_SENSORS, type HealthFinding } from "./health.js";
+import { commandDocs } from "./command-docs.test-support.js";
 
 const findings: HealthFinding[] = [
   {
@@ -35,10 +34,7 @@ describe("formatHealth", () => {
 
 describe("kit health in docs/COMMANDS.md", () => {
   it("names every external service that a sensor asks", () => {
-    const doc = readFileSync(
-      fileURLToPath(new URL("../docs/COMMANDS.md", import.meta.url)),
-      "utf8",
-    );
+    const doc = commandDocs();
     const row = doc.split(/\r?\n/).find((line) => line.startsWith("| `kit health"));
     assert.ok(row, "docs/COMMANDS.md has a row for kit health");
     const text = row.toLowerCase();

@@ -144,9 +144,12 @@ describe("testsForChanged runs the command-surface snapshot tests a change feeds
 
   it("runs them for a docs/COMMANDS.md row alone", async () => {
     const { testsForChanged } = await lib();
-    const run = testsForChanged(["docs/COMMANDS.md"], all);
-    for (const test of [...surface, "dist/docs-verbs.test.js", "dist/triage-help-coverage.test.js"])
-      assert.ok(run.includes(test), test);
+    for (const page of ["docs/COMMANDS.md", "docs/COMMANDS_MEMORY.md"]) {
+      const run = testsForChanged([page], all);
+      const readers = ["dist/docs-verbs.test.js", "dist/triage-help-coverage.test.js"];
+      for (const test of [...surface, ...readers])
+        assert.ok(run.includes(test), `${page}: ${test}`);
+    }
   });
 
   it("runs them for #1652's files, beside the changed source's own test", async () => {

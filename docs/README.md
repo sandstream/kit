@@ -4,7 +4,7 @@ Navigation index for `docs/`. For quick start and overview, see the root [README
 
 ## Core Reference & CLI
 
-- [COMMANDS.md](./COMMANDS.md) — Complete CLI command reference
+- [COMMANDS.md](./COMMANDS.md) — CLI command reference: start here, then one `COMMANDS_<AREA>.md` page per area
 - [CONFIGURATION.md](./CONFIGURATION.md) — `.kit.toml` configuration sections and schema
 - [FEATURES.md](./FEATURES.md) — Detailed feature guide and stability overview
 - [CLI_STABILITY.md](./CLI_STABILITY.md) — Command stability tiers and compatibility guarantees
