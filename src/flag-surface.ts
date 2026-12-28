@@ -349,7 +349,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
     "--with-migrate",
     "--yes",
   ],
-  insight: ["--json"],
+  insight: ["--all", "--json"],
   install: ["--no-triage"],
   login: ["--json", "--plan", "--retry-count", "--service"],
   map: ["--budget", "--co-change", "--depth", "--json", "--name-only", "--no-merges"],

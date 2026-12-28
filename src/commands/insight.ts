@@ -19,6 +19,7 @@ import {
   type ToolUsageEntry,
 } from "../insight/usage-scan.js";
 import { computeUnused, type UnusedFinding, type UnusedReport } from "../insight/unused.js";
+import { insightCommands } from "./insight-commands.js";
 import { computeWait, readWaitRows, type WaitReport, type WaitSummary } from "../insight/wait.js";
 
 /** "1 Skill call, 2 SKILL.md read(s)" for a skill with evidence; else "<n> <label>". */
@@ -201,6 +202,7 @@ export async function cmdInsight(): Promise<boolean> {
   const sub = process.argv[3] ?? "unused";
   if (sub === "unused") return await insightUnused();
   if (sub === "wait") return await insightWait();
-  console.error(`${c.red}usage: kit insight <unused|wait> [--json]${c.reset}`);
+  if (sub === "commands") return await insightCommands();
+  console.error(`${c.red}usage: kit insight <unused|wait|commands> [--json]${c.reset}`);
   return false;
 }
