@@ -113,6 +113,22 @@ async function updateMod(exec: typeof import("../utils/exec.js").exec): Promise<
   }
 }
 
+async function refreshWrapper(): Promise<void> {
+  try {
+    const { existsSync } = await import("node:fs");
+    const { ensureKitWrapper, kitWrapperPath } = await import("../kit-wrapper.js");
+    if (!existsSync(kitWrapperPath())) return;
+    const res = ensureKitWrapper();
+    if (res.action === "updated" || res.action === "written") {
+      console.log(`${c.dim}✓ managed kit wrapper refreshed (${res.path})${c.reset}`);
+    }
+  } catch {
+    console.log(
+      `${c.dim}The managed kit wrapper was not refreshed; run kit agent-config.${c.reset}`,
+    );
+  }
+}
+
 async function installKit(spec: string): Promise<boolean> {
   try {
     const { exec } = await import("../utils/exec.js");
@@ -128,6 +144,7 @@ async function installKit(spec: string): Promise<boolean> {
     // successful upgrade, reading as "the upgrade didn't take".
     const { suppressUpdateNotice } = await import("../update-check.js");
     suppressUpdateNotice();
+    await refreshWrapper();
     await updateMod(exec);
     return true;
   } catch (err: unknown) {
