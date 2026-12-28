@@ -29,14 +29,18 @@ import type { Refusal } from "./install-gate-next-step.js";
 import { TERMINAL_WRAPPERS } from "./install-gate-persistence.js";
 import { warnsOnly } from "./install-gate-script-rule.js";
 import { readCommand, type Tamper, type WordsReader } from "./install-gate-tamper.js";
+import { resolvedTexts } from "./install-gate-shell-vars.js";
 
-const SIGNED = new Set(["profile", "policy"]);
 const KIND = "signs kit's own scope";
 const UNREAD = "signs kit's own scope, or a command kit cannot read";
 /** A word the shell fills in or expands. */
 const COMPUTED = /[$`*?[{]/;
-/** A command without one of these words can hold no signing. */
-const MENTIONED = /\b(?:profile|policy|broker|sign)\b/i;
+/** A command without one of these can hold no kit command: kit's names, its entry file, a variable. */
+const MENTIONED = /\b(?:kit|profile|policy|broker|sign)\b|cli\.[cm]?[jt]s|\$/i;
+/** The verbs that sign, per noun. `broker enforce` re-signs the profile. */
+const SIGNING: Record<string, string> = { profile: "sign", policy: "sign", broker: "enforce" };
+/** Verbs of the three nouns that only read. */
+const READ_ONLY = new Set(["show", "verify", "status", "enforce-readiness", "export"]);
 
 /** kit's own words, without the global options that may stand before the command. */
 function withoutLeading(args: readonly string[]): readonly string[] {
@@ -45,12 +49,24 @@ function withoutLeading(args: readonly string[]): readonly string[] {
   return args.slice(i);
 }
 
+/** What `noun verb` does: sign, a command kit cannot read, or null. `piped`: xargs adds words. */
+function verdict(noun: string, verb: string, piped: boolean): string | null {
+  if (COMPUTED.test(noun))
+    return !verb || COMPUTED.test(verb) || verb === "sign" || verb === "enforce" ? UNREAD : null;
+  if (!noun) return piped ? UNREAD : null; // `… | xargs kit`: standard input names the command
+  const signing = SIGNING[noun];
+  if (!signing) return null;
+  if (verb === signing) return KIND;
+  // `echo sign | xargs -I% kit profile %`: under xargs only a known read-only verb says what runs.
+  return COMPUTED.test(verb) || (piped && !READ_ONLY.has(verb)) ? UNREAD : null;
+}
+
 /**
  * What the words after `kit` do: sign (`profile sign`, `policy sign`, and `broker enforce`, which
- * re-signs the profile), a verb kit cannot read (`kit profile $V`), or null. Followed through
- * `kit run --`.
+ * re-signs the profile), a command kit cannot read (`kit profile $V`, `xargs kit profile`), or
+ * null. Followed through `kit run --`.
  */
-function signs(words: readonly string[]): string | null {
+function signs(words: readonly string[], piped: boolean): string | null {
   let args = kitArguments(words);
   while (args) {
     const command = withoutLeading(args);
@@ -59,11 +75,7 @@ function signs(words: readonly string[]): string | null {
       continue;
     }
     const [noun = "", ...rest] = command;
-    const verb = rest.filter((w) => !w.startsWith("-"))[0] ?? "";
-    if (noun === "broker") return verb === "enforce" ? KIND : COMPUTED.test(verb) ? UNREAD : null;
-    if (SIGNED.has(noun)) return verb === "sign" ? KIND : COMPUTED.test(verb) ? UNREAD : null;
-    // `kit $N sign`: the noun is filled in by the shell.
-    return COMPUTED.test(noun) && verb === "sign" ? UNREAD : null;
+    return verdict(noun, rest.filter((w) => !w.startsWith("-"))[0] ?? "", piped);
   }
   return null;
 }
@@ -78,16 +90,20 @@ function kitAt(words: readonly string[], head: string): number {
   return at < 0 ? words.length : at;
 }
 
-const READER: WordsReader = {
-  find(words) {
-    const head = bin(words[0] ?? "");
-    const texts = TERMINALS.has(head) ? words.slice(1).filter((w) => /\s/.test(w)) : [];
-    const inner = texts.map((text) => readCommand(text, READER)).find(Boolean);
-    if (inner) return inner;
-    const kind = signs(words.slice(kitAt(words, head)));
-    return kind ? { kind, named: words.join(" ") } : null;
-  },
-  heads: new Set([...KIT_HEADS, ...TERMINALS, "xargs"]),
+/** A reader that finds only the kind `want`, so a refused signing is never hidden by an unread one. */
+const readerOf = (want: string): WordsReader => {
+  const reader: WordsReader = {
+    find(words) {
+      const head = bin(words[0] ?? "");
+      const texts = TERMINALS.has(head) ? words.slice(1).filter((w) => /\s/.test(w)) : [];
+      const inner = texts.map((text) => readCommand(text, reader)).find(Boolean);
+      if (inner) return inner;
+      const kind = signs(words.slice(kitAt(words, head)), head === "xargs");
+      return kind === want ? { kind, named: words.join(" ") } : null;
+    },
+    heads: new Set([...KIT_HEADS, ...TERMINALS, "xargs"]),
+  };
+  return reader;
 };
 
 const refusal = ({ kind, named }: Tamper): Refusal => ({
@@ -106,8 +122,18 @@ export function kitSignRefusal(heredocs: {
 }): Refusal | null {
   const texts = [heredocs.command, ...heredocs.expansions];
   if (!texts.some((text) => MENTIONED.test(text.replace(/["'\\]/g, "")))) return null;
-  const found = texts.map((text) => readCommand(text, READER)).find(Boolean);
-  return found && !warnsOnly(refusal(found)) ? refusal(found) : null;
+  // `V=sign; kit profile $V`: read again with the variables written in.
+  const resolved = texts.flatMap((text) =>
+    resolvedTexts(text)
+      .filter((r) => !r.quoted)
+      .map((r) => r.text),
+  );
+  const signed = [...texts, ...resolved]
+    .map((text) => readCommand(text, readerOf(KIND)))
+    .find(Boolean);
+  if (signed) return refusal(signed);
+  const unread = resolved.map((text) => readCommand(text, readerOf(UNREAD))).find(Boolean);
+  return unread && !warnsOnly(refusal(unread)) ? refusal(unread) : null;
 }
 
 /** The same for an argument list no shell reads: the command of kit's MCP tool `kit_run`. */
