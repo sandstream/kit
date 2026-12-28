@@ -22,7 +22,10 @@ beforeEach(() => {
       /^(?:MONKEY_PAYMENT|STRIPE|PAYPAL|BRAINTREE|ADYEN|SQUARE)_(?:MODE|ENV|ENVIRONMENT)$/i.test(
         key,
       ) ||
-      /^(?:sk|pk|rk)_live_/.test(value?.trim() ?? "")
+      /^(?:sk|pk|rk)_live_/.test(value?.trim() ?? "") ||
+      // kit refuses a run when any inherited variable holds a reference (`$NAME`, a backtick). The
+      // machine that runs these tests may have one, in a prompt or in plain text.
+      /\$\S|`/.test(value ?? "")
     ) {
       isolatedEnv.set(key, value);
       delete process.env[key];
