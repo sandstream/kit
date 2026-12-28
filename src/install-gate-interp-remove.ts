@@ -38,24 +38,28 @@ function quoted(path: string): string {
   return `'${path.replace(/'/g, "'\\''")}'`;
 }
 
+/** The literal paths in one call's arguments; none from a string that interpolates. */
+function literalPaths(args: ReturnType<typeof argumentsAt>, lang: Lang): string[] {
+  const out: string[] = [];
+  for (const { item } of args) {
+    if (item === null) continue;
+    const paths = "list" in item ? item.list : [item.str];
+    out.push(...paths.filter((path) => path && !INTERPOLATES[lang]?.test(path)));
+  }
+  return out;
+}
+
 /** Each literal path `code`, written in `lang`, deletes recursively. */
 export function removedPaths(code: string, lang: Lang): string[] {
   const calls = REMOVES[lang];
   if (!calls || !code || code.length > 100_000) return [];
   const out: string[] = [];
-  let count = 0;
-  for (const m of code.matchAll(calls)) {
-    if (++count > MAX_CALLS) break;
+  for (const m of [...code.matchAll(calls)].slice(0, MAX_CALLS)) {
     const paren = m[0].trimEnd().endsWith("(");
     const args = argumentsAt(code, m.index + m[0].length, lang, paren ? ")" : ";\n}");
     // Node deletes a directory only with `recursive`; without it the call fails on one.
     if (lang === "node" && !args.some((a) => /\brecursive\b/.test(a.text))) continue;
-    for (const { item } of args) {
-      const paths = item === null ? [] : "list" in item ? item.list : [item.str];
-      for (const path of paths) {
-        if (path && !INTERPOLATES[lang]?.test(path)) out.push(path);
-      }
-    }
+    out.push(...literalPaths(args, lang));
   }
   return [...new Set(out)];
 }

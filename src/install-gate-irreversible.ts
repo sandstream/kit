@@ -57,6 +57,7 @@ import { installScriptBypass, installScriptBypassReason } from "./install-gate-s
 import { warnsOnly } from "./install-gate-script-rule.js";
 import { sharedStash } from "./install-gate-stash.js";
 import { dirtyRemoval } from "./install-gate-rm-dirty.js";
+import { clusterHas, isLong, options, positionals } from "./install-gate-args.js";
 import { DEPLOYS, PREVIEW, previewReason } from "./install-gate-deploys.js";
 import { CARRIERS, carriedCommand, STORES } from "./install-gate-stores.js";
 import { resolve } from "node:path";
@@ -98,35 +99,6 @@ const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", 
 const PUSH_VALUE_OPTIONS = new Set(["--repo", "--receive-pack", "--exec", "--push-option", "-o"]);
 
 const hit = (kind: RefusalClass, named: string): Irreversible => ({ kind, named });
-
-/** Arguments before `--`. */
-function options(args: string[]): string[] {
-  const end = args.indexOf("--");
-  return end < 0 ? args : args.slice(0, end);
-}
-
-/** Non-option arguments; everything after `--` is one. */
-function positionals(args: string[]): string[] {
-  const end = args.indexOf("--");
-  const before = (end < 0 ? args : args.slice(0, end)).filter((a) => !a.startsWith("-"));
-  return end < 0 ? before : [...before, ...args.slice(end + 1)];
-}
-
-/** A long option or a prefix of it that git would accept (`--forc`), with or without `=value`. */
-function isLong(token: string, name: string, min: number): boolean {
-  const key = token.split("=")[0]!;
-  return key.length >= min && name.startsWith(key);
-}
-
-/** A short-option cluster (`-fdx`) holding one of `letters` before any letter that takes a value. */
-function clusterHas(token: string, letters: string, valueLetters = ""): boolean {
-  if (!/^-[A-Za-z0-9]+$/.test(token)) return false;
-  for (const letter of token.slice(1)) {
-    if (letters.includes(letter)) return true;
-    if (valueLetters.includes(letter)) return false;
-  }
-  return false;
-}
 
 // Push options whose value may be the next word, with the shortest prefix git accepts for each.
 const PUSH_LONG_VALUES: Array<[string, number]> = [
