@@ -128,6 +128,9 @@ Deterministic, fail-closed, zero-LLM:
   tools). `src/install-gate-payload-shape.test.ts` holds one fixture per harness. Cursor's entry
   also sets `failClosed: true`, so a gate that crashes, times out or prints nothing blocks
   (Cursor's hooks docs, `cursor.com/docs/agent/hooks`, checked 2026-12-04).
+  Grok Build's terminal UI loads the same `.cursor/hooks.json` and `.claude/settings.json`, but only
+  in a folder the person has trusted with `/hooks-trust`. Its events use `toolInput` where the others
+  use `tool_input`; every gate reads both (`src/hook-envelope.ts`).
 
   The install, install-script, hook and cannot-be-undone checks read the same carriers: `sh -c`
   (including a body built with the POSIX single-quote escape `'\''`), wrappers such as `env`,

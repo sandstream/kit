@@ -262,15 +262,23 @@ async function upsertKiroStandaloneGate(
 
 // -------------------------------------------------------------------------------------- Cursor
 
-type CursorHook = { command?: unknown; failClosed?: boolean };
+type CursorHook = { command?: unknown; failClosed?: boolean; timeout?: number };
+
+/**
+ * Seconds the gate may take. The terminal UI reads this file too and stops a `PreToolUse` hook after
+ * 5 seconds by default (docs.grok.com/build/features/hooks); a triage that asks a registry can take
+ * longer, and with `failClosed` that would refuse the command.
+ */
+const CURSOR_GATE_TIMEOUT = 120;
 
 /** Make kit's own Cursor entries fail closed with the cursor format. Returns whether it changed. */
 function migrateCursorEntry(h: CursorHook): boolean {
   const command = String(h.command);
   const wanted = /--format cursor$/.test(command) ? command : `${command} --format cursor`;
-  const changed = h.command !== wanted || h.failClosed !== true;
+  const changed = h.command !== wanted || h.failClosed !== true || h.timeout === undefined;
   h.command = wanted;
   h.failClosed = true;
+  h.timeout ??= CURSOR_GATE_TIMEOUT; // a value the project chose stays
   return changed;
 }
 
@@ -283,6 +291,9 @@ function migrateCursorEntry(h: CursorHook): boolean {
  * (cursor.com/docs/agent/hooks, hook fields). So the entry sets `failClosed: true` and runs
  * `gate-bash --format cursor`, which prints `{"permission":"allow"}` on allow. kit's older
  * entries are migrated in place. Idempotent; preserves other hooks.
+ *
+ * The terminal UI (Grok Build) loads this file as well, after the person trusts the folder with
+ * `/hooks-trust`. Its events are camelCase; hook-envelope.ts reads them.
  *
  * Cursor also runs `.claude/settings.json` hooks by default ("Include Third-Party Plugins, Skills,
  * and Other Configs", cursor.com/docs/reference/third-party-hooks), mapping Claude's `Bash` to its
@@ -309,14 +320,15 @@ export async function installInstallGateCursor(
   const flag = lookalikeNote(pre.filter((h) => isGateLookalike(h?.command)).length);
   const migrated = ours.map(migrateCursorEntry).some(Boolean);
   if (ours.length === 0) {
-    pre.push({ command: `${kitGateInvocation()} --format cursor`, failClosed: true });
+    const command = `${kitGateInvocation()} --format cursor`;
+    pre.push({ command, failClosed: true, timeout: CURSOR_GATE_TIMEOUT });
   }
   const r = await writeIfChanged(path, raw, cfg);
   const detail =
     r.action === "unchanged"
       ? joinNotes("install-gate already wired", flag)
       : joinNotes(
-          migrated ? "install-gate now fails closed (failClosed: true)" : "",
+          migrated ? "install-gate now fails closed (failClosed: true) with a 120 s timeout" : "",
           flag,
           r.detail ?? "",
         );
