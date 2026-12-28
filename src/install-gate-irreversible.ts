@@ -465,7 +465,9 @@ function wrapped(
     const found = wordsFound(args.slice(k), depth + 1, dirs, false, fromStdin);
     // `sudo -u fastlane git push --force`: a store tool's name may be another option's value.
     // A container command is read for its options only; what runs inside is read as before.
-    const readOn = STORE_CLIS.has(head) || CARRIERS.has(head) || CONTAINER_ENGINES.has(head);
+    // `find . -exec git push --force`: find's own check covers rm only, so read on for the rest.
+    const readOn =
+      STORE_CLIS.has(head) || CARRIERS.has(head) || CONTAINER_ENGINES.has(head) || head === "find";
     if (found || !readOn) return found;
   }
   return null;

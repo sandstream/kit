@@ -225,4 +225,10 @@ describe("install gate interp-remove: literal paths", () => {
       ["rm -r -- 'it'\\''s; x'"],
     );
   });
+
+  it("still reads other commands find runs, behind a wrapper (find -exec alone is read by the find layer)", () => {
+    for (const command of ["sudo find . -exec git push --force origin main \\;"]) {
+      assert.ok(irreversibleCommand(command), command);
+    }
+  });
 });
