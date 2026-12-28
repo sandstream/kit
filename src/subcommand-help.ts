@@ -12,6 +12,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "Read the current pull request, its signed review receipt and independent review reports, and write the exact actions to .kit-escalation.txt (--merge-denied after a permission layer refuses a merge)",
   "escalate feed":
     "Track what outside services report as broken as action items: github (failed workflows on the default branch, open Dependabot alerts) and vercel (failed production deploys). kit escalate feed <github|vercel> [--repo owner/name | --team id-or-slug] [--dry-run] [--json]",
+  "insight commands":
+    "Which kit commands each agent ran itself, from the memory index (kit memory index): per harness, the runs per command, and the commands its instruction file names that it never ran. Claude Code and Codex are read; another agent shows as unknown. Calls made by hooks are not counted. kit insight commands [--all] [--json]",
   "insight wait":
     "Agent time vs time waiting on you, from the memory index: per harness, the turns (a prompt you typed to the agent's last message before your next one), the agent's time and the time until your next prompt (share, median, p90). Subagent sessions are left out; waits include nights. kit insight wait [--json]",
   "review compare":
