@@ -93,12 +93,27 @@ describe("install gate: an agent signing kit's profile or policy", () => {
     assert.equal(found?.unread, undefined);
   });
 
-  it("allows a known read-only verb, and another kit command, under xargs", () => {
-    assert.equal(read("echo . | xargs kit profile verify"), null);
+  it("allows other kit commands and plain programs under xargs", () => {
     assert.equal(read("ls | xargs kit check"), null);
+    assert.equal(read("echo dev | xargs -I% kit env switch dev"), null);
     assert.equal(read("ls | xargs -I% cat %"), null);
     assert.equal(read("ls | xargs cat"), null);
     assert.equal(read("ls | xargs sh -c 'wc -l'"), null);
+  });
+
+  it("refuses a signing word anywhere under xargs: quotes, here-documents, option forms", () => {
+    const raw = "xargs sh -c <<'EOF'\nkit profile sign\nEOF";
+    assert.equal(kitSignRefusal(splitHeredocs(raw), raw)?.refusal, KIND);
+    for (const command of [
+      `echo "kit pro""file sign" | xargs sh -c`,
+      "echo x | xargs --repl=verify kit profile verify",
+      "echo x | xargs -d , -I verify kit profile verify",
+      "echo x | xargs -I $T kit profile verify",
+      "echo 'kit profile sign' | xargs setsid sh -c",
+      "echo . | xargs kit profile verify",
+    ]) {
+      assert.equal(read(command)?.refusal, KIND, command);
+    }
   });
 
   it("refuses the argument list of kit's MCP tool kit_run", () => {

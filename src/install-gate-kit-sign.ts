@@ -39,8 +39,6 @@ const COMPUTED = /[$`*?[{]/;
 const MENTIONED = /\b(?:kit|profile|policy|broker|sign)\b|cli\.[cm]?[jt]s|\$/i;
 /** The verbs that sign, per noun. `broker enforce` re-signs the profile. */
 const SIGNING: Record<string, string> = { profile: "sign", policy: "sign", broker: "enforce" };
-/** Verbs of the three nouns that only read. */
-const READ_ONLY = new Set(["show", "verify", "status", "enforce-readiness", "export"]);
 
 /** kit's own words, without the global options that may stand before the command. */
 function withoutLeading(args: readonly string[]): readonly string[] {
@@ -90,77 +88,23 @@ function kitAt(words: readonly string[], head: string): number {
 
 /** A signing word: under `xargs` its place may be taken by an input line or a replace token. */
 const SIGNING_WORD = /\b(?:profile|policy|broker|sign|enforce)\b/i;
-/**
- * The replace tokens xargs's options set: `-I X`, `-IX`, `-J X`, `-iX`, `--replace=X`, and `{}` for
- * `-i` and `--replace`. null for a cluster with I or J (`-0I`) whose value kit cannot place.
- */
-function replaceTokens(options: readonly string[]): Array<string | null> {
-  const out: Array<string | null> = [];
-  options.forEach((w, k) => {
-    if (w === "-i" || w === "--replace") out.push("{}");
-    else if (w.startsWith("--replace=")) out.push(w.slice("--replace=".length) || "{}");
-    else if (/^-[IJ]$/.test(w)) out.push(options[k + 1] ?? null);
-    else if (/^-[IJ]./.test(w)) out.push(w.slice(2));
-    else if (/^-i./.test(w)) out.push(w.slice(2));
-    else if (/^-[A-Za-z0-9]+[IJi]/.test(w)) out.push(null);
-  });
-  return out;
-}
-
-/** Programs that run the words they get as a command: under xargs, those words come on standard input. */
-const CARRIERS = new Set([
-  "sh",
-  "bash",
-  "zsh",
-  "dash",
-  "ksh",
-  "fish",
-  "env",
-  "sudo",
-  "doas",
-  "nice",
-  "nohup",
-  "timeout",
-  "command",
-  "exec",
-  "eval",
-  "stdbuf",
-  "xargs",
-  "time",
-]);
 /** A word kit can read as a command name. */
 const LITERAL = /^[a-z][a-z-]*$/;
 
 /**
- * Under `xargs` standard input adds words, and a replace token (`-I %`, `-i`, `--replace`) can
- * stand anywhere, even where the word reader drops it (`{}`). So nothing is parsed from xargs's
- * options; kit passes only when every word that decides is a literal kit can read: a noun that is
- * not a signing one, or `profile`/`policy`/`broker` with a read-only verb. Without a kit word,
- * a signing word refuses (`xargs -I% % profile sign`). Fail-closed.
+ * Under `xargs`, standard input adds words and a replace token can stand for any word, so xargs's
+ * options are not parsed. A signing word anywhere in the command, quotes removed and here-document
+ * bodies included, refuses it as unread; so does a kit command whose noun is not a literal. That
+ * also refuses `xargs kit profile verify` (fail-closed). Declared limit: input from a file kit
+ * does not open (`xargs sh -c < cmds.txt`), as for a script kit does not read.
  */
 function pipedVerdict(words: readonly string[], head: string, full: string): string | null {
+  if (SIGNING_WORD.test(full)) return UNREAD;
   const at = kitAt(words, head);
-  const tokens = replaceTokens(words.slice(1, at));
-  // A token kit cannot see (`{}` is dropped by the word reader) or one in kit's words: unread.
-  const hidden = tokens.some((t) => t === null || t === "{}");
-  const inKit = tokens.some((t) => t !== null && words.slice(at).some((w) => w.includes(t)));
-  if (hidden && (at < words.length || SIGNING_WORD.test(words.join(" ")))) return UNREAD;
-  if (inKit) return UNREAD;
-  if (at >= words.length) {
-    if (SIGNING_WORD.test(words.slice(1).join(" "))) return UNREAD;
-    // `echo 'kit profile sign' | xargs sh -c`: the command comes on standard input.
-    const carrier = words.slice(1).some((w) => CARRIERS.has(program(w)));
-    return carrier && SIGNING_WORD.test(full) ? UNREAD : null;
-  }
+  if (at >= words.length) return null;
   const args = kitArguments(words.slice(at));
-  if (!args) return UNREAD;
-  const [noun = "", ...rest] = withoutLeading(args);
-  if (!LITERAL.test(noun) || noun === "sign" || noun === "enforce" || noun === "run") return UNREAD;
-  const signing = SIGNING[noun];
-  if (!signing) return null;
-  const verb = rest.filter((w) => !w.startsWith("-"))[0] ?? "";
-  if (verb === signing) return KIND;
-  return READ_ONLY.has(verb) ? null : UNREAD;
+  const noun = args ? (withoutLeading(args)[0] ?? "") : "";
+  return LITERAL.test(noun) && noun !== "run" ? null : UNREAD;
 }
 
 /**
@@ -195,19 +139,20 @@ const refusal = ({ kind, named }: Tamper): Refusal => ({
 });
 
 /** The refusal of a `kit profile sign` or `kit policy sign` in a command, data-only here-documents removed. */
-export function kitSignRefusal(heredocs: {
-  command: string;
-  expansions: string[];
-}): Refusal | null {
+export function kitSignRefusal(
+  heredocs: { command: string; expansions: string[] },
+  raw: string = heredocs.command,
+): Refusal | null {
   const texts = [heredocs.command, ...heredocs.expansions];
-  if (!texts.some((text) => MENTIONED.test(text.replace(/["'\\]/g, "")))) return null;
+  if (![raw, ...texts].some((text) => MENTIONED.test(text.replace(/["'\\]/g, "")))) return null;
   // `V=sign; kit profile $V`: read again with the variables written in.
   const resolved = texts.flatMap((text) =>
     resolvedTexts(text)
       .filter((r) => !r.quoted)
       .map((r) => r.text),
   );
-  const full = texts.join("\n");
+  // Everything the command holds, here-document bodies and variables included, quotes removed.
+  const full = [raw, ...texts, ...resolved].join("\n").replace(/["'\\]/g, "");
   const signed = [...texts, ...resolved]
     .map((text) => readCommand(text, readerOf(KIND, full)))
     .find(Boolean);
@@ -218,5 +163,6 @@ export function kitSignRefusal(heredocs: {
 
 /** The same for an argument list no shell reads: the command of kit's MCP tool `kit_run`. */
 export function argvSignRefusal(argv: readonly string[]): string | null {
-  return kitSignRefusal(splitHeredocs(argv.map(quoteWord).join(" ")))?.reason ?? null;
+  const command = argv.map(quoteWord).join(" ");
+  return kitSignRefusal(splitHeredocs(command), command)?.reason ?? null;
 }

@@ -1201,12 +1201,15 @@ function bareRefusal(command: string, cwd: string, probe: InstallProbe): string 
 }
 
 /** Changes to the machine an agent never makes: trusted roots, security controls, persistence. */
-function machineRefusal(heredocs: { command: string; expansions: string[] }): Refusal | null {
+function machineRefusal(
+  heredocs: { command: string; expansions: string[] },
+  command: string,
+): Refusal | null {
   return (
     refusalOf(remoteAccessRefusal(heredocs), "installs a remote-access agent") ??
     refusalOf(caTrustRefusal(heredocs), "changes trusted root certificates") ??
     envSwitchRefusal(heredocs) ?? // before the switches that skip its question
-    kitSignRefusal(heredocs) ??
+    kitSignRefusal(heredocs, command) ??
     refusalOf(tamperRefusal(heredocs), "weakens a security control") ??
     refusalOf(persistenceRefusal(heredocs), "installs persistence") ??
     diskRefusal([heredocs.command, ...shellRunTexts(heredocs.command), ...heredocs.expansions])
@@ -1241,7 +1244,7 @@ async function policyOf(
   return (
     nestingRefusal(heredocs) ??
     policyRefusal(command, heredocs, cwd) ??
-    machineRefusal(heredocs) ??
+    machineRefusal(heredocs, command) ??
     refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
     orcaApprovalRefusal(heredocs) ??
     leavingRefusal(command, heredocs) ??
