@@ -80,7 +80,9 @@ describe("install gate: an agent signing kit's profile or policy", () => {
       assert.equal(found?.unread, true);
     });
   }
+});
 
+describe("install gate: signing hidden behind variables, xargs and kit's own tools", () => {
   it("reads a variable written in: V=sign is a signing, V=verify is not", () => {
     assert.equal(read("V=sign; kit profile $V")?.unread, undefined);
     assert.equal(read("V=sign; kit profile $V")?.refusal, KIND);
