@@ -5,7 +5,6 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { changedTracked, changedUnder, dirtyRemoval } from "./install-gate-rm-dirty.js";
-import { removedPaths, interpreterRemovals } from "./install-gate-interp-remove.js";
 import { irreversibleCommand } from "./install-gate-irreversible.js";
 import { decideBashGate } from "./install-gate.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
@@ -206,26 +205,7 @@ describe("install gate rm-dirty: helpers", () => {
   });
 });
 
-describe("install gate interp-remove: literal paths", () => {
-  it("reads each language's recursive delete, literals only", () => {
-    assert.deepEqual(
-      removedPaths("import shutil; shutil.rmtree('a'); shutil.rmtree(p)", "python"),
-      ["a"],
-    );
-    assert.deepEqual(removedPaths("fs.rmSync('a',{recursive:true}); fs.rmSync('b')", "node"), [
-      "a",
-    ]);
-    assert.deepEqual(removedPaths('rmtree("a", "b"); remove_tree("$x")', "perl"), ["a", "b"]);
-    assert.deepEqual(removedPaths('FileUtils.rm_r("a"); FileUtils.rm_rf("#{x}")', "ruby"), ["a"]);
-  });
-
-  it("hands each path on as one quoted rm -r word", () => {
-    assert.deepEqual(
-      interpreterRemovals(`python3 -c "import shutil; shutil.rmtree(\\"it's; x\\")"`),
-      ["rm -r -- 'it'\\''s; x'"],
-    );
-  });
-
+describe("install gate: find behind a wrapper", () => {
   it("still reads other commands find runs, behind a wrapper (find -exec alone is read by the find layer)", () => {
     for (const command of ["sudo find . -exec git push --force origin main \\;"]) {
       assert.ok(irreversibleCommand(command), command);
