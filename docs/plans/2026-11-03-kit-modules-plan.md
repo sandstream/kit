@@ -1,6 +1,6 @@
 # Kit modules and agent adapters
 
-Status: open. Phases 0, 1a, 1b, 2a–2c, 3a–3b and 4a–4k (all 12 `ImportAdapter`s) are merged. Phase 5 is next.
+Status: complete. Phases 0, 1a, 1b, 2a–2c, 3a–3b, 4a–4k (all 12 `ImportAdapter`s), 5, and 6 are documented and merged (phase 6 lands in its own PR).
 
 | Phase | Pull request | What holds it                                                                                                                                         |
 | ----- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -23,6 +23,8 @@ Status: open. Phases 0, 1a, 1b, 2a–2c, 3a–3b and 4a–4k (all 12 `ImportAdap
 | 4i    | #1831        | `src/memory/continue-import-adapter.ts`, `src/memory/continue-import-adapter.test.ts`                                                                 |
 | 4j    | #1832        | `src/memory/droid-import-adapter.ts`, `src/memory/droid-import-adapter.test.ts`                                                                       |
 | 4k    | #1833        | `src/memory/kiro-import-adapter.ts`, `src/memory/kiro-import-adapter.test.ts`                                                                         |
+| 5     | #1842        | `src/coverage/module.ts`, `src/coverage/module.test.ts`, `src/coverage/module-boundary.test.ts`, migrated `src/commands/coverage.ts` and `src/usage-report.ts` |
+| 6     | open         | `docs/MODULES_PACKAGING_DECISION.md` (bundled internal modules chosen; remaining 8 areas placed per ADR-0005 and ADR-0007) |
 
 The phase 1b launch tests run only on macOS arm64 with the native image tool, and no CI job
 runs macOS. They passed on a Mac on 2026-12-09: 24 tests in the 1a and 1b files above and
