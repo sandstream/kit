@@ -112,6 +112,11 @@ describe("install gate: an agent signing kit's profile or policy", () => {
       "echo 'kit profile sign' | xargs setsid sh -c",
       "echo . | xargs kit profile verify",
       "printf 'kit profile\\nsign\\n' | xargs env",
+      "printf 'kit\\nprofile\\nsign\\n' | xargs env",
+      "echo x | xargs sh -c 'kit profile si\\\ngn'",
+      "cat f | xargs kit",
+      "cat f | xargs -I% kit % x",
+      "cat f | xargs kit $X",
     ]) {
       assert.equal(read(command)?.refusal, KIND, command);
     }

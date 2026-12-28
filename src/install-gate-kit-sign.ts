@@ -36,7 +36,7 @@ const UNREAD = "signs kit's own scope, or a command kit cannot read";
 /** A word the shell fills in or expands. */
 const COMPUTED = /[$`*?[{]/;
 /** A command without one of these can hold no kit command: kit's names, its entry file, a variable. */
-const MENTIONED = /\b(?:kit|profile|policy|broker|sign)\b|cli\.[cm]?[jt]s|\$/i;
+const MENTIONED = /kit|profile|policy|broker|sign|enforce|cli\.[cm]?[jt]s|\$/i;
 /** The verbs that sign, per noun. `broker enforce` re-signs the profile. */
 const SIGNING: Record<string, string> = { profile: "sign", policy: "sign", broker: "enforce" };
 
@@ -86,6 +86,9 @@ function kitAt(words: readonly string[], head: string): number {
   return at < 0 ? words.length : at;
 }
 
+/** `text` with line continuations joined, then quotes and backslashes removed. */
+const stripped = (text: string): string => text.replace(/\\\r?\n/g, "").replace(/["'\\]/g, "");
+
 /** A signing word inside any text, no word boundaries: `kit profile\nsign` holds `sign` too. */
 const SIGNING_TEXT = /profile|policy|broker|sign|enforce/i;
 
@@ -98,8 +101,14 @@ const SIGNING_TEXT = /profile|policy|broker|sign|enforce/i;
  * spelled with escapes a program decodes (`$'\x70…'`, `printf '\x70…'`), as for a script kit does
  * not read.
  */
-function pipedVerdict(words: readonly string[], full: string): string | null {
-  return SIGNING_TEXT.test(full) || SIGNING_TEXT.test(words.join(" ")) ? UNREAD : null;
+function pipedVerdict(words: readonly string[], head: string, full: string): string | null {
+  if (SIGNING_TEXT.test(full) || SIGNING_TEXT.test(words.join(" "))) return UNREAD;
+  // `cat f | xargs kit`, `xargs -I% kit % x`, `xargs kit $X`: the noun is not a word kit can read.
+  const at = kitAt(words, head);
+  if (at >= words.length) return null;
+  const args = kitArguments(words.slice(at));
+  const noun = args ? (withoutLeading(args)[0] ?? "") : "";
+  return /^[a-z][a-z-]*$/.test(noun) && noun !== "run" ? null : UNREAD;
 }
 
 /**
@@ -116,7 +125,7 @@ const readerOf = (want: string, full: string, piped = false): WordsReader => {
       const inner = texts.map((text) => readCommand(text, nested)).find(Boolean);
       if (inner) return inner;
       const at = kitAt(words, head);
-      const kind = xargs || piped ? pipedVerdict(words, full) : signs(words.slice(at));
+      const kind = xargs || piped ? pipedVerdict(words, head, full) : signs(words.slice(at));
       return kind === want ? { kind, named: words.join(" ") } : null;
     },
     heads: new Set([...KIT_HEADS, ...TERMINALS, "xargs"]),
@@ -139,7 +148,8 @@ export function kitSignRefusal(
   raw: string = heredocs.command,
 ): Refusal | null {
   const texts = [heredocs.command, ...heredocs.expansions];
-  if (![raw, ...texts].some((text) => MENTIONED.test(text.replace(/["'\\]/g, "")))) return null;
+  if (![raw, ...texts].some((text) => MENTIONED.test(text) || MENTIONED.test(stripped(text))))
+    return null;
   // `V=sign; kit profile $V`: read again with the variables written in.
   const resolved = texts.flatMap((text) =>
     resolvedTexts(text)
@@ -148,7 +158,7 @@ export function kitSignRefusal(
   );
   // Everything the command holds, here-document bodies and variables included, quotes removed.
   const joined = [raw, ...texts, ...resolved].join("\n");
-  const full = `${joined}\n${joined.replace(/["'\\]/g, "")}`;
+  const full = `${joined}\n${stripped(joined)}`;
   const signed = [...texts, ...resolved]
     .map((text) => readCommand(text, readerOf(KIND, full)))
     .find(Boolean);
