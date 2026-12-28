@@ -54,6 +54,11 @@ describe("install gate: an agent signing kit's profile or policy", () => {
     "echo sign | xargs kit profile",
     "echo sign | xargs -I% kit profile %",
     "echo profile sign | xargs kit",
+    "kit $X profile sign",
+    "kit $(echo profile sign) x",
+    "echo profile | xargs -I% kit % sign",
+    "echo profile | xargs --replace kit {} sign",
+    "echo sign | xargs -I% sh -c 'kit profile %'",
   ]) {
     it(`refuses as unread: ${command}`, () => {
       const found = read(command);
