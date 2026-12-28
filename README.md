@@ -88,7 +88,8 @@ The 7.x line starts with one breaking change to the skill fingerprint.
   supported environments have `ImportAdapter`s behind the normalized import contract, alongside the
   new `src/memory/module.ts` boundary. Session limits in `.kit.toml` now wire automatically on
   plain `kit agent-config`, `kit scope` catches loosened multi-argument `node:assert` calls,
-  `docs/COMMANDS.md` is split by area, `kit upgrade --self` refreshes `~/.kit/bin/kit`, generic
+  `docs/COMMANDS.md` is split by area, `kit check` adds an `antigravity install-gate liveness`
+  row, `kit upgrade --self` refreshes `~/.kit/bin/kit`, generic
   secret-shaped examples in user skill `references/` warn instead of failing critically, and
   Semgrep moves to 1.189.0. Full list in the [CHANGELOG](CHANGELOG.md).
 - **7.15.0: stricter pnpm/Yarn/Bun audits, cloud keys & admin hosts, privileged containers, and preview asks.**

@@ -4,6 +4,8 @@
 
 ### Added
 
+- `antigravity install-gate liveness` row in `kit check` (`src/gate-liveness-antigravity.ts`), reusing `antigravityGate(cwd)` to warn when a repo with `.agents/` has `kit-install-gate` missing or disabled in `.agents/hooks.json`.
+
 - Agent adapters capability map (`docs/AGENT_ADAPTERS_CAPABILITY_MAP.md`) listing transcript import, memory hooks, gate/config placement, and hook liveness across supported agent environments, and updated phase status in `docs/plans/2026-11-03-kit-modules-plan.md` (modules plan phase 4a).
 
 - **`kit insight commands` shows which kit commands each agent ran.** It reads the local memory index
