@@ -64,19 +64,24 @@ export function shellCommandOf(tool: string, input: string | null): string | nul
 const baseName = (word: string): string =>
   word.replace(/^.*[/\\]/, "").replace(/\.(?:cmd|exe)$/i, "");
 
-/** Drop `timeout 60`, `npx -y` and the like in front of the program. */
+/** The words after one runner (`timeout 60`, `npx -y`, `env`), or null when there is none in front. */
+function afterRunner(words: string[]): string[] | null {
+  const head = baseName(words[0] ?? "");
+  if (/^(?:time|command|env)$/.test(head)) return words.slice(1);
+  if (head === "timeout") return words.slice(words.findIndex((w) => /^\d/.test(w)) + 1 || 1);
+  if (!/^(?:npx|pnpx|bunx)$/.test(head)) return null;
+  const at = words.findIndex((w, i) => i > 0 && !w.startsWith("-"));
+  return at < 0 ? [] : words.slice(at);
+}
+
+/** Drop the runners, and the variables they set, in front of the program. */
 function withoutRunner(words: string[]): string[] {
   let rest = words;
-  for (;;) {
-    const head = baseName(rest[0] ?? "");
-    if (head === "time" || head === "command" || head === "env") rest = rest.slice(1);
-    else if (head === "timeout") rest = rest.slice(rest.findIndex((w) => /^\d/.test(w)) + 1 || 1);
-    else if (head === "npx" || head === "pnpx" || head === "bunx") {
-      const at = rest.findIndex((w, i) => i > 0 && !w.startsWith("-"));
-      return at < 0 ? [] : rest.slice(at);
-    } else return rest;
-    while (/^[A-Za-z_]\w*=/.test(rest[0] ?? "")) rest = rest.slice(1);
+  for (let next = afterRunner(rest); next; next = afterRunner(rest)) {
+    const program = next.findIndex((w) => !/^[A-Za-z_]\w*=/.test(w));
+    rest = program < 0 ? [] : next.slice(program);
   }
+  return rest;
 }
 
 /**
@@ -101,26 +106,29 @@ function withoutSingleQuoted(line: string): string {
   return out;
 }
 
+/** The kit calls of one simple command: its own, or those in the text it hands to a shell. */
+function segmentCalls(segment: string, depth: number): string[] {
+  const words = withoutRunner(segmentWords(segment));
+  const head = baseName(words[0] ?? "");
+  if (SHELLS.has(head)) {
+    const flag = words.findIndex((w) => /^-[a-z]*c$/.test(w));
+    return flag > 0 ? kitCalls(words[flag + 1] ?? "", depth + 1) : [];
+  }
+  if (!/^(?:kit|sandstream-kit(?:@.+)?)$/.test(head)) return [];
+  const verb = splitLeadingGlobalFlags(words.slice(1)).rest[0] ?? "";
+  return [verb.startsWith("-") ? "" : verb];
+}
+
 /** The word after `kit` for each kit call in a command line, "" for `kit` alone or with flags only. */
 export function kitCalls(command: string, depth = 0): string[] {
   if (depth > MAX_DEPTH) return [];
   // A here-document's body is text here; a call inside one that the shell expands is not counted.
   const line = depth === 0 ? splitHeredocs(command).command : command;
-  const out: string[] = [];
-  for (const segment of shellSegments(line)) {
-    const words = withoutRunner(segmentWords(segment));
-    const head = baseName(words[0] ?? "");
-    if (SHELLS.has(head)) {
-      const flag = words.findIndex((w) => /^-[a-z]*c$/.test(w));
-      if (flag > 0 && words[flag + 1]) out.push(...kitCalls(words[flag + 1]!, depth + 1));
-    } else if (/^(?:kit|sandstream-kit(?:@.+)?)$/.test(head)) {
-      const verb = splitLeadingGlobalFlags(words.slice(1)).rest[0] ?? "";
-      out.push(verb.startsWith("-") ? "" : verb);
-    }
-  }
-  for (const body of substitutionBodies(withoutSingleQuoted(line)))
-    out.push(...kitCalls(body, depth + 1));
-  return out;
+  const bodies = substitutionBodies(withoutSingleQuoted(line));
+  return [
+    ...shellSegments(line).flatMap((segment) => segmentCalls(segment, depth)),
+    ...bodies.flatMap((body) => kitCalls(body, depth + 1)),
+  ];
 }
 
 function harnessCommands(
@@ -129,30 +137,24 @@ function harnessCommands(
   known: ReadonlySet<string>,
 ): HarnessCommands {
   const runs = new Map<string, number>();
-  const withKit = new Set<string>();
   const captured = (CAPTURED_HARNESSES as readonly string[]).includes(harness);
-  const out = { shellCalls: 0, unreadCalls: 0, notACommand: 0 };
-  for (const row of captured ? rows : []) {
-    const command = shellCommandOf(row.tool, row.input);
-    if (command === null) continue;
-    out.shellCalls++;
-    if (command === undefined) {
-      out.unreadCalls++;
-      continue;
-    }
-    for (const verb of kitCalls(command)) {
-      withKit.add(row.sessionId);
-      if (verb === "" || known.has(verb))
-        runs.set(verb || FLAGS_ONLY, (runs.get(verb || FLAGS_ONLY) ?? 0) + 1);
-      else out.notACommand++;
-    }
-  }
+  const shell = (captured ? rows : [])
+    .map((row) => ({ session: row.sessionId, command: shellCommandOf(row.tool, row.input) }))
+    .filter((call) => call.command !== null);
+  const calls = shell.flatMap(({ session, command }) =>
+    kitCalls(command ?? "").map((verb) => ({ session, verb })),
+  );
+  const isKnown = (verb: string) => verb === "" || known.has(verb);
+  for (const { verb } of calls.filter((call) => isKnown(call.verb)))
+    runs.set(verb || FLAGS_ONLY, (runs.get(verb || FLAGS_ONLY) ?? 0) + 1);
   const sorted = [...runs].sort(([a, n], [b, m]) => m - n || (a < b ? -1 : 1));
   return {
     sessions: new Set(rows.map((r) => r.sessionId)).size,
     captured,
-    ...out,
-    sessionsWithKit: withKit.size,
+    shellCalls: shell.length,
+    unreadCalls: shell.filter((call) => call.command === undefined).length,
+    notACommand: calls.filter((call) => !isKnown(call.verb)).length,
+    sessionsWithKit: new Set(calls.map((call) => call.session)).size,
     commands: Object.fromEntries(sorted),
   };
 }
