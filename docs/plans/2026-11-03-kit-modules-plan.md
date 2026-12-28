@@ -1,6 +1,6 @@
 # Kit modules and agent adapters
 
-Status: open. Phases 0, 1a, 1b, 2a, 2b, 2c, 3a, 3b and 4a are merged (or in progress for 4a). Phase 4b is next.
+Status: open. Phases 0, 1a, 1b, 2a–2c, 3a–3b and 4a–4k (all 12 `ImportAdapter`s) are merged. Phase 5 is next.
 
 | Phase | Pull request | What holds it                                                                                                                                         |
 | ----- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -13,7 +13,16 @@ Status: open. Phases 0, 1a, 1b, 2a, 2b, 2c, 3a, 3b and 4a are merged (or in prog
 | 3a    | #1816        | `src/memory/import-contract.ts`, `src/memory/claude-import-adapter.ts`, `src/memory/import-contract.test.ts`, `src/memory/claude-import-adapter.test.ts` |
 | 3b    | #1817        | `src/memory/codex-import-adapter.ts`, `src/memory/codex-import-adapter.test.ts`                                                                       |
 | 4a    | #1818        | `docs/AGENT_ADAPTERS_CAPABILITY_MAP.md`                                                                                                               |
-| 4b    | open         | `src/memory/gemini-import-adapter.ts`, `src/memory/gemini-import-adapter.test.ts`                                                                     |
+| 4b    | #1819        | `src/memory/gemini-import-adapter.ts`, `src/memory/gemini-import-adapter.test.ts`                                                                     |
+| 4c    | #1820        | `src/memory/antigravity-import-adapter.ts`, `src/memory/antigravity-import-adapter.test.ts`                                                           |
+| 4d    | #1821        | `src/memory/cursor-import-adapter.ts`, `src/memory/cursor-import-adapter.test.ts`                                                                     |
+| 4e    | #1822        | `src/memory/cline-import-adapter.ts`, `src/memory/cline-import-adapter.test.ts`                                                                       |
+| 4f    | #1825        | `src/memory/opencode-import-adapter.ts`, `src/memory/opencode-import-adapter.test.ts`                                                                 |
+| 4g    | #1827        | `src/memory/aider-import-adapter.ts`, `src/memory/aider-import-adapter.test.ts`                                                                       |
+| 4h    | #1830        | `src/memory/amazonq-import-adapter.ts`, `src/memory/amazonq-import-adapter.test.ts`                                                                   |
+| 4i    | #1831        | `src/memory/continue-import-adapter.ts`, `src/memory/continue-import-adapter.test.ts`                                                                 |
+| 4j    | #1832        | `src/memory/droid-import-adapter.ts`, `src/memory/droid-import-adapter.test.ts`                                                                       |
+| 4k    | #1833        | `src/memory/kiro-import-adapter.ts`, `src/memory/kiro-import-adapter.test.ts`                                                                         |
 
 The phase 1b launch tests run only on macOS arm64 with the native image tool, and no CI job
 runs macOS. They passed on a Mac on 2026-12-09: 24 tests in the 1a and 1b files above and
