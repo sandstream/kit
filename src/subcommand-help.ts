@@ -202,7 +202,7 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   "security scan-artifact":
     "Ingestion gate for an untrusted file/tree: byte-level malware scan via the ClamAV delegate. malicious fails and an unverifiable gap fails (no scanner / scan error is never a pass)",
   "upstream check":
-    "Latest versions and release notes of the services this project uses (npm + GitHub releases), compared with the installed version: what upgrade is due",
+    "Latest versions and release notes of the services this project uses (npm + GitHub releases), compared with the installed version: what upgrade is due. Also which package files Dependabot or Renovate covers, which nobody covers, and their open pull requests",
   "triage npm":
     "Evaluate npm package: registry metadata (deprecation, age, maintainers, license, install scripts)",
   "triage pip": "PyPI evaluation",
