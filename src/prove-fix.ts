@@ -4,6 +4,10 @@
  *
  * Uses a temporary detached git worktree for base so the caller's working tree is never mutated,
  * and passes argv arrays directly (no shell interpolation).
+ *
+ * The order is head, base, head. One head run and one base run cannot tell the fix from anything
+ * else that changed between them (a service that updated itself, a file the first run left, a flaky
+ * test), so a failure on base counts only when head still passes afterwards.
  */
 import { copyFile, mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -181,11 +185,13 @@ export async function proveFix(opts: ProveFixOptions): Promise<ProveFixReport> {
   if (argv.length === 0) {
     return failReport(baseRef, testFiles, [], "empty test command");
   }
-  const head = await execFileNoThrow(argv[0], argv.slice(1), {
-    cwd: opts.cwd,
-    timeout: timeoutMs,
-    env: cleanTestEnv(),
-  });
+  const runHead = () =>
+    execFileNoThrow(argv[0], argv.slice(1), {
+      cwd: opts.cwd,
+      timeout: timeoutMs,
+      env: cleanTestEnv(),
+    });
+  const head = await runHead();
   if (!head.ok) {
     return failReport(baseRef, testFiles, argv, `tests failed on head (exit ${head.exitCode})`, {
       headExitCode: head.exitCode,
@@ -209,18 +215,25 @@ export async function proveFix(opts: ProveFixOptions): Promise<ProveFixReport> {
       baseNotRun: base.notRun,
     });
   }
-  const baseFailed = !base.ok;
-  return {
-    proved: baseFailed,
-    baseRef,
-    testFiles,
-    command: argv,
-    headPassed: true,
-    baseFailed,
-    headExitCode: head.exitCode,
-    baseExitCode: base.exitCode,
-    reason: baseFailed
-      ? `proved: test(s) failed on ${baseRef} (exit ${base.exitCode}) and passed on head`
-      : `NOT proved: test(s) already passed on ${baseRef} (exit 0) — test does not reproduce the bug`,
-  };
+  const ran = { headPassed: true, headExitCode: head.exitCode, baseExitCode: base.exitCode };
+  if (base.ok) {
+    const reason = `NOT proved: test(s) already passed on ${baseRef} (exit 0) — test does not reproduce the bug`;
+    return failReport(baseRef, testFiles, argv, reason, ran);
+  }
+  return confirmOnHead(await runHead(), failReport(baseRef, testFiles, argv, "", ran));
+}
+
+/** The verdict after base failed: proved only when head passed once more. */
+function confirmOnHead(
+  again: { ok: boolean; exitCode: number | null },
+  ran: ProveFixReport,
+): ProveFixReport {
+  if (again.ok) {
+    const reason = `proved: test(s) failed on ${ran.baseRef} (exit ${ran.baseExitCode}) and passed on head, before and after`;
+    return { ...ran, proved: true, baseFailed: true, reason };
+  }
+  const reason =
+    `NOT proved: the test(s) passed on head, then failed there (exit ${again.exitCode}) once ${ran.baseRef} had run, ` +
+    "so something other than the fix decides the result. Make the test independent of earlier runs and of its surroundings";
+  return { ...ran, headPassed: false, headExitCode: again.exitCode, baseFailed: true, reason };
 }
