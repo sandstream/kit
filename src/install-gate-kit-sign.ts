@@ -49,16 +49,14 @@ function withoutLeading(args: readonly string[]): readonly string[] {
   return args.slice(i);
 }
 
-/** What `noun verb` does: sign, a command kit cannot read, or null. `piped`: xargs adds words. */
-function verdict(noun: string, verb: string, piped: boolean): string | null {
+/** What `noun verb` does: sign, a command kit cannot read, or null. */
+function verdict(noun: string, verb: string): string | null {
   // `kit $X …`: the shell may split the word or drop it, so what follows says nothing (fail-closed).
   if (COMPUTED.test(noun)) return UNREAD;
-  if (!noun) return piped ? UNREAD : null; // `… | xargs kit`: standard input names the command
   const signing = SIGNING[noun];
   if (!signing) return null;
   if (verb === signing) return KIND;
-  // `echo sign | xargs -I% kit profile %`: under xargs only a known read-only verb says what runs.
-  return COMPUTED.test(verb) || (piped && !READ_ONLY.has(verb)) ? UNREAD : null;
+  return COMPUTED.test(verb) ? UNREAD : null;
 }
 
 /**
@@ -66,7 +64,7 @@ function verdict(noun: string, verb: string, piped: boolean): string | null {
  * re-signs the profile), a command kit cannot read (`kit profile $V`, `xargs kit profile`), or
  * null. Followed through `kit run --`.
  */
-function signs(words: readonly string[], piped: boolean): string | null {
+function signs(words: readonly string[]): string | null {
   let args = kitArguments(words);
   while (args) {
     const command = withoutLeading(args);
@@ -75,7 +73,7 @@ function signs(words: readonly string[], piped: boolean): string | null {
       continue;
     }
     const [noun = "", ...rest] = command;
-    return verdict(noun, rest.filter((w) => !w.startsWith("-"))[0] ?? "", piped);
+    return verdict(noun, rest.filter((w) => !w.startsWith("-"))[0] ?? "");
   }
   return null;
 }
@@ -90,41 +88,48 @@ function kitAt(words: readonly string[], head: string): number {
   return at < 0 ? words.length : at;
 }
 
-/** The word `xargs` replaces with each input line (`-I %`, `-I%`, `-i`, `--replace`, `-J %`), or null. */
-function replaceToken(words: readonly string[]): string | null {
-  for (let i = 1; i < words.length; i++) {
-    const w = words[i]!;
-    if (w === "-I" || w === "-J") return words[i + 1] ?? null;
-    if (/^-[IJ]./.test(w)) return w.slice(2);
-    if (w === "-i" || w === "--replace") return "{}";
-    if (w.startsWith("-i")) return w.slice(2);
-    if (w.startsWith("--replace=")) return w.slice("--replace=".length);
-    if (!w.startsWith("-")) break;
-  }
-  return null;
+/** A signing word: under `xargs` its place may be taken by an input line or a replace token. */
+const SIGNING_WORD = /\b(?:profile|policy|broker|sign|enforce)\b/i;
+/** A word kit can read as a command name. */
+const LITERAL = /^[a-z][a-z-]*$/;
+
+/**
+ * Under `xargs` standard input adds words, and a replace token (`-I %`, `-i`, `--replace`) can
+ * stand anywhere, even where the word reader drops it (`{}`). So nothing is parsed from xargs's
+ * options; kit passes only when every word that decides is a literal kit can read: a noun that is
+ * not a signing one, or `profile`/`policy`/`broker` with a read-only verb. Without a kit word,
+ * a signing word refuses (`xargs -I% % profile sign`). Fail-closed.
+ */
+function pipedVerdict(words: readonly string[], head: string): string | null {
+  const at = kitAt(words, head);
+  if (at >= words.length) return SIGNING_WORD.test(words.slice(1).join(" ")) ? UNREAD : null;
+  const args = kitArguments(words.slice(at));
+  if (!args) return UNREAD;
+  const [noun = "", ...rest] = withoutLeading(args);
+  if (!LITERAL.test(noun) || noun === "sign" || noun === "enforce" || noun === "run") return UNREAD;
+  const signing = SIGNING[noun];
+  if (!signing) return null;
+  const verb = rest.filter((w) => !w.startsWith("-"))[0] ?? "";
+  if (verb === signing) return KIND;
+  return READ_ONLY.has(verb) ? null : UNREAD;
 }
 
 /**
  * A reader that finds only the kind `want`, so a refused signing is never hidden by an unread one.
- * Under `xargs` (`piped`) standard input adds words, and its replace token is a computed word,
- * also inside a shell string it runs (`xargs -I% sh -c 'kit profile %'`).
+ * Under `xargs` (`piped`), also inside a shell string it runs, `pipedVerdict` decides.
  */
 const readerOf = (want: string, piped = false): WordsReader => {
   const reader: WordsReader = {
-    find(raw) {
-      const head = bin(raw[0] ?? "");
+    find(words) {
+      const head = bin(words[0] ?? "");
       const xargs = head === "xargs";
-      const token = xargs ? replaceToken(raw) : null;
-      const words = token ? raw.map((w) => w.split(token).join("$XARGS")) : raw;
       const nested = xargs || piped ? readerOf(want, true) : reader;
       const texts = TERMINALS.has(head) || xargs ? words.slice(1).filter((w) => /\s/.test(w)) : [];
       const inner = texts.map((text) => readCommand(text, nested)).find(Boolean);
       if (inner) return inner;
-      // `{}` is shell grouping to the word reader, so it may be gone: kit then gets a word kit cannot see.
-      const lost = token !== null && !raw.some((w) => w.includes(token));
       const at = kitAt(words, head);
-      const kind = lost && at < words.length ? UNREAD : signs(words.slice(at), piped || xargs);
-      return kind === want ? { kind, named: raw.join(" ") } : null;
+      const kind = xargs || piped ? pipedVerdict(words, head) : signs(words.slice(at));
+      return kind === want ? { kind, named: words.join(" ") } : null;
     },
     heads: new Set([...KIT_HEADS, ...TERMINALS, "xargs"]),
   };
