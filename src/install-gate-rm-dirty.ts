@@ -19,8 +19,16 @@
  * be undone. git runs without a shell, with `LC_ALL=C` so its messages can be read, and with
  * `GIT_OPTIONAL_LOCKS=0` so the gate never takes the index lock.
  *
+ * The same question is asked for the other commands that drop a path's uncommitted changes:
+ * `git rm -f` / `--force` (without it git refuses a changed file itself), `git checkout` and
+ * `git restore` on a path (`install-gate-irreversible` refuses them on the whole tree, with no git
+ * call), `find <paths> … -exec rm` (each start path), and a recursive delete with a literal path in
+ * inline interpreter code (`install-gate-interp-remove`). The refusal names the command form.
+ *
  * Not covered: PowerShell `Remove-Item -Recurse` and `rmdir /s` (read for protected targets only),
- * `find -delete`, and a non-recursive `rm` of one changed file. Each path costs one `git status`, so
+ * `find -delete`, a non-recursive `rm` of one changed file, a path an interpreter computes, and
+ * `git checkout <name>` without `--` where `<name>` is both a branch and a changed path (git
+ * switches branch then; kit asks about the path and refuses). Each path costs one `git status`, so
  * past `MAX_PATHS` the rest are not asked about one by one: they pass only when the whole work tree
  * holds no uncommitted change.
  */
@@ -120,6 +128,7 @@ function changedDetail(files: string[]): string {
 export function dirtyRemoval(
   targets: string[],
   dirs: Array<string | null> | undefined,
+  label = "rm -r",
 ): Irreversible | null {
   if (!dirs) return null;
   const known = [...new Set(dirs.filter((d): d is string => d !== null).map((d) => resolve(d)))];
@@ -128,7 +137,7 @@ export function dirtyRemoval(
   for (const target of targets.slice(0, MAX_PATHS)) {
     for (const dir of known) {
       const files = changedUnder(dir, target);
-      const named = `rm -r ${target}`;
+      const named = `${label} ${target}`;
       if (files === null) {
         unread ??= { ...refusal(named, UNREAD), unread: true };
         continue;
@@ -137,16 +146,16 @@ export function dirtyRemoval(
     }
   }
   if (unread || targets.length <= MAX_PATHS) return unread;
-  return unaskedRemoval(targets.length, known);
+  return unaskedRemoval(targets.length, known, label);
 }
 
 /** The refusal for the paths past `MAX_PATHS`, when a work tree they may stand in has changes. */
-function unaskedRemoval(count: number, dirs: string[]): Irreversible | null {
+function unaskedRemoval(count: number, dirs: string[], label: string): Irreversible | null {
   for (const dir of dirs) {
     const files = changedUnder(dir, ":/");
     if (files !== null && files.length === 0) continue;
     const detail = files === null ? UNREAD : `the work tree has ${changedDetail(files)}`;
-    const named = `rm -r with ${count} paths`;
+    const named = `${label} with ${count} paths`;
     const why = `kit checks the first ${MAX_PATHS}, and ${detail}; remove fewer paths per command`;
     return { ...refusal(named, why), unread: true };
   }

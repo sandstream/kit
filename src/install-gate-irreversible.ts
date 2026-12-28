@@ -21,7 +21,8 @@
  *
  * `git stash` that writes or applies the stash is refused where the repository has more than one
  * worktree, since they all share `refs/stash` (`install-gate-stash`). Given the command's
- * directory, `rm -r` over tracked files with uncommitted changes is refused (`install-gate-rm-dirty`).
+ * directory, `rm -r` over tracked files with uncommitted changes is refused (`install-gate-rm-dirty`),
+ * and so are `git rm -f`, `git checkout` and `git restore` on such a path, and `find … -exec rm`.
  *
  * Allowed on purpose: `git push origin <feature-branch>` (how agents deliver work), a bare
  * `git push` on a feature branch, deleting build output (`rm -rf dist node_modules`),
@@ -76,7 +77,7 @@ export interface Irreversible {
   unread?: true;
 }
 
-type Check = (args: string[]) => Irreversible | null;
+type Check = (args: string[], dirs?: PushDirs) => Irreversible | null;
 
 const FORCE_PUSH = "force push";
 const DEFAULT_PUSH = "push to the default branch";
@@ -280,20 +281,23 @@ function wholeTree(args: string[]): string | undefined {
   return positionals(args).find((a) => WHOLE_TREE.has(a));
 }
 
-function gitCheckout(args: string[]): Irreversible | null {
+function gitCheckout(args: string[], dirs?: PushDirs): Irreversible | null {
   if (options(args).some((a) => a === "--force" || clusterHas(a, "f", "bB")))
     return hit(DISCARD, "git checkout --force");
   const path = wholeTree(args);
-  return path ? hit(DISCARD, `git checkout -- ${path}`) : null;
+  if (path) return hit(DISCARD, `git checkout -- ${path}`);
+  // A path overwrites its changes; a branch or commit name is no path, so git finds nothing there.
+  return dirtyRemoval(positionals(args), dirs, "git checkout");
 }
 
-function gitRestore(args: string[]): Irreversible | null {
+function gitRestore(args: string[], dirs?: PushDirs): Irreversible | null {
   const opts = options(args);
   const staged = opts.some((a) => a === "--staged" || clusterHas(a, "S", "s"));
   const worktree = opts.some((a) => a === "--worktree" || clusterHas(a, "W", "s"));
   if (staged && !worktree) return null; // only unstages: the work stays in the tree
   const path = wholeTree(args);
-  return path ? hit(DISCARD, `git restore ${path}`) : null;
+  if (path) return hit(DISCARD, `git restore ${path}`);
+  return dirtyRemoval(positionals(args), dirs, "git restore");
 }
 
 function gitSwitch(args: string[]): Irreversible | null {
@@ -323,6 +327,17 @@ function gitWorktree(args: string[]): Irreversible | null {
   return action === "remove" && force ? hit(DISCARD, "git worktree remove --force") : null;
 }
 
+/**
+ * `git rm -f` (or `--force`) deletes changed tracked files; without it git refuses them, and with
+ * `--cached` the files stay in the work tree.
+ */
+function gitRm(args: string[], dirs?: PushDirs): Irreversible | null {
+  const opts = options(args);
+  const force = opts.some((a) => isLong(a, "--force", 3) || clusterHas(a, "f"));
+  if (!force || opts.some((a) => isLong(a, "--cached", 3))) return null;
+  return dirtyRemoval(positionals(args), dirs, "git rm -f");
+}
+
 const GIT_CHECKS = new Map<string, Check>([
   ["reset", gitReset],
   ["clean", gitClean],
@@ -331,6 +346,7 @@ const GIT_CHECKS = new Map<string, Check>([
   ["switch", gitSwitch],
   ["branch", gitBranch],
   ["worktree", gitWorktree],
+  ["rm", gitRm],
 ]);
 
 function gitIrreversible(args: string[], dirs?: PushDirs, dryOk = false): Irreversible | null {
@@ -342,7 +358,7 @@ function gitIrreversible(args: string[], dirs?: PushDirs, dryOk = false): Irreve
       gitStash(args.slice(i + 1)) ?? sharedStash(args.slice(i + 1), gitDirs(args.slice(0, i), dirs))
     );
   const check = GIT_CHECKS.get(args[i] ?? "");
-  return check ? check(args.slice(i + 1)) : null;
+  return check ? check(args.slice(i + 1), gitDirs(args.slice(0, i), dirs)) : null;
 }
 
 /** `/`, `~`, `.`, `..`, or anything named `.git`. Trailing separators and `./` do not change it. */
@@ -365,6 +381,17 @@ function rmIrreversible(args: string[], fromStdin = false, dirs?: PushDirs): Irr
     return { ...hit(DELETE, "xargs rm -r (stdin targets)"), unread: true };
   const found = removal("rm -r", recursive, positionals(args));
   return found ?? (recursive ? dirtyRemoval(positionals(args), dirs) : null);
+}
+
+const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+
+/** `find <paths> … -exec rm …`: each start path is asked about, as for `rm -r`. */
+function findRemoval(args: string[], dirs?: PushDirs): Irreversible | null {
+  const runsRm = args.some((a, k) => FIND_EXEC.has(a) && headOf(args[k + 1] ?? "") === "rm");
+  if (!runsRm) return null;
+  const end = args.findIndex((a) => a.startsWith("-") || a === "(" || a === "!");
+  const starts = end < 0 ? args : args.slice(0, end);
+  return dirtyRemoval(starts.length > 0 ? starts : ["."], dirs, "find -exec rm");
 }
 
 /** PowerShell `Remove-Item -Recurse` (any prefix) and cmd `rmdir /s`. */
@@ -413,6 +440,7 @@ function knownHead(head: string): boolean {
   return (
     head === "git" ||
     head === "rm" ||
+    head === "find" ||
     WINDOWS_REMOVERS.has(head) ||
     DEPLOYS.has(head) ||
     CARRIERS.has(head) ||
@@ -464,6 +492,7 @@ function wordsFound(
   const args = words.slice(1);
   if (head === "git") return gitIrreversible(args, dirs, dryOk);
   if (head === "rm") return rmIrreversible(args, fromStdin, dirs);
+  if (head === "find") return findRemoval(args, dirs);
   if (WINDOWS_REMOVERS.has(head)) return windowsRemove(args, fromStdin);
   const deploy = DEPLOYS.get(head);
   if (deploy) return deploy(args);
