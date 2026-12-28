@@ -257,6 +257,10 @@ const TRIAGE_PREFIX = "~/.claude/skills/triage/";
 /** Secret labels that match any "name, then value" shape rather than a known token format. */
 const GENERIC_SECRET_LABELS = new Set(["keyed-secret", "kv-secret", "url-query-token"]);
 
+function isUserSkillReference(shown: string, userSkill: boolean): boolean {
+  return userSkill && /\/references\//.test(shown);
+}
+
 function surfaceSecretRow(
   shown: string,
   label: string,
@@ -264,20 +268,24 @@ function surfaceSecretRow(
 ): SecurityCheckResult | undefined {
   if (isVendored(shown)) return undefined;
   const plugin = label === "plugin file";
+  const userSkill = /(?:^| )user skill$/.test(label);
+  const thirdPartyExample = plugin || isUserSkillReference(shown, userSkill);
   return agentConfigSecretRow(shown, body, {
     name: `secret in ${label} ${shown}`,
     surface: `a ${label}`,
-    userSkill: /(?:^| )user skill$/.test(label),
+    userSkill,
     suggestion: plugin
       ? "the plugin ships a credential: tell its publisher, and turn the plugin off until it is removed"
       : `move it to a vault or env; a ${label} is loaded into every session`,
-    // In someone else's plugin, a match that only says "a name, then a value" is most often a
-    // documentation or test example; a known token shape (sk_live_, ghp_, AKIA...) is not.
-    ...(plugin
+    // In someone else's plugin or a user skill's references/ doc folder, a match that only says
+    // "a name, then a value" is most often a documentation or test example; a known token shape
+    // (sk_live_, ghp_, AKIA...) still fails critically.
+    ...(thirdPartyExample
       ? {
           exampleLabels: GENERIC_SECRET_LABELS,
-          exampleSuggestion:
-            "read the line; if it is a real credential, tell the plugin's publisher and rotate it",
+          exampleSuggestion: plugin
+            ? "read the line; if it is a real credential, tell the plugin's publisher and rotate it"
+            : "read the line; if it is a real credential, remove it and rotate it",
         }
       : {}),
   });
