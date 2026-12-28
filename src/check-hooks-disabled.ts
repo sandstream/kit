@@ -30,9 +30,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { claudeManagedDir, geminiSystemFiles } from "./agent-rule-sources.js";
 import { claudeConfigHome } from "./claude-config-home.js";
-import { antigravityGateLiveness } from "./antigravity-gate-liveness.js";
 import { claudeMcpTrustRow } from "./claude-mcp-trust.js";
 import { claudeSandboxNetworkRow } from "./claude-sandbox-network.js";
+import { antigravityGateLiveness } from "./gate-liveness-antigravity.js";
 import type { SecurityCheckResult } from "./security-types.js";
 
 const NAME = "agent hooks disabled";

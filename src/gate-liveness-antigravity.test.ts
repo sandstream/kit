@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { installInstallGateAntigravity } from "./agent-gate-contracts.js";
-import { antigravityGateLiveness } from "./antigravity-gate-liveness.js";
+import { antigravityGateLiveness } from "./gate-liveness-antigravity.js";
 
 function withTempDir(fn: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), "kit-agy-liveness-"));
