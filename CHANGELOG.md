@@ -1,5 +1,89 @@
 ## [Unreleased]
 
+## [7.16.0] - 2026-12-28
+
+### Added
+
+- Agent adapters capability map (`docs/AGENT_ADAPTERS_CAPABILITY_MAP.md`) listing transcript import, memory hooks, gate/config placement, and hook liveness across supported agent environments, and updated phase status in `docs/plans/2026-11-03-kit-modules-plan.md` (modules plan phase 4a).
+
+- **`kit insight commands` shows which kit commands each agent ran.** It reads the local memory index
+  for Claude Code and Codex, and names the commands that `CLAUDE.md` or `AGENTS.md` asks for and the
+  agent never ran. Other agents show as unknown. Calls made by hooks are not counted, and nothing is
+  sent anywhere.
+
+- Aider chat-history import adapter (`src/memory/aider-import-adapter.ts`) behind the normalized memory import contract with explicit `supportsToolCapture: false`, plus contract tests (modules plan phase 4g).
+
+- Amazon Q Developer CLI import adapter (`src/memory/amazonq-import-adapter.ts`) behind the normalized memory import contract with explicit `supportsToolCapture: false`, plus contract tests (modules plan phase 4h).
+
+- Google Antigravity (`agy`) import adapter (`src/memory/antigravity-import-adapter.ts`) behind the normalized memory import contract with explicit `supportsToolCapture: false`, preferring `transcript_full.jsonl` with fallback to `transcript.jsonl`, plus contract tests (modules plan phase 4c).
+
+- Cline transcript import adapter (`src/memory/cline-import-adapter.ts`) behind the normalized memory import contract with explicit `supportsToolCapture: false`, plus contract tests (modules plan phase 4e).
+
+- Codex CLI import adapter (`src/memory/codex-import-adapter.ts`) behind the normalized memory import contract, explicitly reporting `supportsToolCapture: false`, plus contract and dual-adapter tests (modules plan phase 3b).
+
+- Continue.dev transcript import adapter (`src/memory/continue-import-adapter.ts`) behind the normalized memory import contract with explicit `supportsToolCapture: false`, plus contract tests (modules plan phase 4i).
+
+- Cursor transcript import adapter (`src/memory/cursor-import-adapter.ts`) behind the normalized memory import contract with explicit `supportsToolCapture: false`, plus contract tests (modules plan phase 4d).
+
+- Factory Droid transcript import adapter (`src/memory/droid-import-adapter.ts`) behind the normalized memory import contract with explicit `supportsToolCapture: false`, plus contract tests (modules plan phase 4j).
+
+- Gemini CLI import adapter (`src/memory/gemini-import-adapter.ts`) behind the normalized memory import contract with explicit `supportsToolCapture: false`, plus contract tests and capability-map update (modules plan phase 4b).
+
+- Normalized memory-owned import contract (`src/memory/import-contract.ts`) with explicit `ok` / `missing` / `unsupported` / `unreadable` / `corrupt` outcomes and isolated multi-adapter execution, plus the Claude Code adapter (`src/memory/claude-import-adapter.ts`) and contract tests (modules plan phase 3a).
+
+- AWS Kiro CLI import adapter (`src/memory/kiro-import-adapter.ts`) behind the normalized memory import contract (supporting `conversations` and `conversations_v2`) with explicit `supportsToolCapture: false`, plus contract tests (modules plan phase 4k).
+
+- Internal memory module interface (`src/memory/module.ts`, modules plan phase 2a) exposing explicit `missing` / `unreadable` / `ready` store states, narrow search, stats, tombstone forget, and PAL operations without exposing a raw database handle.
+
+- OpenCode session import adapter (`src/memory/opencode-import-adapter.ts`) behind the normalized memory import contract (supporting both `opencode.db` and legacy `storage/` JSON) with explicit `supportsToolCapture: false`, plus contract tests (modules plan phase 4f).
+
+- `kit upstream check` says what it does not look up. A new part, "Other packages", lists the package files in the project's root folder and GitHub Actions, which of them Dependabot or Renovate covers, which nobody covers, and those bots' open pull requests. `--json` has the same under `updates`. Before, the command looked up its catalog of services and the runtimes only and did not say that npm packages and Actions were left out. The new part never changes the exit code.
+
+### Changed
+
+- Updated `docs/AGENT_ADAPTERS_CAPABILITY_MAP.md` and `docs/plans/2026-11-03-kit-modules-plan.md` to record all 12 merged `ImportAdapter`s (#1816–#1833) and Antigravity's existing gate placement (`--format antigravity`).
+
+- The command reference is split by area. `docs/COMMANDS.md` is now a start page with the most used commands, the global flags and links to one page per area: project, code quality, secrets, agents, security, supply chain and memory. The text of each command is unchanged. An old link to a section of `docs/COMMANDS.md` opens the start page.
+
+- Completed Phase 2c of the modules plan: moved the remaining 18 non-memory production callers onto `src/memory/module.ts` and added `src/memory/module-boundary.test.ts` to prevent new direct imports into `src/memory/*` internals (`src/display-text.ts` stays explicitly allowlisted on `src/memory/injection.ts` to keep `gate-run.js` off `smol-toml` and SQLite).
+
+- Moved 14 non-memory callers for injection/text safety, recall framing, and project identity onto `src/memory/module.ts` instead of internal `src/memory/*` modules (modules plan phase 2b). `src/display-text.ts` stays on `src/memory/injection.ts` to keep `gate-run.js` off `smol-toml` and SQLite.
+
+- Generic secret-shaped documentation examples (`keyed-secret`, `kv-secret`, `url-query-token`) under user skill `references/` directories now warn instead of failing critically, matching third-party plugin behavior; known vendor token formats still fail critically.
+- `kit upgrade --self` now refreshes an existing managed `~/.kit/bin/kit` wrapper automatically after upgrading.
+
+- **Scanner pins moved to the newest releases outside the 14-day cooling period** by the
+  upstream watch on 2026-12-28 (`node scripts/upstream-watch.mjs --apply`); each publish
+  time is the feed's own, recorded in `contracts/upstream-pin-published.json`:
+  - semgrep 1.188.0 → 1.189.0 (PyPI, published 2026-12-09T21:09:40.765894Z)
+
+### Fixed
+
+- **The help for `kit health` says what it does.** It promised a deep check of tools, services and
+  config. It asks the external services that the project uses, such as GitHub Actions, Vercel and
+  Sentry, whether something is red there. For the machine itself, use `kit check` or `kit doctor`.
+
+- **`kit scope` sees a loosened `node:assert` check of a call with more than one argument.**
+  `assert.equal(price(10, 200), 0)` turned into `assert.ok(price(10, 200))` gave no line, because the
+  value was read up to its first comma.
+
+- **A session limit in `.kit.toml` is held without an extra flag.** `max_consecutive_denies`,
+  `max_repeated_calls`, `max_session_minutes` and `max_tool_calls_per_session` did nothing unless
+  `kit agent-config --limits-gate` had also been run, and kit did not say so. A plain `kit agent-config`
+  now wires the gate on every tool when one of them is set.
+- **A reached limit says how to go on.** Every later call in that session is refused, reads included, and
+  the message now says that a person can start a new session or change the limit.
+
+### Security
+
+- **kit's gates now read the hook events of Grok Build's terminal UI.** That surface, which the
+  Cursor docs now cover, loads the hooks kit writes to `.cursor/hooks.json` and
+  `.claude/settings.json`, but sends the command in `toolInput` instead of `tool_input`. Every gate
+  found nothing to check there and allowed the call. The Cursor entry also gets a 120-second timeout,
+  because the terminal UI stops a hook after 5 seconds by default. Run `kit agent-config` once to add
+  the timeout to an existing project. The terminal UI runs project hooks only after you trust the
+  folder with `/hooks-trust`.
+
 ## [7.15.0] - 2026-12-27
 
 Projects on pnpm, Yarn or Bun with a high or critical advisory now fail `kit check`, where they got

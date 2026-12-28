@@ -78,6 +78,19 @@ recall — with zero manual steps. See [docs/ENV_FUELING.md](docs/ENV_FUELING.md
 
 The 7.x line starts with one breaking change to the skill fingerprint.
 
+- **7.16.0: Grok Build terminal UI gating, `kit insight commands`, `kit upstream check` bot updates, and 12-agent memory import.**
+  Security: kit's gates now read hook events from Grok Build's terminal UI (`toolInput`), where
+  commands previously passed through unchecked; Cursor hooks also get a 120-second timeout (re-run
+  `kit agent-config` in existing projects). `kit insight commands` shows which kit commands each
+  agent ran (and which `CLAUDE.md`/`AGENTS.md` commands were never run). `kit upstream check` adds
+  an "Other packages" section showing Dependabot and Renovate coverage and open pull requests for
+  root package files and GitHub Actions. Memory can now import history from more agents: all 12
+  supported environments have `ImportAdapter`s behind the normalized import contract, alongside the
+  new `src/memory/module.ts` boundary. Session limits in `.kit.toml` now wire automatically on
+  plain `kit agent-config`, `kit scope` catches loosened multi-argument `node:assert` calls,
+  `docs/COMMANDS.md` is split by area, `kit upgrade --self` refreshes `~/.kit/bin/kit`, generic
+  secret-shaped examples in user skill `references/` warn instead of failing critically, and
+  Semgrep moves to 1.189.0. Full list in the [CHANGELOG](CHANGELOG.md).
 - **7.15.0: stricter pnpm/Yarn/Bun audits, cloud keys & admin hosts, privileged containers, and preview asks.**
   Projects on pnpm, Yarn or Bun with a high or critical advisory now fail `kit check`, where they got
   a warning before; a time-limited exception in `audit-exceptions.json` covers it. `gate-bash` now
