@@ -4,6 +4,7 @@ import { hasFlag } from "../utils/flags.js";
 import { stripControl } from "../upstream-sources.js";
 import type { UpstreamReport, UpstreamRow } from "../upstream-report.js";
 import type { RuntimeRow } from "../upstream-runtime-report.js";
+import type { UpdatesReport } from "../upstream-updates.js";
 
 /** An error message with any terminal control character removed, for text a repository can shape. */
 export function safeMessage(err: unknown): string {
@@ -94,6 +95,34 @@ function renderText(report: UpstreamReport): void {
   }
 }
 
+/** The packages kit does not look up itself: which bot covers them, and what it has open. */
+export function describeUpdates(updates: UpdatesReport): string[] {
+  const lines = [
+    `${c.cyan}Other packages${c.reset}  ${c.dim}kit does not look these up; this is who does${c.reset}`,
+  ];
+  for (const e of updates.ecosystems) {
+    const only = e.developmentOnly ? ", development packages only" : "";
+    const good = e.by !== null && !e.developmentOnly;
+    const icon = good ? `${c.green}✓${c.reset}` : `${c.yellow}!${c.reset}`;
+    lines.push(
+      `  ${icon} ${c.bold}${e.label}${c.reset}  ${e.by ? e.by + only : "nobody: no Dependabot or Renovate config covers it"}`,
+    );
+  }
+  if (updates.open === null) {
+    lines.push(
+      `  ${c.dim}?${c.reset} open update pull requests: not read (${updates.reason ?? "unknown"})`,
+    );
+  } else if (updates.open.length === 0) {
+    lines.push(`  ${c.green}✓${c.reset} no open update pull request`);
+  }
+  for (const pr of updates.open ?? []) {
+    lines.push(
+      `  ${c.yellow}!${c.reset} #${pr.number} ${stripControl(pr.title)}  ${c.dim}${pr.by}, open since ${stripControl(pr.createdAt).slice(0, 10)}${c.reset}`,
+    );
+  }
+  return lines;
+}
+
 export async function cmdUpstream(): Promise<boolean> {
   const args = process.argv.slice(3).filter((a) => !a.startsWith("--"));
   if (args.length > 1 || (args.length === 1 && args[0] !== "check")) {
@@ -101,16 +130,24 @@ export async function cmdUpstream(): Promise<boolean> {
     return false;
   }
   const { buildUpstreamReport, enforceFails } = await import("../upstream-report.js");
+  const { buildUpdatesReport } = await import("../upstream-updates.js");
   let report: UpstreamReport;
+  let updates: UpdatesReport;
   try {
-    report = await buildUpstreamReport(process.cwd());
+    [report, updates] = await Promise.all([
+      buildUpstreamReport(process.cwd()),
+      buildUpdatesReport(process.cwd()),
+    ]);
   } catch (err) {
     console.error(`${c.red}kit upstream: ${safeMessage(err)}${c.reset}`);
     return false;
   }
   const failed = hasFlag(process.argv, "--enforce") && enforceFails(report);
   if (hasFlag(process.argv, "--json"))
-    console.log(JSON.stringify({ ok: !failed, ...report }, null, 2));
-  else renderText(report);
+    console.log(JSON.stringify({ ok: !failed, ...report, updates }, null, 2));
+  else {
+    renderText(report);
+    if (updates.ecosystems.length > 0) console.log(describeUpdates(updates).join("\n"));
+  }
   return !failed;
 }
