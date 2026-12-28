@@ -192,6 +192,15 @@ function projectLabel(key: string): string {
 
 function renderStandards(f: UsageFacts): string[] {
   const st = f.standards;
+  if (st.missing) {
+    return [
+      line(`${c.yellow}coverage mappings unavailable${c.reset}`),
+      line(`${c.dim}${st.missing}${c.reset}`),
+      line(""),
+      line(`${c.dim}Checks still run without coverage mappings, but no framework${c.reset}`),
+      line(`${c.dim}coverage is reported here.${c.reset}`),
+    ];
+  }
   if (st.standards.length === 0) {
     return [
       line(`${c.dim}no saved check run — run \`kit check\` once${c.reset}`),
