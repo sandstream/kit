@@ -58,6 +58,31 @@ describe("proveFix end-to-end verification", () => {
     }
   });
 
+  it("refuses when head fails too after the base run: something else changed in between", async () => {
+    const dir = initBugFixRepo(
+      `import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, writeFileSync } from "node:fs";
+test("passes once per machine", () => {
+  const ranBefore = existsSync(process.env.KIT_TEST_RAN_MARK);
+  writeFileSync(process.env.KIT_TEST_RAN_MARK, "x");
+  assert.equal(ranBefore, false);
+});
+`,
+    );
+    process.env.KIT_TEST_RAN_MARK = join(dir, ".git", "ran");
+    try {
+      const report = await proveFix({ cwd: dir, baseRef: "HEAD~1" });
+      assert.equal(report.proved, false, report.reason);
+      assert.equal(report.baseFailed, true);
+      assert.equal(report.headPassed, false);
+      assert.match(report.reason, /passed on head, then failed there/);
+    } finally {
+      delete process.env.KIT_TEST_RAN_MARK;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a tautological test that already passes on base", async () => {
     const dir = initBugFixRepo(
       'import { test } from "node:test";\nimport assert from "node:assert/strict";\ntest("tautology", () => { assert.equal(1, 1); });\n',
