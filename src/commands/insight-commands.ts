@@ -47,7 +47,7 @@ function inProject(rows: CallRow[], root: string): CallRow[] {
   });
 }
 
-export function buildReport(
+function buildReport(
   rows: CallRow[],
   audience: Readonly<Record<string, string>>,
   root: string | undefined,

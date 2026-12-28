@@ -12,7 +12,7 @@ import { shellSegments } from "../install-gate-words.js";
 import { splitLeadingGlobalFlags } from "../utils/flags.js";
 
 /** Harnesses whose shell calls `kit memory index` stores. For any other, a count would be a guess. */
-export const CAPTURED_HARNESSES = ["claude-code", "codex"] as const;
+const CAPTURED_HARNESSES = ["claude-code", "codex"] as const;
 
 export interface CallRow {
   sessionId: string;
