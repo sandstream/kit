@@ -182,3 +182,40 @@ describe("resolveGitTargets", () => {
     });
   });
 });
+
+describe("resolveGitTargets (cd, ~, and shell variables)", () => {
+  it("follows a preceding cd and expands ~/ and literal shell variables", async () => {
+    const allowed = resolve("/tmp/allowed-repo");
+    const forbidden = resolve("/tmp/forbidden-repo");
+    const seen: string[] = [];
+    const run: GitRunner = async (args, dir) => {
+      seen.push(dir);
+      if (args[0] === "remote" && args[1] === "get-url") {
+        if (dir === allowed) return "https://github.com/org/allowed.git";
+        if (dir === forbidden) return "https://evil.example/org/forbidden.git";
+      }
+      return null;
+    };
+
+    const resAllowed = await resolveGitTargets(`cd '${allowed}' && git push origin`, CWD, run);
+    assert.deepEqual(resAllowed, { hosts: ["github.com"], unresolved: [] });
+
+    const resForbidden = await resolveGitTargets(`cd '${forbidden}' && git push origin`, CWD, run);
+    assert.deepEqual(resForbidden, { hosts: ["evil.example"], unresolved: [] });
+
+    const resVar = await resolveGitTargets(`P='${forbidden}'; git -C $P push origin`, CWD, run);
+    assert.deepEqual(resVar, { hosts: ["evil.example"], unresolved: [] });
+
+    const resUnknown = await resolveGitTargets(`cd $UNKNOWN_DIR && git push origin`, CWD, run);
+    assert.deepEqual(resUnknown, { hosts: [], unresolved: ["origin"] });
+    assert.ok(seen.includes(allowed));
+    assert.ok(seen.includes(forbidden));
+  });
+
+  it("expands ~ in cd and git -C using the home directory", () => {
+    const invs = findGitNetworkCommands("git -C ~/my-repo push origin", CWD);
+    assert.equal(invs.length, 1);
+    assert.notEqual(invs[0].cwd, resolve(CWD, "~/my-repo"));
+    assert.ok(invs[0].cwd.endsWith("my-repo"));
+  });
+});

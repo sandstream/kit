@@ -861,20 +861,46 @@ interface SettingsHookCmd {
   type?: string;
   command: string;
   onFailure?: string;
+  timeout?: number;
   async?: boolean;
 }
 
 /**
+ * Default timeout in seconds for kit's Claude Code PreToolUse gate hooks, matching the
+ * 120-second Cursor/Grok Build timeout (#1839). Combined with `onFailure: "block"`, a hung
+ * gate fails closed after 2 minutes instead of waiting for Claude Code's 600s default.
+ */
+const GATE_HOOK_TIMEOUT_SEC = 120;
+
+/**
  * A gate hook entry that fails CLOSED: with `onFailure: "block"` a gate that cannot start (exit 127,
- * a crash) blocks the tool call instead of letting it run. Field and semantics per
+ * a crash, or a timeout) blocks the tool call instead of letting it run. Field and semantics per
  * https://code.claude.com/docs/en/hooks (Command hook fields; Claude Code v2.1.295 or later).
  */
 function gateHook(command: string): SettingsHookCmd {
-  return { type: "command", command, onFailure: "block" };
+  return { type: "command", command, onFailure: "block", timeout: GATE_HOOK_TIMEOUT_SEC };
 }
 interface SettingsHookGroup {
   matcher?: string;
   hooks?: SettingsHookCmd[];
+}
+
+function syncGateHookEntry(hook: SettingsHookCmd, desired: string): boolean {
+  let updated = false;
+  if (hook.command !== desired) {
+    hook.command = desired;
+    updated = true;
+  }
+  if (hook.async) return updated;
+  if (hook.onFailure !== "block") {
+    hook.onFailure = "block";
+    updated = true;
+  }
+  if (hook.timeout === undefined) {
+    hook.timeout = GATE_HOOK_TIMEOUT_SEC;
+    updated = true;
+  }
+  return updated;
 }
 
 function refreshSettingsGateCommand(
@@ -891,10 +917,7 @@ function refreshSettingsGateCommand(
         continue;
       }
       found = true;
-      if (hook.command !== desired || (hook.onFailure !== "block" && !hook.async)) {
-        Object.assign(hook, { command: desired, ...(hook.async ? {} : { onFailure: "block" }) });
-        updated = true;
-      }
+      if (syncGateHookEntry(hook, desired)) updated = true;
     }
   }
   if (found && widen?.(groups)) updated = true;
