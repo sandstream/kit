@@ -99,6 +99,12 @@ import {
   type SharedProvenance,
   type SharedEntry,
 } from "../memory/shared.js";
+import {
+  authorLabel,
+  defaultProvenance,
+  DERIVED_NOTE,
+  originMark,
+} from "../memory/share-origin.js";
 import { renderObsidianVault } from "../memory/obsidian.js";
 import {
   userPromptSubmitReminder,
@@ -996,7 +1002,7 @@ function printSharedMatches(shared: SharedEntry[], sharedRoot: string): void {
     const badge =
       st === "active" ? "" : ` ${st === "reversed" ? c.red : c.yellow}[${st}]${c.reset}`;
     const age = formatAge(e.ts);
-    const prov = `${e.area} · ${e.author}${e.source_ref ? ` @${e.source_ref}` : ""}${age ? ` · ${age}` : ""}`;
+    const prov = `${e.area} · ${authorLabel(e)}${e.source_ref ? ` @${e.source_ref}` : ""}${age ? ` · ${age}` : ""}`;
     // Recalled text goes back into the agent prompt: strip hidden chars, flag injection.
     const title = sanitizeForPrompt(e.title);
     console.log(
@@ -1256,6 +1262,28 @@ function validateShareEnums(
   return null;
 }
 
+/** The first `--supersedes`/`--reverses` that names no stored entry, as `<flag> <id>`. */
+function unknownSharedRef(root: string, supersedes?: string, reverses?: string): string | null {
+  if (!supersedes && !reverses) return null;
+  const ids = new Set(readShared(root).map((e) => e.id));
+  if (supersedes && !ids.has(supersedes)) return `--supersedes ${supersedes}`;
+  return reverses && !ids.has(reverses) ? `--reverses ${reverses}` : null;
+}
+
+function printShared(root: string, e: SharedEntry, derivedByDefault: boolean): void {
+  const rel =
+    e.reverses || e.supersedes
+      ? ` ${c.dim}(${e.reverses ? "reverses" : "supersedes"} ${e.reverses ?? e.supersedes})${c.reset}`
+      : "";
+  console.log(
+    `${c.green}✓${c.reset} shared ${c.bold}${e.id}${c.reset} to area ${c.bold}${e.area}${c.reset}${rel} ${c.dim}(${getSharedPath(root)})${c.reset}`,
+  );
+  console.log(
+    `${c.dim}commit .kit/shared/memory.jsonl + open a PR — shared memory is reviewed like code${c.reset}`,
+  );
+  if (derivedByDefault) console.log(`${c.dim}${DERIVED_NOTE}${c.reset}`);
+}
+
 async function memShare(): Promise<boolean> {
   const area = flagValue(process.argv, "--area");
   const title = flagValue(process.argv, "--title");
@@ -1266,7 +1294,8 @@ async function memShare(): Promise<boolean> {
   const supersedes = flagValue(process.argv, "--supersedes");
   const reverses = flagValue(process.argv, "--reverses");
   const status = flagValue(process.argv, "--status") as SharedStatus | undefined;
-  const provenance = (flagValue(process.argv, "--provenance") ?? "operator") as SharedProvenance;
+  const stated = flagValue(process.argv, "--provenance") as SharedProvenance | undefined;
+  const provenance = stated ?? defaultProvenance(process.env);
   const confidence = flagValue(process.argv, "--confidence") as
     "low" | "medium" | "high" | undefined;
   const usage = `${c.red}usage: kit memory share --area <a> --title <t> [--kind ${SHARED_KINDS.join("|")}] [--body <b>] [--ref <r>] [--provenance operator|derived|inferred] [--confidence low|medium|high] [--supersedes <id>] [--reverses <id>]${c.reset}`;
@@ -1282,17 +1311,10 @@ async function memShare(): Promise<boolean> {
   const root = getCurrentProjectRoot();
   // Validate any referenced id exists, so a typo'd --supersedes/--reverses can't
   // silently leave the old decision active (it would never be marked superseded).
-  if (supersedes || reverses) {
-    const ids = new Set(readShared(root).map((e) => e.id));
-    for (const [flag, id] of [
-      ["--supersedes", supersedes],
-      ["--reverses", reverses],
-    ] as const) {
-      if (id && !ids.has(id)) {
-        console.error(`${c.red}${flag} ${id}: no shared entry with that id${c.reset}`);
-        return false;
-      }
-    }
+  const unknown = unknownSharedRef(root, supersedes, reverses);
+  if (unknown) {
+    console.error(`${c.red}${unknown}: no shared entry with that id${c.reset}`);
+    return false;
   }
   try {
     const e = shareEntry(
@@ -1311,16 +1333,7 @@ async function memShare(): Promise<boolean> {
       },
       new Date().toISOString(),
     );
-    const rel =
-      e.reverses || e.supersedes
-        ? ` ${c.dim}(${e.reverses ? "reverses" : "supersedes"} ${e.reverses ?? e.supersedes})${c.reset}`
-        : "";
-    console.log(
-      `${c.green}✓${c.reset} shared ${c.bold}${e.id}${c.reset} to area ${c.bold}${area}${c.reset}${rel} ${c.dim}(${getSharedPath(root)})${c.reset}`,
-    );
-    console.log(
-      `${c.dim}commit .kit/shared/memory.jsonl + open a PR — shared memory is reviewed like code${c.reset}`,
-    );
+    printShared(root, e, !stated && provenance !== "operator");
   } catch (err) {
     console.error(`${c.red}${(err as Error).message}${c.reset}`);
     return false;
@@ -1481,7 +1494,7 @@ function printAreaEntry(e: SharedEntry, all: SharedEntry[]): void {
       : agingCls === "aging"
         ? ` ${c.dim}[aging]${c.reset}`
         : "";
-  const prov = `${e.author}${e.source_ref ? ` @${e.source_ref}` : ""}${age ? ` · ${age}` : ""}`;
+  const prov = `${authorLabel(e)}${e.source_ref ? ` @${e.source_ref}` : ""}${age ? ` · ${age}` : ""}`;
   console.log(
     `  ${c.bold}[${e.kind}]${c.reset} ${recalled(e.title)}${badge}${agingBadge}${rel} ${c.dim}— ${prov}${c.reset}`,
   );
@@ -1565,7 +1578,7 @@ async function memContext(): Promise<boolean> {
     for (const e of g.decisions) {
       const age = formatAge(e.ts);
       console.log(
-        `    ${c.bold}[${e.kind}]${c.reset} ${e.title}${age ? ` ${c.dim}(${age})${c.reset}` : ""}`,
+        `    ${c.bold}[${e.kind}]${c.reset} ${e.title}${originMark(e)}${age ? ` ${c.dim}(${age})${c.reset}` : ""}`,
       );
     }
   }

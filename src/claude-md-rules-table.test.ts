@@ -149,8 +149,8 @@ describe("CLAUDE.md rules table", () => {
 
   it("reads a merge from local history, when that history is present", (t) => {
     try {
-      // The merge of #1308, which added the "owner merges" row; a shallow clone may not have it.
-      execFileSync("git", ["cat-file", "-e", "6c3802fc^{commit}"], {
+      // The merge of #1308, which added the "owner merges" row; a shallow clone may not reach it.
+      execFileSync("git", ["merge-base", "--is-ancestor", "6c3802fc", "HEAD"], {
         cwd: REPO_ROOT,
         stdio: "ignore",
       });
