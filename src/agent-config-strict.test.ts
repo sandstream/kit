@@ -139,22 +139,47 @@ describe("gate hooks fail closed", () => {
       4,
       "gate-bash (shell tools and agent-launching MCP tools), gate-mcp, gate-env",
     );
-    for (const h of hooks) assert.equal(h.onFailure, "block");
+    for (const h of hooks) {
+      assert.equal(h.onFailure, "block");
+      assert.equal(h.timeout, 120);
+    }
   });
 
-  it("adds onFailure: block to a gate wired before it existed, keeping the rest", async (t) => {
+  it("adds onFailure: block and timeout to a gate wired before they existed, keeping the rest", async (t) => {
     const dir = project(t);
     await installInstallGate(dir);
     const s = settingsOf(dir);
     delete s.hooks.PreToolUse[0].hooks[0].onFailure;
+    delete s.hooks.PreToolUse[0].hooks[0].timeout;
     s.hooks.PreToolUse.push({ matcher: "Bash", hooks: [{ type: "command", command: "echo me" }] });
     writeFileSync(join(dir, ".claude", "settings.json"), JSON.stringify(s));
     const r = await installInstallGate(dir);
     assert.equal(r.action, "updated");
     const after = settingsOf(dir).hooks.PreToolUse;
     assert.equal(after[0].hooks[0].onFailure, "block");
+    assert.equal(after[0].hooks[0].timeout, 120);
     const mine = after.find((g: { matcher: string }) => g.matcher === "Bash");
     assert.deepEqual(mine?.hooks[0], { type: "command", command: "echo me" });
     assert.equal((await installInstallGate(dir)).action, "unchanged");
+  });
+
+  it("preserves user-set timeout and leaves async hooks without onFailure or timeout", async (t) => {
+    const dir = project(t);
+    await installInstallGate(dir);
+    const s = settingsOf(dir);
+    const primary = s.hooks.PreToolUse[0];
+    primary.hooks[0].timeout = 300;
+    s.hooks.PreToolUse.push({
+      matcher: primary.matcher,
+      hooks: [{ type: "command", command: primary.hooks[0].command, async: true }],
+    });
+    writeFileSync(join(dir, ".claude", "settings.json"), JSON.stringify(s));
+    const r = await installInstallGate(dir);
+    assert.equal(r.action, "unchanged");
+    const after = settingsOf(dir).hooks.PreToolUse;
+    assert.equal(after[0].hooks[0].timeout, 300);
+    const asyncHook = after.at(-1)?.hooks[0];
+    assert.equal(asyncHook?.onFailure, undefined);
+    assert.equal(asyncHook?.timeout, undefined);
   });
 });
