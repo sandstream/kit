@@ -9,7 +9,16 @@ import { availableParallelism, tmpdir } from "node:os";
 import { classifyTap, describeFailureKinds, failureReasons } from "./test-failure-kinds.mjs";
 import { parseShard, selectShard, weightFrom } from "./test-shard.mjs";
 
-const env = {
+function stripLocalAgentEnv(target) {
+  // Keep machine-local agent config directories out of unit/contract tests (e.g. a developer shell
+  // exporting CODEX_HOME or CLAUDE_CONFIG_DIR). Tests that exercise those variables set them itself.
+  for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "CURSOR_CONFIG_DIR"]) {
+    delete target[key];
+  }
+  return target;
+}
+
+const env = stripLocalAgentEnv({
   ...process.env,
   KIT_NON_INTERACTIVE: "1",
   KIT_BUMBLEBEE: "0",
@@ -36,13 +45,7 @@ const env = {
   // flipped between pass and an incomplete scan, `kit ci` outran its test's timeout, and the
   // killed CLI held the fixture directory (EBUSY). check-docker-ioc.test.ts tests the comparison.
   KIT_DOCKER_IOC: "0",
-};
-
-// Keep machine-local agent config directories out of unit/contract tests (e.g. a developer shell
-// exporting CODEX_HOME or CLAUDE_CONFIG_DIR). Tests that exercise those variables set them itself.
-for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "CURSOR_CONFIG_DIR"]) {
-  delete env[key];
-}
+});
 
 // KIT_TEST_SHARD=2/4 runs the second of four shards. A malformed value stops here, before anything runs.
 let shard = null;
