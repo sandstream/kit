@@ -5,13 +5,13 @@ import { stripNonNetworkDataText } from "./extract-data.js";
 describe("stripNonNetworkDataText", () => {
   it("strips prose URLs from git commit messages and non-network heredocs", () => {
     const commit = 'git commit -m "Co-Authored-By: Claude <https://claude.com/claude-code>"';
-    assert.equal(stripNonNetworkDataText(commit).includes("claude.com"), false);
+    assert.equal(stripNonNetworkDataText(commit), 'git commit -m ""');
 
     const heredoc = "cat > notes.md <<'EOF'\nhttps://claude.ai/a\nEOF";
-    assert.equal(stripNonNetworkDataText(heredoc).includes("claude.ai"), false);
+    assert.equal(stripNonNetworkDataText(heredoc), "cat > notes.md <<'EOF'\nEOF");
 
     const redirected = 'printf "Ref: https://claude.com/doc\\n" > notes.txt';
-    assert.equal(stripNonNetworkDataText(redirected).includes("claude.com"), false);
+    assert.equal(stripNonNetworkDataText(redirected), "");
   });
 
   it("preserves URLs in piped shells, substitutions, and interpreters", () => {

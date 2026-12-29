@@ -12,7 +12,7 @@
  * network tools (`curl`, `wget`, `ssh`, ...) is left completely untouched.
  */
 const DATA_HEREDOC_HEADER =
-  /^\s*(?:cat|echo|printf|tee|git\s+(?:-[^\n|;&]+\s+)*commit\b[^\n|;&]*(?:-F\s*-|--file[=\s]+-))[^\n|]*<<-?\s*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[^\n|]*$/;
+  /^\s*(?:cat|echo|printf|tee|git\s+(?:-\S+\s+)*commit\b[^\n|;&]*(?:-F\s*-|--file[=\s]+-))[^\n|]*<<-?\s*(['"])([A-Za-z_][A-Za-z0-9_]*)\1[^\n|]*$/;
 
 const GIT_COMMIT_MSG =
   /\bgit\s+(?:[^;&|\n]+\s+)?commit\b[^;&|\n]*?(?:-m|--message)(?:=|\s+)(?:'([^']*)'|"([^"$`]*)")/g;
