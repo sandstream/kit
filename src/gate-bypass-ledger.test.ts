@@ -210,10 +210,26 @@ async function replay(rows: LedgerRow[], cwd: string): Promise<string[]> {
 describe("gate bypass ledger (contracts/gate-bypass-ledger.tsv)", () => {
   const parsed = parseLedger(readFileSync(LEDGER, "utf8"));
   let fixture = "";
+  let fakeHome = "";
+  let prevHome: string | undefined;
+  let prevUserProfile: string | undefined;
   before(() => {
     fixture = makeFixture();
+    // Isolate HOME/USERPROFILE so the replay never reads the developer's real ~/.agents/.skill-lock.json.
+    fakeHome = mkdtempSync(join(tmpdir(), "kit-bypass-ledger-home-"));
+    prevHome = process.env.HOME;
+    prevUserProfile = process.env.USERPROFILE;
+    process.env.HOME = fakeHome;
+    process.env.USERPROFILE = fakeHome;
   });
-  after(() => rmSync(fixture, { recursive: true, force: true }));
+  after(() => {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    if (prevUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = prevUserProfile;
+    rmSync(fixture, { recursive: true, force: true });
+    rmSync(fakeHome, { recursive: true, force: true });
+  });
 
   it("every row is well-formed and states what its outcome assumes", () => {
     const problems = [...parsed.problems, ...validateLedger(parsed.header, parsed.rows)];
