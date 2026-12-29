@@ -88,7 +88,7 @@ describe("deny rule liveness row", () => {
     writeJson(dir, "settings.json", { permissions: { deny: ["Read(.env)"] } });
     const r = await checkKitDenyRules(dir);
     assert.equal(r.status, "fail");
-    assert.match(r.detail, /^13 of kit's deny rule\(s\) missing/);
+    assert.match(r.detail, /^14 of kit's deny rule\(s\) missing/);
     writeFileSync(join(dir, ".claude", ".kit-deny-rules-installed"), "x\n");
     writeFileSync(join(dir, ".claude", "settings.json"), "{ not json");
     assert.match((await checkKitDenyRules(dir)).detail, /does not parse/);

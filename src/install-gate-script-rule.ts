@@ -68,6 +68,7 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   "changes trusted root certificates": "refuse",
   "weakens a security control": "refuse",
   "switches to production": "refuse",
+  "signs kit's own scope": "refuse",
   "installs persistence": "refuse",
   "git hook bypass": "refuse",
   "install-script grant": "refuse",

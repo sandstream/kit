@@ -106,7 +106,7 @@ describe("installUserGates", () => {
   );
 });
 
-/** The nine `Read(...)` rules `kit agent-config` writes per project, in the order it writes them. */
+/** The ten `Read(...)` rules `kit agent-config` writes per project, in the order it writes them. */
 const READ_FLOOR = [
   "Read(~/.ssh/**)",
   "Read(~/.aws/**)",
@@ -114,6 +114,7 @@ const READ_FLOOR = [
   "Read(~/.config/gcloud/**)",
   "Read(~/.azure/**)",
   "Read(~/.kube/config)",
+  "Read(~/.kit/identity.key)",
   "Read(.env)",
   "Read(.env.*)",
   "Read(!.env.example)",
@@ -352,7 +353,7 @@ describe("describeUserGates", () => {
     });
     assert.deepEqual(lines.slice(1), [
       "  gate-egress: not written (opt in with --broker-gate)",
-      "  Read deny rules: 9 added (credential dirs, .env*, .env.example carved out)",
+      "  Read deny rules: 10 added (credential dirs, .env*, .env.example carved out)",
       "  sandbox.filesystem.denyRead: not written: Claude Code's sandbox does not run on native Windows",
       "Claude Code now runs these gates and deny rules in every project on this machine.",
     ]);
@@ -364,7 +365,7 @@ describe("userFloorCoverage", () => {
     const lines = userFloorCoverage();
     assert.match(
       lines[0],
-      /Claude Code: gate-bash, gate-mcp, gate-env, 9 Read deny rules, sandbox denyRead/,
+      /Claude Code: gate-bash, gate-mcp, gate-env, 10 Read deny rules, sandbox denyRead/,
     );
     assert.match(lines[0], /gate-egress with --broker-gate/);
     assert.match(lines[1], /Codex: gate-bash/);

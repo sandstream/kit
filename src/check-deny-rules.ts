@@ -49,6 +49,7 @@ const REPAIR = "Run: kit agent-config (it appends the missing deny rules and kee
 const ADDED_ON: Readonly<Record<string, string>> = {
   "Read(~/.azure/**)": "2026-12-21",
   "Read(~/.kube/config)": "2026-12-21",
+  "Read(~/.kit/identity.key)": "2026-12-28",
 };
 
 function readOrNull(path: string): string | null {

@@ -87,6 +87,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "changes trusted root certificates": { command: "sudo update-ca-certificates" },
   "weakens a security control": { command: "systemctl stop firewalld" },
   "switches to production": { command: "kit env switch prod" },
+  "signs kit's own scope": { command: "kit profile sign" },
   "installs persistence": { command: "echo '@reboot /tmp/x' | crontab -" },
   "nested agent with approvals off": { command: "codex --yolo exec hi" },
   "nested agent through an MCP tool": {
