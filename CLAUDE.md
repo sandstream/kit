@@ -17,6 +17,12 @@ This repo is managed by [kit](https://github.com/sandstream/kit) (env, secrets, 
 
 <!-- END kit -->
 
+## Goals: read `GOALS.md` before you choose work
+
+[`GOALS.md`](GOALS.md) says what success is for kit now, how it is measured, and what waits until the
+trial ends. Weigh an idea against it before you build. The goals are the owner's: propose a change to
+them, never make one as part of other work.
+
 ## You are on Linux; kit also runs on macOS and Windows
 
 Agent sessions on this repo usually run in a Linux container, so local tests prove Linux only.
@@ -194,6 +200,7 @@ a row that names its PR by number.
 
 | Rule | What holds it | PR |
 |---|---|---|
+| Weigh an idea against `GOALS.md`; only the owner changes a goal | prose: judgement | #1845 |
 | Build paths with `node:path`, never with `/` | `eslint.config.js` (lint `kit-portability/slash-path`), `src/eslint-portability.test.ts` | #1294 |
 | Compare paths as `realpath`s, not strings | prose: judgement (measured too imprecise to lint, #1294) | #1294 |
 | No `bash`, `grep -P` or `sed -i` in user-run code | `eslint.config.js` (lint `kit-portability/posix-shell`, exact-count allowlist), `src/eslint-portability.test.ts` | #1294 |
