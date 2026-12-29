@@ -22,15 +22,20 @@ import { parse as parseToml } from "smol-toml";
 
 import { GATE_SUBCOMMANDS, commandIncludesSubcommand } from "./agent-config-hook-liveness.js";
 
-/** The four files Codex reads hooks from: project then user, `config.toml` then `hooks.json`. */
+/** The files Codex reads hooks from: project, default `~/.codex`, and `$CODEX_HOME` when set. */
 export function codexHookTargets(cwd: string, home: string, codexHome?: string): string[] {
-  const user = codexHome ? resolve(codexHome) : join(home, ".codex");
-  return [
+  const defaultUser = join(home, ".codex");
+  const customUser = codexHome ? resolve(codexHome) : undefined;
+  const targets = [
     resolve(cwd, ".codex", "config.toml"),
     resolve(cwd, ".codex", "hooks.json"),
-    join(user, "config.toml"),
-    join(user, "hooks.json"),
+    join(defaultUser, "config.toml"),
+    join(defaultUser, "hooks.json"),
   ];
+  if (customUser && customUser !== defaultUser) {
+    targets.push(join(customUser, "config.toml"), join(customUser, "hooks.json"));
+  }
+  return targets;
 }
 
 function parseConfig(path: string, text: string): unknown {

@@ -62,6 +62,8 @@ describe("gate-self-edit: writes to Codex hook config", () => {
     const file = join(custom, "config.toml");
     const r = write({ file_path: file, content: "" }, { [file]: TOML }, custom);
     assert.match(r ?? "", /remove or change kit's gate hook/);
+    // Both ~/.codex and $CODEX_HOME stay guarded when CODEX_HOME differs from ~/.codex.
+    assert.match(write(drop, { [USER_HOOKS]: JSON_HOOKS }, custom) ?? "", /\.codex\/hooks\.json/);
   });
 });
 
