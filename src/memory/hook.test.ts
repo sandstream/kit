@@ -331,6 +331,29 @@ describe("memory hook — shared aging notice", () => {
     }
   });
 
+  it("says in the brief which decisions no person stated", () => {
+    const root = mkdtempSync(join(tmpdir(), "kit-origin-hook-"));
+    const previous = process.env.KIT_MEMORY_DIR;
+    process.env.KIT_MEMORY_DIR = join(root, "memory");
+    try {
+      const share = (title: string, provenance: "operator" | "derived") =>
+        shareEntry(
+          root,
+          { area: "ops", kind: "decision", title, body: "", provenance },
+          new Date().toISOString(),
+        );
+      share("agent rule", "derived");
+      share("owner rule", "operator");
+      const brief = sessionStartRecovery({ root });
+      assert.match(brief, /ops: agent rule \(not stated by a person\)/);
+      assert.doesNotMatch(brief, /owner rule \(not stated/);
+    } finally {
+      if (previous === undefined) delete process.env.KIT_MEMORY_DIR;
+      else process.env.KIT_MEMORY_DIR = previous;
+      rmTemp(root);
+    }
+  });
+
   it("stays quiet for legacy/operator entries and untouched areas (#550)", () => {
     const root = mkdtempSync(join(tmpdir(), "kit-aging-hook-"));
     try {

@@ -99,6 +99,12 @@ import {
   type SharedProvenance,
   type SharedEntry,
 } from "../memory/shared.js";
+import {
+  authorLabel,
+  defaultProvenance,
+  DERIVED_NOTE,
+  originMark,
+} from "../memory/share-origin.js";
 import { renderObsidianVault } from "../memory/obsidian.js";
 import {
   userPromptSubmitReminder,
@@ -996,7 +1002,7 @@ function printSharedMatches(shared: SharedEntry[], sharedRoot: string): void {
     const badge =
       st === "active" ? "" : ` ${st === "reversed" ? c.red : c.yellow}[${st}]${c.reset}`;
     const age = formatAge(e.ts);
-    const prov = `${e.area} · ${e.author}${e.source_ref ? ` @${e.source_ref}` : ""}${age ? ` · ${age}` : ""}`;
+    const prov = `${e.area} · ${authorLabel(e)}${e.source_ref ? ` @${e.source_ref}` : ""}${age ? ` · ${age}` : ""}`;
     // Recalled text goes back into the agent prompt: strip hidden chars, flag injection.
     const title = sanitizeForPrompt(e.title);
     console.log(
@@ -1266,7 +1272,8 @@ async function memShare(): Promise<boolean> {
   const supersedes = flagValue(process.argv, "--supersedes");
   const reverses = flagValue(process.argv, "--reverses");
   const status = flagValue(process.argv, "--status") as SharedStatus | undefined;
-  const provenance = (flagValue(process.argv, "--provenance") ?? "operator") as SharedProvenance;
+  const stated = flagValue(process.argv, "--provenance") as SharedProvenance | undefined;
+  const provenance = stated ?? defaultProvenance(process.env);
   const confidence = flagValue(process.argv, "--confidence") as
     "low" | "medium" | "high" | undefined;
   const usage = `${c.red}usage: kit memory share --area <a> --title <t> [--kind ${SHARED_KINDS.join("|")}] [--body <b>] [--ref <r>] [--provenance operator|derived|inferred] [--confidence low|medium|high] [--supersedes <id>] [--reverses <id>]${c.reset}`;
@@ -1321,6 +1328,7 @@ async function memShare(): Promise<boolean> {
     console.log(
       `${c.dim}commit .kit/shared/memory.jsonl + open a PR — shared memory is reviewed like code${c.reset}`,
     );
+    if (!stated && provenance !== "operator") console.log(`${c.dim}${DERIVED_NOTE}${c.reset}`);
   } catch (err) {
     console.error(`${c.red}${(err as Error).message}${c.reset}`);
     return false;
@@ -1481,7 +1489,7 @@ function printAreaEntry(e: SharedEntry, all: SharedEntry[]): void {
       : agingCls === "aging"
         ? ` ${c.dim}[aging]${c.reset}`
         : "";
-  const prov = `${e.author}${e.source_ref ? ` @${e.source_ref}` : ""}${age ? ` · ${age}` : ""}`;
+  const prov = `${authorLabel(e)}${e.source_ref ? ` @${e.source_ref}` : ""}${age ? ` · ${age}` : ""}`;
   console.log(
     `  ${c.bold}[${e.kind}]${c.reset} ${recalled(e.title)}${badge}${agingBadge}${rel} ${c.dim}— ${prov}${c.reset}`,
   );
@@ -1565,7 +1573,7 @@ async function memContext(): Promise<boolean> {
     for (const e of g.decisions) {
       const age = formatAge(e.ts);
       console.log(
-        `    ${c.bold}[${e.kind}]${c.reset} ${e.title}${age ? ` ${c.dim}(${age})${c.reset}` : ""}`,
+        `    ${c.bold}[${e.kind}]${c.reset} ${e.title}${originMark(e)}${age ? ` ${c.dim}(${age})${c.reset}` : ""}`,
       );
     }
   }

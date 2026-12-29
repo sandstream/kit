@@ -26,6 +26,7 @@ import {
   formatAge,
   type SharedEntry,
 } from "./shared.js";
+import { originMark } from "./share-origin.js";
 import { clustersForPaths, decisionsForPaths, changedPaths, readClusters } from "./clusters.js";
 import { getCurrentProjectRoot } from "./project.js";
 import { readCachedUpdateSync, getKitVersionSync } from "../update-check.js";
@@ -114,7 +115,7 @@ function touchedDecisionsNotice(root: string = getCurrentProjectRoot()): string 
     const parts = groups.slice(0, 2).map((g) => {
       const titles = g.decisions
         .slice(0, 2)
-        .map((d) => `[${d.kind}] ${safeCell(d.title)}`)
+        .map((d) => `[${d.kind}] ${safeCell(d.title)}${originMark(d)}`)
         .join("; ");
       return `${g.area}: ${titles}`;
     });
@@ -280,7 +281,9 @@ function recoveryDataLines(
     for (const d of decisions) {
       const age = formatAge(d.ts);
       const ageLabel = age ? " (" + age + ")" : "";
-      lines.push(`  · [${safeCell(d.kind)}] ${safeCell(d.area)}: ${safeCell(d.title)}${ageLabel}`);
+      lines.push(
+        `  · [${safeCell(d.kind)}] ${safeCell(d.area)}: ${safeCell(d.title)}${originMark(d)}${ageLabel}`,
+      );
     }
   }
   const claimed = openItems.filter(

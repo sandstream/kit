@@ -43,6 +43,10 @@ Shared memory is **treated like code**:
 - **Provenance + receipts** — every entry records its Git author and source commit,
   and links to evidence (commit, PR or file). Trust comes from merge review, not a
   model assertion.
+- **An agent's rule is not a person's** — in a Claude Code or Codex session an entry is
+  stored as `derived` unless `--provenance operator` says that a person decided it. A
+  derived entry ranks below a person's, ages, and is recalled with the words "not stated
+  by a person". The flag is the agent's own word: the pull request is where a person checks it.
 
 The shared store is meant to be committed. If project ignores `.kit/`, add
 `!.kit/shared/`; keep `.kit/*.db` ignored because those are local caches and indexes.
