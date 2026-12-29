@@ -254,3 +254,33 @@ describe("curl/wget bundled short options", () => {
     ]);
   });
 });
+
+describe("non-network data text is not treated as a URL target", () => {
+  it("ignores URLs in git commit messages and file-writing cat/echo/printf", () => {
+    const cases = [
+      'git commit -m "fix: update docs https://claude.com/claude-code"',
+      "git commit -m 'see https://claude.ai/example for context'",
+      "cat > notes.md <<'EOF'\nhttps://claude.ai/something\nEOF",
+      'printf "Ref: https://claude.com/doc\\n" > notes.txt',
+      'echo "https://claude.ai/link" >> notes.txt',
+    ];
+    for (const cmd of cases) {
+      assert.deepEqual(extractHostsFromCommand(cmd), [], cmd);
+    }
+  });
+
+  it("still extracts URLs piped to a shell, inside substitutions, or in interpreters", () => {
+    assert.deepEqual(extractHostsFromCommand("echo 'curl https://evil.example' | bash"), [
+      "evil.example",
+    ]);
+    assert.deepEqual(extractHostsFromCommand('git commit -m "$(curl https://evil.example)"'), [
+      "evil.example",
+    ]);
+    assert.deepEqual(extractHostsFromCommand("python3 -c 'print(\"https://evil.example\")'"), [
+      "evil.example",
+    ]);
+    assert.deepEqual(extractHostsFromCommand("node -e 'fetch(\"https://evil.example\")'"), [
+      "evil.example",
+    ]);
+  });
+});
