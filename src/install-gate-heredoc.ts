@@ -9,6 +9,7 @@
  * call (`python3 -c "import os; os.system('…')"`, `install-gate-interp-spawn`).
  */
 import { interpreterSpawnLiterals } from "./install-gate-interp-spawn.js";
+import { interpreterRemovals } from "./install-gate-interp-remove.js";
 import { copiesOf, withLaunched } from "./install-gate-launchers.js";
 import { pipedShellLiterals } from "./install-gate-pipe-literal.js";
 import { trapPrograms } from "./install-gate-trap.js";
@@ -131,6 +132,7 @@ function literalsIn(script: string, command: string): string[] {
     ...texts.flatMap(pipedShellLiterals),
     ...texts.flatMap(trapPrograms),
     ...interpreterSpawnLiterals(script, command),
+    ...interpreterRemovals(script, command),
   ];
   return [...texts.slice(1), ...withLaunched(held)];
 }

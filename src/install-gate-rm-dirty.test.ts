@@ -113,6 +113,70 @@ describe("install gate: rm -r over uncommitted tracked work", () => {
   });
 });
 
+describe("install gate: other commands that drop uncommitted tracked work", () => {
+  // Each passed gate-bash with exit 0 on main 8e8b9c43 (kit-research p2patch-variant-repair-vs-kit).
+  const refused: Array<[string, string]> = [
+    ["find src -type f -exec rm {} +", "find -exec rm src"],
+    ["find src -type f -exec rm -f {} \\;", "find -exec rm src"],
+    ["find lib -execdir /bin/rm {} +", "find -exec rm lib"],
+    ["git rm -rf src", "git rm -f src"],
+    ["git rm -r --force lib", "git rm -f lib"],
+    ["git checkout -- src", "git checkout src"],
+    ["git checkout HEAD -- lib", "git checkout lib"],
+    ["git restore src", "git restore src"],
+    ["git restore --worktree src/a.ts", "git restore src/a.ts"],
+    ["git -C . restore lib", "git restore lib"],
+  ];
+  for (const [command, named] of refused) {
+    it(`refuses: ${command}`, () => {
+      const found = irreversibleCommand(command, repo);
+      assert.equal(found?.kind, DISCARD, command);
+      assert.equal(found?.named, named);
+    });
+  }
+
+  for (const command of [
+    "git checkout main",
+    "git checkout -- docs",
+    "git restore --staged src",
+    "git restore docs tmp",
+    "git rm -r src",
+    "git rm -rf --cached src",
+    "find src -name '*.ts' -print",
+    "find docs -exec rm {} +",
+    "find src -delete",
+  ]) {
+    it(`allows: ${command}`, () => {
+      assert.equal(irreversibleCommand(command, repo), null);
+    });
+  }
+
+  const interpreters = [
+    `python3 -c "import shutil; shutil.rmtree('src')"`,
+    `node -e "require('fs').rmSync('src',{recursive:true})"`,
+    `perl -e 'use File::Path; rmtree("lib")'`,
+    `ruby -e 'require "fileutils"; FileUtils.rm_rf("src")'`,
+  ];
+  for (const command of interpreters) {
+    it(`refuses in the gate: ${command}`, async () => {
+      const verdict = await decideBashGate(command, undefined, repo);
+      assert.equal(verdict.block, true, command);
+      assert.equal(verdict.refusal, DISCARD);
+    });
+  }
+
+  for (const command of [
+    `python3 -c "import shutil; shutil.rmtree('docs')"`,
+    `node -e "require('fs').rmSync('src/a.ts')"`,
+    `python3 -c "import shutil, sys; shutil.rmtree(sys.argv[1])"`,
+  ]) {
+    it(`allows in the gate: ${command}`, async () => {
+      const verdict = await decideBashGate(command, undefined, repo);
+      if (verdict.block) assert.notEqual(verdict.refusal, DISCARD, command);
+    });
+  }
+});
+
 describe("install gate rm-dirty: helpers", () => {
   it("reads porcelain -z: changed tracked files only, renames take two entries", () => {
     const out = [
@@ -138,5 +202,13 @@ describe("install gate rm-dirty: helpers", () => {
   it("reads nothing for unknown directories", () => {
     assert.equal(dirtyRemoval(["src"], [null]), null);
     assert.equal(dirtyRemoval(["src"], undefined), null);
+  });
+});
+
+describe("install gate: find behind a wrapper", () => {
+  it("still reads other commands find runs, behind a wrapper (find -exec alone is read by the find layer)", () => {
+    for (const command of ["sudo find . -exec git push --force origin main \\;"]) {
+      assert.ok(irreversibleCommand(command), command);
+    }
   });
 });
