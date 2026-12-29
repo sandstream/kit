@@ -38,6 +38,12 @@ const env = {
   KIT_DOCKER_IOC: "0",
 };
 
+// Keep machine-local agent config directories out of unit/contract tests (e.g. a developer shell
+// exporting CODEX_HOME or CLAUDE_CONFIG_DIR). Tests that exercise those variables set them itself.
+for (const key of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "CURSOR_CONFIG_DIR"]) {
+  delete env[key];
+}
+
 // KIT_TEST_SHARD=2/4 runs the second of four shards. A malformed value stops here, before anything runs.
 let shard = null;
 try {
