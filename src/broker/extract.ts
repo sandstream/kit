@@ -39,6 +39,7 @@ import {
 } from "./bare-hosts.js";
 import { expandCurlGlob } from "./curl-glob.js";
 import { addDsnHosts } from "./dsn-hosts.js";
+import { stripNonNetworkDataText } from "./extract-data.js";
 
 const URL_RE = /https?:\/\/[^\s"'`<>\\)\];]+/gi;
 
@@ -144,7 +145,8 @@ function addUrlHosts(raw: string, hosts: Set<string>, depth = 0): void {
 /** Unique, sorted, lowercased hostnames of every network target in a shell command. */
 export function extractHostsFromCommand(command: string): string[] {
   const hosts = new Set<string>();
-  for (const match of command.match(URL_RE) ?? []) addUrlHosts(match, hosts);
+  const urlText = stripNonNetworkDataText(command);
+  for (const match of urlText.match(URL_RE) ?? []) addUrlHosts(match, hosts);
   extractFetchHosts(command, hosts);
   addBareToolHosts(command, hosts);
   addDsnHosts(command, hosts);
