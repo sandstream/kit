@@ -181,7 +181,9 @@ describe("resolveGitTargets", () => {
       unresolved: [],
     });
   });
+});
 
+describe("resolveGitTargets (cd, ~, and shell variables)", () => {
   it("follows a preceding cd and expands ~/ and literal shell variables", async () => {
     const allowed = resolve("/tmp/allowed-repo");
     const forbidden = resolve("/tmp/forbidden-repo");
@@ -195,13 +197,13 @@ describe("resolveGitTargets", () => {
       return null;
     };
 
-    const resAllowed = await resolveGitTargets(`cd ${allowed} && git push origin`, CWD, run);
+    const resAllowed = await resolveGitTargets(`cd '${allowed}' && git push origin`, CWD, run);
     assert.deepEqual(resAllowed, { hosts: ["github.com"], unresolved: [] });
 
-    const resForbidden = await resolveGitTargets(`cd ${forbidden} && git push origin`, CWD, run);
+    const resForbidden = await resolveGitTargets(`cd '${forbidden}' && git push origin`, CWD, run);
     assert.deepEqual(resForbidden, { hosts: ["evil.example"], unresolved: [] });
 
-    const resVar = await resolveGitTargets(`P=${forbidden}; git -C $P push origin`, CWD, run);
+    const resVar = await resolveGitTargets(`P='${forbidden}'; git -C $P push origin`, CWD, run);
     assert.deepEqual(resVar, { hosts: ["evil.example"], unresolved: [] });
 
     const resUnknown = await resolveGitTargets(`cd $UNKNOWN_DIR && git push origin`, CWD, run);
