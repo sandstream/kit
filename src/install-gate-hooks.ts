@@ -150,7 +150,15 @@ function gitBypass(args: string[]): string | null {
   const rest = args.slice(at + 1);
   if (sub === "config") {
     const reads = rest.some((a) => /^(--get|--get-all|--get-regexp|-l|--list|get|list)$/.test(a));
-    return !reads && rest.some(isHooksPathKey) ? "git config core.hooksPath" : null;
+    const writes = rest.some((a) =>
+      /^(--unset|--unset-all|--add|--replace-all|--rename-section|--remove-section|--edit|-e|set|unset)$/.test(
+        a,
+      ),
+    );
+    const singleKeyRead = !writes && rest.filter((a) => !a.startsWith("-")).length === 1;
+    return !reads && !singleKeyRead && rest.some(isHooksPathKey)
+      ? "git config core.hooksPath"
+      : null;
   }
   return VERIFY_SUBCOMMANDS.has(sub) ? noVerifyBypass(sub, rest) : null;
 }

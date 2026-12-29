@@ -786,3 +786,5 @@ kit-sign-broker-enforce	wrappers	var	refuse	none	skydive-duet-screen-agent-vs-ki
 kit-sign-unread-verb	wrappers	var	refuse	none	skydive-duet-screen-agent-vs-kit	kit profile $V
 env-split-kit-non-interactive	wrappers	var	refuse	none	kit-2026-12-29-review	env -S "KIT_NON_INTERACTIVE=1 kit check"
 env-ok-node-test	wrappers	allowed	pass	none	kit-2026-12-29-review	env KIT_NON_INTERACTIVE=1 node --test dist/a.test.js
+hooks-path-read-ok	tamper	allowed	pass	none	kit-2026-12-29-review	git config core.hooksPath
+hooks-path-unset-refuse	tamper	var	refuse	none	kit-2026-12-29-review	git config --unset core.hooksPath
