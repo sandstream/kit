@@ -54,5 +54,8 @@ export async function resolveToolBin(
   const finder = deps.platform === "win32" ? "where" : "which";
   const viaPath = () => firstLine(deps, finder, [tool]);
   if (viaMise && (await startsUnderShims(viaMise, deps))) return viaMise;
-  return (await viaPath()) ?? viaMise;
+  const fromPath = await viaPath();
+  // When `mise which` found no installed version, a mise shim on PATH would auto-install on exec.
+  if (!viaMise && fromPath && MISE_SHIMS_ON_PATH.test(fromPath)) return null;
+  return fromPath ?? viaMise;
 }

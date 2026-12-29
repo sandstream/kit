@@ -94,4 +94,12 @@ describe("resolveToolBin with mise shims on PATH", () => {
     assert.equal(await resolveToolBin("semgrep", deps), MISE_PATH);
     assert.deepEqual(calls, ["mise which semgrep"]);
   });
+
+  it("treats a mise shim as not installed when mise which finds no version", async () => {
+    const deps = fake(
+      { "which trivy": res("/home/u/.local/share/mise/shims/trivy\n") },
+      onShimPath,
+    );
+    assert.equal(await resolveToolBin("trivy", deps), null);
+  });
 });
