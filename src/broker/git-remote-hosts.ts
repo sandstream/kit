@@ -15,6 +15,7 @@
  * Local paths and `file://` URLs carry no host and are skipped. The runner is injectable so the
  * parsing and resolution are tested without a real repository.
  */
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { execFileNoThrow } from "../utils/execFileNoThrow.js";
 import { shellSplit } from "../utils/shellSplit.js";
@@ -33,6 +34,8 @@ export interface GitTargets {
 export interface GitInvocation {
   sub: "push" | "fetch" | "pull" | "ls-remote" | "clone" | "remote-update";
   cwd: string;
+  /** True when a preceding `cd`/`-C` could not be resolved statically (fail-closed). */
+  cwdUnresolved?: boolean;
   /** Positional arguments after the subcommand (remote or URL first). */
   positionals: string[];
   all: boolean;
@@ -102,16 +105,70 @@ function tokensOf(segment: string): string[] {
   }
 }
 
+const SIMPLE_ASSIGN = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/;
+
+function hasDynamicShell(value: string): boolean {
+  return value.includes("$") || value.includes("`");
+}
+
+function expandDir(
+  raw: string,
+  baseDir: string,
+  vars: ReadonlyMap<string, string>,
+  home: string,
+): string | null {
+  if (!raw || raw === "-") return null;
+  let value = raw;
+  if (value === "~") value = home;
+  else if (/^~[\\/]/.test(value)) value = resolve(home, value.slice(2));
+  value = value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)/g, (m, a, b) => {
+    const key = String(a ?? b);
+    return vars.has(key) ? vars.get(key)! : m;
+  });
+  if (hasDynamicShell(value)) return null;
+  return resolve(baseDir, value);
+}
+
+/** Record literal `NAME=value` / `export NAME=value` assignments from one segment. */
+function recordLiteralVars(tokens: string[], vars: Map<string, string>): number {
+  let i = tokens[0] === "export" ? 1 : 0;
+  let sawAny = false;
+  while (i < tokens.length) {
+    const m = SIMPLE_ASSIGN.exec(tokens[i]);
+    if (!m) break;
+    sawAny = true;
+    const [, name, val] = m;
+    if (hasDynamicShell(val)) vars.delete(name);
+    else vars.set(name, val);
+    i++;
+  }
+  return sawAny ? i : 0;
+}
+
 /** Skip git's global options; returns the subcommand index and the effective cwd. */
-function skipGlobals(tokens: string[], start: number, cwd: string): { i: number; cwd: string } {
+function skipGlobals(
+  tokens: string[],
+  start: number,
+  cwd: string,
+  vars: ReadonlyMap<string, string>,
+  home: string,
+): { i: number; cwd: string; cwdUnresolved: boolean } {
   let i = start;
   let dir = cwd;
+  let cwdUnresolved = false;
   while (i < tokens.length && tokens[i].startsWith("-")) {
     const tok = tokens[i];
-    if (tok === "-C" && i + 1 < tokens.length) dir = resolve(dir, tokens[i + 1]);
+    if (tok === "-C" && i + 1 < tokens.length) {
+      const next = expandDir(tokens[i + 1], dir, vars, home);
+      if (next === null) cwdUnresolved = true;
+      else {
+        dir = next;
+        cwdUnresolved = false;
+      }
+    }
     i += GLOBAL_VALUE_OPTS.has(tok) ? 2 : 1;
   }
-  return { i, cwd: dir };
+  return { i, cwd: dir, cwdUnresolved };
 }
 
 /** Positionals after a subcommand, skipping options and their values. */
@@ -132,11 +189,16 @@ function collectArgs(sub: string, tokens: string[]): { positionals: string[]; al
 }
 
 /** Parse one shell segment into a git network invocation, or null. */
-function parseSegment(segment: string, cwd: string): GitInvocation | null {
-  const tokens = tokensOf(segment);
+function parseSegment(
+  tokens: string[],
+  cwd: string,
+  inheritedUnresolved: boolean,
+  vars: ReadonlyMap<string, string>,
+  home: string,
+): GitInvocation | null {
   const gi = tokens.findIndex((t) => /(^|[\\/])git(\.exe)?$/i.test(t));
   if (gi < 0) return null;
-  const g = skipGlobals(tokens, gi + 1, cwd);
+  const g = skipGlobals(tokens, gi + 1, cwd, vars, home);
   const word = tokens[g.i];
   let rest = tokens.slice(g.i + 1);
   let sub: GitInvocation["sub"];
@@ -146,9 +208,11 @@ function parseSegment(segment: string, cwd: string): GitInvocation | null {
     rest = rest.slice(1);
   } else return null;
   const { positionals, all } = collectArgs(sub, rest);
+  const cwdUnresolved = inheritedUnresolved || g.cwdUnresolved;
   return {
     sub,
     cwd: g.cwd,
+    ...(cwdUnresolved ? { cwdUnresolved: true } : {}),
     positionals,
     all: all || (sub === "remote-update" && !positionals.length),
   };
@@ -199,12 +263,54 @@ function redirectionAt(command: string, i: number): number {
   return REDIRECTION.exec(command.slice(i))?.[0].length ?? 0;
 }
 
+interface DirState {
+  cwd: string;
+  unresolved: boolean;
+}
+
+function updateDirState(
+  tokens: string[],
+  state: DirState,
+  vars: ReadonlyMap<string, string>,
+  home: string,
+): boolean {
+  const cmd = tokens[0];
+  if (cmd === "pushd" || cmd === "popd") {
+    state.unresolved = true;
+    return true;
+  }
+  if (cmd !== "cd") return false;
+  const target = tokens.slice(1).find((t) => !t.startsWith("-") || t === "-");
+  if (!target) {
+    state.cwd = home;
+    state.unresolved = false;
+    return true;
+  }
+  const next = expandDir(target, state.cwd, vars, home);
+  if (next === null) state.unresolved = true;
+  else {
+    state.cwd = next;
+    state.unresolved = false;
+  }
+  return true;
+}
+
 /** Every git network invocation in a shell command (split on shell separators). */
 export function findGitNetworkCommands(command: string, cwd: string): GitInvocation[] {
   const out: GitInvocation[] = [];
-  for (const segment of stripRedirections(command).split(/&&|\|\||[;\n|&]/)) {
-    const inv = parseSegment(segment, cwd);
+  const home = homedir();
+  const vars = new Map<string, string>();
+  const state: DirState = { cwd, unresolved: false };
+  const parts = stripRedirections(command).split(/(&&|\|\||[;\n|&])/);
+  for (let i = 0; i < parts.length; i += 2) {
+    const tokens = tokensOf(parts[i]);
+    if (tokens.length === 0) continue;
+    recordLiteralVars(tokens, vars);
+    const sep = parts[i + 1] ?? "";
+    if (updateDirState(tokens, state, vars, home)) continue;
+    const inv = parseSegment(tokens, state.cwd, state.unresolved, vars, home);
     if (inv) out.push(inv);
+    if (sep === "|") state.unresolved = false;
   }
   return out;
 }
@@ -249,6 +355,9 @@ async function defaultRemote(cwd: string, run: GitRunner): Promise<string> {
 
 /** The remote names / URLs one invocation targets. */
 async function targetsOf(inv: GitInvocation, run: GitRunner): Promise<string[]> {
+  if (inv.cwdUnresolved && inv.sub !== "clone") {
+    return inv.positionals.length > 0 ? [inv.positionals[0]] : ["origin"];
+  }
   if (inv.all) {
     const list = await run(["remote"], inv.cwd);
     return list ? list.split(/\r?\n/).filter(Boolean) : ["origin"];
@@ -267,6 +376,7 @@ async function resolveTarget(
   if (target === "." || isLocalPath(target)) return "";
   if (isGitUrl(target)) return gitUrlHost(target) ?? "";
   if (inv.sub === "clone") return ""; // clone's first positional that is not a URL is a local path
+  if (inv.cwdUnresolved) return null;
   const args = ["remote", "get-url", ...(inv.sub === "push" ? ["--push"] : []), target];
   const url = await run(args, inv.cwd);
   if (!url) return null;
