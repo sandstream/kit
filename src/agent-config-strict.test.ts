@@ -162,4 +162,24 @@ describe("gate hooks fail closed", () => {
     assert.deepEqual(mine?.hooks[0], { type: "command", command: "echo me" });
     assert.equal((await installInstallGate(dir)).action, "unchanged");
   });
+
+  it("preserves user-set timeout and leaves async hooks without onFailure or timeout", async (t) => {
+    const dir = project(t);
+    await installInstallGate(dir);
+    const s = settingsOf(dir);
+    const primary = s.hooks.PreToolUse[0];
+    primary.hooks[0].timeout = 300;
+    s.hooks.PreToolUse.push({
+      matcher: primary.matcher,
+      hooks: [{ type: "command", command: primary.hooks[0].command, async: true }],
+    });
+    writeFileSync(join(dir, ".claude", "settings.json"), JSON.stringify(s));
+    const r = await installInstallGate(dir);
+    assert.equal(r.action, "unchanged");
+    const after = settingsOf(dir).hooks.PreToolUse;
+    assert.equal(after[0].hooks[0].timeout, 300);
+    const asyncHook = after.at(-1)?.hooks[0];
+    assert.equal(asyncHook?.onFailure, undefined);
+    assert.equal(asyncHook?.timeout, undefined);
+  });
 });

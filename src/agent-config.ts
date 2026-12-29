@@ -885,6 +885,24 @@ interface SettingsHookGroup {
   hooks?: SettingsHookCmd[];
 }
 
+function syncGateHookEntry(hook: SettingsHookCmd, desired: string): boolean {
+  let updated = false;
+  if (hook.command !== desired) {
+    hook.command = desired;
+    updated = true;
+  }
+  if (hook.async) return updated;
+  if (hook.onFailure !== "block") {
+    hook.onFailure = "block";
+    updated = true;
+  }
+  if (hook.timeout === undefined) {
+    hook.timeout = GATE_HOOK_TIMEOUT_SEC;
+    updated = true;
+  }
+  return updated;
+}
+
 function refreshSettingsGateCommand(
   groups: SettingsHookGroup[],
   sub: string,
@@ -899,19 +917,7 @@ function refreshSettingsGateCommand(
         continue;
       }
       found = true;
-      const missingTimeout = !hook.async && hook.timeout === undefined;
-      if (
-        hook.command !== desired ||
-        (hook.onFailure !== "block" && !hook.async) ||
-        missingTimeout
-      ) {
-        Object.assign(hook, {
-          command: desired,
-          ...(hook.async ? {} : { onFailure: "block" }),
-          ...(missingTimeout ? { timeout: GATE_HOOK_TIMEOUT_SEC } : {}),
-        });
-        updated = true;
-      }
+      if (syncGateHookEntry(hook, desired)) updated = true;
     }
   }
   if (found && widen?.(groups)) updated = true;
