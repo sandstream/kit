@@ -86,7 +86,9 @@ describe("kit memory share CLI", () => {
       rmTemp(root);
     }
   });
+});
 
+describe("kit memory share in an agent session", () => {
   it("does not credit a person with an entry an agent shared", () => {
     const root = mkdtempSync(join(tmpdir(), "kit-share-cli-"));
     const env = {

@@ -1262,6 +1262,28 @@ function validateShareEnums(
   return null;
 }
 
+/** The first `--supersedes`/`--reverses` that names no stored entry, as `<flag> <id>`. */
+function unknownSharedRef(root: string, supersedes?: string, reverses?: string): string | null {
+  if (!supersedes && !reverses) return null;
+  const ids = new Set(readShared(root).map((e) => e.id));
+  if (supersedes && !ids.has(supersedes)) return `--supersedes ${supersedes}`;
+  return reverses && !ids.has(reverses) ? `--reverses ${reverses}` : null;
+}
+
+function printShared(root: string, e: SharedEntry, derivedByDefault: boolean): void {
+  const rel =
+    e.reverses || e.supersedes
+      ? ` ${c.dim}(${e.reverses ? "reverses" : "supersedes"} ${e.reverses ?? e.supersedes})${c.reset}`
+      : "";
+  console.log(
+    `${c.green}✓${c.reset} shared ${c.bold}${e.id}${c.reset} to area ${c.bold}${e.area}${c.reset}${rel} ${c.dim}(${getSharedPath(root)})${c.reset}`,
+  );
+  console.log(
+    `${c.dim}commit .kit/shared/memory.jsonl + open a PR — shared memory is reviewed like code${c.reset}`,
+  );
+  if (derivedByDefault) console.log(`${c.dim}${DERIVED_NOTE}${c.reset}`);
+}
+
 async function memShare(): Promise<boolean> {
   const area = flagValue(process.argv, "--area");
   const title = flagValue(process.argv, "--title");
@@ -1289,17 +1311,10 @@ async function memShare(): Promise<boolean> {
   const root = getCurrentProjectRoot();
   // Validate any referenced id exists, so a typo'd --supersedes/--reverses can't
   // silently leave the old decision active (it would never be marked superseded).
-  if (supersedes || reverses) {
-    const ids = new Set(readShared(root).map((e) => e.id));
-    for (const [flag, id] of [
-      ["--supersedes", supersedes],
-      ["--reverses", reverses],
-    ] as const) {
-      if (id && !ids.has(id)) {
-        console.error(`${c.red}${flag} ${id}: no shared entry with that id${c.reset}`);
-        return false;
-      }
-    }
+  const unknown = unknownSharedRef(root, supersedes, reverses);
+  if (unknown) {
+    console.error(`${c.red}${unknown}: no shared entry with that id${c.reset}`);
+    return false;
   }
   try {
     const e = shareEntry(
@@ -1318,17 +1333,7 @@ async function memShare(): Promise<boolean> {
       },
       new Date().toISOString(),
     );
-    const rel =
-      e.reverses || e.supersedes
-        ? ` ${c.dim}(${e.reverses ? "reverses" : "supersedes"} ${e.reverses ?? e.supersedes})${c.reset}`
-        : "";
-    console.log(
-      `${c.green}✓${c.reset} shared ${c.bold}${e.id}${c.reset} to area ${c.bold}${area}${c.reset}${rel} ${c.dim}(${getSharedPath(root)})${c.reset}`,
-    );
-    console.log(
-      `${c.dim}commit .kit/shared/memory.jsonl + open a PR — shared memory is reviewed like code${c.reset}`,
-    );
-    if (!stated && provenance !== "operator") console.log(`${c.dim}${DERIVED_NOTE}${c.reset}`);
+    printShared(root, e, !stated && provenance !== "operator");
   } catch (err) {
     console.error(`${c.red}${(err as Error).message}${c.reset}`);
     return false;
