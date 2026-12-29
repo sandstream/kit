@@ -170,6 +170,19 @@ function setByHead(head: string, args: string[], noKit: boolean): string | null 
     : null;
 }
 
+/** Extract the command string passed to `env -S` / `--split-string`. */
+function envSplitBody(args: string[]): string | null {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--") return null;
+    if (a.startsWith("--split-string=")) return a.slice("--split-string=".length);
+    if (a === "--split-string" || /^-[A-Za-z]*S$/.test(a)) return args[i + 1] ?? null;
+    if (/^-[A-Za-z]*S.+/.test(a)) return a.replace(/^-[A-Za-z]*S/, "");
+    if (!a.startsWith("-")) return null;
+  }
+  return null;
+}
+
 /** A shell's command string, or the command a wrapper runs, read again. */
 function nested(head: string, args: string[], depth: number): string | null {
   if (SHELLS.has(head) || head === "eval") {
@@ -177,6 +190,11 @@ function nested(head: string, args: string[], depth: number): string | null {
       .filter((a) => /\s/.test(a))
       .map((a) => inText(a, depth + 1))
       .find(Boolean);
+    if (found) return found;
+  }
+  const split = head === "env" ? envSplitBody(args) : null;
+  if (split) {
+    const found = inText(split, depth + 1);
     if (found) return found;
   }
   const next = args.findIndex((a) => SHELLS.has(bin(a)) || WRAPPERS.has(bin(a)));

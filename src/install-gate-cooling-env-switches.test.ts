@@ -82,6 +82,10 @@ const STILL_REFUSED = [
   "KIT_NON_INTERACTIVE=1 node --test a.test.js; KIT_NON_INTERACTIVE=1 kit check",
   // The other switches are read by programs beside kit, or lift a gate: no exception.
   "KIT_NON_INTERACTIVE=1 KIT_COOLING_ENFORCE=0 node --test a.test.js",
+  'env -S "KIT_NON_INTERACTIVE=1 kit check"',
+  'env --split-string="KIT_NON_INTERACTIVE=1 kit check"',
+  'env -vS "KIT_ELEVATED=1 kit secrets rotate X"',
+  'env -S "KIT_PROD_OK=1 kit secrets get DB_URL"',
 ];
 
 describe("gate-bash: KIT_NON_INTERACTIVE before one program that is not kit", () => {
