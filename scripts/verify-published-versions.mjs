@@ -54,16 +54,19 @@ function verifyWorkspace(dir, currentHead) {
 }
 
 try {
+  const workspacesOnly = process.argv.includes("--workspaces-only");
   const currentHead = git(["rev-parse", "HEAD"]);
-  const root = JSON.parse(readFileSync("package.json", "utf8"));
-  const rootPrior = publishedHead(root.name, root.version);
-  if (rootPrior !== null && rootPrior !== currentHead) {
-    throw new Error(
-      `${root.name}@${root.version} already belongs to different commit ${rootPrior}; bump its version`,
-    );
-  }
-  if (rootPrior !== null) {
-    console.log(`${root.name}@${root.version}: existing registry version matches tag commit`);
+  if (!workspacesOnly) {
+    const root = JSON.parse(readFileSync("package.json", "utf8"));
+    const rootPrior = publishedHead(root.name, root.version);
+    if (rootPrior !== null && rootPrior !== currentHead) {
+      throw new Error(
+        `${root.name}@${root.version} already belongs to different commit ${rootPrior}; bump its version`,
+      );
+    }
+    if (rootPrior !== null) {
+      console.log(`${root.name}@${root.version}: existing registry version matches tag commit`);
+    }
   }
 
   for (const entry of readdirSync("packages", { withFileTypes: true })) {
