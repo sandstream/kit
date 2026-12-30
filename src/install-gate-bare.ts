@@ -142,10 +142,43 @@ function isNewWorktree(command: string, dir: string, cwd: string): boolean {
   });
 }
 
+/**
+ * When a single bare install is directly `&&`-guarded by one absolute literal `cd`
+ * (`git status; cd /abs/repo && npm ci`), the install cannot run if `cd` fails, so only that
+ * target folder needs to be checked. Returns null for `;`, loops, or relative/multiple `cd`s.
+ */
+function guardedAbsoluteCdTarget(
+  command: string,
+  cwd: string,
+  segments: BareSegment[],
+): string | null {
+  if (segments.length !== 1 || REPEATS.test(command) || MOVES_NPM.test(command)) return null;
+  const parts = command.split(/(&&|\|\||[;\n|])/);
+  const cdIndices: number[] = [];
+  for (let i = 0; i < parts.length; i += 2) {
+    const path = cdIn(parts[i]!);
+    if (path === undefined) return null;
+    if (path !== null) cdIndices.push(i);
+  }
+  if (cdIndices.length !== 1) return null;
+  const idx = cdIndices[0]!;
+  if (parts[idx + 1] !== "&&") return null;
+  const path = cdIn(parts[idx]!);
+  if (!path || !isAbsolute(path)) return null;
+  const next = shellWords(parts[idx + 2] ?? "").map(shellWordValue);
+  if (next[0] !== segments[0]!.tokens[0]) return null;
+  return literalPath(path, cwd) ?? null;
+}
+
 /** `checkBareInstall` for a command whose `cd` does not lead: in every directory it can reach. */
 function checkReached(command: string, cwd: string, segments: BareSegment[]): BareVerdict | null {
-  const dirs = MOVES_NPM.test(command) ? null : reachedDirectories(command, cwd);
-  if (!dirs || dirs.length < 2) return null;
+  const guarded = guardedAbsoluteCdTarget(command, cwd, segments);
+  const dirs = guarded
+    ? [guarded]
+    : MOVES_NPM.test(command)
+      ? null
+      : reachedDirectories(command, cwd);
+  if (!dirs || (!guarded && dirs.length < 2)) return null;
   for (const dir of dirs) {
     if (isNewWorktree(command, dir, cwd)) continue;
     if (!existsSync(dir))
