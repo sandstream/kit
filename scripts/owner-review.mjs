@@ -17,7 +17,7 @@
  * CLI is used); and a `claude` CLI that is logged in (CLAUDE_CODE_OAUTH_TOKEN on a runner).
  */
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -26,6 +26,8 @@ const ROOT = resolve(import.meta.dirname, "..");
 export const DIFF_CAP = 60_000;
 /** The most pull requests one run judges. */
 export const PR_LIMIT = 5;
+/** Default lookback for merged PRs when no local heartbeat timestamp is present. */
+export const LOOKBACK_HOURS = 48;
 const DECISIONS = ["approve", "refuse", "escalate"];
 
 export const VERDICT_SCHEMA = {
@@ -169,6 +171,37 @@ async function loadOwner(key) {
   };
 }
 
+/** Open (non-draft) PRs first, then PRs merged at or after `sinceMs`, deduplicated by number. */
+export function selectCandidates(open, closed, sinceMs) {
+  const seen = new Set();
+  const out = [];
+  for (const pr of open) {
+    if (pr.draft || seen.has(pr.number)) continue;
+    seen.add(pr.number);
+    out.push(pr);
+  }
+  for (const pr of closed) {
+    if (seen.has(pr.number) || !pr.merged_at) continue;
+    const mergedAt = Date.parse(pr.merged_at);
+    if (Number.isNaN(mergedAt) || mergedAt < sinceMs) continue;
+    seen.add(pr.number);
+    out.push(pr);
+  }
+  return out;
+}
+
+/** The cutoff timestamp for merged PRs: last heartbeat if readable, else `LOOKBACK_HOURS` ago. */
+export function mergedSinceMs(root, key, now = new Date()) {
+  try {
+    const raw = JSON.parse(readFileSync(join(root, ".kit", "owners", `${key}.json`), "utf8"));
+    const at = typeof raw.at === "string" ? Date.parse(raw.at) : NaN;
+    if (!Number.isNaN(at) && at <= now.getTime()) return at;
+  } catch {
+    // No local heartbeat on this machine (e.g. a fresh runner): fall back to the default window.
+  }
+  return now.getTime() - LOOKBACK_HOURS * 3_600_000;
+}
+
 /** Ask the owner about one pull request; write and return its receipt. */
 function judge(owner, key, pr, files, out) {
   const diff = diffText(files);
@@ -181,10 +214,13 @@ function judge(owner, key, pr, files, out) {
   if (run.error || run.status !== 0)
     throw new Error(`the owner agent did not run for #${pr.number}`);
   const verdict = parseVerdict(run.stdout, diff.cut);
+  const state = pr.merged_at ? "merged" : "open";
   const receipt = {
     area: key,
     pr: pr.number,
     head: pr.head.sha,
+    state,
+    ...(pr.merged_at ? { mergedAt: pr.merged_at } : {}),
     at: new Date().toISOString(),
     ...verdict,
   };
@@ -195,9 +231,10 @@ function judge(owner, key, pr, files, out) {
 
 /** Markdown lines for one receipt. */
 export function summaryLines(receipt) {
+  const state = receipt.state === "merged" ? " (merged)" : "";
   const flag = receipt.injection ? " (injection flagged)" : "";
   return [
-    `- #${receipt.pr} at ${receipt.head.slice(0, 12)}: **${receipt.decision}**${flag}`,
+    `- #${receipt.pr} at ${receipt.head.slice(0, 12)}${state}: **${receipt.decision}**${flag}`,
     ...receipt.reasons.map((reason) => `  - ${reason.replace(/[\r\n]+/g, " ")}`),
   ];
 }
@@ -209,13 +246,20 @@ async function main([key]) {
   if (!repo) throw new Error("GITHUB_REPOSITORY must be set");
   const owner = await loadOwner(key);
   const api = github(repo, process.env.GITHUB_TOKEN);
-  const open = (await api("/pulls?state=open&per_page=100")).filter((pr) => !pr.draft);
+  const sinceMs = mergedSinceMs(ROOT, key);
+  const [open, closed] = await Promise.all([
+    api("/pulls?state=open&per_page=100"),
+    api("/pulls?state=closed&sort=updated&direction=desc&per_page=100"),
+  ]);
+  const candidates = selectCandidates(open, closed, sinceMs);
   const out = join(ROOT, ".kit", "owners", key, "reviews");
   mkdirSync(out, { recursive: true });
   const summary = [`## Owner of area ${key}, shadow mode`, ""];
   let judged = 0;
-  for (const pr of open) {
+  for (const pr of candidates) {
     if (judged >= PR_LIMIT) break;
+    const receiptPath = join(out, `pr-${pr.number}-${pr.head.sha.slice(0, 12)}.json`);
+    if (existsSync(receiptPath)) continue;
     const files = areaFiles(
       await api(`/pulls/${pr.number}/files?per_page=100`),
       owner.areas,
@@ -226,7 +270,7 @@ async function main([key]) {
     judged++;
     summary.push(...summaryLines(judge(owner, key, pr, files, out)));
   }
-  if (judged === 0) summary.push("No open pull request changes this area.");
+  if (judged === 0) summary.push("No open or recently merged pull request changes this area.");
   if (process.env.GITHUB_STEP_SUMMARY)
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join("\n") + "\n");
   console.log(summary.join("\n"));

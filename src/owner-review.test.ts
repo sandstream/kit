@@ -125,5 +125,41 @@ describe("summaryLines", () => {
       "- #7 at abcdef123456: **escalate** (injection flagged)",
       "  - one - two",
     ]);
+    assert.equal(
+      mod2.summaryLines({
+        pr: 8,
+        head: "abcdef1234567890",
+        state: "merged",
+        decision: "approve",
+        injection: false,
+        reasons: [],
+      })[0],
+      "- #8 at abcdef123456 (merged): **approve**",
+    );
+  });
+});
+
+describe("selectCandidates", () => {
+  type Pr = { number: number; draft?: boolean; merged_at?: string | null };
+  const mod2 = mod as unknown as {
+    selectCandidates: (open: Pr[], closed: Pr[], sinceMs: number) => Pr[];
+  };
+
+  it("includes non-draft open PRs and merged PRs since the cutoff, without duplicates or unmerged closes", () => {
+    const since = Date.parse("2026-12-28T00:00:00Z");
+    const open: Pr[] = [
+      { number: 1, draft: false },
+      { number: 2, draft: true },
+    ];
+    const closed: Pr[] = [
+      { number: 1, merged_at: "2026-12-29T01:00:00Z" },
+      { number: 3, merged_at: "2026-12-29T02:00:00Z" },
+      { number: 4, merged_at: null },
+      { number: 5, merged_at: "2026-12-27T23:59:59Z" },
+    ];
+    assert.deepEqual(
+      mod2.selectCandidates(open, closed, since).map((p) => p.number),
+      [1, 3],
+    );
   });
 });

@@ -15,6 +15,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -63,6 +64,18 @@ function readAreaList(root: string): Area[] | undefined {
   const file = join(root, "contracts", "areas.json");
   if (!existsSync(file)) return undefined;
   return parseAreas(JSON.parse(readFileSync(file, "utf8")));
+}
+
+/** Number of recorded PR review receipts (`pr-*.json`) for an area. */
+export function countReviews(root: string, key: string): number {
+  if (!AREA_KEY.test(key)) throw new Error("an area key is lower-case letters, digits and dashes");
+  try {
+    return readdirSync(join(root, ".kit", "owners", key, "reviews")).filter(
+      (name) => name.startsWith("pr-") && name.endsWith(".json"),
+    ).length;
+  } catch {
+    return 0;
+  }
 }
 
 /** The last heartbeat of an area, or undefined when there is none or it does not parse. */
