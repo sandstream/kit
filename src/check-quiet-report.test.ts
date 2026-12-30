@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { printQuietRows } from "./check-quiet-report.js";
+import { printQuietRows, printStepTimings } from "./check-quiet-report.js";
 import type { JsonCheck } from "./cli-checks-shared.js";
 
 function capture(fn: () => void): string {
@@ -76,5 +76,25 @@ describe("printQuietRows", () => {
       capture(() => printQuietRows([row("a", "skip")])),
       /^1 check could not run/m,
     );
+  });
+});
+
+describe("printStepTimings", () => {
+  it("prints timings slowest first and prints nothing when empty", () => {
+    assert.equal(
+      capture(() => printStepTimings([])),
+      "",
+    );
+    const text = capture(() =>
+      printStepTimings([
+        { label: "tools", ms: 250 },
+        { label: "security", ms: 12_340 },
+        { label: "hooks", ms: 80 },
+      ]),
+    );
+    assert.match(text, /^Timings \(slowest first\)/m);
+    assert.ok(text.indexOf("security") < text.indexOf("tools"), text);
+    assert.ok(text.indexOf("tools") < text.indexOf("hooks"), text);
+    assert.match(text, /12\.34s/);
   });
 });
