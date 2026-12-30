@@ -130,6 +130,29 @@ function knownAt(text: string, i: number, quote: string, known: ReadonlyMap<stri
   return m && value !== undefined ? { length: m[0].length, value } : null;
 }
 
+/** The index of the `)` closing the `$(` at `from`, or -1 when unbalanced. */
+function substitutionEnd(text: string, from: number): number {
+  let depth = 0;
+  let quote = "";
+  for (let i = from + 2; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === "\\" && quote !== "'") {
+      i++;
+      continue;
+    }
+    if (quote) {
+      quote = quoteAfter(quote, text, i);
+      continue;
+    }
+    if (c === "(") depth++;
+    else if (c === ")") {
+      if (depth === 0) return i;
+      depth--;
+    } else quote = quoteAfter("", text, i);
+  }
+  return -1;
+}
+
 /**
  * `text` with the known variables written in. `closed` is false when it ends inside a quote, or
  * where kit stopped: the rest of the text is then as typed.
@@ -141,7 +164,13 @@ function writeIn(
   let out = "";
   let quote = "";
   for (let i = 0; i < text.length; i++) {
-    if (startsNested(text, i, quote)) return { out: out + text.slice(i), closed: false };
+    if (startsNested(text, i, quote)) {
+      const end = text.startsWith("$(", i) ? substitutionEnd(text, i) : -1;
+      if (end < 0) return { out: out + text.slice(i), closed: false };
+      out += text.slice(i, end + 1);
+      i = end;
+      continue;
+    }
     const skipped = skippedEnd(text, i, quote);
     const found = skipped < 0 ? knownAt(text, i, quote, known) : null;
     const end = found ? i + found.length - 1 : Math.max(i, skipped);

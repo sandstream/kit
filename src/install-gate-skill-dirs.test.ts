@@ -137,6 +137,26 @@ describe("gate-bash: a clone or copy into a skills folder is an install", () => 
       assert.equal(await refused(command), null, command);
     }
   });
+
+  it("expands known shell variables in destinations before refusing computed sources", async () => {
+    const out = join(root, "out");
+    for (const command of [
+      `S=${out}; cp "$(ls -t my-skill | head -1)" $S/x.png`,
+      `S=${out}; cp -r my-skill "$S/copy"`,
+    ]) {
+      assert.equal(await refused(command), null, command);
+    }
+    for (const command of [
+      "S=~/.claude; cp -r my-skill $S/skills/x",
+      "S=~/.claude/skills; cp -r my-skill $S/x",
+      "for f in a.png ~/.claude/skills/x; do cp my-skill $f; done",
+      "S=/tmp; cp -r my-skill $S/../.claude/skills/x",
+      "S=$(cat p); cp -r my-skill $S/x",
+      "cp -r my-skill /tmp/$KIT_UNSET_DIR",
+    ]) {
+      assert.match((await refused(command)) ?? "", /^skill install:/, command);
+    }
+  });
 });
 
 describe("gate-bash: a fresh `kit triage skill` receipt lets the install through", () => {

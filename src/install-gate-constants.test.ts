@@ -22,6 +22,14 @@ describe("withConstants", () => {
       ["S=/tmp/x\nW=$S/w\ncd $W", "S=/tmp/x\nW=$S/w\ncd /tmp/x/w"],
       ["S='/tmp/x'; cd $S # $S", "S='/tmp/x'; cd /tmp/x # $S"],
       ["S=/t; cat <<E > $S/a\n$S\nE\ncd $S", "S=/t; cat <<E > /t/a\n$S\nE\ncd /t"],
+      [
+        'S=/tmp/out; cp "$(ls -t a | head -1)" $S/x.png',
+        'S=/tmp/out; cp "$(ls -t a | head -1)" /tmp/out/x.png',
+      ],
+      [
+        `S=/tmp/out; cp "$(bash -c 'echo $S')" "$S/x.png"`,
+        `S=/tmp/out; cp "$(bash -c 'echo $S')" "/tmp/out/x.png"`,
+      ],
     ] as const)
       assert.equal(read(command), expected);
   });
