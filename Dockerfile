@@ -97,6 +97,7 @@ RUN bundled=/usr/local/lib/node_modules/npm/node_modules \
     && npm --version
 
 # npm 11.21.1 bundles tar 7.5.22, which is affected by CVE-2026-140252.
+# tar 8.1.6 also fixes CVE-2026-162048 (8.1.5) and CVE-2026-162092 (8.1.4).
 # The replacement uses the official tar distribution. Patch npm's callers for
 # the tar 8 API until an upstream npm release supports it.
 RUN --mount=type=bind,source=patches/npm-11.21.1-tar-8.patch,target=/tmp/kit-npm-tar.patch \
@@ -104,10 +105,10 @@ RUN --mount=type=bind,source=patches/npm-11.21.1-tar-8.patch,target=/tmp/kit-npm
     npm_dir=/usr/local/lib/node_modules/npm; \
     test "$(npm --version)" = 11.21.1; \
     test "$(node -p "require('$npm_dir/node_modules/tar/package.json').version")" = 7.5.22; \
-    tarball=/tmp/tar-8.0.5.tgz; \
-    wget -q -O "$tarball" https://registry.npmjs.org/tar/-/tar-8.0.5.tgz; \
+    tarball=/tmp/tar-8.1.6.tgz; \
+    wget -q -O "$tarball" https://registry.npmjs.org/tar/-/tar-8.1.6.tgz; \
     printf '%s  %s\n' \
-        '898ae8487bff895b3905fcbbb97099553c9eeb8a1e72a1044cfde3bf192c0dc2657fc13786b787632853f90bbb6fe2609e2762b4b6906e4e19ba33409cf117f7' \
+        '3952ee2d6f7a136c6617a0a1e9e8f6c29f25d3078ade2fdfaa2944cb3b24e7d07794220e117a3852f3389d327f226da7f5ffbb327253cc3637048b5d364b7ff9' \
         "$tarball" > /tmp/kit-npm-tar.sha512; \
     sha512sum -c /tmp/kit-npm-tar.sha512; \
     apk add --no-cache --virtual .kit-npm-tar-patch patch=2.8.1-r0; \
@@ -151,7 +152,7 @@ RUN --network=none \
     scratch="$(mktemp -d)"; \
     trap 'rm -rf "$scratch"' EXIT; \
     export npm_config_cache="$scratch/cache"; \
-    test "$(node -p "require('/usr/local/lib/node_modules/npm/node_modules/tar/package.json').version")" = 8.0.5; \
+    test "$(node -p "require('/usr/local/lib/node_modules/npm/node_modules/tar/package.json').version")" = 8.1.6; \
     mkdir "$scratch/fixture"; \
     printf '%s\n' '{"name":"kit-image-fixture","version":"1.0.0"}' > "$scratch/fixture/package.json"; \
     printf '%s\n' 'kit-image-payload' > "$scratch/fixture/payload.txt"; \
