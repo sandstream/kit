@@ -1,6 +1,6 @@
 /** Decide whether a committed npm lockfile resolves the version ranges in package.json. */
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -29,12 +29,20 @@ function sameDeps(a: DepMap, b: DepMap): boolean {
   return left.length === Object.keys(right).length && left.every(([k, v]) => right[k] === v);
 }
 
-async function isTracked(root: string, file: string): Promise<boolean> {
+type TrackState = "tracked" | "untracked" | "unknown";
+
+async function trackState(root: string, file: string): Promise<TrackState> {
   try {
     const { stdout } = await exec("git", ["ls-files", "--", file], { timeout: 5_000, cwd: root });
-    return stdout.trim() !== "";
+    if (stdout.trim() !== "") return "tracked";
+    // Verify git actually sees the working tree before treating empty output as untracked.
+    const { stdout: top } = await exec("git", ["rev-parse", "--show-toplevel"], {
+      timeout: 5_000,
+      cwd: root,
+    });
+    return top.trim() !== "" ? "untracked" : "unknown";
   } catch {
-    return false; // not a git repo, or git is missing: nothing proves the lockfile is committed
+    return "unknown"; // git missing, timed out, or not a git working tree
   }
 }
 
@@ -64,15 +72,30 @@ async function inSync(root: string, file: string, manifest: NodeManifest): Promi
   }
 }
 
+async function exists(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export async function npmLockfileCover(
   root: string,
   manifest: NodeManifest,
 ): Promise<LockfileCover> {
   if (await strictPins(root)) return {};
+  let sawUnknown = false;
   for (const file of NPM_LOCKFILES) {
-    if (!(await isTracked(root, file))) continue;
+    if (!(await exists(resolve(root, file)))) continue;
+    const state = await trackState(root, file);
+    if (state === "unknown") {
+      sawUnknown = true;
+      continue;
+    }
+    if (state === "untracked") continue;
     if (await inSync(root, file, manifest)) return { covered: file };
     return { reason: `${file} is committed but out of sync with package.json` };
   }
-  return {};
+  return sawUnknown ? { reason: "could not verify lockfile tracking with git" } : {};
 }
