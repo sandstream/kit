@@ -152,7 +152,7 @@ RUN --network=none \
     scratch="$(mktemp -d)"; \
     trap 'rm -rf "$scratch"' EXIT; \
     export npm_config_cache="$scratch/cache"; \
-    test "$(node -p "require('/usr/local/lib/node_modules/npm/node_modules/tar/package.json').version")" = 8.0.5; \
+    test "$(node -p "require('/usr/local/lib/node_modules/npm/node_modules/tar/package.json').version")" = 8.1.6; \
     mkdir "$scratch/fixture"; \
     printf '%s\n' '{"name":"kit-image-fixture","version":"1.0.0"}' > "$scratch/fixture/package.json"; \
     printf '%s\n' 'kit-image-payload' > "$scratch/fixture/payload.txt"; \
