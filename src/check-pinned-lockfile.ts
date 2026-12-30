@@ -1,6 +1,6 @@
 /** Decide whether a committed npm lockfile resolves the version ranges in package.json. */
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -72,6 +72,14 @@ async function inSync(root: string, file: string, manifest: NodeManifest): Promi
   }
 }
 
+async function exists(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
 export async function npmLockfileCover(
   root: string,
   manifest: NodeManifest,
@@ -79,6 +87,7 @@ export async function npmLockfileCover(
   if (await strictPins(root)) return {};
   let sawUnknown = false;
   for (const file of NPM_LOCKFILES) {
+    if (!(await exists(resolve(root, file)))) continue;
     const state = await trackState(root, file);
     if (state === "unknown") {
       sawUnknown = true;
