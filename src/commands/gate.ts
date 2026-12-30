@@ -422,9 +422,9 @@ export async function cmdGateEgress(): Promise<boolean> {
   const { extractCommandFromHookPayload } = await import("../install-gate.js");
   const command = extractCommandFromHookPayload(payload);
   if (!command) return true; // not a shell command → allow
-  const { gateTargets } = await import("../broker/extract.js");
+  const { gateTargets, nonLoopbackTargets } = await import("../broker/extract.js");
   const { findGitNetworkCommands } = await import("../broker/git-remote-hosts.js");
-  const hosts = gateTargets(command);
+  const hosts = nonLoopbackTargets(gateTargets(command), command);
   const hasGit = findGitNetworkCommands(command, process.cwd()).length > 0;
   if (hosts.length === 0 && !hasGit) return true; // no network target → allow
 

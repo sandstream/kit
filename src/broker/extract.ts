@@ -153,6 +153,16 @@ export function extractHostsFromCommand(command: string): string[] {
   return [...hosts].sort();
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+const TUNNEL_OR_PROXY =
+  /(?:^|[\s;&|(`])(?:ngrok|cloudflared|socat|localtunnel|lt|bore|chisel|frpc)\b|\bssh\b[^;&|\n]*\s-[LRD]/i;
+
+/** Filter out loopback hosts unless the command also starts a tunnel or proxy. */
+export function nonLoopbackTargets(hosts: string[], command: string): string[] {
+  if (TUNNEL_OR_PROXY.test(command)) return hosts;
+  return hosts.filter((h) => !LOOPBACK_HOSTS.has(h.toLowerCase()));
+}
+
 /** What gate-egress checks: every host, and each target whose host the shell computes. */
 export function gateTargets(command: string): string[] {
   return [...extractHostsFromCommand(command), ...computedToolHosts(command)];

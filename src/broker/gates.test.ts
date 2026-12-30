@@ -79,14 +79,17 @@ describe("kit gate-egress (subprocess)", () => {
       "psql 'postgres://u:p@db.other.example:5432/app'",
       "redis-cli -u rediss://:p@cache.other.example:6379",
       "mongosh mongodb://api.acme.com,db.other.example/app",
-      "psql postgres://u:p@localhost:5432/app",
-      "curl http://localhost:5432/app",
     ]) {
       const r = runGate("gate-egress", bash(command));
       assert.equal(r.status, 2, command);
       assert.match(r.stderr, /outside the signed egress scope/, command);
     }
-    for (const command of ["psql 'postgres://u:p@api.acme.com:5432/app'", "psql app"])
+    for (const command of [
+      "psql 'postgres://u:p@api.acme.com:5432/app'",
+      "psql app",
+      "psql postgres://u:p@localhost:5432/app",
+      "curl http://localhost:5432/app",
+    ])
       assert.equal(runGate("gate-egress", bash(command)).status, 0, command);
   });
 
@@ -197,10 +200,20 @@ describe("kit gate-egress: bare-host network tools (subprocess)", () => {
     }
   });
 
-  it("treats loopback as the URL path does: denied with no verified scope", () => {
+  it("allows loopback by default unless a tunnel or proxy runs in the same command", () => {
     unsigned();
-    assert.equal(runGate("gate-egress", bash("curl http://127.0.0.1:5432/")).status, 2);
-    assert.equal(runGate("gate-egress", bash("nc 127.0.0.1 5432")).status, 2);
+    assert.equal(runGate("gate-egress", bash("curl http://127.0.0.1:5432/")).status, 0);
+    assert.equal(runGate("gate-egress", bash("nc 127.0.0.1 5432")).status, 0);
+    assert.equal(runGate("gate-egress", bash("dig @127.0.0.1 localhost")).status, 0);
+    assert.equal(
+      runGate("gate-egress", bash("ngrok http 5432 && curl http://127.0.0.1:5432/")).status,
+      2,
+    );
+    assert.equal(
+      runGate("gate-egress", bash("ssh -R 8080:127.0.0.1:5432 host && curl http://127.0.0.1:5432/"))
+        .status,
+      2,
+    );
   });
 
   it("allows an in-scope host and denies an off-scope one under a verified scope", () => {
@@ -306,12 +319,13 @@ describe("kit gate-egress: bare addresses to curl/wget (subprocess)", () => {
   // scope, where `curl http://127.0.0.1` was denied.
   const unsigned = () => rmSync(join(proj, ".kit-profile.sig"), { force: true });
 
-  it("denies a bare address or localhost with no verified scope, as it denies a URL", () => {
+  it("denies a bare non-loopback address with no verified scope, and allows loopback", () => {
     unsigned();
-    for (const command of ["curl 10.0.0.5", "curl localhost:3000", "curl -g [::1]:3000"]) {
-      const r = runGate("gate-egress", bash(command));
-      assert.equal(r.status, 2, command);
-      assert.match(r.stderr, /network egress to .+ denied — no verified scope\/RoE/);
+    const r = runGate("gate-egress", bash("curl 10.0.0.5"));
+    assert.equal(r.status, 2, "curl 10.0.0.5");
+    assert.match(r.stderr, /network egress to .+ denied — no verified scope\/RoE/);
+    for (const command of ["curl localhost:3000", "curl -g [::1]:3000"]) {
+      assert.equal(runGate("gate-egress", bash(command)).status, 0, command);
     }
   });
 
