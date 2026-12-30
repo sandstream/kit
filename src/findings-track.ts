@@ -56,26 +56,46 @@ export function securityFindingToSync(r: SecurityCheckResult): SyncFinding {
   };
 }
 
+/** Matches user-level skill audit rows across harnesses so one package groups into one action. */
+const USER_SKILL_ROW =
+  /^(secret in|malware-shaped) (?:[A-Za-z]+ )?user skill ((?:~\/(?:[^/\s]+\/)*|\$CODEX_HOME\/)skills\/([^/\s]+)(?:\/\S*)?)$/;
+
+function machineGroup(name: string): { subject: string; item: string } {
+  const skill = USER_SKILL_ROW.exec(name);
+  if (skill) return { subject: `${skill[1]} user skill ${skill[3]}`, item: skill[2]! };
+  const subject = name.split(": ")[0] ?? name;
+  return { subject, item: name.slice(subject.length + 2) || name };
+}
+
 /**
  * Machine findings grouped by what they are about. The user-level audit reports one row per
- * file ("secret in plugin file Claude Code plugin x@y: agents/a.md"), so one installed plugin
- * gave hundreds of actions. The text before the first ": " names the kind and the plugin or
- * file; every row that shares it becomes one action that counts the rows and names a few.
+ * file ("secret in plugin file Claude Code plugin x@y: agents/a.md", "secret in user skill
+ * ~/.claude/skills/foo/SKILL.md", "secret in Codex user skill ~/.agents/skills/foo/SKILL.md"),
+ * so one installed plugin or skill package gave many actions. Rows sharing a plugin or skill
+ * package and kind become one action that counts the rows and names a few.
  */
 export function machineFindingsToSync(results: SecurityCheckResult[]): SyncFinding[] {
-  const groups = new Map<string, SecurityCheckResult[]>();
+  const groups = new Map<
+    string,
+    { subject: string; items: string[]; rows: SecurityCheckResult[] }
+  >();
   for (const r of results) {
-    const subject = r.name.split(": ")[0] ?? r.name;
+    const { subject, item } = machineGroup(r.name);
     const key = `${r.category}:${subject}`;
-    groups.set(key, [...(groups.get(key) ?? []), r]);
+    const existing = groups.get(key);
+    if (existing) {
+      existing.items.push(item);
+      existing.rows.push(r);
+    } else {
+      groups.set(key, { subject, items: [item], rows: [r] });
+    }
   }
-  return [...groups.entries()].map(([dedupKey, rows]) => {
+  return [...groups.entries()].map(([dedupKey, { subject, items, rows }]) => {
     const first = rows[0] as SecurityCheckResult;
     if (rows.length === 1) return { ...securityFindingToSync(first), dedupKey };
-    const subject = first.name.split(": ")[0] ?? first.name;
     const status = rows.some((r) => r.status === "fail") ? "fail" : "warn";
-    const shown = rows.slice(0, 3).map((r) => r.name.slice(subject.length + 2) || r.name);
-    const more = rows.length > shown.length ? `, and ${rows.length - shown.length} more` : "";
+    const shown = items.slice(0, 3);
+    const more = items.length > shown.length ? `, and ${items.length - shown.length} more` : "";
     const fix = first.suggestion ? ` · Fix: ${first.suggestion}` : "";
     return {
       dedupKey,

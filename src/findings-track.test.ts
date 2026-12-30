@@ -213,4 +213,33 @@ describe("machineFindingsToSync", () => {
     assert.equal(only?.dedupKey, "secrets:secret in plugin file Claude Code plugin b@m");
     assert.equal(only?.title, "secret in plugin file Claude Code plugin b@m: skills/s.md: warn");
   });
+
+  it("groups user skill findings by skill package and kind across harness folders", () => {
+    const synced = machineFindingsToSync([
+      row("secret in user skill ~/.claude/skills/alpha/SKILL.md", "warn"),
+      row("secret in user skill ~/.claude/skills/alpha/references/api.md", "warn"),
+      row("secret in Codex user skill ~/.agents/skills/alpha/SKILL.md", "warn"),
+      row("secret in Cursor user skill ~/.cursor/skills/alpha/SKILL.md", "warn"),
+      row("malware-shaped user skill ~/.claude/skills/alpha/SKILL.md", "warn"),
+      row("malware-shaped Codex user skill ~/.agents/skills/alpha/SKILL.md", "fail"),
+      row("secret in Codex user skill $CODEX_HOME/skills/beta/SKILL.md", "warn"),
+    ]);
+    assert.equal(synced.length, 3);
+    const alphaSecret = synced.find((f) => f.dedupKey === "secrets:secret in user skill alpha");
+    assert.ok(alphaSecret);
+    assert.equal(alphaSecret.title, "secret in user skill alpha: 4 findings: warn");
+    assert.match(
+      alphaSecret.detail ?? "",
+      /^~\/\.claude\/skills\/alpha\/SKILL\.md; ~\/\.claude\/skills\/alpha\/references\/api\.md; ~\/\.agents\/skills\/alpha\/SKILL\.md, and 1 more\./,
+    );
+    const alphaMalware = synced.find(
+      (f) => f.dedupKey === "secrets:malware-shaped user skill alpha",
+    );
+    assert.equal(alphaMalware?.title, "malware-shaped user skill alpha: 2 findings: fail");
+    const betaSecret = synced.find((f) => f.dedupKey === "secrets:secret in user skill beta");
+    assert.equal(
+      betaSecret?.title,
+      "secret in Codex user skill $CODEX_HOME/skills/beta/SKILL.md: warn",
+    );
+  });
 });
