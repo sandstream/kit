@@ -158,6 +158,9 @@ describe("a bare install after a cd that does not lead the command", () => {
     assert.equal(await gate(`ls && cd ${fwd(bad)} && npm ci`, empty), true);
     // The cd can fail, and the install then runs where the command started.
     assert.equal(await gate(`ls; cd ${fwd(good)}; npm ci`, bad), true);
+    // An absolute cd directly &&-chained before the install cannot run in the starting folder.
+    assert.equal(await gate(`ls; cd ${fwd(good)} && npm ci`, bad), false);
+    assert.equal(await gate(`ls; cd ${fwd(bad)} && npm ci`, good), true);
   });
 
   it("refuses a folder that is not there yet, unless git worktree makes it", async () => {
