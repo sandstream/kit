@@ -195,7 +195,9 @@ describe("the owner heartbeats row of kit check", () => {
       rmTemp(root);
     }
   });
+});
 
+describe("countReviews", () => {
   it("counts recorded PR review receipts per area", () => {
     const root = repo([area("memory", AGENT)]);
     try {

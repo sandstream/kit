@@ -139,7 +139,7 @@ describe("gate-bash: a clone or copy into a skills folder is an install", () => 
   });
 
   it("expands known shell variables in destinations before refusing computed sources", async () => {
-    const out = join(root, "out");
+    const out = process.platform === "win32" ? "/tmp/kit-out" : join(root, "out");
     for (const command of [
       `S=${out}; cp "$(ls -t my-skill | head -1)" $S/x.png`,
       `S=${out}; cp -r my-skill "$S/copy"`,
