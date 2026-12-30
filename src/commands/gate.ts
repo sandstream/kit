@@ -407,16 +407,6 @@ async function gateFetchEgress(payload: unknown, url: unknown): Promise<boolean>
  * the hosts in the part it could not read would otherwise pass unchecked, and so is a body that is
  * not JSON. Other commands pass.
  */
-const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-const TUNNEL_OR_PROXY =
-  /(?:^|[\s;&|(`])(?:ngrok|cloudflared|socat|localtunnel|lt|bore|chisel|frpc)\b|\bssh\b[^;&|\n]*\s-[LRD]/i;
-
-/** Filter out loopback hosts unless the command also starts a tunnel or proxy. */
-function nonLoopbackTargets(hosts: string[], command: string): string[] {
-  if (TUNNEL_OR_PROXY.test(command)) return hosts;
-  return hosts.filter((h) => !LOOPBACK_HOSTS.has(h.toLowerCase()));
-}
-
 export async function cmdGateEgress(): Promise<boolean> {
   const payload = await readHookPayload(true);
   if (payload === null) return true; // no stdin or an empty body → never break the agent
@@ -432,7 +422,7 @@ export async function cmdGateEgress(): Promise<boolean> {
   const { extractCommandFromHookPayload } = await import("../install-gate.js");
   const command = extractCommandFromHookPayload(payload);
   if (!command) return true; // not a shell command → allow
-  const { gateTargets } = await import("../broker/extract.js");
+  const { gateTargets, nonLoopbackTargets } = await import("../broker/extract.js");
   const { findGitNetworkCommands } = await import("../broker/git-remote-hosts.js");
   const hosts = nonLoopbackTargets(gateTargets(command), command);
   const hasGit = findGitNetworkCommands(command, process.cwd()).length > 0;
