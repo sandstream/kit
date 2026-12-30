@@ -153,6 +153,22 @@ function substitutionEnd(text: string, from: number): number {
   return -1;
 }
 
+const nestedEnd = (text: string, i: number): number =>
+  text.startsWith("$(", i) ? substitutionEnd(text, i) : -1;
+
+function writeStep(
+  text: string,
+  i: number,
+  quote: string,
+  known: ReadonlyMap<string, string>,
+): { chunk: string; quote: string; end: number } {
+  const skipped = skippedEnd(text, i, quote);
+  const found = skipped < 0 ? knownAt(text, i, quote, known) : null;
+  const end = found ? i + found.length - 1 : Math.max(i, skipped);
+  const nextQuote = !found && skipped < 0 ? quoteAfter(quote, text, i) : quote;
+  return { chunk: found ? found.value : text.slice(i, end + 1), quote: nextQuote, end };
+}
+
 /**
  * `text` with the known variables written in. `closed` is false when it ends inside a quote, or
  * where kit stopped: the rest of the text is then as typed.
@@ -165,18 +181,16 @@ function writeIn(
   let quote = "";
   for (let i = 0; i < text.length; i++) {
     if (startsNested(text, i, quote)) {
-      const end = text.startsWith("$(", i) ? substitutionEnd(text, i) : -1;
+      const end = nestedEnd(text, i);
       if (end < 0) return { out: out + text.slice(i), closed: false };
       out += text.slice(i, end + 1);
       i = end;
       continue;
     }
-    const skipped = skippedEnd(text, i, quote);
-    const found = skipped < 0 ? knownAt(text, i, quote, known) : null;
-    const end = found ? i + found.length - 1 : Math.max(i, skipped);
-    if (!found && skipped < 0) quote = quoteAfter(quote, text, i);
-    out += found ? found.value : text.slice(i, end + 1);
-    i = end;
+    const next = writeStep(text, i, quote, known);
+    out += next.chunk;
+    quote = next.quote;
+    i = next.end;
   }
   return { out, closed: quote === "" };
 }
