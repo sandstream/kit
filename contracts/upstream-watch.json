@@ -294,7 +294,7 @@
         "repo": "openai/codex",
         "path": "codex-rs/core/config.schema.json"
       },
-      "baseline": { "version": "blob-427a0a814b74", "observedAt": "2026-12-03" }
+      "baseline": { "version": "blob-2dcbc80caeb9", "observedAt": "2026-12-30" }
     },
     {
       "id": "harness-gemini-cli/release",
@@ -310,7 +310,7 @@
         "repo": "google-gemini/gemini-cli",
         "path": "docs/hooks/reference.md"
       },
-      "baseline": { "version": "blob-14846fe22755", "observedAt": "2026-12-03" }
+      "baseline": { "version": "blob-7f6e1b9ef668", "observedAt": "2026-12-30" }
     },
     {
       "id": "harness-opencode/release",
@@ -343,7 +343,7 @@
         "repo": "github/docs",
         "path": "content/copilot/reference/hooks-reference.md"
       },
-      "baseline": { "version": "blob-99b71a179900", "observedAt": "2026-12-03" }
+      "baseline": { "version": "blob-4094b4a0c886", "observedAt": "2026-12-30" }
     },
     {
       "id": "harness-cline/release",
