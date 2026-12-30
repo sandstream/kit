@@ -102,3 +102,21 @@ export function printQuietRows(rows: readonly JsonCheck[]): void {
     console.log();
   }
 }
+
+export interface StepTiming {
+  label: string;
+  ms: number;
+}
+
+/** Print per-dimension timings slowest first for `kit check --verbose`. */
+export function printStepTimings(timings: readonly StepTiming[]): void {
+  if (timings.length === 0) return;
+  const sorted = [...timings].sort((a, b) => b.ms - a.ms);
+  const width = Math.max(...sorted.map((t) => t.label.length));
+  console.log(`${c.bold}Timings (slowest first)${c.reset}`);
+  for (const t of sorted) {
+    const secs = `${(t.ms / 1000).toFixed(2)}s`.padStart(8);
+    console.log(`  ${t.label.padEnd(width)}  ${c.dim}${secs}${c.reset}`);
+  }
+  console.log();
+}
