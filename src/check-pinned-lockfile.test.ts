@@ -33,6 +33,16 @@ async function inGitRepo(files: Record<string, string>, commit: string[]) {
   }
 }
 
+async function inNonGitDir(files: Record<string, string>) {
+  const dir = mkdtempSync(join(tmpdir(), "kit-pinned-nogit-"));
+  try {
+    for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body);
+    return await checkPinnedVersions(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 describe("checkPinnedVersions with a committed npm lockfile", () => {
   it("passes when the lockfile is tracked and matches package.json", async () => {
     const r = await inGitRepo(
@@ -72,6 +82,24 @@ describe("checkPinnedVersions with a committed npm lockfile", () => {
       },
       ["package.json", "package-lock.json"],
     );
+    assert.strictEqual(r.status, "warn");
+    assert.strictEqual(r.detail, "2 unpinned dependencies");
+  });
+
+  it("reports unknown git tracking when a lockfile exists outside a git repo", async () => {
+    const r = await inNonGitDir({
+      "package.json": JSON.stringify(manifest),
+      "package-lock.json": lock(),
+    });
+    assert.strictEqual(r.status, "warn");
+    assert.strictEqual(
+      r.detail,
+      "2 unpinned dependencies (could not verify lockfile tracking with git)",
+    );
+  });
+
+  it("does not report unknown git tracking when no lockfile exists outside a git repo", async () => {
+    const r = await inNonGitDir({ "package.json": JSON.stringify(manifest) });
     assert.strictEqual(r.status, "warn");
     assert.strictEqual(r.detail, "2 unpinned dependencies");
   });
