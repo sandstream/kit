@@ -49,7 +49,13 @@ import {
 import { cmdVerifyAttestation } from "./check-verify-attestation.js";
 import { selfUpgrade } from "./upgrade.js";
 import { hitlBlocksFromCheckResults } from "../hitl.js";
-import { printQuietRows, verboseReport, VERBOSE_FLAG } from "../check-quiet-report.js";
+import {
+  printQuietRows,
+  printStepTimings,
+  verboseReport,
+  VERBOSE_FLAG,
+  type StepTiming,
+} from "../check-quiet-report.js";
 
 /**
  * Flags each `kit check` form accepts. An unlisted `--flag` is rejected rather than
@@ -229,9 +235,17 @@ async function runCheckAction(
   jsonMode: boolean,
 ): Promise<boolean> {
   const live = !jsonMode;
+  const verbose = !jsonMode && verboseReport(process.argv);
+  const timings: StepTiming[] = [];
   if (live) stepHeader("Checks");
-  const step = <T>(label: string, fn: () => Promise<T>): Promise<T> =>
-    live ? runStep(label, fn) : fn();
+  const step = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
+    const started = verbose ? performance.now() : 0;
+    try {
+      return await (live ? runStep(label, fn) : fn());
+    } finally {
+      if (verbose) timings.push({ label, ms: performance.now() - started });
+    }
+  };
 
   if (!options.verifyVercelToken) await autoInstallScanners(config, live);
   // Collection and verdict live in the shared core (check-run.ts), the SAME path the MCP
@@ -255,8 +269,9 @@ async function runCheckAction(
 
   // Default: the summary first, then failures and warnings, and the skips as one count line.
   // `--verbose` prints every table, passes and skips included, with the summary after them.
-  if (verboseReport(process.argv)) {
+  if (verbose) {
     printTables(run);
+    printStepTimings(timings);
     printVerdictNotes(config, run, true);
   } else {
     printVerdictNotes(config, run, false);
