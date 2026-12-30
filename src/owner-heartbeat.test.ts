@@ -12,6 +12,7 @@ import { rmTemp } from "./temp-cleanup.test-support.js";
 import { parseAreas } from "./areas.js";
 import {
   checkOwnerHeartbeats,
+  countReviews,
   heartbeatPath,
   ownerProblems,
   readHeartbeat,
@@ -190,6 +191,22 @@ describe("the owner heartbeats row of kit check", () => {
     try {
       assert.throws(() => writeHeartbeat(root, "memory", "schedule", NOW), /has no owner agent/);
       assert.throws(() => writeHeartbeat(root, "nope", "schedule", NOW), /no area nope/);
+    } finally {
+      rmTemp(root);
+    }
+  });
+
+  it("counts recorded PR review receipts per area", () => {
+    const root = repo([area("memory", AGENT)]);
+    try {
+      assert.equal(countReviews(root, "memory"), 0);
+      const reviews = join(root, ".kit", "owners", "memory", "reviews");
+      mkdirSync(reviews, { recursive: true });
+      writeFileSync(join(reviews, "pr-1-abcdef123456.json"), "{}");
+      writeFileSync(join(reviews, "pr-2-abcdef123456.json"), "{}");
+      writeFileSync(join(reviews, "notes.txt"), "ignored");
+      assert.equal(countReviews(root, "memory"), 2);
+      assert.throws(() => countReviews(root, "../escape"), /area key/);
     } finally {
       rmTemp(root);
     }

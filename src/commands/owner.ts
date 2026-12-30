@@ -13,7 +13,7 @@ import { c } from "../utils/colors.js";
 import { hasFlag, flagValue } from "../utils/flags.js";
 import { parseAreas } from "../areas.js";
 import { sanitizeDisplayText } from "../display-text.js";
-import { ownerProblems, readHeartbeat, writeHeartbeat } from "../owner-heartbeat.js";
+import { countReviews, ownerProblems, readHeartbeat, writeHeartbeat } from "../owner-heartbeat.js";
 
 const TRIGGER = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
@@ -64,6 +64,7 @@ function status(args: string[]): boolean {
       area: area.key,
       agent: area.agent,
       heartbeat: readHeartbeat(root, area.key) ?? null,
+      reviews: countReviews(root, area.key),
     }));
   const problems = ownerProblems(areas, (key) => readHeartbeat(root, key), now);
   if (hasFlag(args, "--json")) {
@@ -80,7 +81,9 @@ function status(args: string[]): boolean {
       ? `${t(owner.heartbeat.at)} (${t(owner.heartbeat.trigger)})`
       : "never";
     console.log(`${c.bold}${t(owner.area)}${c.reset}  last heartbeat: ${last}`);
-    console.log(`  deputy: ${t(owner.agent!.deputy)}, confirmed: ${owner.agent!.confirmed}`);
+    console.log(
+      `  deputy: ${t(owner.agent!.deputy)}, confirmed: ${owner.agent!.confirmed}, reviews: ${owner.reviews}`,
+    );
   }
   for (const problem of problems) console.log(`${c.yellow}!${c.reset} ${t(problem)}`);
   return true;
