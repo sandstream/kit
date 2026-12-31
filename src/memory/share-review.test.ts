@@ -106,7 +106,7 @@ describe("shared entries nobody has reviewed", () => {
   it("says once that it cannot tell when there is no remote default branch", () => {
     checkout([RULE], (root, git) => {
       git("update-ref", "-d", "refs/remotes/origin/main");
-      assert.match(brief(root), /cannot tell which are reviewed/);
+      assert.match(brief(root), /active; review status unknown, no remote\):/);
       assert.equal(readShared(root)[0]?.unreviewed, undefined);
       assert.ok(!readFileSync(getSharedPath(root), "utf8").includes("unreviewed"));
     });

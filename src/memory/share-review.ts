@@ -80,5 +80,4 @@ export function reviewedTier<T extends object>(root: string): ReviewedTier<T> {
 }
 
 /** Said once above a list when kit cannot compare; per entry it would only be noise. */
-export const REVIEW_UNKNOWN =
-  "kit cannot tell which are reviewed: this checkout has no remote default branch";
+export const REVIEW_UNKNOWN = "review status unknown, no remote";
