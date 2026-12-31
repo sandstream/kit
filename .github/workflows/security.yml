@@ -211,8 +211,7 @@ jobs:
         if: env.SONAR_TOKEN == ''
         run: echo "::warning title=SonarCloud skipped::SONAR_TOKEN not set — SonarCloud did NOT run; SAST this stage is semgrep-only"
 
-  # Stage 2b: GitHub-native semantic analysis. README has always promised CodeQL;
-  # upload-sarif alone only transports other scanners' output and is not CodeQL.
+  # Stage 2b: GitHub-native semantic analysis (upload-sarif alone is not CodeQL).
   codeql:
     name: Stage 2b — CodeQL
     runs-on: ubuntu-latest
