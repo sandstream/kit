@@ -51,7 +51,7 @@
     "@hono/node-server": "2.1.6",
     "cross-spawn": "7.1.1",
     "hono": "4.13.26",
-    "minimatch": "11.0.10"
+    "minimatch": "11.0.13"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
