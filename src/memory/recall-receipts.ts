@@ -23,6 +23,7 @@ import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isReadOnlyMode } from "../read-only-mode.js";
 import { secureFile } from "../utils/secure-perms.js";
+import { SAID_SOMETHING_SQL } from "./content.js";
 import { getMemoryDbPath, recordQuery, type SearchOptions, searchMessages } from "./db.js";
 import { projectRecallClause } from "./project-recall-scope.js";
 import type { SearchHit } from "./types.js";
@@ -72,7 +73,8 @@ export function countRecallable(
     .prepare(
       `SELECT COALESCE(SUM(m.quarantined = 0), 0) AS recallable,
               COALESCE(SUM(m.quarantined != 0), 0) AS quarantined
-       FROM messages m WHERE m.content IS NOT NULL AND m.content != '' AND ${scope.sql}`,
+       FROM messages m WHERE m.content IS NOT NULL AND m.content != ''
+         AND ${SAID_SOMETHING_SQL} AND ${scope.sql}`,
     )
     .get(...scope.params) as { recallable: number; quarantined: number };
   return { recallable: row.recallable, quarantined: row.quarantined };
