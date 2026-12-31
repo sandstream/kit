@@ -43,8 +43,9 @@ interface DroidRecord {
 
 /** Resolve a user/assistant role from the record, or "" if it is neither. */
 function roleOf(rec: DroidRecord): "user" | "assistant" | "" {
-  const raw = rec.type ?? rec.message?.role ?? rec.role ?? "";
-  return raw === "user" || raw === "assistant" ? raw : "";
+  const isRole = (r: unknown): r is "user" | "assistant" => r === "user" || r === "assistant";
+  // `type` can name the kind of record ("message") instead of who wrote it.
+  return [rec.message?.role, rec.role, rec.type].find(isRole) ?? "";
 }
 
 /** Flatten a record's content: Claude block-array shape, else a plain string. */
