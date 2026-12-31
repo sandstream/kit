@@ -29,6 +29,7 @@ import {
 } from "../agent-config-strict.js";
 import { agentConfigPlanStep } from "../agent-config-plan.js";
 import { describeUserGates, installUserGates, userFloorCoverage } from "../agent-config-user.js";
+import { codexProjectLine, codexUserLine } from "../codex-protected-line.js";
 import { ensureKitWrapper } from "../kit-wrapper.js";
 import { isReadOnlyMode } from "../read-only-mode.js";
 import type { GateInstallEntry } from "../agent-config.js";
@@ -169,6 +170,7 @@ async function cmdAgentConfigUser(): Promise<boolean> {
   for (const line of codex.describeUserCodexGate(gate)) console.log(`  ${line}`);
   console.log(`\n  ${c.bold}User-level floor per harness${c.reset}`);
   for (const line of userFloorCoverage()) console.log(`  ${line}`);
+  printLastLine(codexUserLine(homedir(), process.env));
   return result.action !== "failed" && gate.action !== "failed";
 }
 
@@ -191,7 +193,13 @@ export async function cmdAgentConfigEntry(): Promise<boolean> {
   // Opt-in gates, after the defaults; here so cmdAgentConfig keeps its frozen size.
   if (hasFlag(process.argv, "--limits-gate")) await reportLimitsGate();
   if (hasFlag(process.argv, "--portable-gates")) await reportPortableGates();
+  printLastLine(codexProjectLine(process.cwd(), homedir(), process.env));
   return ok;
+}
+
+/** What the person must still do, last and in bold, so the lines above it do not bury it. */
+function printLastLine(line: string | null): void {
+  if (line) console.log(`\n${c.yellow}!${c.reset} ${c.bold}${line}${c.reset}`);
 }
 
 /** Say what `--portable-gates` wrote (the installers above read the flag themselves). */

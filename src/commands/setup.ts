@@ -10,6 +10,7 @@
  * offerFirstInstallPrescan) and the [setup]-field runner (runConfiguredCommand)
  * are used only within this cluster, so they stay module-private.
  */
+import { homedir } from "node:os";
 import { readFileSync, existsSync } from "node:fs";
 import { writeFile, access, mkdir } from "node:fs/promises";
 import { resolve, join } from "node:path";
@@ -33,6 +34,7 @@ import {
   installKitPermissions,
   installAllInstallGates,
 } from "../agent-config.js";
+import { codexProjectLine } from "../codex-protected-line.js";
 import { applyRecommendedHardening } from "../recommended.js";
 import { runStep } from "../output.js";
 import { detectStack } from "../stack-detector.js";
@@ -364,6 +366,8 @@ async function agentConfigStep(): Promise<void> {
       console.log(`  ${c.green}✓${c.reset} ${agent} gate ${c.dim}→ ${result.file}${c.reset}`);
     }
   }
+  const codexLine = codexProjectLine(process.cwd(), homedir(), process.env);
+  if (codexLine) console.log(`  ${c.yellow}!${c.reset} ${c.bold}${codexLine}${c.reset}`);
   // The block leaves out what a gate enforces, and the gates were wired after it was written.
   await writeAgentConfig();
   console.log();
