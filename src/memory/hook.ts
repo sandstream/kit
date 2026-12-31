@@ -23,10 +23,10 @@ import {
   recallSafeShared,
   readShared,
   provenanceRank,
-  formatAge,
   type SharedEntry,
 } from "./shared.js";
 import { originMark } from "./share-origin.js";
+import { decisionLines } from "./hook-decisions.js";
 import { clustersForPaths, decisionsForPaths, changedPaths, readClusters } from "./clusters.js";
 import { getCurrentProjectRoot } from "./project.js";
 import { readCachedUpdateSync, getKitVersionSync } from "../update-check.js";
@@ -271,21 +271,13 @@ function recoveryDataLines(
   messages: { recallable: number; quarantined: number },
 ): string[] {
   const decisions = allDecisions.slice(0, 3);
-  if (!recent.length && !openItems.length && !decisions.length) return [];
+  const shared = decisionLines(root, allDecisions);
+  if (!recent.length && !openItems.length && !shared.length) return [];
   const lines = [
     `Picking up in ${safeCell(basename(root))} — ${STORED_DATA_NOTICE} (newest first):`,
     ...recoveredMessageLines(recent),
+    ...shared,
   ];
-  if (decisions.length > 0) {
-    lines.push("Curated team decisions (shared memory, active):");
-    for (const d of decisions) {
-      const age = formatAge(d.ts);
-      const ageLabel = age ? " (" + age + ")" : "";
-      lines.push(
-        `  · [${safeCell(d.kind)}] ${safeCell(d.area)}: ${safeCell(d.title)}${originMark(d)}${ageLabel}`,
-      );
-    }
-  }
   const claimed = openItems.filter(
     (action) => action.status === "claimed" && action.state_conflict !== 1,
   );

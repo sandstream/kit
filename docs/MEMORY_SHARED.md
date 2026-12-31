@@ -47,6 +47,12 @@ Shared memory is **treated like code**:
   stored as `derived` unless `--provenance operator` says that a person decided it. A
   derived entry ranks below a person's, ages, and is recalled with the words "not stated
   by a person". The flag is the agent's own word: the pull request is where a person checks it.
+- **Not reviewed until it is merged** — an entry counts as reviewed only when the same line is on
+  the remote's default branch, as this checkout last fetched it. Until then recall says "not
+  reviewed" next to it, shows it after the reviewed ones, and does not let it supersede or reverse
+  a reviewed entry. If a reviewed entry was edited or removed in the checkout, the session-start
+  brief also shows it as it was reviewed. No flag or stored field removes the mark. Without a
+  remote default branch kit cannot tell, and says so once.
 
 The shared store is meant to be committed. If project ignores `.kit/`, add
 `!.kit/shared/`; keep `.kit/*.db` ignored because those are local caches and indexes.

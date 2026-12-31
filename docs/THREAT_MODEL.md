@@ -391,6 +391,10 @@ kit's stance is deterministic defence-in-depth, never model-side "please ignore"
   and a raw `.db` has no author at all, so both keep the strict scan.
 - **Reviewed shared tier.** The curated (team) tier travels with the repo and is
   reviewed like code; the personal tier is 0600 + encrypted at rest/in transit.
+  Recall marks an entry that is not on the remote's default branch as "not reviewed",
+  so one agent cannot hand the next an unseen rule as the team's. A process with the
+  same user can move the remote-tracking ref, so this shows a planted rule; it is not
+  a boundary against a hostile process.
 
 Honest limits: recall is _pull-based_ (the agent is nudged, not forced, to
 search); a same-UID process can still write the local store outside kit (the
