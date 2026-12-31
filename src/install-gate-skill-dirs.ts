@@ -314,11 +314,41 @@ export function skillFolderCopies(
 
 const short = (text: string) => (text.length > 120 ? `${text.slice(0, 117)}...` : text);
 
+const PLAIN_LOOP_ITEM = /^[\w.@%+=-]+$/;
+const UNSEEN_VAR_WRITE = /\b(?:eval|read|mapfile|readarray|getopts|source)\b|(?<=^|[;&|(\s])\.\s/;
+const LOOP_HEADER = /\bfor\s+([A-Za-z_]\w*)\s+in\s+([^;\n]+)[;\n]\s*do\b/g;
+
+/** Loop variables bound strictly to plain, slash-free literal items with no reassignment. */
+function plainLoopVars(command: string): Set<string> {
+  const vars = new Set<string>();
+  if (!command.includes("for ") || UNSEEN_VAR_WRITE.test(command)) return vars;
+  const assigned = new Set([...command.matchAll(/\b([A-Za-z_]\w*)\+?=/g)].map((m) => m[1]!));
+  for (const m of command.matchAll(LOOP_HEADER)) {
+    const name = m[1]!;
+    const items = m[2]!.trim().split(/\s+/).filter(Boolean);
+    if (items.length === 0 || assigned.has(name)) continue;
+    if (items.every((item) => PLAIN_LOOP_ITEM.test(item) && item !== "." && item !== "..")) {
+      vars.add(name);
+    }
+  }
+  return vars;
+}
+
+/** True when every variable in `dest` is a plain loop variable checked via `withVariables`. */
+function isPlainLoopDest(dest: string, loopVars: ReadonlySet<string>): boolean {
+  if (loopVars.size === 0 || !dest.includes("$")) return false;
+  const rest = dest.replace(
+    /\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/g,
+    (_, a?: string, b?: string) => (loopVars.has((a ?? b)!) ? "" : "$"),
+  );
+  return !/[$`*?[\\]/.test(rest);
+}
+
 /** Why one copy into a skills folder is refused, or null when receipts cover its sources. */
 function copyRefusal(copy: SkillCopy, cwd: string | undefined, ctx: Context): string | null {
   const named = short(copy.named);
   if (copy.into === null) {
-    if (inScriptFile() && (copy.beside || copy.read)) return null;
+    if ((inScriptFile() && copy.beside) || copy.read) return null;
     const reason = `skill install: cannot resolve where \`${named}\` writes, so it may be a skills folder. Use a literal path (fail-closed)`;
     return warnsOnly({ reason, refusal: "untriaged code", unread: true }) ? null : reason;
   }
@@ -339,9 +369,13 @@ export function skillFolderRefusal(
   home = homedir(),
   env: Record<string, string | undefined> = process.env,
 ): string | null {
+  const loopVars =
+    heredocs.expansions.length > 0 ? plainLoopVars(heredocs.command) : new Set<string>();
   for (const text of [heredocs.command, ...heredocs.expansions]) {
     for (const copy of skillFolderCopies(text, cwd, home, env)) {
-      const read = text === heredocs.command && valuesRead(text, copy.dest);
+      const read =
+        text === heredocs.command &&
+        ((inScriptFile() && valuesRead(text, copy.dest)) || isPlainLoopDest(copy.dest, loopVars));
       const found = copyRefusal({ ...copy, read }, cwd, { dirs: copy.dirs, home, env });
       if (found) return found;
     }

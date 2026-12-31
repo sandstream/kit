@@ -796,3 +796,5 @@ hooks-path-read-ok	tamper	allowed	pass	none	kit-2026-12-29-review	git config cor
 hooks-path-unset-refuse	tamper	var	refuse	none	kit-2026-12-29-review	git config --unset core.hooksPath
 skill-dest-known-var-ok	wrappers	allowed	pass	none	kit-2026-12-29-review	S=/tmp/out; cp "$(ls -t a | head -1)" $S/x.png
 skill-dest-computed-var-refuse	wrappers	var	refuse	none	kit-2026-12-29-review	S=$(cat p); cp -r new $S/x
+skill-dest-plain-loop-ok	wrappers	allowed	pass	none	kit-2026-12-29-review	for f in a.png b.png; do cp $f /tmp/$f; done
+skill-dest-loop-traversal-refuse	wrappers	var	refuse	none	kit-2026-12-29-review	for f in a.png ../.claude/skills/x; do cp new /tmp/$f; done
