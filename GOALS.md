@@ -9,7 +9,7 @@ Set by the owner, December 2026. To be reached by **31 January 2027**.
 |---|---|---|
 | kit is not in the way | Fewer than 1 of 100 commands an agent runs is stopped without need | The refusals in kit's audit log in the trial's projects, against the commands in the agents' session logs. A person judges whether a stop was needed. |
 | It works on every platform it ships to | The Linux, Windows and macOS checks are green | `.github/workflows/ci.yml`, `windows.yml` and `macos.yml`. The macOS job runs only the tests it lists; what it does not run is not proven. |
-| It holds outside its own repository | Two of the owner's other projects have run kit for a month | The trial that started in December 2026, on macOS |
+| It holds outside its own repository | Three of the owner's other projects have run kit for a month | The trial that started in December 2026, on macOS |
 
 A needless stop is never fixed by letting a harmful command through. When the two pull apart, the gate
 stays closed and the case goes to the owner.
@@ -18,9 +18,9 @@ stays closed and the case goes to the owner.
 
 | By | Step | Done when |
 |---|---|---|
-| 3 January 2027 | The trial's projects run kit | Two of the owner's other projects have it installed, and its gates have judged real work in both |
+| 3 January 2027 | The trial's projects run kit | Three of the owner's other projects have it installed, and its gates have judged real work in each |
 | 10 January 2027 | The first week is counted | The needless stops and the commands run are known for each project, so there is a share to improve |
-| 31 January 2027 | kit is not in the way | The share is below 1 of 100 in both projects over the last week |
+| 31 January 2027 | kit is not in the way | The share is below 1 of 100 in each project over the last week |
 
 A missed date is said out loud, with the reason. The owner then moves the date or drops the step; an agent
 does neither.
