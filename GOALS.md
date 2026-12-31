@@ -3,16 +3,27 @@
 What success is for kit now. A person sets the goals. An agent weighs an idea against them and does
 not change them; a pull request that does is the owner's to decide.
 
-Set by the owner, December 2026.
+Set by the owner, December 2026. To be reached by **31 January 2027**.
 
 | Goal | Reached when | How it is measured |
 |---|---|---|
 | kit is not in the way | Fewer than 1 of 100 commands an agent runs is stopped without need | Every stop the trial's testers report, and the refusals in kit's audit log. A person judges whether a stop was needed. |
 | It works on every platform it ships to | The Linux, Windows and macOS checks are green | `.github/workflows/ci.yml`, `windows.yml` and `macos.yml`. The macOS job runs only the tests it lists; what it does not run is not proven. |
-| It holds outside its own repository | Outside projects have run kit for a month | The trial that started in December 2026, on macOS and Windows |
+| It holds outside its own repository | At least two outside projects have run kit for a month | The trial that started in December 2026, on macOS and Windows |
 
 A needless stop is never fixed by letting a harmful command through. When the two pull apart, the gate
 stays closed and the case goes to the owner.
+
+## Steps on the way
+
+| By | Step | Done when |
+|---|---|---|
+| 3 January 2027 | Both testers are running kit | One project on macOS and one on Windows have it installed, and each tester has sent a first report |
+| 10 January 2027 | The first week is counted | The needless stops and the commands run are known for each tester, so there is a share to improve |
+| 31 January 2027 | kit is not in the way | The share is below 1 of 100 for both testers over the last week |
+
+A missed date is said out loud, with the reason. The owner then moves the date or drops the step; an agent
+does neither.
 
 ## What kit protects
 
@@ -33,7 +44,7 @@ A new gate or check names the one it protects. If it protects none of them, do n
 - Fix real errors and security holes, each with a test that fails first.
 - A new idea waits. Write it down; do not build it.
 
-The owner says when the trial ends and may make an exception.
+The trial ends on 31 January 2027 unless the owner says otherwise. The owner may make an exception.
 
 ## What guides a decision
 
