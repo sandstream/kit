@@ -32,3 +32,12 @@ export function extractText(content: Content): string {
   }
   return "";
 }
+
+/**
+ * SQL that is true for a row (`m`) holding words, not only the markers `extractText` writes for tool
+ * calls and results. Every line of a marker row starts with one, and its last line ends with `]`.
+ */
+export const SAID_SOMETHING_SQL =
+  "NOT ((substr(m.content, 1, 7) = '[Tool: ' OR substr(m.content, 1, 13) = '[Tool Result]')" +
+  " AND substr(m.content, -1) = ']'" +
+  " AND instr(replace(m.content, char(10) || '[Tool', ''), char(10)) = 0)";

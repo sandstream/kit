@@ -24,6 +24,7 @@ import { summarizeTokens } from "./stats.js";
 import { redactSecrets } from "../utils/redactSecrets.js";
 import { secureFile, secureDir } from "../utils/secure-perms.js";
 import { execFts5Sql } from "../utils/sqlite.js";
+import { SAID_SOMETHING_SQL } from "./content.js";
 import { findInjection } from "./injection.js";
 import { evaluateWriteGate, writeGateEnforcing, type WriteGateVerdict } from "./write-gate.js";
 import { DEFAULT_MEMORY_CLASS, disclosableClasses, type MemoryClass } from "./class.js";
@@ -795,12 +796,12 @@ export function recordQuery(db: DatabaseSync, q: QueryLogInput): void {
  * Most-recent messages by wall-clock time (newest first) — the basis for session
  * recovery (re-injecting "where you left off" after a compaction/resume). Unlike
  * searchMessages this needs no query; pass opts.projectPath to scope to one repo.
- * Skips empty-content rows so the recovery block stays signal, not blank tool turns.
+ * Skips rows that are empty or hold only tool-call markers, so the recovery block stays signal.
  */
 export function recentMessages(db: DatabaseSync, opts: SearchOptions = {}): SearchHit[] {
   const limit = opts.limit ?? 10;
   const params: (string | number)[] = [];
-  let where = "m.content IS NOT NULL AND m.content != ''";
+  let where = `m.content IS NOT NULL AND m.content != '' AND ${SAID_SOMETHING_SQL}`;
   if (!opts.includeQuarantined) where += " AND m.quarantined = 0";
   // Same class gate as searchMessages (#348) — see there for the fail-closed rationale.
   // Pushed here so the bound values stay in the WHERE clause's positional order.

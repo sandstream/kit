@@ -83,3 +83,16 @@ it("the session-start brief says how much it shows and leaves a receipt", () => 
   assert.deepEqual([receipt.surface, receipt.session], ["session-start", "from-hook"]);
   assert.deepEqual(receipt.leftOut, { limit: 1, quarantined: 1 });
 });
+
+describe("session start and tool-call markers", () => {
+  it("fills the brief with what was said, not with rows that only mark a tool call", () => {
+    const said = ["the parser drops empty lines", "[Tool: Bash] fails here, why?"];
+    const mixed = "I will run the tests\n[Tool: Bash]";
+    const markers = ["[Tool: Bash]", "[Tool Result]", "[Tool: Read]\n[Tool: mcp__x__y]"];
+    store([...said, mixed, ...markers, ...markers, ...markers]).close();
+    const { context } = recoverSessionStart({ root: dir });
+    for (const text of [...said, "I will run the tests"]) assert.ok(context.includes(text), text);
+    assert.ok(!context.includes("[Tool Result]"), context);
+    assert.match(context, /Shown: 3 of 3 messages/);
+  });
+});
