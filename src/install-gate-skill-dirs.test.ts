@@ -143,6 +143,7 @@ describe("gate-bash: a clone or copy into a skills folder is an install", () => 
     for (const command of [
       `S=${out}; cp "$(ls -t my-skill | head -1)" $S/x.png`,
       `S=${out}; cp -r my-skill "$S/copy"`,
+      "for f in a.png b.png; do cp $f /tmp/$f; done",
     ]) {
       assert.equal(await refused(command), null, command);
     }
@@ -150,6 +151,8 @@ describe("gate-bash: a clone or copy into a skills folder is an install", () => 
       "S=~/.claude; cp -r my-skill $S/skills/x",
       "S=~/.claude/skills; cp -r my-skill $S/x",
       "for f in a.png ~/.claude/skills/x; do cp my-skill $f; done",
+      "for f in a.png ../.claude/skills/x; do cp my-skill /tmp/$f; done",
+      "for f in a.png b.png; do f=~/.claude/skills/x; cp my-skill /tmp/$f; done",
       "S=/tmp; cp -r my-skill $S/../.claude/skills/x",
       "S=$(cat p); cp -r my-skill $S/x",
       "cp -r my-skill /tmp/$KIT_UNSET_DIR",

@@ -64,6 +64,17 @@ class B {
     );
   });
 
+  it("reads two controllers whose classes close on their own line", () => {
+    const source = (second: string) =>
+      `@Controller("a") export class A { @Get("x") a() {} }\n${second}@Controller("b") export class B { @Get("y") b() {} }\n`;
+    assert.deepEqual(shown(source("")), ["GET /a/x", "GET /b/y"]);
+    const guarded = nestRoutes("a.ts", IMPORT + source("@UseGuards(G)\n"));
+    assert.deepEqual(
+      guarded.map((r) => r.contextGuards),
+      [[], ["controller: G"]],
+    );
+  });
+
   it("reads nothing without the NestJS import", () => {
     assert.deepEqual(nestRoutes("a.ts", '@Controller("x") class A { @Get() a() {} }'), []);
   });

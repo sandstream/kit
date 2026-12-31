@@ -55,6 +55,11 @@ describe("dead references in instruction files", () => {
     assert.equal(row?.severity, "low");
   });
 
+  it("reads a script name at the end of a sentence without the full stop", (t) => {
+    const root = project(t, { ...BASE, "AGENTS.md": "Then npm run lint.\nOr npm run gone.\n" });
+    assert.deepEqual(dead(root), ["AGENTS.md:2 npm run gone script"]);
+  });
+
   it("leaves rule lines to the rule row, so nothing is listed twice", (t) => {
     const root = project(t, { ...BASE, "AGENTS.md": "Always update `src/schema.ts`.\n" });
     assert.deepEqual(dead(root), []);

@@ -78,3 +78,15 @@ it("droid import adapter: parses user and assistant jsonl turns idempotently", (
     assert.equal(batch.messages[1]?.content, "Build succeeded.");
   });
 });
+
+it("droid import adapter: reads the role when type names the kind of record", () => {
+  withTempDir((dir) => {
+    const proj = join(dir, "hash-a");
+    mkdirSync(proj, { recursive: true });
+    const line = { type: "message", message: { role: "user", content: "hello" } };
+    writeFileSync(join(proj, "s.jsonl"), `${JSON.stringify(line)}\n`);
+    const res = droidImportAdapter.read({ sourceDir: dir });
+    assert.equal(res.status, "ok");
+    if (res.status === "ok") assert.equal(res.sessions[0]?.messages[0]?.role, "user");
+  });
+});

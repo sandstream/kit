@@ -110,7 +110,13 @@ interface Found {
 
 function deadScripts(lines: Line[], ctx: Lookup): Found {
   const asked = lines.flatMap((l) =>
-    [...l.text.matchAll(RUN_SCRIPT)].map((m) => ({ l, script: m[1]!, token: m[0] })),
+    [...l.text.matchAll(RUN_SCRIPT)]
+      .map((m) => ({ l, script: m[1]!, token: m[0] }))
+      .map((a) => ({
+        ...a,
+        script: a.script.replace(/\.+$/, ""),
+        token: a.token.replace(/\.+$/, ""),
+      })),
   );
   const names = asked.length ? scriptNames(ctx) : null;
   if (!names) return { checked: 0, dead: [] };
@@ -158,7 +164,9 @@ function once(dead: DeadReference[]): DeadReference[] {
 /** Dead references on every line `scanConstraints` does not read, over the files loaded at start. */
 export function scanReferences(root: string, tree: Lookup): ReferenceScan {
   const ctx: Lookup = { ...tree, incomplete: [...tree.incomplete] };
-  const files = discoverInstructionFiles(root).files.filter((f) => !ON_DEMAND.test(f));
+  const found = discoverInstructionFiles(root);
+  ctx.incomplete.push(...found.coverageGaps.map((g) => `${g.path} (${g.reason})`));
+  const files = found.files.filter((f) => !ON_DEMAND.test(f));
   const lines: Line[] = [];
   for (const file of files) {
     const text = readInstructionFile(join(root, ...file.split("/")));
