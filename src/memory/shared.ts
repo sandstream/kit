@@ -23,6 +23,7 @@ import { findInjection } from "./injection.js";
 import { identityId, verifySignature, localPublicKeys } from "../identity.js";
 import { resolveKeyStore, assertHardwareIdentity, hardwareRequired } from "../keystore/index.js";
 import { policySignersMap, hasPolicyAnchor } from "../policy-trust.js";
+import { parseEntries, reviewedTier } from "./share-review.js";
 
 export type SharedKind =
   | "decision"
@@ -86,6 +87,8 @@ export interface SharedEntry {
   kid?: string;
   /** Base64 Ed25519 signature over the canonical content (excludes kid/sig itself). */
   sig?: string;
+  /** Set by `readShared`, never stored: this entry is not on the remote's default branch. */
+  unreviewed?: true;
 }
 
 export interface ShareInput {
@@ -248,17 +251,25 @@ export function recallSafeShared(
 export function readShared(root: string): SharedEntry[] {
   const path = getSharedPath(root);
   if (!existsSync(path)) return [];
-  const out: SharedEntry[] = [];
-  for (const line of readFileSync(path, "utf8").split("\n")) {
-    const t = line.trim();
-    if (!t) continue;
-    try {
-      out.push(JSON.parse(t) as SharedEntry);
-    } catch {
-      // skip malformed lines, keep the rest readable
-    }
-  }
-  return out;
+  const entries = parseEntries<SharedEntry>(readFileSync(path, "utf8"));
+  const reviewed = reviewedTier<SharedEntry>(root);
+  return entries.map((entry) => {
+    const mark = reviewed.known && !reviewed.has(entry);
+    delete entry.unreviewed; // a stored value is the writer's word
+    return mark ? { ...entry, unreviewed: true } : entry;
+  });
+}
+
+/** Reviewed entries that this checkout changed or removed: the text the team agreed on. */
+export function changedReviewed(root: string): SharedEntry[] {
+  const { base } = reviewedTier<SharedEntry>(root);
+  if (!base.length) return [];
+  const path = getSharedPath(root);
+  const now = existsSync(path) ? parseEntries<SharedEntry>(readFileSync(path, "utf8")) : [];
+  const kept = new Set(now.map((entry) => JSON.stringify(entry)));
+  return base.filter(
+    (entry) => !kept.has(JSON.stringify(entry)) && effectiveStatus(entry, base) === "active",
+  );
 }
 
 /**
@@ -378,13 +389,14 @@ export function searchShared(root: string, query: string): SharedEntry[] {
  * `status` field wins; otherwise an entry is `superseded`/`reversed` if a LATER
  * entry points at it (deny-by-default toward "active": only an unreferenced,
  * unmarked entry is active). `reverses` outranks `supersedes` if both reference it.
- * Pure — the surfacing layer decides what to show; kit never auto-decides relevance.
+ * An unreviewed entry cannot retire a reviewed one: the reviewed rule stands until the change is
+ * merged. Pure — the surfacing layer decides what to show; kit never auto-decides relevance.
  */
 export function effectiveStatus(entry: SharedEntry, all: SharedEntry[]): SharedStatus {
   if (entry.status === "superseded" || entry.status === "reversed") return entry.status;
   let result: SharedStatus = "active";
   for (const e of all) {
-    if (e.id === entry.id) continue;
+    if (e.id === entry.id || (e.unreviewed && !entry.unreviewed)) continue;
     if (e.reverses === entry.id) return "reversed";
     if (e.supersedes === entry.id) result = "superseded";
   }
@@ -394,9 +406,14 @@ export function effectiveStatus(entry: SharedEntry, all: SharedEntry[]): SharedS
 /**
  * Recall priority by origin (lower = surfaced first): an operator's explicit statement
  * outranks something kit derived, which outranks a weak inference. Absent provenance ⇒
- * `operator` (a human promoted the entry). Pure — surfacing sorts by this, then recency.
+ * `operator` (a human promoted the entry). An unreviewed entry comes after every reviewed one,
+ * whatever origin it claims. Pure — surfacing sorts by this, then recency.
  */
 export function provenanceRank(entry: SharedEntry): number {
+  return originRank(entry) + (entry.unreviewed ? 3 : 0);
+}
+
+function originRank(entry: SharedEntry): number {
   switch (entry.provenance ?? "operator") {
     case "operator":
       return 0;

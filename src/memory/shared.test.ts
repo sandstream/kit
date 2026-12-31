@@ -654,13 +654,10 @@ describe("shared memory — queryArea (area lookup)", () => {
     });
   });
 
-  it("throws on a JSON `null` line (documents current behaviour, not a wish)", () => {
+  it("skips a line that is JSON but not an entry", () => {
     withRoot((r) => {
       seed(r, ["null", JSON.stringify(entry({ area: "core" }))]);
-      // readShared skips UNPARSEABLE lines but keeps a parseable `null`, so the
-      // `e.area` read below dereferences null. Pinned as-is: hardening readShared to
-      // drop non-objects would be an improvement, and would require updating this test.
-      assert.throws(() => queryArea(r, "core"), TypeError);
+      assert.equal(queryArea(r, "core").length, 1);
     });
   });
 });
