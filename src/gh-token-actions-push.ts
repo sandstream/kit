@@ -23,24 +23,42 @@ const REF = new RegExp(`${REPO}git\\/refs\\/heads\\/(?:main|master)$`);
 const NEW_REF = new RegExp(`${REPO}git\\/refs$`);
 const CONTENTS = new RegExp(`${REPO}contents\\/.`);
 
-const field = (fields: readonly string[], name: string): string | undefined =>
-  fields.find((f) => f.startsWith(`${name}=`))?.slice(name.length + 1);
+/** An argument without the scheme, host and leading `/` that may stand before the endpoint. */
+const ADDRESS = /^(?:https?:\/\/[^/]+)?\/*(.*)$/is;
+
+/** Every value given for a field: `gh` sends the last of a repeated name, and any of them counts here. */
+const values = (fields: readonly string[], name: string): string[] =>
+  fields.filter((f) => f.startsWith(`${name}=`)).map((f) => f.slice(name.length + 1));
+
+/** No branch named, or one that is, or may be, the default one. */
+const mayBeDefault = (branches: readonly string[]): boolean =>
+  branches.length === 0 || branches.some((b) => b === "" || DEFAULT.test(b));
 
 /** Whether a non-GET REST request changes the default branch. */
 export function apiPushesDefault({ endpoint, method, fields, args }: ApiRequest): boolean {
   if (REF.test(endpoint)) return method !== "DELETE"; // a delete has a refusal of its own
-  if (NEW_REF.test(endpoint)) return DEFAULT.test(field(fields, "ref") ?? "");
+  if (NEW_REF.test(endpoint)) return values(fields, "ref").some((ref) => DEFAULT.test(ref));
   if (!CONTENTS.test(endpoint)) return false;
-  const query = args.map((a) => /[?&]branch=([^&#]+)/.exec(a)?.[1]).find(Boolean);
-  const branch = field(fields, "branch") ?? query;
-  return branch === undefined || DEFAULT.test(branch);
+  // Only the address has a query: the same text in a commit message names no branch.
+  const address = args.find((a) => ADDRESS.exec(a)?.[1]?.startsWith(endpoint)) ?? "";
+  const query = /[?&]branch=([^&#]*)/.exec(address)?.[1];
+  return mayBeDefault([...values(fields, "branch"), ...(query === undefined ? [] : [query])]);
+}
+
+/** The branches one mutation names; a GraphQL variable (`$b`, without quotes) is read from the fields. */
+function namedBranches(mutation: string, args: readonly string[]): string[] {
+  const names = mutation.matchAll(
+    /\b(?:branchName|branch)["'\\]*\s*[:=]\s*(["'\\]*)([^\s"'\\,{})]+)/g,
+  );
+  return [...names].flatMap(([, quote, name]) =>
+    quote === "" && name!.startsWith("$") ? values(args, name!.slice(1)) : [name!],
+  );
 }
 
 /** Whether a GraphQL request commits to, or moves, a branch that is or may be the default one. */
 export function graphqlPushesDefault(args: readonly string[]): boolean {
   const text = args.join("\n");
   if (/\bupdateRefs?\b/.test(text)) return true;
-  if (!/\bcreateCommitOnBranch\b/.test(text)) return false;
-  const named = /\b(?:branchName|branch)["']?\s*[:=]\s*["']?([^\s"',{})]+)/.exec(text)?.[1];
-  return named === undefined || DEFAULT.test(named);
+  const [, ...mutations] = text.split(/\bcreateCommitOnBranch\b/);
+  return mutations.some((mutation) => mayBeDefault(namedBranches(mutation, args)));
 }

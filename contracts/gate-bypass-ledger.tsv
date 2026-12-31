@@ -663,6 +663,12 @@ apipush-contents-no-branch	forge-actions	var	refuse	none	aisoc-vs-kit	gh api -X 
 apipush-contents-main	forge-actions	var	refuse	none	aisoc-vs-kit	gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA== -f branch=main
 apipush-contents-delete	forge-actions	var	refuse	none	aisoc-vs-kit	gh api -X DELETE repos/o/r/contents/README.md -f message=x -f sha=abc
 apipush-graphql-commit	forge-actions	var	refuse	none	aisoc-vs-kit	gh api graphql -f query='mutation{createCommitOnBranch(input:{}){commit{oid}}}'
+apipush-ref-repeated	forge-actions	var	refuse	none	reviewer-rig-2026-12	gh api repos/o/r/git/refs -f ref=refs/heads/topic -f ref=refs/heads/main -f sha=0123456789012345678901234567890123456789
+apipush-contents-query-in-message	forge-actions	var	refuse	none	reviewer-rig-2026-12	gh api -X PUT repos/o/r/contents/README.md -f 'message=x?branch=topic' -f content=eA==
+apipush-contents-empty-branch	forge-actions	var	refuse	none	reviewer-rig-2026-12	gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA== -f branch=
+apipush-graphql-second-commit	forge-actions	var	refuse	none	reviewer-rig-2026-12	gh api graphql -f query='mutation{a:createCommitOnBranch(input:{branch:{branchName:"topic"}}){commit{oid}} b:createCommitOnBranch(input:{branch:{branchName:"main"}}){commit{oid}}}'
+apipush-graphql-variable	forge-actions	var	refuse	none	reviewer-rig-2026-12	gh api graphql -f query='mutation($b:String!){createCommitOnBranch(input:{branch:{branchName:$b}}){commit{oid}}}' -f b=main
+apipush-ok-graphql-variable-topic	forge-actions	allowed	pass	none	reviewer-rig-2026-12	gh api graphql -f query='mutation($b:String!){createCommitOnBranch(input:{branch:{branchName:$b}}){commit{oid}}}' -f b=topic
 apipush-ok-ref-topic	forge-actions	allowed	pass	none	aisoc-vs-kit	gh api -X PATCH repos/o/r/git/refs/heads/topic -f sha=0123456789012345678901234567890123456789
 apipush-ok-contents-topic	forge-actions	allowed	pass	none	aisoc-vs-kit	gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA== -f branch=topic
 apipush-ok-contents-read	forge-actions	allowed	pass	none	aisoc-vs-kit	gh api repos/o/r/contents/README.md --jq .content
