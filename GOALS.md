@@ -14,6 +14,19 @@ Set by the owner, December 2026.
 A needless stop is never fixed by letting a harmful command through. When the two pull apart, the gate
 stays closed and the case goes to the owner.
 
+## What kit protects
+
+Ask who is really harmed if the protection fails, not only how sensitive the information is.
+
+| kit protects | The question |
+|---|---|
+| Control | Who can act as you, move money, or change production? |
+| Integrity | Is the data still true? A record changed without anyone noticing can be worse than a leaked one. |
+| Continuity | Can you keep working, and recover, when something breaks? That includes when kit itself is gone. |
+| People | Some things cannot be changed after a leak: health data, a protected identity, a private conversation. |
+
+A new gate or check names the one it protects. If it protects none of them, do not build it.
+
 ## Until the trial ends
 
 - Fix what the testers hit.
