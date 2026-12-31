@@ -13,13 +13,19 @@ export function defaultProvenance(env: NodeJS.ProcessEnv): SharedProvenance {
 }
 
 /** The author as recall shows it; an entry no person stated says so next to the name. */
-export function authorLabel(entry: Pick<SharedEntry, "author" | "provenance">): string {
+export function authorLabel(
+  entry: Pick<SharedEntry, "author" | "provenance" | "unreviewed">,
+): string {
   return `${entry.author}${originMark(entry)}`;
 }
 
-/** The same mark for the briefs that show no author: empty for an entry a person stated. */
-export function originMark(entry: Pick<SharedEntry, "provenance">): string {
-  return (entry.provenance ?? "operator") === "operator" ? "" : " (not stated by a person)";
+/** The same mark for the briefs that show no author: empty for a reviewed entry a person stated. */
+export function originMark(entry: Pick<SharedEntry, "provenance" | "unreviewed">): string {
+  const marks = [
+    ...((entry.provenance ?? "operator") === "operator" ? [] : ["not stated by a person"]),
+    ...(entry.unreviewed ? ["not reviewed"] : []),
+  ];
+  return marks.length ? ` (${marks.join("; ")})` : "";
 }
 
 /** What `kit memory share` tells an agent whose entry was stored as derived by default. */
