@@ -1,0 +1,9 @@
+name: "kit CodeQL config"
+
+# Keep CodeQL focused on shipped code and scripts rather than unit test fixtures.
+paths-ignore:
+  - "**/*.test.ts"
+  - "**/*.test.js"
+  - "**/*.test.mjs"
+  - "**/*.test-support.ts"
+  - "**/*.test-support.js"
