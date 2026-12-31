@@ -41,9 +41,9 @@ function getDroidProjectsDir(override?: string): string {
 }
 
 function roleOf(rec: DroidRecord): "user" | "assistant" | null {
-  const raw = rec.type ?? rec.message?.role ?? rec.role ?? "";
-  if (raw === "user") return "user";
-  return raw === "assistant" ? "assistant" : null;
+  const isRole = (r: unknown): r is "user" | "assistant" => r === "user" || r === "assistant";
+  // `type` can name the kind of record ("message") instead of who wrote it.
+  return [rec.message?.role, rec.role, rec.type].find(isRole) ?? null;
 }
 
 function contentOf(rec: DroidRecord): string {

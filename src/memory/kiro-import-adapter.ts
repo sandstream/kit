@@ -2,7 +2,7 @@
  * AWS Kiro CLI transcript import adapter (modules plan, phase 4k).
  *
  * Implements the memory-owned `ImportAdapter` contract without exposing raw
- * SQLite writes. Reads `conversations` (or `conversations_v2`) from
+ * SQLite writes. Reads `conversations_v2` (or the older `conversations`) from
  * `kiro-cli/data.sqlite3` read-only and explicitly reports
  * `supportsToolCapture: false`.
  */
@@ -120,7 +120,7 @@ function queryKiroRows(
 ):
   | { ok: true; rows: { key: string; value: string }[] }
   | { ok: false; result: ImportAdapterResult } {
-  for (const table of ["conversations", "conversations_v2"]) {
+  for (const table of ["conversations_v2", "conversations"]) {
     try {
       const rows = src.prepare(`SELECT key, value FROM ${table}`).all() as unknown as {
         key: string;

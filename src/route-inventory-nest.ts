@@ -91,7 +91,12 @@ export function nestRoutes(file: string, source: string): RawRoute[] {
   const text = blankJsComments(source);
   const controllers = [...text.matchAll(CONTROLLER)].map((m) => m.index);
   // The class's other decorators can stand before `@Controller`, after the class before it.
-  const cuts = controllers.map((at, i) => (i === 0 ? 0 : text.lastIndexOf("\n}", at) + 2));
+  const cuts = controllers.map((at, i) => {
+    if (i === 0) return 0;
+    const ownLine = text.lastIndexOf("\n}", at);
+    // A class written on one line closes there, so the last `}` before this controller ends it.
+    return ownLine > controllers[i - 1]! ? ownLine + 2 : text.lastIndexOf("}\n", at) + 1 || at;
+  });
   return cuts.flatMap((cut, i) =>
     controllerRoutes(text.slice(cut, cuts[i + 1] ?? text.length), cut, file, text),
   );

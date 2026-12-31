@@ -85,3 +85,15 @@ it("kiro import adapter: reads conversations_v2 idempotently", () => {
     assert.equal(batch.messages[1]?.content, "All tests pass.");
   });
 });
+
+it("kiro import adapter: reads the newer table when the old one was left behind", () => {
+  withTempDir((dir) => {
+    const dbPath = join(dir, "data.sqlite3");
+    const said = (text: string) => JSON.stringify({ history: [{ user: text }] });
+    createKiroDb(dbPath, "conversations", [["/repo", said("old")]]);
+    createKiroDb(dbPath, "conversations_v2", [["/repo", said("new")]]);
+    const res = kiroImportAdapter.read({ sourceDir: dbPath });
+    assert.equal(res.status, "ok");
+    if (res.status === "ok") assert.equal(res.sessions[0]?.messages[0]?.content, "new");
+  });
+});
