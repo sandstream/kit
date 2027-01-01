@@ -8,7 +8,11 @@
  */
 import { isReadOnlyMode, refuseWrite } from "../read-only-mode.js";
 import { publishProofBundle, resolveProofKeyArg } from "../proof-folder.js";
-import { formatCompanyProofOverview, readCompanyProofOverview } from "../proof-overview.js";
+import {
+  formatCompanyProofOverview,
+  readCompanyProofOverview,
+  trustedProofKeysFile,
+} from "../proof-overview.js";
 import { getKitVersionSync } from "../update-check.js";
 import { flagValue, hasFlag } from "../utils/flags.js";
 
@@ -62,6 +66,9 @@ function runOverview(argv: string[], json: boolean): boolean {
   const maxAgeDays = rawMaxAge !== undefined ? Number(rawMaxAge) : undefined;
   const overview = readCompanyProofOverview(companyDir, {
     expectedKey: resolveProofKeyArg(flagValue(argv, "--key")),
+    trustedKeysFile: trustedProofKeysFile(
+      process.env.KIT_IDENTITY_DIR || process.env.KIT_AUDIT_ANCHOR_DIR || undefined,
+    ),
     maxAgeDays,
   });
   console.log(json ? JSON.stringify(overview, null, 2) : formatCompanyProofOverview(overview));

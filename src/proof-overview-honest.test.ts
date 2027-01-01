@@ -70,7 +70,7 @@ function withCompany(run: (c: Company) => void): void {
   const proofFile = join(root, "proofs.jsonl");
   for (const d of [dir, repo]) mkdirSync(d);
   const key = ed25519Fingerprint(loadOrCreateIdentity(identityDir).identity.publicKey);
-  writeFileSync(join(dir, "trusted-keys.json"), JSON.stringify({ keys: [key] }));
+  writeFileSync(join(root, "reader-keys.json"), JSON.stringify({ keys: [key] }));
   const at = { file: proofFile, cwd: repo, home: root, env: {}, kitVersion: KIT, nowMs: T0 };
   const payload = { hook_event_name: "PreToolUse", permission_mode: "default" };
   recordGateProbeRefusal(issueGateProbe(at).code, { ...at, payload });
@@ -92,7 +92,11 @@ function withCompany(run: (c: Company) => void): void {
           nowMs: T0,
         }).path;
       },
-      status: () => readCompanyProofOverview(dir, { nowMs: T0 + 1000 }).entries[0]!,
+      status: () =>
+        readCompanyProofOverview(dir, {
+          trustedKeysFile: join(root, "reader-keys.json"),
+          nowMs: T0 + 1000,
+        }).entries[0]!,
     });
   } finally {
     rmTemp(root);
@@ -158,7 +162,10 @@ describe("company overview: files others can write", () => {
     withCompany((c) => {
       const good = c.publish();
       writeFileSync(join(dirname(good), "zz.json"), "null");
-      const entries = readCompanyProofOverview(c.dir, { nowMs: T0 + 1000 }).entries;
+      const entries = readCompanyProofOverview(c.dir, {
+        trustedKeysFile: join(dirname(c.dir), "reader-keys.json"),
+        nowMs: T0 + 1000,
+      }).entries;
       assert.deepEqual(
         entries.map((e) => e.status),
         ["ok", "unverifiable"],
@@ -171,7 +178,12 @@ describe("company overview: files others can write", () => {
       mkdirSync(bad, { recursive: true });
       const project = "p\u001b[2K\r\n  ✓ ok  mac · o/r";
       writeFileSync(join(bad, "x.json"), JSON.stringify({ machine: "m", project }));
-      const text = formatCompanyProofOverview(readCompanyProofOverview(c.dir, { nowMs: T0 }));
+      const text = formatCompanyProofOverview(
+        readCompanyProofOverview(c.dir, {
+          trustedKeysFile: join(dirname(c.dir), "reader-keys.json"),
+          nowMs: T0,
+        }),
+      );
       assert.ok(!text.includes("\u001b") && !text.includes("\r"));
       assert.equal(text.split("\n").filter((l) => l.startsWith("  ✓ ok")).length, 0);
     }));
@@ -195,4 +207,17 @@ describe("company overview: files others can write", () => {
         );
       }),
   );
+
+  it("does not trust a key that someone added to a list inside the folder", () =>
+    withCompany((c) => {
+      const path = c.publish();
+      const { public_key } = JSON.parse(readFileSync(path, "utf8")) as { public_key: string };
+      writeFileSync(join(c.dir, "trusted-keys.json"), JSON.stringify({ keys: [public_key] }));
+      const trustedKeysFile = join(dirname(c.dir), "none.json");
+      const overview = readCompanyProofOverview(c.dir, { nowMs: T0 + 1000, trustedKeysFile });
+      assert.equal(overview.entries[0]?.status, "unverifiable");
+      const text = formatCompanyProofOverview(overview);
+      assert.match(text, /trusted-keys\.json is not used/);
+      assert.ok(text.includes(ed25519Fingerprint(public_key)), "shows the key to compare");
+    }));
 });

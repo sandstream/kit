@@ -6,16 +6,25 @@
  * receipt is always shown as that — never as ok. Zero server, zero network calls.
  */
 import { createPublicKey } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { ed25519Fingerprint, expectedKeyToFingerprint } from "./check-attestation.js";
 import { sanitizeDisplayText } from "./display-text.js";
 import { CLOCK_SKEW_MS } from "./gate-probe-status.js";
-import { identityId, verifySignature } from "./identity.js";
+import { identityDir, identityId, verifySignature } from "./identity.js";
 import { PROOF_BUNDLE_SCHEMA, type SignedCompanyProofBundle } from "./proof-folder.js";
 import { verifyReviewReceipt, type SignedReviewReceipt } from "./review-receipt.js";
 
 const DEFAULT_MAX_AGE_DAYS = 7;
+
+/**
+ * The reader's own list of computers to trust, `{ "keys": ["<fingerprint or PEM>"] }`. It lives with
+ * the reader and not in the company folder: whoever can write a bundle there could otherwise add
+ * their own key beside it and be shown as ok.
+ */
+export function trustedProofKeysFile(dir?: string): string {
+  return join(identityDir(dir), "proof-trusted-keys.json");
+}
 
 export type CompanyReceiptStatus = "valid" | "missing" | "stale" | "unverifiable";
 export type CompanyEntryStatus = "ok" | "gaps" | "stale" | "missing" | "unverifiable";
@@ -37,16 +46,22 @@ export interface CompanyProofOverview {
   generated_at: string;
   max_age_days: number;
   trusted_keys: number;
+  /** The reader's list that decided which computers are trusted. */
+  trusted_keys_file: string;
+  /** The company folder holds a list of its own, which is not used. */
+  ignored_folder_list: boolean;
   entries: CompanyProofEntry[];
 }
 
 export interface ReadCompanyOverviewOptions {
   expectedKey?: string;
+  /** Defaults to the reader's own list (`trustedProofKeysFile`). */
+  trustedKeysFile?: string;
   maxAgeDays?: number;
   nowMs?: number;
 }
 
-function loadTrustedFingerprints(companyDir: string, expectedKey?: string): Set<string> {
+function loadTrustedFingerprints(file: string, expectedKey?: string): Set<string> {
   const fps = new Set<string>();
   const addRaw = (raw: unknown) => {
     if (typeof raw !== "string") return;
@@ -55,14 +70,14 @@ function loadTrustedFingerprints(companyDir: string, expectedKey?: string): Set<
   };
   addRaw(expectedKey);
   try {
-    const parsed = JSON.parse(readFileSync(join(companyDir, "trusted-keys.json"), "utf8")) as {
+    const parsed = JSON.parse(readFileSync(file, "utf8")) as {
       keys?: unknown;
     };
     if (Array.isArray(parsed.keys)) {
       for (const item of parsed.keys) addRaw(item);
     }
   } catch {
-    /* absent or unreadable trusted-keys.json => zero trusted keys (nothing verifies as ok) */
+    /* absent or unreadable list => zero trusted keys (nothing verifies as ok) */
   }
   return fps;
 }
@@ -118,7 +133,11 @@ function verifyBundleSignature(
     return { ok: false, fingerprint: fp, reason: "bundle signature is invalid" };
   }
   if (trusted.size === 0 || !trusted.has(fp)) {
-    return { ok: false, fingerprint: fp, reason: "bundle signer key is not in trusted-keys.json" };
+    return {
+      ok: false,
+      fingerprint: fp,
+      reason: "this computer's key is not in your list of trusted computers",
+    };
   }
   return { ok: true, fingerprint: fp };
 }
@@ -314,7 +333,8 @@ export function readCompanyProofOverview(
       ? opts.maxAgeDays
       : DEFAULT_MAX_AGE_DAYS;
   const maxAgeMs = maxAgeDays * 86_400_000;
-  const trusted = loadTrustedFingerprints(dir, opts.expectedKey);
+  const trustedKeysFile = opts.trustedKeysFile ?? trustedProofKeysFile();
+  const trusted = loadTrustedFingerprints(trustedKeysFile, opts.expectedKey);
   const entries = listBundleFiles(dir).map((file) =>
     evaluateBundleFile(dir, file, trusted, nowMs, maxAgeMs),
   );
@@ -323,6 +343,8 @@ export function readCompanyProofOverview(
     generated_at: new Date(nowMs).toISOString(),
     max_age_days: maxAgeDays,
     trusted_keys: trusted.size,
+    trusted_keys_file: trustedKeysFile,
+    ignored_folder_list: existsSync(join(dir, "trusted-keys.json")),
     entries,
   };
 }
@@ -348,6 +370,17 @@ export function formatCompanyProofOverview(overview: CompanyProofOverview): stri
       `  ${BADGE[e.status]}  ${sanitizeDisplayText(e.machine)} · ${sanitizeDisplayText(e.project)} · receipt: ${e.receipt_status} · last proof: ${e.last_proof_at ?? "never"}`,
     );
     for (const gap of e.gaps) lines.push(`      - ${sanitizeDisplayText(gap)}`);
+    if (e.status === "unverifiable" && e.signer_fingerprint) {
+      lines.push(`      key: ${e.signer_fingerprint}`);
+    }
+  }
+  lines.push(
+    `Trusted computers come from ${overview.trusted_keys_file}. Compare a key with its owner before you add it.`,
+  );
+  if (overview.ignored_folder_list) {
+    lines.push(
+      "The folder's own trusted-keys.json is not used: anyone who can write there can change it.",
+    );
   }
   return lines.join("\n");
 }
