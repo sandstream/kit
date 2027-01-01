@@ -4,8 +4,19 @@
  *
  * Keeps zero imports of `cli.ts`, `node:sqlite`, or `zod` so `dist/gate.js` stays slim.
  */
-import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  appendFileSync,
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { claudeConfigHome, type HarnessEnv } from "./claude-config-home.js";
@@ -32,10 +43,16 @@ export type ProbeHarness =
 
 export interface ProbeContext {
   harness: ProbeHarness;
+  /** Program or host running the agent (e.g. t3-code, vscode, cursor, ghostty, unknown). */
+  program?: string;
   folder: string;
   config_folder: string;
   kit_version: string;
   timestamp: string;
+  /** SHA-256 fingerprint of active hook files when the event was recorded. */
+  hook_hash?: string;
+  /** SHA-256 fingerprint of config files in `config_folder` when the event was recorded. */
+  settings_hash?: string;
 }
 
 export type GateProbeRecord =
@@ -179,7 +196,41 @@ const REPO_CONFIG_DIRS: Partial<Record<ProbeHarness, readonly string[]>> = {
   copilot: [".github", "hooks"],
 };
 
-function configFolderFor(
+const CONFIG_FILE_RE = /\.(json|toml|ya?ml|conf|sh|m?js|cmd|ps1)$/i;
+const MAX_HASH_BYTES = 262_144;
+
+const TERM_PROGRAM_MAP: Record<string, string> = {
+  vscode: "vscode",
+  cursor: "cursor",
+  apple_terminal: "terminal",
+  "iterm.app": "iterm",
+  ghostty: "ghostty",
+  warpterminal: "warp",
+  wezterm: "wezterm",
+};
+
+/** Best-effort host program name from environment (pure, never spawns a process). */
+export function detectProbeProgram(env: HarnessEnv = process.env): string {
+  if (
+    nonEmptyEnv(env, "T3_CODE") ||
+    nonEmptyEnv(env, "T3_ACP_MCP_NODE") ||
+    nonEmptyEnv(env, "T3_THREAD_ID")
+  ) {
+    return "t3-code";
+  }
+  if (nonEmptyEnv(env, "CURSOR_AGENT") || nonEmptyEnv(env, "CURSOR_TRACE_ID")) return "cursor";
+  const term = nonEmptyEnv(env, "TERM_PROGRAM").toLowerCase();
+  if (term) {
+    const mapped = TERM_PROGRAM_MAP[term];
+    if (mapped) return mapped;
+    const clean = term.replace(/[^a-z0-9._-]/g, "").slice(0, 32);
+    if (clean) return clean;
+  }
+  if (nonEmptyEnv(env, "VSCODE_PID") || nonEmptyEnv(env, "VSCODE_IPC_HOOK_CLI")) return "vscode";
+  return "unknown";
+}
+
+export function configFolderForHarness(
   harness: ProbeHarness,
   folder: string,
   home: string,
@@ -195,21 +246,122 @@ function configFolderFor(
   return rel ? join(folder, ...rel) : "";
 }
 
+function rawHookCandidates(harness: ProbeHarness, folder: string, configFolder: string): string[] {
+  const repoFiles: Partial<Record<ProbeHarness, string[]>> = {
+    "claude-code": [
+      join(folder, ".claude", "settings.json"),
+      join(folder, ".claude", "settings.local.json"),
+    ],
+    codex: [join(folder, ".codex", "hooks.json"), join(folder, ".codex", "config.toml")],
+    antigravity: [join(folder, ".agents", "hooks.json")],
+  };
+  const cfgFiles: Partial<Record<ProbeHarness, string[]>> = {
+    "claude-code": ["settings.json"],
+    codex: ["hooks.json", "config.toml"],
+    antigravity: ["hooks.json"],
+    gemini: ["settings.json"],
+    cursor: ["hooks.json"],
+    cline: ["hooks.json"],
+    copilot: ["hooks.json"],
+  };
+  const list = [...(repoFiles[harness] ?? [])];
+  if (configFolder) {
+    for (const rel of cfgFiles[harness] ?? []) list.push(join(configFolder, rel));
+  }
+  return list;
+}
+
+function hookFilesForHarness(
+  harness: ProbeHarness,
+  folder: string,
+  configFolder: string,
+): string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const p of rawHookCandidates(harness, folder, configFolder)) {
+    const abs = resolve(p);
+    const key = abs.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(abs);
+    }
+  }
+  return unique.sort();
+}
+
+function hashOptionalFile(hash: ReturnType<typeof createHash>, filePath: string): void {
+  hash.update(filePath);
+  hash.update("\0");
+  let fd: number | undefined;
+  try {
+    fd = openSync(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const info = fstatSync(fd);
+    if (info.isFile() && info.size <= MAX_HASH_BYTES) {
+      const content = readFileSync(fd);
+      hash.update("file:");
+      hash.update(content);
+    } else {
+      hash.update(`nonregular:${info.size}`);
+    }
+  } catch {
+    hash.update("missing");
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  hash.update("\0");
+}
+
+/** Deterministic SHA-256 fingerprint of the hook file(s) governing `harness` in `folder`. */
+export function fingerprintHookFiles(
+  harness: ProbeHarness,
+  folder: string,
+  configFolder: string,
+): string {
+  const hash = createHash("sha256");
+  hash.update(`hooks:${harness}\0`);
+  for (const filePath of hookFilesForHarness(harness, folder, configFolder)) {
+    hashOptionalFile(hash, filePath);
+  }
+  return hash.digest("hex");
+}
+
+/** Deterministic SHA-256 fingerprint of top-level config files inside `configFolder`. */
+export function fingerprintSettingsFolder(configFolder: string): string {
+  const hash = createHash("sha256");
+  if (!configFolder) return hash.update("settings:none").digest("hex");
+  try {
+    const names = readdirSync(configFolder)
+      .filter((name) => CONFIG_FILE_RE.test(name))
+      .sort();
+    hash.update(`settings:${names.length}\0`);
+    for (const name of names) {
+      hashOptionalFile(hash, join(configFolder, name));
+    }
+  } catch {
+    hash.update("settings:absent");
+  }
+  return hash.digest("hex");
+}
+
 export function detectProbeContext(input: ProbeContextInput = {}): ProbeContext {
   const env = input.env ?? process.env;
   const home = input.home ?? homedir();
   const folder = realFolder(input.cwd ?? process.cwd());
   const harness = detectHarness(input.format ?? "", input.payload, env);
+  const config_folder = configFolderForHarness(harness, folder, home, env);
   return {
     harness,
+    program: detectProbeProgram(env),
     folder,
-    config_folder: configFolderFor(harness, folder, home, env),
+    config_folder,
     kit_version: input.kitVersion ?? "unknown",
     timestamp: new Date(input.nowMs ?? Date.now()).toISOString(),
+    hook_hash: fingerprintHookFiles(harness, folder, config_folder),
+    settings_hash: fingerprintSettingsFolder(config_folder),
   };
 }
 
-function gateProofPath(home?: string, env: HarnessEnv = process.env): string {
+export function defaultGateProofPath(home?: string, env: HarnessEnv = process.env): string {
   const override = nonEmptyEnv(env, "KIT_GATE_PROOF_FILE");
   return override || join(home ?? homedir(), ".kit", "gate-proofs.jsonl");
 }
@@ -220,7 +372,7 @@ function appendProbeRecord(file: string, record: GateProbeRecord): void {
   secureFile(file);
 }
 
-export function readGateProbeRecords(file: string = gateProofPath()): GateProbeRecord[] {
+export function readGateProbeRecords(file: string = defaultGateProofPath()): GateProbeRecord[] {
   try {
     return readFileSync(file, "utf8")
       .split(/\r?\n/)
@@ -258,7 +410,7 @@ export function issueGateProbe(
   const expires_at = new Date(now + ttl * 1000).toISOString();
   const folder = realFolder(opts.cwd ?? process.cwd());
   const kit_version = opts.kitVersion ?? "unknown";
-  const file = opts.file ?? gateProofPath(opts.home, opts.env);
+  const file = opts.file ?? defaultGateProofPath(opts.home, opts.env);
   appendProbeRecord(file, { event: "issued", code, issued_at, expires_at, folder, kit_version });
   return {
     code,
@@ -275,7 +427,7 @@ export function recordGateProbeRefusal(
   opts: ProbeContextInput & { file?: string } = {},
 ): void {
   try {
-    const file = opts.file ?? gateProofPath(opts.home, opts.env);
+    const file = opts.file ?? defaultGateProofPath(opts.home, opts.env);
     appendProbeRecord(file, { event: "refused", code, ...detectProbeContext(opts) });
   } catch {
     /* best-effort: recording must never weaken the refusal */
@@ -308,7 +460,7 @@ export function recordGateProbeDidNotFire(
   opts: ProbeContextInput & { file?: string } = {},
 ): void {
   try {
-    const file = opts.file ?? gateProofPath(opts.home, opts.env);
+    const file = opts.file ?? defaultGateProofPath(opts.home, opts.env);
     appendProbeRecord(file, { event: "did-not-fire", code, ...detectProbeContext(opts) });
   } catch {
     /* best-effort: the command still reports failure and exits non-zero */
@@ -382,7 +534,7 @@ export function verifyAndConsumeGateProof(
   code: string,
   opts: { file?: string; home?: string; env?: HarnessEnv; nowMs?: number } = {},
 ): GateProofResult {
-  const file = opts.file ?? gateProofPath(opts.home, opts.env);
+  const file = opts.file ?? defaultGateProofPath(opts.home, opts.env);
   const now = opts.nowMs ?? Date.now();
   const verdict = verifyGateProof(readGateProbeRecords(file), code, now);
   if (verdict.ok) {

@@ -1359,6 +1359,15 @@
           "x-kit-mcp": false,
           "x-kit-stability": "experimental"
         },
+        "status": {
+          "kind": "command",
+          "summary": "Show per-agent and per-program gate-fire proof overview with staleness (kit version, hook file, settings folder, 7-day age); never reports works without a recorded refusal [--json]",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "all",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "experimental"
+        },
         "verify": {
           "kind": "command",
           "summary": "Verify a recorded gate-bash refusal for an issued, unexpired, unused one-time code (consumes the code on success; never infers proof from configuration) [--json]",

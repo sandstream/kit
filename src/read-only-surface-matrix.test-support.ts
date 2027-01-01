@@ -314,6 +314,7 @@ export const READ_INVOCATIONS: readonly string[][] = [
   ["review"],
   ["review", "--json"],
   ["gate-test", "fire", "kp_0123456789abcdef0123456789abcdef"],
+  ["gate-test", "status"],
   ["waiting"],
   ["waiting", "--all"],
   ["review", "verify-receipt"],
