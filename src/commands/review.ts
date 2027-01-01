@@ -11,6 +11,7 @@
  * Pure read: no PAL sync, attestation, hints, or scanner self-heal — those are
  * `kit check`'s own CLI extras. `kit review` is the gate, not the fixer.
  */
+import { existsSync, readFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { c } from "../utils/colors.js";
@@ -232,9 +233,32 @@ function selectReviewStages(value: string | undefined): ReviewStageName[] | unde
   return parsed as ReviewStageName[];
 }
 
+function resolveExpectedKeyArg(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.includes("BEGIN PUBLIC KEY") || !existsSync(trimmed)) return trimmed;
+  const content = readFileSync(trimmed, "utf8").trim();
+  if (content.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(content) as { publicKey?: unknown };
+      if (typeof parsed.publicKey === "string") return parsed.publicKey;
+    } catch {
+      /* treat as raw text */
+    }
+  }
+  return content;
+}
+
 async function verifyReceiptCommand(cwd: string): Promise<boolean> {
   try {
-    const result = await verifyReviewReceiptFile(cwd, process.argv[4]);
+    const fileArg =
+      process.argv[4] && !process.argv[4].startsWith("-") ? process.argv[4] : undefined;
+    const expectedKey = resolveExpectedKeyArg(flagValue(process.argv, "--key"));
+    const result = await verifyReviewReceiptFile(cwd, fileArg, defaultReadCommand, {
+      offline: hasFlag(process.argv, "--offline"),
+      pin: hasFlag(process.argv, "--pin"),
+      expectedKey,
+    });
     console.log(`${result.ok ? "✓" : "✗"} ${result.reason}`);
     return result.ok;
   } catch (error) {

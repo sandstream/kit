@@ -3,6 +3,11 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { hostname } from "node:os";
 import { getAuditAnchorKey, tryReadProtectedAuditAnchorKey } from "./audit-anchor.js";
+import {
+  ed25519Fingerprint,
+  pinEd25519Fingerprint,
+  readPinnedEd25519Fingerprint,
+} from "./check-attestation.js";
 import { assertPrRefsUnchanged, readPrRefs, type PrRefs } from "./review-protected-paths-github.js";
 import {
   assertReviewSnapshot,
@@ -59,11 +64,16 @@ import { assertReviewWritable, withReviewWrite } from "./review-receipt-write-gu
 import {
   buildReviewReceipt,
   signReviewReceipt,
+  signReviewReceiptEd25519,
   verifyReviewReceipt,
   type ReviewReceipt,
   type ReviewReceiptInput,
   type SignedReviewReceipt,
 } from "./review-receipt.js";
+
+function reviewIdentityDir(): string | undefined {
+  return process.env.KIT_IDENTITY_DIR || process.env.KIT_AUDIT_ANCHOR_DIR || undefined;
+}
 
 /** Persist an interruption record before starting the review stages. */
 async function prepareReviewReceiptImpl(
@@ -275,7 +285,11 @@ async function writeReviewReceiptImpl(
   await requireRecordedGate(snapshot, transaction, gate);
   assertReviewSnapshot(snapshot, run);
   assertReceiptMatchesSnapshot(receipt, snapshot);
-  const signed = signReviewReceipt(receipt, key);
+  const idDir = reviewIdentityDir();
+  const signed = signReviewReceiptEd25519(receipt, { identityDir: idDir });
+  if (signed.public_key && (await readPinnedEd25519Fingerprint(idDir)) === null) {
+    await pinEd25519Fingerprint(ed25519Fingerprint(signed.public_key), idDir);
+  }
   const root = resolve(run("git", ["rev-parse", "--show-toplevel"], cwd).trim());
   const pendingContent = JSON.stringify(signed) + "\n";
   writeReviewPending(transaction, pendingContent);

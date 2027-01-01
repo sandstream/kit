@@ -1,4 +1,5 @@
 /** Validate staged review evidence and preserve explicit interruption assessments. */
+import { readPinnedEd25519FingerprintSync } from "./check-attestation.js";
 import {
   signReviewReceipt,
   verifyReviewReceipt,
@@ -17,8 +18,13 @@ function validatePendingIdentities(
   runId: string,
 ): void {
   const first = receipts[0]!;
+  const dir = process.env.KIT_IDENTITY_DIR || process.env.KIT_AUDIT_ANCHOR_DIR || undefined;
+  const pinnedFingerprint = readPinnedEd25519FingerprintSync(dir);
   for (const signed of receipts) {
-    if (!verifyReviewReceipt(signed, key, signed.head).ok || signed.run_id !== runId) {
+    if (
+      !verifyReviewReceipt(signed, key, signed.head, { pinnedFingerprint }).ok ||
+      signed.run_id !== runId
+    ) {
       throw new Error("pending review signature or identity is invalid");
     }
     if (

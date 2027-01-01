@@ -2,6 +2,7 @@
 import { closeSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { tryReadProtectedAuditAnchorKey } from "./audit-anchor.js";
+import { readPinnedEd25519FingerprintSync } from "./check-attestation.js";
 import {
   appendReceiptHistory,
   decodeReceiptUtf8,
@@ -53,17 +54,25 @@ export function readReceipt(path: string): string | null {
   }
 }
 
+function historyKeyDir(): string | undefined {
+  return process.env.KIT_IDENTITY_DIR || process.env.KIT_AUDIT_ANCHOR_DIR || undefined;
+}
+
 export function countFailedReviewReceipts(
   receipts: SignedReviewReceipt[],
-  key: Buffer,
+  key: Buffer | null,
   head: string,
   command: string,
 ): number {
   const failures = new Set<string>();
   const runs = new Map<string, string>();
+  const pinnedFingerprint = readPinnedEd25519FingerprintSync(historyKeyDir());
   for (const receipt of receipts) {
     if (!/^[a-f0-9]{40}$/.test(receipt.head)) throw new Error("invalid receipt history head");
-    const verdict = verifyReviewReceipt(receipt, key, receipt.head, { allowLegacy: true });
+    const verdict = verifyReviewReceipt(receipt, key, receipt.head, {
+      allowLegacy: true,
+      pinnedFingerprint,
+    });
     if (!verdict.ok) throw new Error(`invalid receipt history signature: ${verdict.reason}`);
     if ((receipt.schema as string) === "kit-pr-review-receipt/v3") {
       const previous = runs.get(receipt.run_id);
@@ -110,8 +119,9 @@ export async function readFailedReviewSummary(
   if (content === null) throw new Error("review receipt history is too large");
   const receipts = parseHistory(content, path);
   if (receipts.length === 0) return { count: 0, last: null, signatures: [], unresolved: [] };
-  const key = await tryReadProtectedAuditAnchorKey();
-  if (!key) throw new Error("review receipt history signing key is unavailable");
+  const needsHmac = receipts.some((item) => item.sig_alg === "hmac-sha256");
+  const key = needsHmac ? await tryReadProtectedAuditAnchorKey() : null;
+  if (needsHmac && !key) throw new Error("review receipt history signing key is unavailable");
   let count: number;
   try {
     count = countFailedReviewReceipts(receipts, key, head, command);
@@ -200,9 +210,15 @@ export function readHistory(root: string, key: Buffer, lockDir?: string): Signed
   }
   if (content === null) throw new Error("review receipt history is too large");
   const receipts = parseHistory(content, path, lockDir);
+  const pinnedFingerprint = readPinnedEd25519FingerprintSync(historyKeyDir());
   try {
     for (const entry of receipts) {
-      if (!verifyReviewReceipt(entry, key, entry.head, { allowLegacy: true }).ok) {
+      if (
+        !verifyReviewReceipt(entry, key, entry.head, {
+          allowLegacy: true,
+          pinnedFingerprint,
+        }).ok
+      ) {
         throw new Error("invalid history signature");
       }
     }

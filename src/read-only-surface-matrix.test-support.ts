@@ -141,6 +141,14 @@ export const MUTATING_COMMANDS: readonly CommandCase[] = [
   mutation("policy sign", "policy-sign", "policy", "sign"),
   mutation("review --receipt", "review-receipt", "review", "--receipt"),
   mutation(
+    "review verify-receipt --pin",
+    "review-verify-receipt-pin",
+    "review",
+    "verify-receipt",
+    ".kit-review-receipt.json",
+    "--pin",
+  ),
+  mutation(
     "review recover-receipt",
     "review-recover-receipt",
     "review",
