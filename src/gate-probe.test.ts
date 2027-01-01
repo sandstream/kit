@@ -1,10 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   detectProbeContext,
+  fingerprintHookFiles,
+  fingerprintSettingsFolder,
   gateProbeRefusal,
   issueGateProbe,
   parseGateProbeCode,
@@ -182,6 +184,47 @@ describe("verifyGateProof lifecycle", () => {
       const unfiredRes = verifyGateProof(readGateProbeRecords(file), unfired.code, t0 + 3000);
       assert.equal(unfiredRes.ok, false);
       assert.equal(unfiredRes.status, "did-not-fire");
+    } finally {
+      rmTemp(dir);
+    }
+  });
+});
+
+describe("fingerprintHookFiles and fingerprintSettingsFolder", () => {
+  it("tracks regular, oversized, missing, and non-regular entries without throwing", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-probe-fp-"));
+    try {
+      const repo = join(dir, "repo");
+      const cfg = join(dir, "cfg");
+      const missingCfg = join(dir, "missing-cfg");
+      const hookFile = join(repo, ".claude", "settings.json");
+      const cfgFile = join(cfg, "settings.json");
+      mkdirSync(join(repo, ".claude"), { recursive: true });
+      mkdirSync(cfg, { recursive: true });
+
+      const missingHook = fingerprintHookFiles("claude-code", repo, cfg);
+      assert.equal(fingerprintHookFiles("claude-code", repo, cfg), missingHook);
+      assert.ok(fingerprintSettingsFolder(missingCfg));
+
+      writeFileSync(hookFile, '{"hooks":{"a":1}}\n');
+      writeFileSync(cfgFile, '{"a":1}\n');
+      const regularHook = fingerprintHookFiles("claude-code", repo, cfg);
+      const regularCfg = fingerprintSettingsFolder(cfg);
+      assert.notEqual(regularHook, missingHook);
+      assert.equal(fingerprintSettingsFolder(cfg), regularCfg);
+
+      writeFileSync(hookFile, '{"hooks":{"a":2}}\n');
+      writeFileSync(cfgFile, '{"a":2}\n');
+      assert.notEqual(fingerprintHookFiles("claude-code", repo, cfg), regularHook);
+      assert.notEqual(fingerprintSettingsFolder(cfg), regularCfg);
+
+      writeFileSync(hookFile, Buffer.alloc(262_145, "x"));
+      const oversizedHook = fingerprintHookFiles("claude-code", repo, cfg);
+      assert.notEqual(oversizedHook, missingHook);
+      assert.notEqual(oversizedHook, regularHook);
+
+      mkdirSync(join(cfg, "nested.json"), { recursive: true });
+      assert.notEqual(fingerprintSettingsFolder(cfg), regularCfg);
     } finally {
       rmTemp(dir);
     }

@@ -7,12 +7,15 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync,
+  closeSync,
+  constants,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
-  statSync,
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -289,16 +292,21 @@ function hookFilesForHarness(
 function hashOptionalFile(hash: ReturnType<typeof createHash>, filePath: string): void {
   hash.update(filePath);
   hash.update("\0");
+  let fd: number | undefined;
   try {
-    const info = statSync(filePath);
+    fd = openSync(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const info = fstatSync(fd);
     if (info.isFile() && info.size <= MAX_HASH_BYTES) {
+      const content = readFileSync(fd);
       hash.update("file:");
-      hash.update(readFileSync(filePath));
+      hash.update(content);
     } else {
       hash.update(`nonregular:${info.size}`);
     }
   } catch {
     hash.update("missing");
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
   hash.update("\0");
 }
