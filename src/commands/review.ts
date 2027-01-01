@@ -42,6 +42,7 @@ import { isReadOnlyMode, refuseWrite } from "../read-only-mode.js";
 import { redactSecrets } from "../utils/redactSecrets.js";
 import { cmdReviewCompare } from "../review-compare.js";
 import { cmdReviewGate } from "./review-gate.js";
+import { cmdReviewReceiptPage } from "../review-receipt-page.js";
 import { renderPrBlockers } from "../review-pr-blockers.js";
 
 export type ReviewStageName = "check" | "design" | "standards" | "adr" | "skill";
@@ -353,6 +354,8 @@ function specialReviewCommand(cwd: string): Promise<boolean> | undefined {
       return cmdReviewCompare(cwd);
     case "gate":
       return cmdReviewGate(process.argv, { cwd });
+    case "receipt-page":
+      return cmdReviewReceiptPage(cwd, process.argv);
   }
 }
 
@@ -509,7 +512,19 @@ async function renderJsonReview(
       };
       await recordReviewGate(snapshot, transaction, gate);
       process.stdout.write(output);
-      const { path, receipt } = await writeReviewReceipt(cwd, gate, { snapshot, transaction });
+      const localChecks = report.stages.flatMap((stage) =>
+        stage.findings.map((f) => ({
+          stage: stage.stage,
+          name: f.name,
+          status: f.status,
+          detail: redactSecrets(f.detail),
+        })),
+      );
+      const { path, receipt } = await writeReviewReceipt(cwd, gate, {
+        snapshot,
+        transaction,
+        localChecks,
+      });
       console.error(`Review receipt: ${path}`);
       for (const issue of receipt.evidence_issues) console.error(`✗ ${issue}`);
       return receipt.evidence_issues.length === 0;

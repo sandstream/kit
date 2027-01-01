@@ -10,6 +10,13 @@ import {
 import { parseGitHubPrView, parseGitHubReviewThreads } from "./review-receipt-github.js";
 import { cleanReviewWorktree } from "./review-receipt-worktree.js";
 import { assertReviewReadStamp, reviewReadStamp } from "./review-receipt-transaction.js";
+import { readGateProbeRecords } from "./gate-probe.js";
+import {
+  buildNotCheckedList,
+  detectExpectedPlatforms,
+  type LocalCheckFact,
+} from "./review-receipt-not-checked.js";
+import { getKitVersionSync } from "./update-check.js";
 import {
   buildReviewReceipt,
   type ReviewReceipt,
@@ -19,7 +26,7 @@ import {
 export type ReadCommand = (command: string, args: string[], cwd: string) => string;
 
 const REVIEW_THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100){totalCount pageInfo{hasNextPage} nodes{id isResolved path line resolvedBy{login} comments(first:100){pageInfo{hasNextPage} nodes{url body}}}}}}}`;
-const PR_VIEW_FIELDS = "number,headRefOid,changedFiles,files,statusCheckRollup";
+const PR_VIEW_FIELDS = "number,headRefOid,changedFiles,files,statusCheckRollup,reviews,author";
 
 export function defaultReadCommand(command: string, args: string[], cwd: string): string {
   return execFileSync(command, args, {
@@ -99,13 +106,35 @@ export function assertReviewSnapshot(
   assertPrRefsUnchanged(snapshot.refs, root, snapshot.repo, run);
 }
 
+function collectNotCheckedForReceipt(
+  root: string,
+  pr: ReturnType<typeof prEvidence>,
+  createdAt: string,
+  localChecks?: readonly LocalCheckFact[],
+) {
+  return buildNotCheckedList({
+    checks: pr.checks,
+    localChecks,
+    localPlatform: process.platform,
+    expectedPlatforms: detectExpectedPlatforms(root),
+    gateProofs: readGateProbeRecords(),
+    folder: root,
+    kitVersion: getKitVersionSync(),
+    nowMs: Date.parse(createdAt) || Date.now(),
+    reviews: pr.reviews ?? null,
+    prAuthor: pr.author ?? null,
+  });
+}
+
 export function collectReviewReceipt(
   cwd: string,
   gate: ReviewReceiptInput["gate"],
   run: ReadCommand = defaultReadCommand,
   createdAt = new Date().toISOString(),
-  runId?: string,
+  runMeta?: string | { runId?: string; localChecks?: readonly LocalCheckFact[] },
 ): ReviewReceipt {
+  const runId = typeof runMeta === "string" ? runMeta : runMeta?.runId;
+  const localChecks = typeof runMeta === "string" ? undefined : runMeta?.localChecks;
   const root = resolve(run("git", ["rev-parse", "--show-toplevel"], cwd).trim());
   cleanReviewWorktree(root, run);
   const localHead = gitHead(root, run);
@@ -165,5 +194,6 @@ export function collectReviewReceipt(
     threads,
     changedPaths: pr.changedPaths,
     protectedPaths,
+    notChecked: collectNotCheckedForReceipt(root, pr, createdAt, localChecks),
   });
 }

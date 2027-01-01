@@ -61,6 +61,7 @@ import {
 } from "./review-receipt-transaction.js";
 import { isReadOnlyMode, refuseWrite } from "./read-only-mode.js";
 import { assertReviewWritable, withReviewWrite } from "./review-receipt-write-guard.js";
+import type { LocalCheckFact } from "./review-receipt-not-checked.js";
 import {
   buildReviewReceipt,
   signReviewReceipt,
@@ -256,6 +257,7 @@ interface ReceiptWriteOptions {
   snapshot?: ReviewSnapshot;
   transaction?: ReviewTransaction;
   hooks?: ReceiptWriteHooks;
+  localChecks?: readonly LocalCheckFact[];
 }
 
 async function writeReviewReceiptImpl(
@@ -263,7 +265,7 @@ async function writeReviewReceiptImpl(
   gate: ReviewReceiptInput["gate"],
   options: ReceiptWriteOptions = {},
 ): Promise<{ path: string; receipt: ReviewReceipt }> {
-  const { run = defaultReadCommand, snapshot, transaction, hooks = {} } = options;
+  const { run = defaultReadCommand, snapshot, transaction, hooks = {}, localChecks } = options;
   if (isReadOnlyMode()) {
     const refusal = await refuseWrite("review-receipt", {}, { cwd });
     throw new Error(refusal.reason);
@@ -278,7 +280,10 @@ async function writeReviewReceiptImpl(
     throw new Error("review root changed during review");
   }
   assertReviewSnapshot(snapshot, run);
-  const receipt = collectReviewReceipt(cwd, gate, run, undefined, transaction.runId);
+  const receipt = collectReviewReceipt(cwd, gate, run, undefined, {
+    runId: transaction.runId,
+    localChecks,
+  });
   const key = await getAuditAnchorKey(undefined, () =>
     assertReviewWritable(snapshot.root, "review-receipt"),
   );

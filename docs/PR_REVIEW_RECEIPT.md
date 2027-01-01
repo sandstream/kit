@@ -33,6 +33,16 @@ signer fingerprint on first use with `--pin`, reusing `~/.kit/attestation-ed2551
 Older HMAC-SHA256 receipts (`sig_alg: "hmac-sha256"`) still verify with the local audit anchor key
 in `~/.kit`; there is no silent fallback from Ed25519 to HMAC.
 
+Receipts also include a signed, fact-based `not_checked` list covering five areas: skipped CI or
+local checks, missing tools that did not run, expected OS platforms that did not run in CI, gates
+without a fresh recorded `kit gate-test` proof (7-day window, matching kit version and folder), and
+absent human approval on GitHub. When a fact cannot be observed (for example when GitHub reviews or
+CI checks were not returned), the receipt states that explicitly instead of hiding it.
+
+Run `kit review receipt-page [path] [--lang sv|en] [--format md|html] [--out <file>] [--key <key>]`
+to render one self-contained page in Swedish or English so a non-coder can see what was checked,
+what was **not** checked, whether the signature verified, and the limits of a file-key receipt.
+
 **Limit:** An agent running as the same user can read a private key stored in a file
 (`~/.kit/identity.key`) and sign a receipt as that identity. A receipt signed with a file key
 records what kit saw on that machine, not that no same-user process tampered with it. Stronger
