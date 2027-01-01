@@ -14,7 +14,8 @@
  *    floor (the owner's decision of 2026-12-02, after NSA's RSA-3072 stopgap for National Security
  *    Systems, known from secondary sources); also quantum-vulnerable;
  *  - `quantum-vulnerable`: RSA, DSA, DH, ECDSA/ECDH and other elliptic curves, Ed25519/Ed448,
- *    X25519/X448, and any signature (NIST IR 8547 deprecates them after 2030);
+ *    X25519/X448, and any signature. NIST's table of 2026-12-30 allows no new signature or key with
+ *    P-224, P-256 or Ed25519 after 2027, and deprecates RSA, P-384, P-521 and Ed448 after 2028;
  *  - `ok`: everything else that was recognised (SHA-2, SHA-3, AES, ChaCha20, HMAC-SHA-1, …), and
  *    the post-quantum ML-KEM, ML-DSA and SLH-DSA, so a project that has begun to move shows it.
  */
@@ -68,6 +69,8 @@ interface Pattern {
   size?: RegExp;
   /** A curve name in the text that follows the match, e.g. `namedCurve: "P-256"`. */
   curveAfter?: RegExp;
+  /** A Diffie-Hellman group name in the text that follows, e.g. `group: "modp14"`. */
+  groupAfter?: RegExp;
   /** The captured name is a hash digest anywhere in the text that follows (pbkdf2). */
   digestAfter?: true;
   /** A fixed name when the pattern captures none. */
@@ -102,8 +105,9 @@ const JS_PATTERNS: Pattern[] = [
     "cipher",
   ),
   p(JS, `\\bgenerateKeyPair(?:Sync)?\\(\\s*${NAME}`, "generateKeyPair", "keygen", {
-    size: /modulusLength\s*:\s*(\d+)/,
+    size: /(?:modulusLength|primeLength)\s*:\s*(\d+)/,
     curveAfter: /namedCurve\s*:\s*['"`]([\w-]+)['"`]/,
+    groupAfter: /\bgroup(?:Name)?\s*:\s*['"`](modp\d+)['"`]/,
   }),
   p(JS, `\\bcreateECDH\\(\\s*${NAME}`, "createECDH", "keyagree"),
   p(JS, `\\bcreate(?:Sign|Verify)\\(\\s*${NAME}`, "createSign/createVerify", "sign"),
@@ -534,7 +538,7 @@ function namesOf(pat: Pattern, m: RegExpExecArray, tail: string): string[] {
 }
 
 function withExtras(a: Algo, pat: Pattern, tail: string): Algo {
-  const size = pat.size?.exec(tail)?.[1];
+  const size = pat.size?.exec(tail)?.[1] ?? MODP_BITS[pat.groupAfter?.exec(tail)?.[1] ?? ""];
   const curve = pat.curveAfter?.exec(tail)?.[1];
   return { ...a, ...(size ? { keySize: +size } : {}), ...(curve ? { curve } : {}) };
 }

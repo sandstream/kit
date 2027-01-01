@@ -92,7 +92,9 @@ describe("SSH key types and sizes in the home directory", () => {
     assert.match(row!.detail, /^3 RSA key\(s\) under the 3072-bit floor: /);
     assert.match(row!.detail, /~\/\.ssh\/work_rsa \(RSA 1024\)/);
     assert.match(row!.detail, /~\/\.ssh\/lost_enc \(type unknown: encrypted, no \.pub beside it\)/);
-    assert.match(row!.suggestion ?? "", /ssh-keygen -t ed25519/);
+    // NIST allows no new Ed25519 signature after 2027, so it is not what a new key should be.
+    assert.match(row!.suggestion ?? "", /ssh-keygen -t ecdsa -b 384/);
+    assert.doesNotMatch(row!.suggestion ?? "", /-t ed25519/);
   });
 
   it("passes with the types named when no RSA key is under the floor, or when there is no key", (t) => {
@@ -115,5 +117,21 @@ describe("SSH key types and sizes in the home directory", () => {
     const dir = mkdtempSync(join(tmpdir(), "kit-ssh-size-none-"));
     t.after(() => rmTemp(dir));
     assert.equal(checkSshKeySizes(dir)[0]!.status, "pass");
+  });
+});
+
+describe("a DSA key", () => {
+  it("warns whatever its size, and is named as DSA", () => {
+    for (const bits of [1024, 3072]) {
+      const [row] = judgeSshKeys([{ shown: "~/.ssh/id_dsa", type: "DSA", bits }]);
+      assert.equal(row!.status, "warn");
+      assert.ok(
+        row!.detail?.includes(
+          `1 DSA key(s), which NIST disallows for signing: ~/.ssh/id_dsa (DSA ${bits})`,
+        ),
+        row!.detail,
+      );
+      assert.doesNotMatch(row!.detail ?? "", /RSA key/);
+    }
   });
 });

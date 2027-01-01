@@ -1,5 +1,5 @@
 /**
- * The type and size of each private key in `~/.ssh`, with a warning on RSA under 3072 bits.
+ * The type and size of each private key in `~/.ssh`, with a warning on RSA under 3072 bits and on DSA.
  *
  * `plaintext credentials in the home directory` says which keys have no passphrase, but kit never
  * read a key's type or size: a 1024-bit RSA key and an Ed25519 key were listed the same way
@@ -7,6 +7,13 @@
  * which puts RSA-1024 within reach of anyone with that fleet; the owner set 3072 bits, NSA's
  * stopgap minimum, as kit's floor (2026-12-02). This row is a warning, not a failure: replacing a
  * key also means replacing it on every server and forge that trusts it.
+ *
+ * DSA warns at any size. An SSH DSA key has 1024 bits, which the `crypto inventory` row already calls
+ * broken, and this row passed it. NIST disallows DSA for signing, and the US agencies' statement of
+ * 2026-12-30 puts it among the algorithms to mitigate at once. NIST's table of the same day
+ * (`csrc.nist.gov/projects/crypto-transitions/timelines`, read 2027-01-01) allows no new Ed25519
+ * signature after 2027, so the advice names P-384 and RSA. An Ed25519 key in use is not flagged.
+ * kit-research `oncd-nsa-cisa-ai-crypto-statement-vs-kit`.
  *
  * Every key is read, with or without a passphrase. The type and size come from public parts only:
  * the public key an OpenSSH key file stores in clear before its encrypted section, the public key
@@ -146,15 +153,26 @@ export function judgeSshKeys(keys: SshKeyInfo[]): SecurityCheckResult[] {
   const shown = keys.slice(0, 8).map(label).join("; ");
   const detail = `${keys.length} private key(s): ${shown}${keys.length > 8 ? ` and ${keys.length - 8} more` : ""}`;
   const weak = keys.filter((k) => k.type === "RSA" && (k.bits ?? 0) < RSA_MIN_BITS);
-  if (weak.length === 0) return [{ ...base, status: "pass", detail }];
+  const dsa = keys.filter((k) => k.type === "DSA");
+  if (weak.length + dsa.length === 0) return [{ ...base, status: "pass", detail }];
+  const found = [
+    ...(weak.length
+      ? [
+          `${weak.length} RSA key(s) under the ${RSA_MIN_BITS}-bit floor: ${weak.map(label).join("; ")}`,
+        ]
+      : []),
+    ...(dsa.length
+      ? [`${dsa.length} DSA key(s), which NIST disallows for signing: ${dsa.map(label).join("; ")}`]
+      : []),
+  ];
   return [
     {
       ...base,
       status: "warn",
       severity: "medium",
       hasFindings: true,
-      detail: `${weak.length} RSA key(s) under the ${RSA_MIN_BITS}-bit floor: ${weak.map(label).join("; ")}. ${detail}`,
-      suggestion: `Make a new key (\`ssh-keygen -t ed25519\`, or \`-t rsa -b ${RSA_MIN_BITS}\` or larger where RSA is required), add it where the old one is trusted (servers' authorized_keys, GitHub, deploy keys), then remove the old one there and here`,
+      detail: `${found.join(". ")}. ${detail}`,
+      suggestion: `Make a new key (\`ssh-keygen -t ecdsa -b 384\`, or \`-t rsa -b ${RSA_MIN_BITS}\` or larger; NIST allows no new Ed25519 signature after 2027), add it where the old one is trusted (servers' authorized_keys, GitHub, deploy keys), then remove the old one there and here`,
     },
   ];
 }
