@@ -3,9 +3,10 @@
 > Steps use checkbox (`- [ ]`) syntax for tracking. Each phase lands as its own PR with green
 > CI (Linux and Windows) before the next starts.
 
-Status: IN PROGRESS. Phases 1 and 2 are built (slim entry `dist/gate.js`, compile cache,
-differential test, hook wiring for the managed wrapper and the `node … gate.js` hook form);
-Phases 3–5 are open. See "Measured after Phases 1–2" below.
+Status: IN PROGRESS. Phases 1, 2, and 3 are built (slim entry `dist/gate.js`, compile cache,
+differential test, hook wiring for the managed wrapper and the `node … gate.js` hook form, and the
+packed-tarball gate CI job on Linux and Windows in #1889); Phases 4–5 are open (PR #1891 adds the
+benchmark dispatch for Phase 4). See "Measured after Phases 1–2" below.
 
 **Goal:** Cut the start-up cost of `kit gate-bash`, `kit gate-env` and `kit gate-egress`, the hooks
 that run on every agent tool call. Change no gate decision and keep every deny path fail-closed.
@@ -113,11 +114,13 @@ always refused). Milliseconds:
 On the same machine, `node -e 0` took 60–170 ms. The Phase 5 thresholds cannot be judged from
 these numbers: rerun the script on an idle machine (and on Windows, Phase 4) before deciding.
 
-## Phase 3 — ship what is tested
+## Phase 3 — ship what is tested (done, #1889)
 
-- [ ] A CI job (Linux and Windows) that runs `npm pack`, installs the tarball into a temp prefix,
+- [x] A CI job (Linux and Windows) that runs `npm pack`, installs the tarball into a temp prefix,
   and runs every gate deny case through the **installed** binary and the wired hook command.
   Research gap G3: naive single-binary builds failed open in 2 of 3 tries; nothing tested what ships.
+  Done in #1889 (`.github/workflows/ci.yml` `packed-gates` matrix over `ubuntu-latest` and
+  `windows-latest`, `scripts/verify-packed-gates.mjs`, `src/verify-packed-gates.test.ts`).
 
 ## Phase 4 — measure on Windows
 
