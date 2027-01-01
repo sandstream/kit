@@ -28,6 +28,7 @@
  * gates ran on an untampered host, and NOT who produced it. Same boundary as the
  * audit anchor (audit-anchor.ts).
  */
+import { readFileSync } from "node:fs";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -190,9 +191,19 @@ export function ed25519Fingerprint(pub: KeyObject | string): string {
 }
 
 /** Read the TOFU-pinned Ed25519 fingerprint, or null when none is pinned. */
-async function readPinnedEd25519Fingerprint(dir?: string): Promise<string | null> {
+export async function readPinnedEd25519Fingerprint(dir?: string): Promise<string | null> {
   try {
     const fp = (await readFile(ed25519PinPath(dir), "utf-8")).trim().toLowerCase();
+    return fp.length > 0 ? fp : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Synchronous reader for callers that verify signed history synchronously. */
+export function readPinnedEd25519FingerprintSync(dir?: string): string | null {
+  try {
+    const fp = readFileSync(ed25519PinPath(dir), "utf-8").trim().toLowerCase();
     return fp.length > 0 ? fp : null;
   } catch {
     return null;
@@ -223,7 +234,7 @@ export async function pinEd25519Fingerprint(fingerprint: string, dir?: string): 
  * either an SPKI PEM public key or a raw fingerprint hex (optionally `sha256:`
  * prefixed). Returns null when it cannot be interpreted.
  */
-function expectedKeyToFingerprint(expected: string): string | null {
+export function expectedKeyToFingerprint(expected: string): string | null {
   const trimmed = expected.trim();
   if (trimmed.includes("BEGIN PUBLIC KEY")) {
     try {

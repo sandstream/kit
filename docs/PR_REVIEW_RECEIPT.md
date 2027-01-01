@@ -23,8 +23,21 @@ Run the review in a worktree that no other process changes.
 
 Run `kit review verify-receipt` to check the signature and current PR head.
 You can pass a receipt path after `verify-receipt`.
-The signature uses the local audit anchor key in `~/.kit`.
-Verification needs that key on the same machine.
+New published receipts are signed with kit's Ed25519 identity (`~/.kit/identity.key`) and embed
+`sig_alg: "ed25519"`, `public_key`, and `key_id` inside the signed content so another algorithm
+(such as ML-DSA) can be added later without silent downgrade.
+Verify offline on another machine holding only the public key with
+`kit review verify-receipt [path] --offline --key <pem-or-fingerprint-or-file>` (or pin the
+signer fingerprint on first use with `--pin`, reusing `~/.kit/attestation-ed25519.pin` from
+`kit check verify-attestation`). An unpinned Ed25519 key is reported as unverified, never as valid.
+Older HMAC-SHA256 receipts (`sig_alg: "hmac-sha256"`) still verify with the local audit anchor key
+in `~/.kit`; there is no silent fallback from Ed25519 to HMAC.
+
+**Limit:** An agent running as the same user can read a private key stored in a file
+(`~/.kit/identity.key`) and sign a receipt as that identity. A receipt signed with a file key
+records what kit saw on that machine, not that no same-user process tampered with it. Stronger
+guarantees require signing in CI or with a hardware-backed identity (`KIT_REQUIRE_HARDWARE_IDENTITY`).
+
 Review receipts require an owner-only key file owned by the current user.
 Keep the key directory under trusted control during key creation and use.
 The checks cannot prevent every concurrent replacement between file operations.

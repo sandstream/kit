@@ -1,5 +1,7 @@
 /** Signed evidence for one pull request head. This module has no GitHub or file side effects. */
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual } from "node:crypto";
+import { ed25519Fingerprint, expectedKeyToFingerprint } from "./check-attestation.js";
+import { identityId, loadOrCreateIdentity, signWithIdentity, verifySignature } from "./identity.js";
 import type { ProtectedClass } from "./review-protected-paths.js";
 
 export interface ReviewReceiptInput {
@@ -59,9 +61,31 @@ export interface ReviewReceipt {
   evidence_issues: string[];
 }
 
+export type ReviewReceiptSigAlg = "hmac-sha256" | "ed25519";
+
 export interface SignedReviewReceipt extends ReviewReceipt {
-  sig_alg: "hmac-sha256";
+  sig_alg: ReviewReceiptSigAlg;
   signature: string;
+  /** SPKI PEM public key when signed with an asymmetric key (included in signed bytes). */
+  public_key?: string;
+  /** Identity id (`kid_...`) when signed with an identity (included in signed bytes). */
+  key_id?: string;
+}
+
+export interface VerifyReviewReceiptOptions {
+  allowLegacy?: boolean;
+  /** Expected Ed25519 public key (SPKI PEM or SHA-256 fingerprint hex). */
+  expectedKey?: string;
+  /** Pinned Ed25519 fingerprint from check-attestation's pin file. */
+  pinnedFingerprint?: string | null;
+}
+
+export interface VerifyReviewReceiptResult {
+  ok: boolean;
+  status?: "ok" | "unverified-authenticity" | "failed";
+  sig_alg?: string;
+  fingerprint?: string;
+  reason: string;
 }
 
 function sha256(value: string): string {
@@ -151,6 +175,25 @@ export function signReviewReceipt(receipt: ReviewReceipt, key: Buffer): SignedRe
   return { ...body, signature };
 }
 
+/**
+ * Sign a review receipt with kit's Ed25519 identity. `sig_alg`, `public_key` and `key_id` are
+ * inside the signed JSON bytes so neither algorithm nor key can be swapped later (ready for ML-DSA).
+ */
+export function signReviewReceiptEd25519(
+  receipt: ReviewReceipt,
+  options: { identityDir?: string } = {},
+): SignedReviewReceipt {
+  const { identity } = loadOrCreateIdentity(options.identityDir);
+  const body = {
+    ...receipt,
+    sig_alg: "ed25519" as const,
+    public_key: identity.publicKey,
+    key_id: identity.id,
+  };
+  const signature = signWithIdentity(JSON.stringify(body), options.identityDir).toString("base64");
+  return { ...body, signature };
+}
+
 function validReceiptBase(receipt: SignedReviewReceipt): boolean {
   return (
     typeof receipt.base_branch === "string" &&
@@ -166,11 +209,12 @@ function validReceiptBase(receipt: SignedReviewReceipt): boolean {
 
 function validReceiptSchema(receipt: SignedReviewReceipt, allowLegacy: boolean): boolean {
   const schema = receipt.schema as string;
+  const sigAlg = receipt.sig_alg as string;
   return (
     (schema === "kit-pr-review-receipt/v3" ||
       schema === "kit-pr-review-receipt/v2" ||
       (schema === "kit-pr-review-receipt/v1" && allowLegacy)) &&
-    receipt.sig_alg === "hmac-sha256"
+    (sigAlg === "hmac-sha256" || sigAlg === "ed25519")
   );
 }
 
@@ -182,35 +226,176 @@ function validReceiptRun(receipt: SignedReviewReceipt): boolean {
   );
 }
 
-export function verifyReviewReceipt(
+function edFail(reason: string, fingerprint?: string): VerifyReviewReceiptResult {
+  return {
+    ok: false,
+    status: "failed",
+    sig_alg: "ed25519",
+    ...(fingerprint ? { fingerprint } : {}),
+    reason,
+  };
+}
+
+function parseEd25519ReceiptKey(
   receipt: SignedReviewReceipt,
-  key: Buffer,
-  expectedHead: string,
-  options: { allowLegacy?: boolean } = {},
-): { ok: boolean; reason: string } {
-  if (typeof receipt !== "object" || receipt === null) {
-    return { ok: false, reason: "invalid review receipt" };
+): { publicKey: string; fingerprint: string } | VerifyReviewReceiptResult {
+  if (typeof receipt.public_key !== "string" || !receipt.public_key.trim()) {
+    return edFail("missing Ed25519 public key in receipt");
   }
-  const schema = receipt.schema as string;
-  const legacy = schema === "kit-pr-review-receipt/v1";
-  if (!validReceiptSchema(receipt, !!options.allowLegacy)) {
-    return { ok: false, reason: "unsupported receipt schema or signature algorithm" };
+  try {
+    const pub = createPublicKey(receipt.public_key);
+    if (pub.asymmetricKeyType !== "ed25519") return edFail("receipt public key is not Ed25519");
+    const fingerprint = ed25519Fingerprint(pub);
+    if (receipt.key_id !== undefined && receipt.key_id !== identityId(receipt.public_key)) {
+      return edFail("receipt key_id does not match public_key", fingerprint);
+    }
+    return { publicKey: receipt.public_key, fingerprint };
+  } catch {
+    return edFail("invalid Ed25519 public key in receipt");
   }
-  if (receipt.head !== expectedHead) return { ok: false, reason: "receipt head is stale" };
-  if (schema === "kit-pr-review-receipt/v3" && !validReceiptRun(receipt)) {
-    return { ok: false, reason: "receipt run identity is missing or invalid" };
+}
+
+function verifyEd25519Pin(
+  fingerprint: string,
+  options: VerifyReviewReceiptOptions,
+): VerifyReviewReceiptResult {
+  const expectedFp = options.expectedKey
+    ? expectedKeyToFingerprint(options.expectedKey)
+    : (options.pinnedFingerprint ?? null);
+  if (options.expectedKey && !expectedFp) {
+    return edFail(
+      "could not parse expected --key (need an SPKI PEM or fingerprint hex)",
+      fingerprint,
+    );
   }
-  if (!legacy && !validReceiptBase(receipt)) {
-    return { ok: false, reason: "receipt base is missing or invalid" };
+  if (!expectedFp) {
+    return {
+      ok: false,
+      status: "unverified-authenticity",
+      sig_alg: "ed25519",
+      fingerprint,
+      reason:
+        "Ed25519 signature is valid but signer key is unpinned (unverified); pass --key or --pin to verify authenticity",
+    };
   }
-  const { signature, ...body } = receipt;
+  if (expectedFp !== fingerprint) {
+    return edFail(
+      `Ed25519 key ${fingerprint.slice(0, 16)}… does not match expected/pinned key ${expectedFp.slice(0, 16)}…`,
+      fingerprint,
+    );
+  }
+  return {
+    ok: true,
+    status: "ok",
+    sig_alg: "ed25519",
+    fingerprint,
+    reason: "receipt Ed25519 signature and head match pinned/expected key",
+  };
+}
+
+function verifyEd25519Receipt(
+  receipt: SignedReviewReceipt,
+  body: Omit<SignedReviewReceipt, "signature">,
+  signature: unknown,
+  options: VerifyReviewReceiptOptions,
+): VerifyReviewReceiptResult {
+  const parsed = parseEd25519ReceiptKey(receipt);
+  if ("ok" in parsed) return parsed;
+  if (typeof signature !== "string" || !/^[A-Za-z0-9+/]{86}==$/.test(signature)) {
+    return edFail("receipt signature is invalid", parsed.fingerprint);
+  }
+  if (!verifySignature(JSON.stringify(body), Buffer.from(signature, "base64"), parsed.publicKey)) {
+    return edFail("receipt signature is invalid", parsed.fingerprint);
+  }
+  return verifyEd25519Pin(parsed.fingerprint, options);
+}
+
+function verifyHmacReceipt(
+  body: Omit<SignedReviewReceipt, "signature">,
+  signature: unknown,
+  key: Buffer | null,
+): VerifyReviewReceiptResult {
+  if (!key) {
+    return {
+      ok: false,
+      status: "failed",
+      sig_alg: "hmac-sha256",
+      reason: "review receipt signing key is unavailable",
+    };
+  }
   if (typeof signature !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(signature)) {
-    return { ok: false, reason: "receipt signature is invalid" };
+    return {
+      ok: false,
+      status: "failed",
+      sig_alg: "hmac-sha256",
+      reason: "receipt signature is invalid",
+    };
   }
   const actual = Buffer.from(signature, "base64");
   const expected = createHmac("sha256", key).update(JSON.stringify(body)).digest();
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-    return { ok: false, reason: "receipt signature is invalid" };
+    return {
+      ok: false,
+      status: "failed",
+      sig_alg: "hmac-sha256",
+      reason: "receipt signature is invalid",
+    };
   }
-  return { ok: true, reason: "receipt signature and head match" };
+  return {
+    ok: true,
+    status: "ok",
+    sig_alg: "hmac-sha256",
+    reason: "receipt signature and head match",
+  };
+}
+
+export function verifyReviewReceipt(
+  receipt: SignedReviewReceipt,
+  key: Buffer | null,
+  expectedHead: string,
+  options: VerifyReviewReceiptOptions = {},
+): VerifyReviewReceiptResult {
+  if (typeof receipt !== "object" || receipt === null) {
+    return { ok: false, status: "failed", reason: "invalid review receipt" };
+  }
+  const schema = receipt.schema as string;
+  const legacy = schema === "kit-pr-review-receipt/v1";
+  if (!validReceiptSchema(receipt, !!options.allowLegacy)) {
+    return {
+      ok: false,
+      status: "failed",
+      sig_alg: typeof receipt.sig_alg === "string" ? receipt.sig_alg : undefined,
+      reason: "unsupported receipt schema or signature algorithm",
+    };
+  }
+  if (receipt.head !== expectedHead) {
+    return {
+      ok: false,
+      status: "failed",
+      sig_alg: receipt.sig_alg,
+      reason: "receipt head is stale",
+    };
+  }
+  if (schema === "kit-pr-review-receipt/v3" && !validReceiptRun(receipt)) {
+    return {
+      ok: false,
+      status: "failed",
+      sig_alg: receipt.sig_alg,
+      reason: "receipt run identity is missing or invalid",
+    };
+  }
+  if (!legacy && !validReceiptBase(receipt)) {
+    return {
+      ok: false,
+      status: "failed",
+      sig_alg: receipt.sig_alg,
+      reason: "receipt base is missing or invalid",
+    };
+  }
+  const { signature, ...body } = receipt;
+  // No silent fallback: Ed25519 receipts never fall back to HMAC and vice versa.
+  if (receipt.sig_alg === "ed25519") {
+    return verifyEd25519Receipt(receipt, body, signature, options);
+  }
+  return verifyHmacReceipt(body, signature, key);
 }
