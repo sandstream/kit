@@ -9,6 +9,8 @@ import { createPublicKey } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { ed25519Fingerprint, expectedKeyToFingerprint } from "./check-attestation.js";
+import { sanitizeDisplayText } from "./display-text.js";
+import { CLOCK_SKEW_MS } from "./gate-probe-status.js";
 import { identityId, verifySignature } from "./identity.js";
 import { PROOF_BUNDLE_SCHEMA, type SignedCompanyProofBundle } from "./proof-folder.js";
 import { verifyReviewReceipt, type SignedReviewReceipt } from "./review-receipt.js";
@@ -121,6 +123,21 @@ function verifyBundleSignature(
   return { ok: true, fingerprint: fp };
 }
 
+/** What a receipt with a valid signature still does not vouch for. */
+function receiptGaps(receipt: SignedReviewReceipt): string[] {
+  const gaps: string[] = [];
+  if (receipt.run_status !== "completed") gaps.push("the review was interrupted");
+  if (receipt.gate_only) gaps.push("only kit's gate ran: the pull request was not reviewed");
+  for (const issue of receipt.evidence_issues ?? []) gaps.push(`evidence: ${issue}`);
+  // No list means nobody looked, which is not the same as an empty list.
+  if (!Array.isArray(receipt.not_checked)) {
+    gaps.push("the receipt does not say what was not checked (made by an older kit)");
+    return gaps;
+  }
+  for (const item of receipt.not_checked) gaps.push(`${item.category}: ${item.detail}`);
+  return gaps;
+}
+
 function evaluateReceipt(
   receipt: SignedReviewReceipt | null | undefined,
   trusted: Set<string>,
@@ -148,13 +165,14 @@ function evaluateReceipt(
     return { status: "unverifiable", gaps: [`PR review receipt unverifiable: ${ver.reason}`] };
   }
   const createdMs = Date.parse(receipt.created_at);
+  // A date ahead of the clock would stay fresh until that day came.
+  if (createdMs - nowMs > CLOCK_SKEW_MS) {
+    return { status: "unverifiable", gaps: ["PR review receipt is dated in the future"] };
+  }
   if (Number.isNaN(createdMs) || nowMs - createdMs > maxAgeMs) {
     return { status: "stale", gaps: ["PR review receipt is stale"] };
   }
-  const gaps: string[] = [];
-  for (const issue of receipt.evidence_issues ?? []) gaps.push(`evidence: ${issue}`);
-  for (const item of receipt.not_checked ?? []) gaps.push(`${item.category}: ${item.detail}`);
-  return { status: "valid", gaps };
+  return { status: "valid", gaps: receiptGaps(receipt) };
 }
 
 interface GateSummaryState {
@@ -170,10 +188,13 @@ function accumulateGateProof(
   maxAgeMs: number,
 ): void {
   const at = p.last_proof_at ? Date.parse(p.last_proof_at) : Number.NaN;
-  const validTime = !Number.isNaN(at);
+  const validTime = !Number.isNaN(at) && at - nowMs <= CLOCK_SKEW_MS;
   if (validTime && at > state.latestMs) state.latestMs = at;
-  if (p.status === "did-not-fire") state.gaps.push(`gate did not fire (${p.harness}/${p.program})`);
-  if (p.works && validTime && nowMs - at <= maxAgeMs) state.hasFreshProved = true;
+  const agent = `${p.harness}/${p.program}`;
+  if (p.status === "did-not-fire") state.gaps.push(`gate did not fire (${agent})`);
+  else if (p.status === "never-proved") state.gaps.push(`gate never proved (${agent})`);
+  else if (p.works && validTime && nowMs - at <= maxAgeMs) state.hasFreshProved = true;
+  else state.gaps.push(`gate proof is stale (${agent})`);
 }
 
 function evaluateGateProofs(
@@ -209,6 +230,13 @@ function combineEntryStatus(
   return gaps.length > 0 ? "gaps" : "ok";
 }
 
+function readBundle(filePath: string): SignedCompanyProofBundle {
+  const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+  if (!parsed || typeof parsed !== "object") throw new Error("bundle is not an object");
+  return parsed as SignedCompanyProofBundle;
+}
+
+/** One file's entry. A file that cannot be read or judged is listed as that, and stops nothing else. */
 function evaluateBundleFile(
   companyDir: string,
   filePath: string,
@@ -217,9 +245,8 @@ function evaluateBundleFile(
   maxAgeMs: number,
 ): CompanyProofEntry {
   const rel = relative(companyDir, filePath).split("\\").join("/");
-  let bundle: SignedCompanyProofBundle;
   try {
-    bundle = JSON.parse(readFileSync(filePath, "utf8")) as SignedCompanyProofBundle;
+    return evaluateBundle(rel, readBundle(filePath), trusted, nowMs, maxAgeMs);
   } catch {
     return {
       file: rel,
@@ -233,6 +260,15 @@ function evaluateBundleFile(
       gaps: ["bundle JSON is unreadable or corrupt"],
     };
   }
+}
+
+function evaluateBundle(
+  rel: string,
+  bundle: SignedCompanyProofBundle,
+  trusted: Set<string>,
+  nowMs: number,
+  maxAgeMs: number,
+): CompanyProofEntry {
   const machine = typeof bundle.machine === "string" ? bundle.machine : "unknown";
   const project = typeof bundle.project === "string" ? bundle.project : "unknown";
   const publishedAt = typeof bundle.published_at === "string" ? bundle.published_at : null;
@@ -299,7 +335,7 @@ const BADGE: Record<CompanyEntryStatus, string> = {
   unverifiable: "✗ unverifiable",
 };
 
-/** Format the company overview for terminal output. */
+/** Format the overview for the terminal. Others write these files, so their text is cleaned first. */
 export function formatCompanyProofOverview(overview: CompanyProofOverview): string {
   if (overview.entries.length === 0) {
     return `No proof bundles found in ${overview.company_dir} (trusted keys: ${overview.trusted_keys}).`;
@@ -309,9 +345,9 @@ export function formatCompanyProofOverview(overview: CompanyProofOverview): stri
   ];
   for (const e of overview.entries) {
     lines.push(
-      `  ${BADGE[e.status]}  ${e.machine} · ${e.project} · receipt: ${e.receipt_status} · last proof: ${e.last_proof_at ?? "never"}`,
+      `  ${BADGE[e.status]}  ${sanitizeDisplayText(e.machine)} · ${sanitizeDisplayText(e.project)} · receipt: ${e.receipt_status} · last proof: ${e.last_proof_at ?? "never"}`,
     );
-    for (const gap of e.gaps) lines.push(`      - ${gap}`);
+    for (const gap of e.gaps) lines.push(`      - ${sanitizeDisplayText(gap)}`);
   }
   return lines.join("\n");
 }

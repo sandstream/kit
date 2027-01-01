@@ -24,7 +24,14 @@ const GATE_PROOF_MAX_AGE_DAYS = 7;
 export const GATE_PROOF_MAX_AGE_MS = GATE_PROOF_MAX_AGE_DAYS * 86_400_000;
 
 export type GateProofStaleReason =
-  "kit-version-changed" | "hook-file-changed" | "settings-folder-changed" | "expired-7d";
+  | "kit-version-changed"
+  | "hook-file-changed"
+  | "settings-folder-changed"
+  | "expired-7d"
+  | "dated-in-the-future";
+
+/** How far ahead of this computer's clock a date may be: two computers never agree exactly. */
+export const CLOCK_SKEW_MS = 5 * 60_000;
 
 export type GateProofOverviewStatus = "proved" | "stale" | "did-not-fire" | "never-proved";
 
@@ -134,6 +141,7 @@ export function evaluateProofStaleness(
   if (refusal.kit_version !== opts.currentKitVersion) reasons.push("kit-version-changed");
   const at = Date.parse(refusal.timestamp);
   if (Number.isNaN(at) || nowMs - at > GATE_PROOF_MAX_AGE_MS) reasons.push("expired-7d");
+  if (at - nowMs > CLOCK_SKEW_MS) reasons.push("dated-in-the-future");
   if (settingsFolderChanged(refusal, home, env)) reasons.push("settings-folder-changed");
   if (hookFilesChanged(refusal)) reasons.push("hook-file-changed");
   return reasons;
